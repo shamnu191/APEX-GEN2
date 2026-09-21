@@ -109,6 +109,15 @@ class Config:
 
 class TestConfig(Config):
     TESTING = True
-    SQLALCHEMY_DATABASE_URI = _validated_postgres_url("TEST_DATABASE_URL", os.getenv("TEST_DATABASE_URL"))
+    # Do not require TEST_DATABASE_URL merely by importing this module in
+    # production.  The test suite sets TEST_DATABASE_URL before importing
+    # TestConfig; production uses Config and must be able to start without a
+    # separate test database configured.
+    _TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
+    SQLALCHEMY_DATABASE_URI = (
+        _validated_postgres_url("TEST_DATABASE_URL", _TEST_DATABASE_URL)
+        if _TEST_DATABASE_URL
+        else None
+    )
     WTF_CSRF_ENABLED = False
     SESSION_COOKIE_SECURE = False
