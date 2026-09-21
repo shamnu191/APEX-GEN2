@@ -1,0 +1,109 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Allocate Batch · Book Qty · {{ app_name }}{% endblock %}
+{% block page_heading %}Allocate Batch{% endblock %}
+{% block content %}
+<div class="ops-allocation-page-shell">
+  <section class="hero-strip phase4-hero transfer-out-module-header ops-allocation-page-hero">
+    <div>
+      <span class="phase-tag">BOOK QTY ALLOCATION</span>
+      <div>
+        <h2>Allocate Batch</h2>
+        <p>Select the exact available Batch / Location for this Booking line. Allocation changes Available stock only; physical On Hand stays unchanged until Delivery Confirmed.</p>
+      </div>
+    </div>
+    <a class="btn btn-secondary" href="{% if allocation_context|default('draft') == 'saved' %}{{ return_url }}{% else %}{{ return_url }}?restore=1&line={{ line.operations_id }}{% endif %}">← {{ return_label|default('Booking Draft') }}</a>
+  </section>
+
+  <section class="panel operations-delivery-context ops-draft-allocation-context">
+    <div><span>PO / Line</span><strong>{{ line.po_number }} · {{ line.line_number }}</strong></div>
+    <div><span>Ordered Item</span><strong>{{ line.product_name }}</strong></div>
+    <div><span>Item Code</span><strong>{{ line.item_code or '—' }}</strong></div>
+    <div><span>Booking Qty</span><strong>{{ '{:,}'.format(target_qty) }} pcs</strong></div>
+    <p>Normal uses the ordered Item stock. Replacement keeps the ordered Item unchanged and allocates the actual replacement Item stock.</p>
+  </section>
+
+  <div class="modal-error ops-entry-page-error ops-allocation-page-error" id="opsDraftAllocationError" hidden></div>
+
+  <section class="panel ops-draft-allocation-panel" id="opsDraftAllocationApp"
+    data-entry-id="{{ line.operations_id }}"
+    data-target-qty="{{ target_qty }}"
+    data-original-item-id="{{ line.item_id }}"
+    data-original-item-name="{{ line.product_name }}"
+    data-allocation-context="{{ allocation_context|default('draft') }}"
+    data-booking-id="{{ booking_id|default('') }}"
+    data-confirm-url="{{ confirm_url|default('') }}"
+    data-initial-mode="{{ initial_fulfillment_mode|default('NORMAL') }}"
+    data-initial-replacement-id="{{ initial_replacement_item.item_id if initial_replacement_item else '' }}"
+    data-initial-replacement-name="{{ initial_replacement_item.item_name if initial_replacement_item else '' }}"
+    data-initial-replacement-code="{{ initial_replacement_item.item_code if initial_replacement_item else '' }}"
+    data-initial-replacement-nupco="{{ initial_replacement_item.nupco_code if initial_replacement_item else '' }}"
+    data-return-url="{% if allocation_context|default('draft') == 'saved' %}{{ return_url }}{% else %}{{ return_url }}?restore=1&line={{ line.operations_id }}{% endif %}"
+    data-item-url="{{ url_for('operations.booking_draft_replacement_items', operations_entry_id=line.operations_id) }}"
+    data-stock-url="{{ url_for('operations.booking_draft_stock_sources', operations_entry_id=line.operations_id, item_id=0) }}">
+
+    <div class="ops-allocation-block ops-allocation-delivery-block">
+      <div class="detail-section-heading">
+        <span>01</span>
+        <div><strong>Delivery Type</strong><small>Select how this Booking line will be physically fulfilled.</small></div>
+      </div>
+
+      <div class="ops-allocation-mode-row">
+        <div class="transfer-type-segmented" role="radiogroup" aria-label="Delivery Type">
+          <label><input type="radio" name="opsAllocationMode" value="NORMAL" checked><span>Normal</span></label>
+          <label><input type="radio" name="opsAllocationMode" value="REPLACEMENT"><span>Replacement</span></label>
+        </div>
+        <div class="ops-allocation-identity">
+          <span>ORDERED ITEM</span>
+          <strong>{{ line.product_name }}</strong>
+          <small>{{ line.item_code }}{% if line.nupco_code %} · NUPCO {{ line.nupco_code }}{% endif %}</small>
+        </div>
+      </div>
+
+      <div class="ops-replacement-selector" id="opsReplacementSelector" hidden>
+        <label class="form-field ops-replacement-search-field">
+          <span>Replacement Delivery Item *</span>
+          <div class="ops-committed-search">
+            <input type="search" id="opsReplacementSearch" autocomplete="off" placeholder="Type Item Name / Code, then press Enter">
+            <button class="btn btn-secondary btn-small" type="button" id="opsReplacementSearchButton">Search</button>
+          </div>
+        </label>
+        <div class="lookup-results" id="opsReplacementResults" hidden></div>
+        <div class="ops-allocation-selected-item" id="opsReplacementSelected" hidden></div>
+      </div>
+    </div>
+
+    <div class="ops-allocation-block ops-allocation-stock-block">
+      <div class="detail-section-heading ops-allocation-stock-head">
+        <span>02</span>
+        <div><strong>Stock Selection</strong><small>Uses the same canonical Available stock source as Transfer Out. Multiple Batch / Location rows are allowed.</small></div>
+      </div>
+
+      <div class="booking-delivery-live-counter ops-allocation-counter" aria-live="polite">
+        <article><span>BOOKING QTY</span><strong>{{ '{:,}'.format(target_qty) }}</strong></article>
+        <article><span>ALLOCATED QTY</span><strong id="opsDraftAllocatedQty">0</strong></article>
+        <article><span>REMAINING TO ALLOCATE</span><strong id="opsDraftRemainingQty">{{ '{:,}'.format(target_qty) }}</strong></article>
+        <p id="opsDraftCounterMessage">{{ '{:,}'.format(target_qty) }} pcs still required.</p>
+      </div>
+
+      <div class="ops-allocation-stock-status" id="opsDraftStockStatus">Loading available stock…</div>
+      <div class="ops-allocation-source-scroll" role="region" aria-label="Available stock sources" tabindex="0">
+        <table class="ops-allocation-source-table">
+          <thead>
+            <tr><th>SELECT</th><th>ITEM</th><th>BATCH</th><th>LOCATION</th><th>EXPIRY</th><th>AVAILABLE</th><th>QTY</th></tr>
+          </thead>
+          <tbody id="opsDraftStockBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="ops-allocation-actions">
+      <a class="btn btn-ghost" href="{% if allocation_context|default('draft') == 'saved' %}{{ return_url }}{% else %}{{ return_url }}?restore=1&line={{ line.operations_id }}{% endif %}">Back to {{ return_label|default('Booking Draft') }}</a>
+      <div class="ops-allocation-actions-copy">Confirm only when Allocated Qty exactly equals Booking Qty.</div>
+      <button class="btn btn-primary" type="button" id="opsDraftConfirm" disabled>Confirm Allocation Selection</button>
+    </div>
+  </section>
+</div>
+{% endblock %}
+{% block extra_scripts %}
+<script src="{{ url_for('static', filename='js/operations_booking_allocate.js') }}?v=20260915-allocation-ui-v2-20260916-unified-allocation-v1" defer></script>
+{% endblock %}

@@ -1,0 +1,72 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Create PO · {{ app_name }}{% endblock %}
+{% block content %}
+<section class="hero-strip phase4-hero phase2-page-hero">
+  <div><span class="phase-tag">PROCUREMENT</span><div><h2>Create Purchase Order</h2><p>Create one Purchase Order for one Supplier with one or more Product lines.</p></div></div>
+</section>
+
+<section class="panel phase2-page-panel po-create-only" id="purchaseOrderCreatePanel"
+ data-supplier-lookup-url="{{ url_for('procurement.lookup_suppliers') }}"
+ data-product-lookup-url="{{ url_for('procurement.lookup_supplier_items') }}"
+ data-create-url="{{ url_for('procurement.prepare_order_preview') }}"
+ data-purchase-orders-url="{{ url_for('procurement.purchase_orders') }}"
+ data-pending-orders-url="{{ url_for('procurement.pending_orders') }}">
+  <div class="panel-head phase2-compact-panel-head">
+    <div><p class="eyebrow">New Purchase Order</p><h2>Create PO</h2><p>Only the current step is shown. Your selections are preserved when you go Back.</p></div>
+  </div>
+
+  <div class="po-step-indicator phase2-po-progress" id="poCreateStepIndicator" aria-label="Create PO progress">
+    <span class="active">1 Supplier</span><span>2 Products</span><span>3 Review</span>
+  </div>
+  <div class="modal-error phase2-inline-error" id="purchaseOrderCreateError" hidden></div>
+  {% if not procurement_permissions.edit %}<div class="access-mode-note"><strong>View-only access</strong><span>Creating a Purchase Order requires Edit access for Create PO.</span></div>{% endif %}
+
+  <form id="purchaseOrderCreateForm" class="po-request-form phase2-create-form" novalidate>
+    <fieldset class="permission-fieldset"{% if not procurement_permissions.edit %} disabled{% endif %}>
+    <section class="po-create-step active" id="poCreateStep1">
+      <div class="detail-section-heading"><span>01</span><div><strong>Supplier</strong><small>Select the Supplier before choosing Products.</small></div></div>
+      <label class="form-field remote-field phase2-supplier-field">
+        <span>Select Supplier *</span>
+        <input id="purchaseOrderSupplierSearch" type="search" autocomplete="off" placeholder="Search Supplier name or email">
+        <div class="lookup-results supplier-lookup-results" id="purchaseOrderSupplierResults" hidden></div>
+      </label>
+      <div class="selected-supplier-line" id="purchaseOrderSelectedSupplier" hidden></div>
+      <div class="form-actions phase2-wizard-actions"><span></span><button class="btn btn-primary" type="button" id="continuePoSupplier" disabled>Continue</button></div>
+    </section>
+
+    <section class="po-create-step" id="poCreateStep2" hidden>
+      <div class="detail-section-heading"><span>02</span><div><strong>Products &amp; Quantities</strong><small>Add only Products belonging to the selected Supplier and enter whole-unit Qty beside each selected Product.</small></div></div>
+      <div class="po-product-two-panel">
+        <section class="po-product-panel po-available-panel">
+          <div class="po-product-panel-head"><div><p class="eyebrow">Available Products</p><h3>For Selected Supplier</h3></div></div>
+          <label class="form-field phase2-product-search"><span>Search Products</span><input id="purchaseOrderProductSearch" type="search" autocomplete="off" placeholder="Item Name, Item Code or NUPCO"></label>
+          <div class="available-product-list" id="purchaseOrderProductResults"></div>
+          <small class="panel-footnote">Results are queried server-side and limited for performance. Refine Search to find more Products.</small>
+        </section>
+
+        <section class="po-product-panel po-selected-panel">
+          <div class="po-product-panel-head"><div><p class="eyebrow">Selected Order Items</p><h3>Current Order</h3></div><span class="count-chip" id="purchaseOrderSelectionCount">0 Products</span></div>
+          <div class="selected-order-items" id="purchaseOrderSelectedItems">
+            <div class="lookup-empty">Use + from Available Products to add an item.</div>
+          </div>
+        </section>
+      </div>
+      <div class="form-actions phase2-wizard-actions"><button class="btn btn-ghost" type="button" id="backPoSupplier">Back</button><button class="btn btn-primary" type="button" id="continuePoReview" disabled>Review Order</button></div>
+    </section>
+
+    <section class="po-create-step" id="poCreateStep3" hidden>
+      <div class="detail-section-heading"><span>03</span><div><strong>Review</strong><small>Confirm the Supplier and Product quantities before creating the PO.</small></div></div>
+      <div class="po-review-card" id="purchaseOrderReview"></div>
+      <div class="form-actions phase2-wizard-actions"><button class="btn btn-ghost" type="button" id="backPoProducts">Back</button><button class="btn btn-primary" type="submit" id="createPurchaseOrderButton">Create PO</button></div>
+    </section>
+
+    <section class="po-create-step po-create-success" id="poCreateStep4" hidden>
+      <div class="po-success-mark">✓</div>
+      <div><p class="eyebrow">Purchase Order Created</p><h2 id="createdPoRef">—</h2><p id="createdPoSummary">The Purchase Order was created successfully.</p></div>
+      <div class="po-success-details"><div><span>Supplier</span><strong id="createdPoSupplier">—</strong></div><div><span>Product Lines</span><strong id="createdPoProducts">0</strong></div></div>
+      <div class="form-actions po-success-actions"><a class="btn btn-secondary" id="viewCreatedPo" href="{{ url_for('procurement.purchase_orders') }}">View PO</a><a class="btn btn-primary" href="{{ url_for('procurement.pending_orders') }}">Go to Pending Orders</a><button class="btn btn-ghost" type="button" id="createAnotherPo">Create Another PO</button></div>
+    </section>
+    </fieldset>
+  </form>
+</section>
+{% endblock %}

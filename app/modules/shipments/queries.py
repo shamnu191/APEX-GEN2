@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+from sqlalchemy import exists, func, or_, select
+from sqlalchemy.orm import joinedload, selectinload
+
+from app.modules.items.models import Item
+from app.modules.procurement.models import PurchaseOrder, PurchaseOrderDispatch
+from app.modules.shipments.models import Shipment, ShipmentActivity, ShipmentLine
+
+
+def _with_relations(stmt):
+    return stmt.options(
+        joinedload(Shipment.purchase_order),
+        joinedload(Shipment.dispatch),
+        joinedload(Shipment.item),
+        selectinload(Shipment.lines).joinedload(ShipmentLine.item),
+        selectinload(Shipment.lines).joinedload(ShipmentLine.purchase_order),
+        selectinload(Shipment.activities).joinedload(ShipmentActivity.actor),
+    )
+
+
+def upcoming_shipments_statement(search: str = "", *, status: str = "", transport: str = ""):
+    stmt = select(Shipment).join(Shipment.dispatch).where(
+        Shipment.is_active.is_(True),
+        PurchaseOrderDispatch.is_active.is_(True),
+    )
+    q = (search or "").strip()
+    if q:
+        pattern = f"%{q}%"
+        identifier_prefix = q.casefold() + "%"
+        line_match = exists(
+            select(1).select_from(ShipmentLine)
+            .join(Item, Item.id == ShipmentLine.item_id)
+            .join(PurchaseOrder, PurchaseOrder.id == ShipmentLine.purchase_order_id)
+            .where(
+                ShipmentLine.shipment_id == Shipment.id,
+                or_(Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), Item.nupco_code.ilike(pattern), PurchaseOrder.po_ref.ilike(pattern)),
+            )
+        )
+        stmt = stmt.where(or_(
+            Shipment.shipment_ref.ilike(pattern), PurchaseOrderDispatch.dispatch_ref.ilike(pattern),
+            Shipment.transport_mode.ilike(pattern), Shipment.status.ilike(pattern), line_match,
+            func.lower(Shipment.bl_number).like(identifier_prefix),
+            func.lower(Shipment.container_number).like(identifier_prefix),
+        ))
+    if status:
+        stmt = stmt.where(Shipment.status == status)
+    if transport:
+        stmt = stmt.where(Shipment.transport_mode == transport)
+    return _with_relations(stmt).order_by(Shipment.created_at.desc(), Shipment.id.desc())
+
+
+def shipment_by_id_statement(shipment_id: int):
+    return _with_relations(select(Shipment).where(
+        Shipment.id == shipment_id,
+        Shipment.is_active.is_(True),
+    ).limit(1))
+
+
+def shipment_export_statement(search: str = "", *, status: str = "", transport: str = ""):
+    stmt = (
+        select(Shipment.shipment_ref, PurchaseOrder.po_ref, PurchaseOrderDispatch.dispatch_ref,
+               Shipment.bl_number, Shipment.container_number,
+               Item.item_code, Item.item_name, ShipmentLine.shipped_qty, Shipment.transport_mode,
+               Shipment.dispatch_date, Shipment.expected_arrival_date, Shipment.actual_port_arrival_date,
+               Shipment.actual_warehouse_arrival_date, Shipment.status)
+        .select_from(ShipmentLine)
+        .join(Shipment, Shipment.id == ShipmentLine.shipment_id)
+        .join(PurchaseOrder, PurchaseOrder.id == ShipmentLine.purchase_order_id)
+        .join(PurchaseOrderDispatch, PurchaseOrderDispatch.id == Shipment.dispatch_id)
+        .join(Item, Item.id == ShipmentLine.item_id)
+        .where(
+            Shipment.is_active.is_(True),
+            PurchaseOrderDispatch.is_active.is_(True),
+        )
+    )
+    q = (search or "").strip()
+    if q:
+        pattern=f"%{q}%"
+        identifier_prefix=q.casefold()+"%"
+        stmt=stmt.where(or_(Shipment.shipment_ref.ilike(pattern),PurchaseOrder.po_ref.ilike(pattern),
+            PurchaseOrderDispatch.dispatch_ref.ilike(pattern),Item.item_code.ilike(pattern),Item.item_name.ilike(pattern),
+            Item.nupco_code.ilike(pattern),Shipment.transport_mode.ilike(pattern),Shipment.status.ilike(pattern),
+            func.lower(Shipment.bl_number).like(identifier_prefix),func.lower(Shipment.container_number).like(identifier_prefix)))
+    if status: stmt=stmt.where(Shipment.status==status)
+    if transport: stmt=stmt.where(Shipment.transport_mode==transport)
+    return stmt.order_by(Shipment.created_at.desc(),Shipment.id.desc(),ShipmentLine.id.asc())
+

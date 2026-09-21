@@ -1,0 +1,1541 @@
+/* APEX Gen2 operational 3D warehouse — live rack/location selection with stock details only. */
+(() => {
+  'use strict';
+
+  const root = document.getElementById('warehouseMapApp');
+  if (!root) return;
+
+  const stage = document.getElementById('warehouse3dStage');
+  const loading = document.getElementById('warehouseMapLoading');
+  const fallback = document.getElementById('warehouseMapFallback');
+  const fallbackText = document.getElementById('warehouseMapFallbackText');
+  const hoverChip = document.getElementById('warehouseHoverChip');
+  const selectedCode = document.getElementById('warehouseSelectedCode');
+  const selectedStatus = document.getElementById('warehouseSelectedStatus');
+  const selectedLocation = document.getElementById('warehouseSelectedLocation');
+  const selectedRef = document.getElementById('warehouseSelectedRef');
+  const selectedQty = document.getElementById('warehouseSelectedQty');
+  const stockPanel = document.getElementById('warehouseStockPanel');
+  const stockRows = document.getElementById('warehouseStockRows');
+  const stockEmpty = document.getElementById('warehouseStockEmpty');
+  const stockSummary = document.getElementById('warehouseStockSummary');
+  const stockPagination = document.getElementById('warehouseStockPagination');
+  const stockPrev = document.getElementById('warehouseStockPrev');
+  const stockNext = document.getElementById('warehouseStockNext');
+  const stockPage = document.getElementById('warehouseStockPage');
+  const searchInput = document.getElementById('warehouseStockSearch');
+  const searchButton = document.getElementById('warehouseSearchButton');
+  const searchClear = document.getElementById('warehouseSearchClear');
+  const searchState = document.getElementById('warehouseSearchState');
+  const searchCount = document.getElementById('warehouseSearchCount');
+  const searchPosition = document.getElementById('warehouseSearchPosition');
+  const searchPrev = document.getElementById('warehouseSearchPrev');
+  const searchNext = document.getElementById('warehouseSearchNext');
+  const searchMessage = document.getElementById('warehouseSearchMessage');
+  const lightsToggle = document.querySelector('[data-warehouse-lights-toggle]');
+  const peopleToggle = document.querySelector('[data-warehouse-people-toggle]');
+  const WAREHOUSE_LIGHTS_SESSION_KEY = 'erpWarehouseLightsV1';
+  const WAREHOUSE_PEOPLE_SESSION_KEY = 'erpWarehousePeopleV1';
+  const readSessionToggle = (key, fallback = true) => {
+    try {
+      const value = window.sessionStorage.getItem(key);
+      return value == null ? fallback : value === '1';
+    } catch (_) {
+      return fallback;
+    }
+  };
+  const writeSessionToggle = (key, enabled) => {
+    try { window.sessionStorage.setItem(key, enabled ? '1' : '0'); } catch (_) {}
+  };
+  const layoutUrl = root.dataset.layoutUrl || '';
+  const searchUrl = root.dataset.searchUrl || '';
+  const stockUrlTemplate = root.dataset.stockUrlTemplate || '';
+  const withQuery = (url, params) => `${url}${url.includes('?') ? '&' : '?'}${params}`;
+
+  const escapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, ch => ({
+    '&':'&amp;', '<':'&lt;', '>':'&gt;', "'":'&#39;', '"':'&quot;'
+  }[ch]));
+  const qty = value => Number(value || 0).toLocaleString('en-US');
+
+  const fail = message => {
+    if (loading) loading.hidden = true;
+    if (fallbackText && message) fallbackText.textContent = message;
+    if (fallback) fallback.hidden = false;
+  };
+
+  const fetchJson = async url => {
+    const response = await fetch(url, {
+      credentials:'same-origin',
+      cache:'no-store',
+      headers:{Accept:'application/json'},
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.ok === false) throw new Error(data.message || 'Request failed.');
+    return data;
+  };
+
+  const hasWebGL = () => {
+    try {
+      const canvas = document.createElement('canvas');
+      return Boolean(window.WebGLRenderingContext && (canvas.getContext('webgl2') || canvas.getContext('webgl')));
+    } catch (_) {
+      return false;
+    }
+  };
+
+  if (!stage || !hasWebGL()) {
+    fail('WebGL is unavailable in this browser. The rest of the ERP remains fully operational.');
+    return;
+  }
+
+  Promise.all([import('three'), import('three/addons/controls/OrbitControls.js')])
+    .then(async ([THREE, controlsModule]) => {
+      let layout;
+      try {
+        layout = await fetchJson(layoutUrl);
+      } catch (error) {
+        console.error('Warehouse layout status could not be loaded:', error);
+        fail('Unable to load active warehouse locations from Location Master. The rest of the ERP is unaffected.');
+        return;
+      }
+      if (!layout?.positions?.length || !layout?.geometry?.row_pairs?.length) {
+        fail('No active level-aware MW Locations are available. Activate/create Rack + Level records in Location Master first.');
+        return;
+      }
+      initWarehouse(THREE, controlsModule.OrbitControls, layout);
+    })
+    .catch(error => {
+      console.error('3D Warehouse Map failed to load:', error);
+      fail('Unable to load the 3D rendering library. Check network access for this page and try again. The rest of the ERP is unaffected.');
+    });
+
+  function initWarehouse(THREE, OrbitControls, initialLayout) {
+    const geometry = initialLayout.geometry;
+    const visualLayout = initialLayout.visual_layout || {objects:[], floor_width:null, floor_depth:null};
+    const config = Object.freeze({
+      levelsByRack: geometry.levels_by_rack || {},
+      levelCodes: geometry.level_codes || [],
+    });
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xe7edf4);
+    scene.fog = new THREE.Fog(0xe7edf4, 82, 190);
+    const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 300);
+
+    const rackDepth = 1.75;
+    const warehouse = {
+      // MW physical footprint comes from the authoritative sketch-based visual
+      // layout. Rack/Bay existence remains dynamic from Location Master, but the
+      // old symmetrical row footprint no longer influences world dimensions.
+      width: Math.max(9.5, Number(visualLayout.floor_width || 40)),
+      depth: Math.max(12, Number(visualLayout.floor_depth || 70)),
+      rackHeight: Math.max(7.5, Math.max(1, config.levelCodes.length) * 1.45 + 1.35),
+      bayDepth: 4.15,
+      rackDepth,
+    };
+
+    let renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({antialias:true, alpha:false, powerPreference:'high-performance'});
+    } catch (error) {
+      console.error(error);
+      fail('WebGL could not initialize on this device. The rest of the ERP is unaffected.');
+      return;
+    }
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.65));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.04;
+    // Soft shadows are intentionally limited to structural uprights/cartons so
+    // the scene gains depth without turning every shelf into an expensive caster.
+    const allowSoftShadows = !window.matchMedia('(max-width: 820px)').matches && (navigator.hardwareConcurrency || 4) >= 4;
+    renderer.shadowMap.enabled = allowSoftShadows;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    stage.prepend(renderer.domElement);
+    renderer.domElement.style.cursor = 'grab';
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = .075;
+    controls.enablePan = true;
+    controls.screenSpacePanning = false;
+    controls.minDistance = 4.5;
+    controls.maxDistance = Math.max(110, warehouse.depth * 2.2);
+    controls.minPolarAngle = .05;
+    controls.maxPolarAngle = Math.PI / 2 - .035;
+
+    const hemisphereLight = new THREE.HemisphereLight(0xffffff, 0x8e9aa8, 1.55);
+    scene.add(hemisphereLight);
+    const ambientLight = new THREE.AmbientLight(0xffffff, .28);
+    scene.add(ambientLight);
+    const key = new THREE.DirectionalLight(0xfffbf2, 2.55);
+    key.position.set(-28, 42, -32);
+    key.castShadow = allowSoftShadows;
+    key.shadow.mapSize.set(1024, 1024);
+    const shadowSpan = Math.max(22, Math.max(warehouse.width, warehouse.depth) * .72);
+    key.shadow.camera.left = -shadowSpan;
+    key.shadow.camera.right = shadowSpan;
+    key.shadow.camera.top = shadowSpan;
+    key.shadow.camera.bottom = -shadowSpan;
+    key.shadow.camera.near = 2;
+    key.shadow.camera.far = 180;
+    key.shadow.bias = -.00045;
+    scene.add(key);
+    const fill = new THREE.DirectionalLight(0xdde9ff, 1.18);
+    fill.position.set(30, 24, 34);
+    scene.add(fill);
+    const backLight = new THREE.DirectionalLight(0xffead6, .52);
+    backLight.position.set(-18, 16, 40);
+    scene.add(backLight);
+
+    // Warehouse lighting is visual-only UI state.  Main lights fade between the
+    // existing bright scene and a dark-but-navigable safety level.  No per-rack
+    // PointLights are created.
+    const ceilingLightGroup = new THREE.Group();
+    ceilingLightGroup.name = 'WarehouseCeilingLightStrips';
+    const ceilingStripGeometry = new THREE.BoxGeometry(Math.max(3, Math.min(warehouse.width * .62, 22)), .045, .16);
+    const ceilingStripMaterial = new THREE.MeshBasicMaterial({color:0xfff4d0, transparent:true, opacity:.92, depthWrite:false});
+    const ceilingStripCount = Math.max(3, Math.min(8, Math.round(warehouse.depth / 7.5)));
+    for (let index = 0; index < ceilingStripCount; index += 1) {
+      const strip = new THREE.Mesh(ceilingStripGeometry, ceilingStripMaterial);
+      const ratio = ceilingStripCount === 1 ? .5 : index / (ceilingStripCount - 1);
+      strip.position.set(0, warehouse.rackHeight + 2.15, -warehouse.depth * .37 + ratio * warehouse.depth * .74);
+      strip.userData.decorativeCeilingLight = true;
+      ceilingLightGroup.add(strip);
+    }
+    scene.add(ceilingLightGroup);
+
+    const lightingState = {
+      enabled:readSessionToggle(WAREHOUSE_LIGHTS_SESSION_KEY, true),
+      blend:1,
+      startBlend:1,
+      targetBlend:1,
+      started:performance.now(),
+      duration:520,
+    };
+    lightingState.blend = lightingState.enabled ? 1 : 0;
+    lightingState.startBlend = lightingState.blend;
+    lightingState.targetBlend = lightingState.blend;
+    const lightSceneOn = new THREE.Color(0xe7edf4);
+    const lightSceneOff = new THREE.Color(0x354252);
+    const fixtureOn = new THREE.Color(0xfff4d0);
+    const fixtureOff = new THREE.Color(0x56616e);
+    const workingColor = new THREE.Color();
+    const easeLighting = t => t * t * (3 - 2 * t);
+    const syncLightsToggle = () => {
+      if (!lightsToggle) return;
+      lightsToggle.classList.toggle('is-active', lightingState.enabled);
+      lightsToggle.classList.toggle('is-off', !lightingState.enabled);
+      lightsToggle.setAttribute('aria-pressed', lightingState.enabled ? 'true' : 'false');
+      const label = lightsToggle.querySelector('[data-toggle-label]');
+      if (label) label.textContent = `Lights ${lightingState.enabled ? 'ON' : 'OFF'}`;
+    };
+    const applyLightingBlend = blend => {
+      const value = THREE.MathUtils.clamp(blend, 0, 1);
+      hemisphereLight.intensity = THREE.MathUtils.lerp(.30, 1.55, value);
+      ambientLight.intensity = THREE.MathUtils.lerp(.10, .28, value);
+      key.intensity = THREE.MathUtils.lerp(.34, 2.55, value);
+      fill.intensity = THREE.MathUtils.lerp(.08, 1.18, value);
+      backLight.intensity = THREE.MathUtils.lerp(.04, .52, value);
+      renderer.toneMappingExposure = THREE.MathUtils.lerp(.70, 1.04, value);
+      workingColor.copy(lightSceneOff).lerp(lightSceneOn, value);
+      scene.background.copy(workingColor);
+      if (scene.fog?.color) scene.fog.color.copy(workingColor);
+      ceilingStripMaterial.color.copy(fixtureOff).lerp(fixtureOn, value);
+      ceilingStripMaterial.opacity = THREE.MathUtils.lerp(.16, .92, value);
+    };
+    const updateWarehouseLighting = now => {
+      if (lightingState.blend === lightingState.targetBlend) return;
+      const progress = Math.min(1, Math.max(0, (now - lightingState.started) / lightingState.duration));
+      lightingState.blend = THREE.MathUtils.lerp(lightingState.startBlend, lightingState.targetBlend, easeLighting(progress));
+      if (progress >= 1) lightingState.blend = lightingState.targetBlend;
+      applyLightingBlend(lightingState.blend);
+    };
+    const setWarehouseLights = (enabled, {immediate = false} = {}) => {
+      const now = performance.now();
+      updateWarehouseLighting(now);
+      lightingState.enabled = Boolean(enabled);
+      lightingState.startBlend = lightingState.blend;
+      lightingState.targetBlend = lightingState.enabled ? 1 : 0;
+      lightingState.started = now;
+      writeSessionToggle(WAREHOUSE_LIGHTS_SESSION_KEY, lightingState.enabled);
+      syncLightsToggle();
+      if (immediate) {
+        lightingState.blend = lightingState.targetBlend;
+        lightingState.startBlend = lightingState.targetBlend;
+        applyLightingBlend(lightingState.blend);
+      }
+    };
+    setWarehouseLights(lightingState.enabled, {immediate:true});
+    lightsToggle?.addEventListener('click', () => setWarehouseLights(!lightingState.enabled));
+
+    const rackGroup = new THREE.Group();
+    rackGroup.name = 'WarehouseRacks';
+    scene.add(rackGroup);
+    const cartonGroup = new THREE.Group();
+    cartonGroup.name = 'SymbolicStockCartons';
+    scene.add(cartonGroup);
+
+    // Core warehouse scene materials. These belong to the rack/floor renderer,
+    // not to the removed product-photo/carton-opening preview. They were
+    // accidentally deleted with that preview cleanup, causing initWarehouse()
+    // to throw before the first rack could be created.
+    const blue = new THREE.MeshStandardMaterial({color:0x204b87, roughness:.48, metalness:.28});
+    const orange = new THREE.MeshStandardMaterial({color:0xe47d22, roughness:.46, metalness:.12});
+    const shelfMaterial = new THREE.MeshStandardMaterial({color:0xbfc9d3, roughness:.68, metalness:.22});
+    const floorMaterial = new THREE.MeshStandardMaterial({color:0xdfe5ea, roughness:.72, metalness:.03});
+    const levelMaterial = new THREE.MeshBasicMaterial({color:0x94a3b8, transparent:true, opacity:.045, depthWrite:false});
+    const hoverMaterial = new THREE.MeshBasicMaterial({color:0x536dfe, transparent:true, opacity:.14, depthWrite:false});
+    const cartonMaterial = new THREE.MeshStandardMaterial({color:0xb88958, roughness:.9, metalness:0});
+
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(warehouse.width, warehouse.depth), floorMaterial);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -.055;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    const floorGridSize = Math.max(warehouse.width, warehouse.depth);
+    const floorGrid = new THREE.GridHelper(floorGridSize, Math.min(72, Math.max(18, Math.round(floorGridSize / 1.5))), 0xb9c4cf, 0xcdd6df);
+    floorGrid.scale.set(warehouse.width / floorGridSize, 1, warehouse.depth / floorGridSize);
+    floorGrid.position.y = -.035;
+    floorGrid.material.transparent = true;
+    floorGrid.material.opacity = .22;
+    floorGrid.material.depthWrite = false;
+    scene.add(floorGrid);
+
+    const structureGroup = new THREE.Group();
+    structureGroup.name = 'PublishedWarehouseStructures';
+    scene.add(structureGroup);
+    const shell = addPublishedStructures(THREE, structureGroup, visualLayout, warehouse);
+
+    const levelStep = warehouse.rackHeight / (Math.max(1, config.levelCodes.length) + .8);
+    const shared = {
+      upright:new THREE.BoxGeometry(.17, warehouse.rackHeight, .17),
+      uprightFoot:new THREE.BoxGeometry(.36, .08, .34),
+      beam:new THREE.BoxGeometry(.18, .18, warehouse.bayDepth - .10),
+      shelf:new THREE.BoxGeometry(.96, .085, warehouse.bayDepth - .18),
+      shelfLip:new THREE.BoxGeometry(.11, .22, warehouse.bayDepth - .14),
+      crossTie:new THREE.BoxGeometry(warehouse.rackDepth + .28, .10, .10),
+      levelHit:new THREE.BoxGeometry(1.03, Math.max(.44, levelStep * .50), warehouse.bayDepth - .20),
+      carton:new THREE.BoxGeometry(.54, .46, .70),
+    };
+
+    const clickableLevels = [];
+    const adaptiveLabels = [];
+    const byCode = new Map();
+
+    buildVisualRackLayout(
+      THREE, rackGroup, visualLayout, warehouse, config, shared,
+      blue, orange, shelfMaterial, levelMaterial, clickableLevels, adaptiveLabels, byCode
+    );
+    addOrientationSprites(THREE, scene, warehouse);
+
+    const selectionOutline = new THREE.LineSegments(
+      new THREE.EdgesGeometry(shared.levelHit),
+      new THREE.LineBasicMaterial({color:0x3155d6, transparent:true, opacity:1})
+    );
+    selectionOutline.visible = false;
+    selectionOutline.renderOrder = 6;
+    rackGroup.add(selectionOutline);
+
+    const layoutByCode = new Map((initialLayout.positions || []).map(row => [row.position_code, row]));
+    byCode.forEach((mesh, code) => {
+      const row = layoutByCode.get(code);
+      if (!row) {
+        mesh.visible = false;
+        return;
+      }
+      Object.assign(mesh.userData, {
+        active:true,
+        locationId:row.location_id,
+        locationRef:row.location_ref,
+        locationLabel:row.location_label,
+        hasStock:Boolean(row.has_stock),
+      });
+      mesh.material = levelMaterial;
+    });
+
+    rackGroup.updateMatrixWorld(true);
+    syncSymbolicCartons(THREE, cartonGroup, byCode, shared.carton, cartonMaterial);
+
+    const contentBounds = new THREE.Box3().setFromObject(rackGroup);
+    if (structureGroup.children.length) contentBounds.union(new THREE.Box3().setFromObject(structureGroup));
+    contentBounds.union(new THREE.Box3().setFromObject(floor));
+    if (contentBounds.isEmpty()) {
+      fail('No active rack/level geometry could be created from Location Master.');
+      return;
+    }
+    contentBounds.expandByVector(new THREE.Vector3(1.5, 1.2, 1.5));
+    const contentCenter = contentBounds.getCenter(new THREE.Vector3());
+    const contentSize = contentBounds.getSize(new THREE.Vector3());
+
+    // Decorative workers are intentionally independent of ERP employee/stock data.
+    // One low-poly prototype is cloned twice and all movement runs inside the map's
+    // existing render loop on a small safe-waypoint graph derived from visual geometry.
+    const workerSystem = createAmbientWorkerSystem(THREE, scene, visualLayout, warehouse, {
+      enabled:readSessionToggle(WAREHOUSE_PEOPLE_SESSION_KEY, true),
+      defaultCount:2,
+      maxCount:3,
+      castShadows:allowSoftShadows,
+    });
+    const syncPeopleToggle = () => {
+      if (!peopleToggle) return;
+      peopleToggle.classList.toggle('is-active', workerSystem.enabled);
+      peopleToggle.classList.toggle('is-off', !workerSystem.enabled);
+      peopleToggle.setAttribute('aria-pressed', workerSystem.enabled ? 'true' : 'false');
+      const label = peopleToggle.querySelector('[data-toggle-label]');
+      if (label) label.textContent = `People ${workerSystem.enabled ? 'ON' : 'OFF'}`;
+    };
+    const setWarehousePeople = enabled => {
+      workerSystem.setEnabled(Boolean(enabled));
+      writeSessionToggle(WAREHOUSE_PEOPLE_SESSION_KEY, workerSystem.enabled);
+      syncPeopleToggle();
+    };
+    syncPeopleToggle();
+    peopleToggle?.addEventListener('click', () => setWarehousePeople(!workerSystem.enabled));
+
+    // One reusable high-priority label is used for the selected shelf.
+    // Its texture changes only when selection changes; no label DOM/sprite churn occurs per frame.
+    const selectedFocusLabel = makeTextSprite(THREE, 'SELECTED', {
+      fontSize:52,
+      background:'rgba(37,74,145,.97)',
+      foreground:'#ffffff',
+      padding:17,
+    });
+    selectedFocusLabel.visible = false;
+    selectedFocusLabel.renderOrder = 30;
+    selectedFocusLabel.material.depthTest = false;
+    rackGroup.add(selectedFocusLabel);
+
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let hovered = null;
+    let selected = null;
+    let pointerDown = null;
+    let cameraTween = null;
+    let selectedStockPage = 1;
+    let searchResults = [];
+    let searchIndex = -1;
+    let searchBusy = false;
+    let focusLabelMode = false;
+    let activePreviewQuery = '';
+    let stockRequestVersion = 0;
+
+    const wallState = {
+      mode:'fixed',
+      fixedHidden:'front',
+      currentHidden:'front',
+      pendingHidden:'front',
+      pendingSince:0,
+      top:false,
+    };
+    let pageDisposed = false;
+    let animationFrameId = 0;
+    let lastFrameAt = performance.now();
+
+    const resize = () => {
+      const width = Math.max(1, stage.clientWidth);
+      const height = Math.max(1, stage.clientHeight);
+      renderer.setSize(width, height, false);
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(stage);
+    resize();
+
+    const horizontalFov = () => 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * Math.max(.2, camera.aspect));
+    const fitDistance = (spanHorizontal, spanVertical, margin = 1.10) => {
+      const v = THREE.MathUtils.degToRad(camera.fov);
+      const h = horizontalFov();
+      return Math.max(
+        (Math.max(.1, spanVertical) / 2) / Math.tan(v / 2),
+        (Math.max(.1, spanHorizontal) / 2) / Math.tan(h / 2),
+      ) * margin;
+    };
+
+    const getPreset = name => {
+      const center = contentCenter.clone();
+      const size = contentSize.clone();
+      if (name === 'top') {
+        const distance = fitDistance(warehouse.width + 1.2, warehouse.depth + 1.2, 1.04);
+        return {
+          position:new THREE.Vector3(center.x, Math.max(center.y + distance, warehouse.rackHeight + 8), center.z + .01),
+          target:new THREE.Vector3(center.x, 0, center.z),
+          wall:{top:true, hidden:null},
+        };
+      }
+      if (name === 'entrance' || name === 'back') {
+        const distance = fitDistance(size.x + 5, size.y + 3, 1.08) + size.z / 2;
+        // The MW floor-plan uses increasing world X for physical LEFT → RIGHT.
+        // A camera looking toward +Z reverses that horizontal reading on screen.
+        // Approach the warehouse from +Z for the Entrance preset so the SAME
+        // current geometry reads LEFT → RIGHT without mirroring/moving racks.
+        // Back remains the exact complementary view from the opposite side.
+        const sign = name === 'entrance' ? 1 : -1;
+        return {
+          position:new THREE.Vector3(center.x, center.y + Math.max(2.5, size.y * .25), center.z + sign * distance),
+          target:new THREE.Vector3(center.x, center.y * .82, center.z),
+          wall:{top:false, hidden:name === 'entrance' ? 'back' : 'front'},
+        };
+      }
+      if (name === 'left' || name === 'right') {
+        const distance = fitDistance(size.z + 5, size.y + 3, 1.08) + size.x / 2;
+        const sign = name === 'left' ? -1 : 1;
+        return {
+          position:new THREE.Vector3(center.x + sign * distance, center.y + Math.max(2.8, size.y * .28), center.z),
+          target:new THREE.Vector3(center.x, center.y * .82, center.z),
+          wall:{top:false, hidden:name},
+        };
+      }
+      const projectedHorizontal = (size.x + size.z) * .72;
+      const projectedVertical = size.y + Math.min(size.z * .36, 18);
+      const distance = fitDistance(projectedHorizontal, projectedVertical, 1.02) + Math.min(size.x, size.z) * .18;
+      // View from the back-right so world -X (Office / A-B / C-D start) is
+      // visually on the LEFT and the warehouse reads naturally LEFT → RIGHT.
+      const direction = new THREE.Vector3(1, .72, 1).normalize();
+      return {
+        position:center.clone().add(direction.multiplyScalar(distance)),
+        target:new THREE.Vector3(center.x, Math.max(1.5, center.y * .78), center.z),
+        wall:{top:false, hidden:'back'},
+      };
+    };
+
+    const activateViewButton = name => {
+      document.querySelectorAll('[data-camera-view]').forEach(button => {
+        button.classList.toggle('is-active', Boolean(name) && button.dataset.cameraView === name);
+      });
+    };
+
+    const setWallPolicy = (hidden, top = false, mode = 'fixed') => {
+      wallState.mode = mode;
+      wallState.fixedHidden = hidden || null;
+      wallState.top = Boolean(top);
+      if (mode === 'fixed') wallState.currentHidden = hidden || null;
+    };
+
+    const setSearchNavBusy = busy => {
+      searchBusy = Boolean(busy);
+      if (searchPrev) searchPrev.disabled = searchBusy || searchIndex <= 0;
+      if (searchNext) searchNext.disabled = searchBusy || searchIndex < 0 || searchIndex >= searchResults.length - 1;
+    };
+
+    const startCameraTween = (toPosition, toTarget, options = {}) => {
+      cameraTween = {
+        started:performance.now(),
+        duration:options.duration || 620,
+        fromPosition:camera.position.clone(),
+        fromTarget:controls.target.clone(),
+        toPosition:toPosition.clone(),
+        toTarget:toTarget.clone(),
+        onDone:typeof options.onDone === 'function' ? options.onDone : null,
+      };
+      if (options.wall) setWallPolicy(options.wall.hidden, options.wall.top, 'fixed');
+      if (options.searchTransition) setSearchNavBusy(true);
+    };
+
+    const animateCameraTo = name => {
+      const view = getPreset(name);
+      if (!view) return;
+      // Preset navigation leaves close shelf-label focus mode. Selection data may remain,
+      // but overview/preset views return to distance-based rack label LOD.
+      focusLabelMode = false;
+      selectedFocusLabel.visible = false;
+      startCameraTween(view.position, view.target, {wall:view.wall});
+      activateViewButton(name);
+    };
+
+    const setCameraInstant = name => {
+      const view = getPreset(name);
+      camera.position.copy(view.position);
+      controls.target.copy(view.target);
+      setWallPolicy(view.wall.hidden, view.wall.top, 'fixed');
+      activateViewButton(name);
+      controls.update();
+    };
+
+    setCameraInstant('overview');
+
+    document.querySelectorAll('[data-camera-view]').forEach(button => {
+      button.addEventListener('click', () => animateCameraTo(button.dataset.cameraView));
+    });
+    document.querySelector('[data-camera-reset]')?.addEventListener('click', () => {
+      clearSearchState({clearInput:true, clearSelection:true});
+      animateCameraTo('overview');
+    });
+
+    controls.addEventListener('start', () => {
+      cameraTween = null;
+      setSearchNavBusy(false);
+      setWallPolicy(null, false, 'dynamic');
+      activateViewButton(null);
+    });
+
+    const setStatusPill = (text, kind) => {
+      if (!selectedStatus) return;
+      selectedStatus.textContent = text;
+      selectedStatus.className = `warehouse-phase-pill is-${kind}`;
+    };
+
+    const clearStockPanel = () => {
+      if (stockRows) stockRows.innerHTML = '';
+      if (stockPanel) stockPanel.hidden = true;
+      if (stockEmpty) stockEmpty.hidden = true;
+      if (stockPagination) stockPagination.hidden = true;
+    };
+
+    const clearSelection = () => {
+      selected = null;
+      focusLabelMode = false;
+      selectionOutline.visible = false;
+      selectedFocusLabel.visible = false;
+      selectedStockPage = 1;
+      activePreviewQuery = '';
+      if (selectedCode) selectedCode.textContent = '—';
+      if (selectedLocation) selectedLocation.textContent = '—';
+      if (selectedRef) selectedRef.textContent = '—';
+      if (selectedQty) selectedQty.textContent = '—';
+      setStatusPill('No selection', 'empty');
+      clearStockPanel();
+    };
+
+    const renderStock = async (page, options = {}) => {
+      if (!selected?.userData.locationId) return;
+      selectedStockPage = page;
+      const requestedLocationId = Number(selected.userData.locationId);
+      const requestVersion = ++stockRequestVersion;
+      const url = stockUrlTemplate.replace('__LOCATION_ID__', encodeURIComponent(requestedLocationId));
+      const previewQuery = String(options.previewQuery ?? activePreviewQuery ?? '').trim();
+      const query = new URLSearchParams({page:String(page)});
+      if (previewQuery) query.set('preview_q', previewQuery);
+      try {
+        const data = await fetchJson(withQuery(url, query.toString()));
+        if (requestVersion !== stockRequestVersion || !selected || Number(selected.userData.locationId) !== requestedLocationId) return;
+        if (stockPanel) stockPanel.hidden = false;
+        if (selectedQty) selectedQty.textContent = data.status === 'STOCK_EXISTS' ? `${qty(data.total_qty)} pcs` : 'Empty';
+        if (stockSummary) stockSummary.textContent = `${data.total_rows} row${Number(data.total_rows) === 1 ? '' : 's'} · ${qty(data.total_qty)} pcs`;
+        if (stockRows) {
+          stockRows.innerHTML = '';
+          (data.rows || []).forEach(row => {
+            const tr = document.createElement('tr');
+            tr.innerHTML = `<td><strong>${escapeHtml(row.item_name || row.item_code)}</strong><small>${escapeHtml(row.item_code || '')}${row.nupco_code ? ` · NUPCO ${escapeHtml(row.nupco_code)}` : ''}</small></td><td class="mono">${escapeHtml(row.batch || '—')}</td><td class="numeric-cell">${qty(row.remaining_qty)}</td><td>${escapeHtml(row.mfg_date || '—')}</td><td>${escapeHtml(row.exp_date || '—')}</td>`;
+            stockRows.append(tr);
+          });
+        }
+        if (stockEmpty) stockEmpty.hidden = Boolean(data.rows?.length);
+        if (stockPagination) {
+          stockPagination.hidden = Number(data.pages) <= 1;
+          if (stockPage) stockPage.textContent = `Page ${data.page} of ${data.pages}`;
+          if (stockPrev) stockPrev.disabled = data.page <= 1;
+          if (stockNext) stockNext.disabled = data.page >= data.pages;
+        }
+        setStatusPill(data.status === 'STOCK_EXISTS' ? 'Stock Present' : 'Empty', data.status === 'STOCK_EXISTS' ? 'stock' : 'empty');
+      } catch (error) {
+        if (requestVersion !== stockRequestVersion) return;
+        console.error('Warehouse live Inventory detail failed:', error);
+          if (stockPanel) stockPanel.hidden = false;
+        if (stockEmpty) {
+          stockEmpty.hidden = false;
+          stockEmpty.textContent = 'Unable to load live Inventory details.';
+        }
+      }
+    };
+
+    const placeSelectionOutline = mesh => {
+      if (selectionOutline.userData.sourceGeometry !== mesh.geometry.uuid) {
+        selectionOutline.geometry.dispose();
+        selectionOutline.geometry = new THREE.EdgesGeometry(mesh.geometry);
+        selectionOutline.userData.sourceGeometry = mesh.geometry.uuid;
+      }
+      mesh.getWorldPosition(selectionOutline.position);
+      mesh.getWorldQuaternion(selectionOutline.quaternion);
+      mesh.getWorldScale(selectionOutline.scale);
+      selectionOutline.visible = true;
+    };
+
+    const selectMesh = (mesh, options = {}) => {
+      if (!mesh?.userData?.active || !mesh.userData.locationId) return;
+      selected = mesh;
+      activePreviewQuery = String(options.previewQuery || '').trim();
+      selectedStockPage = 1;
+      placeSelectionOutline(mesh);
+      const focusText = `${mesh.userData.rackCode || ''} — ${mesh.userData.levelCode || ''}`.trim();
+      updateTextSprite(THREE, selectedFocusLabel, focusText, {
+        fontSize:52,
+        background:'rgba(37,74,145,.97)',
+        foreground:'#ffffff',
+        padding:17,
+      });
+      const focusAnchor = new THREE.Vector3();
+      mesh.getWorldPosition(focusAnchor);
+      const focusQuat = new THREE.Quaternion();
+      mesh.getWorldQuaternion(focusQuat);
+      const focusNormal = new THREE.Vector3(mesh.userData.faceSide || 1, 0, 0).applyQuaternion(focusQuat).normalize();
+      selectedFocusLabel.position.copy(focusAnchor)
+        .add(focusNormal.multiplyScalar(1.48))
+        .add(new THREE.Vector3(0, Math.max(.62, levelStep * .40), 0));
+      if (selectedCode) selectedCode.textContent = mesh.userData.positionCode;
+      if (selectedLocation) selectedLocation.textContent = mesh.userData.locationLabel || '—';
+      if (selectedRef) selectedRef.textContent = mesh.userData.locationRef || '—';
+      if (selectedQty) selectedQty.textContent = mesh.userData.hasStock ? 'Loading…' : 'Empty';
+      setStatusPill(mesh.userData.hasStock ? 'Stock Present' : 'Empty', mesh.userData.hasStock ? 'stock' : 'empty');
+      renderStock(1, {previewQuery:activePreviewQuery});
+    };
+
+    const wallSideFromPosition = position => {
+      const offset = position.clone().sub(contentCenter);
+      const horizontal = Math.hypot(offset.x, offset.z);
+      if (offset.y > Math.max(warehouse.rackHeight * 1.4, horizontal * 1.15)) return null;
+      if (Math.abs(offset.z) >= Math.abs(offset.x)) return offset.z < 0 ? 'front' : 'back';
+      return offset.x < 0 ? 'left' : 'right';
+    };
+
+    const focusCameraOnMesh = (mesh, options = {}) => {
+      if (!mesh) return;
+      focusLabelMode = true;
+      const target = new THREE.Vector3();
+      mesh.getWorldPosition(target);
+      const faceNormal = new THREE.Vector3(mesh.userData.faceSide || 1, 0, 0);
+      const worldQuat = new THREE.Quaternion();
+      mesh.getWorldQuaternion(worldQuat);
+      faceNormal.applyQuaternion(worldQuat).normalize();
+      // Keep a slight longitudinal angle so the user retains rack/aisle context
+      // while the exact shelf remains centered and readable.
+      const currentZSign = camera.position.z >= target.z ? 1 : -1;
+      const focusDistance = THREE.MathUtils.clamp(fitDistance(5.3, 3.25, 1.03), 6.1, 9.2);
+      const cameraPosition = target.clone()
+        .add(faceNormal.multiplyScalar(focusDistance))
+        .add(new THREE.Vector3(0, THREE.MathUtils.clamp(levelStep * 1.45, 2.0, 3.25), currentZSign * 1.55));
+      const hiddenWall = wallSideFromPosition(cameraPosition);
+      const fromSearch = options.source === 'search';
+      startCameraTween(cameraPosition, target.clone(), {
+        duration:options.duration || 560,
+        wall:{hidden:hiddenWall, top:false},
+        searchTransition:fromSearch,
+        onDone:fromSearch ? () => setSearchNavBusy(false) : null,
+      });
+      activateViewButton(null);
+    };
+
+    const updatePointer = event => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+    };
+
+    renderer.domElement.addEventListener('pointerdown', event => {
+      pointerDown = {x:event.clientX, y:event.clientY};
+    });
+    renderer.domElement.addEventListener('pointermove', event => {
+      updatePointer(event);
+      raycaster.setFromCamera(pointer, camera);
+      const hit = raycaster.intersectObjects(clickableLevels, false)[0]?.object || null;
+      renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
+      if (hovered && hovered !== selected) hovered.material = levelMaterial;
+      hovered = hit;
+      if (hit && hit !== selected) hit.material = hoverMaterial;
+      if (hoverChip) {
+        hoverChip.hidden = !hit;
+        if (hit) {
+          hoverChip.textContent = `${hit.userData.positionCode} · Click to focus`;
+          hoverChip.style.left = `${event.offsetX}px`;
+          hoverChip.style.top = `${event.offsetY}px`;
+        }
+      }
+    });
+    renderer.domElement.addEventListener('pointerleave', () => {
+      if (hovered && hovered !== selected) hovered.material = levelMaterial;
+      hovered = null;
+      renderer.domElement.style.cursor = 'grab';
+      if (hoverChip) hoverChip.hidden = true;
+    });
+    renderer.domElement.addEventListener('click', event => {
+      if (pointerDown && Math.hypot(event.clientX - pointerDown.x, event.clientY - pointerDown.y) > 5) return;
+      updatePointer(event);
+      raycaster.setFromCamera(pointer, camera);
+      const hit = raycaster.intersectObjects(clickableLevels, false)[0];
+      if (!hit) return;
+      if (searchResults.length) clearSearchState({clearInput:false, clearSelection:false});
+      selectMesh(hit.object, {previewQuery:''});
+      // Manual click uses the exact same safe focus path as search navigation.
+      focusCameraOnMesh(hit.object, {source:'click'});
+    });
+
+    stockPrev?.addEventListener('click', () => {
+      if (selectedStockPage > 1) renderStock(selectedStockPage - 1, {previewQuery:activePreviewQuery});
+    });
+    stockNext?.addEventListener('click', () => renderStock(selectedStockPage + 1, {previewQuery:activePreviewQuery}));
+
+    window.addEventListener('pagehide', () => {
+      pageDisposed = true;
+      if (animationFrameId) cancelAnimationFrame(animationFrameId);
+      workerSystem.dispose();
+      ceilingLightGroup.removeFromParent();
+      ceilingStripGeometry.dispose?.();
+      ceilingStripMaterial.dispose?.();
+      observer.disconnect();
+      controls.dispose?.();
+      renderer.dispose?.();
+    }, {once:true});
+
+    const renderSearchState = () => {
+      if (!searchState) return;
+      const hasResults = searchResults.length > 0;
+      searchState.hidden = !hasResults;
+      if (!hasResults) return;
+      if (searchCount) searchCount.textContent = `${searchResults.length} Location${searchResults.length === 1 ? '' : 's'} Found`;
+      if (searchPosition) {
+        const current = searchResults[searchIndex];
+        searchPosition.textContent = `Result ${searchIndex + 1} of ${searchResults.length}${current ? ` · ${current.location_label}` : ''}`;
+      }
+      setSearchNavBusy(searchBusy);
+    };
+
+    const showSearchMessage = (message, kind = '') => {
+      if (!searchMessage) return;
+      searchMessage.hidden = !message;
+      searchMessage.textContent = message || '';
+      searchMessage.className = `warehouse-search-message${kind ? ` is-${kind}` : ''}`;
+    };
+
+    const focusSearchResult = index => {
+      if (!searchResults.length) return;
+      searchIndex = Math.max(0, Math.min(index, searchResults.length - 1));
+      const result = searchResults[searchIndex];
+      renderSearchState();
+      const mesh = byCode.get(result.position_code);
+      if (!mesh || !mesh.visible) {
+        console.warn('Active ERP location found but 3D object is unavailable.', result);
+        showSearchMessage('Active ERP location found but 3D object is unavailable.', 'warning');
+        setSearchNavBusy(false);
+        return;
+      }
+      showSearchMessage('');
+      selectMesh(mesh, {previewQuery:String(searchInput?.value || '').trim()});
+      focusCameraOnMesh(mesh, {source:'search'});
+    };
+
+    const runSearch = async () => {
+      const query = String(searchInput?.value || '').trim();
+      if (!query) {
+        clearSearchState({clearInput:false, clearSelection:false});
+        showSearchMessage('Enter an Item Code, NUPCO, Item Name or Batch.', 'info');
+        return;
+      }
+      if (searchButton) searchButton.disabled = true;
+      showSearchMessage('Searching current active warehouse Inventory…', 'info');
+      try {
+        const data = await fetchJson(withQuery(searchUrl, `q=${encodeURIComponent(query)}`));
+        searchResults = Array.isArray(data.results) ? data.results : [];
+        searchIndex = searchResults.length ? 0 : -1;
+        if (!searchResults.length) {
+          if (searchState) searchState.hidden = true;
+          showSearchMessage(`No current active warehouse inventory found for "${query}".`, 'empty');
+          return;
+        }
+        showSearchMessage(data.truncated ? `Showing the first ${data.limit} active Location matches.` : '');
+        renderSearchState();
+        focusSearchResult(0);
+      } catch (error) {
+        console.error('Warehouse stock search failed:', error);
+        searchResults = [];
+        searchIndex = -1;
+        if (searchState) searchState.hidden = true;
+        showSearchMessage('Unable to search live Inventory right now.', 'error');
+      } finally {
+        if (searchButton) searchButton.disabled = false;
+      }
+    };
+
+    function clearSearchState(options = {}) {
+      searchResults = [];
+      searchIndex = -1;
+      searchBusy = false;
+      if (options.clearInput && searchInput) searchInput.value = '';
+      if (searchState) searchState.hidden = true;
+      showSearchMessage('');
+      setSearchNavBusy(false);
+      if (options.clearSelection) clearSelection();
+    }
+
+    searchButton?.addEventListener('click', runSearch);
+    searchInput?.addEventListener('keydown', event => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        runSearch();
+      }
+    });
+    searchClear?.addEventListener('click', () => clearSearchState({clearInput:true, clearSelection:true}));
+    searchPrev?.addEventListener('click', () => {
+      if (!searchBusy && searchIndex > 0) focusSearchResult(searchIndex - 1);
+    });
+    searchNext?.addEventListener('click', () => {
+      if (!searchBusy && searchIndex >= 0 && searchIndex < searchResults.length - 1) focusSearchResult(searchIndex + 1);
+    });
+
+    document.querySelector('[data-map-refresh]')?.addEventListener('click', event => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      window.location.reload();
+    });
+
+    const clampNavigation = () => {
+      controls.target.x = THREE.MathUtils.clamp(controls.target.x, -warehouse.width / 2 - 7, warehouse.width / 2 + 7);
+      controls.target.y = THREE.MathUtils.clamp(controls.target.y, 0, warehouse.rackHeight + 4);
+      controls.target.z = THREE.MathUtils.clamp(controls.target.z, -warehouse.depth / 2 - 8, warehouse.depth / 2 + 8);
+      camera.position.y = Math.max(1.15, camera.position.y);
+    };
+
+    const wallTargetOpacity = (name, now) => {
+      if (wallState.top) return .54;
+      const hidden = wallState.mode === 'fixed' ? wallState.fixedHidden : wallState.currentHidden;
+      return hidden === name ? .045 : .62;
+    };
+
+    const updateDynamicWallDecision = now => {
+      if (wallState.mode !== 'dynamic') return;
+      const candidate = wallSideFromPosition(camera.position);
+      if (candidate !== wallState.pendingHidden) {
+        wallState.pendingHidden = candidate;
+        wallState.pendingSince = now;
+        return;
+      }
+      if (now - wallState.pendingSince >= 140 && candidate !== wallState.currentHidden) {
+        wallState.currentHidden = candidate;
+      }
+    };
+
+    const updateWallOpacity = now => {
+      updateDynamicWallDecision(now);
+      Object.entries(shell.walls).forEach(([name, wall]) => {
+        const target = wallTargetOpacity(name, now);
+        wall.material.opacity += (target - wall.material.opacity) * .13;
+        wall.visible = wall.material.opacity > .012;
+      });
+    };
+
+    const smoothstep = t => t * t * (3 - 2 * t);
+    const animate = now => {
+      if (pageDisposed) return;
+      animationFrameId = requestAnimationFrame(animate);
+      const frameDelta = Math.min(.05, Math.max(.001, (now - lastFrameAt) / 1000));
+      lastFrameAt = now;
+      if (cameraTween) {
+        const t = Math.min(1, (now - cameraTween.started) / cameraTween.duration);
+        const eased = smoothstep(t);
+        camera.position.lerpVectors(cameraTween.fromPosition, cameraTween.toPosition, eased);
+        controls.target.lerpVectors(cameraTween.fromTarget, cameraTween.toTarget, eased);
+        if (t >= 1) {
+          const done = cameraTween.onDone;
+          cameraTween = null;
+          if (done) done();
+        }
+      }
+      clampNavigation();
+      controls.update();
+      updateAdaptiveLabels(THREE, camera, adaptiveLabels, {
+        selected,
+        hovered,
+        focusLabelMode,
+        selectedFocusLabel,
+        contentCenter,
+        contentSize,
+      });
+      updateWallOpacity(now);
+      updateWarehouseLighting(now);
+      workerSystem.update(now, frameDelta);
+      renderer.render(scene, camera);
+    };
+
+    clearSelection();
+    if (loading) loading.hidden = true;
+    animate(performance.now());
+  }
+
+
+  function createAmbientWorkerSystem(THREE, scene, visualLayout, warehouse, options = {}) {
+    const MAX_WORKERS = 3;
+    const requestedCount = Math.max(0, Math.min(MAX_WORKERS, Number(options.defaultCount || 2)));
+    const group = new THREE.Group();
+    group.name = 'AmbientWarehouseWorkers';
+    group.userData.decorativeOnly = true;
+    const existing = scene.getObjectByName(group.name);
+    if (existing) existing.removeFromParent();
+    scene.add(group);
+
+    const graph = buildWorkerRouteGraph(visualLayout, warehouse);
+    const spawnable = graph.nodes.filter(node => node.neighbors.length > 0);
+    const workers = [];
+    const now = performance.now();
+    const count = spawnable.length ? Math.min(requestedCount, spawnable.length, MAX_WORKERS) : 0;
+    const prototype = count ? createLowPolyWorkerPrototype(THREE, Boolean(options.castShadows)) : null;
+    const vestColors = [0xf0b429, 0xe77f28, 0xd9a514];
+    const helmetColors = [0xf4f5f7, 0xffd45c, 0xe8edf2];
+
+    const randomRange = (min, max) => min + Math.random() * (max - min);
+    const randomInt = (min, max) => Math.floor(randomRange(min, max + 1));
+    const chooseSpawnIndex = index => {
+      if (spawnable.length <= count) return index % spawnable.length;
+      const stride = Math.max(1, Math.floor(spawnable.length / count));
+      return Math.min(spawnable.length - 1, (index * stride + Math.floor(stride / 2)) % spawnable.length);
+    };
+
+    for (let index = 0; index < count; index += 1) {
+      const object = prototype.clone(true);
+      object.name = `DecorativeWarehouseWorker_${index + 1}`;
+      object.userData = {decorativeWorker:true, workerIndex:index};
+      object.scale.setScalar(.94 + index * .015);
+      object.traverse(child => {
+        child.userData = {...(child.userData || {}), decorativeWorker:true};
+        child.raycast = () => {};
+      });
+      const vest = object.getObjectByName('WorkerVest');
+      if (vest?.material) {
+        vest.material = vest.material.clone();
+        vest.material.color.setHex(vestColors[index % vestColors.length]);
+      }
+      const helmet = object.getObjectByName('WorkerHelmet');
+      if (helmet?.material) {
+        helmet.material = helmet.material.clone();
+        helmet.material.color.setHex(helmetColors[index % helmetColors.length]);
+      }
+      const spawnNode = spawnable[chooseSpawnIndex(index)];
+      const graphIndex = graph.nodes.indexOf(spawnNode);
+      object.position.set(spawnNode.x, 0, spawnNode.z);
+      object.rotation.y = index % 2 ? Math.PI : 0;
+      group.add(object);
+      workers.push({
+        object,
+        leftLeg:object.getObjectByName('WorkerLegL'),
+        rightLeg:object.getObjectByName('WorkerLegR'),
+        leftArm:object.getObjectByName('WorkerArmL'),
+        rightArm:object.getObjectByName('WorkerArmR'),
+        currentIndex:graphIndex,
+        previousIndex:-1,
+        targetIndex:-1,
+        speed:randomRange(.68, .86),
+        phase:randomRange(0, Math.PI * 2),
+        pauseUntil:index === 0 ? 0 : now + randomRange(450, 1350),
+        stepsUntilPause:randomInt(2, 4),
+        stepsTaken:0,
+      });
+    }
+
+    let enabled = Boolean(options.enabled) && workers.length > 0;
+    group.visible = enabled;
+    const chooseNext = state => {
+      const current = graph.nodes[state.currentIndex];
+      if (!current?.neighbors?.length) return false;
+      let candidates = current.neighbors.filter(value => value !== state.previousIndex);
+      if (!candidates.length) candidates = current.neighbors.slice();
+      state.targetIndex = candidates[Math.floor(Math.random() * candidates.length)];
+      return Number.isInteger(state.targetIndex);
+    };
+    workers.forEach(state => chooseNext(state));
+
+    const resetPose = (state, delta) => {
+      const amount = Math.min(1, delta * 5.5);
+      [state.leftLeg, state.rightLeg, state.leftArm, state.rightArm].forEach(part => {
+        if (part) part.rotation.x = THREE.MathUtils.lerp(part.rotation.x, 0, amount);
+      });
+      state.object.position.y = THREE.MathUtils.lerp(state.object.position.y, 0, Math.min(1, delta * 7));
+    };
+    const updateWalkPose = (state, delta) => {
+      state.phase += delta * state.speed * 6.25;
+      const swing = Math.sin(state.phase) * .52;
+      if (state.leftLeg) state.leftLeg.rotation.x = swing;
+      if (state.rightLeg) state.rightLeg.rotation.x = -swing;
+      if (state.leftArm) state.leftArm.rotation.x = -swing * .64;
+      if (state.rightArm) state.rightArm.rotation.x = swing * .64;
+      state.object.position.y = Math.abs(Math.sin(state.phase * 2)) * .008;
+    };
+
+    const api = {
+      maxCount:MAX_WORKERS,
+      count:workers.length,
+      get enabled() { return enabled; },
+      setEnabled(value) {
+        enabled = Boolean(value) && workers.length > 0;
+        group.visible = enabled;
+      },
+      update(frameNow, delta) {
+        if (!enabled || !workers.length) return;
+        const safeDelta = Math.min(.05, Math.max(.001, Number(delta || 0)));
+        workers.forEach(state => {
+          if (frameNow < state.pauseUntil) {
+            resetPose(state, safeDelta);
+            return;
+          }
+          if (!Number.isInteger(state.targetIndex) || state.targetIndex < 0) {
+            if (!chooseNext(state)) {
+              resetPose(state, safeDelta);
+              return;
+            }
+          }
+          const target = graph.nodes[state.targetIndex];
+          if (!target) {
+            state.targetIndex = -1;
+            resetPose(state, safeDelta);
+            return;
+          }
+          const dx = target.x - state.object.position.x;
+          const dz = target.z - state.object.position.z;
+          const distance = Math.hypot(dx, dz);
+          if (distance < .055) {
+            state.object.position.x = target.x;
+            state.object.position.z = target.z;
+            state.previousIndex = state.currentIndex;
+            state.currentIndex = state.targetIndex;
+            state.targetIndex = -1;
+            state.stepsTaken += 1;
+            if (state.stepsTaken >= state.stepsUntilPause) {
+              state.stepsTaken = 0;
+              state.stepsUntilPause = randomInt(2, 4);
+              state.pauseUntil = frameNow + randomRange(1000, 4000);
+              resetPose(state, safeDelta);
+            } else {
+              chooseNext(state);
+            }
+            return;
+          }
+          const desiredYaw = Math.atan2(dx, dz);
+          const yawDelta = Math.atan2(Math.sin(desiredYaw - state.object.rotation.y), Math.cos(desiredYaw - state.object.rotation.y));
+          const maxTurn = 2.05 * safeDelta;
+          state.object.rotation.y += THREE.MathUtils.clamp(yawDelta, -maxTurn, maxTurn);
+          const travel = Math.min(distance, state.speed * safeDelta);
+          state.object.position.x += (dx / distance) * travel;
+          state.object.position.z += (dz / distance) * travel;
+          updateWalkPose(state, safeDelta);
+        });
+      },
+      dispose() {
+        group.removeFromParent();
+        const geometries = new Set();
+        const materials = new Set();
+        group.traverse(child => {
+          if (child.geometry) geometries.add(child.geometry);
+          if (Array.isArray(child.material)) child.material.forEach(material => materials.add(material));
+          else if (child.material) materials.add(child.material);
+        });
+        geometries.forEach(geometry => geometry.dispose?.());
+        materials.forEach(material => material.dispose?.());
+        workers.length = 0;
+      },
+    };
+    return api;
+  }
+
+  function createLowPolyWorkerPrototype(THREE, castShadows) {
+    const root = new THREE.Group();
+    root.name = 'WarehouseWorkerPrototype';
+    const skin = new THREE.MeshStandardMaterial({color:0xb98163, roughness:.9, metalness:0});
+    const shirt = new THREE.MeshStandardMaterial({color:0x39546f, roughness:.82, metalness:0});
+    const vestMaterial = new THREE.MeshStandardMaterial({color:0xf0b429, roughness:.78, metalness:0});
+    const pants = new THREE.MeshStandardMaterial({color:0x27313d, roughness:.9, metalness:0});
+    const boot = new THREE.MeshStandardMaterial({color:0x161b22, roughness:.95, metalness:0});
+    const helmetMaterial = new THREE.MeshStandardMaterial({color:0xf4f5f7, roughness:.7, metalness:0});
+    const shadowMaterial = new THREE.MeshBasicMaterial({color:0x111827, transparent:true, opacity:.09, depthWrite:false});
+    const makeMesh = (geometry, material, name = '') => {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.name = name;
+      mesh.receiveShadow = false;
+      mesh.castShadow = Boolean(castShadows && ['WorkerTorso', 'WorkerHead'].includes(name));
+      mesh.userData.decorativeWorker = true;
+      mesh.raycast = () => {};
+      return mesh;
+    };
+
+    const shadow = makeMesh(new THREE.CircleGeometry(.29, 16), shadowMaterial, 'WorkerSoftShadow');
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = .006;
+    shadow.scale.set(1, .55, 1);
+    root.add(shadow);
+
+    const torso = makeMesh(new THREE.BoxGeometry(.48, .68, .28), shirt, 'WorkerTorso');
+    torso.position.y = 1.20;
+    root.add(torso);
+    const vest = makeMesh(new THREE.BoxGeometry(.51, .43, .295), vestMaterial, 'WorkerVest');
+    vest.position.set(0, 1.25, -.008);
+    root.add(vest);
+
+    const head = makeMesh(new THREE.SphereGeometry(.155, 10, 7), skin, 'WorkerHead');
+    head.position.y = 1.68;
+    root.add(head);
+    const helmet = makeMesh(new THREE.CylinderGeometry(.18, .165, .105, 10), helmetMaterial, 'WorkerHelmet');
+    helmet.position.y = 1.83;
+    root.add(helmet);
+
+    const addLeg = (side, name) => {
+      const pivot = new THREE.Group();
+      pivot.name = name;
+      pivot.position.set(side * .125, .90, 0);
+      const leg = makeMesh(new THREE.BoxGeometry(.17, .63, .19), pants, `${name}_Mesh`);
+      leg.position.y = -.31;
+      pivot.add(leg);
+      const shoe = makeMesh(new THREE.BoxGeometry(.19, .12, .30), boot, `${name}_Boot`);
+      shoe.position.set(0, -.61, .05);
+      pivot.add(shoe);
+      root.add(pivot);
+    };
+    const addArm = (side, name) => {
+      const pivot = new THREE.Group();
+      pivot.name = name;
+      pivot.position.set(side * .31, 1.47, 0);
+      const arm = makeMesh(new THREE.BoxGeometry(.14, .58, .16), shirt, `${name}_Mesh`);
+      arm.position.y = -.28;
+      pivot.add(arm);
+      const hand = makeMesh(new THREE.SphereGeometry(.075, 8, 5), skin, `${name}_Hand`);
+      hand.position.y = -.59;
+      pivot.add(hand);
+      root.add(pivot);
+    };
+    addLeg(-1, 'WorkerLegL');
+    addLeg(1, 'WorkerLegR');
+    addArm(-1, 'WorkerArmL');
+    addArm(1, 'WorkerArmR');
+    root.userData.decorativeWorkerPrototype = true;
+    return root;
+  }
+
+  function buildWorkerRouteGraph(visualLayout, warehouse) {
+    const clearance = .72;
+    const boundaryMargin = 1.15;
+    const obstacleTypes = new Set(['RACK', 'OFFICE', 'COLUMN', 'WALL']);
+    const obstacles = (visualLayout?.objects || [])
+      .filter(row => row.active !== false && obstacleTypes.has(String(row.type || '').toUpperCase()))
+      .map(row => {
+        const width = Math.max(.1, Number(row.width || 1));
+        const depth = Math.max(.1, Number(row.depth || 1));
+        const angle = Math.abs((Number(row.rotation_y || 0) * Math.PI / 180) % Math.PI);
+        const cos = Math.abs(Math.cos(angle));
+        const sin = Math.abs(Math.sin(angle));
+        return {
+          minX:Number(row.x || 0) - (cos * width + sin * depth) / 2 - clearance,
+          maxX:Number(row.x || 0) + (cos * width + sin * depth) / 2 + clearance,
+          minZ:Number(row.z || 0) - (sin * width + cos * depth) / 2 - clearance,
+          maxZ:Number(row.z || 0) + (sin * width + cos * depth) / 2 + clearance,
+        };
+      });
+    const minX = -warehouse.width / 2 + boundaryMargin;
+    const maxX = warehouse.width / 2 - boundaryMargin;
+    const minZ = -warehouse.depth / 2 + boundaryMargin;
+    const maxZ = warehouse.depth / 2 - boundaryMargin;
+    const spacing = Math.max(2.25, Math.min(3.25, Math.min(warehouse.width, warehouse.depth) / 5.5));
+    const makeAxis = (min, max) => {
+      if (max <= min) return [(min + max) / 2];
+      const values = [];
+      const count = Math.max(2, Math.ceil((max - min) / spacing));
+      for (let index = 0; index <= count; index += 1) values.push(min + (max - min) * (index / count));
+      return values;
+    };
+    const xs = makeAxis(minX, maxX);
+    const zs = makeAxis(minZ, maxZ);
+    const insideObstacle = (x, z) => obstacles.some(box => x >= box.minX && x <= box.maxX && z >= box.minZ && z <= box.maxZ);
+    const segmentClear = (a, b) => {
+      const distance = Math.hypot(b.x - a.x, b.z - a.z);
+      const steps = Math.max(2, Math.ceil(distance / .28));
+      for (let step = 0; step <= steps; step += 1) {
+        const ratio = step / steps;
+        const x = a.x + (b.x - a.x) * ratio;
+        const z = a.z + (b.z - a.z) * ratio;
+        if (insideObstacle(x, z)) return false;
+      }
+      return true;
+    };
+
+    const nodes = [];
+    const byGrid = new Map();
+    xs.forEach((x, ix) => zs.forEach((z, iz) => {
+      if (insideObstacle(x, z)) return;
+      const node = {x, z, ix, iz, neighbors:[]};
+      byGrid.set(`${ix}:${iz}`, nodes.length);
+      nodes.push(node);
+    }));
+    nodes.forEach((node, index) => {
+      [[1,0],[-1,0],[0,1],[0,-1]].forEach(([dx, dz]) => {
+        const candidateIndex = byGrid.get(`${node.ix + dx}:${node.iz + dz}`);
+        if (!Number.isInteger(candidateIndex)) return;
+        if (segmentClear(node, nodes[candidateIndex])) node.neighbors.push(candidateIndex);
+      });
+    });
+
+    // Sparse/custom layouts can remove most grid nodes.  A perimeter corridor is a
+    // safe fallback and still uses no pathfinding/physics or database route data.
+    if (nodes.filter(node => node.neighbors.length).length < 4) {
+      const fallback = [
+        {x:minX,z:minZ},{x:0,z:minZ},{x:maxX,z:minZ},{x:maxX,z:0},
+        {x:maxX,z:maxZ},{x:0,z:maxZ},{x:minX,z:maxZ},{x:minX,z:0},
+      ].filter(point => !insideObstacle(point.x, point.z));
+      if (fallback.length >= 3) {
+        fallback.forEach((point, index) => { point.neighbors=[]; point.ix=index; point.iz=0; });
+        fallback.forEach((point, index) => {
+          const next = (index + 1) % fallback.length;
+          const previous = (index - 1 + fallback.length) % fallback.length;
+          if (segmentClear(point, fallback[next])) point.neighbors.push(next);
+          if (segmentClear(point, fallback[previous])) point.neighbors.push(previous);
+        });
+        if (fallback.filter(node => node.neighbors.length).length >= 3) return {nodes:fallback, obstacles};
+      }
+    }
+    return {nodes, obstacles};
+  }
+
+
+  function buildVisualRackLayout(
+    THREE, group, visualLayout, warehouse, config, shared, blue, orange, shelfMaterial,
+    levelMaterial, clickableLevels, labels, byCode
+  ) {
+    const rackRows = (visualLayout?.objects || []).filter(row => row.type === 'RACK' && row.active !== false);
+    const globalLevelIndex = new Map((config.levelCodes || []).map((code, index) => [code, index]));
+    rackRows.forEach(row => {
+      const rackCode = String(row.key || '').replace(/^RACK:/, '');
+      const activeLevels = config.levelsByRack[rackCode] || [];
+      if (!rackCode || !activeLevels.length) return;
+      const width = Math.max(.8, Number(row.width || warehouse.rackDepth || 1.75));
+      const depth = Math.max(1.4, Number(row.depth || warehouse.bayDepth || 4.15));
+      const height = Math.max(3, Number(row.height || warehouse.rackHeight));
+      const side = Number(row.settings?.default_side || 1) < 0 ? -1 : 1;
+      const rack = new THREE.Group();
+      rack.name = `VisualRack_${rackCode}`;
+      rack.position.set(Number(row.x || 0), Number(row.y || 0), Number(row.z || 0));
+      rack.rotation.y = THREE.MathUtils.degToRad(Number(row.rotation_y || 0));
+      rack.userData = {visualRack:true, rackCode};
+      group.add(rack);
+
+      const uprightGeo = new THREE.BoxGeometry(.17, height, .17);
+      const footGeo = new THREE.BoxGeometry(.35, .08, .34);
+      const shelfGeo = new THREE.BoxGeometry(Math.max(.55, width - .18), .085, Math.max(.8, depth - .18));
+      const frontBeamGeo = new THREE.BoxGeometry(Math.max(.55, width - .04), .18, .15);
+      const sideBeamGeo = new THREE.BoxGeometry(.15, .18, Math.max(.8, depth - .04));
+      [[-width/2,-depth/2],[-width/2,depth/2],[width/2,-depth/2],[width/2,depth/2]].forEach(([x,z]) => {
+        const upright = new THREE.Mesh(uprightGeo, blue); upright.position.set(x,height/2,z); upright.castShadow=true; upright.receiveShadow=true; rack.add(upright);
+        const foot = new THREE.Mesh(footGeo, blue); foot.position.set(x,.04,z); foot.receiveShadow=true; rack.add(foot);
+      });
+      const levelStep = height / (Math.max(1, config.levelCodes.length) + .8);
+      activeLevels.forEach(levelCode => {
+        const idx = globalLevelIndex.get(levelCode) ?? activeLevels.indexOf(levelCode);
+        const y = (idx + 1) * levelStep;
+        const shelf = new THREE.Mesh(shelfGeo, shelfMaterial); shelf.position.y=y+.055; shelf.receiveShadow=true; rack.add(shelf);
+        [-depth/2,depth/2].forEach(z => { const b=new THREE.Mesh(frontBeamGeo,orange);b.position.set(0,y,z);rack.add(b); });
+        [-width/2,width/2].forEach(x => { const b=new THREE.Mesh(sideBeamGeo,orange);b.position.set(x,y,0);rack.add(b); });
+        const hitGeo = new THREE.BoxGeometry(Math.max(.6,width-.08), Math.max(.44,levelStep*.5), Math.max(.8,depth-.14));
+        const hit = new THREE.Mesh(hitGeo, levelMaterial);
+        hit.position.set(0,y+levelStep*.28,0);
+        const positionCode = `${rackCode}-${levelCode}`;
+        hit.userData={type:'warehouse-level',rackCode,levelCode,positionCode,faceSide:side,shelfY:y,cartonAnchorLocal:{x:0,y:y+.31,z:0},active:true};
+        rack.add(hit); clickableLevels.push(hit); byCode.set(positionCode,hit);
+        const levelLabel=makeTextSprite(THREE,levelCode,{fontSize:32,background:'rgba(34,52,78,.88)',foreground:'#f8fbff',padding:10});
+        levelLabel.position.set(side*(width/2+.62),y+.28,-depth*.30);levelLabel.scale.set(.58,.24,1);
+        levelLabel.userData={adaptive:true,labelKind:'level',levelLabel:true,rackCode,levelCode,positionCode};rack.add(levelLabel);labels.push(levelLabel);
+      });
+      const bayLabel=makeTextSprite(THREE,rackCode,{fontSize:44,background:'rgba(19,36,63,.88)',foreground:'#fff',padding:14});
+      bayLabel.position.set(side*(width/2+.62),.68,0);bayLabel.scale.set(1.35,.54,1);bayLabel.userData={adaptive:true,labelKind:'rack',rackCode,edge:true};rack.add(bayLabel);labels.push(bayLabel);
+    });
+  }
+
+  function addPublishedStructures(THREE, group, visualLayout, warehouse) {
+    const walls = {};
+    const wallMaterial = new THREE.MeshStandardMaterial({color:0xe8eef5,roughness:.88,metalness:.02,transparent:true,opacity:.66,side:THREE.DoubleSide,depthWrite:false});
+    const doorMaterial = new THREE.MeshStandardMaterial({color:0x667f9e,roughness:.72});
+    const loadingMaterial = new THREE.MeshStandardMaterial({color:0x526173,roughness:.78});
+    const columnMaterial = new THREE.MeshStandardMaterial({color:0x7c8794,roughness:.75});
+    const officeMaterial = new THREE.MeshStandardMaterial({color:0xadc7dd,roughness:.72,transparent:true,opacity:.72});
+    const zoneMaterial = new THREE.MeshBasicMaterial({color:0x6c8bd2,transparent:true,opacity:.12,side:THREE.DoubleSide,depthWrite:false});
+    (visualLayout?.objects || []).filter(row => row.type !== 'RACK' && row.active !== false).forEach(row => {
+      let object;
+      const w=Math.max(.1,Number(row.width||1)),d=Math.max(.1,Number(row.depth||1)),h=Math.max(.1,Number(row.height||1));
+      if(row.type==='ZONE'){object=new THREE.Mesh(new THREE.PlaneGeometry(w,d),zoneMaterial.clone());object.rotation.x=-Math.PI/2;object.position.y=.018;}
+      else {const material=row.type==='WALL'?wallMaterial.clone():(row.type==='LOADING_DOOR'?loadingMaterial:(row.type==='DOOR'?doorMaterial:(row.type==='COLUMN'?columnMaterial:officeMaterial)));object=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);object.position.y=Number(row.y ?? h/2);object.receiveShadow=true;}
+      object.position.x=Number(row.x||0);object.position.z=Number(row.z||0);object.rotation.y += THREE.MathUtils.degToRad(Number(row.rotation_y||0));object.name=`Layout_${row.type}_${row.key}`;object.userData={layoutObject:true,objectType:row.type,objectKey:row.key,role:row.settings?.role||null};group.add(object);
+      if(row.type==='WALL'&&['front','back','left','right'].includes(String(row.settings?.role||''))){walls[row.settings.role]=object;}
+      if(row.type==='OFFICE'){const side=String(row.settings?.door_side||'Front').toLowerCase();const door=new THREE.Mesh(new THREE.BoxGeometry(Math.min(1.2,w*.3),Math.min(2.2,h*.65),.08),doorMaterial);door.position.y=-h*.18;if(side==='front')door.position.z=-d/2-.05;else if(side==='back')door.position.z=d/2+.05;else if(side==='left'){door.rotation.y=Math.PI/2;door.position.x=-w/2-.05;}else{door.rotation.y=Math.PI/2;door.position.x=w/2+.05;}object.add(door);}
+      const showStructureLabel = row.label && ['OFFICE','ZONE','DOOR','LOADING_DOOR'].includes(row.type) && !(row.type==='ZONE' && row.settings?.label_visible===false);
+      if(showStructureLabel){const label=makeTextSprite(THREE,row.label,{fontSize:34,background:'rgba(24,39,62,.86)',foreground:'#fff',padding:11});label.position.set(Number(row.x||0),row.type==='ZONE'?.35:Number(row.y??h/2)+h/2+.35,Number(row.z||0));label.scale.set(1.5,.46,1);group.add(label);}
+    });
+    return {walls,wallHeight:Math.max(11,warehouse.rackHeight+3.5),xBoundary:warehouse.width/2,zBoundary:warehouse.depth/2};
+  }
+
+  // Old symmetrical row/shell builders were removed. MW rack world coordinates now
+  // come only from visualLayout objects generated by the MW sketch row definition.
+
+  function syncSymbolicCartons(THREE, cartonGroup, byCode, cartonGeometry, cartonMaterial) {
+    cartonGroup.clear();
+    byCode.forEach(mesh => {
+      if (!mesh.userData.active || !mesh.userData.hasStock) return;
+      const anchorData = mesh.userData.cartonAnchorLocal || mesh.userData.cartonAnchor;
+      if (!anchorData) return;
+      const localAnchor = new THREE.Vector3(anchorData.x, anchorData.y, anchorData.z);
+      const anchor = mesh.userData.cartonAnchorLocal && mesh.parent ? mesh.parent.localToWorld(localAnchor.clone()) : localAnchor;
+      const worldQuat = new THREE.Quaternion();
+      mesh.getWorldQuaternion(worldQuat);
+      const euler = new THREE.Euler().setFromQuaternion(worldQuat, 'YXZ');
+      // Exactly one symbolic carton per occupied Rack + Level.  It represents
+      // stock presence only, never product/batch/carton quantity.
+      const carton = new THREE.Mesh(cartonGeometry, cartonMaterial);
+      carton.position.copy(anchor);
+      carton.position.x -= .025;
+      carton.rotation.y = euler.y - .035;
+      carton.scale.set(1.02, 1, .98);
+      carton.castShadow = true;
+      carton.receiveShadow = true;
+      carton.userData = {symbolicStockCarton:true, positionCode:mesh.userData.positionCode};
+      cartonGroup.add(carton);
+    });
+  }
+
+  function addOrientationSprites(THREE, scene, warehouse) {
+    const entrance = makeTextSprite(THREE, 'ENTRANCE', {
+      fontSize:50,
+      background:'rgba(22,37,58,.94)',
+      foreground:'#fff',
+      padding:18,
+    });
+    entrance.position.set(0, .55, -(warehouse.depth / 2 + 4.15));
+    entrance.scale.set(3.2, .85, 1);
+    scene.add(entrance);
+    const back = makeTextSprite(THREE, 'BACK', {
+      fontSize:50,
+      background:'rgba(22,37,58,.94)',
+      foreground:'#fff',
+      padding:18,
+    });
+    back.position.set(0, .55, warehouse.depth / 2 + 4.15);
+    back.scale.set(2.2, .85, 1);
+    scene.add(back);
+  }
+
+  function createTextTexture(THREE, text, options = {}) {
+    const fontSize = options.fontSize || 40;
+    const padding = options.padding || 12;
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    ctx.font = `800 ${fontSize}px Inter, Arial, sans-serif`;
+    const metrics = ctx.measureText(text || ' ');
+    canvas.width = Math.max(2, Math.ceil(metrics.width + padding * 2));
+    canvas.height = Math.max(2, Math.ceil(fontSize + padding * 2));
+    ctx.font = `800 ${fontSize}px Inter, Arial, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const background = Object.prototype.hasOwnProperty.call(options, 'background') ? options.background : 'rgba(20,32,52,.88)';
+    if (background) {
+      ctx.fillStyle = background;
+      roundRect(ctx, 0, 0, canvas.width, canvas.height, 12);
+      ctx.fill();
+    }
+    ctx.fillStyle = options.foreground || '#fff';
+    ctx.fillText(text || ' ', canvas.width / 2, canvas.height / 2 + 1);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.minFilter = THREE.LinearFilter;
+    return texture;
+  }
+
+  function makeTextSprite(THREE, text, options = {}) {
+    const texture = createTextTexture(THREE, text, options);
+    const material = new THREE.SpriteMaterial({map:texture, transparent:true, depthTest:false});
+    const sprite = new THREE.Sprite(material);
+    sprite.renderOrder = 10;
+    return sprite;
+  }
+
+  function updateTextSprite(THREE, sprite, text, options = {}) {
+    if (!sprite?.material) return;
+    const previous = sprite.material.map;
+    sprite.material.map = createTextTexture(THREE, text, options);
+    sprite.material.needsUpdate = true;
+    if (previous?.dispose) previous.dispose();
+  }
+
+  function roundRect(ctx, x, y, width, height, radius) {
+    const r = Math.min(radius, width / 2, height / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + width, y, x + width, y + height, r);
+    ctx.arcTo(x + width, y + height, x, y + height, r);
+    ctx.arcTo(x, y + height, x, y, r);
+    ctx.arcTo(x, y, x + width, y, r);
+    ctx.closePath();
+  }
+
+  function updateAdaptiveLabels(THREE, camera, labels, context = {}) {
+    const selected = context.selected || null;
+    const hovered = context.hovered || null;
+    const selectedFocusLabel = context.selectedFocusLabel || null;
+    const contentCenter = context.contentCenter || new THREE.Vector3();
+    const contentSize = context.contentSize || new THREE.Vector3(30, 10, 30);
+    const sceneSpan = Math.max(contentSize.x || 0, contentSize.z || 0, 18);
+    const centerDistance = camera.position.distanceTo(contentCenter);
+    const farThreshold = Math.max(34, Math.min(72, sceneSpan * 1.15));
+    const mediumRackDistance = Math.max(24, Math.min(38, sceneSpan * .62));
+
+    let selectedDistance = Infinity;
+    if (selected) {
+      const selectedWorld = new THREE.Vector3();
+      selected.getWorldPosition(selectedWorld);
+      selectedDistance = camera.position.distanceTo(selectedWorld);
+    }
+
+    // Close focus is selection-aware. Search, Previous/Next and manual clicks all
+    // share focusCameraOnMesh(), so they automatically share this same label policy.
+    const closeFocus = Boolean(selected && context.focusLabelMode && selectedDistance < 22);
+    const mediumFocus = Boolean(selected && context.focusLabelMode && selectedDistance < 31);
+    const farView = centerDistance > farThreshold && !closeFocus;
+    const hoverRack = hovered?.userData?.rackCode || null;
+
+    if (selectedFocusLabel) {
+      selectedFocusLabel.visible = closeFocus || mediumFocus;
+      if (selectedFocusLabel.visible) {
+        const scale = THREE.MathUtils.clamp(selectedDistance / 8.5, .92, 1.42);
+        selectedFocusLabel.scale.set(2.25 * scale, .62 * scale, 1);
+        selectedFocusLabel.material.opacity = 1;
+      }
+    }
+
+    labels.forEach(label => {
+      const kind = label.userData.labelKind || (label.userData.levelLabel ? 'level' : 'rack');
+      const labelWorld = new THREE.Vector3();
+      label.getWorldPosition(labelWorld);
+      const labelDistance = camera.position.distanceTo(labelWorld);
+      const sameRack = Boolean(selected && label.userData.rackCode === selected.userData.rackCode);
+      const sameLevel = Boolean(sameRack && label.userData.levelCode === selected.userData.levelCode);
+
+      // Selected close view: one combined C09 — L4 label wins. No background label flood.
+      if (closeFocus) {
+        label.visible = false;
+        if (label.material) label.material.opacity = 0;
+        return;
+      }
+
+      // Transitional focus stays intentionally clean: the one combined selected
+      // location label has visual priority over every background rack/level marker.
+      if (mediumFocus) {
+        label.visible = false;
+        if (label.material) label.material.opacity = 0;
+        return;
+      }
+
+      // Far/overview: useful rack/bay labels only. Individual L1/L2/... labels stay hidden.
+      if (farView) {
+        label.visible = kind === 'rack' || kind === 'face';
+        if (label.material) label.material.opacity = kind === 'rack' ? .88 : .72;
+        return;
+      }
+
+      // Medium/manual-orbit LOD: nearby rack labels only. Individual level labels
+      // remain hidden; the single hover chip identifies the exact Rack-Level on demand.
+      if (kind === 'level') {
+        label.visible = false;
+        if (label.material) label.material.opacity = 0;
+        return;
+      }
+      if (kind === 'face') {
+        label.visible = centerDistance > Math.max(20, sceneSpan * .35);
+        if (label.material) label.material.opacity = label.visible ? .66 : 0;
+        return;
+      }
+      label.visible = labelDistance < mediumRackDistance;
+      if (label.material) label.material.opacity = label.visible ? .88 : 0;
+    });
+  }
+
+})();

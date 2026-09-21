@@ -1,0 +1,218 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Send Purchase Order · {{ app_name }}{% endblock %}
+{% block content %}
+<div class="po-email-workspace">
+  <header class="po-email-header">
+    <div class="po-email-header-copy">
+      <span class="po-email-kicker">PROCUREMENT · PURCHASE ORDER</span>
+      <h1>Send Purchase Order</h1>
+      <div class="po-email-header-meta">
+        <span class="reference-chip mono">{{ po.po_ref }}</span>
+        <span>{{ content.supplier_name }}</span>
+      </div>
+    </div>
+    <a class="btn btn-ghost" href="{{ back_url }}">Back</a>
+  </header>
+
+  <div class="po-email-alert po-email-alert-error" id="poEmailSendError" role="alert" {% if not error %}hidden{% endif %}><strong>Email not sent.</strong><span>{{ error or '' }}</span></div>
+  {% if blocked_message %}
+    <div class="po-email-alert po-email-alert-warning" role="status"><strong>Send unavailable.</strong><span>{{ blocked_message }}</span>{% if not email_connected %}<a class="btn btn-secondary btn-small" href="{{ connect_email_url }}">Connect Email</a>{% endif %}</div>
+  {% endif %}
+
+  <section class="po-email-summary" aria-label="Purchase Order summary">
+    <div class="po-email-summary-item"><span>PO Number</span><strong class="mono">{{ po.po_ref }}</strong></div>
+    <div class="po-email-summary-item"><span>Supplier</span><strong>{{ content.supplier_name }}</strong></div>
+    <div class="po-email-summary-item"><span>From</span><strong class="po-email-break">{{ email_connection.connected_email if email_connection and email_connected else 'Email not connected' }}</strong></div>
+    <div class="po-email-summary-item"><span>Current Supplier Email</span><strong class="po-email-break">{{ content.to or '—' }}</strong></div>
+    <div class="po-email-summary-item"><span>Product Count</span><strong>{{ supplier_order.product_count }}</strong></div>
+    <div class="po-email-summary-item"><span>Current Supplier Order Qty</span><strong>{{ '{:,}'.format(supplier_order.active_qty) }} pcs</strong></div>
+    <div class="po-email-summary-item"><span>PO Date</span><strong>{{ content.po_date }}</strong></div>
+  </section>
+
+  <form method="post" action="{{ url_for('procurement.send_po', po_id=po.id) }}" class="po-email-form" id="poEmailForm" enctype="multipart/form-data" data-back-url="{{ back_url }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="loaded_state_token" value="{{ content.supplier_order_state_token }}">
+    <input type="hidden" name="loaded_recipient_email" value="{{ content.to }}">
+
+    <input type="hidden" name="include_official_pdf" id="poEmailIncludeOfficialPdf" value="{{ '1' if official_pdf_included else '0' }}">
+    <section class="po-email-card po-email-composer-card">
+      <div class="po-email-section-head">
+        <div><span>EMAIL</span><h2>Supplier Message</h2></div>
+        <p>Message text is editable for this send. Recipient always comes from the current Supplier Master.</p>
+      </div>
+      <div class="po-email-fields">
+        <label class="po-email-field">
+          <span>To *</span>
+          <input type="email" name="recipient_email" value="{{ recipient_value }}" required maxlength="320" autocomplete="off" readonly aria-readonly="true">
+        </label>
+        <label class="po-email-field">
+          <span>Subject *</span>
+          <input type="text" name="subject" value="{{ subject_value }}" required maxlength="255">
+        </label>
+        <label class="po-email-field po-email-body-field">
+          <span>Email Body *</span>
+          <textarea name="email_body" rows="17" required maxlength="12000">{{ body_value }}</textarea>
+        </label>
+      </div>
+    </section>
+
+    <section class="po-email-card po-email-attachments-card" aria-labelledby="poEmailAttachmentsTitle">
+      <div class="po-email-section-head po-email-attachments-head">
+        <div><span>ATTACHMENTS</span><h2 id="poEmailAttachmentsTitle">Email Attachments</h2></div>
+        <p>The official Purchase Order PDF is added by default and can be removed or restored for this email draft. Add supporting documents if required.</p>
+      </div>
+      <div class="po-email-official-attachment" id="poEmailOfficialAttachment" data-attachment-kind="OFFICIAL_PO_PDF" {% if not official_pdf_included %}hidden{% endif %}>
+        <div class="po-email-attachment-icon" aria-hidden="true">PDF</div>
+        <div class="po-email-attachment-copy">
+          <span>OFFICIAL PO PDF</span>
+          <strong>{{ attachment_filename }}</strong>
+          <small>Automatically generated from the current Purchase Order · removable from this email draft only</small>
+        </div>
+        <div class="po-email-official-actions">
+          {% if supplier_order.has_active_quantity %}
+            <a class="btn btn-secondary" href="{{ url_for('procurement.download_po_pdf', po_id=po.id) }}" target="_blank" rel="noopener">View / Download</a>
+          {% endif %}
+          <button class="btn btn-ghost" type="button" id="poEmailRemoveOfficialPdf">Remove</button>
+        </div>
+      </div>
+      <div class="po-email-official-restore" id="poEmailOfficialRestore" {% if official_pdf_included %}hidden{% endif %}>
+        <button class="btn btn-secondary" type="button" id="poEmailAddOfficialPdf">＋ Add Official PO PDF</button>
+        <small>Restores the current official PO PDF to this email draft only.</small>
+      </div>
+      <div class="po-email-supporting-attachments">
+        <div class="po-email-supporting-toolbar">
+          <div><strong>Supporting Documents</strong><small>PDF, Excel, Word, CSV, TXT, PNG or JPG · max 2 MB each / 2 MB total</small></div>
+          <button class="btn btn-secondary" type="button" id="poEmailAddAttachments">＋ Add Attachments</button>
+        </div>
+        <input id="poEmailAttachmentInput" type="file" name="attachments" multiple hidden accept=".pdf,.xlsx,.xls,.docx,.doc,.csv,.txt,.png,.jpg,.jpeg" data-max-file-bytes="2097152" data-max-total-bytes="2097152" data-max-files="10">
+        <div class="po-email-attachment-error" id="poEmailAttachmentError" role="alert" hidden></div>
+        <div class="po-email-supporting-list" id="poEmailAttachmentList">
+          <div class="po-email-attachment-empty">No supporting documents added.</div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="po-email-footer">
+      <a class="btn btn-ghost" href="{{ back_url }}">Back</a>
+      {% if email_connection_required %}
+        <button class="btn btn-primary" type="button" id="openEmailConnectionRequired">Send Email</button>
+      {% else %}
+        <button class="btn btn-primary" type="submit" id="poEmailSendButton" {% if not can_send %}disabled aria-disabled="true"{% endif %}>Send Email</button>
+      {% endif %}
+    </footer>
+  </form>
+</div>
+<script>
+(() => {
+  'use strict';
+  const form=document.getElementById('poEmailForm');
+  const fileInput=document.getElementById('poEmailAttachmentInput');
+  const addButton=document.getElementById('poEmailAddAttachments');
+  const list=document.getElementById('poEmailAttachmentList');
+  const attachmentError=document.getElementById('poEmailAttachmentError');
+  const sendError=document.getElementById('poEmailSendError');
+  const sendButton=document.getElementById('poEmailSendButton');
+  const officialInput=document.getElementById('poEmailIncludeOfficialPdf');
+  const officialRow=document.getElementById('poEmailOfficialAttachment');
+  const officialRestore=document.getElementById('poEmailOfficialRestore');
+  const removeOfficial=document.getElementById('poEmailRemoveOfficialPdf');
+  const addOfficial=document.getElementById('poEmailAddOfficialPdf');
+  if(!form||!fileInput||!list)return;
+
+  const selected=[];
+  const maxFile=Number(fileInput.dataset.maxFileBytes||0);
+  const maxTotal=Number(fileInput.dataset.maxTotalBytes||0);
+  const maxFiles=Number(fileInput.dataset.maxFiles||10);
+  const allowedExt=new Set(['pdf','xlsx','xls','docx','doc','csv','txt','png','jpg','jpeg']);
+  const escapeHtml=(value)=>String(value??'').replace(/[&<>'"]/g,(c)=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
+  const fileKey=(file)=>`${file.name.toLowerCase()}\u0000${file.size}\u0000${file.lastModified}`;
+  const readableSize=(bytes)=>bytes>=1048576?`${(bytes/1048576).toFixed(bytes>=10485760?0:1)} MB`:`${Math.max(1,Math.round(bytes/1024))} KB`;
+  const showAttachmentError=(message='')=>{attachmentError.textContent=message;attachmentError.hidden=!message;};
+  const showSendError=(message='')=>{const span=sendError?.querySelector('span');if(span)span.textContent=message;if(sendError)sendError.hidden=!message;};
+
+  const syncInput=()=>{
+    if(typeof DataTransfer==='undefined')return;
+    const dt=new DataTransfer();selected.forEach((file)=>dt.items.add(file));fileInput.files=dt.files;
+  };
+  const render=()=>{
+    if(!selected.length){list.innerHTML='<div class="po-email-attachment-empty">No supporting documents added.</div>';return;}
+    list.innerHTML=selected.map((file,index)=>`<div class="po-email-supporting-row"><div class="po-email-file-mark" aria-hidden="true">FILE</div><div class="po-email-file-copy"><strong>${escapeHtml(file.name)}</strong><small>${readableSize(file.size)}</small></div><button class="btn btn-ghost btn-small po-email-remove-attachment" type="button" data-remove-attachment="${index}" aria-label="Remove ${escapeHtml(file.name)}">Remove</button></div>`).join('');
+  };
+  const validateCandidate=(file)=>{
+    const ext=(file.name.split('.').pop()||'').toLowerCase();
+    if(!allowedExt.has(ext))return `${file.name}: file type is not allowed.`;
+    if(maxFile&&file.size>maxFile)return `${file.name}: exceeds the 2 MB per-file limit.`;
+    if(!file.size)return `${file.name}: empty files cannot be attached.`;
+    return '';
+  };
+  const setOfficialPdf=(included)=>{
+    if(officialInput)officialInput.value=included?'1':'0';
+    if(officialRow)officialRow.hidden=!included;
+    if(officialRestore)officialRestore.hidden=included;
+  };
+  removeOfficial?.addEventListener('click',()=>setOfficialPdf(false));
+  addOfficial?.addEventListener('click',()=>setOfficialPdf(true));
+  addButton?.addEventListener('click',()=>{showAttachmentError();fileInput.click();});
+  fileInput.addEventListener('change',()=>{
+    const incoming=[...fileInput.files];
+    const existing=new Set(selected.map(fileKey));
+    let total=selected.reduce((sum,file)=>sum+file.size,0);
+    let message='';
+    for(const file of incoming){
+      const validation=validateCandidate(file);if(validation){message=validation;continue;}
+      const key=fileKey(file);if(existing.has(key)){message=`${file.name}: duplicate attachment was not added.`;continue;}
+      if(selected.length>=maxFiles){message=`A maximum of ${maxFiles} supporting attachments is allowed.`;break;}
+      if(maxTotal&&total+file.size>maxTotal){message='Supporting attachments exceed the 2 MB total limit.';break;}
+      selected.push(file);existing.add(key);total+=file.size;
+    }
+    syncInput();render();showAttachmentError(message);
+  });
+  list.addEventListener('click',(event)=>{
+    const button=event.target.closest('[data-remove-attachment]');if(!button)return;
+    const index=Number(button.dataset.removeAttachment);if(!Number.isInteger(index)||index<0||index>=selected.length)return;
+    selected.splice(index,1);syncInput();render();showAttachmentError();
+  });
+
+  form.addEventListener('submit',async(event)=>{
+    if(!sendButton||sendButton.disabled)return;
+    event.preventDefault();showSendError();showAttachmentError();
+    syncInput();
+    const original=sendButton.innerHTML;
+    sendButton.disabled=true;sendButton.setAttribute('aria-disabled','true');
+    sendButton.innerHTML='<span class="btn-inline-spinner" aria-hidden="true"></span><span>Sending…</span>';
+    try{
+      const response=await fetch(form.action,{method:'POST',credentials:'same-origin',headers:{Accept:'application/json'},body:new FormData(form),erpSkipLoading:true});
+      const data=await response.json().catch(()=>({}));
+      if(!response.ok||data.ok===false)throw new Error(data.message||`Unable to send Purchase Order email (HTTP ${response.status}).`);
+      window.erpPhase4?.toast?.(data.message||'Purchase Order email sent successfully.');
+      window.location.assign(data.redirect_url||form.dataset.backUrl);
+    }catch(error){
+      showSendError(error?.message||'Unable to send Purchase Order email. Your message and supporting attachments have been kept on this page.');
+      sendError?.scrollIntoView({block:'nearest',behavior:'smooth'});
+    }finally{
+      if(document.contains(sendButton)){sendButton.disabled=false;sendButton.removeAttribute('aria-disabled');sendButton.innerHTML=original;}
+    }
+  });
+  render();
+})();
+</script>
+{% if email_connection_required %}
+<div class="erp-modal" id="emailConnectionRequiredModal" aria-hidden="true" role="dialog" aria-modal="true">
+  <div class="erp-modal-backdrop" data-email-connection-close></div>
+  <div class="erp-modal-card user-password-modal">
+    <header class="erp-modal-header"><div><p class="eyebrow">EMAIL NOT CONNECTED</p><h2>Connect Your Email</h2></div><button class="modal-close-button" type="button" data-email-connection-close>×</button></header>
+    <div class="erp-modal-body"><p>Connect your email account before sending supplier emails.</p><p class="cell-secondary">The Purchase Order will be sent only from your own connected mailbox.</p></div>
+    <footer class="erp-modal-footer"><button class="btn btn-ghost" type="button" data-email-connection-close>Cancel</button><a class="btn btn-primary" href="{{ connect_email_url }}">Connect Email</a></footer>
+  </div>
+</div>
+<script>
+(() => {
+  const modal=document.getElementById('emailConnectionRequiredModal');
+  const openButton=document.getElementById('openEmailConnectionRequired');
+  const setOpen=(open)=>{if(!modal)return;modal.classList.toggle('open',open);modal.setAttribute('aria-hidden',open?'false':'true');document.body.classList.toggle('modal-open',Boolean(document.querySelector('.erp-modal.open')));};
+  openButton?.addEventListener('click',()=>setOpen(true));
+  modal?.querySelectorAll('[data-email-connection-close]').forEach(el=>el.addEventListener('click',()=>setOpen(false)));
+})();
+</script>
+{% endif %}
+{% endblock %}

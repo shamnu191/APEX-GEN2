@@ -1,0 +1,345 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, String, Text, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.core.timezone import utcnow
+from app.extensions import db
+from app.modules.inventory.sfda import SFDA_CLEARED
+
+if TYPE_CHECKING:
+    from app.core.models import User
+    from app.modules.items.models import Item
+    from app.modules.locations.models import Location
+
+
+INBOUND_SOURCE_PURCHASE = "PURCHASE"
+INBOUND_SOURCE_DIRECT = "DIRECT"
+INBOUND_AWAITING_ALLOCATION = "AWAITING_ALLOCATION"
+INBOUND_PARTIALLY_ALLOCATED = "PARTIALLY_ALLOCATED"
+INBOUND_ALLOCATED = "ALLOCATED"
+
+STOCK_ISSUE_CLEAR = "CLEAR"
+STOCK_ISSUE_ACTIVE = "ACTIVE"
+STOCK_ISSUE_RESOLVED = "RESOLVED"
+
+
+class InboundReceipt(db.Model):
+    __tablename__ = "inbound_receipts"
+    __table_args__ = (
+        UniqueConstraint("receipt_ref", name="uq_inbound_receipts_ref"),
+        CheckConstraint("source_type IN ('PURCHASE','DIRECT')", name="ck_inbound_receipts_source_type"),
+        CheckConstraint("status IN ('AWAITING_ALLOCATION','PARTIALLY_ALLOCATED','ALLOCATED')", name="ck_inbound_receipts_status"),
+        Index("ix_inbound_receipts_source_created", "source_type", "created_at"),
+        Index("ix_inbound_receipts_status_created", "status", "created_at"),
+        Index("ix_inbound_receipts_shipment", "shipment_id"),
+    )
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    receipt_ref: Mapped[str] = mapped_column(String(32), nullable=False)
+    source_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    purchase_order_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("purchase_orders.id", ondelete="SET NULL"), nullable=True)
+    shipment_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("shipments.id", ondelete="SET NULL"), nullable=True)
+    dispatch_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("purchase_order_dispatches.id", ondelete="SET NULL"), nullable=True)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default=INBOUND_AWAITING_ALLOCATION, server_default=INBOUND_AWAITING_ALLOCATION)
+    created_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+    lines: Mapped[list["InboundReceiptLine"]] = relationship("InboundReceiptLine", back_populates="receipt", cascade="all, delete-orphan", order_by="InboundReceiptLine.id")
+    creator: Mapped["User | None"] = relationship("User", foreign_keys=[created_by])
+
+
+class InboundReceiptLine(db.Model):
+    __tablename__ = "inbound_receipt_lines"
+    __table_args__ = (
+        CheckConstraint("received_qty > 0", name="ck_inbound_receipt_lines_received_positive"),
+        CheckConstraint("good_qty >= 0", name="ck_inbound_receipt_lines_good_nonnegative"),
+        CheckConstraint("damage_qty >= 0", name="ck_inbound_receipt_lines_damage_nonnegative"),
+        CheckConstraint("missing_qty >= 0", name="ck_inbound_receipt_lines_missing_nonnegative"),
+        CheckConstraint("received_qty = good_qty + damage_qty + missing_qty", name="ck_inbound_receipt_lines_accounting"),
+        Index("ix_inbound_receipt_lines_receipt", "inbound_receipt_id"),
+        Index("ix_inbound_receipt_lines_item", "item_id"),
+        Index("ix_inbound_receipt_lines_shipment_line", "shipment_line_id"),
+        Index("ix_inbound_receipt_lines_warehouse_receipt", "warehouse_receipt_id"),
+    )
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    inbound_receipt_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("inbound_receipts.id", ondelete="CASCADE"), nullable=False)
+    item_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=False)
+    shipment_line_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("shipment_lines.id", ondelete="SET NULL"), nullable=True)
+    warehouse_receipt_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("warehouse_receipts.id", ondelete="SET NULL"), nullable=True)
+    received_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    good_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    damage_qty: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    missing_qty: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    damage_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+    receipt: Mapped[InboundReceipt] = relationship("InboundReceipt", back_populates="lines")
+    item: Mapped["Item"] = relationship("Item")
+    shipment_line: Mapped[object | None] = relationship("ShipmentLine", foreign_keys=[shipment_line_id])
+    warehouse_receipt: Mapped[object | None] = relationship("WarehouseReceipt", foreign_keys=[warehouse_receipt_id])
+    shortage_report: Mapped[object | None] = relationship("WarehouseShortageReport", back_populates="inbound_receipt_line", uselist=False, foreign_keys="WarehouseShortageReport.inbound_receipt_line_id")
+    batches: Mapped[list["InboundReceiptBatch"]] = relationship("InboundReceiptBatch", back_populates="line", cascade="all, delete-orphan", order_by="InboundReceiptBatch.id")
+
+
+class InboundReceiptBatch(db.Model):
+    __tablename__ = "inbound_receipt_batches"
+    __table_args__ = (
+        UniqueConstraint("warehouse_receipt_id", name="uq_inbound_receipt_batches_warehouse_receipt"),
+        UniqueConstraint("inventory_receipt_id", name="uq_inbound_receipt_batches_inventory_receipt"),
+        CheckConstraint("quantity > 0", name="ck_inbound_receipt_batches_qty_positive"),
+        CheckConstraint("exp_date > mfg_date", name="ck_inbound_receipt_batches_dates"),
+        Index("ix_inbound_receipt_batches_line", "inbound_receipt_line_id"),
+        Index("ix_inbound_receipt_batches_inventory", "inventory_receipt_id"),
+        Index("ix_inbound_receipt_batches_warehouse", "warehouse_receipt_id"),
+    )
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    inbound_receipt_line_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("inbound_receipt_lines.id", ondelete="CASCADE"), nullable=False)
+    batch: Mapped[str] = mapped_column(String(128), nullable=False)
+    quantity: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    mfg_date: Mapped[object] = mapped_column(Date, nullable=False)
+    exp_date: Mapped[object] = mapped_column(Date, nullable=False)
+    warehouse_receipt_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("warehouse_receipts.id", ondelete="SET NULL"), nullable=True)
+    inventory_receipt_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("inventory_receipts.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+    line: Mapped[InboundReceiptLine] = relationship("InboundReceiptLine", back_populates="batches")
+    inventory_receipt: Mapped["InventoryReceipt | None"] = relationship("InventoryReceipt", foreign_keys=[inventory_receipt_id])
+
+    @property
+    def needs_allocation(self) -> bool:
+        return self.inventory_receipt_id is None
+
+
+class InventoryReceipt(db.Model):
+    __tablename__ = "inventory_receipts"
+    __table_args__ = (
+        UniqueConstraint("inventory_ref", name="uq_inventory_receipts_ref"),
+        CheckConstraint("received_qty > 0", name="ck_inventory_receipts_qty_positive"),
+        CheckConstraint("exp_date > mfg_date", name="ck_inventory_receipts_dates"),
+        CheckConstraint("sfda_status IN ('CLEARED','PENDING')", name="ck_inventory_receipts_sfda_status"),
+        CheckConstraint("stock_issue_status IN ('CLEAR','ACTIVE','RESOLVED')", name="ck_inventory_receipts_stock_issue_status"),
+        Index("ix_inventory_receipts_created_id", "created_at", "id"),
+        Index("ix_inventory_receipts_item_id", "item_id"),
+        Index("ix_inventory_receipts_batch", "batch"),
+        Index("ix_inventory_receipts_item_created", "item_id", "created_at"),
+        Index("ix_inventory_receipts_sfda_status", "sfda_status"),
+        Index("ix_inventory_receipts_stock_issue_status", "stock_issue_status"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    inventory_ref: Mapped[str] = mapped_column(String(32), nullable=False)
+    item_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=False)
+    batch: Mapped[str] = mapped_column(String(128), nullable=False)
+    received_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    mfg_date: Mapped[object] = mapped_column(Date, nullable=False)
+    exp_date: Mapped[object] = mapped_column(Date, nullable=False)
+    sfda_status: Mapped[str] = mapped_column(String(16), nullable=False, default=SFDA_CLEARED)
+    stock_issue_status: Mapped[str] = mapped_column(String(16), nullable=False, default=STOCK_ISSUE_CLEAR, server_default=STOCK_ISSUE_CLEAR)
+    stock_issue_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    purchase_order_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("purchase_orders.id", ondelete="SET NULL"), nullable=True, index=True)
+    shipment_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("shipments.id", ondelete="SET NULL"), nullable=True, index=True)
+    dispatch_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("purchase_order_dispatches.id", ondelete="SET NULL"), nullable=True, index=True)
+    warehouse_receipt_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("warehouse_receipts.id", ondelete="SET NULL"), nullable=True, index=True)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+    item: Mapped["Item"] = relationship("Item")
+    creator: Mapped["User | None"] = relationship("User", foreign_keys=[created_by])
+    purchase_order: Mapped[object | None] = relationship("PurchaseOrder", foreign_keys=[purchase_order_id])
+    shipment: Mapped[object | None] = relationship("Shipment", foreign_keys=[shipment_id])
+    warehouse_receipt: Mapped[object | None] = relationship("WarehouseReceipt", foreign_keys=[warehouse_receipt_id])
+    dispatch: Mapped[object | None] = relationship("PurchaseOrderDispatch", foreign_keys=[dispatch_id])
+    allocations: Mapped[list["InventoryReceiptLocation"]] = relationship(
+        "InventoryReceiptLocation",
+        back_populates="receipt",
+        cascade="all, delete-orphan",
+        order_by="InventoryReceiptLocation.id",
+    )
+    stock_removal: Mapped["InventoryStockRemoval | None"] = relationship(
+        "InventoryStockRemoval",
+        back_populates="receipt",
+        uselist=False,
+        passive_deletes=True,
+    )
+    stock_activities: Mapped[list["StockActivity"]] = relationship(
+        "StockActivity",
+        back_populates="receipt",
+        passive_deletes=True,
+        order_by="StockActivity.created_at.desc()",
+    )
+    transfer_out_lines: Mapped[list["TransferOutLine"]] = relationship(
+        "TransferOutLine",
+        back_populates="inventory_receipt",
+        passive_deletes=True,
+        order_by="TransferOutLine.id",
+    )
+    transfer_return_lines: Mapped[list["TransferOutReturnLine"]] = relationship(
+        "TransferOutReturnLine",
+        back_populates="inventory_receipt",
+        passive_deletes=True,
+        order_by="TransferOutReturnLine.id",
+    )
+
+    @property
+    def stock_removed(self) -> bool:
+        return self.stock_removal is not None
+
+    @property
+    def available_qty(self) -> int:
+        if self.stock_removed or self.sfda_status != SFDA_CLEARED or self.stock_issue_status == STOCK_ISSUE_ACTIVE:
+            return 0
+        return sum(allocation.available_qty for allocation in self.allocations)
+
+    @property
+    def transferred_out_qty(self) -> int:
+        return sum(int(line.quantity) for line in self.transfer_out_lines)
+
+    @property
+    def returned_qty(self) -> int:
+        return sum(int(line.return_qty) for line in self.transfer_return_lines if line.return_transaction.status == "Confirmed")
+
+
+class InventoryReceiptLocation(db.Model):
+    __tablename__ = "inventory_receipt_locations"
+    __table_args__ = (
+        UniqueConstraint("receipt_id", "location_id", name="uq_inventory_receipt_location_once"),
+        CheckConstraint("quantity >= 0", name="ck_inventory_receipt_locations_qty_nonnegative"),
+        Index("ix_inventory_receipt_locations_receipt_id", "receipt_id"),
+        Index("ix_inventory_receipt_locations_location_id", "location_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    receipt_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("inventory_receipts.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    location_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("locations.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    quantity: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+    receipt: Mapped[InventoryReceipt] = relationship("InventoryReceipt", back_populates="allocations")
+    location: Mapped["Location"] = relationship("Location")
+    transfer_out_lines: Mapped[list["TransferOutLine"]] = relationship(
+        "TransferOutLine",
+        back_populates="stock_source",
+        passive_deletes=True,
+        order_by="TransferOutLine.id",
+    )
+    transfer_return_locations: Mapped[list["TransferOutReturnLocation"]] = relationship(
+        "TransferOutReturnLocation",
+        back_populates="stock_source",
+        passive_deletes=True,
+        order_by="TransferOutReturnLocation.id",
+    )
+
+    @property
+    def transferred_out_qty(self) -> int:
+        return sum(int(line.quantity) for line in self.transfer_out_lines)
+
+    @property
+    def returned_qty(self) -> int:
+        return sum(int(row.quantity) for row in self.transfer_return_locations if row.return_line.return_transaction.status == "Confirmed")
+
+    @property
+    def available_qty(self) -> int:
+        if self.receipt.sfda_status != SFDA_CLEARED or self.receipt.stock_issue_status == STOCK_ISSUE_ACTIVE:
+            return 0
+        return max(0, int(self.quantity) - self.transferred_out_qty + self.returned_qty)
+
+
+class InventoryStockRemoval(db.Model):
+    __tablename__ = "inventory_stock_removals"
+    __table_args__ = (
+        UniqueConstraint("removal_ref", name="uq_inventory_stock_removals_ref"),
+        UniqueConstraint("inventory_receipt_id", name="uq_inventory_stock_removals_receipt"),
+        CheckConstraint("quantity_removed > 0", name="ck_inventory_stock_removals_qty_positive"),
+        CheckConstraint("btrim(reason) <> ''", name="ck_inventory_stock_removals_reason_not_blank"),
+        Index("ix_inventory_stock_removals_removed_at_id", "removed_at", "id"),
+        Index("ix_inventory_stock_removals_removed_by", "removed_by"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    removal_ref: Mapped[str] = mapped_column(String(32), nullable=False)
+    inventory_receipt_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("inventory_receipts.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    quantity_removed: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    removed_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    removed_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+    receipt: Mapped[InventoryReceipt] = relationship("InventoryReceipt", back_populates="stock_removal")
+    actor: Mapped["User | None"] = relationship("User", foreign_keys=[removed_by])
+
+
+class StockActivity(db.Model):
+    __tablename__ = "stock_activities"
+    __table_args__ = (
+        UniqueConstraint("activity_ref", name="uq_stock_activities_ref"),
+        CheckConstraint("btrim(reason) <> ''", name="ck_stock_activities_reason_not_blank"),
+        Index("ix_stock_activities_created_id", "created_at", "id"),
+        Index("ix_stock_activities_receipt_id", "inventory_receipt_id"),
+        Index("ix_stock_activities_type_created", "activity_type", "created_at"),
+        Index("ix_stock_activities_performed_by", "performed_by"),
+        Index("ix_stock_activities_item", "item_id"),
+        Index("ix_stock_activities_source_reference", "source_reference"),
+        Index("ix_stock_activities_from_location", "from_location_id"),
+        Index("ix_stock_activities_to_location", "to_location_id"),
+        Index("ix_stock_activities_transfer_out", "transfer_out_id"),
+        Index("ix_stock_activities_transfer_return", "transfer_return_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    activity_ref: Mapped[str] = mapped_column(String(32), nullable=False)
+    inventory_receipt_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("inventory_receipts.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    item_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=False)
+    activity_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    source_reference: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    old_quantity: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    new_quantity: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    performed_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    purchase_order_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("purchase_orders.id", ondelete="SET NULL"), nullable=True, index=True)
+    shipment_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("shipments.id", ondelete="SET NULL"), nullable=True, index=True)
+    dispatch_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("purchase_order_dispatches.id", ondelete="SET NULL"), nullable=True, index=True)
+    warehouse_receipt_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("warehouse_receipts.id", ondelete="SET NULL"), nullable=True, index=True)
+    from_location_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("locations.id", ondelete="SET NULL"), nullable=True)
+    to_location_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("locations.id", ondelete="SET NULL"), nullable=True)
+    quantity_in: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    quantity_out: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    transfer_out_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("transfer_outs.id", ondelete="SET NULL"), nullable=True)
+    transfer_return_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("transfer_out_returns.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    activity_metadata: Mapped[dict | None] = mapped_column("metadata", JSONB, nullable=True)
+
+    receipt: Mapped[InventoryReceipt] = relationship("InventoryReceipt", back_populates="stock_activities")
+    item: Mapped["Item"] = relationship("Item", foreign_keys=[item_id])
+    actor: Mapped["User | None"] = relationship("User", foreign_keys=[performed_by])
+    purchase_order: Mapped[object | None] = relationship("PurchaseOrder", foreign_keys=[purchase_order_id])
+    shipment: Mapped[object | None] = relationship("Shipment", foreign_keys=[shipment_id])
+    dispatch: Mapped[object | None] = relationship("PurchaseOrderDispatch", foreign_keys=[dispatch_id])
+    warehouse_receipt: Mapped[object | None] = relationship("WarehouseReceipt", foreign_keys=[warehouse_receipt_id])
+    from_location: Mapped[object | None] = relationship("Location", foreign_keys=[from_location_id])
+    to_location: Mapped[object | None] = relationship("Location", foreign_keys=[to_location_id])
+    transfer_out: Mapped[object | None] = relationship("TransferOut", foreign_keys=[transfer_out_id])
+    transfer_return: Mapped[object | None] = relationship("TransferOutReturn", foreign_keys=[transfer_return_id])

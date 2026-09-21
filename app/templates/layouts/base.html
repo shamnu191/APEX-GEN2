@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>{% block title %}{{ app_name }}{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='brand/favicon.svg') }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='brand/apex-app-icon-192.png') }}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=20260921-apex-speed-user-3d-v1">
+  {% block extra_head %}{% endblock %}
+</head>
+<body class="module-{{ request.blueprint or 'core' }}{% if request.endpoint == 'operations.full_view' %} operations-fullscreen-mode{% endif %}">
+  <div class="app-shell">
+    {% include 'components/sidebar.html' %}
+    <main class="main-area">
+      {% include 'components/topbar.html' %}
+      <section class="content-wrap">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}
+            <div class="alerts">
+              {% for category, message in messages %}<div class="alert alert-{{ category }}">{{ message }}</div>{% endfor %}
+            </div>
+          {% endif %}
+        {% endwith %}
+        {% block content %}{% endblock %}
+      </section>
+    </main>
+  </div>
+  <script src="{{ url_for('static', filename='js/modal_system.js') }}?v=20260921-apex-modal-system-v1" defer></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}?v=20260917-global-ux-v1-20260918-accept-inventory-flag-filter-v1-inventory-action-popup-restore-v1-delivery-three-card-v1-unified-replacement-sticky-status-v1-excel-download-lifecycle-v2" defer></script>
+  <script src="{{ url_for('static', filename='js/notifications.js') }}?v=20260920-notifications-v1" defer></script>
+  <script src="{{ url_for('static', filename='js/phase4.js') }}?v=20260914-supplier-response-current-qty-v1" defer></script>
+  <script src="{{ url_for('static', filename='js/phase5.js') }}?v=20260913-po-scoped-multi-po-v1" defer></script>
+  <script src="{{ url_for('static', filename='js/direct_receipts.js') }}?v=20260912-shipment-bl-container-v1" defer></script>
+  <script src="{{ url_for('static', filename='js/pending_allocation.js') }}?v=20260912-shipment-bl-container-v1" defer></script>
+  <script src="{{ url_for('static', filename='js/multi_po_dispatch.js') }}?v=20260913-multi-po-supplier-id-v1" defer></script>
+  <script src="{{ url_for('static', filename='js/phase6.js') }}?v=20260914-transfer-details-json-v2" defer></script>
+  <script src="{{ url_for('static', filename='js/my_orders.js') }}?v=20260913-po-scoped-multi-po-v1" defer></script>
+  <script src="{{ url_for('static', filename='js/request_cancellation.js') }}?v=20260912-shipment-bl-container-v1" defer></script>
+  {% block extra_scripts %}{% endblock %}
+</body>
+</html>

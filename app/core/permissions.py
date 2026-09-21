@@ -1,0 +1,334 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Iterable
+
+
+@dataclass(frozen=True)
+class PermissionDefinition:
+    key: str
+    label: str
+    group: str
+    description: str = ""
+
+
+# Stable internal keys. Display labels may change without changing persisted access.
+PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
+    PermissionDefinition("admin_audit", "Admin Dashboard / Audit", "ADMIN"),
+    PermissionDefinition("admin_stock_activity", "Stock Activity", "ADMIN"),
+    PermissionDefinition("items", "Item Master", "MASTER DATA"),
+    PermissionDefinition("suppliers", "Supplier Master", "MASTER DATA"),
+    PermissionDefinition("item_types", "Item Type Master", "MASTER DATA"),
+    PermissionDefinition("warehouses", "Warehouse Master", "MASTER DATA"),
+    PermissionDefinition("locations", "Location Master", "MASTER DATA"),
+    PermissionDefinition("inventory", "Inventory", "WAREHOUSE"),
+    PermissionDefinition("direct_stock_entry", "Direct Stock Entry", "WAREHOUSE"),
+    PermissionDefinition("pending_allocation", "Pending Allocation", "WAREHOUSE"),
+    PermissionDefinition("warehouse_receipt", "Warehouse Receipt", "WAREHOUSE"),
+    PermissionDefinition("warehouse_delivery_requests", "Delivery Requests", "WAREHOUSE"),
+    PermissionDefinition("damage_reports", "Damage Reports", "WAREHOUSE"),
+    PermissionDefinition("shortage_reports", "Shortage Report", "WAREHOUSE"),
+    PermissionDefinition("transfer_out", "Transfer Out", "WAREHOUSE"),
+    PermissionDefinition("transfer_return", "Transfer Return", "WAREHOUSE"),
+    PermissionDefinition("warehouse_3d", "3D Warehouse Map", "WAREHOUSE"),
+    PermissionDefinition("procurement_my_orders", "Order Request", "PROCUREMENT"),
+    PermissionDefinition("procurement_create_po", "Create PO", "PROCUREMENT"),
+    PermissionDefinition("procurement_pending_orders", "Pending Orders", "PROCUREMENT"),
+    PermissionDefinition("procurement_open_orders", "Open Orders", "PROCUREMENT"),
+    PermissionDefinition("procurement_shortfall_orders", "Shortfall Orders", "PROCUREMENT"),
+    PermissionDefinition("procurement_upcoming_shipments", "Upcoming Shipments", "PROCUREMENT"),
+    PermissionDefinition("procurement_purchase_orders", "Purchase Orders", "PROCUREMENT"),
+    PermissionDefinition("operations_order_tracking", "Order Tracking", "OPERATIONS"),
+    PermissionDefinition("operations_booked_qty", "Booked Qty", "OPERATIONS"),
+    PermissionDefinition("operations_delivery_request", "Request Details", "OPERATIONS"),
+    PermissionDefinition("tasks_team", "Tasks — Team View / Supervision", "COLLABORATION", "View all Tasks; Edit allows team reassignment and closure."),
+)
+
+PERMISSION_BY_KEY = {row.key: row for row in PERMISSION_REGISTRY}
+PERMISSION_KEYS = frozenset(PERMISSION_BY_KEY)
+# Internal policy token for authenticated self-service pages. It is deliberately
+# not persisted as a module permission because every active User must be able to
+# manage their own mailbox connection.
+AUTHENTICATED_SELF_SERVICE = "__authenticated_self_service__"
+
+PERMISSION_GROUPS: tuple[tuple[str, tuple[PermissionDefinition, ...]], ...] = tuple(
+    (group, tuple(row for row in PERMISSION_REGISTRY if row.group == group))
+    for group in ("ADMIN", "MASTER DATA", "WAREHOUSE", "PROCUREMENT", "OPERATIONS", "COLLABORATION")
+)
+
+# Legacy module names remain compatibility aliases for existing decorators. The
+# endpoint policy below is authoritative for page/action granularity.
+LEGACY_PERMISSION_ALIASES: dict[str, tuple[str, ...]] = {
+    "inventory": ("inventory", "direct_stock_entry", "pending_allocation"),
+    "procurement": (
+        "procurement_my_orders", "procurement_create_po", "procurement_pending_orders",
+        "procurement_open_orders", "procurement_shortfall_orders",
+        "procurement_upcoming_shipments", "procurement_purchase_orders",
+    ),
+    "shipments": ("procurement_upcoming_shipments",),
+    "transfer_out": ("transfer_out", "transfer_return"),
+    "warehouse_map": ("warehouse_3d",),
+}
+
+
+# One endpoint may be reachable from more than one page workspace. Any listed
+# permission grants the stated capability; mutation endpoints always require Edit.
+_ENDPOINT_POLICIES: dict[str, dict[str, tuple[tuple[str, str], ...]]] = {}
+
+
+def _policy(endpoint: str, *, view: Iterable[str] = (), get_edit: Iterable[str] = (), edit: Iterable[str] = (), post_edit: Iterable[str] = ()) -> None:
+    rules: dict[str, tuple[tuple[str, str], ...]] = {}
+    if view:
+        rules["GET"] = tuple((key, "view") for key in view)
+    if get_edit:
+        rules["GET"] = tuple((key, "edit") for key in get_edit)
+    if edit:
+        for method in ("POST", "PUT", "PATCH", "DELETE"):
+            rules[method] = tuple((key, "edit") for key in edit)
+    if post_edit:
+        for method in ("POST", "PUT", "PATCH", "DELETE"):
+            rules[method] = tuple((key, "edit") for key in post_edit)
+    _ENDPOINT_POLICIES[endpoint] = rules
+
+
+# Authenticated self-service account pages. These routes never accept another
+# User ID and remain additionally protected by @login_required.
+for ep in ("email_connections.settings", "email_connections.connect", "email_connections.oauth_callback"):
+    _ENDPOINT_POLICIES[ep] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),)}
+_ENDPOINT_POLICIES["email_connections.disconnect"] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
+
+# Central Tasks/Notifications self-service. Row-level access is enforced again in
+# each route; tasks_team is used only for all/team visibility and supervision.
+for ep in ("tasks.list_tasks", "tasks.new_task", "tasks.user_lookup", "tasks.task_details", "tasks.reply_task", "tasks.update_status", "tasks.reassign",
+           "notifications.list_notifications", "notifications.recent_api", "notifications.open_notification", "notifications.mark_read", "notifications.mark_all_read"):
+    _ENDPOINT_POLICIES[ep] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),), "POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
+
+# Admin operational pages. User Management itself is deliberately super-admin only.
+# New User Access mutation routes remain super-admin-only at the route layer.
+# Register them here as well so the centralized request policy has an explicit
+# capability contract before the stricter @admin_required check runs.
+for ep in ("admin.create_sales_user", "admin.block_user", "admin.unblock_user", "admin.remove_user_access"):
+    _policy(ep, edit=("admin_audit",))
+
+_policy("admin.dashboard", view=("admin_audit",))
+_policy("admin.export_activity", view=("admin_audit",))
+_policy("admin.stock_activity", view=("admin_stock_activity",))
+_policy("admin.stock_activity_details", view=("admin_stock_activity",))
+_policy("admin.export_stock_activity", view=("admin_stock_activity",))
+
+# Master data.
+for ep in ("items.list_items", "items.item_details", "items.product_image_file", "items.download_template", "items.export_items"):
+    _policy(ep, view=("items",))
+for ep in ("items.update_item_popup", "items.deactivate", "items.remove_item_record", "items.confirm_upload"):
+    _policy(ep, edit=("items",))
+for ep in ("items.add_item", "items.edit_item", "items.upload_items"):
+    _policy(ep, get_edit=("items",), edit=("items",))
+for ep in ("locations.list_locations", "locations.location_details", "locations.download_template", "locations.export_locations"):
+    _policy(ep, view=("locations",))
+for ep in ("locations.update_location_popup", "locations.remove_location_record", "locations.confirm_upload"):
+    _policy(ep, edit=("locations",))
+for ep in ("locations.add_location", "locations.upload_locations"):
+    _policy(ep, get_edit=("locations",), edit=("locations",))
+
+# Warehouse Master.
+for ep in ("warehouses.list_warehouses", "warehouses.warehouse_details"):
+    _policy(ep, view=("warehouses",))
+for ep in ("warehouses.create_warehouse_route", "warehouses.update_warehouse_route"):
+    _policy(ep, edit=("warehouses",))
+
+# Supplier and Item Type masters.
+for ep in ("suppliers.list_suppliers", "suppliers.supplier_details"):
+    _policy(ep, view=("suppliers",))
+for ep in ("suppliers.create_supplier_route", "suppliers.update_supplier_route"):
+    _policy(ep, edit=("suppliers",))
+for ep in ("item_types.list_item_types", "item_types.item_type_details"):
+    _policy(ep, view=("item_types",))
+for ep in ("item_types.create_item_type_route", "item_types.update_item_type_route"):
+    _policy(ep, edit=("item_types",))
+_policy("items.lookup_suppliers", get_edit=("items",))
+
+# Inventory, Direct Entry and Pending Allocation are distinct page permissions.
+for ep in (
+    "inventory.list_inventory", "inventory.inventory_details", "inventory.download_template", "inventory.export_inventory",
+    "inventory.allocated_breakdown", "inventory.on_hold_breakdown",
+    "inventory.movement_history", "inventory.movement_history_details", "inventory.export_movement_history",
+):
+    _policy(ep, view=("inventory",))
+for ep in (
+    "inventory.update_inventory_popup", "inventory.remove_inventory_stock", "inventory.confirm_upload",
+    "inventory.clear_inventory_sfda", "inventory.flag_inventory_stock_issue", "inventory.resolve_inventory_stock_issue",
+):
+    _policy(ep, edit=("inventory",))
+_policy("inventory.upload_inventory", get_edit=("inventory",), edit=("inventory",))
+_policy("inventory.add_receipt", view=("direct_stock_entry",), edit=("direct_stock_entry",))
+_policy("inventory.lookup_items", get_edit=("direct_stock_entry", "inventory"))
+for ep in ("inventory.pending_allocation",):
+    _policy(ep, view=("pending_allocation",))
+for ep in ("inventory.allocate_direct_batch_route", "inventory.allocate_pending_line", "inventory.allocate_pending_batch"):
+    _policy(ep, get_edit=("pending_allocation",), edit=("pending_allocation",))
+_policy("inventory.lookup_locations", get_edit=("pending_allocation", "inventory"))
+
+# Warehouse Delivery Requests. Creation is part of the authorized Operations Order
+# Tracking workspace; Warehouse viewing has its own normalized page permission.
+_policy("delivery_requests.request_page", get_edit=("operations_order_tracking", "operations_delivery_request"))
+_policy("delivery_requests.lookup_operations_pos", get_edit=("operations_order_tracking", "operations_delivery_request"))
+_policy("delivery_requests.lookup_operations_po_lines", get_edit=("operations_order_tracking", "operations_delivery_request"))
+_ENDPOINT_POLICIES["delivery_requests.create_request"] = {"POST": (("operations_order_tracking", "edit"), ("operations_delivery_request", "edit"))}
+for ep in ("delivery_requests.list_requests", "delivery_requests.request_details"):
+    _policy(ep, view=("warehouse_delivery_requests",))
+for ep in ("delivery_requests.operations_requests", "delivery_requests.operations_request_details", "delivery_requests.operations_request_po_summary_pdf"):
+    _policy(ep, view=("operations_delivery_request",))
+for ep in ("delivery_requests.prepare_offer", "delivery_requests.lookup_offer_items", "delivery_requests.lookup_offer_stock"):
+    _policy(ep, get_edit=("warehouse_delivery_requests",))
+_policy("delivery_requests.send_offer", edit=("warehouse_delivery_requests",))
+_policy("delivery_requests.respond_offer", edit=("operations_delivery_request",))
+_policy("delivery_requests.cancel_requester_delivery_request", edit=("operations_delivery_request",))
+
+# Warehouse receipt/reporting.
+for ep in ("warehouse_receipts.list_receipts", "warehouse_receipts.receipt_details", "warehouse_receipts.export_receipts"):
+    _policy(ep, view=("warehouse_receipt",))
+for ep in ("warehouse_receipts.lookup_locations", "warehouse_receipts.confirm_arrival", "warehouse_receipts.confirm_receipt", "warehouse_receipts.confirm_allocation"):
+    _policy(ep, get_edit=("warehouse_receipt",), edit=("warehouse_receipt",))
+for ep in ("damage_reports.list_reports", "damage_reports.view_report", "damage_reports.report_details", "damage_reports.export_reports"):
+    _policy(ep, view=("damage_reports",))
+for ep in ("shortage_reports.list_reports", "shortage_reports.view_report", "shortage_reports.export_reports"):
+    _policy(ep, view=("shortage_reports",))
+
+# Transfer Out / Return.
+for ep in ("transfer_out.list_transfers", "transfer_out.download_transfer_pdf", "transfer_out.export_transfers"):
+    _policy(ep, view=("transfer_out", "transfer_return"))
+for ep in (
+    "transfer_out.new_transfer", "transfer_out.lookup_replacement_original_lines", "transfer_out.lookup_suppliers",
+    "transfer_out.lookup_items", "transfer_out.lookup_batches", "transfer_out.lookup_locations",
+    "transfer_out.lookup_batch_locations", "transfer_out.lookup_replacement_pair_stock", "transfer_out.lookup_stock",
+):
+    _policy(ep, get_edit=("transfer_out",), edit=("transfer_out",))
+_policy("transfer_out.lookup_return_locations", get_edit=("transfer_return",))
+_policy("transfer_out.authorize_transfer_return", edit=("transfer_return",))
+_policy("transfer_out.return_transfer", get_edit=("transfer_return",), edit=("transfer_return",))
+
+# 3D Warehouse.
+for ep in ("warehouse_map.warehouse_map", "warehouse_map.location_report", "warehouse_map.layout_api", "warehouse_map.stock_search_api", "warehouse_map.location_stock_api"):
+    _policy(ep, view=("warehouse_3d",))
+for ep in ("warehouse_map.layout_designer", "warehouse_map.designer_state_api", "warehouse_map.map_setup"):
+    _policy(ep, get_edit=("warehouse_3d",))
+for ep in ("warehouse_map.designer_save_draft_api", "warehouse_map.designer_publish_api", "warehouse_map.designer_discard_api", "warehouse_map.designer_rollback_api"):
+    _policy(ep, edit=("warehouse_3d",))
+
+# Procurement page workspaces.
+_policy("procurement.procurement_home", view=("procurement_create_po", "procurement_pending_orders", "procurement_open_orders", "procurement_shortfall_orders", "procurement_purchase_orders", "procurement_my_orders"))
+for ep in ("procurement.lookup_suppliers", "procurement.lookup_supplier_items", "procurement.lookup_items", "procurement.new_order_request"):
+    _policy(ep, view=("procurement_create_po",))
+_policy("procurement.prepare_order_preview", edit=("procurement_create_po",))
+
+for ep in ("procurement.pending_orders",):
+    _policy(ep, view=("procurement_pending_orders",))
+for ep in ("procurement.save_supplier_response", "procurement.retry_po_email"):
+    _policy(ep, edit=("procurement_pending_orders",))
+
+for ep in ("procurement.open_orders", "procurement.dispatch_details"):
+    _policy(ep, view=("procurement_open_orders",))
+for ep in ("procurement.review_cancellation_page", "procurement.direct_cancellation_page"):
+    _policy(ep, get_edit=("procurement_open_orders",))
+for ep in ("procurement.multi_po_dispatch_page", "procurement.multi_po_dispatch_suppliers", "procurement.multi_po_dispatch_orders", "procurement.multi_po_dispatch_lines"):
+    _policy(ep, get_edit=("procurement_open_orders",))
+for ep in ("procurement.confirm_multi_po_dispatch", "procurement.add_dispatch", "procurement.delete_dispatch_from_open_orders", "procurement.edit_dispatch", "procurement.review_cancellation", "procurement.direct_cancellation"):
+    _policy(ep, edit=("procurement_open_orders",))
+
+_policy("procurement.shortfall_orders", view=("procurement_shortfall_orders",))
+_policy("procurement.reorder_shortfalls", edit=("procurement_shortfall_orders",))
+_policy("procurement.purchase_orders", view=("procurement_purchase_orders",))
+_policy("procurement.export_purchase_orders", view=("procurement_purchase_orders",))
+_policy("procurement.update_po", edit=("procurement_purchase_orders",))
+
+for ep in ("procurement.my_orders", "procurement.order_status"):
+    _policy(ep, view=("procurement_my_orders",))
+_policy("procurement.request_cancellation_page", get_edit=("procurement_my_orders",))
+_policy("procurement.request_cancellation", edit=("procurement_my_orders",))
+
+# Shared PO documents/details are reachable from multiple PO workspaces.
+_shared_po_view = ("procurement_pending_orders", "procurement_open_orders", "procurement_purchase_orders")
+for ep in ("procurement.download_po_pdf", "procurement.po_details"):
+    _policy(ep, view=_shared_po_view)
+for ep in ("procurement.po_email", "procurement.email_preview"):
+    _policy(ep, view=("procurement_pending_orders", "procurement_purchase_orders"))
+_policy("procurement.send_po", edit=("procurement_pending_orders", "procurement_purchase_orders"))
+_policy("procurement.update_po_shipment_status", edit=("procurement_upcoming_shipments",))
+
+# Upcoming Shipments is shipment-scoped and independent from other Procurement pages.
+for ep in ("shipments.upcoming_shipments", "shipments.shipment_details", "shipments.export_shipments"):
+    _policy(ep, view=("procurement_upcoming_shipments",))
+for ep in ("shipments.update_shipment_route", "shipments.progress_shipment_status_route"):
+    _policy(ep, edit=("procurement_upcoming_shipments",))
+
+# Operations Order Tracking. Export is a View capability; creation/update require Edit.
+for ep in ("operations.order_tracking", "operations.full_view", "operations.filter_options_route", "operations.line_details", "operations.export_excel"):
+    _policy(ep, view=("operations_order_tracking",))
+for ep in ("operations.create_line", "operations.update_line", "operations.remove_line", "operations.transfer_sales_assignment", "operations.transfer_sales_targets", "operations.validate_upload", "operations.import_upload", "operations.order_tracking_add_entry", "operations.order_tracking_check_po", "operations.create_order_tracking_entry"):
+    _policy(ep, get_edit=("operations_order_tracking",), edit=("operations_order_tracking",))
+for ep in ("operations.download_template", "operations.lookup_items"):
+    _policy(ep, get_edit=("operations_order_tracking",))
+
+
+# Operations Booked Qty. Viewing/search/export are View capabilities;
+# booking/cancellation/delivery/import and stock-selection proxies require Edit.
+for ep in (
+    "operations.booked_qty", "operations.booking_details", "operations.export_bookings",
+):
+    _policy(ep, view=("operations_booked_qty",))
+for ep in (
+    "operations.lookup_bookable_pos", "operations.lookup_bookable_lines", "operations.bookable_po_lines", "operations.booking_add_page", "operations.booking_draft_allocate", "operations.allocate_booking_page", "operations.booking_draft_replacement_items", "operations.booking_draft_stock_sources", "operations.create_bookings_bulk_route", "operations.create_booking_route", "operations.update_booking_route", "operations.allocate_booking_route", "operations.cancel_booking_route",
+    "operations.booking_upload_validate", "operations.booking_upload_import",
+    "operations.booking_delivery", "operations.confirm_booking_delivery",
+    "operations.booking_stock_suppliers", "operations.booking_stock_items", "operations.booking_stock_batches",
+    "operations.booking_stock_locations", "operations.booking_stock_batch_locations",
+):
+    _policy(ep, get_edit=("operations_booked_qty",), edit=("operations_booked_qty",))
+_policy("operations.booking_download_template", get_edit=("operations_booked_qty",))
+
+def endpoint_policy(endpoint: str | None, method: str) -> tuple[tuple[str, str], ...] | None:
+    if not endpoint:
+        return None
+    rules = _ENDPOINT_POLICIES.get(endpoint)
+    if rules is None:
+        return None
+    method = method.upper()
+    if method in rules:
+        return rules[method]
+    if method == "HEAD" and "GET" in rules:
+        return rules["GET"]
+    # Explicitly registered endpoint but unsupported method: let Flask return 405.
+    return tuple()
+
+
+def default_landing_candidates() -> tuple[tuple[str, str], ...]:
+    return (
+        ("admin_audit", "admin.dashboard"),
+        ("admin_stock_activity", "admin.stock_activity"),
+        ("items", "items.list_items"),
+        ("suppliers", "suppliers.list_suppliers"),
+        ("item_types", "item_types.list_item_types"),
+        ("warehouses", "warehouses.list_warehouses"),
+        ("locations", "locations.list_locations"),
+        ("inventory", "inventory.list_inventory"),
+        ("direct_stock_entry", "inventory.add_receipt"),
+        ("pending_allocation", "inventory.pending_allocation"),
+        ("warehouse_receipt", "warehouse_receipts.list_receipts"),
+        ("warehouse_delivery_requests", "delivery_requests.list_requests"),
+        ("damage_reports", "damage_reports.list_reports"),
+        ("shortage_reports", "shortage_reports.list_reports"),
+        ("transfer_out", "transfer_out.list_transfers"),
+        ("transfer_return", "transfer_out.list_transfers"),
+        ("warehouse_3d", "warehouse_map.warehouse_map"),
+        ("procurement_my_orders", "procurement.my_orders"),
+        ("procurement_create_po", "procurement.new_order_request"),
+        ("procurement_pending_orders", "procurement.pending_orders"),
+        ("procurement_open_orders", "procurement.open_orders"),
+        ("procurement_shortfall_orders", "procurement.shortfall_orders"),
+        ("procurement_upcoming_shipments", "shipments.upcoming_shipments"),
+        ("procurement_purchase_orders", "procurement.purchase_orders"),
+        ("operations_order_tracking", "operations.order_tracking"),
+        ("operations_booked_qty", "operations.booked_qty"),
+        ("operations_delivery_request", "delivery_requests.operations_requests"),
+        ("tasks_team", "tasks.list_tasks"),
+    )

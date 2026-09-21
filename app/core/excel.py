@@ -1,0 +1,800 @@
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+from numbers import Number
+from io import BytesIO
+from tempfile import SpooledTemporaryFile
+import re
+from typing import BinaryIO, Iterable, Mapping, Sequence
+from zoneinfo import ZoneInfo
+
+from flask import current_app, has_app_context
+from openpyxl import Workbook
+from openpyxl.cell import WriteOnlyCell
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.worksheet.datavalidation import DataValidation
+from openpyxl.workbook.defined_name import DefinedName
+from openpyxl.worksheet.page import PageMargins
+
+COMPANY_TITLE = "APEX GEN2"
+TABLE_HEADER_ROW = 8
+DATA_START_ROW = TABLE_HEADER_ROW + 1
+XLSX_MAX_ROWS = 1_048_576
+EXPORT_SPOOL_MEMORY_BYTES = 1 * 1024 * 1024
+
+
+class ExcelExportError(RuntimeError):
+    """Controlled user-facing Excel generation failure."""
+
+NAVY = "17365D"
+NAVY_DARK = "102A43"
+BLUE = "2F6B9A"
+BLUE_SOFT = "EAF2F8"
+BLUE_PALE = "F5F9FC"
+ALT_ROW = "F7FAFC"
+BORDER = "D9E2EC"
+TEXT = "243B53"
+MUTED = "627D98"
+WHITE = "FFFFFF"
+TOTAL_FILL = "DCE6F1"
+SUCCESS_FILL = "E4F4EA"
+SUCCESS_TEXT = "216E39"
+WARNING_FILL = "FFF2CC"
+WARNING_TEXT = "8A5A00"
+ERROR_FILL = "FCE8E6"
+ERROR_TEXT = "A61B1B"
+INFO_FILL = "E3F2FD"
+INFO_TEXT = "1D5D8F"
+NEUTRAL_FILL = "EEF2F6"
+NEUTRAL_TEXT = "52606D"
+
+THIN_SIDE = Side(style="thin", color=BORDER)
+CELL_BORDER = Border(bottom=THIN_SIDE, right=THIN_SIDE)
+HEADER_BORDER = Border(bottom=Side(style="medium", color=BLUE), right=THIN_SIDE)
+TOTAL_BORDER = Border(top=Side(style="medium", color=BLUE), bottom=THIN_SIDE, right=THIN_SIDE)
+
+FONT_BODY = Font(name="Aptos", size=10, color=TEXT)
+FONT_TITLE = Font(name="Aptos Display", size=16, bold=True, color=WHITE)
+FONT_REPORT = Font(name="Aptos Display", size=13, bold=True, color=NAVY_DARK)
+FONT_META_LABEL = Font(name="Aptos", size=9, bold=True, color=MUTED)
+FONT_META_VALUE = Font(name="Aptos", size=9, color=TEXT)
+FONT_HEADER = Font(name="Aptos", size=10, bold=True, color=WHITE)
+FONT_KPI_LABEL = Font(name="Aptos", size=8, bold=True, color=MUTED)
+FONT_KPI_VALUE = Font(name="Aptos Display", size=12, bold=True, color=NAVY_DARK)
+FONT_TOTAL = Font(name="Aptos", size=10, bold=True, color=NAVY_DARK)
+
+FILL_NAVY = PatternFill("solid", fgColor=NAVY)
+FILL_BLUE_SOFT = PatternFill("solid", fgColor=BLUE_SOFT)
+FILL_BLUE_PALE = PatternFill("solid", fgColor=BLUE_PALE)
+FILL_ALT = PatternFill("solid", fgColor=ALT_ROW)
+FILL_WHITE = PatternFill("solid", fgColor=WHITE)
+FILL_TOTAL = PatternFill("solid", fgColor=TOTAL_FILL)
+FILL_SUCCESS = PatternFill("solid", fgColor=SUCCESS_FILL)
+FILL_WARNING = PatternFill("solid", fgColor=WARNING_FILL)
+FILL_ERROR = PatternFill("solid", fgColor=ERROR_FILL)
+FILL_INFO = PatternFill("solid", fgColor=INFO_FILL)
+FILL_NEUTRAL = PatternFill("solid", fgColor=NEUTRAL_FILL)
+
+ALIGN_LEFT = Alignment(horizontal="left", vertical="center", indent=1)
+ALIGN_LEFT_WRAP = Alignment(horizontal="left", vertical="top", wrap_text=True, indent=1)
+ALIGN_RIGHT = Alignment(horizontal="right", vertical="center", indent=1)
+ALIGN_HEADER_LEFT = Alignment(horizontal="left", vertical="center", wrap_text=True, indent=1)
+ALIGN_HEADER_RIGHT = Alignment(horizontal="right", vertical="center", wrap_text=True, indent=1)
+
+_QUANTITY_RE = re.compile(r"\b(qty|quantity|quantities)\b", re.I)
+_LONG_TEXT_RE = re.compile(r"remarks?|reasons?|summary|details?|locations?|destination|description", re.I)
+_DATE_RE = re.compile(r"date|eta|expiry|\bexp\b", re.I)
+_REFERENCE_RE = re.compile(r"\b(id|ref|reference|po number|po id|shipment id|dispatch id|receipt id|item code|nupco|batch|rack)\b", re.I)
+
+
+def _safe(value):
+    if value is None:
+        return ""
+    if isinstance(value, (Number, Decimal, date, datetime)):
+        return value
+    text = str(value)
+    if text.startswith(("=", "+", "-", "@")):
+        text = "'" + text
+    return ILLEGAL_CHARACTERS_RE.sub("", text)
+
+
+def _business_date() -> date:
+    timezone_name = "Asia/Riyadh"
+    if has_app_context():
+        timezone_name = current_app.config.get("APP_TIMEZONE", timezone_name)
+    return datetime.now(ZoneInfo(timezone_name)).date()
+
+
+def _clean_sheet_name(name: str) -> str:
+    clean = re.sub(r"[\\/*?:\[\]]", " ", name or "Report").strip() or "Report"
+    return clean[:31]
+
+
+def excel_report_filename(report_name: str, *, generated_date: date | None = None) -> str:
+    report_date = generated_date or _business_date()
+    stem = re.sub(r"[^A-Za-z0-9]+", "_", report_name).strip("_") or "ERP_Report"
+    return f"{stem}_{report_date.isoformat()}.xlsx"
+
+
+def _filter_summary(filters: Mapping[str, object] | None) -> str:
+    if not filters:
+        return "All Records"
+    parts: list[str] = []
+    for key, value in filters.items():
+        if value is None:
+            continue
+        text = str(value).strip()
+        if not text or text.lower() in {"all", "none"}:
+            continue
+        parts.append(f"{key}: {text}")
+    return "  |  ".join(parts) if parts else "All Records"
+
+
+def _column_width(header: str) -> float:
+    h = header.strip().lower()
+    if _QUANTITY_RE.search(header):
+        return 14
+    if _DATE_RE.search(header):
+        return 18 if "time" not in h else 23
+    if "status" in h or h == "activity type":
+        return 21
+    if "email" in h:
+        return 30
+    if "supplier" in h or "manufacturer" in h:
+        return 26
+    if "item name" in h or h == "item":
+        return 30
+    if _LONG_TEXT_RE.search(header):
+        return 34
+    if _REFERENCE_RE.search(header):
+        return 17
+    if "user" in h or "actor" in h or "performed by" in h or "reported by" in h or "created by" in h:
+        return 19
+    return min(max(len(header) + 4, 13), 24)
+
+
+def _is_quantity_header(header: str) -> bool:
+    return bool(_QUANTITY_RE.search(header))
+
+
+def _is_long_text_header(header: str) -> bool:
+    return bool(_LONG_TEXT_RE.search(header))
+
+
+def _is_date_header(header: str) -> bool:
+    return bool(_DATE_RE.search(header))
+
+
+def _is_status_header(header: str) -> bool:
+    h = header.lower()
+    return "status" in h or h == "activity type"
+
+
+def _normalize_date_value(header: str, value):
+    if isinstance(value, (datetime, date)):
+        return value
+    if not _is_date_header(header) or not isinstance(value, str):
+        return value
+    text = value.strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        try:
+            return date.fromisoformat(text)
+        except ValueError:
+            return value
+    return value
+
+
+def _status_style(value: object):
+    text = str(value or "").strip().lower()
+    if not text:
+        return None
+    if any(k in text for k in ("cancel", "reject", "damage", "shortage", "missing", "removed", "failed", "error")):
+        return FILL_ERROR, Font(name="Aptos", size=10, bold=True, color=ERROR_TEXT)
+    if any(k in text for k in ("received in warehouse", "received", "allocated", "confirmed", "complete", "completed", "delivered", "active", "approved")):
+        return FILL_SUCCESS, Font(name="Aptos", size=10, bold=True, color=SUCCESS_TEXT)
+    if any(k in text for k in ("pending", "waiting", "awaiting", "arrived at port", "review", "hold", "partial")):
+        return FILL_WARNING, Font(name="Aptos", size=10, bold=True, color=WARNING_TEXT)
+    if any(k in text for k in ("in transit", "dispatched", "cleared from port", "open", "placed", "sent", "updated", "stock received")):
+        return FILL_INFO, Font(name="Aptos", size=10, bold=True, color=INFO_TEXT)
+    if any(k in text for k in ("inactive", "closed")):
+        return FILL_NEUTRAL, Font(name="Aptos", size=10, bold=True, color=NEUTRAL_TEXT)
+    return None
+
+
+def _special_quantity_style(header: str, value: object):
+    if not isinstance(value, Number):
+        return None
+    h = header.lower()
+    if ("damage" in h or "shortage" in h or "shortfall" in h) and value > 0:
+        return FILL_ERROR, Font(name="Aptos", size=10, bold=True, color=ERROR_TEXT)
+    if "missing" in h and value > 0:
+        return FILL_WARNING, Font(name="Aptos", size=10, bold=True, color=WARNING_TEXT)
+    if "remaining" in h:
+        if value < 0:
+            return FILL_ERROR, Font(name="Aptos", size=10, bold=True, color=ERROR_TEXT)
+        if value == 0:
+            return FILL_SUCCESS, Font(name="Aptos", size=10, bold=True, color=SUCCESS_TEXT)
+    return None
+
+
+def _expiry_style(header: str, value: object, generated_date: date):
+    h = header.strip().lower()
+    if not (h in {"exp", "exp date", "expiry", "expiry date"} or "expiry" in h):
+        return None
+    expiry = None
+    if isinstance(value, datetime):
+        expiry = value.date()
+    elif isinstance(value, date):
+        expiry = value
+    elif isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value.strip()):
+        try:
+            expiry = date.fromisoformat(value.strip())
+        except ValueError:
+            expiry = None
+    if expiry is None:
+        return None
+    days = (expiry - generated_date).days
+    if days < 0:
+        return FILL_ERROR, Font(name="Aptos", size=10, bold=True, color=ERROR_TEXT)
+    if days <= 90:
+        return FILL_WARNING, Font(name="Aptos", size=10, bold=True, color=WARNING_TEXT)
+    return None
+
+
+def _styled_cell(ws, value, *, font=FONT_BODY, fill=FILL_WHITE, alignment=ALIGN_LEFT, border=CELL_BORDER, number_format=None):
+    cell = WriteOnlyCell(ws, value=value)
+    cell.font = font
+    cell.fill = fill
+    cell.alignment = alignment
+    cell.border = border
+    if number_format:
+        cell.number_format = number_format
+    return cell
+
+
+def _band_row(ws, width: int, value: str, *, fill, font, height: float, row_number: int, alignment=ALIGN_LEFT):
+    row = []
+    for idx in range(width):
+        row.append(_styled_cell(ws, value if idx == 0 else "", font=font, fill=fill, alignment=alignment, border=Border()))
+    ws.append(row)
+    ws.row_dimensions[row_number].height = height
+
+
+def _column_letter(index: int) -> str:
+    letters = ""
+    while index:
+        index, remainder = divmod(index - 1, 26)
+        letters = chr(65 + remainder) + letters
+    return letters
+
+
+def _cleanup_write_only_workbook(wb) -> None:
+    """Best-effort cleanup for openpyxl write-only temp files after an aborted export."""
+    for sheet in getattr(wb, "worksheets", ()):
+        writer = getattr(sheet, "_writer", None)
+        for stream in (getattr(sheet, "_rows", None), getattr(writer, "xf", None)):
+            if stream is not None:
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+        try:
+            sheet._rows = None
+        except Exception:
+            pass
+        if writer is not None:
+            try:
+                writer.cleanup()
+            except Exception:
+                pass
+            try:
+                writer.xf = None
+            except Exception:
+                pass
+
+
+def _build_xlsx_response_bytes(
+    headers: list[str],
+    rows: Iterable[Iterable],
+    *,
+    report_name: str = "ERP Report",
+    sheet_name: str | None = None,
+    filters: Mapping[str, object] | None = None,
+    summary_metrics: Sequence[tuple[str, object]] | None = None,
+    total_columns: Sequence[str] | None = None,
+    generated_date: date | None = None,
+    company_title: str = COMPANY_TITLE,
+) -> BinaryIO:
+    report_date = generated_date or _business_date()
+    headers = [str(h) for h in headers]
+    column_count = len(headers)
+    if not column_count:
+        raise ValueError("Excel report requires at least one column header.")
+
+    wb = Workbook(write_only=True)
+    wb.calculation.calcMode = "auto"
+    wb.calculation.fullCalcOnLoad = True
+    wb.calculation.forceFullCalc = True
+    ws = wb.create_sheet(_clean_sheet_name(sheet_name or report_name))
+    ws.sheet_view.showGridLines = False
+    ws.freeze_panes = f"A{DATA_START_ROW}"
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.orientation = "landscape" if column_count >= 7 else "portrait"
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.page_margins = PageMargins(left=0.35, right=0.35, top=0.55, bottom=0.55, header=0.2, footer=0.25)
+    ws.print_title_rows = f"{TABLE_HEADER_ROW}:{TABLE_HEADER_ROW}"
+    ws.oddHeader.center.text = f"{company_title} | {report_name}"
+    ws.oddHeader.center.size = 9
+    ws.oddHeader.center.color = MUTED
+    ws.oddFooter.left.text = report_name
+    ws.oddFooter.right.text = "Page &P of &N"
+    ws.oddFooter.left.size = 8
+    ws.oddFooter.right.size = 8
+    ws.oddFooter.left.color = MUTED
+    ws.oddFooter.right.color = MUTED
+
+    for idx, header in enumerate(headers, start=1):
+        ws.column_dimensions[_column_letter(idx)].width = _column_width(header)
+
+    _band_row(ws, column_count, company_title, fill=FILL_NAVY, font=FONT_TITLE, height=25, row_number=1)
+    _band_row(ws, column_count, report_name.upper(), fill=FILL_BLUE_PALE, font=FONT_REPORT, height=22, row_number=2)
+
+    has_totals = bool(total_columns)
+    count_formula = f'=MAX(0,COUNTA(A{DATA_START_ROW}:A1048576){"-1" if has_totals else ""})'
+    meta = ["" for _ in headers]
+    meta[0] = "Generated Date"
+    if column_count > 1:
+        meta[1] = report_date
+    if column_count > 2:
+        meta[2] = "Total Records"
+    if column_count > 3:
+        meta[3] = count_formula
+    meta_row = []
+    for idx, value in enumerate(meta):
+        if idx in {0, 2}:
+            meta_row.append(_styled_cell(ws, value, font=FONT_META_LABEL, fill=FILL_WHITE, alignment=ALIGN_LEFT, border=Border()))
+        elif idx == 1:
+            meta_row.append(_styled_cell(ws, value, font=FONT_META_VALUE, fill=FILL_WHITE, alignment=ALIGN_LEFT, border=Border(), number_format="dd mmm yyyy"))
+        elif idx == 3:
+            meta_row.append(_styled_cell(ws, value, font=FONT_KPI_VALUE, fill=FILL_WHITE, alignment=ALIGN_LEFT, border=Border(), number_format="#,##0"))
+        else:
+            meta_row.append(_styled_cell(ws, value, font=FONT_META_VALUE, fill=FILL_WHITE, alignment=ALIGN_LEFT, border=Border()))
+    ws.append(meta_row)
+    ws.row_dimensions[3].height = 19
+
+    filter_text = _filter_summary(filters)
+    filter_row = []
+    for idx in range(column_count):
+        if idx == 0:
+            filter_row.append(_styled_cell(ws, "REPORT FILTERS", font=FONT_META_LABEL, fill=FILL_BLUE_SOFT, alignment=ALIGN_LEFT, border=Border()))
+        elif idx == 1:
+            filter_row.append(_styled_cell(ws, filter_text, font=FONT_META_VALUE, fill=FILL_BLUE_SOFT, alignment=ALIGN_LEFT_WRAP, border=Border()))
+        else:
+            filter_row.append(_styled_cell(ws, "", font=FONT_META_VALUE, fill=FILL_BLUE_SOFT, alignment=ALIGN_LEFT, border=Border()))
+    ws.append(filter_row)
+    ws.row_dimensions[4].height = 26 if len(filter_text) > 80 else 20
+
+    metrics = list(summary_metrics or [])
+    if not metrics:
+        metrics = [("MATCHING RECORDS", count_formula)]
+    metrics = metrics[: max(1, min(3, column_count // 2))]
+    kpi_row = []
+    metric_index = 0
+    col_index = 0
+    while col_index < column_count:
+        if metric_index < len(metrics):
+            label, value = metrics[metric_index]
+            kpi_row.append(_styled_cell(ws, str(label).upper(), font=FONT_KPI_LABEL, fill=FILL_BLUE_PALE, alignment=ALIGN_LEFT, border=Border()))
+            col_index += 1
+            if col_index < column_count:
+                number_format = "#,##0" if isinstance(value, Number) or (isinstance(value, str) and value.startswith("=")) else None
+                kpi_row.append(_styled_cell(ws, value, font=FONT_KPI_VALUE, fill=FILL_BLUE_PALE, alignment=ALIGN_RIGHT if number_format else ALIGN_LEFT, border=Border(), number_format=number_format))
+                col_index += 1
+            metric_index += 1
+        else:
+            kpi_row.append(_styled_cell(ws, "", fill=FILL_BLUE_PALE, border=Border()))
+            col_index += 1
+    ws.append(kpi_row)
+    ws.row_dimensions[5].height = 24
+
+    ws.append([_styled_cell(ws, "", fill=FILL_WHITE, border=Border()) for _ in headers])
+    ws.append([_styled_cell(ws, "", fill=FILL_WHITE, border=Border()) for _ in headers])
+
+    header_row = []
+    for header in headers:
+        alignment = ALIGN_HEADER_RIGHT if _is_quantity_header(header) else ALIGN_HEADER_LEFT
+        header_row.append(_styled_cell(ws, header, font=FONT_HEADER, fill=FILL_NAVY, alignment=alignment, border=HEADER_BORDER))
+    ws.append(header_row)
+    ws.row_dimensions[TABLE_HEADER_ROW].height = 30
+
+    totals_by_index: dict[int, float] = {}
+    total_headers = {str(h) for h in (total_columns or [])}
+    for idx, header in enumerate(headers):
+        if header in total_headers:
+            totals_by_index[idx] = 0
+
+    row_count = 0
+    max_data_rows = XLSX_MAX_ROWS - TABLE_HEADER_ROW - (1 if totals_by_index else 0)
+    row_iterator = iter(rows)
+    while True:
+        try:
+            raw_row = next(row_iterator)
+        except StopIteration:
+            break
+        except Exception:
+            _cleanup_write_only_workbook(wb)
+            raise
+        if row_count >= max_data_rows:
+            _cleanup_write_only_workbook(wb)
+            raise ExcelExportError(f"The requested export exceeds the XLSX worksheet row limit of {XLSX_MAX_ROWS:,} rows. Narrow the filters or use a smaller authorized dataset.")
+        values = list(raw_row)
+        if len(values) < column_count:
+            values += [""] * (column_count - len(values))
+        elif len(values) > column_count:
+            values = values[:column_count]
+
+        row_count += 1
+        base_fill = FILL_ALT if row_count % 2 == 0 else FILL_WHITE
+        rendered = []
+        row_needs_wrap = False
+        for idx, (header, raw_value) in enumerate(zip(headers, values)):
+            normalized = _normalize_date_value(header, _safe(raw_value))
+            fill = base_fill
+            font = FONT_BODY
+            number_format = None
+            alignment = ALIGN_LEFT
+
+            if _is_quantity_header(header):
+                alignment = ALIGN_RIGHT
+                if isinstance(normalized, Number):
+                    number_format = "#,##0"
+            elif isinstance(normalized, Decimal) or any(token in header.lower() for token in ("price", "amount", "value")):
+                alignment = ALIGN_RIGHT
+                if isinstance(normalized, Number):
+                    number_format = "#,##0.000"
+            elif _is_long_text_header(header):
+                alignment = ALIGN_LEFT_WRAP
+                row_needs_wrap = row_needs_wrap or bool(str(normalized))
+            elif isinstance(normalized, (date, datetime)):
+                number_format = "dd mmm yyyy" if not isinstance(normalized, datetime) else "dd mmm yyyy hh:mm"
+
+            status_style = _status_style(normalized) if _is_status_header(header) else None
+            quantity_style = _special_quantity_style(header, normalized) if _is_quantity_header(header) else None
+            expiry_style = _expiry_style(header, normalized, report_date)
+            special = quantity_style or expiry_style or status_style
+            if special:
+                fill, font = special
+
+            if idx in totals_by_index and isinstance(normalized, Number):
+                totals_by_index[idx] += normalized
+
+            rendered.append(_styled_cell(ws, normalized, font=font, fill=fill, alignment=alignment, border=CELL_BORDER, number_format=number_format))
+        ws.append(rendered)
+        if row_needs_wrap:
+            ws.row_dimensions[TABLE_HEADER_ROW + row_count].height = 30
+
+    last_data_row = TABLE_HEADER_ROW + row_count
+    if totals_by_index:
+        total_row = []
+        for idx, header in enumerate(headers):
+            if idx == 0:
+                value, alignment, number_format = "TOTAL", ALIGN_LEFT, None
+            elif idx in totals_by_index:
+                value, alignment, number_format = totals_by_index[idx], ALIGN_RIGHT, "#,##0"
+            else:
+                value, alignment, number_format = "", ALIGN_LEFT, None
+            total_row.append(_styled_cell(ws, value, font=FONT_TOTAL, fill=FILL_TOTAL, alignment=alignment, border=TOTAL_BORDER, number_format=number_format))
+        ws.append(total_row)
+        ws.row_dimensions[last_data_row + 1].height = 23
+
+    filter_end_row = last_data_row if row_count else TABLE_HEADER_ROW
+    ws.auto_filter.ref = f"A{TABLE_HEADER_ROW}:{_column_letter(column_count)}{filter_end_row}"
+    print_end = last_data_row + (1 if totals_by_index else 0)
+    if print_end < TABLE_HEADER_ROW:
+        print_end = TABLE_HEADER_ROW
+    ws.print_area = f"A1:{_column_letter(column_count)}{print_end}"
+
+    output = SpooledTemporaryFile(max_size=EXPORT_SPOOL_MEMORY_BYTES, mode="w+b")
+    try:
+        wb.save(output)
+        output.seek(0)
+        return output
+    except Exception:
+        output.close()
+        raise
+
+
+def xlsx_response_bytes(
+    headers: list[str],
+    rows: Iterable[Iterable],
+    *,
+    report_name: str = "ERP Report",
+    sheet_name: str | None = None,
+    filters: Mapping[str, object] | None = None,
+    summary_metrics: Sequence[tuple[str, object]] | None = None,
+    total_columns: Sequence[str] | None = None,
+    generated_date: date | None = None,
+    company_title: str = COMPANY_TITLE,
+) -> BinaryIO:
+    try:
+        return _build_xlsx_response_bytes(
+            headers,
+            rows,
+            report_name=report_name,
+            sheet_name=sheet_name,
+            filters=filters,
+            summary_metrics=summary_metrics,
+            total_columns=total_columns,
+            generated_date=generated_date,
+            company_title=company_title,
+        )
+    except ExcelExportError:
+        raise
+    except Exception as exc:
+        if has_app_context():
+            current_app.logger.exception("Excel report generation failed: %s", report_name)
+        raise ExcelExportError("Unable to generate Excel report.") from exc
+
+
+# Upload templates are generated dynamically from the current PostgreSQL master-data snapshot.
+# The workbook remains macro-free; hidden helper sheets and named ranges provide scalable
+# validation lists while the backend revalidates every relationship at upload time.
+TEMPLATE_INPUT_ROWS = 1000
+TEMPLATE_INPUT_FILL = PatternFill("solid", fgColor="FFFDF5")
+TEMPLATE_CALCULATED_FILL = PatternFill("solid", fgColor="EEF2F6")
+
+
+def _template_header(ws, headers: Sequence[str]) -> None:
+    ws.append(list(headers))
+    for cell in ws[1]:
+        cell.font = Font(name="Aptos", size=10, bold=True, color=WHITE)
+        cell.fill = FILL_NAVY
+        cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+    ws.row_dimensions[1].height = 28
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = f"A1:{chr(64 + len(headers))}1" if len(headers) <= 26 else None
+
+
+def _helper_sheet(wb, title: str, headers: Sequence[str], rows: Sequence[Sequence[object]]):
+    ws = wb.create_sheet(title)
+    ws.append(list(headers))
+    for row in rows:
+        ws.append([_safe(value) for value in row])
+    # Named ranges need at least one target cell even when a master currently has no active rows.
+    if ws.max_row < 2:
+        ws.append([""] * len(headers))
+    ws.sheet_state = "veryHidden"
+    ws.protection.sheet = True
+    return ws
+
+
+def _named_range(wb, name: str, sheet_name: str, column_letter: str, last_row: int) -> None:
+    last = max(2, int(last_row))
+    escaped = sheet_name.replace("'", "''")
+    wb.defined_names.add(DefinedName(name, attr_text=f"'{escaped}'!${column_letter}$2:${column_letter}${last}"))
+
+
+def _list_validation(ws, target: str, formula1: str, *, title: str, message: str, allow_blank: bool = False) -> None:
+    validation = DataValidation(type="list", formula1=formula1, allow_blank=allow_blank)
+    validation.errorTitle = title
+    validation.error = message
+    validation.promptTitle = title
+    validation.prompt = message
+    validation.showErrorMessage = True
+    validation.showInputMessage = True
+    ws.add_data_validation(validation)
+    validation.add(target)
+
+
+
+
+def _date_validation(ws, target: str, *, operator: str, formula1: str, title: str, message: str) -> None:
+    validation = DataValidation(type="date", operator=operator, formula1=formula1, allow_blank=False)
+    validation.errorTitle = title
+    validation.error = message
+    validation.promptTitle = title
+    validation.prompt = message
+    validation.showErrorMessage = True
+    validation.showInputMessage = True
+    ws.add_data_validation(validation)
+    validation.add(target)
+
+def item_template_bytes(*, suppliers: Sequence[Mapping[str, object]] = (), item_types: Sequence[Mapping[str, object]] = ()) -> BytesIO:
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Items"
+    headers = ["Item Code", "NUPCO Code", "Item Name", "Supplier", "Item Type"]
+    _template_header(ws, headers)
+
+    supplier_rows = [
+        [row.get("supplier_id", ""), row.get("company_name", "")]
+        for row in suppliers
+        if str(row.get("company_name", "") or "").strip()
+    ]
+    item_type_rows = [
+        [
+            row.get("item_type_id", ""),
+            row.get("code", ""),
+            row.get("name", ""),
+            row.get("display") or f"{row.get('code', '')} — {row.get('name', '')}".strip(" —"),
+        ]
+        for row in item_types
+        if str(row.get("code", "") or "").strip()
+    ]
+    suppliers_ws = _helper_sheet(wb, "_SUPPLIERS", ["Supplier ID", "Company Name"], supplier_rows)
+    types_ws = _helper_sheet(wb, "_ITEM_TYPES", ["Item Type ID", "Code", "Name", "Display"], item_type_rows)
+    _named_range(wb, "ACTIVE_SUPPLIERS", suppliers_ws.title, "B", len(supplier_rows) + 1)
+    _named_range(wb, "ACTIVE_ITEM_TYPES", types_ws.title, "D", len(item_type_rows) + 1)
+
+    widths = {"A": 20, "B": 20, "C": 38, "D": 34, "E": 30}
+    for col, width in widths.items():
+        ws.column_dimensions[col].width = width
+    for row in range(2, TEMPLATE_INPUT_ROWS + 2):
+        ws.cell(row=row, column=1).number_format = "@"
+        ws.cell(row=row, column=2).number_format = "@"
+        for col in range(1, 6):
+            ws.cell(row=row, column=col).fill = TEMPLATE_INPUT_FILL
+
+    _list_validation(
+        ws, f"D2:D{TEMPLATE_INPUT_ROWS + 1}", "=ACTIVE_SUPPLIERS",
+        title="Supplier", message="Select an active Supplier from Supplier Master.",
+    )
+    _list_validation(
+        ws, f"E2:E{TEMPLATE_INPUT_ROWS + 1}", "=ACTIVE_ITEM_TYPES",
+        title="Item Type", message="Select an active Item Type from Item Type Master.",
+    )
+
+    output = BytesIO()
+    wb.save(output)
+    output.seek(0)
+    return output
+
+
+def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), locations: Sequence[Mapping[str, object]] = ()) -> BytesIO:
+    wb = Workbook()
+    wb.calculation.calcMode = "auto"
+    wb.calculation.fullCalcOnLoad = True
+    wb.calculation.forceFullCalc = True
+    ws = wb.active
+    ws.title = "Inventory Upload"
+    headers = [
+        "Select Item By", "Select Item", "Item Code", "NUPCO Code", "Item Name",
+        "Batch", "QTY", "MFG Date", "EXP Date", "Location", "Location Quantity",
+    ]
+    _template_header(ws, headers)
+
+    item_rows = [
+        [
+            row.get("item_id", ""), row.get("item_code", ""), row.get("nupco_code", ""), row.get("item_name", ""),
+            row.get("supplier", ""), row.get("item_type", ""),
+        ]
+        for row in items
+        if str(row.get("item_code", "") or "").strip()
+    ]
+    location_rows = [
+        [
+            row.get("location_id", ""), row.get("main_location", ""), row.get("rack", ""), row.get("level", ""), row.get("display", ""),
+        ]
+        for row in locations
+        if str(row.get("display", "") or "").strip()
+    ]
+    item_ws = _helper_sheet(
+        wb, "_ITEM_MASTER", ["Item ID", "Item Code", "NUPCO Code", "Item Name", "Supplier", "Item Type"], item_rows
+    )
+    location_ws = _helper_sheet(
+        wb, "_LOCATIONS", ["Location ID", "Main Location", "Rack", "Level", "Display"], location_rows
+    )
+    empty_ws = _helper_sheet(wb, "_EMPTY", ["Value"], [[""]])
+
+    _named_range(wb, "ITEM_CODES", item_ws.title, "B", len(item_rows) + 1)
+    _named_range(wb, "ITEM_NUPCOS", item_ws.title, "C", len(item_rows) + 1)
+    _named_range(wb, "ITEM_NAMES", item_ws.title, "D", len(item_rows) + 1)
+    _named_range(wb, "ACTIVE_LOCATIONS", location_ws.title, "E", len(location_rows) + 1)
+    _named_range(wb, "EMPTY_VALUES", empty_ws.title, "A", 2)
+
+    widths = {
+        "A": 18, "B": 30, "C": 20, "D": 20, "E": 38,
+        "F": 20, "G": 16, "H": 16, "I": 16, "J": 32, "K": 18,
+    }
+    for col, width in widths.items():
+        ws.column_dimensions[col].width = width
+
+    select_formula = '=INDIRECT(IF($A2="Item Code","ITEM_CODES",IF($A2="NUPCO Code","ITEM_NUPCOS",IF($A2="Item Name","ITEM_NAMES","EMPTY_VALUES"))))'
+    _list_validation(
+        ws, f"A2:A{TEMPLATE_INPUT_ROWS + 1}", '"Item Code,NUPCO Code,Item Name"',
+        title="Select Item By", message="Choose Item Code, NUPCO Code, or Item Name.",
+    )
+    _list_validation(
+        ws, f"B2:B{TEMPLATE_INPUT_ROWS + 1}", select_formula,
+        title="Select Item", message="Choose a current active Item using the selected identifier mode.",
+    )
+    _list_validation(
+        ws, f"J2:J{TEMPLATE_INPUT_ROWS + 1}", "=ACTIVE_LOCATIONS",
+        title="Location", message="Select a current active Location from Location Master.",
+    )
+    _date_validation(
+        ws, f"H2:H{TEMPLATE_INPUT_ROWS + 1}", operator="lessThan", formula1="TODAY()",
+        title="MFG Date", message="Enter a real Excel date before today. Display format is DD-MM-YYYY.",
+    )
+    _date_validation(
+        ws, f"I2:I{TEMPLATE_INPUT_ROWS + 1}", operator="greaterThan", formula1="TODAY()",
+        title="EXP Date", message="Enter a real Excel future date. Display format is DD-MM-YYYY.",
+    )
+
+    last_item_row = max(2, len(item_rows) + 1)
+    for row in range(2, TEMPLATE_INPUT_ROWS + 2):
+        # User-entry cells.
+        for col in (1, 2, 6, 7, 8, 9, 10, 11):
+            ws.cell(row=row, column=col).fill = TEMPLATE_INPUT_FILL
+        # Formula-driven canonical identifiers are visually read-only.
+        for col in (3, 4, 5):
+            ws.cell(row=row, column=col).fill = TEMPLATE_CALCULATED_FILL
+
+        ws.cell(row=row, column=1).number_format = "@"
+        ws.cell(row=row, column=2).number_format = "@"
+        ws.cell(row=row, column=3).number_format = "@"
+        ws.cell(row=row, column=4).number_format = "@"
+        ws.cell(row=row, column=6).number_format = "@"
+        ws.cell(row=row, column=8).number_format = "dd-mm-yyyy"
+        ws.cell(row=row, column=9).number_format = "dd-mm-yyyy"
+
+        code_formula = (
+            f'=IF($B{row}="","",IF($A{row}="Item Code",$B{row},'
+            f'IF($A{row}="NUPCO Code",IFERROR(INDEX(_ITEM_MASTER!$B$2:$B${last_item_row},MATCH($B{row},_ITEM_MASTER!$C$2:$C${last_item_row},0)),""),'
+            f'IF($A{row}="Item Name",IFERROR(INDEX(_ITEM_MASTER!$B$2:$B${last_item_row},MATCH($B{row},_ITEM_MASTER!$D$2:$D${last_item_row},0)),""),""))))'
+        )
+        nupco_formula = (
+            f'=IF($B{row}="","",IF($A{row}="NUPCO Code",$B{row},'
+            f'IF($A{row}="Item Code",IFERROR(INDEX(_ITEM_MASTER!$C$2:$C${last_item_row},MATCH($B{row},_ITEM_MASTER!$B$2:$B${last_item_row},0)),""),'
+            f'IF($A{row}="Item Name",IFERROR(INDEX(_ITEM_MASTER!$C$2:$C${last_item_row},MATCH($B{row},_ITEM_MASTER!$D$2:$D${last_item_row},0)),""),""))))'
+        )
+        name_formula = (
+            f'=IF($B{row}="","",IF($A{row}="Item Name",$B{row},'
+            f'IF($A{row}="Item Code",IFERROR(INDEX(_ITEM_MASTER!$D$2:$D${last_item_row},MATCH($B{row},_ITEM_MASTER!$B$2:$B${last_item_row},0)),""),'
+            f'IF($A{row}="NUPCO Code",IFERROR(INDEX(_ITEM_MASTER!$D$2:$D${last_item_row},MATCH($B{row},_ITEM_MASTER!$C$2:$C${last_item_row},0)),""),""))))'
+        )
+        ws.cell(row=row, column=3, value=code_formula)
+        ws.cell(row=row, column=4, value=nupco_formula)
+        ws.cell(row=row, column=5, value=name_formula)
+
+    output = BytesIO()
+    wb.save(output)
+    output.seek(0)
+    return output
+
+def location_template_bytes(*, warehouses: Sequence[Mapping[str, object]] = ()) -> BytesIO:
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Locations"
+    headers = ["Warehouse", "Rack", "Level"]
+    _template_header(ws, headers)
+
+    warehouse_rows = [
+        [
+            row.get("warehouse_id", ""), row.get("warehouse_code", ""), row.get("warehouse_name", ""),
+            "YES" if row.get("is_rack_based") else "NO",
+            f"{row.get('warehouse_code', '')} — {row.get('warehouse_name', '')}".strip(" —"),
+        ]
+        for row in warehouses
+        if str(row.get("warehouse_code", "") or "").strip()
+    ]
+    helper = _helper_sheet(wb, "_WAREHOUSES", ["Warehouse ID", "Code", "Name", "Rack Based", "Display"], warehouse_rows)
+    _named_range(wb, "ACTIVE_WAREHOUSE_CODES", helper.title, "B", len(warehouse_rows) + 1)
+    _list_validation(
+        ws, f"A2:A{TEMPLATE_INPUT_ROWS + 1}", "=ACTIVE_WAREHOUSE_CODES",
+        title="Warehouse", message="Select a current active Warehouse code from Warehouse Master.",
+    )
+    ws.freeze_panes = "A2"
+    ws.column_dimensions["A"].width = 24
+    ws.column_dimensions["B"].width = 22
+    ws.column_dimensions["C"].width = 16
+    for row in range(2, TEMPLATE_INPUT_ROWS + 2):
+        for col in range(1, 4):
+            ws.cell(row=row, column=col).fill = TEMPLATE_INPUT_FILL
+            ws.cell(row=row, column=col).number_format = "@"
+    output = BytesIO(); wb.save(output); output.seek(0); return output
+
+

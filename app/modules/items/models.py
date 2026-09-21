@@ -1,0 +1,38 @@
+from __future__ import annotations
+
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Identity, Index, String, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.core.timezone import utcnow
+from app.extensions import db
+
+
+class Item(db.Model):
+    __tablename__ = "items"
+    __table_args__ = (
+        UniqueConstraint("item_ref", name="uq_items_item_ref"),
+        UniqueConstraint("item_code", name="uq_items_item_code"),
+        UniqueConstraint("nupco_code", name="uq_items_nupco_code"),
+        CheckConstraint("nupco_code ~ '^[0-9]+$'", name="ck_items_nupco_digits"),
+        Index("ix_items_created_id", "created_at", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    item_ref: Mapped[str] = mapped_column(String(32), nullable=False)
+    item_code: Mapped[str] = mapped_column(String(100), nullable=False)
+    nupco_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    item_name: Mapped[str] = mapped_column(String(300), nullable=False)
+    item_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    item_type_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("item_types.id", ondelete="RESTRICT"), nullable=False, index=True)
+    manufacturer: Mapped[str] = mapped_column(String(300), nullable=False)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    supplier_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("suppliers.id", ondelete="RESTRICT"), nullable=False, index=True)
+    product_image_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    created_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+    supplier = relationship("Supplier", back_populates="items")
+    item_type_master = relationship("ItemType", back_populates="items")

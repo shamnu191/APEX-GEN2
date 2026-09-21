@@ -1,0 +1,12 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Upload Inventory · {{ app_name }}{% endblock %}
+{% block page_heading %}Upload Inventory{% endblock %}
+{% block content %}
+<div class="form-page-grid upload-grid">
+  <section class="panel form-panel">
+    <div class="panel-head"><div><p class="eyebrow">Excel import</p><h2>Validate Inventory receipts</h2><p>Contiguous rows with the same Item, Batch, QTY and dates are treated as one receipt for multi-location allocation. Item and Location masters must already exist and be Active.</p></div><a data-excel-download class="btn btn-ghost" href="{{ url_for('inventory.download_template') }}">↓ Download Template</a></div>
+    <form method="post" enctype="multipart/form-data" class="erp-form upload-form">{{ form.hidden_tag() }}<label class="upload-dropzone"><span class="upload-symbol">⇧</span><strong>Select Inventory Excel file</strong><small>Headers: Select Item By, Select Item, Item Code, NUPCO Code, Item Name, Batch, QTY, MFG Date, EXP Date, Location, Location Quantity</small>{{ form.file(accept='.xlsx') }}{% for e in form.file.errors %}<small class="field-error">{{ e }}</small>{% endfor %}</label><div class="form-actions"><a class="btn btn-ghost" href="{{ url_for('inventory.list_inventory') }}">Cancel</a>{{ form.submit(class_='btn btn-primary') }}</div></form>
+  </section>
+  <aside class="form-help-card"><span class="help-icon">XL</span><h3>Grouped allocation validation</h3><p>Master lookups are batched rather than queried once per row.</p><ul><li>Same Group = one receipt</li><li>Shared Item/Batch/Qty/Dates must match</li><li>No duplicate Rack inside a group</li><li>Location quantities must equal Received Quantity</li><li>MFG past / EXP future in Asia/Riyadh</li></ul></aside>
+</div>
+{% endblock %}

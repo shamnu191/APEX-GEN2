@@ -1,0 +1,781 @@
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+
+from sqlalchemy import func, select
+
+from app.core.audit import add_audit_event
+from app.core.models import SalesProfile, User
+from app.core.references import next_reference
+from app.core.timezone import utcnow
+from app.extensions import db
+from app.modules.items.models import Item
+from app.modules.operations.models import OperationsOrder, OperationsOrderLine, OperationsSalesTransfer
+from app.modules.operations.sales_scope import can_access_operations_line, resolve_assignment, sales_transfer_target_for_user
+from app.modules.operations.booking_quantities import OperationsQuantityError, sync_operations_quantities
+
+MONEY_QUANTUM = Decimal("0.001")
+CREATE_TEXT_FIELDS = (
+    "area", "type", "hospital", "moh_code", "hospital_code", "hospital_internal_po",
+    "tender", "remarks", "supervisor", "med_rep",
+)
+UPDATE_TEXT_FIELDS = CREATE_TEXT_FIELDS
+DYNAMIC_QUANTITY_FIELDS = ("on_hold", "booked", "delivered", "remaining")
+DATE_FIELDS = ("schedule_date",)
+
+
+class OperationsValidationError(ValueError):
+    pass
+
+
+def clean_text(value, *, max_length: int | None = None) -> str | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if max_length and len(text) > max_length:
+        raise OperationsValidationError(f"Value must be {max_length} characters or fewer.")
+    return text
+
+
+def required_text(value, label: str, *, max_length: int) -> str:
+    text = clean_text(value, max_length=max_length)
+    if not text:
+        raise OperationsValidationError(f"{label} is required.")
+    return text
+
+
+def parse_quantity(value, label: str, *, required: bool = False, positive: bool = False) -> int | None:
+    if value is None or str(value).strip() == "":
+        if required:
+            raise OperationsValidationError(f"{label} is required.")
+        return None
+    text = str(value).strip().replace(",", "")
+    if not text.isdigit():
+        raise OperationsValidationError(f"{label} must be a whole number.")
+    number = int(text)
+    if number < 0:
+        raise OperationsValidationError(f"{label} cannot be negative.")
+    if positive and number <= 0:
+        raise OperationsValidationError(f"{label} must be greater than zero.")
+    return number
+
+
+def parse_price(value, label: str) -> Decimal | None:
+    if value is None or str(value).strip() == "":
+        return None
+    try:
+        number = Decimal(str(value).strip().replace(",", ""))
+    except (InvalidOperation, ValueError):
+        raise OperationsValidationError(f"{label} must be a valid number.") from None
+    if not number.is_finite() or number < 0:
+        raise OperationsValidationError(f"{label} cannot be negative.")
+    if number > Decimal("999999999999999.999"):
+        raise OperationsValidationError(f"{label} is too large.")
+    return number.quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
+
+
+def parse_vat_rate(value, *, required: bool = True) -> int | None:
+    if value is None or str(value).strip() == "":
+        if required:
+            raise OperationsValidationError("VAT selection is required.")
+        return None
+    text = str(value).strip().replace("%", "")
+    if text not in {"0", "15"}:
+        raise OperationsValidationError("VAT must be either 15% or 0%.")
+    return int(text)
+
+
+def calculate_price_w_vat(price_wo_vat: Decimal | None, vat_rate: int | None) -> Decimal | None:
+    if price_wo_vat is None:
+        return None
+    if vat_rate not in {0, 15}:
+        raise OperationsValidationError("VAT must be selected before calculating Price W VAT.")
+    multiplier = Decimal("1.15") if vat_rate == 15 else Decimal("1")
+    return (Decimal(price_wo_vat) * multiplier).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
+
+
+def parse_date(value, label: str) -> date | None:
+    if value is None or str(value).strip() == "":
+        return None
+    try:
+        return date.fromisoformat(str(value).strip())
+    except ValueError:
+        raise OperationsValidationError(f"{label} must be a valid date.") from None
+
+
+def _item_id(value) -> int:
+    try:
+        item_id = int(str(value or "").strip())
+    except (TypeError, ValueError):
+        raise OperationsValidationError("Select a Product from Item Master.") from None
+    if item_id <= 0:
+        raise OperationsValidationError("Select a Product from Item Master.")
+    return item_id
+
+
+def resolve_active_item(value) -> Item:
+    item_id = _item_id(value)
+    item = db.session.execute(
+        select(Item).where(Item.id == item_id, Item.is_active.is_(True)).limit(1)
+    ).scalar_one_or_none()
+    if item is None:
+        raise OperationsValidationError("The selected Item is no longer active or does not exist.")
+    return item
+
+
+def _find_order(po_number: str, *, lock: bool = False) -> OperationsOrder | None:
+    stmt = select(OperationsOrder).where(OperationsOrder.external_po_number == po_number)
+    if lock:
+        stmt = stmt.with_for_update()
+    return db.session.execute(stmt).scalar_one_or_none()
+
+
+def _common_text_and_dates(payload: dict) -> dict:
+    return {
+        "area": clean_text(payload.get("area"), max_length=180),
+        "type": clean_text(payload.get("type"), max_length=180),
+        "hospital": clean_text(payload.get("hospital"), max_length=300),
+        "schedule_date": parse_date(payload.get("schedule_date"), "Schedule Date"),
+        "moh_code": clean_text(payload.get("moh_code"), max_length=160),
+        "hospital_code": clean_text(payload.get("hospital_code"), max_length=160),
+        "hospital_internal_po": clean_text(payload.get("hospital_internal_po"), max_length=180),
+        "tender": clean_text(payload.get("tender"), max_length=180),
+        "remarks": clean_text(payload.get("remarks")),
+        "supervisor": clean_text(payload.get("supervisor"), max_length=200),
+        "med_rep": clean_text(payload.get("med_rep"), max_length=200),
+    }
+
+
+def _sales_assignment_values(payload: dict, *, actor_id: int) -> dict:
+    actor = db.session.get(User, int(actor_id))
+    if actor is None:
+        raise OperationsValidationError("The current ERP user could not be resolved.")
+    try:
+        supervisor_user_id, salesman_user_id, supervisor_name, salesman_name = resolve_assignment(payload, actor_user=actor)
+    except ValueError as exc:
+        raise OperationsValidationError(str(exc)) from None
+    return {
+        "supervisor_user_id": supervisor_user_id,
+        "salesman_user_id": salesman_user_id,
+        "supervisor": supervisor_name,
+        "med_rep": salesman_name,
+    }
+
+
+def create_operations_line(payload: dict, *, actor_id: int) -> OperationsOrderLine:
+    po_number = required_text(payload.get("po_number"), "PO Number", max_length=120)
+    line_number = required_text(payload.get("line_number"), "Line Number", max_length=80)
+    item = resolve_active_item(payload.get("item_id"))
+    quantity = parse_quantity(payload.get("quantity"), "Quantity", required=True, positive=True)
+    vat_rate = parse_vat_rate(payload.get("vat_rate"), required=True)
+    price_wo_vat = parse_price(payload.get("price_wo_vat"), "Price W/O VAT")
+    values = _common_text_and_dates(payload)
+    values.update(_sales_assignment_values(payload, actor_id=actor_id))
+    values.update({
+        "item_id": item.id,
+        "item_code": item.item_code,
+        "product_description": item.item_name,
+        "item_type": item.item_type,
+        "quantity": quantity,
+        "on_hold": 0,
+        "booked": 0,
+        "delivered": 0,
+        # Initial state only. Future Operations workflows may update Remaining independently.
+        "remaining": quantity,
+        "price_wo_vat": price_wo_vat,
+        "vat_rate": vat_rate,
+        "price_w_vat": calculate_price_w_vat(price_wo_vat, vat_rate),
+    })
+
+    order = _find_order(po_number, lock=True)
+    if order is None:
+        order = OperationsOrder(
+            operations_ref=next_reference("OPS"),
+            external_po_number=po_number,
+            created_by=actor_id,
+            updated_by=actor_id,
+        )
+        db.session.add(order)
+        db.session.flush()
+
+    duplicate = db.session.execute(
+        select(OperationsOrderLine.id).where(
+            OperationsOrderLine.operations_order_id == order.id,
+            OperationsOrderLine.line_number == line_number,
+        ).limit(1)
+    ).scalar_one_or_none()
+    if duplicate is not None:
+        raise OperationsValidationError("This PO Number + Line Number already exists.")
+
+    line = OperationsOrderLine(operations_order_id=order.id, line_number=line_number, **values)
+    order.updated_by = actor_id
+    db.session.add(line)
+    db.session.flush()
+    add_audit_event(
+        module="operations",
+        action="operations_line_created",
+        summary=f"Operations line {line_number} was added to PO {po_number}.",
+        entity_type="operations_order_line",
+        entity_id=line.id,
+        reference=order.operations_ref,
+        metadata={"po_number": po_number, "line_number": line_number, "item_id": item.id, "vat_rate": vat_rate},
+        actor_id=actor_id,
+    )
+    return line
+
+
+
+def operations_po_exists(po_number) -> bool:
+    """Return whether the exact business PO number already exists in Order Tracking."""
+    po_clean = required_text(po_number, "PO Number", max_length=120)
+    return db.session.execute(
+        select(OperationsOrder.id).where(OperationsOrder.external_po_number == po_clean).limit(1)
+    ).scalar_one_or_none() is not None
+
+
+def create_operations_order_with_lines(payload: dict, *, actor_id: int) -> list[OperationsOrderLine]:
+    """Create one new Operations PO and all draft lines in one transaction.
+
+    The caller owns commit/rollback.  This service intentionally creates no
+    intermediate/header-only record: a failure on any row leaves the whole draft
+    uncommitted.  Line numbers are generated server-side as 00010, 00020, ... so
+    browser values can never become the source of truth.
+    """
+    po_number = required_text(payload.get("po_number"), "PO Number", max_length=120)
+    raw_lines = payload.get("lines")
+    if not isinstance(raw_lines, list) or not raw_lines:
+        raise OperationsValidationError("Add at least one Product line before saving.")
+    if _find_order(po_number) is not None:
+        raise OperationsValidationError("PO Number already exists in Order Tracking.")
+
+    # These values existed on the legacy single-line Add Entry form.  The new
+    # dedicated page treats them as common draft context and writes them to each
+    # normalized Operations line because the current schema remains line-scoped.
+    common = {
+        "area": clean_text(payload.get("area"), max_length=180),
+        "type": clean_text(payload.get("type"), max_length=180),
+        "hospital": clean_text(payload.get("hospital"), max_length=300),
+        "moh_code": clean_text(payload.get("moh_code"), max_length=160),
+        "hospital_code": clean_text(payload.get("hospital_code"), max_length=160),
+        "hospital_internal_po": clean_text(payload.get("hospital_internal_po"), max_length=180),
+        "tender": clean_text(payload.get("tender"), max_length=180),
+        "remarks": clean_text(payload.get("remarks")),
+    }
+    common.update(_sales_assignment_values(payload, actor_id=actor_id))
+
+    raw_prepared: list[dict] = []
+    item_ids: set[int] = set()
+    for index, row in enumerate(raw_lines, start=1):
+        if not isinstance(row, dict):
+            raise OperationsValidationError(f"Line {index}: invalid Product row.")
+        line_number = f"{index * 10:05d}"
+        item_id = _item_id(row.get("item_id"))
+        item_ids.add(item_id)
+        schedule_date = parse_date(row.get("schedule_date"), f"Line {line_number} Schedule Date")
+        quantity = parse_quantity(row.get("quantity"), f"Line {line_number} Quantity", required=True, positive=True)
+        vat_rate = parse_vat_rate(row.get("vat_rate"), required=True)
+        price_wo_vat = parse_price(row.get("price_wo_vat"), f"Line {line_number} Price W/O VAT")
+        if price_wo_vat is None:
+            raise OperationsValidationError(f"Line {line_number} Price W/O VAT is required.")
+        raw_prepared.append({
+            "line_number": line_number,
+            "item_id": item_id,
+            "schedule_date": schedule_date,
+            "quantity": quantity,
+            "vat_rate": vat_rate,
+            "price_wo_vat": price_wo_vat,
+            "price_w_vat": calculate_price_w_vat(price_wo_vat, vat_rate),
+        })
+
+    items = {
+        int(item.id): item
+        for item in db.session.execute(
+            select(Item).where(Item.id.in_(sorted(item_ids)), Item.is_active.is_(True))
+        ).scalars()
+    }
+    if set(items) != item_ids:
+        raise OperationsValidationError("One or more selected Products are no longer active in Item Master.")
+    prepared = [{**row, "item": items[row["item_id"]]} for row in raw_prepared]
+
+    now = utcnow()
+    order = OperationsOrder(
+        operations_ref=next_reference("OPS"),
+        external_po_number=po_number,
+        created_by=actor_id,
+        updated_by=actor_id,
+        created_at=now,
+        updated_at=now,
+    )
+    db.session.add(order)
+    db.session.flush()
+
+    created: list[OperationsOrderLine] = []
+    for row in prepared:
+        item = row["item"]
+        line = OperationsOrderLine(
+            operations_order_id=order.id,
+            line_number=row["line_number"],
+            item_id=item.id,
+            item_code=item.item_code,
+            product_description=item.item_name,
+            item_type=item.item_type,
+            area=common["area"],
+            type=common["type"],
+            hospital=common["hospital"],
+            schedule_date=row["schedule_date"],
+            price_wo_vat=row["price_wo_vat"],
+            vat_rate=row["vat_rate"],
+            price_w_vat=row["price_w_vat"],
+            quantity=row["quantity"],
+            on_hold=0,
+            booked=0,
+            delivered=0,
+            remaining=row["quantity"],
+            moh_code=common["moh_code"],
+            hospital_code=common["hospital_code"],
+            hospital_internal_po=common["hospital_internal_po"],
+            tender=common["tender"],
+            remarks=common["remarks"],
+            supervisor=common["supervisor"],
+            med_rep=common["med_rep"],
+            supervisor_user_id=common["supervisor_user_id"],
+            salesman_user_id=common["salesman_user_id"],
+            created_at=now,
+            updated_at=now,
+        )
+        db.session.add(line)
+        db.session.flush()
+        created.append(line)
+        add_audit_event(
+            module="operations",
+            action="operations_line_created",
+            summary=f"Operations line {line.line_number} was added to PO {po_number}.",
+            entity_type="operations_order_line",
+            entity_id=line.id,
+            reference=order.operations_ref,
+            metadata={
+                "po_number": po_number,
+                "line_number": line.line_number,
+                "item_id": int(item.id),
+                "vat_rate": row["vat_rate"],
+                "supervisor_user_id": common["supervisor_user_id"],
+                "salesman_user_id": common["salesman_user_id"],
+                "multi_line_submission": True,
+            },
+            actor_id=actor_id,
+        )
+    return created
+
+
+
+def save_operations_order_add_or_edit(
+    payload: dict,
+    *,
+    actor_id: int,
+    actor_user: User | None = None,
+) -> dict:
+    """Atomically create a new PO or edit/add lines on one existing PO.
+
+    Existing ``operations_entry_id`` and saved Line Numbers are immutable in this
+    workflow.  New line numbers are generated while holding the canonical
+    OperationsOrder row lock; every existing writer already locks that same row,
+    so concurrent Add/Edit sessions cannot both claim the same next sequence.
+    The caller owns commit/rollback.
+    """
+    po_number = required_text(payload.get("po_number"), "PO Number", max_length=120)
+    order = _find_order(po_number, lock=True)
+    raw_existing = payload.get("existing_lines") or []
+    raw_new = payload.get("new_lines") or payload.get("lines") or []
+    if not isinstance(raw_existing, list) or not isinstance(raw_new, list):
+        raise OperationsValidationError("Order Tracking line payload is invalid.")
+
+    if order is None:
+        if raw_existing:
+            raise OperationsValidationError("The selected existing PO no longer exists. Refresh and try again.")
+        new_payload = dict(payload)
+        new_payload["lines"] = raw_new
+        created = create_operations_order_with_lines(new_payload, actor_id=actor_id)
+        return {"mode": "created", "created": created, "updated": [], "order": created[0].order if created else None}
+
+    if not raw_existing and not raw_new:
+        raise OperationsValidationError("No Order Tracking changes were submitted.")
+
+    # Lock submitted stored lines before validating optimistic timestamps or edits.
+    submitted_ids: list[int] = []
+    for index, row in enumerate(raw_existing, start=1):
+        if not isinstance(row, dict):
+            raise OperationsValidationError(f"Existing Line {index}: invalid row payload.")
+        try:
+            line_id = int(row.get("operations_entry_id"))
+        except (TypeError, ValueError):
+            raise OperationsValidationError(f"Existing Line {index}: invalid Operations Line ID.") from None
+        if line_id <= 0 or line_id in submitted_ids:
+            raise OperationsValidationError("The same existing Operations Line cannot be submitted twice.")
+        submitted_ids.append(line_id)
+
+    locked_by_id: dict[int, OperationsOrderLine] = {}
+    if submitted_ids:
+        locked_rows = list(db.session.execute(
+            select(OperationsOrderLine)
+            .where(
+                OperationsOrderLine.id.in_(submitted_ids),
+                OperationsOrderLine.operations_order_id == order.id,
+                OperationsOrderLine.is_active.is_(True),
+            )
+            .order_by(OperationsOrderLine.id)
+            .with_for_update()
+        ).scalars())
+        locked_by_id = {int(row.id): row for row in locked_rows}
+        if set(locked_by_id) != set(submitted_ids):
+            raise OperationsValidationError("One or more existing PO Lines changed or are no longer available. Refresh and try again.")
+
+    updated: list[OperationsOrderLine] = []
+    for row in raw_existing:
+        line = locked_by_id[int(row["operations_entry_id"])]
+        if actor_user is not None and not can_access_operations_line(actor_user, line):
+            raise OperationsValidationError("PO not found or not available to your account.")
+        expected_version = str(row.get("updated_at") or "").strip()
+        current_version = line.updated_at.isoformat() if line.updated_at is not None else ""
+        if expected_version and expected_version != current_version:
+            raise OperationsValidationError(
+                f"Line {line.line_number} was updated by another user after you loaded it. Refresh the PO before saving."
+            )
+        edit_payload = dict(row.get("changes") or {})
+        # This Add/Edit workflow never changes stored PO identity or historical Line Number.
+        edit_payload.pop("po_number", None)
+        edit_payload.pop("line_number", None)
+        if not edit_payload:
+            continue
+        update_operations_line(
+            line,
+            edit_payload,
+            actor_id=actor_id,
+            reason=str(row.get("reason") or ""),
+        )
+        updated.append(line)
+
+    created: list[OperationsOrderLine] = []
+    if raw_new:
+        # Lock all existing line identities while deriving the next human sequence.
+        line_numbers = list(db.session.execute(
+            select(OperationsOrderLine.line_number)
+            .where(OperationsOrderLine.operations_order_id == order.id)
+            .order_by(OperationsOrderLine.id)
+            .with_for_update()
+        ).scalars())
+        numeric = [int(str(value)) for value in line_numbers if str(value or "").isdigit()]
+        next_number = (((max(numeric) // 10) + 1) * 10) if numeric else 10
+        common_keys = (
+            "area", "type", "hospital", "moh_code", "hospital_code", "hospital_internal_po",
+            "tender", "remarks", "supervisor_user_id", "salesman_user_id",
+        )
+        common = {key: payload.get(key) for key in common_keys if key in payload}
+        for index, row in enumerate(raw_new, start=1):
+            if not isinstance(row, dict):
+                raise OperationsValidationError(f"New Line {index}: invalid Product row.")
+            line_number = f"{next_number:05d}"
+            while line_number in {str(value) for value in line_numbers}:
+                next_number += 10
+                line_number = f"{next_number:05d}"
+            create_payload = {**common, **row, "po_number": po_number, "line_number": line_number}
+            line = create_operations_line(create_payload, actor_id=actor_id)
+            created.append(line)
+            line_numbers.append(line_number)
+            next_number += 10
+
+    if not updated and not created:
+        raise OperationsValidationError("No Order Tracking changes were detected.")
+    order.updated_by = actor_id
+    order.updated_at = utcnow()
+    return {"mode": "updated", "created": created, "updated": updated, "order": order}
+
+def transfer_operations_sales_assignment(
+    line: OperationsOrderLine,
+    *,
+    target_salesman_user_id,
+    actor_user: User,
+    reason: str | None = None,
+) -> OperationsSalesTransfer:
+    """Immediately transfer one active Operations line to an authorized Salesman.
+
+    The caller must lock ``line`` first and owns commit/rollback. Only Sales
+    assignment fields change; PO, quantity, Booking, Inventory and delivery data
+    are untouched.
+    """
+    if not line.is_active:
+        raise OperationsValidationError("This Operations line is no longer active.")
+    if not can_access_operations_line(actor_user, line):
+        raise OperationsValidationError("This Operations line is outside your authorized Sales scope.")
+    try:
+        target_id = int(str(target_salesman_user_id or "").strip())
+    except (TypeError, ValueError):
+        raise OperationsValidationError("Select an active Salesman to transfer this line to.") from None
+    if target_id <= 0:
+        raise OperationsValidationError("Select an active Salesman to transfer this line to.")
+    if line.salesman_user_id is not None and target_id == int(line.salesman_user_id):
+        raise OperationsValidationError("Select a different Salesman. The current Salesman cannot be the transfer target.")
+
+    target_profile = sales_transfer_target_for_user(actor_user, line, target_id)
+    if target_profile is None:
+        raise OperationsValidationError("The selected Salesman is not an active available Salesman.")
+
+    # The transfer target has already been constrained by
+    # sales_transfer_targets_for_user(). Resolve the target's current normalized
+    # hierarchy directly instead of using the normal edit-assignment resolver,
+    # because that resolver intentionally pins a Salesman editing his own line to
+    # himself and would block this dedicated transfer workflow.
+    salesman_user_id = int(target_profile.user_id)
+    supervisor_user_id = int(target_profile.supervisor_user_id or 0)
+    if supervisor_user_id <= 0:
+        raise OperationsValidationError("The selected Salesman's Reporting Supervisor is not valid.")
+    supervisor_profile = db.session.execute(
+        select(SalesProfile).join(User, User.id == SalesProfile.user_id).where(
+            SalesProfile.user_id == supervisor_user_id,
+            SalesProfile.sales_role == "SUPERVISOR",
+            SalesProfile.active.is_(True),
+            User.is_active.is_(True),
+            User.access_status == "ACTIVE",
+        )
+    ).scalar_one_or_none()
+    if supervisor_profile is None:
+        raise OperationsValidationError("The selected Salesman's Reporting Supervisor is not active.")
+    salesman_name = target_profile.display_name
+    supervisor_name = supervisor_profile.display_name
+
+    old_salesman_id = int(line.salesman_user_id) if line.salesman_user_id else None
+    old_salesman_name = str(line.med_rep or "")
+    old_supervisor_id = int(line.supervisor_user_id) if line.supervisor_user_id else None
+    old_supervisor_name = str(line.supervisor or "")
+    note = clean_text(reason, max_length=1000)
+    if not note:
+        raise OperationsValidationError("Transfer Remark is required.")
+    now = utcnow()
+    transfer = OperationsSalesTransfer(
+        operations_entry_id=int(line.id),
+        from_salesman_user_id=old_salesman_id,
+        to_salesman_user_id=int(salesman_user_id),
+        requested_by_user_id=int(actor_user.id),
+        reason=note,
+        created_at=now,
+    )
+    db.session.add(transfer)
+
+    line.salesman_user_id = int(salesman_user_id)
+    line.supervisor_user_id = int(supervisor_user_id)
+    line.med_rep = salesman_name
+    line.supervisor = supervisor_name
+    line.updated_at = now
+    db.session.flush()
+
+    add_audit_event(
+        module="operations",
+        action="operations_sales_assignment_transferred",
+        summary=f"Operations line {line.line_number} on PO {line.order.external_po_number} transferred from {old_salesman_name or old_salesman_id or 'Unassigned'} to {salesman_name}.",
+        entity_type="operations_sales_transfer",
+        entity_id=transfer.id,
+        reference=line.order.operations_ref,
+        metadata={
+            "operations_entry_id": int(line.id),
+            "po_number": line.order.external_po_number,
+            "line_number": line.line_number,
+            "from_salesman_user_id": old_salesman_id,
+            "from_salesman": old_salesman_name,
+            "to_salesman_user_id": int(salesman_user_id),
+            "to_salesman": salesman_name,
+            "old_supervisor_user_id": old_supervisor_id,
+            "old_supervisor": old_supervisor_name,
+            "new_supervisor_user_id": int(supervisor_user_id),
+            "new_supervisor": supervisor_name,
+            "actor_user_id": int(actor_user.id),
+            "reason": note,
+        },
+        actor_id=int(actor_user.id),
+    )
+    return transfer
+
+
+def _audit_value(value):
+    if isinstance(value, Decimal):
+        return f"{value:.3f}"
+    if isinstance(value, date):
+        return value.isoformat()
+    return value
+
+
+def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id: int, reason: str) -> list[dict]:
+    reason = required_text(reason, "Reason", max_length=1000)
+    if not line.is_active:
+        raise OperationsValidationError("This Operations line has already been removed.")
+    po_number = required_text(payload.get("po_number", line.order.external_po_number), "PO Number", max_length=120)
+    line_number = required_text(payload.get("line_number", line.line_number), "Line Number", max_length=80)
+    order = db.session.execute(
+        select(OperationsOrder).where(OperationsOrder.id == line.operations_order_id).with_for_update()
+    ).scalar_one()
+
+    changes: list[dict] = []
+    if po_number != order.external_po_number:
+        other_order = db.session.execute(
+            select(OperationsOrder.id).where(
+                OperationsOrder.external_po_number == po_number,
+                OperationsOrder.id != order.id,
+            ).limit(1)
+        ).scalar_one_or_none()
+        if other_order is not None:
+            raise OperationsValidationError("That PO Number already exists. Changing it here would merge two Operations orders.")
+        line_count = db.session.execute(
+            select(func.count(OperationsOrderLine.id)).where(OperationsOrderLine.operations_order_id == order.id)
+        ).scalar_one()
+        changes.append({"field": "PO Number", "old": order.external_po_number, "new": po_number, "affected_lines": int(line_count or 0)})
+        order.external_po_number = po_number
+
+    if line_number != line.line_number:
+        duplicate = db.session.execute(
+            select(OperationsOrderLine.id).where(
+                OperationsOrderLine.operations_order_id == order.id,
+                OperationsOrderLine.line_number == line_number,
+                OperationsOrderLine.id != line.id,
+            ).limit(1)
+        ).scalar_one_or_none()
+        if duplicate is not None:
+            raise OperationsValidationError("This PO Number + Line Number already exists.")
+        changes.append({"field": "Line Number", "old": line.line_number, "new": line_number})
+        line.line_number = line_number
+
+    if "item_id" in payload and str(payload.get("item_id") or "").strip():
+        item = resolve_active_item(payload.get("item_id"))
+        if line.item_id != item.id:
+            changes.append({"field": "Product", "old": line.product_description, "new": item.item_name, "item_id": item.id})
+            line.item_id = item.id
+            line.item_code = item.item_code
+            line.product_description = item.item_name
+            line.item_type = item.item_type
+
+    if "supervisor_user_id" in payload or "salesman_user_id" in payload:
+        def _submitted_id(name):
+            raw = str(payload.get(name) or "").strip()
+            return int(raw) if raw.isdigit() else None
+        submitted_supervisor = _submitted_id("supervisor_user_id")
+        submitted_salesman = _submitted_id("salesman_user_id")
+        # Keep historical blocked/removed assignments intact when an authorized
+        # Staff user edits an unrelated field. Only a real assignment change
+        # must resolve against the currently active Sales selector pool.
+        if submitted_supervisor != line.supervisor_user_id or submitted_salesman != line.salesman_user_id:
+            assignment = _sales_assignment_values(payload, actor_id=actor_id)
+            for field, label in (("supervisor_user_id", "Supervisor"), ("salesman_user_id", "Salesman"), ("supervisor", "Supervisor Name"), ("med_rep", "Salesman Name")):
+                new_value = assignment[field]
+                old_value = getattr(line, field)
+                if old_value != new_value:
+                    changes.append({"field": label, "old": old_value, "new": new_value})
+                    setattr(line, field, new_value)
+
+    text_specs = {
+        "area": ("Area", 180), "type": ("Type", 180), "hospital": ("Hospital", 300),
+        "moh_code": ("MOH Code", 160), "hospital_code": ("Hospital Code", 160),
+        "hospital_internal_po": ("Hospital Internal PO", 180), "tender": ("Tender", 180),
+        "remarks": ("Remarks", None),
+    }
+    for field, (label, max_length) in text_specs.items():
+        if field not in payload:
+            continue
+        new_value = clean_text(payload.get(field), max_length=max_length)
+        old_value = getattr(line, field)
+        if old_value != new_value:
+            changes.append({"field": label, "old": old_value, "new": new_value})
+            setattr(line, field, new_value)
+
+    for field, label in (("schedule_date", "Schedule Date"),):
+        if field not in payload:
+            continue
+        new_value = parse_date(payload.get(field), label)
+        old_value = getattr(line, field)
+        if old_value != new_value:
+            changes.append({"field": label, "old": _audit_value(old_value), "new": _audit_value(new_value)})
+            setattr(line, field, new_value)
+
+    # From the Booked Qty phase onward, Booked / Delivered / Remaining
+    # and On Hold are system-controlled. Generic Order Tracking Edit may only
+    # correct the base ordered Quantity.
+    if "quantity" in payload:
+        new_value = parse_quantity(payload.get("quantity"), "Quantity", required=True, positive=True)
+        old_value = line.quantity
+        if old_value != new_value:
+            line.quantity = new_value
+            try:
+                sync_operations_quantities(line)
+            except OperationsQuantityError as exc:
+                raise OperationsValidationError(str(exc)) from None
+            changes.append({"field": "Quantity", "old": old_value, "new": new_value})
+
+    pricing_touched = "price_wo_vat" in payload or "vat_rate" in payload
+    if pricing_touched:
+        price_wo_vat = parse_price(payload.get("price_wo_vat", line.price_wo_vat), "Price W/O VAT")
+        vat_rate = parse_vat_rate(payload.get("vat_rate", line.vat_rate), required=True)
+        price_w_vat = calculate_price_w_vat(price_wo_vat, vat_rate)
+        for field, label, new_value in (
+            ("price_wo_vat", "Price W/O VAT", price_wo_vat),
+            ("vat_rate", "VAT %", vat_rate),
+            ("price_w_vat", "Price W VAT", price_w_vat),
+        ):
+            old_value = getattr(line, field)
+            if old_value != new_value:
+                changes.append({"field": label, "old": _audit_value(old_value), "new": _audit_value(new_value)})
+                setattr(line, field, new_value)
+
+    if not changes:
+        raise OperationsValidationError("No changes were detected.")
+
+    # Update Date is system-controlled. Set updated_at only after a real change
+    # has been validated; a failed transaction rolls this timestamp back too.
+    line.updated_at = utcnow()
+    order.updated_by = actor_id
+    sales_changes = [change for change in changes if change.get("field") in {"Supervisor", "Salesman", "Supervisor Name", "Salesman Name"}]
+    if sales_changes:
+        add_audit_event(
+            module="operations",
+            action="sales_assignment_updated",
+            summary=f"Sales assignment updated for Operations PO {order.external_po_number} line {line.line_number}.",
+            entity_type="operations_order_line",
+            entity_id=line.id,
+            reference=order.operations_ref,
+            metadata={"po_number": order.external_po_number, "line_number": line.line_number, "reason": reason, "changes": sales_changes},
+            actor_id=actor_id,
+        )
+    add_audit_event(
+        module="operations",
+        action="operations_line_updated",
+        summary=f"Operations PO {order.external_po_number} line {line.line_number} was updated.",
+        entity_type="operations_order_line",
+        entity_id=line.id,
+        reference=order.operations_ref,
+        metadata={"po_number": order.external_po_number, "line_number": line.line_number, "reason": reason, "changes": changes},
+        actor_id=actor_id,
+    )
+    return changes
+
+
+def remove_operations_line(line: OperationsOrderLine, *, actor_id: int, reason: str) -> None:
+    reason = required_text(reason, "Reason", max_length=1000)
+    if not line.is_active:
+        raise OperationsValidationError("This Operations line has already been removed.")
+    line.is_active = False
+    line.removed_at = utcnow()
+    line.removed_by = actor_id
+    line.removal_reason = reason
+    line.order.updated_by = actor_id
+    add_audit_event(
+        module="operations",
+        action="operations_line_removed",
+        summary=f"Operations line ID {line.id} was removed from active Order Tracking.",
+        entity_type="operations_order_line",
+        entity_id=line.id,
+        reference=line.order.operations_ref,
+        metadata={
+            "id": int(line.id),
+            "po_number": line.order.external_po_number,
+            "line_number": line.line_number,
+            "product": line.item.item_name if line.item is not None else line.product_description,
+            "reason": reason,
+        },
+        actor_id=actor_id,
+    )

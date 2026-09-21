@@ -1,0 +1,52 @@
+{% extends 'layouts/base.html' %}
+{% block title %}My Profile · {{ app_name }}{% endblock %}
+{% block page_heading %}My Profile{% endblock %}
+{% block content %}
+<div class="profile-page-intro">
+  <div><p class="eyebrow">ACCOUNT</p><h2>My Profile</h2><p>Manage your account information and connected services.</p></div>
+</div>
+<div class="profile-page-grid">
+  <section class="panel profile-section-card" aria-labelledby="profileAccountHeading">
+    <div class="profile-section-head"><div><p class="eyebrow">ACCOUNT INFORMATION</p><h3 id="profileAccountHeading">Account</h3></div><span class="status-badge {{ 'active' if account_status == 'Active' else 'inactive' }}">{{ account_status }}</span></div>
+    <div class="profile-info-grid">
+      <div class="profile-info-row"><span>Username</span><strong>{{ current_user.username }}</strong></div>
+      <div class="profile-info-row"><span>Email</span><strong>{{ current_user.email or 'Not configured' }}</strong></div>
+      <div class="profile-info-row"><span>Role</span><strong>{{ role_label }}</strong></div>
+      <div class="profile-info-row"><span>User Type</span><strong>{{ user_type }}</strong></div>
+    </div>
+  </section>
+
+  <section class="panel profile-section-card" aria-labelledby="profileEmailHeading">
+    <div class="profile-section-head"><div><p class="eyebrow">CONNECTED SERVICE</p><h3 id="profileEmailHeading">Email Connection</h3><p>The connected mailbox must match your ERP User email.</p></div></div>
+    <div class="profile-info-grid">
+      <div class="profile-info-row"><span>Provider</span><strong>{{ ('Google / Gmail' if connection.provider == 'GOOGLE' else 'Microsoft 365 / Outlook') if connection else 'Not connected' }}</strong></div>
+      <div class="profile-info-row"><span>ERP Email</span><strong>{{ current_user.email or 'Not configured' }}</strong></div>
+      <div class="profile-info-row"><span>Connected Mailbox</span><strong>{{ connection.connected_email if connection else '—' }}</strong></div>
+      <div class="profile-info-row"><span>Connection Status</span><strong><span class="status-badge {{ 'active' if connection and connection.connection_status == 'CONNECTED' else 'inactive' }}">{{ 'Connected' if connection and connection.connection_status == 'CONNECTED' else ('Needs Reconnect' if connection else 'Not Connected') }}</span></strong></div>
+    </div>
+    {% if connection and connection.connection_status == 'NEEDS_RECONNECT' %}<div class="alert alert-warning profile-connection-alert">Email connection expired or was revoked. Please reconnect your mailbox.</div>{% endif %}
+    {% if current_user.email %}<p class="profile-email-note">For account protection, the provider mailbox must match <strong>{{ current_user.email }}</strong>.</p>{% else %}<div class="alert alert-warning profile-connection-alert">Your ERP User has no email configured. Ask an administrator to add your company email before connecting a mailbox.</div>{% endif %}
+    <div class="profile-email-actions">
+      {% if providers %}
+        {% for provider in providers %}
+          {% if not connection or connection.provider == provider.provider %}<a class="btn {{ 'btn-secondary' if connection else 'btn-primary' }}" href="{{ url_for('email_connections.connect', provider=provider.provider|lower) }}">{{ 'Reconnect' if connection else 'Connect' }} {{ provider.label }}</a>{% endif %}
+        {% endfor %}
+      {% else %}
+        <span class="cell-secondary">No OAuth email provider is configured for this ERP deployment.</span>
+      {% endif %}
+      {% if connection %}<form method="post" action="{{ url_for('email_connections.disconnect') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-danger" type="submit">Disconnect</button></form>{% endif %}
+    </div>
+  </section>
+
+  <section class="panel profile-section-card profile-account-card" aria-labelledby="profileSessionHeading">
+    <div class="profile-section-head"><div><p class="eyebrow">ACCOUNT</p><h3 id="profileSessionHeading">Session</h3><p>Sign out of APEX Gen2 on this device. Your Microsoft email connection and account settings remain unchanged.</p></div></div>
+    <div class="profile-account-actions">
+      <div><strong>APEX Gen2 Session</strong><span>Ends only the current ERP login session.</span></div>
+      <form method="post" action="{{ url_for('auth.logout') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-danger profile-signout-button" type="submit">Sign Out</button>
+      </form>
+    </div>
+  </section>
+</div>
+{% endblock %}

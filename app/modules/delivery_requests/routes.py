@@ -1,0 +1,716 @@
+from __future__ import annotations
+
+from io import BytesIO
+from datetime import date
+
+from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, send_file, url_for
+from flask_login import current_user, login_required
+from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
+
+from app.core.pagination import paginate
+from app.core.timezone import business_today, utcnow
+from app.core.security import module_permissions
+from app.extensions import db
+from app.modules.delivery_requests.access import operations_delivery_request_view
+from app.modules.delivery_requests.models import (
+    DELIVERY_REQUEST_AWAITING_RESPONSE, DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE,
+    DELIVERY_REQUEST_CANCELLED,
+    DELIVERY_REQUEST_STATUS_LABELS, OFFER_STATUS_AWAITING_RESPONSE, OFFER_STATUS_ACCEPTED, OFFER_STATUS_REJECTED,
+    OFFER_STATUS_UNABLE_TO_SUPPLY, REQUEST_MODE_ORIGINAL_ONLY,
+    REQUEST_MODE_REPLACEMENT_ALLOWED, DeliveryRequest, DeliveryRequestLine,
+)
+from app.modules.delivery_requests.queries import (
+    available_delivery_request_pos_statement,
+    delivery_request_by_id_statement,
+    delivery_request_statement,
+    operations_delivery_request_by_id_statement,
+    operations_delivery_request_statement,
+)
+from app.modules.delivery_requests.services import DeliveryRequestValidationError, create_delivery_request, delivery_line_availability
+from app.modules.delivery_requests.pdf import build_delivery_request_summary_pdf, delivery_request_summary_filename
+from app.modules.delivery_requests.offer_services import (
+    DeliveryRequestOfferError, cancel_delivery_request, create_warehouse_offer, expire_delivery_request_offers, respond_to_warehouse_offer,
+)
+from app.modules.items.models import Item
+from app.modules.notifications.services import emit_event, emit_permission_event
+from app.modules.transfer_out.queries import active_batches_for_item_statement, active_locations_for_inventory_ids_statement
+from app.modules.operations.booking_queries import bookable_operations_lines_statement
+from app.modules.operations.models import OperationsOrderLine
+from app.modules.operations.booking_quantities import canonical_quantities
+from app.modules.operations.sales_scope import scope_for_user
+
+bp = Blueprint("delivery_requests", __name__, url_prefix="/delivery-requests", template_folder="templates")
+
+
+def _require_order_tracking_edit() -> None:
+    """Authorize Request for Delivery without weakening Order Tracking row scope.
+
+    Legacy Staff/Admin access through Order Tracking Edit remains valid. Sales
+    accounts may use the dedicated Operations Delivery Request Edit capability,
+    but they must still have Order Tracking View so the workflow cannot grant
+    access to Operations data by itself.
+    """
+    order_permissions = module_permissions(current_user, "operations_order_tracking")
+    request_permissions = module_permissions(current_user, "operations_delivery_request")
+    if not order_permissions.view or not (order_permissions.edit or request_permissions.edit):
+        abort(403)
+
+
+def _expire_due_offers(*, request_id: int | None = None) -> int:
+    """Defensive server-side expiry; safe to run repeatedly and never uses browser timers."""
+    try:
+        count = expire_delivery_request_offers(request_id=request_id, limit=500)
+        if count:
+            db.session.commit()
+        return count
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Delivery Request hold expiry failed request_id=%s", request_id)
+        raise
+
+
+def _warehouse_edit_required() -> None:
+    if not module_permissions(current_user, "warehouse_delivery_requests").edit:
+        abort(403)
+
+
+def _offer_line_map(row) -> dict[int, object]:
+    if row is None or row.offer is None:
+        return {}
+    return {int(line.delivery_request_line_id): line for line in row.offer.lines}
+
+
+@bp.get("/operations/new")
+@login_required
+def request_page():
+    """PO-first Delivery Request entry page; no Operations lines load until PO validation."""
+    _require_order_tracking_edit()
+    return render_template(
+        "delivery_requests/request.html",
+        return_url=url_for("operations.order_tracking"),
+    )
+
+
+@bp.get("/operations/lookup-pos")
+@login_required
+def lookup_operations_pos():
+    """Paginated Available Purchase Orders selector within exact Operations scope.
+
+    Search is committed by the caller (Enter/Search); this endpoint performs no
+    client-side preload/filtering and returns at most ten summarized POs.
+    """
+    _require_order_tracking_edit()
+    _expire_due_offers()
+    q = str(request.args.get("q", "") or "").strip()
+    page = max(1, request.args.get("page", 1, type=int) or 1)
+    per_page = 10
+    stmt = available_delivery_request_pos_statement(user=current_user, search=q)
+    count_stmt = select(func.count()).select_from(stmt.order_by(None).subquery())
+    total = int(db.session.execute(count_stmt).scalar_one() or 0)
+    pages = max(1, (total + per_page - 1) // per_page)
+    if page > pages:
+        page = 1
+    rows = db.session.execute(
+        stmt.limit(per_page).offset((page - 1) * per_page)
+    ).mappings().all()
+
+    def summary_value(value, count, *, kind: str):
+        distinct_count = int(count or 0)
+        if distinct_count <= 0:
+            return "—"
+        if distinct_count > 1:
+            return f"{distinct_count} Hospitals" if kind == "hospital" else "Multiple"
+        text = str(value or "").strip()
+        return text or "—"
+
+    results = [{
+        "operations_order_id": int(row["operations_order_id"]),
+        "po_number": str(row["po_number"] or ""),
+        "area": summary_value(row["area_value"], row["area_count"], kind="area"),
+        "hospital": summary_value(row["hospital_value"], row["hospital_count"], kind="hospital"),
+        "type": summary_value(row["type_value"], row["type_count"], kind="type"),
+        "total_qty": int(row["total_qty"] or 0),
+        "remaining_qty": int(row["remaining_qty"] or 0),
+        "requestable_qty": int(row["requestable_qty"] or 0),
+    } for row in rows]
+    return {
+        "ok": True,
+        "results": results,
+        "pagination": {
+            "page": page,
+            "pages": pages,
+            "per_page": per_page,
+            "total": total,
+            "has_prev": page > 1,
+            "has_next": page < pages,
+        },
+        "search": q,
+    }
+
+
+@bp.get("/operations/lookup-po-lines")
+@login_required
+def lookup_operations_po_lines():
+    """Load every remaining Operations line for one exact authorized PO."""
+    _require_order_tracking_edit()
+    _expire_due_offers()
+    po_number = str(request.args.get("po_number", "") or "").strip()
+    if not po_number:
+        return {"ok": False, "error": "Select a PO Number first."}, 400
+    lines = db.session.execute(
+        bookable_operations_lines_statement("", po_number=po_number, limit=None, user=current_user)
+    ).scalars().unique().all()
+    availability = {
+        row.operations_entry_id: row
+        for row in delivery_line_availability(tuple(lines))
+    }
+    results = []
+    for line in lines:
+        state = availability.get(int(line.id))
+        if state is None or not state.selectable:
+            continue
+        item = line.item
+        results.append({
+            "operations_entry_id": int(line.id),
+            "po_number": str(line.order.external_po_number if line.order is not None else ""),
+            "line_number": str(line.line_number or ""),
+            "item_name": str(item.item_name if item is not None else line.product_description or ""),
+            "remaining_qty": int(state.remaining_qty),
+            "active_requested_qty": int(state.active_requested_qty),
+            "requestable_qty": int(state.requestable_qty),
+            "selectable": bool(state.selectable),
+        })
+    if not results:
+        return {"ok": False, "error": "This PO has no requestable Lines available to your account."}, 404
+    return {"ok": True, "po_number": po_number, "results": results}
+
+
+@bp.post("/operations/new")
+@login_required
+def create_request():
+    _require_order_tracking_edit()
+    selected_po = str(request.form.get("po_number", "") or "").strip()
+    selected = request.form.getlist("line_ids")
+    requested_lines = {
+        raw_id: request.form.get(f"required_qty_{raw_id}", "")
+        for raw_id in selected
+    }
+    try:
+        created = create_delivery_request(
+            requested_lines=requested_lines,
+            requested_by_user=current_user,
+            remarks=request.form.get("remarks"),
+            po_number=selected_po,
+            request_mode=request.form.get("request_mode"),
+        )
+    except DeliveryRequestValidationError as exc:
+        db.session.rollback()
+        flash(str(exc), "error")
+        return redirect(url_for("delivery_requests.request_page"))
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception(
+            "Delivery Request creation failed for PO-first Operations selection user_id=%s po=%s line_ids=%s",
+            current_user.id,
+            selected_po,
+            selected,
+        )
+        flash("Unable to create Delivery Request. Nothing was saved. The server error was logged for diagnosis.", "error")
+        return redirect(url_for("delivery_requests.request_page"))
+    flash(f"Delivery Request {created.request_ref} created successfully.", "success")
+    if module_permissions(current_user, "operations_delivery_request").view:
+        return redirect(url_for("delivery_requests.operations_requests"))
+    return redirect(url_for("operations.order_tracking"))
+
+
+def _operations_request_filters():
+    raw_date = str(request.args.get("requested_date", "") or "").strip()
+    requested_date = None
+    if raw_date:
+        try:
+            requested_date = date.fromisoformat(raw_date)
+        except ValueError:
+            requested_date = None
+    return {
+        "q": str(request.args.get("q", "") or "").strip(),
+        "request_ref": str(request.args.get("request_ref", "") or "").strip(),
+        "order_ref": str(request.args.get("order_ref", "") or "").strip(),
+        "requester": str(request.args.get("requester", "") or "").strip(),
+        "salesman": str(request.args.get("salesman", "") or "").strip(),
+        "supervisor": str(request.args.get("supervisor", "") or "").strip(),
+        "status": str(request.args.get("status", "") or "").strip().upper(),
+        "requested_date": raw_date,
+        "requested_date_value": requested_date,
+    }
+
+
+@bp.get("/operations/status")
+@login_required
+def operations_requests():
+    if not module_permissions(current_user, "operations_delivery_request").view:
+        abort(403)
+    _expire_due_offers()
+    page = request.args.get("page", 1, type=int)
+    filters = _operations_request_filters()
+    stmt = operations_delivery_request_statement(
+        user=current_user,
+        q=filters["q"],
+        request_ref=filters["request_ref"],
+        order_ref=filters["order_ref"],
+        requester=filters["requester"],
+        salesman=filters["salesman"],
+        supervisor=filters["supervisor"],
+        status=filters["status"],
+        requested_date=filters["requested_date_value"],
+        timezone_name=current_app.config["APP_TIMEZONE"],
+    )
+    page_obj = paginate(stmt, page=page, per_page=10)
+    sales_scope = scope_for_user(current_user)
+    rows = [operations_delivery_request_view(current_user, row, scope=sales_scope) for row in page_obj.items]
+    return render_template(
+        "delivery_requests/operations_list.html",
+        request_page=page_obj,
+        rows=rows,
+        filters={key: value for key, value in filters.items() if key != "requested_date_value"},
+        status_options=DELIVERY_REQUEST_STATUS_LABELS,
+        delivery_request_permissions=module_permissions(current_user, "operations_delivery_request"),
+    )
+
+
+@bp.get("/operations/status/<int:request_id>")
+@login_required
+def operations_request_details(request_id: int):
+    if not module_permissions(current_user, "operations_delivery_request").view:
+        abort(403)
+    _expire_due_offers(request_id=request_id)
+    row = db.session.execute(
+        operations_delivery_request_by_id_statement(request_id, user=current_user)
+    ).scalar_one_or_none()
+    if row is None:
+        abort(404)
+    scoped = operations_delivery_request_view(current_user, row, scope=scope_for_user(current_user))
+    if not scoped.lines:
+        abort(404)
+    offer_map = _offer_line_map(row)
+    request_permissions = module_permissions(current_user, "operations_delivery_request")
+    is_requester_or_admin = int(row.requested_by_user_id) == int(current_user.id) or bool(current_user.is_admin)
+    can_respond = bool(
+        row.offer is not None
+        and row.status == DELIVERY_REQUEST_AWAITING_RESPONSE
+        and row.offer.status == OFFER_STATUS_AWAITING_RESPONSE
+        and row.offer.expires_at > utcnow()
+        and is_requester_or_admin
+        and request_permissions.edit
+    )
+    can_cancel = bool(
+        row.status in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_AWAITING_RESPONSE}
+        and row.booking_header is None
+        and is_requester_or_admin
+        and request_permissions.edit
+    )
+    return render_template(
+        "delivery_requests/operations_details.html",
+        delivery_request=scoped, offer_by_line=offer_map, can_respond=can_respond, can_cancel=can_cancel,
+    )
+
+
+@bp.get("/operations/<int:request_id>/po-summary.pdf")
+@login_required
+def operations_request_po_summary_pdf(request_id: int):
+    if not module_permissions(current_user, "operations_delivery_request").view:
+        abort(403)
+    _expire_due_offers(request_id=request_id)
+    row = db.session.execute(
+        operations_delivery_request_by_id_statement(request_id, user=current_user)
+    ).scalar_one_or_none()
+    if row is None:
+        abort(404)
+    scoped = operations_delivery_request_view(current_user, row, scope=scope_for_user(current_user))
+    if not scoped.lines:
+        abort(404)
+    if row.offer is None:
+        abort(404)
+    try:
+        content = build_delivery_request_summary_pdf(scoped)
+    except ValueError as exc:
+        abort(409, description=str(exc))
+    return send_file(
+        BytesIO(content),
+        mimetype="application/pdf",
+        as_attachment=True,
+        download_name=delivery_request_summary_filename(row.request_ref, scoped.order_reference),
+        max_age=0,
+    )
+
+
+@bp.get("/")
+@login_required
+def list_requests():
+    if not module_permissions(current_user, "warehouse_delivery_requests").view:
+        abort(403)
+    _expire_due_offers()
+    page = request.args.get("page", 1, type=int)
+    requested_date = None
+    raw_date = str(request.args.get("requested_date", "") or "").strip()
+    if raw_date:
+        try:
+            requested_date = date.fromisoformat(raw_date)
+        except ValueError:
+            requested_date = None
+    status = str(request.args.get("status", "") or "").strip().upper()
+    stmt = delivery_request_statement(
+        q=request.args.get("q", ""),
+        request_ref=request.args.get("request_ref", ""),
+        order_ref=request.args.get("order_ref", ""),
+        requester=request.args.get("requester", ""),
+        salesman=request.args.get("salesman", ""),
+        supervisor=request.args.get("supervisor", ""),
+        status=status,
+        requested_date=requested_date,
+        timezone_name=current_app.config["APP_TIMEZONE"],
+    )
+    request_page_obj = paginate(stmt, page=page, per_page=10)
+    return render_template(
+        "delivery_requests/list.html",
+        request_page=request_page_obj,
+        filters={
+            "q": request.args.get("q", ""),
+            "request_ref": request.args.get("request_ref", ""),
+            "order_ref": request.args.get("order_ref", ""),
+            "requester": request.args.get("requester", ""),
+            "salesman": request.args.get("salesman", ""),
+            "supervisor": request.args.get("supervisor", ""),
+            "status": status,
+            "requested_date": raw_date,
+        },
+        status_options=DELIVERY_REQUEST_STATUS_LABELS,
+        delivery_request_permissions=module_permissions(current_user, "warehouse_delivery_requests"),
+    )
+
+
+@bp.get("/<int:request_id>")
+@login_required
+def request_details(request_id: int):
+    if not module_permissions(current_user, "warehouse_delivery_requests").view:
+        abort(403)
+    _expire_due_offers(request_id=request_id)
+    row = db.session.execute(delivery_request_by_id_statement(request_id)).scalar_one_or_none()
+    if row is None:
+        abort(404)
+    return render_template(
+        "delivery_requests/details.html", delivery_request=row, offer_by_line=_offer_line_map(row),
+        delivery_request_permissions=module_permissions(current_user, "warehouse_delivery_requests"),
+    )
+
+
+@bp.get("/<int:request_id>/prepare-stock-response")
+@login_required
+def prepare_offer(request_id: int):
+    _warehouse_edit_required()
+    _expire_due_offers(request_id=request_id)
+    row = db.session.execute(delivery_request_by_id_statement(request_id)).scalar_one_or_none()
+    if row is None:
+        abort(404)
+    if row.status not in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE} or row.offer is not None:
+        flash("This Delivery Request is no longer pending Warehouse review.", "warning")
+        return redirect(url_for("delivery_requests.request_details", request_id=request_id))
+    remaining_by_line = {
+        int(line.id): int(canonical_quantities(line.operations_entry).remaining)
+        for line in row.lines if line.operations_entry is not None
+    }
+    return render_template("delivery_requests/warehouse_offer.html", delivery_request=row, remaining_by_line=remaining_by_line)
+
+
+@bp.get("/<int:request_id>/offer-items")
+@login_required
+def lookup_offer_items(request_id: int):
+    _warehouse_edit_required()
+    q = str(request.args.get("q", "") or "").strip()
+    supplier = str(request.args.get("supplier", "") or "").strip()
+    item_type = str(request.args.get("item_type", "") or "").strip().upper()
+    request_line_id = request.args.get("request_line_id", type=int)
+    if item_type not in {"", "GF", "FL", "LP", "NA"}:
+        return jsonify({"ok": False, "error": "Item Type filter is invalid."}), 400
+    if not q or not request_line_id:
+        return jsonify({"ok": True, "results": []})
+    request_row = db.session.execute(delivery_request_by_id_statement(request_id)).scalar_one_or_none()
+    if request_row is None:
+        return jsonify({"ok": False, "error": "Delivery Request not found."}), 404
+    request_line = next((line for line in request_row.lines if int(line.id) == int(request_line_id)), None)
+    if request_line is None:
+        return jsonify({"ok": False, "error": "Delivery Request Line not found."}), 404
+    if request_row.request_mode != REQUEST_MODE_REPLACEMENT_ALLOWED:
+        return jsonify({"ok": True, "results": [{"id": int(request_line.item.id), "item_code": request_line.item.item_code, "item_name": request_line.item.item_name, "nupco_code": request_line.item.nupco_code}]})
+    pattern = f"%{q}%"
+    stmt = select(Item).where(
+        Item.is_active.is_(True),
+        Item.id != int(request_line.item_id),
+        or_(Item.item_name.ilike(pattern), Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern)),
+    )
+    if supplier:
+        stmt = stmt.where(Item.manufacturer.ilike(f"%{supplier}%"))
+    if item_type:
+        stmt = stmt.where(Item.item_type == item_type)
+    items = db.session.execute(
+        stmt.order_by(Item.item_name.asc(), Item.item_code.asc(), Item.id.asc()).limit(20)
+    ).scalars().all()
+    return jsonify({
+        "ok": True,
+        "results": [
+            {
+                "id": int(item.id),
+                "item_code": item.item_code,
+                "item_name": item.item_name,
+                "nupco_code": item.nupco_code,
+                "supplier_name": item.manufacturer,
+                "item_type": item.item_type or "NA",
+            }
+            for item in items
+        ],
+    })
+
+
+@bp.get("/<int:request_id>/offer-stock")
+@login_required
+def lookup_offer_stock(request_id: int):
+    _warehouse_edit_required()
+    request_line_id = request.args.get("request_line_id", type=int)
+    item_id = request.args.get("item_id", type=int)
+    if not request_line_id or not item_id:
+        return jsonify({"ok": False, "error": "Request Line and Item are required."}), 400
+    request_row = db.session.execute(delivery_request_by_id_statement(request_id)).scalar_one_or_none()
+    if request_row is None:
+        return jsonify({"ok": False, "error": "Delivery Request not found."}), 404
+    request_line = next((line for line in request_row.lines if int(line.id) == int(request_line_id)), None)
+    if request_line is None:
+        return jsonify({"ok": False, "error": "Delivery Request Line not found."}), 404
+    if request_row.request_mode == REQUEST_MODE_ORIGINAL_ONLY and int(item_id) != int(request_line.item_id):
+        return jsonify({"ok": False, "error": "This request permits the original ordered Item only."}), 400
+    actual_item = db.session.get(Item, int(item_id))
+    if actual_item is None or not actual_item.is_active:
+        return jsonify({"ok": False, "error": "Select an active Item."}), 400
+    batches = db.session.execute(
+        active_batches_for_item_statement(int(item_id), today=business_today())
+    ).all()
+    inventory_ids = [int(row.inventory_id) for row in batches]
+    locations = db.session.execute(
+        active_locations_for_inventory_ids_statement(inventory_ids, today=business_today())
+    ).all() if inventory_ids else []
+    results = [{
+        "allocation_id": int(row.allocation_id), "inventory_id": int(row.inventory_id),
+        "inventory_ref": row.inventory_ref, "item_id": int(row.item_id), "item_code": row.item_code,
+        "item_name": row.item_name, "batch": row.batch,
+        "mfg_date": row.mfg_date.isoformat() if row.mfg_date else None,
+        "expiry": row.exp_date.isoformat() if row.exp_date else None,
+        "location_id": int(row.location_id), "location": f"{row.main_location} — {row.rack}",
+        "available_qty": int(row.available_qty or 0),
+    } for row in locations]
+    return jsonify({"ok": True, "item": {"id": int(actual_item.id), "item_code": actual_item.item_code, "item_name": actual_item.item_name}, "results": results})
+
+
+@bp.post("/<int:request_id>/offer")
+@login_required
+def send_offer(request_id: int):
+    _warehouse_edit_required()
+    try:
+        offer = create_warehouse_offer(request_id=request_id, payload=request.get_json(silent=True) or {}, actor_id=int(current_user.id))
+        auto_approved = offer.is_auto_approved
+        booking_ref = offer.delivery_request.booking_header.booking_ref if auto_approved and offer.delivery_request.booking_header else None
+        request_row = offer.delivery_request
+        if auto_approved:
+            auto_message = (
+                f"{request_row.request_ref} was automatically approved because the requested item and quantity "
+                "were fulfilled exactly."
+            )
+            emit_event(
+                event_code="DELIVERY_REQUEST_AUTO_APPROVED", user_ids=(request_row.requested_by_user_id,),
+                permission_key="operations_delivery_request", message=auto_message, source_type="DELIVERY_REQUEST",
+                source_id=request_row.id, target_action="DELIVERY_REQUESTER_REVIEW",
+                event_key=f"delivery-request-auto-approved:{offer.id}", reference=request_row.request_ref,
+            )
+            emit_permission_event(
+                event_code="DELIVERY_REQUEST_AUTO_APPROVED", permission_key="warehouse_delivery_requests", capability="view",
+                exclude_user_ids=(current_user.id,), message=auto_message, source_type="DELIVERY_REQUEST",
+                source_id=request_row.id, target_action="DELIVERY_WAREHOUSE_REVIEW",
+                event_key=f"delivery-request-auto-approved:{offer.id}", reference=request_row.request_ref,
+            )
+        elif offer.status == OFFER_STATUS_UNABLE_TO_SUPPLY:
+            emit_event(
+                event_code="DELIVERY_REQUEST_UNABLE", user_ids=(request_row.requested_by_user_id,),
+                permission_key="operations_delivery_request",
+                message=f"Warehouse marked one or more lines of {request_row.request_ref} as Unable to Supply.",
+                source_type="DELIVERY_REQUEST", source_id=request_row.id, target_action="DELIVERY_REQUESTER_REVIEW",
+                event_key=f"delivery-request-unable:{offer.id}", reference=request_row.request_ref,
+            )
+        else:
+            response_message = f"Warehouse has responded to {request_row.request_ref}."
+            emit_event(
+                event_code="DELIVERY_REQUEST_RESPONSE", user_ids=(request_row.requested_by_user_id,),
+                permission_key="operations_delivery_request", message=response_message, source_type="DELIVERY_REQUEST",
+                source_id=request_row.id, target_action="DELIVERY_REQUESTER_REVIEW",
+                event_key=f"delivery-request-response:{offer.id}", reference=request_row.request_ref,
+            )
+            emit_event(
+                event_code="DELIVERY_REQUEST_AWAITING_APPROVAL", user_ids=(request_row.requested_by_user_id,),
+                permission_key="operations_delivery_request",
+                message=f"Warehouse proposal for {request_row.request_ref} is waiting for your response.",
+                source_type="DELIVERY_REQUEST", source_id=request_row.id, target_action="DELIVERY_REQUESTER_REVIEW",
+                event_key=f"delivery-request-awaiting-approval:{offer.id}", reference=request_row.request_ref,
+            )
+        db.session.commit()
+        message = (
+            f"Warehouse response {offer.offer_ref} matched every requested Item and Qty exactly and was auto-approved"
+            + (f" as Booking {booking_ref}." if booking_ref else ". Booked Qty was created automatically.")
+            if auto_approved else f"Warehouse response {offer.offer_ref} sent to the requester."
+        )
+        return jsonify({
+            "ok": True, "message": message, "offer_ref": offer.offer_ref,
+            "auto_approved": bool(auto_approved), "booking_ref": booking_ref,
+        })
+    except DeliveryRequestOfferError as exc:
+        db.session.rollback()
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Warehouse Delivery Request response failed request_id=%s", request_id)
+        return jsonify({"ok": False, "error": "Unable to send the stock proposal. Nothing was saved."}), 500
+
+
+@bp.post("/operations/status/<int:request_id>/cancel")
+@login_required
+def cancel_requester_delivery_request(request_id: int):
+    if not module_permissions(current_user, "operations_delivery_request").edit:
+        abort(403)
+    payload = request.get_json(silent=True) or request.form.to_dict()
+    try:
+        # Deadline transition wins before a late cancellation, matching Accept /
+        # Reject concurrency semantics and preventing a double stock release.
+        expired = expire_delivery_request_offers(request_id=request_id, limit=1)
+        if expired:
+            db.session.commit()
+            return jsonify({"ok": False, "error": "The 3-day response window expired. The temporary stock hold was released."}), 409
+        row = cancel_delivery_request(
+            request_id=request_id,
+            actor_user=current_user,
+            cancellation_reason=payload.get("cancellation_reason"),
+        )
+        db.session.commit()
+        return jsonify({"ok": True, "message": f"Delivery Request {row.request_ref} cancelled successfully."})
+    except DeliveryRequestOfferError as exc:
+        db.session.rollback()
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Delivery Request cancellation failed request_id=%s", request_id)
+        return jsonify({"ok": False, "error": "Unable to cancel the Delivery Request. Nothing was changed."}), 500
+
+
+@bp.post("/operations/status/<int:request_id>/respond")
+@login_required
+def respond_offer(request_id: int):
+    if not module_permissions(current_user, "operations_delivery_request").edit:
+        abort(403)
+    payload = request.get_json(silent=True) or request.form.to_dict()
+    try:
+        # If the deadline has passed, expiry wins and is committed before a late
+        # requester response can be attempted. This preserves the released stock.
+        expired = expire_delivery_request_offers(request_id=request_id, limit=1)
+        if expired:
+            db.session.commit()
+            return jsonify({"ok": False, "error": "The 3-day response window expired. The temporary stock hold was released."}), 409
+        offer = respond_to_warehouse_offer(
+            request_id=request_id, actor_user=current_user, action=payload.get("action"),
+            rejection_reason=payload.get("rejection_reason"),
+        )
+        decision_event = "DELIVERY_REQUEST_ACCEPTED" if offer.status == OFFER_STATUS_ACCEPTED else "DELIVERY_REQUEST_REJECTED"
+        decision_word = "accepted" if offer.status == OFFER_STATUS_ACCEPTED else "rejected"
+        emit_permission_event(
+            event_code=decision_event, permission_key="warehouse_delivery_requests", capability="edit",
+            exclude_user_ids=(current_user.id,),
+            message=f"The requester {decision_word} the warehouse response for {offer.delivery_request.request_ref}.",
+            source_type="DELIVERY_REQUEST", source_id=int(offer.delivery_request_id), target_action="DELIVERY_WAREHOUSE_REVIEW",
+            event_key=f"delivery-request-decision:{offer.id}:{offer.status.lower()}",
+            reference=offer.delivery_request.request_ref,
+        )
+        db.session.commit()
+        return jsonify({"ok": True, "message": f"Warehouse proposal {offer.status_label.lower()} successfully."})
+    except DeliveryRequestOfferError as exc:
+        message = str(exc)
+        db.session.rollback()
+        # Cover the boundary where the 3-day deadline passes after the defensive
+        # pre-check but before the locked response transition. Re-run expiry after
+        # rollback so an overdue hold is released immediately instead of waiting
+        # for the next page read or scheduler tick.
+        if "3-day response window has expired" in message:
+            try:
+                expired = expire_delivery_request_offers(request_id=request_id, limit=1)
+                db.session.commit()
+                if expired:
+                    return jsonify({"ok": False, "error": "The 3-day response window expired. The temporary stock hold was released."}), 409
+            except Exception:
+                db.session.rollback()
+                current_app.logger.exception("Late requester response expiry failed request_id=%s", request_id)
+                return jsonify({"ok": False, "error": "The response deadline has passed, but the hold release could not be finalized. Refresh and try again."}), 500
+        return jsonify({"ok": False, "error": message}), 400
+    except IntegrityError as exc:
+        # Preserve the original PostgreSQL diagnostics before rollback so an
+        # integrity failure can be identified by its real SQLSTATE/table/column/
+        # constraint instead of being hidden behind a generic UI message.
+        orig = exc.orig
+        diag = getattr(orig, "diag", None)
+        sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+        constraint_name = getattr(diag, "constraint_name", None)
+        table_name = getattr(diag, "table_name", None)
+        column_name = getattr(diag, "column_name", None)
+        schema_name = getattr(diag, "schema_name", None)
+        message_primary = getattr(diag, "message_primary", None)
+        message_detail = getattr(diag, "message_detail", None)
+        exception_type = type(orig).__name__
+        statement = getattr(exc, "statement", None)
+        params = getattr(exc, "params", None)
+        db.session.rollback()
+        current_app.logger.exception(
+            "Requester response integrity failure request_id=%s exception=%s sqlstate=%s "
+            "schema=%s table=%s column=%s constraint=%s primary=%s detail=%s statement=%r params=%r",
+            request_id, exception_type, sqlstate, schema_name, table_name, column_name,
+            constraint_name, message_primary, message_detail, statement, params,
+        )
+        if constraint_name in {
+            "uq_operations_batch_allocations_booking",
+            "ck_operations_bookings_replacement_identity",
+        }:
+            return jsonify({
+                "ok": False,
+                "error": "The database still has a legacy single-replacement constraint. Run python -m flask db upgrade, then retry Accept. Nothing was changed.",
+            }), 409
+        if constraint_name in {
+            "uq_operations_booking_headers_source_delivery_request",
+            "uq_operations_bookings_source_delivery_request_line",
+        }:
+            return jsonify({
+                "ok": False,
+                "error": "This Delivery Request already has Booking lineage. Reload Request Details to view the accepted Booking instead of creating another one.",
+            }), 409
+        if constraint_name in {
+            "fk_operations_batch_allocation_lines_inventory_allocation",
+            "fk_operations_batch_allocation_lines_inventory_receipt",
+            "fk_operations_batch_allocation_lines_location",
+        }:
+            return jsonify({
+                "ok": False,
+                "error": "One Warehouse stock allocation changed after the response was sent. Reload the request to view the latest Batch/Location allocation.",
+            }), 409
+        if constraint_name == "ck_delivery_request_offers_status":
+            return jsonify({
+                "ok": False,
+                "error": "The Warehouse response status could not be finalized by the database. No Booking or stock change was committed.",
+            }), 409
+        return jsonify({
+            "ok": False,
+            "error": "A database integrity rule rejected this response. No Booking or stock change was committed; reload Request Details before retrying.",
+        }), 409
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Requester response failed request_id=%s", request_id)
+        return jsonify({"ok": False, "error": "Unable to save the response. Nothing was changed."}), 500

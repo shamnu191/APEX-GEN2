@@ -1,0 +1,23 @@
+<header class="topbar">
+  <div class="topbar-title-block">
+    <div class="topbar-brand-id" aria-label="APEX Gen2">
+      <img src="{{ url_for('static', filename='brand/apex-mark.svg') }}" alt="" aria-hidden="true">
+      <p class="eyebrow"><span class="topbar-product">APEX</span><span class="topbar-generation">Gen2</span></p>
+    </div>
+    <h1>{% block page_heading %}Admin Dashboard{% endblock %}</h1>
+  </div>
+  <div class="topbar-actions">
+    <div class="notification-bell-wrap">
+      <button class="btn btn-ghost notification-bell-button" id="notificationBell" type="button" aria-label="Notifications" aria-expanded="false">🔔<span class="notification-bell-count" id="notificationBellCount" hidden>0</span></button>
+      <div class="notification-panel" id="notificationPanel" hidden>
+        <div class="notification-panel-head"><strong>Notifications</strong><span class="cell-secondary">Recent activity</span></div>
+        <div class="notification-panel-list" id="notificationPanelList"><div class="notification-panel-empty">Loading…</div></div>
+        <div class="notification-panel-foot"><a class="btn btn-ghost" id="notificationViewAll" href="{{ url_for('notifications.list_notifications') }}">View All Notifications</a></div>
+      </div>
+    </div>
+    <a class="profile-chip profile-chip-link" href="{{ url_for('auth.my_profile') }}" aria-label="Open My Profile">
+      <div class="avatar">{{ current_user.username[:1]|upper }}</div>
+      <div class="profile-copy"><strong>{{ current_user.username }}</strong><span>{{ 'Administrator' if current_user.is_admin else 'ERP User' }}</span></div>
+    </a>
+  </div>
+</header>

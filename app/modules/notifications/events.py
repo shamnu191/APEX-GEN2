@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+CATEGORY_TASK = "TASK"
+CATEGORY_PROCUREMENT = "PROCUREMENT"
+CATEGORY_SHIPMENT = "SHIPMENT"
+CATEGORY_WAREHOUSE = "WAREHOUSE"
+CATEGORY_INVENTORY = "INVENTORY"
+CATEGORY_DELIVERY_REQUEST = "DELIVERY_REQUEST"
+CATEGORY_OPERATIONS = "OPERATIONS"
+CATEGORY_BOOKING = "BOOKING"
+CATEGORY_TRANSFER = "TRANSFER"
+CATEGORY_SYSTEM = "SYSTEM"
+
+NOTIFICATION_CATEGORIES = (
+    CATEGORY_TASK,
+    CATEGORY_PROCUREMENT,
+    CATEGORY_SHIPMENT,
+    CATEGORY_WAREHOUSE,
+    CATEGORY_INVENTORY,
+    CATEGORY_DELIVERY_REQUEST,
+    CATEGORY_OPERATIONS,
+    CATEGORY_BOOKING,
+    CATEGORY_TRANSFER,
+    CATEGORY_SYSTEM,
+)
+
+PRESENTATION_ACTIVITY = "ACTIVITY"
+PRESENTATION_ACTION_REQUIRED = "ACTION_REQUIRED"
+PRESENTATION_WARNING = "WARNING"
+PRESENTATION_COMPLETED = "COMPLETED"
+NOTIFICATION_PRESENTATION_TYPES = (
+    PRESENTATION_ACTIVITY,
+    PRESENTATION_ACTION_REQUIRED,
+    PRESENTATION_WARNING,
+    PRESENTATION_COMPLETED,
+)
+
+
+@dataclass(frozen=True)
+class NotificationEventDefinition:
+    notification_type: str
+    category: str
+    presentation_type: str
+    title: str
+
+
+# Centralized business-event catalogue.  Business modules emit these event codes
+# after a genuine state change; templates/pages never manufacture notifications.
+EVENT_CATALOG: dict[str, NotificationEventDefinition] = {
+    # Procurement / supplier lifecycle
+    "PO_CREATED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_PROCUREMENT, PRESENTATION_ACTIVITY, "PO Created"),
+    "PO_SENT": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_PROCUREMENT, PRESENTATION_ACTIVITY, "PO Sent to Supplier"),
+    "SUPPLIER_CONFIRMED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_PROCUREMENT, PRESENTATION_COMPLETED, "Supplier Confirmed"),
+    "SHORTFALL_IDENTIFIED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_PROCUREMENT, PRESENTATION_ACTION_REQUIRED, "Supplier Shortfall Identified"),
+    "CANCELLATION_REQUESTED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_PROCUREMENT, PRESENTATION_ACTION_REQUIRED, "Cancellation Requested"),
+    "CANCELLATION_APPROVED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_PROCUREMENT, PRESENTATION_COMPLETED, "Cancellation Approved"),
+    "CANCELLATION_REJECTED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_PROCUREMENT, PRESENTATION_WARNING, "Cancellation Rejected"),
+    "DISPATCH_CREATED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_SHIPMENT, PRESENTATION_ACTIVITY, "Shipment Created"),
+    "SHIPMENT_DISPATCHED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_SHIPMENT, PRESENTATION_ACTIVITY, "Shipment Dispatched"),
+    "SHIPMENT_IN_TRANSIT": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_SHIPMENT, PRESENTATION_ACTIVITY, "Shipment In Transit"),
+    "SHIPMENT_ARRIVED_PORT": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_SHIPMENT, PRESENTATION_ACTIVITY, "Shipment Arrived at Port"),
+    "SHIPMENT_CLEARED_PORT": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_SHIPMENT, PRESENTATION_COMPLETED, "Shipment Cleared From Port"),
+    "SHIPMENT_ON_WAY_WAREHOUSE": NotificationEventDefinition("WAREHOUSE_RECEIVING", CATEGORY_WAREHOUSE, PRESENTATION_ACTIVITY, "Shipment On The Way To Warehouse"),
+    "SHIPMENT_READY_RECEIVING": NotificationEventDefinition("WAREHOUSE_RECEIVING", CATEGORY_WAREHOUSE, PRESENTATION_ACTION_REQUIRED, "Shipment Ready for Receiving"),
+    "SHIPMENT_RECEIVED": NotificationEventDefinition("WAREHOUSE_RECEIVING", CATEGORY_WAREHOUSE, PRESENTATION_COMPLETED, "Shipment Received"),
+    "STOCK_PENDING_ALLOCATION": NotificationEventDefinition("WAREHOUSE_RECEIVING", CATEGORY_WAREHOUSE, PRESENTATION_ACTION_REQUIRED, "Stock Pending Allocation"),
+    "WAREHOUSE_ALLOCATION_COMPLETED": NotificationEventDefinition("WAREHOUSE_RECEIVING", CATEGORY_WAREHOUSE, PRESENTATION_COMPLETED, "Warehouse Allocation Completed"),
+    # Delivery request lifecycle
+    "DELIVERY_REQUEST_CREATED": NotificationEventDefinition("DELIVERY_REQUEST", CATEGORY_DELIVERY_REQUEST, PRESENTATION_ACTION_REQUIRED, "New Delivery Request"),
+    "DELIVERY_REQUEST_RESPONSE": NotificationEventDefinition("DELIVERY_REQUEST", CATEGORY_DELIVERY_REQUEST, PRESENTATION_ACTIVITY, "Delivery Request Response"),
+    "DELIVERY_REQUEST_AWAITING_APPROVAL": NotificationEventDefinition("DELIVERY_REQUEST", CATEGORY_DELIVERY_REQUEST, PRESENTATION_ACTION_REQUIRED, "Delivery Request Awaiting Your Approval"),
+    "DELIVERY_REQUEST_AUTO_APPROVED": NotificationEventDefinition("DELIVERY_REQUEST", CATEGORY_DELIVERY_REQUEST, PRESENTATION_COMPLETED, "Delivery Request Auto Approved"),
+    "DELIVERY_REQUEST_ACCEPTED": NotificationEventDefinition("DELIVERY_REQUEST", CATEGORY_DELIVERY_REQUEST, PRESENTATION_COMPLETED, "Delivery Request Accepted"),
+    "DELIVERY_REQUEST_REJECTED": NotificationEventDefinition("DELIVERY_REQUEST", CATEGORY_DELIVERY_REQUEST, PRESENTATION_WARNING, "Delivery Request Rejected"),
+    "DELIVERY_REQUEST_UNABLE": NotificationEventDefinition("DELIVERY_REQUEST", CATEGORY_DELIVERY_REQUEST, PRESENTATION_WARNING, "Unable to Supply"),
+    "DELIVERY_REQUEST_EXPIRED": NotificationEventDefinition("DELIVERY_REQUEST", CATEGORY_DELIVERY_REQUEST, PRESENTATION_WARNING, "Delivery Request Expired"),
+    # Operations / booking lifecycle
+    "BOOKING_CREATED": NotificationEventDefinition("OPERATIONS_ACTION", CATEGORY_BOOKING, PRESENTATION_ACTIVITY, "Booking Created"),
+    "BATCH_ALLOCATED": NotificationEventDefinition("OPERATIONS_ACTION", CATEGORY_BOOKING, PRESENTATION_COMPLETED, "Batch Allocated"),
+    "BOOKING_DELIVERED": NotificationEventDefinition("OPERATIONS_ACTION", CATEGORY_BOOKING, PRESENTATION_COMPLETED, "Booking Delivered"),
+    "BOOKING_CANCELLED": NotificationEventDefinition("OPERATIONS_ACTION", CATEGORY_BOOKING, PRESENTATION_WARNING, "Booking Cancelled"),
+    # Transfer lifecycle
+    "TRANSFER_OUT_CONFIRMED": NotificationEventDefinition("OPERATIONS_ACTION", CATEGORY_TRANSFER, PRESENTATION_COMPLETED, "Transfer Out Confirmed"),
+    "TRANSFER_RETURN_CONFIRMED": NotificationEventDefinition("OPERATIONS_ACTION", CATEGORY_TRANSFER, PRESENTATION_COMPLETED, "Transfer Return Confirmed"),
+    # Important inventory state changes only
+    "SFDA_CLEARED": NotificationEventDefinition("OPERATIONS_ACTION", CATEGORY_INVENTORY, PRESENTATION_COMPLETED, "Stock SFDA Cleared"),
+    "STOCK_ISSUE_FLAGGED": NotificationEventDefinition("OPERATIONS_ACTION", CATEGORY_INVENTORY, PRESENTATION_WARNING, "Stock Issue Flagged"),
+    "STOCK_ISSUE_RESOLVED": NotificationEventDefinition("OPERATIONS_ACTION", CATEGORY_INVENTORY, PRESENTATION_COMPLETED, "Stock Issue Resolved"),
+}
+
+
+def event_definition(event_code: str) -> NotificationEventDefinition:
+    key = str(event_code or "").strip().upper()
+    try:
+        return EVENT_CATALOG[key]
+    except KeyError as exc:
+        raise ValueError(f"Unsupported notification business event: {key or 'EMPTY'}") from exc

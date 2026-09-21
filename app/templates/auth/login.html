@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · APEX Gen2</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='brand/favicon.svg') }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='brand/apex-app-icon-192.png') }}">
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=20260907-phase3-secure-v1-apex-logo-v1">
+</head>
+<body class="login-page">
+  <div class="login-backdrop"></div>
+  <main class="login-shell">
+    <section class="login-visual">
+      <div class="login-badge">PostgreSQL-first architecture</div>
+      <h1>Built to grow with your operations.</h1>
+      <p>A clean, centralized ERP foundation engineered for performance, traceability and modular expansion.</p>
+      <div class="visual-grid">
+        <div><strong>Centralized</strong><span>One PostgreSQL database</span></div>
+        <div><strong>Auditable</strong><span>Activity from day one</span></div>
+        <div><strong>Scalable</strong><span>DB-side query patterns</span></div>
+        <div><strong>Modular</strong><span>Add modules independently</span></div>
+      </div>
+    </section>
+    <section class="login-card">
+      <div class="login-product-logo-wrap"><img class="login-product-logo" src="{{ url_for('static', filename='brand/apex-gen2-logo.svg') }}" alt="APEX Gen2"></div>
+      <div class="login-heading"><p class="eyebrow">Secure access</p><h2>Welcome back</h2><p>Sign in with your administrator account.</p></div>
+      {% with messages = get_flashed_messages(with_categories=true) %}{% if messages %}{% for category, message in messages %}<div class="alert alert-{{ category }}">{{ message }}</div>{% endfor %}{% endif %}{% endwith %}
+      <form method="post" class="login-form" novalidate>
+        {{ form.hidden_tag() }}
+        <label>{{ form.username.label }}{{ form.username(placeholder="Enter username", autocomplete="username") }}{% for error in form.username.errors %}<span class="field-error">{{ error }}</span>{% endfor %}</label>
+        <label>{{ form.password.label }}{{ form.password(placeholder="Enter password", autocomplete="current-password") }}{% for error in form.password.errors %}<span class="field-error">{{ error }}</span>{% endfor %}</label>
+        {{ form.submit(class_="btn btn-primary btn-full") }}
+        <div class="login-help-link"><a href="{{ url_for('auth.forgot_password') }}">Forgot Password?</a></div>
+      </form>
+      <p class="login-security">Protected by secure password hashing, CSRF validation and server-side authorization.</p>
+    </section>
+  </main>
+</body>
+</html>

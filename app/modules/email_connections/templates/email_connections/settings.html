@@ -1,0 +1,23 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Email Settings · {{ app_name }}{% endblock %}
+{% block page_heading %}Email Settings{% endblock %}
+{% block content %}
+<section class="hero-strip user-admin-hero"><div><span class="phase-tag">MY PROFILE · EMAIL</span><div><h2>Email Connection</h2><p>Connect your own company mailbox securely for supplier communication. Your normal mailbox password is never stored in ERP.</p></div></div></section>
+<section class="panel user-detail-panel">
+  <div class="panel-head items-panel-head"><div><p class="eyebrow">ACCOUNT</p><h2>{{ current_user.email or 'Email not configured' }}</h2><p>The connected provider mailbox must match your ERP User email.</p></div></div>
+  <div class="user-account-grid">
+    <div class="system-detail"><span>Email</span><strong>{{ current_user.email or '—' }}</strong></div>
+    <div class="system-detail"><span>Connection Status</span><strong><span class="status-badge {{ 'active' if connection and connection.connection_status == 'CONNECTED' else 'inactive' }}">{{ 'Connected' if connection and connection.connection_status == 'CONNECTED' else ('Needs Reconnect' if connection else 'Not Connected') }}</span></strong></div>
+    {% if connection %}<div class="system-detail"><span>Provider</span><strong>{{ 'Google / Gmail' if connection.provider == 'GOOGLE' else 'Microsoft 365 / Outlook' }}</strong></div><div class="system-detail"><span>Connected Mailbox</span><strong>{{ connection.connected_email }}</strong></div>{% endif %}
+  </div>
+  {% if connection and connection.connection_status == 'NEEDS_RECONNECT' %}<div class="alert alert-warning">Email connection expired or was revoked. Please reconnect your mailbox.</div>{% endif %}
+  <div class="form-actions">
+    {% if providers %}
+      {% for provider in providers %}<a class="btn {{ 'btn-primary' if not connection else 'btn-secondary' }}" href="{{ url_for('email_connections.connect', provider=provider.provider|lower) }}">{{ 'Reconnect' if connection else 'Connect' }} {{ provider.label }}</a>{% endfor %}
+    {% else %}
+      <span class="cell-secondary">No OAuth email provider is configured for this ERP deployment. Configure application OAuth credentials and the token encryption key.</span>
+    {% endif %}
+    {% if connection %}<form method="post" action="{{ url_for('email_connections.disconnect') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-danger" type="submit">Disconnect</button></form>{% endif %}
+  </div>
+</section>
+{% endblock %}

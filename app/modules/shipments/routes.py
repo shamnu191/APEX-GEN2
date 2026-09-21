@@ -1,0 +1,404 @@
+from __future__ import annotations
+
+from functools import wraps
+
+from flask import Blueprint, abort, current_app, jsonify, render_template, request, send_file
+from flask_login import current_user, login_required
+
+from app.core.excel import excel_report_filename, xlsx_response_bytes
+from app.core.pagination import paginate
+from app.core.security import ModulePermissions, module_permissions
+from app.core.timezone import format_business_date, format_business_datetime
+from app.extensions import db
+from app.modules.shipments.models import (
+    SHIPMENT_ARRIVED,
+    SHIPMENT_ARRIVED_WAREHOUSE,
+    SHIPMENT_CLEARED_PORT,
+    SHIPMENT_IN_TRANSIT,
+    SHIPMENT_RECEIVED_WAREHOUSE,
+    SHIPMENT_STATUS_LABELS,
+    Shipment,
+)
+from app.modules.shipments.queries import shipment_by_id_statement, shipment_export_statement, upcoming_shipments_statement
+from app.modules.shipments.services import ShipmentValidationError, progress_shipment_status, update_shipment
+from app.modules.inventory.sfda import sfda_status_label
+
+bp = Blueprint("shipments", __name__, url_prefix="/shipments", template_folder="templates")
+
+
+def shipment_workspace_permissions(user) -> ModulePermissions:
+    """Resolve the exact Upcoming Shipments page permission."""
+    return module_permissions(user, "procurement_upcoming_shipments").normalized()
+
+def shipment_workspace_required(capability: str):
+    if capability not in {"view", "edit"}:
+        raise ValueError("Unsupported Shipment workspace capability")
+
+    def decorator(view):
+        @wraps(view)
+        def wrapped(*args, **kwargs):
+            if not current_user.is_authenticated:
+                abort(401)
+            permissions = shipment_workspace_permissions(current_user)
+            if not getattr(permissions, capability):
+                abort(403)
+            return view(*args, **kwargs)
+
+        return wrapped
+
+    return decorator
+
+
+shipment_view_required = shipment_workspace_required("view")
+shipment_edit_required = shipment_workspace_required("edit")
+SHIPMENT_FILTER_STATUSES = {"DISPATCHED", "IN_TRANSIT", "ARRIVED_AT_PORT", "CLEARED_FROM_PORT", "ARRIVED_AT_WAREHOUSE", "RECEIVED_IN_WAREHOUSE"}
+SHIPMENT_FILTER_TRANSPORT = {"AIR", "SEA"}
+
+
+def _filter_value(name: str, allowed: set[str]) -> str:
+    value = str(request.args.get(name, "") or "").strip().upper()
+    return value if value in allowed else ""
+
+
+def _shipment_steps(shipment: Shipment) -> list[dict]:
+    """Four visual movement nodes with Port/Warehouse labels updating in place.
+
+    Event history remains separate in ShipmentActivity and the persisted date
+    columns; this helper deliberately does not create extra visual nodes for
+    port clearance or physical receipt.
+    """
+    activity_dates = {a.new_status: format_business_date(a.created_at) for a in shipment.activities if a.new_status}
+
+    dispatched_done = True
+    in_transit_done = shipment.status in {
+        SHIPMENT_IN_TRANSIT, SHIPMENT_ARRIVED, SHIPMENT_CLEARED_PORT,
+        SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_RECEIVED_WAREHOUSE,
+    }
+    port_done = shipment.status in {
+        SHIPMENT_ARRIVED, SHIPMENT_CLEARED_PORT, SHIPMENT_ARRIVED_WAREHOUSE,
+        SHIPMENT_RECEIVED_WAREHOUSE,
+    }
+    warehouse_done = shipment.status in {SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_RECEIVED_WAREHOUSE}
+
+    port_label = "Cleared from Port" if shipment.status in {
+        SHIPMENT_CLEARED_PORT, SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_RECEIVED_WAREHOUSE,
+    } else "Arrived at Port" if shipment.status == SHIPMENT_ARRIVED else "Port"
+    warehouse_label = (
+        "Received in Warehouse" if shipment.status == SHIPMENT_RECEIVED_WAREHOUSE
+        else "Arrived in Warehouse" if shipment.status == SHIPMENT_ARRIVED_WAREHOUSE
+        else "Warehouse"
+    )
+
+    return [
+        {"key": "DISPATCHED", "label": "Dispatched", "done": dispatched_done,
+         "date": shipment.dispatch_date.isoformat() if shipment.dispatch_date else ""},
+        {"key": "IN_TRANSIT", "label": "In Transit", "done": in_transit_done,
+         "date": activity_dates.get("IN_TRANSIT", "")},
+        {"key": "PORT", "label": port_label, "done": port_done,
+         "date": (shipment.cleared_from_port_date.isoformat() if shipment.cleared_from_port_date
+                  else shipment.actual_port_arrival_date.isoformat() if shipment.actual_port_arrival_date else "")},
+        {"key": "WAREHOUSE", "label": warehouse_label, "done": warehouse_done,
+         "date": (activity_dates.get("RECEIVED_IN_WAREHOUSE", "") if shipment.status == SHIPMENT_RECEIVED_WAREHOUSE
+                  else shipment.actual_warehouse_arrival_date.isoformat() if shipment.actual_warehouse_arrival_date else "")},
+    ]
+
+
+def _payload(shipment: Shipment, *, can_edit: bool) -> dict:
+    """Serialize one Shipment without assuming a single PO or populated legacy header fields."""
+    line_rows = list(shipment.lines or [])
+    lines = []
+    for row in line_rows:
+        item = row.item
+        po = row.purchase_order
+        lines.append({
+            "id": row.id,
+            "purchase_order_id": row.purchase_order_id,
+            "po_ref": po.po_ref if po else "",
+            "purchase_order_line_id": row.purchase_order_line_id,
+            "item_id": row.item_id,
+            "item_code": item.item_code if item else "",
+            "item_name": item.item_name if item else "",
+            "nupco_code": (item.nupco_code or "") if item else "",
+            "shipped_qty": int(row.shipped_qty or 0),
+        })
+
+    po_refs = []
+    for row in lines:
+        if row["po_ref"] and row["po_ref"] not in po_refs:
+            po_refs.append(row["po_ref"])
+    if not po_refs and shipment.purchase_order:
+        po_refs = [shipment.purchase_order.po_ref]
+    # Display is derived from the already eager-loaded normalized Shipment Lines.
+    # Keep every distinct PO visible; never collapse relational linkage into "+N more".
+    po_display = " · ".join(po_refs)
+
+    if lines:
+        first = lines[0]
+    elif shipment.item is not None:
+        first = {
+            "item_id": shipment.item_id,
+            "item_code": shipment.item.item_code,
+            "item_name": shipment.item.item_name,
+            "nupco_code": shipment.item.nupco_code or "",
+            "shipped_qty": int(shipment.shipped_qty or 0),
+            "po_ref": po_display,
+        }
+    else:
+        # Legacy/header-only rows may not have a line/item relationship. Keep the
+        # details modal readable rather than failing the whole request.
+        first = {
+            "item_id": shipment.item_id,
+            "item_code": "",
+            "item_name": "Legacy Shipment Item",
+            "nupco_code": "",
+            "shipped_qty": int(shipment.shipped_qty or 0),
+            "po_ref": po_display,
+        }
+
+    dispatch = shipment.dispatch
+    transport_mode = str(shipment.transport_mode or "")
+    supplier_name = ""
+    for relational_line in shipment.lines or []:
+        if relational_line.purchase_order and relational_line.purchase_order.supplier_name_snapshot:
+            supplier_name = relational_line.purchase_order.supplier_name_snapshot
+            break
+    if not supplier_name and shipment.purchase_order:
+        supplier_name = shipment.purchase_order.supplier_name_snapshot or ""
+    return {
+        "id": shipment.id,
+        "shipment_ref": shipment.shipment_ref,
+        "purchase_order_id": shipment.purchase_order_id,
+        "po_ref": po_display,
+        "po_refs": po_refs,
+        "po_count": len(po_refs),
+        "dispatch_id": shipment.dispatch_id,
+        "dispatch_ref": dispatch.dispatch_ref if dispatch else "",
+        "supplier": supplier_name,
+        "bl_number": shipment.bl_number,
+        "container_number": shipment.container_number,
+        "item_id": first["item_id"],
+        "item_code": first["item_code"],
+        "item_name": first["item_name"],
+        "shipped_qty": sum(int(row["shipped_qty"]) for row in lines) if lines else int(shipment.shipped_qty or 0),
+        "product_count": len(lines) if lines else (1 if shipment.item_id else 0),
+        "lines": lines or [first],
+        "transport_mode": transport_mode,
+        "transport_label": transport_mode.title() if transport_mode else "—",
+        "dispatch_date": shipment.dispatch_date.isoformat() if shipment.dispatch_date else "",
+        "expected_arrival_date": shipment.expected_arrival_date.isoformat() if shipment.expected_arrival_date else "",
+        "actual_port_arrival_date": shipment.actual_port_arrival_date.isoformat() if shipment.actual_port_arrival_date else "",
+        "cleared_from_port_date": shipment.cleared_from_port_date.isoformat() if shipment.cleared_from_port_date else "",
+        "sfda_status": shipment.sfda_status,
+        "sfda_status_label": sfda_status_label(shipment.sfda_status),
+        "actual_warehouse_arrival_date": shipment.actual_warehouse_arrival_date.isoformat() if shipment.actual_warehouse_arrival_date else "",
+        "status": shipment.status,
+        "status_label": shipment.status_label,
+        "next_process": (
+            "Awaiting Warehouse Arrival" if shipment.status == SHIPMENT_CLEARED_PORT
+            else "Warehouse Receiving" if shipment.status == SHIPMENT_ARRIVED_WAREHOUSE
+            else ""
+        ),
+        "steps": _shipment_steps(shipment),
+        "created_at": format_business_date(shipment.created_at) if shipment.created_at else "",
+        "updated_at": format_business_date(shipment.updated_at) if shipment.updated_at else "",
+        "can_edit": bool(can_edit and shipment.status not in {SHIPMENT_CLEARED_PORT, SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_RECEIVED_WAREHOUSE}),
+        "status_url": f"/shipments/{shipment.id}/status",
+        "activities": [{
+            "activity_ref": activity.activity_ref,
+            "type": str(activity.activity_type or "Activity").replace("_", " ").title(),
+            "old_status": activity.old_status,
+            "new_status": activity.new_status,
+            "reason": activity.reason,
+            "performed_by": activity.actor.username if activity.actor else "System / former user",
+            "created_at": format_business_datetime(activity.created_at) if activity.created_at else "",
+        } for activity in shipment.activities],
+    }
+
+
+@bp.get("/")
+@login_required
+@shipment_view_required
+def upcoming_shipments():
+    q = request.args.get("q", "").strip()
+    status_filter = _filter_value("status", SHIPMENT_FILTER_STATUSES)
+    transport_filter = _filter_value("transport", SHIPMENT_FILTER_TRANSPORT)
+    page = request.args.get("page", 1, type=int)
+    shipment_page = paginate(upcoming_shipments_statement(q, status=status_filter, transport=transport_filter), page=page)
+    permissions = shipment_workspace_permissions(current_user)
+    return render_template(
+        "shipments/upcoming.html",
+        shipment_page=shipment_page,
+        q=q,
+        status_filter=status_filter,
+        transport_filter=transport_filter,
+        shipment_permissions=permissions,
+    )
+
+
+@bp.get("/<int:shipment_id>/details")
+@login_required
+@shipment_view_required
+def shipment_details(shipment_id: int):
+    try:
+        shipment = db.session.execute(shipment_by_id_statement(shipment_id)).scalar_one_or_none()
+    except Exception:
+        current_app.logger.exception("shipment details query failed shipment_id=%s", shipment_id)
+        return jsonify(
+            ok=False,
+            message="Shipment Details could not be queried. The ERP server log contains the exact traceback.",
+        ), 500
+    if shipment is None:
+        abort(404)
+    permissions = shipment_workspace_permissions(current_user)
+    try:
+        return jsonify(ok=True, shipment=_payload(shipment, can_edit=permissions.edit))
+    except Exception:
+        # Keep the full traceback in the ERP server log while still returning JSON
+        # so the modal can display a precise server-side failure instead of the
+        # generic fetch-layer "Request failed (HTTP 500)" message.
+        current_app.logger.exception(
+            "shipment details serialization failed shipment_id=%s shipment_ref=%s",
+            shipment.id, shipment.shipment_ref,
+        )
+        return jsonify(
+            ok=False,
+            message=(
+                f"Shipment {shipment.shipment_ref} details could not be loaded. "
+                "The ERP server log contains the exact traceback."
+            ),
+        ), 500
+
+
+@bp.post("/<int:shipment_id>/update")
+@login_required
+@shipment_edit_required
+def update_shipment_route(shipment_id: int):
+    payload = request.get_json(silent=True) or {}
+    existing = db.session.get(Shipment, shipment_id)
+    if existing is None:
+        abort(404)
+    if existing.status in {SHIPMENT_CLEARED_PORT, SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_RECEIVED_WAREHOUSE}:
+        return jsonify(ok=False, message="Shipment is read-only in Procurement after Cleared from Port. Warehouse now owns arrival and physical receiving."), 400
+    try:
+        shipment = update_shipment(
+            shipment_id=shipment_id,
+            actor_id=current_user.id,
+            transport_mode=payload.get("transport_mode"),
+            dispatch_date=payload.get("dispatch_date"),
+            expected_arrival_date=payload.get("expected_arrival_date"),
+            bl_number=payload.get("bl_number") if "bl_number" in payload else None,
+            container_number=payload.get("container_number") if "container_number" in payload else None,
+            edit_reason=payload.get("edit_reason"),
+        )
+        shipment = db.session.execute(shipment_by_id_statement(shipment.id)).scalar_one()
+        return jsonify(
+            ok=True,
+            message=f"Shipment {shipment.shipment_ref} updated successfully.",
+            shipment=_payload(shipment, can_edit=True),
+        )
+    except ShipmentValidationError as exc:
+        return jsonify(ok=False, message=str(exc)), 400
+    except Exception:
+        # The application logger captures the underlying exception through Flask.
+        return jsonify(ok=False, message="Unable to update the Shipment. No changes were saved."), 500
+
+
+@bp.post("/<int:shipment_id>/status")
+@login_required
+@shipment_edit_required
+def progress_shipment_status_route(shipment_id: int):
+    payload = request.get_json(silent=True) or {}
+    existing = db.session.get(Shipment, shipment_id)
+    if existing is None:
+        abort(404)
+    current_app.logger.info(
+        "shipment status HTTP request shipment_id=%s po_id=%s dispatch_id=%s current=%s target=%s",
+        shipment_id, existing.purchase_order_id, existing.dispatch_id, existing.status, payload.get("status"),
+    )
+    target = str(payload.get("status") or "").strip().upper()
+    if existing.status == SHIPMENT_CLEARED_PORT or target == SHIPMENT_ARRIVED_WAREHOUSE:
+        return jsonify(ok=False, message="Procurement Shipment movement stops at Cleared from Port. Confirm Warehouse arrival from Warehouse → Warehouse Receipt."), 400
+    try:
+        shipment = progress_shipment_status(
+            shipment_id=shipment_id,
+            actor_id=current_user.id,
+            requested_status=payload.get("status"),
+            actual_port_arrival_date=payload.get("actual_port_arrival_date"),
+            cleared_from_port_date=payload.get("cleared_from_port_date"),
+            actual_warehouse_arrival_date=payload.get("actual_warehouse_arrival_date"),
+            sfda_status=payload.get("sfda_status"),
+            expected_po_id=existing.purchase_order_id,
+            expected_dispatch_id=existing.dispatch_id,
+        )
+        activity_ref = getattr(shipment, "_transition_activity_ref", None)
+        persisted_status = shipment.status
+        try:
+            shipment = db.session.execute(shipment_by_id_statement(shipment.id)).scalar_one()
+            return jsonify(
+                ok=True,
+                message=f"Shipment {shipment.shipment_ref} updated to {shipment.status_label}.",
+                persisted_status=persisted_status,
+                activity_ref=activity_ref,
+                shipment_id=shipment.id,
+                shipment=_payload(shipment, can_edit=True),
+            )
+        except Exception:
+            current_app.logger.exception(
+                "shipment status committed but Shipment presentation reload failed shipment_id=%s status=%s",
+                shipment_id, persisted_status,
+            )
+            return jsonify(
+                ok=True,
+                message=f"Shipment status updated to {persisted_status.replace('_', ' ').title()}. Refresh the page to reload details.",
+                persisted_status=persisted_status,
+                activity_ref=activity_ref,
+                shipment_id=shipment_id,
+                refresh_required=True,
+            )
+    except ShipmentValidationError as exc:
+        current_app.logger.warning("shipment status validation rejected shipment_id=%s error=%s", shipment_id, exc)
+        return jsonify(ok=False, message=str(exc)), 400
+    except Exception:
+        current_app.logger.exception("shipment status HTTP failure shipment_id=%s target=%s", shipment_id, payload.get("status"))
+        return jsonify(ok=False, message="Unable to update the Shipment status. No changes were saved. Check the ERP console log for the exact failing stage."), 500
+
+
+@bp.get("/export.xlsx")
+@login_required
+@shipment_view_required
+def export_shipments():
+    q = request.args.get("q", "").strip()
+    status_filter = _filter_value("status", SHIPMENT_FILTER_STATUSES)
+    transport_filter = _filter_value("transport", SHIPMENT_FILTER_TRANSPORT)
+    rows = db.session.execute(shipment_export_statement(q, status=status_filter, transport=transport_filter).execution_options(stream_results=True, max_row_buffer=1000)).yield_per(1000)
+    output = xlsx_response_bytes(
+        [
+            "PO ID", "Dispatch ID", "Shipment ID", "BL No", "Container Number", "Item Code", "Item Name", "Dispatch Qty",
+            "Transport Mode", "Dispatch Date", "ETA", "Actual Port Arrival",
+            "Actual Warehouse Arrival", "Current Status",
+        ],
+        ((
+            row.po_ref, row.dispatch_ref, row.shipment_ref, row.bl_number or "", row.container_number or "", row.item_code, row.item_name,
+            int(row.shipped_qty), row.transport_mode.title(), row.dispatch_date,
+            row.expected_arrival_date, row.actual_port_arrival_date or "",
+            row.actual_warehouse_arrival_date or "", SHIPMENT_STATUS_LABELS.get(row.status, row.status.replace("_", " ").title()),
+        ) for row in rows),
+        report_name="Upcoming Shipments Report",
+        sheet_name="Upcoming Shipments",
+        filters={
+            "Search": q or None,
+            "Status": SHIPMENT_STATUS_LABELS.get(status_filter, status_filter.replace("_", " ").title()) if status_filter else None,
+            "Transport": transport_filter.title() if transport_filter else None,
+        },
+        summary_metrics=[
+            ("SHIPMENT LINES", '=MAX(0,COUNTA(A9:A1048576)-1)'),
+            ("TOTAL DISPATCH QTY", '=SUM(H9:H1048576)/2'),
+        ],
+        total_columns=["Dispatch Qty"],
+    )
+    return send_file(
+        output,
+        as_attachment=True,
+        download_name=excel_report_filename("Upcoming_Shipments_Report"),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )

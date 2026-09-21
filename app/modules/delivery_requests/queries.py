@@ -1,0 +1,413 @@
+from __future__ import annotations
+
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import and_, case, distinct, exists, func, or_, select
+from sqlalchemy.orm import joinedload, selectinload
+
+from app.core.models import User
+from app.modules.delivery_requests.models import (
+    DELIVERY_REQUEST_ACCEPTED, DELIVERY_REQUEST_AWAITING_RESPONSE, DELIVERY_REQUEST_TERMINAL_STATUSES,
+    OFFER_ACTIVE_ALLOCATION_STATUSES, DeliveryRequest, DeliveryRequestLine, DeliveryRequestOffer,
+    DeliveryRequestOfferLine, DeliveryRequestOfferAllocationLine,
+)
+from app.modules.items.models import Item
+from app.modules.inventory.models import InventoryReceipt
+from app.modules.operations.models import OperationsBookingHeader, OperationsOrder, OperationsOrderLine
+from app.modules.operations.booking_quantities import canonical_remaining_expression
+from app.modules.operations.sales_scope import operations_line_scope_predicate
+from app.modules.procurement.models import PurchaseOrder, PurchaseOrderLine
+
+
+
+def available_delivery_request_pos_statement(*, user, search: str = ""):
+    """Server-side one-row-per-PO selector for Request for Delivery.
+
+    Quantities are derived directly from authorized Operations lines. ``remaining_qty``
+    is the canonical Operations Remaining sum (Quantity - On Hold - Booked -
+    Delivered). ``requestable_qty`` additionally subtracts active Delivery Request
+    quantity that is not already represented by On Hold, matching
+    :func:`delivery_line_availability` without loading every line into the browser.
+    """
+    offered = (
+        select(
+            DeliveryRequestOfferLine.delivery_request_line_id.label("request_line_id"),
+            func.coalesce(func.sum(DeliveryRequestOfferLine.proposed_qty), 0).label("proposed_qty"),
+        )
+        .select_from(DeliveryRequestOfferLine)
+        .join(DeliveryRequestOffer, DeliveryRequestOffer.id == DeliveryRequestOfferLine.offer_id)
+        .where(DeliveryRequestOffer.status.in_(tuple(OFFER_ACTIVE_ALLOCATION_STATUSES)))
+        .group_by(DeliveryRequestOfferLine.delivery_request_line_id)
+        .subquery("drq_po_selector_offered")
+    )
+    effective_requested = case(
+        (DeliveryRequest.status == DELIVERY_REQUEST_ACCEPTED, 0),
+        (
+            DeliveryRequest.status == DELIVERY_REQUEST_AWAITING_RESPONSE,
+            func.greatest(0, DeliveryRequestLine.requested_qty - func.coalesce(offered.c.proposed_qty, 0)),
+        ),
+        else_=DeliveryRequestLine.requested_qty,
+    )
+    active_requested = (
+        select(
+            DeliveryRequestLine.operations_entry_id.label("operations_entry_id"),
+            func.coalesce(func.sum(effective_requested), 0).label("active_requested_qty"),
+        )
+        .select_from(DeliveryRequestLine)
+        .join(DeliveryRequest, DeliveryRequest.id == DeliveryRequestLine.delivery_request_id)
+        .outerjoin(offered, offered.c.request_line_id == DeliveryRequestLine.id)
+        .where(
+            DeliveryRequestLine.operations_entry_id.is_not(None),
+            DeliveryRequest.status.notin_(tuple(DELIVERY_REQUEST_TERMINAL_STATUSES)),
+        )
+        .group_by(DeliveryRequestLine.operations_entry_id)
+        .subquery("drq_po_selector_active_requested")
+    )
+
+    remaining_expr = canonical_remaining_expression()
+    requestable_expr = case(
+        (
+            OperationsOrderLine.item_id.is_not(None),
+            func.greatest(0, remaining_expr - func.coalesce(active_requested.c.active_requested_qty, 0)),
+        ),
+        else_=0,
+    )
+    stmt = (
+        select(
+            OperationsOrder.id.label("operations_order_id"),
+            OperationsOrder.external_po_number.label("po_number"),
+            func.min(func.nullif(func.btrim(OperationsOrderLine.area), "")).label("area_value"),
+            func.count(distinct(func.nullif(func.btrim(OperationsOrderLine.area), ""))).label("area_count"),
+            func.min(func.nullif(func.btrim(OperationsOrderLine.hospital), "")).label("hospital_value"),
+            func.count(distinct(func.nullif(func.btrim(OperationsOrderLine.hospital), ""))).label("hospital_count"),
+            func.min(func.nullif(func.btrim(OperationsOrderLine.type), "")).label("type_value"),
+            func.count(distinct(func.nullif(func.btrim(OperationsOrderLine.type), ""))).label("type_count"),
+            func.coalesce(func.sum(OperationsOrderLine.quantity), 0).label("total_qty"),
+            func.coalesce(func.sum(remaining_expr), 0).label("remaining_qty"),
+            func.coalesce(func.sum(requestable_expr), 0).label("requestable_qty"),
+            func.max(OperationsOrderLine.updated_at).label("last_activity_at"),
+        )
+        .select_from(OperationsOrder)
+        .join(OperationsOrderLine, OperationsOrderLine.operations_order_id == OperationsOrder.id)
+        .outerjoin(active_requested, active_requested.c.operations_entry_id == OperationsOrderLine.id)
+        .where(OperationsOrderLine.is_active.is_(True))
+    )
+    scope_predicate = operations_line_scope_predicate(user)
+    if scope_predicate is not None:
+        stmt = stmt.where(scope_predicate)
+    clean_search = str(search or "").strip()
+    search_having = None
+    if clean_search:
+        pattern = f"%{clean_search}%"
+        # Search qualifies the summarized PO but does not trim its aggregation.
+        # Therefore Total/Remaining always represent the whole authorized PO, not
+        # just the individual Lines whose Area/Hospital/Type matched the search.
+        search_having = or_(
+            OperationsOrder.external_po_number.ilike(pattern),
+            func.bool_or(OperationsOrderLine.area.ilike(pattern)),
+            func.bool_or(OperationsOrderLine.hospital.ilike(pattern)),
+            func.bool_or(OperationsOrderLine.type.ilike(pattern)),
+        )
+    grouped = (
+        stmt.group_by(OperationsOrder.id, OperationsOrder.external_po_number)
+        .having(func.coalesce(func.sum(requestable_expr), 0) > 0)
+    )
+    if search_having is not None:
+        grouped = grouped.having(search_having)
+    return grouped.order_by(func.max(OperationsOrderLine.updated_at).desc(), OperationsOrder.id.desc())
+
+def delivery_request_statement(
+    *,
+    q: str = "",
+    request_ref: str = "",
+    order_ref: str = "",
+    requester: str = "",
+    salesman: str = "",
+    supervisor: str = "",
+    status: str = "",
+    requested_date: date | None = None,
+    timezone_name: str = "Asia/Riyadh",
+):
+    requester_user = User.__table__.alias("delivery_request_requester")
+    stmt = (
+        select(DeliveryRequest)
+        .outerjoin(OperationsOrder, OperationsOrder.id == DeliveryRequest.operations_order_id)
+        .outerjoin(PurchaseOrder, PurchaseOrder.id == DeliveryRequest.source_order_id)
+        .join(requester_user, requester_user.c.id == DeliveryRequest.requested_by_user_id)
+        .options(
+            joinedload(DeliveryRequest.requested_by),
+            joinedload(DeliveryRequest.cancelled_by),
+            selectinload(DeliveryRequest.booking_header).selectinload(OperationsBookingHeader.lines),
+            selectinload(DeliveryRequest.offer).options(
+                joinedload(DeliveryRequestOffer.creator),
+                joinedload(DeliveryRequestOffer.responder),
+                selectinload(DeliveryRequestOffer.lines).options(
+                    joinedload(DeliveryRequestOfferLine.actual_item),
+                    selectinload(DeliveryRequestOfferLine.allocation_lines).options(
+                        joinedload(DeliveryRequestOfferAllocationLine.inventory_receipt).joinedload(InventoryReceipt.item),
+                        joinedload(DeliveryRequestOfferAllocationLine.location),
+                    ),
+                ),
+            ),
+            joinedload(DeliveryRequest.operations_order),
+            joinedload(DeliveryRequest.source_order).joinedload(PurchaseOrder.requester),
+            selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.item),
+            selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.operations_entry).joinedload(OperationsOrderLine.order),
+            selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.source_order_line).joinedload(PurchaseOrderLine.item),
+        )
+    )
+
+    text_q = str(q or "").strip()
+    if text_q:
+        pattern = f"%{text_q}%"
+        operations_line_match = DeliveryRequest.lines.any(
+            DeliveryRequestLine.operations_entry.has(or_(
+                OperationsOrderLine.line_number.ilike(pattern),
+                OperationsOrderLine.item_code.ilike(pattern),
+                OperationsOrderLine.product_description.ilike(pattern),
+                OperationsOrderLine.med_rep.ilike(pattern),
+                OperationsOrderLine.supervisor.ilike(pattern),
+                OperationsOrderLine.item.has(or_(
+                    Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), Item.nupco_code.ilike(pattern)
+                )),
+            ))
+        )
+        legacy_line_match = DeliveryRequest.lines.any(
+            DeliveryRequestLine.source_order_line.has(
+                PurchaseOrderLine.item.has(or_(
+                    Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), Item.nupco_code.ilike(pattern)
+                ))
+            )
+        )
+        stmt = stmt.where(or_(
+            DeliveryRequest.request_ref.ilike(pattern),
+            DeliveryRequest.lines.any(
+                DeliveryRequestLine.operations_entry.has(
+                    OperationsOrderLine.order.has(OperationsOrder.external_po_number.ilike(pattern))
+                )
+            ),
+            OperationsOrder.external_po_number.ilike(pattern),
+            PurchaseOrder.po_ref.ilike(pattern),
+            requester_user.c.username.ilike(pattern),
+            DeliveryRequest.status.ilike(pattern),
+            operations_line_match,
+            legacy_line_match,
+        ))
+    if request_ref:
+        stmt = stmt.where(DeliveryRequest.request_ref.ilike(f"%{request_ref.strip()}%"))
+    if order_ref:
+        pattern = f"%{order_ref.strip()}%"
+        stmt = stmt.where(or_(
+            DeliveryRequest.lines.any(
+                DeliveryRequestLine.operations_entry.has(
+                    OperationsOrderLine.order.has(OperationsOrder.external_po_number.ilike(pattern))
+                )
+            ),
+            OperationsOrder.external_po_number.ilike(pattern),
+            PurchaseOrder.po_ref.ilike(pattern),
+        ))
+    if requester:
+        pattern = f"%{requester.strip()}%"
+        stmt = stmt.where(or_(requester_user.c.username.ilike(pattern), requester_user.c.email.ilike(pattern)))
+    if salesman:
+        pattern = f"%{salesman.strip()}%"
+        stmt = stmt.where(DeliveryRequest.lines.any(
+            DeliveryRequestLine.operations_entry.has(OperationsOrderLine.med_rep.ilike(pattern))
+        ))
+    if supervisor:
+        pattern = f"%{supervisor.strip()}%"
+        stmt = stmt.where(DeliveryRequest.lines.any(
+            DeliveryRequestLine.operations_entry.has(OperationsOrderLine.supervisor.ilike(pattern))
+        ))
+    if status:
+        stmt = stmt.where(DeliveryRequest.status == status)
+    if requested_date:
+        local_tz = ZoneInfo(timezone_name)
+        start_local = datetime.combine(requested_date, time.min, tzinfo=local_tz)
+        end_local = start_local + timedelta(days=1)
+        stmt = stmt.where(
+            DeliveryRequest.created_at >= start_local.astimezone(timezone.utc),
+            DeliveryRequest.created_at < end_local.astimezone(timezone.utc),
+        )
+    return stmt.order_by(DeliveryRequest.created_at.desc(), DeliveryRequest.id.desc())
+
+
+def delivery_request_by_id_statement(request_id: int):
+    return (
+        select(DeliveryRequest)
+        .where(DeliveryRequest.id == int(request_id))
+        .options(
+            joinedload(DeliveryRequest.requested_by),
+            joinedload(DeliveryRequest.cancelled_by),
+            selectinload(DeliveryRequest.booking_header).selectinload(OperationsBookingHeader.lines),
+            selectinload(DeliveryRequest.offer).options(
+                joinedload(DeliveryRequestOffer.creator),
+                joinedload(DeliveryRequestOffer.responder),
+                selectinload(DeliveryRequestOffer.lines).options(
+                    joinedload(DeliveryRequestOfferLine.actual_item),
+                    selectinload(DeliveryRequestOfferLine.allocation_lines).options(
+                        joinedload(DeliveryRequestOfferAllocationLine.inventory_receipt).joinedload(InventoryReceipt.item),
+                        joinedload(DeliveryRequestOfferAllocationLine.location),
+                    ),
+                ),
+            ),
+            joinedload(DeliveryRequest.operations_order),
+            joinedload(DeliveryRequest.source_order).joinedload(PurchaseOrder.requester),
+            selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.item),
+            selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.operations_entry).joinedload(OperationsOrderLine.order),
+            selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.source_order_line).joinedload(PurchaseOrderLine.item),
+        )
+        .limit(1)
+    )
+
+
+
+def _operations_request_line_exists(user, *conditions):
+    """Correlated EXISTS for an authorized Operations-rooted DRQ line."""
+    line_stmt = (
+        select(DeliveryRequestLine.id)
+        .select_from(DeliveryRequestLine)
+        .join(OperationsOrderLine, OperationsOrderLine.id == DeliveryRequestLine.operations_entry_id)
+        .join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
+        .outerjoin(Item, Item.id == OperationsOrderLine.item_id)
+        .where(
+            DeliveryRequestLine.delivery_request_id == DeliveryRequest.id,
+            DeliveryRequestLine.operations_entry_id.is_not(None),
+            OperationsOrderLine.is_active.is_(True),
+        )
+    )
+    scope_predicate = operations_line_scope_predicate(user)
+    if scope_predicate is not None:
+        line_stmt = line_stmt.where(scope_predicate)
+    for condition in conditions:
+        if condition is not None:
+            line_stmt = line_stmt.where(condition)
+    return exists(line_stmt)
+
+
+def operations_delivery_request_statement(
+    *,
+    user,
+    q: str = "",
+    request_ref: str = "",
+    order_ref: str = "",
+    requester: str = "",
+    salesman: str = "",
+    supervisor: str = "",
+    status: str = "",
+    requested_date: date | None = None,
+    timezone_name: str = "Asia/Riyadh",
+):
+    """Requester-facing DRQ query with Operations Sales scope applied before filters.
+
+    Only requests containing at least one authorized Operations line are eligible.
+    Line-derived search terms (PO/Product/Sales assignment) are matched inside the
+    same authorized-line EXISTS, preventing unauthorized sibling lines in a mixed
+    DRQ from causing a search hit.
+    """
+    requester_user = User.__table__.alias("operations_delivery_requester")
+    stmt = (
+        select(DeliveryRequest)
+        .join(requester_user, requester_user.c.id == DeliveryRequest.requested_by_user_id)
+        .where(_operations_request_line_exists(user))
+        .options(
+            joinedload(DeliveryRequest.requested_by),
+            joinedload(DeliveryRequest.cancelled_by),
+            selectinload(DeliveryRequest.booking_header).selectinload(OperationsBookingHeader.lines),
+            selectinload(DeliveryRequest.offer).options(
+                joinedload(DeliveryRequestOffer.creator),
+                joinedload(DeliveryRequestOffer.responder),
+                selectinload(DeliveryRequestOffer.lines).options(
+                    joinedload(DeliveryRequestOfferLine.actual_item),
+                    selectinload(DeliveryRequestOfferLine.allocation_lines).options(
+                        joinedload(DeliveryRequestOfferAllocationLine.inventory_receipt).joinedload(InventoryReceipt.item),
+                        joinedload(DeliveryRequestOfferAllocationLine.location),
+                    ),
+                ),
+            ),
+            selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.item),
+            selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.operations_entry).joinedload(OperationsOrderLine.order),
+        )
+    )
+
+    text_q = str(q or "").strip()
+    if text_q:
+        pattern = f"%{text_q}%"
+        scoped_line_match = _operations_request_line_exists(
+            user,
+            or_(
+                OperationsOrder.external_po_number.ilike(pattern),
+                OperationsOrderLine.line_number.ilike(pattern),
+                OperationsOrderLine.item_code.ilike(pattern),
+                OperationsOrderLine.product_description.ilike(pattern),
+                OperationsOrderLine.med_rep.ilike(pattern),
+                OperationsOrderLine.supervisor.ilike(pattern),
+                Item.item_code.ilike(pattern),
+                Item.item_name.ilike(pattern),
+                Item.nupco_code.ilike(pattern),
+            ),
+        )
+        stmt = stmt.where(or_(
+            DeliveryRequest.request_ref.ilike(pattern),
+            requester_user.c.username.ilike(pattern),
+            DeliveryRequest.status.ilike(pattern),
+            scoped_line_match,
+        ))
+    if request_ref:
+        stmt = stmt.where(DeliveryRequest.request_ref.ilike(f"%{request_ref.strip()}%"))
+    if order_ref:
+        stmt = stmt.where(_operations_request_line_exists(
+            user, OperationsOrder.external_po_number.ilike(f"%{order_ref.strip()}%")
+        ))
+    if requester:
+        pattern = f"%{requester.strip()}%"
+        stmt = stmt.where(or_(requester_user.c.username.ilike(pattern), requester_user.c.email.ilike(pattern)))
+    if salesman:
+        stmt = stmt.where(_operations_request_line_exists(
+            user, OperationsOrderLine.med_rep.ilike(f"%{salesman.strip()}%")
+        ))
+    if supervisor:
+        stmt = stmt.where(_operations_request_line_exists(
+            user, OperationsOrderLine.supervisor.ilike(f"%{supervisor.strip()}%")
+        ))
+    if status:
+        stmt = stmt.where(DeliveryRequest.status == status)
+    if requested_date:
+        local_tz = ZoneInfo(timezone_name)
+        start_local = datetime.combine(requested_date, time.min, tzinfo=local_tz)
+        end_local = start_local + timedelta(days=1)
+        stmt = stmt.where(
+            DeliveryRequest.created_at >= start_local.astimezone(timezone.utc),
+            DeliveryRequest.created_at < end_local.astimezone(timezone.utc),
+        )
+    return stmt.order_by(DeliveryRequest.created_at.desc(), DeliveryRequest.id.desc())
+
+
+def operations_delivery_request_by_id_statement(request_id: int, *, user):
+    return (
+        select(DeliveryRequest)
+        .where(
+            DeliveryRequest.id == int(request_id),
+            _operations_request_line_exists(user),
+        )
+        .options(
+            joinedload(DeliveryRequest.requested_by),
+            joinedload(DeliveryRequest.cancelled_by),
+            selectinload(DeliveryRequest.booking_header).selectinload(OperationsBookingHeader.lines),
+            selectinload(DeliveryRequest.offer).options(
+                joinedload(DeliveryRequestOffer.creator),
+                joinedload(DeliveryRequestOffer.responder),
+                selectinload(DeliveryRequestOffer.lines).options(
+                    joinedload(DeliveryRequestOfferLine.actual_item),
+                    selectinload(DeliveryRequestOfferLine.allocation_lines).options(
+                        joinedload(DeliveryRequestOfferAllocationLine.inventory_receipt).joinedload(InventoryReceipt.item),
+                        joinedload(DeliveryRequestOfferAllocationLine.location),
+                    ),
+                ),
+            ),
+            selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.item),
+            selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.operations_entry).joinedload(OperationsOrderLine.order),
+        )
+        .limit(1)
+    )

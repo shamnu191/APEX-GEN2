@@ -1,0 +1,72 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Add or Edit Order Tracking Entry · Operations · {{ app_name }}{% endblock %}
+{% block page_heading %}Add or Edit Order Tracking Entry{% endblock %}
+{% block content %}
+<section class="ops-entry-page-head">
+  <div>
+    <a class="btn btn-secondary ops-entry-back-button" href="{{ url_for('operations.order_tracking') }}" data-ops-entry-back>← Back</a>
+    <span class="phase-tag">OPERATIONS</span>
+    <div><h2>Add or Edit Order Tracking Entry</h2><p>Create a new PO, or load an existing PO to edit permitted Lines and add new Lines in one atomic save.</p></div>
+  </div>
+</section>
+
+<div class="modal-error ops-entry-page-error" id="opsMultiEntryError" hidden></div>
+
+<section class="panel ops-entry-page-section" id="opsOrderStep1" data-ops-entry-step="1">
+  <div class="detail-section-heading"><span>01</span><div><strong>PO Information</strong><small>Enter a PO Number. New POs continue to creation; existing authorized POs load their saved Lines for Add/Edit.</small></div></div>
+  <div class="ops-entry-po-row">
+    <label class="form-field"><span>PO Number *</span><input id="opsMultiPoNumber" type="text" maxlength="120" autocomplete="off" placeholder="Enter PO Number"></label>
+    <button class="btn btn-secondary" type="button" id="opsMultiAddPo">Load PO / Continue</button>
+    <button class="btn btn-ghost" type="button" id="opsMultiChangePo" hidden>Change PO</button>
+    <span class="ops-entry-po-state" id="opsMultiPoState"></span>
+  </div>
+  <div class="ops-entry-common-grid" id="opsMultiOrderContext" hidden>
+    <label class="form-field"><span>Area</span><input id="opsMultiArea" type="text" maxlength="180"></label>
+    <label class="form-field"><span>Type</span><input id="opsMultiType" type="text" maxlength="180"></label>
+    <label class="form-field"><span>Hospital</span><input id="opsMultiHospital" type="text" maxlength="300"></label>
+    <label class="form-field"><span>Hospital Internal PO</span><input id="opsMultiHospitalInternalPo" type="text" maxlength="180"></label>
+    <label class="form-field"><span>Tender</span><input id="opsMultiTender" type="text" maxlength="180"></label>
+  </div>
+  <div class="ops-entry-section-nav ops-entry-section-nav-end">
+    <button class="btn btn-primary" type="button" data-ops-section-next="2">Continue</button>
+  </div>
+</section>
+
+<section class="panel ops-entry-page-section" id="opsMultiProductSection" data-ops-entry-step="2" hidden>
+  <div class="ops-entry-section-bar">
+    <div class="detail-section-heading"><span>02</span><div><strong>Product Information / PO Lines</strong><small>Existing Lines keep their Operations ID and Line Number. New Line Numbers are generated safely by the server.</small></div></div>
+    <button class="btn btn-secondary btn-small" type="button" id="opsMultiAddLine">+ Add Line</button>
+  </div>
+  <div class="ops-entry-grid-wrap">
+    <table class="ops-entry-grid ops-order-entry-grid">
+      <thead><tr><th>LINE NUMBER</th><th>NUPCO CODE</th><th>PRODUCT NAME</th><th>SCHEDULE DATE</th>{% if not sales_restricted %}<th>PRICE W/O VAT</th><th>VAT</th>{% endif %}<th>QUANTITY</th>{% if not sales_restricted %}<th>PRICE W VAT</th>{% endif %}</tr></thead>
+      <tbody id="opsMultiLineBody"></tbody>
+    </table>
+  </div>
+  <div class="empty-state ops-entry-lines-empty" id="opsMultiLinesEmpty"><strong>No Product lines yet</strong><span>Load an existing PO or click + Add Line for a new PO.</span></div>
+  <div class="ops-entry-section-nav">
+    <button class="btn btn-ghost" type="button" data-ops-section-back="1">Back</button>
+    <button class="btn btn-primary" type="button" data-ops-section-next="3">Continue</button>
+  </div>
+</section>
+
+<section class="panel ops-entry-page-section" id="opsMultiAdditionalSection" data-ops-entry-step="3" hidden>
+  <div class="detail-section-heading"><span>03</span><div><strong>Operations Information for New Lines</strong><small>These shared values apply only to newly added Lines. Existing Lines change only through their enabled row edits.</small></div></div>
+  <div class="ops-entry-common-grid">
+    <label class="form-field"><span>MOH Code</span><input id="opsMultiMohCode" type="text" maxlength="160"></label>
+    <label class="form-field"><span>Hospital Code</span><input id="opsMultiHospitalCode" type="text" maxlength="160"></label>
+    {% set sales_scope = sales_assignment_options.scope %}
+    <label class="form-field"><span>Supervisor</span><select id="opsMultiSupervisorUser"><option value="">— Unassigned —</option>{% for profile in sales_assignment_options.supervisors %}<option value="{{ profile.user_id }}" {% if sales_scope.restricted and ((sales_scope.sales_role == 'SUPERVISOR' and sales_scope.user_id == profile.user_id) or (sales_scope.sales_role == 'SALESMAN' and sales_assignment_options.salesmen and sales_assignment_options.salesmen[0].supervisor_user_id == profile.user_id)) %}selected{% endif %}>{{ profile.display_name }}</option>{% endfor %}</select></label>
+    <label class="form-field"><span>Salesman</span><select id="opsMultiSalesmanUser"><option value="">— Unassigned —</option>{% for profile in sales_assignment_options.salesmen %}<option value="{{ profile.user_id }}" data-supervisor-id="{{ profile.supervisor_user_id or '' }}" {% if sales_scope.restricted and sales_scope.sales_role == 'SALESMAN' and sales_scope.user_id == profile.user_id %}selected{% endif %}>{{ profile.display_name }}</option>{% endfor %}</select></label>
+    <label class="form-field ops-entry-wide"><span>Remarks</span><textarea id="opsMultiRemarks" rows="3"></textarea></label>
+  </div>
+  <div class="ops-entry-section-nav">
+    <button class="btn btn-ghost" type="button" data-ops-section-back="2">Back</button>
+    <div class="ops-entry-final-action"><span>If any line fails validation, no PO or Product lines are committed.</span><button class="btn btn-primary" type="button" data-ops-multi-save>Save Entry</button></div>
+  </div>
+</section>
+{% endblock %}
+{% block extra_scripts %}
+<script>window.OPS_MULTI_ENTRY_CONFIG={{ {'poCheckUrl':url_for('operations.order_tracking_check_po'),'itemLookupUrl':url_for('operations.lookup_items'),'createUrl':url_for('operations.create_order_tracking_entry'),'backUrl':url_for('operations.order_tracking'),'salesRestricted':sales_restricted}|tojson }};</script>
+<script src="{{ url_for('static', filename='js/operations_order_tracking_add.js') }}?v=20260916-add-edit-existing-po-v1" defer></script>
+{% endblock %}

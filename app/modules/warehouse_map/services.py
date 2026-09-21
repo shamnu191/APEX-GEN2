@@ -1,0 +1,288 @@
+from __future__ import annotations
+
+import json
+import math
+
+from sqlalchemy import select
+
+from app.core.audit import add_audit_event
+from app.core.timezone import utcnow
+from app.extensions import db
+from app.modules.locations.models import Location
+from app.modules.warehouses.models import Warehouse
+from app.modules.warehouse_map.models import (
+    LAYOUT_OBJECT_TYPES,
+    LAYOUT_STATUS_ARCHIVED,
+    LAYOUT_STATUS_DRAFT,
+    LAYOUT_STATUS_PUBLISHED,
+    WarehouseLayout,
+    WarehouseLayoutObject,
+)
+
+MAX_LAYOUT_OBJECTS = 800
+MAX_SETTINGS_BYTES = 4096
+
+
+class LayoutValidationError(ValueError):
+    pass
+
+
+def _norm(value) -> str:
+    return str(value or "").strip().upper()
+
+
+def _number(value, *, name: str, minimum: float, maximum: float) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise LayoutValidationError(f"{name} must be a valid number.")
+    if not math.isfinite(number) or number < minimum or number > maximum:
+        raise LayoutValidationError(f"{name} must be between {minimum:g} and {maximum:g}.")
+    return round(number, 4)
+
+
+def _warehouse(warehouse_id: int, *, active_required: bool = False) -> Warehouse:
+    warehouse = db.session.get(Warehouse, int(warehouse_id))
+    if warehouse is None:
+        raise LayoutValidationError("Warehouse was not found.")
+    if active_required and not warehouse.is_active:
+        raise LayoutValidationError("Warehouse is inactive.")
+    return warehouse
+
+
+def active_rack_codes(warehouse_id: int) -> set[str]:
+    rows = db.session.execute(
+        select(Location.rack)
+        .where(
+            Location.warehouse_id == int(warehouse_id),
+            Location.is_active.is_(True),
+            Location.rack.is_not(None),
+            Location.level.is_not(None),
+        )
+        .distinct()
+    ).scalars()
+    return {_norm(value) for value in rows if _norm(value)}
+
+
+def get_layout(warehouse_id: int, status: str, *, for_update: bool = False) -> WarehouseLayout | None:
+    stmt = (
+        select(WarehouseLayout)
+        .where(
+            WarehouseLayout.warehouse_id == int(warehouse_id),
+            WarehouseLayout.status == status,
+        )
+        .order_by(WarehouseLayout.updated_at.desc(), WarehouseLayout.id.desc())
+        .limit(1)
+    )
+    if for_update:
+        stmt = stmt.with_for_update()
+    return db.session.execute(stmt).scalar_one_or_none()
+
+
+def serialize_layout(layout: WarehouseLayout | None) -> dict | None:
+    if layout is None:
+        return None
+    return {
+        "id": int(layout.id),
+        "warehouse_id": int(layout.warehouse_id) if layout.warehouse_id else None,
+        "main_location": layout.main_location,
+        "status": layout.status,
+        "version_no": int(layout.version_no or 1),
+        "source_layout_id": int(layout.source_layout_id) if layout.source_layout_id else None,
+        "floor_width": float(layout.floor_width),
+        "floor_depth": float(layout.floor_depth),
+        "updated_at": layout.updated_at.isoformat() if layout.updated_at else None,
+        "published_at": layout.published_at.isoformat() if layout.published_at else None,
+        "objects": [
+            {
+                "id": int(obj.id), "type": obj.object_type, "key": obj.object_key,
+                "x": float(obj.x_position), "y": float(obj.y_position), "z": float(obj.z_position),
+                "rotation_y": float(obj.rotation_y), "width": float(obj.width),
+                "depth": float(obj.depth), "height": float(obj.height), "label": obj.label or "",
+                "settings": obj.settings or {}, "active": bool(obj.is_active),
+                "display_order": int(obj.display_order or 0),
+            }
+            for obj in layout.objects
+        ],
+    }
+
+
+def _clean_object(row: dict, *, active_racks: set[str], seen_keys: set[str]) -> dict:
+    if not isinstance(row, dict):
+        raise LayoutValidationError("Every layout object must be an object.")
+    object_type = _norm(row.get("type"))
+    if object_type not in LAYOUT_OBJECT_TYPES:
+        raise LayoutValidationError("Unsupported warehouse layout object type.")
+    object_key = str(row.get("key") or "").strip()
+    if not object_key or len(object_key) > 180:
+        raise LayoutValidationError("Every layout object requires a valid key.")
+    if object_type == "RACK":
+        rack_code = _norm(row.get("rack_code") or object_key.removeprefix("RACK:"))
+        if rack_code not in active_racks:
+            raise LayoutValidationError(f"Rack {rack_code or object_key} is not an active operational Rack in this warehouse.")
+        object_key = f"RACK:{rack_code}"
+    if object_key in seen_keys:
+        raise LayoutValidationError(f"Duplicate visual object key: {object_key}.")
+    seen_keys.add(object_key)
+    settings = row.get("settings") if isinstance(row.get("settings"), dict) else {}
+    try:
+        settings_blob = json.dumps(settings, separators=(",", ":"), ensure_ascii=False)
+    except TypeError as exc:
+        raise LayoutValidationError("Layout object settings must be JSON-compatible.") from exc
+    if len(settings_blob.encode("utf-8")) > MAX_SETTINGS_BYTES:
+        raise LayoutValidationError("Layout object settings are too large.")
+    return {
+        "object_type": object_type,
+        "object_key": object_key,
+        "x_position": _number(row.get("x", 0), name="X position", minimum=-1000, maximum=1000),
+        "y_position": _number(row.get("y", 0), name="Y position", minimum=-100, maximum=300),
+        "z_position": _number(row.get("z", 0), name="Z position", minimum=-1000, maximum=1000),
+        "rotation_y": _number(row.get("rotation_y", 0), name="Rotation", minimum=-36000, maximum=36000) % 360,
+        "width": _number(row.get("width", 1), name="Width", minimum=.1, maximum=500),
+        "depth": _number(row.get("depth", 1), name="Depth", minimum=.1, maximum=500),
+        "height": _number(row.get("height", 1), name="Height", minimum=.1, maximum=100),
+        "label": str(row.get("label") or "").strip()[:255] or None,
+        "settings": settings,
+        "is_active": True if object_type == "RACK" else bool(row.get("active", True)),
+        "display_order": int(row.get("display_order") or 0),
+    }
+
+
+def validate_layout_payload(warehouse_id: int, payload: dict) -> tuple[float, float, list[dict]]:
+    warehouse = _warehouse(warehouse_id, active_required=True)
+    if not warehouse.is_rack_based or not warehouse.is_3d_enabled:
+        raise LayoutValidationError("3D layout editing is not enabled for this warehouse.")
+    if not isinstance(payload, dict):
+        raise LayoutValidationError("Invalid warehouse layout payload.")
+    floor_width = _number(payload.get("floor_width", 40), name="Floor width", minimum=8, maximum=500)
+    floor_depth = _number(payload.get("floor_depth", 70), name="Floor depth", minimum=8, maximum=800)
+    rows = payload.get("objects")
+    if not isinstance(rows, list):
+        raise LayoutValidationError("Layout objects are required.")
+    if len(rows) > MAX_LAYOUT_OBJECTS:
+        raise LayoutValidationError(f"A warehouse layout may contain at most {MAX_LAYOUT_OBJECTS} visual objects.")
+    racks = active_rack_codes(warehouse.id)
+    seen_keys: set[str] = set()
+    cleaned = [_clean_object(row, active_racks=racks, seen_keys=seen_keys) for row in rows]
+    return floor_width, floor_depth, cleaned
+
+
+def _replace_objects(layout: WarehouseLayout, rows: list[dict]) -> None:
+    layout.objects.clear()
+    db.session.flush()
+    for row in rows:
+        layout.objects.append(WarehouseLayoutObject(**row))
+
+
+def save_draft(warehouse_id: int, payload: dict, *, actor_id: int) -> WarehouseLayout:
+    warehouse = _warehouse(warehouse_id, active_required=True)
+    floor_width, floor_depth, objects = validate_layout_payload(warehouse.id, payload)
+    code = warehouse.warehouse_code
+    try:
+        draft = get_layout(warehouse.id, LAYOUT_STATUS_DRAFT, for_update=True)
+        published = get_layout(warehouse.id, LAYOUT_STATUS_PUBLISHED, for_update=True)
+        if draft is None:
+            draft = WarehouseLayout(
+                warehouse_id=warehouse.id, main_location=code, status=LAYOUT_STATUS_DRAFT,
+                version_no=(int(published.version_no) + 1) if published else 1,
+                source_layout_id=published.id if published else None, created_by=actor_id,
+                updated_by=actor_id, floor_width=floor_width, floor_depth=floor_depth,
+            )
+            db.session.add(draft)
+            db.session.flush()
+        else:
+            draft.main_location = code
+            draft.floor_width = floor_width
+            draft.floor_depth = floor_depth
+            draft.updated_by = actor_id
+            draft.updated_at = utcnow()
+        _replace_objects(draft, objects)
+        add_audit_event(module="warehouse_map", action="warehouse_layout_draft_saved",
+            summary=f"Warehouse layout Draft saved for {code}.", entity_type="warehouse_layout",
+            entity_id=draft.id, reference=f"{code}-LAYOUT-V{draft.version_no}",
+            metadata={"warehouse_id": warehouse.id, "status": "DRAFT", "object_count": len(objects), "floor_width": floor_width, "floor_depth": floor_depth}, actor_id=actor_id)
+        db.session.commit()
+        return draft
+    except Exception:
+        db.session.rollback(); raise
+
+
+def discard_draft(warehouse_id: int, *, actor_id: int) -> bool:
+    warehouse = _warehouse(warehouse_id)
+    try:
+        draft = get_layout(warehouse.id, LAYOUT_STATUS_DRAFT, for_update=True)
+        if draft is None:
+            return False
+        layout_id, version = draft.id, draft.version_no
+        db.session.delete(draft)
+        add_audit_event(module="warehouse_map", action="warehouse_layout_draft_discarded",
+            summary=f"Warehouse layout Draft discarded for {warehouse.warehouse_code}.", entity_type="warehouse_layout",
+            entity_id=layout_id, reference=f"{warehouse.warehouse_code}-LAYOUT-V{version}",
+            metadata={"warehouse_id": warehouse.id, "status": "DRAFT"}, actor_id=actor_id)
+        db.session.commit(); return True
+    except Exception:
+        db.session.rollback(); raise
+
+
+def publish_draft(warehouse_id: int, *, actor_id: int) -> WarehouseLayout:
+    warehouse = _warehouse(warehouse_id, active_required=True)
+    try:
+        draft = get_layout(warehouse.id, LAYOUT_STATUS_DRAFT, for_update=True)
+        if draft is None:
+            raise LayoutValidationError("Save a Draft before publishing.")
+        current = get_layout(warehouse.id, LAYOUT_STATUS_PUBLISHED, for_update=True)
+        now = utcnow()
+        if current is not None:
+            current.status = LAYOUT_STATUS_ARCHIVED; current.updated_by = actor_id; current.updated_at = now
+            db.session.flush()
+        draft.status = LAYOUT_STATUS_PUBLISHED; draft.published_by = actor_id; draft.published_at = now
+        draft.updated_by = actor_id; draft.updated_at = now; draft.main_location = warehouse.warehouse_code
+        add_audit_event(module="warehouse_map", action="warehouse_layout_published",
+            summary=f"Warehouse layout Version {draft.version_no} published for {warehouse.warehouse_code}.",
+            entity_type="warehouse_layout", entity_id=draft.id,
+            reference=f"{warehouse.warehouse_code}-LAYOUT-V{draft.version_no}",
+            metadata={"warehouse_id": warehouse.id, "status": "PUBLISHED", "previous_layout_id": current.id if current else None, "object_count": len(draft.objects)}, actor_id=actor_id)
+        db.session.commit(); return draft
+    except Exception:
+        db.session.rollback(); raise
+
+
+def rollback_previous_published(warehouse_id: int, *, actor_id: int) -> WarehouseLayout:
+    warehouse = _warehouse(warehouse_id, active_required=True)
+    try:
+        current = get_layout(warehouse.id, LAYOUT_STATUS_PUBLISHED, for_update=True)
+        previous = db.session.execute(
+            select(WarehouseLayout).where(
+                WarehouseLayout.warehouse_id == warehouse.id,
+                WarehouseLayout.status == LAYOUT_STATUS_ARCHIVED,
+            ).order_by(WarehouseLayout.version_no.desc(), WarehouseLayout.id.desc()).limit(1).with_for_update()
+        ).scalar_one_or_none()
+        if previous is None:
+            raise LayoutValidationError("No previous Published layout is available to restore.")
+        if get_layout(warehouse.id, LAYOUT_STATUS_DRAFT, for_update=True) is not None:
+            raise LayoutValidationError("Discard the current Draft before restoring a previous Published layout.")
+        next_version = (int(current.version_no) + 1) if current else (int(previous.version_no) + 1)
+        if current is not None:
+            current.status = LAYOUT_STATUS_ARCHIVED; current.updated_by = actor_id; current.updated_at = utcnow(); db.session.flush()
+        restored = WarehouseLayout(
+            warehouse_id=warehouse.id, main_location=warehouse.warehouse_code, status=LAYOUT_STATUS_PUBLISHED,
+            version_no=next_version, source_layout_id=previous.id, floor_width=previous.floor_width,
+            floor_depth=previous.floor_depth, created_by=actor_id, updated_by=actor_id,
+            published_by=actor_id, published_at=utcnow(),
+        )
+        db.session.add(restored); db.session.flush()
+        for obj in previous.objects:
+            restored.objects.append(WarehouseLayoutObject(
+                object_type=obj.object_type, object_key=obj.object_key, x_position=obj.x_position,
+                y_position=obj.y_position, z_position=obj.z_position, rotation_y=obj.rotation_y,
+                width=obj.width, depth=obj.depth, height=obj.height, label=obj.label,
+                settings=dict(obj.settings or {}), is_active=obj.is_active, display_order=obj.display_order,
+            ))
+        add_audit_event(module="warehouse_map", action="warehouse_layout_previous_restored",
+            summary=f"Previous warehouse layout restored as Version {next_version} for {warehouse.warehouse_code}.",
+            entity_type="warehouse_layout", entity_id=restored.id,
+            reference=f"{warehouse.warehouse_code}-LAYOUT-V{next_version}",
+            metadata={"warehouse_id": warehouse.id, "restored_from_layout_id": previous.id, "replaced_layout_id": current.id if current else None}, actor_id=actor_id)
+        db.session.commit(); return restored
+    except Exception:
+        db.session.rollback(); raise

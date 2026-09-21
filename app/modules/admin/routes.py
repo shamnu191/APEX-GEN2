@@ -1,0 +1,950 @@
+from datetime import datetime, time, timezone
+
+from flask import Blueprint, abort, current_app, jsonify, request, send_file
+from flask import render_template
+from flask_login import current_user, login_required
+from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import joinedload, selectinload
+from zoneinfo import ZoneInfo
+
+from app.core.database import alembic_revision, database_status
+from app.core.excel import excel_report_filename, xlsx_response_bytes
+from app.core.audit import add_audit_event
+from app.core.models import AuditEvent, SalesProfile, User, UserModulePermission
+from app.core.permissions import PERMISSION_BY_KEY, PERMISSION_GROUPS, PERMISSION_KEYS
+from app.core.pagination import paginate
+from app.core.security import admin_required, generate_temporary_password, permission_required, verify_current_password
+from app.core.timezone import format_business_datetime, utcnow
+from app.modules.inventory.models import InventoryReceipt, InventoryReceiptLocation, StockActivity
+from app.modules.email_connections.models import PasswordResetRequest, UserEmailConnection
+from app.modules.email_connections.services import (PasswordResetError, ensure_user_email_unique, reset_user_password_secure, validate_user_email)
+from app.modules.items.models import Item
+from app.modules.operations.sales_scope import backfill_unambiguous_sales_assignments
+from app.modules.procurement.models import PurchaseOrder, PurchaseOrderDispatch
+from app.modules.shipments.models import Shipment, WarehouseReceipt
+from app.extensions import db
+
+bp = Blueprint("admin", __name__, url_prefix="/admin")
+
+
+def _audit_statement():
+    stmt = select(AuditEvent).order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())
+    q = request.args.get("q", "").strip()
+    module = request.args.get("module", "").strip()
+    action = request.args.get("action", "").strip()
+    date_from = request.args.get("date_from", "").strip()
+    date_to = request.args.get("date_to", "").strip()
+
+    if q:
+        pattern = f"%{q}%"
+        stmt = stmt.where(or_(
+            AuditEvent.summary.ilike(pattern),
+            AuditEvent.reference.ilike(pattern),
+            AuditEvent.module.ilike(pattern),
+            AuditEvent.action.ilike(pattern),
+        ))
+    if module:
+        stmt = stmt.where(AuditEvent.module == module)
+    if action:
+        stmt = stmt.where(AuditEvent.action == action)
+
+    business_tz = ZoneInfo(current_app.config["APP_TIMEZONE"])
+    if date_from:
+        local_start = datetime.combine(datetime.strptime(date_from, "%Y-%m-%d").date(), time.min, business_tz)
+        stmt = stmt.where(AuditEvent.created_at >= local_start.astimezone(timezone.utc))
+    if date_to:
+        local_end = datetime.combine(datetime.strptime(date_to, "%Y-%m-%d").date(), time.max, business_tz)
+        stmt = stmt.where(AuditEvent.created_at <= local_end.astimezone(timezone.utc))
+    return stmt
+
+
+def _audit_remarks(event: AuditEvent) -> str:
+    """Return the real user-entered reason/remarks when present; never fabricate."""
+    metadata = event.event_metadata or {}
+    candidate_keys = (
+        "remarks", "reason", "edit_reason", "procurement_remarks", "requester_reason",
+        "void_reason", "damage_remarks", "cancellation_reason", "removal_reason",
+    )
+    for key in candidate_keys:
+        value = metadata.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    # Some multi-line actions store user-entered reasons inside child line metadata.
+    lines = metadata.get("lines")
+    if isinstance(lines, list):
+        values = []
+        for row in lines:
+            if not isinstance(row, dict):
+                continue
+            for key in candidate_keys:
+                value = row.get(key)
+                if isinstance(value, str) and value.strip():
+                    values.append(value.strip())
+                    break
+        if values:
+            return "; ".join(dict.fromkeys(values))
+    return "—"
+
+
+def _audit_activity(event: AuditEvent) -> str:
+    return (event.action or "activity").replace("_", " ").title()
+
+
+@bp.get("/")
+@login_required
+@permission_required("admin_audit", "view")
+def dashboard():
+    page_number = request.args.get("page", 1, type=int)
+    activity_page = paginate(_audit_statement(), page=page_number)
+    db_info = database_status()
+    admin_count = db.session.execute(
+        select(func.count(User.id)).where(User.is_admin.is_(True), User.is_active.is_(True))
+    ).scalar_one()
+    module_options = db.session.execute(select(AuditEvent.module).distinct().order_by(AuditEvent.module)).scalars().all()
+    action_options = db.session.execute(select(AuditEvent.action).distinct().order_by(AuditEvent.action)).scalars().all()
+
+    return render_template(
+        "admin/dashboard.html",
+        activity_page=activity_page,
+        db_info=db_info,
+        admin_count=admin_count,
+        migration_revision=alembic_revision(),
+        module_options=module_options,
+        action_options=action_options,
+        audit_activity=_audit_activity,
+        audit_remarks=_audit_remarks,
+    )
+
+
+@bp.get("/activity.xlsx")
+@login_required
+@permission_required("admin_audit", "view")
+def export_activity():
+    stmt = _audit_statement()
+    result = db.session.execute(stmt.execution_options(stream_results=True, max_row_buffer=1000)).scalars().yield_per(1000)
+    rows = (
+        (
+            event.id,
+            format_business_datetime(event.created_at),
+            event.actor.username if event.actor else "System / Unknown",
+            event.module,
+            _audit_activity(event),
+            event.entity_type or "",
+            event.entity_id or "",
+            event.reference or "",
+            event.summary,
+            _audit_remarks(event),
+        )
+        for event in result
+    )
+    output = xlsx_response_bytes(
+        ["ID", "Date & Time (Asia/Riyadh)", "Actor", "Module", "Activity", "Entity Type", "Entity ID", "Reference", "Summary", "Remarks"],
+        rows,
+        report_name="Admin Activity Report",
+        sheet_name="Admin Activity",
+        filters={
+            "Search": request.args.get("q", "").strip() or None,
+            "Module": request.args.get("module", "").strip() or None,
+            "Action": request.args.get("action", "").strip() or None,
+            "Date From": request.args.get("date_from", "").strip() or None,
+            "Date To": request.args.get("date_to", "").strip() or None,
+        },
+    )
+    return send_file(
+        output,
+        as_attachment=True,
+        download_name=excel_report_filename("Admin_Activity_Report"),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+
+
+def _username_value(raw) -> str:
+    return str(raw or "").strip()
+
+
+def _username_error(username: str, *, exclude_user_id: int | None = None) -> str | None:
+    if len(username) < 3:
+        return "Username must be at least 3 characters."
+    if len(username) > 80:
+        return "Username must be 80 characters or fewer."
+    stmt = select(User.id).where(func.lower(func.btrim(User.username)) == username.casefold())
+    if exclude_user_id is not None:
+        stmt = stmt.where(User.id != exclude_user_id)
+    if db.session.execute(stmt.limit(1)).scalar_one_or_none() is not None:
+        return "That username already exists."
+    return None
+
+
+def _normalized_permission_payload(payload) -> dict[str, tuple[bool, bool]]:
+    if not isinstance(payload, dict):
+        return {}
+    result: dict[str, tuple[bool, bool]] = {}
+    for key, raw in payload.items():
+        if key not in PERMISSION_KEYS or not isinstance(raw, dict):
+            continue
+        can_edit = bool(raw.get("edit"))
+        can_view = bool(raw.get("view")) or can_edit
+        if can_view or can_edit:
+            result[key] = (can_view, can_edit)
+    return result
+
+
+def _sales_permission_defaults(permissions: dict[str, tuple[bool, bool]]) -> dict[str, tuple[bool, bool]]:
+    """Keep Request-for-Delivery/status access available for Sales Order Tracking users.
+
+    This does not grant Order Tracking itself. It only couples the newer
+    Operations Delivery Request capability to an already-selected Order Tracking
+    View permission for Sales accounts.
+    """
+    normalized = dict(permissions)
+    order_view, order_edit = normalized.get("operations_order_tracking", (False, False))
+    if order_view or order_edit:
+        normalized["operations_delivery_request"] = (True, True)
+    return normalized
+
+
+def _permission_snapshot(user: User) -> dict[str, tuple[bool, bool]]:
+    if user.is_admin:
+        return {key: (True, True) for key in PERMISSION_KEYS}
+    return {
+        row.permission_key: (bool(row.can_view or row.can_edit), bool(row.can_edit))
+        for row in user.module_permissions
+        if row.permission_key in PERMISSION_KEYS
+    }
+
+
+def _sync_permissions(user: User, desired: dict[str, tuple[bool, bool]]) -> list[dict]:
+    existing = {row.permission_key: row for row in user.module_permissions if row.permission_key in PERMISSION_KEYS}
+    changes: list[dict] = []
+    for key in PERMISSION_KEYS:
+        old_row = existing.get(key)
+        old = (bool(old_row.can_view or old_row.can_edit), bool(old_row.can_edit)) if old_row else (False, False)
+        new = desired.get(key, (False, False))
+        new = (bool(new[0] or new[1]), bool(new[1]))
+        if old != new:
+            changes.append({
+                "permission_key": key,
+                "label": PERMISSION_BY_KEY[key].label,
+                "view": {"old": old[0], "new": new[0]},
+                "edit": {"old": old[1], "new": new[1]},
+            })
+        if new[0] or new[1]:
+            if old_row is None:
+                user.module_permissions.append(UserModulePermission(permission_key=key, can_view=new[0], can_edit=new[1]))
+            else:
+                old_row.can_view = new[0]
+                old_row.can_edit = new[1]
+        elif old_row is not None:
+            db.session.delete(old_row)
+    return changes
+
+
+@bp.get("/users")
+@login_required
+@admin_required
+def users():
+    q = request.args.get("q", "").strip()
+    tab = request.args.get("tab", "staff").strip().lower()
+    if tab not in {"staff", "sales", "active"}:
+        tab = "staff"
+    page_number = request.args.get("page", 1, type=int)
+    stmt = select(User).outerjoin(SalesProfile, SalesProfile.user_id == User.id).options(selectinload(User.module_permissions), selectinload(User.sales_profile).selectinload(SalesProfile.supervisor_user).selectinload(User.sales_profile)).order_by(User.is_admin.desc(), User.username.asc(), User.id.asc())
+    if tab == "staff":
+        stmt = stmt.where(SalesProfile.id.is_(None))
+    elif tab == "sales":
+        stmt = stmt.where(SalesProfile.id.is_not(None))
+    else:
+        stmt = stmt.where(User.is_active.is_(True), User.access_status == "ACTIVE")
+    if q:
+        pattern = f"%{q}%"
+        stmt = stmt.where(or_(User.username.ilike(pattern), User.email.ilike(pattern), SalesProfile.display_name.ilike(pattern)))
+    user_page = paginate(stmt, page=page_number)
+    summaries = {}
+    permission_snapshots = {}
+    for user in user_page.items:
+        snapshot = _permission_snapshot(user)
+        permission_snapshots[user.id] = snapshot
+        if user.is_admin:
+            summaries[user.id] = {"full": True, "view": len(PERMISSION_KEYS), "edit": len(PERMISSION_KEYS)}
+        else:
+            summaries[user.id] = {"full": False, "view": sum(1 for value in snapshot.values() if value[0]), "edit": sum(1 for value in snapshot.values() if value[1])}
+    supervisors = list(db.session.execute(
+        select(SalesProfile).join(User, User.id == SalesProfile.user_id).options(selectinload(SalesProfile.user)).where(
+            SalesProfile.sales_role == "SUPERVISOR", SalesProfile.active.is_(True), User.is_active.is_(True), User.access_status == "ACTIVE"
+        ).order_by(SalesProfile.display_name.asc())
+    ).scalars())
+    active_staff = db.session.execute(select(func.count(User.id)).outerjoin(SalesProfile, SalesProfile.user_id == User.id).where(User.is_active.is_(True), User.access_status == "ACTIVE", SalesProfile.id.is_(None))).scalar_one()
+    active_sales = db.session.execute(select(func.count(User.id)).join(SalesProfile, SalesProfile.user_id == User.id).where(User.is_active.is_(True), User.access_status == "ACTIVE", SalesProfile.active.is_(True))).scalar_one()
+    blocked_users = db.session.execute(select(func.count(User.id)).where(User.access_status == "BLOCKED")).scalar_one()
+    visible_user_ids = [int(row.id) for row in user_page.items]
+    pending_reset_user_ids: set[int] = set()
+    email_connection_statuses: dict[int, str] = {}
+    if visible_user_ids:
+        pending_reset_user_ids = {
+            int(value) for value in db.session.execute(
+                select(PasswordResetRequest.user_id).where(
+                    PasswordResetRequest.user_id.in_(visible_user_ids), PasswordResetRequest.status == "PENDING"
+                )
+            ).scalars()
+        }
+        email_connection_statuses = {
+            int(user_id): str(status) for user_id, status in db.session.execute(
+                select(UserEmailConnection.user_id, UserEmailConnection.connection_status).where(
+                    UserEmailConnection.user_id.in_(visible_user_ids)
+                )
+            ).all()
+        }
+    return render_template(
+        "admin/users.html", user_page=user_page, q=q, tab=tab, summaries=summaries, permission_snapshots=permission_snapshots,
+        permission_groups=PERMISSION_GROUPS, supervisors=supervisors,
+        active_staff=int(active_staff or 0), active_sales=int(active_sales or 0), blocked_users=int(blocked_users or 0),
+        total_enabled=int((active_staff or 0) + (active_sales or 0)),
+        pending_reset_user_ids=pending_reset_user_ids, email_connection_statuses=email_connection_statuses,
+    )
+
+
+@bp.post("/users")
+@login_required
+@admin_required
+def create_user():
+    data = request.get_json(silent=True) or {}
+    username = _username_value(data.get("username"))
+    error = _username_error(username)
+    if error:
+        return jsonify(ok=False, message=error), 400
+    try:
+        email = validate_user_email(data.get("email"))
+        ensure_user_email_unique(email)
+    except ValueError as exc:
+        return jsonify(ok=False, message=str(exc)), 400
+    permissions = _normalized_permission_payload(data.get("permissions"))
+    temporary_password = generate_temporary_password()
+    try:
+        user = User(
+            username=username,
+            email=email,
+            is_admin=False,
+            is_active=True,
+            access_status="ACTIVE",
+            must_change_password=True,
+            auth_version=1,
+        )
+        user.set_password(temporary_password)
+        db.session.add(user)
+        db.session.flush()
+        permission_changes = _sync_permissions(user, permissions)
+        add_audit_event(
+            module="admin_users", action="staff_login_created",
+            summary=f"User {username} created by {current_user.username}.",
+            entity_type="user", entity_id=user.id, reference=username,
+            metadata={"active": True, "permission_count": len(permissions)},
+        )
+        if permission_changes:
+            add_audit_event(
+                module="admin_users", action="permissions_assigned",
+                summary=f"Initial module permissions assigned to user {username}.",
+                entity_type="user", entity_id=user.id, reference=username,
+                metadata={"changes": permission_changes},
+            )
+        db.session.commit()
+    except ValueError as exc:
+        db.session.rollback()
+        return jsonify(ok=False, message=str(exc)), 400
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify(ok=False, message="That username or email already exists."), 409
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("User creation failed")
+        return jsonify(ok=False, message="Unable to create User. No account or permissions were saved."), 500
+    return jsonify(
+        ok=True,
+        message=f"User {username} created successfully.",
+        user_id=int(user.id), username=user.username,
+        temporary_password=temporary_password,
+        show_once=True,
+    )
+
+
+@bp.post("/users/sales")
+@login_required
+@admin_required
+def create_sales_user():
+    data = request.get_json(silent=True) or {}
+    username = _username_value(data.get("username"))
+    display_name = str(data.get("full_name") or "").strip()
+    try:
+        email = validate_user_email(data.get("email"))
+        ensure_user_email_unique(email)
+    except ValueError as exc:
+        return jsonify(ok=False, message=str(exc)), 400
+    role = str(data.get("sales_role") or "").strip().upper()
+    access_status = str(data.get("status") or "ACTIVE").strip().upper()
+    error = _username_error(username)
+    if error:
+        return jsonify(ok=False, message=error), 400
+    if not display_name or len(display_name) > 200:
+        return jsonify(ok=False, message="Full Name is required and must be 200 characters or fewer."), 400
+    if role not in {"SUPERVISOR", "SALESMAN"}:
+        return jsonify(ok=False, message="Sales Role must be Supervisor or Salesman."), 400
+    if access_status not in {"ACTIVE", "BLOCKED"}:
+        return jsonify(ok=False, message="Status must be Active or Blocked."), 400
+    supervisor_user_id = None
+    if role == "SALESMAN":
+        try:
+            supervisor_user_id = int(data.get("supervisor_user_id"))
+        except (TypeError, ValueError):
+            return jsonify(ok=False, message="Reporting Supervisor is required for a Salesman."), 400
+        supervisor = db.session.execute(select(SalesProfile).join(User, User.id == SalesProfile.user_id).where(
+            SalesProfile.user_id == supervisor_user_id, SalesProfile.sales_role == "SUPERVISOR", SalesProfile.active.is_(True),
+            User.is_active.is_(True), User.access_status == "ACTIVE"
+        )).scalar_one_or_none()
+        if supervisor is None:
+            return jsonify(ok=False, message="Select an active Sales Supervisor."), 400
+    permissions = _sales_permission_defaults(_normalized_permission_payload(data.get("permissions")))
+    temporary_password = generate_temporary_password()
+    try:
+        enabled = access_status == "ACTIVE"
+        user = User(username=username, email=email, is_admin=False, is_active=enabled, access_status=access_status, must_change_password=True, auth_version=1)
+        user.set_password(temporary_password)
+        db.session.add(user); db.session.flush()
+        profile = SalesProfile(user_id=user.id, display_name=display_name, sales_role=role, supervisor_user_id=supervisor_user_id, active=enabled)
+        db.session.add(profile)
+        permission_changes = _sync_permissions(user, permissions)
+        backfill = backfill_unambiguous_sales_assignments()
+        add_audit_event(module="admin_users", action="sales_login_created", summary=f"Sales Login {username} ({display_name}) created by {current_user.username}.", entity_type="user", entity_id=user.id, reference=username, metadata={"account_type":"Sales","sales_role":role,"supervisor_user_id":supervisor_user_id,"status":access_status,"backfill":backfill})
+        if permission_changes:
+            add_audit_event(module="admin_users", action="permissions_assigned", summary=f"Initial module permissions assigned to Sales Login {username}.", entity_type="user", entity_id=user.id, reference=username, metadata={"changes":permission_changes})
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback(); return jsonify(ok=False, message="Username or email already exists."), 409
+    except Exception:
+        db.session.rollback(); current_app.logger.exception("Sales Login creation failed"); return jsonify(ok=False, message="Unable to create Sales Login. Nothing was saved."), 500
+    return jsonify(ok=True, message=f"Sales Login {username} created successfully.", user_id=int(user.id), username=user.username, temporary_password=temporary_password, show_once=True)
+
+
+@bp.get("/users/<int:user_id>")
+@login_required
+@admin_required
+def user_details(user_id: int):
+    user = db.session.execute(
+        select(User).where(User.id == user_id).options(
+            selectinload(User.module_permissions),
+            selectinload(User.sales_profile).selectinload(SalesProfile.supervisor_user),
+        )
+    ).scalar_one_or_none()
+    if user is None:
+        abort(404)
+    snapshot = _permission_snapshot(user)
+    supervisors = list(db.session.execute(
+        select(SalesProfile).join(User, User.id == SalesProfile.user_id).options(selectinload(SalesProfile.user)).where(
+            SalesProfile.sales_role == "SUPERVISOR", SalesProfile.active.is_(True), User.is_active.is_(True),
+            User.access_status == "ACTIVE", User.id != user.id
+        ).order_by(SalesProfile.display_name.asc())
+    ).scalars())
+    # Keep an existing historical/current Reporting Supervisor visible even if that
+    # supervisor was later blocked/removed. New hierarchy selections still require
+    # an active Supervisor, but unrelated edits must not erase or invalidate history.
+    if user.sales_profile is not None and user.sales_profile.supervisor_user_id:
+        current_supervisor_id = int(user.sales_profile.supervisor_user_id)
+        if all(int(profile.user_id) != current_supervisor_id for profile in supervisors):
+            current_supervisor = db.session.execute(
+                select(SalesProfile).options(selectinload(SalesProfile.user)).where(
+                    SalesProfile.user_id == current_supervisor_id,
+                    SalesProfile.sales_role == "SUPERVISOR",
+                )
+            ).scalar_one_or_none()
+            if current_supervisor is not None:
+                supervisors.append(current_supervisor)
+                supervisors.sort(key=lambda profile: (profile.display_name or "").casefold())
+    pending_reset = db.session.execute(
+        select(PasswordResetRequest).where(PasswordResetRequest.user_id == user.id, PasswordResetRequest.status == "PENDING")
+        .order_by(PasswordResetRequest.requested_at.desc(), PasswordResetRequest.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    email_connection = db.session.execute(
+        select(UserEmailConnection).where(UserEmailConnection.user_id == user.id)
+    ).scalar_one_or_none()
+    return render_template(
+        "admin/user_details.html", managed_user=user, permission_groups=PERMISSION_GROUPS, permission_snapshot=snapshot, supervisors=supervisors,
+        pending_reset=pending_reset, email_connection=email_connection,
+    )
+
+
+@bp.post("/users/<int:user_id>")
+@login_required
+@admin_required
+def update_user(user_id: int):
+    user = db.session.execute(
+        select(User).where(User.id == user_id).options(selectinload(User.module_permissions)).with_for_update()
+    ).scalar_one_or_none()
+    if user is None:
+        abort(404)
+    if user.is_admin:
+        return jsonify(ok=False, message="The primary Admin account is protected from User Management changes."), 403
+
+    data = request.get_json(silent=True) or {}
+    username = _username_value(data.get("username", user.username))
+    error = _username_error(username, exclude_user_id=user.id)
+    if error:
+        return jsonify(ok=False, message=error), 400
+    try:
+        email = validate_user_email(data.get("email", user.email))
+        ensure_user_email_unique(email, exclude_user_id=user.id)
+    except ValueError as exc:
+        return jsonify(ok=False, message=str(exc)), 400
+    desired = _normalized_permission_payload(data.get("permissions"))
+    active = bool(user.is_active)  # Block/unblock is handled only by the dedicated audited actions.
+    old_username = user.username
+    old_email = str(user.email or "").strip().casefold()
+    old_active = bool(user.is_active)
+    old_role = user.sales_profile.sales_role if user.sales_profile else None
+    old_supervisor = user.sales_profile.supervisor_user_id if user.sales_profile else None
+    try:
+        user.username = username
+        user.email = email
+        if old_email and old_email != email.casefold():
+            email_connection = db.session.execute(
+                select(UserEmailConnection).where(UserEmailConnection.user_id == user.id).with_for_update()
+            ).scalar_one_or_none()
+            if email_connection is not None:
+                email_connection.connection_status = "NEEDS_RECONNECT"
+                email_connection.encrypted_refresh_token = None
+                email_connection.revoked_at = utcnow()
+                email_connection.updated_at = utcnow()
+                add_audit_event(
+                    module="email_connections", action="email_reconnect_required",
+                    summary=f"Email connection for user {username} requires reconnection because the ERP email changed.",
+                    entity_type="user_email_connection", entity_id=email_connection.id, reference=username,
+                    metadata={"reason": "erp_email_changed", "old_email": old_email, "new_email": email},
+                )
+        user.is_active = active
+        if user.access_status != "REMOVED":
+            user.access_status = "ACTIVE" if active else "BLOCKED"
+        user.updated_at = utcnow()
+        if user.sales_profile is not None:
+            display_name = str(data.get("full_name") or user.sales_profile.display_name).strip()
+            role = str(data.get("sales_role") or user.sales_profile.sales_role).strip().upper()
+            if not display_name or len(display_name) > 200:
+                raise ValueError("Full Name is required and must be 200 characters or fewer.")
+            if role not in {"SUPERVISOR", "SALESMAN"}:
+                raise ValueError("Sales Role must be Supervisor or Salesman.")
+            if user.sales_profile.sales_role == "SUPERVISOR" and role == "SALESMAN":
+                direct_report_count = db.session.execute(
+                    select(func.count(SalesProfile.id)).where(
+                        SalesProfile.sales_role == "SALESMAN", SalesProfile.supervisor_user_id == user.id
+                    )
+                ).scalar_one()
+                if direct_report_count:
+                    raise ValueError("Move this Supervisor's Salesmen to another Supervisor before changing the role.")
+            supervisor_user_id = None
+            if role == "SALESMAN":
+                try:
+                    supervisor_user_id = int(data.get("supervisor_user_id") or user.sales_profile.supervisor_user_id)
+                except (TypeError, ValueError):
+                    raise ValueError("Reporting Supervisor is required for a Salesman.")
+                supervisor_changed = int(supervisor_user_id) != int(old_supervisor or 0)
+                supervisor_stmt = select(SalesProfile.id).where(
+                    SalesProfile.user_id == supervisor_user_id,
+                    SalesProfile.sales_role == "SUPERVISOR",
+                )
+                if supervisor_changed or old_role != "SALESMAN":
+                    supervisor_stmt = supervisor_stmt.join(User, User.id == SalesProfile.user_id).where(
+                        SalesProfile.active.is_(True),
+                        User.is_active.is_(True),
+                        User.access_status == "ACTIVE",
+                    )
+                valid_supervisor = db.session.execute(supervisor_stmt).scalar_one_or_none()
+                if valid_supervisor is None:
+                    raise ValueError("Select an active Sales Supervisor." if supervisor_changed else "The current Reporting Supervisor no longer exists.")
+            user.sales_profile.display_name = display_name
+            user.sales_profile.sales_role = role
+            user.sales_profile.supervisor_user_id = supervisor_user_id
+            user.sales_profile.active = active
+            user.sales_profile.updated_at = utcnow()
+            # Existing Sales permissions remain explicitly admin-controlled on edits.
+            # The one-time migration backfills legacy accounts, while new Sales
+            # creation receives the Delivery Request default above.
+        changes = _sync_permissions(user, desired)
+        if old_active and not active:
+            user.auth_version = int(user.auth_version or 1) + 1
+            add_audit_event(
+                module="admin_users", action="user_deactivated",
+                summary=f"User {username} deactivated by {current_user.username}.",
+                entity_type="user", entity_id=user.id, reference=username,
+            )
+        elif not old_active and active:
+            add_audit_event(
+                module="admin_users", action="user_reactivated",
+                summary=f"User {username} reactivated by {current_user.username}.",
+                entity_type="user", entity_id=user.id, reference=username,
+            )
+        if changes:
+            add_audit_event(
+                module="admin_users", action="permissions_updated",
+                summary=f"Module permissions updated for user {username}.",
+                entity_type="user", entity_id=user.id, reference=username,
+                metadata={"changes": changes},
+            )
+        if old_username != username:
+            add_audit_event(
+                module="admin_users", action="username_updated",
+                summary=f"Username changed from {old_username} to {username}.",
+                entity_type="user", entity_id=user.id, reference=username,
+                metadata={"old_username": old_username, "new_username": username},
+            )
+        if user.sales_profile is not None and (old_role != user.sales_profile.sales_role or old_supervisor != user.sales_profile.supervisor_user_id):
+            # Salesman assignment is authoritative for team visibility. Keep the
+            # explicit Operations supervisor BIGINT/readable field synchronized
+            # when the current reporting hierarchy changes.
+            if user.sales_profile.sales_role == "SALESMAN" and user.sales_profile.supervisor_user_id:
+                from app.modules.operations.models import OperationsOrderLine
+                new_supervisor_profile = db.session.execute(
+                    select(SalesProfile).where(SalesProfile.user_id == user.sales_profile.supervisor_user_id)
+                ).scalar_one()
+                assigned_lines = db.session.execute(
+                    select(OperationsOrderLine).where(OperationsOrderLine.salesman_user_id == user.id)
+                ).scalars()
+                for operations_line in assigned_lines:
+                    operations_line.supervisor_user_id = int(user.sales_profile.supervisor_user_id)
+                    operations_line.supervisor = new_supervisor_profile.display_name
+            if old_role != user.sales_profile.sales_role:
+                add_audit_event(module="admin_users", action="sales_role_changed", summary=f"Sales role changed for {username}.", entity_type="user", entity_id=user.id, reference=username, metadata={"old_role":old_role,"new_role":user.sales_profile.sales_role,"account_type":"Sales"})
+            if old_supervisor != user.sales_profile.supervisor_user_id:
+                add_audit_event(module="admin_users", action="reporting_supervisor_changed", summary=f"Reporting Supervisor changed for {username}.", entity_type="user", entity_id=user.id, reference=username, metadata={"old_supervisor_user_id":old_supervisor,"new_supervisor_user_id":user.sales_profile.supervisor_user_id,"account_type":"Sales"})
+            backfill_unambiguous_sales_assignments()
+        db.session.commit()
+    except ValueError as exc:
+        db.session.rollback()
+        return jsonify(ok=False, message=str(exc)), 400
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify(ok=False, message="That username or email already exists."), 409
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("User update failed for user_id=%s", user_id)
+        return jsonify(ok=False, message="Unable to save User changes. Nothing was updated."), 500
+    return jsonify(ok=True, message=f"User {username} updated successfully.")
+
+
+@bp.post("/users/<int:user_id>/reset-password")
+@login_required
+@admin_required
+def reset_user_password(user_id: int):
+    user = db.session.execute(select(User).where(User.id == user_id).with_for_update()).scalar_one_or_none()
+    if user is None:
+        abort(404)
+    try:
+        temporary_password = reset_user_password_secure(user=user, actor=current_user)
+        db.session.commit()
+    except PasswordResetError as exc:
+        db.session.rollback()
+        return jsonify(ok=False, message=str(exc)), 400
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Password reset failed for user_id=%s", user_id)
+        return jsonify(ok=False, message="Unable to reset password. The existing password remains unchanged."), 500
+    return jsonify(
+        ok=True, message=f"Password reset for {user.username}.", username=user.username,
+        temporary_password=temporary_password, show_once=True,
+    )
+
+
+@bp.post("/users/<int:user_id>/block")
+@login_required
+@admin_required
+def block_user(user_id: int):
+    user = db.session.execute(select(User).where(User.id == user_id).with_for_update()).scalar_one_or_none()
+    if user is None: abort(404)
+    if user.is_admin: return jsonify(ok=False, message="The primary Admin account cannot be blocked."), 403
+    data = request.get_json(silent=True) or {}
+    reason = str(data.get("reason") or "").strip()
+    if not reason: return jsonify(ok=False, message="Reason is required."), 400
+    if user.access_status == "REMOVED": return jsonify(ok=False, message="Removed access cannot be blocked. Restore/recreate access according to policy."), 400
+    try:
+        user.is_active = False; user.access_status = "BLOCKED"; user.blocked_at = utcnow(); user.blocked_by = current_user.id; user.block_reason = reason
+        user.auth_version = int(user.auth_version or 1) + 1
+        if user.sales_profile: user.sales_profile.active = False
+        add_audit_event(module="admin_users", action="user_blocked", summary=f"User {user.username} blocked by {current_user.username}.", entity_type="user", entity_id=user.id, reference=user.username, metadata={"reason":reason,"sessions_revoked":True,"account_type":"Sales" if user.sales_profile else "Staff"})
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("User block failed for user_id=%s", user_id)
+        return jsonify(ok=False, message="Unable to block User access. Nothing was changed."), 500
+    return jsonify(ok=True, message=f"Access blocked for {user.username}. Existing sessions were revoked.")
+
+
+@bp.post("/users/<int:user_id>/unblock")
+@login_required
+@admin_required
+def unblock_user(user_id: int):
+    user = db.session.execute(select(User).where(User.id == user_id).with_for_update()).scalar_one_or_none()
+    if user is None: abort(404)
+    if user.is_admin: return jsonify(ok=False, message="The primary Admin account is already protected and active."), 403
+    if user.access_status == "REMOVED": return jsonify(ok=False, message="Removed access cannot be unblocked."), 400
+    try:
+        user.is_active = True; user.access_status = "ACTIVE"; user.blocked_at = None; user.blocked_by = None; user.block_reason = None
+        if user.sales_profile: user.sales_profile.active = True
+        add_audit_event(module="admin_users", action="user_unblocked", summary=f"User {user.username} unblocked by {current_user.username}.", entity_type="user", entity_id=user.id, reference=user.username)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("User unblock failed for user_id=%s", user_id)
+        return jsonify(ok=False, message="Unable to restore User access. Nothing was changed."), 500
+    return jsonify(ok=True, message=f"Access restored for {user.username}.")
+
+
+@bp.post("/users/<int:user_id>/remove")
+@login_required
+@admin_required
+def remove_user_access(user_id: int):
+    user = db.session.execute(select(User).where(User.id == user_id).with_for_update()).scalar_one_or_none()
+    if user is None: abort(404)
+    if user.is_admin: return jsonify(ok=False, message="The primary Admin account cannot be removed."), 403
+    data = request.get_json(silent=True) or {}
+    reason = str(data.get("reason") or "").strip()
+    if not reason: return jsonify(ok=False, message="Reason is required."), 400
+    if not verify_current_password(current_user, data.get("password")): return jsonify(ok=False, message="Incorrect Admin password."), 403
+    try:
+        user.is_active = False; user.access_status = "REMOVED"; user.removed_at = utcnow(); user.removed_by = current_user.id; user.remove_reason = reason
+        user.auth_version = int(user.auth_version or 1) + 1
+        if user.sales_profile: user.sales_profile.active = False
+        add_audit_event(module="admin_users", action="user_removed", summary=f"Login access removed for {user.username} by {current_user.username}; historical relationships were preserved.", entity_type="user", entity_id=user.id, reference=user.username, metadata={"reason":reason,"history_preserved":True,"sessions_revoked":True,"account_type":"Sales" if user.sales_profile else "Staff"})
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("User removal failed for user_id=%s", user_id)
+        return jsonify(ok=False, message="Unable to remove User access. Nothing was changed."), 500
+    return jsonify(ok=True, message=f"Access removed for {user.username}. Historical ERP records were preserved.")
+
+
+def _stock_activity_statement():
+    q = request.args.get("q", "").strip()
+    activity_filter = request.args.get("activity", "all").strip().lower()
+    stmt = (
+        select(StockActivity)
+        .join(InventoryReceipt, InventoryReceipt.id == StockActivity.inventory_receipt_id)
+        .join(Item, Item.id == InventoryReceipt.item_id)
+        .outerjoin(User, User.id == StockActivity.performed_by)
+        .outerjoin(PurchaseOrder, PurchaseOrder.id == StockActivity.purchase_order_id)
+        .outerjoin(Shipment, Shipment.id == StockActivity.shipment_id)
+        .outerjoin(PurchaseOrderDispatch, PurchaseOrderDispatch.id == StockActivity.dispatch_id)
+        .outerjoin(WarehouseReceipt, WarehouseReceipt.id == StockActivity.warehouse_receipt_id)
+        .options(
+            joinedload(StockActivity.receipt).joinedload(InventoryReceipt.item),
+            joinedload(StockActivity.actor),
+            joinedload(StockActivity.purchase_order),
+            joinedload(StockActivity.shipment),
+            joinedload(StockActivity.dispatch),
+            joinedload(StockActivity.warehouse_receipt),
+            joinedload(StockActivity.receipt)
+            .selectinload(InventoryReceipt.allocations)
+            .joinedload(InventoryReceiptLocation.location),
+        )
+    )
+    if q:
+        pattern = f"%{q}%"
+        stmt = stmt.where(or_(
+            StockActivity.activity_ref.ilike(pattern),
+            InventoryReceipt.inventory_ref.ilike(pattern),
+            Item.item_code.ilike(pattern),
+            Item.item_name.ilike(pattern),
+            InventoryReceipt.batch.ilike(pattern),
+            StockActivity.activity_type.ilike(pattern),
+            StockActivity.reason.ilike(pattern),
+            StockActivity.activity_metadata["item_code"].astext.ilike(pattern),
+            StockActivity.activity_metadata["item_name"].astext.ilike(pattern),
+            StockActivity.activity_metadata["batch"].astext.ilike(pattern),
+            StockActivity.activity_metadata["transfer_ref"].astext.ilike(pattern),
+            StockActivity.activity_metadata["destination_name"].astext.ilike(pattern),
+            PurchaseOrder.po_ref.ilike(pattern),
+            Shipment.shipment_ref.ilike(pattern),
+            PurchaseOrderDispatch.dispatch_ref.ilike(pattern),
+            WarehouseReceipt.receipt_ref.ilike(pattern),
+            User.username.ilike(pattern),
+        ))
+    if activity_filter == "updated":
+        stmt = stmt.where(StockActivity.activity_type.in_(("UPDATED", "RECEIVED", "SFDA_STOCK_CLEARED", "STOCK_ISSUE_FLAGGED", "STOCK_ISSUE_RESOLVED")))
+    elif activity_filter == "removed":
+        stmt = stmt.where(StockActivity.activity_type == "REMOVED")
+    return stmt.order_by(StockActivity.created_at.desc(), StockActivity.id.desc())
+
+
+def _activity_change_summary(activity: StockActivity) -> str:
+    metadata = activity.activity_metadata or {}
+    changes = metadata.get("changes") or {}
+    parts = []
+    labels = {
+        "item": "Item",
+        "batch": "Batch",
+        "received_qty": "Received Qty",
+        "mfg_date": "MFG",
+        "exp_date": "EXP",
+        "allocations": "Locations",
+    }
+    for key, change in changes.items():
+        if isinstance(change, dict) and "old" in change and "new" in change:
+            old = change.get("old")
+            new = change.get("new")
+            if key == "item" and isinstance(old, dict) and isinstance(new, dict):
+                old = old.get("item_code") or old.get("id")
+                new = new.get("item_code") or new.get("id")
+            elif key == "allocations":
+                old = "allocation set changed"
+                new = "see details"
+            parts.append(f"{labels.get(key, key.replace('_', ' ').title())}: {old} → {new}")
+    if activity.activity_type == "REMOVED" and not parts:
+        qty = activity.old_quantity or (activity.activity_metadata or {}).get("quantity_removed")
+        parts.append(f"Removed Qty: {qty or 0}")
+    if activity.activity_type == "TRANSFER_OUT" and not parts:
+        qty = metadata.get("quantity") or 0
+        destination = metadata.get("destination_name") or "destination"
+        transfer_ref = metadata.get("transfer_ref") or "Transfer Out"
+        parts.append(f"{transfer_ref}: {qty} transferred to {destination}")
+    if activity.activity_type == "SFDA_STOCK_CLEARED" and not parts:
+        previous = metadata.get("previous_sfda_status") or "PENDING"
+        new = metadata.get("new_sfda_status") or "CLEARED"
+        reference = metadata.get("remark_reference") or activity.reason
+        parts.append(f"SFDA Status: {previous} → {new}; Reference: {reference}")
+    if activity.activity_type == "STOCK_ISSUE_FLAGGED" and not parts:
+        previous = metadata.get("previous_stock_issue_status") or "CLEAR"
+        new = metadata.get("new_stock_issue_status") or "ACTIVE"
+        reason = metadata.get("issue_reason") or activity.reason
+        parts.append(f"Stock Issue: {previous} → {new}; Reason: {reason}")
+    if activity.activity_type == "STOCK_ISSUE_RESOLVED" and not parts:
+        previous = metadata.get("previous_stock_issue_status") or "ACTIVE"
+        new = metadata.get("new_stock_issue_status") or "RESOLVED"
+        remark = metadata.get("resolution_remark") or activity.reason
+        parts.append(f"Stock Issue: {previous} → {new}; Resolution: {remark}")
+    return "; ".join(parts) or "Inventory stock activity"
+
+
+def _stock_activity_payload(activity: StockActivity) -> dict:
+    receipt = activity.receipt
+    metadata = activity.activity_metadata or {}
+    return {
+        "activity_ref": activity.activity_ref,
+        "activity_type": activity.activity_type,
+        "activity_label": {"REMOVED": "Stock Removed", "RECEIVED": "Stock Received", "UPDATED": "Inventory Updated", "SFDA_STOCK_CLEARED": "SFDA STOCK CLEARED", "STOCK_ISSUE_FLAGGED": "STOCK ISSUE FLAGGED", "STOCK_ISSUE_RESOLVED": "STOCK ISSUE RESOLVED"}.get(activity.activity_type, activity.activity_type.replace("_", " ").title()),
+        "created_at": format_business_datetime(activity.created_at),
+        "inventory_ref": receipt.inventory_ref,
+        "inventory_id": receipt.id,
+        "po_ref": activity.purchase_order.po_ref if activity.purchase_order else None,
+        "shipment_ref": activity.shipment.shipment_ref if activity.shipment else None,
+        "dispatch_ref": activity.dispatch.dispatch_ref if activity.dispatch else None,
+        "warehouse_receipt_ref": activity.warehouse_receipt.receipt_ref if activity.warehouse_receipt else None,
+        "damage_report_ref": metadata.get("damage_report_ref"),
+        "damage_qty": int(metadata.get("damage_qty") or 0),
+        "item_code": metadata.get("item_code") or receipt.item.item_code,
+        "item_name": metadata.get("item_name") or receipt.item.item_name,
+        "batch": metadata.get("batch") or receipt.batch,
+        "old_quantity": activity.old_quantity,
+        "new_quantity": activity.new_quantity,
+        "reason": activity.reason,
+        "performed_by": activity.actor.username if activity.actor else "System / former user",
+        "change_summary": _activity_change_summary(activity),
+        "changes": metadata.get("changes") or {},
+        "metadata": metadata,
+        "allocations": metadata.get("allocations") or [
+            {
+                "location": f"{row.location.main_location} — {row.location.rack}",
+                "quantity": int(row.quantity),
+            }
+            for row in receipt.allocations
+        ],
+        "password_verified": bool(metadata.get("password_verified")) if activity.activity_type == "REMOVED" else None,
+    }
+
+
+@bp.get("/stock-activity")
+@login_required
+@permission_required("admin_stock_activity", "view")
+def stock_activity():
+    page_number = request.args.get("page", 1, type=int)
+    activity_page = paginate(_stock_activity_statement(), page=page_number)
+    return render_template(
+        "admin/stock_activity.html",
+        stock_activity_page=activity_page,
+        q=request.args.get("q", "").strip(),
+        activity_filter=request.args.get("activity", "all").strip().lower(),
+    )
+
+
+@bp.get("/stock-activity/<int:activity_id>/details")
+@login_required
+@permission_required("admin_stock_activity", "view")
+def stock_activity_details(activity_id: int):
+    stmt = (
+        select(StockActivity)
+        .where(StockActivity.id == activity_id)
+        .options(
+            joinedload(StockActivity.receipt).joinedload(InventoryReceipt.item),
+            joinedload(StockActivity.actor),
+            joinedload(StockActivity.purchase_order),
+            joinedload(StockActivity.shipment),
+            joinedload(StockActivity.dispatch),
+            joinedload(StockActivity.warehouse_receipt),
+            joinedload(StockActivity.receipt)
+            .selectinload(InventoryReceipt.allocations)
+            .joinedload(InventoryReceiptLocation.location),
+        )
+        .limit(1)
+    )
+    activity = db.session.execute(stmt).scalar_one_or_none()
+    if activity is None:
+        from flask import abort
+        abort(404)
+    return {"ok": True, "activity": _stock_activity_payload(activity)}
+
+
+@bp.get("/stock-activity.xlsx")
+@login_required
+@permission_required("admin_stock_activity", "view")
+def export_stock_activity():
+    result = db.session.execute(_stock_activity_statement().execution_options(stream_results=True, max_row_buffer=1000)).scalars().yield_per(1000)
+    rows = (
+        (
+            activity.activity_ref,
+            format_business_datetime(activity.created_at),
+            activity.receipt.inventory_ref,
+            activity.purchase_order.po_ref if activity.purchase_order else "",
+            activity.shipment.shipment_ref if activity.shipment else "",
+            activity.dispatch.dispatch_ref if activity.dispatch else "",
+            activity.warehouse_receipt.receipt_ref if activity.warehouse_receipt else "",
+            (activity.activity_metadata or {}).get("damage_report_ref") or "",
+            int((activity.activity_metadata or {}).get("damage_qty") or 0),
+            (activity.activity_metadata or {}).get("item_code") or activity.receipt.item.item_code,
+            (activity.activity_metadata or {}).get("item_name") or activity.receipt.item.item_name,
+            (activity.activity_metadata or {}).get("batch") or activity.receipt.batch,
+            {"REMOVED": "Stock Removed", "RECEIVED": "Stock Received", "UPDATED": "Updated", "SFDA_STOCK_CLEARED": "SFDA STOCK CLEARED", "STOCK_ISSUE_FLAGGED": "STOCK ISSUE FLAGGED", "STOCK_ISSUE_RESOLVED": "STOCK ISSUE RESOLVED"}.get(activity.activity_type, activity.activity_type.replace("_", " ").title()),
+            activity.old_quantity if activity.old_quantity is not None else "",
+            activity.new_quantity if activity.new_quantity is not None else "",
+            activity.reason,
+            activity.actor.username if activity.actor else "System / former user",
+            _activity_change_summary(activity),
+        )
+        for activity in result
+    )
+    output = xlsx_response_bytes(
+        [
+            "Activity ID", "Date & Time (Asia/Riyadh)", "Inventory ID", "PO ID", "Shipment ID", "Dispatch ID", "Warehouse Receipt ID", "Damage Report ID", "Damage Qty", "Item Code", "Item Name",
+            "Batch", "Activity Type", "Old Qty", "New Qty", "Reason", "Performed By", "Change Details",
+        ],
+        rows,
+        report_name="Stock Activity Report",
+        sheet_name="Stock Activity",
+        filters={
+            "Search": request.args.get("q", "").strip() or None,
+            "Activity": request.args.get("activity", "all").strip().replace("_", " ").title() if request.args.get("activity", "all").strip().lower() != "all" else None,
+        },
+        total_columns=["Damage Qty"],
+    )
+    return send_file(
+        output,
+        as_attachment=True,
+        download_name=excel_report_filename("Stock_Activity_Report"),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )

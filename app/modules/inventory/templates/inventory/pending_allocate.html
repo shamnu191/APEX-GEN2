@@ -1,0 +1,40 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Pending Allocation · {{ app_name }}{% endblock %}
+{% block page_heading %}Pending Allocation{% endblock %}
+{% block content %}
+{% set shipment_line=line.shipment_line %}
+<section class="panel form-panel pending-line-allocation" id="pendingLineAllocationPage"
+  data-submit-url="{{ url_for('inventory.allocate_pending_line', line_id=line.id) }}"
+  data-location-lookup-url="{{ location_lookup_url }}"
+  data-good-qty="{{ line.good_qty }}"
+  data-mfg-max="{{ mfg_max }}" data-exp-min="{{ exp_min }}">
+  <div class="panel-head"><div><p class="eyebrow">Warehouse · Pending Allocation</p><h2>Batch & Location Allocation</h2><p>Batch total must exactly equal the received Good Qty. Each Batch may be split across multiple Locations.</p></div><a class="btn btn-ghost" href="{{ url_for('inventory.pending_allocation') }}">Back</a></div>
+
+  <div class="readonly-summary-grid allocation-source-summary">
+    <div class="readonly-value"><span>Receipt</span><strong class="mono">{{ inbound.receipt_ref }}</strong></div>
+    <div class="readonly-value"><span>Source</span><strong>{{ 'Purchase Shipment' if inbound.source_type=='PURCHASE' else 'Direct Stock' }}</strong></div>
+    {% if inbound.source_type=='PURCHASE' %}<div class="readonly-value"><span>PO Number</span><strong class="mono">{{ shipment_line.purchase_order.po_ref if shipment_line and shipment_line.purchase_order else '—' }}</strong></div><div class="readonly-value"><span>Shipment</span><strong class="mono">{{ shipment_line.shipment.shipment_ref if shipment_line and shipment_line.shipment else '—' }}</strong></div>{% endif %}
+    <div class="readonly-value"><span>Item</span><strong>{{ line.item.item_code }} — {{ line.item.item_name }}</strong></div>
+    <div class="readonly-value"><span>Good Qty</span><strong>{{ '{:,}'.format(line.good_qty) }}</strong></div>
+  </div>
+
+  <div class="allocation-batch-toolbar"><div><h3>Batches</h3><p>Enter Batch, Qty, MFG and EXP, then allocate each Batch to Location(s).</p></div><div class="allocation-toolbar-actions"><label><span class="field-label">Warehouse *</span><select id="pendingWarehouseFilter" data-warehouse-filter-select><option value="">Select Warehouse</option>{% for warehouse in warehouses %}<option value="{{ warehouse.id }}">{{ warehouse.warehouse_code }} — {{ warehouse.warehouse_name }}</option>{% endfor %}</select></label><label class="free-location-toggle"><input type="checkbox" id="pendingFreeLocationsOnly"><span>Free Locations Only</span></label><button class="btn btn-secondary" type="button" id="pendingAddBatch">＋ Add Batch</button></div></div>
+  <div id="pendingBatchRows" class="pending-batch-list">
+    {% for lot in existing_batches %}
+    <article class="pending-batch-card {% if lot.inventory_receipt_id %}is-allocated{% endif %}" data-batch-id="{{ lot.id }}" data-fixed="1" data-batch-qty="{{ lot.quantity }}" data-allocated="{{ 1 if lot.inventory_receipt_id else 0 }}">
+      <div class="pending-batch-head"><strong>Batch {{ loop.index }}</strong>{% if lot.inventory_receipt_id %}<span class="status-badge success">Allocated</span>{% else %}<span class="status-badge warning">Needs Location</span>{% endif %}</div>
+      <div class="pending-batch-fields">
+        <label><span>Batch Number</span><input class="readonly-input batch-code" type="text" value="{{ lot.batch }}" readonly></label>
+        <label><span>Batch Qty</span><input class="readonly-input batch-qty" type="text" value="{{ lot.quantity }}" readonly></label>
+        <label><span>MFG</span><input class="readonly-input batch-mfg" type="date" value="{{ lot.mfg_date.isoformat() }}" readonly></label>
+        <label><span>EXP</span><input class="readonly-input batch-exp" type="date" value="{{ lot.exp_date.isoformat() }}" readonly></label>
+      </div>
+      {% if not lot.inventory_receipt_id %}<div class="pending-location-area"><div class="pending-location-title"><span>Location Allocation</span><button class="btn btn-ghost add-batch-location" type="button">＋ Add Location</button></div><div class="pending-location-columns" aria-hidden="true"><span>Location *</span><span>Qty *</span><span></span></div><div class="pending-location-rows"></div><div class="batch-location-counter"><span>Batch Remaining</span><strong class="batch-location-remaining">{{ '{:,}'.format(lot.quantity) }}</strong></div></div>{% else %}<p class="cell-secondary">This Batch is already active in Inventory and is read-only.</p>{% endif %}
+    </article>
+    {% endfor %}
+  </div>
+  <div class="allocation-summary pending-total-summary"><div><span>Good Qty</span><strong id="pendingGoodQty">{{ '{:,}'.format(line.good_qty) }}</strong></div><div><span>Batch Total</span><strong id="pendingBatchTotal">0</strong></div><div id="pendingBatchRemainingCard"><span>Remaining</span><strong id="pendingBatchRemaining">{{ '{:,}'.format(line.good_qty) }}</strong></div></div>
+  <div class="form-error" id="pendingAllocationError" hidden></div>
+  <div class="form-actions"><a class="btn btn-ghost" href="{{ url_for('inventory.pending_allocation') }}">Cancel</a><button class="btn btn-primary" type="button" id="pendingConfirmAllocation">Confirm Allocation</button></div>
+</section>
+{% endblock %}
