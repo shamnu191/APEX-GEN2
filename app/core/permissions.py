@@ -157,6 +157,7 @@ for ep in (
 for ep in (
     "inventory.update_inventory_popup", "inventory.remove_inventory_stock", "inventory.confirm_upload",
     "inventory.clear_inventory_sfda", "inventory.flag_inventory_stock_issue", "inventory.resolve_inventory_stock_issue",
+    "inventory.relocate_inventory_api",
 ):
     _policy(ep, edit=("inventory",))
 _policy("inventory.upload_inventory", get_edit=("inventory",), edit=("inventory",))
@@ -214,6 +215,7 @@ for ep in ("warehouse_map.layout_designer", "warehouse_map.designer_state_api", 
     _policy(ep, get_edit=("warehouse_3d",))
 for ep in ("warehouse_map.designer_save_draft_api", "warehouse_map.designer_publish_api", "warehouse_map.designer_discard_api", "warehouse_map.designer_rollback_api"):
     _policy(ep, edit=("warehouse_3d",))
+_policy("warehouse_map.relocate_stock_api", edit=("inventory",))
 
 # Procurement page workspaces.
 _policy("procurement.procurement_home", view=("procurement_create_po", "procurement_pending_orders", "procurement_open_orders", "procurement_shortfall_orders", "procurement_purchase_orders", "procurement_my_orders"))

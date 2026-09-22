@@ -87,7 +87,7 @@
           <div class="detail-section-heading"><span>03</span><div><strong>Storage Locations</strong><small id="modalInventoryStorageHelp">Current usable quantity by rack; historical allocation remains preserved in Warehouse and Stock Activity history</small></div></div>
           <div class="allocation-panel modal-allocation-panel">
             <div class="allocation-panel-head"><div><p class="allocation-inline-help">Only locations with current remaining stock are shown in View mode.</p></div><button class="btn btn-secondary" id="modalAddInventoryAllocation" type="button" hidden>＋ Add Location</button></div>
-            <div class="allocation-grid allocation-grid-head"><span>Location</span><span id="modalInventoryAllocationQtyHeader">On Hand Qty</span><span></span></div>
+            <div class="allocation-grid allocation-grid-head"><span>Location</span><span id="modalInventoryAllocationQtyHeader">On Hand Qty</span><span>{% if inventory_permissions.edit %}Action{% endif %}</span></div>
             <div id="modalInventoryAllocationRows"></div>
             <div class="allocation-summary compact inventory-current-summary" id="modalInventoryAllocationSummary"><div><span>Received</span><strong id="modalAllocationReceived">0</strong></div><div><span id="modalAllocationSecondLabel">Transfer Out</span><strong id="modalAllocationAllocated">0</strong></div><div><span id="modalAllocationReturnedLabel">Returned</span><strong id="modalAllocationReturned">0</strong></div><div><span id="modalAllocationThirdLabel">Location Total</span><strong id="modalAllocationRemaining">0</strong></div><div><span id="modalAllocationFourthLabel">On Hand</span><strong id="modalAllocationCurrentRemaining">0</strong></div></div>
             <div class="allocation-message" id="modalInventoryAllocationMessage" hidden></div>
@@ -106,6 +106,32 @@
   </div>
 </div>
 
+
+{% if inventory_permissions.edit %}
+<div class="erp-modal" id="inventoryRelocationModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="inventoryRelocationTitle">
+  <div class="erp-modal-backdrop" data-inventory-relocation-close></div>
+  <div class="erp-modal-card inventory-relocation-modal" role="document">
+    <header class="erp-modal-header"><div><p class="eyebrow">Inventory · Location Move</p><h2 id="inventoryRelocationTitle">Relocate Inventory</h2></div><button class="modal-close-button" type="button" aria-label="Close relocation" data-inventory-relocation-close>×</button></header>
+    <div class="erp-modal-body">
+      <div class="modal-error" id="inventoryRelocationError" hidden></div>
+      <div class="inventory-relocation-summary">
+        <div class="detail-wide"><span>Item</span><strong id="inventoryRelocationItem">—</strong></div>
+        <div><span>Batch</span><strong class="mono" id="inventoryRelocationBatch">—</strong></div>
+        <div><span>Quantity</span><strong id="inventoryRelocationQty">—</strong></div>
+        <div class="detail-wide"><span>Current Location</span><strong id="inventoryRelocationFrom">—</strong></div>
+      </div>
+      <div class="inventory-relocation-search">
+        <label class="detail-field detail-wide"><span>New Location *</span><div class="inventory-relocation-search-row"><input id="inventoryRelocationLocationInput" type="search" maxlength="120" autocomplete="off" placeholder="Type Location Code, e.g. MW-B05-L4"><button class="btn btn-secondary" id="inventoryRelocationLocationFind" type="button">Find</button></div></label>
+        <div class="inventory-relocation-results" id="inventoryRelocationLocationResults" hidden></div>
+      </div>
+      <div class="inventory-relocation-selected" id="inventoryRelocationSelected" hidden><span>Selected Destination</span><strong id="inventoryRelocationTo">—</strong></div>
+      <label class="detail-field detail-wide"><span>Relocation Reason *</span><textarea id="inventoryRelocationReason" rows="3" maxlength="1000" placeholder="Warehouse optimization, shelf maintenance, space consolidation..."></textarea></label>
+      <p class="inventory-relocation-note">The complete current physical quantity at this exact Inventory location moves. Item, Batch, dates, SFDA/flag state, PO lineage and total On Hand remain unchanged.</p>
+    </div>
+    <footer class="erp-modal-footer"><div></div><div class="modal-footer-actions"><button class="btn btn-ghost" type="button" data-inventory-relocation-close>Cancel</button><button class="btn btn-primary" id="confirmInventoryRelocation" type="button" disabled>Confirm Relocation</button></div></footer>
+  </div>
+</div>
+{% endif %}
 
 {% if inventory_permissions.edit %}
 <div class="erp-modal" id="inventorySfdaClearModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="inventorySfdaClearTitle">

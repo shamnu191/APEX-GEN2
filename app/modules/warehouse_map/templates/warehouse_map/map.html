@@ -2,7 +2,7 @@
 {% block title %}3D Warehouse Map · {{ app_name }}{% endblock %}
 {% block page_heading %}3D Warehouse Map{% endblock %}
 {% block extra_head %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_3d.css') }}?v=20260921-operational-rack-v1">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_3d.css') }}?v=20260922-relocation-search-v2">
 <script type="importmap">
 {
   "imports": {
@@ -13,10 +13,10 @@
 </script>
 {% endblock %}
 {% block content %}
-<!-- PHASE 4 · FINAL READ-ONLY functionality is preserved; Phase 5A changes visuals/click-focus only. -->
+<!-- Existing 3D geometry/view controls are preserved; direct stock relocation reuses canonical Inventory/Location data. -->
 <section class="hero-strip warehouse-map-hero">
   <div>
-    <span class="phase-tag">WAREHOUSE-SCOPED 3D · LIVE READ-ONLY</span>
+    <span class="phase-tag">WAREHOUSE-SCOPED 3D · LIVE INVENTORY</span>
     <div>
       <h2>3D Warehouse Map</h2>
       <p>Active {{ map_scope }} Location Master positions with live PostgreSQL Inventory. MW keeps its current traced geometry; each future 3D-enabled warehouse is isolated by Warehouse ID.</p>
@@ -47,6 +47,9 @@
          data-layout-url="{{ layout_url }}"
          data-search-url="{{ search_url }}"
          data-stock-url-template="{{ stock_url_template }}"
+         data-relocate-url="{{ relocate_url }}"
+         data-relocation-location-lookup-url="{{ relocation_location_lookup_url }}"
+         data-can-relocate="{{ '1' if can_relocate else '0' }}"
          data-map-scope="{{ map_scope }}">
   <header class="warehouse-map-toolbar">
     <div class="warehouse-map-toolbar-copy">
@@ -105,6 +108,19 @@
         <span id="warehouseMapFallbackText">WebGL or the 3D library is unavailable. The rest of the ERP is unaffected.</span>
       </div>
       <div class="warehouse-hover-chip" id="warehouseHoverChip" hidden></div>
+      {% if can_relocate %}
+      <div class="warehouse-relocation-mode" id="warehouseRelocationMode" hidden>
+        <div class="warehouse-relocation-mode-copy"><span>RELOCATION MODE</span><strong id="warehouseRelocationModeText">Select the destination shelf.</strong><small id="warehouseRelocationSelectedDestination" hidden></small></div>
+        <div class="warehouse-relocation-location-search">
+          <input id="warehouseRelocationLocationInput" type="search" maxlength="120" autocomplete="off" placeholder="Search Location Code">
+          <button class="warehouse-view-btn" type="button" id="warehouseRelocationLocationFind">Find</button>
+          <button class="warehouse-view-btn warehouse-relocation-continue" type="button" id="warehouseRelocationContinue" hidden>Confirm Destination</button>
+          <div class="warehouse-relocation-location-results" id="warehouseRelocationLocationResults" hidden></div>
+        </div>
+        <span class="warehouse-relocation-or">OR click a destination shelf</span>
+        <button class="warehouse-view-btn" type="button" id="warehouseCancelRelocation">Cancel Relocation</button>
+      </div>
+      {% endif %}
       <div class="warehouse-orientation warehouse-orientation-front">ENTRANCE</div>
       <div class="warehouse-orientation warehouse-orientation-back">BACK</div>
     </div>
@@ -122,6 +138,12 @@
       </div>
 
       <div class="warehouse-stock-panel" id="warehouseStockPanel" hidden>
+        {% if can_relocate %}
+        <div class="warehouse-relocate-action" id="warehouseRelocateAction" hidden>
+          <div><span>Selected stock</span><strong id="warehouseRelocateSelectedText">—</strong><small id="warehouseRelocateEligibility"></small></div>
+          <button class="btn btn-primary btn-small" type="button" id="warehouseRelocateButton">Relocate</button>
+        </div>
+        {% endif %}
         <div class="warehouse-stock-head"><strong>Live Inventory</strong><span id="warehouseStockSummary"></span></div>
         <div class="warehouse-stock-table-wrap">
           <table class="warehouse-stock-table">
@@ -145,11 +167,35 @@
       </div>
       <div class="warehouse-phase-note">
         <strong>{{ map_scope }} warehouse layout viewer</strong>
-        <span>{% if map_scope == "MW" %}The MW physical row/room/gate geometry follows the existing warehouse layout reference.{% else %}This warehouse uses its own scoped 3D layout and active rack structure.{% endif %} Active Location Master controls which Rack + Level positions exist; Inventory remains read-only and authoritative.</span>
+        <span>{% if map_scope == "MW" %}The MW physical row/room/gate geometry follows the existing warehouse layout reference.{% else %}This warehouse uses its own scoped 3D layout and active rack structure.{% endif %} Active Location Master controls which Rack + Level positions exist; Inventory remains authoritative. Edit-authorized users can relocate free stock between active shelves without changing total On Hand.</span>
       </div>
     </aside>
   </div>
 </section>
+{% if can_relocate %}
+<div class="erp-modal" id="warehouseRelocationModal" aria-hidden="true" role="dialog" aria-modal="true">
+  <div class="erp-modal-backdrop" data-relocation-modal-close></div>
+  <div class="erp-modal-card warehouse-relocation-modal-card">
+    <header class="erp-modal-header">
+      <div><p class="eyebrow">3D WAREHOUSE · LOCATION MOVE</p><h2>Relocate Stock</h2></div>
+      <button class="modal-close-button" type="button" data-relocation-modal-close>×</button>
+    </header>
+    <div class="erp-modal-body">
+      <div class="modal-error" id="warehouseRelocationError" hidden></div>
+      <div class="warehouse-relocation-summary">
+        <div><span>Item</span><strong id="warehouseRelocationItem">—</strong></div>
+        <div><span>Batch</span><strong id="warehouseRelocationBatch">—</strong></div>
+        <div><span>Quantity</span><strong id="warehouseRelocationQty">—</strong></div>
+        <div><span>From</span><strong id="warehouseRelocationFrom">—</strong></div>
+        <div><span>To</span><strong id="warehouseRelocationTo">—</strong></div>
+      </div>
+      <p class="warehouse-relocation-note">This moves the complete selected physical stock balance to the destination shelf. Item, Batch, dates, SFDA/issue state, PO lineage and total On Hand stay unchanged.</p>
+      <label class="detail-field detail-wide"><span>Relocation Reason *</span><textarea id="warehouseRelocationReason" rows="3" maxlength="1000" placeholder="Warehouse optimization, shelf maintenance, space consolidation..."></textarea></label>
+    </div>
+    <footer class="erp-modal-footer"><div></div><div class="modal-footer-actions"><button class="btn btn-ghost" type="button" data-relocation-modal-close>Cancel</button><button class="btn btn-primary" type="button" id="warehouseConfirmRelocation">Confirm Relocation</button></div></footer>
+  </div>
+</div>
+{% endif %}
 {% else %}
 <section class="card" style="padding:2.25rem;text-align:center;">
   <h3 style="margin-top:0;">3D layout is not configured for this warehouse.</h3>
@@ -160,6 +206,6 @@
 {% endblock %}
 {% block extra_scripts %}
 {% if selected_warehouse.is_3d_enabled and selected_warehouse.is_rack_based %}
-<script type="module" src="{{ url_for('static', filename='js/warehouse_3d.js') }}?v=20260921-operational-rack-v1"></script>
+<script type="module" src="{{ url_for('static', filename='js/warehouse_3d.js') }}?v=20260922-relocation-search-v2"></script>
 {% endif %}
 {% endblock %}

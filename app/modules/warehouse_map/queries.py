@@ -81,6 +81,7 @@ def stock_details_statement(location_id: int, search_text: str | None = None):
     )
     stmt = (
         select(
+            balances.c.allocation_id.label("inventory_allocation_id"),
             InventoryReceipt.id.label("inventory_receipt_id"),
             InventoryReceipt.inventory_ref,
             Item.id.label("item_id"),
@@ -90,6 +91,8 @@ def stock_details_statement(location_id: int, search_text: str | None = None):
             Item.product_image_path,
             InventoryReceipt.batch,
             balances.c.remaining_qty.label("remaining_qty"),
+            balances.c.booking_allocated_qty.label("booking_allocated_qty"),
+            balances.c.on_hold_qty.label("on_hold_qty"),
             InventoryReceipt.mfg_date,
             InventoryReceipt.exp_date,
             PurchaseOrder.po_ref,

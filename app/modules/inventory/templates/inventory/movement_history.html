@@ -24,7 +24,7 @@
     <label class="form-field"><span>PO</span><input type="search" name="po" value="{{ filters.po }}" placeholder="PO reference"></label>
     <label class="form-field"><span>Item</span><input type="search" name="item" value="{{ filters.item }}" placeholder="Code, NUPCO or name"></label>
     <label class="form-field"><span>Batch</span><input type="search" name="batch" value="{{ filters.batch }}" placeholder="Batch"></label>
-    <label class="form-field"><span>Movement Type</span><select name="movement_type"><option value="">All Movement</option><option value="RECEIVED" {% if filters.movement_type == 'RECEIVED' %}selected{% endif %}>Receipt / Placement</option><option value="TRANSFER_OUT" {% if filters.movement_type == 'TRANSFER_OUT' %}selected{% endif %}>Transfer Out</option><option value="TRANSFER_RETURN" {% if filters.movement_type == 'TRANSFER_RETURN' %}selected{% endif %}>Transfer Return</option><option value="REMOVED" {% if filters.movement_type == 'REMOVED' %}selected{% endif %}>Stock Removal</option><option value="UPDATED" {% if filters.movement_type == 'UPDATED' %}selected{% endif %}>Correction</option></select></label>
+    <label class="form-field"><span>Movement Type</span><select name="movement_type"><option value="">All Movement</option><option value="RECEIVED" {% if filters.movement_type == 'RECEIVED' %}selected{% endif %}>Receipt / Placement</option><option value="TRANSFER_OUT" {% if filters.movement_type == 'TRANSFER_OUT' %}selected{% endif %}>Transfer Out</option><option value="TRANSFER_RETURN" {% if filters.movement_type == 'TRANSFER_RETURN' %}selected{% endif %}>Transfer Return</option><option value="REMOVED" {% if filters.movement_type == 'REMOVED' %}selected{% endif %}>Stock Removal</option><option value="RELOCATION" {% if filters.movement_type == 'RELOCATION' %}selected{% endif %}>Relocation</option><option value="UPDATED" {% if filters.movement_type == 'UPDATED' %}selected{% endif %}>Correction</option></select></label>
     <label class="form-field"><span>Reference</span><input type="search" name="reference" value="{{ filters.reference }}" placeholder="TRO / TRR / RCV / STA"></label>
     <label class="form-field"><span>User</span><input type="search" name="user" value="{{ filters.user }}" placeholder="Username"></label>
     <label class="form-field"><span>Date From</span><input type="date" name="date_from" value="{{ filters.date_from }}"></label>
@@ -34,7 +34,7 @@
 
   <div class="table-wrap commercial-table-wrap inventory-movement-table-wrap">
     <table class="erp-table commercial-table inventory-movement-table">
-      <thead><tr><th>Date</th><th>PO</th><th>Item</th><th>Batch</th><th>From</th><th>To</th><th>Movement Type</th><th class="quantity-head">Qty In</th><th class="quantity-head">Qty Out</th><th>Reference</th><th>Done By</th><th>Remark / Reason</th><th>Action</th></tr></thead>
+      <thead><tr><th>Date</th><th>PO</th><th>Item</th><th>Batch</th><th>From</th><th>To</th><th>Movement Type</th><th class="quantity-head">Move Qty</th><th class="quantity-head">Qty In</th><th class="quantity-head">Qty Out</th><th>Reference</th><th>Done By</th><th>Remark / Reason</th><th>Action</th></tr></thead>
       <tbody>
       {% for row in movement_rows %}
         <tr>
@@ -45,6 +45,7 @@
           <td><span class="table-clamp" title="{{ row.from }}">{{ row.from or '—' }}</span></td>
           <td><span class="table-clamp" title="{{ row.to }}">{{ row.to or '—' }}</span></td>
           <td><span class="status-badge active">{{ row.movement_type }}</span></td>
+          <td class="quantity-cell">{% if row.move_qty is not none %}<strong>{{ '{:,}'.format(row.move_qty) }}</strong>{% endif %}</td>
           <td class="quantity-cell">{% if row.qty_in is not none %}<strong>{{ '{:,}'.format(row.qty_in) }}</strong>{% endif %}</td>
           <td class="quantity-cell">{% if row.qty_out is not none %}<strong>{{ '{:,}'.format(row.qty_out) }}</strong>{% endif %}</td>
           <td class="reference-cell"><span class="reference-chip table-reference mono">{{ row.reference }}</span></td>
@@ -53,7 +54,7 @@
           <td class="action-cell"><button class="btn btn-row-action movement-details-trigger" type="button" data-details-url="{{ url_for('inventory.movement_history_details', activity_id=row.id) }}">View</button></td>
         </tr>
       {% else %}
-        <tr><td colspan="13"><div class="empty-state"><div class="empty-icon">↻</div><strong>No Inventory Movement found</strong><span>Committed physical stock events matching the active filters will appear here.</span></div></td></tr>
+        <tr><td colspan="14"><div class="empty-state"><div class="empty-icon">↻</div><strong>No Inventory Movement found</strong><span>Committed physical stock events matching the active filters will appear here.</span></div></td></tr>
       {% endfor %}
       </tbody>
     </table>
@@ -70,7 +71,7 @@
       <div class="modal-loading" id="movementModalLoading" hidden><span class="loading-ring"></span><span>Loading movement…</span></div>
       <div id="movementModalContent" hidden>
         <section class="detail-section"><div class="detail-section-heading"><span>01</span><div><strong>Physical Stock Identity</strong><small>Canonical Inventory and originating PO lineage</small></div></div><div class="system-detail-grid"><div class="system-detail"><span>Inventory</span><strong class="mono" id="movementInventoryRef"></strong></div><div class="system-detail"><span>PO</span><strong class="mono" id="movementPoRef"></strong></div><div class="system-detail"><span>Item Code</span><strong class="mono" id="movementItemCode"></strong></div><div class="system-detail"><span>NUPCO</span><strong class="mono" id="movementNupco"></strong></div><div class="system-detail detail-wide"><span>Item Name</span><strong id="movementItemName"></strong></div><div class="system-detail"><span>Batch</span><strong class="mono" id="movementBatch"></strong></div></div></section>
-        <section class="detail-section"><div class="detail-section-heading"><span>02</span><div><strong>Movement</strong><small>Directional quantity and source/destination context</small></div></div><div class="system-detail-grid"><div class="system-detail"><span>Type</span><strong id="movementType"></strong></div><div class="system-detail"><span>Date</span><strong id="movementDate"></strong></div><div class="system-detail"><span>From</span><strong id="movementFrom"></strong></div><div class="system-detail"><span>To</span><strong id="movementTo"></strong></div><div class="system-detail"><span>Qty In</span><strong id="movementQtyIn"></strong></div><div class="system-detail"><span>Qty Out</span><strong id="movementQtyOut"></strong></div><div class="system-detail"><span>Reference</span><strong class="mono" id="movementReference"></strong></div><div class="system-detail" id="movementRelatedTroWrap" hidden><span>Related TRO</span><strong class="mono" id="movementRelatedTro"></strong></div><div class="system-detail" id="movementReplacementForWrap" hidden><span>Replacement For</span><strong id="movementReplacementFor"></strong></div><div class="system-detail"><span>Done By</span><strong id="movementDoneBy"></strong></div></div><div class="removal-reason-display"><span>Remark / Reason</span><p id="movementRemark"></p></div></section>
+        <section class="detail-section"><div class="detail-section-heading"><span>02</span><div><strong>Movement</strong><small>Directional quantity and source/destination context</small></div></div><div class="system-detail-grid"><div class="system-detail"><span>Type</span><strong id="movementType"></strong></div><div class="system-detail"><span>Date</span><strong id="movementDate"></strong></div><div class="system-detail"><span>From</span><strong id="movementFrom"></strong></div><div class="system-detail"><span>To</span><strong id="movementTo"></strong></div><div class="system-detail" id="movementMoveQtyWrap" hidden><span>Move Qty</span><strong id="movementMoveQty"></strong></div><div class="system-detail"><span>Qty In</span><strong id="movementQtyIn"></strong></div><div class="system-detail"><span>Qty Out</span><strong id="movementQtyOut"></strong></div><div class="system-detail"><span>Reference</span><strong class="mono" id="movementReference"></strong></div><div class="system-detail" id="movementRelatedTroWrap" hidden><span>Related TRO</span><strong class="mono" id="movementRelatedTro"></strong></div><div class="system-detail" id="movementReplacementForWrap" hidden><span>Replacement For</span><strong id="movementReplacementFor"></strong></div><div class="system-detail"><span>Done By</span><strong id="movementDoneBy"></strong></div></div><div class="removal-reason-display"><span>Remark / Reason</span><p id="movementRemark"></p></div></section>
       </div>
     </div>
     <footer class="erp-modal-footer"><div></div><button class="btn btn-ghost" type="button" data-movement-close>Close</button></footer>
@@ -79,5 +80,5 @@
 {% endblock %}
 {% block extra_scripts %}
 {{ super() }}
-<script src="{{ url_for('static', filename='js/inventory_movement_history.js') }}?v=20260921-v2" defer></script>
+<script src="{{ url_for('static', filename='js/inventory_movement_history.js') }}?v=20260922-relocation-v1" defer></script>
 {% endblock %}

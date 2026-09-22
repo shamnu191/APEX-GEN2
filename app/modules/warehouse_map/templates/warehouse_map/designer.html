@@ -2,15 +2,15 @@
 {% block title %}Warehouse Layout Designer · {{ app_name }}{% endblock %}
 {% block page_heading %}Warehouse Layout Designer{% endblock %}
 {% block extra_head %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_layout_designer.css') }}?v=20260911-phase5-layout-v1">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_layout_designer.css') }}?v=20260922-ultra-simple-v1">
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.185.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/"}}
 </script>
 {% endblock %}
 {% block content %}
 <section class="hero-strip layout-designer-hero">
-  <div><span class="phase-tag">PHASE 5 · VISUAL LAYOUT ONLY</span><div><h2>Warehouse Layout Designer — {{ map_scope }}</h2><p>Move racks and structural geometry without changing Location Master, Inventory, quantities or warehouse transactions.</p></div></div>
-  <div class="designer-hero-actions"><span class="designer-status-pill" id="designerSourcePill">Loading…</span><a class="btn btn-ghost" href="{{ viewer_url }}">Open Published 3D View</a></div>
+  <div><span class="phase-tag">LAYOUT DESIGNER · VISUAL ONLY</span><div><h2>{{ map_scope }} Warehouse Layout</h2><p>Select → drag → resize → save. Location Master, Inventory and stock transactions never change here.</p></div></div>
+  <div class="designer-hero-actions"><span class="designer-status-pill" id="designerSourcePill">Loading…</span><a class="btn btn-ghost designer-exit-link" href="{{ viewer_url }}">Exit Designer</a></div>
 </section>
 
 <section id="warehouseLayoutDesigner"
@@ -25,48 +25,41 @@
 
   <div class="designer-commandbar">
     <div class="designer-command-group">
-      <strong>Add Structure</strong>
-      <button class="btn btn-ghost" type="button" data-add-object="WALL">+ Wall</button>
-      <button class="btn btn-ghost" type="button" data-add-object="DOOR">+ Door</button>
-      <button class="btn btn-ghost" type="button" data-add-object="LOADING_DOOR">+ Loading Door</button>
-      <button class="btn btn-ghost" type="button" data-add-object="COLUMN">+ Column</button>
-      <button class="btn btn-ghost" type="button" data-add-object="OFFICE">+ Office</button>
-      <button class="btn btn-ghost" type="button" data-add-object="ZONE">+ Zone</button>
-    </div>
-    <div class="designer-command-group designer-command-right">
-      <button class="btn btn-ghost is-active" type="button" id="designerTopView">Top Edit View</button>
-      <button class="btn btn-ghost" type="button" id="designerPreviewView">3D Preview</button>
+      <button class="btn btn-ghost" type="button" data-add-object="WALL">+ Add Wall</button>
+      <button class="btn btn-ghost" type="button" id="designerAddRack">+ Add Rack</button>
       <button class="btn btn-ghost" type="button" id="designerUndo" disabled>Undo</button>
       <button class="btn btn-ghost" type="button" id="designerRedo" disabled>Redo</button>
+      <button class="btn btn-secondary" type="button" id="designerSave">Save Layout</button>
+      <a class="btn btn-ghost designer-exit-link" href="{{ viewer_url }}">Exit Designer</a>
+    </div>
+    <div class="designer-command-group designer-command-right">
+      <span class="designer-selection-count" id="designerSelectionCount">Nothing selected</span>
+      <label class="designer-toggle compact"><input id="designerSnap" type="checkbox" checked><span>Snap</span></label>
+      <select id="designerGridSize" aria-label="Grid size"><option value="0.25">0.25 m</option><option value="0.5" selected>0.50 m</option><option value="1">1.00 m</option></select>
+      <button class="btn btn-ghost is-active" type="button" id="designerTopView">Top Edit</button>
+      <button class="btn btn-ghost" type="button" id="designerPreviewView">3D Preview</button>
     </div>
   </div>
 
   <div class="designer-workspace">
-    <aside class="designer-left-panel">
-      <div class="designer-panel-block">
-        <p class="eyebrow">Warehouse Footprint</p>
-        <div class="designer-two-col">
-          <label><span>Floor Width</span><input id="designerFloorWidth" type="number" min="8" max="500" step="0.5"></label>
-          <label><span>Floor Depth</span><input id="designerFloorDepth" type="number" min="8" max="800" step="0.5"></label>
-        </div>
-      </div>
-      <div class="designer-panel-block">
-        <p class="eyebrow">Grid / Snap</p>
-        <label class="designer-toggle"><input id="designerSnap" type="checkbox" checked><span>Snap to Grid</span></label>
-        <label><span>Grid Size</span><select id="designerGridSize"><option value="0.25">Small · 0.25</option><option value="0.5" selected>Medium · 0.50</option><option value="1">Large · 1.00</option></select></label>
-      </div>
-      <div class="designer-panel-block">
-        <p class="eyebrow">Draft Safety</p>
-        <p class="designer-muted">Dragging changes browser Draft state only. PostgreSQL is written only when you press <strong>Save Draft</strong>.</p>
-        <button class="btn btn-ghost btn-full" type="button" id="designerReloadPublished">Reload Published Layout</button>
-        <button class="btn btn-ghost btn-full" type="button" id="designerRollbackPrevious">Restore Previous Published</button>
-      </div>
-    </aside>
-
     <main class="designer-canvas-wrap">
       <div class="designer-canvas" id="warehouseDesignerCanvas">
         <div class="designer-loading" id="designerLoading"><span class="warehouse-map-spinner"></span><strong>Loading layout…</strong></div>
-        <div class="designer-canvas-badge"><span id="designerViewBadge">TOP EDIT</span><small>Drag selected racks/objects · click to select · mouse wheel zooms</small></div>
+        <div class="designer-canvas-badge"><span id="designerViewBadge">TOP EDIT</span><small>Click · Ctrl/Cmd-click · drag empty floor to select racks · drag body to move</small></div>
+        <div class="designer-marquee" id="designerMarquee" hidden></div>
+        <div class="designer-floating-toolbar" id="designerFloatingToolbar" hidden>
+          <div class="designer-floating-title"><strong id="designerSelectedTitle">Nothing selected</strong><span id="designerSelectedType"></span></div>
+          <div class="designer-floating-row" id="designerLengthRow">
+            <label><span>Length</span><input id="designerLength" type="number" min="0.5" max="500" step="0.25"></label>
+            <button class="btn btn-ghost" type="button" id="designerApplyLength">Apply</button>
+          </div>
+          <div class="designer-floating-actions">
+            <button class="btn btn-ghost" type="button" id="designerRotate90">Rotate 90°</button>
+            <button class="btn btn-ghost" type="button" id="designerResetPosition">Reset</button>
+            <button class="btn btn-danger" type="button" id="designerDelete">Delete</button>
+          </div>
+          <small id="designerSelectionHint">Drag the object body to move. Drag an end handle to resize.</small>
+        </div>
       </div>
       <div class="designer-footerbar">
         <span id="designerObjectCount">—</span>
@@ -74,45 +67,54 @@
       </div>
     </main>
 
-    <aside class="designer-property-panel">
-      <div class="designer-property-head"><p class="eyebrow">Selected Object</p><strong id="designerSelectedTitle">Nothing selected</strong><span id="designerSelectedType">Click a Rack or structural object.</span></div>
-      <div id="designerProperties" hidden>
-        <label><span>Name / Label</span><input id="designerPropLabel" maxlength="255"></label>
+    <aside class="designer-mini-panel">
+      <div class="designer-panel-block">
+        <p class="eyebrow">Warehouse Footprint</p>
         <div class="designer-two-col">
-          <label><span>X Position</span><input id="designerPropX" type="number" step="0.25"></label>
-          <label><span>Z Position</span><input id="designerPropZ" type="number" step="0.25"></label>
+          <label><span>Width</span><input id="designerFloorWidth" type="number" min="8" max="500" step="0.5"></label>
+          <label><span>Depth</span><input id="designerFloorDepth" type="number" min="8" max="800" step="0.5"></label>
         </div>
-        <div class="designer-two-col">
-          <label><span>Rotation</span><input id="designerPropRotation" type="number" step="90"></label>
-          <label id="designerActiveRow"><span>Visible</span><select id="designerPropActive"><option value="true">Yes</option><option value="false">No</option></select></label>
-        </div>
-        <div class="designer-size-fields" id="designerSizeFields">
-          <label><span>Width</span><input id="designerPropWidth" type="number" min="0.1" step="0.25"></label>
-          <label><span>Depth</span><input id="designerPropDepth" type="number" min="0.1" step="0.25"></label>
-          <label><span>Height</span><input id="designerPropHeight" type="number" min="0.1" step="0.25"></label>
-        </div>
-        <label id="designerOfficeDoorRow" hidden><span>Office Door Side</span><select id="designerOfficeDoor"><option>Front</option><option>Back</option><option>Left</option><option>Right</option></select></label>
-        <label id="designerZoneTypeRow" hidden><span>Zone Type</span><select id="designerZoneType"><option>Receiving</option><option>Dispatch</option><option>Staging</option><option>Quarantine</option><option>Open Area</option><option>Custom</option></select></label>
-        <label id="designerZoneLabelRow" hidden><span>Zone Label</span><select id="designerZoneLabelVisible"><option value="true">Visible</option><option value="false">Hidden</option></select></label>
-        <label id="designerWallRoleRow" hidden><span>Wall Role</span><select id="designerWallRole"><option value="custom">Custom</option><option value="front">Front</option><option value="back">Back</option><option value="left">Left</option><option value="right">Right</option></select></label>
-        <div class="designer-rotate-row"><button class="btn btn-ghost" type="button" id="designerRotateLeft">Rotate Left</button><button class="btn btn-ghost" type="button" id="designerRotateRight">Rotate Right</button></div>
-        <button class="btn btn-ghost btn-full" type="button" id="designerResetPosition">Reset Position</button>
-        <div class="designer-object-actions"><button class="btn btn-ghost" type="button" id="designerDuplicate">Duplicate</button><button class="btn btn-danger" type="button" id="designerDelete">Delete Visual Object</button></div>
-        <p class="designer-rack-note" id="designerRackSafety" hidden>Rack identity and active Levels come from Location Master. Only this rack's visual position/rotation can change.</p>
       </div>
+      <div class="designer-panel-block">
+        <p class="eyebrow">Quick Help</p>
+        <p class="designer-muted"><strong>One rack/wall:</strong> click, drag body to move, drag square end handle to resize.</p>
+        <p class="designer-muted"><strong>Many racks:</strong> drag a box on empty floor or Ctrl/Cmd-click. Drag any selected rack to move all. The group resize handle adds the same length delta to each rack.</p>
+        <p class="designer-muted">Hold <strong>Shift</strong> while dragging to bypass snap. Press <strong>Esc</strong> to clear selection.</p>
+      </div>
+      <div class="designer-panel-block designer-secondary-actions">
+        <button class="btn btn-ghost btn-full" type="button" id="designerReloadPublished">Reload Published</button>
+        <button class="btn btn-ghost btn-full" type="button" id="designerRollbackPrevious">Restore Previous Published</button>
+        <button class="btn btn-ghost btn-full" type="button" id="designerPreview">Preview 3D</button>
+        <button class="btn btn-primary btn-full" type="button" id="designerPublish">Publish Saved Layout</button>
+        <button class="btn btn-ghost btn-full" type="button" id="designerDiscard">Discard Draft</button>
+      </div>
+      <details class="designer-more-structures">
+        <summary>More visual structures</summary>
+        <div class="designer-more-grid">
+          <button class="btn btn-ghost" type="button" data-add-object="DOOR">Door</button>
+          <button class="btn btn-ghost" type="button" data-add-object="LOADING_DOOR">Loading Door</button>
+          <button class="btn btn-ghost" type="button" data-add-object="COLUMN">Column</button>
+          <button class="btn btn-ghost" type="button" data-add-object="OFFICE">Office</button>
+          <button class="btn btn-ghost" type="button" data-add-object="ZONE">Zone</button>
+        </div>
+      </details>
+      <div class="designer-version-block"><strong id="designerVersionText">Published layout not yet saved</strong><span>Mouse changes stay local until Save Layout.</span></div>
     </aside>
-  </div>
-
-  <div class="designer-actionbar">
-    <div><strong id="designerVersionText">Published layout not yet saved</strong><span>Draft edits stay private until Publish.</span></div>
-    <div class="designer-action-buttons">
-      <button class="btn btn-ghost" type="button" id="designerDiscard">Discard Draft</button>
-      <button class="btn btn-secondary" type="button" id="designerSave">Save Draft</button>
-      <button class="btn btn-ghost" type="button" id="designerPreview">Preview 3D</button>
-      <button class="btn btn-primary" type="button" id="designerPublish">Publish</button>
-    </div>
   </div>
   <div class="designer-message" id="designerMessage" hidden></div>
 </section>
+
+<div class="erp-modal" id="designerUnsavedModal" aria-hidden="true">
+  <div class="erp-modal-backdrop"></div>
+  <div class="erp-modal-card designer-unsaved-card" role="dialog" aria-modal="true" aria-labelledby="designerUnsavedTitle">
+    <header class="erp-modal-header"><div><p class="eyebrow">Layout Designer</p><h2 id="designerUnsavedTitle">Unsaved layout changes</h2></div></header>
+    <div class="erp-modal-body"><p>You have layout changes that have not been saved.</p></div>
+    <footer class="erp-modal-footer designer-three-actions">
+      <button class="btn btn-ghost" type="button" id="designerContinueEditing">Continue Editing</button>
+      <button class="btn btn-danger" type="button" id="designerDiscardExit">Discard</button>
+      <button class="btn btn-primary" type="button" id="designerSaveExit">Save</button>
+    </footer>
+  </div>
+</div>
 {% endblock %}
-{% block extra_scripts %}<script type="module" src="{{ url_for('static', filename='js/warehouse_layout_designer.js') }}?v=20260911-phase5-layout-v1"></script>{% endblock %}
+{% block extra_scripts %}<script type="module" src="{{ url_for('static', filename='js/warehouse_layout_designer.js') }}?v=20260922-ultra-simple-v1"></script>{% endblock %}

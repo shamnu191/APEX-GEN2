@@ -12,7 +12,7 @@ from app.modules.inventory.models import InventoryReceipt, StockActivity
 from app.modules.items.models import Item
 from app.modules.procurement.models import PurchaseOrder
 
-PHYSICAL_ACTIVITY_TYPES = ("RECEIVED", "TRANSFER_OUT", "TRANSFER_RETURN", "REMOVED")
+PHYSICAL_ACTIVITY_TYPES = ("RECEIVED", "TRANSFER_OUT", "TRANSFER_RETURN", "REMOVED", "RELOCATION")
 
 
 def _location_label(location) -> str:
@@ -44,6 +44,8 @@ def movement_type_label(activity: StockActivity) -> str:
         return "REPLACEMENT TRANSFER RETURN" if replacement else "TRANSFER RETURN"
     if key == "REMOVED":
         return "STOCK REMOVAL"
+    if key == "RELOCATION":
+        return "RELOCATION"
     if key == "UPDATED":
         return "CORRECTION"
     return key.replace("_", " ")
@@ -87,6 +89,8 @@ def movement_from_to(activity: StockActivity) -> tuple[str, str]:
         return source, to_location or str(metadata.get("location") or "").strip()
     if key == "REMOVED":
         return from_location or _metadata_locations(metadata), "Stock Removed"
+    if key == "RELOCATION":
+        return from_location, to_location
     if key == "UPDATED":
         locations = _metadata_locations(metadata)
         return locations or "Inventory", locations or "Inventory"
@@ -139,6 +143,7 @@ def movement_row(activity: StockActivity) -> dict:
         "movement_type": movement_type_label(activity),
         "qty_in": qty_in,
         "qty_out": qty_out,
+        "move_qty": int(metadata.get("quantity") or 0) if str(activity.activity_type or "").upper() == "RELOCATION" else None,
         "reference": movement_reference(activity),
         "done_by": activity.actor.username if activity.actor else "System / former user",
         "remark": activity.reason,

@@ -4,7 +4,7 @@ import re
 from collections import defaultdict
 from io import BytesIO
 
-from flask import Blueprint, abort, jsonify, render_template, request, send_file, url_for
+from flask import Blueprint, abort, current_app, jsonify, render_template, request, send_file, url_for
 from flask_login import current_user
 from sqlalchemy import func, select
 
@@ -15,6 +15,7 @@ from app.extensions import db
 from app.modules.locations.models import Location
 from app.modules.warehouses.models import Warehouse
 from app.modules.items.product_images import image_key
+from app.modules.inventory.services import InventoryValidationError, relocate_inventory_location
 from app.modules.warehouse_map.models import LAYOUT_STATUS_DRAFT, LAYOUT_STATUS_PUBLISHED
 from app.modules.warehouse_map.mw_layout import (
     MW_LAYOUT_PROFILE,
@@ -186,7 +187,11 @@ def _merge_visual_layout(saved: dict | None, geometry: dict, warehouse_code: str
             continue
         match = _RACK_RE.fullmatch(rack_code)
         face = match.group(1) if match else rack_code
-        if face in authoritative_faces:
+        # Keep the current authoritative MW geometry for legacy/untouched K-U
+        # rack rows, but allow an explicit Layout Designer edit to persist.
+        # The flag is visual metadata only; rack/location identity remains canonical.
+        settings = row.get("settings") if isinstance(row.get("settings"), dict) else {}
+        if face in authoritative_faces and not bool(settings.get("designer_geometry_override")):
             continue
         filtered.append(row); retained_racks.add(rack_code)
     default_racks = []
@@ -210,12 +215,15 @@ def warehouse_map():
     return render_template(
         "warehouse_map/map.html",
         warehouse_map_permissions=permissions,
+        can_relocate=bool(module_permissions(current_user, "inventory").edit),
         warehouses=warehouses,
         selected_warehouse=warehouse,
         map_scope=warehouse.warehouse_code,
         layout_url=url_for("warehouse_map.layout_api", **query),
         search_url=url_for("warehouse_map.stock_search_api", **query),
         stock_url_template=url_for("warehouse_map.location_stock_api", location_id=0, **query).replace("/0/", "/__LOCATION_ID__/"),
+        relocate_url=url_for("warehouse_map.relocate_stock_api", **query),
+        relocation_location_lookup_url=url_for("inventory.lookup_locations", warehouse_id=warehouse.id, relocation=1),
         designer_url=url_for("warehouse_map.layout_designer", **query),
         map_setup_url=url_for("warehouse_map.map_setup", **query),
         location_report_url=url_for("warehouse_map.location_report", **query),
@@ -318,7 +326,38 @@ def location_stock_api(location_id: int):
     total, total_qty = int(stats.row_count or 0), int(stats.total_qty or 0)
     pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE); page = min(page, pages)
     rows = list(db.session.execute(stmt.limit(PAGE_SIZE).offset((page - 1) * PAGE_SIZE)).mappings())
-    return jsonify({"ok": True, "position": {"position_code": position_code}, "location": {"id": location.id, "location_ref": location.location_ref, "label": _combined_location_label(location), "active": True}, "status": "STOCK_EXISTS" if total_qty > 0 else "EMPTY", "total_qty": total_qty, "page": page, "pages": pages, "page_size": PAGE_SIZE, "total_rows": total, "rows": [{"inventory_receipt_id": int(row["inventory_receipt_id"]), "inventory_ref": row["inventory_ref"], "item_id": int(row["item_id"]), "item_code": row["item_code"], "nupco_code": row["nupco_code"], "item_name": row["item_name"], "product_image_url": (url_for("items.product_image_file", image_key=image_key(row["product_image_path"])) if image_key(row["product_image_path"]) else None), "batch": row["batch"], "remaining_qty": int(row["remaining_qty"] or 0), "mfg_date": format_business_date(row["mfg_date"]), "exp_date": format_business_date(row["exp_date"]), "po_ref": row["po_ref"]} for row in rows]})
+    can_relocate = bool(module_permissions(current_user, "inventory").edit)
+    return jsonify({"ok": True, "position": {"position_code": position_code}, "location": {"id": location.id, "location_ref": location.location_ref, "label": _combined_location_label(location), "active": True}, "status": "STOCK_EXISTS" if total_qty > 0 else "EMPTY", "total_qty": total_qty, "page": page, "pages": pages, "page_size": PAGE_SIZE, "total_rows": total, "can_relocate": can_relocate, "rows": [{"inventory_allocation_id": int(row["inventory_allocation_id"]), "inventory_receipt_id": int(row["inventory_receipt_id"]), "inventory_ref": row["inventory_ref"], "item_id": int(row["item_id"]), "item_code": row["item_code"], "nupco_code": row["nupco_code"], "item_name": row["item_name"], "product_image_url": (url_for("items.product_image_file", image_key=image_key(row["product_image_path"])) if image_key(row["product_image_path"]) else None), "batch": row["batch"], "remaining_qty": int(row["remaining_qty"] or 0), "booking_allocated_qty": int(row["booking_allocated_qty"] or 0), "on_hold_qty": int(row["on_hold_qty"] or 0), "mfg_date": format_business_date(row["mfg_date"]), "exp_date": format_business_date(row["exp_date"]), "po_ref": row["po_ref"]} for row in rows]})
+
+
+@bp.post("/relocate")
+@warehouse_map_view_required
+@permission_required("inventory", "edit")
+def relocate_stock_api():
+    warehouse = _selected_warehouse(require_3d=True)
+    payload = request.get_json(silent=True) or {}
+    try:
+        result = relocate_inventory_location(
+            inventory_allocation_id=payload.get("inventory_allocation_id"),
+            destination_location_id=payload.get("destination_location_id"),
+            actor_id=current_user.id,
+            reason=payload.get("reason"),
+            expected_source_location_id=payload.get("source_location_id"),
+            expected_warehouse_id=warehouse.id,
+        )
+        return jsonify({
+            "ok": True,
+            "message": f"{int(result['quantity']):,} pcs relocated from {result['source_location']} to {result['destination_location']}.",
+            "relocation": result,
+        })
+    except InventoryValidationError as exc:
+        message = str(exc)
+        conflict_tokens = ("changed", "active commitments", "no longer", "already has stock history")
+        status = 409 if any(token in message.lower() for token in conflict_tokens) else 400
+        return jsonify({"ok": False, "message": message}), status
+    except Exception:
+        current_app.logger.exception("3D Inventory relocation failed in warehouse_id=%s", warehouse.id)
+        return jsonify({"ok": False, "message": "Relocation could not be completed. No stock was moved."}), 500
 
 
 @bp.get("/designer")

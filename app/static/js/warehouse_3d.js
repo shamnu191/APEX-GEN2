@@ -23,6 +23,27 @@
   const stockPrev = document.getElementById('warehouseStockPrev');
   const stockNext = document.getElementById('warehouseStockNext');
   const stockPage = document.getElementById('warehouseStockPage');
+  const relocateAction = document.getElementById('warehouseRelocateAction');
+  const relocateSelectedText = document.getElementById('warehouseRelocateSelectedText');
+  const relocateEligibility = document.getElementById('warehouseRelocateEligibility');
+  const relocateButton = document.getElementById('warehouseRelocateButton');
+  const relocationModeBar = document.getElementById('warehouseRelocationMode');
+  const relocationModeText = document.getElementById('warehouseRelocationModeText');
+  const relocationLocationInput = document.getElementById('warehouseRelocationLocationInput');
+  const relocationLocationFind = document.getElementById('warehouseRelocationLocationFind');
+  const relocationLocationResults = document.getElementById('warehouseRelocationLocationResults');
+  const relocationSelectedDestination = document.getElementById('warehouseRelocationSelectedDestination');
+  const relocationContinue = document.getElementById('warehouseRelocationContinue');
+  const cancelRelocationButton = document.getElementById('warehouseCancelRelocation');
+  const relocationModal = document.getElementById('warehouseRelocationModal');
+  const relocationError = document.getElementById('warehouseRelocationError');
+  const relocationItem = document.getElementById('warehouseRelocationItem');
+  const relocationBatch = document.getElementById('warehouseRelocationBatch');
+  const relocationQty = document.getElementById('warehouseRelocationQty');
+  const relocationFrom = document.getElementById('warehouseRelocationFrom');
+  const relocationTo = document.getElementById('warehouseRelocationTo');
+  const relocationReason = document.getElementById('warehouseRelocationReason');
+  const confirmRelocationButton = document.getElementById('warehouseConfirmRelocation');
   const searchInput = document.getElementById('warehouseStockSearch');
   const searchButton = document.getElementById('warehouseSearchButton');
   const searchClear = document.getElementById('warehouseSearchClear');
@@ -50,6 +71,10 @@
   const layoutUrl = root.dataset.layoutUrl || '';
   const searchUrl = root.dataset.searchUrl || '';
   const stockUrlTemplate = root.dataset.stockUrlTemplate || '';
+  const relocateUrl = root.dataset.relocateUrl || '';
+  const relocationLocationLookupUrl = root.dataset.relocationLocationLookupUrl || '';
+  const canRelocate = root.dataset.canRelocate === '1';
+  const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
   const withQuery = (url, params) => `${url}${url.includes('?') ? '&' : '?'}${params}`;
 
   const escapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, ch => ({
@@ -68,6 +93,23 @@
       credentials:'same-origin',
       cache:'no-store',
       headers:{Accept:'application/json'},
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.ok === false) throw new Error(data.message || 'Request failed.');
+    return data;
+  };
+
+  const postJson = async (url, payload) => {
+    const response = await fetch(url, {
+      method:'POST',
+      credentials:'same-origin',
+      cache:'no-store',
+      headers:{
+        Accept:'application/json',
+        'Content-Type':'application/json',
+        ...(csrfToken ? {'X-CSRFToken':csrfToken} : {}),
+      },
+      body:JSON.stringify(payload || {}),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || data.ok === false) throw new Error(data.message || 'Request failed.');
@@ -286,6 +328,9 @@
     const floorMaterial = new THREE.MeshStandardMaterial({color:0xdfe5ea, roughness:.72, metalness:.03});
     const levelMaterial = new THREE.MeshBasicMaterial({color:0x94a3b8, transparent:true, opacity:.045, depthWrite:false});
     const hoverMaterial = new THREE.MeshBasicMaterial({color:0x536dfe, transparent:true, opacity:.14, depthWrite:false});
+    const relocationSourceMaterial = new THREE.MeshBasicMaterial({color:0xf59e0b, transparent:true, opacity:.24, depthWrite:false});
+    const relocationDestinationMaterial = new THREE.MeshBasicMaterial({color:0x16a36b, transparent:true, opacity:.24, depthWrite:false});
+    const relocationCandidateMaterial = new THREE.MeshBasicMaterial({color:0x5b78a8, transparent:true, opacity:.12, depthWrite:false});
     const cartonMaterial = new THREE.MeshStandardMaterial({color:0xb88958, roughness:.9, metalness:0});
 
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(warehouse.width, warehouse.depth), floorMaterial);
@@ -420,6 +465,9 @@
     let focusLabelMode = false;
     let activePreviewQuery = '';
     let stockRequestVersion = 0;
+    let selectedStock = null;
+    let relocationState = null;
+    let relocationBusy = false;
 
     const wallState = {
       mode:'fixed',
@@ -577,15 +625,57 @@
       selectedStatus.className = `warehouse-phase-pill is-${kind}`;
     };
 
+    const stockCommitmentText = row => {
+      const allocated = Number(row?.booking_allocated_qty || 0);
+      const onHold = Number(row?.on_hold_qty || 0);
+      if (!allocated && !onHold) return '';
+      return `Stock cannot be relocated while it has active commitments. Allocated: ${qty(allocated)} pcs · On Hold: ${qty(onHold)} pcs.`;
+    };
+
+    const refreshStockRowSelectionStyles = () => {
+      stockRows?.querySelectorAll('tr[data-inventory-allocation-id]').forEach(tr => {
+        const active = selectedStock && Number(tr.dataset.inventoryAllocationId) === Number(selectedStock.inventory_allocation_id);
+        tr.classList.toggle('is-selected-stock', Boolean(active));
+        tr.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+    };
+
+    const updateRelocateAction = () => {
+      if (!canRelocate || !relocateAction) return;
+      relocateAction.hidden = !selectedStock || Boolean(relocationState);
+      if (!selectedStock) return;
+      if (relocateSelectedText) relocateSelectedText.textContent = `${selectedStock.item_code || selectedStock.item_name} · Batch ${selectedStock.batch || '—'} · ${qty(selectedStock.remaining_qty)} pcs`;
+      const commitmentMessage = stockCommitmentText(selectedStock);
+      if (relocateEligibility) {
+        relocateEligibility.textContent = commitmentMessage || 'Full current physical quantity will move. Total On Hand stays unchanged.';
+        relocateEligibility.classList.toggle('is-blocked', Boolean(commitmentMessage));
+      }
+      if (relocateButton) {
+        relocateButton.disabled = Boolean(commitmentMessage) || relocationBusy;
+        relocateButton.title = commitmentMessage || 'Relocate this exact stock to another shelf';
+      }
+      refreshStockRowSelectionStyles();
+    };
+
+    const setSelectedStock = row => {
+      if (!canRelocate || relocationState) return;
+      selectedStock = row ? {...row} : null;
+      updateRelocateAction();
+    };
+
     const clearStockPanel = () => {
+      selectedStock = null;
       if (stockRows) stockRows.innerHTML = '';
       if (stockPanel) stockPanel.hidden = true;
       if (stockEmpty) stockEmpty.hidden = true;
       if (stockPagination) stockPagination.hidden = true;
+      if (relocateAction) relocateAction.hidden = true;
     };
 
     const clearSelection = () => {
+      if (relocationState) return;
       selected = null;
+      selectedStock = null;
       focusLabelMode = false;
       selectionOutline.visible = false;
       selectedFocusLabel.visible = false;
@@ -613,16 +703,43 @@
         if (requestVersion !== stockRequestVersion || !selected || Number(selected.userData.locationId) !== requestedLocationId) return;
         if (stockPanel) stockPanel.hidden = false;
         if (selectedQty) selectedQty.textContent = data.status === 'STOCK_EXISTS' ? `${qty(data.total_qty)} pcs` : 'Empty';
-        if (stockSummary) stockSummary.textContent = `${data.total_rows} row${Number(data.total_rows) === 1 ? '' : 's'} · ${qty(data.total_qty)} pcs`;
+        if (stockSummary) stockSummary.textContent = `${data.total_rows} row${Number(data.total_rows) === 1 ? '' : 's'} · ${qty(data.total_qty)} pcs${canRelocate && Number(data.total_rows) > 1 ? ' · Select one stock row' : ''}`;
+        const currentSelectedId = Number(selectedStock?.inventory_allocation_id || 0);
+        let refreshedSelection = null;
+        const pageRows = (data.rows || []).map(row => ({...row, location_id:Number(data.location?.id || requestedLocationId), location_label:data.location?.label || selected?.userData?.locationLabel || ''}));
         if (stockRows) {
           stockRows.innerHTML = '';
-          (data.rows || []).forEach(row => {
+          pageRows.forEach(row => {
             const tr = document.createElement('tr');
-            tr.innerHTML = `<td><strong>${escapeHtml(row.item_name || row.item_code)}</strong><small>${escapeHtml(row.item_code || '')}${row.nupco_code ? ` · NUPCO ${escapeHtml(row.nupco_code)}` : ''}</small></td><td class="mono">${escapeHtml(row.batch || '—')}</td><td class="numeric-cell">${qty(row.remaining_qty)}</td><td>${escapeHtml(row.mfg_date || '—')}</td><td>${escapeHtml(row.exp_date || '—')}</td>`;
+            tr.dataset.inventoryAllocationId = String(row.inventory_allocation_id || '');
+            if (canRelocate) {
+              tr.classList.add('is-stock-selectable');
+              tr.tabIndex = 0;
+              tr.setAttribute('role', 'button');
+              tr.setAttribute('aria-label', `Select ${row.item_code || row.item_name}, batch ${row.batch}, ${qty(row.remaining_qty)} pcs for relocation`);
+            }
+            tr.innerHTML = `<td>${canRelocate ? '<span class="warehouse-stock-select-dot" aria-hidden="true"></span>' : ''}<strong>${escapeHtml(row.item_name || row.item_code)}</strong><small>${escapeHtml(row.item_code || '')}${row.nupco_code ? ` · NUPCO ${escapeHtml(row.nupco_code)}` : ''}</small></td><td class="mono">${escapeHtml(row.batch || '—')}</td><td class="numeric-cell">${qty(row.remaining_qty)}</td><td>${escapeHtml(row.mfg_date || '—')}</td><td>${escapeHtml(row.exp_date || '—')}</td>`;
+            if (canRelocate) {
+              const choose = () => setSelectedStock(row);
+              tr.addEventListener('click', choose);
+              tr.addEventListener('keydown', event => {
+                if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(); }
+              });
+            }
+            if (currentSelectedId && Number(row.inventory_allocation_id) === currentSelectedId) refreshedSelection = row;
             stockRows.append(tr);
           });
         }
-        if (stockEmpty) stockEmpty.hidden = Boolean(data.rows?.length);
+        if (canRelocate) {
+          if (Number(data.total_rows) === 1 && pageRows.length === 1) selectedStock = pageRows[0];
+          else if (refreshedSelection) selectedStock = refreshedSelection;
+          else if (!relocationState) selectedStock = null;
+          updateRelocateAction();
+        }
+        if (stockEmpty) {
+          stockEmpty.hidden = Boolean(data.rows?.length);
+          stockEmpty.textContent = 'No current stock at this exact Location.';
+        }
         if (stockPagination) {
           stockPagination.hidden = Number(data.pages) <= 1;
           if (stockPage) stockPage.textContent = `Page ${data.page} of ${data.pages}`;
@@ -633,7 +750,7 @@
       } catch (error) {
         if (requestVersion !== stockRequestVersion) return;
         console.error('Warehouse live Inventory detail failed:', error);
-          if (stockPanel) stockPanel.hidden = false;
+        if (stockPanel) stockPanel.hidden = false;
         if (stockEmpty) {
           stockEmpty.hidden = false;
           stockEmpty.textContent = 'Unable to load live Inventory details.';
@@ -681,6 +798,283 @@
       setStatusPill(mesh.userData.hasStock ? 'Stock Present' : 'Empty', mesh.userData.hasStock ? 'stock' : 'empty');
       renderStock(1, {previewQuery:activePreviewQuery});
     };
+
+    const setRelocationModalOpen = open => {
+      if (!relocationModal) return;
+      relocationModal.classList.toggle('open', Boolean(open));
+      relocationModal.setAttribute('aria-hidden', open ? 'false' : 'true');
+      document.body.classList.toggle('modal-open', Boolean(open));
+      if (!open && relocationError) {
+        relocationError.hidden = true;
+        relocationError.textContent = '';
+      }
+    };
+
+    const resetRelocationDestination = () => {
+      if (relocationState?.destinationMesh && relocationState.destinationMesh !== relocationState.sourceMesh) {
+        relocationState.destinationMesh.material = levelMaterial;
+      }
+      if (relocationState) relocationState.destinationMesh = null;
+      if (relocationSelectedDestination) { relocationSelectedDestination.hidden = true; relocationSelectedDestination.textContent = ''; }
+      if (relocationContinue) relocationContinue.hidden = true;
+    };
+
+    const clearRelocationLocationResults = () => {
+      if (!relocationLocationResults) return;
+      relocationLocationResults.innerHTML = '';
+      relocationLocationResults.hidden = true;
+    };
+
+    const resetRelocationLocationSearch = ({clearInput = true} = {}) => {
+      clearRelocationLocationResults();
+      if (clearInput && relocationLocationInput) relocationLocationInput.value = '';
+      if (relocationLocationFind) { relocationLocationFind.disabled = false; relocationLocationFind.textContent = 'Find'; }
+    };
+
+    const relocationControlState = new Map();
+    const setRelocationControlsDisabled = disabled => {
+      [searchInput, searchButton, searchClear, stockPrev, stockNext].forEach(control => {
+        if (!control) return;
+        if (disabled) {
+          if (!relocationControlState.has(control)) relocationControlState.set(control, Boolean(control.disabled));
+          control.disabled = true;
+        } else if (relocationControlState.has(control)) {
+          control.disabled = relocationControlState.get(control);
+          relocationControlState.delete(control);
+        }
+      });
+    };
+
+    const exitRelocationMode = () => {
+      if (!relocationState) return;
+      const sourceMesh = relocationState.sourceMesh;
+      resetRelocationDestination();
+      if (sourceMesh) sourceMesh.material = levelMaterial;
+      relocationState = null;
+      relocationBusy = false;
+      if (relocationModeBar) relocationModeBar.hidden = true;
+      resetRelocationLocationSearch();
+      if (relocationReason) relocationReason.value = '';
+      setRelocationModalOpen(false);
+      setRelocationControlsDisabled(false);
+      renderer.domElement.style.cursor = 'grab';
+      updateRelocateAction();
+    };
+
+    const beginRelocation = () => {
+      if (!canRelocate || !selected || !selectedStock || relocationBusy) return;
+      const commitmentMessage = stockCommitmentText(selectedStock);
+      if (commitmentMessage) {
+        showSearchMessage(commitmentMessage, 'warning');
+        updateRelocateAction();
+        return;
+      }
+      clearSearchState({clearInput:false, clearSelection:false});
+      relocationState = {
+        sourceMesh:selected,
+        sourceStock:{...selectedStock},
+        destinationMesh:null,
+      };
+      selected.material = relocationSourceMaterial;
+      resetRelocationLocationSearch();
+      if (relocationSelectedDestination) { relocationSelectedDestination.hidden = true; relocationSelectedDestination.textContent = ''; }
+      if (relocationContinue) relocationContinue.hidden = true;
+      if (relocationModeText) relocationModeText.textContent = `Relocating ${selectedStock.item_code || selectedStock.item_name} / Batch ${selectedStock.batch || '—'} · ${qty(selectedStock.remaining_qty)} pcs`;
+      if (relocationModeBar) relocationModeBar.hidden = false;
+      if (relocateAction) relocateAction.hidden = true;
+      setRelocationControlsDisabled(true);
+      setStatusPill('Relocation Mode', 'relocating');
+      showSearchMessage('Relocation mode is active. Click a different active shelf/level as the destination.', 'info');
+    };
+
+    const applyRelocationDestination = (destinationMesh, {focus = false} = {}) => {
+      if (!relocationState || !destinationMesh?.userData?.locationId) return false;
+      const sourceLocationId = Number(relocationState.sourceMesh?.userData?.locationId || 0);
+      const destinationLocationId = Number(destinationMesh.userData.locationId || 0);
+      if (!sourceLocationId || sourceLocationId === destinationLocationId) {
+        showSearchMessage('Select a different destination location.', 'warning');
+        return false;
+      }
+      resetRelocationDestination();
+      relocationState.destinationMesh = destinationMesh;
+      destinationMesh.material = relocationDestinationMaterial;
+      const label = destinationMesh.userData.locationLabel || destinationMesh.userData.positionCode || 'Selected destination';
+      if (relocationSelectedDestination) { relocationSelectedDestination.textContent = `Destination: ${label}`; relocationSelectedDestination.hidden = false; }
+      if (relocationContinue) relocationContinue.hidden = false;
+      if (focus) focusCameraOnMesh(destinationMesh, {source:'click', duration:360});
+      return true;
+    };
+
+    const openRelocationConfirmation = destinationMesh => {
+      if (!applyRelocationDestination(destinationMesh)) return;
+      const stock = relocationState.sourceStock;
+      if (relocationItem) relocationItem.textContent = `${stock.item_code || ''}${stock.item_name ? ` — ${stock.item_name}` : ''}`;
+      if (relocationBatch) relocationBatch.textContent = stock.batch || '—';
+      if (relocationQty) relocationQty.textContent = `${qty(stock.remaining_qty)} pcs`;
+      if (relocationFrom) relocationFrom.textContent = relocationState.sourceMesh.userData.locationLabel || stock.location_label || '—';
+      if (relocationTo) relocationTo.textContent = destinationMesh.userData.locationLabel || destinationMesh.userData.positionCode || '—';
+      if (relocationReason) relocationReason.value = '';
+      if (relocationError) { relocationError.hidden = true; relocationError.textContent = ''; }
+      setRelocationModalOpen(true);
+    };
+
+    const closeRelocationConfirmation = () => {
+      if (relocationBusy) return;
+      setRelocationModalOpen(false);
+      resetRelocationDestination();
+      if (relocationState?.sourceMesh) relocationState.sourceMesh.material = relocationSourceMaterial;
+    };
+
+    const meshForLocationId = locationId => {
+      let found = null;
+      byCode.forEach(mesh => {
+        if (!found && Number(mesh.userData.locationId || 0) === Number(locationId)) found = mesh;
+      });
+      return found;
+    };
+
+    const selectTypedRelocationDestination = entry => {
+      if (!relocationState || !entry?.id) return;
+      const mesh = meshForLocationId(Number(entry.id));
+      if (!mesh || !mesh.visible || !mesh.userData.active) {
+        clearRelocationLocationResults();
+        showSearchMessage('Active ERP location found but its 3D shelf is unavailable.', 'warning');
+        return;
+      }
+      clearRelocationLocationResults();
+      if (relocationLocationInput) relocationLocationInput.value = entry.label || entry.position_code || '';
+      if (applyRelocationDestination(mesh, {focus:true})) {
+        showSearchMessage(`Destination selected: ${entry.label || mesh.userData.locationLabel || mesh.userData.positionCode}. Confirm when ready, or click another shelf to change it.`, 'info');
+      }
+    };
+
+    const renderRelocationLocationResults = rows => {
+      if (!relocationLocationResults) return;
+      relocationLocationResults.innerHTML = '';
+      (rows || []).forEach(entry => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        const label = document.createElement('strong');
+        label.textContent = entry.label || entry.position_code || 'Location';
+        const meta = document.createElement('small');
+        meta.textContent = `${qty(entry.current_qty || 0)} pcs currently`;
+        button.append(label, meta);
+        button.addEventListener('click', () => selectTypedRelocationDestination(entry));
+        relocationLocationResults.appendChild(button);
+      });
+      relocationLocationResults.hidden = !(rows || []).length;
+    };
+
+    const runRelocationLocationSearch = async () => {
+      if (!relocationState || !relocationLocationLookupUrl || !relocationLocationInput) return;
+      const query = String(relocationLocationInput.value || '').trim();
+      if (!query) {
+        clearRelocationLocationResults();
+        showSearchMessage('Enter a destination Location Code.', 'info');
+        relocationLocationInput.focus();
+        return;
+      }
+      const sourceLocationId = Number(relocationState.sourceMesh?.userData?.locationId || 0);
+      if (relocationLocationFind) { relocationLocationFind.disabled = true; relocationLocationFind.textContent = 'Finding…'; }
+      clearRelocationLocationResults();
+      try {
+        const params = `q=${encodeURIComponent(query)}&source_location_id=${encodeURIComponent(sourceLocationId)}`;
+        const data = await fetchJson(withQuery(relocationLocationLookupUrl, params));
+        const rows = Array.isArray(data.results) ? data.results : [];
+        if (!rows.length) {
+          showSearchMessage(data.message || 'Location not found.', 'warning');
+          return;
+        }
+        const exact = data.exact_match_id ? rows.find(row => Number(row.id) === Number(data.exact_match_id)) : null;
+        if (exact) {
+          selectTypedRelocationDestination(exact);
+          return;
+        }
+        renderRelocationLocationResults(rows);
+        showSearchMessage(`Select the exact destination location from ${rows.length} match${rows.length === 1 ? '' : 'es'}.`, 'info');
+      } catch (error) {
+        console.error('Relocation location search failed:', error);
+        showSearchMessage(error.message || 'Unable to search active warehouse locations.', 'error');
+      } finally {
+        if (relocationLocationFind) { relocationLocationFind.disabled = false; relocationLocationFind.textContent = 'Find'; }
+      }
+    };
+
+    const refreshLocationHasStock = async locationId => {
+      const mesh = meshForLocationId(locationId);
+      if (!mesh) return null;
+      const url = stockUrlTemplate.replace('__LOCATION_ID__', encodeURIComponent(Number(locationId)));
+      const data = await fetchJson(withQuery(url, 'page=1'));
+      mesh.userData.hasStock = Number(data.total_qty || 0) > 0;
+      return data;
+    };
+
+    const confirmRelocation = async () => {
+      if (!relocationState?.sourceStock || !relocationState?.destinationMesh || relocationBusy) return;
+      const reason = String(relocationReason?.value || '').trim();
+      if (!reason) {
+        if (relocationError) { relocationError.hidden = false; relocationError.textContent = 'Relocation Reason is required.'; }
+        relocationReason?.focus();
+        return;
+      }
+      relocationBusy = true;
+      if (confirmRelocationButton) { confirmRelocationButton.disabled = true; confirmRelocationButton.textContent = 'Relocating…'; }
+      if (relocationError) { relocationError.hidden = true; relocationError.textContent = ''; }
+      const sourceMesh = relocationState.sourceMesh;
+      const destinationMesh = relocationState.destinationMesh;
+      const stock = relocationState.sourceStock;
+      const sourceLocationId = Number(sourceMesh.userData.locationId);
+      const destinationLocationId = Number(destinationMesh.userData.locationId);
+      try {
+        const data = await postJson(relocateUrl, {
+          inventory_allocation_id:Number(stock.inventory_allocation_id),
+          source_location_id:sourceLocationId,
+          destination_location_id:destinationLocationId,
+          reason,
+        });
+        setRelocationModalOpen(false);
+        // Source may still hold unrelated stock. Refresh only that affected shelf;
+        // destination is guaranteed occupied by the committed moved stock and its
+        // detailed panel is refreshed by selectMesh() below.
+        await refreshLocationHasStock(sourceLocationId).catch(error => console.warn('Unable to refresh relocation source shelf immediately:', error));
+        destinationMesh.userData.hasStock = true;
+        syncSymbolicCartons(THREE, cartonGroup, byCode, shared.carton, cartonMaterial);
+        selectedStock = null;
+        exitRelocationMode();
+        clearSearchState({clearInput:false, clearSelection:false});
+        selectMesh(destinationMesh, {previewQuery:''});
+        focusCameraOnMesh(destinationMesh, {source:'click'});
+        showSearchMessage('Relocation saved. Find Current Stock will now resolve from the updated Inventory location.', 'info');
+        window.erpPhase4?.toast?.(data.message || 'Stock relocated successfully.');
+      } catch (error) {
+        relocationBusy = false;
+        if (relocationError) { relocationError.hidden = false; relocationError.textContent = error.message || 'Relocation could not be completed. No stock was moved.'; }
+      } finally {
+        if (confirmRelocationButton) { confirmRelocationButton.disabled = relocationBusy; confirmRelocationButton.textContent = 'Confirm Relocation'; }
+      }
+    };
+
+    relocateButton?.addEventListener('click', beginRelocation);
+    relocationLocationFind?.addEventListener('click', runRelocationLocationSearch);
+    relocationLocationInput?.addEventListener('keydown', event => {
+      if (event.key === 'Enter') { event.preventDefault(); runRelocationLocationSearch(); }
+    });
+    relocationLocationInput?.addEventListener('input', () => {
+      clearRelocationLocationResults();
+      if (relocationState?.destinationMesh) {
+        resetRelocationDestination();
+        if (relocationState?.sourceMesh) relocationState.sourceMesh.material = relocationSourceMaterial;
+      }
+    });
+    relocationContinue?.addEventListener('click', () => {
+      if (relocationState?.destinationMesh) openRelocationConfirmation(relocationState.destinationMesh);
+    });
+    cancelRelocationButton?.addEventListener('click', () => {
+      exitRelocationMode();
+      showSearchMessage('Relocation cancelled. No Inventory location was changed.', 'info');
+    });
+    document.querySelectorAll('[data-relocation-modal-close]').forEach(button => button.addEventListener('click', closeRelocationConfirmation));
+    confirmRelocationButton?.addEventListener('click', confirmRelocation);
 
     const wallSideFromPosition = position => {
       const offset = position.clone().sub(contentCenter);
@@ -730,21 +1124,32 @@
       updatePointer(event);
       raycaster.setFromCamera(pointer, camera);
       const hit = raycaster.intersectObjects(clickableLevels, false)[0]?.object || null;
-      renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
-      if (hovered && hovered !== selected) hovered.material = levelMaterial;
+      if (hovered && hovered !== selected && hovered !== relocationState?.destinationMesh) hovered.material = levelMaterial;
       hovered = hit;
-      if (hit && hit !== selected) hit.material = hoverMaterial;
+      if (relocationState) {
+        const isSource = hit && Number(hit.userData.locationId || 0) === Number(relocationState.sourceMesh?.userData?.locationId || 0);
+        renderer.domElement.style.cursor = hit ? (isSource ? 'not-allowed' : 'pointer') : 'grab';
+        if (hit && !isSource && hit !== relocationState.destinationMesh) hit.material = relocationCandidateMaterial;
+      } else {
+        renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
+        if (hit && hit !== selected) hit.material = hoverMaterial;
+      }
       if (hoverChip) {
         hoverChip.hidden = !hit;
         if (hit) {
-          hoverChip.textContent = `${hit.userData.positionCode} · Click to focus`;
+          if (relocationState) {
+            const isSource = Number(hit.userData.locationId || 0) === Number(relocationState.sourceMesh?.userData?.locationId || 0);
+            hoverChip.textContent = isSource ? `${hit.userData.positionCode} · Source shelf · select a different location` : `${hit.userData.positionCode} · Click to use as destination`;
+          } else {
+            hoverChip.textContent = `${hit.userData.positionCode} · Click to focus`;
+          }
           hoverChip.style.left = `${event.offsetX}px`;
           hoverChip.style.top = `${event.offsetY}px`;
         }
       }
     });
     renderer.domElement.addEventListener('pointerleave', () => {
-      if (hovered && hovered !== selected) hovered.material = levelMaterial;
+      if (hovered && hovered !== selected && hovered !== relocationState?.destinationMesh) hovered.material = levelMaterial;
       hovered = null;
       renderer.domElement.style.cursor = 'grab';
       if (hoverChip) hoverChip.hidden = true;
@@ -755,6 +1160,16 @@
       raycaster.setFromCamera(pointer, camera);
       const hit = raycaster.intersectObjects(clickableLevels, false)[0];
       if (!hit) return;
+      if (relocationState) {
+        const sourceLocationId = Number(relocationState.sourceMesh?.userData?.locationId || 0);
+        const destinationLocationId = Number(hit.object.userData.locationId || 0);
+        if (!destinationLocationId || destinationLocationId === sourceLocationId) {
+          showSearchMessage('Select a different destination location.', 'warning');
+          return;
+        }
+        openRelocationConfirmation(hit.object);
+        return;
+      }
       if (searchResults.length) clearSearchState({clearInput:false, clearSelection:false});
       selectMesh(hit.object, {previewQuery:''});
       // Manual click uses the exact same safe focus path as search navigation.

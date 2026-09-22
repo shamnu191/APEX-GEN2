@@ -492,6 +492,19 @@
   const saveButton = document.getElementById('saveInventoryChanges');
   const cancelButton = document.getElementById('cancelInventoryEdit');
   const movementHistoryButton = document.getElementById('viewInventoryMovementHistory');
+  const inventoryRelocationModal = document.getElementById('inventoryRelocationModal');
+  const inventoryRelocationError = document.getElementById('inventoryRelocationError');
+  const inventoryRelocationItem = document.getElementById('inventoryRelocationItem');
+  const inventoryRelocationBatch = document.getElementById('inventoryRelocationBatch');
+  const inventoryRelocationQty = document.getElementById('inventoryRelocationQty');
+  const inventoryRelocationFrom = document.getElementById('inventoryRelocationFrom');
+  const inventoryRelocationLocationInput = document.getElementById('inventoryRelocationLocationInput');
+  const inventoryRelocationLocationFind = document.getElementById('inventoryRelocationLocationFind');
+  const inventoryRelocationLocationResults = document.getElementById('inventoryRelocationLocationResults');
+  const inventoryRelocationSelected = document.getElementById('inventoryRelocationSelected');
+  const inventoryRelocationTo = document.getElementById('inventoryRelocationTo');
+  const inventoryRelocationReason = document.getElementById('inventoryRelocationReason');
+  const confirmInventoryRelocation = document.getElementById('confirmInventoryRelocation');
   const addModalAllocation = document.getElementById('modalAddInventoryAllocation');
   const allocationContainer = document.getElementById('modalInventoryAllocationRows');
   const itemId = document.getElementById('modalInventoryItemId');
@@ -570,6 +583,10 @@
   let sfdaClearController = null;
   let issueController = null;
   let breakdownController = null;
+  let inventoryRelocationSource = null;
+  let inventoryRelocationDestination = null;
+  let inventoryRelocationSearchController = null;
+  let inventoryRelocationController = null;
 
   function setAuxModalOpen(target, open) {
     if (!target) return;
@@ -734,7 +751,20 @@
   }
   function renderModalAllocations(rows, editable = false) {
     allocationContainer.innerHTML = '';
-    (rows || []).forEach((allocation) => buildAllocationRow({ container: allocationContainer, endpoint: modal.dataset.locationLookupUrl, data: allocation, editable, names: false, onChange: modalRepaint }));
+    (rows || []).forEach((allocation) => {
+      const row = buildAllocationRow({ container: allocationContainer, endpoint: modal.dataset.locationLookupUrl, data: allocation, editable, names: false, onChange: modalRepaint });
+      const existingAction = row.querySelector('.allocation-remove');
+      if (existingAction && original?.can_edit) {
+        const relocate = document.createElement('button');
+        relocate.type = 'button';
+        relocate.className = 'btn btn-secondary inventory-relocate-allocation';
+        relocate.textContent = 'Relocate';
+        relocate.disabled = !allocation.can_relocate;
+        relocate.title = allocation.can_relocate ? 'Relocate this exact physical stock to another active location' : (allocation.relocation_blocked_message || 'This stock cannot be relocated.');
+        relocate.addEventListener('click', () => openInventoryRelocation(allocation));
+        existingAction.replaceWith(relocate);
+      }
+    });
     modalRepaint();
   }
   function fill(data) {
@@ -782,6 +812,155 @@
     fillRemovalInfo(data);
     if (dangerZone) dangerZone.hidden = !data.can_remove;
   }
+  function clearInventoryRelocationError() {
+    if (inventoryRelocationError) { inventoryRelocationError.hidden = true; inventoryRelocationError.textContent = ''; }
+  }
+  function showInventoryRelocationError(message) {
+    if (inventoryRelocationError) { inventoryRelocationError.textContent = message || 'Unable to relocate Inventory.'; inventoryRelocationError.hidden = false; }
+  }
+  function clearInventoryRelocationResults() {
+    if (!inventoryRelocationLocationResults) return;
+    inventoryRelocationLocationResults.innerHTML = '';
+    inventoryRelocationLocationResults.hidden = true;
+  }
+  function clearInventoryRelocationDestination() {
+    inventoryRelocationDestination = null;
+    if (inventoryRelocationSelected) inventoryRelocationSelected.hidden = true;
+    if (inventoryRelocationTo) inventoryRelocationTo.textContent = '—';
+    if (confirmInventoryRelocation) confirmInventoryRelocation.disabled = true;
+  }
+  function closeInventoryRelocation() {
+    inventoryRelocationSearchController?.abort(); inventoryRelocationSearchController = null;
+    inventoryRelocationController?.abort(); inventoryRelocationController = null;
+    setAuxModalOpen(inventoryRelocationModal, false);
+    inventoryRelocationSource = null;
+    clearInventoryRelocationDestination();
+    clearInventoryRelocationResults();
+    clearInventoryRelocationError();
+    if (inventoryRelocationLocationInput) inventoryRelocationLocationInput.value = '';
+    if (inventoryRelocationReason) inventoryRelocationReason.value = '';
+    if (inventoryRelocationLocationFind) { inventoryRelocationLocationFind.disabled = false; inventoryRelocationLocationFind.textContent = 'Find'; }
+  }
+  function selectInventoryRelocationDestination(entry) {
+    if (!inventoryRelocationSource || !entry?.id) return;
+    if (Number(entry.id) === Number(inventoryRelocationSource.location_id)) {
+      clearInventoryRelocationDestination();
+      showInventoryRelocationError('Select a different destination location.');
+      return;
+    }
+    inventoryRelocationDestination = entry;
+    clearInventoryRelocationResults();
+    clearInventoryRelocationError();
+    if (inventoryRelocationLocationInput) inventoryRelocationLocationInput.value = entry.label || '';
+    if (inventoryRelocationTo) inventoryRelocationTo.textContent = entry.label || '—';
+    if (inventoryRelocationSelected) inventoryRelocationSelected.hidden = false;
+    if (confirmInventoryRelocation) confirmInventoryRelocation.disabled = false;
+  }
+  function renderInventoryRelocationResults(rows) {
+    if (!inventoryRelocationLocationResults) return;
+    inventoryRelocationLocationResults.innerHTML = '';
+    (rows || []).forEach((entry) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      const label = document.createElement('strong'); label.textContent = entry.label || 'Location';
+      const meta = document.createElement('small'); meta.textContent = `${formatQty(entry.current_qty || 0)} pcs currently`;
+      button.append(label, meta);
+      button.addEventListener('click', () => selectInventoryRelocationDestination(entry));
+      inventoryRelocationLocationResults.appendChild(button);
+    });
+    inventoryRelocationLocationResults.hidden = !(rows || []).length;
+  }
+  async function searchInventoryRelocationLocations() {
+    if (!inventoryRelocationSource || !inventoryRelocationLocationInput) return;
+    const query = inventoryRelocationLocationInput.value.trim();
+    if (!query) {
+      clearInventoryRelocationResults();
+      showInventoryRelocationError('Enter a destination Location Code.');
+      inventoryRelocationLocationInput.focus();
+      return;
+    }
+    const endpoint = modal.dataset.locationLookupUrl || '';
+    if (!endpoint) return showInventoryRelocationError('Location search is unavailable.');
+    clearInventoryRelocationError();
+    clearInventoryRelocationResults();
+    inventoryRelocationSearchController?.abort();
+    inventoryRelocationSearchController = new AbortController();
+    const controller = inventoryRelocationSearchController;
+    if (inventoryRelocationLocationFind) { inventoryRelocationLocationFind.disabled = true; inventoryRelocationLocationFind.textContent = 'Finding…'; }
+    try {
+      const params = new URLSearchParams({
+        q: query,
+        warehouse_id: String(inventoryRelocationSource.warehouse_id || ''),
+        source_location_id: String(inventoryRelocationSource.location_id || ''),
+        relocation: '1',
+      });
+      const separator = endpoint.includes('?') ? '&' : '?';
+      const response = await fetch(`${endpoint}${separator}${params.toString()}`, {credentials:'same-origin', cache:'no-store', headers:{Accept:'application/json'}, signal:controller.signal});
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data?.ok) throw new Error(data?.message || `Location search failed (HTTP ${response.status}).`);
+      const rows = Array.isArray(data.results) ? data.results : [];
+      if (!rows.length) return showInventoryRelocationError(data.message || 'Location not found.');
+      const exact = data.exact_match_id ? rows.find((row) => Number(row.id) === Number(data.exact_match_id)) : null;
+      if (exact) return selectInventoryRelocationDestination(exact);
+      renderInventoryRelocationResults(rows);
+    } catch (error) {
+      if (error?.name !== 'AbortError') showInventoryRelocationError(error?.message || 'Unable to search active locations.');
+    } finally {
+      if (inventoryRelocationSearchController === controller) inventoryRelocationSearchController = null;
+      if (inventoryRelocationLocationFind) { inventoryRelocationLocationFind.disabled = false; inventoryRelocationLocationFind.textContent = 'Find'; }
+    }
+  }
+  function openInventoryRelocation(allocation) {
+    clearError();
+    if (!original?.can_edit || !inventoryRelocationModal) return showError('Inventory Edit permission is required to relocate stock.');
+    if (!allocation?.can_relocate) return showError(allocation?.relocation_blocked_message || 'This stock cannot be relocated.');
+    inventoryRelocationSource = {...allocation};
+    clearInventoryRelocationDestination();
+    clearInventoryRelocationResults();
+    clearInventoryRelocationError();
+    if (inventoryRelocationItem) inventoryRelocationItem.textContent = `${original.item_code || ''}${original.item_name ? ` — ${original.item_name}` : ''}`;
+    if (inventoryRelocationBatch) inventoryRelocationBatch.textContent = original.batch || '—';
+    if (inventoryRelocationQty) inventoryRelocationQty.textContent = `${formatQty(allocation.quantity || 0)} pcs`;
+    if (inventoryRelocationFrom) inventoryRelocationFrom.textContent = allocation.location_label || '—';
+    if (inventoryRelocationLocationInput) inventoryRelocationLocationInput.value = '';
+    if (inventoryRelocationReason) inventoryRelocationReason.value = '';
+    setAuxModalOpen(inventoryRelocationModal, true);
+    inventoryRelocationLocationInput?.focus();
+  }
+  async function submitInventoryRelocation() {
+    if (!inventoryRelocationSource || !inventoryRelocationDestination || !original?.relocate_url) return;
+    const reason = inventoryRelocationReason?.value.trim() || '';
+    if (!reason) { showInventoryRelocationError('Relocation Reason is required.'); inventoryRelocationReason?.focus(); return; }
+    if (confirmInventoryRelocation) { confirmInventoryRelocation.disabled = true; confirmInventoryRelocation.textContent = 'Relocating…'; }
+    inventoryRelocationController?.abort();
+    inventoryRelocationController = new AbortController();
+    const controller = inventoryRelocationController;
+    try {
+      const response = await fetch(original.relocate_url, {
+        method:'POST', credentials:'same-origin', cache:'no-store',
+        headers:{Accept:'application/json','Content-Type':'application/json','X-CSRFToken':csrfToken},
+        body:JSON.stringify({
+          inventory_allocation_id:Number(inventoryRelocationSource.id),
+          source_location_id:Number(inventoryRelocationSource.location_id),
+          destination_location_id:Number(inventoryRelocationDestination.id),
+          warehouse_id:Number(inventoryRelocationSource.warehouse_id),
+          reason,
+        }),
+        signal:controller.signal,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data?.ok) throw new Error(data?.message || `Unable to relocate Inventory (HTTP ${response.status}).`);
+      closeInventoryRelocation();
+      if (data.inventory) { original = structuredClone(data.inventory); fill(original); updateRow(original); }
+      window.erpPhase4?.toast?.(data.message || 'Inventory relocated successfully.');
+    } catch (error) {
+      if (error?.name !== 'AbortError') showInventoryRelocationError(error?.message || 'Inventory relocation could not be completed. No stock was moved.');
+    } finally {
+      if (inventoryRelocationController === controller) inventoryRelocationController = null;
+      if (confirmInventoryRelocation) { confirmInventoryRelocation.disabled = !inventoryRelocationDestination; confirmInventoryRelocation.textContent = 'Confirm Relocation'; }
+    }
+  }
+
   function setEditMode(enabled) {
     const editing = Boolean(original?.can_edit && enabled);
     if (enableEdit) enableEdit.checked = editing;
@@ -792,7 +971,8 @@
     allocationContainer.querySelectorAll('[data-allocation-row]').forEach((row) => {
       row.querySelector('.allocation-location-search').readOnly = true;
       row.querySelector('.allocation-quantity').readOnly = true;
-      row.querySelector('.allocation-remove').hidden = true;
+      const removeAction = row.querySelector('.allocation-remove');
+      if (removeAction) removeAction.hidden = true;
     });
     if (addModalAllocation) addModalAllocation.hidden = true;
     if (editBadge) editBadge.hidden = !editing;
@@ -807,6 +987,7 @@
   }
   function closeModal() {
     detailsController?.abort(); saveController?.abort(); removeController?.abort(); issueController?.abort(); breakdownController?.abort();
+    if (inventoryRelocationModal?.classList.contains('open')) closeInventoryRelocation();
     detailsController = null; saveController = null; removeController = null; issueController = null; breakdownController = null;
     modal.classList.remove('open'); modal.setAttribute('aria-hidden', 'true'); document.body.classList.remove('modal-open');
     if (loading) loading.hidden = true; if (form) form.hidden = true; if (editControls) editControls.hidden = true; if (dangerZone) dangerZone.hidden = true; if (sfdaClearSection) sfdaClearSection.hidden = true; if (issueSection) issueSection.hidden = true;
@@ -976,6 +1157,11 @@
   viewAllocatedButton?.addEventListener('click', () => openBreakdown('allocated')); viewOnHoldButton?.addEventListener('click', () => openBreakdown('on_hold')); breakdownModal?.querySelectorAll('[data-inventory-breakdown-close]').forEach((button)=>button.addEventListener('click', closeBreakdownModal));
   issueAction?.addEventListener('click', openIssueModal); flagViewAllocated?.addEventListener('click',()=>{closeIssueModal();openBreakdown('allocated');}); flagViewOnHold?.addEventListener('click',()=>{closeIssueModal();openBreakdown('on_hold');}); issueConfirm?.addEventListener('click', confirmIssueAction); issueModal?.querySelectorAll('[data-inventory-issue-close]').forEach((button)=>button.addEventListener('click', closeIssueModal));
   removeButton?.addEventListener('click', showRemoveConfirm); cancelRemove?.addEventListener('click', hideRemovalConfirm); confirmRemove?.addEventListener('click', confirmRemoval);
+  inventoryRelocationLocationFind?.addEventListener('click', searchInventoryRelocationLocations);
+  inventoryRelocationLocationInput?.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); searchInventoryRelocationLocations(); } });
+  inventoryRelocationLocationInput?.addEventListener('input', () => { clearInventoryRelocationResults(); clearInventoryRelocationDestination(); clearInventoryRelocationError(); });
+  confirmInventoryRelocation?.addEventListener('click', submitInventoryRelocation);
+  inventoryRelocationModal?.querySelectorAll('[data-inventory-relocation-close]').forEach((button) => button.addEventListener('click', closeInventoryRelocation));
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && modal.classList.contains('open')) closeModal(); });
   const autoOpen = Number(document.getElementById('inventoryListPanel')?.dataset.autoOpenInventory || 0);
   if (autoOpen > 0) document.querySelector(`.inventory-details-trigger[data-inventory-id="${CSS.escape(String(autoOpen))}"]`)?.click();

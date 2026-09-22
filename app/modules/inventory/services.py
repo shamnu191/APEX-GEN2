@@ -526,6 +526,218 @@ def record_stock_activity(
     )
 
 
+def relocate_inventory_location(
+    *,
+    inventory_allocation_id: int,
+    destination_location_id: int,
+    actor_id: int | None,
+    reason,
+    expected_source_location_id: int | None = None,
+    expected_warehouse_id: int | None = None,
+) -> dict:
+    """Atomically relocate one exact current Inventory allocation to another shelf.
+
+    This is a location-only move.  The canonical InventoryReceipt and its quantity,
+    Item/Batch/MFG/EXP/SFDA/issue/PO lineage are not recreated or rewritten.
+    Active Operations allocations or Delivery Request holds block the move.
+    """
+    try:
+        try:
+            normalized_reason = normalize_reason(reason, label="Relocation Reason")
+        except ChangeReasonError as exc:
+            raise InventoryValidationError(str(exc)) from exc
+
+        try:
+            allocation_id = int(inventory_allocation_id)
+            destination_id = int(destination_location_id)
+        except (TypeError, ValueError):
+            raise InventoryValidationError("Selected Inventory stock or destination location is invalid.") from None
+        if allocation_id <= 0 or destination_id <= 0:
+            raise InventoryValidationError("Selected Inventory stock or destination location is invalid.")
+
+        # Resolve the parent receipt first, then use the existing canonical lot lock
+        # order (receipt -> all location allocations).  This prevents a concurrent
+        # Transfer/Allocation writer from changing the exact source while relocation
+        # is being confirmed.
+        receipt_id = db.session.execute(
+            select(InventoryReceiptLocation.receipt_id).where(InventoryReceiptLocation.id == allocation_id)
+        ).scalar_one_or_none()
+        if receipt_id is None:
+            raise InventoryValidationError("The selected stock is no longer available. Refresh and try again.")
+
+        receipt, allocations = _lock_inventory_lot(int(receipt_id))
+        source_allocation = next((row for row in allocations if int(row.id) == allocation_id), None)
+        if source_allocation is None:
+            raise InventoryValidationError("The selected stock is no longer available. Refresh and try again.")
+        source_location_id = int(source_allocation.location_id)
+
+        if expected_source_location_id is not None:
+            try:
+                expected_source_id = int(expected_source_location_id)
+            except (TypeError, ValueError):
+                raise InventoryValidationError("Selected source location is invalid. Refresh and try again.") from None
+            if expected_source_id != source_location_id:
+                raise InventoryValidationError("Stock location changed. Refresh the 3D Warehouse and try again.")
+        if source_location_id == destination_id:
+            raise InventoryValidationError("Select a different destination location.")
+
+        location_rows = list(db.session.execute(
+            select(Location)
+            .where(Location.id.in_({source_location_id, destination_id}))
+            .order_by(Location.id.asc())
+            .with_for_update()
+        ).scalars())
+        locations = {int(row.id): row for row in location_rows}
+        source_location = locations.get(source_location_id)
+        destination_location = locations.get(destination_id)
+        if source_location is None:
+            raise InventoryValidationError("The source location no longer exists. Refresh and try again.")
+        if destination_location is None or not destination_location.is_active:
+            raise InventoryValidationError("Destination location is no longer active.")
+        if not source_location.is_active:
+            raise InventoryValidationError("The source location is no longer active. Refresh and try again.")
+        if not str(destination_location.rack or "").strip() or not str(destination_location.level or "").strip():
+            raise InventoryValidationError("Select an active rack and shelf level as the destination.")
+        if source_location.warehouse_id is None or destination_location.warehouse_id is None:
+            raise InventoryValidationError("Source and destination must belong to the same warehouse.")
+        if int(source_location.warehouse_id) != int(destination_location.warehouse_id):
+            raise InventoryValidationError("Direct 3D relocation is limited to locations inside the same warehouse.")
+        if expected_warehouse_id is not None:
+            try:
+                expected_warehouse = int(expected_warehouse_id)
+            except (TypeError, ValueError):
+                raise InventoryValidationError("Selected warehouse is invalid. Refresh and try again.") from None
+            if int(source_location.warehouse_id) != expected_warehouse:
+                raise InventoryValidationError("The selected stock no longer belongs to the active 3D warehouse. Refresh and try again.")
+
+        # The same receipt cannot own two canonical allocation rows at one location.
+        # Automatically folding historical allocation identities would rewrite the
+        # source identity used by past Transfer Out/Return records, so keep that
+        # lineage intact and require another destination instead of unsafe merging.
+        destination_same_receipt = next(
+            (row for row in allocations if int(row.id) != allocation_id and int(row.location_id) == destination_id),
+            None,
+        )
+        if destination_same_receipt is not None:
+            raise InventoryValidationError(
+                "This Inventory receipt already has stock history at the selected destination. "
+                "Choose another destination location so historical stock lineage remains intact."
+            )
+
+        balances = inventory_location_balance_subquery("inventory_3d_relocation_balance")
+        balance = db.session.execute(
+            select(
+                balances.c.remaining_qty,
+                balances.c.booking_allocated_qty,
+                balances.c.on_hold_qty,
+            ).where(balances.c.allocation_id == allocation_id)
+        ).one_or_none()
+        if balance is None or int(balance.remaining_qty or 0) <= 0:
+            raise InventoryValidationError("Stock availability changed. Refresh and try again.")
+        moved_qty = int(balance.remaining_qty or 0)
+        allocated_qty = int(balance.booking_allocated_qty or 0)
+        on_hold_qty = int(balance.on_hold_qty or 0)
+        if allocated_qty > 0 or on_hold_qty > 0:
+            raise InventoryValidationError(
+                "Stock cannot be relocated while it has active commitments. "
+                f"Allocated: {allocated_qty:,} pcs · On Hold: {on_hold_qty:,} pcs. "
+                "Release or cancel the active commitment first."
+            )
+
+        before_total = load_current_receipt_balances([int(receipt.id)]).get(int(receipt.id), {}).get("remaining_qty", 0)
+        before_total = int(before_total or 0)
+        now = utcnow()
+        source_label = source_location.display_name
+        destination_label = destination_location.display_name
+
+        source_allocation.location_id = destination_id
+        source_allocation.updated_at = now
+        receipt.updated_by = actor_id
+        receipt.updated_at = now
+        db.session.flush()
+
+        after_total = load_current_receipt_balances([int(receipt.id)]).get(int(receipt.id), {}).get("remaining_qty", 0)
+        after_total = int(after_total or 0)
+        if after_total != before_total:
+            raise InventoryValidationError("Relocation safety check failed because total On Hand changed. No changes were saved.")
+
+        activity = record_stock_activity(
+            receipt=receipt,
+            activity_type="RELOCATION",
+            reason=normalized_reason,
+            actor_id=actor_id,
+            old_quantity=moved_qty,
+            new_quantity=moved_qty,
+            from_location_id=source_location_id,
+            to_location_id=destination_id,
+            metadata={
+                "movement_type": "RELOCATION",
+                "quantity": moved_qty,
+                "inventory_allocation_id": allocation_id,
+                "inventory_receipt_id": int(receipt.id),
+                "item_id": int(receipt.item_id),
+                "item_code": receipt.item.item_code,
+                "item_name": receipt.item.item_name,
+                "batch": receipt.batch,
+                "from_location_id": source_location_id,
+                "from_location": source_label,
+                "to_location_id": destination_id,
+                "to_location": destination_label,
+                "warehouse_id": int(source_location.warehouse_id),
+                "purchase_order_id": int(receipt.purchase_order_id) if receipt.purchase_order_id is not None else None,
+            },
+        )
+        add_audit_event(
+            module="inventory",
+            action="inventory_stock_relocated",
+            summary=(
+                f"{moved_qty:,} pcs of {receipt.item.item_code} / Batch {receipt.batch} "
+                f"relocated from {source_label} to {destination_label}."
+            ),
+            entity_type="inventory_receipt",
+            entity_id=int(receipt.id),
+            reference=receipt.inventory_ref,
+            metadata={
+                "inventory_allocation_id": allocation_id,
+                "item_id": int(receipt.item_id),
+                "batch": receipt.batch,
+                "quantity": moved_qty,
+                "from_location_id": source_location_id,
+                "to_location_id": destination_id,
+                "stock_activity_ref": activity.activity_ref,
+                "reason": normalized_reason,
+            },
+            actor_id=actor_id,
+        )
+        db.session.commit()
+        return {
+            "inventory_allocation_id": allocation_id,
+            "inventory_receipt_id": int(receipt.id),
+            "inventory_ref": receipt.inventory_ref,
+            "item_id": int(receipt.item_id),
+            "item_code": receipt.item.item_code,
+            "item_name": receipt.item.item_name,
+            "batch": receipt.batch,
+            "quantity": moved_qty,
+            "source_location_id": source_location_id,
+            "source_location": source_label,
+            "destination_location_id": destination_id,
+            "destination_location": destination_label,
+            "warehouse_id": int(source_location.warehouse_id),
+            "purchase_order_id": int(receipt.purchase_order_id) if receipt.purchase_order_id is not None else None,
+            "activity_ref": activity.activity_ref,
+        }
+    except IntegrityError as exc:
+        db.session.rollback()
+        raise InventoryValidationError("Stock location changed concurrently. Refresh and try again.") from exc
+    except InventoryValidationError:
+        db.session.rollback()
+        raise
+    except Exception:
+        db.session.rollback()
+        raise
+
+
 def create_receipt(
     *,
     actor_id: int | None,

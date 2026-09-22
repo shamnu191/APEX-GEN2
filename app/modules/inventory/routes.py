@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import time
 from pathlib import Path
@@ -36,6 +37,7 @@ from app.modules.inventory.services import (
     mark_sfda_cleared,
     flag_stock_issue,
     resolve_stock_issue,
+    relocate_inventory_location,
     validate_import_file,
 )
 from app.modules.items.models import Item
@@ -156,6 +158,7 @@ def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dic
             {
                 "id": int(row["allocation_id"]),
                 "location_id": int(row["location_id"]),
+                "warehouse_id": int(row["warehouse_id"]) if row.get("warehouse_id") is not None else None,
                 "main_location": row["main_location"],
                 "rack": row["rack"],
                 "level": row.get("level"),
@@ -168,6 +171,19 @@ def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dic
                 "on_hold_quantity": str(int(row.get("on_hold_qty") or 0)),
                 "allocated_quantity": str(int(row.get("allocated_qty") or 0)),
                 "available_quantity": str(int(row.get("available_qty") or 0)),
+                "can_relocate": bool(
+                    can_edit
+                    and not receipt.stock_removed
+                    and bool(row.get("location_is_active", True))
+                    and int(row.get("remaining_qty") or 0) > 0
+                    and int(row.get("booking_allocated_qty") or 0) == 0
+                    and int(row.get("on_hold_qty") or 0) == 0
+                ),
+                "relocation_blocked_message": (
+                    f"Stock cannot be relocated while it has active commitments. Allocated: {int(row.get('booking_allocated_qty') or 0):,} pcs · On Hold: {int(row.get('on_hold_qty') or 0):,} pcs."
+                    if int(row.get("booking_allocated_qty") or 0) > 0 or int(row.get("on_hold_qty") or 0) > 0
+                    else ("This location is inactive." if not bool(row.get("location_is_active", True)) else "")
+                ),
                 "transferred_out_quantity": str(int(row["transferred_out_qty"])),
                 "returned_quantity": str(int(row.get("returned_qty") or 0)),
             }
@@ -179,6 +195,7 @@ def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dic
         "created_by": receipt.creator.username if receipt.creator else "System / former user",
         "po_ref": receipt.purchase_order.po_ref if receipt.purchase_order else None,
         "movement_history_url": url_for("inventory.movement_history", inventory_id=receipt.id),
+        "relocate_url": url_for("inventory.relocate_inventory_api") if can_edit and not receipt.stock_removed else None,
         "shipment_ref": receipt.shipment.shipment_ref if receipt.shipment else None,
         "dispatch_ref": receipt.dispatch.dispatch_ref if receipt.dispatch else None,
         "warehouse_receipt_ref": receipt.warehouse_receipt.receipt_ref if receipt.warehouse_receipt else None,
@@ -601,12 +618,18 @@ def lookup_items():
     })
 
 
+def _location_search_key(*parts) -> str:
+    return re.sub(r"[^A-Z0-9]+", "", "".join(str(part or "").upper() for part in parts))
+
+
 @bp.get("/lookup/locations")
 @login_required
 @inventory_edit_required
 def lookup_locations():
     q = request.args.get("q", "").strip()
     warehouse_id = request.args.get("warehouse_id", type=int)
+    source_location_id = request.args.get("source_location_id", type=int)
+    relocation_mode = str(request.args.get("relocation", "")).strip().lower() in {"1", "true", "yes", "on"}
     free_only = str(request.args.get("free_only", "")).strip().lower() in {"1", "true", "yes", "on"}
     if not warehouse_id:
         return jsonify({"ok": True, "results": []})
@@ -616,7 +639,16 @@ def lookup_locations():
     if not q and not free_only:
         return jsonify({"ok": True, "results": []})
 
-    tokens = [token.casefold() for token in q.split() if token.strip()]
+    # Relocation search is commit-only in the browser. Accept human display forms
+    # such as MW-B05-L4 by tokenizing punctuation instead of treating the whole
+    # hyphenated string as one SQL LIKE token. The selected result still resolves
+    # to the canonical BIGINT Location.id.
+    tokens = [token.casefold() for token in (re.findall(r"[A-Za-z0-9]+", q) if relocation_mode else q.split()) if token.strip()]
+    if relocation_mode and q and not tokens:
+        return jsonify({"ok": True, "relocation": True, "limit": LOCATION_LOOKUP_LIMIT, "exact_match_id": None, "message": "Location not found.", "results": []})
+    active_tokens = list(tokens)
+    if relocation_mode and active_tokens and active_tokens[0] == str(warehouse.warehouse_code or "").casefold():
+        active_tokens = active_tokens[1:]
     searchable = func.concat_ws(
         " ",
         func.coalesce(Location.location_ref, ""),
@@ -628,7 +660,12 @@ def lookup_locations():
         Location.is_active.is_(True),
         Location.warehouse_id == warehouse.id,
     ]
-    filters.extend(func.lower(searchable).like(f"%{token}%") for token in tokens)
+    if relocation_mode:
+        filters.extend((Location.rack.is_not(None), Location.level.is_not(None)))
+        filters.extend((func.length(func.trim(Location.rack)) > 0, func.length(func.trim(Location.level)) > 0))
+        if source_location_id:
+            filters.append(Location.id != source_location_id)
+    filters.extend(func.lower(searchable).like(f"%{token}%") for token in active_tokens)
     normalized = q.casefold()
 
     balances = inventory_location_balance_subquery("pending_allocation_location_free_filter")
@@ -657,23 +694,83 @@ def lookup_locations():
         Location.main_location.asc(), Location.rack.asc(), Location.level.asc(), Location.id.asc(),
     ).limit(LOCATION_LOOKUP_LIMIT)
     rows = list(db.session.execute(stmt))
+
+    query_key = _location_search_key(q)
+    exact_match_id = None
+    results = []
+    for row in rows:
+        result = {
+            "id": int(row.id),
+            "warehouse_id": int(warehouse.id),
+            "warehouse_code": warehouse.warehouse_code,
+            "location_ref": row.location_ref,
+            "main_location": row.main_location,
+            "rack": row.rack,
+            "level": row.level,
+            "position_code": f"{str(row.rack or '').strip().upper()}-{str(row.level or '').strip().upper()}",
+            "label": _combined_location_label(row.main_location, row.rack, row.level),
+            "current_qty": int(row.current_qty or 0),
+        }
+        result_keys = {
+            _location_search_key(row.location_ref),
+            _location_search_key(warehouse.warehouse_code, row.rack, row.level),
+            _location_search_key(row.main_location, row.rack, row.level),
+        }
+        if relocation_mode and query_key and query_key in result_keys:
+            exact_match_id = int(row.id)
+        results.append(result)
+
+    diagnostic_message = ""
+    if relocation_mode and q and not results:
+        # Diagnose exact inactive / source / other-warehouse codes without making
+        # display text authoritative. This query is bounded and only runs after an
+        # explicit Find/Enter when the active same-warehouse search returned none.
+        diagnostic_searchable = func.concat_ws(
+            " ",
+            func.coalesce(Warehouse.warehouse_code, ""),
+            func.coalesce(Location.location_ref, ""),
+            func.coalesce(Location.main_location, ""),
+            func.coalesce(Location.rack, ""),
+            func.coalesce(Location.level, ""),
+        )
+        diagnostic_stmt = (
+            select(Location, Warehouse.warehouse_code)
+            .join(Warehouse, Warehouse.id == Location.warehouse_id)
+            .where(*(func.lower(diagnostic_searchable).like(f"%{token}%") for token in tokens))
+            .order_by(Location.id.asc())
+            .limit(LOCATION_LOOKUP_LIMIT)
+        )
+        exact_candidate = None
+        for candidate, candidate_warehouse_code in db.session.execute(diagnostic_stmt):
+            candidate_keys = {
+                _location_search_key(candidate.location_ref),
+                _location_search_key(candidate_warehouse_code, candidate.rack, candidate.level),
+                _location_search_key(candidate.main_location, candidate.rack, candidate.level),
+            }
+            if query_key and query_key in candidate_keys:
+                exact_candidate = (candidate, candidate_warehouse_code)
+                break
+        if exact_candidate:
+            candidate, _candidate_warehouse_code = exact_candidate
+            if source_location_id and int(candidate.id) == int(source_location_id):
+                diagnostic_message = "Select a different destination location."
+            elif not candidate.is_active:
+                diagnostic_message = "This location is inactive."
+            elif int(candidate.warehouse_id or 0) != int(warehouse.id):
+                diagnostic_message = "Select a location within the current warehouse."
+            else:
+                diagnostic_message = "Location not found."
+        else:
+            diagnostic_message = "Location not found."
+
     return jsonify({
         "ok": True,
         "free_only": free_only,
-        "results": [
-            {
-                "id": row.id,
-                "warehouse_id": warehouse.id,
-                "warehouse_code": warehouse.warehouse_code,
-                "location_ref": row.location_ref,
-                "main_location": row.main_location,
-                "rack": row.rack,
-                "level": row.level,
-                "label": _combined_location_label(row.main_location, row.rack, row.level),
-                "current_qty": int(row.current_qty or 0),
-            }
-            for row in rows
-        ],
+        "relocation": relocation_mode,
+        "limit": LOCATION_LOOKUP_LIMIT,
+        "exact_match_id": exact_match_id,
+        "message": diagnostic_message,
+        "results": results,
     })
 
 
@@ -686,6 +783,40 @@ def inventory_details(receipt_id: int):
         abort(404)
     permissions = module_permissions(current_user, "inventory")
     return jsonify({"ok": True, "inventory": _receipt_payload(receipt, can_edit=permissions.edit)})
+
+
+@bp.post("/relocate")
+@login_required
+@inventory_edit_required
+def relocate_inventory_api():
+    payload = request.get_json(silent=True) or {}
+    try:
+        result = relocate_inventory_location(
+            inventory_allocation_id=payload.get("inventory_allocation_id"),
+            destination_location_id=payload.get("destination_location_id"),
+            actor_id=current_user.id,
+            reason=payload.get("reason"),
+            expected_source_location_id=payload.get("source_location_id"),
+            expected_warehouse_id=payload.get("warehouse_id"),
+        )
+        receipt = db.session.execute(inventory_by_id_statement(int(result["inventory_receipt_id"]))).scalar_one_or_none()
+        if receipt is None:
+            return jsonify({"ok": True, "relocation": result, "message": f"{int(result['quantity']):,} pcs relocated successfully."})
+        inventory = _receipt_payload(receipt, can_edit=True)
+        return jsonify({
+            "ok": True,
+            "relocation": result,
+            "inventory": inventory,
+            "message": f"{int(result['quantity']):,} pcs relocated from {result['source_location']} to {result['destination_location']}."
+        })
+    except InventoryValidationError as exc:
+        message = str(exc)
+        conflict_tokens = ("changed", "active commitments", "no longer", "already has stock history")
+        status = 409 if any(token in message.lower() for token in conflict_tokens) else 400
+        return jsonify({"ok": False, "message": message}), status
+    except Exception:
+        current_app.logger.exception("Inventory relocation failed")
+        return jsonify({"ok": False, "message": "Relocation could not be completed. No stock was moved."}), 500
 
 
 @bp.get("/movements")
@@ -749,6 +880,7 @@ def export_movement_history():
                 row["from"],
                 row["to"],
                 row["movement_type"],
+                row["move_qty"] if row["move_qty"] is not None else "",
                 row["qty_in"] if row["qty_in"] is not None else "",
                 row["qty_out"] if row["qty_out"] is not None else "",
                 row["reference"],
@@ -757,7 +889,7 @@ def export_movement_history():
             )
 
     output = xlsx_response_bytes(
-        ["DATE", "PO", "ITEM CODE", "NUPCO", "ITEM NAME", "BATCH", "FROM", "TO", "MOVEMENT TYPE", "QTY IN", "QTY OUT", "REFERENCE", "DONE BY", "REMARK / REASON"],
+        ["DATE", "PO", "ITEM CODE", "NUPCO", "ITEM NAME", "BATCH", "FROM", "TO", "MOVEMENT TYPE", "MOVE QTY", "QTY IN", "QTY OUT", "REFERENCE", "DONE BY", "REMARK / REASON"],
         rows(),
         report_name="Inventory Movement History",
         sheet_name="Inventory Movements",

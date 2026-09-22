@@ -1,4 +1,6 @@
-/* Phase 5 Warehouse Layout Designer — page-isolated visual metadata editor. */
+/* APEX Gen2 ultra-simple Warehouse Layout Designer.
+ * Visual/configuration only. Mouse interactions stay local until Save Layout.
+ */
 (() => {
   'use strict';
   const root = document.getElementById('warehouseLayoutDesigner');
@@ -11,66 +13,123 @@
   const objectCount = document.getElementById('designerObjectCount');
   const dirtyState = document.getElementById('designerDirtyState');
   const message = document.getElementById('designerMessage');
+  const marqueeEl = document.getElementById('designerMarquee');
   const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
 
   const els = {
-    floorWidth:document.getElementById('designerFloorWidth'), floorDepth:document.getElementById('designerFloorDepth'),
-    snap:document.getElementById('designerSnap'), grid:document.getElementById('designerGridSize'),
-    top:document.getElementById('designerTopView'), previewView:document.getElementById('designerPreviewView'), preview:document.getElementById('designerPreview'),
-    undo:document.getElementById('designerUndo'), redo:document.getElementById('designerRedo'),
-    reload:document.getElementById('designerReloadPublished'), rollback:document.getElementById('designerRollbackPrevious'),
-    selectedTitle:document.getElementById('designerSelectedTitle'), selectedType:document.getElementById('designerSelectedType'), props:document.getElementById('designerProperties'),
-    label:document.getElementById('designerPropLabel'), x:document.getElementById('designerPropX'), z:document.getElementById('designerPropZ'), rotation:document.getElementById('designerPropRotation'),
-    active:document.getElementById('designerPropActive'), activeRow:document.getElementById('designerActiveRow'), sizeFields:document.getElementById('designerSizeFields'), width:document.getElementById('designerPropWidth'), depth:document.getElementById('designerPropDepth'), height:document.getElementById('designerPropHeight'),
-    officeDoorRow:document.getElementById('designerOfficeDoorRow'), officeDoor:document.getElementById('designerOfficeDoor'), zoneTypeRow:document.getElementById('designerZoneTypeRow'), zoneType:document.getElementById('designerZoneType'), zoneLabelRow:document.getElementById('designerZoneLabelRow'), zoneLabelVisible:document.getElementById('designerZoneLabelVisible'),
-    wallRoleRow:document.getElementById('designerWallRoleRow'), wallRole:document.getElementById('designerWallRole'),
-    rotateLeft:document.getElementById('designerRotateLeft'), rotateRight:document.getElementById('designerRotateRight'), resetPosition:document.getElementById('designerResetPosition'), duplicate:document.getElementById('designerDuplicate'), delete:document.getElementById('designerDelete'), rackSafety:document.getElementById('designerRackSafety'),
-    save:document.getElementById('designerSave'), publish:document.getElementById('designerPublish'), discard:document.getElementById('designerDiscard'), badge:document.getElementById('designerViewBadge'),
+    floorWidth: document.getElementById('designerFloorWidth'),
+    floorDepth: document.getElementById('designerFloorDepth'),
+    snap: document.getElementById('designerSnap'),
+    grid: document.getElementById('designerGridSize'),
+    top: document.getElementById('designerTopView'),
+    previewView: document.getElementById('designerPreviewView'),
+    preview: document.getElementById('designerPreview'),
+    undo: document.getElementById('designerUndo'),
+    redo: document.getElementById('designerRedo'),
+    addRack: document.getElementById('designerAddRack'),
+    reload: document.getElementById('designerReloadPublished'),
+    rollback: document.getElementById('designerRollbackPrevious'),
+    save: document.getElementById('designerSave'),
+    publish: document.getElementById('designerPublish'),
+    discard: document.getElementById('designerDiscard'),
+    badge: document.getElementById('designerViewBadge'),
+    selectionCount: document.getElementById('designerSelectionCount'),
+    toolbar: document.getElementById('designerFloatingToolbar'),
+    selectedTitle: document.getElementById('designerSelectedTitle'),
+    selectedType: document.getElementById('designerSelectedType'),
+    lengthRow: document.getElementById('designerLengthRow'),
+    length: document.getElementById('designerLength'),
+    applyLength: document.getElementById('designerApplyLength'),
+    rotate90: document.getElementById('designerRotate90'),
+    resetPosition: document.getElementById('designerResetPosition'),
+    delete: document.getElementById('designerDelete'),
+    selectionHint: document.getElementById('designerSelectionHint'),
+    unsavedModal: document.getElementById('designerUnsavedModal'),
+    continueEditing: document.getElementById('designerContinueEditing'),
+    discardExit: document.getElementById('designerDiscardExit'),
+    saveExit: document.getElementById('designerSaveExit'),
   };
 
-  const urls = {state:root.dataset.stateUrl, save:root.dataset.saveUrl, publish:root.dataset.publishUrl, discard:root.dataset.discardUrl, rollback:root.dataset.rollbackUrl};
+  const urls = {
+    state: root.dataset.stateUrl,
+    save: root.dataset.saveUrl,
+    publish: root.dataset.publishUrl,
+    discard: root.dataset.discardUrl,
+    rollback: root.dataset.rollbackUrl,
+    viewer: root.dataset.viewerUrl,
+  };
   const withQuery = (url, query) => `${url}${url.includes('?') ? '&' : '?'}${query}`;
+
   let state = null;
+  let savedBaseline = null;
   let geometry = null;
   let source = 'DEFAULT';
-  let selectedKey = null;
   let dirty = false;
+  let dirtyKeys = new Set();
   let undoStack = [];
   let redoStack = [];
-  let scene, renderer, orthoCamera, perspectiveCamera, orbit, THREE;
-  let activeCamera = null;
+
+  let THREE, scene, renderer, orthoCamera, perspectiveCamera, orbit, activeCamera;
+  let raycaster, pointer, groundPlane, floorMesh, gridHelper;
   let editMode = 'top';
-  let floorMesh, gridHelper, selectionBox;
   let meshByKey = new Map();
   let pickables = [];
-  let drag = null;
-  let raycaster, pointer, groundPlane;
+  let selectionHelpers = new Map();
+  let groupHelper = null;
+  let groupBox = null;
+  let handlePickables = [];
+
+  const selectedKeys = new Set();
+  let primaryKey = null;
+  let interaction = null;
+  let pendingExitUrl = null;
 
   const clone = value => JSON.parse(JSON.stringify(value));
-  const snapValue = value => {
-    if (!els.snap?.checked) return value;
-    const step = Math.max(.05, Number(els.grid?.value || .5));
-    return Math.round(value / step) * step;
-  };
-  const showMessage = (text, kind='') => {
+  const activeObject = key => state?.objects?.find(obj => obj.key === key && obj.active !== false) || null;
+  const selectedObjects = () => [...selectedKeys].map(activeObject).filter(Boolean);
+  const selectedRacks = () => selectedObjects().filter(obj => obj.type === 'RACK');
+  const selectedObject = () => primaryKey ? activeObject(primaryKey) : null;
+
+  const showMessage = (text, kind = '') => {
     if (!message) return;
     message.hidden = !text;
     message.textContent = text || '';
     message.className = `designer-message${kind ? ` is-${kind}` : ''}`;
   };
-  const api = async (url, options={}) => {
-    const headers = {...(options.headers || {}), Accept:'application/json'};
+
+  const api = async (url, options = {}) => {
+    const headers = {...(options.headers || {}), Accept: 'application/json'};
     if ((options.method || 'GET').toUpperCase() !== 'GET' && csrfToken) headers['X-CSRFToken'] = csrfToken;
-    const response = await fetch(url, {...options, credentials:'same-origin', cache:'no-store', headers});
+    const response = await fetch(url, {...options, credentials: 'same-origin', cache: 'no-store', headers});
     const data = await response.json().catch(() => ({}));
     if (!response.ok || data.ok === false) throw new Error(data.message || 'Request failed.');
     return data;
   };
+
   const setDirty = value => {
     dirty = Boolean(value);
-    if (dirtyState) dirtyState.textContent = dirty ? 'Unsaved browser changes' : 'No unsaved changes';
-    if (dirtyState) dirtyState.classList.toggle('is-dirty', dirty);
+    if (dirtyState) {
+      dirtyState.textContent = dirty ? `${dirtyKeys.size || 'Layout'} unsaved change${dirtyKeys.size === 1 ? '' : 's'}` : 'No unsaved changes';
+      dirtyState.classList.toggle('is-dirty', dirty);
+    }
   };
+  const markDirty = keys => {
+    (Array.isArray(keys) ? keys : [keys]).filter(Boolean).forEach(key => dirtyKeys.add(key));
+    setDirty(true);
+  };
+  const recomputeDirty = () => {
+    dirtyKeys.clear();
+    if (!state || !savedBaseline) { setDirty(Boolean(state)); return; }
+    const baseByKey = new Map((savedBaseline.objects || []).map(obj => [obj.key, obj]));
+    const currentByKey = new Map((state.objects || []).map(obj => [obj.key, obj]));
+    for (const [key, obj] of currentByKey) {
+      if (!baseByKey.has(key) || JSON.stringify(obj) !== JSON.stringify(baseByKey.get(key))) dirtyKeys.add(key);
+    }
+    for (const key of baseByKey.keys()) if (!currentByKey.has(key)) dirtyKeys.add(key);
+    if (Number(state.floor_width) !== Number(savedBaseline.floor_width) || Number(state.floor_depth) !== Number(savedBaseline.floor_depth)) dirtyKeys.add('FLOOR');
+    setDirty(dirtyKeys.size > 0);
+  };
+
   const updateUndoButtons = () => {
     if (els.undo) els.undo.disabled = !undoStack.length;
     if (els.redo) els.redo.disabled = !redoStack.length;
@@ -79,17 +138,25 @@
   const pushUndo = () => {
     if (!state) return;
     undoStack.push(snapshot());
-    if (undoStack.length > 40) undoStack.shift();
+    if (undoStack.length > 50) undoStack.shift();
     redoStack = [];
     updateUndoButtons();
   };
   const restoreSnapshot = next => {
     state = clone(next);
-    selectedKey = state.objects.some(o => o.key === selectedKey) ? selectedKey : null;
-    setDirty(true);
+    for (const key of [...selectedKeys]) if (!activeObject(key)) selectedKeys.delete(key);
+    if (!activeObject(primaryKey)) primaryKey = selectedKeys.values().next().value || null;
+    recomputeDirty();
     rebuildScene();
     syncAllUi();
   };
+
+  const snapNumber = (value, event = null) => {
+    if (!els.snap?.checked || event?.shiftKey) return value;
+    const step = Math.max(.05, Number(els.grid?.value || .5));
+    return Math.round(value / step) * step;
+  };
+  const snapLength = (value, event = null) => Math.max(.5, snapNumber(value, event));
 
   Promise.all([import('three'), import('three/addons/controls/OrbitControls.js')]).then(async ([Three, controls]) => {
     THREE = Three;
@@ -104,39 +171,52 @@
   function initThree(OrbitControls) {
     scene = new THREE.Scene();
     scene.background = new THREE.Color(0xe8eef5);
-    renderer = new THREE.WebGLRenderer({antialias:true, powerPreference:'high-performance'});
+    renderer = new THREE.WebGLRenderer({antialias: true, powerPreference: 'high-performance'});
     renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
     canvasHost.prepend(renderer.domElement);
-    raycaster = new THREE.Raycaster(); pointer = new THREE.Vector2(); groundPlane = new THREE.Plane(new THREE.Vector3(0,1,0), 0);
-    orthoCamera = new THREE.OrthographicCamera(-20,20,20,-20,.1,500);
-    orthoCamera.position.set(0,90,.01); orthoCamera.lookAt(0,0,0);
-    perspectiveCamera = new THREE.PerspectiveCamera(45,1,.1,500);
-    perspectiveCamera.position.set(35,35,-45);
+
+    raycaster = new THREE.Raycaster();
+    pointer = new THREE.Vector2();
+    groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+    orthoCamera = new THREE.OrthographicCamera(-20, 20, 20, -20, .1, 500);
+    orthoCamera.position.set(0, 90, .01);
+    orthoCamera.lookAt(0, 0, 0);
+    perspectiveCamera = new THREE.PerspectiveCamera(45, 1, .1, 500);
+    perspectiveCamera.position.set(35, 35, -45);
     activeCamera = orthoCamera;
+
     orbit = new OrbitControls(perspectiveCamera, renderer.domElement);
-    orbit.enableDamping = true; orbit.enabled = false; orbit.maxPolarAngle = Math.PI/2-.03;
-    scene.add(new THREE.HemisphereLight(0xffffff,0x8795a8,1.45));
-    const key = new THREE.DirectionalLight(0xffffff,2.0); key.position.set(-30,45,-28); scene.add(key);
-    scene.add(new THREE.AmbientLight(0xffffff,.35));
-    selectionBox = new THREE.BoxHelper(undefined, 0x335cff); selectionBox.visible=false; scene.add(selectionBox);
-    new ResizeObserver(resize).observe(canvasHost); resize();
+    orbit.enableDamping = true;
+    orbit.enabled = false;
+    orbit.maxPolarAngle = Math.PI / 2 - .03;
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x8795a8, 1.45));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 2.0);
+    keyLight.position.set(-30, 45, -28);
+    scene.add(keyLight);
+    scene.add(new THREE.AmbientLight(0xffffff, .35));
+
+    new ResizeObserver(resize).observe(canvasHost);
+    resize();
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
-    renderer.domElement.addEventListener('pointerleave', onPointerUp);
+    renderer.domElement.addEventListener('pointercancel', onPointerUp);
     renderer.domElement.addEventListener('wheel', event => {
       if (editMode !== 'top') return;
       event.preventDefault();
       const scale = event.deltaY > 0 ? 1.12 : .89;
       orthoCamera.zoom = Math.max(.35, Math.min(5, orthoCamera.zoom / scale));
       orthoCamera.updateProjectionMatrix();
-    }, {passive:false});
+    }, {passive: false});
+    document.addEventListener('keydown', onKeyDown);
   }
 
-  async function loadState(which='working') {
+  async function loadState(which = 'working') {
     showMessage('');
     const url = which === 'published' ? withQuery(urls.state, 'source=published') : urls.state;
     const data = await api(url);
@@ -144,35 +224,54 @@
     source = data.source || 'DEFAULT';
     state = clone(data.layout);
     state.objects = Array.isArray(state.objects) ? state.objects : [];
-    selectedKey = null; undoStack=[]; redoStack=[]; setDirty(false); updateUndoButtons();
+    savedBaseline = clone(state);
+    clearSelection(false);
+    dirtyKeys.clear();
+    undoStack = [];
+    redoStack = [];
+    setDirty(false);
+    updateUndoButtons();
     if (sourcePill) sourcePill.textContent = source === 'DRAFT' ? 'Saved Draft' : (source === 'PUBLISHED' ? `Published v${state.version_no}` : 'Unsaved Default Layout');
     if (versionText) versionText.textContent = data.published_version ? `Published Version ${data.published_version}` : 'Published layout not yet saved';
-    rebuildScene(); syncAllUi(); fitTop();
-    if (loading) loading.style.display='none';
+    rebuildScene();
+    syncAllUi();
+    fitTop();
+    if (loading) loading.style.display = 'none';
   }
 
   function resize() {
     if (!renderer) return;
-    const w=Math.max(1,canvasHost.clientWidth), h=Math.max(1,canvasHost.clientHeight);
-    renderer.setSize(w,h,false);
-    perspectiveCamera.aspect=w/h; perspectiveCamera.updateProjectionMatrix();
-    const half=24; orthoCamera.left=-half*(w/h); orthoCamera.right=half*(w/h); orthoCamera.top=half; orthoCamera.bottom=-half; orthoCamera.updateProjectionMatrix();
+    const w = Math.max(1, canvasHost.clientWidth), h = Math.max(1, canvasHost.clientHeight);
+    renderer.setSize(w, h, false);
+    perspectiveCamera.aspect = w / h;
+    perspectiveCamera.updateProjectionMatrix();
+    const half = 24;
+    orthoCamera.left = -half * (w / h);
+    orthoCamera.right = half * (w / h);
+    orthoCamera.top = half;
+    orthoCamera.bottom = -half;
+    orthoCamera.updateProjectionMatrix();
   }
 
   const materials = () => ({
-    rackBlue:new THREE.MeshStandardMaterial({color:0x24518f,roughness:.52,metalness:.22}), rackOrange:new THREE.MeshStandardMaterial({color:0xe77e22,roughness:.48}), shelf:new THREE.MeshStandardMaterial({color:0xbfc9d3,roughness:.7}),
-    wall:new THREE.MeshStandardMaterial({color:0xdde6ef,roughness:.8,transparent:true,opacity:.72}), door:new THREE.MeshStandardMaterial({color:0x6684a8,roughness:.62}), loading:new THREE.MeshStandardMaterial({color:0x566679,roughness:.7}), column:new THREE.MeshStandardMaterial({color:0x7b8796,roughness:.72}), office:new THREE.MeshStandardMaterial({color:0xa8c4dd,roughness:.68,transparent:true,opacity:.76}), zone:new THREE.MeshBasicMaterial({color:0x6b8dd6,transparent:true,opacity:.16,side:THREE.DoubleSide}), label:new THREE.MeshBasicMaterial({color:0x3155d6}),
+    rackBlue: new THREE.MeshStandardMaterial({color: 0x24518f, roughness: .52, metalness: .22}),
+    rackOrange: new THREE.MeshStandardMaterial({color: 0xe77e22, roughness: .48}),
+    shelf: new THREE.MeshStandardMaterial({color: 0xbfc9d3, roughness: .7}),
+    wall: new THREE.MeshStandardMaterial({color: 0xdde6ef, roughness: .8, transparent: true, opacity: .72}),
+    door: new THREE.MeshStandardMaterial({color: 0x6684a8, roughness: .62}),
+    loading: new THREE.MeshStandardMaterial({color: 0x566679, roughness: .7}),
+    column: new THREE.MeshStandardMaterial({color: 0x7b8796, roughness: .72}),
+    office: new THREE.MeshStandardMaterial({color: 0xa8c4dd, roughness: .68, transparent: true, opacity: .76}),
+    zone: new THREE.MeshBasicMaterial({color: 0x6b8dd6, transparent: true, opacity: .16, side: THREE.DoubleSide}),
   });
 
-  function disposeDesignerObject(rootObject) {
+  function disposeObject(rootObject) {
     if (!rootObject) return;
     rootObject.traverse?.(node => {
-      if (node.geometry?.dispose) node.geometry.dispose();
+      node.geometry?.dispose?.();
       const disposeMaterial = material => {
         if (!material) return;
-        for (const value of Object.values(material)) {
-          if (value?.isTexture && value.dispose) value.dispose();
-        }
+        for (const value of Object.values(material)) if (value?.isTexture) value.dispose?.();
         material.dispose?.();
       };
       if (Array.isArray(node.material)) node.material.forEach(disposeMaterial);
@@ -182,117 +281,591 @@
 
   function clearObjectMeshes() {
     [...scene.children].forEach(child => {
-      if (!child.userData?.designerGenerated) return;
+      if (!child.userData?.designerObject) return;
       scene.remove(child);
-      disposeDesignerObject(child);
+      disposeObject(child);
     });
-    meshByKey.clear(); pickables=[];
+    meshByKey.clear();
+    pickables = [];
+  }
+
+  function clearSelectionVisuals() {
+    selectionHelpers.forEach(helper => { scene.remove(helper); helper.geometry?.dispose?.(); helper.material?.dispose?.(); });
+    selectionHelpers.clear();
+    if (groupHelper) { scene.remove(groupHelper); groupHelper.geometry?.dispose?.(); groupHelper.material?.dispose?.(); groupHelper = null; }
+    groupBox = null;
+    handlePickables.forEach(handle => { scene.remove(handle); disposeObject(handle); });
+    handlePickables = [];
   }
 
   function rebuildScene() {
     if (!state || !THREE) return;
     clearObjectMeshes();
+    clearSelectionVisuals();
     const m = materials();
-    const fw=Math.max(8,Number(state.floor_width||40)), fd=Math.max(8,Number(state.floor_depth||70));
-    floorMesh=new THREE.Mesh(new THREE.PlaneGeometry(fw,fd),new THREE.MeshStandardMaterial({color:0xdce4ea,roughness:.78})); floorMesh.rotation.x=-Math.PI/2; floorMesh.position.y=-.03; floorMesh.userData.designerGenerated=true; scene.add(floorMesh);
-    gridHelper=new THREE.GridHelper(Math.max(fw,fd),Math.min(100,Math.max(12,Math.round(Math.max(fw,fd)/(Number(els.grid?.value||.5)*2)))),0x9aa9b8,0xc4cdd7); gridHelper.scale.set(fw/Math.max(fw,fd),1,fd/Math.max(fw,fd)); gridHelper.position.y=.01; gridHelper.userData.designerGenerated=true; scene.add(gridHelper);
-    for (const obj of state.objects) if (obj.active !== false) createObjectMesh(obj,m);
-    refreshSelection();
+    const fw = Math.max(8, Number(state.floor_width || 40)), fd = Math.max(8, Number(state.floor_depth || 70));
+    floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(fw, fd), new THREE.MeshStandardMaterial({color: 0xdce4ea, roughness: .78}));
+    floorMesh.rotation.x = -Math.PI / 2;
+    floorMesh.position.y = -.03;
+    floorMesh.userData.designerObject = true;
+    scene.add(floorMesh);
+    gridHelper = new THREE.GridHelper(Math.max(fw, fd), Math.min(120, Math.max(12, Math.round(Math.max(fw, fd) / (Number(els.grid?.value || .5) * 2)))), 0x9aa9b8, 0xc4cdd7);
+    gridHelper.scale.set(fw / Math.max(fw, fd), 1, fd / Math.max(fw, fd));
+    gridHelper.position.y = .01;
+    gridHelper.userData.designerObject = true;
+    scene.add(gridHelper);
+    for (const obj of state.objects) if (obj.active !== false) createObjectMesh(obj, m);
+    refreshSelectionVisuals();
     updateObjectCount();
   }
 
-  function createObjectMesh(obj,m) {
+  function createObjectMesh(obj, m) {
     let mesh;
-    if (obj.type==='RACK') mesh=createRackMesh(obj,m);
-    else if (obj.type==='ZONE') { mesh=new THREE.Mesh(new THREE.PlaneGeometry(obj.width,obj.depth),m.zone.clone()); mesh.rotation.x=-Math.PI/2; mesh.position.y=.025; }
-    else if (obj.type==='COLUMN') mesh=new THREE.Mesh(new THREE.BoxGeometry(obj.width,obj.height,obj.depth),m.column);
-    else if (obj.type==='OFFICE') mesh=createOfficeMesh(obj,m);
-    else { const mat=obj.type==='WALL'?m.wall:(obj.type==='LOADING_DOOR'?m.loading:m.door); mesh=new THREE.Mesh(new THREE.BoxGeometry(obj.width,obj.height,obj.depth),mat); }
+    if (obj.type === 'RACK') mesh = createRackMesh(obj, m);
+    else if (obj.type === 'ZONE') {
+      mesh = new THREE.Mesh(new THREE.PlaneGeometry(obj.width, obj.depth), m.zone.clone());
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.y = .025;
+    } else if (obj.type === 'COLUMN') mesh = new THREE.Mesh(new THREE.BoxGeometry(obj.width, obj.height, obj.depth), m.column);
+    else if (obj.type === 'OFFICE') mesh = createOfficeMesh(obj, m);
+    else {
+      const mat = obj.type === 'WALL' ? m.wall : (obj.type === 'LOADING_DOOR' ? m.loading : m.door);
+      mesh = new THREE.Mesh(new THREE.BoxGeometry(obj.width, obj.height, obj.depth), mat);
+    }
     if (!mesh) return;
-    mesh.position.x=Number(obj.x||0); mesh.position.z=Number(obj.z||0);
-    if (obj.type!=='ZONE') mesh.position.y=Number(obj.y ?? obj.height/2 ?? 0);
-    mesh.rotation.y=THREE.MathUtils.degToRad(Number(obj.rotation_y||0));
-    mesh.userData={...(mesh.userData||{}),designerGenerated:true,objectKey:obj.key,objectType:obj.type};
-    scene.add(mesh); meshByKey.set(obj.key,mesh); pickables.push(mesh);
+    mesh.position.x = Number(obj.x || 0);
+    mesh.position.z = Number(obj.z || 0);
+    if (obj.type !== 'ZONE') mesh.position.y = Number(obj.y ?? obj.height / 2 ?? 0);
+    mesh.rotation.y = THREE.MathUtils.degToRad(Number(obj.rotation_y || 0));
+    mesh.userData = {...(mesh.userData || {}), designerObject: true, objectKey: obj.key, objectType: obj.type};
+    scene.add(mesh);
+    meshByKey.set(obj.key, mesh);
+    pickables.push(mesh);
   }
 
-  function createRackMesh(obj,m) {
-    const group=new THREE.Group();
-    const w=Math.max(.8,Number(obj.width||1.75)), d=Math.max(1.2,Number(obj.depth||4.15)), h=Math.max(2,Number(obj.height||7.5));
-    const postGeo=new THREE.BoxGeometry(.15,h,.15), beamGeo=new THREE.BoxGeometry(w,.14,.14), depthBeam=new THREE.BoxGeometry(.12,.14,d), shelfGeo=new THREE.BoxGeometry(Math.max(.45,w-.18),.07,Math.max(.8,d-.18));
-    [[-w/2,-d/2],[-w/2,d/2],[w/2,-d/2],[w/2,d/2]].forEach(([x,z])=>{const p=new THREE.Mesh(postGeo,m.rackBlue);p.position.set(x,h/2,z);group.add(p);});
-    const levels=(geometry?.levels_by_rack?.[obj.key.replace(/^RACK:/,'')]||[]); const count=Math.max(1,levels.length);
-    levels.forEach((_level,index)=>{const y=(index+1)*(h/(count+.8));const shelf=new THREE.Mesh(shelfGeo,m.shelf);shelf.position.y=y;group.add(shelf);[-d/2,d/2].forEach(z=>{const b=new THREE.Mesh(beamGeo,m.rackOrange);b.position.set(0,y,z);group.add(b);});[-w/2,w/2].forEach(x=>{const b=new THREE.Mesh(depthBeam,m.rackOrange);b.position.set(x,y,0);group.add(b);});});
-    group.userData={designerGenerated:true,objectKey:obj.key,objectType:'RACK'}; return group;
+  function createRackMesh(obj, m) {
+    const group = new THREE.Group();
+    const w = Math.max(.8, Number(obj.width || 1.75)), d = Math.max(.5, Number(obj.depth || 4.15)), h = Math.max(2, Number(obj.height || 7.5));
+    const postGeo = new THREE.BoxGeometry(.15, h, .15), beamGeo = new THREE.BoxGeometry(w, .14, .14), depthBeam = new THREE.BoxGeometry(.12, .14, d), shelfGeo = new THREE.BoxGeometry(Math.max(.45, w - .18), .07, Math.max(.45, d - .18));
+    [[-w / 2, -d / 2], [-w / 2, d / 2], [w / 2, -d / 2], [w / 2, d / 2]].forEach(([x, z]) => { const p = new THREE.Mesh(postGeo, m.rackBlue); p.position.set(x, h / 2, z); group.add(p); });
+    const levels = geometry?.levels_by_rack?.[obj.key.replace(/^RACK:/, '')] || [];
+    const count = Math.max(1, levels.length);
+    const renderedLevels = levels.length ? levels : ['L1'];
+    renderedLevels.forEach((_level, index) => {
+      const y = (index + 1) * (h / (count + .8));
+      const shelf = new THREE.Mesh(shelfGeo, m.shelf); shelf.position.y = y; group.add(shelf);
+      [-d / 2, d / 2].forEach(z => { const b = new THREE.Mesh(beamGeo, m.rackOrange); b.position.set(0, y, z); group.add(b); });
+      [-w / 2, w / 2].forEach(x => { const b = new THREE.Mesh(depthBeam, m.rackOrange); b.position.set(x, y, 0); group.add(b); });
+    });
+    group.userData = {designerObject: true, objectKey: obj.key, objectType: 'RACK'};
+    return group;
   }
 
-  function createOfficeMesh(obj,m) {
-    const group=new THREE.Group(), w=obj.width,d=obj.depth,h=obj.height;
-    const box=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m.office);box.position.y=0;group.add(box);
-    const side=String(obj.settings?.door_side||'Front').toLowerCase(); const doorMat=m.door;
-    const door=new THREE.Mesh(new THREE.BoxGeometry(Math.min(1.2,w*.3),Math.min(2.2,h*.65),.08),doorMat);
-    door.position.y=-h*.18;
-    if(side==='front'){door.position.z=-d/2-.05;} else if(side==='back'){door.position.z=d/2+.05;} else if(side==='left'){door.rotation.y=Math.PI/2;door.position.x=-w/2-.05;} else {door.rotation.y=Math.PI/2;door.position.x=w/2+.05;}
-    group.add(door); return group;
+  function createOfficeMesh(obj, m) {
+    const group = new THREE.Group(), w = obj.width, d = obj.depth, h = obj.height;
+    const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m.office); group.add(box);
+    const side = String(obj.settings?.door_side || 'Front').toLowerCase();
+    const door = new THREE.Mesh(new THREE.BoxGeometry(Math.min(1.2, w * .3), Math.min(2.2, h * .65), .08), m.door);
+    door.position.y = -h * .18;
+    if (side === 'front') door.position.z = -d / 2 - .05;
+    else if (side === 'back') door.position.z = d / 2 + .05;
+    else if (side === 'left') { door.rotation.y = Math.PI / 2; door.position.x = -w / 2 - .05; }
+    else { door.rotation.y = Math.PI / 2; door.position.x = w / 2 + .05; }
+    group.add(door);
+    return group;
   }
 
-  function refreshObjectMesh(obj) { rebuildScene(); selectObject(obj.key); }
-  function selectedObject() { return state?.objects?.find(o=>o.key===selectedKey)||null; }
-  function selectObject(key) { selectedKey=key; refreshSelection(); syncProperties(); }
-  function refreshSelection() {
-    const mesh=selectedKey?meshByKey.get(selectedKey):null;
-    if(mesh){selectionBox.setFromObject(mesh);selectionBox.visible=true;} else selectionBox.visible=false;
+  function primaryDimension(obj) {
+    if (obj?.type === 'RACK') {
+      if (obj.settings?.generic_warehouse_layout) return 'width';
+      if (String(obj.settings?.layout_profile || '').startsWith('mw-sketch-')) return 'depth';
+    }
+    return Number(obj?.width || 1) >= Number(obj?.depth || 1) ? 'width' : 'depth';
+  }
+  function objectLength(obj) { return Number(obj?.[primaryDimension(obj)] || 1); }
+  function lengthAxis(obj) {
+    const angle = THREE.MathUtils.degToRad(Number(obj.rotation_y || 0));
+    return primaryDimension(obj) === 'width'
+      ? new THREE.Vector3(Math.cos(angle), 0, -Math.sin(angle)).normalize()
+      : new THREE.Vector3(Math.sin(angle), 0, Math.cos(angle)).normalize();
   }
 
-  function pointerFromEvent(event) { const r=renderer.domElement.getBoundingClientRect();pointer.x=((event.clientX-r.left)/r.width)*2-1;pointer.y=-((event.clientY-r.top)/r.height)*2+1; }
-  function hitObject(event) { pointerFromEvent(event);raycaster.setFromCamera(pointer,activeCamera);return raycaster.intersectObjects(pickables,true).map(h=>{let n=h.object;while(n&&!n.userData?.objectKey)n=n.parent;return n;}).find(Boolean)||null; }
-  function groundHit(event) { pointerFromEvent(event);raycaster.setFromCamera(pointer,activeCamera);const out=new THREE.Vector3();return raycaster.ray.intersectPlane(groundPlane,out)?out:null; }
+  function setObjectLength(obj, value) { obj[primaryDimension(obj)] = Math.max(.5, Number(value || .5)); }
+  function markRackDesignerOverride(obj) { if (obj?.type === 'RACK') obj.settings = {...(obj.settings || {}), designer_geometry_override: true}; }
+
+  function setSelection(keys, primary = null) {
+    selectedKeys.clear();
+    (keys || []).forEach(key => { if (activeObject(key)) selectedKeys.add(key); });
+    primaryKey = primary && selectedKeys.has(primary) ? primary : (selectedKeys.values().next().value || null);
+    refreshSelectionVisuals();
+    syncSelectionUi();
+  }
+  function clearSelection(updateUi = true) {
+    selectedKeys.clear();
+    primaryKey = null;
+    clearSelectionVisuals();
+    if (updateUi) syncSelectionUi();
+  }
+  function toggleRackSelection(key) {
+    const obj = activeObject(key);
+    if (!obj || obj.type !== 'RACK') { setSelection(key ? [key] : [], key); return; }
+    if (selectedKeys.has(key)) selectedKeys.delete(key); else selectedKeys.add(key);
+    primaryKey = selectedKeys.has(key) ? key : (selectedKeys.values().next().value || null);
+    refreshSelectionVisuals();
+    syncSelectionUi();
+  }
+
+  function refreshSelectionVisuals() {
+    if (!scene || !THREE) return;
+    clearSelectionVisuals();
+    const selected = selectedObjects();
+    selected.forEach(obj => {
+      const mesh = meshByKey.get(obj.key);
+      if (!mesh) return;
+      const helper = new THREE.BoxHelper(mesh, obj.key === primaryKey ? 0x2448c8 : 0x5574de);
+      helper.userData.designerUi = true;
+      scene.add(helper);
+      selectionHelpers.set(obj.key, helper);
+    });
+    if (!selected.length || editMode !== 'top') return;
+    if (selected.length > 1 && selected.every(obj => obj.type === 'RACK')) {
+      groupBox = selectionWorldBox();
+      groupHelper = new THREE.Box3Helper(groupBox, 0x2448c8);
+      groupHelper.userData.designerUi = true;
+      scene.add(groupHelper);
+      addGroupResizeHandle();
+    } else if (selected.length === 1 && (selected[0].type === 'RACK' || selected[0].type === 'WALL')) {
+      addSingleResizeHandles(selected[0]);
+    }
+  }
+
+  function selectionWorldBox() {
+    const box = new THREE.Box3();
+    selectedObjects().forEach(obj => { const mesh = meshByKey.get(obj.key); if (mesh) box.expandByObject(mesh); });
+    return box;
+  }
+
+  function createHandle(position, data) {
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(.62, .28, .62), new THREE.MeshStandardMaterial({color: 0x2448c8, roughness: .4, metalness: .05}));
+    handle.position.copy(position);
+    handle.position.y = .24;
+    handle.userData = {designerUi: true, ...data};
+    scene.add(handle);
+    handlePickables.push(handle);
+    return handle;
+  }
+
+  function addSingleResizeHandles(obj) {
+    const axis = lengthAxis(obj), half = objectLength(obj) / 2;
+    const center = new THREE.Vector3(Number(obj.x || 0), .24, Number(obj.z || 0));
+    createHandle(center.clone().add(axis.clone().multiplyScalar(-half)), {handleType: 'resize-single', objectKey: obj.key, sign: -1});
+    createHandle(center.clone().add(axis.clone().multiplyScalar(half)), {handleType: 'resize-single', objectKey: obj.key, sign: 1});
+  }
+
+  function addGroupResizeHandle() {
+    if (!groupBox || groupBox.isEmpty()) return;
+    createHandle(new THREE.Vector3(groupBox.max.x + .55, .24, (groupBox.min.z + groupBox.max.z) / 2), {handleType: 'resize-group'});
+  }
+
+  function updateSelectionGeometry() {
+    selectionHelpers.forEach((helper, key) => { const mesh = meshByKey.get(key); if (mesh) helper.setFromObject(mesh); });
+    if (groupHelper && groupBox) {
+      const next = selectionWorldBox();
+      groupBox.copy(next);
+      groupHelper.box.copy(next);
+    }
+    if (!handlePickables.length) return;
+    const selected = selectedObjects();
+    if (selected.length === 1 && handlePickables.length === 2) {
+      const obj = selected[0], axis = lengthAxis(obj), half = objectLength(obj) / 2;
+      const center = new THREE.Vector3(Number(obj.x || 0), .24, Number(obj.z || 0));
+      handlePickables[0].position.copy(center.clone().add(axis.clone().multiplyScalar(-half)));
+      handlePickables[1].position.copy(center.clone().add(axis.clone().multiplyScalar(half)));
+      handlePickables.forEach(h => h.position.y = .24);
+    } else if (selected.length > 1 && handlePickables.length === 1) {
+      const box = selectionWorldBox();
+      handlePickables[0].position.set(box.max.x + .55, .24, (box.min.z + box.max.z) / 2);
+    }
+  }
+
+  function pointerFromEvent(event) {
+    const r = renderer.domElement.getBoundingClientRect();
+    pointer.x = ((event.clientX - r.left) / r.width) * 2 - 1;
+    pointer.y = -((event.clientY - r.top) / r.height) * 2 + 1;
+  }
+  function hitHandle(event) {
+    if (!handlePickables.length) return null;
+    pointerFromEvent(event); raycaster.setFromCamera(pointer, activeCamera);
+    return raycaster.intersectObjects(handlePickables, false)[0]?.object || null;
+  }
+  function hitObject(event) {
+    pointerFromEvent(event); raycaster.setFromCamera(pointer, activeCamera);
+    return raycaster.intersectObjects(pickables, true).map(hit => { let node = hit.object; while (node && !node.userData?.objectKey) node = node.parent; return node; }).find(Boolean) || null;
+  }
+  function groundHit(event) {
+    pointerFromEvent(event); raycaster.setFromCamera(pointer, activeCamera);
+    const out = new THREE.Vector3();
+    return raycaster.ray.intersectPlane(groundPlane, out) ? out : null;
+  }
+
+  function beginMove(event, key) {
+    const p = groundHit(event); if (!p) return;
+    pushUndo();
+    const keys = selectedKeys.has(key) ? [...selectedKeys] : [key];
+    const base = new Map(keys.map(k => { const obj = activeObject(k); return [k, {x: Number(obj.x || 0), z: Number(obj.z || 0)}]; }));
+    interaction = {kind: 'move', startPoint: p.clone(), keys, base, moved: false, before: undoStack[undoStack.length - 1]};
+    renderer.domElement.classList.add('is-dragging');
+  }
+
+  function beginSingleResize(event, handle) {
+    const obj = activeObject(handle.userData.objectKey), p = groundHit(event); if (!obj || !p) return;
+    pushUndo();
+    const axis = lengthAxis(obj), sign = Number(handle.userData.sign || 1), length = objectLength(obj);
+    const center = new THREE.Vector3(Number(obj.x || 0), 0, Number(obj.z || 0));
+    const fixed = center.clone().add(axis.clone().multiplyScalar(-sign * length / 2));
+    interaction = {kind: 'resize-single', key: obj.key, dim: primaryDimension(obj), axis, sign, fixed, baseLength: length, moved: false, before: undoStack[undoStack.length - 1]};
+    renderer.domElement.classList.add('is-dragging');
+  }
+
+  function beginGroupResize(event) {
+    const p = groundHit(event); if (!p) return;
+    const racks = selectedRacks(); if (racks.length < 2) return;
+    pushUndo();
+    interaction = {
+      kind: 'resize-group', startPoint: p.clone(), moved: false, before: undoStack[undoStack.length - 1],
+      rows: racks.map(obj => ({key: obj.key, dim: primaryDimension(obj), length: objectLength(obj)})),
+    };
+    renderer.domElement.classList.add('is-dragging');
+  }
+
+  function beginMarquee(event) {
+    const r = renderer.domElement.getBoundingClientRect();
+    const x = event.clientX - r.left, y = event.clientY - r.top;
+    interaction = {kind: 'marquee', startX: x, startY: y, x, y, moved: false, additive: event.ctrlKey || event.metaKey};
+    marqueeEl.hidden = true;
+  }
+
   function onPointerDown(event) {
-    if (editMode!=='top') return;
-    const hit=hitObject(event); if(!hit){selectObject(null);return;}
-    selectObject(hit.userData.objectKey); const obj=selectedObject(); if(!obj)return;
-    const p=groundHit(event); if(!p)return;
-    pushUndo(); drag={key:obj.key,offsetX:obj.x-p.x,offsetZ:obj.z-p.z,moved:false}; renderer.domElement.classList.add('is-dragging');
+    if (editMode !== 'top' || event.button !== 0) return;
+    renderer.domElement.setPointerCapture?.(event.pointerId);
+    const handle = hitHandle(event);
+    if (handle) {
+      if (handle.userData.handleType === 'resize-group') beginGroupResize(event);
+      else beginSingleResize(event, handle);
+      return;
+    }
+    const hit = hitObject(event);
+    if (!hit) { beginMarquee(event); return; }
+    const key = hit.userData.objectKey, obj = activeObject(key); if (!obj) return;
+    if ((event.ctrlKey || event.metaKey) && obj.type === 'RACK') { toggleRackSelection(key); return; }
+    if (!selectedKeys.has(key)) setSelection([key], key); else { primaryKey = key; syncSelectionUi(); }
+    beginMove(event, key);
   }
+
   function onPointerMove(event) {
-    if(!drag||editMode!=='top')return; const obj=state.objects.find(o=>o.key===drag.key);const p=groundHit(event);if(!obj||!p)return;
-    obj.x=snapValue(p.x+drag.offsetX);obj.z=snapValue(p.z+drag.offsetZ);drag.moved=true;const mesh=meshByKey.get(obj.key);if(mesh){mesh.position.x=obj.x;mesh.position.z=obj.z;selectionBox.setFromObject(mesh);}setDirty(true);syncProperties(false);
+    if (!interaction || editMode !== 'top') return;
+    if (interaction.kind === 'marquee') {
+      const r = renderer.domElement.getBoundingClientRect();
+      interaction.x = Math.max(0, Math.min(r.width, event.clientX - r.left));
+      interaction.y = Math.max(0, Math.min(r.height, event.clientY - r.top));
+      if (Math.hypot(interaction.x - interaction.startX, interaction.y - interaction.startY) > 5) interaction.moved = true;
+      if (interaction.moved) drawMarquee(interaction);
+      return;
+    }
+    const p = groundHit(event); if (!p) return;
+    if (interaction.kind === 'move') {
+      let dx = p.x - interaction.startPoint.x, dz = p.z - interaction.startPoint.z;
+      if (els.snap?.checked && !event.shiftKey) { const step = Math.max(.05, Number(els.grid?.value || .5)); dx = Math.round(dx / step) * step; dz = Math.round(dz / step) * step; }
+      for (const key of interaction.keys) {
+        const obj = activeObject(key), base = interaction.base.get(key); if (!obj || !base) continue;
+        obj.x = base.x + dx; obj.z = base.z + dz; markRackDesignerOverride(obj);
+        const mesh = meshByKey.get(key); if (mesh) { mesh.position.x = obj.x; mesh.position.z = obj.z; }
+      }
+      interaction.moved = interaction.moved || Math.abs(dx) > .001 || Math.abs(dz) > .001;
+      if (interaction.moved) { markDirty(interaction.keys); updateSelectionGeometry(); }
+    } else if (interaction.kind === 'resize-single') {
+      const obj = activeObject(interaction.key); if (!obj) return;
+      const signed = p.clone().sub(interaction.fixed).dot(interaction.axis) * interaction.sign;
+      const nextLength = snapLength(signed, event);
+      const center = interaction.fixed.clone().add(interaction.axis.clone().multiplyScalar(interaction.sign * nextLength / 2));
+      obj.x = center.x; obj.z = center.z; obj[interaction.dim] = nextLength; markRackDesignerOverride(obj);
+      applyLiveLengthScale(obj, interaction.dim, interaction.baseLength, nextLength);
+      const mesh = meshByKey.get(obj.key); if (mesh) { mesh.position.x = obj.x; mesh.position.z = obj.z; }
+      interaction.moved = true; markDirty(obj.key); updateSelectionGeometry();
+    } else if (interaction.kind === 'resize-group') {
+      let delta = p.x - interaction.startPoint.x;
+      if (els.snap?.checked && !event.shiftKey) { const step = Math.max(.05, Number(els.grid?.value || .5)); delta = Math.round(delta / step) * step; }
+      interaction.rows.forEach(row => {
+        const obj = activeObject(row.key); if (!obj) return;
+        const nextLength = Math.max(.5, row.length + delta);
+        obj[row.dim] = nextLength; markRackDesignerOverride(obj);
+        applyLiveLengthScale(obj, row.dim, row.length, nextLength);
+      });
+      interaction.moved = Math.abs(delta) > .001;
+      if (interaction.moved) { markDirty(interaction.rows.map(row => row.key)); updateSelectionGeometry(); }
+    }
   }
-  function onPointerUp(){if(!drag)return; if(!drag.moved){undoStack.pop();updateUndoButtons();}drag=null;renderer?.domElement.classList.remove('is-dragging');}
+
+  function onPointerUp(event) {
+    if (event?.pointerId != null && renderer?.domElement?.hasPointerCapture?.(event.pointerId)) renderer.domElement.releasePointerCapture(event.pointerId);
+    if (!interaction) return;
+    const done = interaction;
+    interaction = null;
+    renderer?.domElement.classList.remove('is-dragging');
+    if (done.kind === 'marquee') {
+      marqueeEl.hidden = true;
+      if (!done.moved) { if (!done.additive) clearSelection(); return; }
+      const keys = racksInScreenRect(done);
+      if (done.additive) keys.forEach(key => selectedKeys.add(key)); else setSelection(keys, keys[0] || null);
+      if (done.additive) { primaryKey = keys[keys.length - 1] || primaryKey; refreshSelectionVisuals(); syncSelectionUi(); }
+      return;
+    }
+    if (!done.moved) { undoStack.pop(); updateUndoButtons(); }
+    else {
+      if (done.kind.startsWith('resize')) rebuildScene();
+      refreshSelectionVisuals(); syncSelectionUi();
+    }
+  }
+
+  function cancelInteraction() {
+    if (!interaction) return;
+    const current = interaction;
+    interaction = null;
+    renderer?.domElement.classList.remove('is-dragging');
+    marqueeEl.hidden = true;
+    if (current.before) { state = clone(current.before); undoStack.pop(); updateUndoButtons(); rebuildScene(); }
+  }
+
+  function drawMarquee(row) {
+    const left = Math.min(row.startX, row.x), top = Math.min(row.startY, row.y), width = Math.abs(row.x - row.startX), height = Math.abs(row.y - row.startY);
+    marqueeEl.hidden = false;
+    Object.assign(marqueeEl.style, {left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px`});
+  }
+
+  function racksInScreenRect(row) {
+    const rect = {left: Math.min(row.startX, row.x), right: Math.max(row.startX, row.x), top: Math.min(row.startY, row.y), bottom: Math.max(row.startY, row.y)};
+    return state.objects.filter(obj => obj.type === 'RACK' && obj.active !== false).filter(obj => {
+      const mesh = meshByKey.get(obj.key); if (!mesh) return false;
+      const r = projectedRect(mesh);
+      return r && !(r.right < rect.left || r.left > rect.right || r.bottom < rect.top || r.top > rect.bottom);
+    }).map(obj => obj.key);
+  }
+
+  function projectedRect(mesh) {
+    const box = new THREE.Box3().setFromObject(mesh); if (box.isEmpty()) return null;
+    const r = renderer.domElement.getBoundingClientRect();
+    const xs = [], ys = [];
+    for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
+      const v = new THREE.Vector3(x, y, z).project(activeCamera);
+      xs.push((v.x + 1) * .5 * r.width); ys.push((1 - v.y) * .5 * r.height);
+    }
+    return {left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys)};
+  }
+
+  function applyLiveLengthScale(obj, dim, baseLength, nextLength) {
+    const mesh = meshByKey.get(obj.key); if (!mesh || !baseLength) return;
+    const ratio = nextLength / baseLength;
+    if (dim === 'width') mesh.scale.x = ratio; else mesh.scale.z = ratio;
+  }
+
+  function onKeyDown(event) {
+    if (event.key !== 'Escape') return;
+    if (interaction) cancelInteraction();
+    clearSelection();
+  }
 
   function fitTop() {
-    if(!state||!orthoCamera)return; const w=Math.max(10,Number(state.floor_width||40)),d=Math.max(10,Number(state.floor_depth||70)); const aspect=Math.max(.3,canvasHost.clientWidth/Math.max(1,canvasHost.clientHeight)); const half=Math.max(d/2+4,(w/2+4)/aspect);orthoCamera.left=-half*aspect;orthoCamera.right=half*aspect;orthoCamera.top=half;orthoCamera.bottom=-half;orthoCamera.zoom=1;orthoCamera.position.set(0,Math.max(80,half*3),.01);orthoCamera.lookAt(0,0,0);orthoCamera.updateProjectionMatrix();
+    if (!state || !orthoCamera) return;
+    const w = Math.max(10, Number(state.floor_width || 40)), d = Math.max(10, Number(state.floor_depth || 70));
+    const aspect = Math.max(.3, canvasHost.clientWidth / Math.max(1, canvasHost.clientHeight));
+    const half = Math.max(d / 2 + 4, (w / 2 + 4) / aspect);
+    orthoCamera.left = -half * aspect; orthoCamera.right = half * aspect; orthoCamera.top = half; orthoCamera.bottom = -half; orthoCamera.zoom = 1;
+    orthoCamera.position.set(0, Math.max(80, half * 3), .01); orthoCamera.lookAt(0, 0, 0); orthoCamera.updateProjectionMatrix();
   }
   function fitPreview() {
-    const box=new THREE.Box3(); pickables.forEach(m=>box.expandByObject(m)); if(box.isEmpty())return;const c=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3());const dist=Math.max(size.x,size.z,size.y*2)*1.35+8;perspectiveCamera.position.copy(c).add(new THREE.Vector3(dist*.72,dist*.62,-dist*.8));orbit.target.copy(c);orbit.update();
+    const box = new THREE.Box3(); pickables.forEach(mesh => box.expandByObject(mesh)); if (box.isEmpty()) return;
+    const center = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+    const dist = Math.max(size.x, size.z, size.y * 2) * 1.35 + 8;
+    perspectiveCamera.position.copy(center).add(new THREE.Vector3(dist * .72, dist * .62, -dist * .8)); orbit.target.copy(center); orbit.update();
   }
-  function setView(mode) { editMode=mode; if(mode==='top'){activeCamera=orthoCamera;orbit.enabled=false;fitTop();els.badge.textContent='TOP EDIT';}else{activeCamera=perspectiveCamera;orbit.enabled=true;fitPreview();els.badge.textContent='3D PREVIEW';}els.top?.classList.toggle('is-active',mode==='top');els.previewView?.classList.toggle('is-active',mode==='preview'); }
+  function setView(mode) {
+    editMode = mode;
+    if (mode === 'top') { activeCamera = orthoCamera; orbit.enabled = false; fitTop(); els.badge.textContent = 'TOP EDIT'; }
+    else { activeCamera = perspectiveCamera; orbit.enabled = true; fitPreview(); els.badge.textContent = '3D PREVIEW'; }
+    els.top?.classList.toggle('is-active', mode === 'top'); els.previewView?.classList.toggle('is-active', mode === 'preview');
+    clearSelectionVisuals(); if (mode === 'top') refreshSelectionVisuals();
+  }
 
-  function syncAllUi(){ if(!state)return;els.floorWidth.value=Number(state.floor_width||40).toFixed(1);els.floorDepth.value=Number(state.floor_depth||70).toFixed(1);syncProperties();updateObjectCount(); }
-  function updateObjectCount(){if(!objectCount||!state)return;const racks=state.objects.filter(o=>o.type==='RACK'&&o.active!==false).length,structures=state.objects.filter(o=>o.type!=='RACK'&&o.active!==false).length;objectCount.textContent=`${racks} active Racks · ${structures} structural objects`;}
-  function syncProperties(writeValues=true){const obj=selectedObject();if(!obj){els.props.hidden=true;els.selectedTitle.textContent='Nothing selected';els.selectedType.textContent='Click a Rack or structural object.';return;}els.props.hidden=false;els.selectedTitle.textContent=obj.label||obj.key;els.selectedType.textContent=obj.type; if(writeValues){els.label.value=obj.label||'';els.x.value=Number(obj.x||0).toFixed(2);els.z.value=Number(obj.z||0).toFixed(2);els.rotation.value=Number(obj.rotation_y||0).toFixed(0);els.active.value=String(obj.active!==false);els.width.value=Number(obj.width||1).toFixed(2);els.depth.value=Number(obj.depth||1).toFixed(2);els.height.value=Number(obj.height||1).toFixed(2);els.officeDoor.value=obj.settings?.door_side||'Front';els.zoneType.value=obj.settings?.zone_type||'Custom';els.zoneLabelVisible.value=String(obj.settings?.label_visible!==false);els.wallRole.value=obj.settings?.role||'custom';}els.officeDoorRow.hidden=obj.type!=='OFFICE';els.zoneTypeRow.hidden=obj.type!=='ZONE';els.zoneLabelRow.hidden=obj.type!=='ZONE';els.wallRoleRow.hidden=obj.type!=='WALL';els.rackSafety.hidden=obj.type!=='RACK';els.delete.hidden=obj.type==='RACK';els.duplicate.hidden=obj.type==='RACK';if(els.sizeFields)els.sizeFields.hidden=obj.type==='RACK';if(els.activeRow)els.activeRow.hidden=obj.type==='RACK';}
+  function syncAllUi() {
+    if (!state) return;
+    els.floorWidth.value = Number(state.floor_width || 40).toFixed(1);
+    els.floorDepth.value = Number(state.floor_depth || 70).toFixed(1);
+    syncSelectionUi(); updateObjectCount();
+  }
+  function updateObjectCount() {
+    if (!objectCount || !state) return;
+    const racks = state.objects.filter(obj => obj.type === 'RACK' && obj.active !== false).length;
+    const structures = state.objects.filter(obj => obj.type !== 'RACK' && obj.active !== false).length;
+    objectCount.textContent = `${racks} active Racks · ${structures} structural objects`;
+  }
+  function syncSelectionUi(writeLength = true) {
+    const selected = selectedObjects(), count = selected.length;
+    if (els.selectionCount) els.selectionCount.textContent = count ? (count === 1 ? `${selected[0].label || selected[0].key} Selected` : `${count} Racks Selected`) : 'Nothing selected';
+    if (!count) { if (els.toolbar) els.toolbar.hidden = true; return; }
+    els.toolbar.hidden = false;
+    if (count === 1) {
+      const obj = selected[0];
+      els.selectedTitle.textContent = obj.label || obj.key;
+      els.selectedType.textContent = obj.type;
+      els.lengthRow.hidden = !['RACK', 'WALL'].includes(obj.type);
+      if (writeLength && !els.lengthRow.hidden) els.length.value = objectLength(obj).toFixed(2);
+      els.applyLength.textContent = 'Set';
+      els.resetPosition.hidden = false;
+      els.delete.hidden = obj.type === 'RACK';
+      els.selectionHint.textContent = obj.type === 'RACK' ? 'Drag the rack body to move. Drag a square end handle to resize. Rack identity and Levels stay unchanged.' : (obj.type === 'WALL' ? 'Drag the wall body to move. Drag either end handle to change wall length.' : 'Drag the object body to move.');
+    } else {
+      els.selectedTitle.textContent = `${count} Racks Selected`;
+      els.selectedType.textContent = 'GROUP';
+      els.lengthRow.hidden = false;
+      if (writeLength) { els.length.value = ''; els.length.placeholder = 'Set same length'; }
+      els.applyLength.textContent = 'Apply to Selected';
+      els.resetPosition.hidden = true;
+      els.delete.hidden = true;
+      els.selectionHint.textContent = 'Drag any selected rack to move the group. Drag the group handle to add the same length delta to every rack. Existing size differences are preserved.';
+    }
+  }
 
-  const applyProp = (mutator) => {const obj=selectedObject();if(!obj)return;pushUndo();mutator(obj);setDirty(true);refreshObjectMesh(obj);};
-  [els.label,els.x,els.z,els.rotation,els.active,els.width,els.depth,els.height,els.officeDoor,els.zoneType,els.zoneLabelVisible,els.wallRole].forEach(input=>input?.addEventListener('change',()=>applyProp(obj=>{obj.label=els.label.value.trim();obj.x=snapValue(Number(els.x.value||0));obj.z=snapValue(Number(els.z.value||0));obj.rotation_y=((Number(els.rotation.value||0)%360)+360)%360;if(obj.type!=='RACK'){obj.active=els.active.value==='true';obj.width=Math.max(.1,Number(els.width.value||1));obj.depth=Math.max(.1,Number(els.depth.value||1));obj.height=Math.max(.1,Number(els.height.value||1));}else{obj.active=true;}obj.settings={...(obj.settings||{}),door_side:els.officeDoor.value,zone_type:els.zoneType.value,label_visible:els.zoneLabelVisible.value==='true',role:els.wallRole.value};})));
-  els.rotateLeft?.addEventListener('click',()=>applyProp(obj=>obj.rotation_y=(Number(obj.rotation_y||0)+270)%360));els.rotateRight?.addEventListener('click',()=>applyProp(obj=>obj.rotation_y=(Number(obj.rotation_y||0)+90)%360));
-  els.resetPosition?.addEventListener('click',()=>applyProp(obj=>{if(obj.type==='RACK'){obj.x=Number(obj.settings?.default_x??obj.x);obj.z=Number(obj.settings?.default_z??obj.z);obj.rotation_y=Number(obj.settings?.default_rotation??0);}else{obj.x=0;obj.z=0;obj.rotation_y=0;}}));
-  els.floorWidth?.addEventListener('change',()=>{pushUndo();state.floor_width=Math.max(8,Number(els.floorWidth.value||40));setDirty(true);rebuildScene();fitTop();});els.floorDepth?.addEventListener('change',()=>{pushUndo();state.floor_depth=Math.max(8,Number(els.floorDepth.value||70));setDirty(true);rebuildScene();fitTop();});els.grid?.addEventListener('change',rebuildScene);
+  function rotateSelection90() {
+    const selected = selectedObjects(); if (!selected.length) return;
+    pushUndo();
+    if (selected.length > 1) {
+      const box = selectionWorldBox();
+      const center3 = box.getCenter(new THREE.Vector3());
+      const center = {x: center3.x, z: center3.z};
+      selected.forEach(obj => {
+        const dx = Number(obj.x || 0) - center.x, dz = Number(obj.z || 0) - center.z;
+        obj.x = snapNumber(center.x - dz); obj.z = snapNumber(center.z + dx); obj.rotation_y = (Number(obj.rotation_y || 0) + 90) % 360; markRackDesignerOverride(obj);
+      });
+    } else { selected[0].rotation_y = (Number(selected[0].rotation_y || 0) + 90) % 360; markRackDesignerOverride(selected[0]); }
+    markDirty(selected.map(obj => obj.key)); rebuildScene(); syncSelectionUi();
+  }
 
-  document.querySelectorAll('[data-add-object]').forEach(button=>button.addEventListener('click',()=>addObject(button.dataset.addObject)));
-  function addObject(type){pushUndo();const id=`${type}:${Date.now()}:${Math.random().toString(36).slice(2,7)}`;const defaults={WALL:[8,.18,4,'Wall'],DOOR:[2,.18,2.6,'Door'],LOADING_DOOR:[4,.22,4,'Loading Door'],COLUMN:[.6,.6,5,'Column'],OFFICE:[7,5,3,'Warehouse Office'],ZONE:[8,6,.1,'Zone']}[type]||[2,2,2,type];state.objects.push({id:null,type,key:id,x:0,y:type==='ZONE'?0:defaults[2]/2,z:0,rotation_y:0,width:defaults[0],depth:defaults[1],height:defaults[2],label:defaults[3],settings:type==='OFFICE'?{door_side:'Front'}:(type==='ZONE'?{zone_type:'Custom',label_visible:true}:{}),active:true,display_order:state.objects.length+1000});selectedKey=id;setDirty(true);rebuildScene();syncProperties();}
-  els.duplicate?.addEventListener('click',()=>{const obj=selectedObject();if(!obj||obj.type==='RACK')return;pushUndo();const copy=clone(obj);copy.id=null;copy.key=`${obj.type}:${Date.now()}:${Math.random().toString(36).slice(2,7)}`;copy.x=Number(obj.x)+1;copy.z=Number(obj.z)+1;copy.label=`${obj.label||obj.type} Copy`;state.objects.push(copy);selectedKey=copy.key;setDirty(true);rebuildScene();syncProperties();});
-  els.delete?.addEventListener('click',async()=>{const obj=selectedObject();if(!obj||obj.type==='RACK')return;if(!(await window.erpConfirm({title:'Delete Visual?',message:`Delete ${obj.type} \"${obj.label||obj.key}\" from this Draft?`,confirmText:'Delete',cancelText:'Keep',danger:true})))return;pushUndo();state.objects=state.objects.filter(o=>o.key!==obj.key);selectedKey=null;setDirty(true);rebuildScene();syncProperties();});
+  function applyPreciseLength() {
+    const selected = selectedObjects(); if (!selected.length) return;
+    const value = Number(els.length.value);
+    if (!Number.isFinite(value) || value < .5 || value > 500) { showMessage('Enter a length between 0.5 m and 500 m.', 'error'); return; }
+    pushUndo(); selected.forEach(obj => { setObjectLength(obj, value); markRackDesignerOverride(obj); }); markDirty(selected.map(obj => obj.key)); rebuildScene(); syncSelectionUi(); showMessage(selected.length > 1 ? `Applied ${value.toFixed(2)} m to ${selected.length} selected racks.` : 'Length updated in the local layout.', 'success');
+  }
 
-  els.undo?.addEventListener('click',()=>{if(!undoStack.length)return;redoStack.push(snapshot());restoreSnapshot(undoStack.pop());updateUndoButtons();});els.redo?.addEventListener('click',()=>{if(!redoStack.length)return;undoStack.push(snapshot());restoreSnapshot(redoStack.pop());updateUndoButtons();});
-  els.top?.addEventListener('click',()=>setView('top'));els.previewView?.addEventListener('click',()=>setView('preview'));els.preview?.addEventListener('click',()=>setView('preview'));
-  els.reload?.addEventListener('click',async()=>{if(dirty&&!(await window.erpConfirm({title:'Replace Unsaved Changes?',message:'Replace unsaved browser changes with the current Published layout?',confirmText:'Replace',cancelText:'Keep Editing',danger:true})))return;await loadState('published');showMessage('Published layout loaded into the editor. Save Draft if you want to keep new edits.','success');});
-  els.save?.addEventListener('click',saveDraft);els.publish?.addEventListener('click',publishDraft);els.discard?.addEventListener('click',discardDraft);els.rollback?.addEventListener('click',rollbackPrevious);
+  function resetSelection() {
+    const obj = selectedObject(); if (!obj) return;
+    pushUndo();
+    if (obj.type === 'RACK') { obj.x = Number(obj.settings?.default_x ?? obj.x); obj.z = Number(obj.settings?.default_z ?? obj.z); obj.rotation_y = Number(obj.settings?.default_rotation ?? 0); obj.settings = {...(obj.settings || {})}; delete obj.settings.designer_geometry_override; }
+    else { obj.x = 0; obj.z = 0; obj.rotation_y = 0; }
+    markDirty(obj.key); rebuildScene(); syncSelectionUi();
+  }
 
-  function payload(){return {floor_width:Number(state.floor_width),floor_depth:Number(state.floor_depth),objects:state.objects.map(o=>({...o,rack_code:o.type==='RACK'?o.key.replace(/^RACK:/,''):undefined}))};}
-  async function saveDraft(){els.save.disabled=true;showMessage('Saving Draft…');try{const data=await api(urls.save,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload())});source='DRAFT';setDirty(false);undoStack=[];redoStack=[];updateUndoButtons();if(sourcePill)sourcePill.textContent='Saved Draft';showMessage(data.message,'success');}catch(e){showMessage(e.message,'error');}finally{els.save.disabled=false;}}
-  async function publishDraft(){if(dirty){showMessage('Save the Draft before publishing.','error');return;}if(source!=='DRAFT'&&!String(sourcePill?.textContent||'').includes('Draft')){showMessage('Save a Draft before publishing.','error');return;}if(!(await window.erpConfirm({title:'Publish Warehouse Layout?',message:'Employees will begin seeing the new visual layout after refresh.',confirmText:'Publish',cancelText:'Keep Draft'})))return;els.publish.disabled=true;try{const data=await api(urls.publish,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});source='PUBLISHED';if(sourcePill)sourcePill.textContent=`Published v${data.layout?.version_no||''}`;if(versionText)versionText.textContent=`Published Version ${data.layout?.version_no||''}`;showMessage(data.message,'success');}catch(e){showMessage(e.message,'error');}finally{els.publish.disabled=false;}}
-  async function discardDraft(){if(!(await window.erpConfirm({title:'Discard Draft?',message:'The Published warehouse will remain unchanged.',confirmText:'Discard Draft',cancelText:'Keep Draft',danger:true})))return;try{const data=await api(urls.discard,{method:'DELETE'});showMessage(data.message,'success');await loadState('published');}catch(e){showMessage(e.message,'error');}}
-  async function rollbackPrevious(){if(!(await window.erpConfirm({title:'Restore Previous Layout?',message:'Restore the immediately previous Published warehouse layout as the new live layout?',confirmText:'Restore',cancelText:'Keep Current',danger:true})))return;try{const data=await api(urls.rollback,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});showMessage(data.message,'success');await loadState('published');}catch(e){showMessage(e.message,'error');}}
+  async function deleteSelectedVisual() {
+    const obj = selectedObject(); if (!obj) return;
+    if (obj.type === 'RACK') { showMessage('Rack visual deletion is blocked because this rack belongs to canonical Location Master locations.', 'error'); return; }
+    if (!(await window.erpConfirm({title: 'Delete Visual Object?', message: `Delete ${obj.type} "${obj.label || obj.key}" from this layout Draft? Inventory and Location Master are not affected.`, confirmText: 'Delete', cancelText: 'Keep', danger: true}))) return;
+    pushUndo(); state.objects = state.objects.filter(row => row.key !== obj.key); markDirty(obj.key); clearSelection(false); rebuildScene(); syncSelectionUi();
+  }
 
-  function animate(){requestAnimationFrame(animate);if(!renderer||!activeCamera)return;if(orbit?.enabled)orbit.update();if(selectionBox?.visible&&selectedKey){const mesh=meshByKey.get(selectedKey);if(mesh)selectionBox.setFromObject(mesh);}renderer.render(scene,activeCamera);}
+  function addObject(type) {
+    pushUndo();
+    const id = `${type}:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`;
+    const defaults = {WALL: [8, .18, 4, 'Wall'], DOOR: [2, .18, 2.6, 'Door'], LOADING_DOOR: [4, .22, 4, 'Loading Door'], COLUMN: [.6, .6, 5, 'Column'], OFFICE: [7, 5, 3, 'Warehouse Office'], ZONE: [8, 6, .1, 'Zone']}[type] || [2, 2, 2, type];
+    state.objects.push({id: null, type, key: id, x: 0, y: type === 'ZONE' ? 0 : defaults[2] / 2, z: 0, rotation_y: 0, width: defaults[0], depth: defaults[1], height: defaults[2], label: defaults[3], settings: type === 'OFFICE' ? {door_side: 'Front'} : (type === 'ZONE' ? {zone_type: 'Custom', label_visible: true} : {}), active: true, display_order: state.objects.length + 1000});
+    markDirty(id); setSelection([id], id); rebuildScene(); syncSelectionUi();
+  }
+
+  function addCanonicalRack() {
+    const codes = Object.keys(geometry?.levels_by_rack || {}).sort();
+    const present = new Set(state.objects.filter(obj => obj.type === 'RACK').map(obj => obj.key.replace(/^RACK:/, '')));
+    const code = codes.find(candidate => !present.has(candidate));
+    if (!code) { showMessage('All active Location Master racks are already represented. Add a business rack in Location Master first; Layout Designer never creates warehouse locations.', 'error'); return; }
+    pushUndo();
+    const key = `RACK:${code}`;
+    state.objects.push({id: null, type: 'RACK', key, rack_code: code, x: 0, y: 0, z: 0, rotation_y: 90, width: 1.75, depth: 3, height: 7.5, label: code, settings: {default_x: 0, default_z: 0, default_rotation: 90, designer_geometry_override: true}, active: true, display_order: state.objects.length + 500});
+    markDirty(key); rebuildScene(); setSelection([key], key); showMessage(`Rack ${code} added to the visual layout using its existing Location Master identity.`, 'success');
+  }
+
+  els.undo?.addEventListener('click', () => { if (!undoStack.length) return; redoStack.push(snapshot()); restoreSnapshot(undoStack.pop()); updateUndoButtons(); });
+  els.redo?.addEventListener('click', () => { if (!redoStack.length) return; undoStack.push(snapshot()); restoreSnapshot(redoStack.pop()); updateUndoButtons(); });
+  els.rotate90?.addEventListener('click', rotateSelection90);
+  els.applyLength?.addEventListener('click', applyPreciseLength);
+  els.length?.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); applyPreciseLength(); } });
+  els.resetPosition?.addEventListener('click', resetSelection);
+  els.delete?.addEventListener('click', deleteSelectedVisual);
+  els.addRack?.addEventListener('click', addCanonicalRack);
+  document.querySelectorAll('[data-add-object]').forEach(button => button.addEventListener('click', () => addObject(button.dataset.addObject)));
+
+  els.floorWidth?.addEventListener('change', () => { pushUndo(); state.floor_width = Math.max(8, Number(els.floorWidth.value || 40)); markDirty('FLOOR'); rebuildScene(); fitTop(); });
+  els.floorDepth?.addEventListener('change', () => { pushUndo(); state.floor_depth = Math.max(8, Number(els.floorDepth.value || 70)); markDirty('FLOOR'); rebuildScene(); fitTop(); });
+  els.grid?.addEventListener('change', rebuildScene);
+  els.top?.addEventListener('click', () => setView('top'));
+  els.previewView?.addEventListener('click', () => setView('preview'));
+  els.preview?.addEventListener('click', () => setView('preview'));
+
+  els.reload?.addEventListener('click', async () => {
+    if (dirty && !(await window.erpConfirm({title: 'Replace Unsaved Changes?', message: 'Replace unsaved browser changes with the current Published layout?', confirmText: 'Replace', cancelText: 'Keep Editing', danger: true}))) return;
+    await loadState('published'); showMessage('Published layout loaded into the Designer.', 'success');
+  });
+  els.save?.addEventListener('click', saveDraft);
+  els.publish?.addEventListener('click', publishDraft);
+  els.discard?.addEventListener('click', discardDraft);
+  els.rollback?.addEventListener('click', rollbackPrevious);
+
+  function payload() {
+    return {floor_width: Number(state.floor_width), floor_depth: Number(state.floor_depth), objects: state.objects.map(obj => ({...obj, rack_code: obj.type === 'RACK' ? obj.key.replace(/^RACK:/, '') : undefined}))};
+  }
+  async function saveDraft() {
+    els.save.disabled = true; showMessage('Saving Layout…');
+    try {
+      const data = await api(urls.save, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload())});
+      source = 'DRAFT'; savedBaseline = clone(state); dirtyKeys.clear(); setDirty(false); undoStack = []; redoStack = []; updateUndoButtons();
+      if (sourcePill) sourcePill.textContent = 'Saved Draft'; showMessage(data.message || 'Warehouse layout saved.', 'success'); return true;
+    } catch (error) { showMessage(error.message, 'error'); return false; }
+    finally { els.save.disabled = false; }
+  }
+  async function publishDraft() {
+    if (dirty) { showMessage('Save Layout before publishing.', 'error'); return; }
+    if (source !== 'DRAFT' && !String(sourcePill?.textContent || '').includes('Draft')) { showMessage('Save Layout before publishing.', 'error'); return; }
+    if (!(await window.erpConfirm({title: 'Publish Warehouse Layout?', message: 'Employees will begin seeing the new visual layout after refresh.', confirmText: 'Publish', cancelText: 'Keep Draft'}))) return;
+    els.publish.disabled = true;
+    try { const data = await api(urls.publish, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'}); source = 'PUBLISHED'; if (sourcePill) sourcePill.textContent = `Published v${data.layout?.version_no || ''}`; if (versionText) versionText.textContent = `Published Version ${data.layout?.version_no || ''}`; showMessage(data.message, 'success'); }
+    catch (error) { showMessage(error.message, 'error'); }
+    finally { els.publish.disabled = false; }
+  }
+  async function discardDraft() {
+    if (!(await window.erpConfirm({title: 'Discard Draft?', message: 'The Published warehouse will remain unchanged.', confirmText: 'Discard Draft', cancelText: 'Keep Draft', danger: true}))) return;
+    try { const data = await api(urls.discard, {method: 'DELETE'}); showMessage(data.message, 'success'); await loadState('published'); }
+    catch (error) { showMessage(error.message, 'error'); }
+  }
+  async function rollbackPrevious() {
+    if (!(await window.erpConfirm({title: 'Restore Previous Layout?', message: 'Restore the immediately previous Published warehouse layout as the new live layout?', confirmText: 'Restore', cancelText: 'Keep Current', danger: true}))) return;
+    try { const data = await api(urls.rollback, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'}); showMessage(data.message, 'success'); await loadState('published'); }
+    catch (error) { showMessage(error.message, 'error'); }
+  }
+
+  function openUnsavedModal(url) { pendingExitUrl = url; if (els.unsavedModal) { els.unsavedModal.classList.add('open'); els.unsavedModal.setAttribute('aria-hidden', 'false'); } }
+  function closeUnsavedModal() { pendingExitUrl = null; if (els.unsavedModal) { els.unsavedModal.classList.remove('open'); els.unsavedModal.setAttribute('aria-hidden', 'true'); } }
+  els.continueEditing?.addEventListener('click', closeUnsavedModal);
+  els.discardExit?.addEventListener('click', () => { const target = pendingExitUrl; closeUnsavedModal(); if (target) location.assign(target); });
+  els.saveExit?.addEventListener('click', async () => { const target = pendingExitUrl; if (await saveDraft()) { closeUnsavedModal(); if (target) location.assign(target); } });
+  document.addEventListener('click', event => {
+    if (!dirty) return;
+    const link = event.target.closest('a[href]'); if (!link || link.target === '_blank' || link.hasAttribute('download')) return;
+    const href = link.href; if (!href || href.startsWith('javascript:') || href === location.href || link.closest('#designerUnsavedModal')) return;
+    event.preventDefault(); event.stopPropagation(); openUnsavedModal(href);
+  }, true);
+
+  function animate() {
+    requestAnimationFrame(animate);
+    if (!renderer || !activeCamera) return;
+    if (orbit?.enabled) orbit.update();
+    selectionHelpers.forEach((helper, key) => { const mesh = meshByKey.get(key); if (mesh) helper.setFromObject(mesh); });
+    renderer.render(scene, activeCamera);
+  }
 })();
