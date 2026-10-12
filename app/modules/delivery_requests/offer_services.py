@@ -41,6 +41,7 @@ from app.modules.inventory.balances import inventory_location_balance_subquery
 from app.modules.inventory.models import InventoryReceipt, InventoryReceiptLocation, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_CLEAR
 from app.modules.items.models import Item
 from app.modules.operations.booking_quantities import OperationsQuantityError, canonical_quantities, sync_operations_quantities
+from app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
 from app.modules.operations.models import (
     OperationsBatchAllocation, OperationsBatchAllocationLine, OperationsBooking, OperationsBookingHeader, OperationsOrderLine,
 )
@@ -344,6 +345,8 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
     source_use_totals: dict[int, int] = defaultdict(int)
     audit_lines: list[dict] = []
     hold_by_entry: dict[int, int] = defaultdict(int)
+    offer_entry_ids = [int(row.operations_entry.id) for row in request_lines if row.operations_entry is not None]
+    tracking_map = tracking_quantity_snapshots_by_line_ids(offer_entry_ids)
     for row in normalized:
         request_line = by_id[row["request_line_id"]]
         op_line = request_line.operations_entry
@@ -365,7 +368,8 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
             raise DeliveryRequestOfferError(
                 f"Line {op_line.line_number}: Original PO Qty to Consume must be greater than zero and cannot exceed Requested Qty {int(request_line.requested_qty):,}."
             )
-        remaining = int(canonical_quantities(op_line).remaining)
+        tracking = tracking_map.get(int(op_line.id))
+        remaining = int(tracking.remaining_qty if tracking is not None else int(op_line.quantity or 0))
         if business_qty > remaining:
             raise DeliveryRequestOfferError(
                 f"Line {op_line.line_number}: current Operations Remaining Qty no longer covers Original PO Qty to Consume {business_qty:,}."
@@ -881,6 +885,7 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
     order_ids = {int(entries[entry_id].operations_order_id) for entry_id in entry_ids}
     if len(order_ids) != 1:
         raise DeliveryRequestOfferError("One Delivery Request must resolve to one Operations PO before Booking creation.")
+    tracking_map = tracking_quantity_snapshots_by_line_ids(entry_ids)
 
     validated_groups: dict[int, list[dict]] = {}
     audit_rows: list[dict] = []
@@ -959,13 +964,25 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
                 "allocations": group_allocations,
             })
 
+        tracking = tracking_map.get(int(op_line.id))
+        if tracking is None:
+            raise DeliveryRequestOfferError(f"Line {op_line.line_number}: current Operations quantities could not be resolved.")
+        # The offer's own ACTIVE hold has already reduced Remaining. Acceptance is
+        # a conversion of that same business Qty from Hold -> Booking, so the Qty
+        # must be covered by current Hold, not by Remaining a second time.
+        if int(tracking.remaining_qty) < 0:
+            raise DeliveryRequestOfferError(
+                f"Line {op_line.line_number}: Invoice + Booking + On Hold exceeds Order Qty; acceptance cannot continue."
+            )
+        if business_qty > int(tracking.on_hold_qty):
+            raise DeliveryRequestOfferError(
+                f"Line {op_line.line_number}: active Warehouse On Hold no longer covers Original PO Qty {business_qty:,}."
+            )
         snap = canonical_quantities(op_line)
         if business_qty > int(snap.on_hold):
             raise DeliveryRequestOfferError(
-                f"Line {op_line.line_number}: Operations On Hold no longer covers Original PO Qty {business_qty:,}."
+                f"Line {op_line.line_number}: synchronized Operations On Hold is inconsistent with the active Warehouse proposal."
             )
-        if int(snap.booked) + int(snap.delivered) + int(snap.on_hold) > int(snap.quantity):
-            raise DeliveryRequestOfferError(f"Line {op_line.line_number}: Operations quantities are inconsistent.")
 
         validated_groups[int(offer_line.id)] = normalized_groups
         audit_rows.append({
@@ -1105,7 +1122,7 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
                     {"item_id": int(row["item_id"]), "physical_qty": int(row["quantity"])}
                     for row in groups
                 ],
-                "remaining_after": int(after.remaining),
+                "remaining_after": int(tracking.remaining_qty),
             },
         )
 

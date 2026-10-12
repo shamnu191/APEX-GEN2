@@ -36,11 +36,12 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("procurement_pending_orders", "Pending Orders", "PROCUREMENT"),
     PermissionDefinition("procurement_open_orders", "Open Orders", "PROCUREMENT"),
     PermissionDefinition("procurement_shortfall_orders", "Shortfall Orders", "PROCUREMENT"),
-    PermissionDefinition("procurement_upcoming_shipments", "Upcoming Shipments", "PROCUREMENT"),
+    PermissionDefinition("procurement_upcoming_shipments", "Shipments", "PROCUREMENT"),
     PermissionDefinition("procurement_purchase_orders", "Purchase Orders", "PROCUREMENT"),
     PermissionDefinition("operations_order_tracking", "Order Tracking", "OPERATIONS"),
     PermissionDefinition("operations_booked_qty", "Booked Qty", "OPERATIONS"),
     PermissionDefinition("operations_delivery_request", "Request Details", "OPERATIONS"),
+    PermissionDefinition("invoices", "Invoices", "OPERATIONS", "View Invoices; Edit allows Add Invoice and Bulk Invoice Entry."),
     PermissionDefinition("tasks_team", "Tasks — Team View / Supervision", "COLLABORATION", "View all Tasks; Edit allows team reassignment and closure."),
 )
 
@@ -91,6 +92,12 @@ def _policy(endpoint: str, *, view: Iterable[str] = (), get_edit: Iterable[str] 
     _ENDPOINT_POLICIES[endpoint] = rules
 
 
+_ENDPOINT_POLICIES["home.dashboard"] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),)}
+for ep in ("home.save_layout", "home.reset_layout", "home.widget_preview"):
+    _ENDPOINT_POLICIES[ep] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
+for ep in ("home.item_lookup",):
+    _ENDPOINT_POLICIES[ep] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),)}
+
 # Authenticated self-service account pages. These routes never accept another
 # User ID and remain additionally protected by @login_required.
 for ep in ("email_connections.settings", "email_connections.connect", "email_connections.oauth_callback"):
@@ -107,7 +114,7 @@ for ep in ("tasks.list_tasks", "tasks.new_task", "tasks.user_lookup", "tasks.tas
 # New User Access mutation routes remain super-admin-only at the route layer.
 # Register them here as well so the centralized request policy has an explicit
 # capability contract before the stricter @admin_required check runs.
-for ep in ("admin.create_sales_user", "admin.block_user", "admin.unblock_user", "admin.remove_user_access"):
+for ep in ("admin.create_sales_user", "admin.block_user", "admin.unblock_user", "admin.remove_user_access", "admin.reset_user_password"):
     _policy(ep, edit=("admin_audit",))
 
 _policy("admin.dashboard", view=("admin_audit",))
@@ -163,6 +170,8 @@ for ep in (
 _policy("inventory.upload_inventory", get_edit=("inventory",), edit=("inventory",))
 _policy("inventory.add_receipt", view=("direct_stock_entry",), edit=("direct_stock_entry",))
 _policy("inventory.lookup_items", get_edit=("direct_stock_entry", "inventory"))
+_policy("inventory.lookup_item_suppliers", get_edit=("direct_stock_entry", "inventory"))
+_policy("inventory.lookup_picker_items", get_edit=("direct_stock_entry", "inventory"))
 for ep in ("inventory.pending_allocation",):
     _policy(ep, view=("pending_allocation",))
 for ep in ("inventory.allocate_direct_batch_route", "inventory.allocate_pending_line", "inventory.allocate_pending_batch"):
@@ -179,7 +188,7 @@ for ep in ("delivery_requests.list_requests", "delivery_requests.request_details
     _policy(ep, view=("warehouse_delivery_requests",))
 for ep in ("delivery_requests.operations_requests", "delivery_requests.operations_request_details", "delivery_requests.operations_request_po_summary_pdf"):
     _policy(ep, view=("operations_delivery_request",))
-for ep in ("delivery_requests.prepare_offer", "delivery_requests.lookup_offer_items", "delivery_requests.lookup_offer_stock"):
+for ep in ("delivery_requests.prepare_offer", "delivery_requests.lookup_offer_suppliers", "delivery_requests.lookup_offer_items", "delivery_requests.lookup_offer_stock"):
     _policy(ep, get_edit=("warehouse_delivery_requests",))
 _policy("delivery_requests.send_offer", edit=("warehouse_delivery_requests",))
 _policy("delivery_requests.respond_offer", edit=("operations_delivery_request",))
@@ -188,7 +197,7 @@ _policy("delivery_requests.cancel_requester_delivery_request", edit=("operations
 # Warehouse receipt/reporting.
 for ep in ("warehouse_receipts.list_receipts", "warehouse_receipts.receipt_details", "warehouse_receipts.export_receipts"):
     _policy(ep, view=("warehouse_receipt",))
-for ep in ("warehouse_receipts.lookup_locations", "warehouse_receipts.confirm_arrival", "warehouse_receipts.confirm_receipt", "warehouse_receipts.confirm_allocation"):
+for ep in ("warehouse_receipts.lookup_locations", "warehouse_receipts.confirm_arrival", "warehouse_receipts.confirm_receipt", "warehouse_receipts.confirm_allocation", "warehouse_receipts.add_warehouse_shipment_batches", "warehouse_receipts.correct_warehouse_shipment_batch"):
     _policy(ep, get_edit=("warehouse_receipt",), edit=("warehouse_receipt",))
 for ep in ("damage_reports.list_reports", "damage_reports.view_report", "damage_reports.report_details", "damage_reports.export_reports"):
     _policy(ep, view=("damage_reports",))
@@ -216,6 +225,7 @@ for ep in ("warehouse_map.layout_designer", "warehouse_map.designer_state_api", 
 for ep in ("warehouse_map.designer_save_draft_api", "warehouse_map.designer_publish_api", "warehouse_map.designer_discard_api", "warehouse_map.designer_rollback_api"):
     _policy(ep, edit=("warehouse_3d",))
 _policy("warehouse_map.relocate_stock_api", edit=("inventory",))
+_policy("warehouse_map.relocation_destinations_api", get_edit=("inventory",))
 
 # Procurement page workspaces.
 _policy("procurement.procurement_home", view=("procurement_create_po", "procurement_pending_orders", "procurement_open_orders", "procurement_shortfall_orders", "procurement_purchase_orders", "procurement_my_orders"))
@@ -257,7 +267,7 @@ for ep in ("procurement.po_email", "procurement.email_preview"):
 _policy("procurement.send_po", edit=("procurement_pending_orders", "procurement_purchase_orders"))
 _policy("procurement.update_po_shipment_status", edit=("procurement_upcoming_shipments",))
 
-# Upcoming Shipments is shipment-scoped and independent from other Procurement pages.
+# Shipments is shipment-scoped and independent from other Procurement pages.
 for ep in ("shipments.upcoming_shipments", "shipments.shipment_details", "shipments.export_shipments"):
     _policy(ep, view=("procurement_upcoming_shipments",))
 for ep in ("shipments.update_shipment_route", "shipments.progress_shipment_status_route"):
@@ -287,6 +297,17 @@ for ep in (
 ):
     _policy(ep, get_edit=("operations_booked_qty",), edit=("operations_booked_qty",))
 _policy("operations.booking_download_template", get_edit=("operations_booked_qty",))
+
+# Invoices. List/details/export require View; creation, lookups and bulk workflows require Edit.
+for ep in ("invoices.list_invoices", "invoices.invoice_details", "invoices.invoice_quick_view", "invoices.export_invoices"):
+    _policy(ep, view=("invoices",))
+for ep in (
+    "invoices.add_invoice", "invoices.bulk_entry", "invoices.check_number", "invoices.lookup_orders",
+    "invoices.lookup_order_lines", "invoices.bulk_template", "invoices.excel_template",
+):
+    _policy(ep, get_edit=("invoices",))
+for ep in ("invoices.create_invoice", "invoices.resolve_bulk", "invoices.save_bulk", "invoices.update_invoice_header", "invoices.excel_preview", "invoices.excel_save"):
+    _policy(ep, edit=("invoices",))
 
 def endpoint_policy(endpoint: str | None, method: str) -> tuple[tuple[str, str], ...] | None:
     if not endpoint:
@@ -332,5 +353,6 @@ def default_landing_candidates() -> tuple[tuple[str, str], ...]:
         ("operations_order_tracking", "operations.order_tracking"),
         ("operations_booked_qty", "operations.booked_qty"),
         ("operations_delivery_request", "delivery_requests.operations_requests"),
+        ("invoices", "invoices.list_invoices"),
         ("tasks_team", "tasks.list_tasks"),
     )

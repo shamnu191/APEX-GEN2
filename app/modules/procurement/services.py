@@ -13,7 +13,7 @@ from app.core.change_control import ChangeReasonError, normalize_reason
 from app.core.email import EmailAttachment
 from app.core.references import next_serial_reference
 from app.core.security import verify_current_password
-from app.core.timezone import format_business_date, utcnow
+from app.core.timezone import business_today, format_business_date, utcnow
 from app.extensions import db
 from app.core.models import User
 from app.modules.items.models import Item
@@ -95,6 +95,7 @@ from app.modules.shipments.models import (
     Shipment,
     ShipmentActivity,
     ShipmentLine,
+    ShipmentLineBatch,
     WarehouseReceipt,
 )
 
@@ -113,6 +114,37 @@ def _shipment_identifiers(bl_number, container_number, *, require_bl: bool = Tru
         )
     except ShippingIdentifierError as exc:
         raise ProcurementValidationError(str(exc)) from None
+
+
+def _dispatch_batches(rows, *, dispatched_qty: int) -> list[dict]:
+    """Normalize optional pre-receipt Shipment Batch rows entered during Dispatch."""
+    normalized=[]
+    for index, raw in enumerate(list(rows or []), start=1):
+        if not isinstance(raw, dict):
+            raise ProcurementValidationError(f"Batch {index} data is invalid.")
+        batch_number=str(raw.get("batch_number") or raw.get("batch") or "").strip()
+        if not batch_number:
+            raise ProcurementValidationError(f"Batch {index}: Batch Number is required.")
+        if len(batch_number)>128:
+            raise ProcurementValidationError(f"Batch {index}: Batch Number is too long.")
+        qty=_qty(raw.get("qty"), f"Batch {index} Qty")
+        mfg=_parse_date(raw.get("mfg_date"), f"Batch {index} MFG Date")
+        exp=_parse_date(raw.get("exp_date"), f"Batch {index} EXP Date")
+        today=business_today()
+        if mfg>=today:
+            raise ProcurementValidationError(f"Batch {index}: MFG Date must be a past date (before today in Asia/Riyadh).")
+        if exp<=today:
+            raise ProcurementValidationError(f"Batch {index}: EXP Date must be a future date (after today in Asia/Riyadh).")
+        if exp<=mfg:
+            raise ProcurementValidationError(f"Batch {index}: EXP Date must be after MFG Date.")
+        normalized.append({"batch_number":batch_number,"mfg_date":mfg,"exp_date":exp,"qty":qty})
+    if normalized:
+        total=sum(row["qty"] for row in normalized)
+        if total!=int(dispatched_qty):
+            raise ProcurementValidationError(
+                f"Batch quantities total {total:,} pcs. Update Batch quantities to match the Dispatch Qty of {int(dispatched_qty):,} pcs."
+            )
+    return normalized
 
 
 def _qty(value, label: str = "Quantity") -> int:
@@ -1979,7 +2011,7 @@ def create_dispatch(
     if not raw_lines:
         raise ProcurementValidationError("Select at least one Product for this Dispatch.")
 
-    normalized: list[tuple[int, int]] = []
+    normalized: list[tuple[int, int, list[dict]]] = []
     seen: set[int] = set()
     for raw in raw_lines:
         if not isinstance(raw, dict):
@@ -1991,7 +2023,8 @@ def create_dispatch(
         if line_id in seen:
             raise ProcurementValidationError("The same Product cannot be selected twice in one Dispatch.")
         seen.add(line_id)
-        normalized.append((line_id, _qty(raw.get("dispatched_qty"), "Dispatch Quantity")))
+        qty = _qty(raw.get("dispatched_qty"), "Dispatch Quantity")
+        normalized.append((line_id, qty, _dispatch_batches(raw.get("batches"), dispatched_qty=qty)))
 
     try:
         po = db.session.execute(select(PurchaseOrder).where(PurchaseOrder.id == po_id).with_for_update()).scalar_one_or_none()
@@ -2001,7 +2034,7 @@ def create_dispatch(
             raise ProcurementValidationError("Send the Purchase Order before creating a dispatch.")
         _require_supplier_confirmation(po.id)
 
-        selected_ids = [line_id for line_id, _ in normalized]
+        selected_ids = [line_id for line_id, _, _ in normalized]
         locked_lines = list(db.session.execute(
             select(PurchaseOrderLine)
             .where(PurchaseOrderLine.purchase_order_id == po.id, PurchaseOrderLine.id.in_(selected_ids))
@@ -2013,8 +2046,8 @@ def create_dispatch(
             raise ProcurementValidationError("One or more selected Products do not belong to this Purchase Order.")
 
         progress_map = {row["line_id"]: row for row in po_line_progress(po.id)}
-        validated: list[tuple[PurchaseOrderLine, int, dict]] = []
-        for line_id, qty in normalized:
+        validated: list[tuple[PurchaseOrderLine, int, dict, list[dict]]] = []
+        for line_id, qty, batches in normalized:
             line = line_map[line_id]
             progress = progress_map.get(line_id)
             if progress is None:
@@ -2026,10 +2059,10 @@ def create_dispatch(
                 raise ProcurementValidationError(
                     f"Dispatch quantity for {line.item.item_code} exceeds Remaining to Dispatch. Maximum is {remaining:,}."
                 )
-            validated.append((line, qty, progress))
+            validated.append((line, qty, progress, batches))
 
         first_line = validated[0][0]
-        total_qty = sum(qty for _, qty, _ in validated)
+        total_qty = sum(qty for _, qty, _, _ in validated)
         dispatch = PurchaseOrderDispatch(
             dispatch_ref=next_serial_reference("DSP", pad=6), purchase_order_id=po.id,
             purchase_order_line_id=first_line.id, dispatched_qty=total_qty, transport_mode=mode,
@@ -2039,7 +2072,7 @@ def create_dispatch(
         db.session.flush()
 
         dispatch_lines: list[PurchaseOrderDispatchLine] = []
-        for line, qty, _ in validated:
+        for line, qty, _, _ in validated:
             row = PurchaseOrderDispatchLine(
                 dispatch_id=dispatch.id, purchase_order_id=po.id, purchase_order_line_id=line.id, item_id=line.item_id,
                 dispatched_qty=qty, created_at=utcnow(), updated_at=utcnow(),
@@ -2066,6 +2099,14 @@ def create_dispatch(
             shipment_lines.append(sline)
         db.session.flush()
 
+        batch_count = 0
+        for (_, _, _, batches), sline in zip(validated, shipment_lines):
+            for batch in batches:
+                db.session.add(ShipmentLineBatch(shipment_line_id=sline.id, **batch))
+                batch_count += 1
+        if batch_count:
+            db.session.flush()
+
         line_meta = [
             {
                 "dispatch_line_id": dline.id, "shipment_line_id": sline.id,
@@ -2081,7 +2122,7 @@ def create_dispatch(
             new_status="DISPATCHED", reason=f"Dispatch {dispatch.dispatch_ref} confirmed.", performed_by=actor_id,
             activity_metadata={"dispatch_ref": dispatch.dispatch_ref, "product_count": len(dispatch_lines),
                                "total_quantity": total_qty, "transport_mode": mode,
-                               "bl_number": bl_no, "container_number": container_no, "lines": line_meta},
+                               "bl_number": bl_no, "container_number": container_no, "batch_count": batch_count, "lines": line_meta},
         ))
         refresh_po_status(po)
         add_audit_event(
@@ -2144,7 +2185,7 @@ def create_multi_po_dispatch(
     if not isinstance(lines, list) or not lines:
         raise ProcurementValidationError("Select at least one Product from an Open Order.")
 
-    normalized: list[tuple[int, int]] = []
+    normalized: list[tuple[int, int, list[dict]]] = []
     seen: set[int] = set()
     for raw in lines:
         if not isinstance(raw, dict):
@@ -2156,10 +2197,11 @@ def create_multi_po_dispatch(
         if line_id in seen:
             raise ProcurementValidationError("The same PO Product line cannot be selected twice.")
         seen.add(line_id)
-        normalized.append((line_id, _qty(raw.get("dispatched_qty"), "Dispatch Quantity")))
+        qty = _qty(raw.get("dispatched_qty"), "Dispatch Quantity")
+        normalized.append((line_id, qty, _dispatch_batches(raw.get("batches"), dispatched_qty=qty)))
 
     try:
-        selected_ids = sorted(line_id for line_id, _ in normalized)
+        selected_ids = sorted(line_id for line_id, _, _ in normalized)
         ownership = list(db.session.execute(
             select(PurchaseOrderLine.id, PurchaseOrderLine.purchase_order_id)
             .where(PurchaseOrderLine.id.in_(selected_ids))
@@ -2244,8 +2286,8 @@ def create_multi_po_dispatch(
             ).all()
         }
 
-        qty_map = dict(normalized)
-        validated: list[tuple[PurchaseOrderLine, PurchaseOrder, int, dict]] = []
+        input_map = {line_id: (qty, batches) for line_id, qty, batches in normalized}
+        validated: list[tuple[PurchaseOrderLine, PurchaseOrder, int, dict, list[dict]]] = []
         po_map = {po.id: po for po in pos}
         for line_id in selected_ids:
             line = line_map[line_id]
@@ -2262,12 +2304,13 @@ def create_multi_po_dispatch(
                 "approved": approved, "cancelled": cancelled, "effective": effective,
                 "dispatched": dispatched, "remaining_dispatch": remaining,
             }
-            qty = int(qty_map[line_id])
+            qty, batches = input_map[line_id]
+            qty = int(qty)
             if qty > remaining:
                 raise ProcurementValidationError(
                     f"Dispatch quantity for {po.po_ref} / {item_map[line.item_id].item_code} exceeds Remaining to Dispatch. Maximum is {remaining:,}."
                 )
-            validated.append((line, po, qty, progress))
+            validated.append((line, po, qty, progress, batches))
 
         total_qty = sum(row[2] for row in validated)
         dispatch = PurchaseOrderDispatch(
@@ -2280,7 +2323,7 @@ def create_multi_po_dispatch(
         db.session.flush()
 
         dispatch_lines: list[PurchaseOrderDispatchLine] = []
-        for line, po, qty, _ in validated:
+        for line, po, qty, _, _batches in validated:
             dline = PurchaseOrderDispatchLine(
                 dispatch_id=dispatch.id, purchase_order_id=po.id,
                 purchase_order_line_id=line.id, item_id=line.item_id,
@@ -2309,6 +2352,15 @@ def create_multi_po_dispatch(
             db.session.add(sline)
             shipment_lines.append(sline)
         db.session.flush()
+        batch_count = 0
+        validated_by_line = {int(row[0].id): row for row in validated}
+        for sline in shipment_lines:
+            row = validated_by_line[int(sline.purchase_order_line_id)]
+            for batch in row[4]:
+                db.session.add(ShipmentLineBatch(shipment_line_id=sline.id, **batch))
+                batch_count += 1
+        if batch_count:
+            db.session.flush()
 
         line_meta = []
         for dline, sline in zip(dispatch_lines, shipment_lines):
@@ -2320,6 +2372,7 @@ def create_multi_po_dispatch(
                 "purchase_order_line_id": dline.purchase_order_line_id,
                 "item_id": dline.item_id, "item_code": item_map[source_line.item_id].item_code,
                 "quantity": int(dline.dispatched_qty),
+                "batch_count": len(validated_by_line[int(dline.purchase_order_line_id)][4]),
             })
         po_refs = [po.po_ref for po in pos]
         db.session.add(ShipmentActivity(
@@ -2331,7 +2384,7 @@ def create_multi_po_dispatch(
                                "purchase_order_ids": po_ids, "po_refs": po_refs,
                                "product_count": len(dispatch_lines), "total_quantity": total_qty,
                                "transport_mode": mode, "bl_number": bl_no,
-                               "container_number": container_no, "lines": line_meta},
+                               "container_number": container_no, "batch_count": batch_count, "lines": line_meta},
         ))
         for po in pos:
             refresh_po_status(po)
@@ -2345,7 +2398,7 @@ def create_multi_po_dispatch(
                       "shipment_id": shipment.id, "shipment_ref": shipment.shipment_ref,
                       "bl_number": bl_no, "container_number": container_no,
                       "product_count": len(dispatch_lines), "dispatched_qty": total_qty,
-                      "lines": line_meta}, actor_id=actor_id,
+                      "batch_count": batch_count, "lines": line_meta}, actor_id=actor_id,
         )
         requester_targets = {}
         for po in pos:

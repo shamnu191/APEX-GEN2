@@ -1,7 +1,7 @@
 (() => {
   const root = document.getElementById('multiPoDispatchPage');
   if (!root || !window.erpPhase4) return;
-  const {fetchJson, escapeHtml} = window.erpPhase4;
+  const {fetchJson, escapeHtml, openShipmentBatchEditor} = window.erpPhase4;
   const supplierSearch = document.getElementById('mpdSupplierSearch');
   const supplierResults = document.getElementById('mpdSupplierResults');
   const selectedSupplier = document.getElementById('mpdSelectedSupplier');
@@ -157,14 +157,18 @@
         const id = Number(line.purchase_order_line_id);
         validLineIds.add(id);
         const prior = lineState.get(id) || {};
-        const state = {...line, po_id:po.po_id, po_ref:po.po_ref, qty:Number(prior.qty || 0)};
+        const state = {...line, po_id:po.po_id, po_ref:po.po_ref, qty:Number(prior.qty || 0), batches:Array.isArray(prior.batches)?prior.batches.map(b=>({...b})):[]};
         lineState.set(id, state);
         const row = document.createElement('div');
         row.className = 'mpd-product-line';
         row.dataset.lineId = id;
-        row.innerHTML = `<div class="mpd-product-identity"><strong>${escapeHtml(line.item_name)}</strong><small><span class="mono">${escapeHtml(line.item_code)}</span>${line.nupco_code?` · NUPCO ${escapeHtml(line.nupco_code)}`:''}</small></div><div class="mpd-line-metric"><span>Confirmed</span><strong>${fmt(line.confirmed_qty)}</strong></div><div class="mpd-line-metric"><span>Cancelled</span><strong>${fmt(line.cancelled_qty)}</strong></div><div class="mpd-line-metric"><span>Dispatched</span><strong>${fmt(line.already_dispatched_qty)}</strong></div><div class="mpd-line-metric"><span>Remaining</span><strong>${fmt(line.remaining_dispatch)}</strong></div><label class="mpd-qty-field"><span>Dispatch Now</span><input type="text" inputmode="numeric" pattern="[0-9]+" value="${state.qty || ''}" placeholder="0"><small>Remaining After <b class="mpd-remaining-after">${fmt(Number(line.remaining_dispatch)-state.qty)}</b></small></label>`;
+        row.innerHTML = `<div class="mpd-product-identity"><strong>${escapeHtml(line.item_name)}</strong><small><span class="mono">${escapeHtml(line.item_code)}</span>${line.nupco_code?` · NUPCO ${escapeHtml(line.nupco_code)}`:''}</small></div><div class="mpd-line-metric"><span>Confirmed</span><strong>${fmt(line.confirmed_qty)}</strong></div><div class="mpd-line-metric"><span>Cancelled</span><strong>${fmt(line.cancelled_qty)}</strong></div><div class="mpd-line-metric"><span>Dispatched</span><strong>${fmt(line.already_dispatched_qty)}</strong></div><div class="mpd-line-metric"><span>Remaining</span><strong>${fmt(line.remaining_dispatch)}</strong></div><div class="mpd-line-entry-stack"><label class="mpd-qty-field"><span>Dispatch Now</span><input type="text" inputmode="numeric" pattern="[0-9]+" value="${state.qty || ''}" placeholder="0"><small>Remaining After <b class="mpd-remaining-after">${fmt(Number(line.remaining_dispatch)-state.qty)}</b></small></label><button class="btn btn-secondary btn-small mpd-batch-button" type="button" data-mpd-batch>＋ Add Batch</button><small class="mpd-batch-summary" data-mpd-batch-summary>Batch entry optional</small></div>`;
         const input = row.querySelector('input');
         const after = row.querySelector('.mpd-remaining-after');
+        const batchButton=row.querySelector('[data-mpd-batch]');
+        const batchSummary=row.querySelector('[data-mpd-batch-summary]');
+        const batchTotal=()=>state.batches.reduce((sum,b)=>sum+( /^\d+$/.test(String(b.qty||'')) ? Number(b.qty) : 0),0);
+        const paintBatch=()=>{batchButton.textContent=state.batches.length?`View / Edit Batches (${state.batches.length})`:'＋ Add Batch';batchSummary.textContent=state.batches.length?`${fmt(batchTotal())} / ${fmt(state.qty)} pcs`:'Batch entry optional';batchSummary.classList.toggle('is-invalid',Boolean(state.batches.length&&batchTotal()!==Number(state.qty||0)));};
         const recalc = () => {
           input.value = input.value.replace(/[^0-9]/g, '');
           const qty = Number(input.value || 0);
@@ -174,7 +178,9 @@
           after.textContent = fmt(remainingAfter);
           row.classList.toggle('quantity-overage', remainingAfter < 0);
           after.classList.toggle('negative-quantity', remainingAfter < 0);
+          paintBatch();
         };
+        batchButton.addEventListener('click',()=>{const qty=Number(state.qty||0);if(!qty){showError(`Enter Dispatch Now quantity for ${line.item_name} before adding Batch Details.`);input.focus();return;}openShipmentBatchEditor({title:state.batches.length?'Edit Batch Details':'Add Batch Details',itemName:line.item_name,shipmentQty:qty,batches:state.batches,editable:true,onSave:rows=>{state.batches=rows.map(b=>({...b}));lineState.set(id,state);paintBatch();}});});
         input.addEventListener('input', recalc);
         input.addEventListener('wheel', () => input.blur(), {passive:true});
         recalc();
@@ -194,6 +200,7 @@
     for (const line of lines) {
       if (!Number.isInteger(Number(line.qty)) || Number(line.qty) <= 0) throw new Error('Dispatch Qty must be a whole number greater than zero.');
       if (Number(line.qty) > Number(line.remaining_dispatch)) throw new Error(`${line.po_ref} / ${line.item_name} exceeds Remaining to Dispatch by ${fmt(Number(line.qty)-Number(line.remaining_dispatch))}.`);
+      if ((line.batches||[]).length) { const total=(line.batches||[]).reduce((sum,b)=>sum+Number(b.qty||0),0); if(total!==Number(line.qty)) throw new Error(`${line.po_ref} / ${line.item_name} Batch total ${fmt(total)} must match Dispatch Qty ${fmt(line.qty)}.`); }
     }
     return lines;
   }
@@ -253,7 +260,7 @@
           expected_arrival_date:document.getElementById('mpdEta').value,
           bl_number:document.getElementById('mpdBlNumber').value.trim(),
           container_number:document.getElementById('mpdContainerNumber').value.trim(),
-          lines:lines.map(line=>({purchase_order_line_id:Number(line.purchase_order_line_id), dispatched_qty:Number(line.qty)})),
+          lines:lines.map(line=>({purchase_order_line_id:Number(line.purchase_order_line_id), dispatched_qty:Number(line.qty), batches:(line.batches||[]).map(b=>({...b}))})),
         }),
       });
       successBox.innerHTML = `<strong>${escapeHtml(data.message)}</strong><span class="mpd-success-refs">DSP <b class="mono">${escapeHtml(data.dispatch_ref||'')}</b> · SHP <b class="mono">${escapeHtml(data.shipment_ref||'')}</b></span>`;

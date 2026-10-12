@@ -2,7 +2,7 @@
 {% block title %}Warehouse Layout Designer · {{ app_name }}{% endblock %}
 {% block page_heading %}Warehouse Layout Designer{% endblock %}
 {% block extra_head %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_layout_designer.css') }}?v=20260922-ultra-simple-v1">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_layout_designer.css') }}?v=20261002-theme-surface-v1">
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.185.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/"}}
 </script>
@@ -53,6 +53,11 @@
             <label><span>Length</span><input id="designerLength" type="number" min="0.5" max="500" step="0.25"></label>
             <button class="btn btn-ghost" type="button" id="designerApplyLength">Apply</button>
           </div>
+          <div class="designer-floating-row designer-floor-size-row" id="designerFloorSizeRow" hidden>
+            <label><span>Length</span><input id="designerFloorLengthQuick" type="number" min="8" max="500" step="0.5"></label>
+            <label><span>Width</span><input id="designerFloorWidthQuick" type="number" min="8" max="800" step="0.5"></label>
+            <button class="btn btn-ghost" type="button" id="designerApplyFloorSize">Apply</button>
+          </div>
           <div class="designer-floating-actions">
             <button class="btn btn-ghost" type="button" id="designerRotate90">Rotate 90°</button>
             <button class="btn btn-ghost" type="button" id="designerResetPosition">Reset</button>
@@ -77,7 +82,7 @@
       </div>
       <div class="designer-panel-block">
         <p class="eyebrow">Quick Help</p>
-        <p class="designer-muted"><strong>One rack/wall:</strong> click, drag body to move, drag square end handle to resize.</p>
+        <p class="designer-muted"><strong>Floor:</strong> click empty floor, then drag an edge/corner handle to crop/resize live. Objects outside the new boundary are highlighted and must be moved inside before Save.</p><p class="designer-muted"><strong>One rack/wall:</strong> click, drag body to move, drag square end handle to resize.</p>
         <p class="designer-muted"><strong>Many racks:</strong> drag a box on empty floor or Ctrl/Cmd-click. Drag any selected rack to move all. The group resize handle adds the same length delta to each rack.</p>
         <p class="designer-muted">Hold <strong>Shift</strong> while dragging to bypass snap. Press <strong>Esc</strong> to clear selection.</p>
       </div>
@@ -117,4 +122,4 @@
   </div>
 </div>
 {% endblock %}
-{% block extra_scripts %}<script type="module" src="{{ url_for('static', filename='js/warehouse_layout_designer.js') }}?v=20260922-ultra-simple-v1"></script>{% endblock %}
+{% block extra_scripts %}<script type="module" src="{{ url_for('static', filename='js/warehouse_layout_designer.js') }}?v=20260927-floor-crop-v2"></script>{% endblock %}

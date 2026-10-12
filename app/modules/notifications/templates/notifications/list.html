@@ -5,7 +5,7 @@
 {% block content %}
 <div class="hero-strip notification-hero">
   <div><span class="status-dot"></span><strong>Notifications</strong><p>Important ERP activity and actions that require your attention.</p></div>
-  <form method="post" action="{{ url_for('notifications.mark_all_read') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-secondary notification-mark-all" type="submit">Mark All as Read</button></form>
+  <div class="notification-hero-actions">{% if current_user.is_admin %}<a class="btn btn-ghost" href="{{ url_for('notifications.email_delivery_admin') }}">Email Delivery</a>{% endif %}<form method="post" action="{{ url_for('notifications.mark_all_read') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-secondary notification-mark-all" type="submit">Mark All as Read</button></form></div>
 </div>
 <section class="panel items-panel notification-page-panel">
   <form class="items-searchbar notification-filterbar" method="get">

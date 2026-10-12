@@ -2,7 +2,7 @@
 {% block title %}3D Warehouse Map · {{ app_name }}{% endblock %}
 {% block page_heading %}3D Warehouse Map{% endblock %}
 {% block extra_head %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_3d.css') }}?v=20260922-relocation-search-v2">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_3d.css') }}?v=20261012-smart-focus-fullview-v2">
 <script type="importmap">
 {
   "imports": {
@@ -28,7 +28,7 @@
   </div>
 </section>
 
-<section class="card" style="margin-bottom:1rem;padding:1rem 1.2rem;">
+<section class="card warehouse-map-warehouse-selector" style="margin-bottom:1rem;padding:1rem 1.2rem;">
   <form method="get" action="{{ url_for('warehouse_map.warehouse_map') }}" style="display:flex;gap:.75rem;align-items:end;flex-wrap:wrap;">
     <label style="min-width:280px;">
       <span class="field-label">WAREHOUSE</span>
@@ -48,6 +48,7 @@
          data-search-url="{{ search_url }}"
          data-stock-url-template="{{ stock_url_template }}"
          data-relocate-url="{{ relocate_url }}"
+         data-relocation-destinations-url="{{ relocation_destinations_url }}"
          data-relocation-location-lookup-url="{{ relocation_location_lookup_url }}"
          data-can-relocate="{{ '1' if can_relocate else '0' }}"
          data-map-scope="{{ map_scope }}">
@@ -55,8 +56,18 @@
     <div class="warehouse-map-toolbar-copy">
       <p class="eyebrow">Camera views</p>
       <strong>Navigate {{ map_scope }} warehouse</strong>
-      <span>Drag to rotate · wheel to zoom · right-drag to pan</span>
+      <span>Left-drag to pan · wheel to zoom · right-drag to rotate</span>
     </div>
+    <form class="warehouse-fullview-warehouse-control" method="get" action="{{ url_for('warehouse_map.warehouse_map') }}">
+      <label>
+        <span>Warehouse</span>
+        <select class="form-select" name="warehouse_id" onchange="this.form.submit()" aria-label="Warehouse">
+          {% for warehouse in warehouses %}
+            <option value="{{ warehouse.id }}" {% if warehouse.id == selected_warehouse.id %}selected{% endif %}>{{ warehouse.warehouse_code }} — {{ warehouse.warehouse_name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </form>
     <div class="warehouse-map-view-buttons" role="group" aria-label="Warehouse camera views">
       <button class="warehouse-view-btn is-active" type="button" data-camera-view="overview">Overview</button>
       <button class="warehouse-view-btn" type="button" data-camera-view="entrance">Entrance</button>
@@ -65,14 +76,15 @@
       <button class="warehouse-view-btn" type="button" data-camera-view="right">Right</button>
       <button class="warehouse-view-btn" type="button" data-camera-view="top">Top</button>
       <button class="warehouse-view-btn warehouse-reset-btn" type="button" data-camera-reset>Reset</button>
+      <button class="warehouse-view-btn warehouse-full-view-btn" type="button" data-warehouse-full-view aria-pressed="false" title="Open focused 3D Full View"><span class="warehouse-full-view-icon" aria-hidden="true">{{ nav_icon('expand') }}</span><span data-full-view-label>Full View</span></button>
       <button class="warehouse-view-btn warehouse-visual-toggle is-active" type="button" data-warehouse-lights-toggle aria-pressed="true" title="Toggle warehouse lighting">
         <span class="warehouse-toggle-indicator warehouse-toggle-indicator-light" aria-hidden="true"></span><span data-toggle-label>Lights ON</span>
       </button>
       <button class="warehouse-view-btn warehouse-visual-toggle is-active" type="button" data-warehouse-people-toggle aria-pressed="true" title="Toggle decorative warehouse workers">
         <span class="warehouse-toggle-indicator warehouse-toggle-indicator-person" aria-hidden="true"></span><span data-toggle-label>People ON</span>
       </button>
-      <a data-excel-download class="warehouse-view-btn" href="{{ location_report_url }}" title="Download current Location Master and Inventory occupancy as Excel">Download Location Report</a>
-      <button class="warehouse-view-btn" type="button" data-map-refresh>Refresh Map</button>
+      <a data-excel-download class="warehouse-view-btn warehouse-fullview-hide" href="{{ location_report_url }}" title="Download current Location Master and Inventory occupancy as Excel">Download Location Report</a>
+      <button class="warehouse-view-btn warehouse-fullview-hide" type="button" data-map-refresh>Refresh Map</button>
     </div>
   </header>
 
@@ -206,6 +218,6 @@
 {% endblock %}
 {% block extra_scripts %}
 {% if selected_warehouse.is_3d_enabled and selected_warehouse.is_rack_based %}
-<script type="module" src="{{ url_for('static', filename='js/warehouse_3d.js') }}?v=20260922-relocation-search-v2"></script>
+<script type="module" src="{{ url_for('static', filename='js/warehouse_3d.js') }}?v=20261012-smart-focus-fullview-v2"></script>
 {% endif %}
 {% endblock %}

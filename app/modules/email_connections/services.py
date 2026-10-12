@@ -554,7 +554,7 @@ def request_password_reset(identifier: str) -> None:
             db.session.rollback()  # concurrent request already created; neutral public result remains identical
 
 
-def reset_user_password_secure(*, user: User, actor: User) -> str:
+def reset_user_password_secure(*, user: User, actor: User, reason: str | None = None) -> str:
     if user.is_admin:
         raise PasswordResetError("The primary Admin password is protected from delegated reset.")
     if user.access_status == "REMOVED":
@@ -579,7 +579,7 @@ def reset_user_password_secure(*, user: User, actor: User) -> str:
         entity_type="user",
         entity_id=user.id,
         reference=user.username,
-        metadata={"must_change_password": True, "sessions_revoked": True, "reset_request_count": len(pending)},
+        metadata={"must_change_password": True, "sessions_revoked": True, "reset_request_count": len(pending), "reason": str(reason or "").strip() or None},
         actor_id=actor.id,
     )
     return temporary_password

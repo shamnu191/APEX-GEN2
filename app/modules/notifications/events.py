@@ -45,11 +45,19 @@ class NotificationEventDefinition:
     category: str
     presentation_type: str
     title: str
+    email_enabled: bool = True
+    action_label: str = "View in APEX"
 
 
 # Centralized business-event catalogue.  Business modules emit these event codes
 # after a genuine state change; templates/pages never manufacture notifications.
 EVENT_CATALOG: dict[str, NotificationEventDefinition] = {
+    # Task collaboration
+    "TASK_CREATED": NotificationEventDefinition("TASK_ASSIGNMENT", CATEGORY_TASK, PRESENTATION_ACTION_REQUIRED, "New Task Assigned", True, "Open Task"),
+    "TASK_REASSIGNED": NotificationEventDefinition("TASK_ASSIGNMENT", CATEGORY_TASK, PRESENTATION_ACTION_REQUIRED, "Task Reassigned", True, "Open Task"),
+    "TASK_REPLY": NotificationEventDefinition("TASK_REPLY", CATEGORY_TASK, PRESENTATION_ACTIVITY, "Task Reply", True, "View Conversation"),
+    "TASK_COMPLETED": NotificationEventDefinition("TASK_STATUS", CATEGORY_TASK, PRESENTATION_COMPLETED, "Task Completed", True, "Open Task"),
+    "TASK_CANCELLED": NotificationEventDefinition("TASK_STATUS", CATEGORY_TASK, PRESENTATION_WARNING, "Task Cancelled", True, "Open Task"),
     # Procurement / supplier lifecycle
     "PO_CREATED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_PROCUREMENT, PRESENTATION_ACTIVITY, "PO Created"),
     "PO_SENT": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_PROCUREMENT, PRESENTATION_ACTIVITY, "PO Sent to Supplier"),

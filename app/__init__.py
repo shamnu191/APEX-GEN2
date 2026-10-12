@@ -1,7 +1,7 @@
 import click
 import base64
 import re
-from flask import Flask, abort, make_response, redirect, render_template, request, session, url_for
+from flask import Flask, abort, g, make_response, redirect, render_template, request, session, url_for
 from flask_login import current_user
 from sqlalchemy import select
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -10,6 +10,9 @@ from app.core.config import Config
 from app.core.excel import ExcelExportError
 from app.core.models import AuditEvent, ReferenceCounter, User, UserModulePermission
 from app.core.permissions import endpoint_policy
+from app.core.navigation import NAV_MODE_SIDEBAR, all_modules_navigation, current_page_title, launcher_modules, normalize_navigation_mode, quick_launcher_modules, sidebar_sections
+from app.core.preferences import APPEARANCE_LIGHT, normalize_appearance_theme
+from app.core.icons import render_icon
 from app.core.security import ModulePermissions, default_landing_endpoint, has_any_permission, module_permissions
 from app.core.timezone import format_business_date, format_business_datetime
 from app.extensions import csrf, db, login_manager, migrate
@@ -20,7 +23,7 @@ from app.modules.warehouses.models import Warehouse  # noqa: F401 - registers me
 from app.modules.email_connections.models import PasswordResetRequest, UserEmailConnection  # noqa: F401 - registers metadata
 from app.modules.tasks.models import Task, TaskMessage  # noqa: F401 - registers metadata
 from app.modules.tasks.presentation import task_status_class, task_status_from_event_key, task_status_label
-from app.modules.notifications.models import Notification  # noqa: F401 - registers metadata
+from app.modules.notifications.models import Notification, NotificationEmailDelivery  # noqa: F401 - registers metadata
 from app.modules.locations.models import Location  # noqa: F401 - registers metadata
 from app.modules.procurement.models import (  # noqa: F401
     PurchaseOrder,
@@ -46,6 +49,8 @@ from app.modules.operations.models import (  # noqa: F401 - registers metadata
 from app.modules.delivery_requests.models import (  # noqa: F401 - registers metadata
     DeliveryRequest, DeliveryRequestLine, DeliveryRequestOffer, DeliveryRequestOfferLine, DeliveryRequestOfferAllocationLine,
 )
+from app.modules.invoices.models import Invoice, InvoiceLine  # noqa: F401 - registers metadata
+from app.modules.home.models import UserDashboardLayout, UserDashboardWidget  # noqa: F401 - registers metadata
 
 
 def create_app(config_class=Config):
@@ -53,8 +58,8 @@ def create_app(config_class=Config):
     app.config.from_object(config_class)
 
     # DigitalOcean App Platform terminates TLS at its reverse proxy. Trust the
-    # single platform proxy hop so request.is_secure, host-aware URLs and secure
-    # download cookies reflect the original HTTPS request correctly.
+    # single platform proxy hop so HTTPS/host-aware URLs and secure cookies use
+    # the original client request correctly.
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_port=1)
 
     db.init_app(app)
@@ -83,6 +88,7 @@ def create_app(config_class=Config):
         return user
 
     from app.modules.auth.routes import bp as auth_bp
+    from app.modules.home.routes import bp as home_bp
     from app.modules.email_connections.routes import bp as email_connections_bp
     from app.modules.admin.routes import bp as admin_bp
     from app.modules.items.routes import bp as items_bp
@@ -102,8 +108,10 @@ def create_app(config_class=Config):
     from app.modules.operations.routes import bp as operations_bp
     from app.modules.tasks.routes import bp as tasks_bp
     from app.modules.notifications.routes import bp as notifications_bp
+    from app.modules.invoices.routes import bp as invoices_bp
 
     app.register_blueprint(auth_bp)
+    app.register_blueprint(home_bp)
     app.register_blueprint(email_connections_bp)
     app.register_blueprint(admin_bp)
     app.register_blueprint(items_bp)
@@ -123,6 +131,7 @@ def create_app(config_class=Config):
     app.register_blueprint(operations_bp)
     app.register_blueprint(tasks_bp)
     app.register_blueprint(notifications_bp)
+    app.register_blueprint(invoices_bp)
 
     @app.before_request
     def enforce_current_access():
@@ -173,6 +182,29 @@ def create_app(config_class=Config):
             encoded = base64.urlsafe_b64encode(message.encode("utf-8")).decode("ascii").rstrip("=")
             value = f"error.{encoded}"
         response.set_cookie(cookie_name, value, max_age=900, path="/", secure=bool(request.is_secure), httponly=False, samesite="Lax")
+        return response
+
+
+    @app.after_request
+    def schedule_event_email_dispatch(response):
+        """Dispatch only email rows queued by this successful request, after response close.
+
+        Ordinary page loads never scan/process the global email queue. Provider
+        failures are isolated from the already committed business response.
+        """
+        delivery_ids = tuple(dict.fromkeys(int(value) for value in (getattr(g, "apex_email_delivery_ids", []) or [])))
+        if delivery_ids and 200 <= int(response.status_code) < 400:
+            flask_app = app
+            def _deliver_after_response():
+                try:
+                    with flask_app.app_context():
+                        from app.modules.notifications.email_service import dispatch_delivery_ids
+                        dispatch_delivery_ids(delivery_ids)
+                except Exception:
+                    # The PostgreSQL outbox remains authoritative; Admin/CLI retry
+                    # can process the same rows later without affecting business success.
+                    pass
+            response.call_on_close(_deliver_after_response)
         return response
 
     @app.template_filter("business_datetime")
@@ -248,8 +280,23 @@ def create_app(config_class=Config):
         transfer_workspace_nav_visible = bool(perms["transfer_out"].view or perms["transfer_return"].view)
         procurement_nav_visible = any(perms[key].view for key in ("procurement_my_orders", "procurement_create_po", "procurement_pending_orders", "procurement_open_orders", "procurement_shortfall_orders", "procurement_upcoming_shipments", "procurement_purchase_orders"))
         operations_nav_visible = bool(perms["operations_order_tracking"].view or perms["operations_booked_qty"].view or perms["operations_delivery_request"].view)
+        nav_mode = normalize_navigation_mode(getattr(current_user, "navigation_mode", NAV_MODE_SIDEBAR)) if current_user.is_authenticated else NAV_MODE_SIDEBAR
+        appearance_theme = normalize_appearance_theme(getattr(current_user, "appearance_theme", APPEARANCE_LIGHT)) if current_user.is_authenticated else APPEARANCE_LIGHT
+        nav_modules = launcher_modules(current_user, request.endpoint) if current_user.is_authenticated else tuple()
+        quick_nav_modules = quick_launcher_modules(current_user, request.endpoint) if current_user.is_authenticated else tuple()
+        sidebar_nav_sections = sidebar_sections(current_user, request.endpoint) if current_user.is_authenticated else tuple()
+        all_nav_modules = all_modules_navigation(current_user, request.endpoint) if current_user.is_authenticated else tuple()
         return {
             "app_name": "APEX Gen2",
+            "nav_icon": render_icon,
+            "navigation_mode": nav_mode,
+            "appearance_theme": appearance_theme,
+            "navigation_launcher_mode": nav_mode == "MODULE_LAUNCHER",
+            "navigation_modules": nav_modules,
+            "quick_navigation_modules": quick_nav_modules,
+            "sidebar_navigation_sections": sidebar_nav_sections,
+            "all_navigation_modules": all_nav_modules,
+            "current_page_title": current_page_title(current_user, request.endpoint) if current_user.is_authenticated else "Home",
             "app_timezone": app.config["APP_TIMEZONE"],
             "default_landing_endpoint": default_landing_endpoint(current_user) if current_user.is_authenticated else "auth.login",
             "admin_nav_visible": admin_nav_visible,
@@ -304,8 +351,10 @@ def register_cli(app: Flask):
         username = username.strip()
         if len(username) < 3:
             raise click.ClickException("Username must be at least 3 characters.")
-        if len(password) < 10:
-            raise click.ClickException("Password must be at least 10 characters.")
+        from app.core.security import password_strength_error
+        password_error = password_strength_error(password)
+        if password_error:
+            raise click.ClickException(password_error)
         from sqlalchemy import func
         from app.modules.email_connections.services import ensure_user_email_unique, validate_user_email
         existing = db.session.execute(select(User).where(func.lower(func.btrim(User.username)) == username.casefold())).scalar_one_or_none()
@@ -344,3 +393,16 @@ def register_cli(app: Flask):
             db.session.rollback()
             raise click.ClickException(str(exc)) from exc
         click.echo(f"Expired Delivery Request offers released: {count}")
+
+    @app.cli.command("email-outbox-dispatch")
+    @click.option("--limit", default=20, type=click.IntRange(1, 100), show_default=True)
+    def email_outbox_dispatch(limit: int):
+        """Process pending/retryable APEX workflow email deliveries."""
+        from app.modules.notifications.email_service import dispatch_due_deliveries
+        try:
+            sent = dispatch_due_deliveries(limit=limit)
+        except Exception as exc:
+            db.session.rollback()
+            raise click.ClickException(str(exc)) from exc
+        click.echo(f"APEX email deliveries sent: {sent}")
+

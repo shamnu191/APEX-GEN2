@@ -7,6 +7,7 @@ from flask import Blueprint, abort, current_app, flash, jsonify, redirect, rende
 from flask_login import current_user, login_required
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import joinedload
 
 from app.core.pagination import paginate
 from app.core.timezone import business_today, utcnow
@@ -33,11 +34,19 @@ from app.modules.delivery_requests.offer_services import (
     DeliveryRequestOfferError, cancel_delivery_request, create_warehouse_offer, expire_delivery_request_offers, respond_to_warehouse_offer,
 )
 from app.modules.items.models import Item
+from app.modules.locations.display import format_location_display
+from app.modules.item_types.models import ItemType
+from app.modules.suppliers.models import Supplier
 from app.modules.notifications.services import emit_event, emit_permission_event
-from app.modules.transfer_out.queries import active_batches_for_item_statement, active_locations_for_inventory_ids_statement
+from app.modules.transfer_out.queries import (
+    active_batches_for_item_statement,
+    active_item_lookup_statement,
+    active_locations_for_inventory_ids_statement,
+    transferable_supplier_lookup_statement,
+)
 from app.modules.operations.booking_queries import bookable_operations_lines_statement
 from app.modules.operations.models import OperationsOrderLine
-from app.modules.operations.booking_quantities import canonical_quantities
+from app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
 from app.modules.operations.sales_scope import scope_for_user
 
 bp = Blueprint("delivery_requests", __name__, url_prefix="/delivery-requests", template_folder="templates")
@@ -415,11 +424,47 @@ def prepare_offer(request_id: int):
     if row.status not in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE} or row.offer is not None:
         flash("This Delivery Request is no longer pending Warehouse review.", "warning")
         return redirect(url_for("delivery_requests.request_details", request_id=request_id))
+    operations_entries = [line.operations_entry for line in row.lines if line.operations_entry is not None]
+    tracking_map = tracking_quantity_snapshots_by_line_ids(int(entry.id) for entry in operations_entries)
     remaining_by_line = {
-        int(line.id): int(canonical_quantities(line.operations_entry).remaining)
+        int(line.id): int(tracking_map[int(line.operations_entry.id)].remaining_qty)
+        if int(line.operations_entry.id) in tracking_map else int(line.operations_entry.quantity or 0)
         for line in row.lines if line.operations_entry is not None
     }
-    return render_template("delivery_requests/warehouse_offer.html", delivery_request=row, remaining_by_line=remaining_by_line)
+    item_type_rows = db.session.execute(
+        select(ItemType).where(ItemType.is_active.is_(True)).order_by(ItemType.code.asc(), ItemType.id.asc())
+    ).scalars().all()
+    item_type_options = [{"id": int(item.id), "code": item.code, "name": item.name} for item in item_type_rows]
+    return render_template(
+        "delivery_requests/warehouse_offer.html",
+        delivery_request=row,
+        remaining_by_line=remaining_by_line,
+        item_type_options=item_type_options,
+    )
+
+
+@bp.get("/<int:request_id>/offer-suppliers")
+@login_required
+def lookup_offer_suppliers(request_id: int):
+    _warehouse_edit_required()
+    q = str(request.args.get("q", "") or "").strip()
+    request_row = db.session.execute(delivery_request_by_id_statement(request_id)).scalar_one_or_none()
+    if request_row is None:
+        return jsonify({"ok": False, "error": "Delivery Request not found."}), 404
+    if request_row.request_mode != REQUEST_MODE_REPLACEMENT_ALLOWED:
+        return jsonify({"ok": True, "results": []})
+    rows = db.session.execute(
+        transferable_supplier_lookup_statement(q, today=business_today(), limit=10, allow_expired=False)
+    ).all()
+    return jsonify({
+        "ok": True,
+        "results": [{
+            "supplier_id": int(row.supplier_id),
+            "supplier_name": row.supplier_name,
+            "supplier_email": row.supplier_email or "",
+            "item_count": int(row.item_count or 0),
+        } for row in rows],
+    })
 
 
 @bp.get("/<int:request_id>/offer-items")
@@ -427,47 +472,76 @@ def prepare_offer(request_id: int):
 def lookup_offer_items(request_id: int):
     _warehouse_edit_required()
     q = str(request.args.get("q", "") or "").strip()
-    supplier = str(request.args.get("supplier", "") or "").strip()
-    item_type = str(request.args.get("item_type", "") or "").strip().upper()
+    supplier_id = request.args.get("supplier_id", type=int)
+    item_type_id = request.args.get("item_type_id", type=int)
     request_line_id = request.args.get("request_line_id", type=int)
-    if item_type not in {"", "GF", "FL", "LP", "NA"}:
-        return jsonify({"ok": False, "error": "Item Type filter is invalid."}), 400
-    if not q or not request_line_id:
-        return jsonify({"ok": True, "results": []})
+    page = max(1, request.args.get("page", 1, type=int) or 1)
+    if not request_line_id:
+        return jsonify({"ok": False, "error": "Delivery Request Line is required."}), 400
+    if supplier_id is not None:
+        if supplier_id <= 0:
+            return jsonify({"ok": False, "error": "Selected Supplier is invalid."}), 400
+        supplier_row = db.session.get(Supplier, int(supplier_id))
+        if supplier_row is None or not supplier_row.is_active:
+            return jsonify({"ok": False, "error": "Selected Supplier is no longer active."}), 400
+    if item_type_id is not None:
+        if item_type_id <= 0:
+            return jsonify({"ok": False, "error": "Item Type filter is invalid."}), 400
+        item_type_row = db.session.get(ItemType, int(item_type_id))
+        if item_type_row is None or not item_type_row.is_active:
+            return jsonify({"ok": False, "error": "Selected Item Type is no longer active."}), 400
+
     request_row = db.session.execute(delivery_request_by_id_statement(request_id)).scalar_one_or_none()
     if request_row is None:
         return jsonify({"ok": False, "error": "Delivery Request not found."}), 404
     request_line = next((line for line in request_row.lines if int(line.id) == int(request_line_id)), None)
     if request_line is None:
         return jsonify({"ok": False, "error": "Delivery Request Line not found."}), 404
+
     if request_row.request_mode != REQUEST_MODE_REPLACEMENT_ALLOWED:
-        return jsonify({"ok": True, "results": [{"id": int(request_line.item.id), "item_code": request_line.item.item_code, "item_name": request_line.item.item_name, "nupco_code": request_line.item.nupco_code}]})
-    pattern = f"%{q}%"
-    stmt = select(Item).where(
-        Item.is_active.is_(True),
-        Item.id != int(request_line.item_id),
-        or_(Item.item_name.ilike(pattern), Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern)),
+        item = request_line.item
+        return jsonify({
+            "ok": True,
+            "results": [{
+                "id": int(item.id), "item_id": int(item.id), "item_code": item.item_code,
+                "item_name": item.item_name, "nupco_code": item.nupco_code,
+                "supplier_id": int(item.supplier_id), "supplier_name": item.supplier.name if item.supplier else "",
+                "item_type": item.item_type or "NA", "item_type_id": int(item.item_type_id),
+            }],
+            "page": 1, "per_page": 10, "total": 1, "start": 1, "end": 1,
+            "has_prev": False, "has_next": False,
+        })
+
+    if not (q or supplier_id is not None or item_type_id is not None):
+        return jsonify({
+            "ok": True, "search_required": True, "results": [], "page": 1, "per_page": 10,
+            "total": 0, "start": 0, "end": 0, "has_prev": False, "has_next": False,
+        })
+
+    kwargs = dict(
+        today=business_today(), supplier_id=supplier_id, item_type_id=item_type_id,
+        exclude_item_ids=(int(request_line.item_id),), page=page, limit=10, allow_expired=False,
     )
-    if supplier:
-        stmt = stmt.where(Item.manufacturer.ilike(f"%{supplier}%"))
-    if item_type:
-        stmt = stmt.where(Item.item_type == item_type)
-    items = db.session.execute(
-        stmt.order_by(Item.item_name.asc(), Item.item_code.asc(), Item.id.asc()).limit(20)
-    ).scalars().all()
+    rows = list(db.session.execute(active_item_lookup_statement(q, **kwargs)))
+    while not rows and page > 1:
+        page -= 1
+        kwargs["page"] = page
+        rows = list(db.session.execute(active_item_lookup_statement(q, **kwargs)))
+    total = int(rows[0].total_count) if rows else 0
+    results = [{
+        "id": int(row.item_id), "item_id": int(row.item_id),
+        "item_code": row.item_code, "nupco_code": row.nupco_code, "item_name": row.item_name,
+        "item_type": row.item_type, "item_type_id": int(row.item_type_id),
+        "supplier_id": int(row.supplier_id), "supplier_name": row.supplier_name,
+        "supplier_email": row.supplier_email or "", "available_qty": int(row.available_qty),
+        "batch_count": int(row.batch_count),
+    } for row in rows]
+    per_page = 10
+    start_index = ((page - 1) * per_page + 1) if total else 0
+    end_index = min((page - 1) * per_page + len(results), total) if total else 0
     return jsonify({
-        "ok": True,
-        "results": [
-            {
-                "id": int(item.id),
-                "item_code": item.item_code,
-                "item_name": item.item_name,
-                "nupco_code": item.nupco_code,
-                "supplier_name": item.manufacturer,
-                "item_type": item.item_type or "NA",
-            }
-            for item in items
-        ],
+        "ok": True, "results": results, "page": page, "per_page": per_page, "total": total,
+        "start": start_index, "end": end_index, "has_prev": page > 1, "has_next": page * per_page < total,
     })
 
 
@@ -503,7 +577,8 @@ def lookup_offer_stock(request_id: int):
         "item_name": row.item_name, "batch": row.batch,
         "mfg_date": row.mfg_date.isoformat() if row.mfg_date else None,
         "expiry": row.exp_date.isoformat() if row.exp_date else None,
-        "location_id": int(row.location_id), "location": f"{row.main_location} — {row.rack}",
+        "location_id": int(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location,
+        "rack": row.rack, "level": row.level, "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None)),
         "available_qty": int(row.available_qty or 0),
     } for row in locations]
     return jsonify({"ok": True, "item": {"id": int(actual_item.id), "item_code": actual_item.item_code, "item_name": actual_item.item_name}, "results": results})
@@ -625,14 +700,25 @@ def respond_offer(request_id: int):
         )
         decision_event = "DELIVERY_REQUEST_ACCEPTED" if offer.status == OFFER_STATUS_ACCEPTED else "DELIVERY_REQUEST_REJECTED"
         decision_word = "accepted" if offer.status == OFFER_STATUS_ACCEPTED else "rejected"
-        emit_permission_event(
-            event_code=decision_event, permission_key="warehouse_delivery_requests", capability="edit",
-            exclude_user_ids=(current_user.id,),
-            message=f"The requester {decision_word} the warehouse response for {offer.delivery_request.request_ref}.",
+        warehouse_recipients = tuple(sorted({
+            int(value) for value in (offer.created_by_user_id, offer.responded_by_user_id)
+            if value is not None and int(value) != int(current_user.id)
+        }))
+        event_kwargs = dict(
+            event_code=decision_event, message=f"The requester {decision_word} the warehouse response for {offer.delivery_request.request_ref}.",
             source_type="DELIVERY_REQUEST", source_id=int(offer.delivery_request_id), target_action="DELIVERY_WAREHOUSE_REVIEW",
-            event_key=f"delivery-request-decision:{offer.id}:{offer.status.lower()}",
-            reference=offer.delivery_request.request_ref,
+            event_key=f"delivery-request-decision:{offer.id}:{offer.status.lower()}", reference=offer.delivery_request.request_ref,
         )
+        if warehouse_recipients:
+            emit_event(
+                user_ids=warehouse_recipients, permission_key="warehouse_delivery_requests", capability="edit",
+                exclude_user_ids=(current_user.id,), **event_kwargs,
+            )
+        else:
+            emit_permission_event(
+                permission_key="warehouse_delivery_requests", capability="edit", exclude_user_ids=(current_user.id,),
+                **event_kwargs,
+            )
         db.session.commit()
         return jsonify({"ok": True, "message": f"Warehouse proposal {offer.status_label.lower()} successfully."})
     except DeliveryRequestOfferError as exc:

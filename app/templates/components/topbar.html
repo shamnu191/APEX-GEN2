@@ -1,14 +1,44 @@
 <header class="topbar">
-  <div class="topbar-title-block">
-    <div class="topbar-brand-id" aria-label="APEX Gen2">
-      <img src="{{ url_for('static', filename='brand/apex-mark.svg') }}" alt="" aria-hidden="true">
-      <p class="eyebrow"><span class="topbar-product">APEX</span><span class="topbar-generation">Gen2</span></p>
+  <div class="topbar-leading">
+    <a class="topbar-home-button{% if request.endpoint == 'home.dashboard' %} is-active{% endif %}" href="{{ url_for('home.dashboard') }}" aria-label="APEX Gen2 Home"{% if request.endpoint == 'home.dashboard' %} aria-current="page"{% endif %}>
+      <span class="topbar-home-icon" aria-hidden="true">{{ nav_icon('home') }}</span><span class="topbar-home-label">Home</span>
+    </a>
+    {% if navigation_launcher_mode %}
+    <div class="module-launcher-wrap" id="moduleLauncherWrap">
+      <button class="module-launcher-button" id="moduleLauncherButton" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="moduleLauncherPopover">
+        <span class="module-grid-icon" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+        <span class="module-launcher-label">Modules</span>
+      </button>
+      <div class="module-launcher-popover" id="moduleLauncherPopover" role="menu" aria-label="APEX modules" hidden>
+        <div class="module-launcher-head"><div><strong>Modules</strong><span>Quick access</span></div></div>
+        <div class="module-launcher-list">
+          {% if quick_navigation_modules %}
+            {% for module in quick_navigation_modules %}
+              <a class="module-launcher-item{% if module.active %} current{% endif %}" role="menuitem" href="{{ url_for(module.landing_endpoint) }}{% if module.fragment %}#{{ module.fragment }}{% endif %}" data-module-link>
+                <span class="module-launcher-item-icon">{{ nav_icon(module.icon) }}</span>
+                <span class="module-launcher-item-copy"><strong>{{ module.name }}</strong><small>{{ module.description }}</small></span>
+                {% if module.active %}<span class="module-current-chip">Current</span>{% endif %}
+              </a>
+            {% endfor %}
+          {% else %}
+            <div class="module-launcher-empty">No modules are currently available for your account.</div>
+          {% endif %}
+        </div>
+        <a class="module-launcher-all" href="{{ url_for('auth.modules_page') }}">View All Modules <span aria-hidden="true">→</span></a>
+      </div>
     </div>
-    <h1>{% block page_heading %}Admin Dashboard{% endblock %}</h1>
+    {% endif %}
+    <div class="topbar-title-block">
+      <a class="topbar-brand-id topbar-brand-home" href="{{ url_for('home.dashboard') }}" aria-label="APEX Gen2 Home">
+        <img src="{{ url_for('static', filename='brand/apex-mark.svg') }}" alt="" aria-hidden="true">
+        <p class="eyebrow"><span class="topbar-product">APEX</span><span class="topbar-generation">Gen2</span></p>
+      </a>
+      <h1>{{ current_page_title }}</h1>
+    </div>
   </div>
   <div class="topbar-actions">
     <div class="notification-bell-wrap">
-      <button class="btn btn-ghost notification-bell-button" id="notificationBell" type="button" aria-label="Notifications" aria-expanded="false">🔔<span class="notification-bell-count" id="notificationBellCount" hidden>0</span></button>
+      <button class="btn btn-ghost notification-bell-button" id="notificationBell" type="button" aria-label="Notifications" aria-expanded="false">{{ nav_icon('bell') }}<span class="notification-bell-count" id="notificationBellCount" hidden>0</span></button>
       <div class="notification-panel" id="notificationPanel" hidden>
         <div class="notification-panel-head"><strong>Notifications</strong><span class="cell-secondary">Recent activity</span></div>
         <div class="notification-panel-list" id="notificationPanelList"><div class="notification-panel-empty">Loading…</div></div>

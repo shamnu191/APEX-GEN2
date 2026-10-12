@@ -32,9 +32,8 @@ def _validated_postgres_url(name: str, value: str | None) -> str:
     parsed = urlparse(value)
     if parsed.scheme not in {"postgresql", "postgresql+psycopg"}:
         raise RuntimeError(f"{name} must use PostgreSQL; received scheme {parsed.scheme!r}.")
-    # DigitalOcean Managed PostgreSQL exposes a standard postgresql:// bindable
-    # URL. This project uses psycopg v3, so normalize the generic URL explicitly
-    # instead of allowing SQLAlchemy to look for the legacy psycopg2 driver.
+    # DigitalOcean Managed PostgreSQL exposes a standard postgresql:// URL.
+    # This project uses psycopg v3, so normalize it explicitly for SQLAlchemy.
     if parsed.scheme == "postgresql":
         return "postgresql+psycopg://" + value.split("://", 1)[1]
     return value
@@ -55,14 +54,13 @@ class Config:
         "pool_pre_ping": _bool("DB_POOL_PRE_PING", True),
     }
     APP_TIMEZONE = os.getenv("APP_TIMEZONE", "Asia/Riyadh")
+    APP_BASE_URL = os.getenv("APP_BASE_URL", "").strip().rstrip("/")
     # Optional local storage root for optimized Item Product Images.  PostgreSQL
     # stores only a relative storage reference so this can later be replaced by
     # an object-storage adapter without changing the Item schema.
     PRODUCT_IMAGE_STORAGE_DIR = os.getenv("PRODUCT_IMAGE_STORAGE_DIR", "").strip()
-    # Optional DigitalOcean Spaces (S3-compatible) storage for persistent
-    # Product Images. App Platform local files are ephemeral, so production
-    # deployments should configure these values. The bucket remains private;
-    # authenticated ERP routes stream the object to authorized users.
+    # Optional DigitalOcean Spaces (S3-compatible) storage for persistent Product Images.
+    # App Platform local files are ephemeral, so use Spaces when product images are enabled.
     SPACES_BUCKET = os.getenv("SPACES_BUCKET", "").strip()
     SPACES_REGION = os.getenv("SPACES_REGION", "").strip()
     SPACES_ENDPOINT_URL = os.getenv("SPACES_ENDPOINT_URL", "").strip()
@@ -109,8 +107,7 @@ class Config:
 
 class TestConfig(Config):
     TESTING = True
-    # Do not require TEST_DATABASE_URL merely by importing this module in
-    # production. The test suite can still supply TEST_DATABASE_URL explicitly.
+    # Do not require TEST_DATABASE_URL merely by importing this module in production.
     _TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
     SQLALCHEMY_DATABASE_URI = (
         _validated_postgres_url("TEST_DATABASE_URL", _TEST_DATABASE_URL)

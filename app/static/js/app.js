@@ -893,6 +893,7 @@
         warehouse_id: String(inventoryRelocationSource.warehouse_id || ''),
         source_location_id: String(inventoryRelocationSource.location_id || ''),
         relocation: '1',
+        free_only: '1',
       });
       const separator = endpoint.includes('?') ? '&' : '?';
       const response = await fetch(`${endpoint}${separator}${params.toString()}`, {credentials:'same-origin', cache:'no-store', headers:{Accept:'application/json'}, signal:controller.signal});

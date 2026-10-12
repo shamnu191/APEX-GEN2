@@ -17,7 +17,7 @@ def _canonical_qty_parts(line):
     on_hold = _whole_qty(getattr(line, "on_hold", 0))
     booked = _whole_qty(getattr(line, "booked", 0))
     delivered = _whole_qty(getattr(line, "delivered", 0))
-    remaining = max(0, quantity - on_hold - booked - delivered)
+    remaining = max(0, quantity - on_hold - booked)
     return quantity, on_hold, booked, delivered, remaining
 
 def _timestamp_business_date(value):
@@ -79,11 +79,12 @@ OPERATIONS_COLUMNS: tuple[OperationsColumn, ...] = (
     OperationsColumn("price_wo_vat", "Price W/O VAT", numeric=True, money=True, width_px=112, alignment="right", filterable=True, filter_control_type="number", details_section="pricing"),
     OperationsColumn("vat_rate", "VAT %", numeric=True, width_px=78, alignment="right", filterable=True, filter_control_type="vat", details_section="pricing"),
     OperationsColumn("price_w_vat", "Price W VAT", numeric=True, money=True, width_px=112, alignment="right", filterable=True, filter_control_type="number", editable=False, details_section="pricing"),
-    OperationsColumn("quantity", "Quantity", numeric=True, quantity=True, width_px=86, alignment="right", default_visible=True, filterable=True, filter_control_type="number", details_section="quantity"),
-    OperationsColumn("on_hold", "On Hold", numeric=True, quantity=True, width_px=86, alignment="right", filterable=True, filter_control_type="number", details_section="quantity"),
-    OperationsColumn("booked", "Booked", numeric=True, quantity=True, width_px=86, alignment="right", filterable=True, filter_control_type="number", details_section="quantity"),
+    OperationsColumn("quantity", "QTY", numeric=True, quantity=True, width_px=86, alignment="right", default_visible=True, filterable=True, filter_control_type="number", details_section="quantity"),
+    OperationsColumn("invoiced_qty", "INVOICED QTY", numeric=True, quantity=True, width_px=112, alignment="right", default_visible=True, importable=False, editable=False, filterable=True, filter_control_type="number", details_section="quantity"),
+    OperationsColumn("booked", "BOOKED QTY", numeric=True, quantity=True, width_px=100, alignment="right", default_visible=True, filterable=True, filter_control_type="number", details_section="quantity"),
+    OperationsColumn("on_hold", "ON HOLD QTY", numeric=True, quantity=True, width_px=104, alignment="right", default_visible=True, filterable=True, filter_control_type="number", details_section="quantity"),
+    OperationsColumn("remaining", "REMAINING QTY", numeric=True, quantity=True, width_px=112, alignment="right", default_visible=True, importable=False, editable=False, filterable=True, filter_control_type="number", details_section="quantity"),
     OperationsColumn("delivered", "Delivered", numeric=True, quantity=True, width_px=92, alignment="right", default_visible=True, filterable=True, filter_control_type="number", details_section="quantity"),
-    OperationsColumn("remaining", "Remaining", numeric=True, quantity=True, width_px=92, alignment="right", default_visible=True, filterable=True, filter_control_type="number", details_section="quantity"),
     OperationsColumn("total_price", "Total Price", numeric=True, money=True, width_px=120, alignment="right", filterable=True, filter_control_type="number", editable=False, details_section="pricing"),
     OperationsColumn("total_price_on_hold", "Total Price On Hold", numeric=True, money=True, width_px=130, alignment="right", filterable=True, filter_control_type="number", editable=False, details_section="pricing"),
     OperationsColumn("total_price_booked", "Total Price Booked", numeric=True, money=True, width_px=132, alignment="right", filterable=True, filter_control_type="number", editable=False, details_section="pricing"),
@@ -131,15 +132,45 @@ def line_value(line, key: str):
         return line.item.item_type
     if key == "update_date":
         return _timestamp_business_date(line.updated_at)
-    if key in {"booked", "delivered", "remaining"}:
-        _, _, booked, delivered, remaining = _canonical_qty_parts(line)
-        return {"booked": booked, "delivered": delivered, "remaining": remaining}[key]
-    if key in {"total_price_booked", "total_price_delivered", "total_price_remaining"}:
-        _, _, booked, delivered, remaining = _canonical_qty_parts(line)
-        qty = {"total_price_booked": booked, "total_price_delivered": delivered, "total_price_remaining": remaining}[key]
+    if key == "invoiced_qty":
+        return int(getattr(line, "tracking_invoiced_qty", None) or 0)
+    if key == "booked":
+        loaded = getattr(line, "tracking_booked_qty", None)
+        if loaded is not None:
+            return int(loaded)
+        return _canonical_qty_parts(line)[2]
+    if key == "on_hold":
+        loaded = getattr(line, "tracking_on_hold_qty", None)
+        if loaded is not None:
+            return int(loaded)
+        return _canonical_qty_parts(line)[1]
+    if key == "remaining":
+        loaded = getattr(line, "tracking_remaining_qty", None)
+        if loaded is not None:
+            return int(loaded)
+        return (
+            int(getattr(line, "quantity", 0) or 0)
+            - int(getattr(line, "tracking_invoiced_qty", None) or 0)
+            - int(getattr(line, "tracking_booked_qty", None) or 0)
+            - int(getattr(line, "tracking_on_hold_qty", None) or 0)
+        )
+    if key == "delivered":
+        return _canonical_qty_parts(line)[3]
+    if key in {"total_price_on_hold", "total_price_booked", "total_price_delivered"}:
+        qty = {
+            "total_price_on_hold": line_value(line, "on_hold"),
+            "total_price_booked": line_value(line, "booked"),
+            "total_price_delivered": _canonical_qty_parts(line)[3],
+        }[key]
         price = Decimal(getattr(line, "price_w_vat", None) or 0)
         return (price * Decimal(qty)).quantize(Decimal("0.001"))
-    if key in {"total_price", "total_price_on_hold", "total_price_booked", "total_price_delivered", "total_price_remaining"}:
+    if key == "total_price_remaining":
+        loaded = getattr(line, "tracking_total_price_remaining", None)
+        if loaded is not None:
+            return Decimal(loaded).quantize(Decimal("0.001"))
+        price = Decimal(getattr(line, "price_w_vat", None) or 0)
+        return (price * Decimal(line_value(line, "remaining"))).quantize(Decimal("0.001"))
+    if key in {"total_price", "total_price_delivered", "total_price_remaining"}:
         return getattr(line, key)
     return getattr(line, key)
 
@@ -167,5 +198,6 @@ def serialize_line(line) -> dict:
         "product_name": line.item.item_name if getattr(line, "item", None) is not None else line.product_description,
         "added_date": json_value(_timestamp_business_date(line.created_at)),
         "is_active": bool(getattr(line, "is_active", True)),
+        "invoice_overage": bool(int(line_value(line, "remaining")) < 0),
     })
     return data

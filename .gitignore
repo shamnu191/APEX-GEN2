@@ -1,60 +1,34 @@
-# Python / virtual environments
 .venv/
-venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
-.mypy_cache/
-.ruff_cache/
+.env
 .coverage
 htmlcov/
+instance/
+*.xlsx
 
-# Secrets / local environment
-.env
+# Local/runtime data and secrets
 .env.*
 !.env.example
 !.env.digitalocean.example
-
-# Local databases and runtime data
-*.db
-*.sqlite
-*.sqlite3
-instance/
+.venv/
+venv/
 data/
 uploads/
 logs/
 backups/
+*.db
+*.sqlite
+*.sqlite3
 
-# Verification / test-only clutter (production GitHub repo is runtime-only)
-tests/
-test/
-verification/
-verifications/
+# Verification / generated development artifacts
 verification_logs/
 verification_artifacts/
 verification_reports/
-verification_output/
-verification_results/
-playwright-report/
 test-results/
-coverage/
-
-# Generated reports / temporary files
-VERIFY_*.log
-*_VERIFICATION*.log
-*_REPORT.md
-*_REPORT.txt
-verify_*.py
-offline_verify.py
-diagnose_*.py
+playwright-report/
+*.log
 *.tmp
 *.bak
 *.orig
-*.patch
-*.diff
-
-# Generated spreadsheets / archives
-*.xlsx
-*.zip
-*.7z
-*.rar

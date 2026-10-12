@@ -55,6 +55,8 @@
   const searchMessage = document.getElementById('warehouseSearchMessage');
   const lightsToggle = document.querySelector('[data-warehouse-lights-toggle]');
   const peopleToggle = document.querySelector('[data-warehouse-people-toggle]');
+  const fullViewButton = document.querySelector('[data-warehouse-full-view]');
+  const fullViewLabel = fullViewButton?.querySelector('[data-full-view-label]') || null;
   const WAREHOUSE_LIGHTS_SESSION_KEY = 'erpWarehouseLightsV1';
   const WAREHOUSE_PEOPLE_SESSION_KEY = 'erpWarehousePeopleV1';
   const readSessionToggle = (key, fallback = true) => {
@@ -73,6 +75,7 @@
   const stockUrlTemplate = root.dataset.stockUrlTemplate || '';
   const relocateUrl = root.dataset.relocateUrl || '';
   const relocationLocationLookupUrl = root.dataset.relocationLocationLookupUrl || '';
+  const relocationDestinationsUrl = root.dataset.relocationDestinationsUrl || '';
   const canRelocate = root.dataset.canRelocate === '1';
   const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
   const withQuery = (url, params) => `${url}${url.includes('?') ? '&' : '?'}${params}`;
@@ -197,6 +200,12 @@
     renderer.domElement.style.cursor = 'grab';
 
     const controls = new OrbitControls(camera, renderer.domElement);
+    // V2 control correction: swap only which mouse button activates the existing
+    // OrbitControls actions.  The PAN/ROTATE implementations and directions stay
+    // untouched, as do wheel zoom and all camera limits.
+    controls.mouseButtons.LEFT = THREE.MOUSE.PAN;
+    controls.mouseButtons.RIGHT = THREE.MOUSE.ROTATE;
+    renderer.domElement.addEventListener('contextmenu', event => event.preventDefault());
     controls.enableDamping = true;
     controls.dampingFactor = .075;
     controls.enablePan = true;
@@ -328,9 +337,9 @@
     const floorMaterial = new THREE.MeshStandardMaterial({color:0xdfe5ea, roughness:.72, metalness:.03});
     const levelMaterial = new THREE.MeshBasicMaterial({color:0x94a3b8, transparent:true, opacity:.045, depthWrite:false});
     const hoverMaterial = new THREE.MeshBasicMaterial({color:0x536dfe, transparent:true, opacity:.14, depthWrite:false});
-    const relocationSourceMaterial = new THREE.MeshBasicMaterial({color:0xf59e0b, transparent:true, opacity:.24, depthWrite:false});
-    const relocationDestinationMaterial = new THREE.MeshBasicMaterial({color:0x16a36b, transparent:true, opacity:.24, depthWrite:false});
-    const relocationCandidateMaterial = new THREE.MeshBasicMaterial({color:0x5b78a8, transparent:true, opacity:.12, depthWrite:false});
+    const relocationSourceMaterial = new THREE.MeshBasicMaterial({color:0xdc2626, transparent:true, opacity:.34, depthWrite:false});
+    const relocationDestinationMaterial = new THREE.MeshBasicMaterial({color:0x16a34a, transparent:true, opacity:.46, depthWrite:false});
+    const relocationCandidateMaterial = new THREE.MeshBasicMaterial({color:0x22c55e, transparent:true, opacity:.25, depthWrite:false});
     const cartonMaterial = new THREE.MeshStandardMaterial({color:0xb88958, roughness:.9, metalness:0});
 
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(warehouse.width, warehouse.depth), floorMaterial);
@@ -468,6 +477,8 @@
     let selectedStock = null;
     let relocationState = null;
     let relocationBusy = false;
+    let smartFocusRowKey = null;
+    let fullViewActive = false;
 
     const wallState = {
       mode:'fixed',
@@ -491,6 +502,72 @@
     const observer = new ResizeObserver(resize);
     observer.observe(stage);
     resize();
+
+    const setFullView = active => {
+      fullViewActive = Boolean(active);
+      document.body.classList.toggle('warehouse-3d-fullview', fullViewActive);
+      root.classList.toggle('is-full-view', fullViewActive);
+      if (fullViewButton) {
+        fullViewButton.classList.toggle('is-active', fullViewActive);
+        fullViewButton.setAttribute('aria-pressed', fullViewActive ? 'true' : 'false');
+        fullViewButton.title = fullViewActive ? 'Exit focused 3D Full View' : 'Open focused 3D Full View';
+      }
+      if (fullViewLabel) fullViewLabel.textContent = fullViewActive ? 'Exit Full View' : 'Full View';
+      // Application-level Full View never reloads the page or resets current
+      // Warehouse/search/selection state. ResizeObserver handles the canvas; this
+      // explicit pass makes the transition immediate on browsers that batch it.
+      requestAnimationFrame(resize);
+    };
+    fullViewButton?.addEventListener('click', () => setFullView(!fullViewActive));
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || !fullViewActive || event.defaultPrevented) return;
+      if (relocationModal?.classList.contains('open')) return;
+      setFullView(false);
+    });
+
+    const rackRowKey = mesh => String(mesh?.userData?.rowKey || mesh?.parent?.userData?.rowKey || mesh?.userData?.rackCode || '');
+    const restoreRackRowVisibility = () => {
+      smartFocusRowKey = null;
+      rackGroup.children.forEach(child => {
+        if (child?.userData?.visualRack) child.visible = true;
+      });
+      clickableLevels.forEach(mesh => { mesh.userData.smartFocusHidden = false; });
+      cartonGroup.children.forEach(carton => { carton.visible = true; });
+    };
+    const applySmartFocus = mesh => {
+      if (!mesh || relocationState) {
+        restoreRackRowVisibility();
+        return;
+      }
+      const rowKey = rackRowKey(mesh);
+      if (!rowKey) {
+        restoreRackRowVisibility();
+        return;
+      }
+      restoreRackRowVisibility();
+      smartFocusRowKey = rowKey;
+      rackGroup.children.forEach(child => {
+        if (!child?.userData?.visualRack) return;
+        child.visible = String(child.userData.rowKey || child.userData.rackCode || '') === rowKey;
+      });
+      clickableLevels.forEach(level => {
+        level.userData.smartFocusHidden = rackRowKey(level) !== rowKey;
+      });
+      cartonGroup.children.forEach(carton => {
+        carton.visible = String(carton.userData.rowKey || '') === rowKey;
+      });
+      if (hovered && hovered.userData.smartFocusHidden) {
+        if (hovered !== selected) hovered.material = levelMaterial;
+        hovered = null;
+        if (hoverChip) hoverChip.hidden = true;
+      }
+    };
+    const isFocusInteractiveMesh = mesh => Boolean(
+      mesh?.userData?.active &&
+      !mesh.userData.smartFocusHidden &&
+      mesh.parent?.visible !== false
+    );
+    const focusRaycastTargets = () => clickableLevels.filter(isFocusInteractiveMesh);
 
     const horizontalFov = () => 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * Math.max(.2, camera.aspect));
     const fitDistance = (spanHorizontal, spanVertical, margin = 1.10) => {
@@ -589,6 +666,7 @@
       // but overview/preset views return to distance-based rack label LOD.
       focusLabelMode = false;
       selectedFocusLabel.visible = false;
+      restoreRackRowVisibility();
       startCameraTween(view.position, view.target, {wall:view.wall});
       activateViewButton(name);
     };
@@ -681,6 +759,12 @@
       selectedFocusLabel.visible = false;
       selectedStockPage = 1;
       activePreviewQuery = '';
+      restoreRackRowVisibility();
+      if (hovered) {
+        hovered.material = levelMaterial;
+        hovered = null;
+      }
+      if (hoverChip) hoverChip.hidden = true;
       if (selectedCode) selectedCode.textContent = '—';
       if (selectedLocation) selectedLocation.textContent = '—';
       if (selectedRef) selectedRef.textContent = '—';
@@ -775,6 +859,7 @@
       selected = mesh;
       activePreviewQuery = String(options.previewQuery || '').trim();
       selectedStockPage = 1;
+      if (!relocationState) applySmartFocus(mesh);
       placeSelectionOutline(mesh);
       const focusText = `${mesh.userData.rackCode || ''} — ${mesh.userData.levelCode || ''}`.trim();
       updateTextSprite(THREE, selectedFocusLabel, focusText, {
@@ -810,13 +895,75 @@
       }
     };
 
+    const relocationLocationId = mesh => Number(mesh?.userData?.locationId || 0);
+
+    const isFreeRelocationDestination = mesh => {
+      if (!relocationState || !mesh?.visible || !mesh?.userData?.active) return false;
+      const locationId = relocationLocationId(mesh);
+      const sourceId = relocationLocationId(relocationState.sourceMesh);
+      return Boolean(locationId && locationId !== sourceId && relocationState.freeLocationIds?.has(locationId));
+    };
+
+    const relocationMaterialForMesh = mesh => {
+      if (!relocationState || !mesh) return levelMaterial;
+      if (mesh === relocationState.sourceMesh) return relocationSourceMaterial;
+      if (mesh === relocationState.destinationMesh) return relocationDestinationMaterial;
+      return isFreeRelocationDestination(mesh) ? relocationCandidateMaterial : levelMaterial;
+    };
+
+    const paintRelocationAvailability = () => {
+      byCode.forEach(mesh => {
+        if (!mesh?.visible) return;
+        mesh.material = relocationMaterialForMesh(mesh);
+      });
+    };
+
+    const refreshRelocationAvailability = async ({quiet = false} = {}) => {
+      if (!relocationState) return;
+      const sourceId = relocationLocationId(relocationState.sourceMesh);
+      const free = new Set();
+      // Immediate local preview uses already-loaded canonical hasStock state while
+      // the compact server snapshot is fetched. The server snapshot is authoritative.
+      byCode.forEach(mesh => {
+        const locationId = relocationLocationId(mesh);
+        if (locationId && locationId !== sourceId && mesh.visible && mesh.userData.active && !mesh.userData.hasStock) free.add(locationId);
+      });
+      relocationState.freeLocationIds = free;
+      paintRelocationAvailability();
+      if (!relocationDestinationsUrl) return;
+      try {
+        const data = await fetchJson(relocationDestinationsUrl);
+        if (!relocationState) return;
+        const serverFree = new Set((data.free_location_ids || []).map(Number).filter(Boolean));
+        serverFree.delete(sourceId);
+        relocationState.freeLocationIds = serverFree;
+        const occupied = new Set((data.occupied_location_ids || []).map(Number).filter(Boolean));
+        byCode.forEach(mesh => {
+          const id = relocationLocationId(mesh);
+          if (!id) return;
+          if (serverFree.has(id)) mesh.userData.hasStock = false;
+          else if (occupied.has(id)) mesh.userData.hasStock = true;
+        });
+        if (relocationState.destinationMesh && !isFreeRelocationDestination(relocationState.destinationMesh)) {
+          relocationState.destinationMesh = null;
+          if (relocationSelectedDestination) { relocationSelectedDestination.hidden = true; relocationSelectedDestination.textContent = ''; }
+          if (relocationContinue) relocationContinue.hidden = true;
+        }
+        paintRelocationAvailability();
+      } catch (error) {
+        console.warn('Unable to refresh relocation destination availability:', error);
+        if (!quiet) showSearchMessage('Unable to refresh free destination shelves. Existing stock state is shown; retry before confirming.', 'warning');
+      }
+    };
+
     const resetRelocationDestination = () => {
       if (relocationState?.destinationMesh && relocationState.destinationMesh !== relocationState.sourceMesh) {
-        relocationState.destinationMesh.material = levelMaterial;
+        relocationState.destinationMesh.material = isFreeRelocationDestination(relocationState.destinationMesh) ? relocationCandidateMaterial : levelMaterial;
       }
       if (relocationState) relocationState.destinationMesh = null;
       if (relocationSelectedDestination) { relocationSelectedDestination.hidden = true; relocationSelectedDestination.textContent = ''; }
       if (relocationContinue) relocationContinue.hidden = true;
+      if (relocationState) paintRelocationAvailability();
     };
 
     const clearRelocationLocationResults = () => {
@@ -847,9 +994,8 @@
 
     const exitRelocationMode = () => {
       if (!relocationState) return;
-      const sourceMesh = relocationState.sourceMesh;
       resetRelocationDestination();
-      if (sourceMesh) sourceMesh.material = levelMaterial;
+      byCode.forEach(mesh => { if (mesh?.visible) mesh.material = levelMaterial; });
       relocationState = null;
       relocationBusy = false;
       if (relocationModeBar) relocationModeBar.hidden = true;
@@ -858,6 +1004,7 @@
       setRelocationModalOpen(false);
       setRelocationControlsDisabled(false);
       renderer.domElement.style.cursor = 'grab';
+      if (selected) applySmartFocus(selected);
       updateRelocateAction();
     };
 
@@ -870,10 +1017,12 @@
         return;
       }
       clearSearchState({clearInput:false, clearSelection:false});
+      restoreRackRowVisibility();
       relocationState = {
         sourceMesh:selected,
         sourceStock:{...selectedStock},
         destinationMesh:null,
+        freeLocationIds:new Set(),
       };
       selected.material = relocationSourceMaterial;
       resetRelocationLocationSearch();
@@ -884,7 +1033,9 @@
       if (relocateAction) relocateAction.hidden = true;
       setRelocationControlsDisabled(true);
       setStatusPill('Relocation Mode', 'relocating');
-      showSearchMessage('Relocation mode is active. Click a different active shelf/level as the destination.', 'info');
+      animateCameraTo('overview');
+      showSearchMessage('Relocation mode: SOURCE is red. FREE destination shelves are green. Click a green shelf or search a free Location Code.', 'info');
+      refreshRelocationAvailability();
     };
 
     const applyRelocationDestination = (destinationMesh, {focus = false} = {}) => {
@@ -893,6 +1044,10 @@
       const destinationLocationId = Number(destinationMesh.userData.locationId || 0);
       if (!sourceLocationId || sourceLocationId === destinationLocationId) {
         showSearchMessage('Select a different destination location.', 'warning');
+        return false;
+      }
+      if (!isFreeRelocationDestination(destinationMesh)) {
+        showSearchMessage('Destination location is occupied or no longer available.', 'warning');
         return false;
       }
       resetRelocationDestination();
@@ -943,6 +1098,11 @@
       }
       clearRelocationLocationResults();
       if (relocationLocationInput) relocationLocationInput.value = entry.label || entry.position_code || '';
+      // The committed free-only server lookup is authoritative; make the exact
+      // BIGINT Location immediately eligible even if the overview snapshot is
+      // still in flight. Confirmation revalidates again under row locks.
+      relocationState.freeLocationIds?.add(Number(entry.id));
+      paintRelocationAvailability();
       if (applyRelocationDestination(mesh, {focus:true})) {
         showSearchMessage(`Destination selected: ${entry.label || mesh.userData.locationLabel || mesh.userData.positionCode}. Confirm when ready, or click another shelf to change it.`, 'info');
       }
@@ -978,7 +1138,7 @@
       if (relocationLocationFind) { relocationLocationFind.disabled = true; relocationLocationFind.textContent = 'Finding…'; }
       clearRelocationLocationResults();
       try {
-        const params = `q=${encodeURIComponent(query)}&source_location_id=${encodeURIComponent(sourceLocationId)}`;
+        const params = `q=${encodeURIComponent(query)}&source_location_id=${encodeURIComponent(sourceLocationId)}&free_only=1&relocation=1`;
         const data = await fetchJson(withQuery(relocationLocationLookupUrl, params));
         const rows = Array.isArray(data.results) ? data.results : [];
         if (!rows.length) {
@@ -1049,6 +1209,9 @@
       } catch (error) {
         relocationBusy = false;
         if (relocationError) { relocationError.hidden = false; relocationError.textContent = error.message || 'Relocation could not be completed. No stock was moved.'; }
+        if (/destination location|no longer available|occupied/i.test(String(error?.message || ''))) {
+          refreshRelocationAvailability({quiet:true});
+        }
       } finally {
         if (confirmRelocationButton) { confirmRelocationButton.disabled = relocationBusy; confirmRelocationButton.textContent = 'Confirm Relocation'; }
       }
@@ -1087,19 +1250,29 @@
     const focusCameraOnMesh = (mesh, options = {}) => {
       if (!mesh) return;
       focusLabelMode = true;
-      const target = new THREE.Vector3();
-      mesh.getWorldPosition(target);
+      if (!relocationState) applySmartFocus(mesh);
+
+      const selectedWorld = new THREE.Vector3();
+      mesh.getWorldPosition(selectedWorld);
+      const rackObject = mesh.parent?.userData?.visualRack ? mesh.parent : mesh;
+      const rackBounds = new THREE.Box3().setFromObject(rackObject);
+      const rackCenter = rackBounds.getCenter(new THREE.Vector3());
+      const rackSize = rackBounds.getSize(new THREE.Vector3());
+      const target = rackCenter.clone();
+      // Keep the chosen level visually relevant without clipping the rest of the rack.
+      target.y = THREE.MathUtils.lerp(rackCenter.y, selectedWorld.y, .28);
+
       const faceNormal = new THREE.Vector3(mesh.userData.faceSide || 1, 0, 0);
       const worldQuat = new THREE.Quaternion();
       mesh.getWorldQuaternion(worldQuat);
       faceNormal.applyQuaternion(worldQuat).normalize();
-      // Keep a slight longitudinal angle so the user retains rack/aisle context
-      // while the exact shelf remains centered and readable.
       const currentZSign = camera.position.z >= target.z ? 1 : -1;
-      const focusDistance = THREE.MathUtils.clamp(fitDistance(5.3, 3.25, 1.03), 6.1, 9.2);
+      const horizontalSpan = Math.max(rackSize.x, rackSize.z) + 2.2;
+      const verticalSpan = Math.max(3.5, rackSize.y + 1.4);
+      const focusDistance = THREE.MathUtils.clamp(fitDistance(horizontalSpan, verticalSpan, 1.10), 7.2, 15.5);
       const cameraPosition = target.clone()
         .add(faceNormal.multiplyScalar(focusDistance))
-        .add(new THREE.Vector3(0, THREE.MathUtils.clamp(levelStep * 1.45, 2.0, 3.25), currentZSign * 1.55));
+        .add(new THREE.Vector3(0, THREE.MathUtils.clamp(verticalSpan * .16, 1.8, 3.4), currentZSign * 1.35));
       const hiddenWall = wallSideFromPosition(cameraPosition);
       const fromSearch = options.source === 'search';
       startCameraTween(cameraPosition, target.clone(), {
@@ -1123,13 +1296,14 @@
     renderer.domElement.addEventListener('pointermove', event => {
       updatePointer(event);
       raycaster.setFromCamera(pointer, camera);
-      const hit = raycaster.intersectObjects(clickableLevels, false)[0]?.object || null;
-      if (hovered && hovered !== selected && hovered !== relocationState?.destinationMesh) hovered.material = levelMaterial;
+      const hit = raycaster.intersectObjects(focusRaycastTargets(), false)[0]?.object || null;
+      if (hovered && hovered !== selected && hovered !== relocationState?.destinationMesh) hovered.material = relocationState ? relocationMaterialForMesh(hovered) : levelMaterial;
       hovered = hit;
       if (relocationState) {
-        const isSource = hit && Number(hit.userData.locationId || 0) === Number(relocationState.sourceMesh?.userData?.locationId || 0);
-        renderer.domElement.style.cursor = hit ? (isSource ? 'not-allowed' : 'pointer') : 'grab';
-        if (hit && !isSource && hit !== relocationState.destinationMesh) hit.material = relocationCandidateMaterial;
+        const isSource = hit && relocationLocationId(hit) === relocationLocationId(relocationState.sourceMesh);
+        const isFree = hit && isFreeRelocationDestination(hit);
+        renderer.domElement.style.cursor = hit ? (isFree ? 'pointer' : 'not-allowed') : 'grab';
+        if (hit && isFree && hit !== relocationState.destinationMesh) hit.material = relocationDestinationMaterial;
       } else {
         renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
         if (hit && hit !== selected) hit.material = hoverMaterial;
@@ -1138,8 +1312,11 @@
         hoverChip.hidden = !hit;
         if (hit) {
           if (relocationState) {
-            const isSource = Number(hit.userData.locationId || 0) === Number(relocationState.sourceMesh?.userData?.locationId || 0);
-            hoverChip.textContent = isSource ? `${hit.userData.positionCode} · Source shelf · select a different location` : `${hit.userData.positionCode} · Click to use as destination`;
+            const isSource = relocationLocationId(hit) === relocationLocationId(relocationState.sourceMesh);
+            const isFree = isFreeRelocationDestination(hit);
+            hoverChip.textContent = isSource
+              ? `${hit.userData.positionCode} · SOURCE`
+              : (isFree ? `${hit.userData.positionCode} · FREE destination · Click to select` : `${hit.userData.positionCode} · Occupied / unavailable`);
           } else {
             hoverChip.textContent = `${hit.userData.positionCode} · Click to focus`;
           }
@@ -1149,7 +1326,7 @@
       }
     });
     renderer.domElement.addEventListener('pointerleave', () => {
-      if (hovered && hovered !== selected && hovered !== relocationState?.destinationMesh) hovered.material = levelMaterial;
+      if (hovered && hovered !== selected && hovered !== relocationState?.destinationMesh) hovered.material = relocationState ? relocationMaterialForMesh(hovered) : levelMaterial;
       hovered = null;
       renderer.domElement.style.cursor = 'grab';
       if (hoverChip) hoverChip.hidden = true;
@@ -1158,13 +1335,17 @@
       if (pointerDown && Math.hypot(event.clientX - pointerDown.x, event.clientY - pointerDown.y) > 5) return;
       updatePointer(event);
       raycaster.setFromCamera(pointer, camera);
-      const hit = raycaster.intersectObjects(clickableLevels, false)[0];
+      const hit = raycaster.intersectObjects(focusRaycastTargets(), false)[0];
       if (!hit) return;
       if (relocationState) {
         const sourceLocationId = Number(relocationState.sourceMesh?.userData?.locationId || 0);
         const destinationLocationId = Number(hit.object.userData.locationId || 0);
         if (!destinationLocationId || destinationLocationId === sourceLocationId) {
           showSearchMessage('Select a different destination location.', 'warning');
+          return;
+        }
+        if (!isFreeRelocationDestination(hit.object)) {
+          showSearchMessage('Destination location is occupied or not available for relocation.', 'warning');
           return;
         }
         openRelocationConfirmation(hit.object);
@@ -1704,6 +1885,7 @@
     const globalLevelIndex = new Map((config.levelCodes || []).map((code, index) => [code, index]));
     rackRows.forEach(row => {
       const rackCode = String(row.key || '').replace(/^RACK:/, '');
+      const rowKey = String(row.settings?.row_key || row.settings?.continuous_row_key || rackCode);
       const activeLevels = config.levelsByRack[rackCode] || [];
       if (!rackCode || !activeLevels.length) return;
       const width = Math.max(.8, Number(row.width || warehouse.rackDepth || 1.75));
@@ -1714,7 +1896,7 @@
       rack.name = `VisualRack_${rackCode}`;
       rack.position.set(Number(row.x || 0), Number(row.y || 0), Number(row.z || 0));
       rack.rotation.y = THREE.MathUtils.degToRad(Number(row.rotation_y || 0));
-      rack.userData = {visualRack:true, rackCode};
+      rack.userData = {visualRack:true, rackCode, rowKey};
       group.add(rack);
 
       const uprightGeo = new THREE.BoxGeometry(.17, height, .17);
@@ -1737,14 +1919,14 @@
         const hit = new THREE.Mesh(hitGeo, levelMaterial);
         hit.position.set(0,y+levelStep*.28,0);
         const positionCode = `${rackCode}-${levelCode}`;
-        hit.userData={type:'warehouse-level',rackCode,levelCode,positionCode,faceSide:side,shelfY:y,cartonAnchorLocal:{x:0,y:y+.31,z:0},active:true};
+        hit.userData={type:'warehouse-level',rackCode,rowKey,levelCode,positionCode,faceSide:side,shelfY:y,cartonAnchorLocal:{x:0,y:y+.31,z:0},active:true,smartFocusHidden:false};
         rack.add(hit); clickableLevels.push(hit); byCode.set(positionCode,hit);
         const levelLabel=makeTextSprite(THREE,levelCode,{fontSize:32,background:'rgba(34,52,78,.88)',foreground:'#f8fbff',padding:10});
         levelLabel.position.set(side*(width/2+.62),y+.28,-depth*.30);levelLabel.scale.set(.58,.24,1);
-        levelLabel.userData={adaptive:true,labelKind:'level',levelLabel:true,rackCode,levelCode,positionCode};rack.add(levelLabel);labels.push(levelLabel);
+        levelLabel.userData={adaptive:true,labelKind:'level',levelLabel:true,rackCode,rowKey,levelCode,positionCode};rack.add(levelLabel);labels.push(levelLabel);
       });
       const bayLabel=makeTextSprite(THREE,rackCode,{fontSize:44,background:'rgba(19,36,63,.88)',foreground:'#fff',padding:14});
-      bayLabel.position.set(side*(width/2+.62),.68,0);bayLabel.scale.set(1.35,.54,1);bayLabel.userData={adaptive:true,labelKind:'rack',rackCode,edge:true};rack.add(bayLabel);labels.push(bayLabel);
+      bayLabel.position.set(side*(width/2+.62),.68,0);bayLabel.scale.set(1.35,.54,1);bayLabel.userData={adaptive:true,labelKind:'rack',rackCode,rowKey,edge:true};rack.add(bayLabel);labels.push(bayLabel);
     });
   }
 
@@ -1793,7 +1975,7 @@
       carton.scale.set(1.02, 1, .98);
       carton.castShadow = true;
       carton.receiveShadow = true;
-      carton.userData = {symbolicStockCarton:true, positionCode:mesh.userData.positionCode};
+      carton.userData = {symbolicStockCarton:true, positionCode:mesh.userData.positionCode, rowKey:mesh.userData.rowKey || mesh.userData.rackCode || ''};
       cartonGroup.add(carton);
     });
   }

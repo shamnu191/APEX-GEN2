@@ -14,8 +14,10 @@ from app.modules.delivery_requests.models import (
 )
 from app.modules.items.models import Item
 from app.modules.inventory.models import InventoryReceipt
+from app.modules.locations.models import Location
 from app.modules.operations.models import OperationsBookingHeader, OperationsOrder, OperationsOrderLine
-from app.modules.operations.booking_quantities import canonical_remaining_expression
+from app.modules.invoices.aggregates import effective_invoiced_qty_subquery
+from app.modules.operations.tracking_quantities import active_booked_qty_subquery, active_on_hold_qty_subquery
 from app.modules.operations.sales_scope import operations_line_scope_predicate
 from app.modules.procurement.models import PurchaseOrder, PurchaseOrderLine
 
@@ -25,52 +27,21 @@ def available_delivery_request_pos_statement(*, user, search: str = ""):
     """Server-side one-row-per-PO selector for Request for Delivery.
 
     Quantities are derived directly from authorized Operations lines. ``remaining_qty``
-    is the canonical Operations Remaining sum (Quantity - On Hold - Booked -
-    Delivered). ``requestable_qty`` additionally subtracts active Delivery Request
-    quantity that is not already represented by On Hold, matching
-    :func:`delivery_line_availability` without loading every line into the browser.
+    and ``requestable_qty`` use the final Operations rule: Quantity - ACTIVE
+    Invoiced - ACTIVE Booked - ACTIVE On Hold. Pending Delivery Request quantity
+    is not subtracted separately; only an actual Warehouse hold consumes On Hold.
     """
-    offered = (
-        select(
-            DeliveryRequestOfferLine.delivery_request_line_id.label("request_line_id"),
-            func.coalesce(func.sum(DeliveryRequestOfferLine.proposed_qty), 0).label("proposed_qty"),
-        )
-        .select_from(DeliveryRequestOfferLine)
-        .join(DeliveryRequestOffer, DeliveryRequestOffer.id == DeliveryRequestOfferLine.offer_id)
-        .where(DeliveryRequestOffer.status.in_(tuple(OFFER_ACTIVE_ALLOCATION_STATUSES)))
-        .group_by(DeliveryRequestOfferLine.delivery_request_line_id)
-        .subquery("drq_po_selector_offered")
+    invoice_totals = effective_invoiced_qty_subquery("drq_po_selector_invoice_totals")
+    booking_totals = active_booked_qty_subquery("drq_po_selector_booking_totals")
+    hold_totals = active_on_hold_qty_subquery("drq_po_selector_hold_totals")
+    remaining_expr = (
+        func.coalesce(OperationsOrderLine.quantity, 0)
+        - func.coalesce(invoice_totals.c.invoiced_qty, 0)
+        - func.coalesce(booking_totals.c.booked_qty, 0)
+        - func.coalesce(hold_totals.c.on_hold_qty, 0)
     )
-    effective_requested = case(
-        (DeliveryRequest.status == DELIVERY_REQUEST_ACCEPTED, 0),
-        (
-            DeliveryRequest.status == DELIVERY_REQUEST_AWAITING_RESPONSE,
-            func.greatest(0, DeliveryRequestLine.requested_qty - func.coalesce(offered.c.proposed_qty, 0)),
-        ),
-        else_=DeliveryRequestLine.requested_qty,
-    )
-    active_requested = (
-        select(
-            DeliveryRequestLine.operations_entry_id.label("operations_entry_id"),
-            func.coalesce(func.sum(effective_requested), 0).label("active_requested_qty"),
-        )
-        .select_from(DeliveryRequestLine)
-        .join(DeliveryRequest, DeliveryRequest.id == DeliveryRequestLine.delivery_request_id)
-        .outerjoin(offered, offered.c.request_line_id == DeliveryRequestLine.id)
-        .where(
-            DeliveryRequestLine.operations_entry_id.is_not(None),
-            DeliveryRequest.status.notin_(tuple(DELIVERY_REQUEST_TERMINAL_STATUSES)),
-        )
-        .group_by(DeliveryRequestLine.operations_entry_id)
-        .subquery("drq_po_selector_active_requested")
-    )
-
-    remaining_expr = canonical_remaining_expression()
     requestable_expr = case(
-        (
-            OperationsOrderLine.item_id.is_not(None),
-            func.greatest(0, remaining_expr - func.coalesce(active_requested.c.active_requested_qty, 0)),
-        ),
+        (OperationsOrderLine.item_id.is_not(None), func.greatest(0, remaining_expr)),
         else_=0,
     )
     stmt = (
@@ -90,7 +61,9 @@ def available_delivery_request_pos_statement(*, user, search: str = ""):
         )
         .select_from(OperationsOrder)
         .join(OperationsOrderLine, OperationsOrderLine.operations_order_id == OperationsOrder.id)
-        .outerjoin(active_requested, active_requested.c.operations_entry_id == OperationsOrderLine.id)
+        .outerjoin(invoice_totals, invoice_totals.c.operations_order_line_id == OperationsOrderLine.id)
+        .outerjoin(booking_totals, booking_totals.c.operations_order_line_id == OperationsOrderLine.id)
+        .outerjoin(hold_totals, hold_totals.c.operations_order_line_id == OperationsOrderLine.id)
         .where(OperationsOrderLine.is_active.is_(True))
     )
     scope_predicate = operations_line_scope_predicate(user)
@@ -146,7 +119,7 @@ def delivery_request_statement(
                     joinedload(DeliveryRequestOfferLine.actual_item),
                     selectinload(DeliveryRequestOfferLine.allocation_lines).options(
                         joinedload(DeliveryRequestOfferAllocationLine.inventory_receipt).joinedload(InventoryReceipt.item),
-                        joinedload(DeliveryRequestOfferAllocationLine.location),
+                        joinedload(DeliveryRequestOfferAllocationLine.location).joinedload(Location.warehouse),
                     ),
                 ),
             ),
@@ -248,7 +221,7 @@ def delivery_request_by_id_statement(request_id: int):
                     joinedload(DeliveryRequestOfferLine.actual_item),
                     selectinload(DeliveryRequestOfferLine.allocation_lines).options(
                         joinedload(DeliveryRequestOfferAllocationLine.inventory_receipt).joinedload(InventoryReceipt.item),
-                        joinedload(DeliveryRequestOfferAllocationLine.location),
+                        joinedload(DeliveryRequestOfferAllocationLine.location).joinedload(Location.warehouse),
                     ),
                 ),
             ),
@@ -322,7 +295,7 @@ def operations_delivery_request_statement(
                     joinedload(DeliveryRequestOfferLine.actual_item),
                     selectinload(DeliveryRequestOfferLine.allocation_lines).options(
                         joinedload(DeliveryRequestOfferAllocationLine.inventory_receipt).joinedload(InventoryReceipt.item),
-                        joinedload(DeliveryRequestOfferAllocationLine.location),
+                        joinedload(DeliveryRequestOfferAllocationLine.location).joinedload(Location.warehouse),
                     ),
                 ),
             ),
@@ -402,7 +375,7 @@ def operations_delivery_request_by_id_statement(request_id: int, *, user):
                     joinedload(DeliveryRequestOfferLine.actual_item),
                     selectinload(DeliveryRequestOfferLine.allocation_lines).options(
                         joinedload(DeliveryRequestOfferAllocationLine.inventory_receipt).joinedload(InventoryReceipt.item),
-                        joinedload(DeliveryRequestOfferAllocationLine.location),
+                        joinedload(DeliveryRequestOfferAllocationLine.location).joinedload(Location.warehouse),
                     ),
                 ),
             ),

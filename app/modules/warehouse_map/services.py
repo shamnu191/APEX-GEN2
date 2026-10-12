@@ -8,7 +8,7 @@ from sqlalchemy import select
 from app.core.audit import add_audit_event
 from app.core.timezone import utcnow
 from app.extensions import db
-from app.modules.locations.models import Location
+from app.modules.locations.models import Location, LOCATION_KIND_PHYSICAL
 from app.modules.warehouses.models import Warehouse
 from app.modules.warehouse_map.models import (
     LAYOUT_OBJECT_TYPES,
@@ -56,6 +56,7 @@ def active_rack_codes(warehouse_id: int) -> set[str]:
         .where(
             Location.warehouse_id == int(warehouse_id),
             Location.is_active.is_(True),
+            Location.location_kind == LOCATION_KIND_PHYSICAL,
             Location.rack.is_not(None),
             Location.level.is_not(None),
         )
@@ -164,6 +165,31 @@ def validate_layout_payload(warehouse_id: int, payload: dict) -> tuple[float, fl
     racks = active_rack_codes(warehouse.id)
     seen_keys: set[str] = set()
     cleaned = [_clean_object(row, active_racks=racks, seen_keys=seen_keys) for row in rows]
+
+    # Floor crop/resize is visual configuration only, but a saved layout must not
+    # silently strand racks/structures outside its visual footprint.  Boundary
+    # walls may sit on the floor edge, so retain a small thickness tolerance.
+    half_floor_x, half_floor_z, tolerance = floor_width / 2.0, floor_depth / 2.0, 0.35
+    outside = []
+    for row in cleaned:
+        if not row["is_active"]:
+            continue
+        angle = math.radians(float(row["rotation_y"] or 0.0))
+        width, depth = float(row["width"]), float(row["depth"])
+        half_x = (abs(math.cos(angle)) * width + abs(math.sin(angle)) * depth) / 2.0
+        half_z = (abs(math.sin(angle)) * width + abs(math.cos(angle)) * depth) / 2.0
+        x, z = float(row["x_position"]), float(row["z_position"])
+        if (
+            x - half_x < -half_floor_x - tolerance
+            or x + half_x > half_floor_x + tolerance
+            or z - half_z < -half_floor_z - tolerance
+            or z + half_z > half_floor_z + tolerance
+        ):
+            outside.append(row.get("label") or row.get("object_key"))
+    if outside:
+        preview = ", ".join(str(value) for value in outside[:5])
+        extra = f" +{len(outside) - 5} more" if len(outside) > 5 else ""
+        raise LayoutValidationError(f"Move objects inside the resized floor before Save: {preview}{extra}.")
     return floor_width, floor_depth, cleaned
 
 

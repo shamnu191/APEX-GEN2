@@ -1,0 +1,58 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Modules · {{ app_name }}{% endblock %}
+{% block page_heading %}Modules{% endblock %}
+{% block content %}
+<section class="modules-page" aria-labelledby="modulesPageHeading">
+  <div class="modules-page-head">
+    <div>
+      <p class="eyebrow">APEX GEN2</p>
+      <h2 id="modulesPageHeading">All Modules</h2>
+      <p>Access all applications and pages available to your account.</p>
+    </div>
+    {% if all_navigation_modules %}
+    <label class="modules-search-wrap" for="moduleSearchInput">
+      <span aria-hidden="true">⌕</span>
+      <input id="moduleSearchInput" type="search" placeholder="Search modules..." autocomplete="off">
+    </label>
+    {% endif %}
+  </div>
+
+  {% if all_navigation_modules %}
+  <div class="modules-sections" id="modulesGrid">
+    {% for module in all_navigation_modules %}
+      <section class="modules-section" data-module-section>
+        <header class="modules-section-head">
+          <span class="modules-section-icon" aria-hidden="true">{{ nav_icon(module.icon) }}</span>
+          <div>
+            <h3>{{ module.name }}</h3>
+            <p>{{ module.description }}</p>
+          </div>
+        </header>
+        <div class="modules-grid">
+          {% for link in module.links %}
+            <a class="module-card{% if link.active %} current{% endif %}"
+               href="{{ url_for(link.endpoint) }}{% if link.fragment %}#{{ link.fragment }}{% endif %}"
+               data-module-card
+               data-search="{{ (module.name ~ ' ' ~ link.label ~ ' ' ~ module.description)|lower }}">
+              <span class="module-card-icon" aria-hidden="true">{{ nav_icon(link.icon) }}</span>
+              <span class="module-card-copy">
+                <strong>{{ link.label }}</strong>
+                <small>{{ module.name }}</small>
+              </span>
+              {% if link.active %}<span class="module-card-current">Current</span>{% endif %}
+            </a>
+          {% endfor %}
+        </div>
+      </section>
+    {% endfor %}
+  </div>
+  <div class="modules-filter-empty" id="modulesFilterEmpty" hidden>No modules match your search.</div>
+  {% else %}
+  <div class="modules-empty-state">
+    <div class="empty-icon">{{ nav_icon('section') }}</div>
+    <strong>No modules are currently available for your account.</strong>
+    <span>Your profile and Sign Out remain available from the user menu.</span>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

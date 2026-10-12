@@ -1,0 +1,141 @@
+from __future__ import annotations
+
+from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+from flask import current_app
+from sqlalchemy import false, or_, select
+from sqlalchemy.orm import joinedload
+
+from app.modules.invoices.models import Invoice, InvoiceLine
+from app.modules.items.models import Item
+from app.modules.operations.models import OperationsOrder, OperationsOrderLine
+from app.modules.operations.sales_scope import operations_line_scope_predicate
+
+
+def _date_bound(value: str | None, *, end: bool = False):
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        day = datetime.strptime(raw, "%Y-%m-%d").date()
+    except ValueError:
+        return None
+    zone = ZoneInfo(current_app.config["APP_TIMEZONE"])
+    local = datetime.combine(day + (timedelta(days=1) if end else timedelta()), time.min, tzinfo=zone)
+    return local.astimezone(timezone.utc)
+
+
+def _apply_line_filters(stmt, user, filters: dict):
+    predicate = operations_line_scope_predicate(user)
+    if predicate is not None:
+        stmt = stmt.where(predicate)
+
+    status = str(filters.get("status") or "ACTIVE").strip().upper()
+    if status in {"ACTIVE", "CANCELLED"}:
+        stmt = stmt.where(Invoice.status == status)
+
+    q = str(filters.get("q") or "").strip()
+    if q:
+        pattern = f"%{q}%"
+        stmt = stmt.where(or_(
+            Invoice.invoice_number.ilike(pattern),
+            OperationsOrder.external_po_number.ilike(pattern),
+            OperationsOrderLine.line_number.ilike(pattern),
+            Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern), Item.item_name.ilike(pattern),
+            Invoice.asn_number.ilike(pattern), Invoice.gr_number.ilike(pattern), Invoice.sus_number.ilike(pattern),
+            InvoiceLine.tender_snapshot.ilike(pattern), InvoiceLine.hospital_store_snapshot.ilike(pattern),
+            InvoiceLine.sales_rep_name_snapshot.ilike(pattern),
+        ))
+    for key, column in (
+        ("po", OperationsOrder.external_po_number),
+        ("line", OperationsOrderLine.line_number),
+        ("asn", Invoice.asn_number),
+        ("gr", Invoice.gr_number),
+        ("sus", Invoice.sus_number),
+        ("tender", InvoiceLine.tender_snapshot),
+        ("hospital", InvoiceLine.hospital_store_snapshot),
+        ("sales_rep", InvoiceLine.sales_rep_name_snapshot),
+    ):
+        value = str(filters.get(key) or "").strip()
+        if value:
+            stmt = stmt.where(column.ilike(f"%{value}%"))
+    item = str(filters.get("item") or "").strip()
+    if item:
+        pattern = f"%{item}%"
+        stmt = stmt.where(or_(Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern), Item.item_name.ilike(pattern)))
+
+    receipt = str(filters.get("receipt") or "").strip().lower()
+    if receipt in {"yes", "1", "true"}:
+        stmt = stmt.where(Invoice.receipt.is_(True))
+    elif receipt in {"no", "0", "false"}:
+        stmt = stmt.where(Invoice.receipt.is_(False))
+    paid = str(filters.get("paid") or "").strip().lower()
+    if paid in {"yes", "1", "true"}:
+        stmt = stmt.where(Invoice.paid.is_(True))
+    elif paid in {"no", "0", "false"}:
+        stmt = stmt.where(Invoice.paid.is_(False))
+
+    payment_date = str(filters.get("payment_date") or "").strip()
+    if payment_date:
+        try:
+            stmt = stmt.where(Invoice.payment_date == datetime.strptime(payment_date, "%Y-%m-%d").date())
+        except ValueError:
+            pass
+    start = _date_bound(filters.get("date_from"))
+    end = _date_bound(filters.get("date_to"), end=True)
+    if start is not None:
+        stmt = stmt.where(Invoice.created_at >= start)
+    if end is not None:
+        stmt = stmt.where(Invoice.created_at < end)
+    return stmt
+
+
+def invoice_line_list_statement(user, filters: dict):
+    stmt = (
+        select(InvoiceLine)
+        .join(Invoice, Invoice.id == InvoiceLine.invoice_id)
+        .join(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id)
+        .join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
+        .join(Item, Item.id == InvoiceLine.item_id)
+        .options(
+            joinedload(InvoiceLine.invoice).joinedload(Invoice.created_by),
+            joinedload(InvoiceLine.operations_order),
+            joinedload(InvoiceLine.operations_line),
+            joinedload(InvoiceLine.item),
+            joinedload(InvoiceLine.sales_rep),
+        )
+    )
+    stmt = _apply_line_filters(stmt, user, filters)
+    return stmt.order_by(Invoice.created_at.desc(), Invoice.id.desc(), InvoiceLine.id.asc())
+
+
+def invoice_list_statement(user, filters: dict):
+    """Backward-compatible Header statement used by non-operational callers."""
+    line_ids = invoice_line_list_statement(user, filters).order_by(None).with_only_columns(InvoiceLine.invoice_id).distinct().subquery()
+    return select(Invoice).join(line_ids, line_ids.c.invoice_id == Invoice.id).order_by(Invoice.created_at.desc(), Invoice.id.desc())
+
+
+def visible_lines_statement(user, invoice_ids: list[int] | tuple[int, ...]):
+    ids = [int(value) for value in invoice_ids]
+    if not ids:
+        return select(InvoiceLine).where(false())
+    stmt = (
+        select(InvoiceLine)
+        .join(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id)
+        .options(
+            joinedload(InvoiceLine.operations_order),
+            joinedload(InvoiceLine.operations_line),
+            joinedload(InvoiceLine.item),
+            joinedload(InvoiceLine.sales_rep),
+        )
+        .where(InvoiceLine.invoice_id.in_(ids))
+    )
+    predicate = operations_line_scope_predicate(user)
+    if predicate is not None:
+        stmt = stmt.where(predicate)
+    return stmt.order_by(InvoiceLine.invoice_id.asc(), InvoiceLine.id.asc())
+
+
+def invoice_export_lines_statement(user, filters: dict):
+    return invoice_line_list_statement(user, filters)

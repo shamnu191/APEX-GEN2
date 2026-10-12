@@ -9,7 +9,7 @@ from app.modules.inventory.models import InventoryReceipt, InventoryReceiptLocat
 from app.modules.items.models import Item
 from app.modules.locations.models import Location
 from app.modules.procurement.models import PurchaseOrder, PurchaseOrderDispatch
-from app.modules.shipments.models import SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_CLEARED_PORT, SHIPMENT_RECEIVED_WAREHOUSE, Shipment, ShipmentLine, WarehouseReceipt
+from app.modules.shipments.models import SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_CLEARED_PORT, SHIPMENT_RECEIVED_WAREHOUSE, Shipment, ShipmentLine, ShipmentLineBatch, WarehouseReceipt
 from app.modules.warehouse_receipts.services import (
     RECEIVING_ALLOCATED,
     RECEIVING_AWAITING,
@@ -58,10 +58,12 @@ def _with_receiving_relations(stmt):
         joinedload(Shipment.item),
         selectinload(Shipment.lines).joinedload(ShipmentLine.item),
         selectinload(Shipment.lines).joinedload(ShipmentLine.purchase_order),
+        selectinload(Shipment.lines).selectinload(ShipmentLine.batches),
         selectinload(Shipment.warehouse_receipts).options(
             joinedload(WarehouseReceipt.actor),
             joinedload(WarehouseReceipt.purchase_order),
             joinedload(WarehouseReceipt.shipment_line).joinedload(ShipmentLine.item),
+            joinedload(WarehouseReceipt.shipment_line_batch),
             joinedload(WarehouseReceipt.damage_report).joinedload(WarehouseDamageReport.reporter),
             joinedload(WarehouseReceipt.shortage_report),
             joinedload(WarehouseReceipt.inventory_receipt).options(

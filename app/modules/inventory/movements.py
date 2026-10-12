@@ -10,15 +10,15 @@ from sqlalchemy.orm import joinedload
 from app.core.models import User
 from app.modules.inventory.models import InventoryReceipt, StockActivity
 from app.modules.items.models import Item
+from app.modules.locations.models import Location
+from app.modules.locations.display import location_display_name
 from app.modules.procurement.models import PurchaseOrder
 
 PHYSICAL_ACTIVITY_TYPES = ("RECEIVED", "TRANSFER_OUT", "TRANSFER_RETURN", "REMOVED", "RELOCATION")
 
 
 def _location_label(location) -> str:
-    if location is None:
-        return ""
-    return " - ".join(part for part in (location.main_location, location.rack, getattr(location, "level", None)) if part)
+    return location_display_name(location)
 
 
 def _metadata_locations(metadata: dict) -> str:
@@ -177,8 +177,8 @@ def movement_statement(*, filters: dict | None = None):
             joinedload(StockActivity.actor),
             joinedload(StockActivity.purchase_order),
             joinedload(StockActivity.warehouse_receipt),
-            joinedload(StockActivity.from_location),
-            joinedload(StockActivity.to_location),
+            joinedload(StockActivity.from_location).joinedload(Location.warehouse),
+            joinedload(StockActivity.to_location).joinedload(Location.warehouse),
             joinedload(StockActivity.transfer_out),
             joinedload(StockActivity.transfer_return),
         )

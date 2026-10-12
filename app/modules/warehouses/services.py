@@ -71,6 +71,8 @@ def create_warehouse(*, actor_id: int | None, warehouse_code, warehouse_name, is
         row = Warehouse(is_active=bool(is_active), created_by=actor_id, updated_by=actor_id, **values)
         db.session.add(row)
         db.session.flush()
+        from app.modules.locations.services import ensure_unallocated_location
+        ensure_unallocated_location(warehouse_id=row.id, actor_id=actor_id)
         add_audit_event(
             module="warehouses", action="warehouse_created",
             summary=f"Warehouse {row.warehouse_code} — {row.warehouse_name} was created.",

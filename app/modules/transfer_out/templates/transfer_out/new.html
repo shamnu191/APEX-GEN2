@@ -12,7 +12,9 @@
 
 <form method="post" action="{{ booking_delivery_action if booking_delivery_mode|default(false) else url_for('transfer_out.new_transfer') }}" id="transferOutForm" class="transfer-out-workflow transfer-progressive-workflow transfer-out-three-column-workflow{% if booking_delivery_mode|default(false) %} booking-delivery-mode{% endif %}"
       data-item-lookup-url="{{ booking_item_lookup_url if booking_delivery_mode|default(false) else url_for('transfer_out.lookup_items') }}"
+      data-replacement-item-lookup-url="{{ url_for('transfer_out.lookup_items') }}"
       data-supplier-lookup-url="{{ booking_supplier_lookup_url if booking_delivery_mode|default(false) else url_for('transfer_out.lookup_suppliers') }}"
+      data-replacement-supplier-lookup-url="{{ url_for('transfer_out.lookup_suppliers') }}"
       data-original-po-lookup-url="{{ url_for('transfer_out.lookup_replacement_original_lines') }}"
       data-replacement-pair-stock-url="{{ url_for('transfer_out.lookup_replacement_pair_stock') }}"
       data-batch-lookup-url="{{ booking_batch_lookup_url if booking_delivery_mode|default(false) else url_for('transfer_out.lookup_batches', item_id=0) }}"
@@ -29,6 +31,7 @@
   <script type="application/json" id="transferInitialLines">{{ line_rows|tojson }}</script>
   <script type="application/json" id="transferInitialReplacementOriginals">{{ replacement_original_rows|tojson }}</script>
   <script type="application/json" id="transferInitialReplacementPairs">{{ replacement_pair_rows|default([])|tojson }}</script>
+  <script type="application/json" id="apexItemTypeOptions">{{ item_type_options|default([])|tojson }}</script>
   <input type="hidden" name="replacement_original_payload" id="transferReplacementOriginalPayload" value="">
   <input type="hidden" name="replacement_pair_payload" id="transferReplacementPairPayload" value="">
   <div id="transferSerializedLines" hidden></div>
@@ -106,14 +109,14 @@
         <div class="transfer-live-filter-block transfer-original-filter-block">
           <div class="transfer-live-filters">
             <label class="transfer-live-filter transfer-supplier-filter"><span>Supplier</span><div class="transfer-filter-combobox"><input type="search" id="transferOriginalSupplierFilter" autocomplete="off" placeholder="All Suppliers / Search Supplier"><div class="transfer-filter-options" id="transferOriginalSupplierResults" hidden></div></div></label>
-            <label class="transfer-live-filter"><span>Item Type</span><select id="transferOriginalItemTypeFilter"><option value="">All Types</option><option value="GF">GF</option><option value="FL">FL</option><option value="LP">LP</option><option value="NA">NA</option></select></label>
+            <label class="transfer-live-filter"><span>Item Type</span><select id="transferOriginalItemTypeFilter"><option value="">All Types</option>{% for row in item_type_options|default([]) %}<option value="{{ row.id }}">{{ row.code }}{% if row.name and row.name != row.code %} — {{ row.name }}{% endif %}</option>{% endfor %}</select></label>
           </div>
           <div class="transfer-filter-toolbar"><button class="btn btn-ghost transfer-clear-filters" type="button" id="transferOriginalClearFilters">Clear Filters</button></div>
         </div>
         <div class="search-field transfer-original-search-field"><span>⌕</span><input type="search" id="transferOriginalSearch" autocomplete="off" placeholder="Search Item or Code"></div>
-        <div class="transfer-search-status" id="transferOriginalSearchStatus">Loading active Items…</div>
-        <div class="transfer-column-scroll transfer-original-results" id="transferOriginalResults"></div>
-        <div class="transfer-item-pager transfer-original-pager" id="transferOriginalPager"><button class="btn btn-ghost" type="button" id="transferOriginalPrev" disabled>Previous</button><span id="transferOriginalPageLabel">Page 1</span><button class="btn btn-ghost" type="button" id="transferOriginalNext" disabled>Next</button></div>
+        <div class="transfer-search-status" id="transferOriginalSearchStatus">Search by Supplier, Item Type or Item to view eligible stock.</div>
+        <div class="transfer-column-scroll transfer-original-results" id="transferOriginalResults"><div class="transfer-selector-empty compact apex-item-picker-initial"><strong>Search transferable inventory</strong><span>Use Supplier, Item Type or Item Search to find eligible stock.</span></div></div>
+        <div class="transfer-item-pager transfer-original-pager" id="transferOriginalPager" hidden><button class="btn btn-ghost" type="button" id="transferOriginalPrev" disabled>Previous</button><span id="transferOriginalPageLabel">Page 1</span><button class="btn btn-ghost" type="button" id="transferOriginalNext" disabled>Next</button></div>
       </section>
       <section class="transfer-original-column">
         <div class="transfer-column-head"><div><span class="transfer-column-number">2</span><div><p class="eyebrow">Selected Original Items</p><h3>Reference Qty</h3></div></div><span class="transfer-column-count" id="transferOriginalSelectedCount">0 selected</span></div>
@@ -144,17 +147,17 @@
           <div class="transfer-column-head">
             <div><span class="transfer-column-number">1</span><div><p class="eyebrow">Items</p><h3 id="transferItemsColumnTitle">Transferable Items</h3></div></div>
           </div>
-          <div class="transfer-live-filter-block">
-            <div class="transfer-live-filters">
-              <label class="transfer-live-filter transfer-supplier-filter"><span>Supplier</span><div class="transfer-filter-combobox"><input type="search" id="transferSupplierFilter" autocomplete="off" placeholder="All Suppliers / Search Supplier"><div class="transfer-filter-options" id="transferSupplierResults" hidden></div></div></label>
-              <label class="transfer-live-filter"><span>Item Type</span><select id="transferItemTypeFilter"><option value="">All Types</option><option value="GF">GF</option><option value="FL">FL</option><option value="LP">LP</option><option value="NA">NA</option></select></label>
+          <div class="apex-item-picker transfer-item-picker-shared transfer-normal-item-picker" data-apex-item-picker>
+            <div class="apex-item-picker-row">
+              <label class="apex-item-picker-field apex-item-picker-supplier"><span>Supplier</span><div class="supplier-lookup-anchor transfer-filter-combobox"><input type="search" id="transferSupplierFilter" autocomplete="off" placeholder="All Suppliers / Search Supplier"><div class="transfer-filter-options apex-item-picker-supplier-results" id="transferSupplierResults" hidden></div></div></label>
+              <label class="apex-item-picker-field apex-item-picker-type"><span>Item Type</span><select id="transferItemTypeFilter"><option value="">All Types</option>{% for row in item_type_options|default([]) %}<option value="{{ row.id }}">{{ row.code }}{% if row.name and row.name != row.code %} — {{ row.name }}{% endif %}</option>{% endfor %}</select></label>
+              <label class="apex-item-picker-field apex-item-picker-search"><span>Item Search</span><input type="search" id="transferItemSearch" autocomplete="off" placeholder="Search Item or Code"></label>
+              <div class="apex-item-picker-actions"><button class="btn btn-secondary apex-item-picker-search-submit" type="button" id="transferItemSearchButton">Search</button><button class="btn btn-ghost apex-item-picker-clear" type="button" id="transferClearFilters">Clear Filters</button></div>
             </div>
-            <div class="transfer-filter-toolbar"><button class="btn btn-ghost transfer-clear-filters" type="button" id="transferClearFilters">Clear Filters</button></div>
+            <div class="transfer-search-status" id="transferItemSearchStatus">Search by Supplier, Item Type or Item to view eligible stock.</div>
+            <div class="transfer-column-scroll transfer-item-results apex-item-picker-results" id="transferItemResults"><div class="transfer-selector-empty compact apex-item-picker-initial"><strong>Search transferable inventory</strong><span>Use Supplier, Item Type or Item Search to find eligible stock.</span></div></div>
+            <div class="transfer-item-pager apex-item-picker-pager" id="transferItemPager" hidden><button class="btn btn-ghost" type="button" id="transferItemPrev" disabled>Previous</button><span id="transferItemPageLabel">Page 1</span><button class="btn btn-ghost" type="button" id="transferItemNext" disabled>Next</button></div>
           </div>
-          <div class="search-field transfer-item-search-field"><span>⌕</span><input type="search" id="transferItemSearch" autocomplete="off" placeholder="Search Item or Code"></div>
-          <div class="transfer-search-status" id="transferItemSearchStatus">Loading transferable Items…</div>
-          <div class="transfer-column-scroll transfer-item-results" id="transferItemResults"></div>
-          <div class="transfer-item-pager" id="transferItemPager"><button class="btn btn-ghost" type="button" id="transferItemPrev" disabled>Previous</button><span id="transferItemPageLabel">Page 1</span><button class="btn btn-ghost" type="button" id="transferItemNext" disabled>Next</button></div>
         </section>
 
         <section class="transfer-stock-column transfer-stock-column-batches" id="transferBatchStage" aria-labelledby="transferBatchesColumnTitle">
@@ -280,5 +283,5 @@
 {% endblock %}
 {% block extra_scripts %}
   {{ super() }}
-  {% if not booking_delivery_mode|default(false) %}<script src="{{ url_for('static', filename='js/replacement_selector_core.js') }}?v=20260921-v1" defer></script><script src="{{ url_for('static', filename='js/transfer_replacement_pairs.js') }}?v=20260921-unified-three-card-v4" defer></script>{% endif %}
+  {% if not booking_delivery_mode|default(false) %}<script src="{{ url_for('static', filename='js/transfer_replacement_pairs.js') }}?v=20260929-transfer-search-v3" defer></script>{% endif %}
 {% endblock %}

@@ -15,6 +15,7 @@ def _with_relations(stmt):
         joinedload(Shipment.item),
         selectinload(Shipment.lines).joinedload(ShipmentLine.item),
         selectinload(Shipment.lines).joinedload(ShipmentLine.purchase_order),
+        selectinload(Shipment.lines).selectinload(ShipmentLine.batches),
         selectinload(Shipment.activities).joinedload(ShipmentActivity.actor),
     )
 

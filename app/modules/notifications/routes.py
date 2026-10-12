@@ -3,12 +3,18 @@ from __future__ import annotations
 from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import func, select, update
+from sqlalchemy.orm import selectinload
 
 from app.core.pagination import paginate
 from app.core.timezone import utcnow
 from app.extensions import db
 from app.modules.notifications.events import NOTIFICATION_CATEGORIES, NOTIFICATION_PRESENTATION_TYPES
-from app.modules.notifications.models import Notification
+from app.modules.notifications.models import Notification, NotificationEmailDelivery
+from app.modules.email_connections.models import EMAIL_CONNECTION_CONNECTED, EMAIL_PROVIDER_MICROSOFT, UserEmailConnection
+from app.modules.notifications.email_service import (
+    STATUS_FAILED_PERMANENT, STATUS_FAILED_RETRYABLE, STATUS_NO_EMAIL, STATUS_PENDING, STATUS_SENT,
+    designate_notification_sender, dispatch_delivery, dispatch_due_deliveries,
+)
 from app.modules.notifications.presentation import notification_presentation
 from app.modules.tasks.presentation import task_status_class, task_status_from_event_key, task_status_label
 
@@ -216,3 +222,87 @@ def mark_all_read():
         return jsonify(ok=True, updated=int(result.rowcount or 0))
     flash("All your notifications were marked as read.", "success")
     return redirect(url_for("notifications.list_notifications"))
+
+
+@bp.get("/email-delivery")
+@login_required
+def email_delivery_admin():
+    if not current_user.is_admin:
+        abort(403)
+    state = str(request.args.get("state") or "ALL").strip().upper()
+    allowed_states = {"ALL", "PENDING", "SENDING", "SENT", "FAILED_RETRYABLE", "FAILED_PERMANENT", "NO_EMAIL"}
+    if state not in allowed_states:
+        state = "ALL"
+    page = max(1, request.args.get("page", 1, type=int) or 1)
+    stmt = select(NotificationEmailDelivery).options(selectinload(NotificationEmailDelivery.notification), selectinload(NotificationEmailDelivery.recipient)).order_by(NotificationEmailDelivery.created_at.desc(), NotificationEmailDelivery.id.desc())
+    if state != "ALL":
+        stmt = stmt.where(NotificationEmailDelivery.status == state)
+    page_obj = paginate(stmt, page=page, per_page=10)
+    connections = list(db.session.execute(
+        select(UserEmailConnection).options(selectinload(UserEmailConnection.user)).where(
+            UserEmailConnection.provider == EMAIL_PROVIDER_MICROSOFT,
+            UserEmailConnection.connection_status == EMAIL_CONNECTION_CONNECTED,
+        ).order_by(UserEmailConnection.is_notification_sender.desc(), UserEmailConnection.connected_email.asc())
+    ).scalars())
+    return render_template(
+        "notifications/email_delivery.html", delivery_page=page_obj, state=state,
+        connections=connections,
+    )
+
+
+@bp.post("/email-delivery/sender")
+@login_required
+def set_email_notification_sender():
+    if not current_user.is_admin:
+        abort(403)
+    raw = str(request.form.get("connection_id") or "").strip()
+    try:
+        connection_id = int(raw) if raw else None
+        designate_notification_sender(connection_id=connection_id)
+        db.session.commit()
+        flash("APEX Notification Sender updated.", "success")
+    except (TypeError, ValueError) as exc:
+        db.session.rollback()
+        flash(str(exc), "error")
+    return redirect(url_for("notifications.email_delivery_admin"))
+
+
+@bp.post("/email-delivery/<int:delivery_id>/retry")
+@login_required
+def retry_email_delivery(delivery_id: int):
+    if not current_user.is_admin:
+        abort(403)
+    row = db.session.execute(
+        select(NotificationEmailDelivery).where(NotificationEmailDelivery.id == int(delivery_id)).with_for_update()
+    ).scalar_one_or_none()
+    if row is None:
+        abort(404)
+    if row.status == STATUS_SENT:
+        flash("Sent email is not retried automatically. It already has a successful delivery record.", "warning")
+        db.session.rollback()
+        return redirect(url_for("notifications.email_delivery_admin"))
+    if row.status == STATUS_NO_EMAIL:
+        row.status = STATUS_PENDING
+    elif row.status in {STATUS_FAILED_RETRYABLE, STATUS_FAILED_PERMANENT, STATUS_PENDING}:
+        row.status = STATUS_PENDING
+    else:
+        flash("This delivery is currently being processed.", "warning")
+        db.session.rollback()
+        return redirect(url_for("notifications.email_delivery_admin"))
+    row.next_attempt_at = None
+    row.last_error_code = None
+    row.last_error_summary = None
+    db.session.commit()
+    sent = dispatch_delivery(int(row.id))
+    flash("Email sent successfully." if sent else "Retry processed. Check the delivery status for details.", "success" if sent else "warning")
+    return redirect(url_for("notifications.email_delivery_admin"))
+
+
+@bp.post("/email-delivery/dispatch")
+@login_required
+def dispatch_email_delivery_queue():
+    if not current_user.is_admin:
+        abort(403)
+    sent = dispatch_due_deliveries(limit=20)
+    flash(f"Email delivery queue processed. {sent} message(s) sent.", "success")
+    return redirect(url_for("notifications.email_delivery_admin"))

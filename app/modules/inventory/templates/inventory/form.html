@@ -6,12 +6,16 @@
   <section class="panel form-panel">
     <div class="panel-head"><div><p class="eyebrow">Direct Stock Entry · Physical Receipt</p><h2>Receive first, allocate later</h2><p>Record Expected/Received, Good, optional Damage and optional Missing quantities. Batch, MFG, EXP and Location are entered later from Pending Allocation.</p></div></div>
     {% if not direct_stock_permissions.edit %}<div class="access-mode-note"><strong>View-only access</strong><span>You can review this page, but creating a Direct Stock Receipt requires Edit access.</span></div>{% endif %}
-    <form method="post" class="erp-form" id="directReceiptForm" data-item-lookup-url="{{ url_for('inventory.lookup_items') }}">
+    <form method="post" class="erp-form" id="directReceiptForm"
+      data-item-lookup-url="{{ url_for('inventory.lookup_picker_items') }}"
+      data-supplier-lookup-url="{{ url_for('inventory.lookup_item_suppliers') }}"
+      data-item-types='{{ item_types_payload|tojson if item_types_payload is defined else []|tojson }}'>
       {{ form.csrf_token }}
       <fieldset class="permission-fieldset"{% if not direct_stock_permissions.edit %} disabled{% endif %}>
+      {{ form.item_id(id='directItemId') }}
+      <div id="directItemPicker" class="direct-stock-item-picker" data-selected-item='{{ ({"id": selected_item.id, "item_code": selected_item.item_code, "item_name": selected_item.item_name, "nupco_code": selected_item.nupco_code, "supplier_name": selected_item.supplier.name if selected_item.supplier else "", "item_type": selected_item.item_type} if selected_item else {})|tojson }}'></div>
+      {% for e in form.item_id.errors %}<small class="field-error">{{ e }}</small>{% endfor %}
       <div class="field-grid two-col direct-physical-fields">
-        <div class="field remote-field"><span>Item Code <b>*</b></span>{{ form.item_id(id='directItemId') }}<input id="directItemSearch" type="search" autocomplete="off" placeholder="Search Item Code..." value="{{ selected_item.item_code if selected_item else '' }}"><div class="lookup-results" id="directItemResults" hidden></div>{% for e in form.item_id.errors %}<small class="field-error">{{ e }}</small>{% endfor %}</div>
-        <label class="field"><span>Item Name</span><input id="directItemName" class="readonly-faded" type="text" readonly value="{{ selected_item.item_name if selected_item else '' }}"></label>
         <label class="field"><span>Expected / Received Qty <b>*</b></span>{{ form.received_qty(id='directReceivedQty', inputmode='numeric', pattern='[0-9]+', maxlength='19', placeholder='10000', data_no_wheel='1') }}{% for e in form.received_qty.errors %}<small class="field-error">{{ e }}</small>{% endfor %}</label>
         <label class="field"><span>Good Qty <b>*</b></span>{{ form.good_qty(id='directGoodQty', inputmode='numeric', pattern='[0-9]+', maxlength='19', placeholder='9800', data_no_wheel='1') }}{% for e in form.good_qty.errors %}<small class="field-error">{{ e }}</small>{% endfor %}</label>
         <label class="field"><span>Damage Qty</span>{{ form.damage_qty(id='directDamageQty', inputmode='numeric', pattern='[0-9]+', maxlength='19', placeholder='0', data_no_wheel='1') }}{% for e in form.damage_qty.errors %}<small class="field-error">{{ e }}</small>{% endfor %}</label>

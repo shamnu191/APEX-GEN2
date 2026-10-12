@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Identity, Index, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Identity, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.timezone import utcnow
@@ -59,3 +59,52 @@ class Notification(db.Model):
     recipient = relationship("User", foreign_keys=[recipient_user_id])
     task = relationship("Task", foreign_keys=[task_id])
     task_message = relationship("TaskMessage", foreign_keys=[task_message_id])
+
+
+EMAIL_DELIVERY_STATUSES = (
+    "PENDING", "SENDING", "SENT", "FAILED_RETRYABLE", "FAILED_PERMANENT", "NO_EMAIL",
+)
+_EMAIL_DELIVERY_STATUS_SQL = ",".join(f"'{value}'" for value in EMAIL_DELIVERY_STATUSES)
+
+
+class NotificationEmailDelivery(db.Model):
+    """Reliable per-recipient email delivery for one canonical Notification.
+
+    Business data remains in its owning module.  This table stores only the
+    immutable communication snapshot and provider-delivery metadata required
+    for idempotent retry. OAuth secrets remain in user_email_connections.
+    """
+
+    __tablename__ = "notification_email_deliveries"
+    __table_args__ = (
+        UniqueConstraint("notification_id", name="uq_notification_email_deliveries_notification"),
+        CheckConstraint(f"status IN ({_EMAIL_DELIVERY_STATUS_SQL})", name="ck_notification_email_deliveries_status"),
+        Index("ix_notification_email_deliveries_status_due", "status", "next_attempt_at", "id"),
+        Index("ix_notification_email_deliveries_recipient_created", "recipient_user_id", "created_at", "id"),
+        Index("ix_notification_email_deliveries_event_created", "event_code", "created_at", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    notification_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("notifications.id", ondelete="CASCADE"), nullable=False)
+    recipient_user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    actor_user_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    sender_connection_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("user_email_connections.id", ondelete="SET NULL"), nullable=True)
+    event_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="PENDING", server_default="PENDING")
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    next_attempt_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_attempt_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sent_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    text_body: Mapped[str] = mapped_column(Text, nullable=False)
+    html_body: Mapped[str] = mapped_column(Text, nullable=False)
+    deep_link_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    last_error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    last_error_summary: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+    notification = relationship("Notification", foreign_keys=[notification_id])
+    recipient = relationship("User", foreign_keys=[recipient_user_id])
+    actor = relationship("User", foreign_keys=[actor_user_id])
+    sender_connection = relationship("UserEmailConnection", foreign_keys=[sender_connection_id])

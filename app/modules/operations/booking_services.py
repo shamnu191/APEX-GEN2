@@ -23,9 +23,12 @@ from app.modules.operations.booking_quantities import (
 )
 from app.modules.inventory.balances import inventory_location_balance_subquery
 from app.modules.inventory.models import InventoryReceipt, InventoryReceiptLocation, STOCK_ISSUE_ACTIVE
+from app.modules.locations.display import location_display_name
+from app.modules.locations.models import Location
 from app.modules.items.models import Item
 from app.modules.notifications.services import emit_permission_event
 from app.modules.operations.sales_scope import can_access_operations_line
+from app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
 from app.modules.operations.models import (
     OperationsBatchAllocation, OperationsBatchAllocationLine, OperationsBooking, OperationsBookingHeader, OperationsOrderLine,
 )
@@ -101,7 +104,7 @@ def _active_batch_allocations(booking_id: int, *, lock: bool = False) -> list[Op
         .order_by(OperationsBatchAllocation.id.asc())
         .options(
             joinedload(OperationsBatchAllocation.lines).joinedload(OperationsBatchAllocationLine.inventory_receipt).joinedload(InventoryReceipt.item),
-            joinedload(OperationsBatchAllocation.lines).joinedload(OperationsBatchAllocationLine.inventory_allocation).joinedload(InventoryReceiptLocation.location),
+            joinedload(OperationsBatchAllocation.lines).joinedload(OperationsBatchAllocationLine.inventory_allocation).joinedload(InventoryReceiptLocation.location).joinedload(Location.warehouse),
             joinedload(OperationsBatchAllocation.creator),
             joinedload(OperationsBatchAllocation.releaser),
             joinedload(OperationsBatchAllocation.consumed_transfer_out),
@@ -190,15 +193,27 @@ def _load_locked_line(entry_id: int) -> OperationsOrderLine:
 
 
 def booking_line_payload(line: OperationsOrderLine) -> dict:
-    snap = canonical_quantities(line)
+    legacy = canonical_quantities(line)
+    invoiced = getattr(line, "tracking_invoiced_qty", None)
+    booked = getattr(line, "tracking_booked_qty", None)
+    on_hold = getattr(line, "tracking_on_hold_qty", None)
+    remaining = getattr(line, "tracking_remaining_qty", None)
+    if any(value is None for value in (invoiced, booked, on_hold, remaining)):
+        tracking = tracking_quantity_snapshots_by_line_ids([line.id]).get(int(line.id))
+        if tracking is not None:
+            invoiced = tracking.invoiced_qty
+            booked = tracking.booked_qty
+            on_hold = tracking.on_hold_qty
+            remaining = tracking.remaining_qty
     payload = _line_context(line)
     payload.update({
-        "quantity": snap.quantity,
-        "on_hold": snap.on_hold,
-        "booked": snap.booked,
-        "delivered": snap.delivered,
-        "open": max(0, snap.quantity - snap.on_hold - snap.delivered),
-        "remaining": snap.remaining,
+        "quantity": legacy.quantity,
+        "invoiced_qty": int(invoiced or 0),
+        "on_hold": int(on_hold or 0),
+        "booked": int(booked or 0),
+        "delivered": legacy.delivered,
+        "open": max(0, int(remaining or 0)),
+        "remaining": int(remaining or 0),
     })
     return payload
 
@@ -232,9 +247,10 @@ def create_booking(*, operations_entry_id, booked_qty, remarks, delivery_date=No
         actor = db.session.get(User, int(actor_id))
         if actor is None or not can_access_operations_line(actor, line):
             raise BookingValidationError("The selected Operations line is outside your authorized Sales scope.")
-        snap = canonical_quantities(line)
-        if qty > snap.remaining:
-            raise BookingValidationError(f"Book Qty cannot exceed the current Remaining Qty of {snap.remaining:,}.")
+        tracking = tracking_quantity_snapshots_by_line_ids([line.id]).get(int(line.id))
+        available = int(tracking.remaining_qty if tracking is not None else 0)
+        if qty > available:
+            raise BookingValidationError(f"Book Qty cannot exceed the current Available to Book Qty of {available:,}.")
         now = utcnow()
         header = _create_booking_header(line=line, remarks=remarks_clean, actor_id=actor_id, now=now)
         preserved_update = line.updated_at
@@ -267,7 +283,7 @@ def create_booking(*, operations_entry_id, booked_qty, remarks, delivery_date=No
             entity_type="operations_booking",
             entity_id=booking.id,
             reference=booking.booking_ref,
-            metadata={**context, "booking_header_id": int(header.id), "booked_qty": qty, "delivery_date": delivery_date_value.isoformat() if delivery_date_value else None, "remarks": remarks_clean, "remaining_after": snapshot.remaining},
+            metadata={**context, "booking_header_id": int(header.id), "booked_qty": qty, "delivery_date": delivery_date_value.isoformat() if delivery_date_value else None, "remarks": remarks_clean, "remaining_after": int(available - qty)},
             actor_id=actor_id,
         )
         emit_permission_event(
@@ -367,6 +383,7 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
         if not str(line.type or "").strip():
             raise BookingValidationError(f"PO {po_clean} / Line {line.line_number} is missing Type.")
 
+    tracking_map = tracking_quantity_snapshots_by_line_ids(ids)
     for row in parsed:
         line = by_id[row["operations_entry_id"]]
         if row["fulfillment_mode"] == "REPLACEMENT":
@@ -374,10 +391,11 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
                 raise BookingValidationError(
                     f"PO {po_clean} / Line {line.line_number}: Replacement Item must be different from the ordered Item."
                 )
-        snap = canonical_quantities(line)
-        if row["booked_qty"] > snap.remaining:
+        tracking = tracking_map.get(int(line.id))
+        available = int(tracking.remaining_qty if tracking is not None else 0)
+        if row["booked_qty"] > available:
             raise BookingValidationError(
-                f"PO {po_clean} / Line {line.line_number}: requested Qty {row['booked_qty']:,} exceeds current Remaining Qty {snap.remaining:,}."
+                f"PO {po_clean} / Line {line.line_number}: requested Qty {row['booked_qty']:,} exceeds current Available to Book Qty {available:,}."
             )
 
     replacement_ids = sorted({int(row["replacement_item_id"]) for row in parsed if row["replacement_item_id"]})
@@ -466,7 +484,7 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
                 "delivery_date": row["delivery_date"].isoformat() if row["delivery_date"] else None,
                 "remarks": row["remarks"],
                 "common_booking_remarks": remarks_clean,
-                "remaining_after": snapshot.remaining,
+                "remaining_after": int(tracking_map[int(line.id)].remaining_qty - row["booked_qty"]),
                 "multi_line_submission": True,
                 "fulfillment_mode": row["fulfillment_mode"],
                 "replacement_item_id": row["replacement_item_id"],
@@ -526,9 +544,13 @@ def update_booking(*, booking_id: int, booked_qty, remarks, delivery_date=None, 
 
     reason_clean = _remarks(edit_reason, label="Edit Reason")
     quantity_snapshot = canonical_quantities(line)
+    tracking = tracking_quantity_snapshots_by_line_ids([line.id]).get(int(line.id))
+    if tracking is None:
+        raise BookingValidationError("Current Operations quantities could not be resolved.")
+    final_remaining_after = int(tracking.remaining_qty)
     if qty_changed:
-        snap = quantity_snapshot
-        available_for_this_booking = snap.remaining + current_qty
+        snap = canonical_quantities(line)
+        available_for_this_booking = int(tracking.remaining_qty if tracking is not None else 0) + current_qty
         if qty > available_for_this_booking:
             raise BookingValidationError(
                 f"Booked Qty cannot exceed the current available quantity of {available_for_this_booking:,} for this booking."
@@ -540,6 +562,7 @@ def update_booking(*, booking_id: int, booked_qty, remarks, delivery_date=None, 
         except OperationsQuantityError as exc:
             raise BookingValidationError(str(exc)) from None
         line.updated_at = preserved_update
+        final_remaining_after = int(tracking.remaining_qty) + current_qty - qty
 
     now = utcnow()
     booking.booked_qty = qty
@@ -571,7 +594,7 @@ def update_booking(*, booking_id: int, booked_qty, remarks, delivery_date=None, 
             "new_delivery_date": delivery_date_value.isoformat() if delivery_date_value else None,
             "edit_reason": reason_clean,
             "active_batch_allocation_ref": active_allocation.allocation_ref if active_allocation else None,
-            "remaining_after": quantity_snapshot.remaining,
+            "remaining_after": int(final_remaining_after),
         },
         actor_id=actor_id,
     )
@@ -688,7 +711,7 @@ def allocate_booking_stock(
         current_available = max(0, available.get(source_id, 0))
         if qty > current_available:
             raise BookingValidationError(
-                f"{source.location.rack} currently has only {current_available:,} available units for Batch {receipt.batch}."
+                f"{location_display_name(source.location)} currently has only {current_available:,} available units for Batch {receipt.batch}."
             )
         audit_lines.append({
             "inventory_receipt_id": int(receipt.id),
@@ -696,7 +719,7 @@ def allocate_booking_stock(
             "location_id": int(source.location_id),
             "inventory_ref": receipt.inventory_ref,
             "batch": receipt.batch,
-            "location": f"{source.location.main_location} — {source.location.rack}",
+            "location": location_display_name(source.location),
             "qty": qty,
             "available_before": current_available,
             "available_after": current_available - qty,
@@ -793,6 +816,7 @@ def cancel_booking(*, booking_id: int, reason, actor_id: int) -> OperationsBooki
     if booking.status != "AWAITING_DELIVERY":
         raise BookingValidationError("Only an Awaiting Delivery booking can be cancelled.")
     line = _load_locked_line(booking.operations_entry_id)
+    tracking_before_cancel = tracking_quantity_snapshots_by_line_ids([line.id]).get(int(line.id))
     release_active_booking_allocation(booking=booking, reason=reason_clean, actor_id=actor_id)
     preserved_update = line.updated_at
     try:
@@ -814,7 +838,7 @@ def cancel_booking(*, booking_id: int, reason, actor_id: int) -> OperationsBooki
         entity_type="operations_booking",
         entity_id=booking.id,
         reference=booking.booking_ref,
-        metadata={**context, "booked_qty": int(booking.booked_qty), "reason": reason_clean, "remaining_after": snapshot.remaining},
+        metadata={**context, "booked_qty": int(booking.booked_qty), "reason": reason_clean, "remaining_after": int((tracking_before_cancel.remaining_qty if tracking_before_cancel is not None else 0) + int(booking.booked_qty))},
         actor_id=actor_id,
     )
     emit_permission_event(
@@ -988,6 +1012,7 @@ def deliver_booking_with_transfer_out(
             for group in fulfillment_groups
         ]
 
+    tracking_before_delivery = tracking_quantity_snapshots_by_line_ids([line.id]).get(int(line.id))
     preserved_update = line.updated_at
     try:
         transfer = confirm_transfer_out(
@@ -1074,7 +1099,7 @@ def deliver_booking_with_transfer_out(
                 {"item_id": int(group["item_id"]), "physical_qty": int(group["quantity"])}
                 for group in fulfillment_groups
             ],
-            "remaining_after": snapshot.remaining,
+            "remaining_after": int((tracking_before_delivery.remaining_qty if tracking_before_delivery is not None else 0) + int(booking.booked_qty)),
         },
         actor_id=actor_id,
     )
@@ -1088,8 +1113,11 @@ def deliver_booking_with_transfer_out(
     return booking, transfer
 
 def ensure_manual_quantity_edit_allowed(line: OperationsOrderLine, new_quantity: int) -> None:
-    old = canonical_quantities(line)
-    if int(new_quantity) < (old.on_hold + old.booked + old.delivered):
+    tracking = tracking_quantity_snapshots_by_line_ids([line.id]).get(int(line.id))
+    if tracking is None:
+        raise BookingValidationError("Current Operations quantities could not be resolved.")
+    consumed = int(tracking.invoiced_qty) + int(tracking.booked_qty) + int(tracking.on_hold_qty)
+    if int(new_quantity) < consumed:
         raise BookingValidationError(
-            f"Quantity cannot be below On Hold + Booked + Delivered ({old.on_hold + old.booked + old.delivered:,})."
+            f"Quantity cannot be below Effective Invoiced + Active Booked + Active On Hold ({consumed:,})."
         )

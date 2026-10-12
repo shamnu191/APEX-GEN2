@@ -15,6 +15,7 @@ from app.modules.transfer_out.models import (
     TransferOutReturnLocation,
 )
 from app.modules.locations.models import Location
+from app.modules.warehouses.models import Warehouse
 
 
 def confirmed_transfer_qty_by_allocation_subquery(name: str = "confirmed_transfer_qty_by_allocation"):
@@ -221,12 +222,16 @@ def current_location_balances_statement(
         select(
             *balances.c,
             Location.warehouse_id,
+            func.coalesce(Warehouse.warehouse_code, Location.main_location).label("warehouse_code"),
             Location.main_location,
             Location.rack,
             Location.level,
+            Location.location_kind,
+            Location.is_system,
             Location.is_active.label("location_is_active"),
         )
         .join(Location, Location.id == balances.c.location_id)
+        .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id)
     )
     ids = [int(value) for value in receipt_ids or []]
     if ids:
@@ -275,9 +280,12 @@ def load_current_inventory_snapshot(receipt_ids: Iterable[int]) -> dict[int, dic
             "allocation_id": int(row.allocation_id),
             "location_id": int(row.location_id),
             "warehouse_id": int(row.warehouse_id) if row.warehouse_id is not None else None,
+            "warehouse_code": row.warehouse_code,
             "main_location": row.main_location,
             "rack": row.rack,
             "level": row.level,
+            "location_kind": row.location_kind,
+            "is_system": bool(row.is_system),
             "location_is_active": bool(row.location_is_active),
             "received_location_qty": int(row.received_location_qty or 0),
             "transferred_out_qty": int(row.transferred_out_qty or 0),

@@ -5,13 +5,49 @@ from decimal import Decimal, InvalidOperation
 
 from flask import current_app
 from sqlalchemy import asc, desc, distinct, false, func, or_, select
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, with_expression
 
 from app.extensions import db
 from app.modules.items.models import Item
 from app.modules.operations.models import OperationsOrder, OperationsOrderLine
-from app.modules.operations.booking_quantities import canonical_remaining_expression
+from app.modules.operations.tracking_quantities import (
+    active_booked_qty_subquery,
+    active_on_hold_qty_subquery,
+)
+from app.modules.invoices.aggregates import effective_invoiced_qty_subquery
 from app.modules.operations.sales_scope import apply_operations_scope
+
+
+_ACTIVE_INVOICE_TOTALS = effective_invoiced_qty_subquery("operations_active_invoice_totals")
+_ACTIVE_BOOKING_TOTALS = active_booked_qty_subquery("operations_active_booking_totals")
+_ACTIVE_HOLD_TOTALS = active_on_hold_qty_subquery("operations_active_hold_totals")
+
+
+def tracking_invoiced_qty_expression():
+    return func.coalesce(_ACTIVE_INVOICE_TOTALS.c.invoiced_qty, 0)
+
+
+def tracking_booked_qty_expression():
+    return func.coalesce(_ACTIVE_BOOKING_TOTALS.c.booked_qty, 0)
+
+
+def tracking_on_hold_qty_expression():
+    return func.coalesce(_ACTIVE_HOLD_TOTALS.c.on_hold_qty, 0)
+
+
+def tracking_remaining_qty_expression():
+    # Final operational rule; deliberately not clamped so historical integrity
+    # problems remain visible instead of being hidden as zero.
+    return (
+        func.coalesce(OperationsOrderLine.quantity, 0)
+        - tracking_invoiced_qty_expression()
+        - tracking_booked_qty_expression()
+        - tracking_on_hold_qty_expression()
+    )
+
+
+def tracking_total_price_remaining_expression():
+    return func.coalesce(OperationsOrderLine.price_w_vat, 0) * tracking_remaining_qty_expression()
 
 SEARCH_FIELDS = (
     OperationsOrder.external_po_number,
@@ -54,15 +90,16 @@ SORT_COLUMNS = {
     "vat_rate": OperationsOrderLine.vat_rate,
     "price_w_vat": OperationsOrderLine.price_w_vat,
     "quantity": OperationsOrderLine.quantity,
-    "on_hold": OperationsOrderLine.on_hold,
-    "booked": OperationsOrderLine.booked,
+    "invoiced_qty": tracking_invoiced_qty_expression(),
+    "on_hold": tracking_on_hold_qty_expression(),
+    "booked": tracking_booked_qty_expression(),
     "delivered": OperationsOrderLine.delivered,
-    "remaining": canonical_remaining_expression(),
+    "remaining": tracking_remaining_qty_expression(),
     "total_price": OperationsOrderLine.price_w_vat * OperationsOrderLine.quantity,
-    "total_price_on_hold": OperationsOrderLine.price_w_vat * OperationsOrderLine.on_hold,
-    "total_price_booked": OperationsOrderLine.price_w_vat * OperationsOrderLine.booked,
+    "total_price_on_hold": OperationsOrderLine.price_w_vat * tracking_on_hold_qty_expression(),
+    "total_price_booked": OperationsOrderLine.price_w_vat * tracking_booked_qty_expression(),
     "total_price_delivered": OperationsOrderLine.price_w_vat * OperationsOrderLine.delivered,
-    "total_price_remaining": OperationsOrderLine.price_w_vat * canonical_remaining_expression(),
+    "total_price_remaining": tracking_total_price_remaining_expression(),
     "moh_code": OperationsOrderLine.moh_code,
     "hospital_code": OperationsOrderLine.hospital_code,
     "hospital_internal_po": OperationsOrderLine.hospital_internal_po,
@@ -103,15 +140,16 @@ def _column_filter_defs():
         "vat_rate": (OperationsOrderLine.vat_rate, "int", "exact"),
         "price_w_vat": (OperationsOrderLine.price_w_vat, "decimal", "exact"),
         "quantity": (OperationsOrderLine.quantity, "int", "exact"),
-        "on_hold": (OperationsOrderLine.on_hold, "int", "exact"),
-        "booked": (OperationsOrderLine.booked, "int", "exact"),
+        "invoiced_qty": (tracking_invoiced_qty_expression(), "int", "exact"),
+        "on_hold": (tracking_on_hold_qty_expression(), "int", "exact"),
+        "booked": (tracking_booked_qty_expression(), "int", "exact"),
         "delivered": (OperationsOrderLine.delivered, "int", "exact"),
-        "remaining": (canonical_remaining_expression(), "int", "exact"),
+        "remaining": (tracking_remaining_qty_expression(), "int", "exact"),
         "total_price": (OperationsOrderLine.price_w_vat * OperationsOrderLine.quantity, "decimal", "exact"),
-        "total_price_on_hold": (OperationsOrderLine.price_w_vat * OperationsOrderLine.on_hold, "decimal", "exact"),
-        "total_price_booked": (OperationsOrderLine.price_w_vat * OperationsOrderLine.booked, "decimal", "exact"),
+        "total_price_on_hold": (OperationsOrderLine.price_w_vat * tracking_on_hold_qty_expression(), "decimal", "exact"),
+        "total_price_booked": (OperationsOrderLine.price_w_vat * tracking_booked_qty_expression(), "decimal", "exact"),
         "total_price_delivered": (OperationsOrderLine.price_w_vat * OperationsOrderLine.delivered, "decimal", "exact"),
-        "total_price_remaining": (OperationsOrderLine.price_w_vat * canonical_remaining_expression(), "decimal", "exact"),
+        "total_price_remaining": (tracking_total_price_remaining_expression(), "decimal", "exact"),
         "moh_code": (OperationsOrderLine.moh_code, "text", "contains"),
         "hospital_code": (OperationsOrderLine.hospital_code, "text", "contains"),
         "hospital_internal_po": (OperationsOrderLine.hospital_internal_po, "text", "contains"),
@@ -201,7 +239,18 @@ def operations_line_statement(args, *, user=None):
         select(OperationsOrderLine)
         .join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
         .outerjoin(Item, Item.id == OperationsOrderLine.item_id)
-        .options(joinedload(OperationsOrderLine.order), joinedload(OperationsOrderLine.item))
+        .outerjoin(_ACTIVE_INVOICE_TOTALS, _ACTIVE_INVOICE_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
+        .outerjoin(_ACTIVE_BOOKING_TOTALS, _ACTIVE_BOOKING_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
+        .outerjoin(_ACTIVE_HOLD_TOTALS, _ACTIVE_HOLD_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
+        .options(
+            joinedload(OperationsOrderLine.order),
+            joinedload(OperationsOrderLine.item),
+            with_expression(OperationsOrderLine.tracking_invoiced_qty, tracking_invoiced_qty_expression()),
+            with_expression(OperationsOrderLine.tracking_booked_qty, tracking_booked_qty_expression()),
+            with_expression(OperationsOrderLine.tracking_on_hold_qty, tracking_on_hold_qty_expression()),
+            with_expression(OperationsOrderLine.tracking_remaining_qty, tracking_remaining_qty_expression()),
+            with_expression(OperationsOrderLine.tracking_total_price_remaining, tracking_total_price_remaining_expression()),
+        )
     )
     stmt = _apply_filters(stmt, args)
     if user is not None:
@@ -213,7 +262,9 @@ def operations_line_statement(args, *, user=None):
         stmt = stmt.order_by(asc(sort_col) if direction == "asc" else desc(sort_col), OperationsOrderLine.id.desc())
     else:
         stmt = stmt.order_by(OperationsOrderLine.created_at.desc(), OperationsOrderLine.id.desc())
-    return stmt
+    # Ensure query_expression values refresh even if the same Operations line was
+    # already present in the request's identity map (for example after hold expiry).
+    return stmt.execution_options(populate_existing=True)
 
 
 def operations_export_statement(args, *, user=None):
@@ -226,11 +277,17 @@ def operations_summary(args, *, user=None) -> dict:
             func.count(distinct(OperationsOrderLine.operations_order_id)).label("po_count"),
             func.count(OperationsOrderLine.id).label("line_count"),
             func.coalesce(func.sum(OperationsOrderLine.quantity), 0).label("total_qty"),
-            func.coalesce(func.sum(canonical_remaining_expression()), 0).label("remaining_qty"),
+            func.coalesce(func.sum(tracking_invoiced_qty_expression()), 0).label("invoiced_qty"),
+            func.coalesce(func.sum(tracking_booked_qty_expression()), 0).label("booked_qty"),
+            func.coalesce(func.sum(tracking_on_hold_qty_expression()), 0).label("on_hold_qty"),
+            func.coalesce(func.sum(tracking_remaining_qty_expression()), 0).label("remaining_qty"),
         )
         .select_from(OperationsOrderLine)
         .join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
         .outerjoin(Item, Item.id == OperationsOrderLine.item_id)
+        .outerjoin(_ACTIVE_INVOICE_TOTALS, _ACTIVE_INVOICE_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
+        .outerjoin(_ACTIVE_BOOKING_TOTALS, _ACTIVE_BOOKING_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
+        .outerjoin(_ACTIVE_HOLD_TOTALS, _ACTIVE_HOLD_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
     )
     base = _apply_filters(base, args)
     if user is not None:
@@ -240,6 +297,9 @@ def operations_summary(args, *, user=None) -> dict:
         "po_count": int(row.po_count or 0),
         "line_count": int(row.line_count or 0),
         "total_qty": int(row.total_qty or 0),
+        "invoiced_qty": int(row.invoiced_qty or 0),
+        "booked_qty": int(row.booked_qty or 0),
+        "on_hold_qty": int(row.on_hold_qty or 0),
         "remaining_qty": int(row.remaining_qty or 0),
     }
 

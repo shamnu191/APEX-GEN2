@@ -1,8 +1,11 @@
 (() => {
+  'use strict';
   const form=document.getElementById('directReceiptForm');
-  if(!form || !window.erpPhase4) return;
-  const {fetchJson,debounce,escapeHtml}=window.erpPhase4;
-  const itemId=document.getElementById('directItemId'), search=document.getElementById('directItemSearch'), name=document.getElementById('directItemName'), results=document.getElementById('directItemResults');
+  if(!form || !window.erpPhase4 || !(window.ApexItemPickerCore||window.ApexReplacementSelectorCore)) return;
+  const {fetchJson}=window.erpPhase4;
+  const core=window.ApexItemPickerCore||window.ApexReplacementSelectorCore;
+  const itemId=document.getElementById('directItemId');
+  const pickerHost=document.getElementById('directItemPicker');
   const received=document.getElementById('directReceivedQty'), good=document.getElementById('directGoodQty'), damage=document.getElementById('directDamageQty'), missing=document.getElementById('directMissingQty'), reason=document.getElementById('directDamageRemarks'), reasonWrap=document.getElementById('directDamageReasonWrap');
   const submit=document.getElementById('directReceiptSubmit'), message=document.getElementById('directPhysicalMessage'), remainingCard=document.getElementById('directRemainingCard');
   const whole=v=>/^\d+$/.test(String(v??'').trim())?Number(v):NaN;
@@ -27,23 +30,122 @@
     const qtyValid=Number.isFinite(r)&&r>0&&Number.isFinite(g)&&g>=0&&Number.isFinite(d)&&d>=0&&Number.isFinite(m)&&m>=0&&remaining===0;
     const reasonValid=!damaged||Boolean(reason.value.trim());
     const itemValid=Boolean(itemId.value);
-    submit.disabled=!(qtyValid&&reasonValid&&itemValid);
+    if(submit) submit.disabled=!(qtyValid&&reasonValid&&itemValid);
     if(!Number.isFinite(r)||!Number.isFinite(g)||!Number.isFinite(d)||!Number.isFinite(m)) message.textContent='Expected/Received, Good, Damage and Missing quantities must be whole numbers.';
     else if(remaining!==0) message.textContent=`Expected / Received Qty must equal Good Qty + Damage Qty + Missing Qty. Remaining: ${fmt(remaining)}.`;
     else if(damaged&&!reason.value.trim()) message.textContent='Damage Reason is required when Damage Qty is greater than 0.';
     else message.textContent='Physical quantities balance. Good Qty moves to Pending Allocation; Damage and Missing remain separate history only.';
   };
 
-  const lookup=debounce(async()=>{
-    itemId.value=''; name.value=''; refresh();
-    const q=search.value.trim(); if(!q){results.hidden=true;results.innerHTML='';return;}
-    try{
-      const data=await fetchJson(`${form.dataset.itemLookupUrl}?q=${encodeURIComponent(q)}`); results.innerHTML='';
-      (data.results||[]).forEach(item=>{const b=document.createElement('button');b.type='button';b.className='lookup-option';b.innerHTML=`<strong>${escapeHtml(item.item_code)}</strong><span>${escapeHtml(item.item_name)}</span>`;b.addEventListener('click',()=>{itemId.value=item.id;search.value=item.item_code;name.value=item.item_name;results.hidden=true;refresh();});results.append(b);});
-      results.hidden=!results.children.length;
-    }catch{results.hidden=true;}
-  });
-  search.addEventListener('input',lookup);
+  if(pickerHost){
+    let itemTypes=[];
+    let initialItem={};
+    try{ itemTypes=JSON.parse(form.dataset.itemTypes||'[]'); }catch{ itemTypes=[]; }
+    try{ initialItem=JSON.parse(pickerHost.dataset.selectedItem||'{}'); }catch{ initialItem={}; }
+    pickerHost.innerHTML=core.renderItemPicker({
+      itemTypes,
+      supplierPlaceholder:'All Suppliers / Search Supplier',
+      searchPlaceholder:'Search Item or Code',
+      attrs:{
+        supplier:'id="directPickerSupplier"', supplierResults:'id="directPickerSupplierResults"',
+        itemType:'id="directPickerItemType"', search:'id="directPickerSearch"',
+        status:'id="directPickerStatus"', clear:'id="directPickerClear"', results:'id="directPickerResults"',
+        prev:'id="directPickerPrev"', next:'id="directPickerNext"', pageLabel:'id="directPickerPageLabel"', pager:'id="directPickerPager"',
+        selected:'id="directPickerSelected"',
+      },
+    });
+    const supplier=document.getElementById('directPickerSupplier');
+    const supplierResults=document.getElementById('directPickerSupplierResults');
+    const itemType=document.getElementById('directPickerItemType');
+    const search=document.getElementById('directPickerSearch');
+    const status=document.getElementById('directPickerStatus');
+    const clear=document.getElementById('directPickerClear');
+    const results=document.getElementById('directPickerResults');
+    const prev=document.getElementById('directPickerPrev');
+    const next=document.getElementById('directPickerNext');
+    const pageLabel=document.getElementById('directPickerPageLabel');
+    const selected=document.getElementById('directPickerSelected');
+    const searchButton=pickerHost.querySelector('.apex-item-picker-search-submit');
+    let selectedItem=Number(initialItem?.id||0)>0?initialItem:null;
+    let page=1;
+
+    const paintSelected=()=>{
+      if(!selected) return;
+      selected.hidden=!selectedItem;
+      selected.innerHTML=selectedItem?core.compactItemSummaryHtml(selectedItem,{prefix:'Selected Item'}):'';
+    };
+    const clearItem=()=>{
+      selectedItem=null;
+      itemId.value='';
+      paintSelected();
+      refresh();
+    };
+    let supplierSelector=null;
+    const runSearch=async(requestedPage=1)=>{
+      page=Math.max(1,Number(requestedPage||1));
+      status.textContent='Loading Items…';
+      results.hidden=false;
+      results.innerHTML='<div class="transfer-selector-loading"><span class="loading-ring"></span><span>Loading Items…</span></div>';
+      if(prev)prev.disabled=true;if(next)next.disabled=true;
+      try{
+        const target=new URL(form.dataset.itemLookupUrl,document.baseURI);
+        target.searchParams.set('q',String(search.value||'').trim());
+        target.searchParams.set('page',String(page));
+        const supplierId=Number(supplierSelector?.getSelected()?.id||0);
+        const typeId=Number(itemType.value||0);
+        if(supplierId) target.searchParams.set('supplier_id',String(supplierId));
+        if(typeId) target.searchParams.set('item_type_id',String(typeId));
+        const data=await fetchJson(target.toString());
+        page=Math.max(1,Number(data.page||page));
+        results.replaceChildren();
+        for(const item of data.results||[]){
+          const button=document.createElement('button');
+          button.type='button';
+          button.className='transfer-threecol-item apex-item-result';
+          button.innerHTML=core.itemResultHtml(item,{actionLabel:'+'});
+          button.addEventListener('click',()=>{
+            selectedItem=item;
+            itemId.value=String(item.id||item.item_id);
+            results.hidden=true;
+            paintSelected();
+            status.textContent=`Selected ${item.item_code} — ${item.item_name}`;
+            refresh();
+          });
+          results.appendChild(button);
+        }
+        if(!results.children.length)results.innerHTML='<div class="transfer-selector-empty compact"><strong>No eligible items found.</strong><span>Try changing Supplier, Item Type or search.</span></div>';
+        core.applyPagination(data,{status,prev,next,pageLabel,noun:'Items',emptyText:'No eligible items found.'});
+      }catch(error){
+        results.innerHTML='<div class="transfer-selector-empty compact"><strong>Item search failed.</strong><span>Try again.</span></div>';
+        results.hidden=false;
+        status.textContent=error?.message||'Item search failed.';
+        if(prev)prev.disabled=true;if(next)next.disabled=true;
+      }
+    };
+    supplierSelector=core.bindCommittedSupplierSelector({
+      input:supplier,
+      results:supplierResults,
+      url:form.dataset.supplierLookupUrl,
+      onSelect:()=>{clearItem();runSearch(1);},
+      onClear:(_previous,meta)=>{clearItem();if(meta?.commit)runSearch(1);},
+    });
+    search.addEventListener('input',()=>{status.textContent='Press Enter or Search to apply Item search.';});
+    search.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();runSearch(1);}else if(event.key==='Escape'){results.hidden=true;}});
+    searchButton?.addEventListener('click',()=>runSearch(1));
+    itemType.addEventListener('change',()=>{clearItem();runSearch(1);});
+    clear.addEventListener('click',()=>{
+      supplierSelector?.clear({notify:false});
+      itemType.value='';
+      search.value='';
+      clearItem();
+      runSearch(1);
+    });
+    prev?.addEventListener('click',()=>{if(page>1)runSearch(page-1);});
+    next?.addEventListener('click',()=>runSearch(page+1));
+    if(selectedItem){itemId.value=String(selectedItem.id||selectedItem.item_id);paintSelected();}
+    window.setTimeout(()=>runSearch(1),0);
+  }
+
   [received,good,damage,missing,reason].forEach(el=>el?.addEventListener('input',refresh));
   [received,good,damage,missing].forEach(el=>el?.addEventListener('wheel',e=>e.currentTarget.blur(),{passive:true}));
   refresh();

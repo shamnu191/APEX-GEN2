@@ -12,6 +12,8 @@
   const remainingCard = document.getElementById('pendingBatchRemainingCard');
   const freeLocationsOnly = document.getElementById('pendingFreeLocationsOnly');
   const warehouseFilter = document.getElementById('pendingWarehouseFilter');
+  const placementMode = page.dataset.placementMode === '1';
+  const placementWarehouseId = page.dataset.placementWarehouseId || '';
   const money = v => Number(v || 0).toLocaleString('en-US');
   const intValue = value => /^\d+$/.test(String(value ?? '').trim()) ? Number(value) : NaN;
 
@@ -141,6 +143,8 @@
     }
     return '';
   }
+
+  if (placementMode && warehouseFilter && placementWarehouseId) { warehouseFilter.value = placementWarehouseId; warehouseFilter.disabled = true; }
 
   warehouseFilter?.addEventListener('change', () => {
     document.querySelectorAll('.pending-location-id').forEach(el => { el.value = ''; });

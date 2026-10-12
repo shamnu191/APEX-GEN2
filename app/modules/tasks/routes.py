@@ -4,14 +4,14 @@ import secrets
 
 from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased, joinedload, lazyload
 
 from app.core.models import SalesProfile, User
 from app.core.pagination import paginate
 from app.extensions import db
-from app.modules.tasks.models import Task, TaskMessage, TASK_PRIORITIES, TASK_STATUSES
+from app.modules.tasks.models import Task, TaskMessage, TASK_CANCELLED, TASK_CLOSED, TASK_PRIORITIES, TASK_RESOLVED, TASK_STATUSES
 from app.modules.tasks.services import (
     TaskValidationError, add_task_message, can_access_task, can_reassign_task, can_team_view,
     change_task_status, create_task, reassign_task,
@@ -92,7 +92,21 @@ def list_tasks():
         stmt = stmt.join(creator_user, creator_user.id == Task.created_by_user_id).where(
             or_(creator_user.username.ilike(pattern), creator_user.email.ilike(pattern))
         )
-    stmt = stmt.order_by(Task.updated_at.desc(), Task.id.desc())
+    if status:
+        # A single-status filter needs only chronological ordering.
+        stmt = stmt.order_by(Task.created_at.desc(), Task.id.desc())
+    else:
+        # Mixed/default lists keep active/non-completed work first.  In the current
+        # canonical Task model RESOLVED and CLOSED are the completed states;
+        # ordering happens in PostgreSQL before pagination.
+        completed_group = case(
+            # OPEN / IN_PROGRESS stay first. CANCELLED is terminal but is not
+            # labelled completed, so it remains ahead of the completed group.
+            (Task.status == TASK_CANCELLED, 1),
+            (Task.status.in_((TASK_RESOLVED, TASK_CLOSED)), 2),
+            else_=0,
+        )
+        stmt = stmt.order_by(completed_group.asc(), Task.created_at.desc(), Task.id.desc())
     page_obj = paginate(stmt, page=max(1, request.args.get("page", 1, type=int) or 1), per_page=10)
     return render_template(
         "tasks/list.html", task_page=page_obj, tab=tab, q=q, status=status, priority=priority,

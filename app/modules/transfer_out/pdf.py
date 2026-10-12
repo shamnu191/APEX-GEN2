@@ -12,6 +12,8 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import KeepTogether, LongTable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+from app.modules.locations.display import location_display_name
+
 
 PAGE_WIDTH, PAGE_HEIGHT = A4
 
@@ -105,12 +107,9 @@ def _return_rows(transfer) -> list[dict]:
             item = getattr(line, "item", None)
             locations = getattr(line, "locations", []) or []
             location_text = ", ".join(
-                " - ".join(part for part in (
-                    _text(getattr(getattr(loc, "location", None), "main_location", None), ""),
-                    _text(getattr(getattr(loc, "location", None), "rack", None), ""),
-                    _text(getattr(getattr(loc, "location", None), "level", None), ""),
-                ) if part)
+                location_display_name(getattr(loc, "location", None))
                 for loc in locations
+                if location_display_name(getattr(loc, "location", None))
             ) or "-"
             rows.append({
                 "return_ref": _text(getattr(txn, "return_ref", None)),

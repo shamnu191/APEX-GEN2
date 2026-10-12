@@ -6,7 +6,7 @@ from app.modules.warehouses.models import Warehouse
 
 
 def location_list_statement(search: str = "", *, include_inactive: bool = True, status: str = "", warehouse_id: int | None = None):
-    stmt = select(Location).options(joinedload(Location.warehouse)).outerjoin(Warehouse, Warehouse.id == Location.warehouse_id)
+    stmt = select(Location).options(joinedload(Location.warehouse)).outerjoin(Warehouse, Warehouse.id == Location.warehouse_id).where(Location.location_kind == "PHYSICAL")
     if not include_inactive: stmt = stmt.where(Location.is_active.is_(True))
     elif status == "ACTIVE": stmt = stmt.where(Location.is_active.is_(True))
     elif status == "INACTIVE": stmt = stmt.where(Location.is_active.is_(False))

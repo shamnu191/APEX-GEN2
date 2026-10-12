@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.audit import add_audit_event
 from app.core.references import next_serial_reference
-from app.core.timezone import utcnow
+from app.core.timezone import business_today, utcnow
 from app.extensions import db
 from app.modules.damage_reports.models import WarehouseDamageReport
 from app.modules.shortage_reports.models import SHORTAGE_SOURCE_PURCHASE, WarehouseShortageReport
@@ -31,6 +31,8 @@ from app.modules.inventory.services import (
     normalize_receipt_values,
     record_stock_activity,
 )
+from app.modules.locations.services import ensure_unallocated_location
+from app.modules.warehouses.models import Warehouse
 from app.modules.procurement.models import PurchaseOrder
 from app.modules.procurement.services import po_progress, refresh_po_status
 from app.modules.shipments.models import (
@@ -40,6 +42,7 @@ from app.modules.shipments.models import (
     Shipment,
     ShipmentActivity,
     ShipmentLine,
+    ShipmentLineBatch,
     WarehouseReceipt,
 )
 
@@ -174,62 +177,61 @@ def _progress_from_values(
     return ReceivingProgress(shipped, accounted, accepted, damage, missing, remaining, allocated, awaiting, status)
 
 
+def current_unallocated_by_inventory(receipts) -> dict[int, int]:
+    """One grouped balance lookup, avoiding post-receipt false 'placed' status."""
+    from app.modules.inventory.balances import inventory_location_balance_subquery
+    from app.modules.locations.models import Location, LOCATION_KIND_UNALLOCATED
+    ids = tuple({int(r.inventory_receipt_id) for r in receipts if r.inventory_receipt_id is not None})
+    if not ids:
+        return {}
+    b = inventory_location_balance_subquery("receiving_live_unallocated")
+    stmt = (select(b.c.receipt_id, func.coalesce(func.sum(b.c.remaining_qty), 0).label("pending"))
+            .select_from(b).join(Location, Location.id == b.c.location_id)
+            .where(b.c.receipt_id.in_(ids), Location.location_kind == LOCATION_KIND_UNALLOCATED)
+            .group_by(b.c.receipt_id))
+    return {int(row.receipt_id): int(row.pending or 0) for row in db.session.execute(stmt)}
+
+
+def _pending_placement(receipts, live: dict[int, int]):
+    return sum(int(r.accepted_qty or 0) if r.inventory_receipt_id is None
+               else live.get(int(r.inventory_receipt_id), 0) for r in receipts)
+
+
 def receiving_progress(shipment_id: int) -> ReceivingProgress:
     shipment = db.session.get(Shipment, int(shipment_id))
     if shipment is None:
         raise WarehouseReceiptValidationError("Shipment was not found.")
-    row = db.session.execute(
-        select(
-            func.coalesce(func.sum(WarehouseReceipt.received_qty), 0),
-            func.coalesce(func.sum(WarehouseReceipt.accepted_qty), 0),
-            func.coalesce(func.sum(WarehouseReceipt.missing_qty), 0),
-            func.coalesce(func.sum(case(
-                (WarehouseReceipt.inventory_receipt_id.is_not(None), WarehouseReceipt.accepted_qty),
-                else_=0,
-            )), 0),
-            func.coalesce(func.sum(case(
-                (
-                    (WarehouseReceipt.inventory_receipt_id.is_(None)) & (WarehouseReceipt.accepted_qty > 0),
-                    WarehouseReceipt.accepted_qty,
-                ),
-                else_=0,
-            )), 0),
-        ).where(WarehouseReceipt.shipment_id == shipment.id)
-    ).one()
-    return _progress_from_values(
-        int(shipment.shipped_qty),
-        int(row[0] or 0),
-        int(row[1] or 0),
-        missing_qty=int(row[2] or 0),
-        allocated_qty=int(row[3] or 0),
-        awaiting_allocation_qty=int(row[4] or 0),
-    )
-
-
-def receiving_progress_for_line(shipment_line: ShipmentLine, receipts=None) -> ReceivingProgress:
+    receipts = list(db.session.execute(select(WarehouseReceipt).where(WarehouseReceipt.shipment_id == int(shipment_id))).scalars())
+    live = current_unallocated_by_inventory(receipts)
+    accounted = sum(int(row.received_qty or 0) for row in receipts)
+    accepted = sum(int(row.accepted_qty or 0) for row in receipts)
+    missing = sum(int(row.missing_qty or 0) for row in receipts)
+    awaiting = _pending_placement(receipts, live)
+    return _progress_from_values(int(shipment.shipped_qty), accounted, accepted,
+                                 missing_qty=missing, allocated_qty=accepted-awaiting,
+                                 awaiting_allocation_qty=awaiting)
+def receiving_progress_for_line(shipment_line: ShipmentLine, receipts=None, *, live_unallocated=None) -> ReceivingProgress:
     rows = list(receipts if receipts is not None else (shipment_line.warehouse_receipts or []))
-    accounted = sum(int(row.received_qty) for row in rows)
-    accepted = sum(int(row.accepted_qty) for row in rows)
+    live = current_unallocated_by_inventory(rows) if live_unallocated is None else live_unallocated
+    accounted = sum(int(row.received_qty or 0) for row in rows)
+    accepted = sum(int(row.accepted_qty or 0) for row in rows)
     missing = sum(int(row.missing_qty or 0) for row in rows)
-    allocated = sum(int(row.accepted_qty) for row in rows if row.inventory_receipt_id is not None)
-    awaiting = sum(int(row.accepted_qty) for row in rows if row.needs_allocation)
-    return _progress_from_values(
-        int(shipment_line.shipped_qty), accounted, accepted,
-        missing_qty=missing, allocated_qty=allocated, awaiting_allocation_qty=awaiting,
-    )
+    awaiting = _pending_placement(rows, live)
+    return _progress_from_values(int(shipment_line.shipped_qty), accounted, accepted,
+                                 missing_qty=missing, allocated_qty=accepted-awaiting,
+                                 awaiting_allocation_qty=awaiting)
 
 
-def receiving_progress_for_shipment(shipment: Shipment) -> ReceivingProgress:
-    receipts = getattr(shipment, "warehouse_receipts", []) or []
-    accounted = sum(int(row.received_qty) for row in receipts)
-    accepted = sum(int(getattr(row, "accepted_qty", row.received_qty)) for row in receipts)
-    missing = sum(int(getattr(row, "missing_qty", 0) or 0) for row in receipts)
-    allocated = sum(int(row.accepted_qty) for row in receipts if row.inventory_receipt_id is not None)
-    awaiting = sum(int(row.accepted_qty) for row in receipts if row.needs_allocation)
-    return _progress_from_values(
-        int(shipment.shipped_qty), accounted, accepted,
-        missing_qty=missing, allocated_qty=allocated, awaiting_allocation_qty=awaiting,
-    )
+def receiving_progress_for_shipment(shipment: Shipment, *, live_unallocated=None) -> ReceivingProgress:
+    receipts = list(getattr(shipment, "warehouse_receipts", []) or [])
+    live = current_unallocated_by_inventory(receipts) if live_unallocated is None else live_unallocated
+    accounted = sum(int(row.received_qty or 0) for row in receipts)
+    accepted = sum(int(row.accepted_qty or 0) for row in receipts)
+    missing = sum(int(row.missing_qty or 0) for row in receipts)
+    awaiting = _pending_placement(receipts, live)
+    return _progress_from_values(int(shipment.shipped_qty), accounted, accepted,
+                                 missing_qty=missing, allocated_qty=accepted-awaiting,
+                                 awaiting_allocation_qty=awaiting)
 
 
 def _po_accounted_qty(po_id: int) -> int:
@@ -277,7 +279,7 @@ def _refresh_inbound_status(inbound: InboundReceipt) -> str:
 def confirm_warehouse_arrival(*, shipment_id: int, actor_id: int, warehouse_arrival_date) -> Shipment:
     """Warehouse takes custody after Port clearance and confirms physical arrival.
 
-    Procurement's Upcoming Shipments stops at CLEARED_FROM_PORT. This dedicated
+    Procurement's Shipments stops at CLEARED_FROM_PORT. This dedicated
     Warehouse action owns the next movement milestone and keeps the same persisted
     Shipment/status history rather than creating a duplicate queue record.
     """
@@ -827,6 +829,230 @@ def receive_shipment_lines(
         db.session.rollback()
         raise
 
+
+
+def define_shipment_batches_for_warehouse(*, shipment_id: int, shipment_line_id: int, actor_id: int, batches: Iterable[dict]) -> list[ShipmentLineBatch]:
+    """Create canonical Shipment Batch rows from Warehouse when none were captured earlier."""
+    raw = list(batches or [])
+    if not raw:
+        raise WarehouseReceiptValidationError("Add at least one Batch.")
+    try:
+        shipment = db.session.execute(select(Shipment).where(Shipment.id == int(shipment_id)).with_for_update()).scalar_one_or_none()
+        if shipment is None or shipment.status != SHIPMENT_ARRIVED_WAREHOUSE:
+            raise WarehouseReceiptValidationError("Warehouse Batch entry is available only after Shipment arrival and before receipt confirmation.")
+        line = db.session.execute(select(ShipmentLine).where(ShipmentLine.id == int(shipment_line_id), ShipmentLine.shipment_id == shipment.id).with_for_update()).scalar_one_or_none()
+        if line is None:
+            raise WarehouseReceiptValidationError("Shipment Product line was not found.")
+        existing = list(db.session.execute(select(ShipmentLineBatch).where(ShipmentLineBatch.shipment_line_id == line.id).order_by(ShipmentLineBatch.id).with_for_update()).scalars())
+        if existing:
+            raise WarehouseReceiptValidationError("Batch Details already exist. Use Edit Batch for controlled corrections.")
+        prior_receipt = db.session.execute(select(WarehouseReceipt.id).where(WarehouseReceipt.shipment_line_id == line.id).limit(1)).scalar_one_or_none()
+        if prior_receipt is not None:
+            raise WarehouseReceiptValidationError("Batch Details cannot be added after physical receiving has started.")
+        normalized=[]
+        for index,row in enumerate(raw,start=1):
+            if not isinstance(row,dict):
+                raise WarehouseReceiptValidationError(f"Batch {index} is invalid.")
+            batch=str(row.get("batch_number") or row.get("batch") or "").strip()
+            if not batch:
+                raise WarehouseReceiptValidationError(f"Batch {index}: Batch Number is required.")
+            qty=_whole(row.get("qty"), f"Batch {index} Quantity")
+            mfg=_parse_business_date(row.get("mfg_date"), f"Batch {index} MFG Date")
+            exp=_parse_business_date(row.get("exp_date"), f"Batch {index} EXP Date")
+            today=business_today()
+            if mfg >= today:
+                raise WarehouseReceiptValidationError(f"Batch {index}: MFG Date must be before today.")
+            if exp <= today:
+                raise WarehouseReceiptValidationError(f"Batch {index}: EXP Date must be in the future.")
+            if exp <= mfg:
+                raise WarehouseReceiptValidationError(f"Batch {index}: EXP Date must be after MFG Date.")
+            normalized.append({"batch_number":batch,"qty":qty,"mfg_date":mfg,"exp_date":exp})
+        total=sum(row["qty"] for row in normalized)
+        if total != int(line.shipped_qty or 0):
+            raise WarehouseReceiptValidationError(f"Batch quantities total {total:,} pcs. They must equal Shipment Qty {int(line.shipped_qty or 0):,} pcs.")
+        created=[]
+        for row in normalized:
+            obj=ShipmentLineBatch(shipment_line_id=line.id, created_at=utcnow(), updated_at=utcnow(), **row)
+            db.session.add(obj); created.append(obj)
+        db.session.flush()
+        add_audit_event(module="warehouse_receipt", action="warehouse_shipment_batches_added", summary=f"Warehouse added {len(created)} Batch row(s) to Shipment {shipment.shipment_ref} before receipt.", entity_type="shipment_line", entity_id=line.id, reference=shipment.shipment_ref, metadata={"shipment_id":shipment.id,"shipment_line_id":line.id,"batches":[{"id":b.id,"batch_number":b.batch_number,"qty":int(b.qty),"mfg_date":b.mfg_date.isoformat(),"exp_date":b.exp_date.isoformat()} for b in created]}, actor_id=actor_id)
+        db.session.commit()
+        return created
+    except IntegrityError:
+        db.session.rollback(); raise WarehouseReceiptValidationError("Warehouse Batch save failed database validation. No changes were saved.") from None
+    except WarehouseReceiptValidationError:
+        db.session.rollback(); raise
+    except Exception:
+        db.session.rollback(); raise
+
+
+def correct_shipment_batch_for_warehouse(*, shipment_id: int, batch_id: int, actor_id: int, batch_number, mfg_date, exp_date, reason) -> ShipmentLineBatch:
+    reason_text=str(reason or "").strip()
+    if not reason_text:
+        raise WarehouseReceiptValidationError("Reason for Batch correction is required.")
+    try:
+        shipment=db.session.execute(select(Shipment).where(Shipment.id==int(shipment_id)).with_for_update()).scalar_one_or_none()
+        if shipment is None or shipment.status != SHIPMENT_ARRIVED_WAREHOUSE:
+            raise WarehouseReceiptValidationError("Warehouse Batch correction is available only before receipt confirmation.")
+        batch=db.session.execute(select(ShipmentLineBatch).join(ShipmentLine, ShipmentLine.id==ShipmentLineBatch.shipment_line_id).where(ShipmentLineBatch.id==int(batch_id), ShipmentLine.shipment_id==shipment.id).with_for_update()).scalar_one_or_none()
+        if batch is None:
+            raise WarehouseReceiptValidationError("Shipment Batch was not found.")
+        used=db.session.execute(select(WarehouseReceipt.id).where(WarehouseReceipt.shipment_line_batch_id==batch.id).limit(1)).scalar_one_or_none()
+        if used is not None:
+            raise WarehouseReceiptValidationError("Batch Details are locked after receipt confirmation.")
+        new_number=str(batch_number or "").strip()
+        if not new_number:
+            raise WarehouseReceiptValidationError("Batch Number is required.")
+        new_mfg=_parse_business_date(mfg_date,"MFG Date"); new_exp=_parse_business_date(exp_date,"EXP Date")
+        today=business_today()
+        if new_mfg >= today:
+            raise WarehouseReceiptValidationError("MFG Date must be before today.")
+        if new_exp <= today:
+            raise WarehouseReceiptValidationError("EXP Date must be in the future.")
+        if new_exp <= new_mfg:
+            raise WarehouseReceiptValidationError("EXP Date must be after MFG Date.")
+        old={"batch_number":batch.batch_number,"mfg_date":batch.mfg_date.isoformat(),"exp_date":batch.exp_date.isoformat()}
+        new={"batch_number":new_number,"mfg_date":new_mfg.isoformat(),"exp_date":new_exp.isoformat()}
+        if old == new:
+            raise WarehouseReceiptValidationError("No Batch changes to save.")
+        batch.batch_number=new_number; batch.mfg_date=new_mfg; batch.exp_date=new_exp; batch.updated_at=utcnow()
+        add_audit_event(module="warehouse_receipt", action="warehouse_shipment_batch_corrected", summary=f"Warehouse corrected Batch {old['batch_number']} for Shipment {shipment.shipment_ref}.", entity_type="shipment_line_batch", entity_id=batch.id, reference=shipment.shipment_ref, metadata={"shipment_id":shipment.id,"shipment_line_id":batch.shipment_line_id,"old":old,"new":new,"reason":reason_text}, actor_id=actor_id)
+        db.session.commit(); return batch
+    except IntegrityError:
+        db.session.rollback(); raise WarehouseReceiptValidationError("Warehouse Batch correction failed database validation. No changes were saved.") from None
+    except WarehouseReceiptValidationError:
+        db.session.rollback(); raise
+    except Exception:
+        db.session.rollback(); raise
+
+
+def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iterable[dict], sfda_status=None, warehouse_id=None):
+    """Receive one Shipment atomically with one physical outcome row per canonical Shipment Batch."""
+    submitted=list(lines or [])
+    if not submitted:
+        raise WarehouseReceiptValidationError("At least one Batch receipt line is required.")
+    normalized=[]; seen=set()
+    for index,row in enumerate(submitted,start=1):
+        if not isinstance(row,dict): raise WarehouseReceiptValidationError(f"Batch receipt line {index} is invalid.")
+        try: batch_id=int(row.get("shipment_line_batch_id"))
+        except (TypeError,ValueError): raise WarehouseReceiptValidationError(f"Batch receipt line {index} is invalid.") from None
+        if batch_id in seen: raise WarehouseReceiptValidationError("The same Shipment Batch cannot be submitted twice.")
+        seen.add(batch_id)
+        good=_whole(row.get("good_qty"),f"Batch line {index} Good Quantity",allow_zero=True)
+        damage=_whole(row.get("damage_qty"),f"Batch line {index} Damage Quantity",allow_zero=True)
+        missing=_whole(row.get("missing_qty"),f"Batch line {index} Missing Quantity",allow_zero=True)
+        reason=str(row.get("damage_remarks") or "").strip() or None
+        if damage>0 and not reason: raise WarehouseReceiptValidationError(f"Batch line {index} Damage Reason is required when Damage Quantity is greater than zero.")
+        normalized.append({"shipment_line_batch_id":batch_id,"good_qty":good,"damage_qty":damage,"missing_qty":missing,"damage_remarks":reason})
+    try:
+        shipment=db.session.execute(select(Shipment).where(Shipment.id==int(shipment_id)).with_for_update()).scalar_one_or_none()
+        if shipment is None: raise WarehouseReceiptValidationError("Shipment was not found.")
+        if shipment.status != SHIPMENT_ARRIVED_WAREHOUSE: raise WarehouseReceiptValidationError("Physical Warehouse Receipt becomes available only after Warehouse confirms the Shipment Arrived in Warehouse.")
+        try: receipt_sfda_status = shipment.sfda_status if shipment.sfda_status in {SFDA_CLEARED,SFDA_PENDING} else normalize_sfda_status(sfda_status)
+        except ValueError: raise WarehouseReceiptValidationError("SFDA Status is required before final Warehouse Receipt. Select SFDA Cleared or SFDA Pending.") from None
+        shipment_lines=list(db.session.execute(select(ShipmentLine).where(ShipmentLine.shipment_id==shipment.id).order_by(ShipmentLine.id).with_for_update()).scalars())
+        if not shipment_lines: raise WarehouseReceiptValidationError("Shipment Product lines could not be resolved.")
+        line_map={int(line.id):line for line in shipment_lines}
+        batch_rows=list(db.session.execute(select(ShipmentLineBatch).where(ShipmentLineBatch.shipment_line_id.in_(list(line_map))).order_by(ShipmentLineBatch.shipment_line_id,ShipmentLineBatch.id).with_for_update()).scalars())
+        batches_by_line={}
+        for b in batch_rows: batches_by_line.setdefault(int(b.shipment_line_id),[]).append(b)
+        for line in shipment_lines:
+            rows=batches_by_line.get(int(line.id),[])
+            if not rows: raise WarehouseReceiptValidationError(f"Add Batch Details for {line.item.item_name if line.item else 'Shipment Product'} before confirming Warehouse Receipt.")
+            total=sum(int(b.qty or 0) for b in rows)
+            if total != int(line.shipped_qty or 0): raise WarehouseReceiptValidationError(f"Batch quantities total {total:,} pcs but Shipment Qty is {int(line.shipped_qty or 0):,} pcs for one Product. Correct Batch Details first.")
+        batch_map={int(b.id):b for b in batch_rows}
+        existing=list(db.session.execute(select(WarehouseReceipt).where(WarehouseReceipt.shipment_id==shipment.id).order_by(WarehouseReceipt.id).with_for_update()).scalars())
+        legacy=[r for r in existing if r.shipment_line_batch_id is None]
+        if legacy and receiving_progress(shipment.id).remaining_qty>0: raise WarehouseReceiptValidationError("A legacy partial Warehouse Receipt exists for this Shipment and cannot be mixed with Batch-line receiving.")
+        received_ids={int(r.shipment_line_batch_id) for r in existing if r.shipment_line_batch_id is not None}
+        pending=[b for b in batch_rows if int(b.id) not in received_ids]
+        pending_ids={int(b.id) for b in pending}; submitted_ids={int(r["shipment_line_batch_id"]) for r in normalized}
+        if pending_ids != submitted_ids:
+            if pending_ids-submitted_ids: raise WarehouseReceiptValidationError("Warehouse Receipt must fully account for every remaining Shipment Batch in one confirmation.")
+            raise WarehouseReceiptValidationError("One or more submitted Shipment Batches are already received or do not belong to this Shipment.")
+        norm_by={int(r["shipment_line_batch_id"]):r for r in normalized}
+        for b in pending:
+            row=norm_by[int(b.id)]; accounted=int(row["good_qty"])+int(row["damage_qty"])+int(row["missing_qty"]); expected=int(b.qty or 0); row["expected_qty"]=expected
+            if accounted != expected: raise WarehouseReceiptValidationError(f"Batch {b.batch_number}: Good + Damage + Missing must equal Expected Qty {expected:,}.")
+        po_ids=sorted({int(line.purchase_order_id) for line in shipment_lines}); locked_pos=list(db.session.execute(select(PurchaseOrder).where(PurchaseOrder.id.in_(po_ids)).order_by(PurchaseOrder.id).with_for_update()).scalars())
+        if len(locked_pos)!=len(po_ids): raise WarehouseReceiptValidationError("Shipment Purchase Order linkage is invalid.")
+        try:
+            warehouse_pk=int(warehouse_id)
+        except (TypeError,ValueError):
+            raise WarehouseReceiptValidationError("Receiving Warehouse is required.") from None
+        warehouse=db.session.execute(select(Warehouse).where(Warehouse.id==warehouse_pk,Warehouse.is_active.is_(True)).with_for_update()).scalar_one_or_none()
+        if warehouse is None: raise WarehouseReceiptValidationError("Select an active receiving Warehouse.")
+        unallocated_location=ensure_unallocated_location(warehouse_id=warehouse.id,actor_id=actor_id,lock=True)
+        inbound=InboundReceipt(receipt_ref=next_serial_reference("INB",pad=6),source_type=INBOUND_SOURCE_PURCHASE,purchase_order_id=po_ids[0] if len(po_ids)==1 else None,shipment_id=shipment.id,dispatch_id=shipment.dispatch_id,status=INBOUND_AWAITING_ALLOCATION if any(int(r["good_qty"])>0 for r in normalized) else INBOUND_ALLOCATED,created_by=actor_id,created_at=utcnow(),updated_at=utcnow())
+        db.session.add(inbound); db.session.flush()
+        created_receipts=[]; created_inbound_lines=[]; damage_reports=[]; audit_rows=[]
+        for b in pending:
+            row=norm_by[int(b.id)]; line=line_map[int(b.shipment_line_id)]; good=int(row["good_qty"]); damage=int(row["damage_qty"]); missing=int(row["missing_qty"]); expected=int(b.qty)
+            receipt=WarehouseReceipt(receipt_ref=next_serial_reference("RCV",pad=6),purchase_order_id=int(line.purchase_order_id),shipment_id=shipment.id,shipment_line_id=line.id,shipment_line_batch_id=b.id,dispatch_id=shipment.dispatch_id,inventory_receipt_id=None,received_qty=expected,accepted_qty=good,missing_qty=missing,batch=b.batch_number,mfg_date=b.mfg_date,exp_date=b.exp_date,sfda_status=receipt_sfda_status,created_by=actor_id,created_at=utcnow())
+            db.session.add(receipt); db.session.flush(); created_receipts.append(receipt)
+            inbound_line=InboundReceiptLine(inbound_receipt_id=inbound.id,item_id=line.item_id,shipment_line_id=line.id,warehouse_receipt_id=receipt.id,received_qty=expected,good_qty=good,damage_qty=damage,missing_qty=missing,damage_remarks=row["damage_remarks"],created_at=utcnow(),updated_at=utcnow())
+            db.session.add(inbound_line); db.session.flush(); created_inbound_lines.append(inbound_line)
+            if good>0:
+                inbound_batch=InboundReceiptBatch(inbound_receipt_line_id=inbound_line.id,batch=b.batch_number,quantity=good,mfg_date=b.mfg_date,exp_date=b.exp_date,warehouse_receipt_id=receipt.id,inventory_receipt_id=None,created_at=utcnow(),updated_at=utcnow())
+                db.session.add(inbound_batch); db.session.flush()
+                try:
+                    inventory_receipt, normalized_allocations = create_receipt_in_transaction(
+                        actor_id=actor_id,item_id=line.item_id,
+                        allocations=[{"location_id":unallocated_location.id,"quantity":good}],
+                        batch=b.batch_number,received_qty=good,mfg_date=b.mfg_date,exp_date=b.exp_date,
+                        purchase_order_id=int(line.purchase_order_id),shipment_id=shipment.id,dispatch_id=shipment.dispatch_id,
+                        inventory_ref=next_serial_reference("INV",pad=6),require_active_item=True,sfda_status=receipt_sfda_status,
+                    )
+                except InventoryValidationError as exc:
+                    raise WarehouseReceiptValidationError(str(exc)) from None
+                inventory_receipt.warehouse_receipt_id=receipt.id
+                receipt.inventory_receipt_id=inventory_receipt.id
+                inbound_batch.inventory_receipt_id=inventory_receipt.id
+                db.session.flush()
+                record_stock_activity(
+                    receipt=inventory_receipt,activity_type="WAREHOUSE_RECEIPT",
+                    reason=f"Warehouse Receipt {receipt.receipt_ref} → {warehouse.warehouse_code} - Unallocated",actor_id=actor_id,
+                    old_quantity=0,new_quantity=good,quantity_in=good,to_location_id=unallocated_location.id,
+                    metadata={"warehouse_receipt_id":receipt.id,"warehouse_receipt_ref":receipt.receipt_ref,"inbound_receipt_id":inbound.id,"inbound_receipt_ref":inbound.receipt_ref,"inbound_batch_id":inbound_batch.id,"warehouse_id":warehouse.id,"location_kind":"UNALLOCATED","batch":b.batch_number,"quantity":good},
+                )
+            damage_report=None
+            if damage>0:
+                damage_report=WarehouseDamageReport(damage_ref=next_serial_reference("DMG",pad=6),purchase_order_id=int(line.purchase_order_id),dispatch_id=shipment.dispatch_id,shipment_id=shipment.id,warehouse_receipt_id=receipt.id,item_id=line.item_id,damage_qty=damage,remarks=row["damage_remarks"],reported_by=actor_id,reported_at=utcnow(),created_at=utcnow()); db.session.add(damage_report); db.session.flush(); damage_reports.append(damage_report)
+                add_audit_event(module="damage_reports",action="warehouse_damage_report_created",summary=f"Damage Report {damage_report.damage_ref} recorded {damage:,} damaged units for Shipment {shipment.shipment_ref} Batch {b.batch_number}.",entity_type="warehouse_damage_report",entity_id=damage_report.id,reference=damage_report.damage_ref,metadata={"shipment_id":shipment.id,"shipment_line_id":line.id,"shipment_line_batch_id":b.id,"warehouse_receipt_id":receipt.id,"damage_qty":damage,"remarks":row["damage_remarks"]},actor_id=actor_id)
+            shortage_report=None
+            if missing>0:
+                shortage_report=WarehouseShortageReport(shortage_ref=next_serial_reference("SHR",pad=6),source_type=SHORTAGE_SOURCE_PURCHASE,purchase_order_id=int(line.purchase_order_id),purchase_order_line_id=int(line.purchase_order_line_id),dispatch_id=shipment.dispatch_id,shipment_id=shipment.id,shipment_line_id=line.id,warehouse_receipt_id=receipt.id,inbound_receipt_id=inbound.id,inbound_receipt_line_id=inbound_line.id,item_id=line.item_id,expected_qty=expected,good_qty=good,damage_qty=damage,missing_qty=missing,recorded_by=actor_id,recorded_at=utcnow(),created_at=utcnow()); db.session.add(shortage_report); db.session.flush()
+                add_audit_event(module="shortage_reports",action="purchase_shortage_report_created",summary=f"Shortage Report {shortage_report.shortage_ref} recorded {missing:,} missing units for Shipment {shipment.shipment_ref} Batch {b.batch_number}.",entity_type="warehouse_shortage_report",entity_id=shortage_report.id,reference=shortage_report.shortage_ref,metadata={"shipment_id":shipment.id,"shipment_line_id":line.id,"shipment_line_batch_id":b.id,"warehouse_receipt_id":receipt.id,"expected_qty":expected,"good_qty":good,"damage_qty":damage,"missing_qty":missing},actor_id=actor_id)
+            audit_rows.append({"shipment_line_id":line.id,"shipment_line_batch_id":b.id,"batch":b.batch_number,"expected_qty":expected,"good_qty":good,"damage_qty":damage,"missing_qty":missing,"warehouse_receipt_id":receipt.id,"damage_ref":damage_report.damage_ref if damage_report else None,"shortage_ref":shortage_report.shortage_ref if shortage_report else None})
+        db.session.flush(); after=receiving_progress(shipment.id)
+        if after.remaining_qty != 0: raise WarehouseReceiptValidationError("Full Shipment Batch receipt validation failed after save preparation. Nothing was committed.")
+        old_status=shipment.status; shipment.status=SHIPMENT_RECEIVED_WAREHOUSE; shipment.updated_at=utcnow()
+        status_activity=ShipmentActivity(activity_ref=next_serial_reference("STA",pad=6),shipment_id=shipment.id,purchase_order_id=shipment.purchase_order_id,activity_type="STATUS_CHANGED",old_status=old_status,new_status=SHIPMENT_RECEIVED_WAREHOUSE,reason=None,performed_by=actor_id,created_at=utcnow(),activity_metadata={"dispatch_id":shipment.dispatch_id,"shipment_ref":shipment.shipment_ref,"inbound_receipt_id":inbound.id,"inbound_receipt_ref":inbound.receipt_ref,"warehouse_receipt_refs":[r.receipt_ref for r in created_receipts],"batch_line_receipt":True,"accounted_qty":after.accounted_qty,"good_received_qty":after.accepted_qty,"damage_qty":after.damage_qty,"missing_qty":after.missing_qty})
+        db.session.add(status_activity)
+        for po in locked_pos: refresh_po_status(po)
+        add_audit_event(module="warehouse_receipt",action="warehouse_batch_receipt_confirmed",summary=f"Shipment {shipment.shipment_ref} received across {len(created_receipts)} Batch line(s).",entity_type="inbound_receipt",entity_id=inbound.id,reference=inbound.receipt_ref,metadata={"shipment_id":shipment.id,"batch_line_count":len(created_receipts),"lines":audit_rows,"good_enters_inventory_immediately":True,"receiving_warehouse_id":warehouse.id,"unallocated_location_id":unallocated_location.id},actor_id=actor_id)
+        dispatch_ref=shipment.dispatch.dispatch_ref if shipment.dispatch else shipment.shipment_ref
+        po_refs=", ".join(po.po_ref for po in locked_pos)
+        requester_targets={int(po.requester_id):(int(po.id),po.po_ref) for po in locked_pos if po.requester_id is not None}
+        requester_ids=tuple(sorted(requester_targets))
+        received_message=f"Warehouse receipt has been confirmed for {po_refs or shipment.shipment_ref} / {dispatch_ref}. Received: {after.accounted_qty:,} pcs. Damaged: {after.damage_qty:,} pcs. Missing: {after.missing_qty:,} pcs. Usable: {after.accepted_qty:,} pcs."
+        for requester_id,(requester_po_id,requester_po_ref) in requester_targets.items():
+            emit_event(event_code="SHIPMENT_RECEIVED",user_ids=(requester_id,),permission_key="procurement_my_orders",message=received_message,source_type="PURCHASE_ORDER",source_id=requester_po_id,target_action="PROCUREMENT_MY_ORDER",event_key=f"shipment-received:{status_activity.id}",reference=requester_po_ref)
+        emit_permission_event(event_code="SHIPMENT_RECEIVED",permission_key="procurement_upcoming_shipments",capability="view",exclude_user_ids=requester_ids,message=received_message,source_type="SHIPMENT",source_id=shipment.id,target_action="SHIPMENT_STATUS",event_key=f"shipment-received:{status_activity.id}",reference=dispatch_ref)
+        emit_permission_event(event_code="SHIPMENT_RECEIVED",permission_key="warehouse_receipt",capability="view",message=received_message,source_type="SHIPMENT",source_id=shipment.id,target_action="WAREHOUSE_RECEIPT",event_key=f"shipment-received:{status_activity.id}",reference=dispatch_ref)
+        for pending_line in created_inbound_lines:
+            if int(pending_line.good_qty or 0)<=0: continue
+            emit_permission_event(event_code="STOCK_PENDING_ALLOCATION",permission_key="pending_allocation",capability="edit",message=f"{int(pending_line.good_qty):,} pcs from {po_refs or shipment.shipment_ref} / {dispatch_ref} are available at {warehouse.warehouse_code} - Unallocated and pending physical placement.",source_type="INVENTORY",source_id=pending_line.id,target_action="PENDING_ALLOCATION",event_key=f"warehouse-pending-allocation:{pending_line.id}",reference=inbound.receipt_ref)
+        inbound.status = INBOUND_AWAITING_ALLOCATION if any(int(line.good_qty or 0)>0 for line in created_inbound_lines) else INBOUND_ALLOCATED
+        inbound.updated_at = utcnow()
+        db.session.commit(); return created_receipts,damage_reports,after,inbound
+    except IntegrityError:
+        db.session.rollback(); raise WarehouseReceiptValidationError("Warehouse Batch receipt failed database validation. No receipt lines were saved.") from None
+    except WarehouseReceiptValidationError:
+        db.session.rollback(); raise
+    except Exception:
+        db.session.rollback(); raise
 
 def receive_shipment_batches(
     *,

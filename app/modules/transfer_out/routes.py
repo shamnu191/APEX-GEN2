@@ -29,7 +29,10 @@ from app.modules.transfer_out.queries import (
     transfer_out_list_statement,
     transfer_out_pdf_statement,
 )
+from app.modules.suppliers.models import Supplier
+from app.modules.item_types.models import ItemType
 from app.modules.transfer_out.models import TransferOut
+from app.modules.locations.display import format_location_display, location_display_name
 from app.modules.transfer_out.pdf import build_transfer_out_pdf, transfer_out_pdf_filename
 from app.modules.transfer_out.services import (
     DESTINATION_TYPES, EXPIRED_OR_DAMAGED_DESTINATION, TransferOutValidationError, confirm_transfer_out, confirm_transfer_return,
@@ -115,7 +118,10 @@ def _render_line_rows(lines: list[dict]) -> list[dict]:
             "exp_date": format_business_date(source.exp_date) if source else "",
             "location_id": int(source.location_id) if source else None,
             "main_location": source.main_location if source else "",
+            "warehouse_code": source.warehouse_code if source else "",
             "rack": source.rack if source else "",
+            "level": source.level if source else "",
+            "location": format_location_display(source.warehouse_code, source.rack, source.level, location_kind=getattr(source, "location_kind", None)) if source else "",
             "available_qty": int(source.available_qty) if source else 0,
         })
     return result
@@ -192,8 +198,10 @@ def _detail_payload(transfer, *, can_return: bool = False) -> dict:
             "allocation_id": int(line.inventory_receipt_location_id),
             "location_id": int(line.location_id),
             "main_location": line.location.main_location,
+            "warehouse_code": line.location.warehouse_code,
             "rack": line.location.rack,
-            "location": f"{line.location.main_location} — {line.location.rack}",
+            "level": line.location.level,
+            "location": location_display_name(line.location),
             "quantity": int(line.quantity),
             "returned_qty": returned,
             "still_out_qty": max(0, int(line.quantity) - returned),
@@ -355,6 +363,10 @@ def new_transfer():
             if _json_requested():
                 return jsonify({"ok": False, "message": message, "step": 4}), 500
             flash(message, "error")
+    item_type_rows = db.session.execute(
+        select(ItemType).where(ItemType.is_active.is_(True)).order_by(ItemType.code.asc(), ItemType.id.asc())
+    ).scalars().all()
+    item_type_options = [{"id": int(row.id), "code": row.code, "name": row.name} for row in item_type_rows]
     return render_template(
         "transfer_out/new.html",
         values=values,
@@ -362,6 +374,7 @@ def new_transfer():
         replacement_original_rows=original_lines,
         replacement_pair_rows=replacement_pairs,
         destination_types=DESTINATION_TYPES,
+        item_type_options=item_type_options,
     )
 
 
@@ -371,8 +384,22 @@ def new_transfer():
 def lookup_replacement_original_lines():
     q = request.args.get("q", "").strip()
     supplier = request.args.get("supplier", "").strip()
+    supplier_id = request.args.get("supplier_id", type=int)
+    if supplier_id is not None:
+        if supplier_id <= 0:
+            return jsonify({"ok": False, "message": "Selected Supplier is invalid."}), 400
+        supplier_row = db.session.get(Supplier, int(supplier_id))
+        if supplier_row is None or not supplier_row.is_active:
+            return jsonify({"ok": False, "message": "Selected Supplier is no longer active."}), 400
     item_type = request.args.get("item_type", "").strip().upper()
-    if item_type not in {"", "GF", "FL", "LP", "NA"}:
+    item_type_id = request.args.get("item_type_id", type=int)
+    if item_type_id is not None:
+        if item_type_id <= 0:
+            return jsonify({"ok": False, "message": "Item Type filter is invalid."}), 400
+        item_type_row = db.session.get(ItemType, int(item_type_id))
+        if item_type_row is None or not item_type_row.is_active:
+            return jsonify({"ok": False, "message": "Selected Item Type is no longer active."}), 400
+    elif item_type not in {"", "GF", "FL", "LP", "NA"}:
         return jsonify({"ok": False, "message": "Item Type filter is invalid."}), 400
     destination_name = request.args.get("destination_name", "").strip()
     excluded_item_ids = tuple(sorted({
@@ -381,13 +408,20 @@ def lookup_replacement_original_lines():
     }))
     page = max(1, request.args.get("page", 1, type=int) or 1)
     per_page = 10
+    if not (q or supplier_id is not None or item_type_id is not None or supplier or item_type):
+        return jsonify({
+            "ok": True, "search_required": True, "destination_name": destination_name,
+            "source": "ITEM_MASTER", "inventory_restricted": False, "shipment_restricted": False,
+            "results": [], "page": 1, "per_page": per_page, "total": 0, "start": 0, "end": 0,
+            "has_prev": False, "has_next": False,
+        })
     rows = list(db.session.execute(replacement_original_po_lines_statement(
-        q, supplier=supplier, item_type=item_type, exclude_item_ids=excluded_item_ids, page=page, limit=per_page
+        q, supplier=supplier, supplier_id=supplier_id, item_type=item_type, item_type_id=item_type_id, exclude_item_ids=excluded_item_ids, page=page, limit=per_page
     )))
     while not rows and page > 1:
         page -= 1
         rows = list(db.session.execute(replacement_original_po_lines_statement(
-            q, supplier=supplier, item_type=item_type, exclude_item_ids=excluded_item_ids, page=page, limit=per_page
+            q, supplier=supplier, supplier_id=supplier_id, item_type=item_type, item_type_id=item_type_id, exclude_item_ids=excluded_item_ids, page=page, limit=per_page
         )))
     total = int(rows[0].total_count) if rows else 0
     results = [
@@ -401,7 +435,11 @@ def lookup_replacement_original_lines():
             "nupco_code": row.nupco_code,
             "item_name": row.item_name,
             "item_type": row.item_type or "NA",
+            "item_type_id": int(row.item_type_id),
             "manufacturer": row.manufacturer,
+            "supplier_id": int(row.supplier_id),
+            "supplier_name": row.supplier_name,
+            "supplier_email": row.supplier_email or "",
         }
         for row in rows
     ]
@@ -439,6 +477,7 @@ def lookup_suppliers():
         "ok": True,
         "results": [
             {
+                "supplier_id": int(row.supplier_id),
                 "supplier_name": row.supplier_name,
                 "supplier_email": row.supplier_email or "",
                 "item_count": int(row.item_count or 0),
@@ -454,23 +493,45 @@ def lookup_suppliers():
 def lookup_items():
     q = request.args.get("q", "").strip()
     supplier = request.args.get("supplier", "").strip()
+    supplier_id = request.args.get("supplier_id", type=int)
+    replacement_mode = request.args.get("replacement", "").strip() == "1"
+    if supplier_id is not None:
+        if supplier_id <= 0:
+            return jsonify({"ok": False, "message": "Selected Supplier is invalid."}), 400
+        supplier_row = db.session.get(Supplier, int(supplier_id))
+        if supplier_row is None or not supplier_row.is_active:
+            return jsonify({"ok": False, "message": "Selected Supplier is no longer active."}), 400
     allow_expired = request.args.get("destination_type", "").strip() == EXPIRED_OR_DAMAGED_DESTINATION
     item_type = request.args.get("item_type", "").strip().upper()
-    if item_type not in {"", "GF", "FL", "LP", "NA"}:
+    item_type_id = request.args.get("item_type_id", type=int)
+    if item_type_id is not None:
+        if item_type_id <= 0:
+            return jsonify({"ok": False, "message": "Item Type filter is invalid."}), 400
+        item_type_row = db.session.get(ItemType, int(item_type_id))
+        if item_type_row is None or not item_type_row.is_active:
+            return jsonify({"ok": False, "message": "Selected Item Type is no longer active."}), 400
+    elif item_type not in {"", "GF", "FL", "LP", "NA"}:
         return jsonify({"ok": False, "message": "Item Type filter is invalid."}), 400
     excluded_item_ids = tuple(sorted({
         int(value) for value in request.args.getlist("exclude_item_id")
         if str(value).isdigit() and int(value) > 0
     }))
     page = max(1, request.args.get("page", 1, type=int) or 1)
+    per_page = 10
+    if not (q or supplier_id is not None or item_type_id is not None or supplier or item_type):
+        return jsonify({
+            "ok": True, "search_required": True, "results": [], "page": 1, "per_page": per_page,
+            "total": 0, "start": 0, "end": 0, "has_prev": False, "has_next": False,
+            "replacement_mode": replacement_mode,
+        })
     rows = list(db.session.execute(active_item_lookup_statement(
-        q, today=business_today(), supplier=supplier, item_type=item_type,
+        q, today=business_today(), supplier=supplier, supplier_id=supplier_id, item_type=item_type, item_type_id=item_type_id,
         exclude_item_ids=excluded_item_ids, page=page, limit=10, allow_expired=allow_expired
     )))
     while not rows and page > 1:
         page -= 1
         rows = list(db.session.execute(active_item_lookup_statement(
-            q, today=business_today(), supplier=supplier, item_type=item_type,
+            q, today=business_today(), supplier=supplier, supplier_id=supplier_id, item_type=item_type, item_type_id=item_type_id,
             exclude_item_ids=excluded_item_ids, page=page, limit=10, allow_expired=allow_expired
         )))
     total = int(rows[0].total_count) if rows else 0
@@ -481,6 +542,8 @@ def lookup_items():
             "nupco_code": row.nupco_code,
             "item_name": row.item_name,
             "item_type": row.item_type,
+            "item_type_id": int(row.item_type_id),
+            "supplier_id": int(row.supplier_id),
             "supplier_name": row.supplier_name,
             "supplier_email": row.supplier_email,
             "available_qty": int(row.available_qty),
@@ -488,7 +551,6 @@ def lookup_items():
         }
         for row in rows
     ]
-    per_page = 10
     start = ((page - 1) * per_page + 1) if total else 0
     end = min((page - 1) * per_page + len(results), total) if total else 0
     return jsonify({
@@ -531,7 +593,10 @@ def lookup_replacement_pair_stock():
                 "exp_date": format_business_date(row.exp_date),
                 "location_id": int(row.location_id),
                 "main_location": row.main_location,
+                "warehouse_code": row.warehouse_code,
                 "rack": row.rack,
+                "level": row.level,
+                "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None)),
                 "available_qty": int(row.available_qty),
             }
             for row in location_rows
@@ -584,7 +649,10 @@ def lookup_locations(inventory_id: int):
             "exp_date": format_business_date(row.exp_date),
             "location_id": int(row.location_id),
             "main_location": row.main_location,
+            "warehouse_code": row.warehouse_code,
             "rack": row.rack,
+            "level": row.level,
+            "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None)),
             "available_qty": int(row.available_qty),
         }
         for row in rows
@@ -628,7 +696,10 @@ def lookup_batch_locations():
             "exp_date": format_business_date(row.exp_date),
             "location_id": int(row.location_id),
             "main_location": row.main_location,
+            "warehouse_code": row.warehouse_code,
             "rack": row.rack,
+            "level": row.level,
+            "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None)),
             "available_qty": int(row.available_qty),
         })
     return jsonify({"ok": True, "results": groups})
@@ -659,8 +730,10 @@ def lookup_stock():
             "exp_date": format_business_date(row.exp_date),
             "location_id": int(row.location_id),
             "main_location": row.main_location,
+            "warehouse_code": row.warehouse_code,
             "rack": row.rack,
-            "location": f"{row.main_location} — {row.rack}",
+            "level": row.level,
+            "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None)),
             "available_qty": int(row.available_qty),
         })
     return jsonify({"ok": True, "results": results})
@@ -679,8 +752,10 @@ def lookup_return_locations():
                 "location_id": int(row.id),
                 "location_ref": row.location_ref,
                 "main_location": row.main_location,
+                "warehouse_code": row.warehouse_code,
                 "rack": row.rack,
-                "label": f"{row.main_location} — {row.rack}",
+                "level": row.level,
+                "label": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None)),
             }
             for row in rows
         ],
@@ -897,7 +972,7 @@ def export_transfers():
             row.nupco_code,
             row.item_name,
             row.batch,
-            row.main_location,
+            format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None)),
             row.rack,
             int(row.quantity),
             int(row.returned_qty or 0),
@@ -911,7 +986,7 @@ def export_transfers():
     output = xlsx_response_bytes(
         [
             "Transfer Out ID", "Destination Type", "Destination Name", "External Reference", "Transfer Date",
-            "Item Code", "NUPCO Code", "Item Name", "Batch", "Main Location", "Rack", "Transfer Out Qty", "Returned Qty", "Current Net Out",
+            "Item Code", "NUPCO Code", "Item Name", "Batch", "Location", "Rack", "Transfer Out Qty", "Returned Qty", "Current Net Out",
             "Status", "Created By", "Created Date",
         ],
         rows,

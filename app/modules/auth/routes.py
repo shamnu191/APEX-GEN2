@@ -3,7 +3,12 @@ from flask_login import current_user, login_required, login_user, logout_user
 from sqlalchemy import func, select
 
 from app.core.audit import add_audit_event
-from app.core.models import User
+from app.core.models import User, UserQuickModule
+from app.core.navigation import (
+    NAVIGATION_MODES, NAV_MODE_SIDEBAR, authorized_quick_destinations, launcher_modules,
+    normalize_navigation_mode, quick_destination_groups,
+)
+from app.core.preferences import APPEARANCE_THEMES, APPEARANCE_LIGHT, normalize_appearance_theme
 from app.core.security import default_landing_endpoint, password_strength_error
 from app.core.timezone import utcnow
 from app.extensions import db
@@ -53,10 +58,14 @@ def _email_callback_uris() -> dict[str, str]:
 @bp.get("/my-profile")
 @login_required
 def my_profile():
-    # Self-service profile identity is always the authenticated User. This route
-    # deliberately accepts no user_id/username/email authorization input.
     if current_user.must_change_password:
         return redirect(url_for("auth.change_password"))
+    return render_template("auth/my_profile.html", **_profile_context())
+
+
+def _profile_context(*, appearance_theme=None, navigation_mode=None):
+    # Self-service profile identity is always the authenticated User. No user ID
+    # from request data participates in preference lookup or mutation.
     connection = get_connection_for_user(current_user.id)
     providers = configured_providers(callback_uri_by_provider=_email_callback_uris())
     if current_user.is_admin:
@@ -69,14 +78,213 @@ def my_profile():
         role_label = "ERP User"
         user_type = "Staff"
     account_status = "Active" if current_user.is_active and current_user.access_status == "ACTIVE" else str(current_user.access_status or "Inactive").replace("_", " ").title()
+
+    authorized_rows = list(authorized_quick_destinations(current_user))
+    authorized_keys = {row["key"] for row in authorized_rows}
+    if current_user.quick_modules:
+        selected_count = sum(1 for row in current_user.quick_modules if str(row.module_key) in authorized_keys)
+    else:
+        selected_count = min(5, len(launcher_modules(current_user)))
+    quick_limit = max(1, min(int(getattr(current_user, "quick_module_limit", 5) or 5), max(1, len(authorized_rows))))
+
+    return {
+        "connection": connection,
+        "providers": providers,
+        "role_label": role_label,
+        "user_type": user_type,
+        "account_status": account_status,
+        "quick_module_selected_count": selected_count,
+        "quick_module_display_count": quick_limit,
+        "appearance_preference": normalize_appearance_theme(appearance_theme if appearance_theme is not None else getattr(current_user, "appearance_theme", APPEARANCE_LIGHT)),
+        "profile_navigation_mode": normalize_navigation_mode(navigation_mode if navigation_mode is not None else getattr(current_user, "navigation_mode", NAV_MODE_SIDEBAR)),
+    }
+
+
+def _quick_modules_context(*, selected_order=None, requested_limit=None):
+    groups = list(quick_destination_groups(current_user))
+    authorized_rows = [destination for group in groups for destination in group["destinations"]]
+    authorized = {row["key"]: row for row in authorized_rows}
+    saved = [
+        str(row.module_key)
+        for row in sorted(current_user.quick_modules, key=lambda row: (int(row.position), int(row.id or 0)))
+        if str(row.module_key) in authorized
+    ]
+    if selected_order is None:
+        if saved:
+            selected_order = saved
+        else:
+            selected_order = [row["key"] for row in launcher_modules(current_user)[: min(5, len(authorized_rows))]]
+    seen_selected: set[str] = set()
+    selected_order = [key for key in selected_order if key in authorized and not (key in seen_selected or seen_selected.add(key))]
+    max_authorized = max(1, len(authorized_rows))
+    limit = int(requested_limit if requested_limit is not None else (getattr(current_user, "quick_module_limit", 5) or 5))
+    limit = max(1, min(limit, max_authorized))
+    return {
+        "quick_destination_groups": groups,
+        "quick_destination_by_key": authorized,
+        "selected_quick_keys": set(selected_order),
+        "selected_quick_order": selected_order,
+        "quick_module_limit": limit,
+        "quick_module_authorized_count": len(authorized_rows),
+        "quick_module_presets": tuple(value for value in (5, 10, 15, 20) if value <= max_authorized),
+    }
+
+
+def _preference_validation_error(message: str, *, requested_theme: str, requested_navigation: str):
+    flash(message, "error")
     return render_template(
         "auth/my_profile.html",
-        connection=connection,
-        providers=providers,
-        role_label=role_label,
-        user_type=user_type,
-        account_status=account_status,
-    )
+        **_profile_context(appearance_theme=requested_theme, navigation_mode=requested_navigation),
+    ), 400
+
+
+@bp.post("/my-profile/preferences")
+@login_required
+def update_preferences():
+    if current_user.must_change_password:
+        return redirect(url_for("auth.change_password"))
+
+    requested_theme = str(request.form.get("appearance_theme", "") or "").strip().upper()
+    requested_navigation = str(request.form.get("navigation_mode", "") or "").strip().upper()
+
+    if requested_theme not in APPEARANCE_THEMES:
+        return _preference_validation_error("Choose Light or Dark appearance.", requested_theme=requested_theme, requested_navigation=requested_navigation)
+    if requested_navigation not in NAVIGATION_MODES:
+        return _preference_validation_error("Choose Sidebar or Module Launcher.", requested_theme=requested_theme, requested_navigation=requested_navigation)
+
+    old_theme = normalize_appearance_theme(getattr(current_user, "appearance_theme", APPEARANCE_LIGHT))
+    old_navigation = normalize_navigation_mode(getattr(current_user, "navigation_mode", NAV_MODE_SIDEBAR))
+    try:
+        current_user.appearance_theme = requested_theme
+        current_user.navigation_mode = requested_navigation
+        add_audit_event(
+            module="auth",
+            action="profile_preferences_changed",
+            summary=f"User {current_user.username} updated their appearance/navigation preferences.",
+            actor_id=current_user.id,
+            entity_type="user",
+            entity_id=current_user.id,
+            metadata={
+                "old_theme": old_theme, "new_theme": requested_theme,
+                "old_navigation": old_navigation, "new_navigation": requested_navigation,
+            },
+        )
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        return _preference_validation_error("Unable to save preferences. Your previous settings were kept.", requested_theme=requested_theme, requested_navigation=requested_navigation)
+
+    flash("Preferences saved.", "success")
+    return redirect(url_for("auth.my_profile"))
+
+
+@bp.post("/my-profile/navigation")
+@login_required
+def update_navigation_preference():
+    if current_user.must_change_password:
+        return redirect(url_for("auth.change_password"))
+    requested = str(request.form.get("navigation_mode", "") or "").strip().upper()
+    if requested not in NAVIGATION_MODES:
+        flash("Choose Sidebar or Module Launcher.", "error")
+        return redirect(url_for("auth.my_profile"))
+    old_value = normalize_navigation_mode(getattr(current_user, "navigation_mode", NAV_MODE_SIDEBAR))
+    if requested == old_value:
+        flash("Navigation preference is already up to date.", "success")
+        return redirect(url_for("auth.my_profile"))
+    try:
+        current_user.navigation_mode = requested
+        add_audit_event(
+            module="auth",
+            action="navigation_preference_changed",
+            summary=f"User {current_user.username} changed their navigation preference.",
+            actor_id=current_user.id,
+            entity_type="user",
+            entity_id=current_user.id,
+            metadata={"old_value": old_value, "new_value": requested},
+        )
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        flash("Unable to save navigation preference. Your current navigation was kept.", "error")
+        return redirect(url_for("auth.my_profile"))
+    flash("Navigation preference saved.", "success")
+    return redirect(url_for("auth.my_profile"))
+
+
+@bp.get("/my-profile/quick-modules")
+@login_required
+def quick_modules_page():
+    if current_user.must_change_password:
+        return redirect(url_for("auth.change_password"))
+    return render_template("auth/quick_modules.html", **_quick_modules_context())
+
+
+@bp.post("/my-profile/quick-modules")
+@login_required
+def update_quick_modules():
+    if current_user.must_change_password:
+        return redirect(url_for("auth.change_password"))
+    requested = [str(value or "").strip() for value in request.form.getlist("quick_module_key") if str(value or "").strip()]
+    try:
+        requested_limit = int(str(request.form.get("quick_module_limit", "") or "").strip())
+    except (TypeError, ValueError):
+        requested_limit = 0
+
+    authorized_rows = list(authorized_quick_destinations(current_user))
+    authorized = {row["key"] for row in authorized_rows}
+    max_authorized = len(authorized_rows)
+    context = lambda: _quick_modules_context(selected_order=requested, requested_limit=max(1, requested_limit or 1))
+    if max_authorized < 1:
+        flash("No authorized Quick Module destinations are available for your account.", "error")
+        return render_template("auth/quick_modules.html", **context()), 400
+    if requested_limit < 1 or requested_limit > max_authorized:
+        flash(f"Choose a Quick Module count between 1 and {max_authorized}.", "error")
+        return render_template("auth/quick_modules.html", **context()), 400
+    if not requested:
+        flash("Choose at least one quick module.", "error")
+        return render_template("auth/quick_modules.html", **context()), 400
+    if len(requested) > requested_limit:
+        flash(f"Reduce your selected Quick Modules to {requested_limit} before saving.", "error")
+        return render_template("auth/quick_modules.html", **context()), 400
+    if len(set(requested)) != len(requested):
+        flash("Quick modules contain a duplicate selection.", "error")
+        return render_template("auth/quick_modules.html", **context()), 400
+    if any(key not in authorized for key in requested):
+        flash("One or more selected quick modules are no longer authorized for your account.", "error")
+        return render_template("auth/quick_modules.html", **context()), 403
+
+    old_keys = [row.module_key for row in sorted(current_user.quick_modules, key=lambda row: (int(row.position), int(row.id or 0)))]
+    old_limit = int(getattr(current_user, "quick_module_limit", 5) or 5)
+    try:
+        current_user.quick_module_limit = requested_limit
+        current_user.quick_modules.clear()
+        db.session.flush()
+        for position, module_key in enumerate(requested, start=1):
+            current_user.quick_modules.append(UserQuickModule(module_key=module_key, position=position))
+        add_audit_event(
+            module="auth",
+            action="quick_modules_changed",
+            summary=f"User {current_user.username} updated their quick Module Launcher preferences.",
+            actor_id=current_user.id,
+            entity_type="user",
+            entity_id=current_user.id,
+            metadata={"old_keys": old_keys, "new_keys": requested, "old_limit": old_limit, "new_limit": requested_limit},
+        )
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        flash("Unable to save quick modules. Your current launcher was kept.", "error")
+        return render_template("auth/quick_modules.html", **context()), 400
+    flash("Quick modules saved.", "success")
+    return redirect(url_for("auth.quick_modules_page"))
+
+
+@bp.get("/modules")
+@login_required
+def modules_page():
+    if current_user.must_change_password:
+        return redirect(url_for("auth.change_password"))
+    return render_template("auth/modules.html")
 
 
 @bp.route("/forgot-password", methods=["GET", "POST"])

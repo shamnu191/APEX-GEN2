@@ -637,8 +637,17 @@ def reset_user_password(user_id: int):
     user = db.session.execute(select(User).where(User.id == user_id).with_for_update()).scalar_one_or_none()
     if user is None:
         abort(404)
+    payload = request.get_json(silent=True) or {}
+    reason = str(payload.get("reason") or "").strip()
+    admin_password = str(payload.get("admin_password") or payload.get("password") or "")
+    if not reason:
+        return jsonify(ok=False, message="Reason is required."), 400
+    if not admin_password:
+        return jsonify(ok=False, message="Admin Current Password is required."), 400
+    if not verify_current_password(current_user, admin_password):
+        return jsonify(ok=False, message="Admin Current Password is incorrect."), 403
     try:
-        temporary_password = reset_user_password_secure(user=user, actor=current_user)
+        temporary_password = reset_user_password_secure(user=user, actor=current_user, reason=reason)
         db.session.commit()
     except PasswordResetError as exc:
         db.session.rollback()

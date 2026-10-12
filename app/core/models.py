@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, Integer, SmallInteger, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -11,6 +11,11 @@ from app.extensions import db
 
 class User(db.Model):
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint("navigation_mode IN ('SIDEBAR','MODULE_LAUNCHER')", name="ck_users_navigation_mode"),
+        CheckConstraint("appearance_theme IN ('LIGHT','DARK')", name="ck_users_appearance_theme"),
+        CheckConstraint("quick_module_limit BETWEEN 1 AND 500", name="ck_users_quick_module_limit"),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     username: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
@@ -20,6 +25,9 @@ class User(db.Model):
     is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     must_change_password: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     auth_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    navigation_mode: Mapped[str] = mapped_column(String(24), nullable=False, default="SIDEBAR", server_default="SIDEBAR")
+    appearance_theme: Mapped[str] = mapped_column(String(12), nullable=False, default="LIGHT", server_default="LIGHT")
+    quick_module_limit: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=5, server_default="5")
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
     last_login_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -34,6 +42,10 @@ class User(db.Model):
     audit_events: Mapped[list[AuditEvent]] = relationship(back_populates="actor", passive_deletes=True)
     module_permissions: Mapped[list[UserModulePermission]] = relationship(back_populates="user", cascade="all, delete-orphan", lazy="selectin")
     sales_profile: Mapped["SalesProfile | None"] = relationship("SalesProfile", back_populates="user", uselist=False, foreign_keys="SalesProfile.user_id", cascade="all, delete-orphan", lazy="selectin")
+    quick_modules: Mapped[list["UserQuickModule"]] = relationship(
+        "UserQuickModule", back_populates="user", cascade="all, delete-orphan", lazy="selectin",
+        order_by="UserQuickModule.position",
+    )
 
     def set_password(self, password: str) -> None:
         self.password_hash = generate_password_hash(password)
@@ -98,6 +110,31 @@ class UserModulePermission(db.Model):
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
     user: Mapped[User] = relationship(back_populates="module_permissions")
+
+
+class UserQuickModule(db.Model):
+    """User-owned ordering for the static application module registry.
+
+    ``module_key`` points to code-level navigation metadata only; it is not a
+    business entity relationship and never replaces route/permission definitions.
+    """
+
+    __tablename__ = "user_quick_modules"
+    __table_args__ = (
+        UniqueConstraint("user_id", "module_key", name="uq_user_quick_modules_user_key"),
+        UniqueConstraint("user_id", "position", name="uq_user_quick_modules_user_position"),
+        CheckConstraint("position BETWEEN 1 AND 500", name="ck_user_quick_modules_position"),
+        Index("ix_user_quick_modules_user_position", "user_id", "position"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    module_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    position: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+    user: Mapped[User] = relationship("User", back_populates="quick_modules")
 
 
 class ReferenceCounter(db.Model):

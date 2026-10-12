@@ -29,22 +29,26 @@ class Page:
 
     @property
     def page_numbers(self) -> list[int]:
-        """Professional sliding pagination window, maximum 10 page buttons.
+        """Forward-sliding window with at most ten numeric page buttons.
 
-        Pages 1-10 stay visible while the current page is within that range.
-        From page 11 onward the window slides one page at a time, e.g.
-        page 11 -> 2..11, page 12 -> 3..12.
+        The active page starts the window while enough later pages exist:
+        page 1 -> 1..10, page 2 -> 2..11, page 10 -> 10..19. Near
+        the end, the window anchors to the final ten valid pages.
         """
         window = 10
-        end = min(self.pages, max(window, self.page))
-        start = max(1, end - window + 1)
-        return list(range(start, end + 1))
+        if self.pages <= window:
+            return list(range(1, self.pages + 1))
+        start = min(max(1, int(self.page)), self.pages - window + 1)
+        return list(range(start, start + window))
 
 
 def paginate(statement: Select, page: int, per_page: int = PAGE_SIZE, *, max_per_page: int = PAGE_SIZE) -> Page:
     max_per_page = max(1, int(max_per_page))
     per_page = min(max(1, int(per_page)), max_per_page)
-    requested_page = max(1, int(page))
+    try:
+        requested_page = max(1, int(page or 1))
+    except (TypeError, ValueError):
+        requested_page = 1
     count_stmt = select(func.count()).select_from(statement.order_by(None).subquery())
     total = db.session.execute(count_stmt).scalar_one()
     pages = max(1, ceil(total / per_page)) if total else 1

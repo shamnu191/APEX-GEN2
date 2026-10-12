@@ -5,6 +5,15 @@
   const formatQty = (value) => intValue(value).toLocaleString();
   const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
   const setText = (id, value) => { const el = document.getElementById(id); if (el) el.textContent = value ?? '—'; };
+  const locationDisplay = (row) => {
+    if (!row) return '—';
+    const explicit = String(row.location || row.location_label || row.label || '').trim();
+    if (explicit) return explicit;
+    const code = String(row.warehouse_code || row.main_location || '').trim();
+    const rack = String(row.rack || '').trim();
+    const level = String(row.level || '').trim();
+    return [code, rack, level].filter(Boolean).join(' - ') || '—';
+  };
   const quantityCounter = window.erpQuantityCounter;
 
   const syncModalBodyState = () => {
@@ -57,6 +66,7 @@
     const bookingPreallocated = bookingDeliveryMode && form.dataset.bookingPreallocated === 'true';
     const bookingItemId = Number(form.dataset.bookingItemId || 0);
     const itemSearch = document.getElementById('transferItemSearch');
+    const itemSearchButton = document.getElementById('transferItemSearchButton');
     const supplierFilter = document.getElementById('transferSupplierFilter');
     const supplierResults = document.getElementById('transferSupplierResults');
     const itemTypeFilter = document.getElementById('transferItemTypeFilter');
@@ -64,6 +74,7 @@
     const itemPrev = document.getElementById('transferItemPrev');
     const itemNext = document.getElementById('transferItemNext');
     const itemPageLabel = document.getElementById('transferItemPageLabel');
+    const itemPager = document.getElementById('transferItemPager');
     const itemResults = document.getElementById('transferItemResults');
     const itemStatus = document.getElementById('transferItemSearchStatus');
     const selectedItemBox = document.getElementById('transferSelectedItem');
@@ -103,6 +114,7 @@
     const originalPrev = document.getElementById('transferOriginalPrev');
     const originalNext = document.getElementById('transferOriginalNext');
     const originalPageLabel = document.getElementById('transferOriginalPageLabel');
+    const originalPager = document.getElementById('transferOriginalPager');
     const originalSelected = document.getElementById('transferOriginalSelected');
     const originalMessage = document.getElementById('transferOriginalMessage');
     const originalContinue = document.getElementById('transferOriginalContinue');
@@ -127,6 +139,7 @@
     let supplierTimer = null;
     let supplierController = null;
     let selectedSupplierName = '';
+    let selectedSupplierId = 0;
     let itemPage = 1;
     let itemController = null;
     let locationController = null;
@@ -140,6 +153,7 @@
     let originalSupplierTimer = null;
     let originalSupplierController = null;
     let selectedOriginalSupplierName = '';
+    let selectedOriginalSupplierId = 0;
     let originalPage = 1;
     let lastOriginalResults = [];
     const replacementOriginals = new Map(); // Item ID -> reference-only original selection
@@ -377,7 +391,7 @@
 
     const sourceRowsHtml = (sources) => (sources || []).map((source) => `
       <div class="transfer-cart-source-row">
-        <span><strong>${escapeHtml(source.main_location)}</strong>${source.rack ? `<small>${escapeHtml(source.rack)}</small>` : ''}</span>
+        <span><strong>${escapeHtml(locationDisplay(source))}</strong></span>
         <strong>${formatQty(source.quantity)} pcs</strong>
       </div>`).join('');
 
@@ -466,15 +480,28 @@
 
     const renderOriginalPagination = (data = {}) => {
       originalPage = Number(data.page || originalPage || 1);
+      const total = Number(data.total || 0);
       if (originalPrev) originalPrev.disabled = !data.has_prev;
       if (originalNext) originalNext.disabled = !data.has_next;
-      if (originalPageLabel) originalPageLabel.textContent = data.total ? `Page ${originalPage}` : 'Page 1';
-      if (originalStatus) {
-        const total = Number(data.total || 0);
-        originalStatus.textContent = total
-          ? `Showing ${data.start}–${data.end} of ${total} Items · Reference only`
-          : 'No active Items match these filters.';
-      }
+      if (originalPageLabel) originalPageLabel.textContent = total ? `Page ${originalPage}` : 'Page 1';
+      if (originalPager) originalPager.hidden = total <= Number(data.per_page || 10);
+      if (originalStatus) originalStatus.textContent = total
+        ? `Showing ${data.start}–${data.end} of ${total} Items · Reference only`
+        : 'No eligible items found.';
+    };
+
+    const hasCommittedOriginalSearch = () => Boolean(
+      (originalSearch?.value.trim() || '') || selectedOriginalSupplierId > 0 || Number(originalItemTypeFilter?.value || 0) > 0
+    );
+    const showInitialOriginalSearchState = () => {
+      originalPage = 1;
+      lastOriginalResults = [];
+      if (originalResults) originalResults.innerHTML = '<div class="transfer-selector-empty compact apex-item-picker-initial"><strong>Search transferable inventory</strong><span>Use Supplier, Item Type or Item Search to find eligible stock.</span></div>';
+      if (originalStatus) originalStatus.textContent = 'Search by Supplier, Item Type or Item to view eligible stock.';
+      if (originalPager) originalPager.hidden = true;
+      if (originalPrev) originalPrev.disabled = true;
+      if (originalNext) originalNext.disabled = true;
+      if (originalPageLabel) originalPageLabel.textContent = 'Page 1';
     };
 
     const searchOriginalSuppliers = () => {
@@ -483,7 +510,7 @@
       const q = originalSupplierFilter?.value.trim() || '';
       if (!originalSupplierResults) return;
       if (!q) { originalSupplierResults.hidden = true; originalSupplierResults.innerHTML = ''; return; }
-      originalSupplierTimer = setTimeout(async () => {
+      (async () => {
         originalSupplierController = new AbortController();
         try {
           const params = new URLSearchParams({ q, scope: 'reference' });
@@ -498,6 +525,7 @@
             button.innerHTML = `<strong>${escapeHtml(row.supplier_name)}</strong><small>${escapeHtml(row.supplier_email || '')}${row.item_count ? ` · ${row.item_count} Item${row.item_count === 1 ? '' : 's'}` : ''}</small>`;
             button.addEventListener('click', () => {
               selectedOriginalSupplierName = row.supplier_name || '';
+              selectedOriginalSupplierId = Number(row.supplier_id || 0);
               if (originalSupplierFilter) originalSupplierFilter.value = selectedOriginalSupplierName;
               originalSupplierResults.hidden = true;
               originalSupplierResults.innerHTML = '';
@@ -511,25 +539,30 @@
           if (error.name === 'AbortError') return;
           originalSupplierResults.hidden = true;
         }
-      }, 250);
+      })();
     };
 
     const searchOriginalPoItems = ({ immediate = false, page = originalPage } = {}) => {
       if (!originalPoLookupUrl || !isReplacementMode()) return;
       clearTimeout(originalTimer);
       if (originalController) originalController.abort();
+      if (!hasCommittedOriginalSearch()) {
+        showInitialOriginalSearchState();
+        return;
+      }
       const run = async () => {
         originalController = new AbortController();
         const q = originalSearch?.value.trim() || '';
         const supplierQuery = originalSupplierFilter?.value.trim() || selectedOriginalSupplierName;
-        const itemType = originalItemTypeFilter?.value || '';
+        const itemTypeId = Number(originalItemTypeFilter?.value || 0);
         const destinationName = isExpiredOrDamaged() ? '' : (form.querySelector('[name="destination_name"]')?.value.trim() || '');
         const requestedPage = Math.max(1, Number(page || 1));
         if (originalStatus) originalStatus.textContent = q ? 'Searching Item Master…' : 'Loading active Item Master records…';
         try {
           const params = new URLSearchParams({ q, destination_name: destinationName, page: String(requestedPage) });
-          if (supplierQuery) params.set('supplier', supplierQuery);
-          if (itemType) params.set('item_type', itemType);
+          if (selectedOriginalSupplierId > 0) params.set('supplier_id', String(selectedOriginalSupplierId));
+          else if (supplierQuery) params.set('supplier', supplierQuery);
+          if (itemTypeId > 0) params.set('item_type_id', String(itemTypeId));
           appendExcludedItemIds(params, excludedOriginalItemIds());
           const response = await fetch(`${originalPoLookupUrl}?${params}`, { headers: { Accept: 'application/json' }, signal: originalController.signal });
           const data = await responsePayload(response);
@@ -664,7 +697,7 @@
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'transfer-threecol-item';
-        button.innerHTML = `<span class="transfer-threecol-item-copy"><strong>${escapeHtml(entry.item_name)} <span class="transfer-item-separator">·</span> <span class="mono">${escapeHtml(entry.item_code)}</span></strong><em>Available ${formatQty(entry.available_qty)} pcs · ${escapeHtml(entry.item_type || 'NA')}</em></span><span class="transfer-plus-action">+</span>`;
+        button.innerHTML = (window.ApexItemPickerCore||window.ApexReplacementSelectorCore)?.itemResultHtml(entry,{actionLabel:'+'}) || `<span class="transfer-threecol-item-copy"><strong>${escapeHtml(entry.item_name)} <span class="transfer-item-separator">·</span> <span class="mono">${escapeHtml(entry.item_code)}</span></strong><em>Available ${formatQty(entry.available_qty)} pcs · ${escapeHtml(entry.item_type || 'NA')}</em></span><span class="transfer-plus-action">+</span>`;
         button.addEventListener('click', () => chooseItem(entry));
         itemResults.appendChild(button);
       });
@@ -672,12 +705,35 @@
 
     const renderItemPagination = (data = {}) => {
       itemPage = Number(data.page || itemPage || 1);
+      const total = Number(data.total || 0);
       if (itemPrev) itemPrev.disabled = !data.has_prev;
       if (itemNext) itemNext.disabled = !data.has_next;
-      if (itemPageLabel) itemPageLabel.textContent = data.total ? `Page ${itemPage}` : 'Page 1';
-      if (itemStatus) {
-        const total = Number(data.total || 0);
-        itemStatus.textContent = total ? `Showing ${data.start}–${data.end} of ${total} Items` : 'No transferable Items match these filters.';
+      if (itemPageLabel) itemPageLabel.textContent = total ? `Page ${itemPage}` : 'Page 1';
+      if (itemPager) itemPager.hidden = total <= Number(data.per_page || 10);
+      if (itemStatus) itemStatus.textContent = total ? `Showing ${data.start}–${data.end} of ${total} Items` : 'No eligible items found.';
+    };
+
+    const itemPickerCore = window.ApexItemPickerCore || window.ApexReplacementSelectorCore;
+    const hasCommittedItemSearch = () => {
+      const criteria = {
+        q: itemSearch?.value.trim() || '',
+        supplierId: selectedSupplierId,
+        itemTypeId: Number(itemTypeFilter?.value || 0),
+      };
+      return itemPickerCore?.hasCommittedItemCriteria ? itemPickerCore.hasCommittedItemCriteria(criteria) : Boolean(criteria.q || criteria.supplierId > 0 || criteria.itemTypeId > 0);
+    };
+    const showInitialItemSearchState = () => {
+      itemPage = 1;
+      lastItemResults = [];
+      if (itemPickerCore?.setInitialItemSearchState) {
+        itemPickerCore.setInitialItemSearchState({ results: itemResults, status: itemStatus, pager: itemPager, prev: itemPrev, next: itemNext, pageLabel: itemPageLabel });
+      } else {
+        if (itemResults) itemResults.innerHTML = '<div class="transfer-selector-empty compact apex-item-picker-initial"><strong>Search transferable inventory</strong><span>Use Supplier, Item Type or Item Search to find eligible stock.</span></div>';
+        if (itemStatus) itemStatus.textContent = 'Search by Supplier, Item Type or Item to view eligible stock.';
+        if (itemPager) itemPager.hidden = true;
+        if (itemPrev) itemPrev.disabled = true;
+        if (itemNext) itemNext.disabled = true;
+        if (itemPageLabel) itemPageLabel.textContent = 'Page 1';
       }
     };
 
@@ -687,7 +743,7 @@
       const q = supplierFilter?.value.trim() || '';
       if (!supplierResults) return;
       if (!q) { supplierResults.hidden = true; supplierResults.innerHTML = ''; return; }
-      supplierTimer = setTimeout(async () => {
+      (async () => {
         supplierController = new AbortController();
         try {
           const response = await fetch(`${supplierLookupUrl}?q=${encodeURIComponent(q)}&destination_type=${encodeURIComponent(stockDestinationParam())}`, { headers: { Accept: 'application/json' }, signal: supplierController.signal });
@@ -701,6 +757,7 @@
             button.innerHTML = `<strong>${escapeHtml(row.supplier_name)}</strong><small>${escapeHtml(row.supplier_email || '')}${row.item_count ? ` · ${row.item_count} Item${row.item_count === 1 ? '' : 's'}` : ''}</small>`;
             button.addEventListener('click', () => {
               selectedSupplierName = row.supplier_name || '';
+              selectedSupplierId = Number(row.supplier_id || 0);
               if (supplierFilter) supplierFilter.value = selectedSupplierName;
               supplierResults.hidden = true;
               supplierResults.innerHTML = '';
@@ -714,23 +771,26 @@
           if (error.name === 'AbortError') return;
           supplierResults.hidden = true;
         }
-      }, 250);
+      })();
     };
 
     const searchItems = ({ immediate = false, page = itemPage } = {}) => {
       clearTimeout(itemTimer);
       if (itemController) itemController.abort();
+      if (!bookingDeliveryMode && !hasCommittedItemSearch()) {
+        showInitialItemSearchState();
+        return;
+      }
       const run = async () => {
         itemController = new AbortController();
         const q = itemSearch?.value.trim() || '';
-        const itemType = itemTypeFilter?.value || '';
+        const itemTypeId = Number(itemTypeFilter?.value || 0);
         const requestedPage = Math.max(1, Number(page || 1));
         if (itemStatus) itemStatus.textContent = 'Loading transferable Items…';
         try {
           const params = new URLSearchParams({ q, page: String(requestedPage), destination_type: stockDestinationParam() });
-          const supplierQuery = supplierFilter?.value.trim() || selectedSupplierName;
-          if (supplierQuery) params.set('supplier', supplierQuery);
-          if (itemType) params.set('item_type', itemType);
+          if (selectedSupplierId > 0) params.set('supplier_id', String(selectedSupplierId));
+          if (itemTypeId > 0) params.set('item_type_id', String(itemTypeId));
           appendExcludedItemIds(params, excludedInventoryItemIds());
           const response = await fetch(`${itemLookupUrl}?${params}`, { headers: { Accept: 'application/json' }, signal: itemController.signal });
           const data = await responsePayload(response);
@@ -929,7 +989,7 @@
           sourceByAllocation.set(String(source.allocation_id), source);
           const qty = temp?.has(String(source.allocation_id)) ? temp.get(String(source.allocation_id)) : (existingBySource.get(String(source.allocation_id)) || 0);
           return `<div class="transfer-threecol-location-row${qty ? ' selected' : ''}">
-            <div class="transfer-threecol-location-name"><strong>${escapeHtml([source.main_location, source.rack].filter(Boolean).join(' / ') || 'Location')}</strong><small>Available ${formatQty(source.available_qty)}</small></div>
+            <div class="transfer-threecol-location-name"><strong>${escapeHtml(locationDisplay(source))}</strong><small>Available ${formatQty(source.available_qty)}</small></div>
             <label class="transfer-threecol-location-input"><span>Qty</span><input class="quantity-manual" type="text" inputmode="numeric" pattern="[0-9]*" data-no-wheel="1" data-location-qty data-allocation-id="${escapeHtml(source.allocation_id)}" data-available="${escapeHtml(source.available_qty)}" value="${qty || ''}" placeholder="0"></label>
             <div class="transfer-threecol-location-remaining"><span>Remaining</span><strong data-location-remaining>${formatQty(intValue(source.available_qty) - qty)}</strong></div>
             <small class="quantity-overage-message" data-location-overage hidden></small>
@@ -1155,7 +1215,10 @@
           inventory_id: row.inventory_id,
           location_id: row.location_id,
           main_location: row.main_location,
+          warehouse_code: row.warehouse_code,
           rack: row.rack,
+          level: row.level,
+          location: row.location,
           available_qty: row.available_qty,
           quantity: qty,
         });
@@ -1186,22 +1249,23 @@
       renderOriginalSelections();
     };
 
-    originalSearch?.addEventListener('input', () => { originalPage = 1; searchOriginalPoItems({ page: 1 }); });
+    originalSearch?.addEventListener('input', () => { if(originalStatus) originalStatus.textContent='Press Enter to apply Item search.'; });
+    originalSearch?.addEventListener('keydown', (event) => { if(event.key==='Enter'){event.preventDefault();originalPage=1;searchOriginalPoItems({immediate:true,page:1});} });
     originalSupplierFilter?.addEventListener('input', () => {
-      if (originalSupplierFilter.value.trim() !== selectedOriginalSupplierName) selectedOriginalSupplierName = '';
-      originalPage = 1;
-      searchOriginalSuppliers();
-      searchOriginalPoItems({ page: 1 });
+      if (originalSupplierFilter.value.trim() !== selectedOriginalSupplierName) { selectedOriginalSupplierName = ''; selectedOriginalSupplierId = 0; }
+      if(originalSupplierResults){originalSupplierResults.hidden=true;originalSupplierResults.innerHTML='';}
     });
+    originalSupplierFilter?.addEventListener('keydown', (event) => { if(event.key==='Enter'){event.preventDefault();searchOriginalSuppliers();} });
     originalItemTypeFilter?.addEventListener('change', () => { originalPage = 1; searchOriginalPoItems({ immediate: true, page: 1 }); });
     originalClearFilters?.addEventListener('click', () => {
       selectedOriginalSupplierName = '';
+      selectedOriginalSupplierId = 0;
       if (originalSupplierFilter) originalSupplierFilter.value = '';
       if (originalItemTypeFilter) originalItemTypeFilter.value = '';
       if (originalSearch) originalSearch.value = '';
       if (originalSupplierResults) { originalSupplierResults.hidden = true; originalSupplierResults.innerHTML = ''; }
       originalPage = 1;
-      searchOriginalPoItems({ immediate: true, page: 1 });
+      showInitialOriginalSearchState();
     });
     originalPrev?.addEventListener('click', () => { if (originalPage > 1) searchOriginalPoItems({ immediate: true, page: originalPage - 1 }); });
     originalNext?.addEventListener('click', () => { searchOriginalPoItems({ immediate: true, page: originalPage + 1 }); });
@@ -1217,22 +1281,24 @@
       if (!lastItemResults.length) searchItems({ immediate: true });
     });
 
-    itemSearch?.addEventListener('input', () => { itemPage = 1; searchItems({ page: 1 }); });
+    itemSearch?.addEventListener('input', () => { if(itemStatus) itemStatus.textContent='Press Enter or Search to apply Item search.'; });
+    itemSearch?.addEventListener('keydown', (event) => { if(event.key==='Enter'){event.preventDefault();itemPage=1;searchItems({immediate:true,page:1});} });
+    itemSearchButton?.addEventListener('click', () => { itemPage=1; searchItems({immediate:true,page:1}); });
     supplierFilter?.addEventListener('input', () => {
-      if (supplierFilter.value.trim() !== selectedSupplierName) selectedSupplierName = '';
-      itemPage = 1;
-      searchSuppliers();
-      searchItems({ page: 1 });
+      if (supplierFilter.value.trim() !== selectedSupplierName) { selectedSupplierName = ''; selectedSupplierId = 0; }
+      if(supplierResults){supplierResults.hidden=true;supplierResults.innerHTML='';}
     });
+    supplierFilter?.addEventListener('keydown', (event) => { if(event.key==='Enter'){event.preventDefault();searchSuppliers();} });
     itemTypeFilter?.addEventListener('change', () => { itemPage = 1; searchItems({ immediate: true, page: 1 }); });
     clearFilters?.addEventListener('click', () => {
       selectedSupplierName = '';
+      selectedSupplierId = 0;
       if (supplierFilter) supplierFilter.value = '';
       if (itemTypeFilter) itemTypeFilter.value = '';
       if (itemSearch) itemSearch.value = '';
       if (supplierResults) { supplierResults.hidden = true; supplierResults.innerHTML = ''; }
       itemPage = 1;
-      searchItems({ immediate: true, page: 1 });
+      showInitialItemSearchState();
     });
     itemPrev?.addEventListener('click', () => { if (itemPage > 1) searchItems({ immediate: true, page: itemPage - 1 }); });
     itemNext?.addEventListener('click', () => { searchItems({ immediate: true, page: itemPage + 1 }); });
@@ -1398,7 +1464,7 @@
     if (bookingPreallocated) goToWorkflowStep(1, { scroll: false });
     else if (cart.size && detailsAreValid() && (!isReplacementMode() || originalSelectionValid())) goToWorkflowStep(logicalConfirmStep(), { scroll: false });
     else goToWorkflowStep(1, { scroll: false });
-    if (bookingDeliveryMode && !bookingPreallocated) loadBookingDeliveryItem(); else if (!bookingDeliveryMode) searchItems({ immediate: true });
+    if (bookingDeliveryMode && !bookingPreallocated) loadBookingDeliveryItem(); else if (!bookingDeliveryMode) showInitialItemSearchState();
     syncBookingDeliveryCounter();
   }
 
@@ -1651,7 +1717,7 @@
           const rowEl = document.createElement('div');
           rowEl.className = 'return-location-row';
           rowEl.innerHTML = `
-            <div class="return-location-name"><strong>${escapeHtml(row.main_location || row.label || 'Location')}</strong><span>${escapeHtml(row.rack || row.location_ref || '')}</span></div>
+            <div class="return-location-name"><strong>${escapeHtml(locationDisplay(row))}</strong><span>${escapeHtml(row.location_ref || '')}</span></div>
             <label class="return-location-qty"><span>Qty</span><input class="form-control" type="number" min="1" step="1" inputmode="numeric" value="${intValue(row.quantity) || ''}" placeholder="0"></label>
             <button class="btn btn-ghost return-location-remove" type="button">Remove</button>`;
           const qtyInput = rowEl.querySelector('input');
@@ -1687,7 +1753,7 @@
             const button = document.createElement('button');
             button.type = 'button';
             button.className = 'return-location-option';
-            button.innerHTML = `<span><strong>${escapeHtml(row.main_location)}</strong><small>${escapeHtml(row.rack)}${row.location_ref ? ` · ${escapeHtml(row.location_ref)}` : ''}</small></span><span>Add</span>`;
+            button.innerHTML = `<span><strong>${escapeHtml(locationDisplay(row))}</strong><small>${row.location_ref ? escapeHtml(row.location_ref) : 'Active Location'}</small></span><span>Add</span>`;
             button.addEventListener('click', () => {
               group.locations.push({ ...row, quantity: 0 });
               results.hidden = true;
@@ -1724,7 +1790,7 @@
         const card = document.createElement('article');
         card.className = 'return-review-card';
         const locations = (group.locations || []).filter((row) => intValue(row.quantity) > 0).map((row) => `
-          <div class="transfer-cart-source-row"><span><strong>${escapeHtml(row.main_location || row.label || 'Location')}</strong><small>${escapeHtml(row.rack || row.location_ref || '')}</small></span><strong>${formatQty(row.quantity)} pcs</strong></div>`).join('');
+          <div class="transfer-cart-source-row"><span><strong>${escapeHtml(locationDisplay(row))}</strong>${row.location_ref ? `<small>${escapeHtml(row.location_ref)}</small>` : ''}</span><strong>${formatQty(row.quantity)} pcs</strong></div>`).join('');
         card.innerHTML = `
           <div class="transfer-cart-card-head"><div class="transfer-cart-item"><span class="transfer-cart-label">ITEM</span><strong>${escapeHtml(group.item_name)} — ${escapeHtml(group.item_code)}</strong><small>Batch ${escapeHtml(group.batch)} · ${escapeHtml(group.inventory_ref || '')}</small></div><div class="transfer-cart-qty"><span>Return Qty</span><strong>${formatQty(group.return_qty)} pcs</strong></div></div>
           <div class="transfer-cart-lot-grid"><div><span>MFG</span><strong>${escapeHtml(group.mfg_date || '—')}</strong></div><div><span>EXP</span><strong>${escapeHtml(group.exp_date || '—')}</strong></div><div><span>Still Out After</span><strong>${formatQty(Math.max(0, intValue(group.returnable_qty) - intValue(group.return_qty)))} pcs</strong></div></div>
@@ -1956,8 +2022,8 @@
       const card = document.createElement('article');
       card.className = 'transfer-view-batch-card';
       const sourceRows = (batch.sources || []).map((source) => replacementView
-        ? `<div class="transfer-view-source-row"><span><strong>${escapeHtml(source.main_location)}</strong>${source.rack ? `<small>${escapeHtml(source.rack)}</small>` : ''}</span></div>`
-        : `<div class="transfer-view-source-row"><span><strong>${escapeHtml(source.main_location)}</strong>${source.rack ? `<small>${escapeHtml(source.rack)}</small>` : ''}</span><span class="transfer-view-source-values"><small>Original ${escapeHtml(formatQty(source.quantity))}</small><small>Returned ${escapeHtml(formatQty(source.returned_qty || 0))}</small><strong>Still Out ${escapeHtml(formatQty(source.still_out_qty ?? source.quantity))} pcs</strong></span></div>`).join('');
+        ? `<div class="transfer-view-source-row"><span><strong>${escapeHtml(locationDisplay(source))}</strong></span></div>`
+        : `<div class="transfer-view-source-row"><span><strong>${escapeHtml(locationDisplay(source))}</strong></span><span class="transfer-view-source-values"><small>Original ${escapeHtml(formatQty(source.quantity))}</small><small>Returned ${escapeHtml(formatQty(source.returned_qty || 0))}</small><strong>Still Out ${escapeHtml(formatQty(source.still_out_qty ?? source.quantity))} pcs</strong></span></div>`).join('');
       const procurement = [batch.po_ref, batch.shipment_ref, batch.warehouse_receipt_ref].filter(Boolean).join(' · ') || 'Manual / non-PO stock';
       card.innerHTML = `
         <div class="transfer-view-batch-head"><div><span class="transfer-cart-label">ITEM</span><strong>${escapeHtml(batch.item_name)}</strong><small>${escapeHtml(batch.item_code)}${batch.nupco_code ? ` · NUPCO ${escapeHtml(batch.nupco_code)}` : ''}</small></div>${replacementView?'':`<div class="transfer-view-batch-qty"><div><span>Original</span><strong>${escapeHtml(formatQty(batch.quantity))} pcs</strong></div><div><span>Returned</span><strong>${escapeHtml(formatQty(batch.returned_qty || 0))} pcs</strong></div><div><span>Still Out</span><strong>${escapeHtml(formatQty(batch.still_out_qty ?? batch.quantity))} pcs</strong></div></div>`}</div>

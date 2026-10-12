@@ -11,6 +11,7 @@ from app.modules.inventory.balances import confirmed_transfer_qty_by_allocation_
 from app.modules.inventory.models import InventoryReceipt, InventoryReceiptLocation, InventoryStockRemoval
 from app.modules.items.models import Item
 from app.modules.locations.models import Location
+from app.modules.warehouses.models import Warehouse
 from app.modules.suppliers.models import Supplier
 from app.modules.procurement.models import (
     APPROVED_CANCELLATION_ACTIONS,
@@ -29,7 +30,7 @@ def _with_relations(stmt):
         joinedload(TransferOut.creator),
         joinedload(TransferOut.confirmer),
         selectinload(TransferOut.lines).joinedload(TransferOutLine.item),
-        selectinload(TransferOut.lines).joinedload(TransferOutLine.location),
+        selectinload(TransferOut.lines).joinedload(TransferOutLine.location).joinedload(Location.warehouse),
         selectinload(TransferOut.lines).joinedload(TransferOutLine.inventory_receipt).joinedload(InventoryReceipt.purchase_order),
         selectinload(TransferOut.lines).joinedload(TransferOutLine.inventory_receipt).joinedload(InventoryReceipt.shipment),
         selectinload(TransferOut.lines).joinedload(TransferOutLine.inventory_receipt).joinedload(InventoryReceipt.warehouse_receipt),
@@ -44,7 +45,7 @@ def _with_relations(stmt):
             joinedload(TransferOutReturnLine.item),
             joinedload(TransferOutReturnLine.inventory_receipt),
             joinedload(TransferOutReturnLine.original_transfer_line),
-            selectinload(TransferOutReturnLine.locations).joinedload(TransferOutReturnLocation.location),
+            selectinload(TransferOutReturnLine.locations).joinedload(TransferOutReturnLocation.location).joinedload(Location.warehouse),
         ),
     )
 
@@ -121,7 +122,7 @@ def transfer_out_pdf_statement(transfer_id: int):
         .options(
             selectinload(TransferOut.lines).joinedload(TransferOutLine.item),
             selectinload(TransferOut.lines).selectinload(TransferOutLine.return_lines).joinedload(TransferOutReturnLine.return_transaction),
-            selectinload(TransferOut.returns).selectinload(TransferOutReturn.lines).options(joinedload(TransferOutReturnLine.item), selectinload(TransferOutReturnLine.locations).joinedload(TransferOutReturnLocation.location)),
+            selectinload(TransferOut.returns).selectinload(TransferOutReturn.lines).options(joinedload(TransferOutReturnLine.item), selectinload(TransferOutReturnLine.locations).joinedload(TransferOutReturnLocation.location).joinedload(Location.warehouse)),
             selectinload(TransferOut.replacement_original_lines).options(
                 joinedload(TransferOutReplacementOriginalLine.item),
                 joinedload(TransferOutReplacementOriginalLine.replacement_item),
@@ -165,14 +166,19 @@ def _active_source_statement(*, today: date, allow_expired: bool = False):
             Item.nupco_code,
             Item.item_name,
             Item.item_type,
+            Item.item_type_id,
+            Supplier.id.label("supplier_id"),
             Supplier.name.label("supplier_name"),
             Supplier.email.label("supplier_email"),
             InventoryReceipt.batch,
             InventoryReceipt.mfg_date,
             InventoryReceipt.exp_date,
             Location.id.label("location_id"),
+            func.coalesce(Warehouse.warehouse_code, Location.main_location).label("warehouse_code"),
             Location.main_location,
             Location.rack,
+            Location.level,
+            Location.location_kind,
             balances.c.available_qty.label("available_qty"),
         )
         .select_from(balances)
@@ -180,6 +186,7 @@ def _active_source_statement(*, today: date, allow_expired: bool = False):
         .join(Item, Item.id == InventoryReceipt.item_id)
         .join(Supplier, Supplier.id == Item.supplier_id)
         .join(Location, Location.id == balances.c.location_id)
+        .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id)
         .where(
             ~removed,
             Item.is_active.is_(True),
@@ -211,11 +218,13 @@ def active_stock_lookup_statement(search: str, *, today: date | None = None, lim
                 active.c.item_name.ilike(pattern),
                 active.c.batch.ilike(pattern),
                 active.c.inventory_ref.ilike(pattern),
+                active.c.warehouse_code.ilike(pattern),
                 active.c.main_location.ilike(pattern),
                 active.c.rack.ilike(pattern),
+                active.c.level.ilike(pattern),
             )
         )
-        .order_by(active.c.item_code.asc(), active.c.exp_date.asc(), active.c.batch.asc(), active.c.main_location.asc(), active.c.rack.asc())
+        .order_by(active.c.item_code.asc(), active.c.exp_date.asc(), active.c.batch.asc(), active.c.warehouse_code.asc(), active.c.rack.asc(), active.c.level.asc(), active.c.location_id.asc())
         .limit(max(1, min(int(limit), 50)))
     )
 
@@ -224,7 +233,9 @@ def active_item_lookup_statement(
     *,
     today: date,
     supplier: str = "",
+    supplier_id: int | None = None,
     item_type: str = "",
+    item_type_id: int | None = None,
     exclude_item_ids: tuple[int, ...] = (),
     page: int = 1,
     limit: int = 10,
@@ -248,17 +259,23 @@ def active_item_lookup_statement(
         active.c.nupco_code,
         active.c.item_name,
         active.c.item_type,
+        active.c.item_type_id,
+        active.c.supplier_id,
         active.c.supplier_name,
         active.c.supplier_email,
         func.sum(active.c.available_qty).label("available_qty"),
         func.count(func.distinct(active.c.inventory_id)).label("batch_count"),
         func.count().over().label("total_count"),
     )
-    if supplier_name:
-        # The compact Supplier combobox is a live server-side filter while typing.
-        # Selecting a returned Supplier naturally narrows this to the exact name.
+    if supplier_id is not None and int(supplier_id) > 0:
+        stmt = stmt.where(active.c.supplier_id == int(supplier_id))
+    elif supplier_name:
+        # Legacy Transfer selectors may still pass a display-name filter. New
+        # replacement selectors resolve the canonical Supplier BIGINT first.
         stmt = stmt.where(active.c.supplier_name.ilike(f"%{supplier_name}%"))
-    if normalized_type in {"GF", "FL", "LP", "NA"}:
+    if item_type_id is not None and int(item_type_id) > 0:
+        stmt = stmt.where(active.c.item_type_id == int(item_type_id))
+    elif normalized_type in {"GF", "FL", "LP", "NA"}:
         stmt = stmt.where(active.c.item_type == normalized_type)
     excluded = tuple(sorted({int(value) for value in exclude_item_ids if int(value) > 0}))
     if excluded:
@@ -274,7 +291,7 @@ def active_item_lookup_statement(
         stmt
         .group_by(
             active.c.item_id, active.c.item_code, active.c.nupco_code, active.c.item_name,
-            active.c.item_type, active.c.supplier_name, active.c.supplier_email,
+            active.c.item_type, active.c.item_type_id, active.c.supplier_id, active.c.supplier_name, active.c.supplier_email,
         )
         .order_by(active.c.item_name.asc(), active.c.item_code.asc(), active.c.item_id.asc())
         .limit(per_page)
@@ -288,12 +305,15 @@ def transferable_supplier_lookup_statement(search: str, *, today: date, limit: i
     active = _active_source_statement(today=today, allow_expired=allow_expired).subquery("transfer_supplier_sources")
     stmt = (
         select(
+            active.c.supplier_id,
             active.c.supplier_name,
             func.min(active.c.supplier_email).label("supplier_email"),
             func.count(func.distinct(active.c.item_id)).label("item_count"),
         )
-        .where(func.btrim(active.c.supplier_name) != "")
-        .group_by(active.c.supplier_name)
+        .select_from(active)
+        .join(Supplier, Supplier.id == active.c.supplier_id)
+        .where(func.btrim(active.c.supplier_name) != "", Supplier.is_active.is_(True))
+        .group_by(active.c.supplier_id, active.c.supplier_name)
     )
     if q:
         pattern = f"%{q}%"
@@ -313,6 +333,7 @@ def item_master_supplier_lookup_statement(search: str, *, limit: int = 10):
     q = (search or "").strip()
     stmt = (
         select(
+            Supplier.id.label("supplier_id"),
             Supplier.name.label("supplier_name"),
             Supplier.email.label("supplier_email"),
             func.count(func.distinct(Item.id)).label("item_count"),
@@ -377,11 +398,14 @@ def active_locations_for_inventory_statement(inventory_id: int, *, today: date, 
             active.c.mfg_date,
             active.c.exp_date,
             active.c.location_id,
+            active.c.warehouse_code,
             active.c.main_location,
             active.c.rack,
+            active.c.level,
+            active.c.location_kind,
             active.c.available_qty,
         )
-        .order_by(active.c.main_location.asc(), active.c.rack.asc(), active.c.allocation_id.asc())
+        .order_by(active.c.warehouse_code.asc(), active.c.rack.asc(), active.c.level.asc(), active.c.location_id.asc(), active.c.allocation_id.asc())
     )
 
 
@@ -408,14 +432,19 @@ def active_locations_for_inventory_ids_statement(inventory_ids: list[int], *, to
             active.c.mfg_date,
             active.c.exp_date,
             active.c.location_id,
+            active.c.warehouse_code,
             active.c.main_location,
             active.c.rack,
+            active.c.level,
+            active.c.location_kind,
             active.c.available_qty,
         )
         .order_by(
             active.c.inventory_id.asc(),
-            active.c.main_location.asc(),
+            active.c.warehouse_code.asc(),
             active.c.rack.asc(),
+            active.c.level.asc(),
+            active.c.location_id.asc(),
             active.c.allocation_id.asc(),
         )
     )
@@ -439,14 +468,19 @@ def stock_sources_by_ids_statement(allocation_ids: list[int]):
             Item.nupco_code,
             Item.item_name,
             Item.item_type,
+            Item.item_type_id,
+            Supplier.id.label("supplier_id"),
             Supplier.name.label("supplier_name"),
             Supplier.email.label("supplier_email"),
             InventoryReceipt.batch,
             InventoryReceipt.mfg_date,
             InventoryReceipt.exp_date,
             Location.id.label("location_id"),
+            func.coalesce(Warehouse.warehouse_code, Location.main_location).label("warehouse_code"),
             Location.main_location,
             Location.rack,
+            Location.level,
+            Location.location_kind,
             balances.c.available_qty.label("available_qty"),
         )
         .select_from(balances)
@@ -454,6 +488,7 @@ def stock_sources_by_ids_statement(allocation_ids: list[int]):
         .join(Item, Item.id == InventoryReceipt.item_id)
         .join(Supplier, Supplier.id == Item.supplier_id)
         .join(Location, Location.id == balances.c.location_id)
+        .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id)
         .where(balances.c.allocation_id.in_(allocation_ids))
         .order_by(InventoryReceipt.id.asc(), balances.c.allocation_id.asc())
     )
@@ -468,15 +503,24 @@ def active_return_location_lookup_statement(search: str = "", *, limit: int = 20
     not previously hold the Inventory batch.
     """
     q = (search or "").strip()
-    stmt = select(Location.id, Location.location_ref, Location.main_location, Location.rack).where(Location.is_active.is_(True))
+    stmt = (
+        select(
+            Location.id, Location.location_ref, Location.main_location, Location.rack, Location.level, Location.location_kind,
+            func.coalesce(Warehouse.warehouse_code, Location.main_location).label("warehouse_code"),
+        )
+        .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id)
+        .where(Location.is_active.is_(True))
+    )
     if q:
         pattern = f"%{q}%"
         stmt = stmt.where(or_(
             Location.location_ref.ilike(pattern),
+            Warehouse.warehouse_code.ilike(pattern),
             Location.main_location.ilike(pattern),
             Location.rack.ilike(pattern),
+            Location.level.ilike(pattern),
         ))
-    return stmt.order_by(Location.main_location.asc(), Location.rack.asc(), Location.id.asc()).limit(max(1, min(int(limit), 50)))
+    return stmt.order_by(func.coalesce(Warehouse.warehouse_code, Location.main_location).asc(), Location.rack.asc(), Location.level.asc(), Location.id.asc()).limit(max(1, min(int(limit), 50)))
 
 def export_lines_statement(search: str = ""):
     """Transfer Out Excel rows with current confirmed return quantity per exact TRO line.
@@ -508,8 +552,11 @@ def export_lines_statement(search: str = ""):
             Item.nupco_code,
             Item.item_name,
             TransferOutLine.batch,
+            func.coalesce(Warehouse.warehouse_code, Location.main_location).label("warehouse_code"),
             Location.main_location,
             Location.rack,
+            Location.level,
+            Location.location_kind,
             TransferOutLine.quantity,
             returned.label("returned_qty"),
             net_out.label("net_out_qty"),
@@ -525,6 +572,7 @@ def export_lines_statement(search: str = ""):
         .join(TransferOut, TransferOut.id == TransferOutLine.transfer_out_id)
         .join(Item, Item.id == TransferOutLine.item_id)
         .join(Location, Location.id == TransferOutLine.location_id)
+        .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id)
         .outerjoin(line_return_totals, line_return_totals.c.transfer_out_line_id == TransferOutLine.id)
         .outerjoin(User, User.id == TransferOut.created_by)
         .where(TransferOut.id.in_(_matching_transfer_ids(search)))
@@ -536,7 +584,9 @@ def replacement_original_po_lines_statement(
     search: str = "",
     *,
     supplier: str = "",
+    supplier_id: int | None = None,
     item_type: str = "",
+    item_type_id: int | None = None,
     exclude_item_ids: tuple[int, ...] = (),
     page: int = 1,
     limit: int = 10,
@@ -561,14 +611,23 @@ def replacement_original_po_lines_statement(
             Item.nupco_code,
             Item.item_name,
             Item.item_type,
+            Item.item_type_id,
             Item.manufacturer,
+            Supplier.id.label("supplier_id"),
+            Supplier.name.label("supplier_name"),
+            Supplier.email.label("supplier_email"),
             func.count().over().label("total_count"),
         )
-        .where(Item.is_active.is_(True))
+        .join(Supplier, Supplier.id == Item.supplier_id)
+        .where(Item.is_active.is_(True), Supplier.is_active.is_(True))
     )
-    if supplier_name:
-        stmt = stmt.where(Item.manufacturer.ilike(f"%{supplier_name}%"))
-    if normalized_type in {"GF", "FL", "LP", "NA"}:
+    if supplier_id is not None and int(supplier_id) > 0:
+        stmt = stmt.where(Item.supplier_id == int(supplier_id))
+    elif supplier_name:
+        stmt = stmt.where(Supplier.name.ilike(f"%{supplier_name}%"))
+    if item_type_id is not None and int(item_type_id) > 0:
+        stmt = stmt.where(Item.item_type_id == int(item_type_id))
+    elif normalized_type in {"GF", "FL", "LP", "NA"}:
         stmt = stmt.where(Item.item_type == normalized_type)
     excluded = tuple(sorted({int(value) for value in exclude_item_ids if int(value) > 0}))
     if excluded:
@@ -581,6 +640,7 @@ def replacement_original_po_lines_statement(
             Item.nupco_code.ilike(pattern),
             Item.item_name.ilike(pattern),
             Item.manufacturer.ilike(pattern),
+            Supplier.name.ilike(pattern),
         ))
     return (
         stmt

@@ -7,8 +7,10 @@ from app.modules.inventory.models import (
     InventoryReceipt, InventoryReceiptLocation, InventoryStockRemoval,
 )
 from app.modules.items.models import Item
-from app.modules.locations.models import Location
+from app.modules.locations.models import Location, LOCATION_KIND_UNALLOCATED
+from app.modules.warehouses.models import Warehouse
 from app.modules.procurement.models import PurchaseOrder
+from app.modules.suppliers.models import Supplier
 from app.modules.shipments.models import WarehouseReceipt
 
 
@@ -16,7 +18,7 @@ def _with_relations(stmt):
     return stmt.options(
         joinedload(InventoryReceipt.item),
         joinedload(InventoryReceipt.creator),
-        selectinload(InventoryReceipt.allocations).joinedload(InventoryReceiptLocation.location),
+        selectinload(InventoryReceipt.allocations).joinedload(InventoryReceiptLocation.location).joinedload(Location.warehouse),
         selectinload(InventoryReceipt.allocations).selectinload(InventoryReceiptLocation.transfer_out_lines),
         selectinload(InventoryReceipt.transfer_out_lines),
         joinedload(InventoryReceipt.stock_removal).joinedload(InventoryStockRemoval.actor),
@@ -126,6 +128,8 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
             Item.item_code.label("item_code"),
             Item.nupco_code.label("nupco_code"),
             Item.item_name.label("item_name"),
+            Item.item_type.label("item_type"),
+            Supplier.name.label("supplier_name"),
             InventoryReceipt.batch.label("batch"),
             InventoryReceipt.mfg_date.label("mfg_date"),
             InventoryReceipt.exp_date.label("exp_date"),
@@ -133,16 +137,24 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
             InventoryReceipt.stock_issue_status.label("stock_issue_status"),
             InventoryReceipt.stock_issue_reason.label("stock_issue_reason"),
             Location.id.label("location_id"),
+            func.coalesce(Warehouse.warehouse_code, Location.main_location).label("warehouse_code"),
             Location.main_location.label("main_location"),
             Location.rack.label("rack"),
             Location.level.label("level"),
+            Location.location_kind.label("location_kind"),
             func.sum(balances.c.remaining_qty).label("location_qty"),
+            func.sum(balances.c.booking_allocated_qty).label("booking_allocated_qty"),
+            func.sum(balances.c.on_hold_qty).label("on_hold_qty"),
+            func.sum(balances.c.allocated_qty).label("allocated_qty"),
+            func.sum(balances.c.available_qty).label("available_qty"),
         )
         .select_from(InventoryReceipt)
         .join(Item, Item.id == InventoryReceipt.item_id)
+        .outerjoin(Supplier, Supplier.id == Item.supplier_id)
         .outerjoin(PurchaseOrder, PurchaseOrder.id == InventoryReceipt.purchase_order_id)
         .join(balances, balances.c.receipt_id == InventoryReceipt.id)
         .join(Location, Location.id == balances.c.location_id)
+        .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id)
         .where(
             ~exists(
                 select(1)
@@ -171,6 +183,7 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
                 Item.nupco_code.ilike(pattern),
                 PurchaseOrder.po_ref.ilike(pattern),
                 Location.main_location.ilike(pattern),
+                Warehouse.warehouse_code.ilike(pattern),
                 Location.rack.ilike(pattern),
                 Location.level.ilike(pattern),
             )
@@ -182,6 +195,8 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
         Item.item_code,
         Item.nupco_code,
         Item.item_name,
+        Item.item_type,
+        Supplier.name,
         InventoryReceipt.batch,
         InventoryReceipt.mfg_date,
         InventoryReceipt.exp_date,
@@ -189,27 +204,29 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
         InventoryReceipt.stock_issue_status,
         InventoryReceipt.stock_issue_reason,
         Location.id,
+        Warehouse.warehouse_code,
         Location.main_location,
         Location.rack,
         Location.level,
+        Location.location_kind,
     ).subquery("stock_by_location")
 
 
 def inventory_stock_report_statement(search: str = "", *, sfda_status: str = "", flag_status: str = "", warehouse_id: int | None = None):
-    """One row per PO + Item + Batch + MFG + EXP with Locations aggregated last."""
-    by_location = _stock_report_location_subquery(search, sfda_status=sfda_status, flag_status=flag_status, warehouse_id=warehouse_id)
-    location_name = case(
-        (by_location.c.rack.is_(None), by_location.c.main_location),
-        else_=func.concat(by_location.c.main_location, " - ", by_location.c.rack, " - ", func.coalesce(by_location.c.level, "Not Assigned")),
+    """Inventory Summary: one canonical PO + Item + Batch/date/status grouping, no Location columns."""
+    by_location = _stock_report_location_subquery(
+        search, sfda_status=sfda_status, flag_status=flag_status, warehouse_id=warehouse_id
     )
-    location_text = func.concat(location_name, " (", func.to_char(by_location.c.location_qty, "FM999,999,999,999,999,990"), ")")
     return (
         select(
             by_location.c.purchase_order_id,
             by_location.c.po_ref,
+            by_location.c.item_id,
             by_location.c.item_code,
             by_location.c.nupco_code,
             by_location.c.item_name,
+            by_location.c.item_type,
+            by_location.c.supplier_name,
             by_location.c.batch,
             by_location.c.mfg_date,
             by_location.c.exp_date,
@@ -217,29 +234,51 @@ def inventory_stock_report_statement(search: str = "", *, sfda_status: str = "",
             by_location.c.stock_issue_status,
             by_location.c.stock_issue_reason,
             func.sum(by_location.c.location_qty).label("total_quantity"),
-            func.string_agg(location_text, "; ").label("locations"),
+            func.sum(by_location.c.booking_allocated_qty).label("booking_allocated_qty"),
+            func.sum(by_location.c.on_hold_qty).label("on_hold_qty"),
+            func.sum(by_location.c.allocated_qty).label("allocated_qty"),
+            func.sum(by_location.c.available_qty).label("available_qty"),
         )
         .group_by(
-            by_location.c.purchase_order_id,
-            by_location.c.po_ref,
-            by_location.c.item_id,
-            by_location.c.item_code,
-            by_location.c.nupco_code,
-            by_location.c.item_name,
-            by_location.c.batch,
-            by_location.c.mfg_date,
-            by_location.c.exp_date,
-            by_location.c.sfda_status,
-            by_location.c.stock_issue_status,
-            by_location.c.stock_issue_reason,
+            by_location.c.purchase_order_id, by_location.c.po_ref,
+            by_location.c.item_id, by_location.c.item_code, by_location.c.nupco_code,
+            by_location.c.item_name, by_location.c.item_type, by_location.c.supplier_name,
+            by_location.c.batch, by_location.c.mfg_date, by_location.c.exp_date,
+            by_location.c.sfda_status, by_location.c.stock_issue_status, by_location.c.stock_issue_reason,
         )
         .order_by(
-            by_location.c.po_ref.asc().nullsfirst(),
+            by_location.c.item_name.asc(),
             by_location.c.item_code.asc(),
             by_location.c.batch.asc(),
+            by_location.c.po_ref.asc().nullsfirst(),
+            by_location.c.purchase_order_id.asc().nullsfirst(),
             by_location.c.mfg_date.asc(),
             by_location.c.exp_date.asc(),
+            by_location.c.sfda_status.asc(),
+            by_location.c.stock_issue_status.asc(),
         )
+    )
+
+
+def inventory_stock_report_location_statement(search: str = "", *, sfda_status: str = "", flag_status: str = "", warehouse_id: int | None = None):
+    """Inventory by Location: one exact physical Location row per canonical stock grouping."""
+    by_location = _stock_report_location_subquery(
+        search, sfda_status=sfda_status, flag_status=flag_status, warehouse_id=warehouse_id
+    )
+    return select(*by_location.c).order_by(
+        by_location.c.item_name.asc(),
+        by_location.c.item_code.asc(),
+        by_location.c.batch.asc(),
+        by_location.c.warehouse_code.asc(),
+        by_location.c.rack.asc().nullsfirst(),
+        by_location.c.level.asc().nullsfirst(),
+        by_location.c.location_id.asc(),
+        by_location.c.po_ref.asc().nullsfirst(),
+        by_location.c.purchase_order_id.asc().nullsfirst(),
+        by_location.c.mfg_date.asc(),
+        by_location.c.exp_date.asc(),
+        by_location.c.sfda_status.asc(),
+        by_location.c.stock_issue_status.asc(),
     )
 
 
@@ -295,6 +334,18 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
             InboundReceiptBatch.inventory_receipt_id.is_(None),
         )
     )
+    placement_balances = inventory_location_balance_subquery("pending_line_unallocated_balance")
+    unallocated_current = exists(
+        select(1)
+        .select_from(InboundReceiptBatch)
+        .join(placement_balances, placement_balances.c.receipt_id == InboundReceiptBatch.inventory_receipt_id)
+        .join(Location, Location.id == placement_balances.c.location_id)
+        .where(
+            InboundReceiptBatch.inbound_receipt_line_id == InboundReceiptLine.id,
+            Location.location_kind == LOCATION_KIND_UNALLOCATED,
+            placement_balances.c.remaining_qty > 0,
+        )
+    )
     batch_search = lambda pattern: exists(
         select(1).where(
             InboundReceiptBatch.inbound_receipt_line_id == InboundReceiptLine.id,
@@ -311,7 +362,7 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
         .outerjoin(Shipment, Shipment.id == InboundReceipt.shipment_id)
         .where(
             InboundReceiptLine.good_qty > 0,
-            or_(batch_qty < InboundReceiptLine.good_qty, unallocated_batch),
+            or_(batch_qty < InboundReceiptLine.good_qty, unallocated_batch, unallocated_current),
             or_(InboundReceipt.source_type == "DIRECT", Shipment.status == "RECEIVED_IN_WAREHOUSE"),
         )
         .options(

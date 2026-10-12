@@ -20,6 +20,7 @@ from app.modules.inventory.models import InventoryReceipt, InventoryReceiptLocat
 from app.modules.inventory.services import record_stock_activity
 from app.modules.items.models import Item
 from app.modules.locations.models import Location
+from app.modules.locations.display import location_display_name
 from app.modules.notifications.services import emit_event, emit_permission_event
 from app.modules.procurement.models import (
     APPROVED_CANCELLATION_ACTIONS,
@@ -150,7 +151,7 @@ def _load_and_lock_sources(parsed: list[tuple[int, int]], *, transfer_date: date
             select(InventoryReceiptLocation)
             .where(InventoryReceiptLocation.id.in_(source_ids))
             .options(
-                joinedload(InventoryReceiptLocation.location),
+                joinedload(InventoryReceiptLocation.location).joinedload(Location.warehouse),
                 joinedload(InventoryReceiptLocation.receipt).joinedload(InventoryReceipt.item),
                 joinedload(InventoryReceiptLocation.receipt).joinedload(InventoryReceipt.stock_removal),
                 joinedload(InventoryReceiptLocation.receipt).joinedload(InventoryReceipt.purchase_order),
@@ -180,7 +181,7 @@ def _load_and_lock_sources(parsed: list[tuple[int, int]], *, transfer_date: date
         if not receipt.item.is_active:
             raise TransferOutValidationError(f"Selected Item {receipt.item.item_code} is inactive.")
         if not source.location.is_active:
-            raise TransferOutValidationError(f"Selected Location {source.location.main_location} — {source.location.rack} is no longer active.")
+            raise TransferOutValidationError(f"Selected Location {location_display_name(source.location)} is no longer active.")
         if not allow_expired and receipt.exp_date < validity_date:
             raise TransferOutValidationError(
                 f"Selected stock has expired: {receipt.item.item_code} / Batch {receipt.batch} "
@@ -192,7 +193,7 @@ def _load_and_lock_sources(parsed: list[tuple[int, int]], *, transfer_date: date
             raise TransferOutValidationError("Selected stock source no longer has available quantity.")
         if requested > available:
             raise TransferOutValidationError(
-                f"{source.location.rack} currently has only {available:,} units available "
+                f"{location_display_name(source.location)} currently has only {available:,} units available "
                 f"for {receipt.item.item_code} / Batch {receipt.batch}."
             )
         normalized.append(NormalizedTransferLine(source, requested, available))
@@ -519,7 +520,7 @@ def confirm_transfer_out(
                 "item_name": receipt.item.item_name,
                 "batch": receipt.batch,
                 "location_id": source.location_id,
-                "location": f"{source.location.main_location} — {source.location.rack}",
+                "location": location_display_name(source.location),
                 "quantity": normalized_line.quantity,
                 "destination_type": transfer.destination_type,
                 "destination_name": transfer.destination_name,
@@ -528,7 +529,7 @@ def confirm_transfer_out(
                 "available_after": available_after,
                 "allocations": [{
                     "location_id": source.location_id,
-                    "location": f"{source.location.main_location} — {source.location.rack}",
+                    "location": location_display_name(source.location),
                     "quantity": normalized_line.quantity,
                 }],
             }
@@ -722,14 +723,14 @@ def confirm_transfer_return(
         locations = {
             location.id: location
             for location in db.session.execute(
-                select(Location).where(Location.id.in_(all_location_ids)).order_by(Location.id).with_for_update()
+                select(Location).where(Location.id.in_(all_location_ids)).order_by(Location.id).with_for_update().options(selectinload(Location.warehouse))
             ).scalars()
         }
         if set(locations) != set(all_location_ids):
             raise TransferOutValidationError("One or more return Locations no longer exist.")
         for location in locations.values():
             if not location.is_active:
-                raise TransferOutValidationError(f"Location {location.main_location} — {location.rack} is inactive.")
+                raise TransferOutValidationError(f"Location {location_display_name(location)} is inactive.")
 
         # Revalidate returnable quantities while the original TRO lines are locked.
         returnable_by_inventory: dict[int, int] = {}
@@ -889,7 +890,7 @@ def confirm_transfer_return(
                 "locations": [
                     {
                         "location_id": location_id,
-                        "location": f"{locations[location_id].main_location} — {locations[location_id].rack}",
+                        "location": location_display_name(locations[location_id]),
                         "quantity": qty,
                     }
                     for location_id, qty in group.locations
@@ -918,7 +919,7 @@ def confirm_transfer_return(
                 "item_name": receipt.item.item_name,
                 "batch": receipt.batch,
                 "location_id": location.id,
-                "location": f"{location.main_location} — {location.rack}",
+                "location": location_display_name(location),
                 "quantity": returned_qty,
                 "reason": reason_clean,
                 "available_before": before,

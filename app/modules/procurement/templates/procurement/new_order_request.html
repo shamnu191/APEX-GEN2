@@ -39,9 +39,10 @@
       <div class="po-product-two-panel">
         <section class="po-product-panel po-available-panel">
           <div class="po-product-panel-head"><div><p class="eyebrow">Available Products</p><h3>For Selected Supplier</h3></div></div>
-          <label class="form-field phase2-product-search"><span>Search Products</span><input id="purchaseOrderProductSearch" type="search" autocomplete="off" placeholder="Item Name, Item Code or NUPCO"></label>
+          <label class="form-field phase2-product-search"><span>Search Products</span><div class="lookup-inline"><input id="purchaseOrderProductSearch" type="search" autocomplete="off" placeholder="Item Name, Item Code or NUPCO"><button class="btn btn-secondary btn-small" type="button" id="purchaseOrderProductSearchButton">Search</button></div></label>
           <div class="available-product-list" id="purchaseOrderProductResults"></div>
-          <small class="panel-footnote">Results are queried server-side and limited for performance. Refine Search to find more Products.</small>
+          <div class="po-product-pagination" id="purchaseOrderProductPagination" aria-label="Supplier Items pagination"></div>
+          <small class="panel-footnote" id="purchaseOrderProductPageStatus">Supplier Items are loaded 10 per page. Search runs on Enter or Search.</small>
         </section>
 
         <section class="po-product-panel po-selected-panel">

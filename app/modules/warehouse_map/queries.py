@@ -5,7 +5,7 @@ from sqlalchemy import case, exists, func, or_, select
 from app.modules.inventory.balances import inventory_location_balance_subquery
 from app.modules.inventory.models import InventoryReceipt, InventoryStockRemoval
 from app.modules.items.models import Item
-from app.modules.locations.models import Location
+from app.modules.locations.models import Location, LOCATION_KIND_PHYSICAL
 from app.modules.procurement.models import PurchaseOrder
 
 
@@ -54,6 +54,7 @@ def direct_location_statement(warehouse_id: int):
         .select_from(Location)
         .where(
             Location.is_active.is_(True),
+            Location.location_kind == LOCATION_KIND_PHYSICAL,
             Location.level.is_not(None),
             func.btrim(Location.level) != "",
             func.btrim(Location.rack) != "",
@@ -178,6 +179,7 @@ def stock_search_statement(search_text: str, warehouse_id: int, *, limit: int = 
             ~removed,
             balances.c.remaining_qty > 0,
             Location.is_active.is_(True),
+            Location.location_kind == LOCATION_KIND_PHYSICAL,
             Location.level.is_not(None),
             func.btrim(Location.level) != "",
             func.btrim(Location.rack) != "",
@@ -230,6 +232,7 @@ def warehouse_location_report_stock_statement(warehouse_id: int):
             ~removed,
             balances.c.remaining_qty > 0,
             Location.is_active.is_(True),
+            Location.location_kind == LOCATION_KIND_PHYSICAL,
             Location.level.is_not(None),
             func.btrim(Location.level) != "",
             func.btrim(Location.rack) != "",

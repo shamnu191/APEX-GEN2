@@ -22,12 +22,13 @@ from app.modules.shipments.models import (
 from app.modules.shipments.queries import shipment_by_id_statement, shipment_export_statement, upcoming_shipments_statement
 from app.modules.shipments.services import ShipmentValidationError, progress_shipment_status, update_shipment
 from app.modules.inventory.sfda import sfda_status_label
+from app.modules.procurement.services import po_line_progress
 
 bp = Blueprint("shipments", __name__, url_prefix="/shipments", template_folder="templates")
 
 
 def shipment_workspace_permissions(user) -> ModulePermissions:
-    """Resolve the exact Upcoming Shipments page permission."""
+    """Resolve the exact Shipments page permission."""
     return module_permissions(user, "procurement_upcoming_shipments").normalized()
 
 def shipment_workspace_required(capability: str):
@@ -103,13 +104,39 @@ def _shipment_steps(shipment: Shipment) -> list[dict]:
     ]
 
 
-def _payload(shipment: Shipment, *, can_edit: bool) -> dict:
+def _shipment_line_limits(shipment: Shipment) -> dict[int, dict]:
+    """Edit ceilings from canonical Procurement dispatch quantities.
+
+    This is computed only for one opened Shipment modal, grouped by PO rather
+    than one query per product line. Final save still revalidates under locks.
+    """
+    limits = {}
+    progress_by_line = {}
+    for po_id in sorted({int(row.purchase_order_id) for row in (shipment.lines or [])}):
+        for progress in po_line_progress(po_id):
+            progress_by_line[int(progress["line_id"])] = progress
+    for row in shipment.lines or []:
+        progress = progress_by_line.get(int(row.purchase_order_line_id))
+        if progress is None:
+            continue
+        current = int(row.shipped_qty or 0)
+        other = max(0, int(progress["dispatched"]) - current)
+        limits[int(row.id)] = {
+            "effective_po_qty": int(progress["effective"]),
+            "other_shipped_qty": other,
+            "max_shipped_qty": max(0, int(progress["effective"]) - other),
+        }
+    return limits
+
+
+def _payload(shipment: Shipment, *, can_edit: bool, line_limits: dict[int, dict] | None = None) -> dict:
     """Serialize one Shipment without assuming a single PO or populated legacy header fields."""
     line_rows = list(shipment.lines or [])
     lines = []
     for row in line_rows:
         item = row.item
         po = row.purchase_order
+        limit = (line_limits or {}).get(int(row.id), {})
         lines.append({
             "id": row.id,
             "purchase_order_id": row.purchase_order_id,
@@ -120,6 +147,14 @@ def _payload(shipment: Shipment, *, can_edit: bool) -> dict:
             "item_name": item.item_name if item else "",
             "nupco_code": (item.nupco_code or "") if item else "",
             "shipped_qty": int(row.shipped_qty or 0),
+            "effective_po_qty": int(limit.get("effective_po_qty", 0)),
+            "other_shipped_qty": int(limit.get("other_shipped_qty", 0)),
+            "max_shipped_qty": int(limit.get("max_shipped_qty", row.shipped_qty or 0)),
+            "batches": [{
+                "id": batch.id, "batch_number": batch.batch_number, "qty": int(batch.qty or 0),
+                "mfg_date": batch.mfg_date.isoformat() if batch.mfg_date else "",
+                "exp_date": batch.exp_date.isoformat() if batch.exp_date else "",
+            } for batch in (row.batches or [])],
         })
 
     po_refs = []
@@ -202,6 +237,8 @@ def _payload(shipment: Shipment, *, can_edit: bool) -> dict:
         "created_at": format_business_date(shipment.created_at) if shipment.created_at else "",
         "updated_at": format_business_date(shipment.updated_at) if shipment.updated_at else "",
         "can_edit": bool(can_edit and shipment.status not in {SHIPMENT_CLEARED_PORT, SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_RECEIVED_WAREHOUSE}),
+        "can_edit_eta": bool(can_edit and shipment.status == "IN_TRANSIT"),
+        "can_edit_qty_batches": bool(can_edit and shipment.status in {"DISPATCHED", "IN_TRANSIT", "ARRIVED_AT_PORT"}),
         "status_url": f"/shipments/{shipment.id}/status",
         "activities": [{
             "activity_ref": activity.activity_ref,
@@ -251,7 +288,7 @@ def shipment_details(shipment_id: int):
         abort(404)
     permissions = shipment_workspace_permissions(current_user)
     try:
-        return jsonify(ok=True, shipment=_payload(shipment, can_edit=permissions.edit))
+        return jsonify(ok=True, shipment=_payload(shipment, can_edit=permissions.edit, line_limits=_shipment_line_limits(shipment)))
     except Exception:
         # Keep the full traceback in the ERP server log while still returning JSON
         # so the modal can display a precise server-side failure instead of the
@@ -289,12 +326,13 @@ def update_shipment_route(shipment_id: int):
             bl_number=payload.get("bl_number") if "bl_number" in payload else None,
             container_number=payload.get("container_number") if "container_number" in payload else None,
             edit_reason=payload.get("edit_reason"),
+            line_updates=payload.get("lines") or [],
         )
         shipment = db.session.execute(shipment_by_id_statement(shipment.id)).scalar_one()
         return jsonify(
             ok=True,
             message=f"Shipment {shipment.shipment_ref} updated successfully.",
-            shipment=_payload(shipment, can_edit=True),
+            shipment=_payload(shipment, can_edit=True, line_limits=_shipment_line_limits(shipment)),
         )
     except ShipmentValidationError as exc:
         return jsonify(ok=False, message=str(exc)), 400
@@ -340,7 +378,7 @@ def progress_shipment_status_route(shipment_id: int):
                 persisted_status=persisted_status,
                 activity_ref=activity_ref,
                 shipment_id=shipment.id,
-                shipment=_payload(shipment, can_edit=True),
+                shipment=_payload(shipment, can_edit=True, line_limits=_shipment_line_limits(shipment)),
             )
         except Exception:
             current_app.logger.exception(
@@ -383,8 +421,8 @@ def export_shipments():
             row.expected_arrival_date, row.actual_port_arrival_date or "",
             row.actual_warehouse_arrival_date or "", SHIPMENT_STATUS_LABELS.get(row.status, row.status.replace("_", " ").title()),
         ) for row in rows),
-        report_name="Upcoming Shipments Report",
-        sheet_name="Upcoming Shipments",
+        report_name="Shipments Report",
+        sheet_name="Shipments",
         filters={
             "Search": q or None,
             "Status": SHIPMENT_STATUS_LABELS.get(status_filter, status_filter.replace("_", " ").title()) if status_filter else None,

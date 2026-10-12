@@ -539,6 +539,226 @@ def xlsx_response_bytes(
         raise ExcelExportError("Unable to generate Excel report.") from exc
 
 
+def xlsx_multi_sheet_response_bytes(
+    sheets: Sequence[Mapping[str, object]],
+    *,
+    report_name: str = "ERP Report",
+    filters: Mapping[str, object] | None = None,
+    generated_date: date | None = None,
+    company_title: str = COMPANY_TITLE,
+) -> BinaryIO:
+    """Generate a professional APEX multi-sheet workbook without loading datasets into memory.
+
+    Multi-sheet reports use the same shared APEX report identity, header palette,
+    typography, widths, filters, number/date formats and print conventions as the
+    single-sheet ``xlsx_response_bytes`` helper. Data rows are still streamed to a
+    spooled write-only workbook. Lightweight conditional-formatting rules provide
+    banding/borders without allocating a unique style object for every text cell.
+    """
+
+    from openpyxl.formatting.rule import FormulaRule
+
+    report_date = generated_date or _business_date()
+    wb = Workbook(write_only=True)
+    wb.calculation.calcMode = "auto"
+    wb.calculation.fullCalcOnLoad = True
+    wb.calculation.forceFullCalc = True
+    created = 0
+    output = None
+
+    try:
+        for spec in sheets:
+            headers = [str(value) for value in (spec.get("headers") or [])]
+            if not headers:
+                raise ValueError("Excel sheet requires at least one header.")
+
+            sheet_name = _clean_sheet_name(str(spec.get("name") or f"Sheet {created + 1}"))
+            sheet_report_name = str(spec.get("report_name") or f"{report_name} — {sheet_name}")
+            sheet_filters = spec.get("filters")
+            if sheet_filters is None:
+                sheet_filters = filters
+
+            ws = wb.create_sheet(sheet_name)
+            created += 1
+            ws.sheet_view.showGridLines = False
+            ws.freeze_panes = f"A{DATA_START_ROW}"
+            ws.sheet_properties.pageSetUpPr.fitToPage = True
+            ws.page_setup.orientation = "landscape" if len(headers) >= 7 else "portrait"
+            ws.page_setup.fitToWidth = 1
+            ws.page_setup.fitToHeight = 0
+            ws.page_margins = PageMargins(
+                left=0.35, right=0.35, top=0.55, bottom=0.55, header=0.2, footer=0.25
+            )
+            ws.print_title_rows = f"{TABLE_HEADER_ROW}:{TABLE_HEADER_ROW}"
+            ws.oddHeader.center.text = f"{company_title} | {sheet_report_name}"
+            ws.oddHeader.center.size = 9
+            ws.oddHeader.center.color = MUTED
+            ws.oddFooter.left.text = sheet_report_name
+            ws.oddFooter.right.text = "Page &P of &N"
+            ws.oddFooter.left.size = 8
+            ws.oddFooter.right.size = 8
+            ws.oddFooter.left.color = MUTED
+            ws.oddFooter.right.color = MUTED
+
+            for idx, header in enumerate(headers, start=1):
+                dimension = ws.column_dimensions[_column_letter(idx)]
+                dimension.width = _column_width(header)
+                # Column defaults keep streamed raw cells in the same Aptos/APEX
+                # report family without allocating one Python style object per
+                # ordinary text cell. Explicit header/status/date styles still
+                # override these defaults where needed.
+                dimension.font = FONT_BODY
+                dimension.alignment = ALIGN_RIGHT if _is_quantity_header(header) else ALIGN_LEFT
+                if _is_quantity_header(header):
+                    dimension.number_format = "#,##0"
+                elif _is_date_header(header):
+                    dimension.number_format = "dd mmm yyyy"
+
+            _band_row(
+                ws, len(headers), company_title, fill=FILL_NAVY, font=FONT_TITLE, height=25, row_number=1
+            )
+            _band_row(
+                ws, len(headers), sheet_report_name.upper(), fill=FILL_BLUE_PALE,
+                font=FONT_REPORT, height=22, row_number=2
+            )
+
+            count_formula = f"=MAX(0,COUNTA(A{DATA_START_ROW}:A1048576))"
+            meta = ["" for _ in headers]
+            meta[0] = "Generated Date"
+            if len(headers) > 1:
+                meta[1] = report_date
+            if len(headers) > 2:
+                meta[2] = "Total Records"
+            if len(headers) > 3:
+                meta[3] = count_formula
+
+            meta_row = []
+            for idx, value in enumerate(meta):
+                if idx in {0, 2}:
+                    meta_row.append(_styled_cell(ws, value, font=FONT_META_LABEL, fill=FILL_WHITE, alignment=ALIGN_LEFT, border=Border()))
+                elif idx == 1:
+                    meta_row.append(_styled_cell(ws, value, font=FONT_META_VALUE, fill=FILL_WHITE, alignment=ALIGN_LEFT, border=Border(), number_format="dd mmm yyyy"))
+                elif idx == 3:
+                    meta_row.append(_styled_cell(ws, value, font=FONT_KPI_VALUE, fill=FILL_WHITE, alignment=ALIGN_LEFT, border=Border(), number_format="#,##0"))
+                else:
+                    meta_row.append(_styled_cell(ws, value, font=FONT_META_VALUE, fill=FILL_WHITE, alignment=ALIGN_LEFT, border=Border()))
+            ws.append(meta_row)
+            ws.row_dimensions[3].height = 19
+
+            filter_text = _filter_summary(sheet_filters)
+            filter_row = []
+            for idx in range(len(headers)):
+                if idx == 0:
+                    filter_row.append(_styled_cell(ws, "REPORT FILTERS", font=FONT_META_LABEL, fill=FILL_BLUE_SOFT, alignment=ALIGN_LEFT, border=Border()))
+                elif idx == 1:
+                    filter_row.append(_styled_cell(ws, filter_text, font=FONT_META_VALUE, fill=FILL_BLUE_SOFT, alignment=ALIGN_LEFT_WRAP, border=Border()))
+                else:
+                    filter_row.append(_styled_cell(ws, "", font=FONT_META_VALUE, fill=FILL_BLUE_SOFT, alignment=ALIGN_LEFT, border=Border()))
+            ws.append(filter_row)
+            ws.row_dimensions[4].height = 26 if len(filter_text) > 80 else 20
+
+            kpi_row = []
+            for idx in range(len(headers)):
+                if idx == 0:
+                    kpi_row.append(_styled_cell(ws, "MATCHING RECORDS", font=FONT_KPI_LABEL, fill=FILL_BLUE_PALE, alignment=ALIGN_LEFT, border=Border()))
+                elif idx == 1:
+                    kpi_row.append(_styled_cell(ws, count_formula, font=FONT_KPI_VALUE, fill=FILL_BLUE_PALE, alignment=ALIGN_RIGHT, border=Border(), number_format="#,##0"))
+                else:
+                    kpi_row.append(_styled_cell(ws, "", fill=FILL_BLUE_PALE, border=Border()))
+            ws.append(kpi_row)
+            ws.row_dimensions[5].height = 24
+
+            ws.append([_styled_cell(ws, "", fill=FILL_WHITE, border=Border()) for _ in headers])
+            ws.append([_styled_cell(ws, "", fill=FILL_WHITE, border=Border()) for _ in headers])
+
+            header_row = []
+            for header in headers:
+                alignment = ALIGN_HEADER_RIGHT if _is_quantity_header(header) else ALIGN_HEADER_LEFT
+                header_row.append(_styled_cell(ws, header, font=FONT_HEADER, fill=FILL_NAVY, alignment=alignment, border=HEADER_BORDER))
+            ws.append(header_row)
+            ws.row_dimensions[TABLE_HEADER_ROW].height = 30
+
+            row_count = 0
+            max_data_rows = XLSX_MAX_ROWS - TABLE_HEADER_ROW
+            for raw_row in iter(spec.get("rows") or ()):
+                if row_count >= max_data_rows:
+                    raise ExcelExportError(
+                        f"The requested export exceeds the XLSX worksheet row limit of {XLSX_MAX_ROWS:,} rows. "
+                        "Narrow the filters or use a smaller authorized dataset."
+                    )
+                values = list(raw_row)
+                if len(values) < len(headers):
+                    values += [""] * (len(headers) - len(values))
+                elif len(values) > len(headers):
+                    values = values[: len(headers)]
+
+                rendered = []
+                for header, raw_value in zip(headers, values):
+                    # Body values stay streaming-friendly. Shared column defaults
+                    # carry Aptos typography/alignment/number formats, while a
+                    # small fixed set of worksheet rules below supplies APEX row
+                    # borders/banding. Avoid per-cell style allocation here so
+                    # 100k+/200k row exports retain the existing scale profile.
+                    rendered.append(_normalize_date_value(header, _safe(raw_value)))
+                ws.append(rendered)
+                row_count += 1
+
+            last_data_row = TABLE_HEADER_ROW + row_count
+            filter_end_row = last_data_row if row_count else TABLE_HEADER_ROW
+            last_col = _column_letter(len(headers))
+            ws.auto_filter.ref = f"A{TABLE_HEADER_ROW}:{last_col}{filter_end_row}"
+            ws.print_area = f"A1:{last_col}{filter_end_row}"
+
+            if row_count:
+                data_range = f"A{DATA_START_ROW}:{last_col}{last_data_row}"
+                # One always-on rule provides the restrained cell grid. Alternate
+                # row fill is applied only to non-status columns so semantic
+                # SFDA/Flag status fills remain visible instead of being painted
+                # over by zebra banding.
+                ws.conditional_formatting.add(
+                    data_range, FormulaRule(formula=["TRUE"], border=CELL_BORDER)
+                )
+                non_status_segments = []
+                segment_start = None
+                for col_index, header in enumerate(headers, start=1):
+                    if _is_status_header(header):
+                        if segment_start is not None:
+                            non_status_segments.append((segment_start, col_index - 1))
+                            segment_start = None
+                    elif segment_start is None:
+                        segment_start = col_index
+                if segment_start is not None:
+                    non_status_segments.append((segment_start, len(headers)))
+                for start_col, end_col in non_status_segments:
+                    band_range = (
+                        f"{_column_letter(start_col)}{DATA_START_ROW}:"
+                        f"{_column_letter(end_col)}{last_data_row}"
+                    )
+                    ws.conditional_formatting.add(
+                        band_range, FormulaRule(formula=["MOD(ROW(),2)=0"], fill=FILL_ALT)
+                    )
+
+        if not created:
+            raise ValueError("Excel workbook requires at least one sheet.")
+
+        output = SpooledTemporaryFile(max_size=EXPORT_SPOOL_MEMORY_BYTES, mode="w+b")
+        wb.save(output)
+        output.seek(0)
+        return output
+    except Exception as exc:
+        if output is not None:
+            try:
+                output.close()
+            except Exception:
+                pass
+        _cleanup_write_only_workbook(wb)
+        if isinstance(exc, ExcelExportError):
+            raise
+        if has_app_context():
+            current_app.logger.exception("Multi-sheet Excel report generation failed")
+        raise ExcelExportError("Unable to generate Excel report.") from exc
+
+
 # Upload templates are generated dynamically from the current PostgreSQL master-data snapshot.
 # The workbook remains macro-free; hidden helper sheets and named ranges provide scalable
 # validation lists while the backend revalidates every relationship at upload time.
@@ -593,6 +813,18 @@ def _list_validation(ws, target: str, formula1: str, *, title: str, message: str
 
 def _date_validation(ws, target: str, *, operator: str, formula1: str, title: str, message: str) -> None:
     validation = DataValidation(type="date", operator=operator, formula1=formula1, allow_blank=False)
+    validation.errorTitle = title
+    validation.error = message
+    validation.promptTitle = title
+    validation.prompt = message
+    validation.showErrorMessage = True
+    validation.showInputMessage = True
+    ws.add_data_validation(validation)
+    validation.add(target)
+
+
+def _positive_integer_validation(ws, target: str, *, title: str, message: str) -> None:
+    validation = DataValidation(type="whole", operator="greaterThan", formula1="0", allow_blank=False)
     validation.errorTitle = title
     validation.error = message
     validation.promptTitle = title
@@ -662,7 +894,7 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
     ws.title = "Inventory Upload"
     headers = [
         "Select Item By", "Select Item", "Item Code", "NUPCO Code", "Item Name",
-        "Batch", "QTY", "MFG Date", "EXP Date", "Location", "Location Quantity",
+        "Batch", "MFG Date", "EXP Date", "Location", "Location Qty",
     ]
     _template_header(ws, headers)
 
@@ -697,7 +929,7 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
 
     widths = {
         "A": 18, "B": 30, "C": 20, "D": 20, "E": 38,
-        "F": 20, "G": 16, "H": 16, "I": 16, "J": 32, "K": 18,
+        "F": 20, "G": 16, "H": 16, "I": 32, "J": 18,
     }
     for col, width in widths.items():
         ws.column_dimensions[col].width = width
@@ -712,22 +944,26 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
         title="Select Item", message="Choose a current active Item using the selected identifier mode.",
     )
     _list_validation(
-        ws, f"J2:J{TEMPLATE_INPUT_ROWS + 1}", "=ACTIVE_LOCATIONS",
+        ws, f"I2:I{TEMPLATE_INPUT_ROWS + 1}", "=ACTIVE_LOCATIONS",
         title="Location", message="Select a current active Location from Location Master.",
     )
     _date_validation(
-        ws, f"H2:H{TEMPLATE_INPUT_ROWS + 1}", operator="lessThan", formula1="TODAY()",
+        ws, f"G2:G{TEMPLATE_INPUT_ROWS + 1}", operator="lessThan", formula1="TODAY()",
         title="MFG Date", message="Enter a real Excel date before today. Display format is DD-MM-YYYY.",
     )
     _date_validation(
-        ws, f"I2:I{TEMPLATE_INPUT_ROWS + 1}", operator="greaterThan", formula1="TODAY()",
+        ws, f"H2:H{TEMPLATE_INPUT_ROWS + 1}", operator="greaterThan", formula1="TODAY()",
         title="EXP Date", message="Enter a real Excel future date. Display format is DD-MM-YYYY.",
+    )
+    _positive_integer_validation(
+        ws, f"J2:J{TEMPLATE_INPUT_ROWS + 1}",
+        title="Location Qty", message="Enter a whole number greater than zero.",
     )
 
     last_item_row = max(2, len(item_rows) + 1)
     for row in range(2, TEMPLATE_INPUT_ROWS + 2):
         # User-entry cells.
-        for col in (1, 2, 6, 7, 8, 9, 10, 11):
+        for col in (1, 2, 6, 7, 8, 9, 10):
             ws.cell(row=row, column=col).fill = TEMPLATE_INPUT_FILL
         # Formula-driven canonical identifiers are visually read-only.
         for col in (3, 4, 5):
@@ -738,8 +974,8 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
         ws.cell(row=row, column=3).number_format = "@"
         ws.cell(row=row, column=4).number_format = "@"
         ws.cell(row=row, column=6).number_format = "@"
+        ws.cell(row=row, column=7).number_format = "dd-mm-yyyy"
         ws.cell(row=row, column=8).number_format = "dd-mm-yyyy"
-        ws.cell(row=row, column=9).number_format = "dd-mm-yyyy"
 
         code_formula = (
             f'=IF($B{row}="","",IF($A{row}="Item Code",$B{row},'

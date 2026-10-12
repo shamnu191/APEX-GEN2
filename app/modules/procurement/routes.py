@@ -552,7 +552,7 @@ def _warehouse_receiving_payload(
 def _shipment_steps(shipment: Shipment, activities: list[ShipmentActivity]) -> list[dict]:
     """Canonical four-node Shipment timeline for read-only Procurement views.
 
-    Operational updates are owned by Upcoming Shipments. Procurement detail
+    Operational updates are owned by Shipments. Procurement detail
     views render the same Port/Warehouse node semantics without inventing a
     second status calculation.
     """
@@ -862,17 +862,27 @@ def lookup_supplier_items():
     q = request.args.get("q", "").strip()
     if not supplier_id:
         return jsonify(results=[])
+    supplier = db.session.get(Supplier, int(supplier_id))
+    if supplier is None or not supplier.is_active:
+        return jsonify(results=[], pagination={"page": 1, "pages": 1, "per_page": 10, "total": 0, "has_prev": False, "has_next": False, "page_numbers": [1]})
     stmt = select(Item).where(Item.is_active.is_(True), Item.supplier_id == supplier_id)
     if q:
         pattern = f"%{q}%"
         stmt = stmt.where(or_(Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern), Item.item_name.ilike(pattern)))
-    rows = list(db.session.execute(
-        stmt.options(joinedload(Item.supplier)).order_by(Item.item_name.asc(), Item.item_code.asc()).limit(LOOKUP_LIMIT)
-    ).scalars())
-    return jsonify(results=[{
-        "id": row.id, "item_code": row.item_code, "nupco_code": row.nupco_code,
-        "item_name": row.item_name, "manufacturer": row.supplier.name, "email": row.supplier.email,
-    } for row in rows])
+    page = paginate(
+        stmt.options(joinedload(Item.supplier)).order_by(Item.item_name.asc(), Item.item_code.asc(), Item.id.asc()),
+        request.args.get("page", 1), per_page=10, max_per_page=10,
+    )
+    return jsonify(
+        results=[{
+            "id": row.id, "item_code": row.item_code, "nupco_code": row.nupco_code,
+            "item_name": row.item_name, "manufacturer": row.supplier.name, "email": row.supplier.email,
+        } for row in page.items],
+        pagination={
+            "page": page.page, "pages": page.pages, "per_page": page.per_page, "total": page.total,
+            "has_prev": page.has_prev, "has_next": page.has_next, "page_numbers": page.page_numbers,
+        },
+    )
 
 
 @bp.get("/lookup/items")
@@ -1361,6 +1371,63 @@ def shortfall_orders():
     )
 
 
+@bp.get("/analytics")
+@login_required
+@procurement_view_required
+def procurement_analytics():
+    """Authorized supply pipeline overview, bounded at 10 rows per page."""
+    from app.modules.home.customization import validate_widget_spec
+    from app.modules.home.services import _dashboard_permission_map
+    from app.modules.home.planning_analytics import procurement_pipeline_statement, procurement_payload
+    from app.core.pagination import Page
+    from math import ceil
+
+    perms = _dashboard_permission_map(current_user)
+    raw = {"widget_key": "procurement_pipeline"}
+    raw.update({key: value for key in ("warehouse_id", "supplier_id", "item_type_id", "item_id")
+                if (value := request.args.get(key, "").strip())})
+    try:
+        spec = validate_widget_spec(current_user, raw, 1, perms)
+    except (PermissionError, ValueError):
+        abort(403)
+    stmt = procurement_pipeline_statement(current_user, spec)
+    source = stmt.subquery("procurement_page_source")
+    sorted_stmt = select(source).order_by(source.c.procurement_gap.desc(), source.c.item_name.asc(), source.c.item_id.asc())
+    total = int(db.session.execute(select(func.count()).select_from(source)).scalar_one())
+    pages = max(1, ceil(total / 10))
+    try:
+        page_no = max(1, int(request.args.get("page", 1)))
+    except (ValueError, TypeError):
+        page_no = 1
+    page_no = min(page_no, pages)
+    rows = db.session.execute(sorted_stmt.limit(10).offset((page_no-1)*10)).all()
+    page = Page(items=rows, page=page_no, per_page=10, total=total)
+    summary = procurement_payload(current_user, spec)
+    return render_template("procurement/analytics.html", pipeline_page=page, pipeline_summary=summary,
+                           pipeline_spec=spec)
+
+
+@bp.get("/analytics.xlsx")
+@login_required
+@procurement_view_required
+def procurement_analytics_excel():
+    from app.modules.home.customization import validate_widget_spec
+    from app.modules.home.services import _dashboard_permission_map
+    from app.modules.home.analytics_excel import build_procurement_workbook
+
+    perms = _dashboard_permission_map(current_user)
+    raw = {"widget_key": "procurement_pipeline"}
+    raw.update({key: value for key in ("warehouse_id", "supplier_id", "item_type_id", "item_id")
+                if (value := request.args.get(key, "").strip())})
+    try:
+        spec = validate_widget_spec(current_user, raw, 1, perms)
+    except (PermissionError, ValueError):
+        abort(403)
+    stream, filename = build_procurement_workbook(current_user, spec)
+    return send_file(stream, as_attachment=True, download_name=filename,
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
 @bp.get("/purchase-orders")
 @login_required
 @procurement_view_required
@@ -1622,7 +1689,7 @@ def add_dispatch(po_id: int):
             bl_number=payload.get("bl_number"),
             container_number=payload.get("container_number"),
         )
-        return jsonify(ok=True, message=f"Dispatch {dispatch.dispatch_ref} created; Shipment {shipment.shipment_ref} is now in Upcoming Shipments.")
+        return jsonify(ok=True, message=f"Dispatch {dispatch.dispatch_ref} created; Shipment {shipment.shipment_ref} is now in Shipments.")
     except ProcurementValidationError as exc:
         return jsonify(ok=False, message=str(exc)), 400
 
@@ -1750,7 +1817,7 @@ def edit_dispatch(dispatch_id: int):
         shipment = current_dispatch.shipment
         return jsonify(
             ok=False,
-            message=f"Shipment movement fields ({', '.join(movement_changes)}) can only be edited from Procurement → Upcoming Shipments.",
+            message=f"Shipment movement fields ({', '.join(movement_changes)}) can only be edited from Procurement → Shipments.",
             canonical_url=url_for("shipments.upcoming_shipments", open=shipment.id) if shipment else url_for("shipments.upcoming_shipments"),
         ), 403
     try:
@@ -1934,7 +2001,7 @@ def direct_cancellation(po_id: int):
 @procurement_edit_required
 def update_po_shipment_status(po_id: int, shipment_id: int):
     # Deprecated Phase 4 compatibility endpoint. Shipment movement is deliberately
-    # centralized under Procurement -> Upcoming Shipments; PO/Open Order surfaces
+    # centralized under Procurement -> Shipments; PO/Open Order surfaces
     # are read-only for operational Shipment status.
     shipment = db.session.get(Shipment, shipment_id)
     if shipment is None:
@@ -1949,7 +2016,7 @@ def update_po_shipment_status(po_id: int, shipment_id: int):
         abort(404)
     return jsonify(
         ok=False,
-        message="Shipment operational status can only be updated from Procurement → Upcoming Shipments.",
+        message="Shipment operational status can only be updated from Procurement → Shipments.",
         canonical_url=url_for("shipments.upcoming_shipments", open=shipment_id),
     ), 403
 

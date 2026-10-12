@@ -10,10 +10,12 @@ from app.core.pagination import paginate
 from app.core.security import module_permissions, permission_required
 from app.core.timezone import business_date_bounds, format_business_date, format_business_datetime
 from app.extensions import db
-from app.modules.locations.models import Location
+from app.modules.locations.models import Location, LOCATION_KIND_UNALLOCATED
+from app.modules.locations.display import location_display_name
 from app.modules.warehouses.models import Warehouse
 from app.modules.inventory.sfda import SFDA_CLEARED, SFDA_PENDING, sfda_status_label
-from app.modules.shipments.models import SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_CLEARED_PORT, SHIPMENT_RECEIVED_WAREHOUSE, ShipmentLine, WarehouseReceipt
+from app.modules.inventory.balances import inventory_location_balance_subquery
+from app.modules.shipments.models import SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_CLEARED_PORT, SHIPMENT_RECEIVED_WAREHOUSE, ShipmentLine, ShipmentLineBatch, WarehouseReceipt
 from app.modules.warehouse_receipts.queries import (
     warehouse_receipt_export_statement,
     warehouse_receipt_queue_statement,
@@ -28,9 +30,12 @@ from app.modules.warehouse_receipts.services import (
     WarehouseReceiptValidationError,
     allocate_receipt,
     confirm_warehouse_arrival,
+    correct_shipment_batch_for_warehouse,
+    define_shipment_batches_for_warehouse,
     receive_shipment,
     receive_shipment_batches,
     receive_shipment_lines,
+    receive_shipment_batch_lines,
     receiving_progress_for_line,
     receiving_progress_for_shipment,
 )
@@ -42,15 +47,29 @@ VALID_FILTERS = {"", RECEIVING_AWAITING_ARRIVAL, RECEIVING_AWAITING, RECEIVING_A
 LOOKUP_LIMIT = 20
 
 
-def _receipt_history(receipts, *, can_allocate: bool = False) -> list[dict]:
+
+def _unallocated_qty_by_inventory_receipt(receipts) -> dict[int, int]:
+    inventory_ids=[int(row.inventory_receipt_id) for row in receipts or [] if row.inventory_receipt_id is not None]
+    if not inventory_ids:
+        return {}
+    balances=inventory_location_balance_subquery("warehouse_receipt_unallocated_state")
+    stmt=(select(balances.c.receipt_id,func.coalesce(func.sum(balances.c.remaining_qty),0).label("qty"))
+          .select_from(balances).join(Location,Location.id==balances.c.location_id)
+          .where(balances.c.receipt_id.in_(inventory_ids),Location.location_kind==LOCATION_KIND_UNALLOCATED)
+          .group_by(balances.c.receipt_id))
+    return {int(r.receipt_id):int(r.qty or 0) for r in db.session.execute(stmt)}
+
+def _receipt_history(receipts, *, can_allocate: bool = False, live_unallocated=None) -> list[dict]:
     rows = []
+    unallocated_by_inventory=live_unallocated if live_unallocated is not None else _unallocated_qty_by_inventory_receipt(receipts)
     for row in sorted(receipts or [], key=lambda r: (r.created_at, r.id)):
         damage = row.damage_report
         inv = row.inventory_receipt
-        needs_allocation = bool(row.needs_allocation)
+        pending_placement_qty = int(unallocated_by_inventory.get(int(row.inventory_receipt_id or 0), 0))
+        needs_allocation = bool(int(row.accepted_qty or 0) > 0 and pending_placement_qty > 0)
         shipment_line = row.shipment_line
         history_item = shipment_line.item if shipment_line is not None else row.shipment.item
-        history_shipment_qty = int(shipment_line.shipped_qty) if shipment_line is not None else int(row.shipment.shipped_qty)
+        history_shipment_qty = int(row.shipment_line_batch.qty) if row.shipment_line_batch is not None else (int(shipment_line.shipped_qty) if shipment_line is not None else int(row.shipment.shipped_qty))
         rows.append({
             "id": row.id,
             "receipt_ref": row.receipt_ref,
@@ -66,19 +85,20 @@ def _receipt_history(receipts, *, can_allocate: bool = False) -> list[dict]:
             "damage_ref": damage.damage_ref if damage else None,
             "shortage_ref": row.shortage_report.shortage_ref if row.shortage_report else None,
             "damage_remarks": damage.remarks if damage else None,
+            "shipment_line_batch_id": row.shipment_line_batch_id,
             "batch": row.batch,
             "mfg_date": row.mfg_date.isoformat() if row.mfg_date else None,
             "exp_date": row.exp_date.isoformat() if row.exp_date else None,
-            "allocation_status": row.allocation_status,
-            "allocation_status_label": RECEIVING_STATUS_LABELS[row.allocation_status],
+            "allocation_status": RECEIVING_AWAITING_ALLOCATION if needs_allocation else RECEIVING_ALLOCATED,
+            "allocation_status_label": RECEIVING_STATUS_LABELS[RECEIVING_AWAITING_ALLOCATION if needs_allocation else RECEIVING_ALLOCATED],
             "needs_allocation": needs_allocation,
-            "allocated_qty": int(row.accepted_qty) if inv else 0,
-            "remaining_allocation_qty": int(row.accepted_qty) if needs_allocation else 0,
+            "allocated_qty": max(0, int(row.accepted_qty or 0) - pending_placement_qty),
+            "remaining_allocation_qty": pending_placement_qty,
             "allocate_url": f"/warehouse-receipts/receipts/{row.id}/allocate" if can_allocate and needs_allocation else None,
             "locations": [
                 {
                     "location_id": allocation.location_id,
-                    "label": (f"{allocation.location.main_location} — {allocation.location.rack}" if allocation.location.rack else allocation.location.main_location),
+                    "label": location_display_name(allocation.location),
                     "quantity": int(allocation.quantity),
                 }
                 for allocation in (inv.allocations if inv else [])
@@ -86,7 +106,7 @@ def _receipt_history(receipts, *, can_allocate: bool = False) -> list[dict]:
             ],
             "received_by": row.actor.username if row.actor else "System / former user",
             "received_at": format_business_date(row.created_at),
-            "allocated_at": format_business_date(inv.created_at) if inv else None,
+            "allocated_at": format_business_date(inv.updated_at) if inv and not needs_allocation else None,
             "sfda_status": row.sfda_status,
             "sfda_status_label": sfda_status_label(row.sfda_status),
         })
@@ -106,8 +126,9 @@ def _warehouse_timeline(shipment) -> list[dict]:
 
 def _shipment_payload(shipment, *, can_receive: bool) -> dict:
     """One physical Shipment with all exact source lines on one receipt screen."""
-    progress = receiving_progress_for_shipment(shipment)
     all_receipts = list(shipment.warehouse_receipts or [])
+    live_unallocated = _unallocated_qty_by_inventory_receipt(all_receipts)
+    progress = receiving_progress_for_shipment(shipment, live_unallocated=live_unallocated)
     ship_lines = list(shipment.lines or [])
 
     po_refs: list[str] = []
@@ -117,7 +138,7 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
         if po_ref != "—" and po_ref not in po_refs:
             po_refs.append(po_ref)
         receipts = [row for row in all_receipts if row.shipment_line_id == line.id]
-        lp = receiving_progress_for_line(line, receipts)
+        lp = receiving_progress_for_line(line, receipts, live_unallocated=live_unallocated)
         line_rows.append({
             "id": line.id,
             "purchase_order_id": line.purchase_order_id,
@@ -136,7 +157,19 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
             "receiving_status": lp.status,
             "receiving_status_label": lp.status_label,
             "can_receive": bool(can_receive and shipment.status == SHIPMENT_ARRIVED_WAREHOUSE and lp.remaining_qty > 0),
-            "receipts": _receipt_history(receipts, can_allocate=False),
+            "batches": [
+                {
+                    "id": batch.id,
+                    "batch_number": batch.batch_number,
+                    "mfg_date": batch.mfg_date.isoformat() if batch.mfg_date else "",
+                    "exp_date": batch.exp_date.isoformat() if batch.exp_date else "",
+                    "qty": int(batch.qty or 0),
+                    "received": any(int(r.shipment_line_batch_id or 0) == int(batch.id) for r in receipts),
+                }
+                for batch in (line.batches or [])
+            ],
+            "batch_add_url": f"/warehouse-receipts/{shipment.id}/lines/{line.id}/batches",
+            "receipts": _receipt_history(receipts, can_allocate=False, live_unallocated=live_unallocated),
         })
 
     # Compatibility for historical single-line Shipments created before
@@ -166,11 +199,8 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
             "receipts": _receipt_history(all_receipts, can_allocate=False),
         }]
 
-    pending_allocation = sum(
-        int(row.accepted_qty or 0)
-        for row in all_receipts
-        if row.needs_allocation
-    )
+    unallocated_by_inventory=_unallocated_qty_by_inventory_receipt(all_receipts)
+    pending_allocation=sum(int(unallocated_by_inventory.get(int(row.inventory_receipt_id or 0),0)) for row in all_receipts)
     receiving_label = (
         "Awaiting Warehouse Arrival" if shipment.status == SHIPMENT_CLEARED_PORT
         else "Awaiting Receipt" if progress.remaining_qty > 0
@@ -240,6 +270,10 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
         "receive_url": f"/warehouse-receipts/{shipment.id}/receive",
         "details_url": f"/warehouse-receipts/{shipment.id}/details",
         "receipts": _receipt_history(all_receipts, can_allocate=False),
+        "warehouses": [
+            {"id": int(row.id), "code": row.warehouse_code, "name": row.warehouse_name}
+            for row in db.session.execute(select(Warehouse).where(Warehouse.is_active.is_(True)).order_by(Warehouse.warehouse_code.asc(),Warehouse.id.asc())).scalars()
+        ],
     }
 
 
@@ -348,6 +382,43 @@ def receipt_details(shipment_id: int):
     return jsonify({"ok": True, "shipment": _shipment_payload(shipment, can_receive=permissions.edit)})
 
 
+@bp.post("/<int:shipment_id>/lines/<int:line_id>/batches")
+@login_required
+@warehouse_receive_required
+def add_warehouse_shipment_batches(shipment_id: int, line_id: int):
+    data = request.get_json(silent=True) or {}
+    rows = data.get("batches")
+    if not isinstance(rows, list):
+        return jsonify({"ok": False, "message": "Batch rows are required."}), 400
+    try:
+        define_shipment_batches_for_warehouse(
+            shipment_id=shipment_id, shipment_line_id=line_id, actor_id=current_user.id, batches=rows
+        )
+    except WarehouseReceiptValidationError as exc:
+        return jsonify({"ok": False, "message": str(exc)}), 400
+    shipment = db.session.execute(warehouse_shipment_by_id_statement(shipment_id)).scalar_one()
+    permissions = module_permissions(current_user, "warehouse_receipt")
+    return jsonify({"ok": True, "message": "Batch Details saved.", "shipment": _shipment_payload(shipment, can_receive=permissions.edit)})
+
+
+@bp.post("/<int:shipment_id>/batches/<int:batch_id>/correct")
+@login_required
+@warehouse_receive_required
+def correct_warehouse_shipment_batch(shipment_id: int, batch_id: int):
+    data = request.get_json(silent=True) or {}
+    try:
+        correct_shipment_batch_for_warehouse(
+            shipment_id=shipment_id, batch_id=batch_id, actor_id=current_user.id,
+            batch_number=data.get("batch_number"), mfg_date=data.get("mfg_date"), exp_date=data.get("exp_date"),
+            reason=data.get("reason"),
+        )
+    except WarehouseReceiptValidationError as exc:
+        return jsonify({"ok": False, "message": str(exc)}), 400
+    shipment = db.session.execute(warehouse_shipment_by_id_statement(shipment_id)).scalar_one()
+    permissions = module_permissions(current_user, "warehouse_receipt")
+    return jsonify({"ok": True, "message": "Batch correction saved.", "shipment": _shipment_payload(shipment, can_receive=permissions.edit)})
+
+
 @bp.post("/<int:shipment_id>/receive")
 @login_required
 @warehouse_receive_required
@@ -357,11 +428,12 @@ def confirm_receipt(shipment_id: int):
     if not isinstance(lines, list):
         return jsonify({"ok": False, "message": "Shipment receipt lines are required."}), 400
     try:
-        receipts, damage_reports, progress, inbound = receive_shipment_lines(
+        receipts, damage_reports, progress, inbound = receive_shipment_batch_lines(
             shipment_id=shipment_id,
             actor_id=current_user.id,
             lines=lines,
             sfda_status=data.get("sfda_status"),
+            warehouse_id=data.get("warehouse_id"),
         )
     except WarehouseReceiptValidationError as exc:
         return jsonify({"ok": False, "message": str(exc)}), 400
@@ -374,8 +446,8 @@ def confirm_receipt(shipment_id: int):
     total_damage = sum(int(row.damage_qty) for row in receipts)
     total_missing = sum(int(row.missing_qty or 0) for row in receipts)
     parts = [
-        f"Shipment {shipment.shipment_ref} receipt confirmed across {len(receipts)} line(s).",
-        f"{total_good:,} good units are pending Batch and Location allocation." if total_good else "No usable quantity requires allocation.",
+        f"Shipment {shipment.shipment_ref} receipt confirmed across {len(receipts)} Batch line(s).",
+        f"{total_good:,} good units entered Inventory immediately at the selected Warehouse Unallocated position and are pending physical placement." if total_good else "No usable quantity requires placement.",
     ]
     if total_damage:
         parts.append(f"{total_damage:,} damaged units were recorded in {len(damage_reports)} Damage Report(s).")

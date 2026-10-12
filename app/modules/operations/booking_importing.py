@@ -18,6 +18,7 @@ from app.core.timezone import utcnow
 from app.extensions import db
 from app.modules.operations.booking_quantities import OperationsQuantityError, apply_booking, canonical_quantities
 from app.modules.operations.models import OperationsBooking, OperationsBookingHeader, OperationsOrder, OperationsOrderLine
+from app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
 from app.modules.items.models import Item
 
 MAX_BOOKING_UPLOAD_BYTES = 8 * 1024 * 1024
@@ -229,6 +230,7 @@ def validate_booking_workbook(file_bytes: bytes) -> BookingImportValidation:
 
     keys = {(row["po_number"], row["line_number"]) for row in raw_rows if row["po_number"] and row["line_number"]}
     operations = _load_operations_for_keys(keys)
+    tracking_map = tracking_quantity_snapshots_by_line_ids(op.id for op in operations.values())
     cumulative: dict[int, int] = defaultdict(int)
     valid_rows: list[dict] = []
     for row in raw_rows:
@@ -246,10 +248,11 @@ def validate_booking_workbook(file_bytes: bytes) -> BookingImportValidation:
             errors.append(RowError(row["excel_row"], "Area", row["area"], "Area does not match the Operations line.")); continue
         if str(op.type or "").strip().casefold() != row["type"].strip().casefold():
             errors.append(RowError(row["excel_row"], "Type", row["type"], "Type does not match the Operations line.")); continue
-        snap = canonical_quantities(op)
+        tracking = tracking_map.get(int(op.id))
+        available = int(tracking.remaining_qty if tracking is not None else 0)
         cumulative[int(op.id)] += int(row["booked_qty"])
-        if cumulative[int(op.id)] > snap.remaining:
-            errors.append(RowError(row["excel_row"], "Booked Qty", str(row["booked_qty"]), f"Cumulative workbook booking exceeds current available qty ({snap.remaining:,}).")); continue
+        if cumulative[int(op.id)] > available:
+            errors.append(RowError(row["excel_row"], "Booked Qty", str(row["booked_qty"]), f"Cumulative workbook booking exceeds current Available to Book Qty ({available:,}).")); continue
         row["operations_entry_id"] = int(op.id)
         row["item_id"] = int(op.item_id)
         valid_rows.append(row)
@@ -285,17 +288,21 @@ def import_booking_rows(rows: list[dict], *, actor_id: int, filename: str) -> di
     requested_by_entry: dict[int, int] = defaultdict(int)
     for row in rows:
         requested_by_entry[int(row["operations_entry_id"])] += int(row["booked_qty"])
+    tracking_map = tracking_quantity_snapshots_by_line_ids(entry_ids)
+    pre_remaining_by_id = {entry_id: int(snapshot.remaining_qty) for entry_id, snapshot in tracking_map.items()}
     for entry_id, requested in requested_by_entry.items():
         line = by_id[entry_id]
         if not line.is_active or line.item_id is None:
             raise BookingImportError("One or more Operations lines are no longer bookable.")
-        snap = canonical_quantities(line)
-        if requested > snap.remaining:
-            raise BookingImportError(f"Operations ID {entry_id} now has only {snap.remaining:,} qty available to book.")
+        tracking = tracking_map.get(entry_id)
+        available = int(tracking.remaining_qty if tracking is not None else 0)
+        if requested > available:
+            raise BookingImportError(f"Operations ID {entry_id} now has only {available:,} qty available to book.")
 
     refs = reserve_references("BK", len(rows), date_format="%y%m%d")
     now = utcnow()
     bookings = []
+    booked_so_far_by_id: dict[int, int] = defaultdict(int)
     for ref, row in zip(refs, rows):
         line = by_id[int(row["operations_entry_id"])]
         preserved_update = line.updated_at
@@ -313,6 +320,7 @@ def import_booking_rows(rows: list[dict], *, actor_id: int, filename: str) -> di
             updated_at=now,
         )
         db.session.add(header); db.session.flush()
+        booked_so_far_by_id[int(line.id)] += int(row["booked_qty"])
         booking = OperationsBooking(
             booking_ref=ref,
             booking_header_id=header.id,
@@ -340,7 +348,7 @@ def import_booking_rows(rows: list[dict], *, actor_id: int, filename: str) -> di
                 "operations_id": int(line.id), "po_number": line.order.external_po_number,
                 "line_number": line.line_number, "item_id": int(line.item_id),
                 "booked_qty": int(booking.booked_qty), "delivery_date": booking.delivery_date.isoformat() if booking.delivery_date else None, "remarks": booking.remarks,
-                "remaining_after": snap.remaining, "import_file": filename,
+                "remaining_after": int(pre_remaining_by_id[int(line.id)] - booked_so_far_by_id[int(line.id)]), "import_file": filename,
             },
             actor_id=actor_id,
         )

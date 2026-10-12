@@ -30,17 +30,15 @@ def _whole(value) -> int:
 def canonical_remaining_expression():
     """PostgreSQL expression matching :func:`canonical_quantities` Remaining.
 
-    Persisted ``remaining`` is a synchronized cache for reporting/performance,
-    not an independent source of truth. Eligibility/search must use this
-    expression so older/imported rows with stale Remaining cannot disappear
-    from ASN while still appearing in Order Tracking.
+    Persisted ``remaining`` is a legacy synchronized workflow cache, not the
+    authoritative Order Tracking source. Delivered is intentionally not
+    subtracted; ACTIVE Invoice Qty is supplied by the normalized tracking layer.
     """
     return func.greatest(
         0,
         func.coalesce(OperationsOrderLine.quantity, 0)
         - func.coalesce(OperationsOrderLine.on_hold, 0)
-        - func.coalesce(OperationsOrderLine.booked, 0)
-        - func.coalesce(OperationsOrderLine.delivered, 0),
+        - func.coalesce(OperationsOrderLine.booked, 0),
     )
 
 def canonical_quantities(line: OperationsOrderLine) -> OperationsQuantitySnapshot:
@@ -48,7 +46,10 @@ def canonical_quantities(line: OperationsOrderLine) -> OperationsQuantitySnapsho
     on_hold = _whole(line.on_hold)
     booked = _whole(line.booked)
     delivered = _whole(line.delivered)
-    remaining = quantity - on_hold - booked - delivered
+    # Legacy synchronized workflow balance deliberately excludes Delivered.
+    # The authoritative Order Tracking Remaining also subtracts ACTIVE Invoice
+    # Qty through the normalized tracking aggregate service.
+    remaining = quantity - on_hold - booked
     return OperationsQuantitySnapshot(
         quantity=quantity,
         on_hold=on_hold,
@@ -60,9 +61,9 @@ def canonical_quantities(line: OperationsOrderLine) -> OperationsQuantitySnapsho
 
 def sync_operations_quantities(line: OperationsOrderLine, *, validate: bool = True) -> OperationsQuantitySnapshot:
     snap = canonical_quantities(line)
-    if validate and (snap.on_hold + snap.booked + snap.delivered) > snap.quantity:
+    if validate and (snap.on_hold + snap.booked) > snap.quantity:
         raise OperationsQuantityError(
-            "Operations quantities exceed the ordered Quantity. Reduce booked/delivered/hold quantities before lowering the order Quantity."
+            "Active Booked + On Hold quantities exceed the ordered Quantity. Reduce active bookings/holds before lowering the order Quantity."
         )
     line.on_hold = snap.on_hold
     line.booked = snap.booked
@@ -77,7 +78,7 @@ def apply_booking(line: OperationsOrderLine, qty: int) -> OperationsQuantitySnap
         raise OperationsQuantityError("Book Qty must be greater than zero.")
     snap = canonical_quantities(line)
     if qty > snap.remaining:
-        raise OperationsQuantityError(f"Booked Qty cannot exceed the current Remaining Qty of {snap.remaining:,}.")
+        raise OperationsQuantityError(f"Booked Qty cannot exceed the current Available to Book Qty of {snap.remaining:,}.")
     line.booked = snap.booked + qty
     return sync_operations_quantities(line)
 

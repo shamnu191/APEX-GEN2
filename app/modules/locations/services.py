@@ -14,7 +14,8 @@ from app.core.change_control import ChangeReasonError, normalize_reason
 from app.core.references import next_serial_reference, reserve_serial_references
 from app.core.timezone import utcnow
 from app.extensions import db
-from app.modules.locations.models import Location
+from app.modules.locations.models import Location, LOCATION_KIND_PHYSICAL, LOCATION_KIND_UNALLOCATED
+from app.modules.locations.display import format_location_display
 from app.modules.warehouses.models import Warehouse
 
 REQUIRED_HEADERS = ["Warehouse", "Rack", "Level"]
@@ -99,13 +100,11 @@ def normalize_location_values(*, warehouse: Warehouse, rack, level) -> dict[str,
 
 
 def _display_parts(warehouse_code: str, rack: str | None, level: str | None) -> str:
-    if rack and level: return f"{warehouse_code} — {rack} — {level}"
-    if rack: return f"{warehouse_code} — {rack}"
-    return warehouse_code
+    return format_location_display(warehouse_code, rack, level)
 
 
 def _assert_unique_location(warehouse: Warehouse, rack: str | None, level: str | None, *, exclude_location_id: int | None = None) -> None:
-    stmt = select(Location.id).where(Location.warehouse_id == warehouse.id)
+    stmt = select(Location.id).where(Location.warehouse_id == warehouse.id, Location.location_kind == LOCATION_KIND_PHYSICAL)
     if warehouse.is_rack_based:
         stmt = stmt.where(func.upper(func.btrim(Location.rack)) == rack, func.upper(func.btrim(Location.level)) == level)
     else:
@@ -132,12 +131,43 @@ def _location_display(location: Location) -> str:
     return _display_parts(location.warehouse_code, location.rack, location.level)
 
 
+
+def ensure_unallocated_location(*, warehouse_id: int, actor_id: int | None = None, lock: bool = False) -> Location:
+    """Return the single protected non-physical stock position for a Warehouse.
+
+    Migration 0079 seeds existing Warehouses. This helper also covers Warehouses
+    created later, while preserving Location BIGINT identity as the canonical
+    Inventory stock-position relationship.
+    """
+    warehouse = _warehouse_by_id(warehouse_id, active_required=True)
+    stmt = select(Location).where(
+        Location.warehouse_id == warehouse.id,
+        Location.location_kind == LOCATION_KIND_UNALLOCATED,
+    )
+    if lock:
+        stmt = stmt.with_for_update()
+    existing = db.session.execute(stmt.limit(1)).scalar_one_or_none()
+    if existing is not None:
+        return existing
+    row = Location(
+        location_ref=next_serial_reference("LOC", pad=6),
+        warehouse_id=warehouse.id,
+        main_location=warehouse.warehouse_code,
+        rack=None, level=None,
+        location_kind=LOCATION_KIND_UNALLOCATED,
+        is_system=True, is_active=True,
+        created_by=actor_id, updated_by=actor_id,
+    )
+    db.session.add(row)
+    db.session.flush()
+    return row
+
 def create_location(*, actor_id: int | None, warehouse_id, rack=None, level=None) -> Location:
     warehouse = _warehouse_by_id(warehouse_id)
     values = normalize_location_values(warehouse=warehouse, rack=rack, level=level)
     try:
         _assert_unique_location(warehouse, values["rack"], values["level"])
-        location = Location(location_ref=next_serial_reference("LOC", pad=6), created_by=actor_id, updated_by=actor_id, **values)
+        location = Location(location_ref=next_serial_reference("LOC", pad=6), created_by=actor_id, updated_by=actor_id, location_kind=LOCATION_KIND_PHYSICAL, is_system=False, **values)
         db.session.add(location); db.session.flush()
         add_audit_event(module="locations", action="location_created", summary=f"Location {location.location_ref} ({_location_display(location)}) was created.", entity_type="location", entity_id=location.id, reference=location.location_ref, metadata={"warehouse_id": location.warehouse_id, "warehouse_code": warehouse.warehouse_code, "rack": location.rack, "level": location.level}, actor_id=actor_id)
         db.session.commit(); return location
@@ -148,6 +178,8 @@ def create_location(*, actor_id: int | None, warehouse_id, rack=None, level=None
 
 
 def update_location(location: Location, *, actor_id: int | None, warehouse_id, rack=None, level=None, edit_reason=None, is_active: bool | None = None) -> Location:
+    if location.is_system or location.location_kind == LOCATION_KIND_UNALLOCATED:
+        raise LocationValidationError("System Unallocated Locations are managed by APEX and cannot be edited.")
     warehouse = _warehouse_by_id(warehouse_id)
     values = normalize_location_values(warehouse=warehouse, rack=rack, level=level)
     desired_active = bool(location.is_active) if is_active is None else bool(is_active)
@@ -174,6 +206,8 @@ def update_location(location: Location, *, actor_id: int | None, warehouse_id, r
 
 
 def remove_location(location: Location, *, actor_id: int | None, removal_reason) -> Location:
+    if location.is_system or location.location_kind == LOCATION_KIND_UNALLOCATED:
+        raise LocationValidationError("System Unallocated Locations cannot be removed.")
     if not location.is_active: raise LocationValidationError("Location is already inactive.")
     try:
         try: reason = normalize_reason(removal_reason, label="Reason for Removal")
@@ -247,7 +281,7 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None) -> list[Loc
     refs=reserve_serial_references("LOC",len(prepared),pad=6); created=[]
     try:
         for (wh,values),ref in zip(prepared,refs,strict=True):
-            location=Location(location_ref=ref,created_by=actor_id,updated_by=actor_id,**values); db.session.add(location); db.session.flush()
+            location=Location(location_ref=ref,created_by=actor_id,updated_by=actor_id,location_kind=LOCATION_KIND_PHYSICAL,is_system=False,**values); db.session.add(location); db.session.flush()
             add_audit_event(module="locations",action="location_imported",summary=f"Location {location.location_ref} ({_location_display(location)}) was imported from Excel.",entity_type="location",entity_id=location.id,reference=location.location_ref,metadata={"warehouse_id":wh.id,"warehouse_code":wh.warehouse_code,"rack":location.rack,"level":location.level},actor_id=actor_id); created.append(location)
         add_audit_event(module="locations",action="location_import_batch",summary=f"Excel Location import completed with {len(created)} valid row(s).",entity_type="location_import",metadata={"imported_count":len(created)},actor_id=actor_id)
         db.session.commit(); return created

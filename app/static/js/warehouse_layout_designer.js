@@ -19,6 +19,10 @@
   const els = {
     floorWidth: document.getElementById('designerFloorWidth'),
     floorDepth: document.getElementById('designerFloorDepth'),
+    floorSizeRow: document.getElementById('designerFloorSizeRow'),
+    floorLengthQuick: document.getElementById('designerFloorLengthQuick'),
+    floorWidthQuick: document.getElementById('designerFloorWidthQuick'),
+    applyFloorSize: document.getElementById('designerApplyFloorSize'),
     snap: document.getElementById('designerSnap'),
     grid: document.getElementById('designerGridSize'),
     top: document.getElementById('designerTopView'),
@@ -81,6 +85,7 @@
 
   const selectedKeys = new Set();
   let primaryKey = null;
+  let floorSelected = false;
   let interaction = null;
   let pendingExitUrl = null;
 
@@ -315,6 +320,7 @@
     gridHelper.userData.designerObject = true;
     scene.add(gridHelper);
     for (const obj of state.objects) if (obj.active !== false) createObjectMesh(obj, m);
+    addInvalidFloorVisuals();
     refreshSelectionVisuals();
     updateObjectCount();
   }
@@ -394,6 +400,7 @@
   function markRackDesignerOverride(obj) { if (obj?.type === 'RACK') obj.settings = {...(obj.settings || {}), designer_geometry_override: true}; }
 
   function setSelection(keys, primary = null) {
+    floorSelected = false;
     selectedKeys.clear();
     (keys || []).forEach(key => { if (activeObject(key)) selectedKeys.add(key); });
     primaryKey = primary && selectedKeys.has(primary) ? primary : (selectedKeys.values().next().value || null);
@@ -403,10 +410,12 @@
   function clearSelection(updateUi = true) {
     selectedKeys.clear();
     primaryKey = null;
+    floorSelected = false;
     clearSelectionVisuals();
     if (updateUi) syncSelectionUi();
   }
   function toggleRackSelection(key) {
+    floorSelected = false;
     const obj = activeObject(key);
     if (!obj || obj.type !== 'RACK') { setSelection(key ? [key] : [], key); return; }
     if (selectedKeys.has(key)) selectedKeys.delete(key); else selectedKeys.add(key);
@@ -415,9 +424,48 @@
     syncSelectionUi();
   }
 
+  function objectFootprint(obj) {
+    const angle = THREE.MathUtils.degToRad(Number(obj.rotation_y || 0));
+    const width = Math.max(.01, Number(obj.width || 0));
+    const depth = Math.max(.01, Number(obj.depth || 0));
+    const halfX = (Math.abs(Math.cos(angle)) * width + Math.abs(Math.sin(angle)) * depth) / 2;
+    const halfZ = (Math.abs(Math.sin(angle)) * width + Math.abs(Math.cos(angle)) * depth) / 2;
+    return {minX:Number(obj.x || 0)-halfX, maxX:Number(obj.x || 0)+halfX, minZ:Number(obj.z || 0)-halfZ, maxZ:Number(obj.z || 0)+halfZ};
+  }
+  function objectInsideFloor(obj, tolerance = .35) {
+    if (!state || !obj || obj.active === false) return true;
+    const box = objectFootprint(obj), halfW = Number(state.floor_width || 40) / 2, halfD = Number(state.floor_depth || 70) / 2;
+    return box.minX >= -halfW - tolerance && box.maxX <= halfW + tolerance && box.minZ >= -halfD - tolerance && box.maxZ <= halfD + tolerance;
+  }
+  function outsideFloorObjects() { return (state?.objects || []).filter(obj => obj.active !== false && !objectInsideFloor(obj)); }
+  function addInvalidFloorVisuals() {
+    outsideFloorObjects().forEach(obj => {
+      const mesh = meshByKey.get(obj.key); if (!mesh) return;
+      const helper = new THREE.BoxHelper(mesh, 0xdc2626);
+      helper.userData = {designerObject:true, designerInvalid:true};
+      scene.add(helper);
+    });
+  }
+  function addFloorResizeHandles() {
+    if (!floorSelected || !state || editMode !== 'top') return;
+    const halfW = Number(state.floor_width || 40) / 2, halfD = Number(state.floor_depth || 70) / 2;
+    const box = new THREE.Box3(new THREE.Vector3(-halfW, -.02, -halfD), new THREE.Vector3(halfW, .08, halfD));
+    groupHelper = new THREE.Box3Helper(box, 0x2448c8); groupHelper.userData.designerUi = true; scene.add(groupHelper);
+    const defs = [
+      [-halfW,0,['left']], [halfW,0,['right']], [0,-halfD,['front']], [0,halfD,['back']],
+      [-halfW,-halfD,['left','front']], [halfW,-halfD,['right','front']], [-halfW,halfD,['left','back']], [halfW,halfD,['right','back']],
+    ];
+    defs.forEach(([x,z,edges]) => createHandle(new THREE.Vector3(x,.24,z), {handleType:'resize-floor', edges}));
+  }
+  function selectFloor() {
+    selectedKeys.clear(); primaryKey = null; floorSelected = true;
+    refreshSelectionVisuals(); syncSelectionUi();
+  }
+
   function refreshSelectionVisuals() {
     if (!scene || !THREE) return;
     clearSelectionVisuals();
+    if (floorSelected) { addFloorResizeHandles(); return; }
     const selected = selectedObjects();
     selected.forEach(obj => {
       const mesh = meshByKey.get(obj.key);
@@ -538,6 +586,39 @@
     renderer.domElement.classList.add('is-dragging');
   }
 
+  function beginFloorResize(event, handle) {
+    const p = groundHit(event); if (!p || !state) return;
+    pushUndo();
+    interaction = {
+      kind:'resize-floor', edges:[...(handle.userData.edges || [])], startPoint:p.clone(),
+      baseWidth:Number(state.floor_width || 40), baseDepth:Number(state.floor_depth || 70), moved:false,
+      before:undoStack[undoStack.length - 1],
+    };
+    renderer.domElement.classList.add('is-dragging');
+  }
+  function updateFloorLive() {
+    if (!floorMesh || !state) return;
+    const width = Number(state.floor_width || 40), depth = Number(state.floor_depth || 70);
+    const geometry = floorMesh.geometry?.parameters || {};
+    const baseWidth = Number(geometry.width || width), baseDepth = Number(geometry.height || depth);
+    floorMesh.scale.x = width / Math.max(.001, baseWidth);
+    floorMesh.scale.y = depth / Math.max(.001, baseDepth);
+    if (gridHelper) {
+      const span = Math.max(width, depth);
+      gridHelper.scale.set(width / span, 1, depth / span);
+    }
+    if (floorSelected) {
+      const halfW=width/2, halfD=depth/2;
+      const coords=[[-halfW,0],[halfW,0],[0,-halfD],[0,halfD],[-halfW,-halfD],[halfW,-halfD],[-halfW,halfD],[halfW,halfD]];
+      handlePickables.forEach((handle,index)=>{if(handle.userData.handleType==='resize-floor'&&coords[index]){handle.position.x=coords[index][0];handle.position.z=coords[index][1];}});
+      if (groupHelper?.box) groupHelper.box.set(new THREE.Vector3(-halfW,-.02,-halfD),new THREE.Vector3(halfW,.08,halfD));
+    }
+    if (els.floorWidth) els.floorWidth.value=width.toFixed(1);
+    if (els.floorDepth) els.floorDepth.value=depth.toFixed(1);
+    if (els.floorLengthQuick) els.floorLengthQuick.value=width.toFixed(1);
+    if (els.floorWidthQuick) els.floorWidthQuick.value=depth.toFixed(1);
+  }
+
   function beginMarquee(event) {
     const r = renderer.domElement.getBoundingClientRect();
     const x = event.clientX - r.left, y = event.clientY - r.top;
@@ -551,6 +632,7 @@
     const handle = hitHandle(event);
     if (handle) {
       if (handle.userData.handleType === 'resize-group') beginGroupResize(event);
+      else if (handle.userData.handleType === 'resize-floor') beginFloorResize(event, handle);
       else beginSingleResize(event, handle);
       return;
     }
@@ -573,7 +655,15 @@
       return;
     }
     const p = groundHit(event); if (!p) return;
-    if (interaction.kind === 'move') {
+    if (interaction.kind === 'resize-floor') {
+      const edges = interaction.edges || [];
+      let nextWidth = interaction.baseWidth, nextDepth = interaction.baseDepth;
+      if (edges.includes('left') || edges.includes('right')) nextWidth = Math.max(8, Math.min(500, snapNumber(Math.abs(p.x) * 2, event)));
+      if (edges.includes('front') || edges.includes('back')) nextDepth = Math.max(8, Math.min(800, snapNumber(Math.abs(p.z) * 2, event)));
+      state.floor_width = nextWidth; state.floor_depth = nextDepth;
+      interaction.moved = interaction.moved || Math.abs(nextWidth-interaction.baseWidth)>.001 || Math.abs(nextDepth-interaction.baseDepth)>.001;
+      if (interaction.moved) { markDirty('FLOOR'); updateFloorLive(); }
+    } else if (interaction.kind === 'move') {
       let dx = p.x - interaction.startPoint.x, dz = p.z - interaction.startPoint.z;
       if (els.snap?.checked && !event.shiftKey) { const step = Math.max(.05, Number(els.grid?.value || .5)); dx = Math.round(dx / step) * step; dz = Math.round(dz / step) * step; }
       for (const key of interaction.keys) {
@@ -614,7 +704,8 @@
     renderer?.domElement.classList.remove('is-dragging');
     if (done.kind === 'marquee') {
       marqueeEl.hidden = true;
-      if (!done.moved) { if (!done.additive) clearSelection(); return; }
+      if (!done.moved) { if (!done.additive) selectFloor(); return; }
+      floorSelected = false;
       const keys = racksInScreenRect(done);
       if (done.additive) keys.forEach(key => selectedKeys.add(key)); else setSelection(keys, keys[0] || null);
       if (done.additive) { primaryKey = keys[keys.length - 1] || primaryKey; refreshSelectionVisuals(); syncSelectionUi(); }
@@ -700,6 +791,8 @@
     if (!state) return;
     els.floorWidth.value = Number(state.floor_width || 40).toFixed(1);
     els.floorDepth.value = Number(state.floor_depth || 70).toFixed(1);
+    if (els.floorLengthQuick) els.floorLengthQuick.value = Number(state.floor_width || 40).toFixed(1);
+    if (els.floorWidthQuick) els.floorWidthQuick.value = Number(state.floor_depth || 70).toFixed(1);
     syncSelectionUi(); updateObjectCount();
   }
   function updateObjectCount() {
@@ -710,6 +803,23 @@
   }
   function syncSelectionUi(writeLength = true) {
     const selected = selectedObjects(), count = selected.length;
+    if (floorSelected) {
+      if (els.selectionCount) els.selectionCount.textContent = 'Floor Selected';
+      if (els.toolbar) els.toolbar.hidden = false;
+      if (els.selectedTitle) els.selectedTitle.textContent = 'Warehouse Floor';
+      if (els.selectedType) els.selectedType.textContent = 'FLOOR';
+      if (els.lengthRow) els.lengthRow.hidden = true;
+      if (els.floorSizeRow) els.floorSizeRow.hidden = false;
+      if (els.floorLengthQuick) els.floorLengthQuick.value = Number(state.floor_width || 40).toFixed(1);
+      if (els.floorWidthQuick) els.floorWidthQuick.value = Number(state.floor_depth || 70).toFixed(1);
+      if (els.rotate90) els.rotate90.hidden = true;
+      if (els.resetPosition) els.resetPosition.hidden = true;
+      if (els.delete) els.delete.hidden = true;
+      if (els.selectionHint) els.selectionHint.textContent = 'Drag an edge or corner handle to crop/resize the visual floor. Racks, Locations and Inventory are never deleted.';
+      return;
+    }
+    if (els.floorSizeRow) els.floorSizeRow.hidden = true;
+    if (els.rotate90) els.rotate90.hidden = false;
     if (els.selectionCount) els.selectionCount.textContent = count ? (count === 1 ? `${selected[0].label || selected[0].key} Selected` : `${count} Racks Selected`) : 'Nothing selected';
     if (!count) { if (els.toolbar) els.toolbar.hidden = true; return; }
     els.toolbar.hidden = false;
@@ -757,6 +867,15 @@
     pushUndo(); selected.forEach(obj => { setObjectLength(obj, value); markRackDesignerOverride(obj); }); markDirty(selected.map(obj => obj.key)); rebuildScene(); syncSelectionUi(); showMessage(selected.length > 1 ? `Applied ${value.toFixed(2)} m to ${selected.length} selected racks.` : 'Length updated in the local layout.', 'success');
   }
 
+  function applyPreciseFloorSize() {
+    if (!floorSelected) return;
+    const width = Number(els.floorLengthQuick?.value), depth = Number(els.floorWidthQuick?.value);
+    if (!Number.isFinite(width) || width < 8 || width > 500 || !Number.isFinite(depth) || depth < 8 || depth > 800) {
+      showMessage('Floor Length must be 8–500 m and Width must be 8–800 m.', 'error'); return;
+    }
+    pushUndo(); state.floor_width = width; state.floor_depth = depth; markDirty('FLOOR'); rebuildScene(); fitTop(); syncSelectionUi();
+  }
+
   function resetSelection() {
     const obj = selectedObject(); if (!obj) return;
     pushUndo();
@@ -795,14 +914,15 @@
   els.redo?.addEventListener('click', () => { if (!redoStack.length) return; undoStack.push(snapshot()); restoreSnapshot(redoStack.pop()); updateUndoButtons(); });
   els.rotate90?.addEventListener('click', rotateSelection90);
   els.applyLength?.addEventListener('click', applyPreciseLength);
+  els.applyFloorSize?.addEventListener('click', applyPreciseFloorSize);
   els.length?.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); applyPreciseLength(); } });
   els.resetPosition?.addEventListener('click', resetSelection);
   els.delete?.addEventListener('click', deleteSelectedVisual);
   els.addRack?.addEventListener('click', addCanonicalRack);
   document.querySelectorAll('[data-add-object]').forEach(button => button.addEventListener('click', () => addObject(button.dataset.addObject)));
 
-  els.floorWidth?.addEventListener('change', () => { pushUndo(); state.floor_width = Math.max(8, Number(els.floorWidth.value || 40)); markDirty('FLOOR'); rebuildScene(); fitTop(); });
-  els.floorDepth?.addEventListener('change', () => { pushUndo(); state.floor_depth = Math.max(8, Number(els.floorDepth.value || 70)); markDirty('FLOOR'); rebuildScene(); fitTop(); });
+  els.floorWidth?.addEventListener('change', () => { pushUndo(); state.floor_width = Math.max(8, Number(els.floorWidth.value || 40)); markDirty('FLOOR'); floorSelected = true; rebuildScene(); fitTop(); syncSelectionUi(); });
+  els.floorDepth?.addEventListener('change', () => { pushUndo(); state.floor_depth = Math.max(8, Number(els.floorDepth.value || 70)); markDirty('FLOOR'); floorSelected = true; rebuildScene(); fitTop(); syncSelectionUi(); });
   els.grid?.addEventListener('change', rebuildScene);
   els.top?.addEventListener('click', () => setView('top'));
   els.previewView?.addEventListener('click', () => setView('preview'));
@@ -821,6 +941,12 @@
     return {floor_width: Number(state.floor_width), floor_depth: Number(state.floor_depth), objects: state.objects.map(obj => ({...obj, rack_code: obj.type === 'RACK' ? obj.key.replace(/^RACK:/, '') : undefined}))};
   }
   async function saveDraft() {
+    const outside = outsideFloorObjects();
+    if (outside.length) {
+      const names = outside.slice(0, 5).map(obj => obj.label || obj.key).join(', ');
+      showMessage(`Move objects inside the floor before Save. Outside: ${names}${outside.length > 5 ? ` +${outside.length - 5} more` : ''}.`, 'error');
+      return false;
+    }
     els.save.disabled = true; showMessage('Saving Layout…');
     try {
       const data = await api(urls.save, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload())});

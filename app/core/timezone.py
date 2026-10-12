@@ -31,9 +31,14 @@ def format_business_date(value: date | datetime | None) -> str:
     return value.strftime("%d %b %Y")
 
 
+def business_now() -> datetime:
+    """Return the current timezone-aware business datetime."""
+    return datetime.now(ZoneInfo(current_app.config["APP_TIMEZONE"]))
+
+
 def business_today() -> date:
     """Return the current business date in the configured application timezone."""
-    return datetime.now(ZoneInfo(current_app.config["APP_TIMEZONE"])).date()
+    return business_now().date()
 
 
 def business_date_bounds() -> tuple[date, date, date]:

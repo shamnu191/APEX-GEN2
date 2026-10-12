@@ -24,8 +24,8 @@ from app.modules.delivery_requests.models import (
     DeliveryRequestOfferLine,
     OFFER_ACTIVE_ALLOCATION_STATUSES,
 )
-from app.modules.operations.booking_quantities import canonical_quantities
 from app.modules.operations.models import OperationsOrderLine
+from app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
 from app.modules.operations.sales_scope import can_access_operations_line
 
 
@@ -76,13 +76,14 @@ def _normalize_requested_lines(values: dict | None) -> dict[int, int]:
 
 
 def active_requested_qty_by_entry(entry_ids: list[int] | tuple[int, ...]) -> dict[int, int]:
-    """Request quantity not already represented by Operations On Hold.
+    """Informational pending Delivery Request Qty by Operations line.
 
-    Pending requests reserve their full requested quantity. While a Warehouse
-    proposal awaits response, its proposed quantity is represented by On Hold, so
-    only the unproposed remainder is counted here. Accepted requests contribute zero
-    here because the accepted proposed quantity is converted atomically into the
-    canonical Operations Booked quantity. This prevents double counting.
+    This value is NOT a fourth subtraction from Order Tracking Remaining. The
+    canonical Remaining formula already consumes only ACTIVE Invoice, ACTIVE
+    Booking, and genuine ACTIVE Warehouse On Hold quantities. Once a Warehouse
+    proposal is awaiting requester response, its held portion is represented by
+    the canonical On Hold aggregate; once accepted, that same quantity moves
+    atomically from On Hold to Booking.
     """
     ids = tuple(sorted({int(value) for value in entry_ids if int(value) > 0}))
     if not ids:
@@ -126,18 +127,23 @@ def active_requested_qty_by_entry(entry_ids: list[int] | tuple[int, ...]) -> dic
 def delivery_line_availability(lines: list[OperationsOrderLine] | tuple[OperationsOrderLine, ...]) -> list[DeliveryLineAvailability]:
     if not lines:
         return []
-    active_map = active_requested_qty_by_entry([int(line.id) for line in lines])
+    line_ids = [int(line.id) for line in lines]
+    active_map = active_requested_qty_by_entry(line_ids)
+    tracking_map = tracking_quantity_snapshots_by_line_ids(line_ids)
     result: list[DeliveryLineAvailability] = []
     for line in lines:
         if line.item_id is None:
             continue
-        quantities = canonical_quantities(line)
+        tracking = tracking_map.get(int(line.id))
+        remaining_qty = int(tracking.remaining_qty if tracking is not None else int(line.quantity or 0))
         active_qty = max(0, int(active_map.get(int(line.id), 0)))
-        requestable = max(0, int(quantities.remaining) - active_qty)
+        # Pending Delivery Request Qty is not a fourth subtraction from Operations
+        # Remaining. Only ACTIVE Warehouse holds consume the On Hold component.
+        requestable = max(0, int(remaining_qty))
         result.append(DeliveryLineAvailability(
             operations_entry_id=int(line.id),
             item_id=int(line.item_id),
-            remaining_qty=int(quantities.remaining),
+            remaining_qty=int(remaining_qty),
             active_requested_qty=active_qty,
             requestable_qty=requestable,
         ))
@@ -162,7 +168,7 @@ def create_delivery_request(
     only ``operations_order_lines``; Item/Order relationships are loaded with
     select-in queries so PostgreSQL never receives ``FOR UPDATE`` against the
     nullable side of an outer join. Requestable quantity is then recomputed as
-    canonical Operations Remaining minus non-terminal Delivery Request quantity.
+    final Operations Remaining (Qty - Invoice - Active Booking - Active On Hold). Pending Delivery Request Qty is not subtracted again.
     """
     try:
         actor_id = int(requested_by_user.id)
@@ -212,16 +218,20 @@ def create_delivery_request(
                 f"Line {line.line_number}: this line does not belong to selected PO {selected_po}."
             )
 
-    # All Delivery Request writers serialize through the same Operations-line
-    # locks before reading the active request totals. This prevents two users
-    # from concurrently consuming the same Requestable Qty.
+    # Lock exact Operations lines before final validation. Pending Delivery
+    # Requests themselves do not reserve Order Remaining; a genuine reservation
+    # starts when Warehouse creates the canonical ACTIVE On Hold.
     active_map = active_requested_qty_by_entry(entry_ids)
+    tracking_map = tracking_quantity_snapshots_by_line_ids(entry_ids)
     failures: list[str] = []
     payloads: list[tuple[OperationsOrderLine, int]] = []
     for line in locked_lines:
-        quantities = canonical_quantities(line)
+        tracking = tracking_map.get(int(line.id))
+        remaining_qty = int(tracking.remaining_qty if tracking is not None else int(line.quantity or 0))
         active_qty = max(0, int(active_map.get(int(line.id), 0)))
-        requestable = max(0, int(quantities.remaining) - active_qty)
+        # Pending Delivery Request Qty is not a fourth subtraction from Operations
+        # Remaining. Only ACTIVE Warehouse holds consume the On Hold component.
+        requestable = max(0, int(remaining_qty))
         required = int(requested[int(line.id)])
         product_name = str(line.item.item_name or line.product_description or "Product")
         if required <= 0:

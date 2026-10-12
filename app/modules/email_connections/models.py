@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Identity, Index, String, Text, UniqueConstraint, text
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Identity, Index, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.timezone import utcnow
@@ -21,6 +21,7 @@ class UserEmailConnection(db.Model):
         CheckConstraint("provider IN ('GOOGLE','MICROSOFT')", name="ck_user_email_connections_provider"),
         CheckConstraint("connection_status IN ('CONNECTED','NEEDS_RECONNECT')", name="ck_user_email_connections_status"),
         Index("ix_user_email_connections_status", "connection_status", "updated_at"),
+        Index("uq_user_email_connections_notification_sender", "is_notification_sender", unique=True, postgresql_where=text("is_notification_sender = true")),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
@@ -33,6 +34,7 @@ class UserEmailConnection(db.Model):
     connected_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
     revoked_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_notification_sender: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
 
     user = relationship("User", foreign_keys=[user_id])
 

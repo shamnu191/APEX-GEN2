@@ -1,0 +1,55 @@
+{% extends 'layouts/base.html' %}
+{% from 'components/pagination.html' import render_pagination %}
+{% block title %}Invoices · {{ app_name }}{% endblock %}
+{% block content %}
+<div class="hero-strip"><div><span class="status-dot"></span><strong>Invoice Management</strong><p>Operational line-level tracking with one row per Invoice Line.</p></div><span class="phase-tag">OPERATIONS</span></div>
+<section class="panel items-panel invoice-list-page">
+  <div class="panel-head items-panel-head"><div><p class="eyebrow">Invoices</p><h2>Invoice List</h2><p>10 Invoice Lines/page · committed filters · repeated Invoice Number means the same normalized Header.</p></div><div class="toolbar-actions invoice-list-actions">
+    <div class="ops-popover-wrap"><button class="btn btn-secondary" type="button" id="invoiceColumnsButton">Columns</button><div class="ops-popover ops-columns-popover invoice-columns-popover" id="invoiceColumnsPanel" hidden><div class="ops-popover-head"><div><strong>Visible Columns</strong><span>Presentation only. Action always remains visible.</span></div></div><div class="ops-column-list" id="invoiceColumnList"></div><div class="ops-popover-actions"><button class="btn btn-ghost btn-small" type="button" id="invoiceColumnsShowAll">Show All</button><button class="btn btn-ghost btn-small" type="button" id="invoiceColumnsReset">Reset</button><button class="btn btn-primary btn-small" type="button" id="invoiceColumnsApply">Apply</button></div></div></div>
+    {% if invoice_permissions.edit %}<button class="btn btn-secondary" type="button" id="invoiceExcelUploadButton">Excel Upload</button><a class="btn btn-primary" href="{{ url_for('invoices.add_invoice') }}">＋ Add Invoice</a><a class="btn btn-secondary" href="{{ url_for('invoices.bulk_entry') }}">Bulk Invoice Entry</a>{% endif %}<a data-excel-export-choice class="btn btn-ghost" href="{{ url_for('invoices.export_invoices', **request.args.to_dict()) }}">Export Excel</a></div></div>
+  <form class="invoice-filter-grid" method="get">
+    <div class="search-field invoice-filter-wide"><span>⌕</span><input type="search" name="q" value="{{ filters.q }}" placeholder="Invoice, PO, Line, Item, ASN, GR, SUS"></div>
+    <input type="search" name="po" value="{{ filters.po }}" placeholder="PO Number">
+    <input type="search" name="line" value="{{ filters.line }}" placeholder="Line">
+    <input type="search" name="item" value="{{ filters.item }}" placeholder="Item / NUPCO">
+    <select name="receipt"><option value="">All Receipt</option><option value="yes" {% if filters.receipt=='yes' %}selected{% endif %}>Receipt Yes</option><option value="no" {% if filters.receipt=='no' %}selected{% endif %}>Receipt No</option></select>
+    <input type="search" name="asn" value="{{ filters.asn }}" placeholder="ASN">
+    <input type="search" name="gr" value="{{ filters.gr }}" placeholder="GR">
+    <input type="search" name="sus" value="{{ filters.sus }}" placeholder="SUS">
+    <select name="paid"><option value="">All Paid</option><option value="yes" {% if filters.paid=='yes' %}selected{% endif %}>Paid Yes</option><option value="no" {% if filters.paid=='no' %}selected{% endif %}>Paid No</option></select>
+    <input type="date" name="payment_date" value="{{ filters.payment_date }}" aria-label="Payment Date">
+    <input type="search" name="tender" value="{{ filters.tender }}" placeholder="Tender">
+    <input type="search" name="hospital" value="{{ filters.hospital }}" placeholder="Hospital / Store">
+    <input type="search" name="sales_rep" value="{{ filters.sales_rep }}" placeholder="Sales Rep">
+    <input type="date" name="date_from" value="{{ filters.date_from }}" aria-label="Created from">
+    <input type="date" name="date_to" value="{{ filters.date_to }}" aria-label="Created to">
+    <div class="invoice-filter-actions"><button class="btn btn-primary" type="submit">Apply</button><a class="btn btn-ghost" href="{{ url_for('invoices.list_invoices') }}">Clear</a></div>
+  </form>
+  <div class="table-wrap commercial-table-wrap invoice-table-scroll" id="invoiceTableScroll" role="region" aria-label="Invoice list horizontal scroll">
+    <table class="erp-table commercial-table invoice-list-table"><thead><tr>
+      <th data-invoice-column="po">PO</th><th data-invoice-column="line">LINE</th><th data-invoice-column="invoice_number">INVOICE NUMBER</th><th data-invoice-column="item">ITEM</th><th data-invoice-column="invoice_qty" class="quantity-head">INVOICE QTY</th><th data-invoice-column="receipt">RECEIPT</th><th data-invoice-column="asn">ASN</th><th data-invoice-column="gr">GR</th><th data-invoice-column="sus">SUS</th><th data-invoice-column="value" class="quantity-head">VALUE</th><th data-invoice-column="paid">PAID</th><th data-invoice-column="payment_date">PAYMENT DATE</th><th data-invoice-column="tender">TENDER</th><th data-invoice-column="hospital">HOSPITAL / NUPCO STORE</th><th data-invoice-column="sales_rep">SALES REP</th><th data-invoice-column="created">CREATED</th><th data-invoice-column="action" data-invoice-always-visible="true" class="action-head invoice-sticky-action">ACTION</th>
+    </tr></thead><tbody>
+    {% for line in rows %}{% set inv=line.invoice %}{% set item=line.item %}<tr>
+      <td data-invoice-column="po"><strong class="mono">{{ line.operations_order.external_po_number if line.operations_order else '—' }}</strong></td>
+      <td data-invoice-column="line" class="mono">{{ line.operations_line.line_number if line.operations_line else '—' }}</td>
+      <td data-invoice-column="invoice_number"><span class="reference-chip mono">{{ inv.invoice_number }}</span></td>
+      <td data-invoice-column="item"><strong>{{ item.item_code if item else '—' }} — {{ item.item_name if item else 'Unknown Item' }}</strong>{% if item and item.nupco_code %}<small class="cell-secondary table-subline mono">NUPCO {{ item.nupco_code }}</small>{% endif %}</td>
+      <td data-invoice-column="invoice_qty" class="quantity-cell"><strong>{{ '{:,}'.format(line.invoice_qty or 0) }}</strong></td>
+      <td data-invoice-column="receipt"><span class="status-badge {{ 'active' if inv.receipt else 'neutral' }}">{{ 'Yes' if inv.receipt else 'No' }}</span></td>
+      <td data-invoice-column="asn" class="mono">{{ inv.asn_number or '—' }}</td><td data-invoice-column="gr" class="mono">{{ inv.gr_number or '—' }}</td><td data-invoice-column="sus" class="mono">{{ inv.sus_number or '—' }}</td>
+      <td data-invoice-column="value" class="quantity-cell"><strong>{% if money_hidden %}Restricted{% else %}{{ '{:,.3f}'.format(line.line_value or 0) }}{% endif %}</strong></td>
+      <td data-invoice-column="paid"><span class="status-badge {{ 'active' if inv.paid else 'warning' }}">{{ 'Yes' if inv.paid else 'No' }}</span></td>
+      <td data-invoice-column="payment_date" class="date-cell">{{ inv.payment_date|business_date if inv.payment_date else '—' }}</td>
+      <td data-invoice-column="tender">{{ line.tender_snapshot or '—' }}</td><td data-invoice-column="hospital">{{ line.hospital_store_snapshot or '—' }}</td><td data-invoice-column="sales_rep">{{ line.sales_rep_name_snapshot or (line.sales_rep.username if line.sales_rep else '—') }}</td>
+      <td data-invoice-column="created" class="date-cell">{{ inv.created_at|business_datetime }}</td>
+      <td data-invoice-column="action" data-invoice-always-visible="true" class="action-cell invoice-sticky-action"><button class="btn btn-row-action" type="button" data-invoice-quick-view data-url="{{ url_for('invoices.invoice_quick_view', invoice_id=inv.id) }}" data-full-url="{{ url_for('invoices.invoice_details', invoice_id=inv.id) }}">View</button></td>
+    </tr>{% else %}<tr><td colspan="17"><div class="empty-state compact-empty-state"><strong>No invoice lines found</strong><span>Change the committed filters or add a new Invoice.</span></div></td></tr>{% endfor %}
+    </tbody></table>
+  </div>
+  {{ render_pagination(page, 'Invoice Lines', 'invoices.list_invoices', 'page') }}
+</section>
+<div class="apex-drawer-backdrop" id="invoiceQuickDrawerBackdrop" hidden></div><aside class="apex-drawer invoice-quick-drawer" id="invoiceQuickDrawer" aria-hidden="true" aria-label="Invoice quick view"><header class="apex-drawer-head"><div><p class="eyebrow">INVOICES</p><h2>Invoice Details</h2></div><button class="modal-close-button" type="button" data-invoice-drawer-close aria-label="Close invoice details">×</button></header><div class="apex-drawer-body" id="invoiceQuickDrawerBody"><div class="drawer-loading">Select an Invoice to view details.</div></div><footer class="apex-drawer-foot"><button class="btn btn-ghost" type="button" data-invoice-drawer-close>Close</button><a class="btn btn-primary" id="invoiceQuickDrawerFullPage" href="#">Open Full Page</a></footer></aside>
+{% if invoice_permissions.edit %}<div class="erp-modal" id="invoiceExcelModal" aria-hidden="true" role="dialog" aria-modal="true"><div class="erp-modal-backdrop" data-invoice-excel-close></div><div class="erp-modal-card phase4-wide-modal invoice-excel-modal-card"><header class="erp-modal-header"><div><p class="eyebrow">Invoices</p><h2>Excel Upload</h2></div><button class="modal-close-button" type="button" data-invoice-excel-close>×</button></header><div class="erp-modal-body"><div class="modal-error" id="invoiceExcelError" hidden></div><div class="invoice-excel-upload-row"><input id="invoiceExcelFile" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"><a class="btn btn-ghost" href="{{ url_for('invoices.excel_template') }}" data-excel-download>Download Template</a><button class="btn btn-primary" type="button" id="invoiceExcelValidate">Validate Upload</button></div><p class="muted-text">Required columns: PO Number, PO Line, Invoice Qty, Invoice Number. Nothing is saved until the full preview passes and you click Save All.</p><div class="invoice-excel-preview-wrap" id="invoiceExcelPreviewWrap" hidden><div class="invoice-excel-summary" id="invoiceExcelSummary"></div><div class="table-wrap"><table class="erp-table invoice-excel-preview"><thead><tr><th>ROW</th><th>PO</th><th>LINE</th><th>ITEM</th><th>REMAINING QTY</th><th>INVOICE QTY</th><th>INVOICE NUMBER</th><th>STATUS / ERROR</th></tr></thead><tbody id="invoiceExcelPreviewBody"></tbody></table></div></div></div><footer class="erp-modal-footer"><div></div><div class="modal-footer-actions"><button class="btn btn-primary" id="invoiceExcelSave" type="button" disabled>Save All</button><button class="btn btn-ghost" type="button" data-invoice-excel-close>Close</button></div></footer></div></div>{% endif %}
+{% endblock %}
+
+{% block extra_scripts %}<script>window.INVOICE_LIST_CONFIG={{ {"excelPreviewUrl":url_for("invoices.excel_preview"),"excelSaveUrl":url_for("invoices.excel_save")} | tojson }};</script><script src="{{ url_for('static', filename='js/invoices_list.js') }}?v=20261002-premium-ui-v1" defer></script>{% endblock %}

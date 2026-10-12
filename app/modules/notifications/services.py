@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from flask import has_request_context
+from flask_login import current_user
+
 from sqlalchemy import and_, or_, select
 from sqlalchemy.dialects.postgresql import insert
 
@@ -25,6 +28,7 @@ from app.modules.notifications.events import (
     event_definition,
 )
 from app.modules.notifications.models import Notification, NOTIFICATION_TYPES, SOURCE_TYPES
+from app.modules.notifications.email_service import queue_notification_email
 
 ACTIVE_ACCESS = "ACTIVE"
 
@@ -118,6 +122,8 @@ def create_notification(
     task_id: int | None = None,
     task_message_id: int | None = None,
     require_active_recipient: bool = True,
+    event_code: str | None = None,
+    actor_user_id: int | None = None,
 ) -> bool:
     """Idempotently create one per-recipient notification inside caller transaction.
 
@@ -161,14 +167,22 @@ def create_notification(
     }
     stmt = insert(Notification).values(**values).on_conflict_do_nothing(
         constraint="uq_notifications_recipient_event"
-    )
-    result = db.session.execute(stmt)
-    return bool(result.rowcount)
+    ).returning(Notification.id)
+    notification_id = db.session.execute(stmt).scalar_one_or_none()
+    if notification_id is None:
+        return False
+    if event_code:
+        queue_notification_email(
+            notification_id=int(notification_id), event_code=str(event_code).strip().upper(),
+            actor_user_id=int(actor_user_id) if actor_user_id is not None else None,
+        )
+    return True
 
 
 def notify_user_ids(*, user_ids: Iterable[int | None], permission_key: str | None = None,
                     capability: str = "view", exclude_user_ids=(), **notification) -> int:
     count = 0
+    notification.setdefault("require_active_recipient", False)
     for user_id in eligible_explicit_user_ids(
         user_ids, permission_key=permission_key, capability=capability, exclude_user_ids=exclude_user_ids
     ):
@@ -179,10 +193,19 @@ def notify_user_ids(*, user_ids: Iterable[int | None], permission_key: str | Non
 
 def notify_permission_users(*, permission_key: str, capability: str = "edit", exclude_user_ids=(), **notification) -> int:
     count = 0
+    notification.setdefault("require_active_recipient", False)
     for user_id in eligible_user_ids_for_permission(permission_key, capability=capability, exclude_user_ids=exclude_user_ids):
         if create_notification(recipient_user_id=user_id, **notification):
             count += 1
     return count
+
+
+def _default_actor_user_id(actor_user_id: int | None) -> int | None:
+    if actor_user_id is not None:
+        return int(actor_user_id)
+    if has_request_context() and getattr(current_user, "is_authenticated", False):
+        return int(current_user.id)
+    return None
 
 
 def emit_event(
@@ -190,6 +213,7 @@ def emit_event(
     source_id: int | None, target_action: str, event_key: str, reference: str | None = None,
     title: str | None = None, permission_key: str | None = None, capability: str = "view",
     exclude_user_ids=(), task_id: int | None = None, task_message_id: int | None = None,
+    actor_user_id: int | None = None,
 ) -> int:
     """Emit one controlled business event to explicit relational recipients."""
     definition = event_definition(event_code)
@@ -208,6 +232,8 @@ def emit_event(
         event_key=event_key,
         task_id=task_id,
         task_message_id=task_message_id,
+        event_code=event_code,
+        actor_user_id=_default_actor_user_id(actor_user_id),
     )
 
 
@@ -215,6 +241,7 @@ def emit_permission_event(
     *, event_code: str, permission_key: str, message: str, source_type: str,
     source_id: int | None, target_action: str, event_key: str, reference: str | None = None,
     title: str | None = None, capability: str = "edit", exclude_user_ids=(),
+    actor_user_id: int | None = None,
 ) -> int:
     """Emit one controlled event to active users holding an authoritative permission."""
     definition = event_definition(event_code)
@@ -230,4 +257,6 @@ def emit_permission_event(
         source_id=source_id,
         target_action=target_action,
         event_key=event_key,
+        event_code=event_code,
+        actor_user_id=_default_actor_user_id(actor_user_id),
     )

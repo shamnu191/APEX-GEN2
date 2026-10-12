@@ -10,7 +10,7 @@ from app.core.references import next_reference
 from app.core.security import module_permissions
 from app.core.timezone import utcnow
 from app.extensions import db
-from app.modules.notifications.services import create_notification
+from app.modules.notifications.services import create_notification, emit_event
 from app.modules.tasks.models import (
     TASK_CANCELLED, TASK_CLOSED, TASK_IN_PROGRESS, TASK_OPEN, TASK_RESOLVED,
     TASK_PRIORITIES, TASK_STATUSES, Task, TaskMessage,
@@ -97,10 +97,11 @@ def create_task(*, actor, title, description, assigned_to_user_id, priority="NOR
         metadata={"assigned_to_user_id": int(assignee.id), "priority": task.priority, "due_date": parsed_due.isoformat() if parsed_due else None},
     )
     if int(assignee.id) != int(actor.id):
-        create_notification(
-            recipient_user_id=int(assignee.id), notification_type="TASK_ASSIGNMENT", title="New Task Assigned",
-            message=f"{task.task_ref} — {task.title}", source_type="TASK", source_id=task.id,
-            target_action="TASK_DETAIL", task_id=task.id, reference=task.task_ref, event_key=f"task:{task.id}:assignment:initial",
+        emit_event(
+            event_code="TASK_CREATED", user_ids=(int(assignee.id),), message=f"{task.task_ref} — {task.title}",
+            source_type="TASK", source_id=task.id, target_action="TASK_DETAIL",
+            task_id=task.id, reference=task.task_ref, event_key=f"task:{task.id}:assignment:initial",
+            actor_user_id=int(actor.id),
         )
     return task
 
@@ -123,12 +124,12 @@ def add_task_message(*, task: Task, actor, message_text, client_token: str) -> T
     if can_team_view(actor) and int(actor.id) not in {int(task.created_by_user_id), int(task.assigned_to_user_id)}:
         recipients = {int(task.created_by_user_id), int(task.assigned_to_user_id)}
     preview = " ".join(text.split())[:180]
-    for user_id in sorted(recipients):
-        create_notification(
-            recipient_user_id=user_id, notification_type="TASK_REPLY", title="Task Reply",
+    if recipients:
+        emit_event(
+            event_code="TASK_REPLY", user_ids=tuple(sorted(recipients)),
             message=f"{actor.username} replied to {task.task_ref}: {preview}", source_type="TASK", source_id=task.id,
             target_action="TASK_DETAIL", task_id=task.id, task_message_id=message.id, reference=task.task_ref,
-            event_key=f"task-message:{message.id}",
+            event_key=f"task-message:{message.id}", actor_user_id=int(actor.id),
         )
     return message
 
@@ -158,12 +159,15 @@ def change_task_status(*, task: Task, actor, new_status: str) -> Task:
         entity_type="task", entity_id=task.id, reference=task.task_ref, actor_id=int(actor.id),
         metadata={"old_status": old, "new_status": status},
     )
+    email_event = "TASK_COMPLETED" if status in {TASK_RESOLVED, TASK_CLOSED} else ("TASK_CANCELLED" if status == TASK_CANCELLED else None)
     for user_id in sorted({int(task.created_by_user_id), int(task.assigned_to_user_id)} - {int(actor.id)}):
         create_notification(
-            recipient_user_id=user_id, notification_type="TASK_STATUS", title="Task Status Updated",
+            recipient_user_id=user_id, notification_type="TASK_STATUS",
+            title=("Task Completed" if email_event == "TASK_COMPLETED" else ("Task Cancelled" if email_event == "TASK_CANCELLED" else "Task Status Updated")),
             message=f"{task.task_ref} is now {status.replace('_', ' ').title()}.", source_type="TASK", source_id=task.id,
             target_action="TASK_DETAIL", task_id=task.id, reference=task.task_ref,
             event_key=f"task:{task.id}:status:{status}:{int(now.timestamp() * 1000000)}",
+            event_code=email_event, actor_user_id=int(actor.id),
         )
     return task
 
@@ -176,6 +180,7 @@ def reassign_task(*, task: Task, actor, new_user_id, reason) -> Task:
     assignee = _active_user(new_user_id)
     reason_text = _clean_text(reason, "Reassignment Reason", max_length=1000)
     old_user_id = int(task.assigned_to_user_id)
+    old_assignee = db.session.get(User, old_user_id)
     if old_user_id == int(assignee.id):
         raise TaskValidationError("Select a different assignee.")
     now = utcnow()
@@ -188,10 +193,10 @@ def reassign_task(*, task: Task, actor, new_user_id, reason) -> Task:
         metadata={"old_assigned_to_user_id": old_user_id, "new_assigned_to_user_id": int(assignee.id), "reason": reason_text},
     )
     if int(assignee.id) != int(actor.id):
-        create_notification(
-            recipient_user_id=int(assignee.id), notification_type="TASK_ASSIGNMENT", title="Task Reassigned to You",
-            message=f"{task.task_ref} — {task.title}", source_type="TASK", source_id=task.id,
+        emit_event(
+            event_code="TASK_REASSIGNED", user_ids=(int(assignee.id),), title="Task Reassigned to You",
+            message=f"{task.task_ref} — {task.title}. Previous assignee: {getattr(old_assignee, 'username', '—')}. Reason: {reason_text}", source_type="TASK", source_id=task.id,
             target_action="TASK_DETAIL", task_id=task.id, reference=task.task_ref,
-            event_key=f"task:{task.id}:reassign:{int(now.timestamp() * 1000000)}",
+            event_key=f"task:{task.id}:reassign:{int(now.timestamp() * 1000000)}", actor_user_id=int(actor.id),
         )
     return task

@@ -110,13 +110,14 @@
 {% block extra_scripts %}
 <script>
 window.DELIVERY_OFFER_CONFIG={{ {
+  'supplierLookupUrl': url_for('delivery_requests.lookup_offer_suppliers', request_id=delivery_request.id),
   'itemLookupUrl': url_for('delivery_requests.lookup_offer_items', request_id=delivery_request.id),
   'stockLookupUrl': url_for('delivery_requests.lookup_offer_stock', request_id=delivery_request.id),
   'sendUrl': url_for('delivery_requests.send_offer', request_id=delivery_request.id),
   'detailsUrl': url_for('delivery_requests.request_details', request_id=delivery_request.id),
-  'requestMode': delivery_request.request_mode
+  'requestMode': delivery_request.request_mode,
+  'itemTypes': item_type_options|default([])
 }|tojson }};
 </script>
-<script src="{{ url_for('static', filename='js/replacement_selector_core.js') }}?v=20260921-v1" defer></script>
-<script src="{{ url_for('static', filename='js/delivery_request_offer.js') }}?v=20260921-unified-three-card-v2" defer></script>
+<script src="{{ url_for('static', filename='js/delivery_request_offer.js') }}?v=20260929-transfer-search-v3" defer></script>
 {% endblock %}

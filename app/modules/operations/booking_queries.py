@@ -4,18 +4,53 @@ from datetime import date
 
 from flask import current_app
 from sqlalchemy import exists, func, or_, select
-from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy.orm import joinedload, selectinload, with_expression
 
 from app.modules.items.models import Item
 from app.modules.inventory.models import InventoryReceipt
 from app.modules.delivery_requests.models import DeliveryRequestLine
 from app.modules.operations.models import OperationsBatchAllocation, OperationsBatchAllocationLine, OperationsBooking, OperationsOrder, OperationsOrderLine
-from app.modules.operations.booking_quantities import canonical_remaining_expression
+from app.modules.invoices.aggregates import effective_invoiced_qty_subquery
+from app.modules.operations.tracking_quantities import active_booked_qty_subquery, active_on_hold_qty_subquery
 from app.modules.operations.sales_scope import apply_operations_scope
 from app.modules.transfer_out.models import TransferOut, TransferOutReturn, TransferOutReturnLine
 
 PERSISTED_BOOKING_STATUSES = {"AWAITING_DELIVERY", "DELIVERED", "CANCELLED"}
 BOOKING_STATUSES = PERSISTED_BOOKING_STATUSES | {"PARTIALLY_RETURNED", "RETURNED"}
+
+_BOOKABLE_INVOICE_TOTALS = effective_invoiced_qty_subquery("bookable_invoice_totals")
+_BOOKABLE_BOOKING_TOTALS = active_booked_qty_subquery("bookable_booking_totals")
+_BOOKABLE_HOLD_TOTALS = active_on_hold_qty_subquery("bookable_hold_totals")
+
+
+def _bookable_remaining_expression():
+    return (
+        func.coalesce(OperationsOrderLine.quantity, 0)
+        - func.coalesce(_BOOKABLE_INVOICE_TOTALS.c.invoiced_qty, 0)
+        - func.coalesce(_BOOKABLE_BOOKING_TOTALS.c.booked_qty, 0)
+        - func.coalesce(_BOOKABLE_HOLD_TOTALS.c.on_hold_qty, 0)
+    )
+
+
+def _join_bookable_totals(stmt):
+    return (
+        stmt
+        .outerjoin(_BOOKABLE_INVOICE_TOTALS, _BOOKABLE_INVOICE_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
+        .outerjoin(_BOOKABLE_BOOKING_TOTALS, _BOOKABLE_BOOKING_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
+        .outerjoin(_BOOKABLE_HOLD_TOTALS, _BOOKABLE_HOLD_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
+    )
+
+
+def _bookable_invoiced_expression():
+    return func.coalesce(_BOOKABLE_INVOICE_TOTALS.c.invoiced_qty, 0)
+
+
+def _bookable_booked_expression():
+    return func.coalesce(_BOOKABLE_BOOKING_TOTALS.c.booked_qty, 0)
+
+
+def _bookable_hold_expression():
+    return func.coalesce(_BOOKABLE_HOLD_TOTALS.c.on_hold_qty, 0)
 
 
 def _booking_relations(stmt):
@@ -275,14 +310,24 @@ def _bookable_line_base():
     # formula, never the independently persisted Remaining cache. Product /
     # Area / Type completeness is validated after the exact line is selected,
     # so incomplete source data produces a precise error instead of hiding its PO.
-    return (
+    stmt = (
         select(OperationsOrderLine)
         .join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
         .outerjoin(Item, Item.id == OperationsOrderLine.item_id)
+    )
+    return (
+        _join_bookable_totals(stmt)
         .where(
             OperationsOrderLine.is_active.is_(True),
-            canonical_remaining_expression() > 0,
+            _bookable_remaining_expression() > 0,
         )
+        .options(
+            with_expression(OperationsOrderLine.tracking_invoiced_qty, _bookable_invoiced_expression()),
+            with_expression(OperationsOrderLine.tracking_booked_qty, _bookable_booked_expression()),
+            with_expression(OperationsOrderLine.tracking_on_hold_qty, _bookable_hold_expression()),
+            with_expression(OperationsOrderLine.tracking_remaining_qty, _bookable_remaining_expression()),
+        )
+        .execution_options(populate_existing=True)
     )
 
 
@@ -292,10 +337,10 @@ def bookable_operations_pos_statement(search: str, *, limit: int = 20, user=None
     stmt = (
         select(OperationsOrder.external_po_number, func.count(OperationsOrderLine.id).label("open_line_count"))
         .join(OperationsOrderLine, OperationsOrderLine.operations_order_id == OperationsOrder.id)
-        .where(
-            OperationsOrderLine.is_active.is_(True),
-            canonical_remaining_expression() > 0,
-        )
+    )
+    stmt = _join_bookable_totals(stmt).where(
+        OperationsOrderLine.is_active.is_(True),
+        _bookable_remaining_expression() > 0,
     )
     if q:
         stmt = stmt.where(OperationsOrder.external_po_number.ilike(f"%{q}%"))

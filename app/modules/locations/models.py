@@ -5,6 +5,10 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.timezone import utcnow
 from app.extensions import db
+from app.modules.locations.display import format_location_display
+
+LOCATION_KIND_PHYSICAL = "PHYSICAL"
+LOCATION_KIND_UNALLOCATED = "UNALLOCATED"
 
 
 class Location(db.Model):
@@ -14,6 +18,8 @@ class Location(db.Model):
         CheckConstraint("btrim(main_location) <> ''", name="ck_locations_main_location_not_blank"),
         CheckConstraint("rack IS NULL OR btrim(rack) <> ''", name="ck_locations_rack_not_blank"),
         CheckConstraint("level IS NULL OR btrim(level) <> ''", name="ck_locations_level_not_blank"),
+        CheckConstraint("location_kind IN ('PHYSICAL','UNALLOCATED')", name="ck_locations_location_kind"),
+        CheckConstraint("location_kind <> 'UNALLOCATED' OR (rack IS NULL AND level IS NULL AND is_system IS TRUE)", name="ck_locations_unallocated_shape"),
         Index("ix_locations_created_id", "created_at", "id"),
         Index("ix_locations_main_location", "main_location"),
         Index("ix_locations_warehouse_id", "warehouse_id"),
@@ -26,6 +32,8 @@ class Location(db.Model):
     main_location: Mapped[str] = mapped_column(String(200), nullable=False)
     rack: Mapped[str | None] = mapped_column(String(120), nullable=True)
     level: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    location_kind: Mapped[str] = mapped_column(String(20), nullable=False, default=LOCATION_KIND_PHYSICAL, server_default=LOCATION_KIND_PHYSICAL)
+    is_system: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     created_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     updated_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
@@ -40,12 +48,11 @@ class Location(db.Model):
 
     @property
     def display_name(self) -> str:
-        code = self.warehouse_code
-        if self.rack and self.level:
-            return f"{code} - {self.rack} - {self.level}"
-        if self.rack:
-            return f"{code} - {self.rack}"
-        return code
+        return format_location_display(self.warehouse_code, self.rack, self.level, location_kind=self.location_kind)
+
+    @property
+    def is_unallocated(self) -> bool:
+        return self.location_kind == LOCATION_KIND_UNALLOCATED
 
 
 Index(
@@ -60,5 +67,13 @@ Index(
     "uq_locations_rackless_warehouse_root",
     Location.warehouse_id,
     unique=True,
-    postgresql_where=text("warehouse_id IS NOT NULL AND rack IS NULL AND level IS NULL"),
+    postgresql_where=text("warehouse_id IS NOT NULL AND rack IS NULL AND level IS NULL AND location_kind='PHYSICAL'"),
 )
+
+Index(
+    "uq_locations_unallocated_per_warehouse",
+    Location.warehouse_id,
+    unique=True,
+    postgresql_where=text("warehouse_id IS NOT NULL AND location_kind='UNALLOCATED'"),
+)
+Index("ix_locations_kind_warehouse", Location.location_kind, Location.warehouse_id, Location.id)

@@ -11,6 +11,9 @@ from sqlalchemy import select
 from app.core.permissions import AUTHENTICATED_SELF_SERVICE, LEGACY_PERMISSION_ALIASES, PERMISSION_KEYS
 from app.extensions import db
 
+PASSWORD_MIN_LENGTH = 6
+PASSWORD_MAX_LENGTH = 256
+
 
 @dataclass(frozen=True)
 class ModulePermissions:
@@ -153,22 +156,19 @@ def generate_temporary_password(length: int = 16) -> str:
 
 
 def password_strength_error(password: str) -> str | None:
-    """Current ERP password rule: minimum 10 characters, with sensible maximum."""
+    """Current ERP password rule: minimum 6 characters, with sensible maximum."""
     value = str(password or "")
-    if len(value) < 10:
-        return "Password must be at least 10 characters."
-    if len(value) > 256:
-        return "Password must be 256 characters or fewer."
+    if len(value) < PASSWORD_MIN_LENGTH:
+        return f"Password must be at least {PASSWORD_MIN_LENGTH} characters."
+    if len(value) > PASSWORD_MAX_LENGTH:
+        return f"Password must be {PASSWORD_MAX_LENGTH} characters or fewer."
     return None
 
 
 def default_landing_endpoint(user) -> str:
-    from app.core.permissions import default_landing_candidates
-    if getattr(user, "is_admin", False) and getattr(user, "is_active", False):
-        return "admin.dashboard"
-    for key, endpoint in default_landing_candidates():
-        if module_permissions(user, key).view:
-            return endpoint
-    # Tasks/Notifications are authenticated self-service and remain available
-    # even when the User has not been granted a business-module page yet.
-    return "tasks.list_tasks"
+    # Every active authenticated user enters the same permission-aware APEX Home.
+    # The dashboard itself reveals only authorized/user-scoped summaries; existing
+    # module routes remain protected by their original backend permission checks.
+    if getattr(user, "is_authenticated", False) and getattr(user, "is_active", False):
+        return "home.dashboard"
+    return "auth.login"

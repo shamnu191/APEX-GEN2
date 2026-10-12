@@ -8,6 +8,7 @@ from typing import Iterable
 
 from openpyxl import load_workbook
 from sqlalchemy import func, or_, select
+from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import IntegrityError
 
 from app.core.audit import add_audit_event
@@ -25,7 +26,8 @@ from app.modules.inventory.models import (
     InventoryStockRemoval, StockActivity, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_CLEAR, STOCK_ISSUE_RESOLVED,
 )
 from app.modules.items.models import Item
-from app.modules.locations.models import Location
+from app.modules.locations.models import Location, LOCATION_KIND_PHYSICAL, LOCATION_KIND_UNALLOCATED
+from app.modules.locations.display import format_location_display, location_display_name
 from app.modules.notifications.services import emit_event, emit_permission_event
 from app.modules.transfer_out.models import TransferOutLine
 
@@ -36,16 +38,21 @@ REQUIRED_HEADERS = [
     "NUPCO Code",
     "Item Name",
     "Batch",
-    "QTY",
     "MFG Date",
     "EXP Date",
     "Location",
-    "Location Quantity",
+    "Location Qty",
 ]
-# Compatibility only: previous dynamic templates exposed an "Inventory Group" column.
-# It is accepted but ignored; current grouping is derived internally from contiguous
-# rows that share the canonical receipt identity.
-LEGACY_DYNAMIC_HEADERS = ["Inventory Group", *REQUIRED_HEADERS]
+# Backward compatibility for the immediately previous dynamic Inventory template.
+# The old QTY value is never trusted independently: it must reconcile exactly to
+# the sum of Location Qty rows for the derived receipt group or the upload is rejected.
+PREVIOUS_DYNAMIC_HEADERS = [
+    "Select Item By", "Select Item", "Item Code", "NUPCO Code", "Item Name",
+    "Batch", "QTY", "MFG Date", "EXP Date", "Location", "Location Quantity",
+]
+# Compatibility only: an older dynamic template exposed Inventory Group before the
+# previous duplicate-QTY format. It remains accepted with the same reconciliation rule.
+LEGACY_DYNAMIC_HEADERS = ["Inventory Group", *PREVIOUS_DYNAMIC_HEADERS]
 LEGACY_REQUIRED_HEADERS = [
     "Inventory Group",
     "Item Code",
@@ -76,6 +83,7 @@ class ImportRow:
     main_location: str
     rack: str
     location_qty: str
+    legacy_received_qty: str = ""
     select_item_by: str = ""
     select_item: str = ""
     nupco_code: str = ""
@@ -104,6 +112,7 @@ class ImportRow:
             "rack": self.rack,
             "location": self.location,
             "location_qty": self.location_qty,
+            "legacy_received_qty": self.legacy_received_qty,
             "errors": list(self.errors),
         }
 
@@ -118,6 +127,40 @@ class ImportPreview:
         for row in self.rows:
             grouped[row.inventory_group or f"__row_{row.excel_row}"].append(row)
         return {key: tuple(value) for key, value in grouped.items()}
+
+    @property
+    def display_groups(self) -> tuple[dict, ...]:
+        """Presentation-only Item + Batch summaries while preserving exact Location rows."""
+        grouped: dict[tuple[str, str], list[ImportRow]] = defaultdict(list)
+        for row in self.rows:
+            grouped[(row.item_code or row.item_name, row.batch)].append(row)
+        summaries: list[dict] = []
+        for (_item_key, _batch_key), rows in grouped.items():
+            first = rows[0]
+            valid_qty = 0
+            for row in rows:
+                try:
+                    valid_qty += _parse_integer_quantity(row.location_qty, "Location Qty")
+                except InventoryValidationError:
+                    pass
+            mfg_values = {row.mfg_date for row in rows if row.mfg_date}
+            exp_values = {row.exp_date for row in rows if row.exp_date}
+            errors = tuple(dict.fromkeys(error for row in rows for error in row.errors))
+            summaries.append({
+                "item_code": first.item_code,
+                "nupco_code": first.nupco_code,
+                "item_name": first.item_name,
+                "batch": first.batch,
+                "mfg_date": next(iter(mfg_values)) if len(mfg_values) == 1 else ("Multiple" if mfg_values else ""),
+                "exp_date": next(iter(exp_values)) if len(exp_values) == 1 else ("Multiple" if exp_values else ""),
+                "total_qty": valid_qty,
+                "location_count": len(rows),
+                "rows": tuple(rows),
+                "locations": tuple(row.as_dict() for row in rows),
+                "valid": not errors,
+                "errors": errors,
+            })
+        return tuple(summaries)
 
     @property
     def total(self) -> int:
@@ -353,7 +396,7 @@ def _load_locations(location_ids: set[int]) -> dict[int, Location]:
         return {}
     return {
         location.id: location
-        for location in db.session.execute(select(Location).where(Location.id.in_(location_ids))).scalars()
+        for location in db.session.execute(select(Location).where(Location.id.in_(location_ids)).options(selectinload(Location.warehouse))).scalars()
     }
 
 
@@ -392,12 +435,14 @@ def normalize_allocations(
         location = locations.get(location_id)
         if location is None:
             raise InventoryValidationError("Selected location is invalid.")
-        location_label = " - ".join(
-            part for part in (str(location.main_location or "").strip(), str(location.rack or "").strip(), str(location.level or "").strip()) if part
-        )
+        location_label = location_display_name(location)
         if not location.is_active and location_id not in existing_location_ids:
             raise InventoryValidationError(f"Selected location {location_label} is inactive.")
-        if not str(location.level or "").strip() and location_id not in existing_location_ids:
+        if location.location_kind == LOCATION_KIND_UNALLOCATED:
+            pass
+        elif location.warehouse is not None and not location.warehouse.is_rack_based:
+            pass
+        elif not str(location.level or "").strip() and location_id not in existing_location_ids:
             raise InventoryValidationError(f"Selected location {location_label} has no Level assigned and cannot be used for a new allocation.")
         normalized.append(NormalizedAllocation(location=location, quantity=quantity))
 
@@ -413,7 +458,7 @@ def _allocation_metadata(allocations: Iterable[NormalizedAllocation]) -> list[di
     return [
         {
             "location_id": allocation.location.id,
-            "location": " - ".join(part for part in (allocation.location.main_location, allocation.location.rack, allocation.location.level) if part),
+            "location": location_display_name(allocation.location),
             "quantity": int(allocation.quantity),
         }
         for allocation in allocations
@@ -624,6 +669,24 @@ def relocate_inventory_location(
                 "Choose another destination location so historical stock lineage remains intact."
             )
 
+        # A direct relocation is now intentionally FREE-location only.  Location rows
+        # are already locked above, so concurrent relocation confirmations serialize
+        # on the exact canonical destination Location.id.  Inventory/Location identity
+        # remains authoritative; visual green state is only a browser hint.
+        destination_balances = inventory_location_balance_subquery("inventory_relocation_destination_free")
+        destination_removed = select(InventoryStockRemoval.inventory_receipt_id).where(
+            InventoryStockRemoval.inventory_receipt_id == destination_balances.c.receipt_id
+        ).exists()
+        destination_qty = db.session.execute(
+            select(func.coalesce(func.sum(destination_balances.c.remaining_qty), 0)).where(
+                destination_balances.c.location_id == destination_id,
+                destination_balances.c.remaining_qty > 0,
+                ~destination_removed,
+            )
+        ).scalar_one()
+        if int(destination_qty or 0) > 0:
+            raise InventoryValidationError("Destination location is no longer available.")
+
         balances = inventory_location_balance_subquery("inventory_3d_relocation_balance")
         balance = db.session.execute(
             select(
@@ -770,30 +833,30 @@ def create_receipt(
 
 
 def _refresh_inbound_allocation_status(inbound: InboundReceipt) -> str:
-    good_lines = [line for line in (inbound.lines or []) if int(line.good_qty or 0) > 0]
+    good_lines=[line for line in (inbound.lines or []) if int(line.good_qty or 0)>0]
     if not good_lines:
-        inbound.status = INBOUND_ALLOCATED
-        inbound.updated_at = utcnow()
-        return inbound.status
-    complete = 0
-    started = 0
+        inbound.status=INBOUND_ALLOCATED; inbound.updated_at=utcnow(); return inbound.status
+    if inbound.source_type == INBOUND_SOURCE_PURCHASE:
+        batch_ids=[int(batch.id) for line in good_lines for batch in (line.batches or []) if batch.inventory_receipt_id is not None]
+        states=unallocated_placement_state_for_batches(batch_ids)
+        original=sum(int(batch.quantity or 0) for line in good_lines for batch in (line.batches or []))
+        unallocated=sum(int(state.get("on_hand_qty") or 0) for state in states.values())
+        if original<=0 or not batch_ids:
+            inbound.status=INBOUND_AWAITING_ALLOCATION
+        elif unallocated<=0:
+            inbound.status=INBOUND_ALLOCATED
+        elif unallocated<original:
+            inbound.status=INBOUND_PARTIALLY_ALLOCATED
+        else:
+            inbound.status=INBOUND_AWAITING_ALLOCATION
+        inbound.updated_at=utcnow(); return inbound.status
+    complete=0; started=0
     for line in good_lines:
-        batches = list(line.batches or [])
-        batch_total = sum(int(batch.quantity or 0) for batch in batches)
-        allocated_total = sum(int(batch.quantity or 0) for batch in batches if batch.inventory_receipt_id is not None)
-        if batches or allocated_total:
-            started += 1
-        if batches and batch_total == int(line.good_qty) and allocated_total == int(line.good_qty):
-            complete += 1
-    if complete == len(good_lines):
-        inbound.status = INBOUND_ALLOCATED
-    elif started or complete:
-        inbound.status = INBOUND_PARTIALLY_ALLOCATED
-    else:
-        inbound.status = INBOUND_AWAITING_ALLOCATION
-    inbound.updated_at = utcnow()
-    return inbound.status
-
+        batches=list(line.batches or []); batch_total=sum(int(batch.quantity or 0) for batch in batches); allocated_total=sum(int(batch.quantity or 0) for batch in batches if batch.inventory_receipt_id is not None)
+        if batches or allocated_total: started+=1
+        if batches and batch_total==int(line.good_qty) and allocated_total==int(line.good_qty): complete+=1
+    inbound.status=INBOUND_ALLOCATED if complete==len(good_lines) else INBOUND_PARTIALLY_ALLOCATED if (started or complete) else INBOUND_AWAITING_ALLOCATION
+    inbound.updated_at=utcnow(); return inbound.status
 
 def _refresh_direct_inbound_status(inbound: InboundReceipt) -> str:
     return _refresh_inbound_allocation_status(inbound)
@@ -1061,6 +1124,111 @@ def allocate_direct_batch(*, batch_id: int, actor_id: int | None, allocations: I
         raise
 
 
+
+def unallocated_placement_state_for_batches(batch_ids: Iterable[int]) -> dict[int, dict]:
+    """Current purchase-receipt placement state keyed by InboundReceiptBatch.id.
+
+    Uses the canonical current Inventory balance, so immediate Transfer Out /
+    Delivery from Unallocated reduces what remains to place and active stock
+    commitments remain protected. One grouped query covers the whole batch set.
+    """
+    ids=[int(v) for v in batch_ids or [] if int(v)>0]
+    if not ids:
+        return {}
+    balances=inventory_location_balance_subquery("pending_purchase_unallocated_state")
+    stmt=(
+        select(
+            InboundReceiptBatch.id.label("batch_id"),
+            InboundReceiptBatch.inventory_receipt_id.label("inventory_receipt_id"),
+            InventoryReceiptLocation.id.label("source_allocation_id"),
+            Location.warehouse_id.label("warehouse_id"),
+            func.coalesce(balances.c.remaining_qty,0).label("on_hand_qty"),
+            func.coalesce(balances.c.available_qty,0).label("available_qty"),
+            func.coalesce(balances.c.allocated_qty,0).label("committed_qty"),
+        )
+        .select_from(InboundReceiptBatch)
+        .join(balances, balances.c.receipt_id==InboundReceiptBatch.inventory_receipt_id)
+        .join(InventoryReceiptLocation, InventoryReceiptLocation.id==balances.c.allocation_id)
+        .join(Location, Location.id==balances.c.location_id)
+        .where(InboundReceiptBatch.id.in_(ids), Location.location_kind==LOCATION_KIND_UNALLOCATED)
+    )
+    return {
+        int(r.batch_id): {
+            "inventory_receipt_id": int(r.inventory_receipt_id),
+            "source_allocation_id": int(r.source_allocation_id),
+            "warehouse_id": int(r.warehouse_id),
+            "on_hand_qty": int(r.on_hand_qty or 0),
+            "available_qty": int(r.available_qty or 0),
+            "committed_qty": int(r.committed_qty or 0),
+        } for r in db.session.execute(stmt)
+    }
+
+
+def _place_purchase_batches_from_unallocated(*, inbound: InboundReceipt, line: InboundReceiptLine, actor_id: int | None, raw_rows: list[dict]) -> list[InventoryReceipt]:
+    existing_batches=list(db.session.execute(
+        select(InboundReceiptBatch).where(InboundReceiptBatch.inbound_receipt_line_id==line.id).order_by(InboundReceiptBatch.id).with_for_update()
+    ).scalars())
+    if not existing_batches or any(batch.inventory_receipt_id is None for batch in existing_batches):
+        raise InventoryValidationError("Purchase receipt Inventory lineage is incomplete. Refresh and retry.")
+    by_id={int(b.id):b for b in existing_batches}
+    states=unallocated_placement_state_for_batches(by_id)
+    required_ids={bid for bid,state in states.items() if int(state.get("available_qty") or 0)>0}
+    submitted={}
+    for idx,row in enumerate(raw_rows,start=1):
+        try: bid=int(row.get("batch_id"))
+        except (TypeError,ValueError): raise InventoryValidationError(f"Batch row {idx} has an invalid Batch reference.") from None
+        if bid not in by_id: raise InventoryValidationError(f"Batch row {idx} does not belong to this receipt line.")
+        if bid in submitted: raise InventoryValidationError("The same Batch cannot be submitted twice.")
+        submitted[bid]=list(row.get("allocations") or [])
+    missing=required_ids-set(submitted)
+    if missing:
+        raise InventoryValidationError("Every currently placeable Unallocated Batch must have a physical Location allocation.")
+
+    touched=[]
+    for bid in sorted(required_ids):
+        batch=by_id[bid]; state=states[bid]; source_id=int(state["source_allocation_id"]); warehouse_id=int(state["warehouse_id"]); expected=int(state["available_qty"] or 0)
+        source=db.session.execute(select(InventoryReceiptLocation).where(InventoryReceiptLocation.id==source_id).with_for_update()).scalar_one()
+        # Re-read canonical balance after locking the source row.
+        balances=inventory_location_balance_subquery(f"place_revalidate_{bid}")
+        current=db.session.execute(select(balances.c.remaining_qty,balances.c.available_qty,balances.c.allocated_qty).where(balances.c.allocation_id==source_id)).one_or_none()
+        if current is None: raise InventoryValidationError("Unallocated stock source no longer exists. Refresh and retry.")
+        available=int(current.available_qty or 0); on_hand=int(current.remaining_qty or 0); committed=int(current.allocated_qty or 0)
+        if available != expected:
+            raise InventoryValidationError("Unallocated stock changed while this page was open. Refresh and retry.")
+        if available<=0:
+            continue
+        normalized=normalize_allocations(submitted[bid],received_qty=available)
+        for alloc in normalized:
+            if alloc.location.location_kind != LOCATION_KIND_PHYSICAL:
+                raise InventoryValidationError("Pending Placement destinations must be physical Locations.")
+            if int(alloc.location.warehouse_id or 0) != warehouse_id:
+                raise InventoryValidationError("Pending Placement must stay within the Warehouse that physically received the stock.")
+        receipt=db.session.execute(select(InventoryReceipt).where(InventoryReceipt.id==int(batch.inventory_receipt_id)).with_for_update()).scalar_one()
+        if int(source.quantity or 0) < available:
+            raise InventoryValidationError("Unallocated stock position is inconsistent. Placement was not saved.")
+        source.quantity=int(source.quantity)-available
+        source.updated_at=utcnow()
+        for alloc in normalized:
+            destination=db.session.execute(
+                select(InventoryReceiptLocation).where(InventoryReceiptLocation.receipt_id==receipt.id,InventoryReceiptLocation.location_id==alloc.location.id).with_for_update()
+            ).scalar_one_or_none()
+            if destination is None:
+                destination=InventoryReceiptLocation(receipt_id=receipt.id,location_id=alloc.location.id,quantity=0)
+                db.session.add(destination); db.session.flush()
+            destination.quantity=int(destination.quantity or 0)+int(alloc.quantity)
+            destination.updated_at=utcnow()
+            record_stock_activity(
+                receipt=receipt,activity_type="ALLOCATION_PLACEMENT",reason=f"Pending placement {inbound.receipt_ref}",actor_id=actor_id,
+                old_quantity=on_hand,new_quantity=on_hand,quantity_in=int(alloc.quantity),quantity_out=int(alloc.quantity),
+                from_location_id=source.location_id,to_location_id=alloc.location.id,
+                metadata={"inbound_receipt_id":inbound.id,"inbound_receipt_line_id":line.id,"inbound_batch_id":batch.id,"warehouse_receipt_id":batch.warehouse_receipt_id,"quantity":int(alloc.quantity),"source_location_id":source.location_id,"destination_location_id":alloc.location.id,"committed_left_unallocated":committed},
+            )
+        touched.append(receipt)
+    _refresh_inbound_allocation_status(inbound)
+    add_audit_event(module="inventory",action="pending_placement_completed",summary=f"Inbound receipt {inbound.receipt_ref} moved currently available Good stock from Unallocated to physical Location(s).",entity_type="inbound_receipt_line",entity_id=line.id,reference=inbound.receipt_ref,metadata={"batch_count":len(required_ids)},actor_id=actor_id)
+    db.session.commit()
+    return touched
+
 def allocate_inbound_line(
     *,
     line_id: int,
@@ -1110,6 +1278,12 @@ def allocate_inbound_line(
         ).scalars())
         existing_by_id = {int(batch.id): batch for batch in existing_batches}
         existing_total = sum(int(batch.quantity or 0) for batch in existing_batches)
+
+        # Purchase Good Qty now enters canonical Inventory immediately at the
+        # Warehouse's protected Unallocated position. Pending Allocation therefore
+        # moves the still-available source stock; it must never create a second lot.
+        if inbound.source_type == INBOUND_SOURCE_PURCHASE and existing_batches and all(batch.inventory_receipt_id is not None for batch in existing_batches):
+            return line, _place_purchase_batches_from_unallocated(inbound=inbound,line=line,actor_id=actor_id,raw_rows=raw_rows)
 
         specs: list[dict] = []
         seen_existing: set[int] = set()
@@ -1699,7 +1873,7 @@ def _current_allocation_snapshot(receipt: InventoryReceipt) -> dict[int, dict]:
     return {
         allocation.location_id: {
             "location_id": allocation.location_id,
-            "location": " - ".join(part for part in (allocation.location.main_location, allocation.location.rack, allocation.location.level) if part),
+            "location": location_display_name(allocation.location),
             "quantity": int(allocation.quantity),
         }
         for allocation in receipt.allocations
@@ -1920,7 +2094,7 @@ def remove_stock(*, receipt_id: int, actor_id: int | None, removal_reason) -> In
         allocation_snapshot = [
             {
                 "location_id": row.location_id,
-                "location": " - ".join(part for part in (row.location.main_location, row.location.rack, row.location.level) if part),
+                "location": location_display_name(row.location),
                 "quantity": remaining_by_source[row.id],
                 "original_allocated": int(row.quantity),
                 "transferred_out": current_by_source.get(row.id, {}).get("transferred_out_qty", 0),
@@ -1974,13 +2148,7 @@ def remove_stock(*, receipt_id: int, actor_id: int | None, removal_reason) -> In
 
 
 def _location_display(location: Location) -> str:
-    return " - ".join(
-        part for part in (
-            str(location.main_location or "").strip(),
-            str(location.rack or "").strip(),
-            str(location.level or "").strip(),
-        ) if part
-    )
+    return format_location_display(location.warehouse_code, location.rack, location.level)
 
 
 def _rack_from_location_display(value: str) -> str:
@@ -2021,21 +2189,32 @@ def validate_import_file(path: Path) -> ImportPreview:
         first = next(rows_iter, None)
         headers = [_text(v) for v in (first or [])]
         new_format = headers[:len(REQUIRED_HEADERS)] == REQUIRED_HEADERS
+        previous_dynamic_format = headers[:len(PREVIOUS_DYNAMIC_HEADERS)] == PREVIOUS_DYNAMIC_HEADERS
         legacy_dynamic_format = headers[:len(LEGACY_DYNAMIC_HEADERS)] == LEGACY_DYNAMIC_HEADERS
         legacy_format = headers[:len(LEGACY_REQUIRED_HEADERS)] == LEGACY_REQUIRED_HEADERS
-        if not new_format and not legacy_dynamic_format and not legacy_format:
-            raise InventoryValidationError("Excel headers must be exactly: " + ", ".join(REQUIRED_HEADERS))
+        if not new_format and not previous_dynamic_format and not legacy_dynamic_format and not legacy_format:
+            raise InventoryValidationError(
+                "Excel headers do not match the current Inventory template. Please download the latest Inventory template. "
+                "Expected: " + ", ".join(REQUIRED_HEADERS)
+            )
 
         raw: list[dict] = []
         for excel_row, row in enumerate(rows_iter, start=2):
-            if new_format or legacy_dynamic_format:
+            if new_format or previous_dynamic_format or legacy_dynamic_format:
                 if legacy_dynamic_format:
                     values = list(row[:12]) + [None] * max(0, 12 - len(row))
-                    # values[0] is the obsolete Inventory Group column and is intentionally ignored.
                     dynamic = values[1:12]
+                    old_qty = dynamic[6]
+                    # Previous format: remove the duplicate generic QTY from the logical row.
+                    dynamic = dynamic[:6] + dynamic[7:]
+                elif previous_dynamic_format:
+                    values = list(row[:11]) + [None] * max(0, 11 - len(row))
+                    old_qty = values[6]
+                    dynamic = values[:6] + values[7:]
                 else:
-                    dynamic = list(row[:11]) + [None] * max(0, 11 - len(row))
-                if all(_text(v) == "" for v in dynamic[:11]):
+                    dynamic = list(row[:10]) + [None] * max(0, 10 - len(row))
+                    old_qty = None
+                if all(_text(v) == "" for v in dynamic[:10]):
                     continue
                 raw.append({
                     "excel_row": excel_row,
@@ -2047,13 +2226,13 @@ def validate_import_file(path: Path) -> ImportPreview:
                     "nupco_code": _text(dynamic[3]),
                     "item_name": _text(dynamic[4]),
                     "batch": _text(dynamic[5]),
-                    "received_qty_raw": dynamic[6],
-                    "mfg_date_raw": dynamic[7],
-                    "exp_date_raw": dynamic[8],
-                    "location": _text(dynamic[9]),
+                    "legacy_received_qty_raw": old_qty,
+                    "mfg_date_raw": dynamic[6],
+                    "exp_date_raw": dynamic[7],
+                    "location": _text(dynamic[8]),
                     "main_location": "",
-                    "rack": _rack_from_location_display(_text(dynamic[9])),
-                    "location_qty_raw": dynamic[10],
+                    "rack": _rack_from_location_display(_text(dynamic[8])),
+                    "location_qty_raw": dynamic[9],
                 })
             else:
                 values = list(row[:9]) + [None] * max(0, 9 - len(row))
@@ -2070,7 +2249,7 @@ def validate_import_file(path: Path) -> ImportPreview:
                     "nupco_code": "",
                     "item_name": "",
                     "batch": _text(values[2]),
-                    "received_qty_raw": values[3],
+                    "legacy_received_qty_raw": values[3],
                     "mfg_date_raw": values[4],
                     "exp_date_raw": values[5],
                     "main_location": _text(values[6]),
@@ -2165,11 +2344,13 @@ def validate_import_file(path: Path) -> ImportPreview:
         if len(entry["batch"]) > 128:
             errors.append("Batch is too long.")
 
-        try:
-            qty = _parse_qty(entry["received_qty_raw"])
-            qty_text = str(qty)
-        except InventoryValidationError as exc:
-            errors.append(str(exc)); qty_text = _text(entry["received_qty_raw"]); qty = None
+        legacy_qty_text = ""
+        if entry.get("legacy_received_qty_raw") not in (None, ""):
+            try:
+                legacy_qty_text = str(_parse_qty(entry.get("legacy_received_qty_raw")))
+            except InventoryValidationError as exc:
+                errors.append(f"Legacy QTY: {exc}")
+                legacy_qty_text = _text(entry.get("legacy_received_qty_raw"))
         try:
             mfg = _parse_date(entry["mfg_date_raw"], "MFG Date")
             mfg_text = mfg.isoformat()
@@ -2229,7 +2410,7 @@ def validate_import_file(path: Path) -> ImportPreview:
             rack = entry["rack"]
 
         try:
-            location_qty = _parse_integer_quantity(entry["location_qty_raw"], "Location Quantity")
+            location_qty = _parse_integer_quantity(entry["location_qty_raw"], "Location Qty")
             location_qty_text = str(location_qty)
         except InventoryValidationError as exc:
             errors.append(str(exc)); location_qty_text = _text(entry["location_qty_raw"]); location_qty = None
@@ -2238,38 +2419,35 @@ def validate_import_file(path: Path) -> ImportPreview:
             excel_row=entry["excel_row"], inventory_group=entry["inventory_group"], item_code=item_code,
             select_item_by=entry["select_item_by"], select_item=entry["select_item"],
             nupco_code=nupco_code, item_name=item_name,
-            batch=entry["batch"], received_qty=qty_text, mfg_date=mfg_text, exp_date=exp_text,
+            batch=entry["batch"], received_qty="", mfg_date=mfg_text, exp_date=exp_text,
             main_location=main_location, rack=rack, location=location_label, location_qty=location_qty_text,
+            legacy_received_qty=legacy_qty_text,
             errors=tuple(dict.fromkeys(errors)),
         ))
 
-    # Inventory Group is no longer a user-entered field. Preserve multi-location
-    # receipt allocation by deriving an internal group from contiguous rows that
-    # share the same canonical receipt identity. Identical receipts separated by
-    # another receipt remain separate imports.
+    # Inventory Group is no longer user-entered. Derive one canonical receipt
+    # from contiguous rows that share Item + Batch + MFG + EXP. received_qty is
+    # derived from the exact Location Qty children, eliminating duplicate Qty input.
     previous_identity = None
     internal_group_no = 0
     for index, row in enumerate(normalized_rows):
-        identity = (row.item_code, row.batch, row.received_qty, row.mfg_date, row.exp_date)
+        identity = (row.item_code, row.batch, row.mfg_date, row.exp_date)
         if identity != previous_identity or not all(identity):
             internal_group_no += 1
         normalized_rows[index] = replace(row, inventory_group=f"R{internal_group_no}")
         previous_identity = identity
 
-    # Group-level validation: shared receipt values, duplicate locations, and exact allocation total.
     grouped_indexes: dict[str, list[int]] = defaultdict(list)
     for index, row in enumerate(normalized_rows):
         grouped_indexes[row.inventory_group or f"__row_{row.excel_row}"].append(index)
 
-    for _, indexes in grouped_indexes.items():
+    for group_name, indexes in grouped_indexes.items():
         group_rows = [normalized_rows[i] for i in indexes]
         group_errors: list[str] = []
         if len({row.item_code for row in group_rows}) > 1:
             group_errors.append("Rows for one Inventory receipt must use the same Item.")
         if len({row.batch for row in group_rows}) > 1:
             group_errors.append("Rows for one Inventory receipt must use the same Batch.")
-        if len({row.received_qty for row in group_rows}) > 1:
-            group_errors.append("Rows for one Inventory receipt must use the same QTY.")
         if len({row.mfg_date for row in group_rows}) > 1:
             group_errors.append("Rows for one Inventory receipt must use the same MFG Date.")
         if len({row.exp_date for row in group_rows}) > 1:
@@ -2277,20 +2455,38 @@ def validate_import_file(path: Path) -> ImportPreview:
         locations_in_group = [(row.location or f"{row.main_location}|{row.rack}").casefold() for row in group_rows if row.location or row.rack]
         if len(locations_in_group) != len(set(locations_in_group)):
             group_errors.append("The same Location cannot be selected twice in one Inventory receipt.")
-        try:
-            if group_rows:
-                received = _parse_qty(group_rows[0].received_qty)
-                allocated = sum(_parse_integer_quantity(row.location_qty, "Location Quantity") for row in group_rows)
-                if allocated < received:
-                    group_errors.append(f"{_qty_text(received - allocated)} quantity is still unallocated.")
-                elif allocated > received:
-                    group_errors.append(f"Allocated quantity exceeds received quantity by {_qty_text(allocated - received)}.")
-        except InventoryValidationError:
-            pass
-        if group_errors:
-            for index in indexes:
-                row = normalized_rows[index]
-                normalized_rows[index] = replace(row, errors=tuple(dict.fromkeys((*row.errors, *group_errors))))
+
+        derived_total = 0
+        location_qty_valid = True
+        for row in group_rows:
+            try:
+                derived_total += _parse_integer_quantity(row.location_qty, "Location Qty")
+            except InventoryValidationError:
+                location_qty_valid = False
+        derived_total_text = str(derived_total) if location_qty_valid and derived_total > 0 else ""
+
+        legacy_values = {row.legacy_received_qty for row in group_rows if str(row.legacy_received_qty or "").strip()}
+        if legacy_values:
+            if len(legacy_values) != 1:
+                group_errors.append("Old template QTY values conflict within this Item/Batch. Please download the latest Inventory template.")
+            elif location_qty_valid:
+                try:
+                    legacy_total = _parse_qty(next(iter(legacy_values)))
+                    if legacy_total != derived_total:
+                        group_errors.append(
+                            f"Old template QTY ({legacy_total:,}) does not equal Location Qty total ({derived_total:,}). "
+                            "Please download the latest Inventory template."
+                        )
+                except InventoryValidationError:
+                    pass
+
+        for index in indexes:
+            row = normalized_rows[index]
+            normalized_rows[index] = replace(
+                row,
+                received_qty=derived_total_text,
+                errors=tuple(dict.fromkeys((*row.errors, *group_errors))),
+            )
 
     return ImportPreview(tuple(normalized_rows))
 

@@ -20,6 +20,7 @@ from app.modules.operations.columns import (
     line_value, serialize_line,
 )
 from app.modules.items.models import Item
+from app.modules.locations.display import format_location_display
 from app.modules.operations.models import OperationsBatchAllocation, OperationsBooking, OperationsOrder, OperationsOrderLine
 from app.modules.operations.booking_columns import BOOKING_CHOOSER_COLUMNS, BOOKING_DEFAULT_COLUMN_KEYS, BOOKING_TABLE_COLUMNS
 from app.modules.operations.importing import (
@@ -39,6 +40,7 @@ from app.modules.operations.booking_services import (
     deliver_booking_with_transfer_out, update_booking,
 )
 from app.modules.operations.booking_quantities import canonical_quantities
+from app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
 from app.modules.operations.sales_scope import assignment_options_for_user, require_operations_line_access, sales_transfer_targets_for_user, scope_for_user
 from app.modules.operations.booking_importing import (
     MAX_BOOKING_UPLOAD_BYTES, BookingImportError, booking_template_bytes, import_booking_rows, validate_booking_workbook,
@@ -66,8 +68,8 @@ SALES_HIDDEN_OPERATION_KEYS = frozenset({
 })
 SALES_DEFAULT_OPERATION_KEYS = (
     "po_number", "line_number", "item_code", "product_description",
-    "area", "type", "hospital", "schedule_date", "quantity",
-    "on_hold", "booked", "delivered", "remaining",
+    "area", "type", "hospital", "schedule_date", "quantity", "invoiced_qty", "booked", "on_hold", "remaining",
+    "delivered",
 )
 
 
@@ -214,10 +216,10 @@ def _entry_existing_line_payload(line: OperationsOrderLine) -> dict:
         "item_type": item.item_type if item else (line.item_type or ""),
         "schedule_date": line.schedule_date.isoformat() if line.schedule_date else "",
         "quantity": int(line.quantity or 0),
-        "on_hold": int(line.on_hold or 0),
-        "booked": int(line.booked or 0),
+        "on_hold": int(getattr(line, "tracking_on_hold_qty", None) if getattr(line, "tracking_on_hold_qty", None) is not None else (line.on_hold or 0)),
+        "booked": int(getattr(line, "tracking_booked_qty", None) if getattr(line, "tracking_booked_qty", None) is not None else (line.booked or 0)),
         "delivered": int(line.delivered or 0),
-        "remaining": int(canonical_quantities(line).remaining),
+        "remaining": int(getattr(line, "tracking_remaining_qty", None) if getattr(line, "tracking_remaining_qty", None) is not None else canonical_quantities(line).remaining),
         "updated_at": line.updated_at.isoformat() if line.updated_at else "",
     }
     if not _sales_order_view():
@@ -483,7 +485,15 @@ def update_line(line_id: int):
             reason=str(payload.get("reason", "") or ""),
         )
         db.session.commit()
-        return jsonify({"ok": True, "message": "Operations entry updated.", "line": _serialize_operations_line_for_current_user(line), "changes": changes})
+        # Reload through the tracking statement so ACTIVE Invoice / Booking / Hold
+        # totals and the final derived Remaining are accurate after an edit.
+        refreshed = db.session.execute(
+            operations_line_statement({}, user=current_user)
+            .where(OperationsOrderLine.id == int(line_id))
+            .order_by(None)
+            .limit(1)
+        ).scalar_one()
+        return jsonify({"ok": True, "message": "Operations entry updated.", "line": _serialize_operations_line_for_current_user(refreshed), "changes": changes})
     except OperationsValidationError as exc:
         db.session.rollback()
         return _error(str(exc), 400)
@@ -801,11 +811,12 @@ def _booking_batch_summary(booking: OperationsBooking) -> dict:
     }
 
 
-def _booking_payload(booking: OperationsBooking) -> dict:
+def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool = True) -> dict:
     line = booking.operations_entry
     item = booking.item or line.item
     transfer = booking.transfer_out
     quantities = canonical_quantities(line)
+    tracking = tracking_quantity_snapshots_by_line_ids([line.id]).get(int(line.id)) if include_line_tracking else None
     active_allocations = list(booking.active_batch_allocations)
     active_allocation = active_allocations[0] if active_allocations else None
     latest_allocation = booking.latest_batch_allocation
@@ -887,10 +898,12 @@ def _booking_payload(booking: OperationsBooking) -> dict:
         "actual_fulfillment_qty": int(booking.physical_delivery_qty),
         "physical_delivery_qty": int(booking.physical_delivery_qty),
         "this_booking_qty": int(booking.booked_qty),
-        "line_booked_qty": int(quantities.booked),
+        "line_booked_qty": int(tracking.booked_qty if tracking is not None else quantities.booked),
+        "line_on_hold_qty": int(tracking.on_hold_qty if tracking is not None else quantities.on_hold),
+        "line_invoiced_qty": int(tracking.invoiced_qty if tracking is not None else 0),
         "line_delivered_qty": int(quantities.delivered),
-        "remaining_quantity": int(quantities.remaining),
-        "line_remaining_qty": int(quantities.remaining),
+        "remaining_quantity": int(tracking.remaining_qty if tracking is not None else quantities.remaining),
+        "line_remaining_qty": int(tracking.remaining_qty if tracking is not None else quantities.remaining),
         "delivery_date": booking.delivery_date.isoformat() if booking.delivery_date else "",
         "delivery_date_display": format_business_date(booking.delivery_date) if booking.delivery_date else "-",
         # Backward-compatible per-booking delivered value for older callers.
@@ -1008,7 +1021,8 @@ def booking_draft_allocate(operations_entry_id: int):
         qty = int(str(request.args.get("qty") or "").strip())
     except ValueError:
         qty = 0
-    remaining = canonical_quantities(line).remaining
+    tracking = tracking_quantity_snapshots_by_line_ids([line.id]).get(int(line.id))
+    remaining = int(tracking.remaining_qty if tracking is not None else canonical_quantities(line).remaining)
     if qty <= 0 or qty > remaining:
         return _error("Qty To Book is no longer valid for this Operations line.", 400)
     return render_template(
@@ -1060,13 +1074,13 @@ def booking_draft_stock_sources(operations_entry_id: int, item_id: int):
         active_locations_for_inventory_ids_statement(inventory_ids, today=business_today())
     ))
     batch_order = {inventory_id: index for index, inventory_id in enumerate(inventory_ids)}
-    location_rows.sort(key=lambda row: (batch_order.get(int(row.inventory_id), 999999), row.main_location or "", row.rack or "", int(row.allocation_id)))
+    location_rows.sort(key=lambda row: (batch_order.get(int(row.inventory_id), 999999), row.warehouse_code or row.main_location or "", row.rack or "", row.level or "", int(row.location_id), int(row.allocation_id)))
     return jsonify({"ok": True, "results": [{
         "allocation_id": int(row.allocation_id), "inventory_id": int(row.inventory_id), "inventory_ref": row.inventory_ref,
         "item_id": int(row.item_id), "item_code": row.item_code, "nupco_code": row.nupco_code, "item_name": row.item_name,
         "batch": row.batch, "mfg_date": format_business_date(row.mfg_date), "exp_date": format_business_date(row.exp_date),
-        "location_id": int(row.location_id), "main_location": row.main_location, "rack": row.rack,
-        "available_qty": int(row.available_qty),
+        "location_id": int(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location, "rack": row.rack, "level": row.level,
+        "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None)), "available_qty": int(row.available_qty),
     } for row in location_rows]})
 
 
@@ -1403,7 +1417,7 @@ def export_bookings():
 
     def rows():
         for booking in bookings:
-            payload = _booking_payload(booking)
+            payload = _booking_payload(booking, include_line_tracking=False)
             yield (
                 payload["booking_ref"], payload["operations_id"], payload["po_number"], payload["line_number"],
                 payload["nupco_code"], payload["item_code"], payload["product_name"], payload["area"], payload["type"],
@@ -1642,8 +1656,8 @@ def booking_stock_batches(booking_id: int, item_id: int):
         "allocation_id": int(row.allocation_id), "inventory_id": int(row.inventory_id), "inventory_ref": row.inventory_ref,
         "item_id": int(row.item_id), "item_code": row.item_code, "nupco_code": row.nupco_code, "item_name": row.item_name,
         "batch": row.batch, "mfg_date": format_business_date(row.mfg_date), "exp_date": format_business_date(row.exp_date),
-        "location_id": int(row.location_id), "main_location": row.main_location, "rack": row.rack,
-        "available_qty": int(row.available_qty), "recommended": idx == 0,
+        "location_id": int(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location, "rack": row.rack, "level": row.level,
+        "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None)), "available_qty": int(row.available_qty), "recommended": idx == 0,
     } for idx, row in enumerate(rows) if int(row.item_id) == required_item_id and int(row.available_qty or 0) > 0]})
 
 
@@ -1659,8 +1673,8 @@ def booking_stock_locations(booking_id: int, inventory_id: int):
         "allocation_id": int(row.allocation_id), "inventory_id": int(row.inventory_id), "inventory_ref": row.inventory_ref,
         "item_id": int(row.item_id), "item_code": row.item_code, "nupco_code": row.nupco_code, "item_name": row.item_name,
         "batch": row.batch, "mfg_date": format_business_date(row.mfg_date), "exp_date": format_business_date(row.exp_date),
-        "location_id": int(row.location_id), "main_location": row.main_location, "rack": row.rack,
-        "available_qty": int(row.available_qty),
+        "location_id": int(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location, "rack": row.rack, "level": row.level,
+        "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None)), "available_qty": int(row.available_qty),
     } for row in rows]})
 
 
@@ -1689,7 +1703,7 @@ def booking_stock_batch_locations(booking_id: int):
             "allocation_id": int(row.allocation_id), "inventory_id": int(row.inventory_id), "inventory_ref": row.inventory_ref,
             "item_id": int(row.item_id), "item_code": row.item_code, "nupco_code": row.nupco_code, "item_name": row.item_name,
             "batch": row.batch, "mfg_date": format_business_date(row.mfg_date), "exp_date": format_business_date(row.exp_date),
-            "location_id": int(row.location_id), "main_location": row.main_location, "rack": row.rack,
-            "available_qty": int(row.available_qty),
+            "location_id": int(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location, "rack": row.rack, "level": row.level,
+            "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None)), "available_qty": int(row.available_qty),
         })
     return jsonify({"ok": True, "results": groups})

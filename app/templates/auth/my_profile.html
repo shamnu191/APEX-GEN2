@@ -3,7 +3,7 @@
 {% block page_heading %}My Profile{% endblock %}
 {% block content %}
 <div class="profile-page-intro">
-  <div><p class="eyebrow">ACCOUNT</p><h2>My Profile</h2><p>Manage your account information and connected services.</p></div>
+  <div><p class="eyebrow">ACCOUNT</p><h2>My Profile</h2><p>Manage your account information, preferences and connected services.</p></div>
 </div>
 <div class="profile-page-grid">
   <section class="panel profile-section-card" aria-labelledby="profileAccountHeading">
@@ -35,6 +35,63 @@
         <span class="cell-secondary">No OAuth email provider is configured for this ERP deployment.</span>
       {% endif %}
       {% if connection %}<form method="post" action="{{ url_for('email_connections.disconnect') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-danger" type="submit">Disconnect</button></form>{% endif %}
+    </div>
+  </section>
+
+  <section class="panel profile-section-card profile-navigation-card" aria-labelledby="profilePreferencesHeading">
+    <div class="profile-section-head"><div><p class="eyebrow">PREFERENCES</p><h3 id="profilePreferencesHeading">Appearance & Navigation</h3><p>Personalize APEX Gen2 for your account. Preferences follow you across sign-in and navigation.</p></div></div>
+    <form class="profile-preferences-form" method="post" action="{{ url_for('auth.update_preferences') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+      <div class="profile-preference-block" aria-labelledby="appearancePreferenceHeading">
+        <div class="profile-preference-copy"><p class="eyebrow">APPEARANCE</p><h4 id="appearancePreferenceHeading">Theme</h4><p>Choose the authenticated application appearance for your account.</p></div>
+        <div class="appearance-options" role="radiogroup" aria-label="Appearance">
+          <label class="appearance-option">
+            <input type="radio" name="appearance_theme" value="LIGHT" {% if appearance_preference == 'LIGHT' %}checked{% endif %}>
+            <span class="appearance-swatch appearance-swatch-light" aria-hidden="true"><i></i><i></i></span>
+            <span><strong>Light</strong><small>Classic APEX light workspace.</small></span>
+          </label>
+          <label class="appearance-option">
+            <input type="radio" name="appearance_theme" value="DARK" {% if appearance_preference == 'DARK' %}checked{% endif %}>
+            <span class="appearance-swatch appearance-swatch-dark" aria-hidden="true"><i></i><i></i></span>
+            <span><strong>Dark</strong><small>Charcoal enterprise workspace.</small></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="profile-preference-block" aria-labelledby="navigationPreferenceHeading">
+        <div class="profile-preference-copy"><p class="eyebrow">NAVIGATION STYLE</p><h4 id="navigationPreferenceHeading">Navigation</h4><p>Sidebar keeps the full authorized hierarchy. Module Launcher uses your selected Quick Modules.</p></div>
+        <div class="appearance-options navigation-preference-options" role="radiogroup" aria-label="Navigation Style">
+          <label class="appearance-option navigation-preference-option">
+            <input type="radio" name="navigation_mode" value="SIDEBAR" {% if profile_navigation_mode == 'SIDEBAR' %}checked{% endif %}>
+            <span class="navigation-preview navigation-preview-sidebar" aria-hidden="true"><i></i><i></i></span>
+            <span><strong>Sidebar</strong><small>Full authorized navigation hierarchy at the side.</small></span>
+          </label>
+          <label class="appearance-option navigation-preference-option">
+            <input type="radio" name="navigation_mode" value="MODULE_LAUNCHER" {% if profile_navigation_mode == 'MODULE_LAUNCHER' %}checked{% endif %}>
+            <span class="navigation-preview navigation-preview-launcher" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <span><strong>Module Launcher</strong><small>Compact top navigation using your selected Quick Modules.</small></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="profile-navigation-actions profile-preferences-save"><button class="btn btn-primary" type="submit">Save Preferences</button></div>
+    </form>
+
+    <div class="profile-preference-block profile-quick-summary" aria-labelledby="quickModulesHeading">
+      <div class="profile-quick-summary-copy">
+        <div class="profile-preference-copy"><p class="eyebrow">QUICK MODULES</p><h4 id="quickModulesHeading">Module Launcher shortcuts</h4><p>Choose which authorized modules and submodules appear in your Module Launcher.</p></div>
+        <span class="quick-module-count">{{ quick_module_selected_count }} selected · display up to {{ quick_module_display_count }}</span>
+      </div>
+      <a class="btn btn-secondary" href="{{ url_for('auth.quick_modules_page') }}">Customize Quick Modules</a>
+    </div>
+  </section>
+
+  <section class="panel profile-section-card profile-home-dashboard-card" aria-labelledby="profileHomeDashboardHeading">
+    <div class="profile-section-head"><div><p class="eyebrow">HOME DASHBOARD</p><h3 id="profileHomeDashboardHeading">Personal Home</h3><p>Customize the widgets, analytics and layout shown on your own APEX Gen2 Home.</p></div></div>
+    <div class="profile-account-actions">
+      <div><strong>My Smart Home</strong><span>Only modules and business data inside your current authorization scope are available.</span></div>
+      <div class="profile-email-actions"><a class="btn btn-primary" href="{{ url_for('home.dashboard', edit=1) }}">Customize Home</a><a class="btn btn-secondary" href="{{ url_for('home.dashboard', edit=1, reset=1) }}">Reset Home to Default</a></div>
     </div>
   </section>
 

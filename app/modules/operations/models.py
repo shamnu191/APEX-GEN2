@@ -3,7 +3,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, Numeric, SmallInteger, String, Text, UniqueConstraint
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, query_expression, relationship
 
 from app.core.timezone import utcnow
 from app.extensions import db
@@ -81,6 +81,15 @@ class OperationsOrderLine(db.Model):
     booked: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     delivered: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     remaining: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # Read-only query expressions used by Operations Order Tracking. They are
+    # hydrated from canonical ACTIVE Invoice, Booking and On-Hold aggregates and
+    # require no schema column/migration. Persisted workflow counters continue to
+    # support legacy transaction mechanics but are not the tracking source.
+    tracking_invoiced_qty: Mapped[int | None] = query_expression()
+    tracking_booked_qty: Mapped[int | None] = query_expression()
+    tracking_on_hold_qty: Mapped[int | None] = query_expression()
+    tracking_remaining_qty: Mapped[int | None] = query_expression()
+    tracking_total_price_remaining: Mapped[Decimal | None] = query_expression()
     moh_code: Mapped[str | None] = mapped_column(String(160), nullable=True)
     hospital_code: Mapped[str | None] = mapped_column(String(160), nullable=True)
     hospital_internal_po: Mapped[str | None] = mapped_column(String(180), nullable=True)
@@ -136,8 +145,7 @@ class OperationsOrderLine(db.Model):
         quantity = max(0, int(self.quantity or 0))
         on_hold = max(0, int(self.on_hold or 0))
         booked = max(0, int(self.booked or 0))
-        delivered = max(0, int(self.delivered or 0))
-        remaining = max(0, quantity - on_hold - booked - delivered)
+        remaining = max(0, quantity - on_hold - booked)
         return self._total(self.price_w_vat, remaining)
 
 

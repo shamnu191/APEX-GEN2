@@ -1,0 +1,28 @@
+<div class="invoice-quick-view" data-invoice-quick-view-content>
+  <div class="invoice-quick-view-status">
+    <div><span class="eyebrow">Invoice</span><h2>{{ invoice.invoice_number }}</h2><small>{{ invoice.created_at|business_date }}</small></div>
+    <span class="status-badge {{ 'active' if invoice.paid else 'warning' }}">{{ 'Paid' if invoice.paid else 'Unpaid' }}</span>
+  </div>
+  <div class="apex-tab-strip" role="tablist" aria-label="Invoice quick view">
+    <button class="apex-tab is-active" type="button" data-invoice-drawer-tab="overview">Overview</button>
+    <button class="apex-tab" type="button" data-invoice-drawer-tab="lines">Invoice Lines ({{ lines|length }})</button>
+  </div>
+  <section data-invoice-drawer-panel="overview">
+    <div class="invoice-drawer-grid">
+      <div><span>Invoice Number</span><strong class="mono">{{ invoice.invoice_number }}</strong></div>
+      <div><span>Total Lines</span><strong>{{ lines|length }}</strong></div>
+      <div><span>Total Qty</span><strong>{{ '{:,}'.format(total_qty) }}</strong></div>
+      {% if not money_hidden %}<div><span>Total Value</span><strong>{{ '{:,.3f}'.format(total_value) }}</strong></div>{% endif %}
+      <div><span>Receipt</span><strong>{{ 'Yes' if invoice.receipt else 'No' }}</strong></div>
+      <div><span>Paid</span><strong>{{ 'Yes' if invoice.paid else 'No' }}</strong></div>
+      <div><span>Payment Date</span><strong>{{ invoice.payment_date|business_date if invoice.payment_date else '—' }}</strong></div>
+      <div><span>ASN</span><strong class="mono">{{ invoice.asn_number or '—' }}</strong></div>
+      <div><span>GR</span><strong class="mono">{{ invoice.gr_number or '—' }}</strong></div>
+      <div><span>SUS</span><strong class="mono">{{ invoice.sus_number or '—' }}</strong></div>
+      <div class="invoice-drawer-wide"><span>Remarks</span><strong>{{ invoice.remarks or '—' }}</strong></div>
+    </div>
+  </section>
+  <section data-invoice-drawer-panel="lines" hidden>
+    <div class="table-wrap invoice-drawer-lines-wrap"><table class="erp-table invoice-drawer-lines"><thead><tr><th>PO / Line</th><th>Item</th><th class="quantity-head">Qty</th>{% if not money_hidden %}<th class="quantity-head">Value</th>{% endif %}</tr></thead><tbody>{% for line in lines %}<tr><td><strong class="mono">{{ line.operations_order.external_po_number if line.operations_order else '—' }}</strong><small class="cell-secondary table-subline">Line {{ line.operations_line.line_number if line.operations_line else '—' }}</small></td><td><strong>{{ line.item.item_name if line.item else 'Unknown Item' }}</strong><small class="cell-secondary table-subline mono">{{ line.item.item_code if line.item else '—' }}</small></td><td class="quantity-cell">{{ '{:,}'.format(line.invoice_qty or 0) }}</td>{% if not money_hidden %}<td class="quantity-cell">{{ '{:,.3f}'.format(line.line_value or 0) }}</td>{% endif %}</tr>{% endfor %}</tbody></table></div>
+  </section>
+</div>

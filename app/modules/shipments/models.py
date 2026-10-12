@@ -121,6 +121,29 @@ class ShipmentLine(db.Model):
     warehouse_receipts: Mapped[list["WarehouseReceipt"]] = relationship(
         "WarehouseReceipt", back_populates="shipment_line", order_by="WarehouseReceipt.created_at"
     )
+    batches: Mapped[list["ShipmentLineBatch"]] = relationship(
+        "ShipmentLineBatch", back_populates="shipment_line", cascade="all, delete-orphan", order_by="ShipmentLineBatch.id"
+    )
+
+
+class ShipmentLineBatch(db.Model):
+    __tablename__ = "shipment_line_batches"
+    __table_args__ = (
+        CheckConstraint("qty > 0", name="ck_shipment_line_batches_qty_positive"),
+        CheckConstraint("exp_date > mfg_date", name="ck_shipment_line_batches_dates"),
+        Index("ix_shipment_line_batches_line_id", "shipment_line_id", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    shipment_line_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("shipment_lines.id", ondelete="CASCADE"), nullable=False)
+    batch_number: Mapped[str] = mapped_column(String(128), nullable=False)
+    mfg_date: Mapped[object] = mapped_column(Date, nullable=False)
+    exp_date: Mapped[object] = mapped_column(Date, nullable=False)
+    qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+    shipment_line: Mapped[ShipmentLine] = relationship("ShipmentLine", back_populates="batches")
 
 
 class ShipmentActivity(db.Model):
@@ -163,6 +186,7 @@ class WarehouseReceipt(db.Model):
         CheckConstraint("sfda_status IN ('CLEARED','PENDING')", name="ck_warehouse_receipts_sfda_status"),
         Index("ix_warehouse_receipts_shipment_created", "shipment_id", "created_at"),
         Index("ix_warehouse_receipts_shipment_line_created", "shipment_line_id", "created_at"),
+        Index("ix_warehouse_receipts_shipment_line_batch", "shipment_line_batch_id", unique=True),
         Index("ix_warehouse_receipts_po_created", "purchase_order_id", "created_at"),
         Index("ix_warehouse_receipts_dispatch_id", "dispatch_id"),
         Index("ix_warehouse_receipts_created_id", "created_at", "id"),
@@ -173,6 +197,7 @@ class WarehouseReceipt(db.Model):
     purchase_order_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("purchase_orders.id", ondelete="RESTRICT"), nullable=False)
     shipment_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("shipments.id", ondelete="RESTRICT"), nullable=False)
     shipment_line_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("shipment_lines.id", ondelete="RESTRICT"), nullable=True)
+    shipment_line_batch_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("shipment_line_batches.id", ondelete="RESTRICT"), nullable=True)
     dispatch_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("purchase_order_dispatches.id", ondelete="RESTRICT"), nullable=False)
     inventory_receipt_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("inventory_receipts.id", ondelete="RESTRICT"), nullable=True)
     received_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)  # accounted = good + damaged + missing
@@ -187,6 +212,7 @@ class WarehouseReceipt(db.Model):
 
     shipment: Mapped[Shipment] = relationship("Shipment", back_populates="warehouse_receipts")
     shipment_line: Mapped["ShipmentLine | None"] = relationship("ShipmentLine", back_populates="warehouse_receipts")
+    shipment_line_batch: Mapped["ShipmentLineBatch | None"] = relationship("ShipmentLineBatch", foreign_keys=[shipment_line_batch_id])
     purchase_order: Mapped["PurchaseOrder"] = relationship("PurchaseOrder")
     dispatch: Mapped["PurchaseOrderDispatch"] = relationship("PurchaseOrderDispatch", foreign_keys=[dispatch_id])
     inventory_receipt: Mapped["InventoryReceipt | None"] = relationship("InventoryReceipt", foreign_keys=[inventory_receipt_id], overlaps="warehouse_receipt")
