@@ -14,6 +14,7 @@ from app.core.timezone import utcnow
 from app.extensions import db
 from app.modules.email_connections.models import EMAIL_PROVIDER_GOOGLE, EMAIL_PROVIDER_MICROSOFT
 from app.modules.email_connections.services import configured_providers, get_connection_for_user, request_password_reset
+from app.modules.notifications.preferences import configurable_categories_for_user, preferences_for_page, save_user_preferences
 from app.modules.auth.forms import ChangePasswordForm, ForgotPasswordForm, LoginForm
 
 bp = Blueprint("auth", __name__)
@@ -209,6 +210,72 @@ def update_navigation_preference():
         return redirect(url_for("auth.my_profile"))
     flash("Navigation preference saved.", "success")
     return redirect(url_for("auth.my_profile"))
+
+
+@bp.get("/my-profile/notifications")
+@login_required
+def notification_preferences_page():
+    if current_user.must_change_password:
+        return redirect(url_for("auth.change_password"))
+    return render_template(
+        "auth/notification_preferences.html",
+        notification_preferences=preferences_for_page(current_user),
+    )
+
+
+@bp.post("/my-profile/notifications")
+@login_required
+def update_notification_preferences():
+    if current_user.must_change_password:
+        return redirect(url_for("auth.change_password"))
+
+    displayed = tuple(configurable_categories_for_user(current_user))
+    allowed = {row["key"] for row in displayed}
+    submitted = [str(value or "").strip().upper() for value in request.form.getlist("module_key") if str(value or "").strip()]
+    if set(submitted) != allowed or len(submitted) != len(set(submitted)):
+        flash("Notification modules changed or are no longer authorized. Refresh and try again.", "error")
+        return render_template(
+            "auth/notification_preferences.html",
+            notification_preferences=preferences_for_page(current_user),
+        ), 400
+
+    values = {
+        key: (
+            request.form.get(f"system_{key}") == "1",
+            request.form.get(f"email_{key}") == "1",
+        )
+        for key in allowed
+    }
+    try:
+        save_user_preferences(user=current_user, values=values)
+        add_audit_event(
+            module="auth", action="notification_preferences_changed",
+            summary=f"User {current_user.username} updated notification channel preferences.",
+            actor_id=int(current_user.id), entity_type="user", entity_id=int(current_user.id),
+            metadata={
+                "configured_modules": len(values),
+                "system_disabled": sorted(key for key, value in values.items() if not value[0]),
+                "email_disabled": sorted(key for key, value in values.items() if not value[1]),
+            },
+        )
+        db.session.commit()
+    except ValueError as exc:
+        db.session.rollback()
+        flash(str(exc), "error")
+        return render_template(
+            "auth/notification_preferences.html",
+            notification_preferences=preferences_for_page(current_user),
+        ), 400
+    except Exception:
+        db.session.rollback()
+        flash("Unable to save notification preferences. Your previous settings were kept.", "error")
+        return render_template(
+            "auth/notification_preferences.html",
+            notification_preferences=preferences_for_page(current_user),
+        ), 500
+
+    flash("Notification preferences saved.", "success")
+    return redirect(url_for("auth.notification_preferences_page"))
 
 
 @bp.get("/my-profile/quick-modules")

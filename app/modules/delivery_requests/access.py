@@ -35,6 +35,14 @@ def visible_operations_request_lines(user, delivery_request, *, scope=None) -> t
     intentionally excluded from the Operations requester/status workspace.
     """
     scope = scope or scope_for_user(user)
+    if str(getattr(delivery_request, "request_type", "PO_DELIVERY")) == "PRIVATE":
+        requester_id = int(getattr(delivery_request, "requested_by_user_id", 0) or 0)
+        if not scope.restricted or bool(getattr(user, "is_admin", False)):
+            return tuple(getattr(delivery_request, "lines", ()))
+        if scope.sales_role == "SALESMAN" and requester_id == int(scope.user_id or 0):
+            return tuple(getattr(delivery_request, "lines", ()))
+        allowed = {int(scope.user_id or 0), *(int(value) for value in scope.direct_report_ids)}
+        return tuple(getattr(delivery_request, "lines", ())) if requester_id in allowed else ()
     rows = []
     for request_line in getattr(delivery_request, "lines", ()):
         operations_line = getattr(request_line, "operations_entry", None)
@@ -81,6 +89,18 @@ class OperationsDeliveryRequestView:
     @property
     def remarks(self):
         return self.request.remarks
+
+    @property
+    def request_type(self) -> str:
+        return str(getattr(self.request, "request_type", "PO_DELIVERY"))
+
+    @property
+    def request_type_label(self) -> str:
+        return str(getattr(self.request, "request_type_label", "PO Delivery"))
+
+    @property
+    def is_private(self) -> bool:
+        return self.request_type == "PRIVATE"
 
     @property
     def request_mode(self) -> str:
@@ -151,6 +171,8 @@ class OperationsDeliveryRequestView:
 
     @property
     def salesman_display(self) -> str:
+        if self.is_private:
+            return getattr(self.request.requested_by, "username", None) or "—"
         values: list[str] = []
         for row in self.lines:
             op = row.operations_entry
@@ -161,6 +183,8 @@ class OperationsDeliveryRequestView:
 
     @property
     def supervisor_display(self) -> str:
+        if self.is_private:
+            return "—"
         values: list[str] = []
         for row in self.lines:
             op = row.operations_entry

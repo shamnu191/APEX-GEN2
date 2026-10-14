@@ -7,6 +7,7 @@ from app.modules.inventory.models import (
     InventoryReceipt, InventoryReceiptLocation, InventoryStockRemoval,
 )
 from app.modules.items.models import Item
+from app.modules.item_types.models import ItemType
 from app.modules.locations.models import Location, LOCATION_KIND_UNALLOCATED
 from app.modules.warehouses.models import Warehouse
 from app.modules.procurement.models import PurchaseOrder
@@ -285,6 +286,165 @@ def inventory_stock_report_location_statement(search: str = "", *, sfda_status: 
 # Backward-compatible name retained for any internal import that still uses it.
 def inventory_export_statement(search: str = ""):
     return inventory_stock_report_statement(search)
+
+
+
+def _inventory_summary_conditions(
+    balances,
+    *,
+    search: str = "",
+    warehouse_id: int | None = None,
+    supplier_id: int | None = None,
+    item_type_id: int | None = None,
+    batch: str = "",
+    sfda_status: str = "",
+    flag_status: str = "",
+    location: str = "",
+    expiry_operator: str = "",
+    expiry_from=None,
+    expiry_to=None,
+):
+    """Shared predicates for Inventory Summary and its on-demand detail."""
+    conditions = [
+        balances.c.remaining_qty > 0,
+        ~exists(
+            select(1)
+            .select_from(InventoryStockRemoval)
+            .where(InventoryStockRemoval.inventory_receipt_id == InventoryReceipt.id)
+        ),
+    ]
+    if warehouse_id:
+        conditions.append(Location.warehouse_id == int(warehouse_id))
+    if supplier_id:
+        conditions.append(Item.supplier_id == int(supplier_id))
+    if item_type_id:
+        conditions.append(Item.item_type_id == int(item_type_id))
+    sfda = (sfda_status or "").strip().upper()
+    if sfda in {"CLEARED", "PENDING"}:
+        conditions.append(InventoryReceipt.sfda_status == sfda)
+    flag = (flag_status or "").strip().upper()
+    if flag in {STOCK_ISSUE_CLEAR, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED}:
+        conditions.append(InventoryReceipt.stock_issue_status == flag)
+    q = (search or "").strip()
+    if q:
+        pattern = f"%{q}%"
+        conditions.append(or_(
+            Item.item_code.ilike(pattern),
+            Item.nupco_code.ilike(pattern),
+            Item.item_name.ilike(pattern),
+            Supplier.name.ilike(pattern),
+        ))
+    batch_q = (batch or "").strip()
+    if batch_q:
+        conditions.append(InventoryReceipt.batch.ilike(f"%{batch_q}%"))
+    location_q = (location or "").strip()
+    if location_q:
+        pattern = f"%{location_q}%"
+        conditions.append(or_(
+            Warehouse.warehouse_code.ilike(pattern),
+            Location.main_location.ilike(pattern),
+            Location.rack.ilike(pattern),
+            Location.level.ilike(pattern),
+        ))
+    op = (expiry_operator or "").strip().upper()
+    if op == "ON" and expiry_from is not None:
+        conditions.append(InventoryReceipt.exp_date == expiry_from)
+    elif op == "BEFORE" and expiry_from is not None:
+        conditions.append(InventoryReceipt.exp_date < expiry_from)
+    elif op == "AFTER" and expiry_from is not None:
+        conditions.append(InventoryReceipt.exp_date > expiry_from)
+    elif op == "BETWEEN" and expiry_from is not None and expiry_to is not None:
+        conditions.extend((InventoryReceipt.exp_date >= expiry_from, InventoryReceipt.exp_date <= expiry_to))
+    return conditions
+
+
+def inventory_summary_statement(
+    search: str = "",
+    *,
+    warehouse_id: int | None = None,
+    supplier_id: int | None = None,
+    item_type_id: int | None = None,
+    batch: str = "",
+    sfda_status: str = "",
+    flag_status: str = "",
+    location: str = "",
+    expiry_operator: str = "",
+    expiry_from=None,
+    expiry_to=None,
+):
+    """One current-stock row per canonical Item for Inventory Summary."""
+    balances = inventory_location_balance_subquery("inventory_summary_balance")
+    conditions = _inventory_summary_conditions(
+        balances, search=search, warehouse_id=warehouse_id, supplier_id=supplier_id,
+        item_type_id=item_type_id, batch=batch, sfda_status=sfda_status, flag_status=flag_status,
+        location=location, expiry_operator=expiry_operator, expiry_from=expiry_from, expiry_to=expiry_to,
+    )
+    return (
+        select(
+            Item.id.label("item_id"),
+            Item.item_code.label("item_code"),
+            Item.nupco_code.label("nupco_code"),
+            Item.item_name.label("item_name"),
+            Supplier.name.label("supplier_name"),
+            ItemType.name.label("item_type_name"),
+            func.coalesce(func.sum(balances.c.remaining_qty), 0).label("total_qty"),
+            func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
+        )
+        .select_from(InventoryReceipt)
+        .join(Item, Item.id == InventoryReceipt.item_id)
+        .join(Supplier, Supplier.id == Item.supplier_id)
+        .join(ItemType, ItemType.id == Item.item_type_id)
+        .join(balances, balances.c.receipt_id == InventoryReceipt.id)
+        .join(Location, Location.id == balances.c.location_id)
+        .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id)
+        .where(*conditions)
+        .group_by(Item.id, Item.item_code, Item.nupco_code, Item.item_name, Supplier.name, ItemType.name)
+        .order_by(Item.item_name.asc(), Item.item_code.asc(), Item.id.asc())
+    )
+
+
+def inventory_summary_detail_statement(
+    item_id: int,
+    search: str = "",
+    **filters,
+):
+    """Current Batch/Location detail for one Item; loaded only on Expand."""
+    balances = inventory_location_balance_subquery("inventory_summary_detail_balance")
+    conditions = _inventory_summary_conditions(balances, search=search, **filters)
+    conditions.append(Item.id == int(item_id))
+    return (
+        select(
+            InventoryReceipt.batch.label("batch"),
+            InventoryReceipt.mfg_date.label("mfg_date"),
+            InventoryReceipt.exp_date.label("exp_date"),
+            Location.id.label("location_id"),
+            func.coalesce(Warehouse.warehouse_code, Location.main_location).label("warehouse_code"),
+            Location.main_location.label("main_location"),
+            Location.rack.label("rack"),
+            Location.level.label("level"),
+            Location.location_kind.label("location_kind"),
+            func.coalesce(func.sum(balances.c.remaining_qty), 0).label("qty"),
+            func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
+        )
+        .select_from(InventoryReceipt)
+        .join(Item, Item.id == InventoryReceipt.item_id)
+        .join(Supplier, Supplier.id == Item.supplier_id)
+        .join(ItemType, ItemType.id == Item.item_type_id)
+        .join(balances, balances.c.receipt_id == InventoryReceipt.id)
+        .join(Location, Location.id == balances.c.location_id)
+        .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id)
+        .where(*conditions)
+        .group_by(
+            InventoryReceipt.batch, InventoryReceipt.mfg_date, InventoryReceipt.exp_date,
+            Location.id, Warehouse.warehouse_code, Location.main_location, Location.rack,
+            Location.level, Location.location_kind,
+        )
+        .order_by(
+            InventoryReceipt.exp_date.asc(), InventoryReceipt.batch.asc(),
+            Warehouse.warehouse_code.asc().nullsfirst(), Location.rack.asc().nullsfirst(),
+            Location.level.asc().nullsfirst(), Location.id.asc(),
+        )
+    )
 
 
 def direct_pending_batches_statement(search: str = ""):

@@ -363,7 +363,11 @@ def open_purchase_orders_statement(search: str = ""):
             SupplierResponseLine.approved_qty > 0,
         )
     )
-    stmt = select(PurchaseOrder).where(positive)
+    # Open Orders is an operational queue, not PO history. Reuse the same
+    # canonical effective-quantity + active-dispatch eligibility used by the
+    # Multi-PO dispatch picker so fully shipped POs disappear here while
+    # remaining available in Purchase Orders history.
+    stmt = select(PurchaseOrder).where(positive, _dispatchable_open_line_exists())
     q = (search or "").strip()
     if q:
         pattern = f"%{q}%"
@@ -431,6 +435,8 @@ def _dispatchable_open_line_exists():
         .correlate(PurchaseOrderLine)
         .scalar_subquery()
     )
+    current_uncancelled_qty = func.greatest(0, PurchaseOrderLine.ordered_qty - cancelled_qty)
+    effective_shippable_qty = func.least(SupplierResponseLine.approved_qty, current_uncancelled_qty)
     return exists(
         select(1)
         .select_from(PurchaseOrderLine)
@@ -443,7 +449,7 @@ def _dispatchable_open_line_exists():
         .where(
             PurchaseOrderLine.purchase_order_id == PurchaseOrder.id,
             SupplierResponseLine.approved_qty > 0,
-            (SupplierResponseLine.approved_qty - cancelled_qty - dispatched_qty) > 0,
+            (effective_shippable_qty - dispatched_qty) > 0,
         )
     )
 

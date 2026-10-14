@@ -19,7 +19,8 @@ from app.modules.delivery_requests.models import (
     DELIVERY_REQUEST_CANCELLED,
     DELIVERY_REQUEST_STATUS_LABELS, OFFER_STATUS_AWAITING_RESPONSE, OFFER_STATUS_ACCEPTED, OFFER_STATUS_REJECTED,
     OFFER_STATUS_UNABLE_TO_SUPPLY, REQUEST_MODE_ORIGINAL_ONLY,
-    REQUEST_MODE_REPLACEMENT_ALLOWED, DeliveryRequest, DeliveryRequestLine,
+    REQUEST_MODE_REPLACEMENT_ALLOWED, REQUEST_TYPE_PO_DELIVERY, REQUEST_TYPE_PRIVATE,
+    DeliveryRequest, DeliveryRequestLine,
 )
 from app.modules.delivery_requests.queries import (
     available_delivery_request_pos_statement,
@@ -28,7 +29,7 @@ from app.modules.delivery_requests.queries import (
     operations_delivery_request_by_id_statement,
     operations_delivery_request_statement,
 )
-from app.modules.delivery_requests.services import DeliveryRequestValidationError, create_delivery_request, delivery_line_availability
+from app.modules.delivery_requests.services import DeliveryRequestValidationError, create_delivery_request, create_private_delivery_request, delivery_line_availability
 from app.modules.delivery_requests.pdf import build_delivery_request_summary_pdf, delivery_request_summary_filename
 from app.modules.delivery_requests.offer_services import (
     DeliveryRequestOfferError, cancel_delivery_request, create_warehouse_offer, expire_delivery_request_offers, respond_to_warehouse_offer,
@@ -93,12 +94,106 @@ def _offer_line_map(row) -> dict[int, object]:
 @bp.get("/operations/new")
 @login_required
 def request_page():
-    """PO-first Delivery Request entry page; no Operations lines load until PO validation."""
+    """Request-for-Delivery type landing page."""
+    _require_order_tracking_edit()
+    return render_template("delivery_requests/request_type.html", return_url=url_for("operations.order_tracking"))
+
+
+@bp.get("/operations/po/new")
+@login_required
+def po_request_page():
+    """Existing PO-first Delivery Request entry flow; business behavior unchanged."""
     _require_order_tracking_edit()
     return render_template(
         "delivery_requests/request.html",
-        return_url=url_for("operations.order_tracking"),
+        return_url=url_for("delivery_requests.request_page"),
     )
+
+
+@bp.get("/operations/private/new")
+@login_required
+def private_request_page():
+    _require_order_tracking_edit()
+    supplier_rows = db.session.execute(
+        select(Supplier).where(Supplier.is_active.is_(True)).order_by(Supplier.name.asc(), Supplier.id.asc())
+    ).scalars().all()
+    item_type_rows = db.session.execute(
+        select(ItemType).where(ItemType.is_active.is_(True)).order_by(ItemType.name.asc(), ItemType.id.asc())
+    ).scalars().all()
+    return render_template(
+        "delivery_requests/private_request.html", suppliers=supplier_rows, item_types=item_type_rows,
+        return_url=url_for("delivery_requests.request_page"),
+    )
+
+
+@bp.get("/operations/private/items")
+@login_required
+def lookup_private_items():
+    """Committed Item Master search for PRIVATE requests; never preloads all Items."""
+    _require_order_tracking_edit()
+    q = str(request.args.get("q", "") or "").strip()
+    supplier_id = request.args.get("supplier_id", type=int)
+    item_type_id = request.args.get("item_type_id", type=int)
+    page = max(1, request.args.get("page", 1, type=int) or 1)
+    per_page = 10
+    if not (q or supplier_id or item_type_id):
+        return jsonify({"ok": True, "search_required": True, "results": [], "page": 1, "pages": 1, "total": 0})
+    stmt = (
+        select(
+            Item.id, Item.item_code, Item.nupco_code, Item.item_name, Item.item_type, Item.item_type_id,
+            Supplier.id.label("supplier_id"), Supplier.name.label("supplier_name"),
+            func.count().over().label("total_count"),
+        )
+        .join(Supplier, Supplier.id == Item.supplier_id)
+        .join(ItemType, ItemType.id == Item.item_type_id)
+        .where(Item.is_active.is_(True), Supplier.is_active.is_(True), ItemType.is_active.is_(True))
+    )
+    if supplier_id:
+        stmt = stmt.where(Item.supplier_id == int(supplier_id))
+    if item_type_id:
+        stmt = stmt.where(Item.item_type_id == int(item_type_id))
+    if q:
+        pattern = f"%{q}%"
+        stmt = stmt.where(or_(Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern), Item.item_name.ilike(pattern)))
+    rows = db.session.execute(
+        stmt.order_by(Item.item_name.asc(), Item.item_code.asc(), Item.id.asc())
+        .limit(per_page).offset((page - 1) * per_page)
+    ).all()
+    total = int(rows[0].total_count or 0) if rows else 0
+    pages = max(1, (total + per_page - 1) // per_page)
+    return jsonify({
+        "ok": True, "page": page, "pages": pages, "per_page": per_page, "total": total,
+        "results": [{
+            "item_id": int(row.id), "item_code": row.item_code, "nupco_code": row.nupco_code,
+            "item_name": row.item_name, "item_type": row.item_type, "item_type_id": int(row.item_type_id),
+            "supplier_id": int(row.supplier_id), "supplier_name": row.supplier_name,
+        } for row in rows],
+    })
+
+
+@bp.post("/operations/private/new")
+@login_required
+def create_private_request():
+    _require_order_tracking_edit()
+    try:
+        created = create_private_delivery_request(
+            requested_by_user=current_user,
+            item_id=request.form.get("item_id"),
+            requested_qty=request.form.get("requested_qty"),
+            remarks=request.form.get("remarks"),
+            request_mode=request.form.get("request_mode"),
+        )
+    except DeliveryRequestValidationError as exc:
+        db.session.rollback()
+        flash(str(exc), "error")
+        return redirect(url_for("delivery_requests.private_request_page"))
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Private Delivery Request creation failed user_id=%s", current_user.id)
+        flash("Unable to create Private Delivery Request. Nothing was saved.", "error")
+        return redirect(url_for("delivery_requests.private_request_page"))
+    flash(f"Private Delivery Request {created.request_ref} created successfully.", "success")
+    return redirect(url_for("delivery_requests.operations_request_details", request_id=int(created.id)))
 
 
 @bp.get("/operations/lookup-pos")
@@ -216,7 +311,7 @@ def create_request():
     except DeliveryRequestValidationError as exc:
         db.session.rollback()
         flash(str(exc), "error")
-        return redirect(url_for("delivery_requests.request_page"))
+        return redirect(url_for("delivery_requests.po_request_page"))
     except Exception:
         db.session.rollback()
         current_app.logger.exception(
@@ -226,7 +321,7 @@ def create_request():
             selected,
         )
         flash("Unable to create Delivery Request. Nothing was saved. The server error was logged for diagnosis.", "error")
-        return redirect(url_for("delivery_requests.request_page"))
+        return redirect(url_for("delivery_requests.po_request_page"))
     flash(f"Delivery Request {created.request_ref} created successfully.", "success")
     if module_permissions(current_user, "operations_delivery_request").view:
         return redirect(url_for("delivery_requests.operations_requests"))
@@ -249,6 +344,7 @@ def _operations_request_filters():
         "salesman": str(request.args.get("salesman", "") or "").strip(),
         "supervisor": str(request.args.get("supervisor", "") or "").strip(),
         "status": str(request.args.get("status", "") or "").strip().upper(),
+        "request_type": str(request.args.get("request_type", "") or "").strip().upper(),
         "requested_date": raw_date,
         "requested_date_value": requested_date,
     }
@@ -271,6 +367,7 @@ def operations_requests():
         salesman=filters["salesman"],
         supervisor=filters["supervisor"],
         status=filters["status"],
+        request_type=filters["request_type"],
         requested_date=filters["requested_date_value"],
         timezone_name=current_app.config["APP_TIMEZONE"],
     )
@@ -338,6 +435,8 @@ def operations_request_po_summary_pdf(request_id: int):
     scoped = operations_delivery_request_view(current_user, row, scope=scope_for_user(current_user))
     if not scoped.lines:
         abort(404)
+    if row.request_type == REQUEST_TYPE_PRIVATE:
+        abort(404)
     if row.offer is None:
         abort(404)
     try:
@@ -368,6 +467,7 @@ def list_requests():
         except ValueError:
             requested_date = None
     status = str(request.args.get("status", "") or "").strip().upper()
+    request_type = str(request.args.get("request_type", "") or "").strip().upper()
     stmt = delivery_request_statement(
         q=request.args.get("q", ""),
         request_ref=request.args.get("request_ref", ""),
@@ -376,6 +476,7 @@ def list_requests():
         salesman=request.args.get("salesman", ""),
         supervisor=request.args.get("supervisor", ""),
         status=status,
+        request_type=request_type,
         requested_date=requested_date,
         timezone_name=current_app.config["APP_TIMEZONE"],
     )
@@ -391,6 +492,7 @@ def list_requests():
             "salesman": request.args.get("salesman", ""),
             "supervisor": request.args.get("supervisor", ""),
             "status": status,
+            "request_type": request_type,
             "requested_date": raw_date,
         },
         status_options=DELIVERY_REQUEST_STATUS_LABELS,
@@ -427,9 +529,14 @@ def prepare_offer(request_id: int):
     operations_entries = [line.operations_entry for line in row.lines if line.operations_entry is not None]
     tracking_map = tracking_quantity_snapshots_by_line_ids(int(entry.id) for entry in operations_entries)
     remaining_by_line = {
-        int(line.id): int(tracking_map[int(line.operations_entry.id)].remaining_qty)
-        if int(line.operations_entry.id) in tracking_map else int(line.operations_entry.quantity or 0)
-        for line in row.lines if line.operations_entry is not None
+        int(line.id): (
+            int(line.requested_qty)
+            if row.request_type == REQUEST_TYPE_PRIVATE
+            else (int(tracking_map[int(line.operations_entry.id)].remaining_qty)
+                  if line.operations_entry is not None and int(line.operations_entry.id) in tracking_map
+                  else int(line.operations_entry.quantity or 0))
+        )
+        for line in row.lines
     }
     item_type_rows = db.session.execute(
         select(ItemType).where(ItemType.is_active.is_(True)).order_by(ItemType.code.asc(), ItemType.id.asc())

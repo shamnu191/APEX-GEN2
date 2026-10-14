@@ -83,6 +83,8 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         launcher_order=10, sidebar_section="Warehouse", sidebar_section_icon="warehouse", sidebar_order=10,
         links=(
             _link("Inventory", "inventory", "inventory", "inventory.list_inventory", active_endpoints=("inventory.list_inventory", "inventory.inventory_details")),
+            _link("Inventory Summary", "reports", "inventory", "inventory.inventory_summary", active_endpoints=("inventory.inventory_summary", "inventory.inventory_summary_details")),
+            _link("Item Analysis", "analytics", "inventory", "inventory.item_analysis", active_endpoints=("inventory.item_analysis", "inventory.item_analysis_details", "inventory.export_item_analysis")),
             _link("Inventory Movement", "movement", "inventory", "inventory.movement_history", active_endpoints=("inventory.movement_history", "inventory.movement_history_details", "inventory.export_movement_history")),
             _link("Direct Stock Entry", "box-plus", "direct_stock_entry", "inventory.add_receipt", active_endpoints=("inventory.add_receipt",)),
             _link("Pending Allocation", "allocation", "pending_allocation", "inventory.pending_allocation", active_prefixes=("inventory.pending_allocation",), active_endpoints=("inventory.allocate_pending_batch", "inventory.allocate_pending_line", "inventory.allocate_direct_batch_route")),
@@ -150,6 +152,8 @@ PAGE_TITLE_OVERRIDES: dict[str, str] = {
     "home.dashboard": "Home",
     "auth.my_profile": "My Profile",
     "auth.quick_modules_page": "Quick Modules",
+    "auth.notification_preferences_page": "Notifications",
+    "auth.update_notification_preferences": "Notifications",
     "auth.update_quick_modules": "Quick Modules",
     "auth.modules_page": "Modules",
     "auth.change_password": "Change Password",

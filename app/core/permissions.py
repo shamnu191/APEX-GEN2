@@ -156,7 +156,9 @@ _policy("items.lookup_suppliers", get_edit=("items",))
 
 # Inventory, Direct Entry and Pending Allocation are distinct page permissions.
 for ep in (
-    "inventory.list_inventory", "inventory.inventory_details", "inventory.download_template", "inventory.export_inventory",
+    "inventory.list_inventory", "inventory.inventory_summary", "inventory.inventory_summary_details",
+    "inventory.item_analysis", "inventory.item_analysis_details", "inventory.export_item_analysis",
+    "inventory.inventory_details", "inventory.download_template", "inventory.export_inventory",
     "inventory.allocated_breakdown", "inventory.on_hold_breakdown",
     "inventory.movement_history", "inventory.movement_history_details", "inventory.export_movement_history",
 ):

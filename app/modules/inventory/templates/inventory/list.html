@@ -17,6 +17,7 @@
       {% if direct_stock_entry_permissions.view %}<a class="btn btn-primary" href="{{ url_for('inventory.add_receipt') }}">＋ Direct Stock Entry</a>{% endif %}
       {% if inventory_permissions.edit %}<a class="btn btn-secondary" href="{{ url_for('inventory.upload_inventory') }}">⇧ Upload Excel</a>{% endif %}
       <a data-excel-download class="btn btn-ghost" href="{{ url_for('inventory.download_template') }}">↓ Template</a>
+      <a class="btn btn-ghost" href="{{ url_for('inventory.item_analysis') }}">Item Analysis</a>
       <a class="btn btn-ghost" href="{{ url_for('inventory.movement_history') }}">Inventory Movement</a>
       <a class="btn btn-ghost" data-excel-export-choice href="{{ url_for('inventory.export_inventory', q=q, sfda_status=sfda_status, flag_status=flag_status, warehouse_id=warehouse_id) }}">Export Excel</a>
     </div>

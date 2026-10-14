@@ -4,17 +4,22 @@ from datetime import datetime, time, timezone
 from zoneinfo import ZoneInfo
 
 from flask import current_app
-from sqlalchemy import and_, or_, select
-from sqlalchemy.orm import joinedload
+from sqlalchemy import and_, case, exists, func, literal, or_, select
+from sqlalchemy.orm import joinedload, with_expression
 
 from app.core.models import User
-from app.modules.inventory.models import InventoryReceipt, StockActivity
+from app.modules.inventory.balances import inventory_receipt_balance_subquery
+from app.modules.inventory.models import InventoryReceipt, InventoryReceiptLocation, StockActivity
 from app.modules.items.models import Item
 from app.modules.locations.models import Location
 from app.modules.locations.display import location_display_name
 from app.modules.procurement.models import PurchaseOrder
+from app.modules.transfer_out.models import TransferOutLine, TransferOutReturn, TransferOutReturnLine
 
-PHYSICAL_ACTIVITY_TYPES = ("RECEIVED", "TRANSFER_OUT", "TRANSFER_RETURN", "REMOVED", "RELOCATION")
+PHYSICAL_ACTIVITY_TYPES = (
+    "RECEIVED", "WAREHOUSE_RECEIPT", "ALLOCATION_PLACEMENT", "TRANSFER_OUT",
+    "TRANSFER_RETURN", "REMOVED", "RELOCATION", "DAMAGE",
+)
 
 
 def _location_label(location) -> str:
@@ -37,6 +42,12 @@ def movement_type_label(activity: StockActivity) -> str:
         if metadata.get("direct_receipt_ref"):
             return "DIRECT INVENTORY ENTRY"
         return "WAREHOUSE RECEIPT / STOCK PLACEMENT"
+    if key == "WAREHOUSE_RECEIPT":
+        return "WAREHOUSE RECEIPT"
+    if key == "ALLOCATION_PLACEMENT":
+        return "ALLOCATION / PLACEMENT"
+    if key == "DAMAGE":
+        return "DAMAGE"
     if key == "TRANSFER_OUT":
         return "REPLACEMENT TRANSFER OUT" if bool(metadata.get("replacement_mode")) else "TRANSFER OUT"
     if key == "TRANSFER_RETURN":
@@ -79,6 +90,12 @@ def movement_from_to(activity: StockActivity) -> tuple[str, str]:
     if key == "RECEIVED":
         source = "Direct Inventory Entry" if metadata.get("direct_receipt_ref") else "Warehouse Receipt / Pending Allocation"
         return source, to_location or _metadata_locations(metadata)
+    if key == "WAREHOUSE_RECEIPT":
+        return "Warehouse Receipt", to_location or _metadata_locations(metadata)
+    if key == "ALLOCATION_PLACEMENT":
+        return from_location or "Warehouse - Unallocated", to_location
+    if key == "DAMAGE":
+        return from_location or _metadata_locations(metadata), "Damaged / Quarantine"
     if key == "TRANSFER_OUT":
         destination = str(metadata.get("destination_name") or metadata.get("destination_type") or "External Destination").strip()
         return from_location or str(metadata.get("location") or "").strip(), destination
@@ -120,12 +137,92 @@ def directional_quantities(activity: StockActivity) -> tuple[int | None, int | N
     return None, None
 
 
+def _current_state_expression(balances, transfer_qty, transfer_returned):
+    on_hand = func.coalesce(balances.c.remaining_qty, 0)
+    transferred = func.coalesce(balances.c.transferred_out_qty, 0)
+    returned = func.coalesce(balances.c.returned_qty, 0)
+    outstanding = func.greatest(transferred - returned, 0)
+    exact_transfer_qty = func.coalesce(transfer_qty, 0)
+    exact_returned = func.coalesce(transfer_returned, 0)
+    is_transfer_lineage = and_(
+        StockActivity.transfer_out_id.is_not(None),
+        StockActivity.activity_type.in_(("TRANSFER_OUT", "TRANSFER_RETURN")),
+    )
+    return case(
+        (balances.c.stock_removed.is_(True), literal("REMOVED")),
+        (StockActivity.activity_type == "DAMAGE", literal("DAMAGED")),
+        (and_(is_transfer_lineage, exact_transfer_qty > 0, exact_returned >= exact_transfer_qty), literal("RETURNED")),
+        (and_(is_transfer_lineage, exact_returned > 0), literal("PARTIAL_OUT")),
+        (is_transfer_lineage, literal("TRANSFERRED_OUT")),
+        (and_(on_hand > 0, returned > 0, outstanding == 0), literal("RETURNED")),
+        (and_(on_hand > 0, outstanding > 0), literal("PARTIAL_OUT")),
+        (on_hand > 0, literal("IN_WAREHOUSE")),
+        (outstanding > 0, literal("TRANSFERRED_OUT")),
+        else_=literal("NO_CURRENT_STOCK"),
+    )
+
+
+def current_state_key(activity: StockActivity) -> str:
+    on_hand = int(getattr(activity, "current_on_hand_qty", 0) or 0)
+    transferred = int(getattr(activity, "current_transferred_out_qty", 0) or 0)
+    returned = int(getattr(activity, "current_returned_qty", 0) or 0)
+    removed = bool(getattr(activity, "current_stock_removed", False))
+    exact_transfer_qty = int(getattr(activity, "current_transfer_qty", 0) or 0)
+    exact_returned = int(getattr(activity, "current_transfer_returned_qty", 0) or 0)
+    outstanding = max(0, transferred - returned)
+    if removed:
+        return "REMOVED"
+    activity_key = str(activity.activity_type or "").upper()
+    if activity_key == "DAMAGE":
+        return "DAMAGED"
+    if activity.transfer_out_id is not None and activity_key in {"TRANSFER_OUT", "TRANSFER_RETURN"}:
+        if exact_transfer_qty > 0 and exact_returned >= exact_transfer_qty:
+            return "RETURNED"
+        if exact_returned > 0:
+            return "PARTIAL_OUT"
+        return "TRANSFERRED_OUT"
+    if on_hand > 0 and returned > 0 and outstanding == 0:
+        return "RETURNED"
+    if on_hand > 0 and outstanding > 0:
+        return "PARTIAL_OUT"
+    if on_hand > 0:
+        return "IN_WAREHOUSE"
+    if outstanding > 0:
+        return "TRANSFERRED_OUT"
+    return "NO_CURRENT_STOCK"
+
+
+def current_state_label(key: str) -> str:
+    return {
+        "IN_WAREHOUSE": "IN WAREHOUSE",
+        "TRANSFERRED_OUT": "TRANSFERRED OUT",
+        "RETURNED": "RETURNED / IN WAREHOUSE",
+        "PARTIAL_OUT": "IN WAREHOUSE / PARTIAL OUT",
+        "DAMAGED": "DAMAGED",
+        "REMOVED": "REMOVED",
+        "NO_CURRENT_STOCK": "NO CURRENT STOCK",
+    }.get(str(key or "").upper(), "NO CURRENT STOCK")
+
+
+def current_state_badge_class(key: str) -> str:
+    return {
+        "IN_WAREHOUSE": "movement-state-warehouse",
+        "TRANSFERRED_OUT": "movement-state-transferred",
+        "RETURNED": "movement-state-returned",
+        "PARTIAL_OUT": "movement-state-partial",
+        "DAMAGED": "movement-state-damaged",
+        "REMOVED": "movement-state-removed",
+        "NO_CURRENT_STOCK": "movement-state-neutral",
+    }.get(str(key or "").upper(), "movement-state-neutral")
+
+
 def movement_row(activity: StockActivity) -> dict:
     receipt = activity.receipt
     item = activity.item
     qty_in, qty_out = directional_quantities(activity)
     from_label, to_label = movement_from_to(activity)
     metadata = activity.activity_metadata or {}
+    state_key = current_state_key(activity)
     return {
         "id": int(activity.id),
         "activity_ref": activity.activity_ref,
@@ -141,9 +238,12 @@ def movement_row(activity: StockActivity) -> dict:
         "from": from_label,
         "to": to_label,
         "movement_type": movement_type_label(activity),
+        "current_state_key": state_key,
+        "current_state": current_state_label(state_key),
+        "current_state_class": current_state_badge_class(state_key),
         "qty_in": qty_in,
         "qty_out": qty_out,
-        "move_qty": int(metadata.get("quantity") or 0) if str(activity.activity_type or "").upper() == "RELOCATION" else None,
+        "move_qty": int(metadata.get("quantity") or 0) if str(activity.activity_type or "").upper() in {"RELOCATION", "ALLOCATION_PLACEMENT"} else None,
         "reference": movement_reference(activity),
         "done_by": activity.actor.username if activity.actor else "System / former user",
         "remark": activity.reason,
@@ -158,12 +258,32 @@ def movement_row(activity: StockActivity) -> dict:
 
 def movement_statement(*, filters: dict | None = None):
     filters = filters or {}
+    balances = inventory_receipt_balance_subquery("movement_current_receipt_balance")
+    transfer_qty = (
+        select(func.coalesce(func.sum(TransferOutLine.quantity), 0))
+        .where(TransferOutLine.transfer_out_id == StockActivity.transfer_out_id)
+        .correlate(StockActivity)
+        .scalar_subquery()
+    )
+    transfer_returned = (
+        select(func.coalesce(func.sum(TransferOutReturnLine.return_qty), 0))
+        .select_from(TransferOutReturnLine)
+        .join(TransferOutReturn, TransferOutReturn.id == TransferOutReturnLine.return_id)
+        .where(
+            TransferOutReturn.transfer_out_id == StockActivity.transfer_out_id,
+            TransferOutReturn.status == "Confirmed",
+        )
+        .correlate(StockActivity)
+        .scalar_subquery()
+    )
+    state_expr = _current_state_expression(balances, transfer_qty, transfer_returned)
     stmt = (
         select(StockActivity)
         .join(InventoryReceipt, InventoryReceipt.id == StockActivity.inventory_receipt_id)
         .join(Item, Item.id == StockActivity.item_id)
         .outerjoin(User, User.id == StockActivity.performed_by)
         .outerjoin(PurchaseOrder, PurchaseOrder.id == StockActivity.purchase_order_id)
+        .outerjoin(balances, balances.c.receipt_id == StockActivity.inventory_receipt_id)
         .where(or_(
             StockActivity.activity_type.in_(PHYSICAL_ACTIVITY_TYPES),
             and_(
@@ -181,6 +301,12 @@ def movement_statement(*, filters: dict | None = None):
             joinedload(StockActivity.to_location).joinedload(Location.warehouse),
             joinedload(StockActivity.transfer_out),
             joinedload(StockActivity.transfer_return),
+            with_expression(StockActivity.current_on_hand_qty, func.coalesce(balances.c.remaining_qty, 0)),
+            with_expression(StockActivity.current_transferred_out_qty, func.coalesce(balances.c.transferred_out_qty, 0)),
+            with_expression(StockActivity.current_returned_qty, func.coalesce(balances.c.returned_qty, 0)),
+            with_expression(StockActivity.current_stock_removed, func.coalesce(balances.c.stock_removed, False)),
+            with_expression(StockActivity.current_transfer_qty, transfer_qty),
+            with_expression(StockActivity.current_transfer_returned_qty, transfer_returned),
         )
     )
 
@@ -194,12 +320,34 @@ def movement_statement(*, filters: dict | None = None):
     if item:
         pattern = f"%{item}%"
         stmt = stmt.where(or_(Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), Item.nupco_code.ilike(pattern)))
+    supplier_id = filters.get("supplier_id")
+    if supplier_id:
+        stmt = stmt.where(Item.supplier_id == int(supplier_id))
+    warehouse_id = filters.get("warehouse_id")
+    if warehouse_id:
+        warehouse_locations = select(Location.id).where(Location.warehouse_id == int(warehouse_id))
+        current_receipt_in_warehouse = exists(
+            select(InventoryReceiptLocation.id)
+            .join(Location, Location.id == InventoryReceiptLocation.location_id)
+            .where(
+                InventoryReceiptLocation.receipt_id == StockActivity.inventory_receipt_id,
+                Location.warehouse_id == int(warehouse_id),
+            )
+        )
+        stmt = stmt.where(or_(
+            StockActivity.from_location_id.in_(warehouse_locations),
+            StockActivity.to_location_id.in_(warehouse_locations),
+            current_receipt_in_warehouse,
+        ))
     batch = str(filters.get("batch") or "").strip()
     if batch:
         stmt = stmt.where(InventoryReceipt.batch.ilike(f"%{batch}%"))
     movement_type = str(filters.get("movement_type") or "").strip().upper()
     if movement_type:
         stmt = stmt.where(StockActivity.activity_type == movement_type)
+    current_state = str(filters.get("current_state") or "").strip().upper()
+    if current_state:
+        stmt = stmt.where(state_expr == current_state)
     reference = str(filters.get("reference") or "").strip()
     if reference:
         pattern = f"%{reference}%"

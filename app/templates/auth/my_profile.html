@@ -85,6 +85,13 @@
       </div>
       <a class="btn btn-secondary" href="{{ url_for('auth.quick_modules_page') }}">Customize Quick Modules</a>
     </div>
+
+    <div class="profile-preference-block profile-notification-summary" aria-labelledby="notificationPreferencesHeading">
+      <div class="profile-quick-summary-copy">
+        <div class="profile-preference-copy"><p class="eyebrow">NOTIFICATIONS</p><h4 id="notificationPreferencesHeading">Workflow notifications</h4><p>Choose how APEX notifies you about requests, tasks and workflow events.</p></div>
+      </div>
+      <a class="btn btn-secondary" href="{{ url_for('auth.notification_preferences_page') }}">Customize Notifications</a>
+    </div>
   </section>
 
   <section class="panel profile-section-card profile-home-dashboard-card" aria-labelledby="profileHomeDashboardHeading">

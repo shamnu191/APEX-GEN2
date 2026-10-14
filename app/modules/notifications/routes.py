@@ -16,22 +16,12 @@ from app.modules.notifications.email_service import (
     designate_notification_sender, dispatch_delivery, dispatch_due_deliveries,
 )
 from app.modules.notifications.presentation import notification_presentation
+from app.modules.notifications.preferences import CATEGORY_LABELS
+from app.modules.notifications.targets import notification_target_url
 from app.modules.tasks.presentation import task_status_class, task_status_from_event_key, task_status_label
 
 bp = Blueprint("notifications", __name__, url_prefix="/notifications", template_folder="templates")
 
-CATEGORY_LABELS = {
-    "TASK": "Tasks",
-    "PROCUREMENT": "Procurement",
-    "SHIPMENT": "Shipment",
-    "WAREHOUSE": "Warehouse",
-    "INVENTORY": "Inventory",
-    "DELIVERY_REQUEST": "Delivery Request",
-    "OPERATIONS": "Operations",
-    "BOOKING": "Booking",
-    "TRANSFER": "Transfer",
-    "SYSTEM": "System",
-}
 PRESENTATION_LABELS = {
     "ACTIVITY": "Activity",
     "ACTION_REQUIRED": "Action Required",
@@ -51,46 +41,9 @@ _SOURCE_TO_CATEGORY = {
 
 
 def _open_target(row: Notification) -> str:
-    action = str(row.target_action or "").upper()
-    source_id = int(row.source_id) if row.source_id is not None else None
-    if action == "TASK_DETAIL" and row.task_id:
-        return url_for("tasks.task_details", task_id=int(row.task_id))
-    if action == "DELIVERY_WAREHOUSE_REVIEW" and source_id:
-        return url_for("delivery_requests.request_details", request_id=source_id)
-    if action == "DELIVERY_REQUESTER_REVIEW" and source_id:
-        return url_for("delivery_requests.operations_request_details", request_id=source_id)
-    if action == "WAREHOUSE_RECEIPT" and source_id:
-        return url_for("warehouse_receipts.list_receipts", open_shipment=source_id)
-    if action == "PENDING_ALLOCATION" and source_id:
-        return url_for("inventory.allocate_pending_line", line_id=source_id)
-    if action == "INVENTORY_DETAIL" and source_id:
-        return url_for("inventory.list_inventory", open_inventory=source_id)
-    if action == "SHIPMENT_STATUS" and source_id:
-        return url_for("shipments.upcoming_shipments", open=source_id)
-    if action == "BOOKING_DETAIL" and source_id:
-        return url_for("operations.booked_qty", open_booking=source_id)
-    if action == "TRANSFER_OUT" and source_id:
-        return url_for("transfer_out.list_transfers", open_transfer=source_id)
-    if action == "TRANSFER_RETURN" and source_id:
-        # A return has its own BIGINT identity.  Resolve the canonical parent
-        # transfer only when the recipient actually clicks the notification.
-        from app.modules.transfer_out.models import TransferOutReturn
-        return_row = db.session.execute(
-            select(TransferOutReturn.transfer_out_id).where(TransferOutReturn.id == source_id)
-        ).scalar_one_or_none()
-        if return_row:
-            return url_for("transfer_out.list_transfers", open_transfer=int(return_row))
-    if action == "PROCUREMENT_ORDER" and source_id:
-        return url_for("procurement.purchase_orders", open=source_id)
-    if action == "PROCUREMENT_OPEN_ORDER" and source_id:
-        return url_for("procurement.open_orders", open=source_id)
-    if action == "PROCUREMENT_SHORTFALL" and source_id:
-        return url_for("procurement.shortfall_orders", open_shortfall=source_id)
-    if action == "PROCUREMENT_MY_ORDER" and source_id:
-        return url_for("procurement.my_orders", open=source_id)
-    if action == "PROCUREMENT_CANCELLATION_REVIEW" and source_id:
-        return url_for("procurement.review_cancellation_page", request_id=source_id)
-    return url_for("notifications.list_notifications")
+    return notification_target_url(
+        target_action=row.target_action, source_id=row.source_id, task_id=row.task_id, external=False
+    )
 
 
 @bp.get("/")

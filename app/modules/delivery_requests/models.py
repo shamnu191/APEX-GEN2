@@ -30,6 +30,15 @@ REQUEST_MODE_LABELS = {
     REQUEST_MODE_REPLACEMENT_ALLOWED: "Replacement Allowed",
 }
 
+REQUEST_TYPE_PO_DELIVERY = "PO_DELIVERY"
+REQUEST_TYPE_PRIVATE = "PRIVATE"
+REQUEST_TYPE_CELIAC = "CELIAC"
+REQUEST_TYPE_LABELS = {
+    REQUEST_TYPE_PO_DELIVERY: "PO Delivery",
+    REQUEST_TYPE_PRIVATE: "Private / Cash",
+    REQUEST_TYPE_CELIAC: "Celiac",
+}
+
 DELIVERY_REQUEST_TERMINAL_STATUSES = frozenset({
     "COMPLETED", DELIVERY_REQUEST_REJECTED, "CANCELLED", "RELEASED", "CLOSED", DELIVERY_REQUEST_EXPIRED, DELIVERY_REQUEST_UNABLE_TO_SUPPLY
 })
@@ -75,6 +84,12 @@ class DeliveryRequest(db.Model):
     __tablename__ = "delivery_requests"
     __table_args__ = (
         UniqueConstraint("request_ref", name="uq_delivery_requests_ref"),
+        CheckConstraint("request_type IN ('PO_DELIVERY','PRIVATE','CELIAC')", name="ck_delivery_requests_request_type"),
+        CheckConstraint(
+            "request_type <> 'PRIVATE' OR (source_order_id IS NULL AND operations_order_id IS NULL)",
+            name="ck_delivery_requests_private_no_order_root",
+        ),
+        Index("ix_delivery_requests_type_created", "request_type", "created_at", "id"),
         Index("ix_delivery_requests_source_order_created", "source_order_id", "created_at", "id"),
         Index("ix_delivery_requests_operations_order_created", "operations_order_id", "created_at", "id"),
         Index("ix_delivery_requests_requester_created", "requested_by_user_id", "created_at", "id"),
@@ -94,6 +109,9 @@ class DeliveryRequest(db.Model):
     )
     status: Mapped[str] = mapped_column(
         String(32), nullable=False, default=DELIVERY_REQUEST_PENDING_WAREHOUSE, server_default=DELIVERY_REQUEST_PENDING_WAREHOUSE
+    )
+    request_type: Mapped[str] = mapped_column(
+        String(24), nullable=False, default=REQUEST_TYPE_PO_DELIVERY, server_default=REQUEST_TYPE_PO_DELIVERY
     )
     request_mode: Mapped[str] = mapped_column(
         String(32), nullable=False, default=REQUEST_MODE_ORIGINAL_ONLY, server_default=REQUEST_MODE_ORIGINAL_ONLY
@@ -134,6 +152,18 @@ class DeliveryRequest(db.Model):
         return REQUEST_MODE_LABELS.get(self.request_mode, str(self.request_mode or "").replace("_", " ").title())
 
     @property
+    def request_type_label(self) -> str:
+        return REQUEST_TYPE_LABELS.get(self.request_type, str(self.request_type or "").replace("_", " ").title())
+
+    @property
+    def is_private(self) -> bool:
+        return self.request_type == REQUEST_TYPE_PRIVATE
+
+    @property
+    def is_po_delivery(self) -> bool:
+        return self.request_type == REQUEST_TYPE_PO_DELIVERY
+
+    @property
     def po_references(self) -> list[str]:
         values: list[str] = []
         for row in self.lines:
@@ -171,6 +201,8 @@ class DeliveryRequest(db.Model):
 
     @property
     def salesman_display(self) -> str:
+        if self.is_private:
+            return getattr(self.requested_by, "username", None) or "—"
         values: list[str] = []
         for row in self.lines:
             line = row.operations_entry
@@ -200,10 +232,6 @@ class DeliveryRequestLine(db.Model):
         UniqueConstraint("delivery_request_id", "source_order_line_id", name="uq_delivery_request_lines_request_source_line"),
         UniqueConstraint("delivery_request_id", "operations_entry_id", name="uq_delivery_request_lines_request_operations_entry"),
         CheckConstraint("requested_qty > 0", name="ck_delivery_request_lines_qty_positive"),
-        CheckConstraint(
-            "source_order_line_id IS NOT NULL OR operations_entry_id IS NOT NULL",
-            name="ck_delivery_request_lines_has_source_line",
-        ),
         Index("ix_delivery_request_lines_request", "delivery_request_id", "id"),
         Index("ix_delivery_request_lines_source_line", "source_order_line_id", "id"),
         Index("ix_delivery_request_lines_operations_entry", "operations_entry_id", "id"),

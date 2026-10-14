@@ -23,7 +23,7 @@ from app.modules.warehouses.models import Warehouse  # noqa: F401 - registers me
 from app.modules.email_connections.models import PasswordResetRequest, UserEmailConnection  # noqa: F401 - registers metadata
 from app.modules.tasks.models import Task, TaskMessage  # noqa: F401 - registers metadata
 from app.modules.tasks.presentation import task_status_class, task_status_from_event_key, task_status_label
-from app.modules.notifications.models import Notification, NotificationEmailDelivery  # noqa: F401 - registers metadata
+from app.modules.notifications.models import Notification, NotificationEmailDelivery, UserNotificationPreference  # noqa: F401 - registers metadata
 from app.modules.locations.models import Location  # noqa: F401 - registers metadata
 from app.modules.procurement.models import (  # noqa: F401
     PurchaseOrder,
@@ -59,7 +59,7 @@ def create_app(config_class=Config):
 
     # DigitalOcean App Platform terminates TLS at its reverse proxy. Trust the
     # single platform proxy hop so HTTPS/host-aware URLs and secure cookies use
-    # the original client request correctly.
+    # original request metadata correctly.
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_port=1)
 
     db.init_app(app)

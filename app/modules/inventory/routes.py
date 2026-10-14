@@ -4,6 +4,8 @@ import json
 import re
 import secrets
 import time
+from datetime import date
+from math import ceil
 from pathlib import Path
 
 from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, send_file, url_for
@@ -14,7 +16,7 @@ from werkzeug.utils import secure_filename
 
 from app.core.audit import add_audit_event
 from app.core.excel import excel_report_filename, inventory_template_bytes, xlsx_multi_sheet_response_bytes, xlsx_response_bytes
-from app.core.pagination import paginate
+from app.core.pagination import Page, paginate
 from app.core.security import module_permissions, permission_required, verify_current_password
 from app.core.timezone import business_date_bounds, format_business_date, format_business_datetime
 from app.extensions import db
@@ -22,8 +24,16 @@ from app.modules.inventory.balances import inventory_location_balance_subquery, 
 from app.modules.inventory.forms import DirectAllocationForm, DirectReceiptForm, InventoryReceiptForm, InventoryUploadForm
 from app.modules.inventory.models import INBOUND_SOURCE_DIRECT, INBOUND_SOURCE_PURCHASE, InboundReceiptBatch, InboundReceiptLine, InventoryReceipt, InventoryStockRemoval, StockActivity, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_CLEAR, STOCK_ISSUE_RESOLVED
 from app.modules.inventory.movements import movement_row, movement_statement
+from app.modules.inventory.item_analysis import (
+    ITEM_STATUS_KEYS, REQUIREMENT_STATUS_KEYS, SORT_DIRECTIONS, SORT_KEYS, STOCK_STATUS_KEYS,
+    item_analysis_detail_for_items_statement, item_analysis_detail_statement, item_analysis_statement,
+)
 from app.modules.inventory.sfda import SFDA_CLEARED, SFDA_PENDING, sfda_status_label
-from app.modules.inventory.queries import inventory_by_id_statement, inventory_list_statement, inventory_stock_report_location_statement, inventory_stock_report_statement, pending_allocation_batches_statement, pending_allocation_lines_statement
+from app.modules.inventory.queries import (
+    inventory_by_id_statement, inventory_list_statement, inventory_stock_report_location_statement,
+    inventory_stock_report_statement, inventory_summary_detail_statement, inventory_summary_statement,
+    pending_allocation_batches_statement, pending_allocation_lines_statement,
+)
 from app.modules.inventory.services import (
     ImportPreview,
     ImportRow,
@@ -248,7 +258,10 @@ def _movement_filters() -> dict:
         "po": request.args.get("po", "").strip(),
         "item": request.args.get("item", "").strip(),
         "batch": request.args.get("batch", "").strip(),
+        "warehouse_id": request.args.get("warehouse_id", type=int),
+        "supplier_id": request.args.get("supplier_id", type=int),
         "movement_type": request.args.get("movement_type", "").strip().upper(),
+        "current_state": request.args.get("current_state", "").strip().upper(),
         "reference": request.args.get("reference", "").strip(),
         "user": request.args.get("user", "").strip(),
         "date_from": request.args.get("date_from", "").strip(),
@@ -433,6 +446,299 @@ def list_inventory():
         auto_open_inventory=request.args.get("open_inventory", type=int),
         mfg_max=yesterday.isoformat(),
         exp_min=tomorrow.isoformat(),
+    )
+
+
+def _inventory_summary_filter_values() -> dict:
+    op = str(request.args.get("expiry_operator") or "").strip().upper()
+    if op not in {"", "ON", "BEFORE", "AFTER", "BETWEEN"}:
+        raise InventoryValidationError("Expiry Date operator is invalid.")
+
+    def _parsed_date(name: str):
+        raw = str(request.args.get(name) or "").strip()
+        if not raw:
+            return None
+        try:
+            return date.fromisoformat(raw)
+        except ValueError:
+            raise InventoryValidationError("Expiry Date is invalid.") from None
+
+    expiry_from = _parsed_date("expiry_from")
+    expiry_to = _parsed_date("expiry_to")
+    if op in {"ON", "BEFORE", "AFTER"} and expiry_from is None:
+        raise InventoryValidationError("Choose an Expiry Date.")
+    if op == "BETWEEN":
+        if expiry_from is None or expiry_to is None:
+            raise InventoryValidationError("Between requires both Expiry From and Expiry To dates.")
+        if expiry_from > expiry_to:
+            raise InventoryValidationError("Expiry From cannot be after Expiry To.")
+    return {
+        "search": str(request.args.get("q") or "").strip(),
+        "warehouse_id": request.args.get("warehouse_id", type=int),
+        "supplier_id": request.args.get("supplier_id", type=int),
+        "item_type_id": request.args.get("item_type_id", type=int),
+        "batch": str(request.args.get("batch") or "").strip(),
+        "sfda_status": str(request.args.get("sfda_status") or "").strip().upper(),
+        "flag_status": str(request.args.get("flag_status") or "").strip().upper(),
+        "location": str(request.args.get("location") or "").strip(),
+        "expiry_operator": op,
+        "expiry_from": expiry_from,
+        "expiry_to": expiry_to,
+    }
+
+
+@bp.get("/summary")
+@login_required
+@inventory_view_required
+def inventory_summary():
+    try:
+        filters = _inventory_summary_filter_values()
+    except InventoryValidationError as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("inventory.inventory_summary"))
+
+    if filters["sfda_status"] not in {"", SFDA_CLEARED, SFDA_PENDING}:
+        filters["sfda_status"] = ""
+    if filters["flag_status"] not in {"", STOCK_ISSUE_CLEAR, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED}:
+        filters["flag_status"] = ""
+
+    stmt = inventory_summary_statement(**filters)
+    source = stmt.order_by(None).subquery("inventory_summary_filtered")
+    total = int(db.session.execute(select(func.count()).select_from(source)).scalar_one() or 0)
+    grand_total = int(db.session.execute(select(func.coalesce(func.sum(source.c.total_qty), 0))).scalar_one() or 0)
+    pages = max(1, ceil(total / 10)) if total else 1
+    requested_page = max(1, request.args.get("page", 1, type=int) or 1)
+    page_no = requested_page if requested_page <= pages else 1
+    rows = list(db.session.execute(stmt.limit(10).offset((page_no - 1) * 10)))
+    summary_page = Page(items=rows, page=page_no, per_page=10, total=total)
+
+    warehouses = active_warehouses()
+    suppliers = list(db.session.execute(select(Supplier).where(Supplier.is_active.is_(True)).order_by(Supplier.name.asc(), Supplier.id.asc())).scalars())
+    item_types = list(db.session.execute(select(ItemType).where(ItemType.is_active.is_(True)).order_by(ItemType.name.asc(), ItemType.id.asc())).scalars())
+    return render_template(
+        "inventory/summary.html",
+        summary_page=summary_page, grand_total=grand_total, filters=filters,
+        warehouses=warehouses, suppliers=suppliers, item_types=item_types,
+        sfda_status_options=[("", "All SFDA Status"), (SFDA_CLEARED, "SFDA Cleared"), (SFDA_PENDING, "SFDA Pending")],
+        flag_status_options=[("", "All Flag Status"), (STOCK_ISSUE_CLEAR, "Clear"), (STOCK_ISSUE_ACTIVE, "Issue"), (STOCK_ISSUE_RESOLVED, "Resolved")],
+    )
+
+
+@bp.get("/summary/items/<int:item_id>/details")
+@login_required
+@inventory_view_required
+def inventory_summary_details(item_id: int):
+    try:
+        filters = _inventory_summary_filter_values()
+    except InventoryValidationError as exc:
+        return jsonify(ok=False, message=str(exc)), 400
+    if filters["sfda_status"] not in {"", SFDA_CLEARED, SFDA_PENDING}:
+        filters["sfda_status"] = ""
+    if filters["flag_status"] not in {"", STOCK_ISSUE_CLEAR, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED}:
+        filters["flag_status"] = ""
+    item = db.session.get(Item, int(item_id))
+    if item is None:
+        abort(404)
+    rows = []
+    for row in db.session.execute(inventory_summary_detail_statement(item_id, **filters)):
+        rows.append({
+            "batch": row.batch or "—",
+            "qty": int(row.qty or 0),
+            "available_qty": int(row.available_qty or 0),
+            "mfg_date": row.mfg_date.isoformat() if row.mfg_date else "",
+            "exp_date": row.exp_date.isoformat() if row.exp_date else "",
+            "warehouse": row.warehouse_code or "",
+            "location": format_location_display(row.warehouse_code or row.main_location, row.rack, row.level, location_kind=row.location_kind),
+        })
+    return jsonify(ok=True, item_id=int(item.id), item_code=item.item_code, item_name=item.item_name, rows=rows)
+
+
+
+def _item_analysis_filter_values() -> dict:
+    item_status = str(request.args.get("item_status") or "").strip().upper()
+    stock_status = str(request.args.get("stock_status") or "").strip().upper()
+    requirement_status = str(request.args.get("requirement_status") or "").strip().upper()
+    sort_key = str(request.args.get("sort") or "ITEM_NAME").strip().upper()
+    direction = str(request.args.get("direction") or "ASC").strip().upper()
+    if item_status not in ITEM_STATUS_KEYS:
+        raise InventoryValidationError("Item Status filter is invalid.")
+    if stock_status not in STOCK_STATUS_KEYS:
+        raise InventoryValidationError("Stock Status filter is invalid.")
+    if requirement_status not in REQUIREMENT_STATUS_KEYS:
+        raise InventoryValidationError("Requirement Status filter is invalid.")
+    if sort_key not in SORT_KEYS:
+        raise InventoryValidationError("Item Analysis sort is invalid.")
+    if direction not in SORT_DIRECTIONS:
+        raise InventoryValidationError("Item Analysis sort direction is invalid.")
+    return {
+        "search": str(request.args.get("q") or "").strip(),
+        "warehouse_id": request.args.get("warehouse_id", type=int),
+        "supplier_id": request.args.get("supplier_id", type=int),
+        "item_type_id": request.args.get("item_type_id", type=int),
+        "item_status": item_status,
+        "stock_status": stock_status,
+        "requirement_status": requirement_status,
+        "sort": sort_key,
+        "direction": direction,
+    }
+
+
+@bp.get("/item-analysis")
+@login_required
+@inventory_view_required
+def item_analysis():
+    try:
+        filters = _item_analysis_filter_values()
+    except InventoryValidationError as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("inventory.item_analysis"))
+
+    operations_metrics_visible = module_permissions(current_user, "operations_order_tracking").view
+    if not operations_metrics_visible:
+        filters["requirement_status"] = ""
+        if filters.get("sort") in {"BOOKED_QTY", "ON_HOLD_QTY", "REMAINING_REQUIREMENT", "SHORTFALL", "SURPLUS"}:
+            filters["sort"] = "ITEM_NAME"
+            filters["direction"] = "ASC"
+    stmt = item_analysis_statement(current_user, filters=filters, include_operations=operations_metrics_visible)
+    source = stmt.order_by(None).subquery("item_analysis_filtered")
+    totals = db.session.execute(
+        select(
+            func.count(source.c.item_id),
+            func.coalesce(func.sum(source.c.inventory_qty), 0),
+            func.coalesce(func.sum(source.c.available_qty), 0),
+            func.coalesce(func.sum(source.c.booked_qty), 0),
+            func.coalesce(func.sum(source.c.on_hold_qty), 0),
+            func.coalesce(func.sum(source.c.remaining_requirement), 0),
+            func.coalesce(func.sum(source.c.shortfall), 0),
+            func.coalesce(func.sum(source.c.surplus), 0),
+        )
+    ).one()
+    total = int(totals[0] or 0)
+    pages = max(1, ceil(total / 10)) if total else 1
+    requested_page = max(1, request.args.get("page", 1, type=int) or 1)
+    page_no = min(requested_page, pages)
+    rows = list(db.session.execute(stmt.limit(10).offset((page_no - 1) * 10)))
+    analysis_page = Page(items=rows, page=page_no, per_page=10, total=total)
+    summary = {
+        "total_items": total,
+        "inventory_qty": int(totals[1] or 0),
+        "available_qty": int(totals[2] or 0),
+        "booked_qty": int(totals[3] or 0),
+        "on_hold_qty": int(totals[4] or 0),
+        "remaining_requirement": int(totals[5] or 0),
+        "shortfall": int(totals[6] or 0),
+        "surplus": int(totals[7] or 0),
+    }
+    return render_template(
+        "inventory/item_analysis.html",
+        analysis_page=analysis_page, summary=summary, filters=filters, operations_metrics_visible=operations_metrics_visible,
+        warehouses=active_warehouses(),
+        suppliers=list(db.session.execute(select(Supplier).order_by(Supplier.name.asc(), Supplier.id.asc())).scalars()),
+        item_types=list(db.session.execute(select(ItemType).order_by(ItemType.name.asc(), ItemType.id.asc())).scalars()),
+        export_url=url_for("inventory.export_item_analysis", **{k: v for k, v in request.args.items() if k != "page"}),
+    )
+
+
+@bp.get("/item-analysis/items/<int:item_id>/details")
+@login_required
+@inventory_view_required
+def item_analysis_details(item_id: int):
+    try:
+        filters = _item_analysis_filter_values()
+    except InventoryValidationError as exc:
+        return jsonify(ok=False, message=str(exc)), 400
+    item = db.session.get(Item, int(item_id))
+    if item is None:
+        abort(404)
+    rows = []
+    for row in db.session.execute(item_analysis_detail_statement(item_id, warehouse_id=filters.get("warehouse_id"))):
+        rows.append({
+            "batch": row.batch or "—",
+            "mfg_date": row.mfg_date.isoformat() if row.mfg_date else "",
+            "exp_date": row.exp_date.isoformat() if row.exp_date else "",
+            "warehouse": row.warehouse_code or "",
+            "location": format_location_display(row.warehouse_code or row.main_location, row.rack, row.level, location_kind=row.location_kind),
+            "on_hand_qty": int(row.on_hand_qty or 0),
+            "available_qty": int(row.available_qty or 0),
+            "allocated_qty": int(row.allocated_qty or 0),
+            "on_hold_qty": int(row.on_hold_qty or 0),
+            "sfda_status": sfda_status_label(row.sfda_status),
+            "flag_status": _flag_status_label(row.flag_status),
+        })
+    return jsonify(ok=True, item_id=int(item.id), item_code=item.item_code, item_name=item.item_name, rows=rows)
+
+
+@bp.get("/item-analysis.xlsx")
+@login_required
+@inventory_view_required
+def export_item_analysis():
+    try:
+        filters = _item_analysis_filter_values()
+    except InventoryValidationError as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("inventory.item_analysis"))
+    operations_metrics_visible = module_permissions(current_user, "operations_order_tracking").view
+    if not operations_metrics_visible:
+        filters["requirement_status"] = ""
+        if filters.get("sort") in {"BOOKED_QTY", "ON_HOLD_QTY", "REMAINING_REQUIREMENT", "SHORTFALL", "SURPLUS"}:
+            filters["sort"] = "ITEM_NAME"
+            filters["direction"] = "ASC"
+    stmt = item_analysis_statement(current_user, filters=filters, include_operations=operations_metrics_visible)
+    filtered = stmt.order_by(None).subquery("item_analysis_export_items")
+    def analysis_rows():
+        main_rows = db.session.execute(
+            select(filtered).order_by(filtered.c.item_name.asc(), filtered.c.item_id.asc())
+            .execution_options(stream_results=True, max_row_buffer=1000)
+        ).yield_per(1000)
+        for row in main_rows:
+            coverage = "No Current Requirement" if row.coverage_pct is None else round(float(row.coverage_pct), 1)
+            yield (
+                row.item_code, row.nupco_code, row.item_name, row.supplier_name or "", row.item_type_name or "",
+                "Active" if row.is_active else "Inactive", int(row.inventory_qty or 0), int(row.available_qty or 0),
+                int(row.booked_qty or 0) if operations_metrics_visible else "",
+                int(row.on_hold_qty or 0) if operations_metrics_visible else "",
+                int(row.remaining_requirement or 0) if operations_metrics_visible else "",
+                int(row.shortfall or 0) if operations_metrics_visible else "",
+                int(row.surplus or 0) if operations_metrics_visible else "",
+                coverage if operations_metrics_visible else "",
+            )
+
+    def detail_rows():
+        detail_result = db.session.execute(
+            item_analysis_detail_for_items_statement(filtered, warehouse_id=filters.get("warehouse_id"))
+            .execution_options(stream_results=True, max_row_buffer=1000)
+        ).yield_per(1000)
+        for row in detail_result:
+            full_location = format_location_display(row.warehouse_code, row.rack, row.level, location_kind=row.location_kind)
+            yield (
+                row.item_code, row.nupco_code, row.item_name, row.batch or "", row.mfg_date, row.exp_date,
+                row.warehouse_code or "", row.rack or "", row.level or "", full_location, int(row.on_hand_qty or 0),
+                int(row.available_qty or 0), int(row.allocated_qty or 0), int(row.on_hold_qty or 0),
+                sfda_status_label(row.sfda_status), _flag_status_label(row.flag_status),
+            )
+
+    filter_labels = {
+        "Search": filters.get("search") or "All",
+        "Item Status": filters.get("item_status") or "All",
+        "Stock Status": filters.get("stock_status") or "All",
+        "Requirement Status": filters.get("requirement_status") or "All",
+        "Sort": f"{filters.get('sort')} {filters.get('direction')}",
+    }
+    output = xlsx_multi_sheet_response_bytes([
+        {
+            "name": "Item Analysis",
+            "headers": ["ITEM CODE", "NUPCO", "ITEM NAME", "SUPPLIER", "ITEM TYPE", "STATUS", "INVENTORY QTY", "AVAILABLE QTY", "BOOKED QTY", "ON HOLD QTY", "REMAINING REQUIREMENT", "SHORTFALL", "SURPLUS", "COVERAGE %"],
+            "rows": analysis_rows(),
+        },
+        {
+            "name": "Batch Location Detail",
+            "headers": ["ITEM CODE", "NUPCO", "ITEM NAME", "BATCH", "MFG", "EXP", "WAREHOUSE", "RACK", "LEVEL", "FULL LOCATION", "ON HAND", "AVAILABLE", "ALLOCATED", "ON HOLD", "SFDA", "FLAG"],
+            "rows": detail_rows(),
+        },
+    ], report_name="Item Analysis", filters=filter_labels)
+    return send_file(
+        output, as_attachment=True, download_name=excel_report_filename("APEX_Item_Analysis"),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
 
 
@@ -974,6 +1280,8 @@ def movement_history():
         movement_rows=rows,
         filters=filters,
         scoped_inventory=scoped_inventory,
+        warehouses=active_warehouses(),
+        suppliers=list(db.session.execute(select(Supplier).order_by(Supplier.name.asc(), Supplier.id.asc())).scalars()),
         movement_export_url=url_for("inventory.export_movement_history", **{key: value for key, value in request.args.items() if key != "page"}),
     )
 
@@ -1014,6 +1322,7 @@ def export_movement_history():
                 row["from"],
                 row["to"],
                 row["movement_type"],
+                row["current_state"],
                 row["move_qty"] if row["move_qty"] is not None else "",
                 row["qty_in"] if row["qty_in"] is not None else "",
                 row["qty_out"] if row["qty_out"] is not None else "",
@@ -1023,7 +1332,7 @@ def export_movement_history():
             )
 
     output = xlsx_response_bytes(
-        ["DATE", "PO", "ITEM CODE", "NUPCO", "ITEM NAME", "BATCH", "FROM", "TO", "MOVEMENT TYPE", "MOVE QTY", "QTY IN", "QTY OUT", "REFERENCE", "DONE BY", "REMARK / REASON"],
+        ["DATE", "PO", "ITEM CODE", "NUPCO", "ITEM NAME", "BATCH", "FROM", "TO", "MOVEMENT TYPE", "CURRENT STATE", "MOVE QTY", "QTY IN", "QTY OUT", "REFERENCE", "DONE BY", "REMARK / REASON"],
         rows(),
         report_name="Inventory Movement History",
         sheet_name="Inventory Movements",

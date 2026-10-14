@@ -1,0 +1,70 @@
+{% extends 'layouts/base.html' %}
+{% from 'components/pagination.html' import render_pagination %}
+{% block title %}Item Analysis · {{ app_name }}{% endblock %}
+{% block content %}
+<section class="hero-strip inventory-hero item-analysis-hero">
+  <div><span class="phase-tag">INVENTORY · MANAGEMENT ANALYSIS</span><div><h2>Item Analysis</h2><p>Every Item Master record with current Inventory, commitments and authorized Operations requirement in one reconciled view.</p></div></div>
+  <div class="hero-actions"><a class="btn btn-ghost" href="{{ url_for('inventory.inventory_summary') }}">Inventory Summary</a><a class="btn btn-ghost" href="{{ url_for('inventory.movement_history') }}">Inventory Movement</a><a data-excel-export-choice class="btn btn-secondary" href="{{ export_url }}">Export Excel</a></div>
+</section>
+
+<section class="item-analysis-kpis" aria-label="Filtered Item Analysis totals">
+  <div><span>Total Items</span><strong>{{ '{:,}'.format(summary.total_items) }}</strong></div>
+  <div><span>Inventory Qty</span><strong>{{ '{:,}'.format(summary.inventory_qty) }}</strong></div>
+  <div><span>Available Qty</span><strong>{{ '{:,}'.format(summary.available_qty) }}</strong></div>
+  <div><span>Booked Qty</span><strong>{% if operations_metrics_visible %}{{ '{:,}'.format(summary.booked_qty) }}{% else %}—{% endif %}</strong></div>
+  <div><span>On Hold Qty</span><strong>{% if operations_metrics_visible %}{{ '{:,}'.format(summary.on_hold_qty) }}{% else %}—{% endif %}</strong></div>
+  <div><span>Remaining Requirement</span><strong>{% if operations_metrics_visible %}{{ '{:,}'.format(summary.remaining_requirement) }}{% else %}—{% endif %}</strong></div>
+  <div><span>Shortfall</span><strong>{% if operations_metrics_visible %}{{ '{:,}'.format(summary.shortfall) }}{% else %}—{% endif %}</strong></div>
+  <div><span>Surplus</span><strong>{% if operations_metrics_visible %}{{ '{:,}'.format(summary.surplus) }}{% else %}—{% endif %}</strong></div>
+</section>
+
+<section class="panel item-analysis-panel">
+  <form class="item-analysis-filters" method="get" action="{{ url_for('inventory.item_analysis') }}">
+    <label><span>Item Search</span><input type="search" name="q" value="{{ filters.search }}" placeholder="Item code, NUPCO or name"></label>
+    <label><span>Warehouse</span><select name="warehouse_id"><option value="">All Warehouses</option>{% for row in warehouses %}<option value="{{ row.id }}" {% if filters.warehouse_id == row.id %}selected{% endif %}>{{ row.warehouse_code }}</option>{% endfor %}</select></label>
+    <label><span>Supplier</span><select name="supplier_id"><option value="">All Suppliers</option>{% for row in suppliers %}<option value="{{ row.id }}" {% if filters.supplier_id == row.id %}selected{% endif %}>{{ row.name }}</option>{% endfor %}</select></label>
+    <label><span>Item Type</span><select name="item_type_id"><option value="">All Item Types</option>{% for row in item_types %}<option value="{{ row.id }}" {% if filters.item_type_id == row.id %}selected{% endif %}>{{ row.name }}</option>{% endfor %}</select></label>
+    <label><span>Item Status</span><select name="item_status"><option value="" {% if not filters.item_status %}selected{% endif %}>All</option><option value="ACTIVE" {% if filters.item_status == 'ACTIVE' %}selected{% endif %}>Active</option><option value="INACTIVE" {% if filters.item_status == 'INACTIVE' %}selected{% endif %}>Inactive</option></select></label>
+    <label><span>Stock Status</span><select name="stock_status"><option value="" {% if not filters.stock_status %}selected{% endif %}>All</option><option value="IN_STOCK" {% if filters.stock_status == 'IN_STOCK' %}selected{% endif %}>In Stock</option><option value="ZERO_STOCK" {% if filters.stock_status == 'ZERO_STOCK' %}selected{% endif %}>Zero Stock</option><option value="AVAILABLE" {% if filters.stock_status == 'AVAILABLE' %}selected{% endif %}>Available &gt; 0</option><option value="UNALLOCATED" {% if filters.stock_status == 'UNALLOCATED' %}selected{% endif %}>Unallocated Stock</option></select></label>
+    <label><span>Requirement Status</span><select name="requirement_status" {% if not operations_metrics_visible %}disabled title="Order Tracking permission is required for requirement metrics"{% endif %}><option value="" {% if not filters.requirement_status %}selected{% endif %}>All</option><option value="HAS_REQUIREMENT" {% if filters.requirement_status == 'HAS_REQUIREMENT' %}selected{% endif %}>Has Requirement</option><option value="NO_REQUIREMENT" {% if filters.requirement_status == 'NO_REQUIREMENT' %}selected{% endif %}>No Requirement</option><option value="SHORTAGE" {% if filters.requirement_status == 'SHORTAGE' %}selected{% endif %}>Shortage</option><option value="FULLY_COVERED" {% if filters.requirement_status == 'FULLY_COVERED' %}selected{% endif %}>Fully Covered</option><option value="SURPLUS" {% if filters.requirement_status == 'SURPLUS' %}selected{% endif %}>Surplus</option></select></label>
+    <label><span>Sort By</span><select name="sort"><option value="ITEM_NAME" {% if filters.sort == 'ITEM_NAME' %}selected{% endif %}>Item Name</option><option value="ITEM_CODE" {% if filters.sort == 'ITEM_CODE' %}selected{% endif %}>Item Code</option><option value="NUPCO" {% if filters.sort == 'NUPCO' %}selected{% endif %}>NUPCO</option><option value="INVENTORY_QTY" {% if filters.sort == 'INVENTORY_QTY' %}selected{% endif %}>Inventory Qty</option><option value="AVAILABLE_QTY" {% if filters.sort == 'AVAILABLE_QTY' %}selected{% endif %}>Available Qty</option>{% if operations_metrics_visible %}<option value="BOOKED_QTY" {% if filters.sort == 'BOOKED_QTY' %}selected{% endif %}>Booked Qty</option><option value="ON_HOLD_QTY" {% if filters.sort == 'ON_HOLD_QTY' %}selected{% endif %}>On Hold Qty</option><option value="REMAINING_REQUIREMENT" {% if filters.sort == 'REMAINING_REQUIREMENT' %}selected{% endif %}>Remaining Requirement</option><option value="SHORTFALL" {% if filters.sort == 'SHORTFALL' %}selected{% endif %}>Shortfall</option><option value="SURPLUS" {% if filters.sort == 'SURPLUS' %}selected{% endif %}>Surplus</option>{% endif %}</select></label>
+    <label><span>Direction</span><select name="direction"><option value="ASC" {% if filters.direction == 'ASC' %}selected{% endif %}>Ascending</option><option value="DESC" {% if filters.direction == 'DESC' %}selected{% endif %}>Descending</option></select></label>
+    <div class="item-analysis-filter-actions"><button class="btn btn-primary" type="submit">Apply</button><a class="btn btn-ghost" href="{{ url_for('inventory.item_analysis') }}">Clear</a></div>
+  </form>
+
+  <div class="table-wrap item-analysis-table-wrap">
+    <table class="erp-table commercial-table erp-sticky-action-table item-analysis-table">
+      <colgroup><col class="ia-code"><col class="ia-nupco"><col class="ia-name"><col class="ia-supplier"><col class="ia-type"><col class="ia-qty"><col class="ia-qty"><col class="ia-qty"><col class="ia-qty"><col class="ia-qty-wide"><col class="ia-qty"><col class="ia-qty"><col class="ia-coverage"><col class="ia-action"></colgroup>
+      <thead><tr><th>Item Code</th><th>NUPCO</th><th>Item Name</th><th>Supplier</th><th>Item Type</th><th class="quantity-cell">Inventory Qty</th><th class="quantity-cell">Available Qty</th><th class="quantity-cell">Booked Qty</th><th class="quantity-cell">On Hold Qty</th><th class="quantity-cell">Remaining Requirement</th><th class="quantity-cell">Shortfall</th><th class="quantity-cell">Surplus</th><th class="quantity-cell">Coverage %</th><th class="action-head">Action</th></tr></thead>
+      <tbody>
+      {% for row in analysis_page.items %}
+        <tr class="item-analysis-row" data-analysis-item="{{ row.item_id }}">
+          <td><strong class="mono">{{ row.item_code }}</strong></td>
+          <td><span class="mono">{{ row.nupco_code }}</span></td>
+          <td><strong class="table-clamp" title="{{ row.item_name }}">{{ row.item_name }}</strong><div class="item-analysis-row-badges">{% if not row.is_active %}<span class="status-badge item-analysis-inactive">Inactive</span>{% endif %}{% if row.inventory_qty|int == 0 %}<span class="status-badge item-analysis-zero">Zero Stock</span>{% endif %}{% if operations_metrics_visible %}{% if row.shortfall|int > 0 %}<span class="status-badge item-analysis-shortage">Shortage</span>{% elif row.remaining_requirement|int > 0 and row.available_qty|int >= row.remaining_requirement|int %}<span class="status-badge item-analysis-covered">Fully Covered</span>{% elif row.surplus|int > 0 %}<span class="status-badge item-analysis-surplus">Surplus</span>{% endif %}{% endif %}</div></td>
+          <td>{{ row.supplier_name or '—' }}</td>
+          <td>{{ row.item_type_name or '—' }}</td>
+          <td class="quantity-cell">{{ '{:,}'.format(row.inventory_qty|int) }}</td>
+          <td class="quantity-cell"><strong>{{ '{:,}'.format(row.available_qty|int) }}</strong></td>
+          <td class="quantity-cell">{% if operations_metrics_visible %}{{ '{:,}'.format(row.booked_qty|int) }}{% else %}<span class="cell-secondary">—</span>{% endif %}</td>
+          <td class="quantity-cell">{% if operations_metrics_visible %}{{ '{:,}'.format(row.on_hold_qty|int) }}{% else %}<span class="cell-secondary">—</span>{% endif %}</td>
+          <td class="quantity-cell">{% if operations_metrics_visible %}<strong>{{ '{:,}'.format(row.remaining_requirement|int) }}</strong>{% else %}<span class="cell-secondary">—</span>{% endif %}</td>
+          <td class="quantity-cell">{% if operations_metrics_visible %}{{ '{:,}'.format(row.shortfall|int) }}{% else %}<span class="cell-secondary">—</span>{% endif %}</td>
+          <td class="quantity-cell">{% if operations_metrics_visible %}{{ '{:,}'.format(row.surplus|int) }}{% else %}<span class="cell-secondary">—</span>{% endif %}</td>
+          <td class="quantity-cell">{% if operations_metrics_visible and row.coverage_pct is not none %}{{ '%.1f'|format(row.coverage_pct|float) }}%{% else %}<span class="cell-secondary">—</span>{% endif %}</td>
+          <td class="action-cell"><button class="btn btn-row-action item-analysis-expand" type="button" data-item-id="{{ row.item_id }}" data-details-url="{{ url_for('inventory.item_analysis_details', item_id=row.item_id) }}" aria-expanded="false" aria-label="Expand Item details">+</button></td>
+        </tr>
+        <tr class="item-analysis-detail-row" data-detail-row="{{ row.item_id }}" hidden><td colspan="14"><div class="item-analysis-detail-host" data-detail-host="{{ row.item_id }}"></div></td></tr>
+      {% else %}
+        <tr><td colspan="14"><div class="empty-state"><strong>No matching Items</strong><span>Change the committed Item Analysis filters and try again.</span></div></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ render_pagination(analysis_page, 'Items', 'inventory.item_analysis', 'page') }}
+</section>
+{% endblock %}
+{% block extra_scripts %}
+{{ super() }}
+<script src="{{ url_for('static', filename='js/item_analysis.js') }}?v=20261014-item-analysis-v1" defer></script>
+{% endblock %}

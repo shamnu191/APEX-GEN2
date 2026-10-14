@@ -9,7 +9,7 @@ from sqlalchemy.orm import joinedload, selectinload
 from app.core.models import User
 from app.modules.delivery_requests.models import (
     DELIVERY_REQUEST_ACCEPTED, DELIVERY_REQUEST_AWAITING_RESPONSE, DELIVERY_REQUEST_TERMINAL_STATUSES,
-    OFFER_ACTIVE_ALLOCATION_STATUSES, DeliveryRequest, DeliveryRequestLine, DeliveryRequestOffer,
+    OFFER_ACTIVE_ALLOCATION_STATUSES, REQUEST_TYPE_PRIVATE, DeliveryRequest, DeliveryRequestLine, DeliveryRequestOffer,
     DeliveryRequestOfferLine, DeliveryRequestOfferAllocationLine,
 )
 from app.modules.items.models import Item
@@ -99,6 +99,7 @@ def delivery_request_statement(
     salesman: str = "",
     supervisor: str = "",
     status: str = "",
+    request_type: str = "",
     requested_date: date | None = None,
     timezone_name: str = "Asia/Riyadh",
 ):
@@ -153,6 +154,11 @@ def delivery_request_statement(
                 ))
             )
         )
+        private_item_match = DeliveryRequest.lines.any(
+            DeliveryRequestLine.item.has(or_(
+                Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), Item.nupco_code.ilike(pattern)
+            ))
+        )
         stmt = stmt.where(or_(
             DeliveryRequest.request_ref.ilike(pattern),
             DeliveryRequest.lines.any(
@@ -166,6 +172,7 @@ def delivery_request_statement(
             DeliveryRequest.status.ilike(pattern),
             operations_line_match,
             legacy_line_match,
+            private_item_match,
         ))
     if request_ref:
         stmt = stmt.where(DeliveryRequest.request_ref.ilike(f"%{request_ref.strip()}%"))
@@ -195,6 +202,8 @@ def delivery_request_statement(
         ))
     if status:
         stmt = stmt.where(DeliveryRequest.status == status)
+    if request_type:
+        stmt = stmt.where(DeliveryRequest.request_type == request_type)
     if requested_date:
         local_tz = ZoneInfo(timezone_name)
         start_local = datetime.combine(requested_date, time.min, tzinfo=local_tz)
@@ -259,6 +268,18 @@ def _operations_request_line_exists(user, *conditions):
     return exists(line_stmt)
 
 
+def _private_request_access_predicate(user):
+    """Requester visibility for no-PO PRIVATE requests using current Sales hierarchy."""
+    from app.modules.operations.sales_scope import scope_for_user
+    scope = scope_for_user(user)
+    if not scope.restricted or bool(getattr(user, "is_admin", False)):
+        return DeliveryRequest.request_type == REQUEST_TYPE_PRIVATE
+    if scope.sales_role == "SALESMAN":
+        return and_(DeliveryRequest.request_type == REQUEST_TYPE_PRIVATE, DeliveryRequest.requested_by_user_id == int(scope.user_id))
+    allowed = tuple(dict.fromkeys((int(scope.user_id), *(int(value) for value in scope.direct_report_ids))))
+    return and_(DeliveryRequest.request_type == REQUEST_TYPE_PRIVATE, DeliveryRequest.requested_by_user_id.in_(allowed))
+
+
 def operations_delivery_request_statement(
     *,
     user,
@@ -269,6 +290,7 @@ def operations_delivery_request_statement(
     salesman: str = "",
     supervisor: str = "",
     status: str = "",
+    request_type: str = "",
     requested_date: date | None = None,
     timezone_name: str = "Asia/Riyadh",
 ):
@@ -283,7 +305,7 @@ def operations_delivery_request_statement(
     stmt = (
         select(DeliveryRequest)
         .join(requester_user, requester_user.c.id == DeliveryRequest.requested_by_user_id)
-        .where(_operations_request_line_exists(user))
+        .where(or_(_operations_request_line_exists(user), _private_request_access_predicate(user)))
         .options(
             joinedload(DeliveryRequest.requested_by),
             joinedload(DeliveryRequest.cancelled_by),
@@ -321,11 +343,18 @@ def operations_delivery_request_statement(
                 Item.nupco_code.ilike(pattern),
             ),
         )
+        private_item_match = DeliveryRequest.lines.any(
+            DeliveryRequestLine.item.has(or_(
+                Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), Item.nupco_code.ilike(pattern)
+            ))
+        )
         stmt = stmt.where(or_(
             DeliveryRequest.request_ref.ilike(pattern),
             requester_user.c.username.ilike(pattern),
             DeliveryRequest.status.ilike(pattern),
+            DeliveryRequest.request_type.ilike(pattern),
             scoped_line_match,
+            and_(DeliveryRequest.request_type == REQUEST_TYPE_PRIVATE, private_item_match),
         ))
     if request_ref:
         stmt = stmt.where(DeliveryRequest.request_ref.ilike(f"%{request_ref.strip()}%"))
@@ -346,6 +375,8 @@ def operations_delivery_request_statement(
         ))
     if status:
         stmt = stmt.where(DeliveryRequest.status == status)
+    if request_type:
+        stmt = stmt.where(DeliveryRequest.request_type == request_type)
     if requested_date:
         local_tz = ZoneInfo(timezone_name)
         start_local = datetime.combine(requested_date, time.min, tzinfo=local_tz)
@@ -362,7 +393,7 @@ def operations_delivery_request_by_id_statement(request_id: int, *, user):
         select(DeliveryRequest)
         .where(
             DeliveryRequest.id == int(request_id),
-            _operations_request_line_exists(user),
+            or_(_operations_request_line_exists(user), _private_request_access_predicate(user)),
         )
         .options(
             joinedload(DeliveryRequest.requested_by),

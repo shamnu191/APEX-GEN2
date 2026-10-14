@@ -31,6 +31,7 @@ from app.modules.delivery_requests.models import (
     OFFER_LINE_UNABLE_TO_SUPPLY,
     REQUEST_MODE_ORIGINAL_ONLY,
     REQUEST_MODE_REPLACEMENT_ALLOWED,
+    REQUEST_TYPE_PRIVATE,
     DeliveryRequest,
     DeliveryRequestLine,
     DeliveryRequestOffer,
@@ -42,6 +43,7 @@ from app.modules.inventory.models import InventoryReceipt, InventoryReceiptLocat
 from app.modules.items.models import Item
 from app.modules.operations.booking_quantities import OperationsQuantityError, canonical_quantities, sync_operations_quantities
 from app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
+from app.modules.transfer_out.services import confirm_transfer_out
 from app.modules.operations.models import (
     OperationsBatchAllocation, OperationsBatchAllocationLine, OperationsBooking, OperationsBookingHeader, OperationsOrderLine,
 )
@@ -228,6 +230,18 @@ def _load_request_lines_locked(request_id: int) -> tuple[DeliveryRequest, list[D
     ).scalars())
     if not lines:
         raise DeliveryRequestOfferError("Delivery Request has no request Lines.")
+    if request_row.request_type == REQUEST_TYPE_PRIVATE:
+        item_ids = sorted({int(row.item_id) for row in lines})
+        active_items = {int(row.id): row for row in db.session.execute(
+            select(Item).where(Item.id.in_(item_ids), Item.is_active.is_(True)).order_by(Item.id.asc()).with_for_update(of=Item)
+        ).scalars()}
+        if set(active_items) != set(item_ids):
+            raise DeliveryRequestOfferError("One or more requested Private Items are missing or inactive.")
+        for line in lines:
+            if line.operations_entry_id is not None or line.source_order_line_id is not None:
+                raise DeliveryRequestOfferError("Private Delivery Request lineage is invalid; PO/Operations links must be empty.")
+            line.item = active_items[int(line.item_id)]
+        return request_row, lines
     entry_ids = sorted({int(row.operations_entry_id) for row in lines if row.operations_entry_id})
     entries = {
         int(row.id): row
@@ -350,10 +364,11 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
     for row in normalized:
         request_line = by_id[row["request_line_id"]]
         op_line = request_line.operations_entry
+        line_label = (f"Line {op_line.line_number}" if op_line is not None else f"Private Item {request_line.item.item_code}")
         if row["disposition"] == OFFER_LINE_UNABLE_TO_SUPPLY:
             audit_lines.append({
                 "delivery_request_line_id": int(request_line.id),
-                "operations_entry_id": int(op_line.id),
+                "operations_entry_id": int(op_line.id) if op_line is not None else None,
                 "ordered_item_id": int(request_line.item_id),
                 "disposition": OFFER_LINE_UNABLE_TO_SUPPLY,
                 "unable_remark": row["unable_remark"],
@@ -365,15 +380,17 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
         if request_row.request_mode not in {REQUEST_MODE_ORIGINAL_ONLY, REQUEST_MODE_REPLACEMENT_ALLOWED}:
             raise DeliveryRequestOfferError("Delivery Request Mode is invalid. Refresh and try again.")
         if business_qty <= 0 or business_qty > int(request_line.requested_qty):
+            label = "Requested Qty" if request_row.request_type == REQUEST_TYPE_PRIVATE else "Original PO Qty to Consume"
             raise DeliveryRequestOfferError(
-                f"Line {op_line.line_number}: Original PO Qty to Consume must be greater than zero and cannot exceed Requested Qty {int(request_line.requested_qty):,}."
+                f"{line_label}: {label} must be greater than zero and cannot exceed Requested Qty {int(request_line.requested_qty):,}."
             )
-        tracking = tracking_map.get(int(op_line.id))
-        remaining = int(tracking.remaining_qty if tracking is not None else int(op_line.quantity or 0))
-        if business_qty > remaining:
-            raise DeliveryRequestOfferError(
-                f"Line {op_line.line_number}: current Operations Remaining Qty no longer covers Original PO Qty to Consume {business_qty:,}."
-            )
+        if request_row.request_type != REQUEST_TYPE_PRIVATE:
+            tracking = tracking_map.get(int(op_line.id))
+            remaining = int(tracking.remaining_qty if tracking is not None else int(op_line.quantity or 0))
+            if business_qty > remaining:
+                raise DeliveryRequestOfferError(
+                    f"{line_label}: current Operations Remaining Qty no longer covers Original PO Qty to Consume {business_qty:,}."
+                )
 
         original_item_id = int(request_line.item_id)
         fulfillment_item_ids = {int(child["item_id"]) for child in fulfillments}
@@ -382,22 +399,22 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
         if request_row.request_mode == REQUEST_MODE_ORIGINAL_ONLY:
             if len(fulfillments) != 1 or fulfillment_item_ids != {original_item_id}:
                 raise DeliveryRequestOfferError(
-                    f"Line {op_line.line_number}: Request Mode is Original Item Only; Warehouse cannot substitute another Item."
+                    f"{line_label}: Request Mode is Original Item Only; Warehouse cannot substitute another Item."
                 )
         elif has_replacement and has_original:
             raise DeliveryRequestOfferError(
-                f"Line {op_line.line_number}: choose either the Original Item or Replacement Item(s), not a mixture of both."
+                f"{line_label}: choose either the Original Item or Replacement Item(s), not a mixture of both."
             )
 
         if not has_replacement:
             if len(fulfillments) != 1 or int(fulfillments[0]["item_id"]) != original_item_id:
-                raise DeliveryRequestOfferError(f"Line {op_line.line_number}: Original fulfillment must use the original PO Item only.")
+                raise DeliveryRequestOfferError(f"{line_label}: Original fulfillment must use the requested Item only.")
             if int(fulfillments[0]["physical_qty"]) != business_qty:
                 raise DeliveryRequestOfferError(
-                    f"Line {op_line.line_number}: Original Item response quantity must equal Original PO Qty to Consume {business_qty:,}."
+                    f"{line_label}: Original Item response quantity must equal Requested Qty covered {business_qty:,}."
                 )
         elif request_row.request_mode != REQUEST_MODE_REPLACEMENT_ALLOWED:
-            raise DeliveryRequestOfferError(f"Line {op_line.line_number}: Replacement Item is not allowed for this request.")
+            raise DeliveryRequestOfferError(f"{line_label}: Replacement Item is not allowed for this request.")
 
         fulfillment_audit: list[dict] = []
         for child in fulfillments:
@@ -406,7 +423,7 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
             allocation_total = sum(int(qty) for _source_id, qty in child["allocations"])
             if allocation_total != physical_qty:
                 raise DeliveryRequestOfferError(
-                    f"Line {op_line.line_number}: selected stock for {items[item_id].item_code} must total exactly {physical_qty:,}."
+                    f"{line_label}: selected stock for {items[item_id].item_code} must total exactly {physical_qty:,}."
                 )
             child_allocations = []
             for source_id, qty in child["allocations"]:
@@ -414,7 +431,7 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
                 receipt = source.receipt
                 if int(receipt.item_id) != item_id:
                     raise DeliveryRequestOfferError(
-                        f"Line {op_line.line_number}: every selected Batch must belong to its selected Actual Item."
+                        f"{line_label}: every selected Batch must belong to its selected Actual Item."
                     )
                 if receipt.stock_removal is not None or not receipt.item.is_active or not source.location.is_active:
                     raise DeliveryRequestOfferError("One or more selected Inventory Item/Location records are no longer active.")
@@ -423,7 +440,7 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
                 source_use_totals[source_id] += int(qty)
                 if source_use_totals[source_id] > max(0, int(available.get(source_id, 0))):
                     raise DeliveryRequestOfferError(
-                        f"{source.location.rack} no longer has enough Available stock for Batch {receipt.batch}."
+                        f"{source.location.display_name} no longer has enough Available stock for Batch {receipt.batch}."
                     )
                 child_allocations.append({"inventory_allocation_id": int(source_id), "qty": int(qty)})
             fulfillment_audit.append({
@@ -435,11 +452,13 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
                 "allocations": child_allocations,
             })
 
-        # Operations quantity truth always uses original PO business quantity once.
-        hold_by_entry[int(op_line.id)] += business_qty
+        # Only PO Delivery participates in Operations On Hold. PRIVATE reserves
+        # physical Inventory through the existing Offer allocation rows only.
+        if op_line is not None:
+            hold_by_entry[int(op_line.id)] += business_qty
         audit_lines.append({
             "delivery_request_line_id": int(request_line.id),
-            "operations_entry_id": int(op_line.id),
+            "operations_entry_id": int(op_line.id) if op_line is not None else None,
             "ordered_item_id": original_item_id,
             "disposition": OFFER_LINE_STOCK_PROPOSED,
             "requested_qty": int(request_line.requested_qty),
@@ -497,7 +516,7 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
             request_line.status = DELIVERY_REQUEST_UNABLE_TO_SUPPLY
         request_line.updated_at = now
 
-    operations_by_id = {int(row.operations_entry_id): row.operations_entry for row in request_lines}
+    operations_by_id = {int(row.operations_entry_id): row.operations_entry for row in request_lines if row.operations_entry_id is not None}
     for entry_id, qty in hold_by_entry.items():
         op_line = operations_by_id[entry_id]
         snap = canonical_quantities(op_line)
@@ -512,7 +531,11 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
     persisted_offer = _offer_with_relations(int(offer.id), lock=False)
     if persisted_offer is None:
         raise DeliveryRequestOfferError("Warehouse response could not be reloaded after validation.")
-    exact_match = bool(has_stock and _is_exact_match_offer(request_lines=request_lines, offer=persisted_offer))
+    exact_match = bool(
+        request_row.request_type != REQUEST_TYPE_PRIVATE
+        and has_stock
+        and _is_exact_match_offer(request_lines=request_lines, offer=persisted_offer)
+    )
     auto_booking = None
     if exact_match:
         persisted_offer.expires_at = None
@@ -547,7 +570,12 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
             entity_id=int(offer.id),
             reference=offer.offer_ref,
             actor_id=int(actor_id),
-            metadata={"delivery_request_id": int(request_row.id), "held_qty": int(sum(hold_by_entry.values())), "expires_at": persisted_offer.expires_at.isoformat()},
+            metadata={
+                "delivery_request_id": int(request_row.id),
+                "request_type": request_row.request_type,
+                "held_qty": int(sum(hold_by_entry.values())) if request_row.request_type != REQUEST_TYPE_PRIVATE else int(sum(int(row["actual_fulfillment_qty"]) for row in stock_rows)),
+                "expires_at": persisted_offer.expires_at.isoformat(),
+            },
         )
     if exact_match and auto_booking is not None:
         add_audit_event(
@@ -1252,6 +1280,75 @@ def cancel_delivery_request(*, request_id: int, actor_user, cancellation_reason:
     return request_row
 
 
+def _fulfill_private_offer(*, request_row: DeliveryRequest, offer: DeliveryRequestOffer, actor_id: int, now):
+    """Accept PRIVATE Warehouse stock and deduct it once through Transfer Out.
+
+    The Offer allocations are the temporary Inventory hold while the requester
+    decides.  Marking the offer ACCEPTED before the balance query releases that
+    hold inside this same uncommitted transaction, allowing the canonical Transfer
+    Out service to lock/revalidate and consume the exact Batch/Location sources.
+    Any failure rolls the whole transaction back.
+    """
+    stock_offer_lines = [row for row in offer.lines if row.disposition == OFFER_LINE_STOCK_PROPOSED]
+    if not stock_offer_lines:
+        raise DeliveryRequestOfferError("This Warehouse response contains no stock proposal to Accept.")
+    source_totals: dict[int, int] = defaultdict(int)
+    for offer_line in stock_offer_lines:
+        for allocation in offer_line.allocation_lines:
+            source_totals[int(allocation.inventory_allocation_id)] += int(allocation.allocated_qty or 0)
+    if not source_totals:
+        raise DeliveryRequestOfferError("Private Warehouse response has no valid Inventory allocation to fulfil.")
+
+    # Release the temporary offer hold inside the same transaction; no other
+    # session can consume locked allocation rows while Transfer Out revalidates.
+    offer.status = OFFER_STATUS_ACCEPTED
+    offer.responded_by_user_id = int(actor_id)
+    offer.responded_at = now
+    offer.updated_at = now
+    db.session.flush()
+
+    transfer = confirm_transfer_out(
+        actor_id=int(actor_id),
+        destination_type="Other",
+        destination_name=f"Private Delivery {request_row.request_ref}",
+        external_reference=request_row.request_ref,
+        transfer_date=business_today(),
+        remarks=f"Private Delivery Request {request_row.request_ref}",
+        lines=[{"allocation_id": source_id, "quantity": qty} for source_id, qty in sorted(source_totals.items())],
+        replacement_mode=False,
+        commit=False,
+        source_type="Other",
+        source_record_id=int(request_row.id),
+    )
+    request_row.status = DELIVERY_REQUEST_ACCEPTED
+    request_row.updated_at = now
+    accepted_ids = {int(row.delivery_request_line_id) for row in stock_offer_lines}
+    for request_line in request_row.lines:
+        request_line.status = DELIVERY_REQUEST_ACCEPTED if int(request_line.id) in accepted_ids else DELIVERY_REQUEST_UNABLE_TO_SUPPLY
+        request_line.updated_at = now
+    add_audit_event(
+        module="delivery_requests",
+        action="private_delivery_request_fulfilled",
+        summary=f"{request_row.request_ref} accepted; physical stock deducted through Transfer Out {transfer.transfer_ref}.",
+        entity_type="delivery_request",
+        entity_id=int(request_row.id),
+        reference=request_row.request_ref,
+        actor_id=int(actor_id),
+        metadata={
+            "request_type": REQUEST_TYPE_PRIVATE,
+            "warehouse_offer_id": int(offer.id),
+            "transfer_out_id": int(transfer.id),
+            "transfer_ref": transfer.transfer_ref,
+            "source_allocation_ids": sorted(source_totals),
+            "physical_qty": int(sum(source_totals.values())),
+            "purchase_order_id": None,
+            "operations_entry_id": None,
+        },
+    )
+    db.session.flush()
+    return transfer
+
+
 def respond_to_warehouse_offer(*, request_id: int, actor_user, action: str, rejection_reason: str | None = None) -> DeliveryRequestOffer:
     request_row = db.session.execute(
         select(DeliveryRequest).where(DeliveryRequest.id == int(request_id)).with_for_update()
@@ -1278,6 +1375,8 @@ def respond_to_warehouse_offer(*, request_id: int, actor_user, action: str, reje
         (offer.status == OFFER_STATUS_CONVERTED or offer.status == OFFER_STATUS_ACCEPTED)
         and request_row.status == DELIVERY_REQUEST_ACCEPTED
     ):
+        if request_row.request_type == REQUEST_TYPE_PRIVATE:
+            return offer
         existing_header = db.session.execute(
             select(OperationsBookingHeader)
             .where(OperationsBookingHeader.source_delivery_request_id == int(request_row.id))
@@ -1297,24 +1396,45 @@ def respond_to_warehouse_offer(*, request_id: int, actor_user, action: str, reje
         raise DeliveryRequestOfferError("Only the actual requester may Accept or Reject this Warehouse proposal.")
 
     if normalized_action == "ACCEPT":
-        header = _convert_offer_to_booking(
-            request_row=request_row, offer=offer, actor_id=int(actor_user.id), now=now
-        )
-        add_audit_event(
-            module="delivery_requests",
-            action="requester_accepted_warehouse_response",
-            summary=f"{request_row.request_ref} accepted Warehouse proposal {offer.offer_ref}; Booking {header.booking_ref} was created automatically.",
-            entity_type="delivery_request_offer",
-            entity_id=int(offer.id),
-            reference=offer.offer_ref,
-            actor_id=int(actor_user.id),
-            metadata={
-                "delivery_request_id": int(request_row.id),
-                "accepted_qty": int(offer.total_proposed_qty),
-                "booking_header_id": int(header.id),
-                "booking_ref": header.booking_ref,
-            },
-        )
+        if request_row.request_type == REQUEST_TYPE_PRIVATE:
+            transfer = _fulfill_private_offer(
+                request_row=request_row, offer=offer, actor_id=int(actor_user.id), now=now
+            )
+            add_audit_event(
+                module="delivery_requests",
+                action="requester_accepted_private_warehouse_response",
+                summary=f"{request_row.request_ref} accepted Warehouse proposal {offer.offer_ref}; Transfer Out {transfer.transfer_ref} fulfilled the Private request.",
+                entity_type="delivery_request_offer",
+                entity_id=int(offer.id),
+                reference=offer.offer_ref,
+                actor_id=int(actor_user.id),
+                metadata={
+                    "delivery_request_id": int(request_row.id),
+                    "accepted_qty": int(offer.total_proposed_qty),
+                    "transfer_out_id": int(transfer.id),
+                    "transfer_ref": transfer.transfer_ref,
+                    "booking_header_id": None,
+                },
+            )
+        else:
+            header = _convert_offer_to_booking(
+                request_row=request_row, offer=offer, actor_id=int(actor_user.id), now=now
+            )
+            add_audit_event(
+                module="delivery_requests",
+                action="requester_accepted_warehouse_response",
+                summary=f"{request_row.request_ref} accepted Warehouse proposal {offer.offer_ref}; Booking {header.booking_ref} was created automatically.",
+                entity_type="delivery_request_offer",
+                entity_id=int(offer.id),
+                reference=offer.offer_ref,
+                actor_id=int(actor_user.id),
+                metadata={
+                    "delivery_request_id": int(request_row.id),
+                    "accepted_qty": int(offer.total_proposed_qty),
+                    "booking_header_id": int(header.id),
+                    "booking_ref": header.booking_ref,
+                },
+            )
     elif normalized_action == "REJECT":
         reason = str(rejection_reason or "").strip()
         if not reason:

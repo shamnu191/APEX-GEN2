@@ -12,16 +12,17 @@
     <input class="filter-input" name="requester" value="{{ filters.requester }}" placeholder="Requested By">
     <input class="filter-input" name="salesman" value="{{ filters.salesman }}" placeholder="Salesman">
     <input class="filter-input" name="supervisor" value="{{ filters.supervisor }}" placeholder="Supervisor">
-    <select class="filter-select" name="status"><option value="">All Statuses</option>{% for code,label in status_options.items() %}<option value="{{ code }}" {% if filters.status == code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+    <select class="filter-select" name="request_type"><option value="">All Types</option><option value="PO_DELIVERY" {% if filters.request_type == 'PO_DELIVERY' %}selected{% endif %}>PO Delivery</option><option value="PRIVATE" {% if filters.request_type == 'PRIVATE' %}selected{% endif %}>Private / Cash</option></select><select class="filter-select" name="status"><option value="">All Statuses</option>{% for code,label in status_options.items() %}<option value="{{ code }}" {% if filters.status == code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
     <input class="filter-input" type="date" name="requested_date" value="{{ filters.requested_date }}" aria-label="Requested Date">
     <button class="btn btn-primary" type="submit">Search</button><a class="btn btn-ghost" href="{{ url_for('delivery_requests.operations_requests') }}">Clear</a>
   </form>
   <div class="table-wrap commercial-table-wrap delivery-request-queue-wrap"><table class="erp-table commercial-table delivery-request-queue-table">
-    <thead><tr><th>Request Ref</th><th>PO / PO Count</th><th>Products</th><th>Requested By</th><th>Mode</th><th>Salesman</th><th>Supervisor</th><th class="quantity-head">Total Requested Qty</th><th>Requested Date</th><th>Status</th><th class="action-head">Action</th></tr></thead>
+    <thead><tr><th>Request Ref</th><th>Type</th><th>PO / PO Count</th><th>Products</th><th>Requested By</th><th>Mode</th><th>Salesman</th><th>Supervisor</th><th class="quantity-head">Total Requested Qty</th><th>Requested Date</th><th>Status</th><th class="action-head">Action</th></tr></thead>
     <tbody>
     {% for row in rows %}
       <tr>
         <td class="reference-cell"><span class="reference-chip table-reference mono">{{ row.request_ref }}</span></td>
+        <td><span class="status-badge">{{ row.request_type_label }}</span></td>
         <td><span class="cell-primary mono" title="{{ row.po_references|join(', ') }}">{{ row.order_reference }}</span>{% if row.po_count > 1 %}<span class="cell-secondary">{{ row.po_references|join(', ') }}</span>{% endif %}</td>
         <td class="product-count-cell"><span class="cell-primary">{{ row.product_count }} Product{{ '' if row.product_count == 1 else 's' }}</span></td>
         <td><span class="cell-primary">{{ row.requested_by.username }}</span></td>
@@ -32,7 +33,7 @@
         <td><span class="status-badge {{ row.status|delivery_status_class }}">{{ row.status_label }}</span></td>
         <td class="action-cell"><a class="btn btn-row-action" href="{{ url_for('delivery_requests.operations_request_details', request_id=row.request.id) }}">View Details</a></td>
       </tr>
-    {% else %}<tr><td colspan="11"><div class="empty-state"><strong>No Delivery Requests found</strong><span>Delivery Requests created from authorized Order Tracking Lines will appear here automatically.</span></div></td></tr>{% endfor %}
+    {% else %}<tr><td colspan="12"><div class="empty-state"><strong>No Delivery Requests found</strong><span>Your authorized PO Delivery and Private Delivery Requests will appear here automatically.</span></div></td></tr>{% endfor %}
     </tbody>
   </table></div>
   {{ render_pagination(request_page, 'delivery requests', 'delivery_requests.operations_requests', 'page') }}

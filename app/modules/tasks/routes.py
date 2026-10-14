@@ -100,10 +100,7 @@ def list_tasks():
         # canonical Task model RESOLVED and CLOSED are the completed states;
         # ordering happens in PostgreSQL before pagination.
         completed_group = case(
-            # OPEN / IN_PROGRESS stay first. CANCELLED is terminal but is not
-            # labelled completed, so it remains ahead of the completed group.
-            (Task.status == TASK_CANCELLED, 1),
-            (Task.status.in_((TASK_RESOLVED, TASK_CLOSED)), 2),
+            (Task.status.in_((TASK_RESOLVED, TASK_CLOSED)), 1),
             else_=0,
         )
         stmt = stmt.order_by(completed_group.asc(), Task.created_at.desc(), Task.id.desc())

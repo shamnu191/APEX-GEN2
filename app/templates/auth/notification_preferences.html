@@ -1,0 +1,79 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Customize Notifications · {{ app_name }}{% endblock %}
+{% block page_heading %}Notifications{% endblock %}
+{% block content %}
+<div class="notification-preferences-page">
+  <header class="notification-preferences-head">
+    <div>
+      <p class="eyebrow">MY PROFILE · NOTIFICATIONS</p>
+      <h2>Customize Notifications</h2>
+      <p>Choose which APEX workflow notifications you receive inside APEX, by email, or through both channels. Recipient eligibility and permissions remain authoritative.</p>
+    </div>
+    <a class="btn btn-secondary" href="{{ url_for('auth.my_profile') }}">← Back to My Profile</a>
+  </header>
+
+  <form class="panel notification-preferences-card" id="notificationPreferenceForm" method="post" action="{{ url_for('auth.update_notification_preferences') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="notification-preferences-toolbar">
+      <div>
+        <span class="eyebrow">COMMUNICATION CHANNELS</span>
+        <h3>ERP System + Email</h3>
+        <p>No saved override means both channels stay enabled, preserving the current APEX behavior.</p>
+      </div>
+      <div class="notification-preference-bulk" aria-label="Bulk notification channel controls">
+        <span>ERP System</span>
+        <button class="btn btn-ghost btn-small" type="button" data-notification-bulk="system" data-enabled="1">Enable All</button>
+        <button class="btn btn-ghost btn-small" type="button" data-notification-bulk="system" data-enabled="0">Disable All</button>
+        <span>Email</span>
+        <button class="btn btn-ghost btn-small" type="button" data-notification-bulk="email" data-enabled="1">Enable All</button>
+        <button class="btn btn-ghost btn-small" type="button" data-notification-bulk="email" data-enabled="0">Disable All</button>
+      </div>
+    </div>
+
+    {% if notification_preferences %}
+    <div class="notification-preference-table-wrap">
+      <table class="notification-preference-table">
+        <thead><tr><th>Module</th><th>ERP System</th><th>Email</th></tr></thead>
+        <tbody>
+        {% for row in notification_preferences %}
+          <tr data-notification-preference-row>
+            <td>
+              <input type="hidden" name="module_key" value="{{ row.key }}">
+              <strong>{{ row.label }}</strong>
+              <small>{% if row.system_enabled and row.email_enabled %}In-app + email{% elif row.system_enabled %}In-app only{% elif row.email_enabled %}Email only{% else %}No workflow notifications{% endif %}</small>
+            </td>
+            <td>
+              <label class="apex-notification-checkbox">
+                <input type="checkbox" name="system_{{ row.key }}" value="1" data-notification-channel="system" {% if row.system_enabled %}checked{% endif %}>
+                <span aria-hidden="true"></span><em>ERP System</em>
+              </label>
+            </td>
+            <td>
+              <label class="apex-notification-checkbox">
+                <input type="checkbox" name="email_{{ row.key }}" value="1" data-notification-channel="email" {% if row.email_enabled %}checked{% endif %}>
+                <span aria-hidden="true"></span><em>Email</em>
+              </label>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      <div class="empty-state compact-empty-state"><strong>No configurable workflow notification modules</strong><span>Your current permissions do not expose a configurable business-event category.</span></div>
+    {% endif %}
+
+    <div class="notification-preferences-note">
+      <strong>Important</strong>
+      <span>These settings control communication only. Tasks, requests, bookings, approvals and all other ERP transactions continue normally. Existing Notification history is never deleted.</span>
+    </div>
+    <div class="notification-preferences-actions">
+      <a class="btn btn-secondary" href="{{ url_for('auth.my_profile') }}">Cancel</a>
+      <button class="btn btn-primary" type="submit">Save Notification Preferences</button>
+    </div>
+  </form>
+</div>
+{% endblock %}
+{% block extra_scripts %}
+<script src="{{ url_for('static', filename='js/notification_preferences.js') }}?v=20261013-notification-preferences-v1" defer></script>
+{% endblock %}

@@ -29,17 +29,26 @@ class Page:
 
     @property
     def page_numbers(self) -> list[int]:
-        """Forward-sliding window with at most ten numeric page buttons.
+        """Centered numeric window: up to five previous + current + five next.
 
-        The active page starts the window while enough later pages exist:
-        page 1 -> 1..10, page 2 -> 2..11, page 10 -> 10..19. Near
-        the end, the window anchors to the final ten valid pages.
+        The normal target is eleven numeric buttons.  Near the beginning/end
+        the window shifts to stay inside valid page numbers while preserving
+        eleven buttons whenever enough pages exist.
         """
-        window = 10
+        window = 11
         if self.pages <= window:
             return list(range(1, self.pages + 1))
-        start = min(max(1, int(self.page)), self.pages - window + 1)
-        return list(range(start, start + window))
+        current = min(max(1, int(self.page)), self.pages)
+        start = current - 5
+        end = current + 5
+        if start < 1:
+            end += 1 - start
+            start = 1
+        if end > self.pages:
+            start -= end - self.pages
+            end = self.pages
+        start = max(1, start)
+        return list(range(start, end + 1))
 
 
 def paginate(statement: Select, page: int, per_page: int = PAGE_SIZE, *, max_per_page: int = PAGE_SIZE) -> Page:

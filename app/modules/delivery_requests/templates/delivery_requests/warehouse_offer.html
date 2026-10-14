@@ -13,6 +13,7 @@
 
   <div class="system-detail-grid delivery-offer-summary-grid">
     <div class="system-detail"><span>Request Ref</span><strong class="mono">{{ delivery_request.request_ref }}</strong></div>
+    <div class="system-detail"><span>Request Type</span><strong>{{ delivery_request.request_type_label }}</strong></div>
     <div class="system-detail"><span>PO(s)</span><strong class="mono">{{ delivery_request.order_reference }}</strong></div>
     <div class="system-detail"><span>Requester</span><strong>{{ delivery_request.requested_by.username }}</strong></div>
     <div class="system-detail"><span>Request Mode</span><strong>{{ delivery_request.request_mode_label }}</strong></div>
@@ -43,7 +44,7 @@
              data-current-remaining="{{ current_remaining }}"
              data-original-item-id="{{ line.item_id }}">
       <div class="delivery-offer-line-head">
-        <div class="detail-section-heading"><span>{{ '%02d'|format(loop.index) }}</span><div><strong>PO {{ op.order.external_po_number if op and op.order else '—' }} · Line {{ op.line_number if op else '—' }}</strong><small>{{ line.item.item_name }} · Requested {{ '{:,}'.format(line.requested_qty) }} pcs</small></div></div>
+        <div class="detail-section-heading"><span>{{ '%02d'|format(loop.index) }}</span><div><strong>{% if delivery_request.is_private %}PRIVATE DELIVERY · {{ line.item.item_code }}{% else %}PO {{ op.order.external_po_number if op and op.order else '—' }} · Line {{ op.line_number if op else '—' }}{% endif %}</strong><small>{{ line.item.item_name }} · Requested {{ '{:,}'.format(line.requested_qty) }} pcs</small></div></div>
         <div class="delivery-offer-line-head-actions">
           <span class="delivery-line-state" data-offer-line-state>{{ 'Active' if loop.first else 'Waiting' }}</span>
           <label class="delivery-offer-unavailable"><input type="checkbox" data-offer-unavailable> <span>Unable to Supply</span></label>
@@ -59,17 +60,17 @@
              data-item-code="{{ line.item.item_code|e }}"
              data-item-nupco="{{ (line.item.nupco_code or '')|e }}">
           <div class="delivery-offer-requested-copy">
-            <span>{{ 'ORIGINAL PO ITEM' if delivery_request.request_mode == 'REPLACEMENT_ALLOWED' else 'REQUESTED ITEM' }}</span>
+            <span>{{ ('ORIGINAL REQUESTED ITEM' if delivery_request.is_private else 'ORIGINAL PO ITEM') if delivery_request.request_mode == 'REPLACEMENT_ALLOWED' else 'REQUESTED ITEM' }}</span>
             <strong>{{ line.item.item_name }}</strong>
             <small>{{ line.item.item_code }}{% if line.item.nupco_code %} · NUPCO {{ line.item.nupco_code }}{% endif %}</small>
           </div>
           <div class="delivery-offer-requested-metrics">
-            <div><span>PO Line</span><strong>{{ op.line_number if op else '—' }}</strong></div>
+            {% if not delivery_request.is_private %}<div><span>PO Line</span><strong>{{ op.line_number if op else '—' }}</strong></div>{% endif %}
             <div><span>Requested Qty</span><strong>{{ '{:,}'.format(line.requested_qty) }}</strong></div>
-            <div><span>Current Remaining</span><strong>{{ '{:,}'.format(current_remaining) }}</strong></div>
+            <div><span>{{ 'Requested Qty Available' if delivery_request.is_private else 'Current Remaining' }}</span><strong>{{ '{:,}'.format(current_remaining) }}</strong></div>
           </div>
           {% if delivery_request.request_mode == 'REPLACEMENT_ALLOWED' %}
-          <label class="form-field delivery-offer-cover-qty"><span>PO Qty to Satisfy *</span><input type="number" min="1" max="{{ [line.requested_qty, current_remaining]|min }}" step="1" inputmode="numeric" data-offer-original-qty value="{{ [line.requested_qty, current_remaining]|min }}"></label>
+          <label class="form-field delivery-offer-cover-qty"><span>{{ 'Requested Qty to Fulfil *' if delivery_request.is_private else 'PO Qty to Satisfy *' }}</span><input type="number" min="1" max="{{ [line.requested_qty, current_remaining]|min }}" step="1" inputmode="numeric" data-offer-original-qty value="{{ [line.requested_qty, current_remaining]|min }}"></label>
           {% else %}
           <input type="hidden" data-offer-original-qty value="0">
           {% endif %}

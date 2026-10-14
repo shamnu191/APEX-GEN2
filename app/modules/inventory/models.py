@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, query_expression, relationship
 
 from app.core.timezone import utcnow
 from app.extensions import db
@@ -331,6 +331,15 @@ class StockActivity(db.Model):
     transfer_return_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("transfer_out_returns.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     activity_metadata: Mapped[dict | None] = mapped_column("metadata", JSONB, nullable=True)
+
+    # Read-only canonical current-state expressions hydrated by Movement History.
+    # They are query expressions only and require no schema/migration.
+    current_on_hand_qty: Mapped[int | None] = query_expression()
+    current_transferred_out_qty: Mapped[int | None] = query_expression()
+    current_returned_qty: Mapped[int | None] = query_expression()
+    current_stock_removed: Mapped[bool | None] = query_expression()
+    current_transfer_qty: Mapped[int | None] = query_expression()
+    current_transfer_returned_qty: Mapped[int | None] = query_expression()
 
     receipt: Mapped[InventoryReceipt] = relationship("InventoryReceipt", back_populates="stock_activities")
     item: Mapped["Item"] = relationship("Item", foreign_keys=[item_id])

@@ -107,7 +107,7 @@ class Config:
 
 class TestConfig(Config):
     TESTING = True
-    # Do not require TEST_DATABASE_URL merely by importing this module in production.
+    # Never require TEST_DATABASE_URL merely by importing this module in production.
     _TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
     SQLALCHEMY_DATABASE_URI = (
         _validated_postgres_url("TEST_DATABASE_URL", _TEST_DATABASE_URL)

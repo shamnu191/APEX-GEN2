@@ -28,7 +28,8 @@ from app.modules.notifications.events import (
     event_definition,
 )
 from app.modules.notifications.models import Notification, NOTIFICATION_TYPES, SOURCE_TYPES
-from app.modules.notifications.email_service import queue_notification_email
+from app.modules.notifications.email_service import queue_event_email
+from app.modules.notifications.preferences import preference_for_user, preference_map_for_users
 
 ACTIVE_ACCESS = "ACTIVE"
 
@@ -124,11 +125,13 @@ def create_notification(
     require_active_recipient: bool = True,
     event_code: str | None = None,
     actor_user_id: int | None = None,
+    channel_preference: tuple[bool, bool] | None = None,
 ) -> bool:
-    """Idempotently create one per-recipient notification inside caller transaction.
+    """Create enabled communication channels for one eligible recipient.
 
-    This function never commits.  The workflow that owns the business event commits
-    its state change and notification together, preserving atomicity.
+    System Notification and Email are independent outputs from the same business
+    event. This function never commits; the owning business transaction remains
+    authoritative and atomic.
     """
     recipient_user_id = int(recipient_user_id)
     notification_type = str(notification_type).strip().upper()
@@ -148,12 +151,22 @@ def create_notification(
         raise ValueError("Notification event key is invalid.")
     if require_active_recipient and not active_user_exists(recipient_user_id):
         return False
+
+    if channel_preference is None:
+        system_enabled, email_enabled = preference_for_user(recipient_user_id, category_value)
+    else:
+        system_enabled, email_enabled = bool(channel_preference[0]), bool(channel_preference[1])
+    if not system_enabled and not email_enabled:
+        return False
+
     reference_value = str(reference or "").strip()[:64] or None
+    title_value = str(title or "Notification").strip()[:160]
+    message_value = str(message or "").strip()[:2000]
     values = {
         "recipient_user_id": recipient_user_id,
         "notification_type": notification_type,
-        "title": str(title or "Notification").strip()[:160],
-        "message": str(message or "").strip()[:2000],
+        "title": title_value,
+        "message": message_value,
         "category": category_value,
         "presentation_type": presentation_value,
         "reference": reference_value,
@@ -165,37 +178,67 @@ def create_notification(
         "event_key": event_key,
         "is_read": False,
     }
-    stmt = insert(Notification).values(**values).on_conflict_do_nothing(
-        constraint="uq_notifications_recipient_event"
-    ).returning(Notification.id)
-    notification_id = db.session.execute(stmt).scalar_one_or_none()
-    if notification_id is None:
-        return False
-    if event_code:
-        queue_notification_email(
-            notification_id=int(notification_id), event_code=str(event_code).strip().upper(),
-            actor_user_id=int(actor_user_id) if actor_user_id is not None else None,
+
+    notification_id = None
+    notification_created = False
+    if system_enabled:
+        stmt = insert(Notification).values(**values).on_conflict_do_nothing(
+            constraint="uq_notifications_recipient_event"
+        ).returning(Notification.id)
+        notification_id = db.session.execute(stmt).scalar_one_or_none()
+        notification_created = notification_id is not None
+        if notification_id is None:
+            notification_id = db.session.execute(
+                select(Notification.id).where(
+                    Notification.recipient_user_id == recipient_user_id,
+                    Notification.event_key == event_key,
+                )
+            ).scalar_one_or_none()
+
+    email_created = False
+    if email_enabled and event_code:
+        delivery_id = queue_event_email(
+            recipient_user_id=recipient_user_id, event_code=str(event_code).strip().upper(),
+            event_key=event_key, actor_user_id=int(actor_user_id) if actor_user_id is not None else None,
+            notification_id=int(notification_id) if notification_id is not None else None,
+            notification_type=notification_type, title=title_value, message=message_value,
+            category=category_value, presentation_type=presentation_value, reference=reference_value,
+            source_type=source_type, source_id=int(source_id) if source_id is not None else None,
+            target_action=values["target_action"], task_id=values["task_id"],
+            task_message_id=values["task_message_id"],
         )
-    return True
+        email_created = delivery_id is not None
+
+    return bool(notification_created or email_created)
 
 
 def notify_user_ids(*, user_ids: Iterable[int | None], permission_key: str | None = None,
                     capability: str = "view", exclude_user_ids=(), **notification) -> int:
+    recipients = eligible_explicit_user_ids(
+        user_ids, permission_key=permission_key, capability=capability, exclude_user_ids=exclude_user_ids
+    )
+    if not recipients:
+        return 0
+    category = str(notification.get("category") or _SOURCE_CATEGORY_DEFAULTS.get(str(notification.get("source_type") or "").upper(), CATEGORY_SYSTEM)).upper()
+    channel_map = preference_map_for_users(recipients, category)
     count = 0
     notification.setdefault("require_active_recipient", False)
-    for user_id in eligible_explicit_user_ids(
-        user_ids, permission_key=permission_key, capability=capability, exclude_user_ids=exclude_user_ids
-    ):
-        if create_notification(recipient_user_id=user_id, **notification):
+    for user_id in recipients:
+        if create_notification(recipient_user_id=user_id, channel_preference=channel_map[user_id], **notification):
             count += 1
     return count
 
 
 def notify_permission_users(*, permission_key: str, capability: str = "edit", exclude_user_ids=(), **notification) -> int:
+    recipients = eligible_user_ids_for_permission(permission_key, capability=capability, exclude_user_ids=exclude_user_ids)
+    if not recipients:
+        return 0
+    category = str(notification.get("category") or _SOURCE_CATEGORY_DEFAULTS.get(str(notification.get("source_type") or "").upper(), CATEGORY_SYSTEM)).upper()
+    channel_map = preference_map_for_users(recipients, category)
     count = 0
     notification.setdefault("require_active_recipient", False)
-    for user_id in eligible_user_ids_for_permission(permission_key, capability=capability, exclude_user_ids=exclude_user_ids):
-        if create_notification(recipient_user_id=user_id, **notification):
+    for user_id in recipients:
+        if create_notification(recipient_user_id=user_id, channel_preference=channel_map[user_id], **notification):
             count += 1
     return count
 

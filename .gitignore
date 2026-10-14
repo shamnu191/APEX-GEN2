@@ -1,19 +1,20 @@
+# Python / virtualenv / caches
 .venv/
+venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
-.env
 .coverage
 htmlcov/
-instance/
-*.xlsx
 
-# Local/runtime data and secrets
+# Secrets / local environment
+.env
 .env.*
 !.env.example
 !.env.digitalocean.example
-.venv/
-venv/
+
+# Local/runtime data (never push production data files)
+instance/
 data/
 uploads/
 logs/
@@ -22,13 +23,22 @@ backups/
 *.sqlite
 *.sqlite3
 
-# Verification / generated development artifacts
-verification_logs/
-verification_artifacts/
-verification_reports/
+# Verification / development artifacts
+verification*/
+verification_*
+verify_*
+test/
+tests/
 test-results/
 playwright-report/
 *.log
 *.tmp
 *.bak
 *.orig
+*.patch
+*.diff
+
+# Generated office verification files
+verification_*.xlsx
+verification_*.png
+verification_*.jpg

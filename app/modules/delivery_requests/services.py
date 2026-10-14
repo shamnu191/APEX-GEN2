@@ -18,12 +18,15 @@ from app.modules.delivery_requests.models import (
     DELIVERY_REQUEST_TERMINAL_STATUSES,
     REQUEST_MODE_ORIGINAL_ONLY,
     REQUEST_MODE_REPLACEMENT_ALLOWED,
+    REQUEST_TYPE_PO_DELIVERY,
+    REQUEST_TYPE_PRIVATE,
     DeliveryRequest,
     DeliveryRequestLine,
     DeliveryRequestOffer,
     DeliveryRequestOfferLine,
     OFFER_ACTIVE_ALLOCATION_STATUSES,
 )
+from app.modules.items.models import Item
 from app.modules.operations.models import OperationsOrderLine
 from app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
 from app.modules.operations.sales_scope import can_access_operations_line
@@ -253,6 +256,7 @@ def create_delivery_request(
         operations_order_id=None,
         requested_by_user_id=actor_id,
         status=DELIVERY_REQUEST_PENDING_WAREHOUSE,
+        request_type=REQUEST_TYPE_PO_DELIVERY,
         request_mode=mode,
         remarks=clean_remarks,
     )
@@ -312,6 +316,116 @@ def create_delivery_request(
         db.session.rollback()
         raise DeliveryRequestValidationError(
             "The Delivery Request conflicted with a concurrent update. Refresh the current quantities and try again."
+        ) from exc
+    except Exception:
+        db.session.rollback()
+        raise
+    return request_row
+
+
+def create_private_delivery_request(
+    *,
+    requested_by_user,
+    item_id,
+    requested_qty,
+    remarks: str | None = None,
+    request_mode: str | None = None,
+) -> DeliveryRequest:
+    """Create one no-PO PRIVATE Delivery Request using canonical Item identity.
+
+    PRIVATE requests intentionally do not create or link Purchase Orders, PO Lines
+    or Operations Lines.  Warehouse stock is validated later during the existing
+    stock-response workflow.
+    """
+    try:
+        actor_id = int(requested_by_user.id)
+    except (TypeError, ValueError, AttributeError):
+        raise DeliveryRequestValidationError("Requester is invalid.") from None
+
+    item_text = str(item_id or "").strip()
+    if not item_text.isdigit() or int(item_text) <= 0:
+        raise DeliveryRequestValidationError("Select a valid active Item.")
+    qty_text = str(requested_qty or "").strip()
+    if not qty_text.isdigit():
+        raise DeliveryRequestValidationError("Qty must be a positive whole number.")
+    qty = int(qty_text)
+    if qty <= 0:
+        raise DeliveryRequestValidationError("Qty must be greater than zero.")
+
+    item = db.session.execute(
+        select(Item).where(Item.id == int(item_text), Item.is_active.is_(True)).with_for_update(of=Item)
+    ).scalar_one_or_none()
+    if item is None:
+        raise DeliveryRequestValidationError("Selected Item is no longer active in Item Master.")
+
+    clean_remarks = str(remarks or "").strip() or None
+    if clean_remarks and len(clean_remarks) > 2000:
+        raise DeliveryRequestValidationError("Request Remarks must be 2,000 characters or fewer.")
+    mode = str(request_mode or REQUEST_MODE_ORIGINAL_ONLY).strip().upper()
+    if mode not in {REQUEST_MODE_ORIGINAL_ONLY, REQUEST_MODE_REPLACEMENT_ALLOWED}:
+        raise DeliveryRequestValidationError("Fulfillment must be Original Item Only or Replacement Allowed.")
+
+    request_row = DeliveryRequest(
+        request_ref=next_reference("DRQ", date_format="%y%m%d"),
+        source_order_id=None,
+        operations_order_id=None,
+        requested_by_user_id=actor_id,
+        status=DELIVERY_REQUEST_PENDING_WAREHOUSE,
+        request_type=REQUEST_TYPE_PRIVATE,
+        request_mode=mode,
+        remarks=clean_remarks,
+    )
+    db.session.add(request_row)
+    db.session.flush()
+    request_line = DeliveryRequestLine(
+        delivery_request_id=int(request_row.id),
+        source_order_line_id=None,
+        operations_entry_id=None,
+        item_id=int(item.id),
+        requested_qty=qty,
+        status=DELIVERY_REQUEST_PENDING_WAREHOUSE,
+    )
+    db.session.add(request_line)
+    db.session.flush()
+
+    add_audit_event(
+        module="delivery_requests",
+        action="private_delivery_request_created",
+        summary=f"Private Delivery Request {request_row.request_ref} created for {item.item_code}; {qty:,} pcs.",
+        entity_type="delivery_request",
+        entity_id=int(request_row.id),
+        reference=request_row.request_ref,
+        actor_id=actor_id,
+        metadata={
+            "delivery_request_id": int(request_row.id),
+            "request_type": REQUEST_TYPE_PRIVATE,
+            "request_mode": mode,
+            "requested_by_user_id": actor_id,
+            "item_id": int(item.id),
+            "requested_qty": qty,
+            "purchase_order_id": None,
+            "purchase_order_line_id": None,
+            "operations_entry_id": None,
+            "remarks": clean_remarks,
+        },
+    )
+    emit_permission_event(
+        event_code="DELIVERY_REQUEST_CREATED",
+        permission_key="warehouse_delivery_requests",
+        capability="edit",
+        message=f"{request_row.request_ref} is a PRIVATE Delivery Request for {item.item_name}; {qty:,} pcs and requires Warehouse review.",
+        source_type="DELIVERY_REQUEST",
+        source_id=int(request_row.id),
+        target_action="DELIVERY_WAREHOUSE_REVIEW",
+        event_key=f"delivery-request-created:{int(request_row.id)}",
+        reference=request_row.request_ref,
+    )
+    try:
+        db.session.commit()
+    except IntegrityError as exc:
+        db.session.rollback()
+        raise DeliveryRequestValidationError(
+            "The Private Delivery Request conflicted with a concurrent update. Please try again."
         ) from exc
     except Exception:
         db.session.rollback()

@@ -1,18 +1,19 @@
 # APEX GEN2 - DigitalOcean deployment
 
-Run command:
+## Run command
 
 ```text
 gunicorn --worker-tmp-dir /dev/shm --bind 0.0.0.0:${PORT:-8080} --workers ${GUNICORN_WORKERS:-1} --threads ${GUNICORN_THREADS:-4} --timeout ${GUNICORN_TIMEOUT:-600} run:app
 ```
 
-Use the existing DigitalOcean Managed PostgreSQL binding for `DATABASE_URL`. Do not reset or recreate the production database during a normal code update.
+## Automatic database migration
 
-This build contains Alembic migrations through `20261007_0081`. After the new code is healthy, if production is below that revision, run:
+`gunicorn.conf.py` runs `flask --app run.py db upgrade` once in the Gunicorn master before workers start. Gunicorn automatically loads `./gunicorn.conf.py`, so the existing DigitalOcean run command does not need to change.
 
-```text
-flask --app run.py db upgrade
-flask --app run.py db current
-```
+- No new migration: Alembic finishes without changing data.
+- New migration: Alembic upgrades the existing attached PostgreSQL database.
+- Migration failure: Gunicorn startup fails; do not reset/drop the database. Inspect deployment logs and restore/rollback only if necessary.
 
-Back up the production database before applying migrations.
+This build contains Alembic migrations through `20261013_0083`.
+
+Take/verify a full production DB backup before important pushes. Never reset or recreate the production database for a normal code update.

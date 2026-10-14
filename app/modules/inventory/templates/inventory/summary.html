@@ -1,0 +1,65 @@
+{% extends 'layouts/base.html' %}
+{% from 'components/pagination.html' import render_pagination %}
+{% block title %}Inventory Summary · {{ app_name }}{% endblock %}
+{% block content %}
+<section class="hero-strip inventory-hero">
+  <div><span class="phase-tag">INVENTORY · SUMMARY</span><div><h2>Inventory Summary</h2><p>One row per Item using current effective stock. Expand only the Item you need for Batch and Location detail.</p></div></div>
+  <div class="hero-actions"><a class="btn btn-ghost" href="{{ url_for('inventory.list_inventory') }}">Inventory</a><a class="btn btn-ghost" href="{{ url_for('inventory.item_analysis') }}">Item Analysis</a><a class="btn btn-ghost" href="{{ url_for('inventory.movement_history') }}">Inventory Movement</a></div>
+</section>
+
+<section class="panel inventory-summary-panel">
+  <form class="inventory-summary-filters" method="get" action="{{ url_for('inventory.inventory_summary') }}" data-inventory-summary-filter>
+    <label><span>Item Search</span><input type="search" name="q" value="{{ filters.search }}" placeholder="Item code, NUPCO, name or supplier"></label>
+    <label><span>Warehouse</span><select name="warehouse_id"><option value="">All Warehouses</option>{% for row in warehouses %}<option value="{{ row.id }}" {% if filters.warehouse_id == row.id %}selected{% endif %}>{{ row.warehouse_code }}</option>{% endfor %}</select></label>
+    <label><span>Supplier</span><select name="supplier_id"><option value="">All Suppliers</option>{% for row in suppliers %}<option value="{{ row.id }}" {% if filters.supplier_id == row.id %}selected{% endif %}>{{ row.name }}</option>{% endfor %}</select></label>
+    <label><span>Item Type</span><select name="item_type_id"><option value="">All Item Types</option>{% for row in item_types %}<option value="{{ row.id }}" {% if filters.item_type_id == row.id %}selected{% endif %}>{{ row.name }}</option>{% endfor %}</select></label>
+    <label><span>Batch</span><input type="text" name="batch" value="{{ filters.batch }}" placeholder="Batch"></label>
+    <label><span>Location</span><input type="text" name="location" value="{{ filters.location }}" placeholder="Warehouse / rack / level"></label>
+    <label><span>SFDA</span><select name="sfda_status">{% for value,label in sfda_status_options %}<option value="{{ value }}" {% if filters.sfda_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <label><span>Flag</span><select name="flag_status">{% for value,label in flag_status_options %}<option value="{{ value }}" {% if filters.flag_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <div class="inventory-expiry-filter" data-expiry-filter>
+      <span>Expiry Date</span>
+      <div>
+        <select name="expiry_operator" data-expiry-operator>
+          <option value="" {% if not filters.expiry_operator %}selected{% endif %}>Any Expiry</option>
+          <option value="ON" {% if filters.expiry_operator == 'ON' %}selected{% endif %}>On</option>
+          <option value="BEFORE" {% if filters.expiry_operator == 'BEFORE' %}selected{% endif %}>Before</option>
+          <option value="AFTER" {% if filters.expiry_operator == 'AFTER' %}selected{% endif %}>After</option>
+          <option value="BETWEEN" {% if filters.expiry_operator == 'BETWEEN' %}selected{% endif %}>Between</option>
+        </select>
+        <input type="date" name="expiry_from" value="{{ filters.expiry_from.isoformat() if filters.expiry_from else '' }}" data-expiry-from>
+        <input type="date" name="expiry_to" value="{{ filters.expiry_to.isoformat() if filters.expiry_to else '' }}" data-expiry-to>
+      </div>
+    </div>
+    <div class="inventory-summary-filter-actions"><button class="btn btn-primary" type="submit">Apply</button><a class="btn btn-ghost" href="{{ url_for('inventory.inventory_summary') }}">Clear</a></div>
+  </form>
+
+  <div class="table-wrap inventory-summary-table-wrap">
+    <table class="erp-table commercial-table erp-sticky-action-table inventory-summary-table">
+      <colgroup><col class="col-item-code"><col class="col-nupco"><col class="col-item-name"><col class="col-supplier"><col class="col-item-type"><col class="col-qty"><col class="col-action"></colgroup>
+      <thead><tr><th>Item Code</th><th>NUPCO</th><th>Item Name</th><th>Supplier</th><th>Item Type</th><th class="quantity-cell">Total Qty</th><th class="action-head">Action</th></tr></thead>
+      <tbody>
+      {% for row in summary_page.items %}
+        <tr class="inventory-summary-row" data-summary-item="{{ row.item_id }}">
+          <td><strong class="mono">{{ row.item_code }}</strong></td>
+          <td><span class="mono">{{ row.nupco_code }}</span></td>
+          <td><strong>{{ row.item_name }}</strong></td>
+          <td>{{ row.supplier_name }}</td>
+          <td>{{ row.item_type_name }}</td>
+          <td class="quantity-cell"><strong>{{ '{:,}'.format(row.total_qty|int) }}</strong><small class="cell-secondary">Available {{ '{:,}'.format(row.available_qty|int) }}</small></td>
+          <td class="action-cell"><button class="btn btn-row-action inventory-summary-expand" type="button" data-item-id="{{ row.item_id }}" data-details-url="{{ url_for('inventory.inventory_summary_details', item_id=row.item_id) }}" aria-expanded="false">Expand</button></td>
+        </tr>
+        <tr class="inventory-summary-detail-row" data-detail-row="{{ row.item_id }}" hidden><td colspan="7"><div class="inventory-summary-detail-host" data-detail-host="{{ row.item_id }}"></div></td></tr>
+      {% else %}
+        <tr><td colspan="7"><div class="empty-state"><strong>No matching Inventory</strong><span>Change the committed filters and try again.</span></div></td></tr>
+      {% endfor %}
+      </tbody>
+      <tfoot><tr><td colspan="5"><strong>GRAND TOTAL QTY</strong><small class="cell-secondary">Across the full filtered result set</small></td><td class="quantity-cell"><strong>{{ '{:,}'.format(grand_total) }}</strong></td><td class="action-cell">—</td></tr></tfoot>
+    </table>
+  </div>
+  {{ render_pagination(summary_page, 'Items', 'inventory.inventory_summary', 'page') }}
+</section>
+{% endblock %}
+{% block extra_scripts %}
+<script src="{{ url_for('static', filename='js/inventory_summary.js') }}?v=20261014-summary-v1" defer></script>
+{% endblock %}

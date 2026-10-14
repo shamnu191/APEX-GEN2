@@ -7,13 +7,14 @@
 
   <div class="request-details-status-strip">
     <div><span>Request Ref</span><strong class="mono">{{ delivery_request.request_ref }}</strong></div>
+    <div><span>Request Type</span><strong>{{ delivery_request.request_type_label }}</strong></div>
     <div><span>Status</span><span class="status-badge {{ ('AUTO_APPROVED' if delivery_request.offer and delivery_request.offer.is_auto_approved else delivery_request.status)|delivery_status_class }}">{{ 'Auto Approved' if delivery_request.offer and delivery_request.offer.is_auto_approved else delivery_request.status_label }}</span>{% if delivery_request.offer and delivery_request.offer.is_auto_approved %}<small>Matched requested Item & Qty</small>{% endif %}</div>
     <div><span>Requested Date</span><strong>{{ delivery_request.created_at|business_date }}</strong></div>
     <div><span>Request Mode</span><strong>{{ delivery_request.request_mode_label }}</strong></div>
     {% if delivery_request.offer and delivery_request.offer.expires_at %}<div class="response-due"><span>Response Due</span><strong>{{ delivery_request.offer.expires_at|business_datetime }}</strong></div>{% endif %}
     {% if delivery_request.booking_header %}<div><span>Linked Booking</span><strong class="mono">{{ delivery_request.booking_header.booking_ref }}</strong></div>{% endif %}
   </div>
-  {% if delivery_request.offer and delivery_request.offer.has_stock_proposal %}
+  {% if not delivery_request.is_private and delivery_request.offer and delivery_request.offer.has_stock_proposal %}
   <div class="request-pdf-action"><div><strong>PO Summary PDF</strong><small>{% if delivery_request.offer.has_replacement %}Two pages: Replacement Summary + Customer PO Summary.{% else %}One page: Customer PO Summary.{% endif %}</small></div><a class="btn btn-secondary" href="{{ url_for('delivery_requests.operations_request_po_summary_pdf', request_id=delivery_request.request.id) }}">Download PO Summary PDF</a></div>
   {% endif %}
 
@@ -38,7 +39,7 @@
         {% set replacement=offer_line and offer_line.is_stock_proposed and offer_line.has_actual_replacement %}
         <article class="request-fulfillment-card">
           <div class="request-fulfillment-card-head">
-            <div><span>PO LINE {{ op.line_number if op else '—' }}</span><strong>{{ line.item.item_name }}</strong></div>
+            <div><span>{{ ('PO LINE ' ~ op.line_number) if op else ('PRIVATE DELIVERY' if delivery_request.is_private else '—') }}</span><strong>{{ line.item.item_name }}</strong></div>
             <span class="status-badge {{ line.status|delivery_status_class }}">{{ line.status_label }}</span>
           </div>
           <div class="request-fulfillment-requested">
@@ -78,7 +79,8 @@
     {% if delivery_request.offer.rejection_reason %}<div class="request-rejection-note"><strong>Rejection Reason</strong><p>{{ delivery_request.offer.rejection_reason }}</p></div>{% endif %}
     {% if delivery_request.status == 'UNABLE_TO_SUPPLY' %}<div class="request-response-actions"><div><strong>Unable to Supply</strong><small>Warehouse could not propose stock for any requested Line. No stock was allocated and there is nothing to Accept.</small></div></div>{% endif %}
     {% if delivery_request.booking_header %}<div class="request-response-actions"><div><strong>{% if delivery_request.offer and delivery_request.offer.is_auto_approved %}Auto Approved{% else %}Accepted{% endif %}</strong><small>{% if delivery_request.offer and delivery_request.offer.is_auto_approved %}Warehouse Item and Qty matched every requested Line exactly. Booked Qty was created automatically with no requester decision window.{% else %}Positive Warehouse allocations were carried into Booked Qty. Unable-to-Supply Lines were not booked.{% endif %}</small></div><div><a class="btn btn-secondary" href="{{ url_for('operations.booked_qty', q=delivery_request.booking_header.booking_ref) }}">View Booking</a></div></div>{% endif %}
-    {% if can_respond %}<div class="request-response-actions"><div><strong>Your response is required</strong><small>Accept creates Booked Qty only for positively proposed Lines. Reject releases the active Warehouse stock hold.</small></div><div><button class="btn btn-secondary" type="button" id="rejectDeliveryOffer">Reject</button><button class="btn btn-primary" type="button" id="acceptDeliveryOffer">Accept</button></div></div><div class="request-reject-form" id="deliveryOfferRejectForm" hidden><label class="form-field"><span>Rejection Reason *</span><textarea id="deliveryOfferRejectReason" rows="3" maxlength="2000"></textarea></label><div class="form-actions"><button class="btn btn-ghost" type="button" id="cancelRejectDeliveryOffer">Cancel</button><button class="btn btn-danger" type="button" id="confirmRejectDeliveryOffer">Confirm Reject</button></div></div>{% endif %}
+    {% if delivery_request.is_private and delivery_request.status == 'ACCEPTED' %}<div class="request-response-actions"><div><strong>Private Delivery Fulfilled</strong><small>The accepted Warehouse stock was deducted through the canonical Transfer Out service. No Operations Booking or PO quantity was created.</small></div></div>{% endif %}
+    {% if can_respond %}<div class="request-response-actions"><div><strong>Your response is required</strong><small>{% if delivery_request.is_private %}Accept fulfils the Private request using the exact proposed Inventory stock. Reject releases the active Warehouse stock hold.{% else %}Accept creates Booked Qty only for positively proposed Lines. Reject releases the active Warehouse stock hold.{% endif %}</small></div><div><button class="btn btn-secondary" type="button" id="rejectDeliveryOffer">Reject</button><button class="btn btn-primary" type="button" id="acceptDeliveryOffer">Accept</button></div></div><div class="request-reject-form" id="deliveryOfferRejectForm" hidden><label class="form-field"><span>Rejection Reason *</span><textarea id="deliveryOfferRejectReason" rows="3" maxlength="2000"></textarea></label><div class="form-actions"><button class="btn btn-ghost" type="button" id="cancelRejectDeliveryOffer">Cancel</button><button class="btn btn-danger" type="button" id="confirmRejectDeliveryOffer">Confirm Reject</button></div></div>{% endif %}
   </section>
   {% endif %}
 

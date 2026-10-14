@@ -61,6 +61,29 @@ class Notification(db.Model):
     task_message = relationship("TaskMessage", foreign_keys=[task_message_id])
 
 
+class UserNotificationPreference(db.Model):
+    """Explicit per-user channel overrides for one canonical event category.
+
+    Absence of a row means both channels use the backward-compatible default
+    enabled behavior. Business recipient eligibility remains separate.
+    """
+
+    __tablename__ = "user_notification_preferences"
+    __table_args__ = (
+        UniqueConstraint("user_id", "module_key", name="uq_user_notification_preferences_user_module"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    module_key: Mapped[str] = mapped_column(String(40), nullable=False)
+    system_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    email_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+    user = relationship("User", foreign_keys=[user_id])
+
+
 EMAIL_DELIVERY_STATUSES = (
     "PENDING", "SENDING", "SENT", "FAILED_RETRYABLE", "FAILED_PERMANENT", "NO_EMAIL",
 )
@@ -68,16 +91,18 @@ _EMAIL_DELIVERY_STATUS_SQL = ",".join(f"'{value}'" for value in EMAIL_DELIVERY_S
 
 
 class NotificationEmailDelivery(db.Model):
-    """Reliable per-recipient email delivery for one canonical Notification.
+    """Reliable per-recipient email channel delivery for one business event.
 
-    Business data remains in its owning module.  This table stores only the
-    immutable communication snapshot and provider-delivery metadata required
-    for idempotent retry. OAuth secrets remain in user_email_connections.
+    ``notification_id`` is optional because Email-only user preferences must not
+    manufacture a hidden in-app Notification. Business data remains in its
+    owning module; this table stores only communication snapshot and delivery
+    metadata. OAuth secrets remain in user_email_connections.
     """
 
     __tablename__ = "notification_email_deliveries"
     __table_args__ = (
         UniqueConstraint("notification_id", name="uq_notification_email_deliveries_notification"),
+        UniqueConstraint("recipient_user_id", "event_key", name="uq_notification_email_deliveries_recipient_event"),
         CheckConstraint(f"status IN ({_EMAIL_DELIVERY_STATUS_SQL})", name="ck_notification_email_deliveries_status"),
         Index("ix_notification_email_deliveries_status_due", "status", "next_attempt_at", "id"),
         Index("ix_notification_email_deliveries_recipient_created", "recipient_user_id", "created_at", "id"),
@@ -85,11 +110,12 @@ class NotificationEmailDelivery(db.Model):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    notification_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("notifications.id", ondelete="CASCADE"), nullable=False)
+    notification_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("notifications.id", ondelete="CASCADE"), nullable=True)
     recipient_user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     actor_user_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     sender_connection_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("user_email_connections.id", ondelete="SET NULL"), nullable=True)
     event_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    event_key: Mapped[str] = mapped_column(String(180), nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="PENDING", server_default="PENDING")
     attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     next_attempt_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
