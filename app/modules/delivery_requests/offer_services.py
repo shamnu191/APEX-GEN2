@@ -86,7 +86,7 @@ def _parse_allocation_lines(values) -> list[tuple[int, int]]:
     return sorted(parsed.items())
 
 
-def _normalize_offer_payload(payload: dict, valid_request_line_ids: set[int]) -> list[dict]:
+def _normalize_offer_payload(payload: dict, valid_request_line_ids: set[int], *, is_private: bool = False) -> list[dict]:
     """Normalize one explicit Warehouse decision for every requested Line.
 
     A STOCK_PROPOSED row owns one original/business PO quantity and one or more
@@ -132,7 +132,7 @@ def _normalize_offer_payload(payload: dict, valid_request_line_ids: set[int]) ->
         if disposition != OFFER_LINE_STOCK_PROPOSED:
             raise DeliveryRequestOfferError(f"Response Line {index}: Warehouse response decision is invalid.")
 
-        original_qty_consumed = _positive_int(
+        original_qty_consumed = None if is_private else _positive_int(
             _first_present(row.get("original_qty_consumed"), row.get("proposed_qty")),
             f"Response Line {index} Original PO Qty to Consume",
         )
@@ -196,6 +196,10 @@ def _normalize_offer_payload(payload: dict, valid_request_line_ids: set[int]) ->
             })
 
         actual_fulfillment_qty = sum(int(child["physical_qty"]) for child in fulfillments)
+        if is_private:
+            # PRIVATE/CASH has no sales-side fulfillment mode or separate PO business quantity.
+            # The covered request quantity is the exact physical quantity proposed by Warehouse.
+            original_qty_consumed = actual_fulfillment_qty
         flat_allocations = [allocation for child in fulfillments for allocation in child["allocations"]]
         shortcut_item_id = int(fulfillments[0]["item_id"]) if len(fulfillments) == 1 else None
         normalized.append({
@@ -300,7 +304,7 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
         raise DeliveryRequestOfferError("This Delivery Request already has Warehouse response history.")
 
     by_id = {int(row.id): row for row in request_lines}
-    normalized = _normalize_offer_payload(payload, set(by_id))
+    normalized = _normalize_offer_payload(payload, set(by_id), is_private=request_row.request_type == REQUEST_TYPE_PRIVATE)
     warehouse_reply_remarks = str((payload or {}).get("warehouse_reply_remarks") or "").strip() or None
     if warehouse_reply_remarks and len(warehouse_reply_remarks) > 4000:
         raise DeliveryRequestOfferError("Warehouse Reply Remarks must be 4,000 characters or fewer.")
@@ -377,14 +381,15 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
 
         business_qty = int(row["original_qty_consumed"])
         fulfillments = list(row["fulfillments"])
-        if request_row.request_mode not in {REQUEST_MODE_ORIGINAL_ONLY, REQUEST_MODE_REPLACEMENT_ALLOWED}:
+        is_private = request_row.request_type == REQUEST_TYPE_PRIVATE
+        if not is_private and request_row.request_mode not in {REQUEST_MODE_ORIGINAL_ONLY, REQUEST_MODE_REPLACEMENT_ALLOWED}:
             raise DeliveryRequestOfferError("Delivery Request Mode is invalid. Refresh and try again.")
         if business_qty <= 0 or business_qty > int(request_line.requested_qty):
-            label = "Requested Qty" if request_row.request_type == REQUEST_TYPE_PRIVATE else "Original PO Qty to Consume"
+            label = "Requested Qty Fulfilled" if is_private else "Original PO Qty to Consume"
             raise DeliveryRequestOfferError(
                 f"{line_label}: {label} must be greater than zero and cannot exceed Requested Qty {int(request_line.requested_qty):,}."
             )
-        if request_row.request_type != REQUEST_TYPE_PRIVATE:
+        if not is_private:
             tracking = tracking_map.get(int(op_line.id))
             remaining = int(tracking.remaining_qty if tracking is not None else int(op_line.quantity or 0))
             if business_qty > remaining:
@@ -396,7 +401,7 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
         fulfillment_item_ids = {int(child["item_id"]) for child in fulfillments}
         has_replacement = any(item_id != original_item_id for item_id in fulfillment_item_ids)
         has_original = original_item_id in fulfillment_item_ids
-        if request_row.request_mode == REQUEST_MODE_ORIGINAL_ONLY:
+        if not is_private and request_row.request_mode == REQUEST_MODE_ORIGINAL_ONLY:
             if len(fulfillments) != 1 or fulfillment_item_ids != {original_item_id}:
                 raise DeliveryRequestOfferError(
                     f"{line_label}: Request Mode is Original Item Only; Warehouse cannot substitute another Item."
@@ -413,8 +418,10 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
                 raise DeliveryRequestOfferError(
                     f"{line_label}: Original Item response quantity must equal Requested Qty covered {business_qty:,}."
                 )
-        elif request_row.request_mode != REQUEST_MODE_REPLACEMENT_ALLOWED:
+        elif not is_private and request_row.request_mode != REQUEST_MODE_REPLACEMENT_ALLOWED:
             raise DeliveryRequestOfferError(f"{line_label}: Replacement Item is not allowed for this request.")
+        if is_private and sum(int(child["physical_qty"]) for child in fulfillments) != business_qty:
+            raise DeliveryRequestOfferError(f"{line_label}: Private / Cash physical stock Qty must equal the fulfilled request Qty.")
 
         fulfillment_audit: list[dict] = []
         for child in fulfillments:

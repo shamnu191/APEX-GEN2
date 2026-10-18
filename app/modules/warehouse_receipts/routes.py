@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from flask import Blueprint, abort, current_app, jsonify, render_template, request, send_file
+import re
 from flask_login import current_user, login_required
 from sqlalchemy import case, func, or_, select
 
@@ -10,8 +11,8 @@ from app.core.pagination import paginate
 from app.core.security import module_permissions, permission_required
 from app.core.timezone import business_date_bounds, format_business_date, format_business_datetime
 from app.extensions import db
-from app.modules.locations.models import Location, LOCATION_KIND_UNALLOCATED
-from app.modules.locations.display import location_display_name
+from app.modules.locations.models import Location, LOCATION_KIND_PHYSICAL, LOCATION_KIND_UNALLOCATED
+from app.modules.locations.display import format_location_display, location_display_name
 from app.modules.warehouses.models import Warehouse
 from app.modules.inventory.sfda import SFDA_CLEARED, SFDA_PENDING, sfda_status_label
 from app.modules.inventory.balances import inventory_location_balance_subquery
@@ -44,7 +45,7 @@ bp = Blueprint("warehouse_receipts", __name__, url_prefix="/warehouse-receipts",
 warehouse_view_required = permission_required("warehouse_receipt", "view")
 warehouse_receive_required = permission_required("warehouse_receipt", "edit")
 VALID_FILTERS = {"", RECEIVING_AWAITING_ARRIVAL, RECEIVING_AWAITING, RECEIVING_AWAITING_ALLOCATION, RECEIVING_ALLOCATED}
-LOOKUP_LIMIT = 20
+LOOKUP_LIMIT = 10
 
 
 
@@ -283,7 +284,7 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
 def list_receipts():
     q = request.args.get("q", "").strip()
     status = request.args.get("status", "").strip().upper()
-    if status not in VALID_FILTERS:
+    if status not in VALID_FILTERS and status != "ACTION_REQUIRED":
         status = ""
     page = request.args.get("page", 1, type=int)
     receipt_page = paginate(warehouse_receipt_queue_statement(q, status=status), page=page)
@@ -296,6 +297,7 @@ def list_receipts():
         status=status,
         status_options=[
             ("", "All Statuses"),
+            ("ACTION_REQUIRED", "Action Required"),
             (RECEIVING_AWAITING_ARRIVAL, "Awaiting Warehouse Arrival"),
             (RECEIVING_AWAITING, "Awaiting Receipt"),
             (RECEIVING_AWAITING_ALLOCATION, "Awaiting Allocation"),
@@ -311,37 +313,67 @@ def list_receipts():
 @login_required
 @warehouse_receive_required
 def lookup_locations():
-    q = request.args.get("q", "").strip()
+    """Browse physical destination Locations for an UNCONFIRMED Warehouse Receipt.
+
+    This is deliberately Location Master only: no Inbound/Pending record and no
+    Inventory source position exists when a user opens the draft Allocate modal.
+    The warehouse_id is the receiving Warehouse selected in the Receipt UI.
+    The POST confirmation service revalidates Location IDs before moving stock.
+    """
     warehouse_id = request.args.get("warehouse_id", type=int)
-    if not warehouse_id:
-        return jsonify({"ok": True, "results": []})
+    if warehouse_id is None or warehouse_id <= 0:
+        return jsonify({"ok": False, "message": "Select a receiving Warehouse."}), 400
     warehouse = db.session.get(Warehouse, warehouse_id)
     if warehouse is None or not warehouse.is_active:
-        return jsonify({"ok": False, "message": "Select an active Warehouse."}), 400
-    if not q:
-        return jsonify({"ok": True, "results": []})
-    normalized = q.casefold()
-    prefix = normalized + "%"
-    stmt = (
-        select(Location.id, Location.main_location, Location.rack)
-        .where(
-            Location.is_active.is_(True),
-            Location.warehouse_id == warehouse.id,
-            or_(func.lower(func.coalesce(Location.rack, "")).like(prefix), func.lower(Location.main_location).like(prefix)),
-        )
-        .order_by(
-            case((func.lower(Location.rack) == normalized, 0), else_=1),
-            Location.main_location.asc(),
-            Location.rack.asc(),
-            Location.id.asc(),
-        )
-        .limit(LOOKUP_LIMIT)
+        return jsonify({"ok": False, "message": "Select an active receiving Warehouse."}), 400
+
+    q = str(request.args.get("q", "") or "").strip()[:120]
+    requested_page = max(1, request.args.get("page", 1, type=int) or 1)
+    # Accept A01, L1, A01 L1, MW A01 L1 and MW-A01-L1.
+    tokens = [part.casefold() for part in re.findall(r"[\w]+", q, flags=re.UNICODE)]
+    warehouse_code = str(warehouse.warehouse_code or "").casefold()
+    if tokens and tokens[0] == warehouse_code:
+        tokens = tokens[1:]
+
+    searchable = func.concat_ws(
+        " ", func.coalesce(Location.location_ref, ""),
+        func.coalesce(Location.rack, ""), func.coalesce(Location.level, ""),
+        func.coalesce(Location.main_location, ""),
     )
+    filters = [
+        Location.warehouse_id == warehouse.id,
+        Location.is_active.is_(True),
+        Location.location_kind == LOCATION_KIND_PHYSICAL,
+        Location.is_system.is_(False),
+    ]
+    if warehouse.is_rack_based:
+        filters.extend((Location.rack.is_not(None), Location.level.is_not(None)))
+    else:
+        filters.extend((Location.rack.is_(None), Location.level.is_(None)))
+    filters.extend(func.lower(searchable).contains(token) for token in tokens)
+
+    total = int(db.session.execute(select(func.count(Location.id)).where(*filters)).scalar_one())
+    pages = max(1, (total + LOOKUP_LIMIT - 1) // LOOKUP_LIMIT)
+    page = requested_page if requested_page <= pages else 1
+    stmt = (
+        select(Location.id, Location.location_ref, Location.rack, Location.level)
+        .where(*filters)
+        .order_by(Location.rack.asc(), Location.level.asc(), Location.id.asc())
+        .limit(LOOKUP_LIMIT)
+        .offset((page - 1) * LOOKUP_LIMIT)
+    )
+    rows = db.session.execute(stmt).all()
+    page_start = max(1, min(page - 5, pages - 10))
+    page_end = min(pages, page_start + 10)
     return jsonify({
-        "ok": True,
+        "ok": True, "warehouse_id": int(warehouse.id),
+        "page": page, "pages": pages, "total": total, "limit": LOOKUP_LIMIT,
+        "has_prev": page > 1, "has_next": page < pages,
+        "page_numbers": list(range(page_start, page_end + 1)),
         "results": [
-            {"id": row.id, "main_location": row.main_location, "rack": row.rack, "label": (f"{row.main_location} — {row.rack}" if row.rack else row.main_location)}
-            for row in db.session.execute(stmt)
+            {"id": int(row.id), "label": format_location_display(warehouse.warehouse_code, row.rack, row.level),
+             "location_ref": row.location_ref}
+            for row in rows
         ],
     })
 
@@ -443,11 +475,14 @@ def confirm_receipt(shipment_id: int):
 
     shipment = db.session.execute(warehouse_shipment_by_id_statement(shipment_id)).scalar_one()
     total_good = sum(int(row.accepted_qty or 0) for row in receipts)
+    from app.modules.warehouse_receipts.services import current_unallocated_by_inventory
+    pending_positions=current_unallocated_by_inventory(receipts)
+    total_pending=sum(pending_positions.values())
     total_damage = sum(int(row.damage_qty) for row in receipts)
     total_missing = sum(int(row.missing_qty or 0) for row in receipts)
     parts = [
         f"Shipment {shipment.shipment_ref} receipt confirmed across {len(receipts)} Batch line(s).",
-        f"{total_good:,} good units entered Inventory immediately at the selected Warehouse Unallocated position and are pending physical placement." if total_good else "No usable quantity requires placement.",
+        f"{total_good:,} good units received, {total_good-total_pending:,} physically placed and {total_pending:,} remaining Unallocated." if total_good else "No usable quantity requires placement.",
     ]
     if total_damage:
         parts.append(f"{total_damage:,} damaged units were recorded in {len(damage_reports)} Damage Report(s).")
@@ -525,7 +560,7 @@ def confirm_allocation(receipt_id: int):
 def export_receipts():
     q = request.args.get("q", "").strip()
     status = request.args.get("status", "").strip().upper()
-    if status not in VALID_FILTERS:
+    if status not in VALID_FILTERS and status != "ACTION_REQUIRED":
         status = ""
     result = db.session.execute(warehouse_receipt_export_statement(q, status=status).execution_options(stream_results=True, max_row_buffer=1000)).yield_per(1000)
     rows = (

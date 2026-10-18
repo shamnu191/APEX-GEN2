@@ -68,6 +68,8 @@ EVENT_CATALOG: dict[str, NotificationEventDefinition] = {
     "CANCELLATION_REJECTED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_PROCUREMENT, PRESENTATION_WARNING, "Cancellation Rejected"),
     "DISPATCH_CREATED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_SHIPMENT, PRESENTATION_ACTIVITY, "Shipment Created"),
     "SHIPMENT_DISPATCHED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_SHIPMENT, PRESENTATION_ACTIVITY, "Shipment Dispatched"),
+    "SHIPMENT_ETA_UPDATED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_SHIPMENT, PRESENTATION_ACTIVITY, "Shipment ETA Updated", True, "View Shipment"),
+    "SHIPMENT_DATES_UPDATED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_SHIPMENT, PRESENTATION_ACTIVITY, "Shipment Dates Updated", True, "View Shipment"),
     "SHIPMENT_IN_TRANSIT": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_SHIPMENT, PRESENTATION_ACTIVITY, "Shipment In Transit"),
     "SHIPMENT_ARRIVED_PORT": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_SHIPMENT, PRESENTATION_ACTIVITY, "Shipment Arrived at Port"),
     "SHIPMENT_CLEARED_PORT": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_SHIPMENT, PRESENTATION_COMPLETED, "Shipment Cleared From Port"),

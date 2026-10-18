@@ -7,11 +7,11 @@
   <title>{% block title %}{{ app_name }}{% endblock %}</title>
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='brand/favicon.svg') }}">
   <link rel="apple-touch-icon" href="{{ url_for('static', filename='brand/apex-app-icon-192.png') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=20261014-table-inventory-summary-v1">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=20261015-receipt-location-list-v1">
   {% block extra_head %}{% endblock %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/apex_design_system.css') }}?v=20261002-premium-ui-v1">
 </head>
-<body class="module-{{ request.blueprint or 'core' }}{% if request.endpoint == 'operations.full_view' %} operations-fullscreen-mode{% endif %}{% if navigation_launcher_mode %} navigation-mode-launcher{% else %} navigation-mode-sidebar{% endif %}">
+<body class="module-{{ request.blueprint or 'core' }}{% if request.endpoint == 'operations.full_view' %} operations-fullscreen-mode{% endif %}{% if navigation_launcher_mode %} navigation-mode-launcher{% else %} navigation-mode-sidebar{% endif %}{% if not navigation_launcher_mode and current_user.is_authenticated and current_user.sidebar_structure_mode == 'EXPANDABLE' %} sidebar-structure-expandable{% endif %}">
   <div class="app-shell">
     {% if not navigation_launcher_mode %}{% include 'components/sidebar.html' %}{% endif %}
     <main class="main-area">
@@ -30,12 +30,13 @@
   </div>
   <script src="{{ url_for('static', filename='js/modal_system.js') }}?v=20260921-apex-modal-system-v1" defer></script>
   <script src="{{ url_for('static', filename='js/app.js') }}?v=20260917-global-ux-v1-20260918-accept-inventory-flag-filter-v1-delivery-three-card-v1-unified-replacement-sticky-status-v1-excel-download-lifecycle-v2-free-relocation-v1" defer></script>
-  <script src="{{ url_for('static', filename='js/navigation.js') }}?v=20261007-profile-quicknav-v1" defer></script>
+  <script src="{{ url_for('static', filename='js/navigation.js') }}?v=20261015-nav-hub-v2" defer></script>
+  <script src="{{ url_for('static', filename='js/quick_shortcuts.js') }}?v=20261015-nav-v1" defer></script>
   <script src="{{ url_for('static', filename='js/notifications.js') }}?v=20260920-notifications-v1" defer></script>
   <script src="{{ url_for('static', filename='js/phase4.js') }}?v=20261002-initial-dispatch-batch-v1" defer></script>
-  <script src="{{ url_for('static', filename='js/phase5.js') }}?v=20261001-warehouse-batch-lines-v1" defer></script>
+  <script src="{{ url_for('static', filename='js/phase5.js') }}?v=20261015-receipt-location-list-v1" defer></script>
   <script src="{{ url_for('static', filename='js/replacement_selector_core.js') }}?v=20260929-transfer-search-v3" defer></script>
-  <script src="{{ url_for('static', filename='js/direct_receipts.js') }}?v=20260929-transfer-search-v3" defer></script>
+  <script src="{{ url_for('static', filename='js/direct_receipts.js') }}?v=20261015-private-cash-multi-v1" defer></script>
   <script src="{{ url_for('static', filename='js/pending_allocation.js') }}?v=20260912-shipment-bl-container-v1" defer></script>
   <script src="{{ url_for('static', filename='js/multi_po_dispatch.js') }}?v=20261002-initial-dispatch-batch-v1" defer></script>
   <script src="{{ url_for('static', filename='js/phase6.js') }}?v=20260929-transfer-search-v3" defer></script>

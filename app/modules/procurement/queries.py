@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from sqlalchemy import case, exists, func, literal, or_, select
 from sqlalchemy.orm import joinedload, selectinload
+from app.core.workflow_actionability import filter_workflow_status, action_first_order
 
 from app.core.models import User
 from app.modules.items.models import Item
@@ -166,8 +167,7 @@ def purchase_orders_statement(search: str = "", *, status: str = "", email_statu
             cancellation_request_match,
             cancellation_action_match,
         ))
-    if status:
-        stmt = stmt.where(PurchaseOrder.status == status)
+    stmt = filter_workflow_status(stmt, "purchase_orders", PurchaseOrder.status, status)
     if email_status:
         stmt = stmt.where(PurchaseOrder.email_status == email_status)
     supplier_q = (supplier or "").strip()
@@ -177,7 +177,7 @@ def purchase_orders_statement(search: str = "", *, status: str = "", email_statu
             Supplier.name.ilike(supplier_pattern), Supplier.email.ilike(supplier_pattern)
         )))
     stmt = _apply_cancellation_filter(stmt, cancellation)
-    return _with_po_relations(stmt).order_by(PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc())
+    return _with_po_relations(stmt).order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))
 
 
 def accessible_requester_orders_statement(user, search: str = "", *, status: str = "", cancellation: str = ""):
@@ -215,10 +215,9 @@ def accessible_requester_orders_statement(user, search: str = "", *, status: str
             PurchaseOrder.supplier_response.has(or_(SupplierResponse.response_ref.ilike(pattern), SupplierResponse.supplier_reference.ilike(pattern))),
             line_match,
         ))
-    if status:
-        stmt = stmt.where(PurchaseOrder.status == status)
+    stmt = filter_workflow_status(stmt, "purchase_orders", PurchaseOrder.status, status)
     stmt = _apply_cancellation_filter(stmt, cancellation)
-    return _with_po_relations(stmt).order_by(PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc())
+    return _with_po_relations(stmt).order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))
 
 
 def requester_orders_statement(requester_id: int, search: str = "", *, status: str = "", cancellation: str = ""):
@@ -236,10 +235,9 @@ def requester_orders_statement(requester_id: int, search: str = "", *, status: s
             )
         )
         stmt = stmt.where(or_(PurchaseOrder.po_ref.ilike(pattern), PurchaseOrder.supplier.has(or_(Supplier.name.ilike(pattern), Supplier.email.ilike(pattern))), PurchaseOrder.status.ilike(pattern), PurchaseOrder.supplier_response.has(or_(SupplierResponse.response_ref.ilike(pattern), SupplierResponse.supplier_reference.ilike(pattern))), line_match))
-    if status:
-        stmt = stmt.where(PurchaseOrder.status == status)
+    stmt = filter_workflow_status(stmt, "purchase_orders", PurchaseOrder.status, status)
     stmt = _apply_cancellation_filter(stmt, cancellation)
-    return _with_po_relations(stmt).order_by(PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc())
+    return _with_po_relations(stmt).order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))
 
 
 
@@ -348,7 +346,7 @@ def purchase_order_shortfalls_statement(search: str = "", *, status: str = "OPEN
         ))
     if status:
         stmt = stmt.where(PurchaseOrderShortfall.status == status)
-    return stmt.order_by(PurchaseOrderShortfall.created_at.desc(), PurchaseOrderShortfall.id.desc())
+    return stmt.order_by(*action_first_order("purchase_order_shortfalls", PurchaseOrderShortfall.status, PurchaseOrderShortfall.created_at, PurchaseOrderShortfall.id))
 
 
 
@@ -382,7 +380,7 @@ def open_purchase_orders_statement(search: str = ""):
             PurchaseOrder.supplier.has(or_(Supplier.name.ilike(pattern), Supplier.email.ilike(pattern))),
             line_match,
         ))
-    return _with_po_relations(stmt).order_by(PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc())
+    return _with_po_relations(stmt).order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))
 
 
 def pending_purchase_orders_statement(search: str = ""):
@@ -407,7 +405,7 @@ def pending_purchase_orders_statement(search: str = ""):
             PurchaseOrder.supplier.has(or_(Supplier.name.ilike(pattern), Supplier.email.ilike(pattern))),
             line_match,
         ))
-    return _with_po_relations(stmt).order_by(PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc())
+    return _with_po_relations(stmt).order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))
 
 
 def _dispatchable_open_line_exists():
@@ -613,8 +611,7 @@ def purchase_orders_export_statement(search: str = "", *, status: str = "", emai
             latest_action_row.c.action_ref.ilike(pattern),
             latest_action_row.c.remarks.ilike(pattern),
         ))
-    if status:
-        stmt = stmt.where(PurchaseOrder.status == status)
+    stmt = filter_workflow_status(stmt, "purchase_orders", PurchaseOrder.status, status)
     if email_status:
         stmt = stmt.where(PurchaseOrder.email_status == email_status)
     supplier_q = (supplier or "").strip()
@@ -626,4 +623,4 @@ def purchase_orders_export_statement(search: str = "", *, status: str = "", emai
         ))
     if cancellation:
         stmt = stmt.where(cancellation_state == cancellation)
-    return stmt.order_by(PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc())
+    return stmt.order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))

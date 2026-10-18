@@ -24,12 +24,16 @@ from app.modules.inventory.models import (
     InboundReceiptBatch,
     InboundReceiptLine,
     InventoryReceipt,
+    InventoryReceiptLocation,
+    StockActivity,
 )
 from app.modules.inventory.services import (
     InventoryValidationError,
     create_receipt_in_transaction,
     normalize_receipt_values,
     record_stock_activity,
+    _place_purchase_batches_from_unallocated,
+    _refresh_inbound_allocation_status,
 )
 from app.modules.locations.services import ensure_unallocated_location
 from app.modules.warehouses.models import Warehouse
@@ -943,7 +947,23 @@ def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iter
         missing=_whole(row.get("missing_qty"),f"Batch line {index} Missing Quantity",allow_zero=True)
         reason=str(row.get("damage_remarks") or "").strip() or None
         if damage>0 and not reason: raise WarehouseReceiptValidationError(f"Batch line {index} Damage Reason is required when Damage Quantity is greater than zero.")
-        normalized.append({"shipment_line_batch_id":batch_id,"good_qty":good,"damage_qty":damage,"missing_qty":missing,"damage_remarks":reason})
+        placements=row.get("allocations") or []
+        if not isinstance(placements,list):
+            raise WarehouseReceiptValidationError(f"Batch line {index} allocations must be a list.")
+        selected=set(); total=0; clean=[]
+        for destination in placements:
+            if not isinstance(destination,dict):
+                raise WarehouseReceiptValidationError(f"Batch line {index} has invalid allocation data.")
+            try: location_id=int(destination.get("location_id"))
+            except (ValueError,TypeError): raise WarehouseReceiptValidationError("A physical destination Location is required.") from None
+            if location_id<=0 or location_id in selected:
+                raise WarehouseReceiptValidationError("Each physical destination must be unique and valid within a Batch.")
+            selected.add(location_id)
+            qty=_whole(destination.get("quantity"),"Physical Allocation Quantity")
+            total+=qty
+            clean.append({"location_id":location_id,"quantity":qty})
+        if total>good: raise WarehouseReceiptValidationError(f"Batch line {index}: Allocated Qty exceeds Good Qty. Please update the allocation.")
+        normalized.append({"shipment_line_batch_id":batch_id,"good_qty":good,"damage_qty":damage,"missing_qty":missing,"damage_remarks":reason,"allocations":clean})
     try:
         shipment=db.session.execute(select(Shipment).where(Shipment.id==int(shipment_id)).with_for_update()).scalar_one_or_none()
         if shipment is None: raise WarehouseReceiptValidationError("Shipment was not found.")
@@ -986,7 +1006,7 @@ def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iter
         unallocated_location=ensure_unallocated_location(warehouse_id=warehouse.id,actor_id=actor_id,lock=True)
         inbound=InboundReceipt(receipt_ref=next_serial_reference("INB",pad=6),source_type=INBOUND_SOURCE_PURCHASE,purchase_order_id=po_ids[0] if len(po_ids)==1 else None,shipment_id=shipment.id,dispatch_id=shipment.dispatch_id,status=INBOUND_AWAITING_ALLOCATION if any(int(r["good_qty"])>0 for r in normalized) else INBOUND_ALLOCATED,created_by=actor_id,created_at=utcnow(),updated_at=utcnow())
         db.session.add(inbound); db.session.flush()
-        created_receipts=[]; created_inbound_lines=[]; damage_reports=[]; audit_rows=[]
+        created_receipts=[]; created_inbound_lines=[]; damage_reports=[]; audit_rows=[]; placement_rows=[]
         for b in pending:
             row=norm_by[int(b.id)]; line=line_map[int(b.shipment_line_id)]; good=int(row["good_qty"]); damage=int(row["damage_qty"]); missing=int(row["missing_qty"]); expected=int(b.qty)
             receipt=WarehouseReceipt(receipt_ref=next_serial_reference("RCV",pad=6),purchase_order_id=int(line.purchase_order_id),shipment_id=shipment.id,shipment_line_id=line.id,shipment_line_batch_id=b.id,dispatch_id=shipment.dispatch_id,inventory_receipt_id=None,received_qty=expected,accepted_qty=good,missing_qty=missing,batch=b.batch_number,mfg_date=b.mfg_date,exp_date=b.exp_date,sfda_status=receipt_sfda_status,created_by=actor_id,created_at=utcnow())
@@ -1010,6 +1030,8 @@ def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iter
                 receipt.inventory_receipt_id=inventory_receipt.id
                 inbound_batch.inventory_receipt_id=inventory_receipt.id
                 db.session.flush()
+                if row["allocations"]:
+                    placement_rows.append((inbound_line, inbound_batch, row["allocations"]))
                 record_stock_activity(
                     receipt=inventory_receipt,activity_type="WAREHOUSE_RECEIPT",
                     reason=f"Warehouse Receipt {receipt.receipt_ref} → {warehouse.warehouse_code} - Unallocated",actor_id=actor_id,
@@ -1025,7 +1047,61 @@ def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iter
                 shortage_report=WarehouseShortageReport(shortage_ref=next_serial_reference("SHR",pad=6),source_type=SHORTAGE_SOURCE_PURCHASE,purchase_order_id=int(line.purchase_order_id),purchase_order_line_id=int(line.purchase_order_line_id),dispatch_id=shipment.dispatch_id,shipment_id=shipment.id,shipment_line_id=line.id,warehouse_receipt_id=receipt.id,inbound_receipt_id=inbound.id,inbound_receipt_line_id=inbound_line.id,item_id=line.item_id,expected_qty=expected,good_qty=good,damage_qty=damage,missing_qty=missing,recorded_by=actor_id,recorded_at=utcnow(),created_at=utcnow()); db.session.add(shortage_report); db.session.flush()
                 add_audit_event(module="shortage_reports",action="purchase_shortage_report_created",summary=f"Shortage Report {shortage_report.shortage_ref} recorded {missing:,} missing units for Shipment {shipment.shipment_ref} Batch {b.batch_number}.",entity_type="warehouse_shortage_report",entity_id=shortage_report.id,reference=shortage_report.shortage_ref,metadata={"shipment_id":shipment.id,"shipment_line_id":line.id,"shipment_line_batch_id":b.id,"warehouse_receipt_id":receipt.id,"expected_qty":expected,"good_qty":good,"damage_qty":damage,"missing_qty":missing},actor_id=actor_id)
             audit_rows.append({"shipment_line_id":line.id,"shipment_line_batch_id":b.id,"batch":b.batch_number,"expected_qty":expected,"good_qty":good,"damage_qty":damage,"missing_qty":missing,"warehouse_receipt_id":receipt.id,"damage_ref":damage_report.damage_ref if damage_report else None,"shortage_ref":shortage_report.shortage_ref if shortage_report else None})
-        db.session.flush(); after=receiving_progress(shipment.id)
+        # Apply saved per-batch physical allocations BEFORE the one receipt commit.
+        # Flush receipt/lot/source positions first: the placement service validates
+        # these canonical BIGINT-linked rows, even on the very first receipt.
+        db.session.flush()
+        for pending_line, pending_batch, destinations in placement_rows:
+            try:
+                _place_purchase_batches_from_unallocated(
+                    inbound=inbound,line=pending_line,actor_id=actor_id,
+                    raw_rows=[{"batch_id":pending_batch.id,"allocations":destinations}],commit=False,
+                )
+            except InventoryValidationError as exc:
+                raise WarehouseReceiptValidationError(str(exc)) from None
+        db.session.flush()
+        # Database postconditions: never report Confirm Receipt as successful if a
+        # saved allocation did not actually move stock and record its movements.
+        # A mismatch raises before commit and rolls back Receipt + Inventory.
+        if placement_rows:
+            receipt_ids = tuple(int(batch.inventory_receipt_id) for _, batch, _ in placement_rows)
+            positions = db.session.execute(
+                select(InventoryReceiptLocation.receipt_id, InventoryReceiptLocation.location_id,
+                       InventoryReceiptLocation.quantity)
+                .where(InventoryReceiptLocation.receipt_id.in_(receipt_ids))
+            ).all()
+            positions_by_receipt = {}
+            for receipt_id, location_id, quantity in positions:
+                positions_by_receipt.setdefault(int(receipt_id), {})[int(location_id)] = int(quantity)
+            movements = db.session.execute(
+                select(StockActivity.inventory_receipt_id, StockActivity.from_location_id,
+                       StockActivity.to_location_id, StockActivity.quantity_out)
+                .where(StockActivity.inventory_receipt_id.in_(receipt_ids),
+                       StockActivity.activity_type == "ALLOCATION_PLACEMENT")
+            ).all()
+            movements_by_receipt = {}
+            for receipt_id, from_id, to_id, qty in movements:
+                movements_by_receipt.setdefault(int(receipt_id), []).append(
+                    (int(from_id or 0), int(to_id or 0), int(qty or 0))
+                )
+            for pending_line, pending_batch, destinations in placement_rows:
+                rid = int(pending_batch.inventory_receipt_id)
+                good = int(pending_batch.quantity)
+                expected_allocations = {int(r["location_id"]): int(r["quantity"]) for r in destinations}
+                moved = sum(expected_allocations.values())
+                expected_positions = {int(unallocated_location.id): good - moved, **expected_allocations}
+                expected_movements = sorted(
+                    (int(unallocated_location.id), dest_id, qty)
+                    for dest_id, qty in expected_allocations.items()
+                )
+                if (positions_by_receipt.get(rid, {}) != expected_positions
+                        or sorted(movements_by_receipt.get(rid, [])) != expected_movements):
+                    raise WarehouseReceiptValidationError(
+                        f"Batch {pending_batch.batch}: saved physical allocation did not reconcile "
+                        "with Inventory and Movement History. The entire receipt was rolled back."
+                    )
+        _refresh_inbound_allocation_status(inbound)
+        after=receiving_progress(shipment.id)
         if after.remaining_qty != 0: raise WarehouseReceiptValidationError("Full Shipment Batch receipt validation failed after save preparation. Nothing was committed.")
         old_status=shipment.status; shipment.status=SHIPMENT_RECEIVED_WAREHOUSE; shipment.updated_at=utcnow()
         status_activity=ShipmentActivity(activity_ref=next_serial_reference("STA",pad=6),shipment_id=shipment.id,purchase_order_id=shipment.purchase_order_id,activity_type="STATUS_CHANGED",old_status=old_status,new_status=SHIPMENT_RECEIVED_WAREHOUSE,reason=None,performed_by=actor_id,created_at=utcnow(),activity_metadata={"dispatch_id":shipment.dispatch_id,"shipment_ref":shipment.shipment_ref,"inbound_receipt_id":inbound.id,"inbound_receipt_ref":inbound.receipt_ref,"warehouse_receipt_refs":[r.receipt_ref for r in created_receipts],"batch_line_receipt":True,"accounted_qty":after.accounted_qty,"good_received_qty":after.accepted_qty,"damage_qty":after.damage_qty,"missing_qty":after.missing_qty})
@@ -1041,14 +1117,25 @@ def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iter
             emit_event(event_code="SHIPMENT_RECEIVED",user_ids=(requester_id,),permission_key="procurement_my_orders",message=received_message,source_type="PURCHASE_ORDER",source_id=requester_po_id,target_action="PROCUREMENT_MY_ORDER",event_key=f"shipment-received:{status_activity.id}",reference=requester_po_ref)
         emit_permission_event(event_code="SHIPMENT_RECEIVED",permission_key="procurement_upcoming_shipments",capability="view",exclude_user_ids=requester_ids,message=received_message,source_type="SHIPMENT",source_id=shipment.id,target_action="SHIPMENT_STATUS",event_key=f"shipment-received:{status_activity.id}",reference=dispatch_ref)
         emit_permission_event(event_code="SHIPMENT_RECEIVED",permission_key="warehouse_receipt",capability="view",message=received_message,source_type="SHIPMENT",source_id=shipment.id,target_action="WAREHOUSE_RECEIPT",event_key=f"shipment-received:{status_activity.id}",reference=dispatch_ref)
+        pending_balance=current_unallocated_by_inventory(created_receipts)
         for pending_line in created_inbound_lines:
-            if int(pending_line.good_qty or 0)<=0: continue
-            emit_permission_event(event_code="STOCK_PENDING_ALLOCATION",permission_key="pending_allocation",capability="edit",message=f"{int(pending_line.good_qty):,} pcs from {po_refs or shipment.shipment_ref} / {dispatch_ref} are available at {warehouse.warehouse_code} - Unallocated and pending physical placement.",source_type="INVENTORY",source_id=pending_line.id,target_action="PENDING_ALLOCATION",event_key=f"warehouse-pending-allocation:{pending_line.id}",reference=inbound.receipt_ref)
-        inbound.status = INBOUND_AWAITING_ALLOCATION if any(int(line.good_qty or 0)>0 for line in created_inbound_lines) else INBOUND_ALLOCATED
-        inbound.updated_at = utcnow()
+            remaining=int(pending_balance.get(int(pending_line.warehouse_receipt.inventory_receipt_id),0)) if pending_line.warehouse_receipt and pending_line.warehouse_receipt.inventory_receipt_id else 0
+            if remaining<=0: continue
+            emit_permission_event(event_code="STOCK_PENDING_ALLOCATION",permission_key="pending_allocation",capability="edit",message=f"{remaining:,} pcs from {po_refs or shipment.shipment_ref} / {dispatch_ref} are available at {warehouse.warehouse_code} - Unallocated and pending physical placement.",source_type="INVENTORY",source_id=pending_line.id,target_action="PENDING_ALLOCATION",event_key=f"warehouse-pending-allocation:{pending_line.id}",reference=inbound.receipt_ref)
+        _refresh_inbound_allocation_status(inbound)
         db.session.commit(); return created_receipts,damage_reports,after,inbound
-    except IntegrityError:
-        db.session.rollback(); raise WarehouseReceiptValidationError("Warehouse Batch receipt failed database validation. No receipt lines were saved.") from None
+    except IntegrityError as exc:
+        import logging
+        logging.getLogger(__name__).exception(
+            "Warehouse Receipt database validation failed: SQLSTATE=%s constraint=%s table=%s column=%s statement=%s",
+            getattr(exc.orig, "sqlstate", None),
+            getattr(getattr(exc.orig, "diag", None), "constraint_name", None),
+            getattr(getattr(exc.orig, "diag", None), "table_name", None),
+            getattr(getattr(exc.orig, "diag", None), "column_name", None),
+            exc.statement,
+        )
+        db.session.rollback()
+        raise WarehouseReceiptValidationError("Warehouse Batch receipt failed database validation. No receipt lines were saved. Please report the error reference to support.") from None
     except WarehouseReceiptValidationError:
         db.session.rollback(); raise
     except Exception:

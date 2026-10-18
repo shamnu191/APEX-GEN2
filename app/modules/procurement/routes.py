@@ -117,7 +117,7 @@ bp = Blueprint("procurement", __name__, url_prefix="/procurement", template_fold
 procurement_view_required = permission_required("procurement", "view")
 procurement_edit_required = permission_required("procurement", "edit")
 LOOKUP_LIMIT = 20
-PO_FILTER_STATUSES = set(PO_STATUS_LABELS)
+PO_FILTER_STATUSES = set(PO_STATUS_LABELS) | {"ACTION_REQUIRED"}
 PO_EMAIL_FILTERS = {"NOT_SENT", "SENT", "FAILED"}
 PO_CANCELLATION_FILTERS = set(CANCEL_STATE_LABELS)
 

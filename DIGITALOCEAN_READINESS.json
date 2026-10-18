@@ -1,0 +1,18 @@
+{
+  "source": "APEX_GEN2_SHIPMENT_VIEW_ETA_ETD_COMMENTS_LOCAL_CANDIDATE(1).zip",
+  "source_files": 1023,
+  "production_files": 411,
+  "migration_files": 87,
+  "migration_head": "20261018_0087",
+  "migration_head_file": "20261018_0087_shipment_comments.py",
+  "new_migration_files_vs_previous_ready": [
+    "20261018_0087_shipment_comments.py"
+  ],
+  "previous_migrations_preserved_byte_for_byte": true,
+  "shipment_eta_etd_comments_candidate_preserved": true,
+  "python_runtime": "python-3.12.13",
+  "automatic_db_upgrade": true,
+  "database_reset_commands_added": false,
+  "digitalocean_proxy_fix": true,
+  "digitalocean_spaces_optional": true
+}

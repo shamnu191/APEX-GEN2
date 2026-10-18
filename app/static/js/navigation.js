@@ -29,6 +29,16 @@
     });
   }
 
+  document.querySelectorAll('[data-sidebar-expander]').forEach(button => {
+    const panel = document.getElementById(button.getAttribute('aria-controls') || '');
+    if (!panel) return;
+    button.addEventListener('click', () => {
+      const open = button.getAttribute('aria-expanded') !== 'true';
+      button.setAttribute('aria-expanded', String(open));
+      panel.hidden = !open;
+    });
+  });
+
   const search = document.getElementById('moduleSearchInput');
   const cards = Array.from(document.querySelectorAll('[data-module-card]'));
   const sections = Array.from(document.querySelectorAll('[data-module-section]'));
@@ -74,6 +84,7 @@
       quickMessage.dataset.tone = tone;
     };
 
+    const escapeQuickHtml = value => String(value).replace(/[&<>"']/g, ch => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[ch]));
     const selectedRowHtml = option => {
       const key = String(option.dataset.destinationKey || '');
       const name = String(option.dataset.destinationName || 'Module');
@@ -81,16 +92,18 @@
       const kind = String(option.dataset.destinationKind || 'module');
       const icon = option.querySelector('.quick-module-option-icon')?.innerHTML || '';
       const suffix = kind === 'submodule' ? ' · Direct page' : ' · Main module';
-      const safeKey = key.replaceAll('"', '&quot;');
+      const safeKey = escapeQuickHtml(key);
+      const safeName = escapeQuickHtml(name);
+      const safeParent = escapeQuickHtml(parent);
       return `<div class="quick-selected-row" data-selected-key="${safeKey}" draggable="true">
         <input type="hidden" name="quick_module_key" value="${safeKey}">
-        <button type="button" class="quick-drag-handle" data-quick-drag aria-label="Drag ${name} to reorder">⋮⋮</button>
+        <button type="button" class="quick-drag-handle" data-quick-drag aria-label="Drag ${safeName} to reorder">⋮⋮</button>
         <span class="quick-module-option-icon">${icon}</span>
-        <span class="quick-selected-copy"><strong>${name}</strong><small>${parent}${suffix}</small></span>
+        <span class="quick-selected-copy"><strong>${safeName}</strong><small>${safeParent}${suffix}</small></span>
         <span class="quick-module-order-controls">
-          <button type="button" class="btn btn-ghost btn-small" data-quick-module-up aria-label="Move ${name} up">↑</button>
-          <button type="button" class="btn btn-ghost btn-small" data-quick-module-down aria-label="Move ${name} down">↓</button>
-          <button type="button" class="btn btn-ghost btn-small" data-quick-module-remove aria-label="Remove ${name}">Remove</button>
+          <button type="button" class="btn btn-ghost btn-small" data-quick-module-up aria-label="Move ${safeName} up">↑</button>
+          <button type="button" class="btn btn-ghost btn-small" data-quick-module-down aria-label="Move ${safeName} down">↓</button>
+          <button type="button" class="btn btn-ghost btn-small" data-quick-module-remove aria-label="Remove ${safeName}">Remove</button>
         </span>
       </div>`;
     };

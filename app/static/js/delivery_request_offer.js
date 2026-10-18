@@ -16,7 +16,10 @@
   const showError=m=>{if(!errorBox)return;errorBox.textContent=m||'';errorBox.hidden=!m;if(m)errorBox.scrollIntoView({behavior:'smooth',block:'center'});};
   const getJson=async url=>{const r=await fetch(url,{credentials:'same-origin',headers:{Accept:'application/json'}});const d=await r.json().catch(()=>({}));if(!r.ok||d.ok===false)throw new Error(d.error||d.message||`Unable to load data (HTTP ${r.status}).`);return d;};
   const requestMode=String(cfg.requestMode||'');
-  const isOriginalOnly=requestMode==='ORIGINAL_ONLY';
+  const requestType=String(cfg.requestType||root.dataset.requestType||'');
+  const isPrivate=requestType==='PRIVATE';
+  const isOriginalOnly=!isPrivate&&requestMode==='ORIGINAL_ONLY';
+  const replacementEnabled=isPrivate||requestMode==='REPLACEMENT_ALLOWED';
 
   const originalItem=card=>{const el=card.querySelector('[data-offer-original-item]');return{id:Number(el?.dataset.itemId||card.dataset.originalItemId||0),item_name:el?.dataset.itemName||'',item_code:el?.dataset.itemCode||'',nupco_code:el?.dataset.itemNupco||''};};
   const requestedQty=card=>Number(card.dataset.requestedQty||0);
@@ -71,19 +74,19 @@
   function groupCounterLabels(g){
     const card=g.closest('[data-offer-line]');
     if(g.dataset.kind==='replacement')return['AVAILABLE','SELECTED','REMAINING STOCK','BATCHES'];
-    return[isOriginalOnly?'REQUESTED':'PO QTY','SELECTED','REMAINING TO ALLOCATE','BATCHES'];
+    return[(isPrivate||isOriginalOnly)?'REQUESTED':'PO QTY','SELECTED','REMAINING TO ALLOCATE','BATCHES'];
   }
   function groupTarget(g){
     const card=g.closest('[data-offer-line]');
     if(g.dataset.kind==='replacement')return null;
-    if(isOriginalOnly)return requestedQty(card);
+    if(isPrivate||isOriginalOnly)return requestedQty(card);
     return Number(businessInput(card)?.value||0);
   }
   function groupAvailable(g){
     return (g._stockRows||[]).reduce((sum,row)=>sum+effectiveAvailable(g,row),0);
   }
   function syncOriginalOnlyBusiness(card){
-    if(!isOriginalOnly)return;
+    if(!(isOriginalOnly||isPrivate))return;
     const g=activeGroups(card).find(x=>x.dataset.kind==='original');
     if(businessInput(card)&&g)businessInput(card).value=String(groupQty(g)||0);
   }
@@ -188,7 +191,8 @@
 
   function selectorItemColumn(g,item,locked){
     if(locked){
-      return `<div class="delivery-offer-locked-item"><span>REQUESTED ITEM</span><strong>${esc(item.item_name)}</strong><small>${esc(item.item_code)}${item.nupco_code?` · NUPCO ${esc(item.nupco_code)}`:''}</small><em>Item is locked to the original PO Line.</em></div>${!isOriginalOnly?'<button type="button" class="btn btn-ghost btn-small" data-offer-switch-to-replacement>Choose Replacement Instead</button>':''}`;
+      const note=isPrivate?'Requested Private / Cash Item.':'Item is locked to the original PO Line.';
+      return `<div class="delivery-offer-locked-item"><span>REQUESTED ITEM</span><strong>${esc(item.item_name)}</strong><small>${esc(item.item_code)}${item.nupco_code?` · NUPCO ${esc(item.nupco_code)}`:''}</small><em>${esc(note)}</em></div>${replacementEnabled?'<button type="button" class="btn btn-ghost btn-small" data-offer-switch-to-replacement>Choose Replacement Instead</button>':''}`;
     }
     const quick='<button type="button" class="btn btn-ghost btn-small" data-offer-use-original>Use Original Item</button>';
     if(qtyCore?.renderItemPicker){
@@ -305,7 +309,7 @@
     for(const [aid,q] of g._quantities.entries()){const row=g._rowByAllocation.get(String(aid));if(!row)throw new Error('One selected stock source is no longer loaded.');const max=effectiveAvailable(g,row);if(Number(q)>max)throw new Error(`Selected Qty exceeds draft-available stock for ${row.location||'a Location'}.`);}
     if(g.dataset.kind==='original'){
       const max=maxBusinessQty(card);if(qty>max)throw new Error(`Original Item fulfillment cannot exceed ${fmt(max)} pcs for this request Line.`);
-      if(!isOriginalOnly){const business=Number(businessInput(card)?.value||0);if(!whole(business)||business>max)throw new Error(`PO Qty to Satisfy must be a whole number from 1 to ${fmt(max)}.`);if(qty!==business)throw new Error(`Original Item stock selection must equal PO Qty to Satisfy ${fmt(business)}.`);}
+      if(!isOriginalOnly&&!isPrivate){const business=Number(businessInput(card)?.value||0);if(!whole(business)||business>max)throw new Error(`PO Qty to Satisfy must be a whole number from 1 to ${fmt(max)}.`);if(qty!==business)throw new Error(`Original Item stock selection must equal PO Qty to Satisfy ${fmt(business)}.`);}
     }
     if(forComplete&&g.dataset.kind==='replacement'&&qty<=0)throw new Error('Replacement requires a physical stock quantity.');
     return qty;
@@ -331,20 +335,23 @@
 
   function ensureLineInitialized(card){
     if(!card||card.dataset.initialized==='1')return;card.dataset.initialized='1';
-    if(isOriginalOnly)buildGroup(card,'original');else buildGroup(card,'replacement');
+    if(isPrivate||isOriginalOnly)buildGroup(card,'original');else buildGroup(card,'replacement');
   }
   function lineSummary(card){
     if(card.querySelector('[data-offer-unavailable]')?.checked)return `<div><span>✓ LINE COMPLETE</span><strong>${esc(originalItem(card).item_name)}</strong><small>Unable to Supply</small></div><button type="button" class="btn btn-ghost btn-small" data-edit-line>Edit</button>`;
-    const gs=activeGroups(card),business=isOriginalOnly?groupQty(gs[0]):Number(businessInput(card)?.value||0);const original=originalItem(card);const replacement=gs.some(g=>Number(g.dataset.itemId||0)!==original.id);
-    return `<div><span>✓ LINE COMPLETE</span><strong>${esc(original.item_name)}</strong><small>PO Qty Covered ${fmt(business)} · ${replacement?'Replacement':'Original Item'}</small>${replacement?`<em>${gs.map(g=>`${esc(g._item?.item_name||'Item')} ${fmt(groupQty(g))}`).join(' · ')}</em>`:''}</div><button type="button" class="btn btn-ghost btn-small" data-edit-line>Edit</button>`;
+    const gs=activeGroups(card),business=isPrivate?gs.reduce((sum,g)=>sum+groupQty(g),0):(isOriginalOnly?groupQty(gs[0]):Number(businessInput(card)?.value||0));const original=originalItem(card);const replacement=gs.some(g=>Number(g.dataset.itemId||0)!==original.id);
+    return `<div><span>✓ LINE COMPLETE</span><strong>${esc(original.item_name)}</strong><small>${isPrivate?'Requested Qty Fulfilled':'PO Qty Covered'} ${fmt(business)} · ${replacement?'Replacement':'Original Item'}</small>${replacement?`<em>${gs.map(g=>`${esc(g._item?.item_name||'Item')} ${fmt(groupQty(g))}`).join(' · ')}</em>`:''}</div><button type="button" class="btn btn-ghost btn-small" data-edit-line>Edit</button>`;
   }
   function validateLine(card){
     if(card.querySelector('[data-offer-unavailable]')?.checked){const r=card.querySelector('[data-offer-unable-remark]')?.value.trim()||'';if(!r)throw new Error('Unable to Supply Remark is required.');return;}
     const gs=activeGroups(card);if(!gs.length)throw new Error('Select stock for this Line.');
     const open=gs.find(g=>g.dataset.kind==='replacement'&&g.dataset.completed!=='1');if(open){if(groupQty(open)>0){validateGroup(open,{forComplete:true});collapseGroup(open);}else throw new Error('Complete or remove the open Replacement Item.');}
     gs.forEach(g=>validateGroup(g));
-    const original=originalItem(card);const hasOriginal=gs.some(g=>Number(g.dataset.itemId||0)===original.id);if(hasOriginal&&gs.length!==1)throw new Error('Original Item cannot be mixed with Replacement Items on the same PO Line.');
-    let business=isOriginalOnly?groupQty(gs[0]):Number(businessInput(card)?.value||0);const max=maxBusinessQty(card);if(!whole(business)||business>max)throw new Error(`PO Qty Covered must be from 1 to ${fmt(max)}.`);if(isOriginalOnly&&businessInput(card))businessInput(card).value=String(business);
+    const original=originalItem(card);const hasOriginal=gs.some(g=>Number(g.dataset.itemId||0)===original.id);if(hasOriginal&&gs.length!==1)throw new Error(isPrivate?'Requested Item cannot be mixed with Replacement Items on the same Private / Cash line.':'Original Item cannot be mixed with Replacement Items on the same PO Line.');
+    const max=maxBusinessQty(card);
+    let business=isPrivate?gs.reduce((sum,g)=>sum+groupQty(g),0):(isOriginalOnly?groupQty(gs[0]):Number(businessInput(card)?.value||0));
+    if(!whole(business)||business>max)throw new Error(`${isPrivate?'Requested Qty Fulfilled':'PO Qty Covered'} must be from 1 to ${fmt(max)}.`);
+    if((isOriginalOnly||isPrivate)&&businessInput(card))businessInput(card).value=String(business);
   }
   function completeLine(card){
     try{validateLine(card);showError('');card.dataset.completed='1';const sum=card.querySelector('[data-offer-line-summary]');sum.innerHTML=lineSummary(card);sum.hidden=false;sum.querySelector('[data-edit-line]')?.addEventListener('click',()=>{card.dataset.completed='0';sum.hidden=true;setActiveLine(Number(card.dataset.lineIndex));syncSendState();});lineState(card,'Complete','complete');syncSendState();const next=nextIncomplete(Number(card.dataset.lineIndex));if(next>=0)setActiveLine(next);else{card.querySelector('[data-offer-line-body]').hidden=true;showError('');}}
@@ -356,7 +363,7 @@
   }
   function payload(){
     const replyRemark=warehouseReplyRemarks?.value.trim()||'';if(replyRemark.length>4000)throw new Error('Warehouse Reply Remarks must be 4,000 characters or fewer.');const result={lines:[],warehouse_reply_remarks:replyRemark||null};
-    for(const card of lines){validateLine(card);const lineId=Number(card.dataset.requestLineId);if(card.querySelector('[data-offer-unavailable]')?.checked){result.lines.push({request_line_id:lineId,disposition:'UNABLE_TO_SUPPLY',unable_remark:card.querySelector('[data-offer-unable-remark]').value.trim()});continue;}const gs=activeGroups(card);const business=isOriginalOnly?groupQty(gs[0]):Number(businessInput(card).value);const fulfillments=gs.map(g=>({item_id:Number(g.dataset.itemId),physical_qty:groupQty(g),allocations:selectedAllocations(g)}));result.lines.push({request_line_id:lineId,disposition:'STOCK_PROPOSED',original_qty_consumed:business,fulfillments});}
+    for(const card of lines){validateLine(card);const lineId=Number(card.dataset.requestLineId);if(card.querySelector('[data-offer-unavailable]')?.checked){result.lines.push({request_line_id:lineId,disposition:'UNABLE_TO_SUPPLY',unable_remark:card.querySelector('[data-offer-unable-remark]').value.trim()});continue;}const gs=activeGroups(card);const business=isPrivate?gs.reduce((sum,g)=>sum+groupQty(g),0):(isOriginalOnly?groupQty(gs[0]):Number(businessInput(card).value));const fulfillments=gs.map(g=>({item_id:Number(g.dataset.itemId),physical_qty:groupQty(g),allocations:selectedAllocations(g)}));result.lines.push({request_line_id:lineId,disposition:'STOCK_PROPOSED',original_qty_consumed:business,fulfillments});}
     return result;
   }
 

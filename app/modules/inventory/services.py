@@ -19,6 +19,8 @@ from app.extensions import db
 from app.modules.damage_reports.models import WarehouseDamageReport
 from app.modules.shortage_reports.models import SHORTAGE_SOURCE_DIRECT, WarehouseShortageReport
 from app.modules.inventory.balances import inventory_location_balance_subquery, load_current_receipt_balances
+from app.modules.inventory.position_reservations import (PositionReservationError, locked_active_position_reservations,
+    move_active_position_reservations, relabel_active_position_reservations)
 from app.modules.inventory.sfda import SFDA_CLEARED, SFDA_PENDING, normalize_sfda_status
 from app.modules.inventory.models import (
     INBOUND_ALLOCATED, INBOUND_AWAITING_ALLOCATION, INBOUND_PARTIALLY_ALLOCATED, INBOUND_SOURCE_DIRECT, INBOUND_SOURCE_PURCHASE,
@@ -584,7 +586,8 @@ def relocate_inventory_location(
 
     This is a location-only move.  The canonical InventoryReceipt and its quantity,
     Item/Batch/MFG/EXP/SFDA/issue/PO lineage are not recreated or rewritten.
-    Active Operations allocations or Delivery Request holds block the move.
+    Active Operations reservations and Delivery Request holds retain their
+    original allocation identities and follow the position to its new Location.
     """
     try:
         try:
@@ -700,11 +703,10 @@ def relocate_inventory_location(
         moved_qty = int(balance.remaining_qty or 0)
         allocated_qty = int(balance.booking_allocated_qty or 0)
         on_hold_qty = int(balance.on_hold_qty or 0)
-        if allocated_qty > 0 or on_hold_qty > 0:
+        if allocated_qty + on_hold_qty > moved_qty:
             raise InventoryValidationError(
-                "Stock cannot be relocated while it has active commitments. "
-                f"Allocated: {allocated_qty:,} pcs · On Hold: {on_hold_qty:,} pcs. "
-                "Release or cancel the active commitment first."
+                "Current reservations exceed physical stock at this location. "
+                "Relocation has been stopped to protect Booking and Hold lineage."
             )
 
         before_total = load_current_receipt_balances([int(receipt.id)]).get(int(receipt.id), {}).get("remaining_qty", 0)
@@ -713,6 +715,12 @@ def relocate_inventory_location(
         source_label = source_location.display_name
         destination_label = destination_location.display_name
 
+        # Keep the original InventoryReceiptLocation BIGINT identity, but update
+        # location_id on active linked reservation lines in the same transaction.
+        try:
+            relabel_active_position_reservations(source=source_allocation, destination_location_id=destination_id)
+        except PositionReservationError as exc:
+            raise InventoryValidationError(str(exc)) from exc
         source_allocation.location_id = destination_id
         source_allocation.updated_at = now
         receipt.updated_by = actor_id
@@ -832,20 +840,51 @@ def create_receipt(
 
 
 
+def purchase_physical_placement_totals(inventory_receipt_ids: Iterable[int]) -> dict[int, int]:
+    """Count ONLY canonical Unallocated -> physical placement activities.
+
+    Stock consumed by Transfer/Delivery is intentionally NOT physical placement.
+    Uses BIGINT inventory_receipt_id and typed Location FKs, never labels/batch
+    text or guesses from aggregate current stock.
+    """
+    from sqlalchemy.orm import aliased
+    ids = sorted({int(i) for i in inventory_receipt_ids if i is not None and int(i) > 0})
+    if not ids:
+        return {}
+    source = aliased(Location)
+    destination = aliased(Location)
+    rows = db.session.execute(
+        select(StockActivity.inventory_receipt_id,
+               func.coalesce(func.sum(StockActivity.quantity_out), 0))
+        .join(source, source.id == StockActivity.from_location_id)
+        .join(destination, destination.id == StockActivity.to_location_id)
+        .where(StockActivity.inventory_receipt_id.in_(ids),
+               StockActivity.activity_type == "ALLOCATION_PLACEMENT",
+               source.location_kind == LOCATION_KIND_UNALLOCATED,
+               destination.location_kind == LOCATION_KIND_PHYSICAL,
+               source.warehouse_id == destination.warehouse_id,
+               StockActivity.quantity_out > 0)
+        .group_by(StockActivity.inventory_receipt_id)
+    ).all()
+    return {int(receipt_id): int(qty) for receipt_id, qty in rows}
+
+
 def _refresh_inbound_allocation_status(inbound: InboundReceipt) -> str:
     good_lines=[line for line in (inbound.lines or []) if int(line.good_qty or 0)>0]
     if not good_lines:
         inbound.status=INBOUND_ALLOCATED; inbound.updated_at=utcnow(); return inbound.status
     if inbound.source_type == INBOUND_SOURCE_PURCHASE:
-        batch_ids=[int(batch.id) for line in good_lines for batch in (line.batches or []) if batch.inventory_receipt_id is not None]
-        states=unallocated_placement_state_for_batches(batch_ids)
-        original=sum(int(batch.quantity or 0) for line in good_lines for batch in (line.batches or []))
-        unallocated=sum(int(state.get("on_hand_qty") or 0) for state in states.values())
-        if original<=0 or not batch_ids:
+        batches=[batch for line in good_lines for batch in (line.batches or [])]
+        receipt_ids=[int(batch.inventory_receipt_id) for batch in batches if batch.inventory_receipt_id is not None]
+        original=sum(int(line.good_qty or 0) for line in good_lines)
+        placed=sum(purchase_physical_placement_totals(receipt_ids).values())
+        # Disappearance from Unallocated can also be due to Delivery/Transfer:
+        # only linked PLACEMENT movements may complete physical placement.
+        if original<=0 or not receipt_ids:
             inbound.status=INBOUND_AWAITING_ALLOCATION
-        elif unallocated<=0:
+        elif placed>=original:
             inbound.status=INBOUND_ALLOCATED
-        elif unallocated<original:
+        elif placed>0:
             inbound.status=INBOUND_PARTIALLY_ALLOCATED
         else:
             inbound.status=INBOUND_AWAITING_ALLOCATION
@@ -1126,11 +1165,10 @@ def allocate_direct_batch(*, batch_id: int, actor_id: int | None, allocations: I
 
 
 def unallocated_placement_state_for_batches(batch_ids: Iterable[int]) -> dict[int, dict]:
-    """Current purchase-receipt placement state keyed by InboundReceiptBatch.id.
+    """Current physical Unallocated on-hand by exact received Batch.
 
-    Uses the canonical current Inventory balance, so immediate Transfer Out /
-    Delivery from Unallocated reduces what remains to place and active stock
-    commitments remain protected. One grouped query covers the whole batch set.
+    Booking and Hold are reservations, not physical outbound movements. They
+    never reduce placeable stock; confirmed Transfer Out/Return does.
     """
     ids=[int(v) for v in batch_ids or [] if int(v)>0]
     if not ids:
@@ -1144,13 +1182,16 @@ def unallocated_placement_state_for_batches(batch_ids: Iterable[int]) -> dict[in
             Location.warehouse_id.label("warehouse_id"),
             func.coalesce(balances.c.remaining_qty,0).label("on_hand_qty"),
             func.coalesce(balances.c.available_qty,0).label("available_qty"),
+            func.coalesce(balances.c.remaining_qty,0).label("placeable_qty"),
             func.coalesce(balances.c.allocated_qty,0).label("committed_qty"),
         )
         .select_from(InboundReceiptBatch)
         .join(balances, balances.c.receipt_id==InboundReceiptBatch.inventory_receipt_id)
         .join(InventoryReceiptLocation, InventoryReceiptLocation.id==balances.c.allocation_id)
         .join(Location, Location.id==balances.c.location_id)
-        .where(InboundReceiptBatch.id.in_(ids), Location.location_kind==LOCATION_KIND_UNALLOCATED)
+        .outerjoin(InventoryStockRemoval, InventoryStockRemoval.inventory_receipt_id==InboundReceiptBatch.inventory_receipt_id)
+        .where(InboundReceiptBatch.id.in_(ids), Location.location_kind==LOCATION_KIND_UNALLOCATED,
+               InventoryStockRemoval.id.is_(None))
     )
     return {
         int(r.batch_id): {
@@ -1159,12 +1200,13 @@ def unallocated_placement_state_for_batches(batch_ids: Iterable[int]) -> dict[in
             "warehouse_id": int(r.warehouse_id),
             "on_hand_qty": int(r.on_hand_qty or 0),
             "available_qty": int(r.available_qty or 0),
+            "placeable_qty": int(r.placeable_qty or 0),
             "committed_qty": int(r.committed_qty or 0),
         } for r in db.session.execute(stmt)
     }
 
 
-def _place_purchase_batches_from_unallocated(*, inbound: InboundReceipt, line: InboundReceiptLine, actor_id: int | None, raw_rows: list[dict]) -> list[InventoryReceipt]:
+def _place_purchase_batches_from_unallocated(*, inbound: InboundReceipt, line: InboundReceiptLine, actor_id: int | None, raw_rows: list[dict], commit: bool = True, placement_token: str | None = None) -> list[InventoryReceipt]:
     existing_batches=list(db.session.execute(
         select(InboundReceiptBatch).where(InboundReceiptBatch.inbound_receipt_line_id==line.id).order_by(InboundReceiptBatch.id).with_for_update()
     ).scalars())
@@ -1172,61 +1214,118 @@ def _place_purchase_batches_from_unallocated(*, inbound: InboundReceipt, line: I
         raise InventoryValidationError("Purchase receipt Inventory lineage is incomplete. Refresh and retry.")
     by_id={int(b.id):b for b in existing_batches}
     states=unallocated_placement_state_for_batches(by_id)
-    required_ids={bid for bid,state in states.items() if int(state.get("available_qty") or 0)>0}
     submitted={}
+    seen_batch_ids=set()
     for idx,row in enumerate(raw_rows,start=1):
+        if not isinstance(row,dict):
+            raise InventoryValidationError(f"Batch row {idx} is invalid.")
         try: bid=int(row.get("batch_id"))
         except (TypeError,ValueError): raise InventoryValidationError(f"Batch row {idx} has an invalid Batch reference.") from None
         if bid not in by_id: raise InventoryValidationError(f"Batch row {idx} does not belong to this receipt line.")
-        if bid in submitted: raise InventoryValidationError("The same Batch cannot be submitted twice.")
-        submitted[bid]=list(row.get("allocations") or [])
-    missing=required_ids-set(submitted)
-    if missing:
-        raise InventoryValidationError("Every currently placeable Unallocated Batch must have a physical Location allocation.")
-
+        if bid in seen_batch_ids: raise InventoryValidationError("The same Batch cannot be submitted twice.")
+        seen_batch_ids.add(bid)
+        placements = row.get("allocations")
+        if not isinstance(placements, list):
+            raise InventoryValidationError(f"Batch row {idx} allocations must be a list.")
+        if placements:
+            submitted[bid]=placements
+    # Partial physical placement is valid: omitted batches remain Unallocated.
+    # Only process batches with submitted destination allocations.
+    if not submitted:
+        raise InventoryValidationError("Select at least one Batch and physical Location to allocate.")
     touched=[]
-    for bid in sorted(required_ids):
-        batch=by_id[bid]; state=states[bid]; source_id=int(state["source_allocation_id"]); warehouse_id=int(state["warehouse_id"]); expected=int(state["available_qty"] or 0)
+    for bid in sorted(submitted):
+        batch=by_id[bid]; state=states.get(bid)
+        if state is None: raise InventoryValidationError("No Unallocated stock remains for the selected Batch.")
+        source_id=int(state["source_allocation_id"]); warehouse_id=int(state["warehouse_id"])
         source=db.session.execute(select(InventoryReceiptLocation).where(InventoryReceiptLocation.id==source_id).with_for_update()).scalar_one()
         # Re-read canonical balance after locking the source row.
         balances=inventory_location_balance_subquery(f"place_revalidate_{bid}")
         current=db.session.execute(select(balances.c.remaining_qty,balances.c.available_qty,balances.c.allocated_qty).where(balances.c.allocation_id==source_id)).one_or_none()
         if current is None: raise InventoryValidationError("Unallocated stock source no longer exists. Refresh and retry.")
-        available=int(current.available_qty or 0); on_hand=int(current.remaining_qty or 0); committed=int(current.allocated_qty or 0)
-        if available != expected:
-            raise InventoryValidationError("Unallocated stock changed while this page was open. Refresh and retry.")
-        if available<=0:
-            continue
-        normalized=normalize_allocations(submitted[bid],received_qty=available)
+        on_hand=int(current.remaining_qty or 0); committed=int(current.allocated_qty or 0)
+        # Physical placement is a stock-position movement, not a new Booking.
+        # Reservation/hold quantities MUST move with the stock and do not limit
+        # the physical on-hand quantity that can be placed.
+        placeable=on_hand
+        if placeable<=0:
+            raise InventoryValidationError("No physical stock remains at the Warehouse Unallocated location.")
+        allocation_rows=submitted[bid]
+        if not allocation_rows:
+            raise InventoryValidationError("Choose at least one physical Location and a positive Placement Qty.")
+        requested_total=sum(_parse_integer_quantity(r.get("quantity"),"Placement Qty") for r in allocation_rows)
+        if requested_total>placeable:
+            raise InventoryValidationError(f"Only {placeable:,} physical units remain at the Warehouse Unallocated location.")
+        normalized=normalize_allocations(allocation_rows,received_qty=requested_total)
         for alloc in normalized:
             if alloc.location.location_kind != LOCATION_KIND_PHYSICAL:
                 raise InventoryValidationError("Pending Placement destinations must be physical Locations.")
             if int(alloc.location.warehouse_id or 0) != warehouse_id:
                 raise InventoryValidationError("Pending Placement must stay within the Warehouse that physically received the stock.")
         receipt=db.session.execute(select(InventoryReceipt).where(InventoryReceipt.id==int(batch.inventory_receipt_id)).with_for_update()).scalar_one()
-        if int(source.quantity or 0) < available:
-            raise InventoryValidationError("Unallocated stock position is inconsistent. Placement was not saved.")
-        source.quantity=int(source.quantity)-available
-        source.updated_at=utcnow()
+        if int(source.quantity or 0) < requested_total:
+            raise InventoryValidationError("Unallocated physical stock is inconsistent. Placement was not saved.")
+        # Batch-load/lock destinations in canonical ID order to avoid a lookup
+        # query per shelf and reduce lock-order deadlocks under concurrency.
+        destination_ids=tuple(sorted(int(alloc.location.id) for alloc in normalized))
+        dest_by_location={int(r.location_id):r for r in db.session.execute(
+            select(InventoryReceiptLocation)
+            .where(InventoryReceiptLocation.receipt_id==receipt.id,
+                   InventoryReceiptLocation.location_id.in_(destination_ids))
+            .order_by(InventoryReceiptLocation.location_id)
+            .with_for_update()
+        ).scalars()}
+        # Create missing destinations and lock both reservation families ONCE
+        # for all selected positions, rather than one query per destination.
         for alloc in normalized:
-            destination=db.session.execute(
-                select(InventoryReceiptLocation).where(InventoryReceiptLocation.receipt_id==receipt.id,InventoryReceiptLocation.location_id==alloc.location.id).with_for_update()
-            ).scalar_one_or_none()
-            if destination is None:
-                destination=InventoryReceiptLocation(receipt_id=receipt.id,location_id=alloc.location.id,quantity=0)
-                db.session.add(destination); db.session.flush()
+            loc_id = int(alloc.location.id)
+            if loc_id not in dest_by_location:
+                destination = InventoryReceiptLocation(receipt_id=receipt.id, location_id=loc_id, quantity=0)
+                db.session.add(destination)
+                dest_by_location[loc_id] = destination
+        db.session.flush()
+        locked_reservations = locked_active_position_reservations(
+            [source_id, *(int(row.id) for row in dest_by_location.values())]
+        )
+        for alloc in normalized:
+            destination=dest_by_location[int(alloc.location.id)]
+            physical_before_move = on_hand
+            # Repoint/split linked active reservations in this SAME transaction.
+            # This is not a new commercial Booking or Hold event.
+            try:
+                followed = move_active_position_reservations(
+                    source=source, destination=destination,
+                    move_qty=int(alloc.quantity), source_on_hand=on_hand,
+                    locked_rows=locked_reservations,
+                )
+            except PositionReservationError as exc:
+                raise InventoryValidationError(str(exc)) from exc
             destination.quantity=int(destination.quantity or 0)+int(alloc.quantity)
             destination.updated_at=utcnow()
+            on_hand -= int(alloc.quantity)
             record_stock_activity(
                 receipt=receipt,activity_type="ALLOCATION_PLACEMENT",reason=f"Pending placement {inbound.receipt_ref}",actor_id=actor_id,
-                old_quantity=on_hand,new_quantity=on_hand,quantity_in=int(alloc.quantity),quantity_out=int(alloc.quantity),
+                old_quantity=physical_before_move,new_quantity=physical_before_move,quantity_out=int(alloc.quantity),
                 from_location_id=source.location_id,to_location_id=alloc.location.id,
-                metadata={"inbound_receipt_id":inbound.id,"inbound_receipt_line_id":line.id,"inbound_batch_id":batch.id,"warehouse_receipt_id":batch.warehouse_receipt_id,"quantity":int(alloc.quantity),"source_location_id":source.location_id,"destination_location_id":alloc.location.id,"committed_left_unallocated":committed},
+                metadata={"inbound_receipt_id":inbound.id,"inbound_receipt_line_id":line.id,"inbound_batch_id":batch.id,"warehouse_receipt_id":batch.warehouse_receipt_id,"quantity":int(alloc.quantity),"source_location_id":source.location_id,"destination_location_id":alloc.location.id,"source_commitments_before_placement":committed,"booked_qty_followed":followed["booked"],"on_hold_qty_followed":followed["on_hold"],"placement_token":placement_token},
             )
+        source.quantity=int(source.quantity)-requested_total
+        source.updated_at=utcnow()
         touched.append(receipt)
+    previous_inbound_status=inbound.status
     _refresh_inbound_allocation_status(inbound)
-    add_audit_event(module="inventory",action="pending_placement_completed",summary=f"Inbound receipt {inbound.receipt_ref} moved currently available Good stock from Unallocated to physical Location(s).",entity_type="inbound_receipt_line",entity_id=line.id,reference=inbound.receipt_ref,metadata={"batch_count":len(required_ids)},actor_id=actor_id)
-    db.session.commit()
+    if inbound.status == INBOUND_ALLOCATED and previous_inbound_status != INBOUND_ALLOCATED:
+        emit_permission_event(
+            event_code="WAREHOUSE_ALLOCATION_COMPLETED", permission_key="pending_allocation", capability="view",
+            message=f"Stock placement work for {inbound.receipt_ref} is complete; no unallocated stock remains pending physical placement.",
+            source_type="INVENTORY", source_id=int(line.id), target_action="PENDING_ALLOCATION",
+            event_key=f"warehouse-allocation-completed:{inbound.id}", reference=inbound.receipt_ref,
+        )
+    add_audit_event(module="inventory",action="pending_placement_completed",summary=f"Inbound receipt {inbound.receipt_ref} moved physical Good stock from Unallocated to physical Location(s), retaining active reservations.",entity_type="inbound_receipt_line",entity_id=line.id,reference=inbound.receipt_ref,metadata={"batch_count":len(touched),"placed_receipt_ids":[int(r.id) for r in touched]},actor_id=actor_id)
+    if commit:
+        db.session.commit()
+    else:
+        db.session.flush()
     return touched
 
 def allocate_inbound_line(
@@ -1235,6 +1334,7 @@ def allocate_inbound_line(
     actor_id: int | None,
     batches: Iterable[dict],
     free_locations_only: bool = False,
+    placement_token: str | None = None,
 ) -> tuple[InboundReceiptLine, list[InventoryReceipt]]:
     """Define/validate Batches and allocate one received Good line atomically.
 
@@ -1283,7 +1383,67 @@ def allocate_inbound_line(
         # Warehouse's protected Unallocated position. Pending Allocation therefore
         # moves the still-available source stock; it must never create a second lot.
         if inbound.source_type == INBOUND_SOURCE_PURCHASE and existing_batches and all(batch.inventory_receipt_id is not None for batch in existing_batches):
-            return line, _place_purchase_batches_from_unallocated(inbound=inbound,line=line,actor_id=actor_id,raw_rows=raw_rows)
+            if placement_token:
+                from uuid import UUID
+                try:
+                    token = str(UUID(str(placement_token)))
+                except (ValueError, TypeError, AttributeError):
+                    raise InventoryValidationError("Invalid physical allocation request token.") from None
+                receipt_ids = tuple(int(b.inventory_receipt_id) for b in existing_batches)
+                saved_placements = list(db.session.execute(
+                    select(StockActivity.inventory_receipt_id,
+                           StockActivity.to_location_id, StockActivity.quantity_out)
+                    .where(StockActivity.activity_type == "ALLOCATION_PLACEMENT",
+                           StockActivity.inventory_receipt_id.in_(receipt_ids),
+                           StockActivity.activity_metadata["placement_token"].astext == token)
+                ))
+                if saved_placements:
+                    # The token must refer to exactly the same locations/qty.
+                    # A user who edits a draft after an ambiguous network error
+                    # must not receive a false success for a different movement.
+                    original_by_receipt = {int(b.inventory_receipt_id): int(b.id) for b in existing_batches}
+                    saved = sorted((original_by_receipt[int(rec_id)], int(loc_id), int(qty))
+                                   for rec_id, loc_id, qty in saved_placements)
+                    submitted = []
+                    for row in raw_rows:
+                        if not isinstance(row, dict):
+                            raise InventoryValidationError("Placement retry payload is invalid.")
+                        try:
+                            submitted_batch_id = int(row.get("batch_id"))
+                        except (ValueError, TypeError):
+                            raise InventoryValidationError("Placement retry Batch identity is invalid.") from None
+                        for destination in (row.get("allocations") or []):
+                            try:
+                                submitted.append((submitted_batch_id, int(destination["location_id"]),
+                                                  _parse_integer_quantity(destination["quantity"], "Placement Qty")))
+                            except (KeyError, ValueError, TypeError):
+                                raise InventoryValidationError("Placement retry destination is invalid.") from None
+                    if sorted(submitted) != saved:
+                        raise InventoryValidationError("This allocation request was already committed with different Location/Qty values. Refresh the Pending Allocation page before submitting a new movement.")
+                    setattr(line, "_placement_already_processed", True)
+                    return line, []
+            else:
+                token = None
+            return line, _place_purchase_batches_from_unallocated(inbound=inbound,line=line,actor_id=actor_id,raw_rows=raw_rows,placement_token=token)
+
+        # Direct receipts use the older two-stage creation workflow. Keep
+        # their stock creation once-only for a retried POST token as well.
+        if inbound.source_type == INBOUND_SOURCE_DIRECT and placement_token:
+            from uuid import UUID
+            try:
+                direct_token = str(UUID(str(placement_token)))
+            except (ValueError, TypeError, AttributeError):
+                raise InventoryValidationError("Invalid allocation request token.") from None
+            already_saved = db.session.execute(
+                select(StockActivity.id)
+                .where(StockActivity.activity_type == "RECEIVED",
+                       StockActivity.activity_metadata["inbound_receipt_line_id"].astext == str(line.id),
+                       StockActivity.activity_metadata["placement_token"].astext == direct_token)
+                .limit(1)
+            ).scalar_one_or_none()
+            if already_saved is not None:
+                setattr(line, "_placement_already_processed", True)
+                return line, []
 
         specs: list[dict] = []
         seen_existing: set[int] = set()
@@ -1447,6 +1607,7 @@ def allocate_inbound_line(
                     "inbound_receipt_id": inbound.id,
                     "inbound_receipt_ref": inbound.receipt_ref,
                     "inbound_receipt_line_id": line.id,
+                    "placement_token": direct_token if inbound.source_type == INBOUND_SOURCE_DIRECT and placement_token else None,
                     "inbound_batch_id": batch_obj.id,
                     "warehouse_receipt_id": line.warehouse_receipt_id,
                     "purchase_order_id": purchase_order_id,
@@ -1542,9 +1703,19 @@ def allocate_inbound_line(
                 )
         db.session.commit()
         return line, inventory_receipts
-    except IntegrityError:
+    except IntegrityError as exc:
+        # Retain driver SQLSTATE/constraint/statement in server logs for root-cause analysis.
+        import logging
+        logging.getLogger(__name__).exception(
+            "Pending Allocation PostgreSQL IntegrityError: SQLSTATE=%s constraint=%s table=%s column=%s statement=%s",
+            getattr(getattr(exc.orig, "diag", None), "sqlstate", None) or getattr(exc.orig, "sqlstate", None),
+            getattr(getattr(exc.orig, "diag", None), "constraint_name", None),
+            getattr(getattr(exc.orig, "diag", None), "table_name", None),
+            getattr(getattr(exc.orig, "diag", None), "column_name", None),
+            exc.statement,
+        )
         db.session.rollback()
-        raise InventoryValidationError("Pending Allocation failed database validation. No Inventory changes were saved.") from None
+        raise InventoryValidationError("Pending Allocation failed database validation. No Inventory changes were saved. Check server logs for SQLSTATE and constraint details.") from None
     except InventoryValidationError:
         db.session.rollback()
         raise

@@ -6,7 +6,7 @@ from app.core.audit import add_audit_event
 from app.core.models import User, UserQuickModule
 from app.core.navigation import (
     NAVIGATION_MODES, NAV_MODE_SIDEBAR, authorized_quick_destinations, launcher_modules,
-    normalize_navigation_mode, quick_destination_groups,
+    normalize_navigation_mode, normalize_sidebar_structure, SIDEBAR_STRUCTURES, quick_destination_groups,
 )
 from app.core.preferences import APPEARANCE_THEMES, APPEARANCE_LIGHT, normalize_appearance_theme
 from app.core.security import default_landing_endpoint, password_strength_error
@@ -64,7 +64,7 @@ def my_profile():
     return render_template("auth/my_profile.html", **_profile_context())
 
 
-def _profile_context(*, appearance_theme=None, navigation_mode=None):
+def _profile_context(*, appearance_theme=None, navigation_mode=None, sidebar_structure=None):
     # Self-service profile identity is always the authenticated User. No user ID
     # from request data participates in preference lookup or mutation.
     connection = get_connection_for_user(current_user.id)
@@ -98,6 +98,7 @@ def _profile_context(*, appearance_theme=None, navigation_mode=None):
         "quick_module_display_count": quick_limit,
         "appearance_preference": normalize_appearance_theme(appearance_theme if appearance_theme is not None else getattr(current_user, "appearance_theme", APPEARANCE_LIGHT)),
         "profile_navigation_mode": normalize_navigation_mode(navigation_mode if navigation_mode is not None else getattr(current_user, "navigation_mode", NAV_MODE_SIDEBAR)),
+        "profile_sidebar_structure": normalize_sidebar_structure(sidebar_structure if sidebar_structure is not None else getattr(current_user, "sidebar_structure_mode", "MAIN_ONLY")),
     }
 
 
@@ -131,11 +132,11 @@ def _quick_modules_context(*, selected_order=None, requested_limit=None):
     }
 
 
-def _preference_validation_error(message: str, *, requested_theme: str, requested_navigation: str):
+def _preference_validation_error(message: str, *, requested_theme: str, requested_navigation: str, requested_structure: str | None = None):
     flash(message, "error")
     return render_template(
         "auth/my_profile.html",
-        **_profile_context(appearance_theme=requested_theme, navigation_mode=requested_navigation),
+        **_profile_context(appearance_theme=requested_theme, navigation_mode=requested_navigation, sidebar_structure=requested_structure),
     ), 400
 
 
@@ -147,17 +148,23 @@ def update_preferences():
 
     requested_theme = str(request.form.get("appearance_theme", "") or "").strip().upper()
     requested_navigation = str(request.form.get("navigation_mode", "") or "").strip().upper()
+    requested_structure = str(request.form.get("sidebar_structure_mode", "") or "").strip().upper()
 
     if requested_theme not in APPEARANCE_THEMES:
         return _preference_validation_error("Choose Light or Dark appearance.", requested_theme=requested_theme, requested_navigation=requested_navigation)
     if requested_navigation not in NAVIGATION_MODES:
         return _preference_validation_error("Choose Sidebar or Module Launcher.", requested_theme=requested_theme, requested_navigation=requested_navigation)
 
+    if requested_structure not in SIDEBAR_STRUCTURES:
+        return _preference_validation_error("Choose Main Modules Only or Expandable Modules.", requested_theme=requested_theme, requested_navigation=requested_navigation, requested_structure=requested_structure)
+
+    old_structure = normalize_sidebar_structure(getattr(current_user, "sidebar_structure_mode", "MAIN_ONLY"))
     old_theme = normalize_appearance_theme(getattr(current_user, "appearance_theme", APPEARANCE_LIGHT))
     old_navigation = normalize_navigation_mode(getattr(current_user, "navigation_mode", NAV_MODE_SIDEBAR))
     try:
         current_user.appearance_theme = requested_theme
         current_user.navigation_mode = requested_navigation
+        current_user.sidebar_structure_mode = requested_structure
         add_audit_event(
             module="auth",
             action="profile_preferences_changed",
@@ -168,6 +175,7 @@ def update_preferences():
             metadata={
                 "old_theme": old_theme, "new_theme": requested_theme,
                 "old_navigation": old_navigation, "new_navigation": requested_navigation,
+                "old_sidebar_structure": old_structure, "new_sidebar_structure": requested_structure,
             },
         )
         db.session.commit()
@@ -346,6 +354,24 @@ def update_quick_modules():
     return redirect(url_for("auth.quick_modules_page"))
 
 
+
+@bp.get("/modules/<module_key>")
+@login_required
+def module_hub(module_key):
+    if not current_user.is_active:
+        from flask import abort
+        abort(403)
+    if current_user.must_change_password:
+        return redirect(url_for("auth.change_password"))
+    from app.core.navigation import authorized_navigation
+    modules = {row["key"]: row for row in authorized_navigation(current_user, request.endpoint)}
+    module = modules.get(module_key)
+    if not module:
+        from flask import abort
+        abort(403)
+    return render_template("auth/module_hub.html", module=module)
+
+
 @bp.get("/modules")
 @login_required
 def modules_page():
@@ -377,6 +403,11 @@ def forgot_password():
 @bp.route("/change-password", methods=["GET", "POST"])
 @login_required
 def change_password():
+    # The legacy password-set screen is intentionally retained for forced changes.
+    # An authenticated Admin changing their own existing password must verify
+    # the current secret through the separate in-ERP self-service route.
+    if current_user.is_admin and not current_user.must_change_password:
+        return redirect(url_for("auth.admin_self_password"))
     form = ChangePasswordForm()
     if form.validate_on_submit():
         error = password_strength_error(form.new_password.data)
@@ -399,6 +430,43 @@ def change_password():
             return redirect(url_for(default_landing_endpoint(current_user)))
     return render_template("auth/change_password.html", form=form, forced=bool(current_user.must_change_password))
 
+
+
+@bp.route("/my-profile/admin/change-password", methods=["GET", "POST"])
+@login_required
+def admin_self_password():
+    from app.core.security import verify_current_password
+    from app.modules.auth.forms import AdminSelfPasswordForm
+    from flask import abort
+    if not current_user.is_admin or not current_user.is_active:
+        abort(403)
+    if current_user.must_change_password:
+        return redirect(url_for("auth.change_password"))
+    form = AdminSelfPasswordForm()
+    if form.validate_on_submit():
+        if not verify_current_password(current_user, form.current_password.data):
+            form.current_password.errors.append("Current password is incorrect.")
+        else:
+            policy_error = password_strength_error(form.new_password.data)
+            if policy_error:
+                form.new_password.errors.append(policy_error)
+            else:
+                try:
+                    current_user.set_password(form.new_password.data)
+                    # Existing session-version protocol keeps this session active and revokes other sessions.
+                    current_user.auth_version = int(current_user.auth_version or 1) + 1
+                    add_audit_event(module="auth", action="admin_self_password_changed",
+                        summary="Administrator changed their own password.", actor_id=current_user.id,
+                        entity_type="user", entity_id=current_user.id)
+                    db.session.commit()
+                    session["auth_version"] = int(current_user.auth_version)
+                except Exception:
+                    db.session.rollback()
+                    flash("Password could not be changed. Your previous password remains valid.", "error")
+                else:
+                    flash("Password changed successfully.", "success")
+                    return redirect(url_for("auth.my_profile"))
+    return render_template("auth/admin_self_password.html", form=form)
 
 @bp.get("/no-access")
 @login_required

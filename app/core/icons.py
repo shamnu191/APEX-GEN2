@@ -4,6 +4,8 @@ from markupsafe import Markup, escape
 
 # Small first-party SVG set: one stroke language, currentColor, no runtime dependency.
 _PATHS = {
+    "analytics": '<path d="M4 20V12M10 20V8M16 20V14M22 20V4"/><path d="M2 22h20"/>',
+    "settings": '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/>',
     "home": '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10.5V20h13v-9.5"/><path d="M9 20v-6h6v6"/>',
     "tasks": '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="m8 9 2 2 4-4M8 16h8"/>',
     "bell": '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>',

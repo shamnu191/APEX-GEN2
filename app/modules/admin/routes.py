@@ -1,9 +1,9 @@
 from datetime import datetime, time, timezone
 
-from flask import Blueprint, abort, current_app, jsonify, request, send_file
+from flask import Blueprint, abort, current_app, flash, redirect, jsonify, request, send_file, url_for
 from flask import render_template
 from flask_login import current_user, login_required
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload, selectinload
 from zoneinfo import ZoneInfo
@@ -957,3 +957,154 @@ def export_stock_activity():
         download_name=excel_report_filename("Stock_Activity_Report"),
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
+
+
+# Navigation customization changes only presentation metadata. Routes and permissions
+# remain immutable in app.core.navigation.MODULE_REGISTRY.
+@bp.get("/modify-modules")
+@login_required
+@admin_required
+def modify_modules():
+    from app.core.navigation import MODULE_REGISTRY, authorized_navigation
+    from app.core.navigation_models import NavigationMainOverride, NavigationSubOverride
+    nav = authorized_navigation(current_user)
+    selected_key = request.args.get("module", "inventory")
+    module_keys = {m.key for m in MODULE_REGISTRY}
+    if selected_key not in module_keys:
+        selected_key = "inventory" if "inventory" in module_keys else MODULE_REGISTRY[0].key
+    main_rows = db.session.execute(select(NavigationMainOverride)).scalars().all()
+    child_rows = db.session.execute(select(NavigationSubOverride)).scalars().all()
+    main_overrides = {row.module_key: row for row in main_rows}
+    sub_overrides = {row.submodule_key: row for row in child_rows}
+    by_key = {row["key"]: row for row in nav}
+    sections = []
+    for definition in sorted(MODULE_REGISTRY, key=lambda m: m.launcher_order):
+        module = by_key.get(definition.key)
+        sections.append({
+            "key": definition.key, "default_name": definition.name,
+            "name": module["name"] if module else (main_overrides.get(definition.key).display_name_override if definition.key in main_overrides else None) or definition.name,
+            "children": len(module["links"]) if module else 0,
+            "customized": definition.key in main_overrides,
+        })
+    current = by_key.get(selected_key)
+    return render_template("admin/modify_modules.html", modules=sections,
+        selected_key=selected_key, selected_module=current,
+        module_definitions=MODULE_REGISTRY, sub_overrides=sub_overrides)
+
+
+def _navigation_new_label(value):
+    import re
+    name = str(value or "").strip()
+    if not name or len(name) > 80 or any(ord(ch) < 32 for ch in name) or re.search(r"[<>]", name):
+        raise ValueError("Display name must contain 1–80 safe characters without HTML markup.")
+    return name
+
+
+@bp.post("/modify-modules")
+@login_required
+@admin_required
+def update_modules():
+    from app.core.navigation import MODULE_REGISTRY
+    from app.core.navigation_models import NavigationMainOverride, NavigationSubOverride
+    action = request.form.get("action", "").strip()
+    key = request.form.get("key", "").strip()
+    main_defs = {m.key: m for m in MODULE_REGISTRY}
+    # The internal shortcut key is generated only from immutable registry metadata.
+    sub_defs = {f"{m.key}::{l.candidates[0][1]}": (m, l) for m in MODULE_REGISTRY for l in m.links}
+    selected = request.form.get("selected_module", "inventory")
+    def back():
+        return redirect(url_for("admin.modify_modules", module=selected if selected in main_defs else "inventory"))
+    try:
+        # Serialize competing Admin edits; PostgreSQL transaction-scoped advisory lock.
+        db.session.execute(text("SELECT pg_advisory_xact_lock(2026101601)"))
+        if action == "reorder_children":
+            from app.core.navigation import authorized_navigation
+            if selected not in main_defs:
+                raise ValueError("Unknown main module.")
+            current = next((m for m in authorized_navigation(current_user) if m["key"] == selected), None)
+            existing_keys = [l["key"] for l in (current["links"] if current else ()) if not l.get("protected")]
+            ordered = request.form.getlist("ordered_keys")
+            if len(ordered) != len(existing_keys) or len(ordered) != len(set(ordered)) or set(ordered) != set(existing_keys):
+                raise ValueError("Submodule selection changed. Reload the page and retry.")
+            previous = existing_keys
+            new = ordered
+            for position, child_key in enumerate(ordered, 1):
+                override = db.session.execute(select(NavigationSubOverride).where(NavigationSubOverride.submodule_key == child_key).with_for_update()).scalar_one_or_none()
+                if override is None:
+                    override = NavigationSubOverride(submodule_key=child_key, updated_by_user_id=current_user.id)
+                    db.session.add(override)
+                override.sort_order_override = position * 10
+                override.updated_by_user_id = current_user.id
+            key = selected
+        elif action in {"rename_main", "reset_main"}:
+            if key not in main_defs:
+                raise ValueError("Unknown main module.")
+            existing = db.session.execute(select(NavigationMainOverride).where(NavigationMainOverride.module_key == key).with_for_update()).scalar_one_or_none()
+            previous = existing.display_name_override if existing else None
+            if action == "reset_main":
+                if existing:
+                    db.session.delete(existing)
+                new = None
+            else:
+                new = _navigation_new_label(request.form.get("display_name"))
+                if new == main_defs[key].name:
+                    if existing:
+                        db.session.delete(existing)
+                    new = None
+                elif existing:
+                    existing.display_name_override = new
+                    existing.updated_by_user_id = current_user.id
+                else:
+                    db.session.add(NavigationMainOverride(module_key=key, display_name_override=new, updated_by_user_id=current_user.id))
+        elif action in {"rename_child", "move_child", "reset_child"}:
+            if key not in sub_defs:
+                raise ValueError("Unknown submodule.")
+            module, link = sub_defs[key]
+            existing = db.session.execute(select(NavigationSubOverride).where(NavigationSubOverride.submodule_key == key).with_for_update()).scalar_one_or_none()
+            previous = {"label": existing.display_name_override, "parent": existing.parent_module_key_override} if existing else None
+            if action == "reset_child":
+                if existing:
+                    db.session.delete(existing)
+                new = None
+            else:
+                display = existing.display_name_override if existing else None
+                parent = existing.parent_module_key_override if existing else None
+                if action == "rename_child":
+                    display = _navigation_new_label(request.form.get("display_name"))
+                    if display == link.label:
+                        display = None
+                else:
+                    from app.core.navigation import authorized_navigation
+                    destination = request.form.get("parent_key", "").strip()
+                    if destination not in main_defs:
+                        raise ValueError("Unknown destination main module.")
+                    dest_nav = next((m for m in authorized_navigation(current_user) if m["key"] == destination), None)
+                    dest_orders = [int(child.get("sort_order", 0)) for child in (dest_nav["links"] if dest_nav else ()) if child["key"] != key]
+                    appended_order = max([0] + dest_orders) + 10
+                    parent = destination
+                    if parent == ("shipments" if key == "procurement::shipments.upcoming_shipments" else module.key):
+                        parent = None
+                order = (appended_order if action == "move_child" else (existing.sort_order_override if existing else None))
+                new = {"label": display, "parent": parent, "sort_order": order}
+                if not display and not parent and order is None:
+                    if existing:
+                        db.session.delete(existing)
+                elif existing:
+                    existing.display_name_override = display
+                    existing.parent_module_key_override = parent
+                    existing.sort_order_override = order
+                    existing.updated_by_user_id = current_user.id
+                else:
+                    db.session.add(NavigationSubOverride(submodule_key=key, display_name_override=display,
+                        parent_module_key_override=parent, sort_order_override=order, updated_by_user_id=current_user.id))
+        else:
+            raise ValueError("Unknown navigation modification.")
+        add_audit_event(module="admin", action="navigation_" + action,
+            summary=f"Navigation {action.replace('_', ' ')}: {key}", actor_id=current_user.id,
+            entity_type="navigation_configuration", metadata={"stable_key": key, "before": previous, "after": new})
+        db.session.commit()
+        flash("Navigation saved. The change is visible on the next page load.", "success")
+    except (ValueError, IntegrityError) as exc:
+        db.session.rollback()
+        flash(str(exc) if isinstance(exc, ValueError) else "Navigation was changed by another administrator. Reload and try again.", "error")
+    return back()

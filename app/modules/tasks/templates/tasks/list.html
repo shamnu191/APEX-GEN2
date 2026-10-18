@@ -13,7 +13,7 @@
   <form class="items-searchbar task-filterbar" method="get">
     <input type="hidden" name="tab" value="{{ tab }}">
     <div class="search-field"><span>⌕</span><input type="search" name="q" value="{{ q }}" placeholder="Search Task Ref, title or description"></div>
-    <select class="filter-select task-status-select{% if status %} {{ status|task_status_class }}{% endif %}" name="status" data-task-status-select><option value="">All Statuses</option>{% for value in status_options %}<option value="{{ value }}" data-status-class="{{ value|task_status_class }}" {% if status==value %}selected{% endif %}>{{ value|task_status_label }}</option>{% endfor %}</select>
+    <select class="filter-select task-status-select{% if status %} {{ status|task_status_class }}{% endif %}" name="status" data-task-status-select><option value="">All Statuses</option><option value="ACTION_REQUIRED" {% if status == "ACTION_REQUIRED" %}selected{% endif %}>Action Required</option>{% for value in status_options %}<option value="{{ value }}" data-status-class="{{ value|task_status_class }}" {% if status==value %}selected{% endif %}>{{ value|task_status_label }}</option>{% endfor %}</select>
     <select class="filter-select" name="priority"><option value="">All Priorities</option>{% for value in priority_options %}<option value="{{ value }}" {% if priority==value %}selected{% endif %}>{{ value|title }}</option>{% endfor %}</select>
     <input class="filter-input" type="search" name="assigned_to" value="{{ assigned_to }}" placeholder="Assigned To user/email">
     <input class="filter-input" type="search" name="assigned_by" value="{{ assigned_by }}" placeholder="Assigned By user/email">

@@ -326,44 +326,57 @@ def create_delivery_request(
 def create_private_delivery_request(
     *,
     requested_by_user,
-    item_id,
-    requested_qty,
+    requested_items,
     remarks: str | None = None,
-    request_mode: str | None = None,
 ) -> DeliveryRequest:
-    """Create one no-PO PRIVATE Delivery Request using canonical Item identity.
+    """Create one no-PO PRIVATE/CASH Delivery Request with normalized Item lines.
 
-    PRIVATE requests intentionally do not create or link Purchase Orders, PO Lines
-    or Operations Lines.  Warehouse stock is validated later during the existing
-    stock-response workflow.
+    PRIVATE/CASH has no sales-side fulfillment mode.  One DRQ header owns one or
+    more canonical DeliveryRequestLine rows.  Item validation is batched and the
+    whole header+lines save atomically; no PO, PO Line or Operations Line is
+    fabricated.
     """
     try:
         actor_id = int(requested_by_user.id)
     except (TypeError, ValueError, AttributeError):
         raise DeliveryRequestValidationError("Requester is invalid.") from None
 
-    item_text = str(item_id or "").strip()
-    if not item_text.isdigit() or int(item_text) <= 0:
-        raise DeliveryRequestValidationError("Select a valid active Item.")
-    qty_text = str(requested_qty or "").strip()
-    if not qty_text.isdigit():
-        raise DeliveryRequestValidationError("Qty must be a positive whole number.")
-    qty = int(qty_text)
-    if qty <= 0:
-        raise DeliveryRequestValidationError("Qty must be greater than zero.")
+    if not isinstance(requested_items, list) or not requested_items:
+        raise DeliveryRequestValidationError("Add at least one Item to the Private / Cash request.")
+    if len(requested_items) > 100:
+        raise DeliveryRequestValidationError("A Private / Cash request may contain at most 100 Items.")
 
-    item = db.session.execute(
-        select(Item).where(Item.id == int(item_text), Item.is_active.is_(True)).with_for_update(of=Item)
-    ).scalar_one_or_none()
-    if item is None:
-        raise DeliveryRequestValidationError("Selected Item is no longer active in Item Master.")
+    normalized: list[tuple[int, int]] = []
+    seen_item_ids: set[int] = set()
+    for index, row in enumerate(requested_items, start=1):
+        if not isinstance(row, dict):
+            raise DeliveryRequestValidationError(f"Request Item {index} is invalid.")
+        item_text = str(row.get("item_id") or "").strip()
+        qty_text = str(row.get("quantity") or row.get("requested_qty") or "").strip()
+        if not item_text.isdigit() or int(item_text) <= 0:
+            raise DeliveryRequestValidationError(f"Request Item {index}: select a valid active Item.")
+        item_id = int(item_text)
+        if item_id in seen_item_ids:
+            raise DeliveryRequestValidationError("The same Item cannot be added twice to one Private / Cash request.")
+        seen_item_ids.add(item_id)
+        if not qty_text.isdigit() or int(qty_text) <= 0:
+            raise DeliveryRequestValidationError(f"Request Item {index}: Qty must be a positive whole number.")
+        normalized.append((item_id, int(qty_text)))
+
+    item_ids = sorted(seen_item_ids)
+    locked_items = list(db.session.execute(
+        select(Item)
+        .where(Item.id.in_(item_ids), Item.is_active.is_(True))
+        .order_by(Item.id.asc())
+        .with_for_update(of=Item)
+    ).scalars())
+    items_by_id = {int(item.id): item for item in locked_items}
+    if set(items_by_id) != set(item_ids):
+        raise DeliveryRequestValidationError("One or more selected Items are missing or inactive in Item Master.")
 
     clean_remarks = str(remarks or "").strip() or None
     if clean_remarks and len(clean_remarks) > 2000:
         raise DeliveryRequestValidationError("Request Remarks must be 2,000 characters or fewer.")
-    mode = str(request_mode or REQUEST_MODE_ORIGINAL_ONLY).strip().upper()
-    if mode not in {REQUEST_MODE_ORIGINAL_ONLY, REQUEST_MODE_REPLACEMENT_ALLOWED}:
-        raise DeliveryRequestValidationError("Fulfillment must be Original Item Only or Replacement Allowed.")
 
     request_row = DeliveryRequest(
         request_ref=next_reference("DRQ", date_format="%y%m%d"),
@@ -372,26 +385,40 @@ def create_private_delivery_request(
         requested_by_user_id=actor_id,
         status=DELIVERY_REQUEST_PENDING_WAREHOUSE,
         request_type=REQUEST_TYPE_PRIVATE,
-        request_mode=mode,
+        request_mode=None,
         remarks=clean_remarks,
     )
     db.session.add(request_row)
     db.session.flush()
-    request_line = DeliveryRequestLine(
-        delivery_request_id=int(request_row.id),
-        source_order_line_id=None,
-        operations_entry_id=None,
-        item_id=int(item.id),
-        requested_qty=qty,
-        status=DELIVERY_REQUEST_PENDING_WAREHOUSE,
-    )
-    db.session.add(request_line)
+
+    for item_id, qty in normalized:
+        db.session.add(DeliveryRequestLine(
+            delivery_request_id=int(request_row.id),
+            source_order_line_id=None,
+            operations_entry_id=None,
+            item_id=item_id,
+            requested_qty=qty,
+            status=DELIVERY_REQUEST_PENDING_WAREHOUSE,
+        ))
     db.session.flush()
 
+    total_qty = sum(qty for _item_id, qty in normalized)
+    line_audit = [
+        {
+            "item_id": item_id,
+            "item_code": items_by_id[item_id].item_code,
+            "item_name": items_by_id[item_id].item_name,
+            "requested_qty": qty,
+        }
+        for item_id, qty in normalized
+    ]
     add_audit_event(
         module="delivery_requests",
         action="private_delivery_request_created",
-        summary=f"Private Delivery Request {request_row.request_ref} created for {item.item_code}; {qty:,} pcs.",
+        summary=(
+            f"Private / Cash Delivery Request {request_row.request_ref} created with "
+            f"{len(normalized)} Item(s); {total_qty:,} pcs total."
+        ),
         entity_type="delivery_request",
         entity_id=int(request_row.id),
         reference=request_row.request_ref,
@@ -399,21 +426,29 @@ def create_private_delivery_request(
         metadata={
             "delivery_request_id": int(request_row.id),
             "request_type": REQUEST_TYPE_PRIVATE,
-            "request_mode": mode,
+            "request_mode": None,
             "requested_by_user_id": actor_id,
-            "item_id": int(item.id),
-            "requested_qty": qty,
+            "items": line_audit,
+            "total_requested_qty": total_qty,
             "purchase_order_id": None,
             "purchase_order_line_id": None,
             "operations_entry_id": None,
             "remarks": clean_remarks,
         },
     )
+    item_summary = ", ".join(
+        f"{items_by_id[item_id].item_code} ({qty:,})" for item_id, qty in normalized[:4]
+    )
+    if len(normalized) > 4:
+        item_summary += f", +{len(normalized) - 4} more"
     emit_permission_event(
         event_code="DELIVERY_REQUEST_CREATED",
         permission_key="warehouse_delivery_requests",
         capability="edit",
-        message=f"{request_row.request_ref} is a PRIVATE Delivery Request for {item.item_name}; {qty:,} pcs and requires Warehouse review.",
+        message=(
+            f"{request_row.request_ref} is a PRIVATE / CASH Delivery Request with "
+            f"{len(normalized)} Item(s): {item_summary}. Warehouse review is required."
+        ),
         source_type="DELIVERY_REQUEST",
         source_id=int(request_row.id),
         target_action="DELIVERY_WAREHOUSE_REVIEW",
@@ -425,7 +460,7 @@ def create_private_delivery_request(
     except IntegrityError as exc:
         db.session.rollback()
         raise DeliveryRequestValidationError(
-            "The Private Delivery Request conflicted with a concurrent update. Please try again."
+            "The Private / Cash Delivery Request conflicted with a concurrent update. Please try again."
         ) from exc
     except Exception:
         db.session.rollback()

@@ -528,6 +528,37 @@ def _email_text_to_html(text: str) -> str:
     )
 
 
+def _supplier_po_items_table(supplier_order: SupplierOrderSnapshot) -> tuple[str, str]:
+    """Render PO line item/qty from the same effective snapshot as the PDF.
+
+    All item names and codes are escaped, and fully cancelled lines do not
+    exist in ``supplier_order.lines``. One table covers the entire PO.
+    """
+    rendered_rows = []
+    text_rows = ["ITEM | QTY"]
+    for line in supplier_order.lines:
+        item = line.item
+        name = str(item.item_name or item.item_code or "Item")
+        code = str(item.item_code or "").strip()
+        nupco = str(item.nupco_code or "").strip()
+        note = " · ".join(part for part in (code, f"NUPCO {nupco}" if nupco else "") if part)
+        qty = f"{int(line.active_qty):,}"
+        rendered_rows.append(
+            '<tr><td style="border:1px solid #d9e2e6;padding:9px 12px;text-align:left">'
+            f'<strong>{html.escape(name)}</strong>'
+            + (f'<div style="font-size:11px;color:#64748b">{html.escape(note)}</div>' if note else '')
+            + '</td><td style="border:1px solid #d9e2e6;padding:9px 12px;text-align:right;white-space:nowrap">'
+            f'{html.escape(qty)}</td></tr>'
+        )
+        text_rows.append(f"{name} ({note}) | {qty}" if note else f"{name} | {qty}")
+    header = ('<table role="presentation" style="border-collapse:collapse;width:100%;max-width:650px;margin:15px 0">'
+              '<thead><tr style="background:#edf3fa">'
+              '<th style="border:1px solid #d9e2e6;padding:9px 12px;text-align:left">ITEM</th>'
+              '<th style="border:1px solid #d9e2e6;padding:9px 12px;text-align:right">QTY</th>'
+              '</tr></thead><tbody>')
+    return header + ''.join(rendered_rows) + '</tbody></table>', '\n'.join(text_rows)
+
+
 def po_email_content(
     po: PurchaseOrder,
     *,
@@ -547,6 +578,7 @@ def po_email_content(
         raise ProcurementValidationError("Purchase Order has no order lines.")
     supplier_name, current_supplier_email, supplier_rep_name = _current_po_supplier_contact(po)
     supplier_order = supplier_order or current_supplier_order_snapshot(po.id, purchase_order=po)
+    items_html, items_text = _supplier_po_items_table(supplier_order)
 
     po_date = format_business_date(getattr(po, "created_at", None))
     delivery_location = str(getattr(po, "delivery_location", None) or "Main Warehouse").strip()
@@ -589,6 +621,8 @@ def po_email_content(
         '<table role="presentation" style="border-collapse:collapse;width:100%;max-width:650px;margin:18px 0;border:1px solid #d9e2e6">'
         f'<tr><td style="padding:12px 16px;background:#f4f7f8"><strong>PO Number:</strong> {html.escape(po.po_ref)}<br>'
         f'<strong>Delivery Location:</strong> {html.escape(delivery_location)}</td></tr></table>'
+        '<p><strong>Items in this Purchase Order</strong></p>'
+        f'{items_html}'
         '<p>Kindly review the attached Purchase Order and confirm acceptance together with the expected dispatch date by replying to this email.</p>'
         '<p>If there is any variation in specification or delivery timing, please advise us before dispatch so the change can be reviewed and approved.</p>'
         '<p>Best regards,<br>'
@@ -602,6 +636,8 @@ def po_email_content(
         "subject": subject,
         "text": text,
         "html": body,
+        "items_html": items_html,
+        "items_text": items_text,
         "supplier_name": supplier_name,
         "supplier_rep_name": supplier_rep_name,
         "po_date": po_date,
@@ -676,7 +712,14 @@ def send_purchase_order_email(
         # Keep the canonical professional HTML when the textarea was not edited.
         # If the User edits the plain-text body, convert it into real paragraph /
         # line-break markup instead of relying on CSS white-space rendering.
-        body_html = str(content["html"]) if body_text == canonical_text else _email_text_to_html(body_text)
+        body_html = (str(content["html"]) if body_text == canonical_text
+                     else _email_text_to_html(body_text) +
+                     '<p style="font-family:Arial,sans-serif"><strong>Items in this Purchase Order</strong></p>' +
+                     str(content["items_html"]))
+        # Plain-text fallback also has the complete effective item quantities.
+        # The editable message is preserved; the canonical table cannot be
+        # accidentally omitted from the outgoing supplier order.
+        body_text += "\n\nItems in this Purchase Order:\n" + str(content["items_text"])
 
         pdf = None
         if include_official_pdf:

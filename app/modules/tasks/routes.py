@@ -10,8 +10,9 @@ from sqlalchemy.orm import aliased, joinedload, lazyload
 
 from app.core.models import SalesProfile, User
 from app.core.pagination import paginate
+from app.core.workflow_actionability import ACTION_REQUIRED, action_first_order, action_required_predicate
 from app.extensions import db
-from app.modules.tasks.models import Task, TaskMessage, TASK_CANCELLED, TASK_CLOSED, TASK_PRIORITIES, TASK_RESOLVED, TASK_STATUSES
+from app.modules.tasks.models import Task, TaskMessage, TASK_ACTION_REQUIRED_STATUSES, TASK_PRIORITIES, TASK_STATUSES
 from app.modules.tasks.services import (
     TaskValidationError, add_task_message, can_access_task, can_reassign_task, can_team_view,
     change_task_status, create_task, reassign_task,
@@ -72,7 +73,9 @@ def list_tasks():
     if q:
         pattern = f"%{q}%"
         stmt = stmt.where(or_(Task.task_ref.ilike(pattern), Task.title.ilike(pattern), Task.description.ilike(pattern)))
-    if status in TASK_STATUSES:
+    if status == ACTION_REQUIRED:
+        stmt = stmt.where(action_required_predicate("tasks", Task.status))
+    elif status in TASK_STATUSES:
         stmt = stmt.where(Task.status == status)
     else:
         status = ""
@@ -92,18 +95,7 @@ def list_tasks():
         stmt = stmt.join(creator_user, creator_user.id == Task.created_by_user_id).where(
             or_(creator_user.username.ilike(pattern), creator_user.email.ilike(pattern))
         )
-    if status:
-        # A single-status filter needs only chronological ordering.
-        stmt = stmt.order_by(Task.created_at.desc(), Task.id.desc())
-    else:
-        # Mixed/default lists keep active/non-completed work first.  In the current
-        # canonical Task model RESOLVED and CLOSED are the completed states;
-        # ordering happens in PostgreSQL before pagination.
-        completed_group = case(
-            (Task.status.in_((TASK_RESOLVED, TASK_CLOSED)), 1),
-            else_=0,
-        )
-        stmt = stmt.order_by(completed_group.asc(), Task.created_at.desc(), Task.id.desc())
+    stmt = stmt.order_by(*action_first_order("tasks", Task.status, Task.created_at, Task.id))
     page_obj = paginate(stmt, page=max(1, request.args.get("page", 1, type=int) or 1), per_page=10)
     return render_template(
         "tasks/list.html", task_page=page_obj, tab=tab, q=q, status=status, priority=priority,

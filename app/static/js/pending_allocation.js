@@ -1,7 +1,7 @@
 (() => {
   const page = document.getElementById('pendingLineAllocationPage');
   if (!page || !window.erpPhase4) return;
-  const { fetchJson, debounce, escapeHtml } = window.erpPhase4;
+  const { fetchJson, escapeHtml } = window.erpPhase4;
   const goodQty = Number(page.dataset.goodQty || 0);
   const batchBox = document.getElementById('pendingBatchRows');
   const addBatch = document.getElementById('pendingAddBatch');
@@ -14,6 +14,13 @@
   const warehouseFilter = document.getElementById('pendingWarehouseFilter');
   const placementMode = page.dataset.placementMode === '1';
   const placementWarehouseId = page.dataset.placementWarehouseId || '';
+  // Stable within this page submission, including safe network retries.
+  const placementToken = (window.crypto?.randomUUID?.() || (() => {
+    const bytes = new Uint8Array(16); window.crypto.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 15) | 64; bytes[8] = (bytes[8] & 63) | 128;
+    const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
+  })());
   const money = v => Number(v || 0).toLocaleString('en-US');
   const intValue = value => /^\d+$/.test(String(value ?? '').trim()) ? Number(value) : NaN;
 
@@ -22,13 +29,12 @@
   function locationRow(card) {
     const row = document.createElement('div');
     row.className = 'pending-location-row';
-    row.innerHTML = `<div class="remote-field"><input class="pending-location-id" type="hidden"><input class="pending-location-search" type="search" autocomplete="off" placeholder="Search Location"><div class="lookup-results pending-location-results" hidden></div></div><input class="pending-location-qty" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" data-no-wheel="1" placeholder="Qty"><button class="btn btn-icon-danger pending-remove-location" type="button" aria-label="Remove location">×</button>`;
+    row.innerHTML = `<div class="remote-field"><input class="pending-location-id" type="hidden"><input class="pending-location-search" type="search" autocomplete="off" placeholder="Search Location"><button class="btn btn-secondary pending-location-find" type="button">Search</button><div class="lookup-results pending-location-results" hidden></div></div><input class="pending-location-qty" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" data-no-wheel="1" placeholder="Qty"><button class="btn btn-icon-danger pending-remove-location" type="button" aria-label="Remove location">×</button>`;
     card.querySelector('.pending-location-rows').append(row);
     const search = row.querySelector('.pending-location-search');
     const hidden = row.querySelector('.pending-location-id');
     const results = row.querySelector('.pending-location-results');
-    const lookup = debounce(async () => {
-      hidden.value = '';
+    const lookup = async () => {
       const q = search.value.trim();
       const freeOnly = Boolean(freeLocationsOnly?.checked);
       const warehouseId = warehouseFilter?.value || '';
@@ -50,9 +56,10 @@
         });
         results.hidden = !results.children.length;
       } catch { results.hidden = true; }
-    }, 400);
-    search.addEventListener('input', lookup);
-    search.addEventListener('focus', () => { if (freeLocationsOnly?.checked && !search.value.trim()) lookup(); });
+    };
+    search.addEventListener('input', () => { hidden.value=''; results.hidden=true; results.innerHTML=''; refresh(); });
+    search.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); lookup(); } });
+    row.querySelector('.pending-location-find').addEventListener('click', lookup);
     row.querySelector('.pending-location-qty').addEventListener('input', refresh);
     row.querySelector('.pending-remove-location').addEventListener('click', () => { row.remove(); refresh(); });
     return row;
@@ -83,7 +90,8 @@
   }
   function refresh() {
     const cards = [...batchBox.querySelectorAll('.pending-batch-card')];
-    const batchTotal = cards.reduce((sum, card) => sum + batchQty(card), 0);
+    const batchTotal = placementMode ? cards.reduce((sum, card) => sum + locationTotal(card), 0)
+      : cards.reduce((sum, card) => sum + batchQty(card), 0);
     const remaining = goodQty - batchTotal;
     totalEl.textContent = money(batchTotal); remainingEl.textContent = money(remaining);
     remainingCard.classList.toggle('quantity-negative', remaining < 0);
@@ -96,7 +104,9 @@
     });
   }
   function payload() {
-    return [...batchBox.querySelectorAll('.pending-batch-card')].filter(card => card.dataset.allocated !== '1').map(card => {
+    return [...batchBox.querySelectorAll('.pending-batch-card')].filter(card =>
+      !placementMode || (card.dataset.allocated !== '1' && locationTotal(card) > 0)
+    ).map(card => {
       const allocations = [...card.querySelectorAll('.pending-location-row')].map(row => ({
         location_id: row.querySelector('.pending-location-id').value,
         quantity: row.querySelector('.pending-location-qty').value,
@@ -115,9 +125,18 @@
     if (!warehouseFilter?.value) return 'Select a Warehouse.';
     const cards = [...batchBox.querySelectorAll('.pending-batch-card')];
     if (!cards.length) return 'Add at least one Batch.';
-    const batchTotal = cards.reduce((sum, card) => sum + batchQty(card), 0);
-    if (batchTotal !== goodQty) return `Batch total must equal Good Qty ${money(goodQty)}. Remaining is ${money(goodQty - batchTotal)}.`;
+    const batchTotal = placementMode ? cards.reduce((sum, card) => sum + locationTotal(card), 0)
+      : cards.reduce((sum, card) => sum + batchQty(card), 0);
+    if (placementMode && (batchTotal <= 0 || batchTotal > goodQty)) return `Place a positive quantity not exceeding ${money(goodQty)} available units.`;
+    if (!placementMode && batchTotal !== goodQty) return `Batch total must equal Good Qty ${money(goodQty)}. Remaining is ${money(goodQty - batchTotal)}.`;
     for (const [index, card] of cards.entries()) {
+      if (placementMode && (card.dataset.allocated === '1' || locationTotal(card) === 0)) {
+        const incomplete = [...card.querySelectorAll('.pending-location-row')].some(row =>
+          row.querySelector('.pending-location-id')?.value || row.querySelector('.pending-location-search')?.value.trim() ||
+          row.querySelector('.pending-location-qty')?.value.trim());
+        if (incomplete) return `Batch ${index + 1}: finish or clear the incomplete Location row.`;
+        continue;
+      }
       const qty = batchQty(card);
       if (qty <= 0) return `Batch ${index + 1}: enter a valid positive Batch Qty.`;
       if (card.dataset.fixed !== '1') {
@@ -127,7 +146,7 @@
         if (!code || !mfg || !exp) return `Batch ${index + 1}: Batch Number, MFG and EXP are required.`;
         if (exp <= mfg) return `Batch ${index + 1}: EXP must be later than MFG.`;
       }
-      if (card.dataset.allocated === '1') continue;
+      if (card.dataset.allocated === '1' || (placementMode && locationTotal(card) === 0)) continue;
       const rows = [...card.querySelectorAll('.pending-location-row')];
       if (!rows.length) return `Batch ${index + 1}: add at least one Location.`;
       const ids = [];
@@ -139,7 +158,7 @@
       }
       if (new Set(ids).size !== ids.length) return `Batch ${index + 1}: the same Location cannot be selected twice.`;
       const locTotal = locationTotal(card);
-      if (locTotal !== qty) return `Batch ${index + 1}: Location total must equal Batch Qty ${money(qty)}. Remaining is ${money(qty - locTotal)}.`;
+      if (placementMode ? locTotal > qty : locTotal !== qty) return `Batch ${index + 1}: Location total ${money(locTotal)} exceeds or does not match allowed Batch Qty ${money(qty)}.`;
     }
     return '';
   }
@@ -169,11 +188,14 @@
   confirm?.addEventListener('click', async () => {
     showError(''); const problem = validate(); if (problem) { showError(problem); return; }
     confirm.disabled = true;
+    confirm.setAttribute('aria-busy', 'true');
+    const originalLabel = confirm.textContent;
+    confirm.textContent = 'Allocating…';
     try {
-      const data = await fetchJson(page.dataset.submitUrl, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ warehouse_id: warehouseFilter?.value || '', batches: payload(), free_locations_only: Boolean(freeLocationsOnly?.checked) }) });
+      const data = await fetchJson(page.dataset.submitUrl, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ warehouse_id: warehouseFilter?.value || '', batches: payload(), placement_token: placementToken, free_locations_only: Boolean(freeLocationsOnly?.checked) }) });
       window.erpPhase4.toast(data.message || 'Allocation completed.');
       window.location.href = data.redirect_url || '/inventory/pending-allocation';
-    } catch (err) { showError(err.message || 'Unable to complete allocation.'); confirm.disabled = false; }
+    } catch (err) { showError(err.message || 'Unable to complete allocation.'); confirm.disabled = false; confirm.removeAttribute('aria-busy'); confirm.textContent = originalLabel; }
   });
   refresh();
 })();

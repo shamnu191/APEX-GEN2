@@ -703,12 +703,7 @@
       selectedStatus.className = `warehouse-phase-pill is-${kind}`;
     };
 
-    const stockCommitmentText = row => {
-      const allocated = Number(row?.booking_allocated_qty || 0);
-      const onHold = Number(row?.on_hold_qty || 0);
-      if (!allocated && !onHold) return '';
-      return `Stock cannot be relocated while it has active commitments. Allocated: ${qty(allocated)} pcs · On Hold: ${qty(onHold)} pcs.`;
-    };
+    const stockCommitmentText = () => ''; // Physical relocation retains active reservation links.
 
     const refreshStockRowSelectionStyles = () => {
       stockRows?.querySelectorAll('tr[data-inventory-allocation-id]').forEach(tr => {

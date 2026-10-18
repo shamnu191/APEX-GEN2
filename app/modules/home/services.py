@@ -8,6 +8,7 @@ from sqlalchemy import distinct, func, select
 
 from app.core.models import AuditEvent, User
 from app.core.navigation import authorized_navigation
+from app.core.workflow_actionability import action_required_predicate
 from app.core.security import module_permissions
 from app.core.timezone import business_now, business_today
 from app.extensions import db
@@ -52,10 +53,10 @@ from app.modules.shipments.models import (
     Shipment,
     WarehouseReceipt,
 )
-from app.modules.tasks.models import TASK_IN_PROGRESS, TASK_OPEN, Task
+from app.modules.tasks.models import TASK_ACTION_REQUIRED_STATUSES, Task
 
 
-OPEN_TASK_STATUSES = (TASK_OPEN, TASK_IN_PROGRESS)
+OPEN_TASK_STATUSES = TASK_ACTION_REQUIRED_STATUSES
 _METRIC_ICON_BY_KEY = {
     "open_tasks":"tasks", "unread_notifications":"bell", "overdue_tasks":"warning", "action_notifications":"warning",
     "active_users":"users", "active_orders":"purchase-order", "admin_in_transit":"shipment", "admin_cleared":"receiving",
@@ -167,8 +168,8 @@ def task_summary(user) -> tuple[dict, ...]:
     uid = int(user.id)
     rows = list(db.session.execute(
         select(Task)
-        .where(Task.assigned_to_user_id == uid, Task.status.in_(OPEN_TASK_STATUSES))
-        .order_by(Task.due_date.asc().nullslast(), Task.updated_at.desc(), Task.id.desc())
+        .where(Task.assigned_to_user_id == uid, action_required_predicate("tasks", Task.status))
+        .order_by(Task.created_at.desc(), Task.id.desc())
         .limit(6)
     ).scalars())
     return tuple({
@@ -269,9 +270,9 @@ def _task_notification_metrics(user) -> list[dict]:
     today = business_today()
     task_counts = db.session.execute(
         select(
-            func.count(Task.id).filter(Task.status.in_(OPEN_TASK_STATUSES)).label("open_count"),
+            func.count(Task.id).filter(action_required_predicate("tasks", Task.status)).label("open_count"),
             func.count(Task.id).filter(
-                Task.status.in_(OPEN_TASK_STATUSES), Task.due_date.is_not(None), Task.due_date < today
+                action_required_predicate("tasks", Task.status), Task.due_date.is_not(None), Task.due_date < today
             ).label("overdue_count"),
         ).where(Task.assigned_to_user_id == uid)
     ).one()
@@ -324,11 +325,7 @@ def _admin_metrics(user, perms: dict[str, bool]) -> list[dict]:
             ).label("warehouse_count"),
         )
     ).one()
-    pending_alloc = _scalar_count(
-        select(func.count(WarehouseReceipt.id)).where(
-            WarehouseReceipt.accepted_qty > 0, WarehouseReceipt.inventory_receipt_id.is_(None)
-        )
-    )
+    pending_alloc = _count_actual_pending_placement()
     pending_dr = _scalar_count(
         select(func.count(DeliveryRequest.id)).where(
             DeliveryRequest.status.in_((DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE))
@@ -412,7 +409,7 @@ def _warehouse_metrics(perms: dict[str, bool]) -> list[dict]:
             _metric("ready_receipt", "Ready for Receipt", int(shipment_counts.ready_count or 0), icon="▣", tone="warning", endpoint="warehouse_receipts.list_receipts", caption="Arrived at warehouse"),
         ))
     if perms.get("pending_allocation"):
-        pending = _scalar_count(select(func.count(WarehouseReceipt.id)).where(WarehouseReceipt.accepted_qty > 0, WarehouseReceipt.inventory_receipt_id.is_(None)))
+        pending = _count_actual_pending_placement()
         rows.append(_metric("warehouse_pending_allocation", "Pending Allocation", pending, icon="⌛", tone="warning", endpoint="inventory.pending_allocation", caption="Good stock awaiting location"))
     if perms.get("warehouse_delivery_requests"):
         pending_dr = _scalar_count(select(func.count(DeliveryRequest.id)).where(DeliveryRequest.status.in_((DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE))))
@@ -586,9 +583,9 @@ def _home_task_counts(user) -> tuple[int, int]:
     today = business_today()
     row = db.session.execute(
         select(
-            func.count(Task.id).filter(Task.status.in_(OPEN_TASK_STATUSES)).label("active_count"),
+            func.count(Task.id).filter(action_required_predicate("tasks", Task.status)).label("active_count"),
             func.count(Task.id).filter(
-                Task.status.in_(OPEN_TASK_STATUSES), Task.due_date.is_not(None), Task.due_date < today
+                action_required_predicate("tasks", Task.status), Task.due_date.is_not(None), Task.due_date < today
             ).label("overdue_count"),
         ).where(Task.assigned_to_user_id == int(user.id))
     ).one()
@@ -699,6 +696,11 @@ def _operations_home_metrics(user, perms: dict[str, bool]) -> list[dict]:
     return cards
 
 
+def _count_actual_pending_placement() -> int:
+    from app.modules.inventory.queries import pending_allocation_line_count
+    return pending_allocation_line_count()
+
+
 def _warehouse_home_metrics(perms: dict[str, bool]) -> list[dict]:
     cards: list[dict] = []
     if perms.get("warehouse_receipt"):
@@ -711,9 +713,7 @@ def _warehouse_home_metrics(perms: dict[str, bool]) -> list[dict]:
         cards.append(_home_metric("wh_ready", "Ready for Receiving", shipment_row.ready, icon="receiving", tone="warning",
                                   endpoint="warehouse_receipts.list_receipts", caption="Arrived at warehouse"))
     if perms.get("pending_allocation"):
-        pending = _scalar_count(select(func.count(WarehouseReceipt.id)).where(
-            WarehouseReceipt.accepted_qty > 0, WarehouseReceipt.inventory_receipt_id.is_(None)
-        ))
+        pending = _count_actual_pending_placement()
         cards.append(_home_metric("wh_alloc", "Pending Allocation", pending, icon="allocation", tone="warning",
                                   endpoint="inventory.pending_allocation", caption="Good stock awaiting location"))
     if perms.get("warehouse_delivery_requests"):
@@ -775,9 +775,7 @@ def _admin_home_metrics(perms: dict[str, bool]) -> list[dict]:
         cards.append(_home_metric("admin_ship", "Active Shipments", count, icon="shipment", tone="indigo",
                                   endpoint="shipments.upcoming_shipments", caption="Across active logistics"))
     if perms.get("pending_allocation"):
-        count = _scalar_count(select(func.count(WarehouseReceipt.id)).where(
-            WarehouseReceipt.accepted_qty > 0, WarehouseReceipt.inventory_receipt_id.is_(None)
-        ))
+        count = _count_actual_pending_placement()
         cards.append(_home_metric("admin_alloc", "Pending Allocation", count, icon="allocation", tone="warning",
                                   endpoint="inventory.pending_allocation", caption="Warehouse stock awaiting placement"))
     if perms.get("invoices"):
@@ -830,8 +828,68 @@ def smart_home_metrics(user, perms: dict[str, bool], identity: DashboardIdentity
 
 
 def smart_home_attention(user, perms: dict[str, bool]) -> tuple[dict, ...]:
+    """Permission- and scope-safe actionable workflow counts, not literal Pending.
+
+    These are aggregated canonical records; no materialized cross-module work
+    ledger, and no loading business rows just to classify them in Python.
+    """
     today = business_today()
     rows: list[dict] = []
+
+    # Task actionability follows the same registry as the Tasks workspace.
+    count = _scalar_count(select(func.count(Task.id)).where(
+        Task.assigned_to_user_id == int(user.id),
+        action_required_predicate("tasks", Task.status),
+    ))
+    if count:
+        rows.append({"label": "Open tasks", "count": count,
+                     "detail": "Assigned tasks still require a workflow step.",
+                     "tone": "warning", "icon": "tasks", "endpoint": "tasks.list_tasks",
+                     "params": {"tab": "mine", "status": "ACTION_REQUIRED"}})
+
+    if perms.get("procurement_purchase_orders") or perms.get("procurement_my_orders"):
+        po_stmt = select(func.count(PurchaseOrder.id)).where(
+            action_required_predicate("purchase_orders", PurchaseOrder.status)
+        )
+        if not perms.get("procurement_purchase_orders"):
+            from app.modules.delivery_requests.access import order_request_owner_ids
+            po_stmt = po_stmt.where(PurchaseOrder.requester_id.in_(order_request_owner_ids(user)))
+        count = _scalar_count(po_stmt)
+        if count:
+            endpoint = ("procurement.purchase_orders" if perms.get("procurement_purchase_orders")
+                        else "procurement.my_orders")
+            rows.append({"label": "Unfinished purchase orders", "count": count,
+                         "detail": "Includes drafts, supplier responses and active order stages.",
+                         "tone": "warning", "icon": "purchase-order", "endpoint": endpoint,
+                         "params": {"status": "ACTION_REQUIRED"}})
+
+    if perms.get("procurement_upcoming_shipments"):
+        count = _scalar_count(select(func.count(Shipment.id)).where(
+            Shipment.is_active.is_(True), action_required_predicate("shipments", Shipment.status)
+        ))
+        if count:
+            rows.append({"label": "Unfinished shipments", "count": count,
+                         "detail": "Dispatched, in transit, arrival and clearance stages.",
+                         "tone": "info", "icon": "shipment", "endpoint": "shipments.upcoming_shipments",
+                         "params": {"status": "ACTION_REQUIRED"}})
+
+    if perms.get("warehouse_receipt"):
+        # Once a Shipment is fully received, any *placement* work is tracked by
+        # the separate Pending Allocation queue below. Counting unfinished
+        # physical receiving here avoids aggregating all historical receipts
+        # on every Home request and does not double-count pending placement.
+        from app.modules.shipments.models import SHIPMENT_CLEARED_PORT, SHIPMENT_ARRIVED_WAREHOUSE
+        count = _scalar_count(select(func.count(Shipment.id)).where(
+            Shipment.is_active.is_(True),
+            Shipment.status.in_((SHIPMENT_CLEARED_PORT, SHIPMENT_ARRIVED_WAREHOUSE)),
+            action_required_predicate("shipments", Shipment.status),
+        ))
+        if count:
+            rows.append({"label": "Shipments awaiting receiving", "count": count,
+                         "detail": "Warehouse arrival or physical receipt remains unfinished.",
+                         "tone": "warning", "icon": "receiving", "endpoint": "warehouse_receipts.list_receipts",
+                         "params": {"status": "ACTION_REQUIRED"}})
+
     if perms.get("procurement_upcoming_shipments") or perms.get("warehouse_receipt"):
         overdue_shipments = _scalar_count(select(func.count(Shipment.id)).where(
             Shipment.is_active.is_(True), Shipment.status == SHIPMENT_IN_TRANSIT,
@@ -865,9 +923,7 @@ def smart_home_attention(user, perms: dict[str, bool]) -> tuple[dict, ...]:
             rows.append({"label": "Invoices missing ASN", "count": count, "detail": "Active invoices need ASN follow-up.", "tone": "warning", "icon": "invoice", "endpoint": "invoices.list_invoices", "params": {"asn": ""}})
 
     if perms.get("pending_allocation"):
-        count = _scalar_count(select(func.count(WarehouseReceipt.id)).where(
-            WarehouseReceipt.accepted_qty > 0, WarehouseReceipt.inventory_receipt_id.is_(None)
-        ))
+        count = _count_actual_pending_placement()
         if count:
             rows.append({"label": "Pending allocations", "count": count, "detail": "Good stock is awaiting a warehouse location.", "tone": "warning", "icon": "allocation", "endpoint": "inventory.pending_allocation", "params": {}})
 
@@ -895,10 +951,10 @@ def smart_home_attention(user, perms: dict[str, bool]) -> tuple[dict, ...]:
 
     if perms.get("warehouse_delivery_requests"):
         count = _scalar_count(select(func.count(DeliveryRequest.id)).where(
-            DeliveryRequest.status.in_((DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE))
+            action_required_predicate("delivery_requests", DeliveryRequest.status)
         ))
         if count:
-            rows.append({"label": "Delivery requests awaiting action", "count": count, "detail": "Warehouse response is pending.", "tone": "info", "icon": "delivery", "endpoint": "delivery_requests.list_requests", "params": {}})
+            rows.append({"label": "Delivery requests awaiting action", "count": count, "detail": "Requests still progressing through warehouse workflow.", "tone": "info", "icon": "delivery", "endpoint": "delivery_requests.list_requests", "params": {"status": "ACTION_REQUIRED"}})
     elif perms.get("operations_delivery_request"):
         predicate = operations_line_scope_predicate(user)
         stmt = (
@@ -906,7 +962,7 @@ def smart_home_attention(user, perms: dict[str, bool]) -> tuple[dict, ...]:
             .join(DeliveryRequestLine, DeliveryRequestLine.delivery_request_id == DeliveryRequest.id)
             .join(OperationsOrderLine, OperationsOrderLine.id == DeliveryRequestLine.operations_entry_id)
             .where(
-                DeliveryRequest.status.in_((DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_AWAITING_RESPONSE)),
+                action_required_predicate("delivery_requests", DeliveryRequest.status),
                 OperationsOrderLine.is_active.is_(True),
             )
         )
@@ -914,9 +970,9 @@ def smart_home_attention(user, perms: dict[str, bool]) -> tuple[dict, ...]:
             stmt = stmt.where(predicate)
         count = _scalar_count(stmt)
         if count:
-            rows.append({"label": "Delivery requests awaiting action", "count": count, "detail": "Authorized requests remain open.", "tone": "info", "icon": "delivery", "endpoint": "delivery_requests.operations_requests", "params": {}})
+            rows.append({"label": "Delivery requests awaiting action", "count": count, "detail": "Authorized requests still awaiting workflow completion.", "tone": "info", "icon": "delivery", "endpoint": "delivery_requests.operations_requests", "params": {"status": "ACTION_REQUIRED"}})
 
-    return tuple(rows[:5])
+    return tuple(rows[:12])
 
 
 def _month_starts(months: int):

@@ -7,16 +7,26 @@
     <button class="icon-button sidebar-toggle" id="sidebarToggle" type="button" aria-label="Collapse sidebar" aria-expanded="true" title="Collapse sidebar">‹</button>
   </div>
   <nav class="nav-list" aria-label="Primary navigation">
+    <a class="nav-item nav-main{% if request.endpoint == 'home.dashboard' %} active{% endif %}" href="{{ url_for('home.dashboard') }}" title="Home" data-tooltip="Home"><span class="nav-icon">{{ nav_icon('home') }}</span><span class="nav-label">Home</span></a>
     {% for section in sidebar_navigation_sections %}
-      <div class="nav-section-label"><span class="nav-icon">{{ nav_icon(section.icon) }}</span><span class="nav-label">{{ section.name }}</span></div>
       {% for module in section.modules %}
-        {% for link in module.links %}
-          <a class="nav-item {{ link.css_class }}{% if link.active %} active{% endif %}"
-             href="{{ url_for(link.endpoint) }}{% if link.fragment %}#{{ link.fragment }}{% endif %}"
-             data-tooltip="{{ link.label }}" title="{{ link.label }}">
-            <span class="nav-icon">{{ nav_icon(link.icon) }}</span><span class="nav-label">{{ link.label }}</span>
-          </a>
-        {% endfor %}
+        <div class="apex-sidebar-module{% if module.active %} is-active{% endif %}">
+          <div class="apex-sidebar-module-row">
+            <a class="nav-item nav-main{% if module.active %} active{% endif %}" href="{{ url_for('auth.module_hub', module_key=module.key) }}" title="{{ module.name }}" data-tooltip="{{ module.name }}"{% if module.active %} aria-current="page"{% endif %}>
+              <span class="nav-icon">{{ nav_icon(module.icon) }}</span><span class="nav-label">{{ module.name }}</span>
+            </a>
+            {% if current_user.sidebar_structure_mode == 'EXPANDABLE' %}
+            <button type="button" class="apex-sidebar-expander" aria-label="Toggle {{ module.name }} pages" aria-controls="sidebar-children-{{ module.key }}" aria-expanded="{{ 'true' if module.active else 'false' }}" data-sidebar-expander><span aria-hidden="true">⌄</span></button>
+            {% endif %}
+          </div>
+          {% if current_user.sidebar_structure_mode == 'EXPANDABLE' %}
+          <div class="apex-sidebar-children" id="sidebar-children-{{ module.key }}" {% if not module.active %}hidden{% endif %}>
+            {% for link in module.links %}
+            <a class="apex-sidebar-child{% if link.active %} active{% endif %}" href="{{ url_for(link.endpoint) }}{% if link.fragment %}#{{ link.fragment }}{% endif %}" title="{{ link.label }}" {% if link.active %}aria-current="page"{% endif %}>{{ nav_icon(link.icon) }} <span>{{ link.label }}</span></a>
+            {% endfor %}
+          </div>
+          {% endif %}
+        </div>
       {% endfor %}
     {% endfor %}
   </nav>

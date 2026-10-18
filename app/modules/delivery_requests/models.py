@@ -86,6 +86,11 @@ class DeliveryRequest(db.Model):
         UniqueConstraint("request_ref", name="uq_delivery_requests_ref"),
         CheckConstraint("request_type IN ('PO_DELIVERY','PRIVATE','CELIAC')", name="ck_delivery_requests_request_type"),
         CheckConstraint(
+            "(request_type = 'PRIVATE' AND request_mode IS NULL) OR "
+            "(request_type <> 'PRIVATE' AND request_mode IN ('ORIGINAL_ONLY','REPLACEMENT_ALLOWED'))",
+            name="ck_delivery_requests_request_mode",
+        ),
+        CheckConstraint(
             "request_type <> 'PRIVATE' OR (source_order_id IS NULL AND operations_order_id IS NULL)",
             name="ck_delivery_requests_private_no_order_root",
         ),
@@ -113,8 +118,8 @@ class DeliveryRequest(db.Model):
     request_type: Mapped[str] = mapped_column(
         String(24), nullable=False, default=REQUEST_TYPE_PO_DELIVERY, server_default=REQUEST_TYPE_PO_DELIVERY
     )
-    request_mode: Mapped[str] = mapped_column(
-        String(32), nullable=False, default=REQUEST_MODE_ORIGINAL_ONLY, server_default=REQUEST_MODE_ORIGINAL_ONLY
+    request_mode: Mapped[str | None] = mapped_column(
+        String(32), nullable=True, default=None
     )
     remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
     cancelled_by_user_id: Mapped[int | None] = mapped_column(
@@ -149,6 +154,8 @@ class DeliveryRequest(db.Model):
 
     @property
     def request_mode_label(self) -> str:
+        if self.is_private and self.request_mode is None:
+            return "—"
         return REQUEST_MODE_LABELS.get(self.request_mode, str(self.request_mode or "").replace("_", " ").title())
 
     @property

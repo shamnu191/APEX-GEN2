@@ -2,10 +2,10 @@
 {% block title %}Prepare Stock Response · {{ delivery_request.request_ref }} · {{ app_name }}{% endblock %}
 {% block content %}
 <section class="hero-strip phase4-hero delivery-offer-hero">
-  <div><span class="phase-tag">WAREHOUSE · DELIVERY REQUESTS</span><div><h2>Prepare Stock Response</h2><p>Complete each requested PO Line using the same Item → Batch → Location/Qty stock workflow used by Transfer Out.</p></div></div>
+  <div><span class="phase-tag">WAREHOUSE · DELIVERY REQUESTS</span><div><h2>Prepare Stock Response</h2><p>Complete each requested Item line using the same Item → Batch → Location/Qty stock workflow used by Transfer Out.</p></div></div>
 </section>
 
-<section class="panel delivery-offer-page delivery-offer-three-card-page" id="deliveryOfferPage" data-request-id="{{ delivery_request.id }}" data-request-mode="{{ delivery_request.request_mode }}">
+<section class="panel delivery-offer-page delivery-offer-three-card-page" id="deliveryOfferPage" data-request-id="{{ delivery_request.id }}" data-request-mode="{{ delivery_request.request_mode or '' }}" data-request-type="{{ delivery_request.request_type }}">
   <div class="panel-head delivery-request-page-head">
     <div><a class="btn btn-ghost" href="{{ url_for('delivery_requests.request_details', request_id=delivery_request.id) }}">← Back</a></div>
     <div><p class="eyebrow">Warehouse Response</p><h2 class="mono">{{ delivery_request.request_ref }}</h2><span class="status-badge request-main-status-badge {{ delivery_request.status|delivery_status_class }}">{{ delivery_request.status_label }}</span><p>Complete requested Lines one by one. Draft stock selections remain on this page until the final response is submitted.</p></div>
@@ -16,7 +16,7 @@
     <div class="system-detail"><span>Request Type</span><strong>{{ delivery_request.request_type_label }}</strong></div>
     <div class="system-detail"><span>PO(s)</span><strong class="mono">{{ delivery_request.order_reference }}</strong></div>
     <div class="system-detail"><span>Requester</span><strong>{{ delivery_request.requested_by.username }}</strong></div>
-    <div class="system-detail"><span>Request Mode</span><strong>{{ delivery_request.request_mode_label }}</strong></div>
+    {% if not delivery_request.is_private %}<div class="system-detail"><span>Request Mode</span><strong>{{ delivery_request.request_mode_label }}</strong></div>{% endif %}
     <div class="system-detail"><span>Status</span><span class="status-badge {{ delivery_request.status|delivery_status_class }}">{{ delivery_request.status_label }}</span></div>
     <div class="system-detail"><span>Requested Date</span><strong>{{ delivery_request.created_at|business_date }}</strong></div>
   </div>
@@ -28,7 +28,7 @@
 
   <div class="delivery-offer-line-progress" aria-live="polite">
     <strong id="deliveryOfferLineProgress">LINE 1 OF {{ delivery_request.lines|length }}</strong>
-    <small>Finish the active Line, then continue to the next requested PO Line.</small>
+    <small>Finish the active Line, then continue to the next requested Item line.</small>
   </div>
 
   <div class="modal-error delivery-offer-page-error" id="deliveryOfferError" hidden></div>
@@ -60,7 +60,7 @@
              data-item-code="{{ line.item.item_code|e }}"
              data-item-nupco="{{ (line.item.nupco_code or '')|e }}">
           <div class="delivery-offer-requested-copy">
-            <span>{{ ('ORIGINAL REQUESTED ITEM' if delivery_request.is_private else 'ORIGINAL PO ITEM') if delivery_request.request_mode == 'REPLACEMENT_ALLOWED' else 'REQUESTED ITEM' }}</span>
+            <span>{{ 'REQUESTED ITEM' if delivery_request.is_private else ('ORIGINAL PO ITEM' if delivery_request.request_mode == 'REPLACEMENT_ALLOWED' else 'REQUESTED ITEM') }}</span>
             <strong>{{ line.item.item_name }}</strong>
             <small>{{ line.item.item_code }}{% if line.item.nupco_code %} · NUPCO {{ line.item.nupco_code }}{% endif %}</small>
           </div>
@@ -69,8 +69,10 @@
             <div><span>Requested Qty</span><strong>{{ '{:,}'.format(line.requested_qty) }}</strong></div>
             <div><span>{{ 'Requested Qty Available' if delivery_request.is_private else 'Current Remaining' }}</span><strong>{{ '{:,}'.format(current_remaining) }}</strong></div>
           </div>
-          {% if delivery_request.request_mode == 'REPLACEMENT_ALLOWED' %}
-          <label class="form-field delivery-offer-cover-qty"><span>{{ 'Requested Qty to Fulfil *' if delivery_request.is_private else 'PO Qty to Satisfy *' }}</span><input type="number" min="1" max="{{ [line.requested_qty, current_remaining]|min }}" step="1" inputmode="numeric" data-offer-original-qty value="{{ [line.requested_qty, current_remaining]|min }}"></label>
+          {% if delivery_request.is_private %}
+          <input type="hidden" data-offer-original-qty value="0">
+          {% elif delivery_request.request_mode == 'REPLACEMENT_ALLOWED' %}
+          <label class="form-field delivery-offer-cover-qty"><span>PO Qty to Satisfy *</span><input type="number" min="1" max="{{ [line.requested_qty, current_remaining]|min }}" step="1" inputmode="numeric" data-offer-original-qty value="{{ [line.requested_qty, current_remaining]|min }}"></label>
           {% else %}
           <input type="hidden" data-offer-original-qty value="0">
           {% endif %}
@@ -117,8 +119,9 @@ window.DELIVERY_OFFER_CONFIG={{ {
   'sendUrl': url_for('delivery_requests.send_offer', request_id=delivery_request.id),
   'detailsUrl': url_for('delivery_requests.request_details', request_id=delivery_request.id),
   'requestMode': delivery_request.request_mode,
+  'requestType': delivery_request.request_type,
   'itemTypes': item_type_options|default([])
 }|tojson }};
 </script>
-<script src="{{ url_for('static', filename='js/delivery_request_offer.js') }}?v=20260929-transfer-search-v3" defer></script>
+<script src="{{ url_for('static', filename='js/delivery_request_offer.js') }}?v=20261015-private-cash-multi-v1" defer></script>
 {% endblock %}

@@ -358,6 +358,172 @@ def _inventory_summary_conditions(
     return conditions
 
 
+def _inventory_summary_operations_qty_by_item_subquery(user, *, kind: str, name: str):
+    """Canonical, permission-scoped Operations commitment, grouped by Item.
+
+    Each source is first aggregated by Operations line by the same effective
+    Booking/Hold services used by Item Analysis/Order Tracking. Booked and Hold
+    never share an unaggregated join with Inventory locations or each other.
+    """
+    from app.modules.operations.models import OperationsOrderLine
+    from app.modules.operations.sales_scope import operations_line_scope_predicate
+    from app.modules.operations.tracking_quantities import (
+        active_booked_qty_subquery, active_on_hold_qty_subquery,
+    )
+
+    if kind == "booked":
+        effective = active_booked_qty_subquery(f"{name}_by_line")
+        field = effective.c.booked_qty
+        label = "booked_qty"
+    elif kind == "hold":
+        effective = active_on_hold_qty_subquery(f"{name}_by_line")
+        field = effective.c.on_hold_qty
+        label = "on_hold_qty"
+    else:
+        raise ValueError("Unknown Operations quantity kind")
+
+    stmt = (
+        select(
+            OperationsOrderLine.item_id.label("item_id"),
+            func.coalesce(func.sum(field), 0).label(label),
+        )
+        .select_from(OperationsOrderLine)
+        .join(effective, effective.c.operations_order_line_id == OperationsOrderLine.id)
+        .where(
+            OperationsOrderLine.is_active.is_(True),
+            OperationsOrderLine.item_id.is_not(None),
+        )
+    )
+    scope = operations_line_scope_predicate(user)
+    if scope is not None:
+        stmt = stmt.where(scope)
+    return stmt.group_by(OperationsOrderLine.item_id).subquery(name)
+
+
+
+
+def _inventory_summary_position_commitments(item_id: int, user):
+    """Two independent ACTIVE, permission-scoped aggregates per stock allocation ID.
+
+    These reflect physical reservations only when the Operations business Item
+    is the same Item as the reserved stock. Replacement allocations for other
+    physical Items cannot legitimately be booked against this Item-level
+    business quantity; such business quantities stay unassigned in this view.
+
+    Do not join raw Booking and Hold children together: doing so would multiply
+    both. The caller joins these independently grouped sources onto Inventory.
+    """
+    from app.modules.operations.models import (
+        OperationsOrderLine, OperationsBooking, OperationsBatchAllocation,
+        OperationsBatchAllocationLine,
+    )
+    from app.modules.operations.sales_scope import operations_line_scope_predicate
+    from app.modules.operations.tracking_quantities import ACTIVE_BOOKING_STATUS
+    from app.modules.delivery_requests.models import (
+        DeliveryRequestOffer, DeliveryRequestOfferLine,
+        DeliveryRequestOfferAllocationLine, DeliveryRequestLine,
+        OFFER_ACTIVE_ALLOCATION_STATUSES, OFFER_LINE_STOCK_PROPOSED,
+    )
+
+    item_id = int(item_id)
+    scope = operations_line_scope_predicate(user)
+    booked_stmt = (
+        select(
+            OperationsBatchAllocationLine.inventory_allocation_id.label("allocation_id"),
+            func.sum(OperationsBatchAllocationLine.allocated_qty).label("booked_qty"),
+        )
+        .select_from(OperationsBatchAllocationLine)
+        .join(OperationsBatchAllocation, OperationsBatchAllocation.id == OperationsBatchAllocationLine.allocation_id)
+        .join(OperationsBooking, OperationsBooking.id == OperationsBatchAllocation.operations_booking_id)
+        .join(OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id)
+        .join(InventoryReceipt, InventoryReceipt.id == OperationsBatchAllocationLine.inventory_receipt_id)
+        .join(InventoryReceiptLocation, InventoryReceiptLocation.id == OperationsBatchAllocationLine.inventory_allocation_id)
+        .where(
+            OperationsBatchAllocation.status == "ACTIVE",
+            OperationsBooking.status == ACTIVE_BOOKING_STATUS,
+            OperationsOrderLine.is_active.is_(True),
+            OperationsBatchAllocation.operations_entry_id == OperationsOrderLine.id,
+            OperationsBatchAllocation.item_id == InventoryReceipt.item_id,
+            OperationsBatchAllocationLine.inventory_receipt_id == InventoryReceipt.id,
+            InventoryReceiptLocation.receipt_id == InventoryReceipt.id,
+            InventoryReceiptLocation.location_id == OperationsBatchAllocationLine.location_id,
+            OperationsBooking.item_id == OperationsOrderLine.item_id,
+            OperationsOrderLine.item_id == InventoryReceipt.item_id,
+            InventoryReceipt.item_id == item_id,
+        )
+    )
+    if scope is not None:
+        booked_stmt = booked_stmt.where(scope)
+    booked = booked_stmt.group_by(OperationsBatchAllocationLine.inventory_allocation_id).subquery("summary_position_booked")
+
+    held_stmt = (
+        select(
+            DeliveryRequestOfferAllocationLine.inventory_allocation_id.label("allocation_id"),
+            func.sum(DeliveryRequestOfferAllocationLine.allocated_qty).label("on_hold_qty"),
+        )
+        .select_from(DeliveryRequestOfferAllocationLine)
+        .join(DeliveryRequestOfferLine, DeliveryRequestOfferLine.id == DeliveryRequestOfferAllocationLine.offer_line_id)
+        .join(DeliveryRequestOffer, DeliveryRequestOffer.id == DeliveryRequestOfferLine.offer_id)
+        .join(DeliveryRequestLine, DeliveryRequestLine.id == DeliveryRequestOfferLine.delivery_request_line_id)
+        .join(OperationsOrderLine, OperationsOrderLine.id == DeliveryRequestLine.operations_entry_id)
+        .join(InventoryReceipt, InventoryReceipt.id == DeliveryRequestOfferAllocationLine.inventory_receipt_id)
+        .join(InventoryReceiptLocation, InventoryReceiptLocation.id == DeliveryRequestOfferAllocationLine.inventory_allocation_id)
+        .where(
+            DeliveryRequestOffer.status.in_(tuple(OFFER_ACTIVE_ALLOCATION_STATUSES)),
+            DeliveryRequestOfferLine.disposition == OFFER_LINE_STOCK_PROPOSED,
+            OperationsOrderLine.is_active.is_(True),
+            OperationsOrderLine.item_id == InventoryReceipt.item_id,
+            InventoryReceiptLocation.receipt_id == InventoryReceipt.id,
+            InventoryReceiptLocation.location_id == DeliveryRequestOfferAllocationLine.location_id,
+            InventoryReceipt.item_id == item_id,
+        )
+    )
+    if scope is not None:
+        held_stmt = held_stmt.where(scope)
+    held = held_stmt.group_by(DeliveryRequestOfferAllocationLine.inventory_allocation_id).subquery("summary_position_held")
+    return booked, held
+
+
+def inventory_summary_position_commitment_totals_statement(item_id: int, user):
+    """Assigned source totals independent of the Inventory Summary stock filters.
+
+    Used to distinguish genuinely unassigned commitments from physical
+    reservations outside the currently selected Warehouse/Batch/etc. filters.
+    """
+    booked, held = _inventory_summary_position_commitments(item_id, user)
+    return select(
+        select(func.coalesce(func.sum(booked.c.booked_qty), 0)).scalar_subquery().label("booked_qty"),
+        select(func.coalesce(func.sum(held.c.on_hold_qty), 0)).scalar_subquery().label("on_hold_qty"),
+    )
+
+
+def inventory_summary_item_commitments_statement(item_id: int, user):
+    """Current authorized item-level Operations quantities for an expanded row.
+
+    Uses exactly the same grouped, effective Booking/Hold sources as the main
+    Inventory Summary statement, with independent item_id joins. No stock
+    location/batch joins and no fabricated batch-level commitment values.
+    Run only when the caller has Operations Order Tracking view permission.
+    """
+    booked = _inventory_summary_operations_qty_by_item_subquery(
+        user, kind="booked", name="inventory_summary_detail_booked_by_item"
+    )
+    held = _inventory_summary_operations_qty_by_item_subquery(
+        user, kind="hold", name="inventory_summary_detail_hold_by_item"
+    )
+    return (
+        select(
+            func.coalesce(booked.c.booked_qty, 0).label("booked_qty"),
+            func.coalesce(held.c.on_hold_qty, 0).label("on_hold_qty"),
+        )
+        .select_from(Item)
+        .outerjoin(booked, booked.c.item_id == Item.id)
+        .outerjoin(held, held.c.item_id == Item.id)
+        .where(Item.id == int(item_id))
+    )
+
+
+
 def inventory_summary_statement(
     search: str = "",
     *,
@@ -371,15 +537,24 @@ def inventory_summary_statement(
     expiry_operator: str = "",
     expiry_from=None,
     expiry_to=None,
+    booked_user=None,
+    include_booked: bool = True,
+    sort: str = "ITEM_NAME",
+    direction: str = "ASC",
 ):
-    """One current-stock row per canonical Item for Inventory Summary."""
+    """One Item per row, with independent Inventory, Booking and Hold totals.
+
+    Inventory Available remains the unchanged canonical balance. Operations
+    Booked/Hold are effective, independently aggregated at the Item level;
+    Warehouse/Batch/Location/Expiry only scope the Inventory positions.
+    """
     balances = inventory_location_balance_subquery("inventory_summary_balance")
     conditions = _inventory_summary_conditions(
         balances, search=search, warehouse_id=warehouse_id, supplier_id=supplier_id,
         item_type_id=item_type_id, batch=batch, sfda_status=sfda_status, flag_status=flag_status,
         location=location, expiry_operator=expiry_operator, expiry_from=expiry_from, expiry_to=expiry_to,
     )
-    return (
+    stock = (
         select(
             Item.id.label("item_id"),
             Item.item_code.label("item_code"),
@@ -399,20 +574,73 @@ def inventory_summary_statement(
         .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id)
         .where(*conditions)
         .group_by(Item.id, Item.item_code, Item.nupco_code, Item.item_name, Supplier.name, ItemType.name)
-        .order_by(Item.item_name.asc(), Item.item_code.asc(), Item.id.asc())
+        .subquery("inventory_summary_stock_by_item")
     )
+    # Deliberately do not show another user's Operations business data to users
+    # without that module permission; the caller passes include_booked=False.
+    if include_booked:
+        if booked_user is None:
+            raise ValueError("booked_user is required when including Operations Booked Qty")
+        booked = _inventory_summary_operations_qty_by_item_subquery(
+            booked_user, kind="booked", name="inventory_summary_booked_by_item"
+        )
+        held = _inventory_summary_operations_qty_by_item_subquery(
+            booked_user, kind="hold", name="inventory_summary_hold_by_item"
+        )
+        booked_qty = func.coalesce(booked.c.booked_qty, 0)
+        on_hold_qty = func.coalesce(held.c.on_hold_qty, 0)
+        stmt = (
+            select(*stock.c, booked_qty.label("booked_qty"), on_hold_qty.label("on_hold_qty"))
+            .select_from(stock)
+            .outerjoin(booked, booked.c.item_id == stock.c.item_id)
+            .outerjoin(held, held.c.item_id == stock.c.item_id)
+        )
+    else:
+        from sqlalchemy import literal
+        booked_qty = literal(0)
+        on_hold_qty = literal(0)
+        stmt = select(
+            *stock.c, booked_qty.label("booked_qty"), on_hold_qty.label("on_hold_qty")
+        ).select_from(stock)
+
+    sort_map = {
+        "ITEM_CODE": stock.c.item_code,
+        "ITEM_NAME": stock.c.item_name,
+        "TOTAL_QTY": stock.c.total_qty,
+        "AVAILABLE_QTY": stock.c.available_qty,
+        "BOOKED_QTY": booked_qty,
+        "ON_HOLD_QTY": on_hold_qty,
+    }
+    key = str(sort or "ITEM_NAME").upper()
+    order_expr = sort_map.get(key, stock.c.item_name)
+    order_fn = order_expr.desc if str(direction or "ASC").upper() == "DESC" else order_expr.asc
+    return stmt.order_by(order_fn(), stock.c.item_id.asc())
 
 
 def inventory_summary_detail_statement(
     item_id: int,
     search: str = "",
+    *,
+    booked_user=None,
+    include_booked: bool = False,
     **filters,
 ):
     """Current Batch/Location detail for one Item; loaded only on Expand."""
     balances = inventory_location_balance_subquery("inventory_summary_detail_balance")
     conditions = _inventory_summary_conditions(balances, search=search, **filters)
     conditions.append(Item.id == int(item_id))
-    return (
+    if include_booked:
+        if booked_user is None:
+            raise ValueError("booked_user is required for assigned Booked/Hold stock positions")
+        booked, held = _inventory_summary_position_commitments(item_id, booked_user)
+        booked_qty = func.coalesce(func.sum(booked.c.booked_qty), 0)
+        on_hold_qty = func.coalesce(func.sum(held.c.on_hold_qty), 0)
+    else:
+        from sqlalchemy import literal
+        booked = held = None
+        booked_qty = literal(0)
+        on_hold_qty = literal(0)
+    stmt = (
         select(
             InventoryReceipt.batch.label("batch"),
             InventoryReceipt.mfg_date.label("mfg_date"),
@@ -425,6 +653,8 @@ def inventory_summary_detail_statement(
             Location.location_kind.label("location_kind"),
             func.coalesce(func.sum(balances.c.remaining_qty), 0).label("qty"),
             func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
+            booked_qty.label("booked_qty"),
+            on_hold_qty.label("on_hold_qty"),
         )
         .select_from(InventoryReceipt)
         .join(Item, Item.id == InventoryReceipt.item_id)
@@ -445,6 +675,13 @@ def inventory_summary_detail_statement(
             Location.level.asc().nullsfirst(), Location.id.asc(),
         )
     )
+
+    if include_booked:
+        # Each subquery is one row per exact BIGINT InventoryReceiptLocation ID.
+        # This preserves row totals even when a Batch has multiple receipts.
+        stmt = stmt.outerjoin(booked, booked.c.allocation_id == balances.c.allocation_id)
+        stmt = stmt.outerjoin(held, held.c.allocation_id == balances.c.allocation_id)
+    return stmt
 
 
 def direct_pending_batches_statement(search: str = ""):
@@ -504,6 +741,7 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
             InboundReceiptBatch.inbound_receipt_line_id == InboundReceiptLine.id,
             Location.location_kind == LOCATION_KIND_UNALLOCATED,
             placement_balances.c.remaining_qty > 0,
+            ~exists(select(1).where(InventoryStockRemoval.inventory_receipt_id==InboundReceiptBatch.inventory_receipt_id)),
         )
     )
     batch_search = lambda pattern: exists(
@@ -522,7 +760,15 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
         .outerjoin(Shipment, Shipment.id == InboundReceipt.shipment_id)
         .where(
             InboundReceiptLine.good_qty > 0,
-            or_(batch_qty < InboundReceiptLine.good_qty, unallocated_batch, unallocated_current),
+            or_(
+                # Purchase Good Qty is already in canonical Inventory. An old
+                # receipt status, short batch sum or spent/fully placed source
+                # must not resurrect a completed record in the Pending queue.
+                (InboundReceipt.source_type == "PURCHASE") & unallocated_current,
+                (InboundReceipt.source_type == "DIRECT") & or_(
+                    batch_qty < InboundReceiptLine.good_qty, unallocated_batch
+                ),
+            ),
             or_(InboundReceipt.source_type == "DIRECT", Shipment.status == "RECEIVED_IN_WAREHOUSE"),
         )
         .options(
@@ -546,6 +792,18 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
             batch_search(pattern),
         ))
     return stmt.order_by(InboundReceipt.created_at.desc(), InboundReceiptLine.id.desc())
+
+
+
+def pending_allocation_line_count() -> int:
+    """Count the exact DB-side Pending queue, not an obsolete receipt NULL pointer.
+
+    Shared by role-aware home KPIs and Pending Allocation itself so completed
+    historical items cannot linger as fictitious work on dashboards.
+    """
+    from app.extensions import db
+    stmt = pending_allocation_lines_statement().order_by(None).subquery()
+    return int(db.session.execute(select(func.count()).select_from(stmt)).scalar_one() or 0)
 
 
 def pending_allocation_batches_statement(search: str = "", *, source_type: str = ""):

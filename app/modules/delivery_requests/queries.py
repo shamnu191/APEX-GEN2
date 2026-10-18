@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, case, distinct, exists, func, or_, select
 from sqlalchemy.orm import joinedload, selectinload
+from app.core.workflow_actionability import filter_workflow_status, action_first_order
 
 from app.core.models import User
 from app.modules.delivery_requests.models import (
@@ -200,8 +201,7 @@ def delivery_request_statement(
         stmt = stmt.where(DeliveryRequest.lines.any(
             DeliveryRequestLine.operations_entry.has(OperationsOrderLine.supervisor.ilike(pattern))
         ))
-    if status:
-        stmt = stmt.where(DeliveryRequest.status == status)
+    stmt = filter_workflow_status(stmt, "delivery_requests", DeliveryRequest.status, status)
     if request_type:
         stmt = stmt.where(DeliveryRequest.request_type == request_type)
     if requested_date:
@@ -212,7 +212,7 @@ def delivery_request_statement(
             DeliveryRequest.created_at >= start_local.astimezone(timezone.utc),
             DeliveryRequest.created_at < end_local.astimezone(timezone.utc),
         )
-    return stmt.order_by(DeliveryRequest.created_at.desc(), DeliveryRequest.id.desc())
+    return stmt.order_by(*action_first_order("delivery_requests", DeliveryRequest.status, DeliveryRequest.created_at, DeliveryRequest.id))
 
 
 def delivery_request_by_id_statement(request_id: int):
@@ -373,8 +373,7 @@ def operations_delivery_request_statement(
         stmt = stmt.where(_operations_request_line_exists(
             user, OperationsOrderLine.supervisor.ilike(f"%{supervisor.strip()}%")
         ))
-    if status:
-        stmt = stmt.where(DeliveryRequest.status == status)
+    stmt = filter_workflow_status(stmt, "delivery_requests", DeliveryRequest.status, status)
     if request_type:
         stmt = stmt.where(DeliveryRequest.request_type == request_type)
     if requested_date:
@@ -385,7 +384,7 @@ def operations_delivery_request_statement(
             DeliveryRequest.created_at >= start_local.astimezone(timezone.utc),
             DeliveryRequest.created_at < end_local.astimezone(timezone.utc),
         )
-    return stmt.order_by(DeliveryRequest.created_at.desc(), DeliveryRequest.id.desc())
+    return stmt.order_by(*action_first_order("delivery_requests", DeliveryRequest.status, DeliveryRequest.created_at, DeliveryRequest.id))
 
 
 def operations_delivery_request_by_id_statement(request_id: int, *, user):

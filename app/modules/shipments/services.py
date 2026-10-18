@@ -123,6 +123,104 @@ def _normalized_batches(rows, *, shipment_qty: int) -> list[dict]:
     return normalized
 
 
+def update_shipment_eta(*, shipment_id: int, actor_id: int, new_eta, remarks, expected_old_eta=None) -> Shipment:
+    """Update planned ETA only; preserve status/quantities and record one ETA event.
+
+    The Shipment row lock serializes conflicting updates and makes repeats of the
+    same requested ETA no-ops (no duplicate audit or notification).
+    """
+    requested = _parse_date(new_eta, "New ETA")
+    reason = _reason(remarks, label="ETA Update Remarks")
+    try:
+        shipment = db.session.execute(
+            select(Shipment).where(Shipment.id == shipment_id, Shipment.is_active.is_(True)).with_for_update()
+        ).scalar_one_or_none()
+        if shipment is None:
+            raise ShipmentValidationError("Shipment was not found.")
+        if shipment.status != SHIPMENT_IN_TRANSIT:
+            raise ShipmentValidationError("ETA can only be updated while the Shipment is In Transit.")
+        if requested < shipment.dispatch_date:
+            raise ShipmentValidationError("ETA cannot be earlier than Dispatch Date.")
+        previous = shipment.expected_arrival_date
+        # A double-click/retry for an already-applied ETA is idempotent.
+        if requested == previous:
+            db.session.rollback()
+            return shipment
+        if expected_old_eta is not None and _parse_date(expected_old_eta, "Current ETA") != previous:
+            raise ShipmentValidationError("ETA changed since you opened the Shipment. Refresh and try again.")
+        shipment.expected_arrival_date = requested
+        shipment.updated_at = utcnow()
+        # Keep the canonical Dispatch ETA synchronized; Shipment/Dispatch
+        # status and all product quantities remain unchanged.
+        dispatch = db.session.execute(
+            select(PurchaseOrderDispatch).where(PurchaseOrderDispatch.id == shipment.dispatch_id).with_for_update()
+        ).scalar_one_or_none()
+        if dispatch is None:
+            raise ShipmentValidationError("Shipment Dispatch linkage is invalid.")
+        dispatch.expected_arrival_date = requested
+        dispatch.updated_by = actor_id
+        dispatch.updated_at = utcnow()
+        activity = _add_activity(
+            shipment=shipment, actor_id=actor_id, activity_type="ETA_UPDATED",
+            reason=reason, old_status=shipment.status, new_status=shipment.status,
+            metadata={"old_eta": previous.isoformat(), "new_eta": requested.isoformat(),
+                      "remarks": reason, "dispatch_id": shipment.dispatch_id},
+        )
+        db.session.flush()
+        po_ids = sorted(set(db.session.execute(
+            select(ShipmentLine.purchase_order_id).where(ShipmentLine.shipment_id == shipment.id)
+        ).scalars()))
+        orders = list(db.session.execute(
+            select(PurchaseOrder).where(PurchaseOrder.id.in_(po_ids))
+        ).scalars()) if po_ids else []
+        po_refs = ", ".join(po.po_ref for po in orders) or "—"
+        add_audit_event(
+            module="shipments", action="shipment_eta_updated",
+            summary=f"Shipment {shipment.shipment_ref} ETA updated from {previous.isoformat()} to {requested.isoformat()}.",
+            entity_type="shipment", entity_id=shipment.id, reference=shipment.shipment_ref,
+            actor_id=actor_id,
+            metadata={"shipment_id": shipment.id, "purchase_order_ids": po_ids,
+                      "dispatch_id": shipment.dispatch_id, "activity_id": activity.id,
+                      "old_eta": previous.isoformat(), "new_eta": requested.isoformat(), "remarks": reason},
+        )
+        db.session.flush()
+        message = (f"Shipment {shipment.shipment_ref} for {po_refs}: ETA updated "
+                   f"from {previous.isoformat()} to {requested.isoformat()}. Remarks: {reason}")
+        event_key = f"shipment-eta:{activity.id}"
+        # Use existing recipient/permission and independent system/email
+        # preferences. Notification channel errors must not undo the ETA.
+        try:
+            with db.session.begin_nested():
+                requester_ids = tuple(sorted({int(po.requester_id) for po in orders if po.requester_id}))
+                for po in orders:
+                    if po.requester_id:
+                        emit_event(
+                            event_code="SHIPMENT_ETA_UPDATED", user_ids=(po.requester_id,),
+                            permission_key="procurement_my_orders", capability="view",
+                            message=message, source_type="SHIPMENT", source_id=shipment.id,
+                            target_action="SHIPMENT_STATUS", event_key=event_key,
+                            reference=shipment.shipment_ref, actor_user_id=actor_id,
+                        )
+                emit_permission_event(
+                    event_code="SHIPMENT_ETA_UPDATED", permission_key="procurement_upcoming_shipments",
+                    capability="view", exclude_user_ids=requester_ids,
+                    message=message, source_type="SHIPMENT", source_id=shipment.id,
+                    target_action="SHIPMENT_STATUS", event_key=event_key,
+                    reference=shipment.shipment_ref, actor_user_id=actor_id,
+                )
+        except Exception:
+            logger.exception("Shipment ETA updated but notification intent could not be queued shipment_id=%s", shipment_id)
+        db.session.commit()
+        return shipment
+    except ShipmentValidationError:
+        db.session.rollback()
+        raise
+    except Exception:
+        db.session.rollback()
+        logger.exception("Shipment ETA update failed shipment_id=%s", shipment_id)
+        raise
+
+
 def update_shipment(
     *,
     shipment_id: int,
@@ -134,6 +232,8 @@ def update_shipment(
     container_number=None,
     edit_reason=None,
     line_updates=None,
+    expected_old_etd=None,
+    expected_old_eta=None,
 ) -> Shipment:
     """Edit stored Shipment/Dispatch data.
 
@@ -160,10 +260,10 @@ def update_shipment(
             raise ShipmentValidationError("Shipment was not found.")
         if shipment.status in {SHIPMENT_CLEARED_PORT, SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_RECEIVED_WAREHOUSE}:
             raise ShipmentValidationError("Shipment Qty and Batch Details are read-only after Cleared from Port.")
-        if eta != shipment.expected_arrival_date and shipment.status != SHIPMENT_IN_TRANSIT:
-            if shipment.status in {SHIPMENT_ARRIVED, SHIPMENT_CLEARED_PORT, SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_RECEIVED_WAREHOUSE}:
-                raise ShipmentValidationError("ETA can no longer be edited after the Shipment has Arrived at Port.")
-            raise ShipmentValidationError("ETA can only be updated while the Shipment is In Transit.")
+        if expected_old_etd is not None and _parse_date(expected_old_etd, "Previous ETD") != shipment.dispatch_date:
+            raise ShipmentValidationError("ETD has changed since opening Shipment View. Reload and try again.")
+        if expected_old_eta is not None and _parse_date(expected_old_eta, "Previous ETA") != shipment.expected_arrival_date:
+            raise ShipmentValidationError("ETA has changed since opening Shipment View. Reload and try again.")
 
         # Editing the planned dispatch date must remain chronologically valid
         # against any actual milestones that have already been confirmed. Actual
@@ -271,6 +371,11 @@ def update_shipment(
         if not changes:
             raise ShipmentValidationError("No changes to save.")
         reason = _reason(edit_reason)
+        date_changes = {}
+        if ddate != shipment.dispatch_date:
+            date_changes.update(old_etd=shipment.dispatch_date.isoformat(), new_etd=ddate.isoformat())
+        if eta != shipment.expected_arrival_date:
+            date_changes.update(old_eta=shipment.expected_arrival_date.isoformat(), new_eta=eta.isoformat())
 
         shipment.transport_mode = mode
         shipment.dispatch_date = ddate
@@ -296,15 +401,18 @@ def update_shipment(
         dispatch.updated_by = actor_id
         dispatch.updated_at = utcnow()
 
-        _add_activity(
+        activity = _add_activity(
             shipment=shipment,
             actor_id=actor_id,
-            activity_type="SHIPMENT_UPDATED",
+            activity_type="DATES_UPDATED" if date_changes else "SHIPMENT_UPDATED",
             reason=reason,
             old_status=shipment.status,
             new_status=shipment.status,
-            metadata={"changes": changes, "dispatch_ref": dispatch.dispatch_ref},
+            metadata={"changes": changes, "dispatch_ref": dispatch.dispatch_ref,
+                      **date_changes, "remarks": reason},
         )
+        if date_changes:
+            db.session.flush()
         po_ids = sorted(set(db.session.execute(
             select(ShipmentLine.purchase_order_id).where(ShipmentLine.shipment_id == shipment.id)
         ).scalars()))
@@ -330,6 +438,33 @@ def update_shipment(
             },
             actor_id=actor_id,
         )
+        if date_changes:
+            previous_parts = []
+            for field, name in (("etd", "ETD"), ("eta", "ETA")):
+                if f"old_{field}" in date_changes:
+                    previous_parts.append(f"{name} {date_changes[f'old_{field}']} → {date_changes[f'new_{field}']}")
+            message = (f"Shipment {shipment.shipment_ref} dates updated for "
+                       f"{', '.join(po.po_ref for po in pos) or 'PO'}: "
+                       f"{' ; '.join(previous_parts)}. Remarks: {reason}")
+            event_key = f"shipment-dates:{activity.id}"
+            try:
+                with db.session.begin_nested():
+                    requesters = tuple(sorted({int(po.requester_id) for po in pos if po.requester_id}))
+                    for po in pos:
+                        if po.requester_id:
+                            emit_event(event_code="SHIPMENT_DATES_UPDATED", user_ids=(po.requester_id,),
+                                       permission_key="procurement_my_orders", capability="view",
+                                       message=message, source_type="SHIPMENT", source_id=shipment.id,
+                                       target_action="SHIPMENT_STATUS", event_key=event_key,
+                                       reference=shipment.shipment_ref, actor_user_id=actor_id)
+                    emit_permission_event(event_code="SHIPMENT_DATES_UPDATED",
+                                          permission_key="procurement_upcoming_shipments", capability="view",
+                                          exclude_user_ids=requesters, message=message,
+                                          source_type="SHIPMENT", source_id=shipment.id,
+                                          target_action="SHIPMENT_STATUS", event_key=event_key,
+                                          reference=shipment.shipment_ref, actor_user_id=actor_id)
+            except Exception:
+                logger.exception("Shipment dates saved but email intent could not be queued shipment_id=%s", shipment_id)
         db.session.commit()
         return shipment
     except IntegrityError:

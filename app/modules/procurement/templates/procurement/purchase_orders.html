@@ -19,7 +19,7 @@
   <form class="items-searchbar phase4-filter-toolbar procurement-history-filters" method="get">
     <div class="search-field"><span>⌕</span><input type="search" name="q" value="{{ q }}" placeholder="{% if page_mode == 'all' %}Search PO ID, Supplier, Item Name/Code/NUPCO, Supplier Reference{% else %}Search PO, Supplier or Product{% endif %}"></div>
     {% if page_mode == "all" %}
-      <select class="filter-select" name="status"><option value="">All Statuses</option>{% for code, label in status_options.items() %}<option value="{{ code }}" {% if status_filter == code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+      <select class="filter-select" name="status"><option value="">All Statuses</option><option value="ACTION_REQUIRED" {% if status_filter == "ACTION_REQUIRED" %}selected{% endif %}>Action Required</option>{% for code, label in status_options.items() %}<option value="{{ code }}" {% if status_filter == code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
       <input class="filter-select supplier-filter-input" type="search" name="supplier" value="{{ supplier_filter }}" placeholder="Supplier filter">
     {% endif %}
     <button class="btn btn-primary" type="submit">Search</button><a class="btn btn-ghost" href="{{ url_for(workspace_endpoint) }}">Clear</a>

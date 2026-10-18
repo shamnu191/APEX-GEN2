@@ -4,7 +4,7 @@
 {% block content %}
 <section class="hero-strip inventory-hero">
   <div><span class="phase-tag">INVENTORY · SUMMARY</span><div><h2>Inventory Summary</h2><p>One row per Item using current effective stock. Expand only the Item you need for Batch and Location detail.</p></div></div>
-  <div class="hero-actions"><a class="btn btn-ghost" href="{{ url_for('inventory.list_inventory') }}">Inventory</a><a class="btn btn-ghost" href="{{ url_for('inventory.item_analysis') }}">Item Analysis</a><a class="btn btn-ghost" href="{{ url_for('inventory.movement_history') }}">Inventory Movement</a></div>
+  <div class="hero-actions"><a class="btn btn-secondary" href="{{ export_url }}">Export Excel</a><a class="btn btn-ghost" href="{{ url_for('inventory.list_inventory') }}">Inventory</a><a class="btn btn-ghost" href="{{ url_for('inventory.item_analysis') }}">Item Analysis</a><a class="btn btn-ghost" href="{{ url_for('inventory.movement_history') }}">Inventory Movement</a></div>
 </section>
 
 <section class="panel inventory-summary-panel">
@@ -34,32 +34,40 @@
     <div class="inventory-summary-filter-actions"><button class="btn btn-primary" type="submit">Apply</button><a class="btn btn-ghost" href="{{ url_for('inventory.inventory_summary') }}">Clear</a></div>
   </form>
 
+  {% if operations_metrics_visible %}
+  <p class="inventory-summary-booked-note">Booked Qty and On Hold Qty use current authorized Operations Item totals. Expanded rows show only reservations linked to each exact Batch/Location; quantities outside stock filters or without a matching physical assignment appear separately.</p>
+  {% else %}
+  <p class="inventory-summary-booked-note">Booked Qty and On Hold Qty require Operations Order Tracking view permission. A dash means restricted data, not zero.</p>
+  {% endif %}
   <div class="table-wrap inventory-summary-table-wrap">
     <table class="erp-table commercial-table erp-sticky-action-table inventory-summary-table">
-      <colgroup><col class="col-item-code"><col class="col-nupco"><col class="col-item-name"><col class="col-supplier"><col class="col-item-type"><col class="col-qty"><col class="col-action"></colgroup>
-      <thead><tr><th>Item Code</th><th>NUPCO</th><th>Item Name</th><th>Supplier</th><th>Item Type</th><th class="quantity-cell">Total Qty</th><th class="action-head">Action</th></tr></thead>
+      <colgroup><col class="col-item-code"><col class="col-nupco"><col class="col-item-name"><col class="col-supplier"><col class="col-item-type"><col class="col-qty"><col class="col-qty"><col class="col-qty"><col class="col-qty"><col class="col-action"></colgroup>
+      <thead><tr><th>Item Code</th><th>NUPCO</th><th>Item Name</th><th>Supplier</th><th>Item Type</th><th class="quantity-cell">On Hand Qty</th><th class="quantity-cell">Booked Qty</th><th class="quantity-cell">On Hold Qty</th><th class="quantity-cell">Available Qty</th><th class="action-head">Action</th></tr></thead>
       <tbody>
       {% for row in summary_page.items %}
         <tr class="inventory-summary-row" data-summary-item="{{ row.item_id }}">
           <td><strong class="mono">{{ row.item_code }}</strong></td>
           <td><span class="mono">{{ row.nupco_code }}</span></td>
-          <td><strong>{{ row.item_name }}</strong></td>
-          <td>{{ row.supplier_name }}</td>
+          <td><strong class="inventory-summary-item-name" title="{{ row.item_name }}">{{ row.item_name }}</strong></td>
+          <td><span class="inventory-summary-supplier">{{ row.supplier_name }}</span></td>
           <td>{{ row.item_type_name }}</td>
-          <td class="quantity-cell"><strong>{{ '{:,}'.format(row.total_qty|int) }}</strong><small class="cell-secondary">Available {{ '{:,}'.format(row.available_qty|int) }}</small></td>
+          <td class="quantity-cell"><strong>{{ '{:,}'.format(row.total_qty|int) }}</strong></td>
+          <td class="quantity-cell" data-summary-booked-cell>{{ '{:,}'.format(row.booked_qty|int) if operations_metrics_visible else '—' }}</td>
+          <td class="quantity-cell" data-summary-hold-cell>{{ '{:,}'.format(row.on_hold_qty|int) if operations_metrics_visible else '—' }}</td>
+          <td class="quantity-cell">{{ '{:,}'.format(row.available_qty|int) }}</td>
           <td class="action-cell"><button class="btn btn-row-action inventory-summary-expand" type="button" data-item-id="{{ row.item_id }}" data-details-url="{{ url_for('inventory.inventory_summary_details', item_id=row.item_id) }}" aria-expanded="false">Expand</button></td>
         </tr>
-        <tr class="inventory-summary-detail-row" data-detail-row="{{ row.item_id }}" hidden><td colspan="7"><div class="inventory-summary-detail-host" data-detail-host="{{ row.item_id }}"></div></td></tr>
+        <tr class="inventory-summary-detail-row" data-detail-row="{{ row.item_id }}" hidden><td colspan="10"><div class="inventory-summary-detail-host" data-detail-host="{{ row.item_id }}"></div></td></tr>
       {% else %}
-        <tr><td colspan="7"><div class="empty-state"><strong>No matching Inventory</strong><span>Change the committed filters and try again.</span></div></td></tr>
+        <tr><td colspan="10"><div class="empty-state"><strong>No matching Inventory</strong><span>Change the committed filters and try again.</span></div></td></tr>
       {% endfor %}
       </tbody>
-      <tfoot><tr><td colspan="5"><strong>GRAND TOTAL QTY</strong><small class="cell-secondary">Across the full filtered result set</small></td><td class="quantity-cell"><strong>{{ '{:,}'.format(grand_total) }}</strong></td><td class="action-cell">—</td></tr></tfoot>
+      <tfoot><tr><td colspan="5"><strong>GRAND TOTAL</strong><small class="cell-secondary">Across the full filtered Item result set</small></td><td class="quantity-cell"><strong>{{ '{:,}'.format(grand_totals.total_qty) }}</strong></td><td class="quantity-cell"><strong>{{ '{:,}'.format(grand_totals.booked_qty) if operations_metrics_visible else '—' }}</strong></td><td class="quantity-cell"><strong>{{ '{:,}'.format(grand_totals.on_hold_qty) if operations_metrics_visible else '—' }}</strong></td><td class="quantity-cell"><strong>{{ '{:,}'.format(grand_totals.available_qty) }}</strong></td><td class="action-cell">—</td></tr></tfoot>
     </table>
   </div>
   {{ render_pagination(summary_page, 'Items', 'inventory.inventory_summary', 'page') }}
 </section>
 {% endblock %}
 {% block extra_scripts %}
-<script src="{{ url_for('static', filename='js/inventory_summary.js') }}?v=20261014-summary-v1" defer></script>
+<script src="{{ url_for('static', filename='js/inventory_summary.js') }}?v=20261017-summary-position-commitments-v5" defer></script>
 {% endblock %}

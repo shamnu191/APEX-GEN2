@@ -3,16 +3,16 @@
 {% block title %}Item Analysis · {{ app_name }}{% endblock %}
 {% block content %}
 <section class="hero-strip inventory-hero item-analysis-hero">
-  <div><span class="phase-tag">INVENTORY · MANAGEMENT ANALYSIS</span><div><h2>Item Analysis</h2><p>Every Item Master record with current Inventory, commitments and authorized Operations requirement in one reconciled view.</p></div></div>
+  <div><span class="phase-tag">INVENTORY · MANAGEMENT ANALYSIS</span><div><h2>Item Analysis</h2><p>Every Item Master record with current Inventory, commitments, authorized Operations requirement and selectable Procurement/Shipment metrics in one reconciled view.</p></div></div>
   <div class="hero-actions"><a class="btn btn-ghost" href="{{ url_for('inventory.inventory_summary') }}">Inventory Summary</a><a class="btn btn-ghost" href="{{ url_for('inventory.movement_history') }}">Inventory Movement</a><a data-excel-export-choice class="btn btn-secondary" href="{{ export_url }}">Export Excel</a></div>
 </section>
 
 <section class="item-analysis-kpis" aria-label="Filtered Item Analysis totals">
   <div><span>Total Items</span><strong>{{ '{:,}'.format(summary.total_items) }}</strong></div>
-  <div><span>Inventory Qty</span><strong>{{ '{:,}'.format(summary.inventory_qty) }}</strong></div>
-  <div><span>Available Qty</span><strong>{{ '{:,}'.format(summary.available_qty) }}</strong></div>
+  <div><span>On Hand Qty</span><strong>{{ '{:,}'.format(summary.inventory_qty) }}</strong></div>
   <div><span>Booked Qty</span><strong>{% if operations_metrics_visible %}{{ '{:,}'.format(summary.booked_qty) }}{% else %}—{% endif %}</strong></div>
   <div><span>On Hold Qty</span><strong>{% if operations_metrics_visible %}{{ '{:,}'.format(summary.on_hold_qty) }}{% else %}—{% endif %}</strong></div>
+  <div><span>Available Qty</span><strong>{{ '{:,}'.format(summary.available_qty) }}</strong></div>
   <div><span>Remaining Requirement</span><strong>{% if operations_metrics_visible %}{{ '{:,}'.format(summary.remaining_requirement) }}{% else %}—{% endif %}</strong></div>
   <div><span>Shortfall</span><strong>{% if operations_metrics_visible %}{{ '{:,}'.format(summary.shortfall) }}{% else %}—{% endif %}</strong></div>
   <div><span>Surplus</span><strong>{% if operations_metrics_visible %}{{ '{:,}'.format(summary.surplus) }}{% else %}—{% endif %}</strong></div>
@@ -27,15 +27,36 @@
     <label><span>Item Status</span><select name="item_status"><option value="" {% if not filters.item_status %}selected{% endif %}>All</option><option value="ACTIVE" {% if filters.item_status == 'ACTIVE' %}selected{% endif %}>Active</option><option value="INACTIVE" {% if filters.item_status == 'INACTIVE' %}selected{% endif %}>Inactive</option></select></label>
     <label><span>Stock Status</span><select name="stock_status"><option value="" {% if not filters.stock_status %}selected{% endif %}>All</option><option value="IN_STOCK" {% if filters.stock_status == 'IN_STOCK' %}selected{% endif %}>In Stock</option><option value="ZERO_STOCK" {% if filters.stock_status == 'ZERO_STOCK' %}selected{% endif %}>Zero Stock</option><option value="AVAILABLE" {% if filters.stock_status == 'AVAILABLE' %}selected{% endif %}>Available &gt; 0</option><option value="UNALLOCATED" {% if filters.stock_status == 'UNALLOCATED' %}selected{% endif %}>Unallocated Stock</option></select></label>
     <label><span>Requirement Status</span><select name="requirement_status" {% if not operations_metrics_visible %}disabled title="Order Tracking permission is required for requirement metrics"{% endif %}><option value="" {% if not filters.requirement_status %}selected{% endif %}>All</option><option value="HAS_REQUIREMENT" {% if filters.requirement_status == 'HAS_REQUIREMENT' %}selected{% endif %}>Has Requirement</option><option value="NO_REQUIREMENT" {% if filters.requirement_status == 'NO_REQUIREMENT' %}selected{% endif %}>No Requirement</option><option value="SHORTAGE" {% if filters.requirement_status == 'SHORTAGE' %}selected{% endif %}>Shortage</option><option value="FULLY_COVERED" {% if filters.requirement_status == 'FULLY_COVERED' %}selected{% endif %}>Fully Covered</option><option value="SURPLUS" {% if filters.requirement_status == 'SURPLUS' %}selected{% endif %}>Surplus</option></select></label>
-    <label><span>Sort By</span><select name="sort"><option value="ITEM_NAME" {% if filters.sort == 'ITEM_NAME' %}selected{% endif %}>Item Name</option><option value="ITEM_CODE" {% if filters.sort == 'ITEM_CODE' %}selected{% endif %}>Item Code</option><option value="NUPCO" {% if filters.sort == 'NUPCO' %}selected{% endif %}>NUPCO</option><option value="INVENTORY_QTY" {% if filters.sort == 'INVENTORY_QTY' %}selected{% endif %}>Inventory Qty</option><option value="AVAILABLE_QTY" {% if filters.sort == 'AVAILABLE_QTY' %}selected{% endif %}>Available Qty</option>{% if operations_metrics_visible %}<option value="BOOKED_QTY" {% if filters.sort == 'BOOKED_QTY' %}selected{% endif %}>Booked Qty</option><option value="ON_HOLD_QTY" {% if filters.sort == 'ON_HOLD_QTY' %}selected{% endif %}>On Hold Qty</option><option value="REMAINING_REQUIREMENT" {% if filters.sort == 'REMAINING_REQUIREMENT' %}selected{% endif %}>Remaining Requirement</option><option value="SHORTFALL" {% if filters.sort == 'SHORTFALL' %}selected{% endif %}>Shortfall</option><option value="SURPLUS" {% if filters.sort == 'SURPLUS' %}selected{% endif %}>Surplus</option>{% endif %}</select></label>
+    <label><span>Sort By</span><select name="sort"><option value="ITEM_NAME" {% if filters.sort == 'ITEM_NAME' %}selected{% endif %}>Item Name</option><option value="ITEM_CODE" {% if filters.sort == 'ITEM_CODE' %}selected{% endif %}>Item Code</option><option value="NUPCO" {% if filters.sort == 'NUPCO' %}selected{% endif %}>NUPCO</option><option value="INVENTORY_QTY" {% if filters.sort == 'INVENTORY_QTY' %}selected{% endif %}>Inventory Qty</option><option value="AVAILABLE_QTY" {% if filters.sort == 'AVAILABLE_QTY' %}selected{% endif %}>Available Qty</option>{% if operations_metrics_visible %}<option value="BOOKED_QTY" {% if filters.sort == 'BOOKED_QTY' %}selected{% endif %}>Booked Qty</option><option value="ON_HOLD_QTY" {% if filters.sort == 'ON_HOLD_QTY' %}selected{% endif %}>On Hold Qty</option><option value="REMAINING_REQUIREMENT" {% if filters.sort == 'REMAINING_REQUIREMENT' %}selected{% endif %}>Remaining Requirement</option><option value="SHORTFALL" {% if filters.sort == 'SHORTFALL' %}selected{% endif %}>Shortfall</option><option value="SURPLUS" {% if filters.sort == 'SURPLUS' %}selected{% endif %}>Surplus</option>{% endif %}{% if procurement_metrics_visible %}{% for key, label, col in cycle_column_options %}{% if key in filters.lifecycle_columns %}<option value="{{ key }}" {% if filters.sort == key %}selected{% endif %}>{{ label }}</option>{% endif %}{% endfor %}{% endif %}</select></label>
     <label><span>Direction</span><select name="direction"><option value="ASC" {% if filters.direction == 'ASC' %}selected{% endif %}>Ascending</option><option value="DESC" {% if filters.direction == 'DESC' %}selected{% endif %}>Descending</option></select></label>
+    {% if procurement_metrics_visible %}
+    <div class="item-cycle-picker" data-cycle-picker>
+      <span class="item-cycle-label">PROCUREMENT / SHIPMENT COLUMNS</span>
+      <input type="hidden" name="cycle" value="{{ filters.lifecycle_columns|join(',') }}" data-cycle-value>
+      <details class="item-cycle-options">
+        <summary aria-label="Choose Procurement and Shipment quantity columns">
+          <span class="item-cycle-trigger-name">Procurement / Shipment Columns</span>
+          <span class="item-cycle-count" data-cycle-count>{{ filters.lifecycle_columns|length }} selected</span>
+          <span class="item-cycle-chevron" aria-hidden="true">⌄</span>
+        </summary>
+        <div class="item-cycle-checkboxes" data-cycle-panel role="group" aria-label="Procurement and Shipment column options">
+          <div class="item-cycle-options-scroll">
+            {% for key, label, col in cycle_column_options %}
+            <label class="item-cycle-option"><input type="checkbox" value="{{ key }}" data-cycle-check {% if key in filters.lifecycle_columns %}checked{% endif %}><span>{{ label }}</span></label>
+            {% endfor %}
+          </div>
+          <div class="item-cycle-actions"><button type="button" class="btn btn-ghost btn-small" data-cycle-all>Select All</button><button type="button" class="btn btn-ghost btn-small" data-cycle-none>Clear</button><button type="submit" class="btn btn-primary btn-small">Apply</button></div>
+        </div>
+      </details>
+    </div>
+    {% endif %}
     <div class="item-analysis-filter-actions"><button class="btn btn-primary" type="submit">Apply</button><a class="btn btn-ghost" href="{{ url_for('inventory.item_analysis') }}">Clear</a></div>
   </form>
 
   <div class="table-wrap item-analysis-table-wrap">
-    <table class="erp-table commercial-table erp-sticky-action-table item-analysis-table">
-      <colgroup><col class="ia-code"><col class="ia-nupco"><col class="ia-name"><col class="ia-supplier"><col class="ia-type"><col class="ia-qty"><col class="ia-qty"><col class="ia-qty"><col class="ia-qty"><col class="ia-qty-wide"><col class="ia-qty"><col class="ia-qty"><col class="ia-coverage"><col class="ia-action"></colgroup>
-      <thead><tr><th>Item Code</th><th>NUPCO</th><th>Item Name</th><th>Supplier</th><th>Item Type</th><th class="quantity-cell">Inventory Qty</th><th class="quantity-cell">Available Qty</th><th class="quantity-cell">Booked Qty</th><th class="quantity-cell">On Hold Qty</th><th class="quantity-cell">Remaining Requirement</th><th class="quantity-cell">Shortfall</th><th class="quantity-cell">Surplus</th><th class="quantity-cell">Coverage %</th><th class="action-head">Action</th></tr></thead>
+    <table class="erp-table commercial-table erp-sticky-action-table item-analysis-table" style="min-width:{{ 1840 + 148 * filters.lifecycle_columns|length }}px">
+      <colgroup><col class="ia-code"><col class="ia-nupco"><col class="ia-name"><col class="ia-supplier"><col class="ia-type"><col class="ia-qty"><col class="ia-qty"><col class="ia-qty"><col class="ia-qty"><col class="ia-qty-wide"><col class="ia-qty"><col class="ia-qty"><col class="ia-coverage">{% for key in filters.lifecycle_columns %}<col class="ia-cycle">{% endfor %}<col class="ia-action"></colgroup>
+      <thead><tr><th>Item Code</th><th>NUPCO</th><th>Item Name</th><th>Supplier</th><th>Item Type</th><th class="quantity-cell">On Hand Qty</th><th class="quantity-cell">Booked Qty</th><th class="quantity-cell">On Hold Qty</th><th class="quantity-cell">Available Qty</th><th class="quantity-cell">Remaining Requirement</th><th class="quantity-cell">Shortfall</th><th class="quantity-cell">Surplus</th><th class="quantity-cell">Coverage %</th>{% for key in filters.lifecycle_columns %}<th class="quantity-cell">{{ cycle_column_lookup[key][0] }}</th>{% endfor %}<th class="action-head">Action</th></tr></thead>
       <tbody>
       {% for row in analysis_page.items %}
         <tr class="item-analysis-row" data-analysis-item="{{ row.item_id }}">
@@ -45,18 +66,19 @@
           <td>{{ row.supplier_name or '—' }}</td>
           <td>{{ row.item_type_name or '—' }}</td>
           <td class="quantity-cell">{{ '{:,}'.format(row.inventory_qty|int) }}</td>
-          <td class="quantity-cell"><strong>{{ '{:,}'.format(row.available_qty|int) }}</strong></td>
           <td class="quantity-cell">{% if operations_metrics_visible %}{{ '{:,}'.format(row.booked_qty|int) }}{% else %}<span class="cell-secondary">—</span>{% endif %}</td>
           <td class="quantity-cell">{% if operations_metrics_visible %}{{ '{:,}'.format(row.on_hold_qty|int) }}{% else %}<span class="cell-secondary">—</span>{% endif %}</td>
+          <td class="quantity-cell"><strong>{{ '{:,}'.format(row.available_qty|int) }}</strong></td>
           <td class="quantity-cell">{% if operations_metrics_visible %}<strong>{{ '{:,}'.format(row.remaining_requirement|int) }}</strong>{% else %}<span class="cell-secondary">—</span>{% endif %}</td>
           <td class="quantity-cell">{% if operations_metrics_visible %}{{ '{:,}'.format(row.shortfall|int) }}{% else %}<span class="cell-secondary">—</span>{% endif %}</td>
           <td class="quantity-cell">{% if operations_metrics_visible %}{{ '{:,}'.format(row.surplus|int) }}{% else %}<span class="cell-secondary">—</span>{% endif %}</td>
           <td class="quantity-cell">{% if operations_metrics_visible and row.coverage_pct is not none %}{{ '%.1f'|format(row.coverage_pct|float) }}%{% else %}<span class="cell-secondary">—</span>{% endif %}</td>
+          {% for key in filters.lifecycle_columns %}<td class="quantity-cell">{{ '{:,}'.format((row|attr(cycle_column_lookup[key][1]))|int) }}</td>{% endfor %}
           <td class="action-cell"><button class="btn btn-row-action item-analysis-expand" type="button" data-item-id="{{ row.item_id }}" data-details-url="{{ url_for('inventory.item_analysis_details', item_id=row.item_id) }}" aria-expanded="false" aria-label="Expand Item details">+</button></td>
         </tr>
-        <tr class="item-analysis-detail-row" data-detail-row="{{ row.item_id }}" hidden><td colspan="14"><div class="item-analysis-detail-host" data-detail-host="{{ row.item_id }}"></div></td></tr>
+        <tr class="item-analysis-detail-row" data-detail-row="{{ row.item_id }}" hidden><td colspan="{{ 14 + filters.lifecycle_columns|length }}"><div class="item-analysis-detail-host" data-detail-host="{{ row.item_id }}"></div></td></tr>
       {% else %}
-        <tr><td colspan="14"><div class="empty-state"><strong>No matching Items</strong><span>Change the committed Item Analysis filters and try again.</span></div></td></tr>
+        <tr><td colspan="{{ 14 + filters.lifecycle_columns|length }}"><div class="empty-state"><strong>No matching Items</strong><span>Change the committed Item Analysis filters and try again.</span></div></td></tr>
       {% endfor %}
       </tbody>
     </table>
@@ -66,5 +88,5 @@
 {% endblock %}
 {% block extra_scripts %}
 {{ super() }}
-<script src="{{ url_for('static', filename='js/item_analysis.js') }}?v=20261014-item-analysis-v1" defer></script>
+<script src="{{ url_for('static', filename='js/item_analysis.js') }}?v=20261018-cycle-columns-v1" defer></script>
 {% endblock %}

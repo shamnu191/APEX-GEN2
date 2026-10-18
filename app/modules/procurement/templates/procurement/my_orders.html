@@ -7,7 +7,7 @@
   <div class="panel-head"><div><p class="eyebrow">Requester Workspace</p><h2>Order Request</h2><p>Sales scope is applied before search/results; normal Staff retains the existing requester access behavior.</p></div></div>
   <form class="items-searchbar phase4-filter-toolbar" method="get">
     <div class="search-field"><span>⌕</span><input type="search" name="q" value="{{ q }}" placeholder="Search PO, Supplier or Product"></div>
-    <select class="filter-select" name="status"><option value="">All Statuses</option>{% for code,label in status_options.items() %}<option value="{{ code }}" {% if status_filter==code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+    <select class="filter-select" name="status"><option value="">All Statuses</option><option value="ACTION_REQUIRED" {% if status_filter=="ACTION_REQUIRED" %}selected{% endif %}>Action Required</option>{% for code,label in status_options.items() %}<option value="{{ code }}" {% if status_filter==code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
     <select class="filter-select" name="cancellation"><option value="">All Cancellation States</option>{% for code,label in cancellation_options.items() %}<option value="{{ code }}" {% if cancellation_filter==code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
     <button class="btn btn-primary" type="submit">Search</button><a class="btn btn-ghost" href="{{ url_for('procurement.my_orders') }}">Clear</a>
   </form>

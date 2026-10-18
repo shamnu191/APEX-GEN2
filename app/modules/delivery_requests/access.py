@@ -104,7 +104,7 @@ class OperationsDeliveryRequestView:
 
     @property
     def request_mode(self) -> str:
-        return str(self.request.request_mode)
+        return str(self.request.request_mode or "")
 
     @property
     def request_mode_label(self) -> str:

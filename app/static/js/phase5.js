@@ -23,6 +23,7 @@
   const receivingWarehouse = document.getElementById('wrReceivingWarehouse');
   const warehouseSection = document.getElementById('wrWarehouseSection');
   let current = null;
+  const receiptPlacementDrafts = new Map();
   const money = v => Number(v || 0).toLocaleString('en-US');
   const whole = value => /^\d+$/.test(String(value ?? '').trim()) ? Number(value) : NaN;
   const showError = msg => { error.textContent = msg || ''; error.hidden = !msg; };
@@ -45,6 +46,133 @@
   function addWarehouseBatches(line){
     openShipmentBatchEditor({title:'Add Batch Details',itemName:line.item_name,shipmentQty:Number(line.shipment_qty||0),batches:[],editable:true,onSave:async rows=>{try{const data=await fetchJson(line.batch_add_url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({batches:rows})});toast(data.message||'Batch Details saved.');fill(data.shipment);}catch(e){showError(e.message||'Unable to save Batch Details.');}}});
   }
+  function editReceiptPlacement(line, batch, row) {
+    const warehouseId = receivingWarehouse?.value;
+    if (!warehouseId) { showError('Select the receiving Warehouse before physical allocation.'); return; }
+    const good = whole(row.querySelector('.wr-line-good')?.value);
+    if (!Number.isSafeInteger(good) || good < 1) { showError('Enter a positive Good Qty before selecting physical locations.'); return; }
+    const key=String(batch.id);
+    const existing=receiptPlacementDrafts.get(key)||[];
+    let popup=document.getElementById('wrImmediatePlacementModal');
+    if(!popup){
+      popup=document.createElement('div');popup.id='wrImmediatePlacementModal';popup.className='erp-modal wrp-immediate-placement-modal';popup.setAttribute('aria-hidden','true');
+      popup.innerHTML=`<div class="erp-modal-backdrop" data-wrp-close></div><div class="erp-modal-card"><header class="erp-modal-header"><div><p class="eyebrow">Warehouse Receiving</p><h2>Physical Allocation</h2></div><button type="button" class="modal-close-button" data-wrp-close>×</button></header><div class="erp-modal-body"><div class="readonly-summary-grid"><div class="readonly-value"><span>Item / Batch</span><strong data-wrp-item></strong></div><div class="readonly-value"><span>Good Qty</span><strong data-wrp-good></strong></div><div class="readonly-value"><span>Warehouse</span><strong data-wrp-warehouse></strong></div></div><div class="modal-error" data-wrp-error hidden></div><p>Choose from the first physical locations below, or use committed Search and Clear. Allocation will be applied when the receipt is confirmed.</p><div data-wrp-rows></div><button class="btn btn-secondary" type="button" data-wrp-add>＋ Add Location</button><div class="warehouse-receipt-action-summary"><span>Allocated <strong data-wrp-total>0</strong></span><span>Remaining <strong data-wrp-remaining>0</strong></span></div></div><footer class="erp-modal-footer"><button class="btn btn-ghost" type="button" data-wrp-clear>Clear Allocation</button><button class="btn btn-secondary" type="button" data-wrp-close>Cancel</button><button class="btn btn-primary" type="button" data-wrp-save>Save Allocation</button></footer></div>`;
+      document.body.append(popup);
+    }
+    const rowsBox=popup.querySelector('[data-wrp-rows]');rowsBox.innerHTML='';
+    const err=popup.querySelector('[data-wrp-error]');err.hidden=true;err.textContent='';
+    const fail=message=>{err.textContent=message;err.hidden=false;};
+    const total=()=>[...rowsBox.querySelectorAll('[data-wrp-location]')].reduce((sum,r)=>sum+(whole(r.querySelector('[data-wrp-qty]').value)||0),0);
+    const update=()=>{popup.querySelector('[data-wrp-total]').textContent=money(total());popup.querySelector('[data-wrp-remaining]').textContent=money(good-total());};
+    popup.querySelector('[data-wrp-item]').textContent=`${line.item_name||line.item_code} / ${batch.batch_number||''}`;
+    popup.querySelector('[data-wrp-good]').textContent=money(good);
+    popup.querySelector('[data-wrp-warehouse]').textContent=receivingWarehouse.selectedOptions[0]?.textContent||'';
+    function addLocation(initial=null){
+      const r=document.createElement('div');r.dataset.wrpLocation='1';r.className='wrp-physical-location-row';
+      r.innerHTML=`<div class="wrp-location-picker"><div class="wrp-location-searchbar"><input type="search" data-wrp-search placeholder="Location (e.g. A01 L1)" autocomplete="off" aria-label="Search physical Locations"><button type="button" class="btn btn-secondary" data-wrp-find>Search</button><button type="button" class="btn btn-ghost" data-wrp-reset>Clear</button></div><div class="wrp-location-selected" data-wrp-selected hidden></div><div class="wrp-location-results" data-wrp-results aria-label="Warehouse physical Locations"><div class="wrp-location-message">Loading physical Locations…</div></div><div class="wrp-location-pager" data-wrp-pager hidden></div></div><input class="wrp-location-qty" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" data-wrp-qty placeholder="Qty" aria-label="Location allocation Qty" value=""><button type="button" class="btn btn-ghost" data-wrp-remove aria-label="Remove location allocation">×</button>`;
+      r.dataset.locationId=initial?.location_id||'';
+      r.dataset.locationLabel=initial?.label||'';
+      const search=r.querySelector('[data-wrp-search]');
+      const results=r.querySelector('[data-wrp-results]');
+      const pager=r.querySelector('[data-wrp-pager]');
+      const selected=r.querySelector('[data-wrp-selected]');
+      search.value=initial?.label||'';
+      r.querySelector('[data-wrp-qty]').value=initial?.quantity||'';
+      r.querySelector('[data-wrp-qty]').addEventListener('input',update);
+      r.querySelector('[data-wrp-remove]').onclick=()=>{r.remove();update();};
+      let requestId=0;
+      const showSelected=()=>{
+        selected.textContent=r.dataset.locationId ? `Selected: ${r.dataset.locationLabel}` : '';
+        selected.hidden=!r.dataset.locationId;
+      };
+      const showMessage=(message)=>{results.replaceChildren();const info=document.createElement('div');info.className='wrp-location-message';info.textContent=message;results.append(info);results.hidden=false;pager.hidden=true;};
+      const loadLocations=async(page=1,q='')=>{
+        const serial=++requestId;
+        showMessage('Loading physical Locations…');
+        try{
+          // Warehouse/Location Master lookup; never depends on Receipt confirmation,
+          // Pending Allocation, or the creation of an Inventory stock position.
+          const params=new URLSearchParams({warehouse_id:warehouseId,q,page:String(page)});
+          const data=await fetchJson(`/warehouse-receipts/lookup/locations?${params}`);
+          if(serial!==requestId || !r.isConnected)return;
+          const locations=Array.isArray(data.results)?data.results:[];
+          results.replaceChildren();
+          locations.forEach(loc=>{
+            const b=document.createElement('button');b.type='button';b.className='wrp-location-option';
+            b.textContent=loc.label;
+            b.dataset.locationId=String(loc.id);
+            b.onclick=()=>{
+              r.dataset.locationId=String(loc.id);r.dataset.locationLabel=loc.label;
+              search.value=loc.label;showSelected();results.hidden=true;pager.hidden=true;
+              err.hidden=true;err.textContent='';
+              r.querySelector('[data-wrp-qty]').focus();
+            };
+            results.append(b);
+          });
+          if(!locations.length)showMessage('No active physical Locations found for this Warehouse.');
+          else results.hidden=false;
+          pager.replaceChildren();
+          const pages=Number(data.pages||1),currentPage=Number(data.page||1);
+          if(pages>1){
+            const addPage=(text,pageNumber,disabled,active=false)=>{
+              const button=document.createElement('button');button.type='button';
+              button.className='wrp-page-button'+(active?' is-active':'');
+              button.textContent=text;button.disabled=disabled;
+              if(active)button.setAttribute('aria-current','page');
+              button.onclick=()=>loadLocations(pageNumber,q);
+              pager.append(button);
+            };
+            addPage('‹',currentPage-1,currentPage<=1);
+            (data.page_numbers||[currentPage]).forEach(n=>addPage(String(n),n,false,n===currentPage));
+            addPage('›',currentPage+1,currentPage>=pages);
+            pager.hidden=false;
+          }else pager.hidden=true;
+        }catch(e){
+          if(serial!==requestId || !r.isConnected)return;
+          showMessage(e.message||'Unable to load Warehouse physical Locations.');
+        }
+      };
+      search.addEventListener('input',()=>{
+        // No DB lookup on a keystroke. A changed label must be reselected.
+        r.dataset.locationId='';r.dataset.locationLabel='';showSelected();
+        results.hidden=true;pager.hidden=true;
+      });
+      search.addEventListener('focus',()=>{if(results.children.length)results.hidden=false;});
+      r.querySelector('[data-wrp-find]').onclick=()=>loadLocations(1,search.value.trim());
+      r.querySelector('[data-wrp-reset]').onclick=()=>{
+        search.value='';r.dataset.locationId='';r.dataset.locationLabel='';showSelected();
+        loadLocations(1,'');
+      };
+      search.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();loadLocations(1,search.value.trim());}});
+      rowsBox.append(r);showSelected();update();
+      // The first 10 locations appear immediately on modal opening with a blank search.
+      loadLocations(1,'');
+    }
+    existing.forEach(addLocation);if(!existing.length)addLocation();
+    popup.querySelector('[data-wrp-add]').onclick=()=>addLocation();
+    popup.querySelectorAll('[data-wrp-close]').forEach(b=>b.onclick=()=>setModal(popup,false));
+    popup.querySelector('[data-wrp-clear]').onclick=()=>{
+      receiptPlacementDrafts.delete(key);
+      row.querySelector('[data-wr-placement-summary]').textContent='';
+      setModal(popup,false); refresh();
+    };
+    popup.querySelector('[data-wrp-save]').onclick=()=>{
+      const drafted=[],seen=new Set();
+      for(const r of rowsBox.querySelectorAll('[data-wrp-location]')){
+        const id=Number(r.dataset.locationId),qty=whole(r.querySelector('[data-wrp-qty]').value);
+        if(!Number.isSafeInteger(id)||id<=0){fail('Choose a physical Location from Search results.');return;}
+        if(!Number.isSafeInteger(qty)||qty<=0){fail('Each allocation Qty must be a positive whole number.');return;}
+        if(seen.has(id)){fail('A Location cannot be entered twice for the same Batch.');return;}
+        seen.add(id);drafted.push({location_id:id,quantity:qty,label:r.dataset.locationLabel||r.querySelector('[data-wrp-search]').value});
+      }
+      if(total()>good){fail('Allocated Qty exceeds Good Qty. Please update the allocation.');return;}
+      receiptPlacementDrafts.set(key,drafted);
+      row.querySelector('[data-wr-placement-summary]').textContent=`${money(total())} / ${money(good)}`;
+      setModal(popup,false);refresh();
+    };
+    setModal(popup,true);
+  }
+
   function refresh() {
     let totalGood=0,totalDamage=0,totalMissing=0,totalAccounted=0, receivableCount=0, allComplete=true, invalid=false;
     linesBox.querySelectorAll('.wr-physical-line').forEach(row => {
@@ -57,6 +185,10 @@
       if (!Number.isFinite(good)) { if (goodInput?.value.trim()) invalid=true; good=0; }
       if (!Number.isFinite(damage)) { if (damageInput?.value.trim()) invalid=true; damage=0; }
       if (!Number.isFinite(missing)) { if (missingInput?.value.trim()) invalid=true; missing=0; }
+      const placementTotal=(receiptPlacementDrafts.get(String(row.dataset.batchId))||[]).reduce((sum,item)=>sum+item.quantity,0);
+      if(placementTotal>good)invalid=true;
+      const placementSummary=row.querySelector('[data-wr-placement-summary]');
+      if(placementSummary) placementSummary.textContent=placementTotal>0 ? `${money(placementTotal)} / ${money(good)}${placementTotal>good?' · Exceeds Good Qty':''}` : '';
       const after=expected-good-damage-missing;
       row.classList.toggle('has-overage', after<0);
       if (reasonRow) reasonRow.hidden=damage<=0;
@@ -80,9 +212,9 @@
         const receipt=(line.receipts||[]).find(r=>Number(r.shipment_line_batch_id||0)===Number(batch.id));
         const disabled=!line.can_receive || Boolean(batch.received);
         const row=document.createElement('tr');row.className='wr-physical-line';row.dataset.lineId=line.id||'';row.dataset.batchId=batch.id||'';row.dataset.expected=batch.qty||0;row.dataset.canReceive=disabled?'0':'1';
-        row.innerHTML=`<td class="readonly-cell"><strong class="mono">${escapeHtml(line.po_ref||'—')}</strong></td><td class="readonly-cell"><strong>${escapeHtml(line.item_name||'—')}</strong><small class="cell-secondary table-subline mono">${escapeHtml(line.item_code||'')}</small></td><td class="readonly-cell"><strong class="mono">${escapeHtml(batch.batch_number||'—')}</strong></td><td class="readonly-cell">${escapeHtml(dateOnly(batch.mfg_date)||'—')}</td><td class="readonly-cell">${escapeHtml(dateOnly(batch.exp_date)||'—')}</td><td class="readonly-cell numeric-cell"><strong>${money(batch.qty)}</strong></td><td><input class="wr-line-good numeric-input" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" value="${receipt?receipt.good_qty:0}" ${disabled?'disabled':''}></td><td><input class="wr-line-damage numeric-input" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" value="${receipt?receipt.damage_qty:0}" ${disabled?'disabled':''}></td><td><input class="wr-line-missing numeric-input" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" value="${receipt?receipt.missing_qty:0}" ${disabled?'disabled':''}></td><td class="action-cell">${disabled?'<span class="cell-secondary">Locked</span>':'<button class="btn btn-row-action" type="button" data-wr-edit-batch>Edit Batch</button>'}</td>`;
+        row.innerHTML=`<td class="readonly-cell"><strong class="mono">${escapeHtml(line.po_ref||'—')}</strong></td><td class="readonly-cell warehouse-receipt-item-cell"><strong class="table-clamp" title="${escapeHtml(line.item_name||'—')}">${escapeHtml(line.item_name||'—')}</strong><small class="cell-secondary table-subline mono">${escapeHtml(line.item_code||'')}</small></td><td class="readonly-cell"><strong class="mono">${escapeHtml(batch.batch_number||'—')}</strong></td><td class="readonly-cell">${escapeHtml(dateOnly(batch.mfg_date)||'—')}</td><td class="readonly-cell">${escapeHtml(dateOnly(batch.exp_date)||'—')}</td><td class="readonly-cell numeric-cell"><strong>${money(batch.qty)}</strong></td><td><input class="wr-line-good numeric-input" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" value="${receipt?receipt.good_qty:0}" ${disabled?'disabled':''}></td><td><input class="wr-line-damage numeric-input" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" value="${receipt?receipt.damage_qty:0}" ${disabled?'disabled':''}></td><td><input class="wr-line-missing numeric-input" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" value="${receipt?receipt.missing_qty:0}" ${disabled?'disabled':''}></td><td class="action-cell wr-sticky-actions">${disabled?'<span class="cell-secondary">Locked</span>':'<div class="wr-action-buttons"><button class="btn btn-row-action" type="button" data-wr-edit-batch>Edit Batch</button><button class="btn btn-row-action" type="button" data-wr-allocate>Allocate</button></div><small class="cell-secondary table-subline" data-wr-placement-summary></small>'}</td>`;
         const reasonRow=document.createElement('tr');reasonRow.className='wr-damage-reason-row';reasonRow.hidden=true;reasonRow.innerHTML=`<td colspan="10"><label class="wr-damage-reason-field"><span>Damage Reason <b>*</b></span><input class="wr-line-reason" type="text" maxlength="2000" placeholder="Describe the physical damage for this Batch" ${disabled?'disabled':''}></label></td>`;
-        row.querySelectorAll('input').forEach(input=>input.addEventListener('input',refresh));reasonRow.querySelector('.wr-line-reason')?.addEventListener('input',refresh);row.querySelector('[data-wr-edit-batch]')?.addEventListener('click',()=>batchCorrectionModal(line,batch));linesBox.append(row,reasonRow);
+        row.querySelectorAll('input').forEach(input=>input.addEventListener('input',refresh));reasonRow.querySelector('.wr-line-reason')?.addEventListener('input',refresh);row.querySelector('[data-wr-edit-batch]')?.addEventListener('click',()=>batchCorrectionModal(line,batch));row.querySelector('[data-wr-allocate]')?.addEventListener('click',()=>editReceiptPlacement(line,batch,row));linesBox.append(row,reasonRow);
       });
     });
     refresh();
@@ -95,10 +227,13 @@
       damage_qty: row.querySelector('.wr-line-damage').value || '0',
       missing_qty: row.querySelector('.wr-line-missing').value || '0',
       damage_remarks: row.nextElementSibling?.querySelector('.wr-line-reason')?.value || '',
+      allocations: (receiptPlacementDrafts.get(String(row.dataset.batchId))||[]).map(({location_id,quantity})=>({location_id,quantity})),
     })).filter(row => row.shipment_line_batch_id);
   }
   function fill(data){
+    const previousShipmentId=current?.id;
     current=data;
+    if(String(previousShipmentId)!==String(data?.id)) receiptPlacementDrafts.clear();
     const arrivalOnly=Boolean(current.can_confirm_arrival);
     const poRefs=(current.po_refs||[]).join(' · ')||current.po_ref||'—';
     const statusLabel=current.shipment_status_label||current.receiving_status_label;
@@ -120,6 +255,7 @@
       if((current.warehouses||[]).some(w=>String(w.id)===String(selected))) receivingWarehouse.value=selected;
       else if((current.warehouses||[]).length===1) receivingWarehouse.value=String(current.warehouses[0].id);
     }
+    if(receivingWarehouse) receivingWarehouse.onchange=()=>{receiptPlacementDrafts.clear();linesBox.querySelectorAll('[data-wr-placement-summary]').forEach(el=>el.textContent='');refresh();};
     if(warehouseSection) warehouseSection.hidden=arrivalOnly || current.fully_accounted;
     if(arrivalSummary) arrivalSummary.hidden=!arrivalOnly;
     if(receiptSummary) receiptSummary.hidden=arrivalOnly;

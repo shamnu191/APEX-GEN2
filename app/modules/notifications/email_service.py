@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date
+
 from dataclasses import dataclass
 from datetime import timedelta
 from html import escape
@@ -165,25 +167,33 @@ def _delivery_request_details(notification: EventEmailSnapshot | Notification) -
         ("Requested By", getattr(request_row.requested_by, "username", None) or "—"),
         ("Request Type", request_row.request_type_label),
         ("PO", ", ".join(request_row.po_references) or ("No PO / Not Applicable" if request_row.is_private else "—")),
+        ("Items", str(len(request_row.lines))),
         ("Requested Qty", _qty(request_row.total_requested_qty)),
-        ("Fulfillment", request_row.request_mode_label),
         ("Status", request_row.status_label),
         ("Hospital / Store", ", ".join(hospitals) or "—"),
         ("Tender", ", ".join(tenders) or "—"),
         ("Sales Rep", request_row.salesman_display),
         ("Created", format_business_datetime(request_row.created_at)),
     ]
+    if not request_row.is_private:
+        details.insert(6, ("Fulfillment", request_row.request_mode_label))
     rows: list[list[str]] = []
-    for line in list(request_row.lines)[:12]:
+    for line in list(request_row.lines):
         op = line.operations_entry
         item = line.item
         po = getattr(getattr(op, "order", None), "external_po_number", None) or getattr(getattr(line.source_order_line, "purchase_order", None), "po_ref", None)
         line_no = getattr(op, "line_number", None) or getattr(line.source_order_line, "id", None)
-        rows.append([
-            ("No PO" if request_row.is_private else _value(po)), ("—" if request_row.is_private else _value(line_no)), _value(getattr(item, "item_code", None)),
-            _value(getattr(item, "nupco_code", None)), _value(getattr(item, "item_name", None)),
-            _qty(line.requested_qty),
-        ])
+        if request_row.is_private:
+            rows.append([
+                _value(getattr(item, "item_code", None)), _value(getattr(item, "nupco_code", None)),
+                _value(getattr(item, "item_name", None)), _qty(line.requested_qty),
+            ])
+        else:
+            rows.append([
+                _value(po), _value(line_no), _value(getattr(item, "item_code", None)),
+                _value(getattr(item, "nupco_code", None)), _value(getattr(item, "item_name", None)),
+                _qty(line.requested_qty),
+            ])
     narrative = request_row.remarks
     offer = request_row.offer
     if offer is not None:
@@ -273,6 +283,69 @@ def _shipment_details(notification: EventEmailSnapshot | Notification) -> tuple[
     return details, rows, None
 
 
+def _shipment_dates_details(notification: EventEmailSnapshot | Notification):
+    """Render the exact committed ETA/ETD delta from the immutable activity ID."""
+    from app.modules.shipments.models import ShipmentActivity
+    try:
+        activity_id = int(str(notification.event_key).split(":", 1)[1])
+    except (IndexError, TypeError, ValueError):
+        return _shipment_details(notification)
+    activity = db.session.get(ShipmentActivity, activity_id)
+    if activity is None or int(activity.shipment_id) != int(notification.source_id or 0) or activity.activity_type != "DATES_UPDATED":
+        return _shipment_details(notification)
+    shipment = activity.shipment
+    fields = dict(activity.activity_metadata or {})
+    po_refs = list(dict.fromkeys(line.purchase_order.po_ref for line in shipment.lines if line.purchase_order))
+    suppliers = list(dict.fromkeys(
+        line.purchase_order.supplier.name for line in shipment.lines
+        if line.purchase_order and line.purchase_order.supplier
+    ))
+    details = [("Shipment", shipment.shipment_ref), ("PO", ", ".join(po_refs) or "—"),
+               ("Supplier", ", ".join(suppliers) or "—"), ("Current Status", shipment.status_label)]
+    for key, label in (("etd", "ETD"), ("eta", "ETA")):
+        if fields.get(f"old_{key}") and fields.get(f"new_{key}"):
+            details.extend([
+                (f"Previous {label}", format_business_date(date.fromisoformat(fields[f"old_{key}"]))),
+                (f"Updated {label}", format_business_date(date.fromisoformat(fields[f"new_{key}"]))),
+            ])
+    details.extend([("Updated By", getattr(activity.actor, "username", None) or "System / former user"),
+                    ("Updated Date/Time", format_business_datetime(activity.created_at))])
+    return details, [], str(fields.get("remarks") or activity.reason or "")
+
+
+def _shipment_eta_details(notification: EventEmailSnapshot | Notification):
+    """Snapshot the event's exact ETA delta, never the mutable current ETA."""
+    from app.modules.shipments.models import ShipmentActivity
+    if not str(notification.event_key or "").startswith("shipment-eta:"):
+        return _shipment_details(notification)
+    try:
+        activity_id = int(str(notification.event_key).split(":", 1)[1])
+    except (TypeError, ValueError):
+        return _shipment_details(notification)
+    activity = db.session.get(ShipmentActivity, activity_id)
+    if activity is None or int(activity.shipment_id) != int(notification.source_id or 0):
+        return _shipment_details(notification)
+    shipment = activity.shipment
+    fields = dict(activity.activity_metadata or {})
+    po_refs = list(dict.fromkeys(
+        line.purchase_order.po_ref for line in shipment.lines if line.purchase_order
+    ))
+    suppliers = list(dict.fromkeys(
+        line.purchase_order.supplier.name for line in shipment.lines
+        if line.purchase_order and line.purchase_order.supplier
+    ))
+    details = [
+        ("Shipment", shipment.shipment_ref),
+        ("PO", ", ".join(po_refs) or "—"),
+        ("Supplier", ", ".join(suppliers) or "—"),
+        ("Current Status", shipment.status_label),
+        ("Previous ETA", format_business_date(date.fromisoformat(fields["old_eta"])) if fields.get("old_eta") else "—"),
+        ("Updated ETA", format_business_date(date.fromisoformat(fields["new_eta"])) if fields.get("new_eta") else "—"),
+        ("Updated By", getattr(activity.actor, "username", None) or "System / former user"),
+    ]
+    return details, [], str(fields.get("remarks") or activity.reason or "")
+
+
 def _transfer_details(notification: EventEmailSnapshot | Notification) -> tuple[list[tuple[str, str]], list[list[str]], str | None]:
     from app.modules.transfer_out.models import TransferOut, TransferOutReturn
 
@@ -341,6 +414,10 @@ def _details_for(notification: EventEmailSnapshot | Notification):
     if notification.source_type == "PURCHASE_ORDER":
         return _purchase_order_details(notification)
     if notification.source_type == "SHIPMENT":
+        if str(notification.event_key or "").startswith("shipment-dates:"):
+            return _shipment_dates_details(notification)
+        if str(notification.event_key or "").startswith("shipment-eta:"):
+            return _shipment_eta_details(notification)
         return _shipment_details(notification)
     if notification.source_type == "TRANSFER":
         return _transfer_details(notification)
@@ -358,7 +435,7 @@ def _render_html(*, notification: EventEmailSnapshot | Notification, event_code:
     )
     rows_html = ""
     if item_rows:
-        header = ["PO", "Line", "Item Code", "NUPCO", "Item", "Qty"] if notification.source_type == "DELIVERY_REQUEST" else (
+        header = (["Item Code", "NUPCO", "Item", "Qty"] if item_rows and len(item_rows[0]) == 4 else ["PO", "Line", "Item Code", "NUPCO", "Item", "Qty"]) if notification.source_type == "DELIVERY_REQUEST" else (
             ["Item Code", "NUPCO", "Item", "Qty"] if notification.source_type in {"PURCHASE_ORDER", "SHIPMENT"} else ["Item Code", "Item", "Batch", "Location", "Qty"]
         )
         head = "".join(f'<th style="text-align:left;padding:7px;border-bottom:1px solid #d0d5dd;color:#475467;font-size:12px">{escape(x)}</th>' for x in header)
@@ -547,7 +624,18 @@ def dispatch_delivery(delivery_id: int) -> bool:
         row.last_error_summary = "Recipient has no valid email address."
         db.session.commit()
         return False
-    sender = _sender_connection(row.actor_user_id)
+    if row.event_code in {"SHIPMENT_ETA_UPDATED", "SHIPMENT_DATES_UPDATED"}:
+        # ETA is a human-triggered event. Never silently send via someone
+        # else's designated/central notification mailbox.
+        sender = db.session.execute(
+            select(UserEmailConnection).where(
+                UserEmailConnection.user_id == row.actor_user_id,
+                UserEmailConnection.connection_status == EMAIL_CONNECTION_CONNECTED,
+                UserEmailConnection.provider == EMAIL_PROVIDER_MICROSOFT,
+            ).limit(1)
+        ).scalar_one_or_none() if row.actor_user_id else None
+    else:
+        sender = _sender_connection(row.actor_user_id)
     if sender is None:
         row.status = STATUS_FAILED_RETRYABLE
         row.last_error_code = "NO_SENDER"

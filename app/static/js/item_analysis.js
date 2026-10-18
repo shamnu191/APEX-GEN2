@@ -12,20 +12,70 @@
       <td>${escapeHtml(row.warehouse || '—')}</td>
       <td>${escapeHtml(row.location || '—')}</td>
       <td class="quantity-cell">${qty(row.on_hand_qty)}</td>
-      <td class="quantity-cell">${qty(row.available_qty)}</td>
-      <td class="quantity-cell">${qty(row.allocated_qty)}</td>
+      <td class="quantity-cell">${qty(row.booked_qty)}</td>
       <td class="quantity-cell">${qty(row.on_hold_qty)}</td>
+      <td class="quantity-cell">${qty(row.available_qty)}</td>
       <td>${escapeHtml(row.sfda_status || '—')}</td>
       <td>${escapeHtml(row.flag_status || '—')}</td>
     </tr>`).join('');
     return `<div class="item-analysis-detail-card">
       <div class="item-analysis-detail-title"><div><strong>Batch / Location Detail</strong><small>Current canonical stock positions only</small></div></div>
       <div class="table-wrap"><table class="erp-table item-analysis-detail-table">
-        <thead><tr><th>Batch</th><th>MFG</th><th>EXP</th><th>Warehouse</th><th>Location</th><th class="quantity-cell">On Hand Qty</th><th class="quantity-cell">Available Qty</th><th class="quantity-cell">Allocated Qty</th><th class="quantity-cell">On Hold Qty</th><th>SFDA Status</th><th>Flag Status</th></tr></thead>
+        <thead><tr><th>Batch</th><th>MFG</th><th>EXP</th><th>Warehouse</th><th>Location</th><th class="quantity-cell">On Hand Qty</th><th class="quantity-cell">Booked Qty</th><th class="quantity-cell">On Hold Qty</th><th class="quantity-cell">Available Qty</th><th>SFDA Status</th><th>Flag Status</th></tr></thead>
         <tbody>${body}</tbody>
       </table></div>
     </div>`;
   };
+
+  const cyclePicker = document.querySelector('[data-cycle-picker]');
+  if (cyclePicker) {
+    const checks = Array.from(cyclePicker.querySelectorAll('[data-cycle-check]'));
+    const hidden = cyclePicker.querySelector('[data-cycle-value]');
+    const count = cyclePicker.querySelector('[data-cycle-count]');
+    const details = cyclePicker.querySelector('.item-cycle-options');
+    const panel = cyclePicker.querySelector('[data-cycle-panel]');
+    const refresh = () => {
+      const values = checks.filter(input => input.checked).map(input => input.value);
+      if (hidden) hidden.value = values.join(',');
+      if (count) count.textContent = values.length === 0 ? 'No columns selected' :
+        values.length === checks.length ? 'All selected' : `${values.length} selected`;
+    };
+    const place = () => {
+      if (!details?.open || !panel) return;
+      const anchor = details.querySelector('summary').getBoundingClientRect();
+      const width = Math.min(350, window.innerWidth - 16);
+      const left = Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8));
+      panel.style.width = `${width}px`;
+      panel.style.left = `${left}px`;
+      const roomBelow = window.innerHeight - anchor.bottom - 8;
+      const roomAbove = anchor.top - 8;
+      const required = Math.min(340, 50 + checks.length * 34);
+      const upward = roomBelow < Math.min(240, required) && roomAbove > roomBelow;
+      panel.style.maxHeight = `${Math.max(115, Math.min(340, upward ? roomAbove : roomBelow))}px`;
+      panel.style.top = upward ? 'auto' : `${Math.min(anchor.bottom + 4, window.innerHeight - 8)}px`;
+      panel.style.bottom = upward ? `${window.innerHeight - anchor.top + 4}px` : 'auto';
+    };
+    checks.forEach(input => input.addEventListener('change', refresh));
+    cyclePicker.querySelector('[data-cycle-all]')?.addEventListener('click', () => {
+      checks.forEach(input => { input.checked = true; }); refresh();
+    });
+    cyclePicker.querySelector('[data-cycle-none]')?.addEventListener('click', () => {
+      checks.forEach(input => { input.checked = false; }); refresh();
+    });
+    details?.addEventListener('toggle', place);
+    window.addEventListener('resize', place);
+    document.addEventListener('scroll', place, true);
+    document.addEventListener('pointerdown', event => {
+      if (details?.open && !cyclePicker.contains(event.target)) details.open = false;
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && details?.open) {
+        details.open = false;
+        details.querySelector('summary')?.focus();
+      }
+    });
+    refresh();
+  }
 
   document.addEventListener('click', async (event) => {
     const button = event.target.closest('.item-analysis-expand');

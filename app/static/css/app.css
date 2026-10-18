@@ -4035,3 +4035,178 @@ html[data-theme="dark"] .movement-state-warehouse,html[data-theme="dark"] .movem
 @media(max-width:1280px){.item-analysis-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.item-analysis-filters{grid-template-columns:repeat(3,minmax(150px,1fr))}.movement-filter-grid{grid-template-columns:repeat(3,minmax(150px,1fr))}}
 @media(max-width:760px){.item-analysis-kpis{grid-template-columns:1fr 1fr}.item-analysis-filters,.movement-filter-grid{grid-template-columns:1fr 1fr}.item-analysis-filter-actions{grid-column:1/-1}.item-analysis-table{min-width:1680px}}
 @media(max-width:520px){.item-analysis-kpis,.item-analysis-filters,.movement-filter-grid{grid-template-columns:1fr}.item-analysis-filter-actions{grid-column:auto;align-items:stretch}.item-analysis-filter-actions>*{flex:1}}
+
+
+/* 2026-10-15 Private/Cash multi-item draft + Warehouse Receipt structural column geometry. */
+.private-add-line-row{display:flex;align-items:end;gap:12px;flex-wrap:wrap}.private-add-line-row .form-field{width:min(260px,100%)}
+.private-request-draft-wrap{overflow-x:auto}.private-request-draft-table{min-width:900px}.private-request-draft-table th:nth-child(5),.private-request-draft-table td:nth-child(5){text-align:right}.private-draft-actions{display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}.private-draft-qty-editor{display:flex;align-items:center;justify-content:flex-end;gap:6px}.private-draft-qty-editor input{width:100px;min-height:34px;text-align:right}.private-draft-empty{display:grid;gap:4px;padding:18px;border:1px dashed var(--line);border-radius:10px;background:var(--surface-soft);color:var(--muted)}.private-draft-empty strong{color:var(--text)}.private-draft-summary{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:10px}.private-draft-summary span{padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--surface-soft);color:var(--muted);font-size:12px}.private-draft-summary strong{margin-right:4px;color:var(--text)}
+.warehouse-batch-receipt-table col.wr-col-po{width:130px}.warehouse-batch-receipt-table col.wr-col-item{width:250px}.warehouse-batch-receipt-table col.wr-col-batch{width:130px}.warehouse-batch-receipt-table col.wr-col-mfg,.warehouse-batch-receipt-table col.wr-col-exp{width:125px}.warehouse-batch-receipt-table col.wr-col-expected,.warehouse-batch-receipt-table col.wr-col-good,.warehouse-batch-receipt-table col.wr-col-damage,.warehouse-batch-receipt-table col.wr-col-missing{width:120px}.warehouse-batch-receipt-table col.wr-col-action{width:150px}.warehouse-receipt-item-cell strong{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:normal;overflow-wrap:normal;word-break:normal;line-height:1.25;max-height:2.5em}.warehouse-batch-receipt-table thead,.warehouse-batch-receipt-table tbody{width:auto}
+@media(max-width:620px){.private-add-line-row{display:grid;grid-template-columns:1fr}.private-add-line-row .form-field{width:100%}}
+
+/* Warehouse Receipt: ten structural columns with one theme-aware sticky action.
+   Edit Batch immediately precedes Allocate in the rightmost cell. */
+.warehouse-batch-receipt-table{width:1480px!important;min-width:1480px!important;table-layout:fixed!important}
+.warehouse-batch-receipt-table col.wr-col-action{width:240px}
+.warehouse-batch-receipt-table th:nth-child(4),.warehouse-batch-receipt-table td:nth-child(4),
+.warehouse-batch-receipt-table th:nth-child(5),.warehouse-batch-receipt-table td:nth-child(5){width:125px!important;text-align:left!important;position:static!important;box-shadow:none!important}
+.warehouse-batch-receipt-table th:nth-child(n+6):nth-child(-n+9),
+.warehouse-batch-receipt-table td:nth-child(n+6):nth-child(-n+9){width:120px!important;min-width:0!important;text-align:right!important;position:static!important;box-shadow:none!important}
+.warehouse-batch-receipt-table th:last-child,.warehouse-batch-receipt-table .wr-physical-line>td:last-child,.warehouse-batch-receipt-table .wr-no-batch-line>td:last-child{width:240px!important;min-width:240px!important;text-align:center!important;position:sticky!important;right:0!important;background:var(--surface)!important;z-index:2!important;box-shadow:-8px 0 14px rgba(15,23,42,.07)}
+.warehouse-batch-receipt-table th:last-child{background:var(--table-header)!important;z-index:4!important}
+html[data-theme="dark"] .warehouse-batch-receipt-table th:last-child,html[data-theme="dark"] .warehouse-batch-receipt-table .wr-physical-line>td:last-child,html[data-theme="dark"] .warehouse-batch-receipt-table .wr-no-batch-line>td:last-child{box-shadow:-8px 0 14px rgba(0,0,0,.24)}
+.warehouse-batch-receipt-table .wr-action-buttons{display:flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap}
+.warehouse-batch-receipt-table .wr-action-buttons .btn{white-space:nowrap;min-width:0;padding:6px 9px}
+.warehouse-batch-receipt-table [data-wr-placement-summary]{display:block;white-space:nowrap;margin-top:3px}
+.pending-location-row .remote-field{display:flex;align-items:start;flex-wrap:wrap;gap:4px}
+.pending-location-row .remote-field .pending-location-search{flex:1 1 130px;min-width:0}
+.pending-location-row .remote-field .pending-location-results{flex-basis:100%}
+
+/* Warehouse Receipt draft-physical-placement picker: Location Master only. */
+.wrp-physical-location-row{display:grid;grid-template-columns:minmax(0,1fr) 92px 34px;gap:8px;align-items:start;margin:10px 0;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.wrp-location-picker{min-width:0}
+.wrp-location-searchbar{display:flex;gap:5px;min-width:0}
+.wrp-location-searchbar input{min-width:0;flex:1;width:100%;border:1px solid var(--line);border-radius:8px;padding:8px;color:var(--text);background:var(--surface)}
+.wrp-location-searchbar .btn{flex-shrink:0;padding:7px 9px}
+.wrp-location-selected{font-size:11px;font-weight:700;color:var(--text);margin:7px 0 3px}
+.wrp-location-results{position:relative;display:grid;gap:2px;max-height:210px;overflow-y:auto;margin-top:6px;border:1px solid var(--line);border-radius:8px;background:var(--surface-soft);padding:3px}
+.wrp-location-results[hidden],.wrp-location-pager[hidden],.wrp-location-selected[hidden]{display:none!important}
+.wrp-location-option{display:block;width:100%;text-align:left;padding:7px 9px;border:0;border-radius:6px;background:transparent;color:var(--text);font-size:12px;cursor:pointer}
+.wrp-location-option:hover,.wrp-location-option:focus-visible{background:var(--surface);outline:1px solid var(--line)}
+.wrp-location-message{padding:12px;color:var(--muted);font-size:11px;text-align:center}
+.wrp-location-pager{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:4px;margin:7px 0}
+.wrp-page-button{min-width:27px;min-height:27px;padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text);font-size:11px;cursor:pointer}
+.wrp-page-button.is-active{border-color:var(--accent,var(--primary));font-weight:800;background:var(--surface-soft)}
+.wrp-page-button:disabled{opacity:.35;cursor:not-allowed}
+.wrp-location-qty{width:100%;padding:9px 7px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--text)}
+@media(max-width:620px){.wrp-physical-location-row{grid-template-columns:minmax(0,1fr) 75px 28px;padding:7px;gap:5px}.wrp-location-searchbar .btn{font-size:10px;padding:7px 6px}}
+
+.wrp-immediate-placement-modal .erp-modal-backdrop{z-index:0}
+.wrp-immediate-placement-modal .erp-modal-card{z-index:2}
+
+/* Inventory Summary — additional canonical quantities; wide table scrolls internally. */
+.inventory-summary-table{min-width:1320px}
+.inventory-summary-table .col-qty{width:128px}
+.inventory-summary-table .col-item-name{width:auto}
+.inventory-summary-table .col-supplier{width:155px}
+.inventory-summary-table .col-item-type{width:130px}
+.inventory-summary-booked-note{font-size:11px;color:var(--muted);margin:8px 18px 10px;line-height:1.5}
+.inventory-summary-detail-metrics{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 12px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted)}
+.inventory-summary-detail-metrics span{display:inline-flex;align-items:center;gap:9px;padding:5px 9px;border-radius:7px;background:var(--surface-soft);border:1px solid var(--line)}
+.inventory-summary-detail-metrics strong{color:var(--text);font-variant-numeric:tabular-nums}
+@media(max-width:760px){.inventory-summary-table{min-width:1320px}}
+
+/* 2026-10-17 · Inventory Summary only: balanced columns + reliable expanded metrics. */
+.inventory-summary-table{min-width:1260px;width:100%;table-layout:fixed}
+.inventory-summary-table .col-item-code{width:90px}
+.inventory-summary-table .col-nupco{width:112px}
+.inventory-summary-table .col-item-name{width:auto}
+.inventory-summary-table .col-supplier{width:136px}
+.inventory-summary-table .col-item-type{width:90px}
+.inventory-summary-table .col-qty{width:98px}
+.inventory-summary-table .col-action{width:104px}
+.inventory-summary-table th,.inventory-summary-table td{padding-left:8px;padding-right:8px}
+.inventory-summary-table .inventory-summary-item-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;white-space:normal;overflow:hidden;overflow-wrap:break-word;word-break:normal;line-height:1.36;font-size:13px}
+.inventory-summary-table .inventory-summary-supplier{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;white-space:normal;overflow:hidden;overflow-wrap:normal;word-break:normal}
+.inventory-summary-table td.quantity-cell{white-space:nowrap;font-variant-numeric:tabular-nums}
+.inventory-summary-table .action-cell,.inventory-summary-table .action-head{min-width:104px;white-space:nowrap}
+/* An expanded colspan cell is NOT the sticky Action column. The shared
+   sticky selector would otherwise position the entire detail panel at right. */
+.inventory-summary-table .inventory-summary-detail-row > td{position:static!important;right:auto!important;z-index:auto!important;min-width:0!important;width:auto!important;box-shadow:none!important;border-left:0!important;overflow:visible!important;padding:0!important;background:var(--surface-soft)!important}
+.inventory-summary-detail-host{min-width:0;width:100%;padding:12px 14px}
+.inventory-summary-detail-metrics{gap:9px;padding:11px 12px;background:var(--surface);border-bottom:1px solid var(--line)}
+.inventory-summary-detail-metrics .inventory-summary-metric{display:inline-flex;align-items:center;gap:12px;padding:7px 12px;border-radius:8px;background:var(--surface-soft);border:1px solid var(--line);color:var(--muted);font-size:12px;font-weight:650}
+.inventory-summary-detail-metrics .inventory-summary-metric strong{font-size:15px;font-weight:800;color:var(--text);font-variant-numeric:tabular-nums}
+.inventory-summary-detail-metrics .inventory-summary-metric-booked{border-left:3px solid var(--brand)}
+.inventory-summary-detail-metrics .inventory-summary-metric-hold{border-left:3px solid var(--warning)}
+@media(max-width:760px){.inventory-summary-table{min-width:1260px}}
+/* The shared .panel .erp-table selector otherwise overrides the minimum. */
+.inventory-summary-panel table.inventory-summary-table{min-width:1260px!important;width:100%;table-layout:fixed}
+/* The previous generic chip selector also matched this chip's inner label. */
+.inventory-summary-detail-metrics .inventory-summary-metric > span{display:inline-flex;align-items:center;gap:0;padding:0;border:0;border-radius:0;background:transparent;color:var(--muted);font-size:12px;font-weight:650}
+
+/* Inventory Summary expanded stock positions: canonical per-source Booked/Hold. */
+.inventory-summary-detail-table{width:100%;min-width:1110px;table-layout:fixed}
+.inventory-summary-detail-table .detail-batch{width:130px}
+.inventory-summary-detail-table .detail-qty{width:99px}
+.inventory-summary-detail-table .detail-date{width:110px}
+.inventory-summary-detail-table .detail-warehouse{width:100px}
+.inventory-summary-detail-table .detail-location{width:auto;min-width:190px}
+.inventory-summary-detail-table .quantity-cell{white-space:nowrap}
+.inventory-summary-detail-table .inventory-summary-info-row td{background:var(--surface-soft);font-style:normal;color:var(--muted)}
+.inventory-summary-detail-table .inventory-summary-info-row td strong{color:var(--text)}
+.inventory-summary-reconcile-warning{margin:0;padding:9px 13px;color:var(--warning);border-top:1px solid var(--line);font-size:12px}
+
+
+/* Exact shared geometry for Inventory Summary Batch/Location Location header/body. */
+.inventory-summary-detail-table{table-layout:fixed;border-collapse:collapse;width:100%;min-width:1120px}
+.inventory-summary-detail-table col.detail-batch{width:122px}
+.inventory-summary-detail-table col.detail-qty{width:98px}
+.inventory-summary-detail-table col.detail-date{width:112px}
+.inventory-summary-detail-table col.detail-warehouse{width:98px}
+.inventory-summary-detail-table col.detail-location{width:auto;min-width:200px}
+.inventory-summary-detail-table thead th:last-child,
+.inventory-summary-detail-table tbody td:last-child{position:static!important;min-width:0!important;width:auto!important;text-align:left!important;padding:9px 12px!important;box-sizing:border-box!important;box-shadow:none!important;white-space:normal;overflow-wrap:normal}
+.inventory-summary-detail-table thead th,.inventory-summary-detail-table tbody td{box-sizing:border-box}
+
+/* Inventory Summary expanded table: explicit balanced geometry (including Location). */
+.inventory-summary-detail-table{width:100%;min-width:1120px;table-layout:fixed}
+.inventory-summary-detail-table col.detail-batch{width:11%}
+.inventory-summary-detail-table col.detail-qty{width:9%}
+.inventory-summary-detail-table col.detail-date{width:11.5%}
+.inventory-summary-detail-table col.detail-warehouse{width:10%}
+.inventory-summary-detail-table col.detail-location{width:20%;min-width:0;max-width:none}
+.inventory-summary-detail-table thead th:last-child,.inventory-summary-detail-table tbody td:last-child{width:auto!important;max-width:none;white-space:nowrap!important;text-align:left!important}
+/* Item Analysis: compact committed multi-select, stable optional column geometry. */
+.item-analysis-filters .item-cycle-picker{grid-column:span 2;min-width:0;align-self:end}
+.item-cycle-options{position:relative;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--text)}
+.item-cycle-options>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:36px;padding:8px 12px;cursor:pointer;font-size:12px;font-weight:700;list-style:none}
+.item-cycle-options>summary::-webkit-details-marker{display:none}
+.item-cycle-count{font-size:11px;font-weight:600;color:var(--muted);white-space:nowrap}
+.item-cycle-checkboxes{position:absolute;z-index:40;top:calc(100% + 4px);left:0;max-width:360px;min-width:280px;padding:12px;background:var(--surface);border:1px solid var(--line);border-radius:9px;box-shadow:var(--shadow-lg,0 8px 25px rgba(0,0,0,.14));display:grid;gap:8px}
+.item-cycle-checkboxes label{display:flex!important;align-items:center;gap:10px;font-weight:550;font-size:12px;line-height:1.4;cursor:pointer}
+.item-cycle-checkboxes input[type=checkbox]{width:16px;height:16px;flex:none;accent-color:var(--brand)}
+.item-cycle-actions{display:flex;gap:7px;margin-top:3px}.item-cycle-checkboxes p{font-size:11px;color:var(--muted);line-height:1.4;margin:0}
+.item-analysis-table .ia-cycle{width:148px}.item-analysis-table-wrap{max-width:100%;overflow-x:auto}
+.item-analysis-table .item-analysis-detail-row>td{position:static!important;min-width:0!important;width:auto!important;box-shadow:none!important}
+@media(max-width:760px){.item-analysis-filters .item-cycle-picker{grid-column:1/-1}}
+
+
+/* 2026-10-18: compact viewport-aware procurement-cycle column picker. */
+.item-analysis-panel{overflow:hidden}
+.item-analysis-filters .item-cycle-picker{grid-column:span 2;min-width:0;align-self:end;position:relative;z-index:25}
+.item-cycle-label{display:block;margin-bottom:5px;font-size:10px;font-weight:750;letter-spacing:.04em;color:var(--muted)}
+.item-cycle-options{width:100%;max-width:390px;position:relative;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--text)}
+.item-cycle-options>summary{display:flex;flex-direction:row;align-items:center;gap:8px;min-height:38px;padding:6px 11px;font-size:12px;list-style:none;cursor:pointer}
+.item-cycle-options>summary::-webkit-details-marker{display:none}
+.item-cycle-options>summary:focus-visible{outline:2px solid var(--brand);outline-offset:3px}
+.item-cycle-trigger-name{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0;flex:1;font-size:12px;font-weight:650}
+.item-cycle-count{display:inline-block;flex:none;white-space:nowrap;border-radius:5px;padding:3px 6px;background:var(--surface-soft);color:var(--muted);font-size:11px;font-weight:650}
+.item-cycle-chevron{font-size:17px;color:var(--muted);line-height:1}
+.item-cycle-options[open] .item-cycle-chevron{transform:rotate(180deg)}
+.item-cycle-checkboxes{position:fixed;z-index:2140;left:0;top:0;box-sizing:border-box;width:350px;max-width:calc(100vw - 16px);min-width:0;max-height:min(340px,calc(100vh - 16px));display:flex;flex-direction:column;gap:0;padding:5px;border:1px solid var(--line);border-radius:9px;box-shadow:0 14px 38px rgba(13,28,56,.19);background:var(--surface);color:var(--text);overflow:hidden}
+.item-cycle-options:not([open]) .item-cycle-checkboxes{display:none!important}
+.item-cycle-options-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.item-analysis-filters .item-cycle-checkboxes label.item-cycle-option{display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:flex-start!important;gap:9px!important;min-height:34px;box-sizing:border-box;margin:0;padding:6px 9px!important;border-radius:6px;font-size:13px;font-weight:550;line-height:1.2;color:var(--text);cursor:pointer;letter-spacing:normal;text-transform:none}
+.item-analysis-filters .item-cycle-checkboxes label.item-cycle-option:hover{background:var(--surface-soft)}
+.item-analysis-filters .item-cycle-checkboxes label.item-cycle-option:has(input:checked){background:var(--surface-soft)}
+.item-cycle-checkboxes .item-cycle-option input[type=checkbox]{appearance:auto!important;display:block!important;flex:0 0 16px!important;width:16px!important;height:16px!important;margin:0!important;padding:0!important;min-width:16px;accent-color:var(--brand);cursor:pointer}
+.item-analysis-filters .item-cycle-checkboxes label.item-cycle-option>span{display:block!important;flex:1!important;width:auto!important;min-width:0!important;margin:0!important;padding:0!important;font-size:13px!important;font-weight:550!important;letter-spacing:normal!important;text-transform:none!important;color:var(--text)!important;line-height:1.3!important}
+.item-cycle-actions{display:flex;flex:none;align-items:center;justify-content:flex-end;gap:5px;margin:5px 0 0;padding:7px 5px 3px;border-top:1px solid var(--line)}
+.item-cycle-actions .btn{min-width:0;padding:6px 10px;font-size:11px}
+@media(max-width:760px){.item-analysis-filters .item-cycle-picker{grid-column:1/-1}}
+/* Inventory uses four separate metrics, not the combined reservation amount. */
+body.module-inventory .inventory-table-wrap{overflow-x:auto}
+body.module-inventory table.inventory-table{min-width:1450px!important;width:100%!important;table-layout:fixed!important}
+body.module-inventory .inventory-table th:nth-child(1){width:9%!important}
+body.module-inventory .inventory-table th:nth-child(2){width:8%!important}
+body.module-inventory .inventory-table th:nth-child(3){width:17%!important}
+body.module-inventory .inventory-table th:nth-child(4){width:8%!important}
+body.module-inventory .inventory-table th:nth-child(5){width:7%!important}
+body.module-inventory .inventory-table th:nth-child(6){width:7%!important}
+body.module-inventory .inventory-table th:nth-child(7){width:7%!important}
+body.module-inventory .inventory-table th:nth-child(8){width:7%!important}
+body.module-inventory .inventory-table th:nth-child(9){width:7%!important}
+body.module-inventory .inventory-table th:nth-child(10){width:8%!important}
+body.module-inventory .inventory-table th:nth-child(11){width:7%!important}
+body.module-inventory .inventory-table th:nth-child(12){width:10%!important}
+body.module-inventory .inventory-table th:nth-child(13){width:8%!important;min-width:100px!important}

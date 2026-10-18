@@ -5,6 +5,7 @@ from datetime import date
 from flask import current_app
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import joinedload, selectinload, with_expression
+from app.core.workflow_actionability import action_first_order, action_required_predicate
 
 from app.modules.items.models import Item
 from app.modules.inventory.models import InventoryReceipt
@@ -115,6 +116,8 @@ def _effective_returned_qty_expr():
 def _apply_effective_status_filter(stmt, normalized_status: str):
     if not normalized_status:
         return stmt
+    if normalized_status == "ACTION_REQUIRED":
+        return stmt.where(action_required_predicate("operations_bookings", OperationsBooking.status))
     if normalized_status == "AWAITING_DELIVERY":
         return stmt.where(OperationsBooking.status == "AWAITING_DELIVERY")
     if normalized_status == "CANCELLED":
@@ -290,7 +293,7 @@ def booking_list_statement(*, state: dict | None = None, search: str = "", statu
     stmt = _apply_booking_state(stmt, effective_state)
     if user is not None:
         stmt = apply_operations_scope(stmt, user)
-    return _booking_relations(stmt.order_by(OperationsBooking.created_at.desc(), OperationsBooking.id.desc()))
+    return _booking_relations(stmt.order_by(*action_first_order("operations_bookings", OperationsBooking.status, OperationsBooking.created_at, OperationsBooking.id)))
 
 
 def booking_export_statement(*, state: dict | None = None, search: str = "", status: str = "", user=None):

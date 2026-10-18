@@ -9,6 +9,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from app.core.config import Config
 from app.core.excel import ExcelExportError
 from app.core.models import AuditEvent, ReferenceCounter, User, UserModulePermission
+from app.core.navigation_models import NavigationMainOverride, NavigationSubOverride  # noqa: F401 - registers metadata
 from app.core.permissions import endpoint_policy
 from app.core.navigation import NAV_MODE_SIDEBAR, all_modules_navigation, current_page_title, launcher_modules, normalize_navigation_mode, quick_launcher_modules, sidebar_sections
 from app.core.preferences import APPEARANCE_LIGHT, normalize_appearance_theme
@@ -36,7 +37,7 @@ from app.modules.procurement.models import (  # noqa: F401
     PurchaseOrderLine,
     SupplierResponse,
 )
-from app.modules.shipments.models import Shipment, ShipmentActivity, ShipmentLine, WarehouseReceipt  # noqa: F401
+from app.modules.shipments.models import Shipment, ShipmentActivity, ShipmentComment, ShipmentLine, WarehouseReceipt  # noqa: F401
 from app.modules.inventory.models import InventoryReceipt, StockActivity  # noqa: F401 - registers metadata
 from app.modules.damage_reports.models import WarehouseDamageReport  # noqa: F401 - registers metadata
 from app.modules.shortage_reports.models import WarehouseShortageReport  # noqa: F401 - registers metadata

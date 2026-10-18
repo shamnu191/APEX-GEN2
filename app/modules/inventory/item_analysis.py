@@ -123,12 +123,18 @@ def _analysis_expressions(stock, operations):
     }
 
 
-def item_analysis_statement(user, *, filters: dict, include_operations: bool = True):
+def item_analysis_statement(user, *, filters: dict, include_operations: bool = True, lifecycle_columns: tuple[str, ...] = ()):
     """Item-Master-driven management view; every canonical Item remains eligible."""
     warehouse_id = filters.get("warehouse_id")
     stock = _stock_by_item_subquery(warehouse_id=warehouse_id)
     operations = _operations_by_item_subquery(user, include_operations=include_operations)
     x = _analysis_expressions(stock, operations)
+    cycle = None
+    cycle_column_lookup = {}
+    if lifecycle_columns:
+        from app.modules.inventory.procurement_cycle import procurement_cycle_by_item, COLUMN_BY_KEY
+        cycle_column_lookup = {key: COLUMN_BY_KEY[key][1] for key in lifecycle_columns}
+        cycle = procurement_cycle_by_item()
 
     stmt = (
         select(
@@ -148,6 +154,8 @@ def item_analysis_statement(user, *, filters: dict, include_operations: bool = T
             x["surplus"].label("surplus"),
             x["coverage_pct"].label("coverage_pct"),
             x["unallocated_qty"].label("unallocated_qty"),
+            *([func.coalesce(cycle.c[cycle_column_lookup[key]], 0).label(cycle_column_lookup[key])
+               for key in lifecycle_columns] if cycle is not None else []),
         )
         .select_from(Item)
         .outerjoin(Supplier, Supplier.id == Item.supplier_id)
@@ -155,6 +163,8 @@ def item_analysis_statement(user, *, filters: dict, include_operations: bool = T
         .outerjoin(stock, stock.c.item_id == Item.id)
         .outerjoin(operations, operations.c.item_id == Item.id)
     )
+    if cycle is not None:
+        stmt = stmt.outerjoin(cycle, cycle.c.item_id == Item.id)
 
     q = str(filters.get("search") or "").strip()
     if q:
@@ -211,6 +221,8 @@ def item_analysis_statement(user, *, filters: dict, include_operations: bool = T
         "SHORTFALL": x["shortfall"],
         "SURPLUS": x["surplus"],
     }
+    if cycle is not None and sort_key in lifecycle_columns:
+        sort_map[sort_key] = func.coalesce(cycle.c[cycle_column_lookup[sort_key]], 0)
     sort_expr = sort_map.get(sort_key, Item.item_name)
     ordered = sort_expr.desc() if direction == "DESC" else sort_expr.asc()
     return stmt.order_by(ordered, Item.id.asc())
@@ -236,7 +248,7 @@ def item_analysis_detail_statement(item_id: int, *, warehouse_id: int | None = N
             Location.location_kind.label("location_kind"),
             func.coalesce(func.sum(balances.c.remaining_qty), 0).label("on_hand_qty"),
             func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
-            func.coalesce(func.sum(balances.c.booking_allocated_qty), 0).label("allocated_qty"),
+            func.coalesce(func.sum(balances.c.booking_allocated_qty), 0).label("booked_qty"),
             func.coalesce(func.sum(balances.c.on_hold_qty), 0).label("on_hold_qty"),
             InventoryReceipt.sfda_status.label("sfda_status"),
             InventoryReceipt.stock_issue_status.label("flag_status"),
@@ -297,7 +309,7 @@ def item_analysis_detail_for_items_statement(item_ids_subquery, *, warehouse_id:
             Location.location_kind,
             func.coalesce(func.sum(balances.c.remaining_qty), 0).label("on_hand_qty"),
             func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
-            func.coalesce(func.sum(balances.c.booking_allocated_qty), 0).label("allocated_qty"),
+            func.coalesce(func.sum(balances.c.booking_allocated_qty), 0).label("booked_qty"),
             func.coalesce(func.sum(balances.c.on_hold_qty), 0).label("on_hold_qty"),
             InventoryReceipt.sfda_status,
             InventoryReceipt.stock_issue_status.label("flag_status"),

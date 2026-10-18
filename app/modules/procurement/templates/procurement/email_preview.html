@@ -54,6 +54,11 @@
           <textarea name="email_body" rows="17" required maxlength="12000">{{ body_value }}</textarea>
         </label>
       </div>
+      <div class="po-email-items-preview" style="margin-top:14px">
+        <strong>Items in this Purchase Order</strong>
+        <p class="cell-secondary">Live effective Item/Qty table included in the outgoing email. Message text above remains editable.</p>
+        {{ content.items_html|safe if content.items_html else '' }}
+      </div>
     </section>
 
     <section class="po-email-card po-email-attachments-card" aria-labelledby="poEmailAttachmentsTitle">

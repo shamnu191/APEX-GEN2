@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from sqlalchemy import case, exists, func, literal, or_, select
 from sqlalchemy.orm import joinedload, selectinload
+from app.core.workflow_actionability import filter_workflow_status, action_first_order
 
 from app.core.models import User
 from app.modules.damage_reports.models import WarehouseDamageReport
@@ -118,12 +119,9 @@ def warehouse_receipt_queue_statement(search: str = "", *, status: str = ""):
             func.lower(Shipment.bl_number).like(identifier_prefix),
             func.lower(Shipment.container_number).like(identifier_prefix),
         ))
-    if status:
-        stmt = stmt.where(status_expr == status)
+    stmt = filter_workflow_status(stmt, "warehouse_receiving", status_expr, status)
     return _with_receiving_relations(stmt).order_by(
-        Shipment.actual_warehouse_arrival_date.desc().nullslast(),
-        Shipment.cleared_from_port_date.desc().nullslast(),
-        Shipment.id.desc(),
+        *action_first_order("warehouse_receiving", status_expr, Shipment.created_at, Shipment.id),
     )
 
 
@@ -217,8 +215,7 @@ def warehouse_receipt_export_statement(search: str = "", *, status: str = ""):
             InventoryReceipt.inventory_ref.ilike(pattern),
             WarehouseReceipt.batch.ilike(pattern),
         ))
-    if status:
-        stmt = stmt.where(status_expr == status)
+    stmt = filter_workflow_status(stmt, "warehouse_receiving", status_expr, status)
     return stmt.order_by(
         Shipment.actual_warehouse_arrival_date.desc().nullslast(),
         Shipment.cleared_from_port_date.desc().nullslast(),

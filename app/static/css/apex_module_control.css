@@ -1,0 +1,34 @@
+/* Module Control uses the established APEX premium panels and compact control system. */
+.module-control-heading{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:18px}
+.module-control-heading h2{margin:2px 0 4px;font-size:22px}.module-control-heading p{margin:0;color:var(--apex-text-muted)}
+.module-control-grid{display:grid;grid-template-columns:minmax(240px,290px) minmax(0,1fr);gap:16px;align-items:start}
+.module-control .panel{padding:16px;border-radius:var(--apex-radius-lg,14px);min-width:0}
+.module-control-panel-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding-bottom:12px;border-bottom:1px solid var(--apex-border)}
+.module-control-panel-head h3{font-size:16px;margin:0}.module-control-panel-head small,.module-control-panel-head p{color:var(--apex-text-muted)}
+.module-control-main-items{display:grid;gap:4px;margin-top:10px}
+.module-control-main-item{display:flex;gap:4px;align-items:center;border:1px solid transparent;border-radius:9px;padding:6px}
+.module-control-main-item:hover{background:var(--apex-surface-muted)}
+.module-control-main-item.selected{background:var(--apex-primary-soft);border-color:var(--apex-border)}
+.module-control-main-link{display:flex;flex:1;flex-direction:column;gap:2px;min-width:0;text-decoration:none;color:var(--apex-text)}
+.module-control-main-link strong{font-size:13.5px}.module-control-main-link small{font-size:11px;color:var(--apex-text-muted)}
+.module-control-main-actions,.module-control-row-actions{display:flex;align-items:center;flex-wrap:wrap;gap:3px}
+.module-control-main-actions .btn,.module-control-row-actions .btn{padding:5px 7px;font-size:11px}
+.module-control-selection-head{align-items:start}.module-control-selection-head p{max-width:530px;font-size:12px;margin:4px 0 0}
+.module-control-count{border-radius:16px;padding:5px 9px;background:var(--apex-primary-soft);color:var(--apex-primary);font-size:12px;white-space:nowrap}
+.module-control-sort-list{display:grid;gap:7px;margin-top:14px}
+.module-control-child{display:flex;align-items:center;gap:9px;min-width:0;padding:9px 10px;border:1px solid var(--apex-border);background:var(--apex-surface);border-radius:10px}
+.module-control-child[draggable="true"]{cursor:grab}.module-control-child.is-dragging{opacity:.48}
+.module-control-child:focus-within{border-color:var(--apex-primary)}
+.module-control-handle{font-size:19px;letter-spacing:-3px;color:var(--apex-text-muted);user-select:none}
+.module-control-number{font-size:11px;background:var(--apex-surface-muted);color:var(--apex-text-muted);border-radius:6px;padding:5px 7px}
+.module-control-child-details{min-width:130px;flex:1;display:flex;flex-direction:column;gap:3px}
+.module-control-child-details strong{display:flex;gap:8px;align-items:center;font-size:13.5px;color:var(--apex-text)}
+.module-control-child-details strong svg{width:17px;height:17px;flex:none}
+.module-control-child-details small{font-size:11px;line-height:1.4;color:var(--apex-text-muted)}
+.module-control-save{display:flex;justify-content:space-between;align-items:center;gap:10px;padding-top:14px;margin-top:14px;border-top:1px solid var(--apex-border)}
+.module-control-save small{font-size:11px;color:var(--apex-text-muted)}
+.module-control-tech{font-size:11px;color:var(--apex-text-muted);margin-top:10px}
+.module-control-tech code{display:block;overflow-wrap:anywhere;margin-top:4px;padding:6px;border:1px solid var(--apex-border)}
+.module-control-empty{padding:30px;text-align:center;color:var(--apex-text-muted)}
+@media(max-width:1050px){.module-control-grid{grid-template-columns:1fr}.module-control-main-items{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}.module-control-main-item{flex-wrap:wrap}}
+@media(max-width:620px){.module-control-child{flex-wrap:wrap}.module-control-row-actions{width:100%}.module-control-heading{flex-wrap:wrap}.module-control-save{flex-wrap:wrap}}

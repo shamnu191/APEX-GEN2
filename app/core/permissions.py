@@ -156,7 +156,7 @@ _policy("items.lookup_suppliers", get_edit=("items",))
 
 # Inventory, Direct Entry and Pending Allocation are distinct page permissions.
 for ep in (
-    "inventory.list_inventory", "inventory.inventory_summary", "inventory.inventory_summary_details",
+    "inventory.list_inventory", "inventory.inventory_summary", "inventory.inventory_summary_details", "inventory.export_inventory_summary",
     "inventory.item_analysis", "inventory.item_analysis_details", "inventory.export_item_analysis",
     "inventory.inventory_details", "inventory.download_template", "inventory.export_inventory",
     "inventory.allocated_breakdown", "inventory.on_hold_breakdown",
@@ -270,9 +270,9 @@ _policy("procurement.send_po", edit=("procurement_pending_orders", "procurement_
 _policy("procurement.update_po_shipment_status", edit=("procurement_upcoming_shipments",))
 
 # Shipments is shipment-scoped and independent from other Procurement pages.
-for ep in ("shipments.upcoming_shipments", "shipments.shipment_details", "shipments.export_shipments"):
+for ep in ("shipments.upcoming_shipments", "shipments.shipment_details", "shipments.export_shipments", "shipments.shipment_comments_list"):
     _policy(ep, view=("procurement_upcoming_shipments",))
-for ep in ("shipments.update_shipment_route", "shipments.progress_shipment_status_route"):
+for ep in ("shipments.update_shipment_route", "shipments.update_shipment_eta_route", "shipments.progress_shipment_status_route", "shipments.shipment_comments_add", "shipments.shipment_comments_edit", "shipments.shipment_comments_remove"):
     _policy(ep, edit=("procurement_upcoming_shipments",))
 
 # Operations Order Tracking. Export is a View capability; creation/update require Edit.

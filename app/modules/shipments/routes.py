@@ -20,7 +20,8 @@ from app.modules.shipments.models import (
     Shipment,
 )
 from app.modules.shipments.queries import shipment_by_id_statement, shipment_export_statement, upcoming_shipments_statement
-from app.modules.shipments.services import ShipmentValidationError, progress_shipment_status, update_shipment
+from app.modules.shipments.services import ShipmentValidationError, progress_shipment_status, update_shipment, update_shipment_eta
+from app.modules.shipments.comments import list_comments, add_comment, edit_comment, remove_comment
 from app.modules.inventory.sfda import sfda_status_label
 from app.modules.procurement.services import po_line_progress
 
@@ -52,7 +53,7 @@ def shipment_workspace_required(capability: str):
 
 shipment_view_required = shipment_workspace_required("view")
 shipment_edit_required = shipment_workspace_required("edit")
-SHIPMENT_FILTER_STATUSES = {"DISPATCHED", "IN_TRANSIT", "ARRIVED_AT_PORT", "CLEARED_FROM_PORT", "ARRIVED_AT_WAREHOUSE", "RECEIVED_IN_WAREHOUSE"}
+SHIPMENT_FILTER_STATUSES = {"DISPATCHED", "IN_TRANSIT", "ARRIVED_AT_PORT", "CLEARED_FROM_PORT", "ARRIVED_AT_WAREHOUSE", "RECEIVED_IN_WAREHOUSE", "ACTION_REQUIRED"}
 SHIPMENT_FILTER_TRANSPORT = {"AIR", "SEA"}
 
 
@@ -192,13 +193,17 @@ def _payload(shipment: Shipment, *, can_edit: bool, line_limits: dict[int, dict]
 
     dispatch = shipment.dispatch
     transport_mode = str(shipment.transport_mode or "")
-    supplier_name = ""
-    for relational_line in shipment.lines or []:
-        if relational_line.purchase_order and relational_line.purchase_order.supplier_name_snapshot:
-            supplier_name = relational_line.purchase_order.supplier_name_snapshot
-            break
-    if not supplier_name and shipment.purchase_order:
-        supplier_name = shipment.purchase_order.supplier_name_snapshot or ""
+    # Every name is resolved by ShipmentLine.purchase_order_id ->
+    # PurchaseOrder.supplier_id -> Supplier.name (BIGINT FKs, eagerly loaded).
+    # Some dispatches span POs: show all unique real Suppliers, not just first.
+    names = list(dict.fromkeys(
+        row.purchase_order.supplier.name
+        for row in (shipment.lines or [])
+        if row.purchase_order and row.purchase_order.supplier
+    ))
+    if not names and shipment.purchase_order and shipment.purchase_order.supplier:
+        names = [shipment.purchase_order.supplier.name]
+    supplier_name = " · ".join(names)
     return {
         "id": shipment.id,
         "shipment_ref": shipment.shipment_ref,
@@ -239,6 +244,8 @@ def _payload(shipment: Shipment, *, can_edit: bool, line_limits: dict[int, dict]
         "can_edit": bool(can_edit and shipment.status not in {SHIPMENT_CLEARED_PORT, SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_RECEIVED_WAREHOUSE}),
         "can_edit_eta": bool(can_edit and shipment.status == "IN_TRANSIT"),
         "can_edit_qty_batches": bool(can_edit and shipment.status in {"DISPATCHED", "IN_TRANSIT", "ARRIVED_AT_PORT"}),
+        "comments_url": f"/shipments/{shipment.id}/comments",
+        "can_comment": bool(can_edit),
         "status_url": f"/shipments/{shipment.id}/status",
         "activities": [{
             "activity_ref": activity.activity_ref,
@@ -246,6 +253,10 @@ def _payload(shipment: Shipment, *, can_edit: bool, line_limits: dict[int, dict]
             "old_status": activity.old_status,
             "new_status": activity.new_status,
             "reason": activity.reason,
+            "old_eta": (activity.activity_metadata or {}).get("old_eta") if activity.activity_type in {"ETA_UPDATED", "DATES_UPDATED"} else "",
+            "old_etd": (activity.activity_metadata or {}).get("old_etd") if activity.activity_type == "DATES_UPDATED" else "",
+            "new_etd": (activity.activity_metadata or {}).get("new_etd") if activity.activity_type == "DATES_UPDATED" else "",
+            "new_eta": (activity.activity_metadata or {}).get("new_eta") if activity.activity_type in {"ETA_UPDATED", "DATES_UPDATED"} else "",
             "performed_by": activity.actor.username if activity.actor else "System / former user",
             "created_at": format_business_datetime(activity.created_at) if activity.created_at else "",
         } for activity in shipment.activities],
@@ -326,19 +337,122 @@ def update_shipment_route(shipment_id: int):
             bl_number=payload.get("bl_number") if "bl_number" in payload else None,
             container_number=payload.get("container_number") if "container_number" in payload else None,
             edit_reason=payload.get("edit_reason"),
+            expected_old_etd=payload.get("old_etd"), expected_old_eta=payload.get("old_eta"),
             line_updates=payload.get("lines") or [],
         )
-        shipment = db.session.execute(shipment_by_id_statement(shipment.id)).scalar_one()
-        return jsonify(
-            ok=True,
-            message=f"Shipment {shipment.shipment_ref} updated successfully.",
-            shipment=_payload(shipment, can_edit=True, line_limits=_shipment_line_limits(shipment)),
-        )
+        # The service has committed the business change. A detail-render failure
+        # must not report a false failed Save or provoke a duplicate attempt.
+        try:
+            refreshed = db.session.execute(shipment_by_id_statement(shipment.id)).scalar_one()
+            view = _payload(refreshed, can_edit=True, line_limits=_shipment_line_limits(refreshed))
+        except Exception:
+            current_app.logger.exception("Shipment saved but response refresh failed shipment_id=%s", shipment_id)
+            return jsonify(ok=True, message="Shipment changes saved. Refresh to view the latest details.", refresh_required=True)
+        return jsonify(ok=True, message=f"Shipment {shipment.shipment_ref} updated successfully.", shipment=view)
     except ShipmentValidationError as exc:
         return jsonify(ok=False, message=str(exc)), 400
     except Exception:
-        # The application logger captures the underlying exception through Flask.
+        current_app.logger.exception("Shipment edit failed shipment_id=%s", shipment_id)
         return jsonify(ok=False, message="Unable to update the Shipment. No changes were saved."), 500
+
+
+@bp.get("/<int:shipment_id>/comments")
+@login_required
+@shipment_view_required
+def shipment_comments_list(shipment_id: int):
+    try:
+        rows = list_comments(shipment_id=shipment_id, viewer=current_user,
+                             can_edit=shipment_workspace_permissions(current_user).edit,
+                             page=request.args.get("page", 1, type=int))
+        return jsonify(ok=True, **rows)
+    except ShipmentValidationError as exc:
+        return jsonify(ok=False, message=str(exc)), 404
+
+
+@bp.post("/<int:shipment_id>/comments")
+@login_required
+@shipment_edit_required
+def shipment_comments_add(shipment_id: int):
+    values = request.get_json(silent=True) or {}
+    try:
+        comment_id = add_comment(shipment_id=shipment_id, viewer=current_user, value=values.get("comment"))
+        return jsonify(ok=True, comment_id=comment_id, message="Comment saved."), 201
+    except ShipmentValidationError as exc:
+        db.session.rollback()
+        return jsonify(ok=False, message=str(exc)), 400
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Shipment comment create failed shipment_id=%s", shipment_id)
+        return jsonify(ok=False, message="Unable to save Shipment comment."), 500
+
+
+@bp.post("/<int:shipment_id>/comments/<int:comment_id>/edit")
+@login_required
+@shipment_edit_required
+def shipment_comments_edit(shipment_id: int, comment_id: int):
+    values = request.get_json(silent=True) or {}
+    try:
+        edit_comment(shipment_id=shipment_id, comment_id=comment_id, viewer=current_user,
+                     value=values.get("comment"), reason=values.get("reason"), version=values.get("version"))
+        return jsonify(ok=True, message="Comment updated.")
+    except PermissionError:
+        db.session.rollback()
+        abort(403)
+    except ShipmentValidationError as exc:
+        db.session.rollback()
+        return jsonify(ok=False, message=str(exc)), 400
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Shipment comment edit failed shipment_id=%s", shipment_id)
+        return jsonify(ok=False, message="Unable to edit Shipment comment."), 500
+
+
+@bp.post("/<int:shipment_id>/comments/<int:comment_id>/remove")
+@login_required
+@shipment_edit_required
+def shipment_comments_remove(shipment_id: int, comment_id: int):
+    values = request.get_json(silent=True) or {}
+    try:
+        remove_comment(shipment_id=shipment_id, comment_id=comment_id, viewer=current_user,
+                       reason=values.get("reason"), version=values.get("version"), password=values.get("password"))
+        return jsonify(ok=True, message="Comment removed from the active list.")
+    except PermissionError:
+        db.session.rollback()
+        abort(403)
+    except ShipmentValidationError as exc:
+        db.session.rollback()
+        return jsonify(ok=False, message=str(exc)), 400
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Shipment comment remove failed shipment_id=%s", shipment_id)
+        return jsonify(ok=False, message="Unable to remove Shipment comment."), 500
+
+
+@bp.post("/<int:shipment_id>/eta")
+@login_required
+@shipment_edit_required
+def update_shipment_eta_route(shipment_id: int):
+    payload = request.get_json(silent=True) or {}
+    try:
+        updated = update_shipment_eta(
+            shipment_id=shipment_id, actor_id=current_user.id,
+            new_eta=payload.get("new_eta"), remarks=payload.get("remarks"),
+            expected_old_eta=payload.get("old_eta"),
+        )
+        # The change is already committed. A presentation failure must never
+        # claim the ETA did not save and encourage an unsafe retry.
+        try:
+            refreshed = db.session.execute(shipment_by_id_statement(shipment_id)).scalar_one()
+            return jsonify(ok=True, message="Shipment ETA updated successfully.", shipment=_payload(
+                refreshed, can_edit=True, line_limits=_shipment_line_limits(refreshed)))
+        except Exception:
+            current_app.logger.exception("Shipment ETA committed, but detail reload failed shipment_id=%s", shipment_id)
+            return jsonify(ok=True, message="ETA saved. Refresh to view updated Shipment details.", refresh_required=True)
+    except ShipmentValidationError as exc:
+        return jsonify(ok=False, message=str(exc)), 400
+    except Exception:
+        current_app.logger.exception("Shipment ETA update failed shipment_id=%s", shipment_id)
+        return jsonify(ok=False, message="Unable to update ETA. Check the server log."), 500
 
 
 @bp.post("/<int:shipment_id>/status")
@@ -413,13 +527,13 @@ def export_shipments():
         [
             "PO ID", "Dispatch ID", "Shipment ID", "BL No", "Container Number", "Item Code", "Item Name", "Dispatch Qty",
             "Transport Mode", "Dispatch Date", "ETA", "Actual Port Arrival",
-            "Actual Warehouse Arrival", "Current Status",
+            "Actual Warehouse Arrival", "Current Status", "Supplier",
         ],
         ((
             row.po_ref, row.dispatch_ref, row.shipment_ref, row.bl_number or "", row.container_number or "", row.item_code, row.item_name,
             int(row.shipped_qty), row.transport_mode.title(), row.dispatch_date,
             row.expected_arrival_date, row.actual_port_arrival_date or "",
-            row.actual_warehouse_arrival_date or "", SHIPMENT_STATUS_LABELS.get(row.status, row.status.replace("_", " ").title()),
+            row.actual_warehouse_arrival_date or "", SHIPMENT_STATUS_LABELS.get(row.status, row.status.replace("_", " ").title()), row.supplier_name,
         ) for row in rows),
         report_name="Shipments Report",
         sheet_name="Shipments",

@@ -60,21 +60,28 @@
       </div>
 
       <div class="profile-preference-block" aria-labelledby="navigationPreferenceHeading">
-        <div class="profile-preference-copy"><p class="eyebrow">NAVIGATION STYLE</p><h4 id="navigationPreferenceHeading">Navigation</h4><p>Sidebar keeps the full authorized hierarchy. Module Launcher uses your selected Quick Modules.</p></div>
+        <div class="profile-preference-copy"><p class="eyebrow">NAVIGATION STYLE</p><h4 id="navigationPreferenceHeading">Navigation</h4><p>Sidebar and Module Launcher show your authorized main modules. Open a main module to choose its pages; customize direct shortcuts in Quick Modules.</p></div>
         <div class="appearance-options navigation-preference-options" role="radiogroup" aria-label="Navigation Style">
           <label class="appearance-option navigation-preference-option">
             <input type="radio" name="navigation_mode" value="SIDEBAR" {% if profile_navigation_mode == 'SIDEBAR' %}checked{% endif %}>
             <span class="navigation-preview navigation-preview-sidebar" aria-hidden="true"><i></i><i></i></span>
-            <span><strong>Sidebar</strong><small>Full authorized navigation hierarchy at the side.</small></span>
+            <span><strong>Sidebar</strong><small>Main module navigation, with an optional expandable page list.</small></span>
           </label>
           <label class="appearance-option navigation-preference-option">
             <input type="radio" name="navigation_mode" value="MODULE_LAUNCHER" {% if profile_navigation_mode == 'MODULE_LAUNCHER' %}checked{% endif %}>
             <span class="navigation-preview navigation-preview-launcher" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-            <span><strong>Module Launcher</strong><small>Compact top navigation using your selected Quick Modules.</small></span>
+            <span><strong>Module Launcher</strong><small>Main modules open their module hubs.</small></span>
           </label>
         </div>
       </div>
 
+      <div class="profile-preference-block" id="sidebarStructurePreference" {% if profile_navigation_mode != 'SIDEBAR' %}hidden{% endif %} aria-labelledby="sidebarStructureHeading">
+        <div class="profile-preference-copy"><p class="eyebrow">SIDEBAR STRUCTURE</p><h4 id="sidebarStructureHeading">Sidebar Modules</h4><p>Choose whether module pages appear inside the Sidebar or on their module hub.</p></div>
+        <div class="appearance-options navigation-preference-options" role="radiogroup" aria-label="Sidebar Structure">
+          <label class="appearance-option navigation-preference-option"><input type="radio" name="sidebar_structure_mode" value="MAIN_ONLY" {% if profile_sidebar_structure == 'MAIN_ONLY' %}checked{% endif %}><span><strong>Main Modules Only</strong><small>Open a Module Hub to choose a page.</small></span></label>
+          <label class="appearance-option navigation-preference-option"><input type="radio" name="sidebar_structure_mode" value="EXPANDABLE" {% if profile_sidebar_structure == 'EXPANDABLE' %}checked{% endif %}><span><strong>Expandable Modules</strong><small>Expand to see authorized pages in Sidebar.</small></span></label>
+        </div>
+      </div>
       <div class="profile-navigation-actions profile-preferences-save"><button class="btn btn-primary" type="submit">Save Preferences</button></div>
     </form>
 
@@ -93,6 +100,17 @@
       <a class="btn btn-secondary" href="{{ url_for('auth.notification_preferences_page') }}">Customize Notifications</a>
     </div>
   </section>
+
+  {% if current_user.is_admin %}
+  <section class="panel profile-section-card profile-account-card" aria-labelledby="profileAdminHeading">
+    <div class="profile-section-head"><div><p class="eyebrow">ADMIN PROFILE</p><h3 id="profileAdminHeading">Admin Profile</h3><p>Administrative configuration available for your account.</p></div></div>
+    <div class="profile-account-actions">
+      <div><strong>Navigation organization</strong><span>Rename and regroup visible APEX modules without changing permissions or routes.</span></div>
+      <a class="btn btn-primary" href="{{ url_for('admin.modify_modules') }}">Customize Modules</a>
+    </div>
+    <div class="profile-account-actions"><div><strong>Security · Change My Password</strong><span>Verify your current password and set a new password directly in APEX.</span></div><a class="btn btn-secondary" href="{{ url_for('auth.admin_self_password') }}">Change Password</a></div>
+  </section>
+  {% endif %}
 
   <section class="panel profile-section-card profile-home-dashboard-card" aria-labelledby="profileHomeDashboardHeading">
     <div class="profile-section-head"><div><p class="eyebrow">HOME DASHBOARD</p><h3 id="profileHomeDashboardHeading">Personal Home</h3><p>Customize the widgets, analytics and layout shown on your own APEX Gen2 Home.</p></div></div>
@@ -114,3 +132,5 @@
   </section>
 </div>
 {% endblock %}
+
+{% block extra_scripts %}<script defer src="{{ url_for('static', filename='js/sidebar_profile_pref.js') }}?v=20261016"></script>{% endblock %}

@@ -13,6 +13,7 @@ class User(db.Model):
     __tablename__ = "users"
     __table_args__ = (
         CheckConstraint("navigation_mode IN ('SIDEBAR','MODULE_LAUNCHER')", name="ck_users_navigation_mode"),
+        CheckConstraint("sidebar_structure_mode IN ('MAIN_ONLY','EXPANDABLE')", name="ck_users_sidebar_structure_mode"),
         CheckConstraint("appearance_theme IN ('LIGHT','DARK')", name="ck_users_appearance_theme"),
         CheckConstraint("quick_module_limit BETWEEN 1 AND 500", name="ck_users_quick_module_limit"),
     )
@@ -26,6 +27,7 @@ class User(db.Model):
     must_change_password: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     auth_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     navigation_mode: Mapped[str] = mapped_column(String(24), nullable=False, default="SIDEBAR", server_default="SIDEBAR")
+    sidebar_structure_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="MAIN_ONLY", server_default="MAIN_ONLY")
     appearance_theme: Mapped[str] = mapped_column(String(12), nullable=False, default="LIGHT", server_default="LIGHT")
     quick_module_limit: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=5, server_default="5")
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

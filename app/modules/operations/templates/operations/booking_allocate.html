@@ -80,7 +80,7 @@
 
       <div class="booking-delivery-live-counter ops-allocation-counter" aria-live="polite">
         <article><span>BOOKING QTY</span><strong>{{ '{:,}'.format(target_qty) }}</strong></article>
-        <article><span>ALLOCATED QTY</span><strong id="opsDraftAllocatedQty">0</strong></article>
+        <article><span>BATCH ASSIGNED QTY</span><strong id="opsDraftAllocatedQty">0</strong></article>
         <article><span>REMAINING TO ALLOCATE</span><strong id="opsDraftRemainingQty">{{ '{:,}'.format(target_qty) }}</strong></article>
         <p id="opsDraftCounterMessage">{{ '{:,}'.format(target_qty) }} pcs still required.</p>
       </div>
@@ -98,7 +98,7 @@
 
     <div class="ops-allocation-actions">
       <a class="btn btn-ghost" href="{% if allocation_context|default('draft') == 'saved' %}{{ return_url }}{% else %}{{ return_url }}?restore=1&line={{ line.operations_id }}{% endif %}">Back to {{ return_label|default('Booking Draft') }}</a>
-      <div class="ops-allocation-actions-copy">Confirm only when Allocated Qty exactly equals Booking Qty.</div>
+      <div class="ops-allocation-actions-copy">Confirm only when the Batch Assigned Qty equals the Booking Qty.</div>
       <button class="btn btn-primary" type="button" id="opsDraftConfirm" disabled>Confirm Allocation Selection</button>
     </div>
   </section>

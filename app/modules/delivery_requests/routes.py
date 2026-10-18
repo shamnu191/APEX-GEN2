@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from io import BytesIO
 from datetime import date
 
@@ -176,12 +177,15 @@ def lookup_private_items():
 def create_private_request():
     _require_order_tracking_edit()
     try:
+        raw_items = request.form.get("request_items_json", "")
+        try:
+            requested_items = json.loads(raw_items)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            raise DeliveryRequestValidationError("Private / Cash request Items are invalid. Refresh and try again.") from None
         created = create_private_delivery_request(
             requested_by_user=current_user,
-            item_id=request.form.get("item_id"),
-            requested_qty=request.form.get("requested_qty"),
+            requested_items=requested_items,
             remarks=request.form.get("remarks"),
-            request_mode=request.form.get("request_mode"),
         )
     except DeliveryRequestValidationError as exc:
         db.session.rollback()
@@ -558,7 +562,7 @@ def lookup_offer_suppliers(request_id: int):
     request_row = db.session.execute(delivery_request_by_id_statement(request_id)).scalar_one_or_none()
     if request_row is None:
         return jsonify({"ok": False, "error": "Delivery Request not found."}), 404
-    if request_row.request_mode != REQUEST_MODE_REPLACEMENT_ALLOWED:
+    if request_row.request_type != REQUEST_TYPE_PRIVATE and request_row.request_mode != REQUEST_MODE_REPLACEMENT_ALLOWED:
         return jsonify({"ok": True, "results": []})
     rows = db.session.execute(
         transferable_supplier_lookup_statement(q, today=business_today(), limit=10, allow_expired=False)
@@ -605,7 +609,7 @@ def lookup_offer_items(request_id: int):
     if request_line is None:
         return jsonify({"ok": False, "error": "Delivery Request Line not found."}), 404
 
-    if request_row.request_mode != REQUEST_MODE_REPLACEMENT_ALLOWED:
+    if request_row.request_type != REQUEST_TYPE_PRIVATE and request_row.request_mode != REQUEST_MODE_REPLACEMENT_ALLOWED:
         item = request_line.item
         return jsonify({
             "ok": True,
@@ -666,7 +670,7 @@ def lookup_offer_stock(request_id: int):
     request_line = next((line for line in request_row.lines if int(line.id) == int(request_line_id)), None)
     if request_line is None:
         return jsonify({"ok": False, "error": "Delivery Request Line not found."}), 404
-    if request_row.request_mode == REQUEST_MODE_ORIGINAL_ONLY and int(item_id) != int(request_line.item_id):
+    if request_row.request_type != REQUEST_TYPE_PRIVATE and request_row.request_mode == REQUEST_MODE_ORIGINAL_ONLY and int(item_id) != int(request_line.item_id):
         return jsonify({"ok": False, "error": "This request permits the original ordered Item only."}), 400
     actual_item = db.session.get(Item, int(item_id))
     if actual_item is None or not actual_item.is_active:

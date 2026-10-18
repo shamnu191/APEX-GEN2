@@ -12,9 +12,9 @@
       <div class="module-launcher-popover" id="moduleLauncherPopover" role="menu" aria-label="APEX modules" hidden>
         <div class="module-launcher-head"><div><strong>Modules</strong><span>Quick access</span></div></div>
         <div class="module-launcher-list">
-          {% if quick_navigation_modules %}
-            {% for module in quick_navigation_modules %}
-              <a class="module-launcher-item{% if module.active %} current{% endif %}" role="menuitem" href="{{ url_for(module.landing_endpoint) }}{% if module.fragment %}#{{ module.fragment }}{% endif %}" data-module-link>
+          {% if navigation_modules %}
+            {% for module in navigation_modules %}
+              <a class="module-launcher-item{% if module.active %} current{% endif %}" role="menuitem" href="{{ url_for('auth.module_hub', module_key=module.key) }}" data-module-link>
                 <span class="module-launcher-item-icon">{{ nav_icon(module.icon) }}</span>
                 <span class="module-launcher-item-copy"><strong>{{ module.name }}</strong><small>{{ module.description }}</small></span>
                 {% if module.active %}<span class="module-current-chip">Current</span>{% endif %}
@@ -28,6 +28,19 @@
       </div>
     </div>
     {% endif %}
+    <div class="apex-quick-shortcuts" id="apexQuickShortcuts">
+      <button class="apex-quick-shortcut-button" id="apexQuickShortcutButton" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="apexQuickShortcutMenu" title="Open personal Quick Modules">
+        <span aria-hidden="true">✦</span><span>Quick</span>
+      </button>
+      <div class="apex-quick-shortcut-menu" id="apexQuickShortcutMenu" role="menu" aria-label="Personal Quick Modules" hidden>
+        <div class="apex-quick-shortcut-head"><strong>Quick Modules</strong><a href="{{ url_for('auth.quick_modules_page') }}">Customize</a></div>
+        {% for shortcut in quick_navigation_modules %}
+          <a role="menuitem" href="{{ url_for(shortcut.landing_endpoint, **shortcut.landing_kwargs) }}{% if shortcut.fragment %}#{{ shortcut.fragment }}{% endif %}" class="apex-quick-shortcut-link">
+            <span class="apex-quick-icon">{{ nav_icon(shortcut.icon) }}</span><span>{{ shortcut.name }}</span>
+          </a>
+        {% else %}<div class="apex-quick-shortcut-empty">Select personal shortcuts from My Profile.</div>{% endfor %}
+      </div>
+    </div>
     <div class="topbar-title-block">
       <a class="topbar-brand-id topbar-brand-home" href="{{ url_for('home.dashboard') }}" aria-label="APEX Gen2 Home">
         <img src="{{ url_for('static', filename='brand/apex-mark.svg') }}" alt="" aria-hidden="true">

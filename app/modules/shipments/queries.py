@@ -2,19 +2,21 @@ from __future__ import annotations
 
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import joinedload, selectinload
+from app.core.workflow_actionability import filter_workflow_status, action_first_order
 
 from app.modules.items.models import Item
 from app.modules.procurement.models import PurchaseOrder, PurchaseOrderDispatch
+from app.modules.suppliers.models import Supplier
 from app.modules.shipments.models import Shipment, ShipmentActivity, ShipmentLine
 
 
 def _with_relations(stmt):
     return stmt.options(
-        joinedload(Shipment.purchase_order),
+        joinedload(Shipment.purchase_order).joinedload(PurchaseOrder.supplier),
         joinedload(Shipment.dispatch),
         joinedload(Shipment.item),
         selectinload(Shipment.lines).joinedload(ShipmentLine.item),
-        selectinload(Shipment.lines).joinedload(ShipmentLine.purchase_order),
+        selectinload(Shipment.lines).joinedload(ShipmentLine.purchase_order).joinedload(PurchaseOrder.supplier),
         selectinload(Shipment.lines).selectinload(ShipmentLine.batches),
         selectinload(Shipment.activities).joinedload(ShipmentActivity.actor),
     )
@@ -44,11 +46,10 @@ def upcoming_shipments_statement(search: str = "", *, status: str = "", transpor
             func.lower(Shipment.bl_number).like(identifier_prefix),
             func.lower(Shipment.container_number).like(identifier_prefix),
         ))
-    if status:
-        stmt = stmt.where(Shipment.status == status)
+    stmt = filter_workflow_status(stmt, "shipments", Shipment.status, status)
     if transport:
         stmt = stmt.where(Shipment.transport_mode == transport)
-    return _with_relations(stmt).order_by(Shipment.created_at.desc(), Shipment.id.desc())
+    return _with_relations(stmt).order_by(*action_first_order("shipments", Shipment.status, Shipment.created_at, Shipment.id))
 
 
 def shipment_by_id_statement(shipment_id: int):
@@ -64,10 +65,11 @@ def shipment_export_statement(search: str = "", *, status: str = "", transport: 
                Shipment.bl_number, Shipment.container_number,
                Item.item_code, Item.item_name, ShipmentLine.shipped_qty, Shipment.transport_mode,
                Shipment.dispatch_date, Shipment.expected_arrival_date, Shipment.actual_port_arrival_date,
-               Shipment.actual_warehouse_arrival_date, Shipment.status)
+               Shipment.actual_warehouse_arrival_date, Shipment.status, Supplier.name.label("supplier_name"))
         .select_from(ShipmentLine)
         .join(Shipment, Shipment.id == ShipmentLine.shipment_id)
         .join(PurchaseOrder, PurchaseOrder.id == ShipmentLine.purchase_order_id)
+        .join(Supplier, Supplier.id == PurchaseOrder.supplier_id)
         .join(PurchaseOrderDispatch, PurchaseOrderDispatch.id == Shipment.dispatch_id)
         .join(Item, Item.id == ShipmentLine.item_id)
         .where(
@@ -83,7 +85,7 @@ def shipment_export_statement(search: str = "", *, status: str = "", transport: 
             PurchaseOrderDispatch.dispatch_ref.ilike(pattern),Item.item_code.ilike(pattern),Item.item_name.ilike(pattern),
             Item.nupco_code.ilike(pattern),Shipment.transport_mode.ilike(pattern),Shipment.status.ilike(pattern),
             func.lower(Shipment.bl_number).like(identifier_prefix),func.lower(Shipment.container_number).like(identifier_prefix)))
-    if status: stmt=stmt.where(Shipment.status==status)
+    stmt = filter_workflow_status(stmt, "shipments", Shipment.status, status)
     if transport: stmt=stmt.where(Shipment.transport_mode==transport)
     return stmt.order_by(Shipment.created_at.desc(),Shipment.id.desc(),ShipmentLine.id.asc())
 

@@ -1,10 +1,11 @@
 {% extends 'layouts/base.html' %}
-{% block title %}New Private Delivery Request · {{ app_name }}{% endblock %}
+{% block title %}New Private / Cash Delivery Request · {{ app_name }}{% endblock %}
 {% block content %}
-<section class="hero-strip phase4-hero delivery-request-hero"><div><span class="phase-tag">OPERATIONS · PRIVATE DELIVERY</span><div><h2>New Private Delivery Request</h2><p>Select an active Item and enter the requested quantity. No PO or PO Line is required.</p></div></div></section>
+<section class="hero-strip phase4-hero delivery-request-hero"><div><span class="phase-tag">OPERATIONS · PRIVATE / CASH</span><div><h2>New Private / Cash Delivery Request</h2><p>Add one or more Items and quantities to one Delivery Request. No PO, PO Line or sales-side fulfillment mode is required.</p></div></div></section>
 <section class="panel private-delivery-page" id="privateDeliveryPage">
-  <div class="panel-head delivery-request-page-head"><div><a class="btn btn-ghost" href="{{ return_url }}">← Back</a></div><div><p class="eyebrow">PRIVATE · NO PO</p><h2>Select Item &amp; Qty</h2><p>Search is commit-only. Warehouse validates real stock only when preparing the response.</p></div></div>
+  <div class="panel-head delivery-request-page-head"><div><a class="btn btn-ghost" href="{{ return_url }}">← Back</a></div><div><p class="eyebrow">PRIVATE / CASH · NO PO</p><h2>Build Request Items</h2><p>Search is commit-only. Add each Item to the draft, then submit all Items together as one DRQ.</p></div></div>
   <div class="modal-error" id="privateDeliveryError" hidden></div>
+
   <section class="detail-section">
     <div class="detail-section-heading"><span>01</span><div><strong>Find Item</strong><small>Use Supplier, Item Type or Item Search, then press Search.</small></div></div>
     <div class="private-item-toolbar">
@@ -20,23 +21,35 @@
     <div class="private-item-pagination" id="privateItemPagination" hidden></div>
   </section>
 
+  <section class="detail-section" id="privateSelectedSection" hidden>
+    <div class="detail-section-heading"><span>02</span><div><strong>Add Selected Item</strong><small>Qty starts blank. Add the Item to the request draft before searching for the next Item.</small></div></div>
+    <div class="private-selected-item" id="privateSelectedItem"></div>
+    <div class="private-add-line-row">
+      <label class="form-field"><span>Qty *</span><input type="text" inputmode="numeric" pattern="[0-9]*" id="privateRequestedQty" placeholder="Enter qty" autocomplete="off"></label>
+      <button class="btn btn-primary" type="button" id="privateAddItem">Add Item</button>
+    </div>
+  </section>
+
   <form method="post" action="{{ url_for('delivery_requests.create_private_request') }}" id="privateDeliveryForm" novalidate>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <input type="hidden" name="item_id" id="privateItemId" value="">
-    <section class="detail-section" id="privateSelectedSection" hidden>
-      <div class="detail-section-heading"><span>02</span><div><strong>Request Details</strong><small>The selected Item is stored using its canonical BIGINT Item ID.</small></div></div>
-      <div class="private-selected-item" id="privateSelectedItem"></div>
-      <div class="private-request-fields">
-        <label class="form-field"><span>Qty *</span><input type="text" inputmode="numeric" pattern="[0-9]*" name="requested_qty" id="privateRequestedQty" placeholder="Enter qty" autocomplete="off"></label>
-        <label class="form-field"><span>Fulfillment</span><select name="request_mode" id="privateRequestMode"><option value="ORIGINAL_ONLY">Original Item Only</option><option value="REPLACEMENT_ALLOWED">Replacement Allowed</option></select></label>
+    <input type="hidden" name="request_items_json" id="privateRequestItemsJson" value="[]">
+    <section class="detail-section private-request-draft-section">
+      <div class="detail-section-heading"><span>03</span><div><strong>Request Items</strong><small>One DRQ header will contain all Items below. Duplicate Items are not allowed.</small></div></div>
+      <div class="private-draft-empty" id="privateDraftEmpty"><strong>No Items added yet.</strong><span>Search for an Item above, enter Qty and choose Add Item.</span></div>
+      <div class="table-wrap private-request-draft-wrap" id="privateDraftWrap" hidden>
+        <table class="erp-table commercial-table private-request-draft-table">
+          <thead><tr><th>ITEM CODE</th><th>NUPCO</th><th>ITEM NAME</th><th>SUPPLIER</th><th class="quantity-head">QTY</th><th class="action-head">ACTION</th></tr></thead>
+          <tbody id="privateDraftBody"></tbody>
+        </table>
       </div>
+      <div class="private-draft-summary" id="privateDraftSummary" hidden><span><strong id="privateDraftItemCount">0</strong> Items</span><span><strong id="privateDraftQtyTotal">0</strong> Total Qty</span></div>
       <label class="form-field private-request-remarks"><span>Remarks</span><textarea name="remarks" rows="4" maxlength="2000" placeholder="Message for Warehouse (optional)"></textarea></label>
     </section>
-    <div class="form-actions" id="privateDeliveryActions" hidden><a class="btn btn-ghost" href="{{ return_url }}">Cancel</a><button class="btn btn-primary" type="submit" id="privateSubmit">Submit Private Delivery Request</button></div>
+    <div class="form-actions" id="privateDeliveryActions"><a class="btn btn-ghost" href="{{ return_url }}">Cancel</a><button class="btn btn-primary" type="submit" id="privateSubmit" disabled>Submit Private / Cash Delivery Request</button></div>
   </form>
 </section>
 {% endblock %}
 {% block extra_scripts %}
 <script>window.PRIVATE_DELIVERY_CONFIG={{ {'itemLookupUrl':url_for('delivery_requests.lookup_private_items')}|tojson }};</script>
-<script src="{{ url_for('static', filename='js/private_delivery_request.js') }}?v=20261013-private-v1" defer></script>
+<script src="{{ url_for('static', filename='js/private_delivery_request.js') }}?v=20261015-private-multi-v2" defer></script>
 {% endblock %}

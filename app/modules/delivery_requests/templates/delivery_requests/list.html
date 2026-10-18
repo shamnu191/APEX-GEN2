@@ -12,7 +12,7 @@
     <input class="filter-input" name="requester" value="{{ filters.requester }}" placeholder="Requester">
     <input class="filter-input" name="salesman" value="{{ filters.salesman }}" placeholder="Salesman">
     <input class="filter-input" name="supervisor" value="{{ filters.supervisor }}" placeholder="Supervisor">
-    <select class="filter-select" name="request_type"><option value="">All Types</option><option value="PO_DELIVERY" {% if filters.request_type == 'PO_DELIVERY' %}selected{% endif %}>PO Delivery</option><option value="PRIVATE" {% if filters.request_type == 'PRIVATE' %}selected{% endif %}>Private / Cash</option></select><select class="filter-select" name="status"><option value="">All Statuses</option>{% for code,label in status_options.items() %}<option value="{{ code }}" {% if filters.status == code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+    <select class="filter-select" name="request_type"><option value="">All Types</option><option value="PO_DELIVERY" {% if filters.request_type == 'PO_DELIVERY' %}selected{% endif %}>PO Delivery</option><option value="PRIVATE" {% if filters.request_type == 'PRIVATE' %}selected{% endif %}>Private / Cash</option></select><select class="filter-select" name="status"><option value="">All Statuses</option><option value="ACTION_REQUIRED" {% if filters.status == "ACTION_REQUIRED" %}selected{% endif %}>Action Required</option>{% for code,label in status_options.items() %}<option value="{{ code }}" {% if filters.status == code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
     <input class="filter-input" type="date" name="requested_date" value="{{ filters.requested_date }}" aria-label="Requested Date">
     <button class="btn btn-primary" type="submit">Search</button><a class="btn btn-ghost" href="{{ url_for('delivery_requests.list_requests') }}">Clear</a>
   </form>
@@ -25,7 +25,7 @@
         <td><span class="status-badge">{{ row.request_type_label }}</span></td>
         <td><span class="cell-primary mono" title="{{ row.po_references|join(', ') }}">{{ row.order_reference }}</span>{% if row.po_count > 1 %}<span class="cell-secondary">{{ row.po_references|join(', ') }}</span>{% endif %}</td>
         <td><span class="cell-primary">{{ row.requested_by.username }}</span></td>
-        <td><span class="status-badge">{{ row.request_mode_label }}</span></td>
+        <td>{% if row.is_private %}<span class="cell-secondary">—</span>{% else %}<span class="status-badge">{{ row.request_mode_label }}</span>{% endif %}</td>
         <td>{{ row.salesman_display }}</td><td>{{ row.supervisor_display }}</td>
         <td class="product-count-cell"><span class="cell-primary">{{ row.lines|length }} Product{{ '' if row.lines|length == 1 else 's' }}</span></td>
         <td class="quantity-cell"><strong>{{ '{:,}'.format(row.total_requested_qty) }}</strong></td>

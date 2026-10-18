@@ -20,6 +20,13 @@ class ChangePasswordForm(FlaskForm):
     submit = SubmitField("Change Password")
 
 
+class AdminSelfPasswordForm(FlaskForm):
+    current_password = PasswordField("Current Password", validators=[DataRequired(), Length(max=PASSWORD_MAX_LENGTH)])
+    new_password = PasswordField("New Password", validators=[DataRequired(), Length(min=PASSWORD_MIN_LENGTH, max=PASSWORD_MAX_LENGTH)])
+    confirm_password = PasswordField("Confirm New Password", validators=[DataRequired(), EqualTo("new_password", message="Passwords must match.")])
+    submit = SubmitField("Change Password")
+
+
 class ForgotPasswordForm(FlaskForm):
     identifier = StringField("Username or Email", validators=[DataRequired(), Length(max=255)])
     submit = SubmitField("Request Password Reset")

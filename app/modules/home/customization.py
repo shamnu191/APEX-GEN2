@@ -530,7 +530,8 @@ class DashboardDataService:
 
     def warehouse(self):
         def load():
-            alloc = int(db.session.execute(select(func.count(WarehouseReceipt.id)).where(WarehouseReceipt.accepted_qty > 0, WarehouseReceipt.inventory_receipt_id.is_(None))).scalar_one() or 0)
+            from app.modules.inventory.queries import pending_allocation_line_count
+            alloc = pending_allocation_line_count()
             dr = int(db.session.execute(select(func.count(DeliveryRequest.id)).where(DeliveryRequest.status.in_((DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE)))).scalar_one() or 0)
             inv = db.session.execute(select(
                 func.count(InventoryReceipt.id).filter(InventoryReceipt.stock_issue_status == STOCK_ISSUE_ACTIVE).label("flagged"),
@@ -617,17 +618,23 @@ def _kpi_payload(service: DashboardDataService, definition: WidgetDefinition) ->
 
 
 def _quick_links_payload(user) -> dict:
+    """Home Quick Links honor stable, user-pinned shortcuts across rename/move."""
+    from app.core.navigation import quick_launcher_modules
     links = []
-    for module in authorized_navigation(user):
+    for destination in quick_launcher_modules(user, limit=8):
+        endpoint = destination["landing_endpoint"]
+        kwargs = destination.get("landing_kwargs", {})
+        target = url_for(endpoint, **kwargs)
+        if destination.get("fragment"):
+            target += "#" + destination["fragment"]
         links.append({
-            "label": module["name"],
-            "icon": module["icon"],
-            "target_url": url_for(module["landing_endpoint"]),
-            "description": module.get("description") or "Open module",
+            "label": destination["name"],
+            "icon": destination["icon"],
+            "target_url": target,
+            "description": destination.get("description") or "Open module",
         })
-        if len(links) >= 8:
-            break
     return {"kind": "links", "items": links}
+
 
 def _apply_item_filters(stmt, spec: dict, *, item_col=Item.id):
     if spec.get("item_id"): stmt = stmt.where(item_col == int(spec["item_id"]))

@@ -233,3 +233,27 @@ class WarehouseReceipt(db.Model):
     def allocation_status(self) -> str:
         # Damage-only receipts need no storage allocation and are complete.
         return "AWAITING_ALLOCATION" if self.needs_allocation else "ALLOCATED"
+
+
+class ShipmentComment(db.Model):
+    """Shipment-specific discussion, soft deleted with central audit history."""
+    __tablename__ = "shipment_comments"
+    __table_args__ = (
+        Index("ix_shipment_comments_shipment_created", "shipment_id", "created_at", "id"),
+        CheckConstraint("length(btrim(comment_text)) > 0", name="ck_shipment_comments_nonempty"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    shipment_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("shipments.id", ondelete="RESTRICT"), nullable=False)
+    comment_text: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by_user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_by_user_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_deleted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
+    deleted_by_user_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    deleted_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delete_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    shipment: Mapped[Shipment] = relationship("Shipment", foreign_keys=[shipment_id])
+    creator: Mapped["User"] = relationship("User", foreign_keys=[created_by_user_id])
