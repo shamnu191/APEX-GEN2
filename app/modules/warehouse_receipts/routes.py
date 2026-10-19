@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from flask import Blueprint, abort, current_app, jsonify, render_template, request, send_file
+from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, send_file, url_for
 import re
 from flask_login import current_user, login_required
 from sqlalchemy import case, func, or_, select
@@ -626,3 +626,54 @@ def export_receipts():
         download_name=excel_report_filename("Warehouse_Receipt_Report"),
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
+
+
+@bp.route('/admin/legacy-mw-batch-recovery', methods=['GET'])
+@login_required
+@warehouse_receive_required
+def legacy_mw_batch_recovery():
+    """Admin-only, OFF by default. Nothing is ever recovered on page load."""
+    if not current_user.is_admin:
+        abort(403)
+    from .legacy_batch_recovery import is_enabled, pending_legacy_rows, mw_unallocated
+    if not is_enabled():
+        abort(404)
+    warehouse, unallocated = mw_unallocated()
+    rows = pending_legacy_rows()
+    return render_template('warehouse_receipts/legacy_batch_recovery.html',
+                           rows=rows, unallocated=unallocated, warehouse=warehouse)
+
+
+@bp.route('/admin/legacy-mw-batch-recovery/<receipt_ref>', methods=['POST'])
+@login_required
+@warehouse_receive_required
+def complete_legacy_mw_batch(receipt_ref):
+    if not current_user.is_admin:
+        abort(403)
+    from .legacy_batch_recovery import is_enabled, recover_one, LegacyRecoveryError
+    if not is_enabled():
+        abort(404)
+    if str(request.form.get('confirm_ref') or '').strip() != receipt_ref:
+        flash('Receipt confirmation did not match. No data changed.', 'error')
+        return redirect(url_for('warehouse_receipts.legacy_mw_batch_recovery'))
+    if request.form.get('physically_verified') != 'yes':
+        flash('Physical batch verification is required before creating stock.', 'error')
+        return redirect(url_for('warehouse_receipts.legacy_mw_batch_recovery'))
+    try:
+        result = recover_one(
+            receipt_ref=receipt_ref,
+            batch=request.form.get('batch',''),
+            mfg_date=request.form.get('mfg_date',''),
+            exp_date=request.form.get('exp_date',''),
+            operator_note=request.form.get('operator_note',''),
+            actor_id=current_user.id,
+        )
+    except LegacyRecoveryError as exc:
+        flash(f'Recovery was blocked: {exc}', 'error')
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception('Legacy MW receipt recovery failed for %s', receipt_ref)
+        flash('Recovery failed and was rolled back. Contact the administrator.', 'error')
+    else:
+        flash(f"Recovered {result['receipt_ref']}: {result['quantity']:,} pcs at MW - Unallocated as {result['inventory_ref']}.", 'success')
+    return redirect(url_for('warehouse_receipts.legacy_mw_batch_recovery'))

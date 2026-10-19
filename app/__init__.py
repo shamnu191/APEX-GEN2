@@ -57,6 +57,9 @@ from app.modules.home.models import UserDashboardLayout, UserDashboardWidget  # 
 def create_app(config_class=Config):
     app = Flask(__name__)
     app.config.from_object(config_class)
+    # One-time, administrator-controlled MW legacy receiving recovery. Disabled by default.
+    import os as _os
+    app.config['APEX_LEGACY_MW_RECOVERY_ENABLED'] = _os.environ.get('APEX_LEGACY_MW_RECOVERY_ENABLED', '')
 
     # DigitalOcean App Platform terminates TLS at its reverse proxy. Trust the
     # single platform proxy hop so HTTPS/host-aware URLs and secure cookies use

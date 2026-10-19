@@ -1,0 +1,30 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Legacy MW Batch Completion · {{ app_name }}{% endblock %}
+{% block page_heading %}Legacy MW Batch Completion{% endblock %}
+{% block content %}
+<div class="hero-strip"><div><strong>Admin-only recovery · MW</strong><p>Historical received Good quantities with no Batch and no Inventory linkage. This page does not change data until you confirm one receipt.</p></div></div>
+<section class="panel" style="padding:18px; margin-bottom:18px">
+  <h2>Controlled legacy receipt completion</h2>
+  <p>Receiving history and Shipment status will remain unchanged. Each successful save creates exactly one verified Batch and an Inventory receipt in <strong>MW - Unallocated</strong>. Physical rack allocation happens afterward in Pending Allocation.</p>
+  <p><strong>Do not guess batch numbers or expiry dates.</strong> Verify these against physical carton/product labels or official receiving documents. If the receipt contains more than one physical Batch, do not use this single-Batch tool.</p>
+  <p><strong>{{ rows|length }}</strong> of the 12 originally affected receipts still need review.</p>
+</section>
+{% for r in rows %}
+<section class="panel" style="padding:18px;margin-bottom:16px">
+  <h3>{{ r.receipt_ref }} · {{ r.shipment_line.item.item_code if r.shipment_line else '?' }}</h3>
+  <p>{{ r.shipment_line.item.item_name if r.shipment_line else 'Shipment Item' }} · <strong>{{ '{:,}'.format(r.accepted_qty) }} Good pcs</strong> · PO {{ r.purchase_order.po_ref if r.purchase_order else '—' }} · Shipment {{ r.shipment.shipment_ref if r.shipment else '—' }}</p>
+  <form method="post" action="{{ url_for('warehouse_receipts.complete_legacy_mw_batch', receipt_ref=r.receipt_ref) }}" style="display:grid;gap:12px;max-width:720px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px">
+      <label class="field">Batch number *<input name="batch" type="text" maxlength="128" required autocomplete="off"></label>
+      <label class="field">Manufacturing date *<input name="mfg_date" type="date" required></label>
+      <label class="field">Expiry date *<input name="exp_date" type="date" required></label>
+    </div>
+    <label class="field">Verification note *<textarea name="operator_note" rows="2" minlength="15" maxlength="1000" required placeholder="Example: Batch/MFG/EXP confirmed from carton labels by warehouse supervisor"></textarea></label>
+    <label><input type="checkbox" name="physically_verified" value="yes" required> I personally verified this exact quantity belongs to ONE physical Batch with the details entered above.</label>
+    <label class="field">Type {{ r.receipt_ref }} to confirm *<input name="confirm_ref" type="text" pattern="{{ r.receipt_ref }}" required autocomplete="off"></label>
+    <button class="btn btn-primary" type="submit" onclick="return confirm('This will create {{ r.accepted_qty }} real stock units at MW - Unallocated for {{ r.receipt_ref }}. Confirm batch details are verified?')">Complete this receipt into MW - Unallocated</button>
+  </form>
+</section>
+{% else %}<section class="panel" style="padding:18px"><strong>No eligible legacy receipt remains on the original 12-record list.</strong></section>{% endfor %}
+{% endblock %}

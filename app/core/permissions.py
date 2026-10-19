@@ -201,6 +201,9 @@ for ep in ("warehouse_receipts.list_receipts", "warehouse_receipts.receipt_detai
     _policy(ep, view=("warehouse_receipt",))
 for ep in ("warehouse_receipts.lookup_locations", "warehouse_receipts.confirm_arrival", "warehouse_receipts.confirm_receipt", "warehouse_receipts.confirm_allocation", "warehouse_receipts.add_warehouse_shipment_batches", "warehouse_receipts.correct_warehouse_shipment_batch"):
     _policy(ep, get_edit=("warehouse_receipt",), edit=("warehouse_receipt",))
+# One-time admin-only legacy MW recovery routes also re-check is_admin in the handler.
+_policy("warehouse_receipts.legacy_mw_batch_recovery", get_edit=("warehouse_receipt",))
+_policy("warehouse_receipts.complete_legacy_mw_batch", edit=("warehouse_receipt",))
 for ep in ("damage_reports.list_reports", "damage_reports.view_report", "damage_reports.report_details", "damage_reports.export_reports"):
     _policy(ep, view=("damage_reports",))
 for ep in ("shortage_reports.list_reports", "shortage_reports.view_report", "shortage_reports.export_reports"):
