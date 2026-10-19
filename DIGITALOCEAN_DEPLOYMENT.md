@@ -28,3 +28,7 @@ verification/test/report clutter from the deployable package.
 
 Take/verify a full production database backup before important pushes. Never reset or recreate the
 production database for a normal code update.
+
+## Multi-batch legacy MW fix
+
+Migration head now `20261019_0088`: relaxes inbound batch per-Warehouse Receipt uniqueness without changing existing production rows. Gunicorn startup runs Alembic upgrade. Admin-only, feature-flagged manual recovery; no stocks are created by deployment itself. See `MW_LEGACY_RECOVERY_README.md`.

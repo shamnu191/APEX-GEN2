@@ -1,29 +1,27 @@
-# APEX GEN2 — MW Legacy Warehouse Batch Completion (admin-only)
+# APEX GEN2 — Multi-Batch Legacy MW Recovery (admin-only)
 
-**Baseline:** Shipment View ETA/ETD/Comments DigitalOcean-ready build; migration head `20261018_0087`.
+Baseline: Shipment View ETA/ETD/Comments DigitalOcean-ready build + original admin recovery.
+Latest Alembic head: `20261019_0088`.
 
-This is a **manual, per-receipt repair**, not an automatic SQL backfill. It never creates stock at deployment or page load. Existing Shipment/PO/Receipt quantities and statuses remain unchanged. There is no database migration.
+**Strict scope:** only RCV-000002 through RCV-000013, MW, and only those without batch/inventory linkage. The normal receipt flow is not changed.
 
-## Before enabling
+## Changes
 
-1. Keep the currently running backup and take a fresh full production PostgreSQL `pg_dump` on the DigitalOcean database. Verify the resulting dump file exists and is nonempty.
-2. Confirm all 12 original legacy Warehouse Receipts (`RCV-000002` through `RCV-000013`) were physically received in MW and are not duplicated in Inventory. Existing audit shows none were linked to shipment Inventory, but audit cannot prove physical inventory quantities on its own.
-3. Confirm the warehouse team can obtain verified **Batch Number**, **Manufacturing Date** and **Expiry Date** from cartons or official supplier records. **Do not invent placeholder dates or batches.** If multiple physical lots make up one receipt, this one-batch recovery action is not appropriate; contact development for a multi-batch recovery.
-4. Ensure each record has not been previously written to Inventory by another manual operation or external tool.
-5. Publish this code to the existing APEX-GEN2 GitHub repo. Keep `.git`, `DATABASE_URL`, app settings, PostgreSQL cluster unchanged. The existing Gunicorn config still performs its normal migration check (no new migration).
-6. DigitalOcean App Platform > app > component > Environment Variables: set `APEX_LEGACY_MW_RECOVERY_ENABLED=1` as a run-time variable and redeploy. It is **OFF** by default.
-7. Sign in with an active APEX **admin** account that also has Warehouse Receipt edit permission, then visit `/warehouse-receipts/admin/legacy-mw-batch-recovery` (or Warehouse Receipt > Legacy MW Recovery).
-8. Enter verified batch + MFG + EXP, verification note, check confirmation, and type the exact RCV ref. Save **ONE** receipt; verify the stock shows under MW - Unallocated and Pending Allocation before continuing.
-9. If a receipt is ambiguous or multiple batches are present, stop and contact support. This recovery blocks a receipt with existing Inventory, Inbound Batch, stock movements, mismatched quantities, and unexpected workflow state.
-10. After completion, **remove or set the environment variable to 0** and redeploy, disabling the recovery UI and API.
+- One Warehouse Receipt can be reconstructed as **several separately verified physical batches**, each with exact batch number, MFG, EXP, and positive Qty.
+- The sum of batch quantities **must exactly equal the original received Good Qty**.
+- One `InboundReceiptBatch` and one `InventoryReceipt` are created per physical lot. All link back by BIGINT FKs to the same historical Warehouse Receipt, Shipment, Item, PO and Dispatch.
+- Each lot starts only in **MW - Unallocated**. The physical rack placement happens later through the existing Pending Allocation service.
+- The historical receipt's scalar `inventory_receipt_id` points to the first lot for legacy compatibility; **it is not the total stock**. The lot and inventory tables retain links for **all** batches. Receipt-wide batch/MFG/EXP scalar fields remain empty for multiple batches because no one value represents all lots.
+- A new migration `20261019_0088` relaxes the old one-batch-per-WR UNIQUE constraint. This does not delete or update existing production stock.
+- A single DB transaction creates ALL batches, stock records, activity history and audit history; any failure rolls back the receipt recovery.
 
-## Safety guarantees and limits
+## Precautions
 
-- Allowlist: only RCV-000002 ... RCV-000013.
-- Admin + warehouse-receipt edit permission required; CSRF token required for POST.
-- On each POST, checks receipt, shipment, inbound, Inventory and StockActivity pointers with row locks and rejects unexpected rows; no blanket `INSERT` or `DELETE`.
-- Uses canonical `create_receipt_in_transaction`, `record_stock_activity`, creates `InboundReceiptBatch`, updates `WarehouseReceipt` lot fields/Inventory link, writes audit event, and commits atomically.
-- Creates stock at the existing protected MW - Unallocated system location; no rack placement, no changes to shipment PO or received quantities, no automatic status reset.
-- There is no test against the real DigitalOcean database in this preparation environment. Do not interpret source-level checks as a verified live deployment.
+1. Before pushing, verify a recent **complete DigitalOcean PostgreSQL backup**.
+2. Keep the feature disabled (`APEX_LEGACY_MW_RECOVERY_ENABLED=0`) while deploying and testing. The existing Gunicorn configuration will run Alembic migration `0088` on startup.
+3. Once app is healthy and migration is complete, set `APEX_LEGACY_MW_RECOVERY_ENABLED=1`, redeploy, and open Warehouse Receipt -> Legacy MW Recovery.
+4. Confirm real physical carton/supplier Batch, MFG, EXP and per-batch quantities. **Never invent missing details**.
+5. First recover **one** verified receipt; inspect Inventory and Pending Allocation batch by batch, compare sum to original Good Qty, and inspect Shipment / Receiving History before proceeding.
+6. Once all verified receipts are finished, disable the flag (`0`) again. Do not run any SQL backfill or receive those shipments a second time.
 
-**Caution:** Missing database lineage alone cannot conclusively establish zero physical duplicates. Admin must verify the physical record and backup before recovering each receipt.
+The package was prepared offline, with static syntax/template/migration history checks. **It has not been tested against your live DigitalOcean database.** This is a production data-repair feature; schedule a maintenance window and test cautiously.

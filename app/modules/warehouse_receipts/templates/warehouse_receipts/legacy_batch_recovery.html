@@ -1,30 +1,88 @@
 {% extends 'layouts/base.html' %}
-{% block title %}Legacy MW Batch Completion · {{ app_name }}{% endblock %}
-{% block page_heading %}Legacy MW Batch Completion{% endblock %}
+{% block title %}Legacy MW Multi-Batch Recovery · {{ app_name }}{% endblock %}
+{% block page_heading %}Legacy MW Recovery{% endblock %}
 {% block content %}
-<div class="hero-strip"><div><strong>Admin-only recovery · MW</strong><p>Historical received Good quantities with no Batch and no Inventory linkage. This page does not change data until you confirm one receipt.</p></div></div>
-<section class="panel" style="padding:18px; margin-bottom:18px">
-  <h2>Controlled legacy receipt completion</h2>
-  <p>Receiving history and Shipment status will remain unchanged. Each successful save creates exactly one verified Batch and an Inventory receipt in <strong>MW - Unallocated</strong>. Physical rack allocation happens afterward in Pending Allocation.</p>
-  <p><strong>Do not guess batch numbers or expiry dates.</strong> Verify these against physical carton/product labels or official receiving documents. If the receipt contains more than one physical Batch, do not use this single-Batch tool.</p>
-  <p><strong>{{ rows|length }}</strong> of the 12 originally affected receipts still need review.</p>
+<div class="hero-strip"><div><strong>Admin-only · legacy MW batch completion</strong><p>Recover verified batches into MW - Unallocated. Shipment and original received quantities are unchanged.</p></div></div>
+<section class="panel" style="padding:18px;margin-bottom:18px">
+  <h2>Controlled recovery · {{ rows|length }} of 12 historical receipts remaining</h2>
+  <p><strong>One receipt may contain multiple physical batches.</strong> Add a row for each batch, using verified Batch Number, Qty, MFG and EXP. The sum of quantities must exactly equal the original Good Qty.</p>
+  <p><strong>Do not guess dates, numbers or quantities.</strong> Use labels or supplier documents. No data is changed until the complete form is validated and confirmed. This recovery does not replace standard Warehouse Receiving.</p>
 </section>
 {% for r in rows %}
 <section class="panel" style="padding:18px;margin-bottom:16px">
   <h3>{{ r.receipt_ref }} · {{ r.shipment_line.item.item_code if r.shipment_line else '?' }}</h3>
   <p>{{ r.shipment_line.item.item_name if r.shipment_line else 'Shipment Item' }} · <strong>{{ '{:,}'.format(r.accepted_qty) }} Good pcs</strong> · PO {{ r.purchase_order.po_ref if r.purchase_order else '—' }} · Shipment {{ r.shipment.shipment_ref if r.shipment else '—' }}</p>
-  <form method="post" action="{{ url_for('warehouse_receipts.complete_legacy_mw_batch', receipt_ref=r.receipt_ref) }}" style="display:grid;gap:12px;max-width:720px">
+  <form class="mw-legacy-recovery" method="post" action="{{ url_for('warehouse_receipts.complete_legacy_mw_batch', receipt_ref=r.receipt_ref) }}" data-good-qty="{{ r.accepted_qty }}" data-receipt="{{ r.receipt_ref }}" style="display:grid;gap:12px;max-width:950px">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <div class="grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px">
-      <label class="field">Batch number *<input name="batch" type="text" maxlength="128" required autocomplete="off"></label>
-      <label class="field">Manufacturing date *<input name="mfg_date" type="date" required></label>
-      <label class="field">Expiry date *<input name="exp_date" type="date" required></label>
+    <div class="mw-batch-rows" style="display:grid;gap:8px">
+      <div class="mw-batch-row" style="display:grid;grid-template-columns:minmax(110px,1.35fr) minmax(90px,.7fr) minmax(120px,1fr) minmax(120px,1fr) auto;gap:8px;align-items:end">
+        <label class="field">Batch Number *<input name="batch" type="text" maxlength="128" required autocomplete="off"></label>
+        <label class="field">Batch Qty *<input name="quantity" type="number" min="1" step="1" required inputmode="numeric"></label>
+        <label class="field">MFG Date *<input name="mfg_date" type="date" required></label>
+        <label class="field">EXP Date *<input name="exp_date" type="date" required></label>
+        <button type="button" class="btn btn-ghost mw-remove-batch" aria-label="Remove batch row" disabled>Remove</button>
+      </div>
     </div>
-    <label class="field">Verification note *<textarea name="operator_note" rows="2" minlength="15" maxlength="1000" required placeholder="Example: Batch/MFG/EXP confirmed from carton labels by warehouse supervisor"></textarea></label>
-    <label><input type="checkbox" name="physically_verified" value="yes" required> I personally verified this exact quantity belongs to ONE physical Batch with the details entered above.</label>
+    <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+      <button class="btn btn-secondary mw-add-batch" type="button">+ Add Another Batch</button>
+      <strong class="mw-batch-total" aria-live="polite">Total entered: 0 / {{ '{:,}'.format(r.accepted_qty) }}</strong>
+    </div>
+    <label class="field">Verification Note *<textarea name="operator_note" rows="2" minlength="15" maxlength="1000" required placeholder="Batch/MFG/EXP and quantities confirmed from physical carton labels or official supplier records"></textarea></label>
+    <label><input type="checkbox" name="physically_verified" value="yes" required> I verified ALL physical batches, dates and quantities for this receipt from reliable source records.</label>
     <label class="field">Type {{ r.receipt_ref }} to confirm *<input name="confirm_ref" type="text" pattern="{{ r.receipt_ref }}" required autocomplete="off"></label>
-    <button class="btn btn-primary" type="submit" onclick="return confirm('This will create {{ r.accepted_qty }} real stock units at MW - Unallocated for {{ r.receipt_ref }}. Confirm batch details are verified?')">Complete this receipt into MW - Unallocated</button>
+    <button class="btn btn-primary mw-submit" type="submit">Recover this receipt into MW - Unallocated</button>
   </form>
 </section>
-{% else %}<section class="panel" style="padding:18px"><strong>No eligible legacy receipt remains on the original 12-record list.</strong></section>{% endfor %}
+{% else %}
+<section class="panel" style="padding:18px"><strong>No eligible legacy receipt remains on the original 12-record list.</strong></section>
+{% endfor %}
+<script>
+(function() {
+  document.querySelectorAll('.mw-legacy-recovery').forEach(function(form) {
+    var host=form.querySelector('.mw-batch-rows');
+    var add=form.querySelector('.mw-add-batch');
+    var totalLabel=form.querySelector('.mw-batch-total');
+    var expected=Number(form.dataset.goodQty);
+    function update() {
+      var rows=host.querySelectorAll('.mw-batch-row');
+      var total=0;
+      rows.forEach(function(row){
+        var raw=row.querySelector('[name="quantity"]').value;
+        if (/^[0-9]+$/.test(raw)) total += Number(raw);
+        var remove=row.querySelector('.mw-remove-batch');
+        remove.disabled=rows.length===1;
+      });
+      totalLabel.textContent='Total entered: '+total.toLocaleString()+' / '+expected.toLocaleString();
+      totalLabel.style.color=total===expected ? 'inherit' : '#9a5500';
+      add.disabled=rows.length>=25;
+    }
+    add.addEventListener('click',function(){
+      if(host.children.length>=25) return;
+      var row=host.querySelector('.mw-batch-row').cloneNode(true);
+      row.querySelectorAll('input').forEach(function(input){input.value='';});
+      host.appendChild(row); update();
+    });
+    host.addEventListener('click',function(event){
+      var remove=event.target.closest('.mw-remove-batch');
+      if(remove&&host.children.length>1){remove.closest('.mw-batch-row').remove();update();}
+    });
+    host.addEventListener('input',update);
+    form.addEventListener('submit',function(event){
+      var rows=host.querySelectorAll('.mw-batch-row');
+      var total=0, names=new Set();
+      for(var row of rows){
+        var name=row.querySelector('[name="batch"]').value.trim().toLowerCase();
+        var qty=row.querySelector('[name="quantity"]').value.trim();
+        if(!name||names.has(name)||!/^\d+$/.test(qty)||Number(qty)<=0){
+          event.preventDefault();alert('Each Batch Number must be unique with a positive whole-number quantity.');return;
+        }
+        names.add(name);total+=Number(qty);
+      }
+      if(total!==expected){event.preventDefault();alert('The sum of all Batch quantities must equal Good Qty '+expected.toLocaleString()+'.');return;}
+      if(!confirm('Recover '+rows.length+' verified batches, totaling '+total.toLocaleString()+' pcs for '+form.dataset.receipt+' into MW - Unallocated?')) event.preventDefault();
+    });
+    update();
+  });
+})();
+</script>
 {% endblock %}
