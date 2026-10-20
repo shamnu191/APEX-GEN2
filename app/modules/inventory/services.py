@@ -658,37 +658,14 @@ def relocate_inventory_location(
             if int(source_location.warehouse_id) != expected_warehouse:
                 raise InventoryValidationError("The selected stock no longer belongs to the active 3D warehouse. Refresh and try again.")
 
-        # The same receipt cannot own two canonical allocation rows at one location.
-        # Automatically folding historical allocation identities would rewrite the
-        # source identity used by past Transfer Out/Return records, so keep that
-        # lineage intact and require another destination instead of unsafe merging.
+        # Occupancy is not a relocation restriction: a Location may hold many
+        # different Item/Batch/receipt positions. Keep the unique same-receipt
+        # (receipt_id, location_id) contract by merging compatible position qty
+        # when this precise Inventory receipt already has a destination row.
         destination_same_receipt = next(
             (row for row in allocations if int(row.id) != allocation_id and int(row.location_id) == destination_id),
             None,
         )
-        if destination_same_receipt is not None:
-            raise InventoryValidationError(
-                "This Inventory receipt already has stock history at the selected destination. "
-                "Choose another destination location so historical stock lineage remains intact."
-            )
-
-        # A direct relocation is now intentionally FREE-location only.  Location rows
-        # are already locked above, so concurrent relocation confirmations serialize
-        # on the exact canonical destination Location.id.  Inventory/Location identity
-        # remains authoritative; visual green state is only a browser hint.
-        destination_balances = inventory_location_balance_subquery("inventory_relocation_destination_free")
-        destination_removed = select(InventoryStockRemoval.inventory_receipt_id).where(
-            InventoryStockRemoval.inventory_receipt_id == destination_balances.c.receipt_id
-        ).exists()
-        destination_qty = db.session.execute(
-            select(func.coalesce(func.sum(destination_balances.c.remaining_qty), 0)).where(
-                destination_balances.c.location_id == destination_id,
-                destination_balances.c.remaining_qty > 0,
-                ~destination_removed,
-            )
-        ).scalar_one()
-        if int(destination_qty or 0) > 0:
-            raise InventoryValidationError("Destination location is no longer available.")
 
         balances = inventory_location_balance_subquery("inventory_3d_relocation_balance")
         balance = db.session.execute(
@@ -715,14 +692,36 @@ def relocate_inventory_location(
         source_label = source_location.display_name
         destination_label = destination_location.display_name
 
-        # Keep the original InventoryReceiptLocation BIGINT identity, but update
-        # location_id on active linked reservation lines in the same transaction.
-        try:
-            relabel_active_position_reservations(source=source_allocation, destination_location_id=destination_id)
-        except PositionReservationError as exc:
-            raise InventoryValidationError(str(exc)) from exc
-        source_allocation.location_id = destination_id
-        source_allocation.updated_at = now
+        if destination_same_receipt is None:
+            # Destination might contain other Items/Batches. Keep the existing
+            # BIGINT allocation id so active reservation links remain canonical.
+            try:
+                relabel_active_position_reservations(source=source_allocation, destination_location_id=destination_id)
+            except PositionReservationError as exc:
+                raise InventoryValidationError(str(exc)) from exc
+            source_allocation.location_id = destination_id
+            source_allocation.updated_at = now
+        else:
+            # Identical Receipt, compatible Item/Batch/MFG/EXP/PO lineage:
+            # merge the currently present physical quantity into the destination
+            # allocation while retaining the source id for historical returns.
+            # Stock previously transferred out can remain linked to its source.
+            if int(source_allocation.quantity) < moved_qty:
+                raise InventoryValidationError(
+                    "This historical stock position cannot be merged safely because returned stock exceeds its original allocation. "
+                    "Select another location or reconcile the historic Transfer Return lineage first."
+                )
+            try:
+                move_active_position_reservations(
+                    source=source_allocation, destination=destination_same_receipt,
+                    move_qty=moved_qty, source_on_hand=moved_qty,
+                )
+            except PositionReservationError as exc:
+                raise InventoryValidationError(str(exc)) from exc
+            source_allocation.quantity = int(source_allocation.quantity) - moved_qty
+            destination_same_receipt.quantity = int(destination_same_receipt.quantity) + moved_qty
+            source_allocation.updated_at = now
+            destination_same_receipt.updated_at = now
         receipt.updated_by = actor_id
         receipt.updated_at = now
         db.session.flush()

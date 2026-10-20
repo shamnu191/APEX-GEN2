@@ -559,3 +559,28 @@ class PurchaseOrderCancellationAction(db.Model):
             CANCEL_ACTION_DIRECT_FULL: "Procurement Full Cancellation",
             CANCEL_ACTION_DIRECT_PARTIAL: "Procurement Partial Cancellation",
         }.get(self.action_type, self.action_type.replace("_", " ").title())
+
+
+class PurchaseOrderReadyEvent(db.Model):
+    """Immutable per-line ready quantity event; baseline excludes pre-feature dispatches.
+
+    Only the first event for a PO line records its existing active-dispatch
+    baseline. Subsequent dispatch consumption is current dispatched minus that
+    baseline; older Shipment/Receipt rows are never rewritten.
+    """
+    __tablename__ = "purchase_order_ready_events"
+    __table_args__ = (
+        CheckConstraint("ready_qty_delta != 0", name="ck_po_ready_delta_nonzero"),
+        CheckConstraint("legacy_dispatched_baseline >= 0", name="ck_po_ready_baseline_nonnegative"),
+        Index("ix_po_ready_line_created", "purchase_order_line_id", "created_at", "id"),
+        UniqueConstraint("request_key", name="uq_po_ready_request_key"),
+    )
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    purchase_order_line_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("purchase_order_lines.id", ondelete="RESTRICT"), nullable=False)
+    ready_qty_delta: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    request_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    legacy_dispatched_baseline: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    remarks: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by_user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    purchase_order_line: Mapped[PurchaseOrderLine] = relationship("PurchaseOrderLine")

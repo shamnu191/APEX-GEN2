@@ -1,34 +1,53 @@
-# APEX GEN2 - DigitalOcean deployment
+# APEX GEN2 — Open Orders QTY / DISPATCHED / REMAINING — DigitalOcean-ready
 
-## Run command
+**Baseline:** Latest user-provided Open Orders local candidate, with the previous
+DigitalOcean multi-batch MW recovery feature carried forward.
 
-```text
+## IMPORTANT — migration revision 0088 collision resolved
+
+Two source packages independently used revision `20261019_0088` for different
+changes. This package **keeps** the previously deployed MW multi-batch recovery
+`20261019_0088` file byte-for-byte and moves the new PO-ready event/main-module
+schema to `20261020_0089` (with checks for objects already present).
+
+- Exactly 89 migration scripts, single Alembic head `20261020_0089`.
+- No stock-data reset, table truncation or destructive migration added.
+- If you deployed the alternate PO version of migration 0088 previously, check
+  the current production schema and backup before applying this build; the new
+  0089 includes compatibility checks but has not been tested against your live DB.
+- MW recovery remains admin-only, opt-in, limited to RCV-000002—RCV-000013.
+- **Do not recover stock with guessed batch, manufacturing or expiry details.**
+
+## DigitalOcean configuration
+
+Gunicorn run command (same as prior deployment):
+
+```
 gunicorn --worker-tmp-dir /dev/shm --bind 0.0.0.0:${PORT:-8080} --workers ${GUNICORN_WORKERS:-1} --threads ${GUNICORN_THREADS:-4} --timeout ${GUNICORN_TIMEOUT:-600} run:app
 ```
 
-## Automatic database migration
+`gunicorn.conf.py` continues to execute `flask --app run.py db upgrade`
+before starting its workers. There is no new automatic stock recovery. This
+startup hook is suitable for the existing single-container app but it is not a
+replacement for a dedicated one-at-a-time predeploy migration job if scaling
+multiple containers later.
 
-`gunicorn.conf.py` runs `flask --app run.py db upgrade` in the Gunicorn master before workers start.
-Gunicorn automatically loads `./gunicorn.conf.py`, so the existing DigitalOcean run command does not
-need to change.
+Python runtime: `python-3.12.13`. Keep existing DigitalOcean environment vars,
+including the same production `DATABASE_URL`. Do not copy local `.env` or DB
+files. Optional product images can use Spaces if configured.
 
-- No new migration: Alembic finishes without changing production data.
-- New migration: Alembic upgrades the existing attached PostgreSQL database.
-- Migration failure: Gunicorn startup fails instead of serving new code against an incompatible schema.
-- No reset/drop/recreate command is included.
+**DEPLOY CHECKLIST**
 
-This build contains **87 Alembic migration files** with head
-`20261018_0087` (`20261018_0087_shipment_comments.py`).
+1. Take and verify a FULL managed PostgreSQL backup and retain a matching old
+   GitHub commit.
+2. Make sure `APEX_LEGACY_MW_RECOVERY_ENABLED=0` while deploying.
+3. In the tracked `APEX-GEN2` repo keep `.git`, replace application files with
+   this ZIP content, and remove stale old files (not protected local data).
+4. Check migration `0088` branch/state before the push if unsure, then commit,
+   push, and inspect DigitalOcean startup logs for migration to `0089`.
+5. On DigitalOcean Console run `flask --app run.py db current` to confirm `0089`,
+   then check Open Orders and existing Receiving/Inventory/Shipment pages.
+6. Use the temporary recovery page only after real batch records are verified.
 
-New migration(s) versus the previous DigitalOcean-ready package:
-- `20261018_0087_shipment_comments.py`
-
-This conversion keeps the Shipment View ETA/ETD/Comments production changes while removing local
-verification/test/report clutter from the deployable package.
-
-Take/verify a full production database backup before important pushes. Never reset or recreate the
-production database for a normal code update.
-
-## Multi-batch legacy MW fix
-
-Migration head now `20261019_0088`: relaxes inbound batch per-Warehouse Receipt uniqueness without changing existing production rows. Gunicorn startup runs Alembic upgrade. Admin-only, feature-flagged manual recovery; no stocks are created by deployment itself. See `MW_LEGACY_RECOVERY_README.md`.
+This package has passed offline Python syntax, template syntax and static
+migration-head/history tests. It has **not** been tested against the live DB.

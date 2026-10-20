@@ -25,8 +25,14 @@ CYCLE_SORT_KEYS = frozenset(COLUMN_BY_KEY)
 def parse_cycle_columns(value: str) -> tuple[str, ...]:
     """Strict whitelist: no SQL identifiers or routes may come from the browser."""
     raw = [v.strip().upper() for v in str(value or "").split(",") if v.strip()]
-    if len(raw) > len(CYCLE_COLUMNS) or any(v not in COLUMN_BY_KEY for v in raw):
+    # Old saved Item Analysis URLs may still contain the two dormant Ready
+    # columns. Ignore only these known removed keys; reject all other input.
+    retired = {"PRODUCT_READY", "READY_FOR_DISPATCH"}
+    if len(raw) > len(CYCLE_COLUMNS) + len(retired) or any(
+        v not in COLUMN_BY_KEY and v not in retired for v in raw
+    ):
         raise ValueError("Invalid Procurement / Shipment column selection.")
+    raw = [v for v in raw if v not in retired]
     chosen = set(raw)
     return tuple(key for key, _, _ in CYCLE_COLUMNS if key in chosen)
 

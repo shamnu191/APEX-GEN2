@@ -35,6 +35,7 @@ from app.modules.procurement.models import (  # noqa: F401
     PurchaseOrderDispatchLine,
     PurchaseOrderEmailAttempt,
     PurchaseOrderLine,
+    PurchaseOrderReadyEvent,
     SupplierResponse,
 )
 from app.modules.shipments.models import Shipment, ShipmentActivity, ShipmentComment, ShipmentLine, WarehouseReceipt  # noqa: F401
@@ -57,13 +58,10 @@ from app.modules.home.models import UserDashboardLayout, UserDashboardWidget  # 
 def create_app(config_class=Config):
     app = Flask(__name__)
     app.config.from_object(config_class)
-    # One-time, administrator-controlled MW legacy receiving recovery. Disabled by default.
+    # Optional, temporary admin MW legacy recovery; disabled unless enabled.
     import os as _os
     app.config['APEX_LEGACY_MW_RECOVERY_ENABLED'] = _os.environ.get('APEX_LEGACY_MW_RECOVERY_ENABLED', '')
-
-    # DigitalOcean App Platform terminates TLS at its reverse proxy. Trust the
-    # single platform proxy hop so HTTPS/host-aware URLs and secure cookies use
-    # original request metadata correctly.
+    # DigitalOcean terminates HTTPS at its single reverse proxy.
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_port=1)
 
     db.init_app(app)

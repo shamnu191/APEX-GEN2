@@ -223,7 +223,7 @@ def warehouse_map():
         stock_url_template=url_for("warehouse_map.location_stock_api", location_id=0, **query).replace("/0/", "/__LOCATION_ID__/"),
         relocate_url=url_for("warehouse_map.relocate_stock_api", **query),
         relocation_destinations_url=url_for("warehouse_map.relocation_destinations_api", **query),
-        relocation_location_lookup_url=url_for("inventory.lookup_locations", warehouse_id=warehouse.id, relocation=1, free_only=1),
+        relocation_location_lookup_url=url_for("inventory.lookup_locations", warehouse_id=warehouse.id, relocation=1),
         designer_url=url_for("warehouse_map.layout_designer", **query),
         map_setup_url=url_for("warehouse_map.map_setup", **query),
         location_report_url=url_for("warehouse_map.location_report", **query),

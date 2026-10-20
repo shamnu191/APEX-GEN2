@@ -700,6 +700,8 @@ def _item_analysis_filter_values() -> dict:
     stock_status = str(request.args.get("stock_status") or "").strip().upper()
     requirement_status = str(request.args.get("requirement_status") or "").strip().upper()
     sort_key = str(request.args.get("sort") or "ITEM_NAME").strip().upper()
+    if sort_key in {"PRODUCT_READY", "READY_FOR_DISPATCH"}:
+        sort_key = "ITEM_NAME"  # Retired saved Item Analysis sort keys.
     direction = str(request.args.get("direction") or "ASC").strip().upper()
     if item_status not in ITEM_STATUS_KEYS:
         raise InventoryValidationError("Item Status filter is invalid.")
@@ -1265,6 +1267,8 @@ def lookup_locations():
     warehouse = db.session.get(Warehouse, warehouse_id)
     if warehouse is None or not warehouse.is_active:
         return jsonify({"ok": False, "message": "Select an active Warehouse."}), 400
+    if relocation_mode:
+        free_only = False  # Occupancy is not a physical-relocation restriction.
     if not q and not free_only:
         return jsonify({"ok": True, "results": []})
 

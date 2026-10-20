@@ -307,15 +307,29 @@ def purchase_order_list_aggregates_statement(po_ids):
         .subquery()
     )
 
+    # Effective open PO supply is Ordered minus approved cancellations, not the
+    # separate Supplier-confirmed dispatch ceiling. Keep both metrics independent.
+    cancelled_by_po = (
+        select(
+            PurchaseOrderLine.purchase_order_id.label("purchase_order_id"),
+            func.sum(cancelled_by_line.c.cancelled_qty).label("cancelled_qty"),
+        )
+        .join(cancelled_by_line, cancelled_by_line.c.purchase_order_line_id == PurchaseOrderLine.id)
+        .where(PurchaseOrderLine.purchase_order_id.in_(ids))
+        .group_by(PurchaseOrderLine.purchase_order_id)
+        .subquery()
+    )
     return (
         select(
             line_agg.c.purchase_order_id,
             line_agg.c.product_count,
             line_agg.c.ordered_qty,
+            (line_agg.c.ordered_qty - func.coalesce(cancelled_by_po.c.cancelled_qty, 0)).label("effective_order_qty"),
             func.coalesce(confirmed_agg.c.confirmed_qty, 0).label("confirmed_qty"),
             func.coalesce(operational_agg.c.operational_qty, 0).label("operational_qty"),
         )
         .outerjoin(confirmed_agg, confirmed_agg.c.purchase_order_id == line_agg.c.purchase_order_id)
+        .outerjoin(cancelled_by_po, cancelled_by_po.c.purchase_order_id == line_agg.c.purchase_order_id)
         .outerjoin(operational_agg, operational_agg.c.purchase_order_id == line_agg.c.purchase_order_id)
     )
 

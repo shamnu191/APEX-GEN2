@@ -2040,12 +2040,15 @@ body.module-shipments .panel{max-width:none}
 @media(max-width:760px){.transfer-live-filter-block{grid-template-columns:1fr!important}.transfer-live-filters{grid-template-columns:minmax(0,1fr) minmax(108px,.55fr)!important}.transfer-filter-toolbar{justify-content:flex-start!important}}
 
 /* PO line quantity metrics: prevent Qty / Dispatched / Remaining collisions. */
-.po-order-items .po-line-row.is-open-order{grid-template-columns:30px minmax(180px,1.45fr) repeat(3,minmax(96px,.58fr))!important;gap:10px!important}
+/* Open Orders only: one consistent QTY / DISPATCHED / REMAINING strip per item.
+   Keep all three equal-width columns on one row; no fourth-card whitespace. */
+.po-order-items .po-line-row.is-open-order{grid-template-columns:30px minmax(160px,1.1fr) minmax(300px,1.6fr)!important;gap:10px!important}
+.po-order-items .po-line-row.is-open-order>.po-line-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch;gap:10px;min-width:0}
 .po-line-metric{display:grid!important;gap:3px!important;min-width:0;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
 .po-line-metric>span{font-size:10.75px!important;font-weight:700;color:var(--muted)!important;text-transform:uppercase;letter-spacing:.025em;white-space:nowrap}
 .po-line-metric>strong{text-align:right;font-variant-numeric:tabular-nums;overflow:visible!important}
-@media(max-width:900px){.po-order-items .po-line-row.is-open-order{grid-template-columns:30px minmax(150px,1fr) repeat(3,minmax(88px,.55fr))!important}}
-@media(max-width:650px){.po-order-items .po-line-row.is-open-order{grid-template-columns:30px minmax(0,1fr)!important}.po-order-items .po-line-row.is-open-order>.po-line-metric{grid-column:2}}
+@media(max-width:900px){.po-order-items .po-line-row.is-open-order{grid-template-columns:30px minmax(135px,1fr) minmax(255px,1.5fr)!important}}
+@media(max-width:650px){.po-order-items .po-line-row.is-open-order{grid-template-columns:30px minmax(0,1fr)!important}.po-order-items .po-line-row.is-open-order>.po-line-metrics{grid-column:1/-1;grid-template-columns:repeat(3,minmax(80px,1fr));gap:6px;overflow-x:auto}.po-order-items .po-line-row.is-open-order .po-line-metric{padding:6px 5px}.po-order-items .po-line-row.is-open-order .po-line-metric>span{font-size:10px!important;letter-spacing:0}}
 
 /* Pending Allocation breathing room without changing workflow. */
 .pending-line-allocation{width:min(1180px,calc(100% - 32px))!important;margin:0 auto 24px!important;padding:0 22px 22px!important;overflow:visible!important}
@@ -4210,3 +4213,23 @@ body.module-inventory .inventory-table th:nth-child(10){width:8%!important}
 body.module-inventory .inventory-table th:nth-child(11){width:7%!important}
 body.module-inventory .inventory-table th:nth-child(12){width:10%!important}
 body.module-inventory .inventory-table th:nth-child(13){width:8%!important;min-width:100px!important}
+
+/* Product Ready & safe PO line controls (existing APEX theme). */
+.apex-po-ready-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 8px;grid-column:1/-1;border-top:1px solid var(--line)}
+.apex-ready-status{margin-right:auto;font-size:12px;color:var(--muted);font-weight:650}
+.apex-po-ready-modal .erp-modal-card{width:min(520px,94vw);max-height:90vh;overflow:auto}
+.apex-po-ready-modal .form-field{margin-top:12px}
+
+/* Compact Ready for Dispatch controls in the established APEX design. */
+.apex-po-ready-actions .apex-ready-summary{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin-right:auto;min-width:0}
+.apex-ready-status-pill{display:inline-flex;align-items:center;padding:3px 9px;border:1px solid var(--line);border-radius:16px;font-size:11px;font-weight:750;white-space:nowrap}
+.apex-ready-none{background:var(--surface-muted,rgba(128,128,128,.08));color:var(--muted)}
+.apex-ready-partial{background:rgba(210,134,20,.10);border-color:rgba(210,134,20,.27);color:var(--warning-text,#95610c)}
+.apex-ready-full{background:rgba(24,146,92,.10);border-color:rgba(24,146,92,.25);color:var(--success-text,#148253)}
+.apex-ready-stat{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.apex-ready-action-btn{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.apex-ready-action-btn>span{font-size:12px}
+
+/* PO line actions stay compact and never consume entire grid rows. */
+.apex-po-ready-actions{grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.apex-po-ready-actions .btn{display:inline-flex;width:auto!important;max-width:max-content;flex:0 0 auto;align-items:center;justify-content:center;white-space:nowrap;padding:6px 10px;min-height:32px}

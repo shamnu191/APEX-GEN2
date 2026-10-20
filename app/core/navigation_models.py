@@ -10,6 +10,7 @@ class NavigationMainOverride(db.Model):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     module_key: Mapped[str] = mapped_column(String(100), nullable=False)
     display_name_override: Mapped[str | None] = mapped_column(String(90))
+    sort_order_override: Mapped[int | None] = mapped_column(Integer, nullable=True)
     updated_by_user_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)

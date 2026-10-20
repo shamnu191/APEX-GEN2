@@ -252,7 +252,7 @@ def _nav_overrides():
         return {}, {}
     if has_request_context() and hasattr(g, "_apex_navigation_overrides"):
         return g._apex_navigation_overrides
-    mains = {r.module_key: r.display_name_override for r in db.session.execute(select(NavigationMainOverride)).scalars()}
+    mains = {r.module_key: (r.display_name_override, r.sort_order_override) for r in db.session.execute(select(NavigationMainOverride)).scalars()}
     children = {r.submodule_key: (r.display_name_override, r.parent_module_key_override, r.sort_order_override) for r in db.session.execute(select(NavigationSubOverride)).scalars()}
     if has_request_context():
         g._apex_navigation_overrides = (mains, children)
@@ -266,10 +266,10 @@ def effective_module_catalog(user, current_endpoint: str | None = None) -> tuple
     saved submodule identity. No business tables are queried.
     """
     main_overrides, sub_overrides = _nav_overrides()
-    names = {m.key: (main_overrides.get(m.key) or m.name) for m in MODULE_REGISTRY}
+    names = {m.key: ((main_overrides.get(m.key) or (None, None))[0] or m.name) for m in MODULE_REGISTRY}
     modules = {m.key: {
         "key": m.key, "name": names[m.key], "icon": m.icon, "description": m.description,
-        "group": m.group, "launcher_order": m.launcher_order,
+        "group": m.group, "launcher_order": int((main_overrides.get(m.key) or (None, None))[1]) if (main_overrides.get(m.key) or (None, None))[1] is not None else m.launcher_order,
         "sidebar_section": m.sidebar_section, "sidebar_section_icon": m.sidebar_section_icon,
         "sidebar_order": m.sidebar_order, "landing_endpoint": "auth.module_hub",
         "landing_kwargs": {"module_key": m.key}, "fragment": "", "links": [], "active": False,
@@ -312,7 +312,7 @@ def effective_module_catalog(user, current_endpoint: str | None = None) -> tuple
         row["active"] = (endpoint == "auth.module_hub" and has_request_context() and (request.view_args or {}).get("module_key") == row["key"]) or any(child["active"] for child in row["links"])
         row["links"] = tuple(row["links"])
         result.append(row)
-    return tuple(result)
+    return tuple(sorted(result, key=lambda row: (row["launcher_order"], row["name"])))
 
 
 def authorized_navigation(user, current_endpoint: str | None = None) -> tuple[dict, ...]:

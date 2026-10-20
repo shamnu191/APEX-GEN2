@@ -892,18 +892,18 @@
 
     const relocationLocationId = mesh => Number(mesh?.userData?.locationId || 0);
 
-    const isFreeRelocationDestination = mesh => {
+    const isEligibleRelocationDestination = mesh => {
       if (!relocationState || !mesh?.visible || !mesh?.userData?.active) return false;
       const locationId = relocationLocationId(mesh);
       const sourceId = relocationLocationId(relocationState.sourceMesh);
-      return Boolean(locationId && locationId !== sourceId && relocationState.freeLocationIds?.has(locationId));
+      return Boolean(locationId && locationId !== sourceId && relocationState.eligibleLocationIds?.has(locationId));
     };
 
     const relocationMaterialForMesh = mesh => {
       if (!relocationState || !mesh) return levelMaterial;
       if (mesh === relocationState.sourceMesh) return relocationSourceMaterial;
       if (mesh === relocationState.destinationMesh) return relocationDestinationMaterial;
-      return isFreeRelocationDestination(mesh) ? relocationCandidateMaterial : levelMaterial;
+      return isEligibleRelocationDestination(mesh) ? relocationCandidateMaterial : levelMaterial;
     };
 
     const paintRelocationAvailability = () => {
@@ -921,25 +921,25 @@
       // the compact server snapshot is fetched. The server snapshot is authoritative.
       byCode.forEach(mesh => {
         const locationId = relocationLocationId(mesh);
-        if (locationId && locationId !== sourceId && mesh.visible && mesh.userData.active && !mesh.userData.hasStock) free.add(locationId);
+        if (locationId && locationId !== sourceId && mesh.visible && mesh.userData.active) free.add(locationId);
       });
-      relocationState.freeLocationIds = free;
+      relocationState.eligibleLocationIds = free;
       paintRelocationAvailability();
       if (!relocationDestinationsUrl) return;
       try {
         const data = await fetchJson(relocationDestinationsUrl);
         if (!relocationState) return;
-        const serverFree = new Set((data.free_location_ids || []).map(Number).filter(Boolean));
-        serverFree.delete(sourceId);
-        relocationState.freeLocationIds = serverFree;
+        const serverEligible = new Set([...(data.free_location_ids || []), ...(data.occupied_location_ids || [])].map(Number).filter(Boolean));
+        serverEligible.delete(sourceId);
+        relocationState.eligibleLocationIds = serverEligible;
         const occupied = new Set((data.occupied_location_ids || []).map(Number).filter(Boolean));
         byCode.forEach(mesh => {
           const id = relocationLocationId(mesh);
           if (!id) return;
-          if (serverFree.has(id)) mesh.userData.hasStock = false;
+          if ((data.free_location_ids || []).map(Number).includes(id)) mesh.userData.hasStock = false;
           else if (occupied.has(id)) mesh.userData.hasStock = true;
         });
-        if (relocationState.destinationMesh && !isFreeRelocationDestination(relocationState.destinationMesh)) {
+        if (relocationState.destinationMesh && !isEligibleRelocationDestination(relocationState.destinationMesh)) {
           relocationState.destinationMesh = null;
           if (relocationSelectedDestination) { relocationSelectedDestination.hidden = true; relocationSelectedDestination.textContent = ''; }
           if (relocationContinue) relocationContinue.hidden = true;
@@ -947,13 +947,13 @@
         paintRelocationAvailability();
       } catch (error) {
         console.warn('Unable to refresh relocation destination availability:', error);
-        if (!quiet) showSearchMessage('Unable to refresh free destination shelves. Existing stock state is shown; retry before confirming.', 'warning');
+        if (!quiet) showSearchMessage('Unable to refresh destination shelves. Existing stock state is shown; retry before confirming.', 'warning');
       }
     };
 
     const resetRelocationDestination = () => {
       if (relocationState?.destinationMesh && relocationState.destinationMesh !== relocationState.sourceMesh) {
-        relocationState.destinationMesh.material = isFreeRelocationDestination(relocationState.destinationMesh) ? relocationCandidateMaterial : levelMaterial;
+        relocationState.destinationMesh.material = isEligibleRelocationDestination(relocationState.destinationMesh) ? relocationCandidateMaterial : levelMaterial;
       }
       if (relocationState) relocationState.destinationMesh = null;
       if (relocationSelectedDestination) { relocationSelectedDestination.hidden = true; relocationSelectedDestination.textContent = ''; }
@@ -1017,7 +1017,7 @@
         sourceMesh:selected,
         sourceStock:{...selectedStock},
         destinationMesh:null,
-        freeLocationIds:new Set(),
+        eligibleLocationIds:new Set(),
       };
       selected.material = relocationSourceMaterial;
       resetRelocationLocationSearch();
@@ -1029,7 +1029,7 @@
       setRelocationControlsDisabled(true);
       setStatusPill('Relocation Mode', 'relocating');
       animateCameraTo('overview');
-      showSearchMessage('Relocation mode: SOURCE is red. FREE destination shelves are green. Click a green shelf or search a free Location Code.', 'info');
+      showSearchMessage('Relocation mode: SOURCE is red. Active occupied or empty destination shelves are green. Click a shelf or search an active Location Code.', 'info');
       refreshRelocationAvailability();
     };
 
@@ -1041,8 +1041,8 @@
         showSearchMessage('Select a different destination location.', 'warning');
         return false;
       }
-      if (!isFreeRelocationDestination(destinationMesh)) {
-        showSearchMessage('Destination location is occupied or no longer available.', 'warning');
+      if (!isEligibleRelocationDestination(destinationMesh)) {
+        showSearchMessage('Destination must be a different, active location in the same warehouse.', 'warning');
         return false;
       }
       resetRelocationDestination();
@@ -1093,10 +1093,10 @@
       }
       clearRelocationLocationResults();
       if (relocationLocationInput) relocationLocationInput.value = entry.label || entry.position_code || '';
-      // The committed free-only server lookup is authoritative; make the exact
+      // The committed active-location server lookup is authoritative; make the exact
       // BIGINT Location immediately eligible even if the overview snapshot is
       // still in flight. Confirmation revalidates again under row locks.
-      relocationState.freeLocationIds?.add(Number(entry.id));
+      relocationState.eligibleLocationIds?.add(Number(entry.id));
       paintRelocationAvailability();
       if (applyRelocationDestination(mesh, {focus:true})) {
         showSearchMessage(`Destination selected: ${entry.label || mesh.userData.locationLabel || mesh.userData.positionCode}. Confirm when ready, or click another shelf to change it.`, 'info');
@@ -1133,7 +1133,7 @@
       if (relocationLocationFind) { relocationLocationFind.disabled = true; relocationLocationFind.textContent = 'Finding…'; }
       clearRelocationLocationResults();
       try {
-        const params = `q=${encodeURIComponent(query)}&source_location_id=${encodeURIComponent(sourceLocationId)}&free_only=1&relocation=1`;
+        const params = `q=${encodeURIComponent(query)}&source_location_id=${encodeURIComponent(sourceLocationId)}&relocation=1`;
         const data = await fetchJson(withQuery(relocationLocationLookupUrl, params));
         const rows = Array.isArray(data.results) ? data.results : [];
         if (!rows.length) {
@@ -1296,7 +1296,7 @@
       hovered = hit;
       if (relocationState) {
         const isSource = hit && relocationLocationId(hit) === relocationLocationId(relocationState.sourceMesh);
-        const isFree = hit && isFreeRelocationDestination(hit);
+        const isFree = hit && isEligibleRelocationDestination(hit);
         renderer.domElement.style.cursor = hit ? (isFree ? 'pointer' : 'not-allowed') : 'grab';
         if (hit && isFree && hit !== relocationState.destinationMesh) hit.material = relocationDestinationMaterial;
       } else {
@@ -1308,7 +1308,7 @@
         if (hit) {
           if (relocationState) {
             const isSource = relocationLocationId(hit) === relocationLocationId(relocationState.sourceMesh);
-            const isFree = isFreeRelocationDestination(hit);
+            const isFree = isEligibleRelocationDestination(hit);
             hoverChip.textContent = isSource
               ? `${hit.userData.positionCode} · SOURCE`
               : (isFree ? `${hit.userData.positionCode} · FREE destination · Click to select` : `${hit.userData.positionCode} · Occupied / unavailable`);
@@ -1339,7 +1339,7 @@
           showSearchMessage('Select a different destination location.', 'warning');
           return;
         }
-        if (!isFreeRelocationDestination(hit.object)) {
+        if (!isEligibleRelocationDestination(hit.object)) {
           showSearchMessage('Destination location is occupied or not available for relocation.', 'warning');
           return;
         }

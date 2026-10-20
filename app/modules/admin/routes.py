@@ -978,7 +978,7 @@ def modify_modules():
     sub_overrides = {row.submodule_key: row for row in child_rows}
     by_key = {row["key"]: row for row in nav}
     sections = []
-    for definition in sorted(MODULE_REGISTRY, key=lambda m: m.launcher_order):
+    for definition in sorted(MODULE_REGISTRY, key=lambda m: (by_key.get(m.key) or {}).get("launcher_order", m.launcher_order)):
         module = by_key.get(definition.key)
         sections.append({
             "key": definition.key, "default_name": definition.name,
@@ -1017,7 +1017,30 @@ def update_modules():
     try:
         # Serialize competing Admin edits; PostgreSQL transaction-scoped advisory lock.
         db.session.execute(text("SELECT pg_advisory_xact_lock(2026101601)"))
-        if action == "reorder_children":
+        if action in {"reorder_main", "reset_main_order"}:
+            base_order = [definition.key for definition in sorted(MODULE_REGISTRY, key=lambda m:m.launcher_order)]
+            if action == "reorder_main":
+                ordered = request.form.getlist("ordered_main_keys")
+                if len(ordered) != len(base_order) or len(set(ordered)) != len(base_order) or set(ordered) != set(base_order):
+                    raise ValueError("Main Module selection changed. Reload and retry.")
+            else:
+                ordered = base_order
+            previous = [r.module_key for r in db.session.execute(select(NavigationMainOverride).where(
+                NavigationMainOverride.sort_order_override.is_not(None)).order_by(NavigationMainOverride.sort_order_override)).scalars()]
+            for position, module_key in enumerate(ordered, 1):
+                existing = db.session.execute(select(NavigationMainOverride).where(
+                    NavigationMainOverride.module_key == module_key).with_for_update()).scalar_one_or_none()
+                if existing is None and action == "reorder_main":
+                    existing = NavigationMainOverride(module_key=module_key, updated_by_user_id=current_user.id)
+                    db.session.add(existing)
+                if existing is not None:
+                    existing.sort_order_override = position * 10 if action == "reorder_main" else None
+                    existing.updated_by_user_id = current_user.id
+                    if action == "reset_main_order" and not existing.display_name_override:
+                        db.session.delete(existing)
+            key = "main_module_order"
+            new = ordered if action == "reorder_main" else None
+        elif action == "reorder_children":
             from app.core.navigation import authorized_navigation
             if selected not in main_defs:
                 raise ValueError("Unknown main module.")
@@ -1043,13 +1066,15 @@ def update_modules():
             previous = existing.display_name_override if existing else None
             if action == "reset_main":
                 if existing:
-                    db.session.delete(existing)
+                    if existing.sort_order_override is None: db.session.delete(existing)
+                    else: existing.display_name_override = None
                 new = None
             else:
                 new = _navigation_new_label(request.form.get("display_name"))
                 if new == main_defs[key].name:
                     if existing:
-                        db.session.delete(existing)
+                        if existing.sort_order_override is None: db.session.delete(existing)
+                        else: existing.display_name_override = None
                     new = None
                 elif existing:
                     existing.display_name_override = new

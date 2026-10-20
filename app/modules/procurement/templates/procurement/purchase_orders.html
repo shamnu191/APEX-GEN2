@@ -32,7 +32,7 @@
         <td class="reference-cell"><span class="reference-chip table-reference mono">{{ po.po_ref }}</span></td>
         <td><span class="cell-primary table-clamp" title="{{ po.supplier.name }}">{{ po.supplier.name or '—' }}</span><small class="cell-secondary table-subline table-clamp" title="{{ po.supplier.email }}">{{ po.supplier.email or '—' }}</small></td>
         {% set product_count=summary.get('product_count',0) %}<td class="product-count-cell"><span class="cell-primary">{{ product_count }} Product{{ '' if product_count == 1 else 's' }}</span></td>
-        <td class="quantity-cell"><strong>{{ '{:,}'.format(summary.get('ordered_qty',0)) }}</strong></td>
+        <td class="quantity-cell"><strong data-po-ordered-qty>{{ '{:,}'.format(summary.get('ordered_qty',0)) }}</strong></td>
         <td class="po-list-status"><span class="status-badge phase4-status status-{{ po.status|lower|replace('_','-') }}">{{ po.status_label }}</span></td>
         <td class="date-cell">{{ po.created_at|business_date }}</td>
         <td class="action-cell"><button class="btn btn-row-action po-details-trigger" type="button" data-history-read-only="1" data-details-url="{{ url_for('procurement.po_details', po_id=po.id) }}" data-update-url="{{ url_for('procurement.update_po', po_id=po.id) }}" data-dispatch-url="{{ url_for('procurement.add_dispatch', po_id=po.id) }}">View</button></td>
@@ -44,7 +44,7 @@
         <td class="reference-cell"><span class="reference-chip table-reference mono">{{ po.po_ref }}</span></td>
         <td><span class="cell-primary table-clamp" title="{{ po.supplier.name }}">{{ po.supplier.name or '—' }}</span></td>
         {% set product_count=summary.get('product_count',0) %}<td class="product-count-cell"><span class="cell-primary">{{ product_count }} Product{{ '' if product_count == 1 else 's' }}</span></td>
-        <td class="quantity-cell"><strong data-open-order-qty>{{ '{:,}'.format(summary.get('operational_qty',0)) }}</strong></td>
+        <td class="quantity-cell"><strong data-open-order-qty>{{ '{:,}'.format(summary.get('effective_order_qty',0)) }}</strong></td>
         <td class="po-list-status"><span class="status-badge phase4-status status-{{ po.status|lower|replace('_','-') }}">{{ summary.get('open_status','Order Placed') }}</span>{% if summary.get('cancellation_pending') %}<small class="status-badge status-warning open-cancellation-pending">Cancellation Pending</small>{% endif %}</td>
         <td class="date-cell">{{ po.created_at|business_date }}</td>
         <td class="action-cell"><button class="btn btn-row-action po-details-trigger" type="button" data-open-order-operational="1" data-details-url="{{ url_for('procurement.po_details', po_id=po.id, context='open') }}" data-update-url="{{ url_for('procurement.update_po', po_id=po.id) }}" data-dispatch-url="{{ url_for('procurement.add_dispatch', po_id=po.id) }}">View</button></td>
