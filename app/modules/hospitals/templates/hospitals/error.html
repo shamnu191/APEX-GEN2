@@ -1,0 +1,1 @@
+{% extends 'layouts/base.html' %}{% block page_heading %}Hospital Codes{% endblock %}{% block content %}<section class="panel" style="padding:24px"><h2>Hospital Code Request</h2><p>{{ message }}</p><a class="btn btn-secondary" href="{{ url_for('hospital_codes.list_codes') }}">Return to Hospital Codes</a></section>{% endblock %}

@@ -19,6 +19,7 @@ from app.core.timezone import format_business_date, format_business_datetime
 from app.extensions import csrf, db, login_manager, migrate
 from app.modules.suppliers.models import Supplier  # noqa: F401 - registers metadata
 from app.modules.item_types.models import ItemType  # noqa: F401 - registers metadata
+from app.modules.hospitals.models import Hospital, HospitalItemCode  # noqa: F401 - registers metadata
 from app.modules.items.models import Item  # noqa: F401 - registers metadata
 from app.modules.warehouses.models import Warehouse  # noqa: F401 - registers metadata
 from app.modules.email_connections.models import PasswordResetRequest, UserEmailConnection  # noqa: F401 - registers metadata
@@ -58,10 +59,10 @@ from app.modules.home.models import UserDashboardLayout, UserDashboardWidget  # 
 def create_app(config_class=Config):
     app = Flask(__name__)
     app.config.from_object(config_class)
-    # Optional, temporary admin MW legacy recovery; disabled unless enabled.
+    # Optional admin-only historical MW batch recovery, disabled by default.
     import os as _os
     app.config['APEX_LEGACY_MW_RECOVERY_ENABLED'] = _os.environ.get('APEX_LEGACY_MW_RECOVERY_ENABLED', '')
-    # DigitalOcean terminates HTTPS at its single reverse proxy.
+    # DigitalOcean terminates HTTPS at one trusted reverse proxy.
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_port=1)
 
     db.init_app(app)
@@ -95,6 +96,7 @@ def create_app(config_class=Config):
     from app.modules.admin.routes import bp as admin_bp
     from app.modules.items.routes import bp as items_bp
     from app.modules.suppliers.routes import bp as suppliers_bp
+    from app.modules.hospitals.routes import hospital_list_bp, hospital_codes_bp
     from app.modules.item_types.routes import bp as item_types_bp
     from app.modules.warehouses.routes import bp as warehouses_bp
     from app.modules.locations.routes import bp as locations_bp
@@ -119,6 +121,8 @@ def create_app(config_class=Config):
     app.register_blueprint(items_bp)
     app.register_blueprint(suppliers_bp)
     app.register_blueprint(item_types_bp)
+    app.register_blueprint(hospital_list_bp)
+    app.register_blueprint(hospital_codes_bp)
     app.register_blueprint(warehouses_bp)
     app.register_blueprint(locations_bp)
     app.register_blueprint(inventory_bp)
@@ -250,7 +254,7 @@ def create_app(config_class=Config):
             perms = {
                 key: module_permissions(current_user, key)
                 for key in (
-                    "admin_audit", "admin_stock_activity", "items", "suppliers", "item_types", "warehouses", "locations", "inventory",
+                    "admin_audit", "admin_stock_activity", "items", "suppliers", "item_types", "hospital_list", "hospital_codes", "hospital_codes_import", "hospital_codes_export", "warehouses", "locations", "inventory",
                     "direct_stock_entry", "pending_allocation", "warehouse_receipt", "warehouse_delivery_requests", "damage_reports",
                     "shortage_reports", "transfer_out", "transfer_return", "warehouse_3d",
                     "procurement_my_orders", "procurement_create_po", "procurement_pending_orders",
@@ -260,7 +264,7 @@ def create_app(config_class=Config):
             }
         else:
             perms = {key: ModulePermissions() for key in (
-                "admin_audit", "admin_stock_activity", "items", "suppliers", "item_types", "warehouses", "locations", "inventory",
+                "admin_audit", "admin_stock_activity", "items", "suppliers", "item_types", "hospital_list", "hospital_codes", "hospital_codes_import", "hospital_codes_export", "warehouses", "locations", "inventory",
                 "direct_stock_entry", "pending_allocation", "warehouse_receipt", "warehouse_delivery_requests", "damage_reports",
                 "shortage_reports", "transfer_out", "transfer_return", "warehouse_3d",
                 "procurement_my_orders", "procurement_create_po", "procurement_pending_orders",
@@ -275,6 +279,10 @@ def create_app(config_class=Config):
             master_start_endpoint = "locations.list_locations"
         elif perms["suppliers"].view:
             master_start_endpoint = "suppliers.list_suppliers"
+        elif perms["hospital_list"].view:
+            master_start_endpoint = "hospitals.list_hospitals"
+        elif perms["hospital_codes"].view:
+            master_start_endpoint = "hospital_codes.list_codes"
         else:
             master_start_endpoint = "item_types.list_item_types"
         admin_nav_visible = bool(current_user.is_authenticated and (current_user.is_admin or perms["admin_audit"].view or perms["admin_stock_activity"].view))
@@ -307,6 +315,8 @@ def create_app(config_class=Config):
             "item_nav_permissions": perms["items"],
             "supplier_nav_permissions": perms["suppliers"],
             "item_type_nav_permissions": perms["item_types"],
+            "hospital_list_nav_permissions": perms["hospital_list"],
+            "hospital_codes_nav_permissions": perms["hospital_codes"],
             "warehouse_master_nav_permissions": perms["warehouses"],
             "location_nav_permissions": perms["locations"],
             "inventory_nav_permissions": perms["inventory"],

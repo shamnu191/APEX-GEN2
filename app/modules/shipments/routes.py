@@ -5,7 +5,7 @@ from functools import wraps
 from flask import Blueprint, abort, current_app, jsonify, render_template, request, send_file
 from flask_login import current_user, login_required
 
-from app.core.excel import excel_report_filename, xlsx_response_bytes
+from app.core.excel import excel_report_filename, xlsx_response_bytes, EXCEL_RECORD_COUNT, excel_total_metric
 from app.core.pagination import paginate
 from app.core.security import ModulePermissions, module_permissions
 from app.core.timezone import format_business_date, format_business_datetime
@@ -543,7 +543,7 @@ def export_shipments():
             "Transport": transport_filter.title() if transport_filter else None,
         },
         summary_metrics=[
-            ("SHIPMENT LINES", '=MAX(0,COUNTA(A9:A1048576)-1)'),
+            ("SHIPMENT LINES", EXCEL_RECORD_COUNT),
             ("TOTAL DISPATCH QTY", '=SUM(H9:H1048576)/2'),
         ],
         total_columns=["Dispatch Qty"],

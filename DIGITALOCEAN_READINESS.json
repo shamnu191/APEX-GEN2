@@ -1,12 +1,14 @@
 {
-  "source_files": 1026,
-  "deployable_files": 418,
-  "migration_scripts": 89,
-  "migration_head": "20261020_0089",
-  "previous_migrations_byte_identical": true,
-  "previous_recovery_preserved": true,
-  "migration_0088_collision_fixed_with_0089": true,
-  "automatic_db_upgrade": true,
-  "static_compile_passed": true,
-  "live_db_tested": false
+  "source": "APEX_GEN2_GLOBAL_EXCEL_PERFORMANCE_DIGITALOCEAN_LOCAL_CANDIDATE(1).zip",
+  "previous_package": "APEX_GEN2_OPEN_ORDERS_QTY_DISPATCHED_REMAINING_DIGITALOCEAN_READY.zip",
+  "migration_head": "20261020_0090",
+  "migration_count": 90,
+  "new_migration": "20261020_0090_hospital_master_codes.py",
+  "prior_migrations_unchanged": true,
+  "jinja_templates_checked": 94,
+  "automatic_startup_migration": true,
+  "predeploy_job_included": false,
+  "MW_multi_batch_recovery_retained": true,
+  "preserved_previous_PO_ready_migration": true,
+  "removed_internal_files": []
 }

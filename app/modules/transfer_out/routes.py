@@ -8,7 +8,7 @@ from flask_login import current_user, login_required
 from sqlalchemy import select
 
 from app.core.audit import add_audit_event
-from app.core.excel import excel_report_filename, xlsx_response_bytes
+from app.core.excel import excel_report_filename, xlsx_response_bytes, EXCEL_RECORD_COUNT, excel_total_metric
 from app.core.pagination import paginate
 from app.core.security import module_permissions, permission_required, verify_current_password
 from app.core.timezone import business_today, format_business_date, format_business_datetime
@@ -994,7 +994,7 @@ def export_transfers():
         sheet_name="Transfer Out",
         filters={"Search": q or None},
         summary_metrics=[
-            ("TRANSFER LINES", '=MAX(0,COUNTA(A9:A1048576)-1)'),
+            ("TRANSFER LINES", EXCEL_RECORD_COUNT),
             ("TOTAL TRANSFER QTY", '=SUM(L9:L1048576)/2'),
             ("TOTAL RETURNED QTY", '=SUM(M9:M1048576)/2'),
         ],

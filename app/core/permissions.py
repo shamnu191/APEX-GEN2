@@ -19,6 +19,10 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("items", "Item Master", "MASTER DATA"),
     PermissionDefinition("suppliers", "Supplier Master", "MASTER DATA"),
     PermissionDefinition("item_types", "Item Type Master", "MASTER DATA"),
+    PermissionDefinition("hospital_list", "Hospital List", "MASTER DATA"),
+    PermissionDefinition("hospital_codes", "Hospital Codes", "MASTER DATA"),
+    PermissionDefinition("hospital_codes_import", "Hospital Codes — Import", "MASTER DATA"),
+    PermissionDefinition("hospital_codes_export", "Hospital Codes — Export", "MASTER DATA"),
     PermissionDefinition("warehouses", "Warehouse Master", "MASTER DATA"),
     PermissionDefinition("locations", "Location Master", "MASTER DATA"),
     PermissionDefinition("inventory", "Inventory", "WAREHOUSE"),
@@ -122,6 +126,20 @@ _policy("admin.export_activity", view=("admin_audit",))
 _policy("admin.stock_activity", view=("admin_stock_activity",))
 _policy("admin.stock_activity_details", view=("admin_stock_activity",))
 _policy("admin.export_stock_activity", view=("admin_stock_activity",))
+
+# Hospital Master and Hospital Code permissions (also enforced on routes).
+for ep in ("hospitals.list_hospitals", "hospitals.hospital_details", "hospitals.export_hospitals"):
+    _policy(ep, view=("hospital_list",))
+for ep in ("hospitals.create_hospital", "hospitals.update_hospital"):
+    _policy(ep, edit=("hospital_list",))
+for ep in ("hospital_codes.list_codes", "hospital_codes.code_details", "hospital_codes.lookup_items", "hospital_codes.lookup_hospitals"):
+    _policy(ep, view=("hospital_codes",))
+for ep in ("hospital_codes.create_code", "hospital_codes.update_code"):
+    _policy(ep, edit=("hospital_codes",))
+for ep in ("hospital_codes.download_template", "hospital_codes.export_codes"):
+    _policy(ep, view=("hospital_codes_export",))
+for ep in ("hospital_codes.preview_import", "hospital_codes.commit_import"):
+    _policy(ep, edit=("hospital_codes_import",))
 
 # Master data.
 for ep in ("items.list_items", "items.item_details", "items.product_image_file", "items.download_template", "items.export_items"):
@@ -335,6 +353,8 @@ def default_landing_candidates() -> tuple[tuple[str, str], ...]:
         ("items", "items.list_items"),
         ("suppliers", "suppliers.list_suppliers"),
         ("item_types", "item_types.list_item_types"),
+        ("hospital_list", "hospitals.list_hospitals"),
+        ("hospital_codes", "hospital_codes.list_codes"),
         ("warehouses", "warehouses.list_warehouses"),
         ("locations", "locations.list_locations"),
         ("inventory", "inventory.list_inventory"),

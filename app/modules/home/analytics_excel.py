@@ -21,7 +21,7 @@ from openpyxl.utils import get_column_letter
 from app.core.excel import (
     NAVY, NAVY_DARK, BLUE, BLUE_PALE, WHITE, TEXT, MUTED, BORDER,
     SUCCESS_FILL, WARNING_FILL, ERROR_FILL, INFO_FILL,
-    excel_report_filename,
+    excel_report_filename, configure_report_calculation,
 )
 from app.core.timezone import business_now
 from app.extensions import db
@@ -221,7 +221,7 @@ def _expiry_item_rows(user, spec):
 
 def build_widget_workbook(user, spec: dict, widget: dict):
     definition=widget["definition"]; payload=widget["data"]; title=str(payload.get("title_override") or definition.get("title") or "APEX Analytics")
-    wb=Workbook(write_only=True); wb.remove(wb.active) if wb.worksheets else None
+    wb=Workbook(write_only=True); configure_report_calculation(wb); wb.remove(wb.active) if wb.worksheets else None
     _append_summary_sheet(wb,title=title,spec=spec,payload=payload,generated_by=str(getattr(user,"username",None) or getattr(user,"email",None) or f"User {user.id}"))
     key=str(spec.get("widget_key") or "")
     if key in {"stock_coverage_allocation", "expiry_allocation_opportunity"}:
@@ -267,7 +267,7 @@ def build_widget_workbook(user, spec: dict, widget: dict):
 
 
 def build_home_workbook(user, widgets: list[dict]):
-    wb=Workbook(write_only=True); wb.remove(wb.active) if wb.worksheets else None
+    wb=Workbook(write_only=True); configure_report_calculation(wb); wb.remove(wb.active) if wb.worksheets else None
     # Executive dashboard is deliberately compact: one row per selected business widget.
     exec_ws=wb.create_sheet("Executive Dashboard"); exec_ws.sheet_view.showGridLines=False
     _append_title(exec_ws,"APEX Analytics Workspace","User-selected authorized Home analytics")
@@ -349,6 +349,7 @@ def build_procurement_workbook(user, spec: dict):
     from app.modules.home.planning_analytics import procurement_payload
     data = procurement_payload(user,spec)
     wb = Workbook(write_only=True)
+    configure_report_calculation(wb)
     if wb.worksheets: wb.remove(wb.active)
     _append_summary_sheet(wb,title="Procurement Supply & Demand Pipeline",spec=spec,
                           payload=data,generated_by=str(getattr(user,"username",None) or user.id))

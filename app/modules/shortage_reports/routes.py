@@ -4,7 +4,7 @@ from flask import Blueprint, abort, render_template, request, send_file
 from flask_login import current_user, login_required
 
 from app.core.audit import add_audit_event
-from app.core.excel import excel_report_filename, xlsx_response_bytes
+from app.core.excel import excel_report_filename, xlsx_response_bytes, EXCEL_RECORD_COUNT, excel_total_metric
 from app.core.pagination import paginate
 from app.core.security import permission_required
 from app.core.timezone import format_business_datetime
@@ -69,7 +69,7 @@ def export_reports():
         sheet_name="Shortage Report",
         filters={"Search": q or None, "Source": source or None},
         summary_metrics=[
-            ("SHORTAGE REPORTS", '=MAX(0,COUNTA(A9:A1048576)-1)'),
+            ("SHORTAGE REPORTS", EXCEL_RECORD_COUNT),
             ("TOTAL MISSING QTY", '=SUM(N9:N1048576)/2'),
         ],
         total_columns=["Missing Qty"],

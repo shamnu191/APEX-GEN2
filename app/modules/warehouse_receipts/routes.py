@@ -7,7 +7,7 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import joinedload, selectinload
 
 from app.core.audit import add_audit_event
-from app.core.excel import excel_report_filename, xlsx_response_bytes
+from app.core.excel import excel_report_filename, xlsx_response_bytes, EXCEL_RECORD_COUNT
 from app.core.pagination import paginate
 from app.core.security import module_permissions, permission_required
 from app.core.timezone import business_date_bounds, format_business_date, format_business_datetime
@@ -634,7 +634,7 @@ def export_receipts():
         sheet_name="Warehouse Receipt",
         filters={"Search": q or None, "Status": RECEIVING_STATUS_LABELS.get(status, status) if status else None},
         summary_metrics=[
-            ("RECEIPT LINES", '=MAX(0,COUNTA(A9:A1048576)-1)'),
+            ("RECEIPT LINES", EXCEL_RECORD_COUNT),
             ("TOTAL GOOD QTY", '=SUM(K9:K1048576)/2'),
             ("TOTAL DAMAGE QTY", '=SUM(L9:L1048576)/2'),
         ],

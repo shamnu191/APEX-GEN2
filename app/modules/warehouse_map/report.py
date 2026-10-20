@@ -84,6 +84,8 @@ def _widths(ws, widths: list[float]):
 
 def warehouse_location_report_bytes(*, warehouse: str, generated_date: date, summary: dict, rack_rows: list[dict], detail_rows: list[dict]) -> bytes:
     wb = Workbook()
+    from app.core.excel import configure_report_calculation
+    configure_report_calculation(wb)
     ws = wb.active
     ws.title = "Location Overview"
     _title(ws, "WAREHOUSE LOCATION REPORT", f"Warehouse: {warehouse}   |   Generated: {generated_date.isoformat()}", 6)

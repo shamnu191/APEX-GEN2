@@ -11,7 +11,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import joinedload, selectinload
 
 from app.core.email import EmailAttachment
-from app.core.excel import excel_report_filename, xlsx_response_bytes
+from app.core.excel import excel_report_filename, xlsx_response_bytes, EXCEL_RECORD_COUNT, excel_total_metric
 from app.core.pagination import paginate
 from app.core.security import module_permissions, permission_required
 from app.core.timezone import format_business_date, format_business_datetime
@@ -2119,7 +2119,7 @@ def export_purchase_orders():
             "Supplier": supplier_filter or None,
         },
         summary_metrics=[
-            ("PO PRODUCT LINES", '=MAX(0,COUNTA(A9:A1048576)-1)'),
+            ("PO PRODUCT LINES", EXCEL_RECORD_COUNT),
             ("TOTAL ORDERED QTY", '=SUM(G9:G1048576)/2'),
             ("TOTAL REMAINING QTY", '=SUM(K9:K1048576)/2'),
         ],

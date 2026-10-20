@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from dataclasses import dataclass
 from decimal import Decimal
 from numbers import Number
 from io import BytesIO
+from zipfile import ZipFile
+from shutil import copyfileobj
 from tempfile import SpooledTemporaryFile
 import re
 from typing import BinaryIO, Iterable, Mapping, Sequence
@@ -23,6 +26,117 @@ TABLE_HEADER_ROW = 8
 DATA_START_ROW = TABLE_HEADER_ROW + 1
 XLSX_MAX_ROWS = 1_048_576
 EXPORT_SPOOL_MEMORY_BYTES = 1 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class ExcelReportMeasure:
+    """Deferred, backend-computed report KPI; never an Excel formula."""
+    kind: str
+    column: str = ""
+
+
+EXCEL_RECORD_COUNT = ExcelReportMeasure("row_count")
+
+
+def excel_total_metric(column: str) -> ExcelReportMeasure:
+    """Return the sum of the exported data rows (excluding the total footer)."""
+    return ExcelReportMeasure("sum", column)
+
+
+def configure_report_calculation(workbook) -> None:
+    """Normal automatic Excel mode, without opening-time full workbook recalc.
+
+    For *read-only* exports only. Keep interactive Inventory/Hospital
+    workbook lookup formula recalculation unchanged.
+    """
+    workbook.calculation.calcMode = "auto"
+    workbook.calculation.fullCalcOnLoad = False
+    workbook.calculation.forceFullCalc = False
+
+
+def _new_metric_placeholder(replacements: dict[int, object], measure: ExcelReportMeasure) -> int:
+    # 15 digits: exactly representable in Excel's numeric precision. These
+    # temporary values are replaced inside OOXML before the ZIP is returned.
+    sentinel = -(810_000_000_000_000 + len(replacements) + 1)
+    replacements[sentinel] = measure
+    return sentinel
+
+
+def _resolved_metric(value: object, *, row_count: int, headers: list[str], sums: dict[int, object]):
+    if not isinstance(value, ExcelReportMeasure):
+        return value
+    if value.kind == "row_count":
+        return row_count
+    if value.kind == "sum":
+        try:
+            col_index = headers.index(value.column)
+        except ValueError as exc:
+            raise ValueError(f"Unknown Excel total metric column: {value.column}") from exc
+        return sums.get(col_index, 0)
+    raise ValueError(f"Unknown Excel report measure: {value.kind}")
+
+
+def _replace_metric_xml(source, destination, substitutions: dict[bytes, bytes]):
+    """Patch only numeric KPI cells in sheet XML, with bounded memory.
+
+    This avoids buffering the whole database export and avoids million-row
+    Excel formulas. It keeps streaming/write-only worksheet data and all
+    existing styles, print settings and charts intact.
+    """
+    overlap = max((len(x) for x in substitutions), default=0)
+    carried = b""
+    while True:
+        chunk = source.read(1024 * 1024)
+        if not chunk:
+            for old, new in substitutions.items():
+                carried = carried.replace(old, new)
+            if carried:
+                destination.write(carried)
+            return
+        data = carried + chunk
+        # Retain enough bytes to protect substitutions crossing chunks.
+        boundary = max(0, len(data) - overlap)
+        # Never split a <v>...</v> element: a metric may cross chunks.
+        last_value_tag = data.rfind(b"<v>", max(0, boundary - overlap), boundary)
+        if last_value_tag >= 0:
+            boundary = last_value_tag
+        outgoing, carried = data[:boundary], data[boundary:]
+        for old, new in substitutions.items():
+            outgoing = outgoing.replace(old, new)
+        destination.write(outgoing)
+
+
+def _finalize_report_workbook(workbook, replacements: dict[int, object]):
+    raw = SpooledTemporaryFile(max_size=EXPORT_SPOOL_MEMORY_BYTES, mode="w+b")
+    try:
+        workbook.save(raw)
+        raw.seek(0)
+        if not replacements:
+            return raw
+        patched = SpooledTemporaryFile(max_size=EXPORT_SPOOL_MEMORY_BYTES, mode="w+b")
+        # Numeric placeholders were serialized as exact <v>negative-int</v>.
+        # Apply only to worksheets; never rewrite XLSX relationships or styles.
+        substitutions = {
+            f"<v>{sentinel}</v>".encode(): f"<v>{value}</v>".encode()
+            for sentinel, value in replacements.items()
+        }
+        try:
+            with ZipFile(raw, "r") as zin, ZipFile(patched, "w") as zout:
+                for member in zin.infolist():
+                    with zin.open(member, "r") as incoming, zout.open(member, "w", force_zip64=False) as outgoing:
+                        if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", member.filename):
+                            _replace_metric_xml(incoming, outgoing, substitutions)
+                        else:
+                            copyfileobj(incoming, outgoing, length=1024 * 1024)
+            patched.seek(0)
+            raw.close()
+            return patched
+        except Exception:
+            patched.close()
+            raise
+    except Exception:
+        raw.close()
+        raise
 
 
 class ExcelExportError(RuntimeError):
@@ -314,9 +428,7 @@ def _build_xlsx_response_bytes(
         raise ValueError("Excel report requires at least one column header.")
 
     wb = Workbook(write_only=True)
-    wb.calculation.calcMode = "auto"
-    wb.calculation.fullCalcOnLoad = True
-    wb.calculation.forceFullCalc = True
+    configure_report_calculation(wb)
     ws = wb.create_sheet(_clean_sheet_name(sheet_name or report_name))
     ws.sheet_view.showGridLines = False
     ws.freeze_panes = f"A{DATA_START_ROW}"
@@ -343,7 +455,8 @@ def _build_xlsx_response_bytes(
     _band_row(ws, column_count, report_name.upper(), fill=FILL_BLUE_PALE, font=FONT_REPORT, height=22, row_number=2)
 
     has_totals = bool(total_columns)
-    count_formula = f'=MAX(0,COUNTA(A{DATA_START_ROW}:A1048576){"-1" if has_totals else ""})'
+    substitutions = {}
+    count_value = _new_metric_placeholder(substitutions, EXCEL_RECORD_COUNT)
     meta = ["" for _ in headers]
     meta[0] = "Generated Date"
     if column_count > 1:
@@ -351,7 +464,7 @@ def _build_xlsx_response_bytes(
     if column_count > 2:
         meta[2] = "Total Records"
     if column_count > 3:
-        meta[3] = count_formula
+        meta[3] = count_value
     meta_row = []
     for idx, value in enumerate(meta):
         if idx in {0, 2}:
@@ -379,8 +492,13 @@ def _build_xlsx_response_bytes(
 
     metrics = list(summary_metrics or [])
     if not metrics:
-        metrics = [("MATCHING RECORDS", count_formula)]
+        metrics = [("MATCHING RECORDS", EXCEL_RECORD_COUNT)]
     metrics = metrics[: max(1, min(3, column_count // 2))]
+    requested_sum_columns = {m.column for _, m in metrics if isinstance(m, ExcelReportMeasure) and m.kind == "sum"}
+    for column in requested_sum_columns:
+        if column not in headers:
+            raise ValueError(f"Unknown Excel total metric column: {column}")
+    sums_by_index = {index: 0 for index, header in enumerate(headers) if header in requested_sum_columns}
     kpi_row = []
     metric_index = 0
     col_index = 0
@@ -390,6 +508,8 @@ def _build_xlsx_response_bytes(
             kpi_row.append(_styled_cell(ws, str(label).upper(), font=FONT_KPI_LABEL, fill=FILL_BLUE_PALE, alignment=ALIGN_LEFT, border=Border()))
             col_index += 1
             if col_index < column_count:
+                if isinstance(value, ExcelReportMeasure):
+                    value = _new_metric_placeholder(substitutions, value)
                 number_format = "#,##0" if isinstance(value, Number) or (isinstance(value, str) and value.startswith("=")) else None
                 kpi_row.append(_styled_cell(ws, value, font=FONT_KPI_VALUE, fill=FILL_BLUE_PALE, alignment=ALIGN_RIGHT if number_format else ALIGN_LEFT, border=Border(), number_format=number_format))
                 col_index += 1
@@ -470,6 +590,8 @@ def _build_xlsx_response_bytes(
 
             if idx in totals_by_index and isinstance(normalized, Number):
                 totals_by_index[idx] += normalized
+            if idx in sums_by_index and isinstance(normalized, Number):
+                sums_by_index[idx] += normalized
 
             rendered.append(_styled_cell(ws, normalized, font=font, fill=fill, alignment=alignment, border=CELL_BORDER, number_format=number_format))
         ws.append(rendered)
@@ -497,14 +619,11 @@ def _build_xlsx_response_bytes(
         print_end = TABLE_HEADER_ROW
     ws.print_area = f"A1:{_column_letter(column_count)}{print_end}"
 
-    output = SpooledTemporaryFile(max_size=EXPORT_SPOOL_MEMORY_BYTES, mode="w+b")
-    try:
-        wb.save(output)
-        output.seek(0)
-        return output
-    except Exception:
-        output.close()
-        raise
+    final_replacements = {
+        sentinel: _resolved_metric(measure, row_count=row_count, headers=headers, sums=sums_by_index)
+        for sentinel, measure in substitutions.items()
+    }
+    return _finalize_report_workbook(wb, final_replacements)
 
 
 def xlsx_response_bytes(
@@ -560,11 +679,10 @@ def xlsx_multi_sheet_response_bytes(
 
     report_date = generated_date or _business_date()
     wb = Workbook(write_only=True)
-    wb.calculation.calcMode = "auto"
-    wb.calculation.fullCalcOnLoad = True
-    wb.calculation.forceFullCalc = True
+    configure_report_calculation(wb)
     created = 0
     output = None
+    substitutions: dict[int, object] = {}
 
     try:
         for spec in sheets:
@@ -622,7 +740,7 @@ def xlsx_multi_sheet_response_bytes(
                 font=FONT_REPORT, height=22, row_number=2
             )
 
-            count_formula = f"=MAX(0,COUNTA(A{DATA_START_ROW}:A1048576))"
+            count_value = _new_metric_placeholder(substitutions, EXCEL_RECORD_COUNT)
             meta = ["" for _ in headers]
             meta[0] = "Generated Date"
             if len(headers) > 1:
@@ -630,7 +748,7 @@ def xlsx_multi_sheet_response_bytes(
             if len(headers) > 2:
                 meta[2] = "Total Records"
             if len(headers) > 3:
-                meta[3] = count_formula
+                meta[3] = count_value
 
             meta_row = []
             for idx, value in enumerate(meta):
@@ -662,7 +780,7 @@ def xlsx_multi_sheet_response_bytes(
                 if idx == 0:
                     kpi_row.append(_styled_cell(ws, "MATCHING RECORDS", font=FONT_KPI_LABEL, fill=FILL_BLUE_PALE, alignment=ALIGN_LEFT, border=Border()))
                 elif idx == 1:
-                    kpi_row.append(_styled_cell(ws, count_formula, font=FONT_KPI_VALUE, fill=FILL_BLUE_PALE, alignment=ALIGN_RIGHT, border=Border(), number_format="#,##0"))
+                    kpi_row.append(_styled_cell(ws, count_value, font=FONT_KPI_VALUE, fill=FILL_BLUE_PALE, alignment=ALIGN_RIGHT, border=Border(), number_format="#,##0"))
                 else:
                     kpi_row.append(_styled_cell(ws, "", fill=FILL_BLUE_PALE, border=Border()))
             ws.append(kpi_row)
@@ -703,6 +821,7 @@ def xlsx_multi_sheet_response_bytes(
                 ws.append(rendered)
                 row_count += 1
 
+            substitutions[count_value] = row_count
             last_data_row = TABLE_HEADER_ROW + row_count
             filter_end_row = last_data_row if row_count else TABLE_HEADER_ROW
             last_col = _column_letter(len(headers))
@@ -741,10 +860,7 @@ def xlsx_multi_sheet_response_bytes(
         if not created:
             raise ValueError("Excel workbook requires at least one sheet.")
 
-        output = SpooledTemporaryFile(max_size=EXPORT_SPOOL_MEMORY_BYTES, mode="w+b")
-        wb.save(output)
-        output.seek(0)
-        return output
+        return _finalize_report_workbook(wb, substitutions)
     except Exception as exc:
         if output is not None:
             try:

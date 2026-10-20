@@ -85,10 +85,12 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
             _link("Item Master", "package", "items", "items.list_items", active_prefixes=("items.",)),
             _link("Supplier Master", "building", "suppliers", "suppliers.list_suppliers", active_prefixes=("suppliers.",)),
             _link("Item Type Master", "tag", "item_types", "item_types.list_item_types", active_prefixes=("item_types.",)),
+            _link("Hospital List", "building", "hospital_list", "hospitals.list_hospitals", active_prefixes=("hospitals.",)),
+            _link("Hospital Codes", "tag", "hospital_codes", "hospital_codes.list_codes", active_prefixes=("hospital_codes.",)),
             _link("Warehouse Master", "warehouse", "warehouses", "warehouses.list_warehouses", active_prefixes=("warehouses.",)),
             _link("Location Master", "pin", "locations", "locations.list_locations", active_prefixes=("locations.",)),
         ),
-        active_prefixes=("items.", "suppliers.", "item_types.", "warehouses.", "locations."),
+        active_prefixes=("items.", "suppliers.", "item_types.", "hospitals.", "hospital_codes.", "warehouses.", "locations."),
     ),
     ModuleDefinition(
         key="inventory", name="Inventory", icon="inventory", description="Stock, batches, locations and movement history", group="OPERATIONS",

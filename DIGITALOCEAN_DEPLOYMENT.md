@@ -1,53 +1,36 @@
-# APEX GEN2 — Open Orders QTY / DISPATCHED / REMAINING — DigitalOcean-ready
+# APEX GEN2: Global Excel Performance - DigitalOcean Ready
 
-**Baseline:** Latest user-provided Open Orders local candidate, with the previous
-DigitalOcean multi-batch MW recovery feature carried forward.
+## What's included
+- New Global Excel Performance improvements (workbook calculation settings and DB-computed report KPI metrics).
+- New Hospital Master & Hospital Codes module from the incoming candidate.
+- Existing Open Orders QTY / Dispatched / Remaining and MW legacy multi-batch recovery features retained.
+- DigitalOcean PostgreSQL URL normalization, optional Spaces for product images, reverse proxy handling, and safe TestConfig.
+- Gunicorn App Platform runtime, Python 3.12.13.
 
-## IMPORTANT — migration revision 0088 collision resolved
+## Migration continuity (important)
+The incoming candidate independently reused revision 0088 for PO readiness and 0089 for Hospital Master.
+The last deployed-ready package already has 0088 (MW multi-batch recovery) and 0089 (PO readiness + compatibility).
+This package **preserves those exact old migration files** and adds Hospital Master as:
+`migrations/versions/20261020_0090_hospital_master_codes.py`
+`revision = 20261020_0090`, `down_revision = 20261020_0089`.
+This is an additive migration for the hospitals and hospital_item_codes tables.
 
-Two source packages independently used revision `20261019_0088` for different
-changes. This package **keeps** the previously deployed MW multi-batch recovery
-`20261019_0088` file byte-for-byte and moves the new PO-ready event/main-module
-schema to `20261020_0089` (with checks for objects already present).
+## Deployment
+1. First take a verified full backup of the existing DigitalOcean PostgreSQL database.
+2. Extract the ZIP contents directly into your existing APEX-GEN2 GitHub repository, keeping the hidden `.git/` folder.
+3. Delete old development clutter (verification reports etc.) and review all Git changes before pushing. Keep your existing `.env` and local-only folders.
+4. Commit & push to the branch linked to DigitalOcean App Platform. Keep DATABASE_URL bound to the **same existing managed PostgreSQL database**.
+5. The existing `gunicorn.conf.py` runs `flask --app run.py db upgrade` at Gunicorn master startup. Verify deployment logs confirm 0090; test the web app, exports, Hospital Master and the MW Recovery page (only if explicitly enabled).
+6. Never reset/drop/recreate your production database as part of an update.
 
-- Exactly 89 migration scripts, single Alembic head `20261020_0089`.
-- No stock-data reset, table truncation or destructive migration added.
-- If you deployed the alternate PO version of migration 0088 previously, check
-  the current production schema and backup before applying this build; the new
-  0089 includes compatibility checks but has not been tested against your live DB.
-- MW recovery remains admin-only, opt-in, limited to RCV-000002—RCV-000013.
-- **Do not recover stock with guessed batch, manufacturing or expiry details.**
+**Caution:** Startup-based Alembic upgrades run before new web workers start; they are not an App Platform pre-deploy job and can impact the prior running app if incompatible migrations are introduced. For stricter deployments, configure a true PRE_DEPLOY migration job in DigitalOcean separately and remove the startup migration hook after confirming the job operates properly.
 
-## DigitalOcean configuration
+## Temporary MW recovery feature
+The administrator-only recovery tool remains disabled until `APEX_LEGACY_MW_RECOVERY_ENABLED=1` is set for runtime. Do not create inventory until genuine batch, MFG, EXP and quantities are verified.
 
-Gunicorn run command (same as prior deployment):
+## Checks performed
+- Python compilation, 94 Jinja template parses
+- Full byte-for-byte old migration preservation; single Alembic head `20261020_0090` (90 version scripts)
+- No local database, customer data, .env, test artifacts or test reports in the ZIP
 
-```
-gunicorn --worker-tmp-dir /dev/shm --bind 0.0.0.0:${PORT:-8080} --workers ${GUNICORN_WORKERS:-1} --threads ${GUNICORN_THREADS:-4} --timeout ${GUNICORN_TIMEOUT:-600} run:app
-```
-
-`gunicorn.conf.py` continues to execute `flask --app run.py db upgrade`
-before starting its workers. There is no new automatic stock recovery. This
-startup hook is suitable for the existing single-container app but it is not a
-replacement for a dedicated one-at-a-time predeploy migration job if scaling
-multiple containers later.
-
-Python runtime: `python-3.12.13`. Keep existing DigitalOcean environment vars,
-including the same production `DATABASE_URL`. Do not copy local `.env` or DB
-files. Optional product images can use Spaces if configured.
-
-**DEPLOY CHECKLIST**
-
-1. Take and verify a FULL managed PostgreSQL backup and retain a matching old
-   GitHub commit.
-2. Make sure `APEX_LEGACY_MW_RECOVERY_ENABLED=0` while deploying.
-3. In the tracked `APEX-GEN2` repo keep `.git`, replace application files with
-   this ZIP content, and remove stale old files (not protected local data).
-4. Check migration `0088` branch/state before the push if unsure, then commit,
-   push, and inspect DigitalOcean startup logs for migration to `0089`.
-5. On DigitalOcean Console run `flask --app run.py db current` to confirm `0089`,
-   then check Open Orders and existing Receiving/Inventory/Shipment pages.
-6. Use the temporary recovery page only after real batch records are verified.
-
-This package has passed offline Python syntax, template syntax and static
-migration-head/history tests. It has **not** been tested against the live DB.
+Not tested against live production PostgreSQL; take a database backup before pushing.
