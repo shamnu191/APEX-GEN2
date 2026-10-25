@@ -1,0 +1,4 @@
+/* Keep conditional account controls out of layout and tab order. */
+#userDetailPanel [hidden],
+#newStaffSalesFields[hidden],
+#newStaffSalesSupervisorField[hidden] { display: none !important; }

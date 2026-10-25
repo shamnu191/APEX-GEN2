@@ -30,7 +30,7 @@ def configuration():
         return jsonify(ok=True,layouts=layouts,definitions={key:TABLE_REGISTRY[key] for key in layouts},can_edit=can_manage(current_user))
     except ProgrammingError:
         db.session.rollback()
-        return jsonify(ok=False,error='Global table layout schema 20261025_0097 is not installed. Default table styling remains active; no schema changes were attempted.'),503
+        return jsonify(ok=False,error='Global table layout schema 20261024_0096 is not installed. Default table styling remains active; no schema changes were attempted.'),503
 
 @bp.post('/<path:table_key>')
 @login_required
@@ -45,7 +45,7 @@ def update(table_key):
     except LayoutError as exc:
         db.session.rollback();return jsonify(ok=False,error=str(exc)),400
     except ProgrammingError:
-        db.session.rollback();return jsonify(ok=False,error='Table Layout Manager requires migration 20261025_0097. No layout was saved.'),503
+        db.session.rollback();return jsonify(ok=False,error='Table Layout Manager requires migration 20261024_0096. No layout was saved.'),503
     except IntegrityError:
         db.session.rollback();return jsonify(ok=False,error='The layout changed concurrently or failed validation. Reload and retry.'),409
     except Exception:

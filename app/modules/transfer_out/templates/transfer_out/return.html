@@ -14,7 +14,10 @@
 <form method="post" action="{{ url_for('transfer_out.return_transfer', transfer_id=transfer.id) }}" id="transferReturnForm"
       class="transfer-out-workflow transfer-progressive-workflow transfer-return-workflow"
       data-location-lookup-url="{{ url_for('transfer_out.lookup_return_locations') }}"
-      data-authorize-url="{{ url_for('transfer_out.authorize_transfer_return', transfer_id=transfer.id) }}">
+      data-authorize-url="{{ url_for('transfer_out.authorize_transfer_return', transfer_id=transfer.id) }}"
+      data-request-storage-key="apex-return:{{ current_user.id }}:{{ transfer.id }}"
+      data-request-status-url="{{ url_for('transfer_out.return_request_status', transfer_id=transfer.id) }}">
+  <input type="hidden" name="idempotency_key" id="transferReturnRequestId" value="{{ initial_return_request_id }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="return_payload" id="transferReturnPayload" value="{{ initial_return_payload|e }}">
   <script type="application/json" id="transferReturnGroups">{{ return_groups|tojson }}</script>
@@ -56,7 +59,7 @@
   <section class="panel transfer-workflow-section transfer-progress-panel" id="transferReturnStep2" data-return-step="2" hidden>
     <div class="transfer-section-heading">
       <span class="transfer-section-number">02</span>
-      <div><p class="eyebrow">Choose Return Locations</p><h2>Where should the returned stock be stored?</h2><p>Any active warehouse Location may be selected. Returned stock is not forced back to its original rack.</p></div>
+      <div><p class="eyebrow">Choose Return Locations</p><h2>Where should the returned stock be stored?</h2><p>Choose an active physical destination. Stock transferred from Holding must return within its original Warehouse; the old Holding is not recreated.</p></div>
     </div>
     <div data-return-step-content="2">
       <div class="return-location-groups" id="transferReturnLocationGroups"></div>

@@ -67,4 +67,4 @@ def history_page(args, *, timezone_name='Asia/Riyadh'):
 
 def activation_time():
     return db.session.scalar(select(func.min(AuditEvent.created_at)).where(
-        AuditEvent.module=='admin_reversals',AuditEvent.action=='tracking_enabled',AuditEvent.reference=='20261025_0096'))
+        AuditEvent.module=='admin_reversals',AuditEvent.action=='tracking_enabled',AuditEvent.reference=='20261024_0095'))

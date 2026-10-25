@@ -1,4 +1,4 @@
-"""Holding-only read/write endpoints; no Inventory posting or receiving routes."""
+"""Holding endpoints backed by atomic canonical Inventory movement services."""
 from __future__ import annotations
 
 from math import ceil
@@ -126,10 +126,17 @@ def details(holding_id):
     positions = list(db.session.scalars(select(Position).join(Line, Line.id == Position.holding_line_id)
                      .where(Line.holding_id == holding_id, Position.allocated_qty > 0).order_by(Position.id)
                      .options(joinedload(Position.location).joinedload(Location.warehouse))))
+    return_ids = {int(p.return_location_id) for p in positions if p.return_location_id}
+    return_rows = {int(l.id): l for l in db.session.scalars(select(Location).where(Location.id.in_(return_ids))
+                   .options(joinedload(Location.warehouse)))} if return_ids else {}
+    physical_ready = all(p.physical_moved_at is not None and p.movement_activity_id is not None for p in positions)
     by_line = {}
     for pos in positions:
         by_line.setdefault(pos.holding_line_id, []).append({"id": _sid(pos.id), "allocation_id": _sid(pos.inventory_allocation_id),
-            "location_id": _sid(pos.location_id), "location": location_display_name(pos.location), "quantity": str(pos.allocated_qty)})
+            "location_id": _sid(pos.location_id), "location": location_display_name(pos.location), "quantity": str(pos.allocated_qty),
+            "return_location_id": _sid(pos.return_location_id),
+            "return_location": location_display_name(return_rows[pos.return_location_id]) if pos.return_location_id in return_rows else "",
+            "physical": pos.physical_moved_at is not None})
     output, totals = [], {k: 0 for k in ("original", "released", "transferred", "cancelled", "remaining")}
     valid = bool(lines)
     for line in lines:
@@ -144,7 +151,7 @@ def details(holding_id):
         output.append({"id": _sid(line.id), "item_id": _sid(line.item_id), "item_code": line.item.item_code,
                        "item_name": line.item.item_name, "nupco_code": line.item.nupco_code,
                        "batch": line.receipt.batch, "mfg_date": _date(line.receipt.mfg_date), "exp_date": _date(line.receipt.exp_date),
-                       "original_location": location_display_name(line.original_location),
+                       "original_location": location_display_name(line.original_location), "original_location_id": _sid(line.original_location_id),
                        "positions": by_line.get(line.id, []) if values["remaining"] else [],
                        "status": state, "legacy_cancellation": bool(bal["legacy_cancellation"]),
                        **{k: str(v) for k, v in values.items()}})
@@ -154,8 +161,8 @@ def details(holding_id):
         valid, state = False, "REVIEW REQUIRED"
     rights = _rights()
     for key in ("release", "cancel", "transfer"):
-        rights[key] = rights[key] and valid and totals["remaining"] > 0
-    return jsonify(ok=True, holding={"id": _sid(holding.id), "holding_ref": holding.holding_ref,
+        rights[key] = rights[key] and valid and physical_ready and totals["remaining"] > 0
+    return jsonify(ok=True, holding={"id": _sid(holding.id), "holding_ref": holding.holding_ref, "physical_ready": physical_ready,
         "warehouse": holding.warehouse.warehouse_code, "warehouse_id": _sid(holding.warehouse_id),
         "held_for": holding.held_for, "remarks": holding.remarks, "created_at": format_business_datetime(holding.created_at),
         "created_by": _user_name(holding.creator), "cancel_reason": holding.cancel_reason or "",
@@ -265,6 +272,33 @@ def lookup(kind):
         return jsonify(ok=False, message=str(exc)), 400
 
 
+@bp.get("/<int:holding_id>/return-locations")
+@login_required
+@view_required
+def lookup_release_destinations(holding_id):
+    if not (_rights()["release"] or _rights()["cancel"]):
+        return jsonify(ok=False, message="Release or Cancel permission is required."), 403
+    holding = db.session.get(Holding, holding_id)
+    if holding is None:
+        return jsonify(ok=False, message="Holding was not found."), 404
+    q = str(request.args.get("q", "")).strip()[:120]
+    if not q:
+        return jsonify(ok=True, rows=[])
+    from sqlalchemy import and_
+    from app.modules.locations.selection import approved_aisle_clause
+    warehouse = db.session.get(Warehouse, holding.warehouse_id)
+    physical = and_(Location.location_kind == "PHYSICAL", Location.is_system.is_(False))
+    if warehouse.is_rack_based:
+        physical = and_(physical, Location.rack.is_not(None), Location.level.is_not(None))
+    stmt = select(Location).where(Location.warehouse_id == holding.warehouse_id,
+        Location.is_active.is_(True), or_(physical, approved_aisle_clause()),
+        func.concat_ws(" ", Location.location_ref, Location.main_location, Location.rack, Location.level,
+                       Location.aisle_name).ilike("%" + q.replace("%", "\\%").replace("_", "\\_") + "%", escape="\\"))
+    rows = db.session.scalars(stmt.options(joinedload(Location.warehouse))
+        .order_by(Location.rack, Location.level, Location.aisle_name, Location.id).limit(20))
+    return jsonify(ok=True, rows=[{"id": str(l.id), "label": location_display_name(l)} for l in rows])
+
+
 def _write(service, holding_id=None):
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -275,7 +309,7 @@ def _write(service, holding_id=None):
             result = service(**common, warehouse_id=data.get("warehouse_id"), held_for=data.get("held_for"),
                              remarks=data.get("remarks"), lines=data.get("lines"))
         else:
-            common.update(holding_id=holding_id, reason=data.get("reason"))
+            common.update(holding_id=holding_id, reason=data.get("reason"), return_locations=data.get("return_locations"))
             if service is not cancel_holding:
                 common["lines"] = data.get("lines")
             if service is transfer_holding:

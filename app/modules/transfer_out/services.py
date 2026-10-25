@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
 from datetime import date
 from typing import Iterable
@@ -131,19 +133,19 @@ def _parse_line_inputs(lines: Iterable[dict]) -> list[tuple[int, int]]:
     return parsed
 
 
-def _load_and_lock_sources(parsed: list[tuple[int, int]], *, transfer_date: date, allow_expired: bool = False) -> list[NormalizedTransferLine]:
+def _load_and_lock_sources(parsed: list[tuple[int, int]], *, transfer_date: date, allow_expired: bool = False, _holding_sources=None) -> list[NormalizedTransferLine]:
     source_ids = [source_id for source_id, _ in parsed]
 
-    locked_ids = list(
-        db.session.execute(
-            select(InventoryReceiptLocation.id)
-            .where(InventoryReceiptLocation.id.in_(source_ids))
-            .order_by(InventoryReceiptLocation.id)
-            .with_for_update()
-        ).scalars()
-    )
-    if set(locked_ids) != set(source_ids):
+    # All stock mutations serialize at canonical receipt roots first, then
+    # allocations. FOR NO KEY UPDATE remains compatible with FK key-share locks.
+    from app.modules.inventory.internal_movements import lock_inventory_receipts
+    receipt_ids = tuple(db.session.scalars(select(InventoryReceiptLocation.receipt_id)
+                       .where(InventoryReceiptLocation.id.in_(source_ids)).distinct()))
+    _, locked = lock_inventory_receipts(receipt_ids)
+    if not set(source_ids).issubset(locked):
         raise TransferOutValidationError("One or more selected stock sources no longer exist.")
+    if _holding_sources is not None and dict(parsed) != _holding_sources:
+        raise TransferOutValidationError("Holding transfer source authorization does not match the confirmed quantities.")
 
     sources = {
         source.id: source
@@ -169,6 +171,21 @@ def _load_and_lock_sources(parsed: list[tuple[int, int]], *, transfer_date: date
             select(balances.c.allocation_id, balances.c.available_qty).where(balances.c.allocation_id.in_(source_ids))
         )
     }
+
+    if _holding_sources is not None:
+        # Only the Holding service can pass this private server-side argument.
+        # Its consumed reservation has been removed under the same root locks.
+        from app.modules.inventory.models import SFDA_CLEARED, STOCK_ISSUE_ACTIVE
+        for row in db.session.execute(select(balances.c.allocation_id, balances.c.raw_remaining_qty,
+                balances.c.allocated_qty, balances.c.warehouse_held_qty)
+                .where(balances.c.allocation_id.in_(source_ids))):
+            source = sources[int(row.allocation_id)]
+            if source.location.location_kind != "WAREHOUSE_HOLDING":
+                raise TransferOutValidationError("Reconcile this Holding before transferring its stock.")
+            if source.receipt.sfda_status != SFDA_CLEARED or source.receipt.stock_issue_status == STOCK_ISSUE_ACTIVE:
+                raise TransferOutValidationError("Holding stock is blocked by SFDA or an active stock issue.")
+            available_by_source[int(row.allocation_id)] = max(0, int(row.raw_remaining_qty or 0)
+                - int(row.allocated_qty or 0) - int(row.warehouse_held_qty or 0))
 
     requested_by_source = dict(parsed)
     validity_date = max(business_today(), transfer_date)
@@ -364,6 +381,7 @@ def confirm_transfer_out(
     commit: bool = True,
     source_type: str = "Manual",
     source_record_id: int | None = None,
+    _holding_sources: dict[int, int] | None = None,
 ) -> TransferOut:
     destination_type_clean = _clean_text(destination_type, "Destination Type", required=True, max_length=32)
     if destination_type_clean not in DESTINATION_TYPES:
@@ -384,7 +402,7 @@ def confirm_transfer_out(
         normalized = (
             [line for pair in replacement_pairs_normalized for line in pair.physical_lines]
             if direct_pairs_requested else
-            _load_and_lock_sources(parsed, transfer_date=transfer_date_value, allow_expired=special_destination)
+            _load_and_lock_sources(parsed, transfer_date=transfer_date_value, allow_expired=special_destination, _holding_sources=_holding_sources)
         )
         confirmed_total = sum(int(row.quantity) for row in normalized)
         now = utcnow()
@@ -650,6 +668,7 @@ def confirm_transfer_return(
     actor_id: int | None,
     reason,
     groups: Iterable[dict],
+    idempotency_key: str | None = None,
 ) -> TransferOutReturn:
     """Create one auditable stock return linked to the immutable original TRO.
 
@@ -660,7 +679,24 @@ def confirm_transfer_return(
     reason_clean = _clean_text(reason, "Reason for Return / Cancellation", required=True, max_length=2000)
     parsed = _parse_return_groups(groups)
 
+    from app.modules.warehouse_stock_holdings.accounting import request_token
     try:
+        token = request_token(idempotency_key)
+    except ValueError as exc:
+        raise TransferOutValidationError("A valid Return request identity is required. Reload the Return form.") from exc
+    digest = hashlib.sha256(json.dumps({"transfer_id": int(transfer_out_id), "reason": reason_clean,
+        "groups": sorted((g.inventory_receipt_id, g.return_qty, sorted(g.locations)) for g in parsed)},
+        sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    try:
+        lock = int.from_bytes(hashlib.sha256(f"apex-return:{actor_id}:{token}".encode()).digest()[:8], "big", signed=True)
+        db.session.execute(select(func.pg_advisory_xact_lock(lock)))
+        previous = db.session.scalar(select(TransferOutReturn).where(
+            TransferOutReturn.created_by == actor_id, TransferOutReturn.idempotency_key == token))
+        if previous:
+            if previous.request_hash != digest or int(previous.transfer_out_id) != int(transfer_out_id):
+                raise TransferOutValidationError("This Return request was already confirmed with different details. Review its existing Return reference before creating another request.")
+            db.session.commit()
+            return previous
         transfer = db.session.execute(
             select(TransferOut).where(TransferOut.id == int(transfer_out_id)).with_for_update()
         ).scalar_one_or_none()
@@ -699,20 +735,11 @@ def confirm_transfer_return(
         if missing:
             raise TransferOutValidationError("One or more selected return Items do not belong to this Transfer Out.")
 
-        receipts = {
-            receipt.id: receipt
-            for receipt in db.session.execute(
-                select(InventoryReceipt)
-                .where(InventoryReceipt.id.in_(requested_inventory_ids))
-                .order_by(InventoryReceipt.id)
-                # PostgreSQL cannot apply FOR UPDATE to the nullable side of the
-                # OUTER JOIN produced by joinedload(stock_removal). Lock only the
-                # Inventory receipt rows here; selectinload performs the related
-                # reads separately without weakening the receipt-row lock.
-                .with_for_update()
-                .options(selectinload(InventoryReceipt.item), selectinload(InventoryReceipt.stock_removal))
-            ).scalars().unique()
-        }
+        from app.modules.inventory.internal_movements import lock_inventory_receipts
+        try:
+            receipts, _ = lock_inventory_receipts(requested_inventory_ids)
+        except ValueError as exc:
+            raise TransferOutValidationError(str(exc)) from exc
         if set(receipts) != set(requested_inventory_ids):
             raise TransferOutValidationError("One or more Inventory roots no longer exist.")
         for receipt in receipts.values():
@@ -729,11 +756,28 @@ def confirm_transfer_return(
         if set(locations) != set(all_location_ids):
             raise TransferOutValidationError("One or more return Locations no longer exist.")
         for location in locations.values():
+            if location.location_kind == "WAREHOUSE_HOLDING":
+                raise TransferOutValidationError("Transfer Return must use a physical return destination, not a Holding Area. Existing Holdings are not recreated.")
             if not location.is_active:
                 raise TransferOutValidationError(f"Location {location_display_name(location)} is inactive.")
             if location.location_kind == "AISLE":
                 from app.modules.warehouse_map.aisle_locations import require_eligible_aisle
                 require_eligible_aisle(location, TransferOutValidationError)
+
+        from app.modules.warehouse_stock_holdings.models import WarehouseStockHoldingTransfer, WarehouseStockHoldingLine, WarehouseStockHolding
+        holding_warehouses = set(db.session.scalars(select(WarehouseStockHolding.warehouse_id)
+            .join(WarehouseStockHoldingLine, WarehouseStockHoldingLine.holding_id == WarehouseStockHolding.id)
+            .join(WarehouseStockHoldingTransfer, WarehouseStockHoldingTransfer.holding_line_id == WarehouseStockHoldingLine.id)
+            .where(WarehouseStockHoldingTransfer.transfer_out_id == transfer.id)))
+        if holding_warehouses:
+            from app.modules.inventory.internal_movements import validate_return_location
+            if len(holding_warehouses) != 1:
+                raise TransferOutValidationError("Holding return lineage requires Admin review.")
+            for location in locations.values():
+                try:
+                    validate_return_location(location, next(iter(holding_warehouses)))
+                except ValueError as exc:
+                    raise TransferOutValidationError(str(exc)) from exc
 
         # Revalidate returnable quantities while the original TRO lines are locked.
         returnable_by_inventory: dict[int, int] = {}
@@ -799,6 +843,7 @@ def confirm_transfer_return(
         }
 
         return_txn = TransferOutReturn(
+            idempotency_key=token, request_hash=digest,
             return_ref=next_serial_reference("TRR", pad=6),
             transfer_out_id=transfer.id,
             reason=reason_clean,

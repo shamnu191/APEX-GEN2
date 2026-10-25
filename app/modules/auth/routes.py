@@ -491,3 +491,20 @@ def logout():
     logout_user()
     session.pop("auth_version", None)
     return redirect(url_for("auth.login"))
+
+
+@bp.post("/profile/sidebar-preference")
+@login_required
+def sidebar_preference():
+    from flask import jsonify
+    from app.core.sidebar_preferences import save_sidebar_preference
+    payload = request.get_json(silent=True) or {}
+    try:
+        result = save_sidebar_preference(current_user._get_current_object(), payload.get("version"), payload.get("collapsed"))
+        return jsonify(ok=True, **result)
+    except ValueError as exc:
+        db.session.rollback()
+        return jsonify(ok=False, message=str(exc)), 400
+    except Exception:
+        db.session.rollback()
+        return jsonify(ok=False, message="Sidebar preference could not be saved."), 503

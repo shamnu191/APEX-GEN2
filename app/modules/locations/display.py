@@ -11,6 +11,8 @@ def format_location_display(warehouse_code: object, rack: object = None, level: 
     code = str(warehouse_code or "").strip()
     if str(location_kind or "").strip().upper() == "AISLE":
         return " - ".join(part for part in (code, str(aisle_name or "").strip()) if part)
+    if str(location_kind or "").strip().upper() == "WAREHOUSE_HOLDING":
+        return f"{code} - Holding Area" if code else "Holding Area"
     if str(location_kind or "").strip().upper() == "UNALLOCATED":
         return f"{code} - Unallocated" if code else "Unallocated"
     rack_value = str(rack or "").strip()

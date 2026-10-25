@@ -272,6 +272,7 @@ class TransferOutReturn(db.Model):
     __tablename__ = "transfer_out_returns"
     __table_args__ = (
         UniqueConstraint("return_ref", name="uq_transfer_out_returns_ref"),
+        UniqueConstraint("created_by", "idempotency_key", name="uq_trr_actor_request"),
         CheckConstraint("status IN ('Confirmed')", name="ck_transfer_out_returns_status"),
         CheckConstraint("btrim(reason) <> ''", name="ck_transfer_out_returns_reason_not_blank"),
         Index("ix_transfer_out_returns_transfer_out_id", "transfer_out_id"),
@@ -279,6 +280,8 @@ class TransferOutReturn(db.Model):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    request_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     return_ref: Mapped[str] = mapped_column(String(32), nullable=False)
     transfer_out_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("transfer_outs.id", ondelete="RESTRICT"), nullable=False)
     reason: Mapped[str] = mapped_column(Text, nullable=False)

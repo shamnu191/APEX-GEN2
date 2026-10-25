@@ -21,6 +21,7 @@ from app.modules.email_connections.models import PasswordResetRequest, UserEmail
 from app.modules.email_connections.services import (PasswordResetError, ensure_user_email_unique, reset_user_password_secure, validate_user_email)
 from app.modules.items.models import Item
 from app.modules.operations.sales_scope import backfill_unambiguous_sales_assignments
+from app.modules.admin.sales_accounts import configure_sales_account
 from app.modules.procurement.models import PurchaseOrder, PurchaseOrderDispatch
 from app.modules.shipments.models import Shipment, WarehouseReceipt
 from app.extensions import db
@@ -253,7 +254,7 @@ def users():
     page_number = request.args.get("page", 1, type=int)
     stmt = select(User).outerjoin(SalesProfile, SalesProfile.user_id == User.id).options(selectinload(User.module_permissions), selectinload(User.sales_profile).selectinload(SalesProfile.supervisor_user).selectinload(User.sales_profile)).order_by(User.is_admin.desc(), User.username.asc(), User.id.asc())
     if tab == "staff":
-        stmt = stmt.where(SalesProfile.id.is_(None))
+        stmt = stmt.where(User.staff_access.is_(True))
     elif tab == "sales":
         stmt = stmt.where(SalesProfile.id.is_not(None))
     else:
@@ -276,7 +277,7 @@ def users():
             SalesProfile.sales_role == "SUPERVISOR", SalesProfile.active.is_(True), User.is_active.is_(True), User.access_status == "ACTIVE"
         ).order_by(SalesProfile.display_name.asc())
     ).scalars())
-    active_staff = db.session.execute(select(func.count(User.id)).outerjoin(SalesProfile, SalesProfile.user_id == User.id).where(User.is_active.is_(True), User.access_status == "ACTIVE", SalesProfile.id.is_(None))).scalar_one()
+    active_staff = db.session.execute(select(func.count(User.id)).outerjoin(SalesProfile, SalesProfile.user_id == User.id).where(User.is_active.is_(True), User.access_status == "ACTIVE", User.staff_access.is_(True))).scalar_one()
     active_sales = db.session.execute(select(func.count(User.id)).join(SalesProfile, SalesProfile.user_id == User.id).where(User.is_active.is_(True), User.access_status == "ACTIVE", SalesProfile.active.is_(True))).scalar_one()
     blocked_users = db.session.execute(select(func.count(User.id)).where(User.access_status == "BLOCKED")).scalar_one()
     visible_user_ids = [int(row.id) for row in user_page.items]
@@ -301,7 +302,7 @@ def users():
         "admin/users.html", user_page=user_page, q=q, tab=tab, summaries=summaries, permission_snapshots=permission_snapshots,
         permission_groups=PERMISSION_GROUPS, supervisors=supervisors,
         active_staff=int(active_staff or 0), active_sales=int(active_sales or 0), blocked_users=int(blocked_users or 0),
-        total_enabled=int((active_staff or 0) + (active_sales or 0)),
+        total_enabled=int(db.session.scalar(select(func.count(User.id)).where(User.is_active.is_(True), User.access_status == "ACTIVE")) or 0),
         pending_reset_user_ids=pending_reset_user_ids, email_connection_statuses=email_connection_statuses,
     )
 
@@ -335,6 +336,7 @@ def create_user():
         user.set_password(temporary_password)
         db.session.add(user)
         db.session.flush()
+        configure_sales_account(user, data, actor_id=current_user.id)
         permission_changes = _sync_permissions(user, permissions)
         add_audit_event(
             module="admin_users", action="staff_login_created",
@@ -408,7 +410,7 @@ def create_sales_user():
     temporary_password = generate_temporary_password()
     try:
         enabled = access_status == "ACTIVE"
-        user = User(username=username, email=email, is_admin=False, is_active=enabled, access_status=access_status, must_change_password=True, auth_version=1)
+        user = User(username=username, email=email, is_admin=False, staff_access=False, is_active=enabled, access_status=access_status, must_change_password=True, auth_version=1)
         user.set_password(temporary_password)
         db.session.add(user); db.session.flush()
         profile = SalesProfile(user_id=user.id, display_name=display_name, sales_role=role, supervisor_user_id=supervisor_user_id, active=enabled)
@@ -496,7 +498,7 @@ def update_user(user_id: int):
         ensure_user_email_unique(email, exclude_user_id=user.id)
     except ValueError as exc:
         return jsonify(ok=False, message=str(exc)), 400
-    desired = _normalized_permission_payload(data.get("permissions"))
+    desired = (_normalized_permission_payload(data["permissions"]) if "permissions" in data else _permission_snapshot(user))
     active = bool(user.is_active)  # Block/unblock is handled only by the dedicated audited actions.
     old_username = user.username
     old_email = str(user.email or "").strip().casefold()
@@ -525,49 +527,7 @@ def update_user(user_id: int):
         if user.access_status != "REMOVED":
             user.access_status = "ACTIVE" if active else "BLOCKED"
         user.updated_at = utcnow()
-        if user.sales_profile is not None:
-            display_name = str(data.get("full_name") or user.sales_profile.display_name).strip()
-            role = str(data.get("sales_role") or user.sales_profile.sales_role).strip().upper()
-            if not display_name or len(display_name) > 200:
-                raise ValueError("Full Name is required and must be 200 characters or fewer.")
-            if role not in {"SUPERVISOR", "SALESMAN"}:
-                raise ValueError("Sales Role must be Supervisor or Salesman.")
-            if user.sales_profile.sales_role == "SUPERVISOR" and role == "SALESMAN":
-                direct_report_count = db.session.execute(
-                    select(func.count(SalesProfile.id)).where(
-                        SalesProfile.sales_role == "SALESMAN", SalesProfile.supervisor_user_id == user.id
-                    )
-                ).scalar_one()
-                if direct_report_count:
-                    raise ValueError("Move this Supervisor's Salesmen to another Supervisor before changing the role.")
-            supervisor_user_id = None
-            if role == "SALESMAN":
-                try:
-                    supervisor_user_id = int(data.get("supervisor_user_id") or user.sales_profile.supervisor_user_id)
-                except (TypeError, ValueError):
-                    raise ValueError("Reporting Supervisor is required for a Salesman.")
-                supervisor_changed = int(supervisor_user_id) != int(old_supervisor or 0)
-                supervisor_stmt = select(SalesProfile.id).where(
-                    SalesProfile.user_id == supervisor_user_id,
-                    SalesProfile.sales_role == "SUPERVISOR",
-                )
-                if supervisor_changed or old_role != "SALESMAN":
-                    supervisor_stmt = supervisor_stmt.join(User, User.id == SalesProfile.user_id).where(
-                        SalesProfile.active.is_(True),
-                        User.is_active.is_(True),
-                        User.access_status == "ACTIVE",
-                    )
-                valid_supervisor = db.session.execute(supervisor_stmt).scalar_one_or_none()
-                if valid_supervisor is None:
-                    raise ValueError("Select an active Sales Supervisor." if supervisor_changed else "The current Reporting Supervisor no longer exists.")
-            user.sales_profile.display_name = display_name
-            user.sales_profile.sales_role = role
-            user.sales_profile.supervisor_user_id = supervisor_user_id
-            user.sales_profile.active = active
-            user.sales_profile.updated_at = utcnow()
-            # Existing Sales permissions remain explicitly admin-controlled on edits.
-            # The one-time migration backfills legacy accounts, while new Sales
-            # creation receives the Delivery Request default above.
+        configure_sales_account(user, data, actor_id=current_user.id)
         changes = _sync_permissions(user, desired)
         if old_active and not active:
             user.auth_version = int(user.auth_version or 1) + 1
@@ -596,7 +556,7 @@ def update_user(user_id: int):
                 entity_type="user", entity_id=user.id, reference=username,
                 metadata={"old_username": old_username, "new_username": username},
             )
-        if user.sales_profile is not None and (old_role != user.sales_profile.sales_role or old_supervisor != user.sales_profile.supervisor_user_id):
+        if old_role is not None and user.sales_profile is not None and user.sales_profile.enabled and (old_role != user.sales_profile.sales_role or old_supervisor != user.sales_profile.supervisor_user_id):
             # Salesman assignment is authoritative for team visibility. Keep the
             # explicit Operations supervisor BIGINT/readable field synchronized
             # when the current reporting hierarchy changes.
@@ -696,7 +656,7 @@ def unblock_user(user_id: int):
     if user.access_status == "REMOVED": return jsonify(ok=False, message="Removed access cannot be unblocked."), 400
     try:
         user.is_active = True; user.access_status = "ACTIVE"; user.blocked_at = None; user.blocked_by = None; user.block_reason = None
-        if user.sales_profile: user.sales_profile.active = True
+        if user.sales_profile: user.sales_profile.active = bool(user.sales_profile.enabled)
         add_audit_event(module="admin_users", action="user_unblocked", summary=f"User {user.username} unblocked by {current_user.username}.", entity_type="user", entity_id=user.id, reference=user.username)
         db.session.commit()
     except Exception:

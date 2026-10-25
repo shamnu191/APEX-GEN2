@@ -38,48 +38,13 @@
   const toggle = document.getElementById('sidebarToggle');
   const sidebarNav = sidebar?.querySelector('.nav-list');
   if (sidebar && toggle) {
-    const key = 'company-erp-sidebar-collapsed';
-    const scrollKey = 'company-erp-sidebar-scroll-top';
-    const syncSidebarToggle = () => {
-      const collapsed = document.body.classList.contains('sidebar-collapsed');
-      toggle.textContent = collapsed ? '›' : '‹';
-      toggle.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
-      toggle.setAttribute('title', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
-      toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-    };
-    const saveSidebarScroll = () => {
-      if (!sidebarNav) return;
-      try { sessionStorage.setItem(scrollKey, String(Math.max(0, Math.round(sidebarNav.scrollTop)))); } catch (_) {}
-    };
-    if (localStorage.getItem(key) === '1') document.body.classList.add('sidebar-collapsed');
-    syncSidebarToggle();
+    const scrollKey = `company-erp-sidebar-scroll-${document.body.dataset.sidebarUser || 'anonymous'}`;
     if (sidebarNav) {
-      let pendingScrollSave = false;
-      try {
-        const storedScroll = Number(sessionStorage.getItem(scrollKey));
-        if (Number.isFinite(storedScroll) && storedScroll > 0) {
-          requestAnimationFrame(() => { sidebarNav.scrollTop = storedScroll; });
-        }
-      } catch (_) {}
-      sidebarNav.addEventListener('scroll', () => {
-        if (pendingScrollSave) return;
-        pendingScrollSave = true;
-        requestAnimationFrame(() => { pendingScrollSave = false; saveSidebarScroll(); });
-      }, {passive:true});
-      window.addEventListener('pagehide', saveSidebarScroll);
+      try { sidebarNav.scrollTop = Number(sessionStorage.getItem(scrollKey)) || 0; } catch (_) {}
+      const saveScroll = () => { try { sessionStorage.setItem(scrollKey, String(sidebarNav.scrollTop)); } catch (_) {} };
+      sidebarNav.addEventListener('scroll', saveScroll, {passive:true});
+      window.addEventListener('pagehide', saveScroll);
     }
-    toggle.addEventListener('click', () => {
-      saveSidebarScroll();
-      document.body.classList.toggle('sidebar-collapsed');
-      localStorage.setItem(key, document.body.classList.contains('sidebar-collapsed') ? '1' : '0');
-      syncSidebarToggle();
-      if (sidebarNav) {
-        try {
-          const storedScroll = Number(sessionStorage.getItem(scrollKey));
-          if (Number.isFinite(storedScroll)) requestAnimationFrame(() => { sidebarNav.scrollTop = storedScroll; });
-        } catch (_) {}
-      }
-    });
   }
 
   const modal = document.getElementById('itemDetailsModal');

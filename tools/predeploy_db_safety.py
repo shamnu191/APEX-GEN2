@@ -11,7 +11,7 @@ from sqlalchemy.engine import make_url
 
 ROOT=Path(__file__).resolve().parents[1]
 HISTORIC_FINGERPRINTS={'20261019_0088_legacy_warehouse_multi_batch_recovery.py': '84cd7bf89d9c1b97af6a2fa0e306c22ee79feaba36b8431188e3f1f48d8acd6e', '20261020_0089_po_ready_module_and_legacy_compat.py': '955e831bc1f66b22361b37d1d589d7507dbc40acf3e2f0b162a363b2d6de06a2', '20261020_0090_hospital_master_codes.py': '8afe6905996dc2a57870f4656a0d1e978129cc3e1a334974d7c8391505ed5f1b'}
-CHAIN=['20261020_0090', '20261025_0091', '20261025_0092', '20261025_0093', '20261025_0094', '20261025_0095', '20261025_0096', '20261025_0097']
+CHAIN=['20261020_0090', '20261025_0091', '20261025_0092', '20261025_0093', '20261025_0094', '20261025_0095', '20261025_0096', '20261025_0097', '20261025_0098']
 
 
 def verify_local_versions():
@@ -32,19 +32,34 @@ def verify_local_versions():
         if not rev or rev in found:
             raise RuntimeError('Missing or duplicate migration revision: '+str(rev))
         found[rev]=(path,assigns.get('down_revision'))
-    if len(found)!=97:
-        raise RuntimeError('Expected exactly 97 migration scripts; found '+str(len(found))+' (stale or missing files)')
+    if len(found)!=98:
+        raise RuntimeError('Expected exactly 98 migration scripts; found '+str(len(found))+' (stale or missing files)')
     for rev,(path,parent) in found.items():
         if parent is not None:
             if not isinstance(parent,str) or parent not in found:
                 raise RuntimeError('Unknown migration parent: '+str(parent)+' for '+rev)
             parents.add(parent)
-    if set(found)-parents!={'20261025_0097'}:
+    if set(found)-parents!={'20261025_0098'}:
         raise RuntimeError('Unexpected migration head: '+str(set(found)-parents))
     for name,digest in HISTORIC_FINGERPRINTS.items():
         path=versions/name
         if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest()!=digest:
             raise RuntimeError('Historical migration modified or missing: '+name)
+    # Verify every migration is exactly the reviewed build version. This stops
+    # accidental overlay of Variant B 0088-0097 scripts in the GitHub folder.
+    import json
+    manifest_file = ROOT / 'tools' / 'migration_fingerprints.json'
+    expected = json.loads(manifest_file.read_text('utf-8'))
+    filenames = {path.name for path, _ in found.values()}
+    if filenames != set(expected):
+        raise RuntimeError('Migration files differ from reviewed 0098 production package')
+    for name, digest in expected.items():
+        path = versions / name
+        if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            raise RuntimeError('Migration hash mismatch: ' + name)
+    for prev, nxt in zip(CHAIN, CHAIN[1:]):
+        if nxt not in found or found[nxt][1] != prev:
+            raise RuntimeError('Incompatible 0090-0098 migration path at ' + nxt)
     return found
 
 
@@ -91,6 +106,7 @@ def check_database(conn):
         ('20261025_0095','po_types','id'),
         ('20261025_0096','admin_action_reversals','id'),
         ('20261025_0097','table_layouts','id'),
+        ('20261025_0098','users','staff_access'),
     ]
     for rev,table,column in need_by_revision:
         idx=CHAIN.index(rev)
@@ -99,6 +115,37 @@ def check_database(conn):
             raise RuntimeError('Current revision '+current+' is missing expected schema '+table+'.'+column)
         if CHAIN.index(current)<idx and present:
             raise RuntimeError('Pre-existing '+table+'.'+column+' conflicts with unapplied migration '+rev)
+    # New 0098 columns are unique to this compatibility path. Their presence
+    # at revision 0097 is evidence the differently numbered Variant B 0097
+    # might already be applied. Do not run these changes twice.
+    final_cols = [
+        ('users', 'staff_access'),
+        ('users', 'sidebar_collapsed'),
+        ('users', 'sidebar_preference_version'),
+        ('sales_profiles', 'enabled'),
+        ('stock_activities', 'internal_quantity'),
+        ('stock_activities', 'from_inventory_allocation_id'),
+        ('stock_activities', 'to_inventory_allocation_id'),
+        ('transfer_out_returns', 'idempotency_key'),
+        ('transfer_out_returns', 'request_hash'),
+        ('warehouse_stock_holding_positions', 'physical_moved_at'),
+        ('warehouse_stock_holding_positions', 'movement_activity_id'),
+        ('warehouse_stock_holding_positions', 'return_location_id'),
+        ('warehouse_holding_action_lines', 'movement_activity_id'),
+        ('warehouse_holding_action_lines', 'destination_allocation_id'),
+        ('warehouse_holding_action_lines', 'destination_location_id'),
+    ]
+    already_applied = CHAIN.index(current) >= CHAIN.index('20261025_0098')
+    for table,col in final_cols:
+        present = column_exists(conn, table, col)
+        if already_applied and not present:
+            raise RuntimeError('0098 revision missing expected column '+table+'.'+col)
+        if not already_applied and present:
+            raise RuntimeError('Unapplied 0098 column already present '+table+'.'+col+'; stop to prevent duplicate migration')
+    if CHAIN.index(current) >= CHAIN.index('20261025_0091'):
+        old_unique = constraint_exists(conn, 'warehouse_stock_holding_positions', 'uq_whhp_line_position')
+        if old_unique == already_applied:
+            raise RuntimeError('0098 Holding unique constraint has unexpected state')
     return current
 
 

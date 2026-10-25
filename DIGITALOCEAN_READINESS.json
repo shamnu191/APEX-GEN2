@@ -1,20 +1,17 @@
 {
-  "source": "APEX_GEN2_SUPERVISOR_MEDREP_0090_VARIANT_B_FIX(1).zip",
-  "target_live_revision": "20261020_0090",
-  "expected_final_head": "20261025_0097",
-  "original_migrations_0001_0090_unchanged": true,
-  "migration_count": 97,
-  "automatic_upgrade": true,
-  "preflight_read_only": true,
-  "production_database_tested": false,
-  "temporary_mw_recovery_page_included": false,
-  "new_migrations": [
-    "20261025_0091_warehouse_stock_holdings.py",
-    "20261025_0092_warehouse_holding_actions.py",
-    "20261025_0093_purchase_order_planned_etd.py",
-    "20261025_0094_warehouse_aisle_locations.py",
-    "20261025_0095_po_type_master.py",
-    "20261025_0096_admin_action_reversals.py",
-    "20261025_0097_global_table_layouts.py"
-  ]
+  "source": "APEX_GEN2_0097_HOLDING_STAFF_SALES_CANDIDATE(1).zip",
+  "branch": "20261020_0090 original DigitalOcean (Hospital Master)",
+  "migration_head": "20261025_0098",
+  "migration_total": 98,
+  "migration_old_preserved_byte_identical": 97,
+  "new_migration": "20261025_0098_physical_holdings_dual_sales_sidebar.py",
+  "automatic_migration": true,
+  "read_only_preflight": true,
+  "offline_python_compilation": true,
+  "offline_jinja_templates": 104,
+  "postgresql_restored_copy_verified": false,
+  "live_db_verified": false,
+  "source_count": 839,
+  "package_count": 537,
+  "removed_temp": true
 }

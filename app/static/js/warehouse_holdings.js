@@ -220,9 +220,11 @@
     const body=$('whhViewLines');body.replaceChildren();
     h.lines.forEach(line=>{const tr=node('tr'),item=node('td',`${line.item_code} · ${line.item_name}`);item.append(node('small',`NUPCO ${line.nupco_code}`));
       const batch=node('td',line.batch);batch.append(node('small',`${line.mfg_date} / ${line.exp_date}`));const loc=node('td');
+      loc.append(node("small",`Original source: ${line.original_location}`));
       if(line.positions.length)line.positions.forEach(p=>loc.append(node('div',`${p.location} · ${qty(p.quantity)} held`)));else loc.textContent=line.original_location;
       tr.append(item,batch,loc,...['original','released','transferred','cancelled','remaining'].map(k=>node('td',qty(line[k]))));body.append(tr);
     });
+    if(h.physical_ready === false)error('whhViewError','Legacy holding: Admin physical reconciliation is required before release, cancellation or transfer. No automatic deduction has been applied.');
     if(!h.balanced)error('whhViewError','Holding quantities require review. Mutations are disabled; no repair or backfill was attempted.');
     $('whhRelease').hidden=!h.rights.release;$('whhCancel').hidden=!h.rights.cancel;$('whhTransfer').hidden=!h.rights.transfer;
     let pending=null;try{pending=readPending(`action:${h.id}`);}catch(e){error('whhViewError',e.message);}
@@ -243,21 +245,51 @@
     }catch(e){$('whhHistory').replaceChildren(node('p',e.message));}
   }
   $('whhHistoryActions').onclick=()=>{state.historyKind='actions';loadHistory(1);};$('whhHistoryTransfers').onclick=()=>{state.historyKind='transfers';loadHistory(1);};
+  function returnDestination(h,line,pos){
+    const box=node('div',undefined,'whh-return-destination');
+    const label=node('label','Return to');const select=node('select');
+    select.dataset.returnPosition=pos.id;select.setAttribute('aria-label',`Return destination ${line.item_code} ${pos.id}`);
+    const defaultId=pos.return_location_id || line.original_location_id;
+    select.append(new Option(pos.return_location || line.original_location,defaultId));
+    const saved=state.pendingAction?.body.return_locations?.[pos.id];
+    if(saved && saved!==defaultId)select.append(new Option(`Saved destination ${saved}`,saved));
+    if(saved)select.value=saved;
+    label.append(select);box.append(label);
+    const search=node('input');search.type='search';search.placeholder='Find approved return location';search.maxLength=120;
+    search.setAttribute('aria-label',`Search return location ${pos.id}`);
+    const button=node('button','Search','btn btn-ghost');button.type='button';
+    const status=node('small');status.setAttribute('role','status');
+    button.addEventListener('click',async()=>{
+      if(!search.value.trim())return;
+      button.disabled=true;
+      try{const data=await api(`${h.id}/return-locations?${new URLSearchParams({q:search.value.trim()})}`);
+        const old=select.value,oldText=select.selectedOptions[0]?.textContent||old;
+        select.replaceChildren(new Option(oldText,old));
+        data.rows.filter(r=>r.id!==old).forEach(r=>select.append(new Option(r.label,r.id)));
+        status.textContent=data.rows.length?'Select a destination from the results.':'No approved location found.';
+      }catch(e){status.textContent=e.message;}finally{button.disabled=false;}
+    });
+    search.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();button.click();}});
+    box.append(search,button,status);return box;
+  }
   function openAction(requested){
     const h=state.holding;if(!h)return;
     try{
       state.pendingAction=readPending(`action:${h.id}`);state.kind=state.pendingAction?.kind || requested;
       const kind=state.kind,isCancel=kind==='cancel',isTransfer=kind==='transfer';
       error('whhActionError');$('whhActionTitle').textContent=isCancel?'Cancel Holding':isTransfer?'Transfer Out':'Release to Inventory';
-      $('whhActionExplanation').textContent=isCancel?'Cancel only the remaining reservation. Previous releases and Transfers are not reversed.':isTransfer?'Enter quantities to physically transfer out through the existing Transfer Out service. Blank or zero skips a Location.':'Release only the reservation. Physical On Hand, Batch, Location and Pending Allocation remain unchanged. Blank or zero skips a Location.';
-      $('whhActionQtyLabel').textContent=isTransfer?'Transfer Qty':'Release Qty';$('whhActionTableWrap').hidden=isCancel;$('whhSplitNote').hidden=isCancel;
+      $('whhActionExplanation').textContent=isCancel?'Move all remaining held stock back to the selected physical destinations. Previous releases and Transfers are not reversed.':isTransfer?'Transfer the selected quantity from Holding Area through the canonical Transfer Out service. The original shelf is not deducted again. Blank or zero skips a position.':'Move the selected held stock back to its original shelf or an authorized same-Warehouse destination. Warehouse total is unchanged. Blank or zero skips a position.';
+      $('whhActionQtyLabel').textContent=isTransfer?'Transfer Qty':'Release Qty';$('whhActionTableWrap').hidden=false;$('whhSplitNote').hidden=false;
       $('whhTransferDateLabel').hidden=!isTransfer;$('whhTransferDate').required=isTransfer;$('whhTransferDate').value=root.dataset.today;
       $('whhActionReason').value='';const body=$('whhActionLines');body.replaceChildren();
-      if(!isCancel)h.lines.forEach(line=>line.positions.forEach(pos=>{
-        const tr=node('tr'),input=qtyInput(),cell=node('td'),after=node('td',qty(pos.quantity));input.dataset.lineId=line.id;input.dataset.positionId=pos.id;input.dataset.remaining=pos.quantity;input.setAttribute('aria-label',`${isTransfer?'Transfer':'Release'} Qty ${line.item_code} ${pos.location}`);
+      h.lines.forEach(line=>line.positions.forEach(pos=>{
+        const tr=node('tr'),input=qtyInput(),cell=node('td'),after=node('td',qty(pos.quantity));input.dataset.whhQty="1";input.dataset.lineId=line.id;input.dataset.positionId=pos.id;input.dataset.remaining=pos.quantity;input.setAttribute('aria-label',`${isTransfer?'Transfer':'Release'} Qty ${line.item_code} ${pos.location}`);
         const saved=state.pendingAction?.body.lines?.find(l=>l.position_id===pos.id);if(saved)input.value=saved.quantity;
+        if(isCancel){input.value=pos.quantity;input.readOnly=true;after.textContent="0";}
         input.addEventListener('input',()=>{try{const n=digits(input.value,true);if(n>BigInt(pos.quantity))throw new Error();after.textContent=qty(BigInt(pos.quantity)-n);input.setAttribute('aria-invalid','false');}catch(_){after.textContent='Invalid Qty';input.setAttribute('aria-invalid','true');}actionTotal();});
-        cell.append(input);tr.append(node('td',`${line.item_code} / ${line.batch}`),node('td',pos.location),node('td',qty(line.original)),node('td',qty(line.released)),node('td',qty(line.transferred)),node('td',qty(pos.quantity)),cell,after);body.append(tr);
+        cell.append(input);const locationCell=node('td',pos.location);
+        if(!isTransfer)locationCell.append(returnDestination(h,line,pos));
+        tr.append(node('td',`${line.item_code} / ${line.batch}`),locationCell,node('td',qty(line.original)),node('td',qty(line.released)),node('td',qty(line.transferred)),node('td',qty(pos.quantity)),cell,after);body.append(tr);
       }));
       if(state.pendingAction){$('whhActionReason').value=state.pendingAction.body.reason;$('whhTransferDate').value=state.pendingAction.body.transfer_date||root.dataset.today;error('whhActionError','A previous action has an unverified response. Retry sends its original saved quantities, even if the current balance already changed.');}
       lockForm('whhAction',!!state.pendingAction,'whhActionConfirm');$('whhActionConfirm').textContent=state.pendingAction?'Retry saved request':isCancel?'Confirm Cancellation':isTransfer?'Confirm Transfer Out':'Confirm Release';
@@ -267,7 +299,7 @@
   function actionTotal(){
     if(state.kind==='cancel'){$('whhActionTotal').textContent=`Cancel remaining ${qty(state.holding.remaining)} units.`;return;}
     if(state.pendingAction){$('whhActionTotal').textContent='Retry uses the previously submitted payload, not the values displayed after refresh.';return;}
-    let total=0n,invalid=false;$('whhActionLines').querySelectorAll('input').forEach(i=>{try{const n=digits(i.value,true);if(n>BigInt(i.dataset.remaining))throw new Error();total+=n;}catch(_){invalid=true;}});
+    let total=0n,invalid=false;$('whhActionLines').querySelectorAll('input[data-whh-qty]').forEach(i=>{try{const n=digits(i.value,true);if(n>BigInt(i.dataset.remaining))throw new Error();total+=n;}catch(_){invalid=true;}});
     $('whhActionTotal').textContent=invalid?'Check quantities.':`${state.kind==='transfer'?'Transfer':'Release'} ${qty(total)} units · ${qty(BigInt(state.holding.remaining)-total)} held afterwards.`;
   }
   $('whhRelease').onclick=()=>openAction('release');$('whhCancel').onclick=()=>openAction('cancel');$('whhTransfer').onclick=()=>openAction('transfer');$('whhRetryAction').onclick=()=>openAction('release');
@@ -279,9 +311,12 @@
       error('whhActionError');
       if(!state.pendingAction){
         if(!$('whhActionForm').reportValidity())return;
-        const lines=[];if(state.kind!=='cancel')$('whhActionLines').querySelectorAll('input').forEach(i=>{const n=digits(i.value,true);if(n>BigInt(i.dataset.remaining))throw new Error('Qty exceeds currently Held at that Location.');if(n)lines.push({holding_line_id:i.dataset.lineId,position_id:i.dataset.positionId,quantity:String(n)});});
+        const lines=[];if(state.kind!=='cancel')$('whhActionLines').querySelectorAll('input[data-whh-qty]').forEach(i=>{const n=digits(i.value,true);if(n>BigInt(i.dataset.remaining))throw new Error('Qty exceeds currently Held at that Location.');if(n)lines.push({holding_line_id:i.dataset.lineId,position_id:i.dataset.positionId,quantity:String(n)});});
         if(state.kind!=='cancel'&&!lines.length)throw new Error('Enter at least one positive quantity.');
-        state.pendingAction={kind:state.kind,body:{idempotency_key:token(),reason:$('whhActionReason').value,lines,...(state.kind==='transfer'?{transfer_date:$('whhTransferDate').value}:{})}};
+        state.pendingAction={kind:state.kind,body:{idempotency_key:token(),reason:$('whhActionReason').value,lines,
+          return_locations:Object.fromEntries([...$('whhActionLines').querySelectorAll('select[data-return-position]')]
+            .filter(sel=>state.kind==='cancel'||lines.some(l=>l.position_id===sel.dataset.returnPosition))
+            .map(sel=>[sel.dataset.returnPosition,sel.value])),...(state.kind==='transfer'?{transfer_date:$('whhTransferDate').value}:{})}};
         savePending(`action:${hid}`,state.pendingAction);
       }
       state.actionBusy=true;lockForm('whhAction',true,'whhActionConfirm');$('whhActionConfirm').disabled=true;$('whhActionProgress').textContent='Confirming…';

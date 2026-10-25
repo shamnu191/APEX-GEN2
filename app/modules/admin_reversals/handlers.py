@@ -6,7 +6,7 @@ setattr loop, SQL editor, history deletion or generic snapshot application.
 from __future__ import annotations
 from datetime import date
 from sqlalchemy import exists, func, or_, select
-from sqlalchemy.orm import lazyload
+from sqlalchemy.orm import selectinload, lazyload
 from app.extensions import db
 from app.core.models import AuditEvent
 from .models import AdminActionReversal as Reversal
@@ -168,6 +168,18 @@ def _unused_holding(event, *, lock=False):
         .where(Line.holding_id==holding.id,Position.allocated_qty>0).order_by(Position.id)))
     if not rows:
         return Assessment('history_unavailable','No current canonical Holding positions are available.')
+    from app.modules.inventory.internal_movements import validate_return_location
+    source_ids = list(db.session.execute(select(Position.return_location_id, Line.original_location_id, Position.physical_moved_at)
+        .join(Line, Line.id == Position.holding_line_id).where(Line.holding_id == holding.id, Position.allocated_qty > 0)))
+    if any(r.physical_moved_at is None for r in source_ids):
+        return Assessment('blocked','Reconcile this legacy Holding before using Admin reversal.', correction_endpoint='warehouse_stock_holdings.list_holdings')
+    ids = {int(r.return_location_id or r.original_location_id) for r in source_ids}
+    destinations = {int(l.id): l for l in db.session.scalars(select(Location).where(Location.id.in_(ids)).options(selectinload(Location.warehouse)))}
+    try:
+        for lid in ids:
+            validate_return_location(destinations.get(lid), holding.warehouse_id)
+    except ValueError:
+        return Assessment('blocked','An original destination is unavailable. Use Holding cancellation and select an approved return destination.', correction_endpoint='warehouse_stock_holdings.list_holdings')
     total=sum(int(r.allocated_qty) for r in rows)
     if total != sum(int(b['original']) for b in balances.values()):
         return Assessment('blocked','Holding lines and current positions do not reconcile; use existing review controls.')
@@ -177,11 +189,11 @@ def _unused_holding(event, *, lock=False):
         display.append({'label':f'{r.item_code} · {r.item_name} / {r.batch} · {loc}',
                         'before':'No Warehouse reservation','after':str(r.allocated_qty),
                         'current':str(r.allocated_qty),'proposed':'0', 'line_id':str(r.holding_line_id)})
-    return Assessment('can_revert','Cancel the entire unused Holding through the canonical cancellation service. This removes only its reservation; it does not restore physical stock.',
+    return Assessment('can_revert','Cancel the entire unused Holding through the canonical cancellation service. Remaining held stock moves back to its validated source destinations; Warehouse On Hand stays unchanged.',
         handler='UNUSED_HOLDING_CREATE',changes=display,target=holding,
         proposed={'status':'CANCELLED','warehouse_held':0},
         effects=[f'Warehouse Held decreases by {total:,}; the Holding keeps its original header, lines and history.',
-                 'Physical On Hand, locations, batches, Operations On Hold and Pending Allocation are unchanged.',
+                 'Holding Area decreases and approved original shelves increase equally. Batches, Operations On Hold and Pending Allocation are unchanged.',
                  'Eligible Available may increase by the released amount, subject to current expiry/SFDA/other restrictions.',
                  'Sent communications are not recalled. No receipt, return, shipment or duplicate created email is generated.'],
         correction_endpoint='warehouse_stock_holdings.list_holdings',

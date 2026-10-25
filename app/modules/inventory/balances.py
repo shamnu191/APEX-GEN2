@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from sqlalchemy import case, func, select, union_all
 
 from app.extensions import db
-from app.modules.inventory.models import InventoryReceipt, InventoryReceiptLocation, InventoryStockRemoval, STOCK_ISSUE_ACTIVE
+from app.modules.inventory.models import InventoryReceipt, InventoryReceiptLocation, InventoryStockRemoval, StockActivity, STOCK_ISSUE_ACTIVE
 from app.modules.inventory.sfda import SFDA_CLEARED
 from app.modules.transfer_out.models import (
     TransferOut,
@@ -129,13 +129,23 @@ def active_warehouse_held_qty_by_source_subquery(name="active_warehouse_held_qty
     return warehouse_held_by_allocation_subquery(name)
 
 
+def internal_movement_quantity_subquery(*, outgoing, name):
+    column = StockActivity.from_inventory_allocation_id if outgoing else StockActivity.to_inventory_allocation_id
+    return (select(column.label("allocation_id"), func.sum(StockActivity.internal_quantity).label("quantity"))
+            .where(StockActivity.internal_quantity.is_not(None))
+            .group_by(column).subquery(name))
+
+
 def inventory_location_balance_subquery(name: str = "inventory_location_balance"):
     """Canonical CURRENT balance for every exact Inventory location allocation.
 
     Historical Warehouse Allocation is immutable. Current stock is derived in
     PostgreSQL as original allocation - gross confirmed Transfer Out + confirmed
-    Transfer Return into that exact location source.
+    Transfer Return - internal movement Out + internal movement In at that exact
+    location source. Holding stock remains On Hand but cannot be selected as free stock.
     """
+    internal_out = internal_movement_quantity_subquery(outgoing=True, name=f"{name}_internal_out")
+    internal_in = internal_movement_quantity_subquery(outgoing=False, name=f"{name}_internal_in")
     transferred = confirmed_transfer_qty_by_allocation_subquery(f"{name}_transferred")
     returned = confirmed_return_qty_by_allocation_subquery(f"{name}_returned")
     allocated = active_operations_allocated_qty_by_source_subquery(f"{name}_allocated")
@@ -148,13 +158,16 @@ def inventory_location_balance_subquery(name: str = "inventory_location_balance"
     allocated_qty = func.coalesce(allocated.c.allocated_qty, 0)
     # remaining_qty remains the physical On Hand balance for backwards compatibility.
     # Available is the stock that other consuming workflows may use.
-    remaining_qty = func.greatest(0, InventoryReceiptLocation.quantity - transferred_qty + returned_qty)
+    raw_remaining_qty = (InventoryReceiptLocation.quantity - transferred_qty + returned_qty
+                         - func.coalesce(internal_out.c.quantity, 0) + func.coalesce(internal_in.c.quantity, 0))
+    remaining_qty = func.greatest(0, raw_remaining_qty)
     normal_available_qty = func.greatest(0, remaining_qty - allocated_qty - warehouse_held_qty)
     # SFDA and Stock Issue are independent usability gates only. Physical On Hand
     # remains visible and unchanged. Keep the SFDA gate explicit, then layer the
     # exact-lot issue restriction on top of that canonical result.
     sfda_available_qty = case((InventoryReceipt.sfda_status == SFDA_CLEARED, normal_available_qty), else_=0)
-    available_qty = case((InventoryReceipt.stock_issue_status != STOCK_ISSUE_ACTIVE, sfda_available_qty), else_=0)
+    available_qty = case((Location.location_kind == "WAREHOUSE_HOLDING", 0),
+                         (InventoryReceipt.stock_issue_status != STOCK_ISSUE_ACTIVE, sfda_available_qty), else_=0)
     return (
         select(
             InventoryReceiptLocation.id.label("allocation_id"),
@@ -164,6 +177,7 @@ def inventory_location_balance_subquery(name: str = "inventory_location_balance"
             transferred_qty.label("transferred_out_qty"),
             returned_qty.label("returned_qty"),
             remaining_qty.label("remaining_qty"),
+            raw_remaining_qty.label("raw_remaining_qty"),
             booking_allocated_qty.label("booking_allocated_qty"),
             on_hold_qty.label("on_hold_qty"),
             warehouse_held_qty.label("warehouse_held_qty"),
@@ -172,6 +186,9 @@ def inventory_location_balance_subquery(name: str = "inventory_location_balance"
         )
         .select_from(InventoryReceiptLocation)
         .join(InventoryReceipt, InventoryReceipt.id == InventoryReceiptLocation.receipt_id)
+        .join(Location, Location.id == InventoryReceiptLocation.location_id)
+        .outerjoin(internal_out, internal_out.c.allocation_id == InventoryReceiptLocation.id)
+        .outerjoin(internal_in, internal_in.c.allocation_id == InventoryReceiptLocation.id)
         .outerjoin(transferred, transferred.c.allocation_id == InventoryReceiptLocation.id)
         .outerjoin(returned, returned.c.allocation_id == InventoryReceiptLocation.id)
         .outerjoin(allocated, allocated.c.allocation_id == InventoryReceiptLocation.id)

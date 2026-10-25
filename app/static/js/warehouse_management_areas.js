@@ -3,7 +3,7 @@
   'use strict';
   const root=document.getElementById('warehouseMapApp');if(!root)return;
   const byId=id=>document.getElementById(id), dialog=byId('warehouseAreaDialog');if(!dialog)return;
-  const fields={holding:[['reference','Holding'],['held_for','Held For'],['item_code','Item Code'],['nupco','NUPCO'],['item_name','Item'],['batch','Batch'],['location','Physical Location'],['original','Original'],['released','Released'],['transferred','Transferred'],['cancelled','Cancelled'],['remaining','Remaining Held'],['status','Status'],['date','Created'],['remarks','Remarks']],
+  const fields={holding:[['reference','Holding'],['held_for','Held For'],['item_code','Item Code'],['nupco','NUPCO'],['item_name','Item'],['batch','Batch'],['location','Current Location'],['original','Original'],['released','Released'],['transferred','Transferred'],['cancelled','Cancelled'],['remaining','Remaining Held'],['status','Status'],['date','Created'],['remarks','Remarks']],
     damage:[['reference','Damage Ref'],['item_code','Item Code'],['nupco','NUPCO'],['item_name','Item'],['batch','Receipt Batch(es)'],['quantity','Recorded Damage Qty'],['reason','Reason'],['receipt','Receipt'],['date','Date'],['recorded_by','Recorded By'],['location','Damage Location']]};
   fields.aisle=[['item_code','Item Code'],['nupco','NUPCO'],['item_name','Item'],['batch','Batch'],['mfg','MFG'],['exp','EXP'],['quantity','Physical On Hand'],['booked','Booked'],['on_hold','Operations On Hold'],['warehouse_held','Warehouse Held'],['available','Available']];
   const numeric=new Set(['original','released','transferred','cancelled','remaining','quantity','booked','on_hold','warehouse_held','available']);
@@ -43,7 +43,9 @@
     }else data=await get(url(root.dataset.areasUrl,{kind,page,q:query}));
     if(token!==epoch||!dialog.open)return;renderRows(data);
   }catch(error){if(token===epoch)state(error.message);}}
-  function showArea(next){byId('warehouseAisleOpenStock').hidden=true;if(!allowed(next)){byId('warehouseAreasNotice').textContent='You need permission for this area’s underlying module.';return;}kind=next;dialog.dataset.view=next;page=1;query='';byId('warehouseAreaSearch').value='';byId('warehouseAreaTitle').textContent=next==='holding'?'Holding Area — Active Reservations':'Damage Area — Recorded History';byId('warehouseAreaSearchForm').hidden=false;byId('warehouseAreaFooter').hidden=false;byId('warehouseAreaHead').replaceChildren();byId('warehouseAreaScope').textContent='';open();selectVisual(next);load();}
+  const aisleStockButton=byId('warehouseAisleOpenStock');
+  const aisleStockParent=aisleStockButton.parentElement;
+  function showArea(next){aisleStockButton.remove();if(!allowed(next)){byId('warehouseAreasNotice').textContent='You need permission for this area’s underlying module.';return;}kind=next;dialog.dataset.view=next;page=1;query='';byId('warehouseAreaSearch').value='';byId('warehouseAreaTitle').textContent=next==='holding'?'Holding Area — Held Stock':'Damage Area — Recorded History';byId('warehouseAreaSearchForm').hidden=false;byId('warehouseAreaFooter').hidden=false;byId('warehouseAreaHead').replaceChildren();byId('warehouseAreaScope').textContent='';open();selectVisual(next);load();}
   root.querySelectorAll('[data-management-area]').forEach(button=>button.addEventListener('click',()=>showArea(button.dataset.managementArea)));
   byId('warehouseAreaSearchForm').addEventListener('submit',e=>{e.preventDefault();query=byId('warehouseAreaSearch').value.trim();page=1;load();});
   byId('warehouseAreaClear').addEventListener('click',()=>{byId('warehouseAreaSearch').value='';query='';page=1;load();});
@@ -52,14 +54,14 @@
     epoch++;kind='aisle';aisleLocationId=Number(row.location_id)||null;
     aisleLabel=row.label||'Named Aisle';dialog.dataset.view='aisle';page=1;query='';
     byId('warehouseAreaSearch').value='';byId('warehouseAreaTitle').textContent=aisleLabel;
-    byId('warehouseAisleOpenStock').hidden=!(aisleLocationId&&row.location_active===true&&root.dataset.canRelocate==='1');
+    if(aisleLocationId&&row.location_active===true&&root.dataset.canRelocate==='1'){aisleStockParent.prepend(aisleStockButton);aisleStockButton.hidden=false;}else aisleStockButton.remove();
     byId('warehouseAreaSearchForm').hidden=false;byId('warehouseAreaFooter').hidden=false;
     byId('warehouseAreaHead').replaceChildren();byId('warehouseAreaBody').replaceChildren();
     const approved=row.storage_eligible===true;
     byId('warehouseAreaScope').textContent=`${root.dataset.mapScope} · ${row.settings?.category||'NORMAL'} · ${approved?'Approved storage aisle':'Access only; stock allocation disabled'} · ${row.width} × ${row.depth} m`;
     open();selectVisual(row.key);load();
   }
-  byId('warehouseAisleOpenStock').addEventListener('click',()=>{
+  aisleStockButton.addEventListener('click',()=>{
     if(kind!=='aisle'||!aisleLocationId)return;
     const id=aisleLocationId;close();
     root.dispatchEvent(new CustomEvent('apex:warehouse-aisle-focus-stock',{detail:{location_id:id}}));

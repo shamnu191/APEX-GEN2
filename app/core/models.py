@@ -27,6 +27,10 @@ class User(db.Model):
     must_change_password: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     auth_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     navigation_mode: Mapped[str] = mapped_column(String(24), nullable=False, default="SIDEBAR", server_default="SIDEBAR")
+    # Login identity and module permissions are unchanged by optional Sales access.
+    staff_access: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    sidebar_collapsed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    sidebar_preference_version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     sidebar_structure_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="MAIN_ONLY", server_default="MAIN_ONLY")
     appearance_theme: Mapped[str] = mapped_column(String(12), nullable=False, default="LIGHT", server_default="LIGHT")
     quick_module_limit: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=5, server_default="5")
@@ -82,6 +86,7 @@ class SalesProfile(db.Model):
     display_name: Mapped[str] = mapped_column(String(200), nullable=False)
     sales_role: Mapped[str] = mapped_column(String(16), nullable=False)
     supervisor_user_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)

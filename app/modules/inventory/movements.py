@@ -56,7 +56,8 @@ def movement_type_label(activity: StockActivity) -> str:
     if key == "REMOVED":
         return "STOCK REMOVAL"
     if key == "RELOCATION":
-        return "RELOCATION"
+        return {"CREATE": "WAREHOUSE HOLDING", "RECONCILE": "HOLDING RECONCILIATION",
+                "RELEASE": "WAREHOUSE HOLDING RELEASE", "CANCEL": "WAREHOUSE HOLDING CANCELLATION"}.get(metadata.get("holding_action"), "RELOCATION")
     if key == "UPDATED":
         return "CORRECTION"
     return key.replace("_", " ")

@@ -364,7 +364,7 @@ def _stock_activity(
     source_reference = ""
     for reference_key in (
         "return_ref", "transfer_ref", "direct_receipt_ref", "inbound_receipt_ref",
-        "warehouse_receipt_ref", "damage_report_ref", "removal_ref",
+        "warehouse_receipt_ref", "damage_report_ref", "removal_ref", "holding_ref",
     ):
         source_reference = str(safe_metadata.get(reference_key) or "").strip()
         if source_reference:
@@ -688,6 +688,8 @@ def relocate_inventory_location(
             raise InventoryValidationError("Destination location is no longer active.")
         if not source_location.is_active:
             raise InventoryValidationError("The source location is no longer active. Refresh and try again.")
+        if source_location.location_kind == "WAREHOUSE_HOLDING":
+            raise InventoryValidationError("Use the Holding Release/Transfer workflow to move protected Holding Area stock.")
         if destination_location.location_kind == LOCATION_KIND_AISLE:
             from app.modules.warehouse_map.aisle_locations import require_eligible_aisle
             require_eligible_aisle(destination_location, InventoryValidationError)
@@ -750,6 +752,7 @@ def relocate_inventory_location(
         source_label = source_location.display_name
         destination_label = destination_location.display_name
 
+        internal_activity = None
         target_allocation = source_allocation
         full_position_move = moved_qty == source_on_hand and destination_same_receipt is None
         if full_position_move:
@@ -773,11 +776,6 @@ def relocate_inventory_location(
                 db.session.add(destination_same_receipt)
                 db.session.flush()
             target_allocation = destination_same_receipt
-            if int(source_allocation.quantity) < moved_qty:
-                raise InventoryValidationError(
-                    "This historical stock position cannot be merged safely because returned stock exceeds its original allocation. "
-                    "Select another location or reconcile the historic Transfer Return lineage first."
-                )
             try:
                 move_active_position_reservations(
                     source=source_allocation, destination=destination_same_receipt,
@@ -785,8 +783,19 @@ def relocate_inventory_location(
                 )
             except PositionReservationError as exc:
                 raise InventoryValidationError(str(exc)) from exc
-            source_allocation.quantity = int(source_allocation.quantity) - moved_qty
-            destination_same_receipt.quantity = int(destination_same_receipt.quantity) + moved_qty
+            if int(source_allocation.quantity) < moved_qty:
+                # A returned/released destination may have zero historical allocation.
+                # Move its actual current stock through the same canonical ledger,
+                # rather than making the immutable receipt allocation negative.
+                from app.modules.inventory.internal_movements import post_internal_movement
+                target_allocation, internal_activity = post_internal_movement(
+                    source=source_allocation, destination=destination_location, quantity=moved_qty,
+                    actor_id=actor_id, reason=normalized_reason,
+                    metadata={"movement_type": "RELOCATION", "relocation_request_id": retry_id,
+                              "relocation_fingerprint": fingerprint})
+            else:
+                source_allocation.quantity = int(source_allocation.quantity) - moved_qty
+                destination_same_receipt.quantity = int(destination_same_receipt.quantity) + moved_qty
             source_allocation.updated_at = now
             destination_same_receipt.updated_at = now
         receipt.updated_by = actor_id
@@ -815,7 +824,7 @@ def relocate_inventory_location(
             if sum(int(getattr(row, key) or 0) for key in ("booking_allocated_qty", "on_hold_qty", "warehouse_held_qty")) > int(row.remaining_qty or 0):
                 raise InventoryValidationError("Relocation safety check failed for reservation lineage. No changes were saved.")
 
-        activity = record_stock_activity(
+        activity = internal_activity or record_stock_activity(
             receipt=receipt,
             activity_type="RELOCATION",
             reason=normalized_reason,
@@ -1936,7 +1945,7 @@ def _lock_inventory_lot(
     # Relocation opts into refreshing already-loaded ORM objects under the lock.
     # Other existing callers retain their original behavior.
     receipt = db.session.execute(
-        select(InventoryReceipt).where(InventoryReceipt.id == int(receipt_id)).with_for_update()
+        select(InventoryReceipt).where(InventoryReceipt.id == int(receipt_id)).with_for_update(key_share=True)
         .execution_options(populate_existing=refresh_existing)
     ).scalar_one_or_none()
     if receipt is None:
@@ -1945,7 +1954,7 @@ def _lock_inventory_lot(
         select(InventoryReceiptLocation)
         .where(InventoryReceiptLocation.receipt_id == receipt.id)
         .order_by(InventoryReceiptLocation.id)
-        .with_for_update()
+        .with_for_update(key_share=True)
         .execution_options(populate_existing=refresh_existing)
     ).scalars())
     return receipt, allocations

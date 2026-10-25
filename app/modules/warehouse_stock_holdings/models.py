@@ -1,4 +1,4 @@
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Identity, Index, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Identity, Index, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import mapped_column, relationship
 
 from app.core.timezone import utcnow
@@ -58,11 +58,16 @@ class WarehouseStockHoldingLine(db.Model):
 
 
 class WarehouseStockHoldingPosition(db.Model):
-    """Remaining reservation links; split/relabel together with physical allocation."""
+    """Exact Holding ownership and immutable source-return lineage."""
     __tablename__ = "warehouse_stock_holding_positions"
     __table_args__ = (
         CheckConstraint("allocated_qty >= 0", name="ck_whhp_qty"),
-        UniqueConstraint("holding_line_id", "inventory_allocation_id", name="uq_whhp_line_position"),
+        Index("uq_whhp_legacy_line_position", "holding_line_id", "inventory_allocation_id", unique=True,
+              postgresql_where=text("physical_moved_at IS NULL")),
+        Index("uq_whhp_physical_line_source", "holding_line_id", "inventory_allocation_id", "return_location_id", unique=True,
+              postgresql_where=text("physical_moved_at IS NOT NULL")),
+        Index("ix_whhp_physical_pending", "holding_line_id", "id",
+              postgresql_where=text("physical_moved_at IS NULL AND allocated_qty > 0")),
         Index("ix_whhp_allocation", "inventory_allocation_id", "holding_line_id"),
     )
     id = mapped_column(BigInteger, Identity(), primary_key=True)
@@ -71,8 +76,12 @@ class WarehouseStockHoldingPosition(db.Model):
     inventory_allocation_id = mapped_column(BigInteger, ForeignKey("inventory_receipt_locations.id", ondelete="RESTRICT"), nullable=False)
     location_id = mapped_column(BigInteger, ForeignKey("locations.id", ondelete="RESTRICT"), nullable=False)
     allocated_qty = mapped_column(BigInteger, nullable=False)
+    physical_moved_at = mapped_column(DateTime(timezone=True))
+    movement_activity_id = mapped_column(BigInteger, ForeignKey("stock_activities.id", ondelete="RESTRICT"))
+    # A position can have relocated before reconciliation; retain its exact return source.
+    return_location_id = mapped_column(BigInteger, ForeignKey("locations.id", ondelete="RESTRICT"))
     line = relationship("WarehouseStockHoldingLine", back_populates="positions")
-    location = relationship("Location")
+    location = relationship("Location", foreign_keys=[location_id])
 
 
 class WarehouseStockHoldingTransfer(db.Model):
@@ -115,7 +124,7 @@ class WarehouseHoldingAction(db.Model):
 
 
 class WarehouseHoldingActionLine(db.Model):
-    """Reservation consumption audit, not an Inventory receipt/movement."""
+    """Ownership consumption audit with canonical physical movement linkage."""
     __tablename__ = "warehouse_holding_action_lines"
     __table_args__ = (
         CheckConstraint("quantity > 0 AND held_before_qty >= quantity AND held_after_qty = held_before_qty - quantity", name="ck_whhal_balance"),
@@ -132,3 +141,6 @@ class WarehouseHoldingActionLine(db.Model):
     quantity = mapped_column(BigInteger, nullable=False)
     held_before_qty = mapped_column(BigInteger, nullable=False)
     held_after_qty = mapped_column(BigInteger, nullable=False)
+    movement_activity_id = mapped_column(BigInteger, ForeignKey("stock_activities.id", ondelete="RESTRICT"))
+    destination_allocation_id = mapped_column(BigInteger, ForeignKey("inventory_receipt_locations.id", ondelete="RESTRICT"))
+    destination_location_id = mapped_column(BigInteger, ForeignKey("locations.id", ondelete="RESTRICT"))

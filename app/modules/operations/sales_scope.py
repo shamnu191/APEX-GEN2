@@ -24,7 +24,7 @@ class SalesScope:
 
     @property
     def restricted(self) -> bool:
-        return self.account_type == "SALES"
+        return self.account_type in {"SALES", "SALES_DISABLED"}
 
 
 def sales_profile_for_user(user) -> SalesProfile | None:
@@ -35,7 +35,7 @@ def sales_profile_for_user(user) -> SalesProfile | None:
         return getattr(g, cache_name)
     profile = db.session.execute(
         select(SalesProfile).options(selectinload(SalesProfile.supervisor_user)).where(
-            SalesProfile.user_id == int(user.id), SalesProfile.active.is_(True)
+            SalesProfile.user_id == int(user.id), SalesProfile.active.is_(True), SalesProfile.enabled.is_(True)
         ).limit(1)
     ).scalar_one_or_none()
     if has_request_context():
@@ -46,6 +46,9 @@ def sales_profile_for_user(user) -> SalesProfile | None:
 def scope_for_user(user) -> SalesScope:
     profile = sales_profile_for_user(user)
     if profile is None:
+        historical = getattr(user, "sales_profile", None)
+        if historical is not None:
+            return SalesScope("SALES_DISABLED", None, int(user.id), ())
         return SalesScope("STAFF")
     if profile.sales_role == "SALESMAN":
         return SalesScope("SALES", "SALESMAN", int(user.id), ())
@@ -62,6 +65,8 @@ def operations_line_scope_predicate(user):
     scope = scope_for_user(user)
     if not scope.restricted:
         return None
+    if scope.account_type == "SALES_DISABLED":
+        return false()
     if scope.sales_role == "SALESMAN":
         return OperationsOrderLine.salesman_user_id == scope.user_id
     report_clause = OperationsOrderLine.salesman_user_id.in_(assignment_ids_for_scope(scope))
@@ -89,7 +94,7 @@ def require_operations_line_access(user, line: OperationsOrderLine) -> None:
 def active_sales_profiles(*, role: str | None = None):
     stmt = select(SalesProfile).join(User, User.id == SalesProfile.user_id).options(
         selectinload(SalesProfile.user), selectinload(SalesProfile.supervisor_user)
-    ).where(SalesProfile.active.is_(True), User.is_active.is_(True), User.access_status == "ACTIVE")
+    ).where(SalesProfile.active.is_(True), SalesProfile.enabled.is_(True), User.is_active.is_(True), User.access_status == "ACTIVE")
     if role:
         stmt = stmt.where(SalesProfile.sales_role == role)
     return list(db.session.execute(stmt.order_by(SalesProfile.display_name.asc(), SalesProfile.user_id.asc())).scalars())
@@ -101,7 +106,7 @@ def _active_profiles_by_ids(user_ids, *, lock=False) -> dict[int, SalesProfile]:
     if not ids:
         return {}
     stmt = (select(SalesProfile).join(User, User.id == SalesProfile.user_id)
-            .where(SalesProfile.user_id.in_(ids), SalesProfile.active.is_(True),
+            .where(SalesProfile.user_id.in_(ids), SalesProfile.active.is_(True), SalesProfile.enabled.is_(True),
                    User.is_active.is_(True), User.access_status == "ACTIVE")
             .order_by(SalesProfile.user_id))
     if lock:
@@ -135,14 +140,14 @@ def assignment_candidates_statement(user, *, field: str, search: str = "", super
     scope = scope_for_user(user)
     stmt = (select(SalesProfile).join(User, User.id == SalesProfile.user_id)
             .options(selectinload(SalesProfile.user))
-            .where(SalesProfile.active.is_(True), User.is_active.is_(True), User.access_status == "ACTIVE",
+            .where(SalesProfile.active.is_(True), SalesProfile.enabled.is_(True), User.is_active.is_(True), User.access_status == "ACTIVE",
                    SalesProfile.sales_role.in_(("SUPERVISOR",) if field == "supervisor" else MEDREP_ROLES)))
     if field == "medrep":
         parent = aliased(SalesProfile, name="assignment_parent")
         parent_user = aliased(User, name="assignment_parent_user")
         valid_parent = exists(select(parent.id).join(parent_user, parent_user.id == parent.user_id).where(
             parent.user_id == SalesProfile.supervisor_user_id, parent.sales_role == "SUPERVISOR",
-            parent.active.is_(True), parent_user.is_active.is_(True), parent_user.access_status == "ACTIVE",
+            parent.active.is_(True), parent.enabled.is_(True), parent_user.is_active.is_(True), parent_user.access_status == "ACTIVE",
             parent.user_id != SalesProfile.user_id,
         ))
         stmt = stmt.where(or_(SalesProfile.sales_role == "SUPERVISOR", valid_parent))
@@ -226,7 +231,7 @@ def sales_transfer_targets_statement(user, line: OperationsOrderLine, *, search:
         .options(selectinload(SalesProfile.user), selectinload(SalesProfile.supervisor_user))
         .where(
             SalesProfile.sales_role.in_(MEDREP_ROLES),
-            SalesProfile.active.is_(True),
+            SalesProfile.active.is_(True), SalesProfile.enabled.is_(True),
             User.is_active.is_(True),
             User.access_status == "ACTIVE",
         )
@@ -285,7 +290,7 @@ def transferable_operations_line_ids_for_user(user, lines) -> frozenset[int]:
     # destination exists for every visible source line on this bounded page.
     target_ids = {int(value) for value in db.session.execute(
         select(SalesProfile.user_id).join(User, User.id == SalesProfile.user_id).where(
-            SalesProfile.sales_role.in_(MEDREP_ROLES), SalesProfile.active.is_(True),
+            SalesProfile.sales_role.in_(MEDREP_ROLES), SalesProfile.active.is_(True), SalesProfile.enabled.is_(True),
             User.is_active.is_(True), User.access_status == "ACTIVE",
         ).order_by(SalesProfile.user_id).limit(2)
     ).scalars()}

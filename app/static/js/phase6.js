@@ -1495,6 +1495,23 @@
     const locationLookupUrl = form.dataset.locationLookupUrl;
     const authorizeUrl = form.dataset.authorizeUrl;
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
+    const requestIdInput = document.getElementById('transferReturnRequestId');
+    const requestStorageKey = form.dataset.requestStorageKey;
+    try {
+      const pending = JSON.parse(sessionStorage.getItem(requestStorageKey) || 'null');
+      if(pending?.id){
+        requestIdInput.value=pending.id;
+        if(pending.payload)payloadInput.value=pending.payload;
+        if(pending.reason)reasonInput.value=pending.reason;
+        fetch(`${form.dataset.requestStatusUrl}?${new URLSearchParams({request_id:pending.id})}`, {credentials:'same-origin'})
+          .then(r=>r.json()).then(data=>{if(data.ok && data.confirmed){
+            sessionStorage.removeItem(requestStorageKey);
+            sessionStorage.setItem('erpTransferOutSuccess', `${data.return_ref} was already confirmed. No duplicate Return was created.`);
+            window.location.assign(data.redirect_url);
+          }}).catch(()=>{});
+      }
+    }catch(error){submit.disabled=true;formMessage.hidden=false;formMessage.textContent='Return request recovery is unavailable. Resolve the saved request with Admin before repeating it.';return;}
+
 
     let baseGroups = [];
     try { baseGroups = JSON.parse(groupsNode?.textContent || '[]'); } catch (_) { baseGroups = []; }
@@ -1946,6 +1963,9 @@
       message(formMessage, '');
       syncPayload();
       try {
+        // Persist identity before dispatch. Never store the current password.
+        sessionStorage.setItem(requestStorageKey, JSON.stringify({id:requestIdInput.value,
+          payload:payloadInput.value, reason:reasonInput.value}));
         const body = new FormData(form);
         const response = await fetch(form.action, {
           method: 'POST',
@@ -1964,6 +1984,7 @@
           error.field = payload.field || '';
           throw error;
         }
+        sessionStorage.removeItem(requestStorageKey);
         sessionStorage.setItem('erpTransferOutSuccess', payload.message || `${payload.return_ref || 'Transfer Return'} confirmed successfully.`);
         window.location.assign(payload.redirect_url || form.action);
       } catch (exc) {

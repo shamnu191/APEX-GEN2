@@ -63,7 +63,7 @@ from app.modules.home.models import UserDashboardLayout, UserDashboardWidget  # 
 def create_app(config_class=Config):
     app = Flask(__name__)
     app.config.from_object(config_class)
-    # Trust one DigitalOcean App Platform reverse proxy hop for HTTPS / host.
+    # Honor HTTPS / host headers from the single DigitalOcean ingress proxy.
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_port=1)
 
     db.init_app(app)
@@ -167,6 +167,25 @@ def create_app(config_class=Config):
         rules = endpoint_policy(endpoint, request.method)
         if rules is not None and rules and not has_any_permission(current_user, rules):
             abort(403)
+        return None
+
+    @app.before_request
+    def persist_inflight_sidebar_preference():
+        if request.method != "GET" or request.endpoint == "static" or not current_user.is_authenticated:
+            return None
+        cookie = request.cookies.get(f"apex_sidebar_{current_user.id}")
+        if not cookie:
+            return None
+        from app.core.sidebar_preferences import parse_sidebar_preference, save_sidebar_preference
+        try:
+            version, collapsed = parse_sidebar_preference(cookie)
+            if version > int(current_user.sidebar_preference_version or 0):
+                save_sidebar_preference(current_user._get_current_object(), version, collapsed)
+        except ValueError:
+            pass  # Invalid UI-only cookies cannot change business state.
+        except Exception:
+            db.session.rollback()
+            app.logger.warning("Sidebar preference persistence failed for user_id=%s", current_user.id)
         return None
 
     @app.get("/")
@@ -368,6 +387,8 @@ def create_app(config_class=Config):
         }
 
     register_cli(app)
+    from app.modules.warehouse_stock_holdings.reconciliation import register_reconciliation_cli
+    register_reconciliation_cli(app)
     return app
 
 

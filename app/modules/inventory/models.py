@@ -196,7 +196,10 @@ class InventoryReceipt(db.Model):
     def available_qty(self) -> int:
         if self.stock_removed or self.sfda_status != SFDA_CLEARED or self.stock_issue_status == STOCK_ISSUE_ACTIVE:
             return 0
-        return sum(allocation.available_qty for allocation in self.allocations)
+        from sqlalchemy import select
+        from app.modules.inventory.balances import inventory_receipt_balance_subquery
+        balances = inventory_receipt_balance_subquery("receipt_property_available")
+        return int(db.session.scalar(select(balances.c.available_qty).where(balances.c.receipt_id == self.id)) or 0)
 
     @property
     def transferred_out_qty(self) -> int:
@@ -256,9 +259,12 @@ class InventoryReceiptLocation(db.Model):
 
     @property
     def available_qty(self) -> int:
-        if self.receipt.sfda_status != SFDA_CLEARED or self.receipt.stock_issue_status == STOCK_ISSUE_ACTIVE:
+        if self.receipt.stock_removed:
             return 0
-        return max(0, int(self.quantity) - self.transferred_out_qty + self.returned_qty)
+        from sqlalchemy import select
+        from app.modules.inventory.balances import inventory_location_balance_subquery
+        balances = inventory_location_balance_subquery("legacy_single_position_available")
+        return int(db.session.scalar(select(balances.c.available_qty).where(balances.c.allocation_id == self.id)) or 0)
 
 
 class InventoryStockRemoval(db.Model):
@@ -298,6 +304,9 @@ class StockActivity(db.Model):
         CheckConstraint("quantity_in IS NULL OR quantity_in > 0", name="ck_stock_activities_qty_in_positive"),
         CheckConstraint("quantity_out IS NULL OR quantity_out > 0", name="ck_stock_activities_qty_out_positive"),
         CheckConstraint("NOT (quantity_in IS NOT NULL AND quantity_out IS NOT NULL)", name="ck_stock_activities_one_direction"),
+        CheckConstraint("(internal_quantity IS NULL AND from_inventory_allocation_id IS NULL AND to_inventory_allocation_id IS NULL) OR (internal_quantity IS NOT NULL AND internal_quantity > 0 AND from_inventory_allocation_id IS NOT NULL AND to_inventory_allocation_id IS NOT NULL AND from_inventory_allocation_id <> to_inventory_allocation_id AND from_location_id IS NOT NULL AND to_location_id IS NOT NULL AND quantity_in IS NULL AND quantity_out IS NULL)", name="ck_stock_internal_movement_shape"),
+        Index("ix_stock_internal_from", "from_inventory_allocation_id"),
+        Index("ix_stock_internal_to", "to_inventory_allocation_id"),
         Index("ix_stock_activities_created_id", "created_at", "id"),
         Index("ix_stock_activities_receipt_id", "inventory_receipt_id"),
         Index("ix_stock_activities_type_created", "activity_type", "created_at"),
@@ -330,6 +339,9 @@ class StockActivity(db.Model):
     warehouse_receipt_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("warehouse_receipts.id", ondelete="SET NULL"), nullable=True, index=True)
     from_location_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("locations.id", ondelete="SET NULL"), nullable=True)
     to_location_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("locations.id", ondelete="SET NULL"), nullable=True)
+    from_inventory_allocation_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("inventory_receipt_locations.id", ondelete="RESTRICT"), nullable=True)
+    to_inventory_allocation_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("inventory_receipt_locations.id", ondelete="RESTRICT"), nullable=True)
+    internal_quantity: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     quantity_in: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     quantity_out: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     transfer_out_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("transfer_outs.id", ondelete="SET NULL"), nullable=True)

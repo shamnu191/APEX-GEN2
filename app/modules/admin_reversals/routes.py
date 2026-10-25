@@ -63,7 +63,7 @@ def _public_links(data):
 
 def _schema_error():
     db.session.rollback()
-    return jsonify(ok=False,message='Action History & Revert requires the additive 20261025_0096 schema. No database changes were attempted. Validate the migration on an isolated restored PostgreSQL database.'),503
+    return jsonify(ok=False,message='Action History & Revert requires the additive 20261024_0095 schema. No database changes were attempted. Validate the migration on an isolated restored PostgreSQL database.'),503
 
 
 @bp.get('/')
@@ -79,7 +79,7 @@ def history():
         return render_template('admin_reversals/unavailable.html',message=str(exc)),400
     except ProgrammingError:
         db.session.rollback()
-        return render_template('admin_reversals/unavailable.html',message='Action History & Revert schema is not available. Validate and apply revision 20261025_0096 only through the normal backed-up migration procedure. No schema changes were attempted here.'),503
+        return render_template('admin_reversals/unavailable.html',message='Action History & Revert schema is not available. Validate and apply revision 20261024_0095 only through the normal backed-up migration procedure. No schema changes were attempted here.'),503
 
 
 @bp.get('/<int:event_id>')

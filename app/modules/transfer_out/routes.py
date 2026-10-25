@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from uuid import uuid4
 from collections import OrderedDict
 
 from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, send_file, url_for
@@ -31,7 +32,7 @@ from app.modules.transfer_out.queries import (
 )
 from app.modules.suppliers.models import Supplier
 from app.modules.item_types.models import ItemType
-from app.modules.transfer_out.models import TransferOut
+from app.modules.transfer_out.models import TransferOut, TransferOutReturn
 from app.modules.locations.display import format_location_display, location_display_name
 from app.modules.transfer_out.pdf import build_transfer_out_pdf, transfer_out_pdf_filename
 from app.modules.transfer_out.services import (
@@ -851,6 +852,17 @@ def authorize_transfer_return(transfer_id: int):
     return jsonify({"ok": True})
 
 
+@bp.get("/<int:transfer_id>/return-request-status")
+@login_required
+@transfer_out_edit_required
+def return_request_status(transfer_id):
+    token = str(request.args.get("request_id", ""))[:36]
+    result = db.session.scalar(select(TransferOutReturn).where(TransferOutReturn.transfer_out_id == transfer_id,
+        TransferOutReturn.created_by == current_user.id, TransferOutReturn.idempotency_key == token))
+    return jsonify(ok=True, confirmed=result is not None, return_ref=result.return_ref if result else None,
+        redirect_url=url_for("transfer_out.list_transfers", open_transfer=transfer_id))
+
+
 @bp.route("/<int:transfer_id>/return", methods=["GET", "POST"])
 @login_required
 @transfer_out_edit_required
@@ -859,7 +871,7 @@ def return_transfer(transfer_id: int):
     if transfer is None:
         abort(404)
     return_groups = _return_groups_payload(transfer)
-    if not any(int(group["returnable_qty"]) > 0 for group in return_groups):
+    if request.method == "GET" and not any(int(group["returnable_qty"]) > 0 for group in return_groups):
         message = f"{transfer.transfer_ref} is fully returned; no further quantity is returnable."
         if _json_requested():
             return jsonify({"ok": False, "message": message}), 409
@@ -878,6 +890,7 @@ def return_transfer(transfer_id: int):
                 actor_id=current_user.id,
                 reason=reason,
                 groups=groups,
+                idempotency_key=request.form.get("idempotency_key"),
             )
             success_message = f"{return_txn.return_ref} confirmed successfully. {return_txn.total_quantity:,} units returned to Inventory."
             redirect_url = url_for("transfer_out.list_transfers", open_transfer=transfer.id)
@@ -909,6 +922,7 @@ def return_transfer(transfer_id: int):
         return_groups=return_groups,
         initial_return_payload=submitted_payload,
         initial_reason=reason,
+        initial_return_request_id=request.form.get("idempotency_key") or str(uuid4()),
     )
 
 

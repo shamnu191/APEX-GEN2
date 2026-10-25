@@ -4,7 +4,7 @@
       <img class="apex-sidebar-mark" src="{{ url_for('static', filename='brand/apex-mark.svg') }}" alt="APEX">
       <div class="brand-copy"><strong>APEX</strong><span>Gen2</span></div>
     </a>
-    <button class="icon-button sidebar-toggle" id="sidebarToggle" type="button" aria-label="Collapse sidebar" aria-expanded="true" title="Collapse sidebar">‹</button>
+    <button class="icon-button sidebar-toggle" id="sidebarToggle" type="button" aria-label="{{ 'Expand sidebar' if current_user.sidebar_collapsed else 'Collapse sidebar' }}" aria-expanded="{{ 'false' if current_user.sidebar_collapsed else 'true' }}" title="{{ 'Expand sidebar' if current_user.sidebar_collapsed else 'Collapse sidebar' }}">{{ '›' if current_user.sidebar_collapsed else '‹' }}</button>
   </div>
   <nav class="nav-list" aria-label="Primary navigation">
     <a class="nav-item nav-main{% if request.endpoint == 'home.dashboard' %} active{% endif %}" href="{{ url_for('home.dashboard') }}" title="Home" data-tooltip="Home"><span class="nav-icon">{{ nav_icon('home') }}</span><span class="nav-label">Home</span></a>
