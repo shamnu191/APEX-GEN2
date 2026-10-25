@@ -221,28 +221,31 @@
   const statusBadge=document.getElementById('modalLocationStatusBadge'),editReasonSection=document.getElementById('locationEditReasonSection'),editReason=document.getElementById('modalLocationEditReason');
   const dangerZone=document.getElementById('locationDangerZone'),removeButton=document.getElementById('removeLocationButton'),removalConfirm=document.getElementById('locationRemovalConfirm'),removalReason=document.getElementById('locationRemovalReason'),removalPassword=document.getElementById('locationRemovalPassword'),confirmRemove=document.getElementById('confirmRemoveLocation'),cancelRemove=document.getElementById('cancelRemoveLocation');
   const warehouseSelect=document.getElementById('modalWarehouseId'),rackInput=document.getElementById('modalRack'),levelInput=document.getElementById('modalLevel'),rackWrap=document.getElementById('modalRackWrap'),levelWrap=document.getElementById('modalLevelWrap');
+  const storageUse=document.getElementById('modalLocationStorageUse'),locationName=document.getElementById('modalLocationName'),nameWrap=document.getElementById('modalLocationNameWrap'),aisleHelp=document.getElementById('modalAisleStorageHelp');
+  const isAisle=()=>original?.location_kind==='AISLE';
   const csrfToken=document.querySelector('meta[name="csrf-token"]')?.content||'';
   let original=null,warehouses=[],updateUrl=null,removeUrl=null,locationDirty=false;
   const clearError=()=>{if(errorBox){errorBox.hidden=true;errorBox.textContent='';}};
   const showError=m=>{if(errorBox){errorBox.textContent=m||'Unable to complete this action.';errorBox.hidden=false;}};
   const setStatus=active=>{if(statusBadge){statusBadge.textContent=active?'Active':'Inactive';statusBadge.classList.toggle('active',active);statusBadge.classList.toggle('inactive',!active);}if(activeInput)activeInput.checked=Boolean(active);};
   const selectedWarehouse=()=>warehouses.find(row=>String(row.id)===String(warehouseSelect?.value));
-  function syncWarehouseRules(){const wh=selectedWarehouse();const rackBased=wh?Boolean(wh.is_rack_based):Boolean(original?.warehouse_rack_based);if(rackWrap)rackWrap.hidden=!rackBased;if(levelWrap)levelWrap.hidden=!rackBased;if(rackInput){rackInput.required=rackBased;if(!rackBased)rackInput.value='';}if(levelInput){levelInput.required=rackBased;if(!rackBased)levelInput.value='';}}
-  function fill(location){document.getElementById('modalLocationRef').textContent=location.location_ref||'—';if(warehouseSelect)warehouseSelect.value=location.warehouse_id?String(location.warehouse_id):'';rackInput.value=location.rack||'';levelInput.value=location.level||'';document.getElementById('modalLocationCreated').textContent=location.created_at||'—';document.getElementById('modalLocationUpdated').textContent=location.updated_at||'—';setStatus(Boolean(location.is_active));syncWarehouseRules();if(dangerZone)dangerZone.hidden=!(location.can_remove&&location.is_active);}
+  function syncWarehouseRules(){const wh=selectedWarehouse();const rackBased=!isAisle()&&(wh?Boolean(wh.is_rack_based):Boolean(original?.warehouse_rack_based));if(rackWrap)rackWrap.hidden=!rackBased;if(levelWrap)levelWrap.hidden=!rackBased;if(rackInput){rackInput.required=rackBased;if(!rackBased)rackInput.value='';}if(levelInput){levelInput.required=rackBased;if(!rackBased)levelInput.value='';}}
+  function fill(location){if(locationName)locationName.value=location.aisle_name||location.display_location||'';if(nameWrap)nameWrap.hidden=location.location_kind!=='AISLE';if(aisleHelp)aisleHelp.hidden=location.location_kind!=='AISLE';document.getElementById('modalLocationType').textContent=location.location_type_label||'—';if(storageUse){storageUse.value=location.storage_use||'ACCESS_ONLY';const option=storageUse.querySelector('[value=STORAGE_ALLOWED]');if(option)option.disabled=location.location_kind==='AISLE'&&(!location.is_active||String(location.aisle_purpose||'').trim().toUpperCase()==='EMERGENCY_ACCESS');}document.getElementById('modalLocationRef').textContent=location.location_ref||'—';if(warehouseSelect)warehouseSelect.value=location.warehouse_id?String(location.warehouse_id):'';rackInput.value=location.rack||'';levelInput.value=location.level||'';document.getElementById('modalLocationCreated').textContent=location.created_at||'—';document.getElementById('modalLocationUpdated').textContent=location.updated_at||'—';setStatus(Boolean(location.is_active));syncWarehouseRules();if(dangerZone)dangerZone.hidden=!(location.can_remove&&location.is_active);}
   function loadWarehouseOptions(){if(!warehouseSelect)return;warehouseSelect.innerHTML='';warehouses.forEach(wh=>{const o=document.createElement('option');o.value=wh.id;o.textContent=`${wh.code} — ${wh.name}`;warehouseSelect.append(o);});if(original?.warehouse_id&&!warehouses.some(wh=>String(wh.id)===String(original.warehouse_id))){const o=document.createElement('option');o.value=original.warehouse_id;o.textContent=`${original.warehouse_code} — ${original.warehouse_name} (Inactive)`;warehouseSelect.append(o);}}
   function hideRemovalConfirm(){if(removalConfirm)removalConfirm.hidden=true;if(removalReason)removalReason.value='';if(removalPassword)removalPassword.value='';}
-  function setEditMode(enabled){const editing=Boolean(original?.can_edit&&enabled);if(enableEdit)enableEdit.checked=editing;if(warehouseSelect)warehouseSelect.disabled=!editing;[rackInput,levelInput].forEach(input=>{if(input){input.readOnly=!editing;input.classList.toggle('is-editable',editing);}});if(activeControl)activeControl.hidden=!editing;if(editBadge)editBadge.hidden=!editing;if(saveButton)saveButton.hidden=!editing;if(cancelButton)cancelButton.hidden=!editing;if(editReasonSection)editReasonSection.hidden=!editing;if(editReason&&!editing)editReason.value='';if(dangerZone)dangerZone.hidden=editing||!(original?.can_remove&&original?.is_active);if(editing)hideRemovalConfirm();if(form)form.classList.toggle('editing',editing);syncWarehouseRules();}
+  function setEditMode(enabled){const editing=Boolean(original?.can_edit&&enabled);if(enableEdit)enableEdit.checked=editing;if(warehouseSelect)warehouseSelect.disabled=!editing||isAisle();if(storageUse)storageUse.disabled=!(editing&&isAisle());[rackInput,levelInput].forEach(input=>{if(input){input.readOnly=!editing;input.classList.toggle('is-editable',editing);}});if(activeControl)activeControl.hidden=!editing||isAisle();if(editBadge)editBadge.hidden=!editing;if(saveButton)saveButton.hidden=!editing;if(cancelButton)cancelButton.hidden=!editing;if(editReasonSection)editReasonSection.hidden=!editing;if(editReason&&!editing)editReason.value='';if(dangerZone)dangerZone.hidden=editing||!(original?.can_remove&&original?.is_active);if(editing)hideRemovalConfirm();if(form)form.classList.toggle('editing',editing);syncWarehouseRules();}
   function forceClose(){modal.classList.remove('open');modal.setAttribute('aria-hidden','true');document.body.classList.remove('modal-open');if(loading)loading.hidden=true;if(form)form.hidden=true;if(editControls)editControls.hidden=true;if(dangerZone)dangerZone.hidden=true;setEditMode(false);hideRemovalConfirm();clearError();original=null;warehouses=[];updateUrl=null;removeUrl=null;locationDirty=false;}
   async function closeModal(){if(locationDirty&&enableEdit?.checked&&window.erpConfirm){const ok=await window.erpConfirm({title:'Discard Location Changes?',message:'Unsaved Location changes will be discarded.',confirmText:'Discard Changes',cancelText:'Keep Editing',danger:true});if(!ok)return;}forceClose();}
   async function openLocation(button){updateUrl=button.dataset.updateUrl;removeUrl=button.dataset.removeUrl||`/locations/${button.dataset.locationId}/remove`;modal.classList.add('open');modal.setAttribute('aria-hidden','false');document.body.classList.add('modal-open');clearError();hideRemovalConfirm();if(form)form.hidden=true;if(loading)loading.hidden=false;if(editControls)editControls.hidden=true;try{const response=await fetch(button.dataset.detailsUrl,{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});const data=await response.json().catch(()=>({}));if(!response.ok||!data?.ok||!data?.location)throw new Error(data.message||'Unable to load Location details.');original={...data.location};warehouses=data.warehouses||[];loadWarehouseOptions();fill(original);if(editControls)editControls.hidden=!original.can_edit;if(form)form.hidden=false;setEditMode(false);}catch(error){showError(error?.message||'Unable to load Location details.');}finally{if(loading)loading.hidden=true;}}
-  function updateRow(location){const row=document.querySelector(`[data-location-row="${CSS.escape(String(location.id))}"]`);if(!row)return;const map={location_ref:location.location_ref,warehouse:location.warehouse_code,rack:location.rack||'—',level:location.level||'—',display_location:location.display_location,status:location.status};Object.entries(map).forEach(([key,value])=>{const el=row.querySelector(`[data-location-field="${key}"]`);if(el)el.textContent=value||'';});const status=row.querySelector('[data-location-field="status"]');if(status){status.classList.toggle('active',location.is_active);status.classList.toggle('inactive',!location.is_active);}}
-  async function saveLocation(){clearError();if(!original?.can_edit||!enableEdit?.checked)return showError('Enable Edit before saving changes.');if(!form?.reportValidity())return;const payload={warehouse_id:warehouseSelect?.value,rack:rackInput?.value,level:levelInput?.value,is_active:activeInput?activeInput.checked:original.is_active,edit_reason:editReason?.value.trim()||'',edit_enabled:true};if(saveButton){saveButton.disabled=true;saveButton.textContent='Saving…';}try{const response=await fetch(updateUrl,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json','Content-Type':'application/json','X-CSRFToken':csrfToken},body:JSON.stringify(payload)});const data=await response.json().catch(()=>({}));if(!response.ok||!data?.ok||!data?.location)throw new Error(data.message||'Unable to save Location changes.');updateRow(data.location);locationDirty=false;forceClose();window.erpPhase4?.toast?.(data.message||'Location updated successfully.');}catch(error){showError(error?.message||'Unable to save Location changes.');}finally{if(saveButton){saveButton.disabled=false;saveButton.textContent='Save Changes';}}}
+  function updateRow(location){const row=document.querySelector(`[data-location-row="${CSS.escape(String(location.id))}"]`);if(!row)return;const map={location_ref:location.location_ref,warehouse:location.warehouse_code,rack:location.rack||'—',level:location.level||'—',display_location:location.display_location,location_type_label:location.location_type_label,storage_use_label:location.storage_use_label,status:location.status};Object.entries(map).forEach(([key,value])=>{const el=row.querySelector(`[data-location-field="${key}"]`);if(el)el.textContent=value||'';});const status=row.querySelector('[data-location-field="status"]');if(status){status.classList.toggle('active',location.is_active);status.classList.toggle('inactive',!location.is_active);}}
+  async function saveLocation(){clearError();if(!original?.can_edit||!enableEdit?.checked)return showError('Enable Edit before saving changes.');if(!form?.reportValidity())return;const payload={warehouse_id:warehouseSelect?.value,rack:rackInput?.value,level:levelInput?.value,is_active:activeInput?activeInput.checked:original.is_active,edit_reason:editReason?.value.trim()||'',edit_enabled:true};if(isAisle()){payload.storage_use=storageUse?.value;payload.storage_edit_version=original.storage_edit_version;delete payload.warehouse_id;delete payload.rack;delete payload.level;delete payload.is_active;}if(saveButton){saveButton.disabled=true;saveButton.textContent='Saving…';}try{const response=await fetch(updateUrl,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json','Content-Type':'application/json','X-CSRFToken':csrfToken},body:JSON.stringify(payload)});const data=await response.json().catch(()=>({}));if(!response.ok||!data?.ok||!data?.location)throw new Error(data.message||'Unable to save Location changes.');updateRow(data.location);locationDirty=false;forceClose();window.erpPhase4?.toast?.(data.message||'Location updated successfully.');}catch(error){showError(error?.message||'Unable to save Location changes.');}finally{if(saveButton){saveButton.disabled=false;saveButton.textContent='Save Changes';}}}
   function showRemoveConfirm(){clearError();if(!original?.can_remove||!original?.is_active)return showError('This Location cannot be removed.');setEditMode(false);if(removalConfirm)removalConfirm.hidden=false;removalReason?.focus();}
   async function confirmRemoval(){const reason=removalReason?.value.trim()||'',password=removalPassword?.value||'';if(!reason)return showError('Reason for removal is required.');if(!password)return showError('Current Password is required.');if(confirmRemove)confirmRemove.disabled=true;try{const response=await fetch(removeUrl,{method:'POST',credentials:'same-origin',headers:{Accept:'application/json','Content-Type':'application/json','X-CSRFToken':csrfToken},body:JSON.stringify({reason,password})});const data=await response.json().catch(()=>({}));if(!response.ok||!data?.ok)throw new Error(data.message||'Unable to remove Location.');updateRow(data.location);locationDirty=false;forceClose();window.erpPhase4?.toast?.(data.message||'Location removed.');}catch(error){showError(error?.message||'Unable to remove Location.');}finally{if(confirmRemove)confirmRemove.disabled=false;if(removalPassword)removalPassword.value='';}}
   document.querySelectorAll('.location-details-trigger').forEach(button=>button.addEventListener('click',()=>openLocation(button)));
   modal.querySelectorAll('[data-location-modal-close]').forEach(button=>button.addEventListener('click',closeModal));
   enableEdit?.addEventListener('change',()=>{clearError();if(enableEdit.checked)setEditMode(true);else{if(original)fill(original);setEditMode(false);locationDirty=false;}});
-  [warehouseSelect,rackInput,levelInput,activeInput,editReason].filter(Boolean).forEach(input=>input.addEventListener(input===warehouseSelect?'change':'input',()=>{if(enableEdit?.checked){locationDirty=true;if(input===warehouseSelect)syncWarehouseRules();}}));
+  [warehouseSelect,rackInput,levelInput,activeInput,editReason,storageUse].filter(Boolean).forEach(input=>input.addEventListener((input===warehouseSelect||input===storageUse)?'change':'input',()=>{if(enableEdit?.checked){locationDirty=true;if(input===warehouseSelect)syncWarehouseRules();}}));
+  form?.addEventListener('submit',event=>{event.preventDefault();saveLocation();});
   cancelButton?.addEventListener('click',closeModal);saveButton?.addEventListener('click',saveLocation);removeButton?.addEventListener('click',showRemoveConfirm);cancelRemove?.addEventListener('click',hideRemovalConfirm);confirmRemove?.addEventListener('click',confirmRemoval);document.addEventListener('keydown',e=>{if(e.key==='Escape'&&modal.classList.contains('open'))closeModal();});
 })();
 
@@ -256,6 +259,11 @@
 
   function attachLookup({ input, hidden, results, endpoint, type, companion, enabled = () => true, onSelected = () => {} }) {
     if (!input || !hidden || !results || !endpoint) return { hide: () => {}, setSelected: () => {} };
+    if (type === 'location') {
+      return window.ApexLocationPicker.attach({input, hidden, results, endpoint, enabled,
+        warehouseId: () => document.querySelector('[data-warehouse-filter-select]')?.value || '',
+        warehouseElement: document.querySelector('[data-warehouse-filter-select]'), onSelected});
+    }
     let timer = null;
     let controller = null;
     let selectedLabel = input.value || '';
@@ -438,10 +446,11 @@
     const results = row.querySelector('.allocation-location-results');
     const quantity = row.querySelector('.allocation-quantity');
     const remove = row.querySelector('.allocation-remove');
+    search.readOnly = !editable;
     const lookup = attachLookup({ input: search, hidden, results, endpoint, type: 'location', enabled: () => !search.readOnly, onSelected: onChange });
     lookup.setSelected(data.location_id ? { id: data.location_id, label: data.location_label || '', main_location: data.main_location, rack: data.rack, level: data.level } : null);
     quantity.value = data.quantity ?? '';
-    search.readOnly = !editable; quantity.readOnly = !editable; remove.hidden = !editable;
+    quantity.readOnly = !editable; remove.hidden = !editable;
     bindManualQuantity(quantity, onChange);
     remove.addEventListener('click', () => { row.remove(); onChange(); });
     row._allocationLookup = lookup;
@@ -497,6 +506,11 @@
   const inventoryRelocationItem = document.getElementById('inventoryRelocationItem');
   const inventoryRelocationBatch = document.getElementById('inventoryRelocationBatch');
   const inventoryRelocationQty = document.getElementById('inventoryRelocationQty');
+  const inventoryRelocationQuantity = window.ApexRelocationQuantity?.bind({
+    input: inventoryRelocationQty,
+    physical: document.getElementById('inventoryRelocationPhysicalQty'),
+    remaining: document.getElementById('inventoryRelocationRemainingQty'),
+  });
   const inventoryRelocationFrom = document.getElementById('inventoryRelocationFrom');
   const inventoryRelocationLocationInput = document.getElementById('inventoryRelocationLocationInput');
   const inventoryRelocationLocationFind = document.getElementById('inventoryRelocationLocationFind');
@@ -583,6 +597,7 @@
   let sfdaClearController = null;
   let issueController = null;
   let breakdownController = null;
+  let inventoryRelocationBusy = false;
   let inventoryRelocationSource = null;
   let inventoryRelocationDestination = null;
   let inventoryRelocationSearchController = null;
@@ -716,6 +731,8 @@
     if (allocatedQty) allocatedQty.value = formatQty(Number(original?.booking_allocated_qty || 0));
     const onHoldField = document.getElementById('modalInventoryOnHoldFieldQty');
     if (onHoldField) onHoldField.value = formatQty(Number(original?.on_hold_qty || 0));
+    const warehouseHeldField = document.getElementById('modalInventoryWarehouseHeldQty');
+    if (warehouseHeldField) warehouseHeldField.value = formatQty(original?.warehouse_held_qty || 0);
     if (availableQty) availableQty.value = formatQty(available);
 
     const reconciled = locationTotal === remaining && Math.max(0, received - transferred + returned) === remaining;
@@ -779,6 +796,8 @@
     if (allocatedQty) allocatedQty.value = formatQty(Number(data.booking_allocated_qty || 0));
     const onHoldField = document.getElementById('modalInventoryOnHoldFieldQty');
     if (onHoldField) onHoldField.value = formatQty(Number(data.on_hold_qty || 0));
+    const warehouseHeldField = document.getElementById('modalInventoryWarehouseHeldQty');
+    if (warehouseHeldField) warehouseHeldField.value = formatQty(data.warehouse_held_qty || 0);
     if (availableQty) availableQty.value = formatQty(Number(data.available_qty || 0));
     renderModalAllocations(data.allocations || [], false);
     document.getElementById('modalInventoryCreated').textContent = data.created_at || '—';
@@ -834,6 +853,7 @@
     if (confirmInventoryRelocation) confirmInventoryRelocation.disabled = true;
   }
   function closeInventoryRelocation() {
+    if (inventoryRelocationBusy) return;
     inventoryRelocationSearchController?.abort(); inventoryRelocationSearchController = null;
     inventoryRelocationController?.abort(); inventoryRelocationController = null;
     setAuxModalOpen(inventoryRelocationModal, false);
@@ -874,15 +894,9 @@
     });
     inventoryRelocationLocationResults.hidden = !(rows || []).length;
   }
-  async function searchInventoryRelocationLocations() {
+  async function searchInventoryRelocationLocations(page = 1) {
     if (!inventoryRelocationSource || !inventoryRelocationLocationInput) return;
     const query = inventoryRelocationLocationInput.value.trim();
-    if (!query) {
-      clearInventoryRelocationResults();
-      showInventoryRelocationError('Enter a destination Location Code.');
-      inventoryRelocationLocationInput.focus();
-      return;
-    }
     const endpoint = modal.dataset.locationLookupUrl || '';
     if (!endpoint) return showInventoryRelocationError('Location search is unavailable.');
     clearInventoryRelocationError();
@@ -893,7 +907,7 @@
     if (inventoryRelocationLocationFind) { inventoryRelocationLocationFind.disabled = true; inventoryRelocationLocationFind.textContent = 'Finding…'; }
     try {
       const params = new URLSearchParams({
-        q: query,
+        q: query, page: String(page),
         warehouse_id: String(inventoryRelocationSource.warehouse_id || ''),
         source_location_id: String(inventoryRelocationSource.location_id || ''),
         relocation: '1',
@@ -903,11 +917,13 @@
       const response = await fetch(`${endpoint}${separator}${params.toString()}`, {credentials:'same-origin', cache:'no-store', headers:{Accept:'application/json'}, signal:controller.signal});
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data?.ok) throw new Error(data?.message || `Location search failed (HTTP ${response.status}).`);
+      if (controller !== inventoryRelocationSearchController || !inventoryRelocationSource || query !== inventoryRelocationLocationInput.value.trim()) return;
       const rows = Array.isArray(data.results) ? data.results : [];
       if (!rows.length) return showInventoryRelocationError(data.message || 'Location not found.');
       const exact = data.exact_match_id ? rows.find((row) => Number(row.id) === Number(data.exact_match_id)) : null;
       if (exact) return selectInventoryRelocationDestination(exact);
       renderInventoryRelocationResults(rows);
+      window.ApexLocationPicker.pages(inventoryRelocationLocationResults, data, searchInventoryRelocationLocations);
     } catch (error) {
       if (error?.name !== 'AbortError') showInventoryRelocationError(error?.message || 'Unable to search active locations.');
     } finally {
@@ -925,7 +941,9 @@
     clearInventoryRelocationError();
     if (inventoryRelocationItem) inventoryRelocationItem.textContent = `${original.item_code || ''}${original.item_name ? ` — ${original.item_name}` : ''}`;
     if (inventoryRelocationBatch) inventoryRelocationBatch.textContent = original.batch || '—';
-    if (inventoryRelocationQty) inventoryRelocationQty.textContent = `${formatQty(allocation.quantity || 0)} pcs`;
+    if (!inventoryRelocationQuantity) return showInventoryRelocationError('Relocation controls need a refresh. Reload the page.');
+    try { inventoryRelocationQuantity.setSource(allocation.quantity || 0); }
+    catch (error) { return showInventoryRelocationError(error.message); }
     if (inventoryRelocationFrom) inventoryRelocationFrom.textContent = allocation.location_label || '—';
     if (inventoryRelocationLocationInput) inventoryRelocationLocationInput.value = '';
     if (inventoryRelocationReason) inventoryRelocationReason.value = '';
@@ -933,34 +951,53 @@
     inventoryRelocationLocationInput?.focus();
   }
   async function submitInventoryRelocation() {
-    if (!inventoryRelocationSource || !inventoryRelocationDestination || !original?.relocate_url) return;
+    if (inventoryRelocationBusy || !inventoryRelocationSource || !inventoryRelocationDestination || !original?.relocate_url) return;
     const reason = inventoryRelocationReason?.value.trim() || '';
     if (!reason) { showInventoryRelocationError('Relocation Reason is required.'); inventoryRelocationReason?.focus(); return; }
+    let quantityRequest;
+    try {
+      if (!inventoryRelocationQuantity) throw new Error('Relocation controls need a refresh.');
+      quantityRequest = inventoryRelocationQuantity.request({
+        allocation: String(inventoryRelocationSource.id), destination: String(inventoryRelocationDestination.id),
+        source: String(inventoryRelocationSource.location_id), warehouse: String(inventoryRelocationSource.warehouse_id), reason,
+      });
+    } catch (error) { showInventoryRelocationError(error.message); inventoryRelocationQty?.focus(); return; }
+    inventoryRelocationBusy = true;
     if (confirmInventoryRelocation) { confirmInventoryRelocation.disabled = true; confirmInventoryRelocation.textContent = 'Relocating…'; }
     inventoryRelocationController?.abort();
     inventoryRelocationController = new AbortController();
     const controller = inventoryRelocationController;
+    let committed = false;
     try {
       const response = await fetch(original.relocate_url, {
         method:'POST', credentials:'same-origin', cache:'no-store',
         headers:{Accept:'application/json','Content-Type':'application/json','X-CSRFToken':csrfToken},
         body:JSON.stringify({
-          inventory_allocation_id:Number(inventoryRelocationSource.id),
-          source_location_id:Number(inventoryRelocationSource.location_id),
-          destination_location_id:Number(inventoryRelocationDestination.id),
-          warehouse_id:Number(inventoryRelocationSource.warehouse_id),
+          inventory_allocation_id:String(inventoryRelocationSource.id),
+          source_location_id:String(inventoryRelocationSource.location_id),
+          destination_location_id:String(inventoryRelocationDestination.id),
+          warehouse_id:String(inventoryRelocationSource.warehouse_id),
+          ...quantityRequest,
           reason,
         }),
         signal:controller.signal,
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data?.ok) throw new Error(data?.message || `Unable to relocate Inventory (HTTP ${response.status}).`);
+      committed = true;
+      inventoryRelocationBusy = false;
       closeInventoryRelocation();
+      if (data.refresh_required) window.erpPhase4?.toast?.('Relocation saved. Refresh Inventory to update its displayed quantities.');
       if (data.inventory) { original = structuredClone(data.inventory); fill(original); updateRow(original); }
       window.erpPhase4?.toast?.(data.message || 'Inventory relocated successfully.');
     } catch (error) {
-      if (error?.name !== 'AbortError') showInventoryRelocationError(error?.message || 'Inventory relocation could not be completed. No stock was moved.');
+      if (committed) {
+        window.erpPhase4?.toast?.('Relocation saved. Refresh Inventory to update its displayed quantities.');
+      } else if (error?.name !== 'AbortError') {
+        showInventoryRelocationError(error?.message || 'The relocation result could not be confirmed. Retry this same confirmation to safely check its result.');
+      }
     } finally {
+      inventoryRelocationBusy = false;
       if (inventoryRelocationController === controller) inventoryRelocationController = null;
       if (confirmInventoryRelocation) { confirmInventoryRelocation.disabled = !inventoryRelocationDestination; confirmInventoryRelocation.textContent = 'Confirm Relocation'; }
     }
@@ -1024,8 +1061,8 @@
   }
   function updateRow(data) {
     const row = document.querySelector(`[data-inventory-row="${CSS.escape(String(data.id))}"]`); if (!row) return;
-    const values = { inventory_ref: data.inventory_ref, item_code: data.item_code, item_name: data.item_name, batch: data.batch, remaining_qty: data.remaining_qty, booking_allocated_qty: data.booking_allocated_qty, on_hold_qty: data.on_hold_qty, available_qty: data.available_qty, storage_summary: data.storage_summary, mfg_date: data.mfg_date, exp_date: data.exp_date };
-    Object.entries(values).forEach(([key, value]) => { const cell = row.querySelector(`[data-inventory-field="${key}"]`); if (cell) { let shown = value ?? ''; if (['remaining_qty','booking_allocated_qty','on_hold_qty','available_qty'].includes(key) && value !== null && value !== undefined && value !== '') shown = Number(value).toLocaleString('en-US'); if (key === 'exp_date' && value) { const d = new Date(`${value}T00:00:00`); if (!Number.isNaN(d.getTime())) shown = d.toLocaleDateString('en-GB', { day:'2-digit', month:'short', year:'numeric' }).replace(',', ''); } cell.textContent = shown; if (key === 'storage_summary') cell.title = data.storage_tooltip || ''; else if (cell.classList.contains('table-clamp')) cell.title = value ?? ''; } });
+    const values = { inventory_ref: data.inventory_ref, item_code: data.item_code, item_name: data.item_name, batch: data.batch, remaining_qty: data.remaining_qty, booking_allocated_qty: data.booking_allocated_qty, on_hold_qty: data.on_hold_qty, warehouse_held_qty: data.warehouse_held_qty, available_qty: data.available_qty, storage_summary: data.storage_summary, mfg_date: data.mfg_date, exp_date: data.exp_date };
+    Object.entries(values).forEach(([key, value]) => { const cell = row.querySelector(`[data-inventory-field="${key}"]`); if (cell) { let shown = value ?? ''; if (['remaining_qty','booking_allocated_qty','on_hold_qty','warehouse_held_qty','available_qty'].includes(key) && value !== null && value !== undefined && value !== '') shown = Number(value).toLocaleString('en-US'); if (key === 'exp_date' && value) { const d = new Date(`${value}T00:00:00`); if (!Number.isNaN(d.getTime())) shown = d.toLocaleDateString('en-GB', { day:'2-digit', month:'short', year:'numeric' }).replace(',', ''); } cell.textContent = shown; if (key === 'storage_summary') cell.title = data.storage_tooltip || ''; else if (cell.classList.contains('table-clamp')) cell.title = value ?? ''; } });
     const sfdaCell = row.querySelector('[data-inventory-field="sfda_status_label"]');
     if (sfdaCell) { sfdaCell.textContent = data.sfda_status_label || 'Not Specified'; sfdaCell.classList.toggle('active', data.sfda_status === 'CLEARED'); sfdaCell.classList.toggle('warning', data.sfda_status === 'PENDING'); }
     const flagCell = row.querySelector('[data-inventory-flag-status-cell]');
@@ -1162,9 +1199,9 @@
   viewAllocatedButton?.addEventListener('click', () => openBreakdown('allocated')); viewOnHoldButton?.addEventListener('click', () => openBreakdown('on_hold')); breakdownModal?.querySelectorAll('[data-inventory-breakdown-close]').forEach((button)=>button.addEventListener('click', closeBreakdownModal));
   issueAction?.addEventListener('click', openIssueModal); flagViewAllocated?.addEventListener('click',()=>{closeIssueModal();openBreakdown('allocated');}); flagViewOnHold?.addEventListener('click',()=>{closeIssueModal();openBreakdown('on_hold');}); issueConfirm?.addEventListener('click', confirmIssueAction); issueModal?.querySelectorAll('[data-inventory-issue-close]').forEach((button)=>button.addEventListener('click', closeIssueModal));
   removeButton?.addEventListener('click', showRemoveConfirm); cancelRemove?.addEventListener('click', hideRemovalConfirm); confirmRemove?.addEventListener('click', confirmRemoval);
-  inventoryRelocationLocationFind?.addEventListener('click', searchInventoryRelocationLocations);
+  inventoryRelocationLocationFind?.addEventListener('click', () => searchInventoryRelocationLocations(1));
   inventoryRelocationLocationInput?.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); searchInventoryRelocationLocations(); } });
-  inventoryRelocationLocationInput?.addEventListener('input', () => { clearInventoryRelocationResults(); clearInventoryRelocationDestination(); clearInventoryRelocationError(); });
+  inventoryRelocationLocationInput?.addEventListener('input', () => { inventoryRelocationSearchController?.abort(); inventoryRelocationSearchController = null; clearInventoryRelocationResults(); clearInventoryRelocationDestination(); clearInventoryRelocationError(); });
   confirmInventoryRelocation?.addEventListener('click', submitInventoryRelocation);
   inventoryRelocationModal?.querySelectorAll('[data-inventory-relocation-close]').forEach((button) => button.addEventListener('click', closeInventoryRelocation));
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && modal.classList.contains('open')) closeModal(); });
@@ -1415,8 +1452,12 @@
   };
   const close=(value)=>{if(!modal)return;modal.classList.remove('open');modal.setAttribute('aria-hidden','true');document.body.classList.toggle('modal-open',Boolean(document.querySelector('.erp-modal.open')));if(resolver){const r=resolver;resolver=null;r(value);}};
   const stripFilters=(url)=>{try{const u=new URL(url,location.href);u.search='';return u.toString();}catch(_){return url;}};
-  const choose=({filtered,full}={})=>{
+  const choose=({filtered,full,filteredDescription,fullDescription}={})=>{
     const m=ensureModal(); filteredUrl=filtered||''; fullUrl=full||stripFilters(filteredUrl);
+    const filteredText=m.querySelector('input[value="filtered"]')?.closest('.export-choice-option')?.querySelector('small');
+    const fullText=m.querySelector('input[value="full"]')?.closest('.export-choice-option')?.querySelector('small');
+    if(filteredText)filteredText.textContent=filteredDescription||'Export all records matching the current search and filters.';
+    if(fullText)fullText.textContent=fullDescription||'Export all records you are authorized to access.';
     const radio=m.querySelector('input[value="filtered"]'); if(radio)radio.checked=true;
     m.querySelectorAll('.export-choice-option').forEach((option)=>option.classList.toggle('selected',Boolean(option.querySelector('input:checked'))));
     const button=m.querySelector('#erpExportChoiceDownload');if(button){button.disabled=false;button.removeAttribute('aria-disabled');button.textContent='Export Excel';}
@@ -1430,7 +1471,7 @@
     if(!link||link.hasAttribute('download')||link.target==='_blank')return;
     const label=(link.textContent||'').trim().toLowerCase();
     if(!link.hasAttribute('data-excel-export-choice') && !label.includes('export'))return;
-    event.preventDefault(); choose({filtered:link.href,full:link.dataset.fullExportUrl||stripFilters(link.href)});
+    event.preventDefault(); choose({filtered:link.href,full:link.dataset.fullExportUrl||stripFilters(link.href),filteredDescription:link.dataset.exportFilteredDescription,fullDescription:link.dataset.exportFullDescription});
   });
 })();
 

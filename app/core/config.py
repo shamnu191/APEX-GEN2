@@ -32,8 +32,6 @@ def _validated_postgres_url(name: str, value: str | None) -> str:
     parsed = urlparse(value)
     if parsed.scheme not in {"postgresql", "postgresql+psycopg"}:
         raise RuntimeError(f"{name} must use PostgreSQL; received scheme {parsed.scheme!r}.")
-    # DigitalOcean Managed PostgreSQL exposes a standard postgresql:// URL.
-    # This project uses psycopg v3, so normalize it explicitly for SQLAlchemy.
     if parsed.scheme == "postgresql":
         return "postgresql+psycopg://" + value.split("://", 1)[1]
     return value
@@ -107,12 +105,11 @@ class Config:
 
 class TestConfig(Config):
     TESTING = True
-    # Never require TEST_DATABASE_URL merely by importing this module in production.
+    # Keep production boot independent of TEST_DATABASE_URL (test DB is opt-in).
     _TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
     SQLALCHEMY_DATABASE_URI = (
         _validated_postgres_url("TEST_DATABASE_URL", _TEST_DATABASE_URL)
-        if _TEST_DATABASE_URL
-        else None
+        if _TEST_DATABASE_URL else None
     )
     WTF_CSRF_ENABLED = False
     SESSION_COOKIE_SECURE = False

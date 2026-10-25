@@ -33,37 +33,17 @@
     else setMessage('Allocation complete — quantities match.', true);
     if (submit) submit.disabled = !warehouse?.value || !rows.length || rows.some(row=>!row.querySelector('.direct-location-id')?.value) || total !== required;
   }
-  async function lookup(input, hidden, results) {
-    hidden.value='';
-    const q=input.value.trim();
-    if (!warehouse?.value || !q) { results.hidden=true; results.innerHTML=''; refresh(); return; }
-    const params=new URLSearchParams({q,warehouse_id:warehouse.value});
-    try {
-      const response=await fetch(`${page.dataset.locationLookupUrl}?${params.toString()}`,{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});
-      const data=await response.json().catch(()=>({}));
-      if(!response.ok||data.ok===false) throw new Error(data.message||'Lookup failed.');
-      results.innerHTML='';
-      (data.results||[]).forEach(item=>{
-        const button=document.createElement('button'); button.type='button'; button.className='lookup-option';
-        button.innerHTML=`<strong>${esc(item.label||'')}</strong>`;
-        button.addEventListener('mousedown',event=>{event.preventDefault();hidden.value=item.id;input.value=item.label||'';results.hidden=true;refresh();});
-        results.appendChild(button);
-      });
-      results.hidden=!results.children.length;
-    } catch { results.hidden=true; }
-  }
   function wireRow(row) {
     const input=row.querySelector('.direct-location-search');
     const hidden=row.querySelector('.direct-location-id');
     const results=row.querySelector('.direct-location-results');
     const qty=row.querySelector('.direct-location-qty');
-    let timer;
-    input?.addEventListener('input',()=>{hidden.value='';clearTimeout(timer);timer=setTimeout(()=>lookup(input,hidden,results),220);refresh();});
-    input?.addEventListener('focus',()=>{if(input.value.trim()&&!hidden.value)lookup(input,hidden,results);});
-    input?.addEventListener('blur',()=>setTimeout(()=>{results.hidden=true;},140));
+    row._locationPicker = window.ApexLocationPicker.attach({input, hidden, results,
+      endpoint:page.dataset.locationLookupUrl, warehouseId:() => warehouse?.value || '',
+      warehouseElement:warehouse, onSelected:refresh});
     qty?.addEventListener('input',refresh);
     qty?.addEventListener('wheel',()=>qty.blur(),{passive:true});
-    row.querySelector('.direct-location-remove')?.addEventListener('click',()=>{row.remove();refresh();});
+    row.querySelector('.direct-location-remove')?.addEventListener('click',()=>{row._locationPicker?.destroy();row.remove();refresh();});
   }
   function addRow() {
     if (!warehouse?.value) { setMessage('Select a Warehouse before adding a Location.'); warehouse?.focus(); return; }

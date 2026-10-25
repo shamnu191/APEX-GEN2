@@ -10,6 +10,8 @@ from app.core.navigation import authorized_navigation
 from app.core.timezone import business_now, business_today
 from app.extensions import db
 from app.modules.home.models import UserDashboardLayout, UserDashboardWidget
+from app.modules.home.metric_registry import DOMAINS, DEFAULTS, options as metric_options, validate_selection
+from app.modules.home.metric_selection import SERIES_FIELDS, apply_legacy_selection, ChartCompositionError
 from app.modules.home.services import (
     ACTIVE_PO_STATUSES, _dashboard_permission_map, _home_task_counts,
     dashboard_identity, smart_home_attention, task_summary,
@@ -125,10 +127,18 @@ def _layout_metrics(definition: WidgetDefinition) -> dict[str, int]:
         return {"min_width_span": 3, "min_height_span": 5, "default_width_span": max(4, default_width), "default_height_span": 6}
     if widget_type in {"LIST", "TASK"}:
         return {"min_width_span": 4, "min_height_span": 6, "default_width_span": max(4, default_width), "default_height_span": 8}
-    return {"min_width_span": 4, "min_height_span": 7, "default_width_span": max(4, default_width), "default_height_span": 9}
+    return {"min_width_span": 4, "min_height_span": 7, "default_width_span": 12 if definition.default_size == "FULL" else 6, "default_height_span": 11}
 
 
 WIDGET_REGISTRY: dict[str, WidgetDefinition] = {row.key: row for row in (
+    # Canonical, independently selectable metric sets.
+    _w("inventory_analytics", "Inventory Analytics", "COMPARISON", "INVENTORY", "inventory", required_any=("inventory",), chart_types=("BAR", "GROUPED_BAR", "DONUT", "STACKED_BAR"), default_chart="BAR", filters=("warehouse", "supplier", "item_type", "item", "sfda_status", "flag_status", "expiry_range"), default_size="LARGE", allow_multiple=True),
+    _w("procurement_analytics", "Procurement Analytics", "COMPARISON", "ORDERS / PO", "reports", required_any=("procurement_open_orders", "procurement_purchase_orders"), chart_types=("BAR", "GROUPED_BAR", "DONUT", "STACKED_BAR"), default_chart="BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_12_MONTHS", filters=("supplier", "item_type", "item", "grouping"), default_size="LARGE", allow_multiple=True),
+    _w("shipment_analytics", "Shipment Analytics", "DISTRIBUTION", "SHIPMENTS", "shipment", required_any=("procurement_upcoming_shipments", "warehouse_receipt"), chart_types=("BAR", "DONUT", "STACKED_BAR"), default_chart="DONUT", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_12_MONTHS", filters=("supplier", "item_type", "item", "grouping"), default_size="LARGE", allow_multiple=True),
+    _w("warehouse_analytics", "Warehouse Analytics", "COMPARISON", "WAREHOUSE", "warehouse", required_any=("inventory", "warehouse_receipt", "transfer_out", "transfer_return"), chart_types=("BAR", "GROUPED_BAR", "DONUT", "STACKED_BAR", "LINE", "MULTI_LINE"), default_chart="BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("warehouse", "supplier", "item_type", "item", "grouping"), default_size="LARGE", allow_multiple=True),
+    _w("operations_analytics", "Operations Analytics", "COMPARISON", "OPERATIONS", "tracking", required_any=("operations_order_tracking",), chart_types=("BAR", "GROUPED_BAR", "DONUT", "STACKED_BAR", "LINE", "MULTI_LINE"), default_chart="BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("supplier", "item_type", "item", "sales_rep", "grouping"), default_size="LARGE", allow_multiple=True),
+    _w("invoice_analytics", "Invoice Analytics", "COMPARISON", "INVOICES", "invoice", required_any=("invoices",), chart_types=("BAR", "GROUPED_BAR", "DONUT", "STACKED_BAR", "LINE", "MULTI_LINE"), default_chart="DONUT", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("supplier", "item_type", "item", "sales_rep", "grouping"), default_size="LARGE", allow_multiple=True),
+
     # GENERAL / WORKSPACE
     _w("open_tasks", "My Open Tasks", "KPI", "GENERAL", "tasks", sizes=("SMALL",), default_size="SMALL", target_endpoint="tasks.list_tasks"),
     _w("unread_notifications", "Unread Notifications", "KPI", "GENERAL", "bell", sizes=("SMALL",), default_size="SMALL", target_endpoint="notifications.list_notifications"),
@@ -279,6 +289,10 @@ def authorized_catalog(user, perms: dict[str, bool] | None = None) -> list[dict]
         row["target_url"] = url_for(definition.target_endpoint) if definition.target_endpoint else None
         if definition.key == "item_demand":
             row["demand_bases"] = [{"key": key, "label": label} for key, label in _allowed_demand_bases(perms)]
+        if definition.key in DOMAINS:
+            row["metric_options"] = metric_options(user, definition.key, perms)
+            allowed = {m["key"] for m in row["metric_options"]}
+            row["default_selected_metrics"] = [m for m in DEFAULTS[definition.key] if m in allowed]
         rows.append(row)
     return rows
 
@@ -309,7 +323,7 @@ def _default_widget_keys(user, perms, identity) -> list[str]:
 
     keys = [key for key in candidates if key in WIDGET_REGISTRY and widget_authorized(user, WIDGET_REGISTRY[key], perms)]
 
-    # Pick one relevant initial analytic, but it is just another removable/reorderable widget.
+    # Pick two authorized complementary analytics for the default Home only.
     analytics_candidates: list[str] = []
     if profile is not None or perms.get("operations_order_tracking"):
         analytics_candidates.extend(["po_quantity_status", "item_requirement_vs_available", "operations_multi_series", "item_demand"])
@@ -325,12 +339,29 @@ def _default_widget_keys(user, perms, identity) -> list[str]:
         analytics_candidates.append("invoice_trend")
     analytics_candidates.extend(["po_quantity_status", "item_requirement_vs_available", "expiry_watch_summary"])
 
-    for key in analytics_candidates:
-        definition = WIDGET_REGISTRY.get(key)
-        if definition and widget_authorized(user, definition, perms):
-            if key not in keys:
-                keys.append(key)
+    chart_count = 0
+    selected_chart_types: set[str] = set()
+    # Prefer a graph plus a distribution where the user's permissions allow it.
+    for prefer_distribution in (False, True):
+        for key in analytics_candidates:
+            definition = WIDGET_REGISTRY.get(key)
+            if not definition or key in keys or not widget_authorized(user, definition, perms):
+                continue
+            is_distribution = definition.default_chart in {"DONUT", "PIE"}
+            if prefer_distribution and selected_chart_types != {"distribution"} and not is_distribution:
+                continue
+            if prefer_distribution and selected_chart_types == {"distribution"} and is_distribution:
+                continue
+            keys.append(key)
+            selected_chart_types.add("distribution" if is_distribution else "graph")
+            chart_count += 1
             break
+    if chart_count < 2:
+        for key in analytics_candidates:
+            definition = WIDGET_REGISTRY.get(key)
+            if definition and key not in keys and widget_authorized(user, definition, perms):
+                keys.append(key)
+                break
 
     for key in ("attention_required", "my_tasks"):
         if key not in keys and widget_authorized(user, WIDGET_REGISTRY[key], perms):
@@ -1001,12 +1032,13 @@ def _prepare_chart_style(data: dict, spec: dict) -> dict:
     data["chart_type"] = chart_type
     points = data.get("points") or []
     if chart_type in {"STACKED_BAR", "PERCENT_STACKED_BAR"} and points:
-        series_keys = ("primary", "secondary", "tertiary", "quaternary", "quinary")
+        series_keys = SERIES_FIELDS
         totals = [sum(float(point.get(key) or 0) for key in series_keys) for point in points]
         max_total = max(totals, default=0)
         for point, point_total in zip(points, totals):
             denominator = point_total if chart_type == "PERCENT_STACKED_BAR" else max_total
-            for value_key, height_key in (("primary", "primary_stack_height"), ("secondary", "secondary_stack_height"), ("tertiary", "tertiary_stack_height"), ("quaternary", "quaternary_stack_height"), ("quinary", "quinary_stack_height")):
+            for value_key in SERIES_FIELDS:
+                height_key = f"{value_key}_stack_height"
                 value = float(point.get(value_key) or 0)
                 point[height_key] = 0 if denominator <= 0 else round(value / denominator * 100, 2)
     elif chart_type in {"DONUT", "PIE"} and points:
@@ -1027,7 +1059,10 @@ def widget_payload(user, spec: dict, *, perms=None, service=None) -> dict:
         raise ValueError("Widget is not authorized.")
     service = service or DashboardDataService(user, perms)
     key = definition.key
-    if definition.widget_type == "KPI": data = _kpi_payload(service, definition)
+    if key in DOMAINS:
+        from app.modules.home.advanced_analytics import build_advanced_payload
+        data = build_advanced_payload(user, spec, perms)
+    elif definition.widget_type == "KPI": data = _kpi_payload(service, definition)
     elif key == "attention_required": data = {"kind": "attention", "items": list(smart_home_attention(user, perms))}
     elif key == "my_tasks": data = {"kind": "tasks", "items": list(task_summary(user)), "count": service.tasks()["open_tasks"], "target_url": url_for("tasks.list_tasks", tab="mine")}
     elif key == "quick_links": data = _quick_links_payload(user)
@@ -1063,6 +1098,17 @@ def widget_payload(user, spec: dict, *, perms=None, service=None) -> dict:
     elif key == "invoice_paid_distribution": data = _invoice_paid_distribution(user, spec)
     elif key == "top_invoiced_items": data = _top_invoiced_items(user, spec)
     else: data = {"kind": "empty", "message": "No canonical data service is configured for this widget."}
+    if key not in DOMAINS:
+        try:
+            data = apply_legacy_selection(spec, data)
+        except ChartCompositionError:
+            if "selected_metrics" in (spec.get("config") or {}):
+                raise  # Explicit new configurations must pass validation.
+            # Old saved defaults may contain overlapping metric totals. Render
+            # an honest comparison without rewriting saved layout/configuration.
+            spec = {**spec, "chart_type": "BAR"}
+            data = apply_legacy_selection(spec, data)
+            data["footnote"] = (str(data.get("footnote") or "") + " Comparison view: these metrics are not mutually exclusive parts of a total.").strip()
     data = _prepare_chart_style(data, spec)
     return {"definition": asdict(definition), "spec": spec, "data": data}
 
@@ -1071,7 +1117,10 @@ def build_custom_dashboard_context(user) -> dict:
     widgets=[]
     for spec in specs:
         try: widgets.append(widget_payload(user,spec,perms=perms,service=service))
-        except Exception as exc: widgets.append({"definition":asdict(WIDGET_REGISTRY[spec["widget_key"]]),"spec":spec,"data":{"kind":"error","message":"Unable to load this widget."}})
+        except Exception as exc:
+            db.session.rollback()
+            message = str(exc) if isinstance(exc, (ValueError, PermissionError)) else "Unable to load this widget."
+            widgets.append({"definition":asdict(WIDGET_REGISTRY[spec["widget_key"]]),"spec":spec,"data":{"kind":"error","message":message}})
     from app.core.models import User, SalesProfile
     profile=sales_profile_for_user(user)
     sales_stmt=select(User.id, User.username, SalesProfile.display_name).join(SalesProfile, SalesProfile.user_id==User.id).where(User.is_active.is_(True), SalesProfile.active.is_(True))
@@ -1133,6 +1182,13 @@ def validate_widget_spec(user, raw: dict, position: int, perms=None) -> dict:
     else: top=None
     cfg=dict(raw.get("config") or {}) if isinstance(raw.get("config") or {},dict) else {}
     clean_cfg={}
+    if key in DOMAINS:
+        clean_cfg["selected_metrics"] = validate_selection(user, key, cfg.get("selected_metrics"), chart, perms)
+    elif "selected_metrics" in cfg:
+        selected = cfg["selected_metrics"]
+        if not isinstance(selected, list) or len(selected) > 32 or any(not isinstance(v, str) or len(v) > 160 for v in selected):
+            raise ValueError("Invalid analytics parameter selection.")
+        clean_cfg["selected_metrics"] = list(dict.fromkeys(selected))
     if "movement_basis" in definition.filters:
         basis=str(cfg.get("movement_basis") or "QTY_OUT").upper()
         if basis not in {"QTY_OUT","QTY_IN","TOTAL_MOVEMENT"}: raise ValueError("Invalid movement basis.")
@@ -1199,6 +1255,7 @@ def validate_widget_spec(user, raw: dict, position: int, perms=None) -> dict:
 
 
 def save_layout(user, widgets: list[dict]) -> list[dict]:
+    _lock_dashboard_user(user)
     if not isinstance(widgets,list): raise ValueError("Dashboard widgets must be a list.")
     if not widgets: raise ValueError("Keep at least one Home widget.")
     if len(widgets)>MAX_TOTAL_WIDGETS: raise ValueError("Dashboard layout contains too many widget entries.")
@@ -1211,6 +1268,10 @@ def save_layout(user, widgets: list[dict]) -> list[dict]:
     duplicated_singletons = [key for key, count in counts.items() if count > 1 and key in WIDGET_REGISTRY and not WIDGET_REGISTRY[key].allow_multiple]
     if duplicated_singletons: raise ValueError("This Home widget supports only one instance: " + ", ".join(WIDGET_REGISTRY[key].title for key in duplicated_singletons))
     perms=_dashboard_permission_map(user); validated=[validate_widget_spec(user,raw,i,perms) for i,raw in enumerate(widgets,1)]
+    for spec in validated:
+        if spec["widget_key"] not in DOMAINS and "selected_metrics" in spec["config"]:
+            # Layout Save must enforce the same canonical metric whitelist as Apply.
+            widget_payload(user, spec, perms=perms)
     instance_keys=[spec["instance_key"] for spec in validated]
     if len(instance_keys) != len(set(instance_keys)): raise ValueError("Dashboard widget instance identity is duplicated.")
     layout=db.session.execute(select(UserDashboardLayout).where(UserDashboardLayout.user_id==int(user.id)).with_for_update()).scalar_one_or_none()
@@ -1225,6 +1286,7 @@ def save_layout(user, widgets: list[dict]) -> list[dict]:
 
 
 def reset_layout(user) -> None:
+    _lock_dashboard_user(user)
     layout=db.session.execute(select(UserDashboardLayout).where(UserDashboardLayout.user_id==int(user.id)).with_for_update()).scalar_one_or_none()
     if layout is not None: db.session.delete(layout)
     db.session.commit()
@@ -1239,3 +1301,96 @@ def item_lookup(user, q: str, page: int = 1, widget_key: str | None = None) -> d
         pattern=f"%{q}%"; stmt=stmt.where(or_(Item.item_code.ilike(pattern),Item.item_name.ilike(pattern),Item.nupco_code.ilike(pattern)))
     rows=list(db.session.execute(stmt.order_by(Item.item_code).offset((page-1)*10).limit(11)).scalars()); more=len(rows)>10; rows=rows[:10]
     return {"results":[{"id":int(r.id),"label":_label_item(r),"item_code":r.item_code,"item_name":r.item_name} for r in rows],"page":page,"has_more":more}
+
+
+PERSISTED_WIDGET_FIELDS = {
+    "widget_key", "position", "size_key", "width_span", "height_span", "chart_type", "date_range_key",
+    "top_n", "warehouse_id", "supplier_id", "item_type_id", "item_id", "sales_rep_user_id", "status_key",
+    "config", "is_active",
+}
+CONFIG_WIDGET_FIELDS = {
+    "chart_type", "date_range_key", "top_n", "warehouse_id", "supplier_id", "item_type_id", "item_id",
+    "sales_rep_user_id", "status_key", "config",
+}
+
+
+def _lock_dashboard_user(user):
+    # Serializes initial layout creation as well as Apply / Save Layout / Reset.
+    # Locking a missing layout row cannot prevent two first-time inserts.
+    from app.core.models import User
+    db.session.execute(select(User.id).where(User.id == int(user.id)).with_for_update()).scalar_one()
+
+
+def saved_widget_spec(user, raw, *, perms=None):
+    """Resolve only this user's server-owned widget; client filters are not export inputs."""
+    perms = perms or _dashboard_permission_map(user)
+    specs, _ = dashboard_specs(user, perms=perms)
+    instance = str(raw.get("instance_key") or "")
+    match = next((spec for spec in specs if spec["instance_key"] == instance), None)
+    if match is None or match["widget_key"] != raw.get("widget_key"):
+        raise ValueError("This widget has changed or is not saved. Apply its configuration or reload Home first.")
+    return validate_widget_spec(user, match, match["position"], perms)
+
+
+def configure_widget(user, raw):
+    """Persist one configuration without writing any other widget or layout geometry."""
+    if not isinstance(raw, dict):
+        raise ValueError("Invalid widget configuration.")
+    _lock_dashboard_user(user)
+    perms = _dashboard_permission_map(user)
+    existing, _ = dashboard_specs(user, perms=perms)
+    instance = str(raw.get("instance_key") or "")
+    previous = next((spec for spec in existing if spec["instance_key"] == instance), None)
+    layout = db.session.execute(select(UserDashboardLayout).where(UserDashboardLayout.user_id == int(user.id)).with_for_update()).scalar_one_or_none()
+    is_new = previous is None
+    if is_new and not instance.startswith("draft-"):
+        raise ValueError("This widget has changed. Reload Home before applying its configuration.")
+    if previous is not None and previous["widget_key"] != raw.get("widget_key"):
+        raise ValueError("Widget identity does not match its saved configuration.")
+    if previous is not None:
+        # Keep the stored position and size even when a layout edit is in progress.
+        candidate = {**raw, **{key: previous[key] for key in ("position", "size_key", "width_span", "height_span")}}
+        position = previous["position"]
+    else:
+        all_rows = list(layout.widgets) if layout is not None else existing
+        row_key = lambda row: row.widget_key if hasattr(row, "widget_key") else row["widget_key"]
+        row_pos = lambda row: row.position if hasattr(row, "position") else row["position"]
+        definition = WIDGET_REGISTRY.get(str(raw.get("widget_key") or ""))
+        if definition is None or not widget_authorized(user, definition, perms):
+            raise PermissionError("This widget is outside your current permissions.")
+        if len(all_rows) >= MAX_TOTAL_WIDGETS or (definition.widget_type != "QUICK_LINK" and sum(WIDGET_REGISTRY.get(row_key(row), definition).widget_type != "QUICK_LINK" for row in all_rows) >= MAX_ACTIVE_WIDGETS):
+            raise ValueError("Save your layout changes before adding another widget; Home has reached its widget limit.")
+        if not definition.allow_multiple and any(row_key(row) == definition.key for row in all_rows):
+            raise ValueError("This widget already exists in your saved Home.")
+        position = max((int(row_pos(row)) for row in all_rows), default=0) + 1
+        if position > MAX_TOTAL_WIDGETS:
+            raise ValueError("Save your layout changes before adding another widget.")
+        candidate = {**_spec_from_definition(definition, position=position, perms=perms), **raw}
+    spec = validate_widget_spec(user, candidate, position, perms)
+    # Includes current permissions, selection compatibility and legacy metric whitelist.
+    widget = widget_payload(user, spec, perms=perms)
+    identity_map = {}
+    if layout is None:
+        layout = UserDashboardLayout(user_id=int(user.id))
+        db.session.add(layout)
+        for default in existing:
+            layout.widgets.append(UserDashboardWidget(**{key: value for key, value in default.items() if key in PERSISTED_WIDGET_FIELDS}))
+        db.session.flush()
+        for default, row in zip(existing, layout.widgets):
+            identity_map[default["instance_key"]] = f"db-{row.id}"
+    target_instance = identity_map.get(instance, instance)
+    if is_new:
+        row = UserDashboardWidget(**{key: value for key, value in spec.items() if key in PERSISTED_WIDGET_FIELDS})
+        layout.widgets.append(row)
+    else:
+        row = next((row for row in layout.widgets if f"db-{row.id}" == target_instance), None)
+        if row is None:
+            raise ValueError("This widget has changed. Reload Home before applying its configuration.")
+        for key in CONFIG_WIDGET_FIELDS:
+            setattr(row, key, spec.get(key))
+    db.session.flush()
+    identity_map[instance] = f"db-{row.id}"
+    spec.update(id=int(row.id), instance_key=f"db-{row.id}")
+    widget["spec"] = spec
+    db.session.commit()
+    return widget, identity_map

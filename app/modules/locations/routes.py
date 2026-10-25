@@ -17,7 +17,8 @@ from app.core.security import module_permissions, permission_required, verify_cu
 from app.core.timezone import format_business_date, format_business_datetime
 from app.extensions import db
 from app.modules.locations.forms import LocationForm, LocationUploadForm
-from app.modules.locations.models import Location
+from app.modules.locations.models import Location, LOCATION_KIND_AISLE
+from app.modules.locations.aisle_storage import location_presentation, storage_edit_version, update_aisle_storage
 from app.modules.locations.queries import location_list_statement
 from app.modules.locations.services import ImportRow, LocationDuplicateError, LocationValidationError, create_location, import_valid_rows, remove_location, update_location, validate_import_file
 from app.modules.warehouses.models import Warehouse
@@ -62,10 +63,15 @@ def _location_payload(location: Location, *, can_edit: bool) -> dict:
         "warehouse_rack_based": bool(warehouse.is_rack_based) if warehouse else bool(location.rack),
         "main_location": location.main_location, "rack": location.rack or "", "level": location.level or "",
         "level_display": location.level or "Not Applicable",
+        "location_kind": location.location_kind, "aisle_name": location.aisle_name or "",
+        "aisle_purpose": location.aisle_purpose or "", "allocation_eligible": bool(location.allocation_eligible),
         "display_location": location.display_name,
         "is_active": bool(location.is_active), "status": "Active" if location.is_active else "Inactive",
         "created_at": format_business_date(location.created_at), "updated_at": format_business_date(location.updated_at),
-        "can_edit": bool(can_edit), "can_remove": bool(can_edit),
+        "can_edit": bool(can_edit and (not location.is_system or location.location_kind == LOCATION_KIND_AISLE)),
+        "can_remove": bool(can_edit and not location.is_system),
+        **location_presentation(location),
+        "storage_edit_version": storage_edit_version(location) if location.location_kind == LOCATION_KIND_AISLE else None,
     }
 
 
@@ -87,7 +93,7 @@ def list_locations():
     if status_filter not in {"ACTIVE","INACTIVE"}: status_filter=""
     warehouse_id=request.args.get("warehouse_id",type=int)
     locations_page=paginate(location_list_statement(q,status=status_filter,warehouse_id=warehouse_id),page=request.args.get("page",1,type=int))
-    return render_template("locations/list.html",locations_page=locations_page,q=q,status_filter=status_filter,warehouse_filter=warehouse_id,warehouses=active_warehouses(),location_permissions=module_permissions(current_user,"locations"),auto_open_location=request.args.get("open_location",type=int))
+    return render_template("locations/list.html",locations_page=locations_page,q=q,status_filter=status_filter,warehouse_filter=warehouse_id,warehouses=active_warehouses(),location_permissions=module_permissions(current_user,"locations"),auto_open_location=request.args.get("open_location",type=int),location_presentation=location_presentation)
 
 
 @bp.route("/add",methods=["GET","POST"])
@@ -119,7 +125,14 @@ def update_location_popup(location_id:int):
     location=db.get_or_404(Location,location_id); data=request.get_json(silent=True) or request.form
     if not _parse_boolean(data.get("edit_enabled")): return jsonify({"ok":False,"message":"Enable Edit before saving changes."}),400
     try:
-        update_location(location,actor_id=current_user.id,warehouse_id=data.get("warehouse_id"),rack=data.get("rack"),level=data.get("level"),is_active=location.is_active if "is_active" not in data else _parse_boolean(data.get("is_active")),edit_reason=data.get("edit_reason"))
+        if location.location_kind == LOCATION_KIND_AISLE:
+            # Storage approval only. Geometry/name/status remain in their current
+            # Layout Designer workflow; no duplicate Location is created here.
+            location = update_aisle_storage(location, actor_id=current_user.id,
+                storage_use=data.get("storage_use"), edit_reason=data.get("edit_reason"),
+                expected_version=data.get("storage_edit_version"))
+        else:
+            update_location(location,actor_id=current_user.id,warehouse_id=data.get("warehouse_id"),rack=data.get("rack"),level=data.get("level"),is_active=location.is_active if "is_active" not in data else _parse_boolean(data.get("is_active")),edit_reason=data.get("edit_reason"))
     except (LocationValidationError,LocationDuplicateError) as exc: return jsonify({"ok":False,"message":str(exc)}),400
     _=location.warehouse
     return jsonify({"ok":True,"message":f"Location {location.location_ref} updated successfully.","location":_location_payload(location,can_edit=True)})

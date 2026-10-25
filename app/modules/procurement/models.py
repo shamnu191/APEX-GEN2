@@ -138,6 +138,9 @@ class PurchaseOrder(db.Model):
     supplier_name_snapshot: Mapped[str] = mapped_column(String(255), nullable=False)
     supplier_email_snapshot: Mapped[str] = mapped_column(String(255), nullable=False)
     supplier_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("suppliers.id", ondelete="RESTRICT"), nullable=False, index=True)
+    # New Order Request creates this canonical PO directly; no duplicate request
+    # table or Shipment-ETD fallback. Historical rows remain NULL.
+    planned_etd: Mapped[object | None] = mapped_column(Date, nullable=True)
     status: Mapped[str] = mapped_column(String(40), nullable=False, default=PO_STATUS_DRAFT, server_default=PO_STATUS_DRAFT)
     email_status: Mapped[str] = mapped_column(String(20), nullable=False, default=PO_EMAIL_NOT_SENT, server_default=PO_EMAIL_NOT_SENT)
     created_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
@@ -166,6 +169,18 @@ class PurchaseOrder(db.Model):
     cancellation_actions: Mapped[list["PurchaseOrderCancellationAction"]] = relationship(
         "PurchaseOrderCancellationAction", back_populates="purchase_order", order_by="PurchaseOrderCancellationAction.created_at"
     )
+
+    @property
+    def order_planned_etd(self):
+        from app.modules.procurement.planned_etd import resolve_order_planned_etd
+        return resolve_order_planned_etd(self)[0]
+
+    @property
+    def order_planned_etd_source(self) -> str:
+        from app.modules.procurement.planned_etd import (
+            ORDER_ETD_SOURCE_LABELS, resolve_order_planned_etd,
+        )
+        return ORDER_ETD_SOURCE_LABELS[resolve_order_planned_etd(self)[1]]
 
     @property
     def status_label(self) -> str:

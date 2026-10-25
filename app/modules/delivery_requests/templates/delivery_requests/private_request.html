@@ -16,7 +16,7 @@
     </div>
     <div class="private-item-search-status" id="privateItemStatus">Choose a filter or enter Item Search, then press Search.</div>
     <div class="table-wrap private-item-results-wrap" id="privateItemResultsWrap" hidden>
-      <table class="erp-table commercial-table private-item-results"><thead><tr><th>ITEM CODE</th><th>NUPCO</th><th>ITEM NAME</th><th>SUPPLIER</th><th>ITEM TYPE</th><th class="action-head">ACTION</th></tr></thead><tbody id="privateItemResults"></tbody></table>
+      <table data-layout-key="delivery_requests.private_request.privateitemresultswrap" class="erp-table commercial-table private-item-results"><thead><tr><th data-layout-column="item_code">ITEM CODE</th><th data-layout-column="nupco">NUPCO</th><th data-layout-column="item_name">ITEM NAME</th><th data-layout-column="supplier">SUPPLIER</th><th data-layout-column="item_type">ITEM TYPE</th><th data-layout-column="action" class="action-head">ACTION</th></tr></thead><tbody id="privateItemResults"></tbody></table>
     </div>
     <div class="private-item-pagination" id="privateItemPagination" hidden></div>
   </section>
@@ -37,8 +37,8 @@
       <div class="detail-section-heading"><span>03</span><div><strong>Request Items</strong><small>One DRQ header will contain all Items below. Duplicate Items are not allowed.</small></div></div>
       <div class="private-draft-empty" id="privateDraftEmpty"><strong>No Items added yet.</strong><span>Search for an Item above, enter Qty and choose Add Item.</span></div>
       <div class="table-wrap private-request-draft-wrap" id="privateDraftWrap" hidden>
-        <table class="erp-table commercial-table private-request-draft-table">
-          <thead><tr><th>ITEM CODE</th><th>NUPCO</th><th>ITEM NAME</th><th>SUPPLIER</th><th class="quantity-head">QTY</th><th class="action-head">ACTION</th></tr></thead>
+        <table data-layout-key="delivery_requests.private_request.privatedraftwrap" class="erp-table commercial-table private-request-draft-table">
+          <thead><tr><th data-layout-column="item_code">ITEM CODE</th><th data-layout-column="nupco">NUPCO</th><th data-layout-column="item_name">ITEM NAME</th><th data-layout-column="supplier">SUPPLIER</th><th data-layout-column="qty" class="quantity-head">QTY</th><th data-layout-column="action" class="action-head">ACTION</th></tr></thead>
           <tbody id="privateDraftBody"></tbody>
         </table>
       </div>

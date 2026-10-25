@@ -689,7 +689,7 @@ def lookup_offer_stock(request_id: int):
         "mfg_date": row.mfg_date.isoformat() if row.mfg_date else None,
         "expiry": row.exp_date.isoformat() if row.exp_date else None,
         "location_id": int(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location,
-        "rack": row.rack, "level": row.level, "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None)),
+        "rack": row.rack, "level": row.level, "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None), aisle_name=getattr(row, "aisle_name", None)),
         "available_qty": int(row.available_qty or 0),
     } for row in locations]
     return jsonify({"ok": True, "item": {"id": int(actual_item.id), "item_code": actual_item.item_code, "item_name": actual_item.item_name}, "results": results})

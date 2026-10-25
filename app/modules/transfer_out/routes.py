@@ -121,7 +121,7 @@ def _render_line_rows(lines: list[dict]) -> list[dict]:
             "warehouse_code": source.warehouse_code if source else "",
             "rack": source.rack if source else "",
             "level": source.level if source else "",
-            "location": format_location_display(source.warehouse_code, source.rack, source.level, location_kind=getattr(source, "location_kind", None)) if source else "",
+            "location": format_location_display(source.warehouse_code, source.rack, source.level, location_kind=getattr(source, "location_kind", None), aisle_name=getattr(source, "aisle_name", None)) if source else "",
             "available_qty": int(source.available_qty) if source else 0,
         })
     return result
@@ -596,7 +596,7 @@ def lookup_replacement_pair_stock():
                 "warehouse_code": row.warehouse_code,
                 "rack": row.rack,
                 "level": row.level,
-                "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None)),
+                "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None), aisle_name=getattr(row, "aisle_name", None)),
                 "available_qty": int(row.available_qty),
             }
             for row in location_rows
@@ -652,7 +652,7 @@ def lookup_locations(inventory_id: int):
             "warehouse_code": row.warehouse_code,
             "rack": row.rack,
             "level": row.level,
-            "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None)),
+            "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None), aisle_name=getattr(row, "aisle_name", None)),
             "available_qty": int(row.available_qty),
         }
         for row in rows
@@ -699,7 +699,7 @@ def lookup_batch_locations():
             "warehouse_code": row.warehouse_code,
             "rack": row.rack,
             "level": row.level,
-            "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None)),
+            "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None), aisle_name=getattr(row, "aisle_name", None)),
             "available_qty": int(row.available_qty),
         })
     return jsonify({"ok": True, "results": groups})
@@ -733,7 +733,7 @@ def lookup_stock():
             "warehouse_code": row.warehouse_code,
             "rack": row.rack,
             "level": row.level,
-            "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None)),
+            "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None), aisle_name=getattr(row, "aisle_name", None)),
             "available_qty": int(row.available_qty),
         })
     return jsonify({"ok": True, "results": results})
@@ -755,7 +755,7 @@ def lookup_return_locations():
                 "warehouse_code": row.warehouse_code,
                 "rack": row.rack,
                 "level": row.level,
-                "label": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None)),
+                "label": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None), aisle_name=getattr(row, "aisle_name", None)),
             }
             for row in rows
         ],
@@ -972,7 +972,7 @@ def export_transfers():
             row.nupco_code,
             row.item_name,
             row.batch,
-            format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None)),
+            format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None), aisle_name=getattr(row, "aisle_name", None)),
             row.rack,
             int(row.quantity),
             int(row.returned_qty or 0),

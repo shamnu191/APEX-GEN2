@@ -36,8 +36,8 @@
   </form>
 
   <div class="table-wrap commercial-table-wrap inventory-movement-table-wrap">
-    <table class="erp-table commercial-table inventory-movement-table">
-      <thead><tr><th>Date</th><th>PO</th><th>Item</th><th>Batch</th><th>From</th><th>To</th><th>Movement Type</th><th>Current State</th><th class="quantity-head">Move Qty</th><th class="quantity-head">Qty In</th><th class="quantity-head">Qty Out</th><th>Reference</th><th>Done By</th><th>Remark / Reason</th><th>Action</th></tr></thead>
+    <table data-layout-key="inventory.movement_history.inventorymovementpanel" class="erp-table commercial-table inventory-movement-table">
+      <thead><tr><th data-layout-column="date">Date</th><th data-layout-column="po">PO</th><th data-layout-column="item">Item</th><th data-layout-column="batch">Batch</th><th data-layout-column="from">From</th><th data-layout-column="to">To</th><th data-layout-column="movement_type">Movement Type</th><th data-layout-column="current_state">Current State</th><th data-layout-column="move_qty" class="quantity-head">Move Qty</th><th data-layout-column="qty_in" class="quantity-head">Qty In</th><th data-layout-column="qty_out" class="quantity-head">Qty Out</th><th data-layout-column="reference">Reference</th><th data-layout-column="done_by">Done By</th><th data-layout-column="remark_reason">Remark / Reason</th><th data-layout-column="action">Action</th></tr></thead>
       <tbody>
       {% for row in movement_rows %}
         <tr>

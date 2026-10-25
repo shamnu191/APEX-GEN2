@@ -23,9 +23,9 @@
   <div class="ops-entry-section-bar"><div class="detail-section-heading"><span>02</span><div><strong>Available Lines</strong><small>All currently bookable Lines for the selected PO are loaded automatically. Existing active Bookings are already reflected in Available to Book Qty.</small></div></div></div>
   <div class="delivery-request-select-tools ops-booking-select-tools"><label class="delivery-select-all"><input type="checkbox" id="opsBookingSelectAll"> <span>Select all available Lines</span></label><span class="muted-text" id="opsBookingSelectionSummary">0 selected</span></div>
   <div class="ops-entry-grid-wrap ops-booking-lines-scroll" data-booking-lines-scroll>
-    <table class="ops-entry-grid ops-booking-entry-grid ops-booking-po-first-grid">
+    <table data-layout-key="operations.booking_add.opsbookingselectionsummary" class="ops-entry-grid ops-booking-entry-grid ops-booking-po-first-grid">
       <colgroup><col class="ops-book-col-select"><col class="ops-book-col-line"><col class="ops-book-col-item"><col class="ops-book-col-remaining"><col class="ops-book-col-qty"><col class="ops-book-col-remarks"><col class="ops-book-col-allocate"><col class="ops-book-col-date"></colgroup>
-      <thead><tr><th>SELECT</th><th>PO LINE</th><th>ITEM NAME</th><th>REMAINING QTY</th><th>QTY TO BOOK</th><th>ASN / REMARKS *</th><th>ALLOCATE BATCH</th><th>DELIVERY DATE</th></tr></thead>
+      <thead><tr><th data-layout-column="select">SELECT</th><th data-layout-column="po_line">PO LINE</th><th data-layout-column="item_name">ITEM NAME</th><th data-layout-column="remaining_qty">REMAINING QTY</th><th data-layout-column="qty_to_book">QTY TO BOOK</th><th data-layout-column="asn_remarks">ASN / REMARKS *</th><th data-layout-column="allocate_batch">ALLOCATE BATCH</th><th data-layout-column="delivery_date">DELIVERY DATE</th></tr></thead>
       <tbody id="opsBookingMultiLineBody"></tbody>
     </table>
   </div>

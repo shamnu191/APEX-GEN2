@@ -1,0 +1,22 @@
+{# Navigation only: every result comes from the existing authorized registry.
+   No new record search, permission rules, endpoint, or persistent data store. #}
+<div class="ref-search" id="refModuleSearch">
+  <label class="ref-search-field" for="refModuleSearchInput">
+    <svg class="apex-icon-svg" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+    <input id="refModuleSearchInput" type="search" placeholder="Search your modules…" aria-label="Search authorized modules and pages" aria-controls="refModuleSearchResults" aria-expanded="false" autocomplete="off" spellcheck="false">
+    <kbd aria-hidden="true">Ctrl K</kbd>
+  </label>
+  <div class="ref-search-results" id="refModuleSearchResults" hidden>
+    <div class="ref-search-heading"><strong>Go to a page</strong><span>Available to your account</span></div>
+    <nav class="ref-search-options" aria-label="Module search results">
+      <a class="ref-search-option" href="{{ url_for('home.dashboard') }}" data-ref-search="Home Dashboard"><span class="ref-search-icon">{{ nav_icon('home') }}</span><span><strong>Home</strong><small>Personal workspace</small></span><span class="ref-search-arrow" aria-hidden="true">↗</span></a>
+      {% for section in sidebar_navigation_sections %}{% for module in section.modules %}
+      <a class="ref-search-option" href="{{ url_for('auth.module_hub', module_key=module.key) }}" data-ref-search="{{ module.name }}"><span class="ref-search-icon">{{ nav_icon(module.icon) }}</span><span><strong>{{ module.name }}</strong><small>Module overview</small></span><span class="ref-search-arrow" aria-hidden="true">↗</span></a>
+      {% for link in module.links %}
+      <a class="ref-search-option" href="{{ url_for(link.endpoint) }}{% if link.fragment %}#{{ link.fragment }}{% endif %}" data-ref-search="{{ module.name }} {{ link.label }}"><span class="ref-search-icon">{{ nav_icon(link.icon) }}</span><span><strong>{{ link.label }}</strong><small>{{ module.name }}</small></span><span class="ref-search-arrow" aria-hidden="true">↗</span></a>
+      {% endfor %}{% endfor %}{% endfor %}
+    </nav>
+    <div class="ref-search-empty" hidden>No matching authorized pages.</div>
+    <div class="ref-search-foot"><span id="refSearchCount" role="status" aria-live="polite"></span><span>↑ ↓ to move · Esc to close</span></div>
+  </div>
+</div>

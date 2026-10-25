@@ -29,15 +29,15 @@
     </div>
 
     <div class="table-wrap delivery-request-available-po-wrap">
-      <table class="erp-table commercial-table delivery-request-available-po-table">
+      <table data-layout-key="delivery_requests.request.deliveryrequestporesultcount" class="erp-table commercial-table delivery-request-available-po-table">
         <thead><tr>
-          <th class="delivery-po-select-column">SELECT</th>
-          <th>PO NUMBER</th>
-          <th>AREA</th>
-          <th>HOSPITAL NAME</th>
-          <th>TYPE</th>
-          <th class="quantity-head">TOTAL QTY</th>
-          <th class="quantity-head">REMAINING QTY</th>
+          <th data-layout-column="select" class="delivery-po-select-column">SELECT</th>
+          <th data-layout-column="po_number">PO NUMBER</th>
+          <th data-layout-column="area">AREA</th>
+          <th data-layout-column="hospital_name">HOSPITAL NAME</th>
+          <th data-layout-column="type">TYPE</th>
+          <th data-layout-column="total_qty" class="quantity-head">TOTAL QTY</th>
+          <th data-layout-column="remaining_qty" class="quantity-head">REMAINING QTY</th>
         </tr></thead>
         <tbody id="deliveryRequestPoTableBody"></tbody>
       </table>
@@ -76,13 +76,13 @@
         <span class="muted-text" id="deliveryRequestSelectionSummary">0 selected</span>
       </div>
       <div class="table-wrap delivery-request-lines-wrap delivery-request-po-lines-wrap">
-        <table class="erp-table commercial-table delivery-request-lines-table delivery-request-po-lines">
+        <table data-layout-key="delivery_requests.request.deliveryrequestselectionsummary" class="erp-table commercial-table delivery-request-lines-table delivery-request-po-lines">
           <thead><tr>
-            <th class="delivery-select-column">SELECT</th>
-            <th>PO LINE</th>
-            <th>ITEM NAME</th>
-            <th class="quantity-head">REMAINING QTY</th>
-            <th class="quantity-head required-qty-head">REQUIRED QTY</th>
+            <th data-layout-column="select" class="delivery-select-column">SELECT</th>
+            <th data-layout-column="po_line">PO LINE</th>
+            <th data-layout-column="item_name">ITEM NAME</th>
+            <th data-layout-column="remaining_qty" class="quantity-head">REMAINING QTY</th>
+            <th data-layout-column="required_qty" class="quantity-head required-qty-head">REQUIRED QTY</th>
           </tr></thead>
           <tbody id="deliveryRequestLineBody"></tbody>
         </table>

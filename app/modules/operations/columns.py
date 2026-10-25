@@ -68,17 +68,18 @@ ID_COLUMN = OperationsColumn(
 OPERATIONS_COLUMNS: tuple[OperationsColumn, ...] = (
     OperationsColumn("po_number", "PO Number", width_px=130, default_visible=True, searchable=True, filterable=True, filter_control_type="text", details_section="order"),
     OperationsColumn("line_number", "Line Number", width_px=96, default_visible=True, searchable=True, filterable=True, filter_control_type="text", details_section="order"),
+    OperationsColumn("po_type", "PO Type", width_px=145, default_visible=True, always_visible=True, searchable=True, filterable=True, filter_control_type="po_type", details_section="order"),
     OperationsColumn("nupco_code", "NUPCO Code", width_px=125, default_visible=True, searchable=True, filterable=True, filter_control_type="text", editable=False, details_section="product"),
     OperationsColumn("item_code", "Item Code", width_px=125, default_visible=True, searchable=True, filterable=True, filter_control_type="text", details_section="product"),
     OperationsColumn("product_description", "Product Name", long_text=True, width_px=300, default_visible=True, searchable=True, filterable=True, filter_control_type="text", details_section="product"),
     OperationsColumn("item_type", "Item Type", width_px=92, default_visible=True, filterable=True, filter_control_type="select", details_section="product"),
     OperationsColumn("area", "Area", width_px=105, default_visible=True, filterable=True, filter_control_type="select", details_section="order"),
-    OperationsColumn("type", "Type", width_px=96, filterable=True, filter_control_type="select", details_section="order"),
+    OperationsColumn("type", "Legacy Type", width_px=120, importable=False, editable=False, filterable=True, filter_control_type="select", details_section="order"),
     OperationsColumn("hospital", "Hospital", width_px=155, default_visible=True, searchable=True, filterable=True, filter_control_type="select", details_section="order"),
     OperationsColumn("schedule_date", "Schedule Date", date=True, width_px=112, filterable=True, filter_control_type="date", default_visible=True, details_section="order"),
     OperationsColumn("price_wo_vat", "Price W/O VAT", numeric=True, money=True, width_px=112, alignment="right", filterable=True, filter_control_type="number", details_section="pricing"),
     OperationsColumn("vat_rate", "VAT %", numeric=True, width_px=78, alignment="right", filterable=True, filter_control_type="vat", details_section="pricing"),
-    OperationsColumn("price_w_vat", "Price W VAT", numeric=True, money=True, width_px=112, alignment="right", filterable=True, filter_control_type="number", editable=False, details_section="pricing"),
+    OperationsColumn("price_w_vat", "Price W VAT", importable=False, numeric=True, money=True, width_px=112, alignment="right", filterable=True, filter_control_type="number", editable=False, details_section="pricing"),
     OperationsColumn("quantity", "QTY", numeric=True, quantity=True, width_px=86, alignment="right", default_visible=True, filterable=True, filter_control_type="number", details_section="quantity"),
     OperationsColumn("invoiced_qty", "INVOICED QTY", numeric=True, quantity=True, width_px=112, alignment="right", default_visible=True, importable=False, editable=False, filterable=True, filter_control_type="number", details_section="quantity"),
     OperationsColumn("booked", "BOOKED QTY", numeric=True, quantity=True, width_px=100, alignment="right", default_visible=True, filterable=True, filter_control_type="number", details_section="quantity"),
@@ -120,6 +121,8 @@ DEFAULT_COLUMN_KEYS = tuple(column.key for column in OPERATIONS_COLUMNS if colum
 def line_value(line, key: str):
     if key == "id":
         return int(line.id)
+    if key == "po_type":
+        return line.po_type.name if getattr(line, "po_type", None) is not None else None
     if key == "po_number":
         return line.order.external_po_number
     if key == "nupco_code":
@@ -190,6 +193,8 @@ def serialize_line(line) -> dict:
     data.update({
         "id": int(line.id),
         "operations_ref": line.order.operations_ref,
+        "po_type_id": int(line.po_type_id) if getattr(line, "po_type_id", None) is not None else None,
+        "po_type_active": bool(line.po_type.is_active) if getattr(line, "po_type", None) else None,
         "operations_order_id": int(line.operations_order_id),
         "item_id": int(line.item_id) if line.item_id is not None else None,
         "supervisor_user_id": int(line.supervisor_user_id) if getattr(line, "supervisor_user_id", None) is not None else None,

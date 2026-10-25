@@ -10,6 +10,7 @@ from sqlalchemy import func, select, tuple_
 from sqlalchemy.orm import joinedload
 
 from app.core.audit import add_audit_event
+from app.core.import_identifiers import nupco_identifier
 from app.core.change_control import ChangeReasonError, normalize_reason
 from app.extensions import db
 from app.modules.invoices.models import INVOICE_STATUS_ACTIVE, Invoice, InvoiceLine
@@ -21,12 +22,16 @@ from app.modules.operations.tracking_quantities import TrackingQuantitySnapshot,
 
 MONEY_QUANTUM = Decimal("0.001")
 MAX_BULK_ROWS = 500
+# Excel capacity is separate from the existing fast-entry screen limit.
+from app.core.upload_contracts import chunks, MAX_XLSX_ROWS
+from .upload_validation import CONTEXT_KEYS, context_errors
 
 
 class InvoiceValidationError(ValueError):
-    def __init__(self, message: str, *, errors: list[dict] | None = None):
+    def __init__(self, message: str, *, errors: list[dict] | None = None, line_count: int | None = None):
         super().__init__(message)
         self.errors = errors or []
+        self.line_count = line_count
 
 
 @dataclass(frozen=True)
@@ -263,34 +268,25 @@ def _header_from_payload(payload: dict) -> dict:
 
 def _can_access_line_with_scope(scope, line: OperationsOrderLine) -> bool:
     """Pure in-memory authorization check using one precomputed Sales scope."""
-    if not scope.restricted:
-        return True
-    if scope.sales_role == "SALESMAN":
-        return int(line.salesman_user_id or 0) == int(scope.user_id or 0)
-    if line.salesman_user_id is not None:
-        return int(line.salesman_user_id) in set(scope.direct_report_ids)
-    return int(line.supervisor_user_id or 0) == int(scope.user_id or 0)
+    from app.modules.operations.sales_assignment_policy import scope_allows_operations_line
+    return scope_allows_operations_line(scope, line)
+
 
 def _load_locked_lines(line_ids: Iterable[int]) -> dict[int, OperationsOrderLine]:
     ids = sorted({int(value) for value in line_ids})
-    if not ids:
-        return {}
-    # Lock the exact business lines in deterministic order to prevent concurrent
-    # users from both consuming the same remaining invoice quantity.
-    locked = list(db.session.execute(
-        select(OperationsOrderLine)
-        .where(OperationsOrderLine.id.in_(ids))
-        .order_by(OperationsOrderLine.id.asc())
-        .with_for_update(of=OperationsOrderLine)
-    ).scalars())
-    # Relationships are loaded after locks are acquired; this avoids PostgreSQL
-    # outer-join FOR UPDATE issues while preserving exact row locks.
-    rows = list(db.session.execute(
-        select(OperationsOrderLine)
-        .options(joinedload(OperationsOrderLine.order), joinedload(OperationsOrderLine.item), joinedload(OperationsOrderLine.salesman_user))
-        .where(OperationsOrderLine.id.in_(ids))
-    ).unique().scalars())
-    return {int(row.id): row for row in rows if int(row.id) in {int(x.id) for x in locked}}
+    locked_ids = set()
+    for batch in chunks(ids):
+        locked = db.session.execute(select(OperationsOrderLine).where(OperationsOrderLine.id.in_(batch))
+            .order_by(OperationsOrderLine.id).with_for_update(of=OperationsOrderLine)
+            .execution_options(populate_existing=True)).scalars()
+        locked_ids.update(int(row.id) for row in locked)
+    rows = {}
+    for batch in chunks(ids):
+        stmt = select(OperationsOrderLine).options(joinedload(OperationsOrderLine.order),
+            joinedload(OperationsOrderLine.item), joinedload(OperationsOrderLine.salesman_user)).where(
+                OperationsOrderLine.id.in_(batch)).execution_options(populate_existing=True)
+        rows.update({int(row.id):row for row in db.session.execute(stmt).unique().scalars() if int(row.id) in locked_ids})
+    return rows
 
 
 def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -> list[Invoice]:
@@ -318,7 +314,20 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
                 raise InvoiceValidationError(f"Invoice {header['invoice_number']} line {row_index}: select a valid PO Line.")
             line_id = int(raw_id)
             qty = parse_positive_qty(row.get("invoice_qty"))
-            normalized_lines.append({"operations_line_id": line_id, "invoice_qty": qty})
+            normalized_line = {"operations_line_id": line_id, "invoice_qty": qty}
+            if row.get("expected_nupco_code") is not None:
+                try:
+                    normalized_line["expected_nupco_code"] = nupco_identifier(row["expected_nupco_code"])
+                    normalized_line["expected_item_id"] = int(row["expected_item_id"])
+                except (ValueError, TypeError, KeyError) as exc:
+                    raise InvoiceValidationError("Invalid uploaded Item identity. Validate the workbook again.") from exc
+            if row.get("upload_identity") is not None:
+                identity = row["upload_identity"]
+                if not isinstance(identity, dict) or set(identity) != {"po_number", "line_number"}:
+                    raise InvoiceValidationError("Invalid uploaded PO identity. Validate the workbook again.")
+                normalized_line["upload_identity"] = dict(identity)
+                normalized_line["uploaded_context"] = {key: (row.get("uploaded_context") or {}).get(key) for key in CONTEXT_KEYS}
+            normalized_lines.append(normalized_line)
             all_line_ids.append(line_id)
             requested_by_line[line_id] += qty
         normalized_headers.append(header)
@@ -330,7 +339,9 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
     norms = [header["invoice_number_norm"] for header in normalized_headers]
     if len(set(norms)) != len(norms):
         raise InvoiceValidationError("Repeated Invoice Number groups must be combined into one Invoice Header.")
-    existing = set(db.session.execute(select(Invoice.invoice_number_norm).where(Invoice.invoice_number_norm.in_(norms))).scalars())
+    existing = set()
+    for batch in chunks(sorted(norms)):
+        existing.update(db.session.execute(select(Invoice.invoice_number_norm).where(Invoice.invoice_number_norm.in_(batch))).scalars())
     if existing:
         duplicate = next(header["invoice_number"] for header in normalized_headers if header["invoice_number_norm"] in existing)
         raise InvoiceValidationError(f"Invoice number already exists: {duplicate}.")
@@ -340,6 +351,14 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
     if missing:
         raise InvoiceValidationError(f"One or more PO Lines no longer exist or are unavailable: {', '.join(map(str, missing[:5]))}.")
 
+    # XLSX identity checks use fresh Item state under shared locks; ordinary
+    # manual invoice paths retain their existing eligibility contract.
+    upload_ids={row['operations_line_id'] for group_rows in normalized_group_lines for row in group_rows if row.get('upload_identity') is not None}
+    if upload_ids:
+        from app.modules.items.models import Item
+        for batch in chunks(sorted({int(line_map[i].item_id) for i in upload_ids if line_map[i].item_id})):
+            list(db.session.execute(select(Item).where(Item.id.in_(batch)).order_by(Item.id)
+                .with_for_update(read=True,of=Item).execution_options(populate_existing=True)).scalars())
     sales_scope = scope_for_user(actor_user)
     for line in line_map.values():
         if not _can_access_line_with_scope(sales_scope, line):
@@ -348,6 +367,24 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
             raise InvoiceValidationError(f"PO {line.order.external_po_number} / Line {line.line_number} is inactive.")
         if line.item_id is None or line.item is None:
             raise InvoiceValidationError(f"PO {line.order.external_po_number} / Line {line.line_number} is not linked to Item Master.")
+
+    for rows in normalized_group_lines:
+        for row in rows:
+            if "expected_nupco_code" not in row:
+                continue  # Existing manual invoice workflows do not require spreadsheet input.
+            line = line_map[row["operations_line_id"]]
+            if (int(line.item_id) != row["expected_item_id"]
+                    or str(line.item.nupco_code or "") != row["expected_nupco_code"]):
+                raise InvoiceValidationError("Item / NUPCO identity changed after validation. Validate the workbook again.")
+            if row.get("upload_identity") is not None:
+                identity = row["upload_identity"]
+                if (line.order.external_po_number != identity["po_number"] or line.line_number != identity["line_number"]):
+                    raise InvoiceValidationError("PO / Line identity changed after validation. Validate the workbook again.")
+                if not line.item.is_active:
+                    raise InvoiceValidationError("The uploaded Invoice Item is inactive. Nothing was imported.")
+                problems=context_errors(row.get("uploaded_context") or {}, line, row["invoice_qty"])
+                if problems:
+                    raise InvoiceValidationError(problems[0][1])
 
     existing_qty = invoiced_qty_by_line(line_map.keys())
     tracking_map = tracking_quantity_snapshots_by_line_ids(line_map.keys())
@@ -564,11 +601,12 @@ def resolve_bulk_po_lines(rows: list[dict], *, actor_user, include_money: bool =
     return {"ok": not errors, "rows": row_results, "errors": errors, "line_count": len(rows)}
 
 
-def resolve_bulk_rows(rows: list[dict], *, actor_user, include_money: bool = True) -> dict:
+def resolve_bulk_rows(rows: list[dict], *, actor_user, include_money: bool = True, require_nupco: bool = False, max_rows: int = MAX_BULK_ROWS) -> dict:
     if not isinstance(rows, list) or not rows:
         raise InvoiceValidationError("Paste or enter at least one bulk row.")
-    if len(rows) > MAX_BULK_ROWS:
-        raise InvoiceValidationError(f"Bulk Entry supports up to {MAX_BULK_ROWS} rows per submission.")
+    limit = min(MAX_XLSX_ROWS, int(max_rows))
+    if len(rows) > limit:
+        raise InvoiceValidationError(f"This import supports up to {limit:,} rows per submission.")
 
     prepared: list[dict] = []
     pair_keys: set[tuple[str, str]] = set()
@@ -613,24 +651,36 @@ def resolve_bulk_rows(rows: list[dict], *, actor_user, include_money: bool = Tru
             base["errors"].append(str(exc))
 
     resolved_lines: list[OperationsOrderLine] = []
-    if pair_keys:
-        stmt = (
-            select(OperationsOrderLine)
+    scope_pred = operations_line_scope_predicate(actor_user)
+    for batch in chunks(sorted(pair_keys)):
+        stmt = (select(OperationsOrderLine)
             .join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
             .options(joinedload(OperationsOrderLine.order), joinedload(OperationsOrderLine.item), joinedload(OperationsOrderLine.salesman_user))
-            .where(tuple_(OperationsOrder.external_po_number, OperationsOrderLine.line_number).in_(sorted(pair_keys)))
-        )
-        scope_pred = operations_line_scope_predicate(actor_user)
+            .where(tuple_(OperationsOrder.external_po_number, OperationsOrderLine.line_number).in_(batch)))
         if scope_pred is not None:
             stmt = stmt.where(scope_pred)
-        resolved_lines = list(db.session.execute(stmt).unique().scalars())
-
-    by_pair = {(line.order.external_po_number, line.line_number): line for line in resolved_lines}
+        resolved_lines.extend(db.session.execute(stmt).unique().scalars())
+    by_pair = {}
+    ambiguous_pairs = set()
+    for line in resolved_lines:
+        pair = (line.order.external_po_number, line.line_number)
+        if pair in by_pair:
+            ambiguous_pairs.add(pair)
+        else:
+            by_pair[pair] = line
     existing_numbers: set[str] = set()
-    if invoice_norms:
-        existing_numbers = set(db.session.execute(
-            select(Invoice.invoice_number_norm).where(Invoice.invoice_number_norm.in_(sorted(invoice_norms)))
-        ).scalars())
+    for batch in chunks(sorted(invoice_norms)):
+        existing_numbers.update(db.session.execute(select(Invoice.invoice_number_norm)
+            .where(Invoice.invoice_number_norm.in_(batch))).scalars())
+    group_errors = {}
+    for norm, values in header_values_by_norm.items():
+        try:
+            # Group-level Paid/Date validation uses exactly the manual Header contract.
+            _header_from_payload(dict(values, invoice_number=norm))
+            if require_nupco and values.get('payment_date') and not values.get('paid'):
+                raise InvoiceValidationError('Payment Date must be blank when Paid is No.')
+        except InvoiceValidationError as exc:
+            group_errors[norm] = str(exc)
     invoice_map = invoiced_qty_by_line(line.id for line in resolved_lines)
     tracking_map = tracking_quantity_snapshots_by_line_ids(line.id for line in resolved_lines)
 
@@ -638,7 +688,12 @@ def resolve_bulk_rows(rows: list[dict], *, actor_user, include_money: bool = Tru
     for entry in prepared:
         result = result_by_row[entry["row"]]
         row_errors = result["errors"]
-        line = by_pair.get((entry["po_number"], entry["line_number"]))
+        pair=(entry["po_number"], entry["line_number"])
+        line = by_pair.get(pair)
+        if pair in ambiguous_pairs:
+            row_errors.append("PO / Line is ambiguous; no Order Tracking line was chosen.")
+        if entry["invoice_number_norm"] in group_errors:
+            row_errors.append(group_errors[entry["invoice_number_norm"]])
         if entry["invoice_number_norm"] in existing_numbers:
             row_errors.append(f"Invoice {entry['invoice_number']} already exists.")
         if line is None:
@@ -648,15 +703,28 @@ def resolve_bulk_rows(rows: list[dict], *, actor_user, include_money: bool = Tru
         elif line.item_id is None or line.item is None:
             row_errors.append("PO Line is not linked to Item Master.")
 
+        if line is not None and line.item is not None and (require_nupco or "nupco_code" in entry["raw"]):
+            try:
+                uploaded_nupco = nupco_identifier(entry["raw"].get("nupco_code"))
+                if require_nupco and not line.item.is_active:
+                    raise ValueError("The matched Item Master record is inactive.")
+                if uploaded_nupco != str(line.item.nupco_code or ""):
+                    raise ValueError("NUPCO Code does not match the canonical Item linked to this PO / Line.")
+            except ValueError as exc:
+                row_errors.append(str(exc))
+
         state = None
         if line is not None and not row_errors:
             try:
                 state = line_state(line, invoiced_qty=invoice_map.get(int(line.id), 0), tracking_snapshot=tracking_map.get(int(line.id)))
+                if require_nupco:
+                    row_errors.extend(message for _,message in context_errors(entry['raw'], line, entry['invoice_qty']))
                 aggregate_requested[int(line.id)] += entry["invoice_qty"]
             except InvoiceValidationError as exc:
                 row_errors.append(str(exc))
         if state is not None:
             result.update(serialize_line_state(state, include_money=include_money))
+            result["applied_defaults"] = "Receipt/paid: group value or No; optional references blank; context and Value from canonical PO line."
             result["line_value"] = (
                 f"{calculate_line_value(entry['invoice_qty'], state.unit_price):.3f}" if include_money else None
             )
@@ -724,6 +792,10 @@ def groups_from_bulk_rows(rows: list[dict]) -> list[dict]:
         groups[norm]["lines"].append({
             "operations_line_id": raw.get("operations_line_id"),
             "invoice_qty": raw.get("invoice_qty"),
+            **({"expected_item_id": raw["expected_item_id"], "expected_nupco_code": raw["expected_nupco_code"]}
+               if raw.get("expected_nupco_code") is not None else {}),
+            **({"upload_identity": raw["upload_identity"], "uploaded_context": raw.get("uploaded_context") or {}}
+               if raw.get("upload_identity") is not None else {}),
         })
     result = []
     for norm in ordered_norms:

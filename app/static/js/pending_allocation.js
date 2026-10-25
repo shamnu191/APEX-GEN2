@@ -34,34 +34,12 @@
     const search = row.querySelector('.pending-location-search');
     const hidden = row.querySelector('.pending-location-id');
     const results = row.querySelector('.pending-location-results');
-    const lookup = async () => {
-      const q = search.value.trim();
-      const freeOnly = Boolean(freeLocationsOnly?.checked);
-      const warehouseId = warehouseFilter?.value || '';
-      if (!warehouseId) { results.hidden = true; results.innerHTML = ''; showError('Select a Warehouse before choosing Locations.'); return; }
-      if (!q && !freeOnly) { results.hidden = true; results.innerHTML = ''; refresh(); return; }
-      try {
-        const params = new URLSearchParams();
-        if (q) params.set('q', q);
-        params.set('warehouse_id', warehouseId);
-        if (freeOnly) params.set('free_only', '1');
-        const data = await fetchJson(`${page.dataset.locationLookupUrl}?${params.toString()}`);
-        results.innerHTML = '';
-        (data.results || []).forEach(item => {
-          const button = document.createElement('button');
-          button.type = 'button'; button.className = 'lookup-option';
-          button.innerHTML = `<strong>${escapeHtml(item.label || '')}</strong>`;
-          button.addEventListener('click', () => { hidden.value = item.id; search.value = item.label; results.hidden = true; refresh(); });
-          results.append(button);
-        });
-        results.hidden = !results.children.length;
-      } catch { results.hidden = true; }
-    };
-    search.addEventListener('input', () => { hidden.value=''; results.hidden=true; results.innerHTML=''; refresh(); });
-    search.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); lookup(); } });
-    row.querySelector('.pending-location-find').addEventListener('click', lookup);
+    row._locationPicker = window.ApexLocationPicker.attach({input:search, hidden, results,
+      endpoint:page.dataset.locationLookupUrl, warehouseId:() => warehouseFilter?.value || '',
+      warehouseElement:warehouseFilter, findButton:row.querySelector('.pending-location-find'),
+      extraParams:() => ({free_only:freeLocationsOnly?.checked ? '1' : '0'}), onSelected:refresh});
     row.querySelector('.pending-location-qty').addEventListener('input', refresh);
-    row.querySelector('.pending-remove-location').addEventListener('click', () => { row.remove(); refresh(); });
+    row.querySelector('.pending-remove-location').addEventListener('click', () => { row._locationPicker?.destroy(); row.remove(); refresh(); });
     return row;
   }
 
@@ -174,6 +152,7 @@
   });
 
   freeLocationsOnly?.addEventListener('change', () => {
+    batchBox.querySelectorAll('.pending-location-row').forEach(row => row._locationPicker?.reset());
     document.querySelectorAll('.pending-location-id').forEach(el => { el.value = ''; });
     document.querySelectorAll('.pending-location-search').forEach(el => { el.value = ''; });
     document.querySelectorAll('.pending-location-results').forEach(el => { el.innerHTML = ''; el.hidden = true; });

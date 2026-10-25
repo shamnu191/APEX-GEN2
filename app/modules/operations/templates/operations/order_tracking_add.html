@@ -1,4 +1,6 @@
 {% extends 'layouts/base.html' %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static', filename='css/sales_assignment_picker.css') }}?v=20261024-1">{% endblock %}
+
 {% block title %}Add or Edit Order Tracking Entry · Operations · {{ app_name }}{% endblock %}
 {% block page_heading %}Add or Edit Order Tracking Entry{% endblock %}
 {% block content %}
@@ -22,7 +24,7 @@
   </div>
   <div class="ops-entry-common-grid" id="opsMultiOrderContext" hidden>
     <label class="form-field"><span>Area</span><input id="opsMultiArea" type="text" maxlength="180"></label>
-    <label class="form-field"><span>Type</span><input id="opsMultiType" type="text" maxlength="180"></label>
+    <label class="form-field"><span>PO Type for New Lines</span><select id="opsMultiPOType"><option value="">— Not Assigned —</option>{% for pt in po_type_options %}<option value="{{ pt.id }}">{{ pt.name }}</option>{% endfor %}</select><small>Each stored line can be corrected separately through Edit Line.</small></label>
     <label class="form-field"><span>Hospital</span><input id="opsMultiHospital" type="text" maxlength="300"></label>
     <label class="form-field"><span>Hospital Internal PO</span><input id="opsMultiHospitalInternalPo" type="text" maxlength="180"></label>
     <label class="form-field"><span>Tender</span><input id="opsMultiTender" type="text" maxlength="180"></label>
@@ -38,8 +40,8 @@
     <button class="btn btn-secondary btn-small" type="button" id="opsMultiAddLine">+ Add Line</button>
   </div>
   <div class="ops-entry-grid-wrap">
-    <table class="ops-entry-grid ops-order-entry-grid">
-      <thead><tr><th>LINE NUMBER</th><th>NUPCO CODE</th><th>PRODUCT NAME</th><th>SCHEDULE DATE</th>{% if not sales_restricted %}<th>PRICE W/O VAT</th><th>VAT</th>{% endif %}<th>QUANTITY</th>{% if not sales_restricted %}<th>PRICE W VAT</th>{% endif %}</tr></thead>
+    <table data-layout-key="operations.order_tracking_add.opsmultiaddline" class="ops-entry-grid ops-order-entry-grid">
+      <thead><tr><th data-layout-column="line_number">LINE NUMBER</th><th data-layout-column="nupco_code">NUPCO CODE</th><th data-layout-column="product_name">PRODUCT NAME</th><th data-layout-column="schedule_date">SCHEDULE DATE</th>{% if not sales_restricted %}<th data-layout-column="price_w_o_vat">PRICE W/O VAT</th><th data-layout-column="vat">VAT</th>{% endif %}<th data-layout-column="quantity">QUANTITY</th>{% if not sales_restricted %}<th data-layout-column="price_w_vat">PRICE W VAT</th>{% endif %}</tr></thead>
       <tbody id="opsMultiLineBody"></tbody>
     </table>
   </div>
@@ -56,8 +58,8 @@
     <label class="form-field"><span>MOH Code</span><input id="opsMultiMohCode" type="text" maxlength="160"></label>
     <label class="form-field"><span>Hospital Code</span><input id="opsMultiHospitalCode" type="text" maxlength="160"></label>
     {% set sales_scope = sales_assignment_options.scope %}
-    <label class="form-field"><span>Supervisor</span><select id="opsMultiSupervisorUser"><option value="">— Unassigned —</option>{% for profile in sales_assignment_options.supervisors %}<option value="{{ profile.user_id }}" {% if sales_scope.restricted and ((sales_scope.sales_role == 'SUPERVISOR' and sales_scope.user_id == profile.user_id) or (sales_scope.sales_role == 'SALESMAN' and sales_assignment_options.salesmen and sales_assignment_options.salesmen[0].supervisor_user_id == profile.user_id)) %}selected{% endif %}>{{ profile.display_name }}</option>{% endfor %}</select></label>
-    <label class="form-field"><span>Salesman</span><select id="opsMultiSalesmanUser"><option value="">— Unassigned —</option>{% for profile in sales_assignment_options.salesmen %}<option value="{{ profile.user_id }}" data-supervisor-id="{{ profile.supervisor_user_id or '' }}" {% if sales_scope.restricted and sales_scope.sales_role == 'SALESMAN' and sales_scope.user_id == profile.user_id %}selected{% endif %}>{{ profile.display_name }}</option>{% endfor %}</select></label>
+    <label class="form-field"><span>Supervisor</span><select id="opsMultiSupervisorUser" data-sales-assignment="supervisor" data-sales-search-url="{{ url_for('operations.sales_assignment_options') }}" data-sales-peer="#opsMultiSalesmanUser" aria-label="Supervisor"><option value="">— Unassigned —</option>{% for profile in sales_assignment_options.supervisors %}<option value="{{ profile.user_id }}" {% if sales_scope.restricted and ((sales_scope.sales_role == 'SUPERVISOR' and sales_scope.user_id == profile.user_id) or (sales_scope.sales_role == 'SALESMAN' and sales_assignment_options.salesmen and sales_assignment_options.salesmen[0].supervisor_user_id == profile.user_id)) %}selected{% endif %}>{{ profile.display_name }} — {{ 'Supervisor' if profile.sales_role == 'SUPERVISOR' else 'MedRep' }}</option>{% endfor %}</select></label>
+    <label class="form-field"><span>MedRep / Salesman</span><select id="opsMultiSalesmanUser" data-sales-assignment="medrep" data-sales-search-url="{{ url_for('operations.sales_assignment_options') }}" data-sales-peer="#opsMultiSupervisorUser" aria-label="MedRep / Salesman"><option value="">— Unassigned —</option>{% for profile in sales_assignment_options.salesmen %}<option value="{{ profile.user_id }}" data-supervisor-id="{{ profile.user_id if profile.sales_role == 'SUPERVISOR' else profile.supervisor_user_id or '' }}" {% if sales_scope.restricted and sales_scope.sales_role == 'SALESMAN' and sales_scope.user_id == profile.user_id %}selected{% endif %}>{{ profile.display_name }} — {{ 'Supervisor' if profile.sales_role == 'SUPERVISOR' else 'MedRep' }}</option>{% endfor %}</select></label>
     <label class="form-field ops-entry-wide"><span>Remarks</span><textarea id="opsMultiRemarks" rows="3"></textarea></label>
   </div>
   <div class="ops-entry-section-nav">
@@ -66,7 +68,7 @@
   </div>
 </section>
 {% endblock %}
-{% block extra_scripts %}
+{% block extra_scripts %}<script src="{{ url_for('static', filename='js/sales_assignment_picker.js') }}?v=20261024-1" defer></script>
 <script>window.OPS_MULTI_ENTRY_CONFIG={{ {'poCheckUrl':url_for('operations.order_tracking_check_po'),'itemLookupUrl':url_for('operations.lookup_items'),'createUrl':url_for('operations.create_order_tracking_entry'),'backUrl':url_for('operations.order_tracking'),'salesRestricted':sales_restricted}|tojson }};</script>
-<script src="{{ url_for('static', filename='js/operations_order_tracking_add.js') }}?v=20260916-add-edit-existing-po-v1" defer></script>
+<script src="{{ url_for('static', filename='js/operations_order_tracking_add.js') }}?v=20261024-supervisor-medrep-1" defer></script>
 {% endblock %}

@@ -11,10 +11,17 @@ from typing import Iterable
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.worksheet.datavalidation import DataValidation
+from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.utils import get_column_letter
 from sqlalchemy import func, select
 
 from app.core.audit import add_audit_event
+from app.core.import_identifiers import nupco_identifier
+from app.core.upload_contracts import (checked_xlsx, identifier, literal, excel_date, MAX_XLSX_ROWS, MAX_XLSX_COLUMNS)
+from app.core.excel import configure_report_calculation
+from app.modules.po_types.services import type_options, resolve_upload_types
+from app.modules.po_types.presentation import normalize_name, POTypeValidationError
 from app.core.references import next_reference
 from app.extensions import db
 from app.modules.items.models import Item
@@ -32,27 +39,36 @@ QUANTITY_KEYS = ("quantity", "on_hold", "booked", "delivered", "remaining")
 PRICE_KEYS = ("price_wo_vat", "price_w_vat")
 DATE_KEYS = ("schedule_date",)
 CODE_KEYS = ("po_number", "line_number", "nupco_code", "item_code", "moh_code", "hospital_code", "hospital_internal_po", "tender")
-OPTIONAL_HEADER_KEYS = {"vat_rate", "nupco_code", "update_date"}  # legacy/current compatibility; Update Date is system-controlled
+REQUIRED_HEADER_KEYS = {"po_number", "line_number", "nupco_code", "quantity", "vat_rate"}
+DERIVED_INPUT_KEYS = {"product_description", "item_code", "price_w_vat", "invoiced_qty", "booked", "on_hold", "delivered", "remaining", "total_price", "total_price_on_hold", "total_price_booked", "total_price_delivered", "total_price_remaining", "update_date"}
+OPTIONAL_HEADER_KEYS = {c.key for c in OPERATIONS_COLUMNS} - REQUIRED_HEADER_KEYS  # legacy/current compatibility; Update Date is system-controlled
 
 TEXT_LENGTHS = {
     "po_number": 120, "line_number": 80, "nupco_code": 160, "item_code": 160, "product_description": 500,
-    "item_type": 120, "area": 180, "type": 180, "hospital": 300, "moh_code": 160,
+    "item_type": 120, "area": 180, "type": 180, "po_type": 120, "hospital": 300, "moh_code": 160,
     "hospital_code": 160, "hospital_internal_po": 180, "tender": 180, "supervisor": 200, "med_rep": 200,
 }
 
 
 def _header_key(value) -> str:
-    return " ".join(str(value or "").strip().split()).casefold()
+    return " ".join(str(value or "").replace("*", "").strip().split()).casefold()
 
 
 _HEADER_ALIASES: dict[str, str] = {_header_key(column.label): column.key for column in OPERATIONS_COLUMNS}
 _HEADER_ALIASES.update({
+    "po line number": "line_number", "po line": "line_number",
+    "order quantity": "quantity", "quantity": "quantity", "unit price": "price_wo_vat",
+    "sales representative": "med_rep", "sales rep": "med_rep",
+    "type": "type",
+    "po type": "po_type",
+    "price with vat": "price_w_vat",
     "hospiytal": "hospital",
     "hospital": "hospital",
     "item type": "item_type",
     "supervisor": "supervisor",
     "product description": "product_description",
     "product name": "product_description",
+    "item name": "product_description",
     "vat": "vat_rate",
     "vat %": "vat_rate",
     "vat rate": "vat_rate",
@@ -98,6 +114,14 @@ class ImportValidation:
             "error_count": self.error_count,
             "errors": [error.as_dict() for error in shown],
             "errors_truncated": len(shown) < len(self.errors),
+            "preview": [{"row": row["excel_row"], "po_number": row.get("po_number"),
+                         "line_number": row.get("line_number"), "po_type": row.get("po_type") or "Not Assigned",
+                         "nupco_code": row.get("nupco_code"), "item_name": row.get("product_description"), "item_code": row.get("item_code"),
+                         "price_wo_vat": str(row["price_wo_vat"]) if row.get("price_wo_vat") is not None else "",
+                         "vat_rate": row.get("vat_rate"),
+                         "price_w_vat": str(row["price_w_vat"]) if row.get("price_w_vat") is not None else ""}
+                        for row in self.rows[:100]],
+            "preview_truncated": len(self.rows) > 100,
         }
 
 
@@ -117,23 +141,10 @@ def _zero_pad_width(number_format: str | None) -> int | None:
 
 
 def _identifier_from_cell(cell, label: str) -> str | None:
-    value = cell.value
-    if value is None or (isinstance(value, str) and not value.strip()):
-        return None
-    if isinstance(value, str):
-        return value.strip()
-    if isinstance(value, bool):
-        raise OperationsValidationError(f"{label} must be text or a whole-number identifier.")
-    if isinstance(value, int):
-        number = value
-    elif isinstance(value, float):
-        if not math.isfinite(value) or not value.is_integer():
-            raise OperationsValidationError(f"{label} must be text or a whole-number identifier.")
-        number = int(value)
-    else:
-        return str(value).strip() or None
-    width = _zero_pad_width(cell.number_format)
-    return f"{number:0{width}d}" if width else str(number)
+    try:
+        return identifier(cell, label)
+    except ValueError as exc:
+        raise OperationsValidationError(str(exc)) from exc
 
 
 def _text_from_cell(cell) -> str | None:
@@ -182,6 +193,8 @@ def _quantity_from_cell(cell, label: str) -> int | None:
         number = int(text)
     if number < 0:
         raise OperationsValidationError(f"{label} cannot be negative.")
+    if number > 2147483647:
+        raise OperationsValidationError(f"{label} exceeds the supported whole-number range.")
     return number
 
 
@@ -192,6 +205,8 @@ def _vat_from_cell(cell) -> int | None:
     text = str(value).strip().replace("%", "")
     try:
         number = Decimal(text)
+        if isinstance(value, (int, float, Decimal)) and "%" in str(cell.number_format):
+            number *= 100
     except (InvalidOperation, ValueError):
         raise OperationsValidationError("VAT % must be either 15 or 0.") from None
     if number == Decimal("15"):
@@ -202,21 +217,10 @@ def _vat_from_cell(cell) -> int | None:
 
 
 def _date_from_cell(cell, label: str) -> date | None:
-    value = cell.value
-    if value is None or (isinstance(value, str) and not value.strip()):
-        return None
-    if isinstance(value, datetime):
-        return value.date()
-    if isinstance(value, date):
-        return value
-    if isinstance(value, str):
-        text = value.strip()
-        for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%m/%d/%Y"):
-            try:
-                return datetime.strptime(text, fmt).date()
-            except ValueError:
-                continue
-    raise OperationsValidationError(f"{label} must be a valid Excel date.")
+    try:
+        return excel_date(cell, label)
+    except ValueError as exc:
+        raise OperationsValidationError(str(exc)) from exc
 
 
 def _text_with_limit(cell, label: str, max_length: int | None = None, *, identifier: bool = False) -> str | None:
@@ -245,7 +249,7 @@ def _existing_line_keys(po_numbers: Iterable[str]) -> set[tuple[str, str]]:
 
 
 def _header_mapping(ws) -> tuple[int, dict[str, int], list[ImportError]]:
-    required_keys = {column.key for column in OPERATIONS_COLUMNS if column.importable and column.key not in OPTIONAL_HEADER_KEYS}
+    required_keys = REQUIRED_HEADER_KEYS
     best_row = 1
     best_mapping: dict[str, int] = {}
     best_unknown: list[ImportError] = []
@@ -264,7 +268,7 @@ def _header_mapping(ws) -> tuple[int, dict[str, int], list[ImportError]]:
                 unknown.append(ImportError(row_number, raw, raw, "Unexpected column. Use the supported Operations import format."))
                 continue
             if key in mapping:
-                label = next(c.label for c in OPERATIONS_COLUMNS if c.key == key)
+                label = next((c.label for c in OPERATIONS_COLUMNS if c.key == key), raw)
                 unknown.append(ImportError(row_number, raw, raw, f"Duplicate header for {label}."))
                 continue
             mapping[key] = index
@@ -275,8 +279,11 @@ def _header_mapping(ws) -> tuple[int, dict[str, int], list[ImportError]]:
             break
 
     errors: list[ImportError] = []
+    if "type" in best_mapping:
+        return best_row, best_mapping, [ImportError(best_row, "Template Version", "", 
+            "Outdated Operations template. Download the current PO Type template: PO TYPE follows LINE NUMBER; TYPE and PRICE W VAT are not input columns. Existing records are unchanged.")]
     for column in OPERATIONS_COLUMNS:
-        if not column.importable or column.key in OPTIONAL_HEADER_KEYS:
+        if column.key not in REQUIRED_HEADER_KEYS:
             continue
         if column.key not in best_mapping:
             errors.append(ImportError(best_row, column.label, "", f"Required header {column.label} is missing."))
@@ -286,113 +293,99 @@ def _header_mapping(ws) -> tuple[int, dict[str, int], list[ImportError]]:
 
 
 def _infer_or_validate_vat(parsed: dict, excel_row: int, errors: list[ImportError], vat_was_present: bool) -> None:
+    """Keep the existing unit-price meaning and existing 3-decimal rounding."""
     price_wo = parsed.get("price_wo_vat")
-    supplied_price_w = parsed.get("price_w_vat")
     vat_rate = parsed.get("vat_rate") if vat_was_present else None
-
     if vat_rate is None:
-        if price_wo is None and supplied_price_w is None:
-            parsed["vat_rate"] = None
-            return
-        if price_wo is None or supplied_price_w is None:
-            errors.append(ImportError(excel_row, "VAT %", "", "VAT % is required unless legacy prices clearly identify 15% or 0% VAT."))
-            return
-        if abs(supplied_price_w - price_wo) <= MONEY_QUANTUM:
-            vat_rate = 0
-        elif abs(supplied_price_w - calculate_price_w_vat(price_wo, 15)) <= MONEY_QUANTUM:
-            vat_rate = 15
-        else:
-            errors.append(ImportError(excel_row, "VAT %", "", "VAT cannot be inferred safely from Price W/O VAT and Price W VAT. Add VAT % as 15 or 0."))
-            return
+        errors.append(ImportError(excel_row, "VAT %", "", "VAT % must be explicitly selected as 0 or 15. No VAT rate is assumed."))
+        return
+    parsed["price_w_vat"] = calculate_price_w_vat(price_wo, vat_rate)
+    if parsed["price_w_vat"] is not None and parsed["price_w_vat"] > Decimal("999999999999999.999"):
+        errors.append(ImportError(excel_row, "Price W VAT", "", "Calculated unit price exceeds the supported monetary precision."))
 
-    parsed["vat_rate"] = vat_rate
-    if price_wo is None:
-        parsed["price_w_vat"] = None
-        return
-    expected = calculate_price_w_vat(price_wo, vat_rate)
-    if supplied_price_w is not None and abs(supplied_price_w - expected) > MONEY_QUANTUM:
-        errors.append(ImportError(excel_row, "Price W VAT", _display_value(supplied_price_w), f"Price W VAT does not match {vat_rate}% VAT. Expected {expected:.3f}."))
-        return
-    parsed["price_w_vat"] = expected
+
+def _validate_derived_values(row, supplied, excel_row, errors):
+    """Validate optional old report totals; never import computed workflow balances."""
+    qty = int(row.get("quantity") or 0)
+    price = row.get("price_w_vat")
+    expected = {"booked": 0, "on_hold": 0, "delivered": 0, "remaining": qty,
+                "invoiced_qty": 0, "price_w_vat": price,
+                "total_price": (price * qty).quantize(MONEY_QUANTUM) if price is not None else None,
+                "total_price_remaining": (price * qty).quantize(MONEY_QUANTUM) if price is not None else None,
+                "total_price_booked": Decimal("0.000"), "total_price_delivered": Decimal("0.000"),
+                "total_price_on_hold": Decimal("0.000")}
+    for key, actual in supplied.items():
+        if actual is None or key not in expected:
+            continue
+        value = expected[key]
+        if value is None or actual != value:
+            label = next((c.label for c in OPERATIONS_COLUMNS if c.key == key), key)
+            errors.append(ImportError(excel_row, label, str(actual),
+                f"Derived value conflicts with the canonical new-line value ({value if value is not None else 'not calculable without unit price'}). Leave it blank; business balances are not imported."))
+
+
+def _resolve_po_types(rows: list[dict], row_errors: dict[int, list[ImportError]]) -> None:
+    valid = []
+    for row in rows:
+        try:
+            if row.get("po_type"):
+                row["po_type"] = normalize_name(row["po_type"])
+            valid.append(row)
+        except POTypeValidationError as exc:
+            row_errors.setdefault(row["excel_row"], []).append(ImportError(row["excel_row"], "PO Type", str(row.get("po_type") or ""), str(exc)))
+    resolved, errors = resolve_upload_types(valid)
+    for row in valid:
+        key = str(row.get("po_type") or "").lower()
+        if key in errors:
+            row_errors.setdefault(row["excel_row"], []).append(ImportError(row["excel_row"], "PO Type", row["po_type"], errors[key]))
+        else:
+            po_type = resolved.get(key)
+            row["po_type_id"] = po_type.id if po_type else None
+            row["po_type"] = po_type.name if po_type else None
+            # New-row legacy compatibility snapshot used by existing Booking code.
+            row["type"] = po_type.name if po_type else None
 
 
 def _resolve_items(rows: list[dict], row_errors: dict[int, list[ImportError]]) -> None:
-    nupcos = sorted({str(row.get("nupco_code") or "").strip() for row in rows if row.get("nupco_code")})
-    codes = sorted({str(row.get("item_code") or "").strip() for row in rows if row.get("item_code")})
-    names = sorted({str(row.get("product_description") or "").strip() for row in rows if row.get("product_description")})
+    codes = sorted({str(row.get("nupco_code") or "").strip() for row in rows if row.get("nupco_code")})
     by_nupco: dict[str, list[Item]] = defaultdict(list)
-    by_code: dict[str, Item] = {}
-    by_name: dict[str, list[Item]] = defaultdict(list)
-
-    for chunk in _chunks(nupcos):
-        for item in db.session.execute(select(Item).where(Item.nupco_code.in_(chunk))).scalars():
-            if item.nupco_code:
-                by_nupco[str(item.nupco_code)].append(item)
     for chunk in _chunks(codes):
-        for item in db.session.execute(select(Item).where(Item.item_code.in_(chunk))).scalars():
-            by_code[item.item_code] = item
-    normalized_names = sorted({name.casefold() for name in names})
-    for chunk in _chunks(normalized_names):
-        for item in db.session.execute(select(Item).where(func.lower(Item.item_name).in_(chunk))).scalars():
-            by_name[item.item_name.casefold()].append(item)
-
+        for item in db.session.execute(select(Item).where(Item.nupco_code.in_(chunk))).scalars():
+            by_nupco[str(item.nupco_code)].append(item)
     for row in rows:
         excel_row = row["excel_row"]
-        nupco = str(row.get("nupco_code") or "").strip()
-        code = str(row.get("item_code") or "").strip()
-        name = str(row.get("product_description") or "").strip()
-        item = None
-
-        if nupco:
+        try:
+            nupco = nupco_identifier(row.get("nupco_code"))
             matches = by_nupco.get(nupco, [])
-            if len(matches) == 1:
-                item = matches[0]
-            elif len(matches) > 1:
-                row_errors.setdefault(excel_row, []).append(ImportError(excel_row, "NUPCO Code", nupco, "NUPCO Code is not unique in Item Master. Use the exact Item Code/Product Name to resolve the Item."))
-                continue
-            else:
-                row_errors.setdefault(excel_row, []).append(ImportError(excel_row, "NUPCO Code", nupco, "No Item Master record matches this NUPCO Code."))
-                continue
-
-        if item is None and code:
-            item = by_code.get(code)
-        if item is None and name:
-            matches = by_name.get(name.casefold(), [])
-            if len(matches) == 1:
-                item = matches[0]
-            elif len(matches) > 1:
-                row_errors.setdefault(excel_row, []).append(ImportError(excel_row, "Product Name", name, "Product Name is not unique in Item Master. Provide NUPCO Code or the exact Item Code."))
-                continue
-        if item is None:
-            row_errors.setdefault(excel_row, []).append(ImportError(excel_row, "NUPCO / Item Code / Product Name", nupco or code or name, "No unambiguous Item Master match was found."))
-            continue
-        if not item.is_active:
-            row_errors.setdefault(excel_row, []).append(ImportError(excel_row, "Item Master", nupco or code or name, "The matching Item Master record is inactive."))
-            continue
-        if nupco and str(item.nupco_code or "") != nupco:
-            row_errors.setdefault(excel_row, []).append(ImportError(excel_row, "NUPCO Code", nupco, f"NUPCO Code does not match the resolved Item Master record ({item.nupco_code or 'blank'})."))
-            continue
-        if code and code != item.item_code:
-            row_errors.setdefault(excel_row, []).append(ImportError(excel_row, "Item Code", code, "Item Code does not match the resolved Item Master record."))
-            continue
-        if name and name.casefold() != item.item_name.casefold():
-            row_errors.setdefault(excel_row, []).append(ImportError(excel_row, "Product Name", name, f"Product Name does not match Item Master ({item.item_name})."))
-            continue
-        row["item_id"] = int(item.id)
-        row["nupco_code"] = item.nupco_code
-        row["item_code"] = item.item_code
-        row["product_description"] = item.item_name
-        row["item_type"] = item.item_type
+            if not matches:
+                raise ValueError(f"NUPCO {nupco} is not registered in Item Master.")
+            active = [item for item in matches if item.is_active]
+            if not active:
+                raise ValueError("The matching Item Master record is inactive.")
+            if len(active) != 1:
+                raise ValueError("NUPCO Code is ambiguous in Item Master. Resolve the canonical master conflict before importing; no Item is chosen arbitrarily.")
+            item = active[0]
+            supplied_type = ' '.join(str(row.get('item_type') or '').strip().casefold().split())
+            canonical_type = ' '.join(str(item.item_type or '').strip().casefold().split())
+            if supplied_type and supplied_type != canonical_type:
+                raise ValueError('Item Type does not match the canonical NUPCO Item Master record. Leave Item Type blank to derive it.')
+            # An optional legacy name is never an identifier and cannot override the master.
+            row.update(item_id=int(item.id), nupco_code=str(item.nupco_code),
+                       item_code=item.item_code, product_description=item.item_name, item_type=item.item_type)
+        except ValueError as exc:
+            row_errors.setdefault(excel_row, []).append(ImportError(excel_row, "NUPCO Code", str(row.get("nupco_code") or ""), str(exc)))
 
 
 def validate_operations_workbook(file_bytes: bytes, *, check_database: bool = True) -> ImportValidation:
     try:
-        wb = load_workbook(BytesIO(file_bytes), read_only=True, data_only=True)
+        wb = load_workbook(BytesIO(checked_xlsx(file_bytes)), read_only=True, data_only=False, keep_links=False)
     except Exception as exc:
         return ImportValidation(0, [], [ImportError(1, "Workbook", "", f"Unable to read the .xlsx file: {exc}")])
 
     try:
         ws = wb.active
+        if (ws.max_column or 0) > MAX_XLSX_COLUMNS or (ws.max_row or 0) > MAX_XLSX_ROWS + 12:
+            return ImportValidation(0, [], [ImportError(1, "Workbook", "", "Upload at most 10,000 data rows and 64 columns per workbook.")])
         header_row, mapping, header_errors = _header_mapping(ws)
         if header_errors:
             return ImportValidation(0, [], header_errors)
@@ -415,6 +408,8 @@ def validate_operations_workbook(file_bytes: bytes, *, check_database: bool = Tr
                 continue
 
             rows_found += 1
+            if rows_found > MAX_XLSX_ROWS:
+                return ImportValidation(rows_found, [], [ImportError(excel_row, "Workbook", "", "Upload at most 10,000 rows per workbook.")])
             parsed: dict = {"excel_row": excel_row}
             errors: list[ImportError] = []
 
@@ -430,7 +425,14 @@ def validate_operations_workbook(file_bytes: bytes, *, check_database: bool = Tr
                     continue
                 cell = cell_for(key)
                 try:
-                    if key in CODE_KEYS:
+                    if getattr(cell, "data_type", "") == "f":
+                        raise OperationsValidationError(f"{label} must be a literal value, not an Excel formula.")
+                    if key == "nupco_code":
+                        try:
+                            value = nupco_identifier(cell)
+                        except ValueError as exc:
+                            raise OperationsValidationError(str(exc)) from exc
+                    elif key in CODE_KEYS:
                         value = _text_with_limit(cell, label, TEXT_LENGTHS.get(key), identifier=True)
                     elif key in QUANTITY_KEYS:
                         value = _quantity_from_cell(cell, label)
@@ -453,6 +455,7 @@ def validate_operations_workbook(file_bytes: bytes, *, check_database: bool = Tr
             if not parsed.get("quantity") or int(parsed.get("quantity") or 0) <= 0:
                 errors.append(ImportError(excel_row, "Quantity", _display_value(parsed.get("quantity")), "Quantity is required and must be greater than zero."))
 
+            supplied_derived = {key: parsed.get(key) for key in DERIVED_INPUT_KEYS}
             # Booked / Delivered / Remaining are workflow-controlled. Older
             # workbook headers remain structurally accepted, but new Operations
             # rows always begin from the canonical state so ASN discovery cannot
@@ -465,6 +468,7 @@ def validate_operations_workbook(file_bytes: bytes, *, check_database: bool = Tr
 
             _infer_or_validate_vat(parsed, excel_row, errors, "vat_rate" in mapping)
 
+            _validate_derived_values(parsed, supplied_derived, excel_row, errors)
             for total_key in TOTAL_KEYS:
                 parsed.pop(total_key, None)  # canonical totals remain derived in the ERP
 
@@ -484,8 +488,11 @@ def validate_operations_workbook(file_bytes: bytes, *, check_database: bool = Tr
             )
 
     _resolve_items(rows, row_errors)
+    _resolve_po_types(rows, row_errors)
 
     if check_database:
+        from app.modules.operations.upload_sales import resolve_sales_rows
+        resolve_sales_rows(rows, row_errors, ImportError)
         candidate_pos = [row.get("po_number") for row in rows if row.get("po_number")]
         existing = _existing_line_keys(candidate_pos)
         for row in rows:
@@ -506,10 +513,36 @@ def import_operations_rows(rows: list[dict], *, actor_id: int, filename: str) ->
     if not rows:
         raise OperationsValidationError("No valid Operations rows are available to import.")
 
+    # Final service boundary rejects duplicate/invalid canonical line identities.
+    if len(rows) > MAX_XLSX_ROWS:
+        raise OperationsValidationError('Upload at most 10,000 rows per workbook.')
+    seen = set()
+    for row in rows:
+        key = (str(row.get('po_number') or ''), str(row.get('line_number') or ''))
+        qty = row.get('quantity')
+        if not all(key) or key in seen or type(qty) is not int or qty <= 0 or qty > 2147483647:
+            raise OperationsValidationError('Invalid or duplicate PO / Line identity or quantity. Validate the workbook again.')
+        seen.add(key)
+    # Reject direct service use that bypasses workbook identity/quantity rules.
+    from app.modules.operations.upload_sales import resolve_sales_rows
+    sales_errors = {}
+    resolve_sales_rows(rows, sales_errors, ImportError, lock=True)
+    if sales_errors:
+        raise OperationsValidationError(next(iter(sales_errors.values()))[0].reason)
+    resolved_types, type_errors = resolve_upload_types(rows, lock=True)
+    if type_errors:
+        raise OperationsValidationError("PO Type selections changed. Validate the workbook again: " + next(iter(type_errors.values())))
+    for row in rows:
+        selected = resolved_types.get(str(row.get("po_type") or "").lower())
+        if (selected.id if selected else None) != row.get("po_type_id"):
+            raise OperationsValidationError("PO Type identity changed. Validate the workbook again.")
+        # Recompute inside commit boundary; never trust a posted derived price.
+        row["price_w_vat"] = calculate_price_w_vat(row.get("price_wo_vat"), row.get("vat_rate"))
+        row["type"] = selected.name if selected else None
     po_numbers = sorted({str(row["po_number"]) for row in rows})
     existing_orders: dict[str, OperationsOrder] = {}
     for chunk in _chunks(po_numbers):
-        for order in db.session.execute(select(OperationsOrder).where(OperationsOrder.external_po_number.in_(chunk)).with_for_update()).scalars():
+        for order in db.session.execute(select(OperationsOrder).where(OperationsOrder.external_po_number.in_(chunk)).order_by(OperationsOrder.id).with_for_update().execution_options(populate_existing=True)).scalars():
             existing_orders[order.external_po_number] = order
 
     existing_keys = _existing_line_keys(po_numbers)
@@ -520,10 +553,18 @@ def import_operations_rows(rows: list[dict], *, actor_id: int, filename: str) ->
         raise OperationsValidationError(f"PO {po} / Line {line} already exists. Revalidate the workbook before importing.")
 
     item_ids = sorted({int(row["item_id"]) for row in rows})
-    active_item_ids = set(db.session.execute(select(Item.id).where(Item.id.in_(item_ids), Item.is_active.is_(True))).scalars())
-    missing = set(item_ids) - active_item_ids
-    if missing:
-        raise OperationsValidationError("One or more Item Master records changed after validation. Validate the workbook again.")
+    current_items = {}
+    for chunk in _chunks(item_ids):
+        for item in db.session.execute(select(Item).where(Item.id.in_(chunk))
+                .order_by(Item.id).with_for_update().execution_options(populate_existing=True)).scalars():
+            current_items[int(item.id)] = item
+    for row in rows:
+        item = current_items.get(int(row["item_id"]))
+        if (not item or not item.is_active or str(item.nupco_code or "") != str(row.get("nupco_code") or "")
+                or item.item_code != row.get("item_code")):
+            raise OperationsValidationError("Item identity changed after validation. Validate the workbook again.")
+        row["product_description"] = item.item_name
+        row["item_type"] = item.item_type
 
     new_parent_count = 0
     for po_number in po_numbers:
@@ -535,10 +576,10 @@ def import_operations_rows(rows: list[dict], *, actor_id: int, filename: str) ->
     db.session.flush()
 
     allowed_line_fields = {
-        "line_number", "item_id", "item_code", "product_description", "item_type", "area", "type", "hospital",
+        "line_number", "item_id", "item_code", "product_description", "item_type", "area", "type", "po_type_id", "hospital",
         "schedule_date", "price_wo_vat", "vat_rate", "price_w_vat", "quantity", "on_hold", "booked", "delivered",
         "remaining", "moh_code", "hospital_code", "hospital_internal_po", "tender", "remarks",
-        "supervisor", "med_rep",
+        "supervisor", "med_rep", "supervisor_user_id", "salesman_user_id",
     }
     created_lines: list[OperationsOrderLine] = []
     for row in rows:
@@ -563,10 +604,11 @@ def import_operations_rows(rows: list[dict], *, actor_id: int, filename: str) ->
 
 def operations_template_bytes() -> BytesIO:
     wb = Workbook()
+    configure_report_calculation(wb)
     ws = wb.active
     ws.title = "Operations Order Tracking"
     ws.sheet_view.showGridLines = False
-    template_columns = [column for column in OPERATIONS_COLUMNS if column.importable]
+    template_columns = [column for column in OPERATIONS_COLUMNS if column.importable and column.key not in DERIVED_INPUT_KEYS]
     headers = [column.label for column in template_columns]
     ws.append(headers)
 
@@ -580,7 +622,7 @@ def operations_template_bytes() -> BytesIO:
     ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}1"
 
     width_by_key = {
-        "po_number": 18, "line_number": 14, "nupco_code": 18, "item_code": 18, "product_description": 34, "item_type": 14,
+        "po_number": 18, "line_number": 14, "po_type": 24, "nupco_code": 18, "item_code": 18, "product_description": 34, "item_type": 14,
         "area": 18, "type": 16, "hospital": 28, "schedule_date": 16, "price_wo_vat": 16, "vat_rate": 11,
         "price_w_vat": 16, "quantity": 13, "on_hold": 13, "booked": 13, "delivered": 13, "remaining": 13,
         "total_price": 18, "total_price_on_hold": 20, "total_price_booked": 20, "total_price_delivered": 21,
@@ -589,7 +631,54 @@ def operations_template_bytes() -> BytesIO:
     }
     for index, column in enumerate(template_columns, start=1):
         ws.column_dimensions[get_column_letter(index)].width = width_by_key.get(column.key, 16)
+        if column.key in CODE_KEYS:
+            ws.column_dimensions[get_column_letter(index)].number_format = "@"
 
+    from openpyxl.comments import Comment
+    for index, column in enumerate(template_columns, 1):
+        key = column.key
+        ws.cell(1,index).comment = Comment(('Required. ' if key in REQUIRED_HEADER_KEYS else 'Optional. ') +
+            ('Identifier: use Text and preserve leading zeros.' if key in CODE_KEYS else
+             'Use an Excel date or YYYY-MM-DD; blank remains unset.' if key in DATE_KEYS else
+             'Select an active canonical Sales account. Med Rep accepts Salesmen and Supervisors; the same Supervisor may fill both fields. When different, the reporting relationship must match. Blank remains unassigned or is inferred from the selected Med Rep.' if key in {'supervisor','med_rep'} else
+             'Blank leaves PO Type unassigned; supplied name must match active PO Type Master.' if key=='po_type' else
+             'Item Master controls Item Type; a supplied mismatch is rejected.' if key=='item_type' else
+             'Use current ERP units and precision; derived values are not manual inputs.'), 'APEX')
+        fmt = '@' if key in CODE_KEYS else 'yyyy-mm-dd' if key in DATE_KEYS else '0.000' if key=='price_wo_vat' else '0' if key in {'quantity','vat_rate'} else 'General'
+        for r in range(2,102): ws.cell(r,index).number_format = fmt
+    lookup = wb.create_sheet("_POTypeLookups")
+    lookup.append(["Active PO Type Names"])
+    choices = type_options()
+    for row in choices:
+        cell = lookup.cell(lookup.max_row + 1, 1, row.name)
+        cell.data_type = "s"  # names beginning with = are literal labels, never formulas
+    end_row = max(2, lookup.max_row)
+    wb.defined_names.add(DefinedName("APEX_PO_TYPES", attr_text=f"'_POTypeLookups'!$A$2:$A${end_row}"))
+    lookup.sheet_state = "hidden"
+    validation = DataValidation(type="list", formula1="=APEX_PO_TYPES", allow_blank=True)
+    validation.errorTitle = "Select an active PO Type"
+    validation.error = "Choose a PO Type from the dropdown or leave it unassigned. Download a fresh template after master changes."
+    validation.errorStyle = "stop"; validation.showErrorMessage = True; validation.showDropDown = False
+    validation.showInputMessage = True; validation.promptTitle = "PO Type Master"
+    validation.prompt = "Active names at download time. Server validates again on upload."
+    ws.add_data_validation(validation)
+    col = get_column_letter(next(i for i,c in enumerate(template_columns, 1) if c.key == "po_type"))
+    validation.add(f"{col}2:{col}{MAX_XLSX_ROWS+1}")
+    vat_col = get_column_letter(next(i for i,c in enumerate(template_columns, 1) if c.key == "vat_rate"))
+    vat_validation = DataValidation(type="list", formula1='"0,15"', allow_blank=False)
+    vat_validation.showErrorMessage = True; vat_validation.error = "Select the applicable supported VAT rate: 0 or 15."
+    vat_validation.errorStyle = "stop"; vat_validation.showDropDown = False
+    ws.add_data_validation(vat_validation); vat_validation.add(f"{vat_col}2:{vat_col}{MAX_XLSX_ROWS+1}")
+    metadata = wb.create_sheet("_APEXTemplate")
+    metadata.append(["Template", "APEX_OPERATIONS_NUPCO_ONLY_V4"])
+    metadata.append(["Price W VAT", "Calculated server-side as UNIT PRICE, using the explicitly supplied VAT % and existing Decimal rounding."])
+    metadata.append(["Legacy Type", "Historical database values are preserved; new inputs use PO Type Master."])
+    metadata.append(["VAT policy", "Current ERP supports only 0 and 15 percent. No exemption category or discount engine exists in this source."])
+    metadata.append(["Required", "PO Number, Line Number, NUPCO Code, QTY and VAT %. Other entry fields are optional. No VAT rate is guessed."])
+    metadata.append(["Item identity", "NUPCO only. Item Code/Name come from Item Master; ambiguity is rejected."])
+    metadata.append(["Derived fields", "Price W VAT, totals and workflow counters are calculated, not upload inputs. Legacy supplied values must agree."])
+    metadata.append(["Limits", "10 MB / 10,000 rows per workbook. Full file is validated and committed atomically."])
+    metadata.sheet_state = "hidden"
     output = BytesIO()
     wb.save(output)
     output.seek(0)

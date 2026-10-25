@@ -551,7 +551,12 @@ def expiry_dimension_payload(spec:dict,dimension:str):
 
 def expiry_batch_detail_statement(spec:dict):
     balances=inventory_location_balance_subquery("mnc_expiry_detail_bal"); start,end,_=expiry_bounds(spec); removed=exists(select(InventoryStockRemoval.id).where(InventoryStockRemoval.inventory_receipt_id==InventoryReceipt.id)); days=(InventoryReceipt.exp_date-business_today()).label("days_to_expiry")
-    full_location=case((Location.location_kind=="UNALLOCATED", Warehouse.warehouse_code+literal(" - Unallocated")),(Warehouse.is_rack_based.is_(True),Warehouse.warehouse_code+literal(" - ")+func.coalesce(Location.rack,literal(""))+literal(" - ")+func.coalesce(Location.level,literal(""))),else_=Warehouse.warehouse_code)
+    full_location=case(
+        (Location.location_kind=="UNALLOCATED", Warehouse.warehouse_code+literal(" - Unallocated")),
+        (Location.location_kind=="AISLE", Warehouse.warehouse_code+literal(" - ")+func.coalesce(Location.aisle_name,literal(""))),
+        (Warehouse.is_rack_based.is_(True), Warehouse.warehouse_code+literal(" - ")+func.coalesce(Location.rack,literal(""))+literal(" - ")+func.coalesce(Location.level,literal(""))),
+        else_=Warehouse.warehouse_code,
+    )
     stmt=select(InventoryReceipt.item_id,Item.item_code,Item.nupco_code,Item.item_name,InventoryReceipt.batch,InventoryReceipt.mfg_date,InventoryReceipt.exp_date,days,Warehouse.warehouse_code,Location.rack,Location.level,full_location.label("full_location"),balances.c.remaining_qty.label("on_hand_qty"),balances.c.allocated_qty,balances.c.on_hold_qty,balances.c.available_qty,InventoryReceipt.sfda_status,InventoryReceipt.stock_issue_status,PurchaseOrder.po_ref.label("po")).select_from(balances).join(InventoryReceipt,InventoryReceipt.id==balances.c.receipt_id).join(Item,Item.id==InventoryReceipt.item_id).join(Location,Location.id==balances.c.location_id).join(Warehouse,Warehouse.id==Location.warehouse_id).outerjoin(PurchaseOrder,PurchaseOrder.id==InventoryReceipt.purchase_order_id).where(~removed,balances.c.remaining_qty>0)
     if start is not None:stmt=stmt.where(InventoryReceipt.exp_date>=start)
     if end is not None:stmt=stmt.where(InventoryReceipt.exp_date<=end)

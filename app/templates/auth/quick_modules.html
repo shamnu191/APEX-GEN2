@@ -1,12 +1,12 @@
 {% extends 'layouts/base.html' %}
-{% block title %}Customize Quick Modules · {{ app_name }}{% endblock %}
+{% block title %}Customize Module Launcher · {{ app_name }}{% endblock %}
 {% block page_heading %}Quick Modules{% endblock %}
 {% block content %}
 <div class="quick-modules-page">
   <header class="quick-modules-page-head">
     <div>
       <p class="eyebrow">MY PROFILE · QUICK MODULES</p>
-      <h2>Customize Quick Modules</h2>
+      <h2>Customize Module Launcher</h2>
       <p>Choose and arrange the authorized shortcuts shown in your Module Launcher. Quick Modules never grant access; current permissions remain authoritative.</p>
     </div>
     <a class="btn btn-secondary" href="{{ url_for('auth.my_profile') }}">← Back to My Profile</a>
@@ -19,7 +19,7 @@
       <div class="profile-quick-head">
         <div class="profile-preference-copy">
           <p class="eyebrow">DISPLAY COUNT</p>
-          <h3 id="quickModuleLimitHeading">Number of Quick Modules</h3>
+          <h3 id="quickModuleLimitHeading">Number of Launcher Shortcuts</h3>
           <p>Choose how many shortcuts may be displayed. You can use 5, 10, 15, 20, or any valid count up to your authorized destinations.</p>
         </div>
         <strong class="quick-module-count" id="quickModuleCount">{{ selected_quick_order|length }} selected · max {{ quick_module_limit }}</strong>
@@ -92,7 +92,7 @@
 
     <div class="quick-modules-savebar">
       <a class="btn btn-secondary" href="{{ url_for('auth.my_profile') }}">Cancel</a>
-      <button class="btn btn-primary" type="submit">Save Quick Modules</button>
+      <button class="btn btn-primary" type="submit">Save Module Launcher</button>
     </div>
   </form>
 </div>

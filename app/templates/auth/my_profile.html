@@ -14,6 +14,7 @@
       <div class="profile-info-row"><span>Role</span><strong>{{ role_label }}</strong></div>
       <div class="profile-info-row"><span>User Type</span><strong>{{ user_type }}</strong></div>
     </div>
+      <div class="profile-account-actions"><div><strong>Security · Change My Password</strong><span>Verify your current password and set a new password directly in APEX.</span></div><a class="btn btn-secondary" href="{{ url_for('auth.self_password') }}">Change Password</a></div>
   </section>
 
   <section class="panel profile-section-card" aria-labelledby="profileEmailHeading">
@@ -60,7 +61,7 @@
       </div>
 
       <div class="profile-preference-block" aria-labelledby="navigationPreferenceHeading">
-        <div class="profile-preference-copy"><p class="eyebrow">NAVIGATION STYLE</p><h4 id="navigationPreferenceHeading">Navigation</h4><p>Sidebar and Module Launcher show your authorized main modules. Open a main module to choose its pages; customize direct shortcuts in Quick Modules.</p></div>
+        <div class="profile-preference-copy"><p class="eyebrow">NAVIGATION STYLE</p><h4 id="navigationPreferenceHeading">Navigation</h4><p>The Sidebar opens your authorized modules. The nine-dot Module Launcher shows your saved module and submodule shortcuts.</p></div>
         <div class="appearance-options navigation-preference-options" role="radiogroup" aria-label="Navigation Style">
           <label class="appearance-option navigation-preference-option">
             <input type="radio" name="navigation_mode" value="SIDEBAR" {% if profile_navigation_mode == 'SIDEBAR' %}checked{% endif %}>
@@ -70,7 +71,7 @@
           <label class="appearance-option navigation-preference-option">
             <input type="radio" name="navigation_mode" value="MODULE_LAUNCHER" {% if profile_navigation_mode == 'MODULE_LAUNCHER' %}checked{% endif %}>
             <span class="navigation-preview navigation-preview-launcher" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-            <span><strong>Module Launcher</strong><small>Main modules open their module hubs.</small></span>
+            <span><strong>Module Launcher</strong><small>Your saved shortcuts, in your chosen order.</small></span>
           </label>
         </div>
       </div>
@@ -90,7 +91,7 @@
         <div class="profile-preference-copy"><p class="eyebrow">QUICK MODULES</p><h4 id="quickModulesHeading">Module Launcher shortcuts</h4><p>Choose which authorized modules and submodules appear in your Module Launcher.</p></div>
         <span class="quick-module-count">{{ quick_module_selected_count }} selected · display up to {{ quick_module_display_count }}</span>
       </div>
-      <a class="btn btn-secondary" href="{{ url_for('auth.quick_modules_page') }}">Customize Quick Modules</a>
+      <a class="btn btn-secondary" href="{{ url_for('auth.quick_modules_page') }}">Customize Module Launcher</a>
     </div>
 
     <div class="profile-preference-block profile-notification-summary" aria-labelledby="notificationPreferencesHeading">
@@ -108,7 +109,9 @@
       <div><strong>Navigation organization</strong><span>Rename and regroup visible APEX modules without changing permissions or routes.</span></div>
       <a class="btn btn-primary" href="{{ url_for('admin.modify_modules') }}">Customize Modules</a>
     </div>
-    <div class="profile-account-actions"><div><strong>Security · Change My Password</strong><span>Verify your current password and set a new password directly in APEX.</span></div><a class="btn btn-secondary" href="{{ url_for('auth.admin_self_password') }}">Change Password</a></div>
+    {% if can_manage_table_layouts %}<div class="profile-account-actions"><div><strong>Table Layout Manager</strong><span>Global column widths, body alignment and header alignment. No business values are changed.</span></div><a class="btn btn-secondary" href="{{ url_for('table_layouts.manager') }}">Table Layout Manager</a></div>{% endif %}
+    <div class="profile-account-actions"><div><strong>Action History &amp; Revert</strong><span>Inspect audit history and preview supported, dependency-safe corrections.</span></div><a class="btn btn-secondary" href="{{ url_for('admin_reversals.history') }}">Action History &amp; Revert</a></div>
+
   </section>
   {% endif %}
 

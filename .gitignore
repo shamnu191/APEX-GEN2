@@ -42,3 +42,10 @@ playwright-report/
 verification_*.xlsx
 verification_*.png
 verification_*.jpg
+
+# Candidate-only local test assets
+validation/
+results/
+reports/
+*_ACCEPTANCE.md
+READ_FIRST_*.md

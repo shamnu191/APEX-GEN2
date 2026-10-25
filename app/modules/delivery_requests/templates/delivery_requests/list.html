@@ -16,8 +16,8 @@
     <input class="filter-input" type="date" name="requested_date" value="{{ filters.requested_date }}" aria-label="Requested Date">
     <button class="btn btn-primary" type="submit">Search</button><a class="btn btn-ghost" href="{{ url_for('delivery_requests.list_requests') }}">Clear</a>
   </form>
-  <div class="table-wrap commercial-table-wrap delivery-request-queue-wrap"><table class="erp-table commercial-table delivery-request-queue-table">
-    <thead><tr><th>Request Ref</th><th>Type</th><th>PO(s)</th><th>Requester</th><th>Mode</th><th>Salesman / Team</th><th>Supervisor</th><th>Products</th><th class="quantity-head">Total Requested Qty</th><th>Requested Date</th><th>Status</th><th class="action-head">Action</th></tr></thead>
+  <div class="table-wrap commercial-table-wrap delivery-request-queue-wrap"><table data-layout-key="delivery_requests.list" class="erp-table commercial-table delivery-request-queue-table">
+    <thead><tr><th data-layout-column="request_ref">Request Ref</th><th data-layout-column="type">Type</th><th data-layout-column="po_s">PO(s)</th><th data-layout-column="requester">Requester</th><th data-layout-column="mode">Mode</th><th data-layout-column="salesman_team">Salesman / Team</th><th data-layout-column="supervisor">Supervisor</th><th data-layout-column="products">Products</th><th data-layout-column="total_requested_qty" class="quantity-head">Total Requested Qty</th><th data-layout-column="requested_date">Requested Date</th><th data-layout-column="status">Status</th><th data-layout-column="action" class="action-head">Action</th></tr></thead>
     <tbody>
     {% for row in request_page.items %}
       <tr>

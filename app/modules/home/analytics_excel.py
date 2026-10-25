@@ -15,6 +15,8 @@ from typing import Iterable, Mapping
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
 from openpyxl.chart import BarChart, DoughnutChart, LineChart, PieChart, Reference
+from openpyxl.chart.marker import DataPoint
+from openpyxl.chart.shapes import GraphicalProperties
 from openpyxl.styles import Alignment, Font, PatternFill, Border, Side
 from openpyxl.utils import get_column_letter
 
@@ -25,6 +27,8 @@ from app.core.excel import (
 )
 from app.core.timezone import business_now
 from app.extensions import db
+from app.modules.home.metric_selection import SERIES_FIELDS
+from app.modules.home.metric_registry import stable_color
 from app.modules.home.mnc_analytics import (
     MNC_ANALYTIC_KEYS, analytics_detail_bundle, expiry_batch_detail_statement,
     expiry_item_statement, requirement_detail_statement, expiry_bounds,
@@ -79,13 +83,15 @@ def _filter_text(spec: Mapping) -> str:
         if spec.get(key): parts.append(f"{label} ID: {spec[key]}")
     if cfg.get("stock_basis"): parts.append(f"Stock Basis: {str(cfg['stock_basis']).replace('_',' ').title()}")
     if spec.get("top_n"): parts.append(f"Top: {spec['top_n']}")
+    if "selected_metrics" in cfg:
+        parts.append("Selected parameters: " + (", ".join(cfg["selected_metrics"]) or "None"))
     return " · ".join(parts) if parts else "Authorized scope · All applicable records"
 
 
 def _chart_fields(payload: dict):
     points = payload.get("points") or []
     labels = list(payload.get("series_labels") or ["Value"])
-    keys = ["primary", "secondary", "tertiary", "quaternary", "quinary"][:max(1, len(labels))]
+    keys = SERIES_FIELDS[:max(1, min(len(SERIES_FIELDS), len(labels)))]
     if not points:
         return labels, keys
     # Only keep series that actually appear in at least one point.
@@ -94,6 +100,42 @@ def _chart_fields(payload: dict):
         if idx == 0 or any(key in p for p in points):
             actual.append((labels[idx] if idx < len(labels) else f"Series {idx+1}", key))
     return [x[0] for x in actual], [x[1] for x in actual]
+
+
+def _apply_chart_colors(chart, payload, chart_type):
+    """Use the same canonical metric colors as Home, including single-series bars."""
+    labels, fields = _chart_fields(payload)
+    colors = payload.get("series_colors") or []
+    identities = payload.get("series_keys") or []
+    points = payload.get("points") or []
+    for index, series in enumerate(chart.series):
+        source_index = SERIES_FIELDS.index(fields[index]) if index < len(fields) else index
+        color = colors[source_index] if source_index < len(colors) else stable_color(identities[source_index] if source_index < len(identities) else labels[index])
+        color = str(color).lstrip("#")
+        series.graphicalProperties = GraphicalProperties(solidFill=color)
+        series.graphicalProperties.line.solidFill = color
+        if chart_type in {"LINE", "MULTI_LINE"}:
+            series.marker.symbol = "circle"
+            series.marker.size = 5
+            series.marker.graphicalProperties = GraphicalProperties(solidFill=color)
+            series.marker.graphicalProperties.line.solidFill = color
+        elif len(chart.series) == 1:
+            series.data_points = [DataPoint(idx=i, spPr=GraphicalProperties(solidFill=str(point.get("color") or stable_color(str(point.get("metric_key") or point.get("label") or "value"))).lstrip("#")))
+                                  for i, point in enumerate(points)]
+
+
+def _result_text(payload):
+    """Describe results without inventing totals from overlapping comparison metrics."""
+    points = payload.get("points") or []
+    if not points:
+        return "No selected data"
+    labels, fields = _chart_fields(payload)
+    if all(point.get("metric_key") for point in points):
+        return " · ".join(f"{point.get('label')}: {float(point.get('primary') or 0):,.2f}" for point in points)
+    if payload.get("chart_type") in {"LINE", "MULTI_LINE"}:
+        point = points[-1]
+        return f"Latest {point.get('label')}: " + " · ".join(f"{label}: {float(point.get(field) or 0):,.2f}" for label, field in zip(labels, fields))
+    return " · ".join(f"{point.get('label')}: " + ", ".join(f"{label} {float(point.get(field) or 0):,.2f}" for label, field in zip(labels, fields)) for point in points[:3]) + (" · See chart data for remaining categories" if len(points) > 3 else "")
 
 
 def _append_summary_sheet(wb: Workbook, *, title: str, spec: dict, payload: dict, generated_by: str):
@@ -116,6 +158,8 @@ def _append_summary_sheet(wb: Workbook, *, title: str, spec: dict, payload: dict
         ws.append([])
     points = payload.get("points") or []
     series_labels, series_keys = _chart_fields(payload)
+    for col in range(2, len(series_keys) + 2):
+        ws.column_dimensions[get_column_letter(col)].width = 20
     # Title (3) + generated/filter/blank (3), then optional KPI block.
     # Keep exact row coordinates because native Excel charts reference these cells.
     kpi_chunks = (len(kpis) + 3) // 4 if kpis else 0
@@ -147,7 +191,8 @@ def _append_summary_sheet(wb: Workbook, *, title: str, spec: dict, payload: dict
             else: chart.grouping="clustered"
             data=Reference(ws,min_col=2,max_col=1+len(series_keys),min_row=header_row,max_row=last_data_row); cats=Reference(ws,min_col=1,min_row=first_data_row,max_row=last_data_row); chart.add_data(data,titles_from_data=True); chart.set_categories(cats); chart.y_axis.title=payload.get("unit") or "Value"
         chart.title = title; chart.height=9; chart.width=18; chart.legend.position="b"
-        ws.add_chart(chart, "F7")
+        _apply_chart_colors(chart, payload, chart_type)
+        ws.add_chart(chart, f"{get_column_letter(max(6, len(series_keys) + 3))}7")
     # Compact deterministic management commentary below the visual data;
     # actual Item/PO categories remain visible in the data table above.
     ws.append([])
@@ -155,10 +200,13 @@ def _append_summary_sheet(wb: Workbook, *, title: str, spec: dict, payload: dict
     ws.append(["Scope", _filter_text(spec)])
     for metric in kpis[:8]:
         ws.append([str(metric.get("label") or "Metric"), float(metric.get("value") or 0)])
-    if points:
+    if points and all(point.get("metric_key") for point in points):
+        for point in points:
+            ws.append([str(point.get("label") or "Metric"), float(point.get("primary") or 0)])
+    elif points:
         priority = max(points, key=lambda item: float(item.get("unfulfilled", item.get("primary", 0)) or 0))
         ws.append(["Priority Item / Category", str(priority.get("label") or "—")])
-        ws.append(["Primary quantity", float(priority.get("unfulfilled", priority.get("primary", 0)) or 0)])
+        ws.append(["Unfulfilled Qty" if "unfulfilled" in priority else series_labels[0], float(priority.get("unfulfilled", priority.get("primary", 0)) or 0)])
     else:
         ws.append(["Business Status", "No authorized data for these filters."])
     ws.append(["Interpretation", "Based on the selected authorized records; planning outputs do not create stock transactions."])
@@ -258,9 +306,10 @@ def build_widget_workbook(user, spec: dict, widget: dict):
         _append_rows_sheet(wb,"Detailed Data",_stream_mapping(requirement_detail_statement(user,spec)),title="Supporting Operations Detail")
     else:
         points=payload.get("points") or []
+        labels, fields = _chart_fields(payload)
         rows=[]
         for point in points:
-            rows.append({"Category":point.get("label"),"Primary":point.get("primary",0),"Secondary":point.get("secondary"),"Tertiary":point.get("tertiary")})
+            rows.append({"Category":point.get("label"), **{label: point.get(field, 0) for label, field in zip(labels, fields)}})
         _append_rows_sheet(wb,"Supporting Data",rows,title="Supporting Aggregate Data")
     out=SpooledTemporaryFile(max_size=2*1024*1024,mode="w+b"); wb.save(out); out.seek(0)
     return out, excel_report_filename(title)
@@ -271,14 +320,13 @@ def build_home_workbook(user, widgets: list[dict]):
     # Executive dashboard is deliberately compact: one row per selected business widget.
     exec_ws=wb.create_sheet("Executive Dashboard"); exec_ws.sheet_view.showGridLines=False
     _append_title(exec_ws,"APEX Analytics Workspace","User-selected authorized Home analytics")
-    exec_ws.append([_cell(exec_ws,"Widget",font=Font(bold=True,color=WHITE),fill=_BLUE_FILL),_cell(exec_ws,"Primary Result",font=Font(bold=True,color=WHITE),fill=_BLUE_FILL),_cell(exec_ws,"Scope / Period",font=Font(bold=True,color=WHITE),fill=_BLUE_FILL)])
+    exec_ws.append([_cell(exec_ws,"Widget",font=Font(bold=True,color=WHITE),fill=_BLUE_FILL),_cell(exec_ws,"Selected Results",font=Font(bold=True,color=WHITE),fill=_BLUE_FILL),_cell(exec_ws,"Scope / Period",font=Font(bold=True,color=WHITE),fill=_BLUE_FILL)])
     for widget in widgets:
         data=widget.get("data") or {}; definition=widget.get("definition") or {}; spec=widget.get("spec") or {}
         if data.get("kind") not in {"chart","kpi"}: continue
         title=str(data.get("title_override") or definition.get("title") or spec.get("widget_key"))
         if data.get("kind")=="kpi": primary=data.get("display")
-        elif data.get("kpis"): primary=" · ".join(f"{k.get('label')}: {k.get('value')}" for k in data.get("kpis")[:3])
-        else: primary=sum(float(p.get("primary") or 0) for p in (data.get("points") or []))
+        else: primary=_result_text(data)
         exec_ws.append([title,primary,_filter_text(spec)])
     # One professional chart sheet per selected analytic; avoids 12 giant charts on the executive page.
     used=set()
@@ -300,7 +348,10 @@ def build_home_workbook(user, widgets: list[dict]):
             if chart_type in {"DONUT","PIE"}: chart=DoughnutChart() if chart_type=="DONUT" else PieChart(); chart.add_data(Reference(ws,min_col=2,min_row=header_row,max_row=last),titles_from_data=True); chart.set_categories(Reference(ws,min_col=1,min_row=first,max_row=last))
             elif chart_type in {"LINE","MULTI_LINE"}: chart=LineChart(); chart.add_data(Reference(ws,min_col=2,max_col=1+len(keys),min_row=header_row,max_row=last),titles_from_data=True); chart.set_categories(Reference(ws,min_col=1,min_row=first,max_row=last))
             else: chart=BarChart(); chart.type="bar" if chart_type in {"HORIZONTAL_BAR","RANKING"} else "col"; chart.grouping="stacked" if chart_type=="STACKED_BAR" else ("percentStacked" if chart_type=="PERCENT_STACKED_BAR" else "clustered"); chart.add_data(Reference(ws,min_col=2,max_col=1+len(keys),min_row=header_row,max_row=last),titles_from_data=True); chart.set_categories(Reference(ws,min_col=1,min_row=first,max_row=last))
-            chart.title=title; chart.height=8; chart.width=15; ws.add_chart(chart,"F4")
+            if chart_type in {"STACKED_BAR", "PERCENT_STACKED_BAR"}: chart.overlap=100
+            chart.title=title; chart.height=8; chart.width=15
+            _apply_chart_colors(chart, data, chart_type)
+            ws.add_chart(chart,f"{get_column_letter(max(6, len(keys) + 3))}4")
 
     # Supporting detail is generated only for selected user analytics and is
     # streamed from PostgreSQL.  This keeps the Executive Dashboard readable

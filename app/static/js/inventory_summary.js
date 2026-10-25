@@ -50,9 +50,9 @@
       ? '<p class="inventory-summary-reconcile-warning" role="status">Some physically reserved quantities exceed the effective Operations business totals. Exact stock allocations are shown without changing the main Item totals; review this Item’s booking/replacement lineage.</p>' : '';
     return `<div class="inventory-summary-detail-card">
       <div class="inventory-summary-detail-title"><strong>Batch / Location Detail</strong><small>Current linked reservations by stock position</small></div>
-      <div class="table-wrap"><table class="erp-table inventory-summary-detail-table">
+      <div class="table-wrap"><table data-layout-key="inventory.summary_positions" class="erp-table inventory-summary-detail-table">
         <colgroup><col class="detail-batch"><col class="detail-qty"><col class="detail-qty"><col class="detail-qty"><col class="detail-qty"><col class="detail-date"><col class="detail-date"><col class="detail-warehouse"><col class="detail-location"></colgroup>
-        <thead><tr><th>Batch</th><th class="quantity-cell">Qty</th><th class="quantity-cell">Booked Qty</th><th class="quantity-cell">On Hold Qty</th><th class="quantity-cell">Available Qty</th><th>MFG</th><th>EXP</th><th>Warehouse</th><th>Location</th></tr></thead>
+        <thead><tr><th data-layout-column="batch">Batch</th><th class="quantity-cell" data-layout-column="qty">Qty</th><th class="quantity-cell" data-layout-column="booked_qty">Booked Qty</th><th class="quantity-cell" data-layout-column="on_hold_qty">On Hold Qty</th><th class="quantity-cell" data-layout-column="available_qty">Available Qty</th><th data-layout-column="mfg">MFG</th><th data-layout-column="exp">EXP</th><th data-layout-column="warehouse">Warehouse</th><th data-layout-column="location">Location</th></tr></thead>
         <tbody>${stockRows}${informationalRows}${empty}</tbody>
       </table></div>${warning}</div>`;
   };

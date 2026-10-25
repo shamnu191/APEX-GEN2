@@ -87,9 +87,13 @@ def move_active_position_reservations(
     if int(source.receipt_id) != int(destination.receipt_id):
         raise PositionReservationError("Reservations cannot be moved between different Inventory receipts.")
     booked, held = locked_rows if locked_rows is not None else _active_lines(int(source.id), int(destination.id))
+    from app.modules.warehouse_stock_holdings.reservations import locked_positions
+    from app.modules.warehouse_stock_holdings.models import WarehouseStockHoldingPosition
+    warehouse_held = locked_positions([int(source.id), int(destination.id)])
     families = (
         (booked, OperationsBatchAllocationLine, "allocation_id", "booked"),
         (held, DeliveryRequestOfferAllocationLine, "offer_line_id", "on_hold"),
+        (warehouse_held, WarehouseStockHoldingPosition, "holding_line_id", "warehouse_held"),
     )
     source_total = sum(_positive(row.allocated_qty) for rows, _, _, _ in families
                        for row in rows if int(row.inventory_allocation_id) == int(source.id))
@@ -98,7 +102,7 @@ def move_active_position_reservations(
             "Active stock reservations exceed physical source On Hand; movement stopped to protect commitments."
         )
     capacity = qty
-    moved = {"booked": 0, "on_hold": 0}
+    moved = {"booked": 0, "on_hold": 0, "warehouse_held": 0}
     for rows, model, key, label in families:
         dest_by_parent = {
             int(getattr(row, key)): row
@@ -108,6 +112,8 @@ def move_active_position_reservations(
             if int(line.inventory_allocation_id) != int(source.id) or capacity <= 0:
                 continue
             original = _positive(line.allocated_qty)
+            if original == 0 and label == "warehouse_held":
+                continue  # Keep zero positions for durable release history / safe merges.
             if original <= 0:
                 raise PositionReservationError("A linked stock reservation has an invalid quantity.")
             transferring = min(capacity, original)
@@ -120,7 +126,10 @@ def move_active_position_reservations(
             else:
                 if transferring == original:
                     # DB unique(parent, inventory_allocation_id) requires merge.
-                    db.session.delete(line)
+                    if label == "warehouse_held":
+                        line.allocated_qty = 0  # Action history has a RESTRICT FK to this position.
+                    else:
+                        db.session.delete(line)
                 else:
                     line.allocated_qty = original - transferring
                 if other is not None:
@@ -139,7 +148,7 @@ def move_active_position_reservations(
             capacity -= transferring
     # After shifting at most move_qty worth of commitments, remaining active
     # source reservations cannot exceed remaining physical source stock.
-    if source_total - moved["booked"] - moved["on_hold"] > on_hand - qty:
+    if source_total - sum(moved.values()) > on_hand - qty:
         raise PositionReservationError("Reservation split cannot fit the remaining physical source On Hand.")
     db.session.flush()
     return moved
@@ -152,7 +161,9 @@ def relabel_active_position_reservations(*, source: InventoryReceiptLocation, de
     The caller changes source.location_id in the same transaction.
     """
     booked, held = _active_lines(int(source.id))
-    for row in [*booked, *held]:
+    from app.modules.warehouse_stock_holdings.reservations import locked_positions
+    warehouse_held = [p for p in locked_positions([int(source.id)]) if int(p.allocated_qty) > 0]
+    for row in [*booked, *held, *warehouse_held]:
         row.location_id = int(destination_location_id)
     db.session.flush()
     return {"booked": sum(_positive(row.allocated_qty) for row in booked),

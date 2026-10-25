@@ -91,7 +91,7 @@ def inventory_list_statement(search: str = "", *, sfda_status: str = "", flag_st
             .where(
                 location_balances.c.receipt_id == InventoryReceipt.id,
                 location_balances.c.remaining_qty > 0,
-                or_(Location.main_location.ilike(pattern), Location.rack.ilike(pattern), Location.level.ilike(pattern)),
+                or_(Location.main_location.ilike(pattern), Location.rack.ilike(pattern), Location.level.ilike(pattern), Location.aisle_name.ilike(pattern)),
             )
         )
         stmt = stmt.where(
@@ -142,6 +142,7 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
             Location.main_location.label("main_location"),
             Location.rack.label("rack"),
             Location.level.label("level"),
+            Location.aisle_name.label("aisle_name"),
             Location.location_kind.label("location_kind"),
             func.sum(balances.c.remaining_qty).label("location_qty"),
             func.sum(balances.c.booking_allocated_qty).label("booking_allocated_qty"),
@@ -187,6 +188,7 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
                 Warehouse.warehouse_code.ilike(pattern),
                 Location.rack.ilike(pattern),
                 Location.level.ilike(pattern),
+                Location.aisle_name.ilike(pattern),
             )
         )
     return stmt.group_by(
@@ -209,6 +211,7 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
         Location.main_location,
         Location.rack,
         Location.level,
+        Location.aisle_name,
         Location.location_kind,
     ).subquery("stock_by_location")
 
@@ -345,6 +348,7 @@ def _inventory_summary_conditions(
             Location.main_location.ilike(pattern),
             Location.rack.ilike(pattern),
             Location.level.ilike(pattern),
+                Location.aisle_name.ilike(pattern),
         ))
     op = (expiry_operator or "").strip().upper()
     if op == "ON" and expiry_from is not None:
@@ -650,6 +654,7 @@ def inventory_summary_detail_statement(
             Location.main_location.label("main_location"),
             Location.rack.label("rack"),
             Location.level.label("level"),
+            Location.aisle_name.label("aisle_name"),
             Location.location_kind.label("location_kind"),
             func.coalesce(func.sum(balances.c.remaining_qty), 0).label("qty"),
             func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
@@ -667,7 +672,7 @@ def inventory_summary_detail_statement(
         .group_by(
             InventoryReceipt.batch, InventoryReceipt.mfg_date, InventoryReceipt.exp_date,
             Location.id, Warehouse.warehouse_code, Location.main_location, Location.rack,
-            Location.level, Location.location_kind,
+            Location.level, Location.aisle_name, Location.location_kind,
         )
         .order_by(
             InventoryReceipt.exp_date.asc(), InventoryReceipt.batch.asc(),

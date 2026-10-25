@@ -267,9 +267,17 @@
 
   const fillCommon = (common = {}) => {
     const mapping = {
-      opsMultiArea:'area', opsMultiType:'type', opsMultiHospital:'hospital', opsMultiHospitalInternalPo:'hospital_internal_po', opsMultiTender:'tender',
+      opsMultiArea:'area', opsMultiPOType:'po_type_id', opsMultiHospital:'hospital', opsMultiHospitalInternalPo:'hospital_internal_po', opsMultiTender:'tender',
       opsMultiMohCode:'moh_code', opsMultiHospitalCode:'hospital_code', opsMultiRemarks:'remarks', opsMultiSupervisorUser:'supervisor_user_id', opsMultiSalesmanUser:'salesman_user_id',
     };
+    [['opsMultiSupervisorUser','supervisor_user_id','supervisor'],['opsMultiSalesmanUser','salesman_user_id','med_rep']].forEach(([id,key,label])=>{
+      const el=document.getElementById(id), value=common[key];
+      if(el&&value!=null&&!Array.from(el.options).some(o=>o.value===String(value))){
+        const opt=new Option(common[label]||`Assigned account ${value}`,String(value));
+        if(key==='salesman_user_id')opt.dataset.supervisorId=String(common.supervisor_user_id||'');
+        el.add(opt);
+      }
+    });
     Object.entries(mapping).forEach(([id,key]) => { const el=document.getElementById(id); if(el)el.value=common[key] == null ? '' : String(common[key]); });
   };
 
@@ -379,7 +387,7 @@
     showError(''); dirty = false;
   });
   addLineButton?.addEventListener('click', addLine);
-  document.querySelectorAll('#opsMultiOrderContext input,#opsMultiAdditionalSection input,#opsMultiAdditionalSection textarea,#opsMultiAdditionalSection select').forEach((el) => el.addEventListener('input', markDirty));
+  document.querySelectorAll('#opsMultiOrderContext input,#opsMultiOrderContext select,#opsMultiAdditionalSection input,#opsMultiAdditionalSection textarea,#opsMultiAdditionalSection select').forEach((el) => el.addEventListener('input', markDirty));
 
   document.querySelector('[data-ops-section-next="2"]')?.addEventListener('click', async () => {
     const ok = poAccepted || await validatePo(); if (!ok) return;
@@ -407,7 +415,7 @@
     if (existingPo && !existing_lines.length && !new_lines.length) return showError('No Order Tracking changes were detected. Enable Edit on a stored Line or add a new Line.');
     if (!existingPo && !new_lines.length) return showError('Add at least one Product line before saving.');
     const payload = {
-      po_number:poInput.value.trim(), area:field('opsMultiArea')||null, type:field('opsMultiType')||null,
+      po_number:poInput.value.trim(), area:field('opsMultiArea')||null, po_type_id:field('opsMultiPOType')||null,
       hospital:field('opsMultiHospital')||null, hospital_internal_po:field('opsMultiHospitalInternalPo')||null,
       tender:field('opsMultiTender')||null, moh_code:field('opsMultiMohCode')||null, hospital_code:field('opsMultiHospitalCode')||null,
       supervisor_user_id:field('opsMultiSupervisorUser')||null, salesman_user_id:field('opsMultiSalesmanUser')||null,

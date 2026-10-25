@@ -27,8 +27,8 @@
     <a class="btn btn-ghost" href="{{ url_for('admin.dashboard') }}#activity">Reset</a>
   </form>
   <div class="table-wrap commercial-table-wrap">
-    <table class="erp-table commercial-table">
-      <thead><tr><th>Date & time</th><th>Actor</th><th>Module</th><th>Activity</th><th>Reference</th><th>Summary</th><th>Remarks</th></tr></thead>
+    <table data-layout-key="admin.dashboard.activity" class="erp-table commercial-table">
+      <thead><tr><th data-layout-column="date_time">Date & time</th><th data-layout-column="actor">Actor</th><th data-layout-column="module">Module</th><th data-layout-column="activity">Activity</th><th data-layout-column="reference">Reference</th><th data-layout-column="summary">Summary</th><th data-layout-column="remarks">Remarks</th></tr></thead>
       <tbody>
       {% for event in activity_page.items %}
         <tr>

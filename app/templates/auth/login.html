@@ -29,7 +29,7 @@
       {% with messages = get_flashed_messages(with_categories=true) %}{% if messages %}{% for category, message in messages %}<div class="alert alert-{{ category }}">{{ message }}</div>{% endfor %}{% endif %}{% endwith %}
       <form method="post" class="login-form" novalidate>
         {{ form.hidden_tag() }}
-        <label>{{ form.username.label }}{{ form.username(placeholder="Enter username", autocomplete="username") }}{% for error in form.username.errors %}<span class="field-error">{{ error }}</span>{% endfor %}</label>
+        <label>{{ form.username.label }}{{ form.username(placeholder="Enter your email or username", autocomplete="username") }}{% for error in form.username.errors %}<span class="field-error">{{ error }}</span>{% endfor %}</label>
         <label>{{ form.password.label }}{{ form.password(placeholder="Enter password", autocomplete="current-password") }}{% for error in form.password.errors %}<span class="field-error">{{ error }}</span>{% endfor %}</label>
         {{ form.submit(class_="btn btn-primary btn-full") }}
         <div class="login-help-link"><a href="{{ url_for('auth.forgot_password') }}">Forgot Password?</a></div>

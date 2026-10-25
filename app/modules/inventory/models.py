@@ -293,6 +293,11 @@ class StockActivity(db.Model):
     __table_args__ = (
         UniqueConstraint("activity_ref", name="uq_stock_activities_ref"),
         CheckConstraint("btrim(reason) <> ''", name="ck_stock_activities_reason_not_blank"),
+        # Already enforced by applied revision 20260921_0071. Keep ORM metadata
+        # in sync so model-based tests/autogeneration cannot miss these guards.
+        CheckConstraint("quantity_in IS NULL OR quantity_in > 0", name="ck_stock_activities_qty_in_positive"),
+        CheckConstraint("quantity_out IS NULL OR quantity_out > 0", name="ck_stock_activities_qty_out_positive"),
+        CheckConstraint("NOT (quantity_in IS NOT NULL AND quantity_out IS NOT NULL)", name="ck_stock_activities_one_direction"),
         Index("ix_stock_activities_created_id", "created_at", "id"),
         Index("ix_stock_activities_receipt_id", "inventory_receipt_id"),
         Index("ix_stock_activities_type_created", "activity_type", "created_at"),

@@ -73,6 +73,7 @@ class WarehouseLayoutObject(db.Model):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     layout_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("warehouse_layouts.id", ondelete="CASCADE"), nullable=False)
     object_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    location_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("locations.id", ondelete="RESTRICT"), nullable=True)
     object_key: Mapped[str] = mapped_column(String(180), nullable=False)
     x_position: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
     y_position: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
@@ -89,3 +90,5 @@ class WarehouseLayoutObject(db.Model):
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
     layout: Mapped[WarehouseLayout] = relationship("WarehouseLayout", back_populates="objects")
+
+Index("ix_warehouse_layout_objects_location_id", WarehouseLayoutObject.location_id)

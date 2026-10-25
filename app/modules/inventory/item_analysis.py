@@ -132,9 +132,9 @@ def item_analysis_statement(user, *, filters: dict, include_operations: bool = T
     cycle = None
     cycle_column_lookup = {}
     if lifecycle_columns:
-        from app.modules.inventory.procurement_cycle import procurement_cycle_by_item, COLUMN_BY_KEY
+        from app.modules.inventory.procurement_cycle import procurement_cycle_by_item, COLUMN_BY_KEY, REVIEW_COLUMNS
         cycle_column_lookup = {key: COLUMN_BY_KEY[key][1] for key in lifecycle_columns}
-        cycle = procurement_cycle_by_item()
+        cycle = procurement_cycle_by_item(supplier_id=filters.get("supplier_id"))
 
     stmt = (
         select(
@@ -156,6 +156,7 @@ def item_analysis_statement(user, *, filters: dict, include_operations: bool = T
             x["unallocated_qty"].label("unallocated_qty"),
             *([func.coalesce(cycle.c[cycle_column_lookup[key]], 0).label(cycle_column_lookup[key])
                for key in lifecycle_columns] if cycle is not None else []),
+            *([func.coalesce(cycle.c[key], 0).label(key) for key in REVIEW_COLUMNS] if cycle is not None else []),
         )
         .select_from(Item)
         .outerjoin(Supplier, Supplier.id == Item.supplier_id)
@@ -245,6 +246,7 @@ def item_analysis_detail_statement(item_id: int, *, warehouse_id: int | None = N
             Location.main_location.label("main_location"),
             Location.rack.label("rack"),
             Location.level.label("level"),
+            Location.aisle_name.label("aisle_name"),
             Location.location_kind.label("location_kind"),
             func.coalesce(func.sum(balances.c.remaining_qty), 0).label("on_hand_qty"),
             func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
@@ -274,6 +276,7 @@ def item_analysis_detail_statement(item_id: int, *, warehouse_id: int | None = N
         Location.main_location,
         Location.rack,
         Location.level,
+        Location.aisle_name,
         Location.location_kind,
         InventoryReceipt.sfda_status,
         InventoryReceipt.stock_issue_status,
@@ -306,6 +309,7 @@ def item_analysis_detail_for_items_statement(item_ids_subquery, *, warehouse_id:
             func.coalesce(Warehouse.warehouse_code, Location.main_location).label("warehouse_code"),
             Location.rack,
             Location.level,
+            Location.aisle_name,
             Location.location_kind,
             func.coalesce(func.sum(balances.c.remaining_qty), 0).label("on_hand_qty"),
             func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
@@ -328,5 +332,5 @@ def item_analysis_detail_for_items_statement(item_ids_subquery, *, warehouse_id:
         Item.id, Item.item_code, Item.nupco_code, Item.item_name,
         InventoryReceipt.batch, InventoryReceipt.mfg_date, InventoryReceipt.exp_date,
         Warehouse.warehouse_code, Location.main_location, Location.rack, Location.level,
-        Location.location_kind, InventoryReceipt.sfda_status, InventoryReceipt.stock_issue_status,
+        Location.aisle_name, Location.location_kind, InventoryReceipt.sfda_status, InventoryReceipt.stock_issue_status,
     ).order_by(Item.item_name.asc(), Item.id.asc(), InventoryReceipt.exp_date.asc().nullslast(), InventoryReceipt.batch.asc())

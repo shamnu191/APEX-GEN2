@@ -179,6 +179,7 @@ def _active_source_statement(*, today: date, allow_expired: bool = False):
             Location.rack,
             Location.level,
             Location.location_kind,
+            Location.aisle_name,
             balances.c.available_qty.label("available_qty"),
         )
         .select_from(balances)
@@ -222,6 +223,7 @@ def active_stock_lookup_statement(search: str, *, today: date | None = None, lim
                 active.c.main_location.ilike(pattern),
                 active.c.rack.ilike(pattern),
                 active.c.level.ilike(pattern),
+                active.c.aisle_name.ilike(pattern),
             )
         )
         .order_by(active.c.item_code.asc(), active.c.exp_date.asc(), active.c.batch.asc(), active.c.warehouse_code.asc(), active.c.rack.asc(), active.c.level.asc(), active.c.location_id.asc())
@@ -403,6 +405,7 @@ def active_locations_for_inventory_statement(inventory_id: int, *, today: date, 
             active.c.rack,
             active.c.level,
             active.c.location_kind,
+            active.c.aisle_name,
             active.c.available_qty,
         )
         .order_by(active.c.warehouse_code.asc(), active.c.rack.asc(), active.c.level.asc(), active.c.location_id.asc(), active.c.allocation_id.asc())
@@ -437,6 +440,7 @@ def active_locations_for_inventory_ids_statement(inventory_ids: list[int], *, to
             active.c.rack,
             active.c.level,
             active.c.location_kind,
+            active.c.aisle_name,
             active.c.available_qty,
         )
         .order_by(
@@ -481,6 +485,7 @@ def stock_sources_by_ids_statement(allocation_ids: list[int]):
             Location.rack,
             Location.level,
             Location.location_kind,
+            Location.aisle_name,
             balances.c.available_qty.label("available_qty"),
         )
         .select_from(balances)
@@ -505,12 +510,18 @@ def active_return_location_lookup_statement(search: str = "", *, limit: int = 20
     q = (search or "").strip()
     stmt = (
         select(
-            Location.id, Location.location_ref, Location.main_location, Location.rack, Location.level, Location.location_kind,
+            Location.id, Location.location_ref, Location.main_location, Location.rack, Location.level, Location.location_kind, Location.aisle_name,
             func.coalesce(Warehouse.warehouse_code, Location.main_location).label("warehouse_code"),
         )
         .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id)
         .where(Location.is_active.is_(True))
     )
+    # Reject non-storage aisles, but retain the legacy treatment of non-aisle
+    # return destinations; the commit path performs the same validation.
+    from app.modules.locations.selection import approved_aisle_clause
+    from app.modules.locations.models import LOCATION_KIND_AISLE
+    stmt = stmt.where(or_(Location.location_kind != LOCATION_KIND_AISLE,
+                          approved_aisle_clause()))
     if q:
         pattern = f"%{q}%"
         stmt = stmt.where(or_(
@@ -519,6 +530,7 @@ def active_return_location_lookup_statement(search: str = "", *, limit: int = 20
             Location.main_location.ilike(pattern),
             Location.rack.ilike(pattern),
             Location.level.ilike(pattern),
+            Location.aisle_name.ilike(pattern),
         ))
     return stmt.order_by(func.coalesce(Warehouse.warehouse_code, Location.main_location).asc(), Location.rack.asc(), Location.level.asc(), Location.id.asc()).limit(max(1, min(int(limit), 50)))
 
@@ -557,6 +569,7 @@ def export_lines_statement(search: str = ""):
             Location.rack,
             Location.level,
             Location.location_kind,
+            Location.aisle_name,
             TransferOutLine.quantity,
             returned.label("returned_qty"),
             net_out.label("net_out_qty"),

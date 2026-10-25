@@ -10,37 +10,24 @@
         <span class="module-launcher-label">Modules</span>
       </button>
       <div class="module-launcher-popover" id="moduleLauncherPopover" role="menu" aria-label="APEX modules" hidden>
-        <div class="module-launcher-head"><div><strong>Modules</strong><span>Quick access</span></div></div>
+        <div class="module-launcher-head"><div><strong>My Module Launcher</strong><span>Your saved shortcuts</span></div><a href="{{ url_for('auth.quick_modules_page') }}">Customize</a></div>
         <div class="module-launcher-list">
-          {% if navigation_modules %}
-            {% for module in navigation_modules %}
-              <a class="module-launcher-item{% if module.active %} current{% endif %}" role="menuitem" href="{{ url_for('auth.module_hub', module_key=module.key) }}" data-module-link>
+          {% if quick_navigation_modules %}
+            {% for module in quick_navigation_modules %}
+              <a class="module-launcher-item{% if module.active %} current{% endif %}" role="menuitem" href="{{ url_for(module.landing_endpoint, **module.landing_kwargs) }}{% if module.fragment %}#{{ module.fragment }}{% endif %}" data-module-link>
                 <span class="module-launcher-item-icon">{{ nav_icon(module.icon) }}</span>
-                <span class="module-launcher-item-copy"><strong>{{ module.name }}</strong><small>{{ module.description }}</small></span>
+                <span class="module-launcher-item-copy"><strong>{{ module.name }}</strong><small>{{ module.parent_name|default('Saved destination') }}</small></span>
                 {% if module.active %}<span class="module-current-chip">Current</span>{% endif %}
               </a>
             {% endfor %}
           {% else %}
-            <div class="module-launcher-empty">No modules are currently available for your account.</div>
+            <div class="module-launcher-empty">No shortcuts selected. Use Customize to choose your authorized pages, or View All Modules.</div>
           {% endif %}
         </div>
         <a class="module-launcher-all" href="{{ url_for('auth.modules_page') }}">View All Modules <span aria-hidden="true">→</span></a>
       </div>
     </div>
     {% endif %}
-    <div class="apex-quick-shortcuts" id="apexQuickShortcuts">
-      <button class="apex-quick-shortcut-button" id="apexQuickShortcutButton" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="apexQuickShortcutMenu" title="Open personal Quick Modules">
-        <span aria-hidden="true">✦</span><span>Quick</span>
-      </button>
-      <div class="apex-quick-shortcut-menu" id="apexQuickShortcutMenu" role="menu" aria-label="Personal Quick Modules" hidden>
-        <div class="apex-quick-shortcut-head"><strong>Quick Modules</strong><a href="{{ url_for('auth.quick_modules_page') }}">Customize</a></div>
-        {% for shortcut in quick_navigation_modules %}
-          <a role="menuitem" href="{{ url_for(shortcut.landing_endpoint, **shortcut.landing_kwargs) }}{% if shortcut.fragment %}#{{ shortcut.fragment }}{% endif %}" class="apex-quick-shortcut-link">
-            <span class="apex-quick-icon">{{ nav_icon(shortcut.icon) }}</span><span>{{ shortcut.name }}</span>
-          </a>
-        {% else %}<div class="apex-quick-shortcut-empty">Select personal shortcuts from My Profile.</div>{% endfor %}
-      </div>
-    </div>
     <div class="topbar-title-block">
       <a class="topbar-brand-id topbar-brand-home" href="{{ url_for('home.dashboard') }}" aria-label="APEX Gen2 Home">
         <img src="{{ url_for('static', filename='brand/apex-mark.svg') }}" alt="" aria-hidden="true">
@@ -49,6 +36,7 @@
       <h1>{{ current_page_title }}</h1>
     </div>
   </div>
+  {% if current_user.is_authenticated %}{% include 'components/reference_search.html' %}{% endif %}
   <div class="topbar-actions">
     <div class="notification-bell-wrap">
       <button class="btn btn-ghost notification-bell-button" id="notificationBell" type="button" aria-label="Notifications" aria-expanded="false">{{ nav_icon('bell') }}<span class="notification-bell-count" id="notificationBellCount" hidden>0</span></button>
@@ -60,7 +48,7 @@
     </div>
     <a class="profile-chip profile-chip-link" href="{{ url_for('auth.my_profile') }}" aria-label="Open My Profile">
       <div class="avatar">{{ current_user.username[:1]|upper }}</div>
-      <div class="profile-copy"><strong>{{ current_user.username }}</strong><span>{{ 'Administrator' if current_user.is_admin else 'ERP User' }}</span></div>
+      <div class="profile-copy"><strong>{{ current_user.username }}</strong><span>{{ 'Administrator' if current_user.is_admin else 'ERP User' }}</span></div><span class="profile-chip-chevron" aria-hidden="true">›</span>
     </a>
   </div>
 </header>

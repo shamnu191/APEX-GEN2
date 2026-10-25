@@ -11,7 +11,7 @@
     <select class="filter-select" name="source" aria-label="Source"><option value="" {% if not source %}selected{% endif %}>All Sources</option><option value="PURCHASE" {% if source=='PURCHASE' %}selected{% endif %}>Purchase</option><option value="DIRECT" {% if source=='DIRECT' %}selected{% endif %}>Direct</option></select>
     <button class="btn btn-primary" type="submit">Search</button><a class="btn btn-ghost" href="{{ url_for('shortage_reports.list_reports') }}">Clear</a>
   </form>
-  <div class="table-wrap"><table class="erp-table shortage-report-table"><thead><tr><th>Shortage ID</th><th>Source</th><th>PO / Receipt</th><th>Item</th><th class="quantity-head">Expected Qty</th><th class="quantity-head">Good Qty</th><th class="quantity-head">Damage Qty</th><th class="quantity-head">Missing Qty</th><th>Date</th><th class="action-head">Action</th></tr></thead><tbody>
+  <div class="table-wrap"><table data-layout-key="shortage_reports.list" class="erp-table shortage-report-table"><thead><tr><th data-layout-column="shortage_id">Shortage ID</th><th data-layout-column="source">Source</th><th data-layout-column="po_receipt">PO / Receipt</th><th data-layout-column="item">Item</th><th data-layout-column="expected_qty" class="quantity-head">Expected Qty</th><th data-layout-column="good_qty" class="quantity-head">Good Qty</th><th data-layout-column="damage_qty" class="quantity-head">Damage Qty</th><th data-layout-column="missing_qty" class="quantity-head">Missing Qty</th><th data-layout-column="date">Date</th><th data-layout-column="action" class="action-head">Action</th></tr></thead><tbody>
     {% for row in report_page.items %}
       <tr>
         <td><span class="reference-chip mono">{{ row.shortage_ref }}</span></td>

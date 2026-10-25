@@ -131,6 +131,15 @@ def _find_order(po_number: str, *, lock: bool = False) -> OperationsOrder | None
     return db.session.execute(stmt).scalar_one_or_none()
 
 
+def _po_type_assignment(value, *, current_id=None):
+    from app.modules.po_types.services import resolve_assignment as resolve_po_type
+    from app.modules.po_types.presentation import POTypeValidationError
+    try:
+        return resolve_po_type(value, current_id=current_id)
+    except POTypeValidationError as exc:
+        raise OperationsValidationError(str(exc)) from None
+
+
 def _common_text_and_dates(payload: dict) -> dict:
     return {
         "area": clean_text(payload.get("area"), max_length=180),
@@ -171,6 +180,12 @@ def create_operations_line(payload: dict, *, actor_id: int) -> OperationsOrderLi
     vat_rate = parse_vat_rate(payload.get("vat_rate"), required=True)
     price_wo_vat = parse_price(payload.get("price_wo_vat"), "Price W/O VAT")
     values = _common_text_and_dates(payload)
+    po_type = _po_type_assignment(payload.get("po_type_id"))
+    values["po_type_id"] = po_type.id if po_type else None
+    # Compatibility snapshot only for NEW rows. Existing Booking code retains its
+    # established Type semantics; the new FK controls current names/colors.
+    if po_type is not None:
+        values["type"] = po_type.name
     values.update(_sales_assignment_values(payload, actor_id=actor_id))
     values.update({
         "item_id": item.id,
@@ -263,6 +278,10 @@ def create_operations_order_with_lines(payload: dict, *, actor_id: int) -> list[
         "remarks": clean_text(payload.get("remarks")),
     }
     common.update(_sales_assignment_values(payload, actor_id=actor_id))
+    po_type = _po_type_assignment(payload.get("po_type_id"))
+    common["po_type_id"] = po_type.id if po_type else None
+    if po_type is not None:
+        common["type"] = po_type.name
 
     raw_prepared: list[dict] = []
     item_ids: set[int] = set()
@@ -322,6 +341,7 @@ def create_operations_order_with_lines(payload: dict, *, actor_id: int) -> list[
             item_type=item.item_type,
             area=common["area"],
             type=common["type"],
+            po_type_id=common["po_type_id"],
             hospital=common["hospital"],
             schedule_date=row["schedule_date"],
             price_wo_vat=row["price_wo_vat"],
@@ -467,7 +487,7 @@ def save_operations_order_add_or_edit(
         numeric = [int(str(value)) for value in line_numbers if str(value or "").isdigit()]
         next_number = (((max(numeric) // 10) + 1) * 10) if numeric else 10
         common_keys = (
-            "area", "type", "hospital", "moh_code", "hospital_code", "hospital_internal_po",
+            "area", "type", "po_type_id", "hospital", "moh_code", "hospital_code", "hospital_internal_po",
             "tender", "remarks", "supervisor_user_id", "salesman_user_id",
         )
         common = {key: payload.get(key) for key in common_keys if key in payload}
@@ -526,7 +546,8 @@ def transfer_operations_sales_assignment(
     # because that resolver intentionally pins a Salesman editing his own line to
     # himself and would block this dedicated transfer workflow.
     salesman_user_id = int(target_profile.user_id)
-    supervisor_user_id = int(target_profile.supervisor_user_id or 0)
+    from app.modules.operations.sales_assignment_policy import assignment_supervisor_id
+    supervisor_user_id = int(assignment_supervisor_id(target_profile) or 0)
     if supervisor_user_id <= 0:
         raise OperationsValidationError("The selected Salesman's Reporting Supervisor is not valid.")
     supervisor_profile = db.session.execute(
@@ -668,6 +689,14 @@ def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id
                 if old_value != new_value:
                     changes.append({"field": label, "old": old_value, "new": new_value})
                     setattr(line, field, new_value)
+
+    if "po_type_id" in payload:
+        po_type = _po_type_assignment(payload.get("po_type_id"), current_id=line.po_type_id)
+        new_id = po_type.id if po_type else None
+        if new_id != line.po_type_id:
+            changes.append({"field": "PO Type", "old": line.po_type_id, "new": new_id})
+            line.po_type_id = new_id
+            line.po_type = po_type
 
     text_specs = {
         "area": ("Area", 180), "type": ("Type", 180), "hospital": ("Hospital", 300),

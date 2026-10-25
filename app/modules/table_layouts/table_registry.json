@@ -1,0 +1,4648 @@
+{
+  "admin_reversals.detail.adminreversalreview": {
+    "key": "admin_reversals.detail.adminreversalreview",
+    "module": "Admin Reversals",
+    "label": "Detail · Adminreversalreview",
+    "columns": [
+      {
+        "key": "business_field_affected_line",
+        "label": "Business field / affected line",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "original_before",
+        "label": "Original before",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "original_after",
+        "label": "Original after",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "current",
+        "label": "Current",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "proposed_after_reversal",
+        "label": "Proposed after reversal",
+        "min_width": 56,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "admin_reversals"
+    ],
+    "admin_only": true,
+    "source": "app/modules/admin_reversals/templates/admin_reversals/detail.html"
+  },
+  "admin_reversals.detail.adminreversalreview.9600041a": {
+    "key": "admin_reversals.detail.adminreversalreview.9600041a",
+    "module": "Admin Reversals",
+    "label": "Detail · Adminreversalreview",
+    "columns": [
+      {
+        "key": "business_field",
+        "label": "Business field",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "before_reversal",
+        "label": "Before reversal",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "after_reversal",
+        "label": "After reversal",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "current",
+        "label": "Current",
+        "min_width": 56,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "admin_reversals"
+    ],
+    "admin_only": true,
+    "source": "app/modules/admin_reversals/templates/admin_reversals/detail.html"
+  },
+  "admin_reversals.history": {
+    "key": "admin_reversals.history",
+    "module": "Admin Reversals",
+    "label": "History · Table",
+    "columns": [
+      {
+        "key": "date_time",
+        "label": "Date / Time",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "user",
+        "label": "User",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "module",
+        "label": "Module",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "reference",
+        "label": "Reference",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      },
+      {
+        "key": "change_summary",
+        "label": "Change Summary",
+        "min_width": 140,
+        "default_width": 145
+      },
+      {
+        "key": "reversal_status",
+        "label": "Reversal Status",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "actions",
+        "label": "Row actions",
+        "min_width": 96,
+        "default_width": 140
+      }
+    ],
+    "permissions": [
+      "admin_reversals"
+    ],
+    "admin_only": true,
+    "source": "app/modules/admin_reversals/templates/admin_reversals/history.html"
+  },
+  "admin_reversals.history.2b16ca14": {
+    "key": "admin_reversals.history.2b16ca14",
+    "module": "Admin Reversals",
+    "label": "History · Table",
+    "columns": [
+      {
+        "key": "action_family",
+        "label": "Action family",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "coverage",
+        "label": "Coverage",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "rule",
+        "label": "Rule",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "actions",
+        "label": "Row actions",
+        "min_width": 96,
+        "default_width": 140
+      }
+    ],
+    "permissions": [
+      "admin_reversals"
+    ],
+    "admin_only": true,
+    "source": "app/modules/admin_reversals/templates/admin_reversals/history.html"
+  },
+  "damage_reports.list.damagereportspanel": {
+    "key": "damage_reports.list.damagereportspanel",
+    "module": "Damage Reports",
+    "label": "List · Damagereportspanel",
+    "columns": [
+      {
+        "key": "damage_id",
+        "label": "Damage ID",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "po_direct_receipt",
+        "label": "PO / Direct Receipt",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "item",
+        "label": "Item",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "damage_qty",
+        "label": "Damage Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "reported_date",
+        "label": "Reported Date",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "damage_reports"
+    ],
+    "admin_only": false,
+    "source": "app/modules/damage_reports/templates/damage_reports/list.html"
+  },
+  "delivery_requests.details": {
+    "key": "delivery_requests.details",
+    "module": "Delivery Requests",
+    "label": "Details · Table",
+    "columns": [
+      {
+        "key": "po_line",
+        "label": "PO / LINE",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "ordered_item",
+        "label": "ORDERED ITEM",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "requested",
+        "label": "REQUESTED",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "warehouse_decision",
+        "label": "WAREHOUSE DECISION",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "actual_item",
+        "label": "ACTUAL ITEM",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "request_qty_fulfilled",
+        "label": "REQUEST QTY FULFILLED",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "physical_qty",
+        "label": "PHYSICAL QTY",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "batch_location",
+        "label": "BATCH / LOCATION",
+        "min_width": 56,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "warehouse_delivery_requests",
+      "operations_delivery_request"
+    ],
+    "admin_only": false,
+    "source": "app/modules/delivery_requests/templates/delivery_requests/details.html"
+  },
+  "delivery_requests.list": {
+    "key": "delivery_requests.list",
+    "module": "Delivery Requests",
+    "label": "List · Table",
+    "columns": [
+      {
+        "key": "request_ref",
+        "label": "Request Ref",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "type",
+        "label": "Type",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "po_s",
+        "label": "PO(s)",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "requester",
+        "label": "Requester",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "mode",
+        "label": "Mode",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "salesman_team",
+        "label": "Salesman / Team",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "supervisor",
+        "label": "Supervisor",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "products",
+        "label": "Products",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "total_requested_qty",
+        "label": "Total Requested Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "requested_date",
+        "label": "Requested Date",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "status",
+        "label": "Status",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "warehouse_delivery_requests",
+      "operations_delivery_request"
+    ],
+    "admin_only": false,
+    "source": "app/modules/delivery_requests/templates/delivery_requests/list.html"
+  },
+  "delivery_requests.operations_list": {
+    "key": "delivery_requests.operations_list",
+    "module": "Delivery Requests",
+    "label": "Operations List · Table",
+    "columns": [
+      {
+        "key": "request_ref",
+        "label": "Request Ref",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "type",
+        "label": "Type",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "po_po_count",
+        "label": "PO / PO Count",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "products",
+        "label": "Products",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "requested_by",
+        "label": "Requested By",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "mode",
+        "label": "Mode",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "salesman",
+        "label": "Salesman",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "supervisor",
+        "label": "Supervisor",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "total_requested_qty",
+        "label": "Total Requested Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "requested_date",
+        "label": "Requested Date",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "status",
+        "label": "Status",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "warehouse_delivery_requests",
+      "operations_delivery_request"
+    ],
+    "admin_only": false,
+    "source": "app/modules/delivery_requests/templates/delivery_requests/operations_list.html"
+  },
+  "delivery_requests.private_request.privateitemresultswrap": {
+    "key": "delivery_requests.private_request.privateitemresultswrap",
+    "module": "Delivery Requests",
+    "label": "Private Request · Privateitemresultswrap",
+    "columns": [
+      {
+        "key": "item_code",
+        "label": "ITEM CODE",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "nupco",
+        "label": "NUPCO",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "item_name",
+        "label": "ITEM NAME",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "supplier",
+        "label": "SUPPLIER",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "item_type",
+        "label": "ITEM TYPE",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "action",
+        "label": "ACTION",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "warehouse_delivery_requests",
+      "operations_delivery_request"
+    ],
+    "admin_only": false,
+    "source": "app/modules/delivery_requests/templates/delivery_requests/private_request.html"
+  },
+  "delivery_requests.private_request.privatedraftwrap": {
+    "key": "delivery_requests.private_request.privatedraftwrap",
+    "module": "Delivery Requests",
+    "label": "Private Request · Privatedraftwrap",
+    "columns": [
+      {
+        "key": "item_code",
+        "label": "ITEM CODE",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "nupco",
+        "label": "NUPCO",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "item_name",
+        "label": "ITEM NAME",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "supplier",
+        "label": "SUPPLIER",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "qty",
+        "label": "QTY",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "ACTION",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "warehouse_delivery_requests",
+      "operations_delivery_request"
+    ],
+    "admin_only": false,
+    "source": "app/modules/delivery_requests/templates/delivery_requests/private_request.html"
+  },
+  "delivery_requests.request.deliveryrequestporesultcount": {
+    "key": "delivery_requests.request.deliveryrequestporesultcount",
+    "module": "Delivery Requests",
+    "label": "Request · Deliveryrequestporesultcount",
+    "columns": [
+      {
+        "key": "select",
+        "label": "SELECT",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "po_number",
+        "label": "PO NUMBER",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "area",
+        "label": "AREA",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "hospital_name",
+        "label": "HOSPITAL NAME",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "type",
+        "label": "TYPE",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "total_qty",
+        "label": "TOTAL QTY",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "remaining_qty",
+        "label": "REMAINING QTY",
+        "min_width": 72,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "warehouse_delivery_requests",
+      "operations_delivery_request"
+    ],
+    "admin_only": false,
+    "source": "app/modules/delivery_requests/templates/delivery_requests/request.html"
+  },
+  "delivery_requests.request.deliveryrequestselectionsummary": {
+    "key": "delivery_requests.request.deliveryrequestselectionsummary",
+    "module": "Delivery Requests",
+    "label": "Request · Deliveryrequestselectionsummary",
+    "columns": [
+      {
+        "key": "select",
+        "label": "SELECT",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "po_line",
+        "label": "PO LINE",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "item_name",
+        "label": "ITEM NAME",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "remaining_qty",
+        "label": "REMAINING QTY",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "required_qty",
+        "label": "REQUIRED QTY",
+        "min_width": 72,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "warehouse_delivery_requests",
+      "operations_delivery_request"
+    ],
+    "admin_only": false,
+    "source": "app/modules/delivery_requests/templates/delivery_requests/request.html"
+  },
+  "hospitals.codes.hospitalimportbutton": {
+    "key": "hospitals.codes.hospitalimportbutton",
+    "module": "Hospitals",
+    "label": "Codes · Hospitalimportbutton",
+    "columns": [
+      {
+        "key": "hospital",
+        "label": "HOSPITAL",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "item_code",
+        "label": "ITEM CODE",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "nupco",
+        "label": "NUPCO",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "item_name",
+        "label": "ITEM NAME",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "hospital_code",
+        "label": "HOSPITAL CODE",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "ACTION",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "hospital_list",
+      "hospital_codes"
+    ],
+    "admin_only": false,
+    "source": "app/modules/hospitals/templates/hospitals/codes.html"
+  },
+  "hospitals.list.hospitaladd": {
+    "key": "hospitals.list.hospitaladd",
+    "module": "Hospitals",
+    "label": "List · Hospitaladd",
+    "columns": [
+      {
+        "key": "hospital_name",
+        "label": "HOSPITAL NAME",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "status",
+        "label": "STATUS",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "created_date",
+        "label": "CREATED DATE",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "updated_date",
+        "label": "UPDATED DATE",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "ACTION",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "hospital_list",
+      "hospital_codes"
+    ],
+    "admin_only": false,
+    "source": "app/modules/hospitals/templates/hospitals/list.html"
+  },
+  "inventory.item_analysis": {
+    "key": "inventory.item_analysis",
+    "module": "Inventory",
+    "label": "Item Analysis",
+    "columns": [
+      {
+        "key": "item_code",
+        "label": "Item Code",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "nupco",
+        "label": "NUPCO",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "item_name",
+        "label": "Item Name",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "supplier",
+        "label": "Supplier",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "item_type",
+        "label": "Item Type",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "on_hand_qty",
+        "label": "On Hand Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "booked_qty",
+        "label": "Booked Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "on_hold_qty",
+        "label": "On Hold Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "available_qty",
+        "label": "Available Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "remaining_requirement",
+        "label": "Remaining Requirement",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "shortfall",
+        "label": "Shortfall",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "surplus",
+        "label": "Surplus",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "coverage",
+        "label": "Coverage %",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "ORDERED",
+        "label": "Effective Ordered Qty",
+        "min_width": 72,
+        "default_width": 170
+      },
+      {
+        "key": "SUPPLIER_CONFIRMED",
+        "label": "Supplier Confirmed Qty — Total",
+        "min_width": 72,
+        "default_width": 170
+      },
+      {
+        "key": "TOTAL_DISPATCHED",
+        "label": "Total Dispatched Qty — Cumulative",
+        "min_width": 72,
+        "default_width": 170
+      },
+      {
+        "key": "DISPATCHED",
+        "label": "Dispatched — Current Stage",
+        "min_width": 56,
+        "default_width": 170
+      },
+      {
+        "key": "IN_TRANSIT",
+        "label": "In Transit Qty",
+        "min_width": 72,
+        "default_width": 170
+      },
+      {
+        "key": "IN_PORT",
+        "label": "Arrived at Port Qty",
+        "min_width": 72,
+        "default_width": 170
+      },
+      {
+        "key": "CLEARED",
+        "label": "Cleared / Ready for Receiving Qty",
+        "min_width": 72,
+        "default_width": 170
+      },
+      {
+        "key": "RECEIVED",
+        "label": "Received Good Qty",
+        "min_width": 72,
+        "default_width": 170
+      },
+      {
+        "key": "REMAINING_TO_DISPATCH",
+        "label": "Remaining to Dispatch Qty",
+        "min_width": 72,
+        "default_width": 170
+      },
+      {
+        "key": "SUPPLIER_SHORTFALL",
+        "label": "Supplier Shortfall Qty",
+        "min_width": 72,
+        "default_width": 170
+      },
+      {
+        "key": "ORDERED_NOT_DISPATCHED",
+        "label": "Ordered Not Dispatched (Order Basis)",
+        "min_width": 56,
+        "default_width": 170
+      },
+      {
+        "key": "RECEIVED_DAMAGE",
+        "label": "Received Damaged Qty",
+        "min_width": 72,
+        "default_width": 170
+      },
+      {
+        "key": "RECEIVED_MISSING",
+        "label": "Receipt Missing Qty",
+        "min_width": 72,
+        "default_width": 170
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "inventory",
+      "pending_allocation",
+      "direct_stock_entry"
+    ],
+    "admin_only": false,
+    "source": "app/modules/inventory/templates/inventory/item_analysis.html"
+  },
+  "inventory.active_inventory": {
+    "key": "inventory.active_inventory",
+    "module": "Inventory",
+    "label": "Active Inventory",
+    "columns": [
+      {
+        "key": "inventory_id",
+        "label": "Inventory ID",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "po_number",
+        "label": "PO Number",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "item",
+        "label": "Item",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "batch",
+        "label": "Batch",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "exp",
+        "label": "EXP",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "on_hand",
+        "label": "On Hand",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "booked",
+        "label": "Booked",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "on_hold",
+        "label": "On Hold",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "holded_by_warehouse",
+        "label": "Holded by Warehouse",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "available",
+        "label": "Available",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "sfda_status",
+        "label": "SFDA Status",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "flag_status",
+        "label": "Flag Status",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "locations",
+        "label": "Locations",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "inventory",
+      "pending_allocation",
+      "direct_stock_entry"
+    ],
+    "admin_only": false,
+    "source": "app/modules/inventory/templates/inventory/list.html"
+  },
+  "inventory.active_inventory.a48104a7": {
+    "key": "inventory.active_inventory.a48104a7",
+    "module": "Inventory",
+    "label": "List · Inventorybreakdownerror",
+    "columns": [
+      {
+        "key": "source",
+        "label": "Source",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "reference",
+        "label": "Reference",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "item_batch",
+        "label": "Item / Batch",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "location",
+        "label": "Location",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "qty",
+        "label": "Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "status",
+        "label": "Status",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "date",
+        "label": "Date",
+        "min_width": 90,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "inventory",
+      "pending_allocation",
+      "direct_stock_entry"
+    ],
+    "admin_only": false,
+    "source": "app/modules/inventory/templates/inventory/list.html"
+  },
+  "inventory.movement_history.inventorymovementpanel": {
+    "key": "inventory.movement_history.inventorymovementpanel",
+    "module": "Inventory",
+    "label": "Movement History · Inventorymovementpanel",
+    "columns": [
+      {
+        "key": "date",
+        "label": "Date",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "po",
+        "label": "PO",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "item",
+        "label": "Item",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "batch",
+        "label": "Batch",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "from",
+        "label": "From",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "to",
+        "label": "To",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "movement_type",
+        "label": "Movement Type",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "current_state",
+        "label": "Current State",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "move_qty",
+        "label": "Move Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "qty_in",
+        "label": "Qty In",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "qty_out",
+        "label": "Qty Out",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "reference",
+        "label": "Reference",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "done_by",
+        "label": "Done By",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "remark_reason",
+        "label": "Remark / Reason",
+        "min_width": 140,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "inventory",
+      "pending_allocation",
+      "direct_stock_entry"
+    ],
+    "admin_only": false,
+    "source": "app/modules/inventory/templates/inventory/movement_history.html"
+  },
+  "inventory.pending_allocation": {
+    "key": "inventory.pending_allocation",
+    "module": "Inventory",
+    "label": "Pending Allocation · Table",
+    "columns": [
+      {
+        "key": "receipt",
+        "label": "Receipt",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "source",
+        "label": "Source",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "po_shipment",
+        "label": "PO / Shipment",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "item",
+        "label": "Item",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "good_qty",
+        "label": "Good Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "batch_progress",
+        "label": "Batch Progress",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "status",
+        "label": "Status",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "inventory",
+      "pending_allocation",
+      "direct_stock_entry"
+    ],
+    "admin_only": false,
+    "source": "app/modules/inventory/templates/inventory/pending_allocation.html"
+  },
+  "inventory.preview.previewlocationtitle": {
+    "key": "inventory.preview.previewlocationtitle",
+    "module": "Inventory",
+    "label": "Preview · Previewlocationtitle",
+    "columns": [
+      {
+        "key": "location",
+        "label": "Location",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "location_qty",
+        "label": "Location Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "validation",
+        "label": "Validation",
+        "min_width": 56,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "inventory",
+      "pending_allocation",
+      "direct_stock_entry"
+    ],
+    "admin_only": false,
+    "source": "app/modules/inventory/templates/inventory/preview.html"
+  },
+  "inventory.summary": {
+    "key": "inventory.summary",
+    "module": "Inventory",
+    "label": "Inventory Summary",
+    "columns": [
+      {
+        "key": "item_code",
+        "label": "Item Code",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "nupco",
+        "label": "NUPCO",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "item_name",
+        "label": "Item Name",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "supplier",
+        "label": "Supplier",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "item_type",
+        "label": "Item Type",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "on_hand_qty",
+        "label": "On Hand Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "booked_qty",
+        "label": "Booked Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "on_hold_qty",
+        "label": "On Hold Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "available_qty",
+        "label": "Available Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "inventory",
+      "pending_allocation",
+      "direct_stock_entry"
+    ],
+    "admin_only": false,
+    "source": "app/modules/inventory/templates/inventory/summary.html"
+  },
+  "invoices.invoice_list": {
+    "key": "invoices.invoice_list",
+    "module": "Invoices",
+    "label": "Invoice List",
+    "columns": [
+      {
+        "key": "po",
+        "label": "PO",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "line",
+        "label": "LINE",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "po_type",
+        "label": "PO TYPE",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "invoice_number",
+        "label": "INVOICE NUMBER",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "item",
+        "label": "ITEM",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "invoice_qty",
+        "label": "INVOICE QTY",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "receipt",
+        "label": "RECEIPT",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "asn",
+        "label": "ASN",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "gr",
+        "label": "GR",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "sus",
+        "label": "SUS",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "value",
+        "label": "VALUE",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "paid",
+        "label": "PAID",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "payment_date",
+        "label": "PAYMENT DATE",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "tender",
+        "label": "TENDER",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "hospital",
+        "label": "HOSPITAL / NUPCO STORE",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "sales_rep",
+        "label": "SALES REP",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "created",
+        "label": "CREATED",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "remarks",
+        "label": "REMARKS",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "status",
+        "label": "STATUS",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "ACTION",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "invoices"
+    ],
+    "admin_only": false,
+    "source": "app/modules/invoices/templates/invoices/_list_results.html"
+  },
+  "invoices.quick_view": {
+    "key": "invoices.quick_view",
+    "module": "Invoices",
+    "label": "Quick View · Table",
+    "columns": [
+      {
+        "key": "po_line",
+        "label": "PO / Line",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "item",
+        "label": "Item",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "qty",
+        "label": "Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "value",
+        "label": "Value",
+        "min_width": 72,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "invoices"
+    ],
+    "admin_only": false,
+    "source": "app/modules/invoices/templates/invoices/_quick_view.html"
+  },
+  "invoices.add.invoicedrafttotal": {
+    "key": "invoices.add.invoicedrafttotal",
+    "module": "Invoices",
+    "label": "Add · Invoicedrafttotal",
+    "columns": [
+      {
+        "key": "po",
+        "label": "PO",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "line",
+        "label": "Line",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "item",
+        "label": "Item",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "qty",
+        "label": "Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "value",
+        "label": "Value",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "invoices"
+    ],
+    "admin_only": false,
+    "source": "app/modules/invoices/templates/invoices/add.html"
+  },
+  "invoices.bulk.invoicebulkstate": {
+    "key": "invoices.bulk.invoicebulkstate",
+    "module": "Invoices",
+    "label": "Bulk · Invoicebulkstate",
+    "columns": [
+      {
+        "key": "row_number",
+        "label": "Row",
+        "min_width": 56,
+        "default_width": 56
+      },
+      {
+        "key": "po_number",
+        "label": "PO NUMBER *",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "po_line",
+        "label": "PO LINE *",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "item",
+        "label": "ITEM",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "remaining_qty",
+        "label": "REMAINING QTY",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "invoice_qty",
+        "label": "INVOICE QTY *",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "invoice_number",
+        "label": "INVOICE NUMBER *",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "value",
+        "label": "VALUE",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "status",
+        "label": "STATUS",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "remove",
+        "label": "Remove",
+        "min_width": 64,
+        "default_width": 70
+      }
+    ],
+    "permissions": [
+      "invoices"
+    ],
+    "admin_only": false,
+    "source": "app/modules/invoices/templates/invoices/bulk.html"
+  },
+  "invoices.details.invoicedetailcancel": {
+    "key": "invoices.details.invoicedetailcancel",
+    "module": "Invoices",
+    "label": "Details · Invoicedetailcancel",
+    "columns": [
+      {
+        "key": "po_line",
+        "label": "PO / Line",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "item",
+        "label": "Item",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "po_qty",
+        "label": "PO Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "previously_invoiced",
+        "label": "Previously Invoiced",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "invoice_qty",
+        "label": "Invoice Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "unit_price",
+        "label": "Unit Price",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "line_value",
+        "label": "Line Value",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "tender",
+        "label": "Tender",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "hospital_store",
+        "label": "Hospital / Store",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "sales_rep",
+        "label": "Sales Rep",
+        "min_width": 56,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "invoices"
+    ],
+    "admin_only": false,
+    "source": "app/modules/invoices/templates/invoices/details.html"
+  },
+  "invoices.list.invoiceexcelsummary": {
+    "key": "invoices.list.invoiceexcelsummary",
+    "module": "Invoices",
+    "label": "List · Invoiceexcelsummary",
+    "columns": [
+      {
+        "key": "row",
+        "label": "ROW",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "po",
+        "label": "PO",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "line",
+        "label": "LINE",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "nupco",
+        "label": "NUPCO",
+        "min_width": 90,
+        "default_width": 150
+      },
+      {
+        "key": "item_code",
+        "label": "Item Code",
+        "min_width": 80,
+        "default_width": 140
+      },
+      {
+        "key": "item",
+        "label": "ITEM",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "remaining_qty",
+        "label": "REMAINING QTY",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "invoice_qty",
+        "label": "INVOICE QTY",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "invoice_number",
+        "label": "INVOICE NUMBER",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "value",
+        "label": "Calculated Value",
+        "min_width": 72,
+        "default_width": 150
+      },
+      {
+        "key": "status_error",
+        "label": "STATUS / ERROR",
+        "min_width": 56,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "invoices"
+    ],
+    "admin_only": false,
+    "source": "app/modules/invoices/templates/invoices/list.html"
+  },
+  "item_types.list.additemtypebutton": {
+    "key": "item_types.list.additemtypebutton",
+    "module": "Item Types",
+    "label": "List · Additemtypebutton",
+    "columns": [
+      {
+        "key": "item_type_code",
+        "label": "Item Type Code",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "item_type_name",
+        "label": "Item Type Name",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "status",
+        "label": "Status",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "item_types"
+    ],
+    "admin_only": false,
+    "source": "app/modules/item_types/templates/item_types/list.html"
+  },
+  "items.list.itemlistpanel": {
+    "key": "items.list.itemlistpanel",
+    "module": "Items",
+    "label": "Item Master",
+    "columns": [
+      {
+        "key": "item_id",
+        "label": "Item ID",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "item_code",
+        "label": "Item Code",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "nupco",
+        "label": "NUPCO",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "item_name",
+        "label": "Item Name",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "item_type",
+        "label": "Item Type",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "supplier",
+        "label": "Supplier",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "status",
+        "label": "Status",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "items"
+    ],
+    "admin_only": false,
+    "source": "app/modules/items/templates/items/list.html"
+  },
+  "items.preview": {
+    "key": "items.preview",
+    "module": "Items",
+    "label": "Preview · Table",
+    "columns": [
+      {
+        "key": "row",
+        "label": "Row",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "item_code",
+        "label": "Item Code",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "nupco",
+        "label": "NUPCO",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "item_name",
+        "label": "Item Name",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "item_type",
+        "label": "Item Type",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "supplier",
+        "label": "Supplier",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "validation",
+        "label": "Validation",
+        "min_width": 56,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "items"
+    ],
+    "admin_only": false,
+    "source": "app/modules/items/templates/items/preview.html"
+  },
+  "locations.list.locationlistpanel": {
+    "key": "locations.list.locationlistpanel",
+    "module": "Locations",
+    "label": "Location Master",
+    "columns": [
+      {
+        "key": "location_id",
+        "label": "Location ID",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "warehouse",
+        "label": "Warehouse",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "rack",
+        "label": "Rack",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "level",
+        "label": "Level",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "display_location",
+        "label": "Display Location",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "location_type",
+        "label": "Location Type",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "storage_use",
+        "label": "Storage Use",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "status",
+        "label": "Status",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "locations"
+    ],
+    "admin_only": false,
+    "source": "app/modules/locations/templates/locations/list.html"
+  },
+  "locations.preview": {
+    "key": "locations.preview",
+    "module": "Locations",
+    "label": "Preview · Table",
+    "columns": [
+      {
+        "key": "row",
+        "label": "Row",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "warehouse",
+        "label": "Warehouse",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "rack",
+        "label": "Rack",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "level",
+        "label": "Level",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "validation",
+        "label": "Validation",
+        "min_width": 56,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "locations"
+    ],
+    "admin_only": false,
+    "source": "app/modules/locations/templates/locations/preview.html"
+  },
+  "notifications.email_delivery": {
+    "key": "notifications.email_delivery",
+    "module": "Notifications",
+    "label": "Email Delivery · Table",
+    "columns": [
+      {
+        "key": "status",
+        "label": "Status",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "event_reference",
+        "label": "Event / Reference",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "recipient",
+        "label": "Recipient",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "created",
+        "label": "Created",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "attempts",
+        "label": "Attempts",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "sent",
+        "label": "Sent",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "last_error",
+        "label": "Last Error",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [],
+    "admin_only": false,
+    "source": "app/modules/notifications/templates/notifications/email_delivery.html"
+  },
+  "notifications.list": {
+    "key": "notifications.list",
+    "module": "Notifications",
+    "label": "Notifications",
+    "columns": [
+      {
+        "key": "status",
+        "label": "Status",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "title_message",
+        "label": "Title / Message",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "category",
+        "label": "Category",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "reference",
+        "label": "Reference",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "date",
+        "label": "Date",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [],
+    "admin_only": false,
+    "source": "app/modules/notifications/templates/notifications/list.html"
+  },
+  "operations.booked_qty.opsbookingtable": {
+    "key": "operations.booked_qty.opsbookingtable",
+    "module": "Operations",
+    "label": "Booked Qty",
+    "columns": [
+      {
+        "key": "asn_ref",
+        "label": "Booking Ref",
+        "min_width": 56,
+        "default_width": 155
+      },
+      {
+        "key": "operations_id",
+        "label": "Operations ID",
+        "min_width": 56,
+        "default_width": 120
+      },
+      {
+        "key": "po_number",
+        "label": "PO Number",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "line_number",
+        "label": "Line Number",
+        "min_width": 56,
+        "default_width": 110
+      },
+      {
+        "key": "nupco_code",
+        "label": "NUPCO Code",
+        "min_width": 90,
+        "default_width": 135
+      },
+      {
+        "key": "item_code",
+        "label": "Item Code",
+        "min_width": 56,
+        "default_width": 130
+      },
+      {
+        "key": "product_name",
+        "label": "Product Name",
+        "min_width": 56,
+        "default_width": 290
+      },
+      {
+        "key": "area",
+        "label": "Area",
+        "min_width": 56,
+        "default_width": 140
+      },
+      {
+        "key": "type",
+        "label": "Type",
+        "min_width": 56,
+        "default_width": 125
+      },
+      {
+        "key": "booked_qty",
+        "label": "Booked Qty",
+        "min_width": 72,
+        "default_width": 120
+      },
+      {
+        "key": "batch",
+        "label": "Batch",
+        "min_width": 56,
+        "default_width": 240
+      },
+      {
+        "key": "delivery_date",
+        "label": "Delivery Date",
+        "min_width": 90,
+        "default_width": 150
+      },
+      {
+        "key": "remarks",
+        "label": "Remarks",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "created_date",
+        "label": "Created Date",
+        "min_width": 90,
+        "default_width": 150
+      },
+      {
+        "key": "allocation_status",
+        "label": "Stock Allocation Status",
+        "min_width": 56,
+        "default_width": 165
+      },
+      {
+        "key": "transfer_ref",
+        "label": "Transfer Out Ref",
+        "min_width": 56,
+        "default_width": 165
+      },
+      {
+        "key": "status",
+        "label": "Status",
+        "min_width": 56,
+        "default_width": 118
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 140
+      }
+    ],
+    "permissions": [
+      "operations_order_tracking",
+      "operations_booked_qty"
+    ],
+    "admin_only": false,
+    "source": "app/modules/operations/templates/operations/booked_qty.html"
+  },
+  "operations.booked_qty": {
+    "key": "operations.booked_qty",
+    "module": "Operations",
+    "label": "Booked Qty · Opsbookinguploaderrorbox",
+    "columns": [
+      {
+        "key": "excel_row",
+        "label": "Excel Row",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "column",
+        "label": "Column",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "value",
+        "label": "Value",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "reason",
+        "label": "Reason",
+        "min_width": 140,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "operations_order_tracking",
+      "operations_booked_qty"
+    ],
+    "admin_only": false,
+    "source": "app/modules/operations/templates/operations/booked_qty.html"
+  },
+  "operations.booking_add.opsbookingselectionsummary": {
+    "key": "operations.booking_add.opsbookingselectionsummary",
+    "module": "Operations",
+    "label": "Booking Add · Opsbookingselectionsummary",
+    "columns": [
+      {
+        "key": "select",
+        "label": "SELECT",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "po_line",
+        "label": "PO LINE",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "item_name",
+        "label": "ITEM NAME",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "remaining_qty",
+        "label": "REMAINING QTY",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "qty_to_book",
+        "label": "QTY TO BOOK",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "asn_remarks",
+        "label": "ASN / REMARKS *",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "allocate_batch",
+        "label": "ALLOCATE BATCH",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "delivery_date",
+        "label": "DELIVERY DATE",
+        "min_width": 90,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "operations_order_tracking",
+      "operations_booked_qty"
+    ],
+    "admin_only": false,
+    "source": "app/modules/operations/templates/operations/booking_add.html"
+  },
+  "operations.booking_allocate.opsdraftstockstatus": {
+    "key": "operations.booking_allocate.opsdraftstockstatus",
+    "module": "Operations",
+    "label": "Booking Allocate · Opsdraftstockstatus",
+    "columns": [
+      {
+        "key": "select",
+        "label": "SELECT",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "item",
+        "label": "ITEM",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "batch",
+        "label": "BATCH",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "location",
+        "label": "LOCATION",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "expiry",
+        "label": "EXPIRY",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "available",
+        "label": "AVAILABLE",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "qty",
+        "label": "QTY",
+        "min_width": 72,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "operations_order_tracking",
+      "operations_booked_qty"
+    ],
+    "admin_only": false,
+    "source": "app/modules/operations/templates/operations/booking_allocate.html"
+  },
+  "operations.order_tracking": {
+    "key": "operations.order_tracking",
+    "module": "Operations",
+    "label": "Order Tracking",
+    "columns": [
+      {
+        "key": "id",
+        "label": "ID",
+        "min_width": 56,
+        "default_width": 70
+      },
+      {
+        "key": "po_number",
+        "label": "PO Number",
+        "min_width": 90,
+        "default_width": 130
+      },
+      {
+        "key": "line_number",
+        "label": "Line Number",
+        "min_width": 56,
+        "default_width": 96
+      },
+      {
+        "key": "po_type",
+        "label": "PO Type",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "nupco_code",
+        "label": "NUPCO Code",
+        "min_width": 90,
+        "default_width": 125
+      },
+      {
+        "key": "item_code",
+        "label": "Item Code",
+        "min_width": 56,
+        "default_width": 125
+      },
+      {
+        "key": "product_description",
+        "label": "Product Name",
+        "min_width": 140,
+        "default_width": 300
+      },
+      {
+        "key": "item_type",
+        "label": "Item Type",
+        "min_width": 56,
+        "default_width": 92
+      },
+      {
+        "key": "area",
+        "label": "Area",
+        "min_width": 56,
+        "default_width": 105
+      },
+      {
+        "key": "type",
+        "label": "Legacy Type",
+        "min_width": 56,
+        "default_width": 120
+      },
+      {
+        "key": "hospital",
+        "label": "Hospital",
+        "min_width": 56,
+        "default_width": 155
+      },
+      {
+        "key": "schedule_date",
+        "label": "Schedule Date",
+        "min_width": 90,
+        "default_width": 112
+      },
+      {
+        "key": "price_wo_vat",
+        "label": "Price W/O VAT",
+        "min_width": 72,
+        "default_width": 112
+      },
+      {
+        "key": "vat_rate",
+        "label": "VAT %",
+        "min_width": 56,
+        "default_width": 78
+      },
+      {
+        "key": "price_w_vat",
+        "label": "Price W VAT",
+        "min_width": 72,
+        "default_width": 112
+      },
+      {
+        "key": "quantity",
+        "label": "QTY",
+        "min_width": 72,
+        "default_width": 86
+      },
+      {
+        "key": "invoiced_qty",
+        "label": "INVOICED QTY",
+        "min_width": 72,
+        "default_width": 112
+      },
+      {
+        "key": "booked",
+        "label": "BOOKED QTY",
+        "min_width": 72,
+        "default_width": 100
+      },
+      {
+        "key": "on_hold",
+        "label": "ON HOLD QTY",
+        "min_width": 72,
+        "default_width": 104
+      },
+      {
+        "key": "remaining",
+        "label": "REMAINING QTY",
+        "min_width": 72,
+        "default_width": 112
+      },
+      {
+        "key": "delivered",
+        "label": "Delivered",
+        "min_width": 56,
+        "default_width": 92
+      },
+      {
+        "key": "total_price",
+        "label": "Total Price",
+        "min_width": 72,
+        "default_width": 120
+      },
+      {
+        "key": "total_price_on_hold",
+        "label": "Total Price On Hold",
+        "min_width": 72,
+        "default_width": 130
+      },
+      {
+        "key": "total_price_booked",
+        "label": "Total Price Booked",
+        "min_width": 72,
+        "default_width": 132
+      },
+      {
+        "key": "total_price_delivered",
+        "label": "Total Price Delivered",
+        "min_width": 72,
+        "default_width": 136
+      },
+      {
+        "key": "total_price_remaining",
+        "label": "Total Price Remaining",
+        "min_width": 72,
+        "default_width": 136
+      },
+      {
+        "key": "moh_code",
+        "label": "MOH Code",
+        "min_width": 56,
+        "default_width": 112
+      },
+      {
+        "key": "hospital_code",
+        "label": "Hospital Code",
+        "min_width": 56,
+        "default_width": 118
+      },
+      {
+        "key": "hospital_internal_po",
+        "label": "Hospital Internal PO",
+        "min_width": 56,
+        "default_width": 138
+      },
+      {
+        "key": "tender",
+        "label": "Tender",
+        "min_width": 56,
+        "default_width": 108
+      },
+      {
+        "key": "update_date",
+        "label": "Update Date",
+        "min_width": 90,
+        "default_width": 112
+      },
+      {
+        "key": "remarks",
+        "label": "Remarks",
+        "min_width": 140,
+        "default_width": 190
+      },
+      {
+        "key": "supervisor",
+        "label": "Supervisor",
+        "min_width": 56,
+        "default_width": 122
+      },
+      {
+        "key": "med_rep",
+        "label": "Med Rep",
+        "min_width": 56,
+        "default_width": 122
+      },
+      {
+        "key": "edit_line",
+        "label": "Edit Line",
+        "min_width": 96,
+        "default_width": 96
+      }
+    ],
+    "permissions": [
+      "operations_order_tracking",
+      "operations_booked_qty"
+    ],
+    "admin_only": false,
+    "source": "app/modules/operations/templates/operations/order_tracking.html"
+  },
+  "operations.order_tracking.opsuploadpricingpreview": {
+    "key": "operations.order_tracking.opsuploadpricingpreview",
+    "module": "Operations",
+    "label": "Order Tracking · Opsuploadpricingpreview",
+    "columns": [
+      {
+        "key": "row",
+        "label": "Row",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "po_number",
+        "label": "PO Number",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "line_number",
+        "label": "Line Number",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "po_type",
+        "label": "PO Type",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "nupco_code",
+        "label": "NUPCO Code",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "item_code",
+        "label": "Item Code",
+        "min_width": 80,
+        "default_width": 140
+      },
+      {
+        "key": "item_name",
+        "label": "Item Name",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "unit_price_w_o_vat",
+        "label": "Unit Price W/O VAT",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "vat",
+        "label": "VAT %",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "calculated_unit_price_w_vat",
+        "label": "Calculated Unit Price W VAT",
+        "min_width": 72,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "operations_order_tracking",
+      "operations_booked_qty"
+    ],
+    "admin_only": false,
+    "source": "app/modules/operations/templates/operations/order_tracking.html"
+  },
+  "operations.order_tracking.opsuploaderrors": {
+    "key": "operations.order_tracking.opsuploaderrors",
+    "module": "Operations",
+    "label": "Order Tracking · Opsuploaderrors",
+    "columns": [
+      {
+        "key": "excel_row",
+        "label": "Excel Row",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "column",
+        "label": "Column",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "value",
+        "label": "Value",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "reason",
+        "label": "Reason",
+        "min_width": 140,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "operations_order_tracking",
+      "operations_booked_qty"
+    ],
+    "admin_only": false,
+    "source": "app/modules/operations/templates/operations/order_tracking.html"
+  },
+  "operations.order_tracking_add.opsmultiaddline": {
+    "key": "operations.order_tracking_add.opsmultiaddline",
+    "module": "Operations",
+    "label": "Order Tracking Add · Opsmultiaddline",
+    "columns": [
+      {
+        "key": "line_number",
+        "label": "LINE NUMBER",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "nupco_code",
+        "label": "NUPCO CODE",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "product_name",
+        "label": "PRODUCT NAME",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "schedule_date",
+        "label": "SCHEDULE DATE",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "price_w_o_vat",
+        "label": "PRICE W/O VAT",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "vat",
+        "label": "VAT",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "quantity",
+        "label": "QUANTITY",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "price_w_vat",
+        "label": "PRICE W VAT",
+        "min_width": 72,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "operations_order_tracking",
+      "operations_booked_qty"
+    ],
+    "admin_only": false,
+    "source": "app/modules/operations/templates/operations/order_tracking_add.html"
+  },
+  "po_types.list.addpotype": {
+    "key": "po_types.list.addpotype",
+    "module": "Po Types",
+    "label": "List · Addpotype",
+    "columns": [
+      {
+        "key": "name",
+        "label": "PO TYPE NAME",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "color",
+        "label": "BACKGROUND COLOR",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "preview",
+        "label": "COLOR PREVIEW",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "status",
+        "label": "STATUS",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "created_at",
+        "label": "CREATED DATE",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "updated_at",
+        "label": "UPDATED DATE",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "ACTION",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "po_types"
+    ],
+    "admin_only": false,
+    "source": "app/modules/po_types/templates/po_types/list.html"
+  },
+  "procurement.analytics": {
+    "key": "procurement.analytics",
+    "module": "Procurement",
+    "label": "Analytics · Table",
+    "columns": [
+      {
+        "key": "item_code",
+        "label": "Item Code",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "item",
+        "label": "Item",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "supplier",
+        "label": "Supplier",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "open_requirement",
+        "label": "Open Requirement",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "available_now",
+        "label": "Available Now",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "not_dispatched",
+        "label": "Not Dispatched",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "waiting_receipt",
+        "label": "Waiting Receipt",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "projected_supply",
+        "label": "Projected Supply",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "procurement_gap",
+        "label": "Procurement Gap",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "projected_surplus",
+        "label": "Projected Surplus",
+        "min_width": 56,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "procurement_my_orders",
+      "procurement_create_po",
+      "procurement_pending_orders",
+      "procurement_open_orders",
+      "procurement_purchase_orders"
+    ],
+    "admin_only": false,
+    "source": "app/modules/procurement/templates/procurement/analytics.html"
+  },
+  "procurement.direct_cancellation.procurementdirectcancelerror": {
+    "key": "procurement.direct_cancellation.procurementdirectcancelerror",
+    "module": "Procurement",
+    "label": "Direct Cancellation · Procurementdirectcancelerror",
+    "columns": [
+      {
+        "key": "select",
+        "label": "Select",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "item",
+        "label": "Item",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "order_qty",
+        "label": "Order Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "dispatched_qty",
+        "label": "Dispatched Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "already_cancelled",
+        "label": "Already Cancelled",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "available_to_cancel",
+        "label": "Available to Cancel",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "cancel_qty",
+        "label": "Cancel Qty",
+        "min_width": 72,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "procurement_my_orders",
+      "procurement_create_po",
+      "procurement_pending_orders",
+      "procurement_open_orders",
+      "procurement_purchase_orders"
+    ],
+    "admin_only": false,
+    "source": "app/modules/procurement/templates/procurement/direct_cancellation.html"
+  },
+  "procurement.multi_po_dispatch.mpdreviewsupplier": {
+    "key": "procurement.multi_po_dispatch.mpdreviewsupplier",
+    "module": "Procurement",
+    "label": "Multi Po Dispatch · Mpdreviewsupplier",
+    "columns": [
+      {
+        "key": "po",
+        "label": "PO",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "product",
+        "label": "Product",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "item_code",
+        "label": "Item Code",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "dispatch_qty",
+        "label": "Dispatch Qty",
+        "min_width": 72,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "procurement_my_orders",
+      "procurement_create_po",
+      "procurement_pending_orders",
+      "procurement_open_orders",
+      "procurement_purchase_orders"
+    ],
+    "admin_only": false,
+    "source": "app/modules/procurement/templates/procurement/multi_po_dispatch.html"
+  },
+  "procurement.my_orders.myorderspanel": {
+    "key": "procurement.my_orders.myorderspanel",
+    "module": "Procurement",
+    "label": "My Orders · Myorderspanel",
+    "columns": [
+      {
+        "key": "po_id",
+        "label": "PO ID",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "requested_by",
+        "label": "Requested By",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "supplier",
+        "label": "Supplier",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "products",
+        "label": "Products",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "total_qty",
+        "label": "Total Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "current_status",
+        "label": "Current Status",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "requested_date",
+        "label": "Requested Date",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "planned_etd",
+        "label": "Planned ETD",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "cancellation",
+        "label": "Cancellation",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "procurement_my_orders",
+      "procurement_create_po",
+      "procurement_pending_orders",
+      "procurement_open_orders",
+      "procurement_purchase_orders"
+    ],
+    "admin_only": false,
+    "source": "app/modules/procurement/templates/procurement/my_orders.html"
+  },
+  "procurement.purchase_orders.purchaseorderspanel": {
+    "key": "procurement.purchase_orders.purchaseorderspanel",
+    "module": "Procurement",
+    "label": "Purchase Orders / Open Orders",
+    "columns": [
+      {
+        "key": "po_id",
+        "label": "PO ID",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "supplier",
+        "label": "Supplier",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "products",
+        "label": "Products",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "total_qty",
+        "label": "Total Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "current_status",
+        "label": "Current Status",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "created_date",
+        "label": "Created Date",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "planned_etd",
+        "label": "Planned ETD",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "procurement_my_orders",
+      "procurement_create_po",
+      "procurement_pending_orders",
+      "procurement_open_orders",
+      "procurement_purchase_orders"
+    ],
+    "admin_only": false,
+    "source": "app/modules/procurement/templates/procurement/purchase_orders.html"
+  },
+  "procurement.purchase_orders.reorderselectedshortfalls": {
+    "key": "procurement.purchase_orders.reorderselectedshortfalls",
+    "module": "Procurement",
+    "label": "Purchase Orders · Reorderselectedshortfalls",
+    "columns": [
+      {
+        "key": "select",
+        "label": "Select",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "shortfall",
+        "label": "Shortfall",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "original_po",
+        "label": "Original PO",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "supplier",
+        "label": "Supplier",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "product",
+        "label": "Product",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "ordered",
+        "label": "Ordered",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "confirmed",
+        "label": "Confirmed",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "shortfall_qty",
+        "label": "Shortfall Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "status",
+        "label": "Status",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "reordered_po",
+        "label": "Reordered PO",
+        "min_width": 56,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "procurement_my_orders",
+      "procurement_create_po",
+      "procurement_pending_orders",
+      "procurement_open_orders",
+      "procurement_purchase_orders"
+    ],
+    "admin_only": false,
+    "source": "app/modules/procurement/templates/procurement/purchase_orders.html"
+  },
+  "procurement.request_cancellation.requestcancelpageerror": {
+    "key": "procurement.request_cancellation.requestcancelpageerror",
+    "module": "Procurement",
+    "label": "Request Cancellation · Requestcancelpageerror",
+    "columns": [
+      {
+        "key": "select",
+        "label": "Select",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "item",
+        "label": "Item",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "order_qty",
+        "label": "Order Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "dispatched_qty",
+        "label": "Dispatched Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "already_cancelled",
+        "label": "Already Cancelled",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "available_to_cancel",
+        "label": "Available to Cancel",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "cancel_qty",
+        "label": "Cancel Qty",
+        "min_width": 72,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "procurement_my_orders",
+      "procurement_create_po",
+      "procurement_pending_orders",
+      "procurement_open_orders",
+      "procurement_purchase_orders"
+    ],
+    "admin_only": false,
+    "source": "app/modules/procurement/templates/procurement/request_cancellation.html"
+  },
+  "procurement.review_cancellation.procurementcancellationreviewerror": {
+    "key": "procurement.review_cancellation.procurementcancellationreviewerror",
+    "module": "Procurement",
+    "label": "Review Cancellation · Procurementcancellationreviewerror",
+    "columns": [
+      {
+        "key": "requested",
+        "label": "Requested",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "item",
+        "label": "Item",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "order_qty",
+        "label": "Order Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "dispatched_qty",
+        "label": "Dispatched Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "already_cancelled",
+        "label": "Already Cancelled",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "current_available",
+        "label": "Current Available",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "requested_cancel",
+        "label": "Requested Cancel",
+        "min_width": 56,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "procurement_my_orders",
+      "procurement_create_po",
+      "procurement_pending_orders",
+      "procurement_open_orders",
+      "procurement_purchase_orders"
+    ],
+    "admin_only": false,
+    "source": "app/modules/procurement/templates/procurement/review_cancellation.html"
+  },
+  "shipments.upcoming.upcomingshipmentspanel": {
+    "key": "shipments.upcoming.upcomingshipmentspanel",
+    "module": "Shipments",
+    "label": "Shipments",
+    "columns": [
+      {
+        "key": "shipment_id",
+        "label": "Shipment ID",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "bl_no",
+        "label": "BL No",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "po_id",
+        "label": "PO ID",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "supplier",
+        "label": "Supplier",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "products",
+        "label": "Products",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "transport",
+        "label": "Transport",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "eta",
+        "label": "ETA",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "status",
+        "label": "Status",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "procurement_upcoming_shipments"
+    ],
+    "admin_only": false,
+    "source": "app/modules/shipments/templates/shipments/upcoming.html"
+  },
+  "shortage_reports.list": {
+    "key": "shortage_reports.list",
+    "module": "Shortage Reports",
+    "label": "List · Table",
+    "columns": [
+      {
+        "key": "shortage_id",
+        "label": "Shortage ID",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "source",
+        "label": "Source",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "po_receipt",
+        "label": "PO / Receipt",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "item",
+        "label": "Item",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "expected_qty",
+        "label": "Expected Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "good_qty",
+        "label": "Good Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "damage_qty",
+        "label": "Damage Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "missing_qty",
+        "label": "Missing Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "date",
+        "label": "Date",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "shortage_reports"
+    ],
+    "admin_only": false,
+    "source": "app/modules/shortage_reports/templates/shortage_reports/list.html"
+  },
+  "suppliers.list.addsupplierbutton": {
+    "key": "suppliers.list.addsupplierbutton",
+    "module": "Suppliers",
+    "label": "Supplier Master",
+    "columns": [
+      {
+        "key": "supplier_id",
+        "label": "Supplier ID",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "company_name",
+        "label": "Company Name",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "email",
+        "label": "Email",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "rep_name",
+        "label": "Rep Name",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "contact_number",
+        "label": "Contact Number",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "status",
+        "label": "Status",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "suppliers"
+    ],
+    "admin_only": false,
+    "source": "app/modules/suppliers/templates/suppliers/list.html"
+  },
+  "tasks.list": {
+    "key": "tasks.list",
+    "module": "Tasks",
+    "label": "Tasks",
+    "columns": [
+      {
+        "key": "task_ref",
+        "label": "Task Ref",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "title",
+        "label": "Title",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "assigned_by",
+        "label": "Assigned By",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "assigned_to",
+        "label": "Assigned To",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "priority",
+        "label": "Priority",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "status",
+        "label": "Status",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "last_activity",
+        "label": "Last Activity",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [],
+    "admin_only": false,
+    "source": "app/modules/tasks/templates/tasks/list.html"
+  },
+  "transfer_out.list.transferoutlistpanel": {
+    "key": "transfer_out.list.transferoutlistpanel",
+    "module": "Transfer Out",
+    "label": "List · Transferoutlistpanel",
+    "columns": [
+      {
+        "key": "transfer_id",
+        "label": "Transfer ID",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "type",
+        "label": "Type",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "destination",
+        "label": "Destination",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "items",
+        "label": "Items",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "total_qty",
+        "label": "Total Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "transfer_date",
+        "label": "Transfer Date",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "status",
+        "label": "Status",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "transfer_out",
+      "transfer_return"
+    ],
+    "admin_only": false,
+    "source": "app/modules/transfer_out/templates/transfer_out/list.html"
+  },
+  "warehouse_map.map.warehousestocksummary": {
+    "key": "warehouse_map.map.warehousestocksummary",
+    "module": "Warehouse Map",
+    "label": "Map · Warehousestocksummary",
+    "columns": [
+      {
+        "key": "item",
+        "label": "ITEM",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "batch",
+        "label": "BATCH",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "qty",
+        "label": "QTY",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "mfg",
+        "label": "MFG",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "exp",
+        "label": "EXP",
+        "min_width": 56,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "warehouse_3d"
+    ],
+    "admin_only": false,
+    "source": "app/modules/warehouse_map/templates/warehouse_map/map.html"
+  },
+  "warehouse_map.setup": {
+    "key": "warehouse_map.setup",
+    "module": "Warehouse Map",
+    "label": "Setup · Table",
+    "columns": [
+      {
+        "key": "physical_row",
+        "label": "PHYSICAL ROW",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "face_1",
+        "label": "FACE 1",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "face_2",
+        "label": "FACE 2",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "racks",
+        "label": "RACKS",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "levels",
+        "label": "LEVELS",
+        "min_width": 56,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "warehouse_3d"
+    ],
+    "admin_only": false,
+    "source": "app/modules/warehouse_map/templates/warehouse_map/setup.html"
+  },
+  "warehouse.receipt": {
+    "key": "warehouse.receipt",
+    "module": "Warehouse Receipts",
+    "label": "Warehouse Receipt",
+    "columns": [
+      {
+        "key": "shipment",
+        "label": "Shipment",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "bl_no",
+        "label": "BL No",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "po_dispatch",
+        "label": "PO / Dispatch",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "products",
+        "label": "Products",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "shipment_qty",
+        "label": "Shipment Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "warehouse_arrival",
+        "label": "Warehouse Arrival",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "receiving_status",
+        "label": "Receiving Status",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "warehouse_receipt"
+    ],
+    "admin_only": false,
+    "source": "app/modules/warehouse_receipts/templates/warehouse_receipts/list.html"
+  },
+  "warehouse.receipt.537059d8": {
+    "key": "warehouse.receipt.537059d8",
+    "module": "Warehouse Receipts",
+    "label": "List · Wrarrivalsection",
+    "columns": [
+      {
+        "key": "po_number",
+        "label": "PO Number",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "item",
+        "label": "Item",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "item_code",
+        "label": "Item Code",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "shipment_qty",
+        "label": "Shipment Qty",
+        "min_width": 72,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "warehouse_receipt"
+    ],
+    "admin_only": false,
+    "source": "app/modules/warehouse_receipts/templates/warehouse_receipts/list.html"
+  },
+  "warehouse.receipt.0b826bac": {
+    "key": "warehouse.receipt.0b826bac",
+    "module": "Warehouse Receipts",
+    "label": "List · Wrphysicalsection",
+    "columns": [
+      {
+        "key": "po_number",
+        "label": "PO Number",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "item_name",
+        "label": "Item Name",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "batch",
+        "label": "Batch",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "mfg",
+        "label": "MFG",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "exp",
+        "label": "EXP",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "expected_qty",
+        "label": "Expected Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "good_qty",
+        "label": "Good Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "damage_qty",
+        "label": "Damage Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "missing_qty",
+        "label": "Missing Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "actions",
+        "label": "Actions",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "warehouse_receipt"
+    ],
+    "admin_only": false,
+    "source": "app/modules/warehouse_receipts/templates/warehouse_receipts/list.html"
+  },
+  "warehouse.holdings": {
+    "key": "warehouse.holdings",
+    "module": "Warehouse Stock Holdings",
+    "label": "Warehouse Holdings",
+    "columns": [
+      {
+        "key": "holding_ref",
+        "label": "Holding Ref",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "date",
+        "label": "Date",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "warehouse",
+        "label": "Warehouse",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "held_for",
+        "label": "Held For",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "total_items",
+        "label": "Total Items",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "original_hold_qty",
+        "label": "Original Hold Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "remaining_held_qty",
+        "label": "Remaining Held Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "status",
+        "label": "Status",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "created_by",
+        "label": "Created By",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "warehouse_stock_holdings"
+    ],
+    "admin_only": false,
+    "source": "app/modules/warehouse_stock_holdings/templates/warehouse_stock_holdings/list.html"
+  },
+  "warehouse.holdings.00854832": {
+    "key": "warehouse.holdings.00854832",
+    "module": "Warehouse Stock Holdings",
+    "label": "List · Whhdrafttotal",
+    "columns": [
+      {
+        "key": "item_nupco",
+        "label": "Item / NUPCO",
+        "min_width": 90,
+        "default_width": 260
+      },
+      {
+        "key": "batch_mfg_exp",
+        "label": "Batch · MFG / EXP",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "location",
+        "label": "Location",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "hold_qty",
+        "label": "Hold Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "warehouse_stock_holdings"
+    ],
+    "admin_only": false,
+    "source": "app/modules/warehouse_stock_holdings/templates/warehouse_stock_holdings/list.html"
+  },
+  "warehouse.holdings.68519887": {
+    "key": "warehouse.holdings.68519887",
+    "module": "Warehouse Stock Holdings",
+    "label": "List · Whhviewtotals",
+    "columns": [
+      {
+        "key": "item",
+        "label": "Item",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "batch",
+        "label": "Batch",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "current_original_location",
+        "label": "Current / Original Location",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "original_held",
+        "label": "Original Held",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "released",
+        "label": "Released",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "transferred",
+        "label": "Transferred",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "cancelled",
+        "label": "Cancelled",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "remaining_held",
+        "label": "Remaining Held",
+        "min_width": 56,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "warehouse_stock_holdings"
+    ],
+    "admin_only": false,
+    "source": "app/modules/warehouse_stock_holdings/templates/warehouse_stock_holdings/list.html"
+  },
+  "warehouse.holdings.c781e101": {
+    "key": "warehouse.holdings.c781e101",
+    "module": "Warehouse Stock Holdings",
+    "label": "List · Whhactiontablewrap",
+    "columns": [
+      {
+        "key": "item_batch",
+        "label": "Item / Batch",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "location",
+        "label": "Location",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "original_held",
+        "label": "Original Held*",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "already_released",
+        "label": "Already Released*",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "transferred",
+        "label": "Transferred*",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "currently_held",
+        "label": "Currently Held",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "release_qty",
+        "label": "Release Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "remaining_after",
+        "label": "Remaining After",
+        "min_width": 56,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "warehouse_stock_holdings"
+    ],
+    "admin_only": false,
+    "source": "app/modules/warehouse_stock_holdings/templates/warehouse_stock_holdings/list.html"
+  },
+  "warehouses.list.addwarehousebutton": {
+    "key": "warehouses.list.addwarehousebutton",
+    "module": "Warehouses",
+    "label": "List · Addwarehousebutton",
+    "columns": [
+      {
+        "key": "warehouse_code",
+        "label": "Warehouse Code",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "warehouse_name",
+        "label": "Warehouse Name",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "rack_based",
+        "label": "Rack Based",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "3d_enabled",
+        "label": "3D Enabled",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "status",
+        "label": "Status",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "warehouses"
+    ],
+    "admin_only": false,
+    "source": "app/modules/warehouses/templates/warehouses/list.html"
+  },
+  "admin.dashboard.activity": {
+    "key": "admin.dashboard.activity",
+    "module": "Admin",
+    "label": "Dashboard · Activity",
+    "columns": [
+      {
+        "key": "date_time",
+        "label": "Date & time",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "actor",
+        "label": "Actor",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "module",
+        "label": "Module",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "activity",
+        "label": "Activity",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "reference",
+        "label": "Reference",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "summary",
+        "label": "Summary",
+        "min_width": 140,
+        "default_width": 145
+      },
+      {
+        "key": "remarks",
+        "label": "Remarks",
+        "min_width": 140,
+        "default_width": 260
+      }
+    ],
+    "permissions": [
+      "admin"
+    ],
+    "admin_only": true,
+    "source": "app/templates/admin/dashboard.html"
+  },
+  "admin.stock_activity.stockactivitypanel": {
+    "key": "admin.stock_activity.stockactivitypanel",
+    "module": "Admin",
+    "label": "Stock Activity · Stockactivitypanel",
+    "columns": [
+      {
+        "key": "activity_id",
+        "label": "Activity ID",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "inventory_po",
+        "label": "Inventory / PO",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "item",
+        "label": "Item",
+        "min_width": 140,
+        "default_width": 260
+      },
+      {
+        "key": "activity",
+        "label": "Activity",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "quantity",
+        "label": "Quantity",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "date_time",
+        "label": "Date / Time",
+        "min_width": 90,
+        "default_width": 145
+      },
+      {
+        "key": "performed_by",
+        "label": "Performed By",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "admin"
+    ],
+    "admin_only": true,
+    "source": "app/templates/admin/stock_activity.html"
+  },
+  "admin.users.openadduser": {
+    "key": "admin.users.openadduser",
+    "module": "Admin",
+    "label": "User Access",
+    "columns": [
+      {
+        "key": "full_name",
+        "label": "Full Name",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "username",
+        "label": "Username",
+        "min_width": 56,
+        "default_width": 260
+      },
+      {
+        "key": "role",
+        "label": "Role",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "supervisor",
+        "label": "Supervisor",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "order_tracking",
+        "label": "Order Tracking",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "booked_qty",
+        "label": "Booked Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "status",
+        "label": "Status",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "last_login",
+        "label": "Last Login",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "action",
+        "label": "Action",
+        "min_width": 96,
+        "default_width": 145
+      },
+      {
+        "key": "user",
+        "label": "User",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "account_type",
+        "label": "Account Type",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "sales_role",
+        "label": "Sales Role",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "reporting_supervisor",
+        "label": "Reporting Supervisor",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "access_summary",
+        "label": "Access Summary",
+        "min_width": 140,
+        "default_width": 145
+      },
+      {
+        "key": "created_date",
+        "label": "Created Date",
+        "min_width": 90,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "admin"
+    ],
+    "admin_only": true,
+    "source": "app/templates/admin/users.html"
+  },
+  "auth.notification_preferences.notificationpreferenceform": {
+    "key": "auth.notification_preferences.notificationpreferenceform",
+    "module": "Auth",
+    "label": "Notification Preferences · Notificationpreferenceform",
+    "columns": [
+      {
+        "key": "module",
+        "label": "Module",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "erp_system",
+        "label": "ERP System",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "email",
+        "label": "Email",
+        "min_width": 56,
+        "default_width": 145
+      }
+    ],
+    "permissions": [],
+    "admin_only": false,
+    "source": "app/templates/auth/notification_preferences.html"
+  },
+  "invoices.upload_errors": {
+    "key": "invoices.upload_errors",
+    "module": "Invoices",
+    "label": "Invoice Upload · Validation Errors",
+    "columns": [
+      {
+        "key": "row",
+        "label": "Excel Row",
+        "min_width": 56,
+        "default_width": 160
+      },
+      {
+        "key": "field",
+        "label": "Field",
+        "min_width": 56,
+        "default_width": 160
+      },
+      {
+        "key": "value",
+        "label": "Entered Value",
+        "min_width": 72,
+        "default_width": 160
+      },
+      {
+        "key": "error",
+        "label": "Error",
+        "min_width": 56,
+        "default_width": 160
+      },
+      {
+        "key": "expected",
+        "label": "Expected / Correct Value",
+        "min_width": 72,
+        "default_width": 160
+      }
+    ],
+    "permissions": [
+      "invoices"
+    ],
+    "admin_only": false,
+    "source": "app/modules/invoices/templates/invoices/list.html"
+  },
+  "inventory.item_analysis_positions": {
+    "key": "inventory.item_analysis_positions",
+    "module": "Inventory",
+    "label": "Item Analysis · Batch / Location Detail",
+    "columns": [
+      {
+        "key": "batch",
+        "label": "Batch",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "mfg",
+        "label": "MFG",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "exp",
+        "label": "EXP",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "warehouse",
+        "label": "Warehouse",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "location",
+        "label": "Location",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "on_hand_qty",
+        "label": "On Hand Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "booked_qty",
+        "label": "Booked Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "on_hold_qty",
+        "label": "On Hold Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "available_qty",
+        "label": "Available Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "sfda_status",
+        "label": "SFDA Status",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "flag_status",
+        "label": "Flag Status",
+        "min_width": 56,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "inventory"
+    ],
+    "admin_only": false,
+    "source": "app/static/js/item_analysis.js"
+  },
+  "inventory.summary_positions": {
+    "key": "inventory.summary_positions",
+    "module": "Inventory",
+    "label": "Inventory Summary · Batch / Location Detail",
+    "columns": [
+      {
+        "key": "batch",
+        "label": "Batch",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "qty",
+        "label": "Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "booked_qty",
+        "label": "Booked Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "on_hold_qty",
+        "label": "On Hold Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "available_qty",
+        "label": "Available Qty",
+        "min_width": 72,
+        "default_width": 145
+      },
+      {
+        "key": "mfg",
+        "label": "MFG",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "exp",
+        "label": "EXP",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "warehouse",
+        "label": "Warehouse",
+        "min_width": 56,
+        "default_width": 145
+      },
+      {
+        "key": "location",
+        "label": "Location",
+        "min_width": 56,
+        "default_width": 145
+      }
+    ],
+    "permissions": [
+      "inventory"
+    ],
+    "admin_only": false,
+    "source": "app/static/js/inventory_summary.js"
+  }
+}

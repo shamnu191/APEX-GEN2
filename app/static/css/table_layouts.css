@@ -1,0 +1,42 @@
+/* Header correction: remove the opaque header/content seam and lower shadow;
+   keep the profile's rounded outline, link, avatar and keyboard indicator. */
+body.apex-ref-ui .topbar { border-bottom:0!important; box-shadow:none!important; background:transparent!important; }
+body.apex-ref-ui .topbar::after { border-bottom:0!important; box-shadow:none!important; }
+body.apex-ref-ui .profile-chip.profile-chip-link { box-shadow:none; }
+/* Two wide, data-dense lists only: a subtle single edge per visible column. */
+body.apex-ref-ui :is(.operations-table,.invoice-list-table) :is(th,td) { border-inline-end:1px solid var(--apex-border-strong,var(--line)); }
+body.apex-ref-ui :is(.operations-table,.invoice-list-table) :is(th,td):last-child { border-inline-end:0; }
+body.apex-ref-ui :is(.operations-table,.invoice-list-table) thead th { border-bottom:1px solid var(--apex-border-strong,var(--line)); }
+body.apex-ref-ui :is(.operations-table,.invoice-list-table) :is(.action-cell,.action-head,.invoice-sticky-action,.ops-edit-line-column) { border-inline-start:0; }
+.apex-table-layout-toolbar{display:flex;justify-content:flex-end;gap:8px;padding:3px 10px;min-width:0}
+.apex-table-layout-trigger{font-size:11px!important;min-height:27px!important;padding:3px 9px!important}
+.apex-layout-editor{border:1px solid var(--apex-border-strong,var(--line));border-radius:12px;background:var(--apex-surface,var(--surface));padding:12px;margin:6px 0 10px;min-width:0;max-width:100%;box-sizing:border-box}
+.apex-layout-editor>strong{font-size:13px;display:block;margin-bottom:8px}
+.apex-layout-controls{display:flex;gap:10px;align-items:end;flex-wrap:wrap}
+.apex-layout-controls label{display:grid;gap:4px;min-width:100px;max-width:260px;font-size:11px;color:var(--apex-text-muted,var(--muted))}
+.apex-layout-controls label:first-child{flex:1;min-width:180px}
+.apex-layout-controls input{max-width:110px}
+.apex-layout-controls :is(input,select){font-size:12px;min-height:34px;height:34px;min-width:0;width:100%;border-radius:8px;background:var(--apex-input-bg,var(--surface));border:1px solid var(--apex-border-strong,var(--line));color:var(--apex-text,var(--text));padding:5px 8px}
+.apex-layout-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}
+.apex-layout-message{font-size:12px;margin:8px 0 0;color:var(--apex-text-muted,var(--muted))}
+.apex-layout-message.is-error{color:var(--apex-danger,var(--danger))}
+.apex-layout-editing th.apex-layout-positioned{position:relative}
+/* Preserve sticky positioning; do not demote the final Action header. */
+.apex-layout-editing :is(th.action-head,th.invoice-sticky-action,th.ops-edit-line-column){position:sticky}
+.apex-layout-resize{position:absolute!important;inset-block:0!important;inset-inline-end:-3px!important;width:9px!important;min-width:0!important;min-height:0!important;padding:0!important;margin:0!important;border:0!important;border-radius:0!important;background:transparent!important;cursor:col-resize!important;touch-action:none;z-index:12;box-shadow:none!important}
+.apex-layout-resize::after{content:'';position:absolute;width:2px;inset-block:22%;left:4px;background:var(--apex-primary,#6d5be8);opacity:.5}
+.apex-layout-resize:hover::after,.apex-layout-resize:focus-visible::after{opacity:1}
+.apex-layout-resize:focus-visible{outline:2px solid var(--apex-primary);outline-offset:-2px}
+.apex-layout-configured :is(th,td){box-sizing:border-box;overflow-wrap:normal;word-break:normal}
+.apex-layout-configured th>a.ops-sort-link{display:block;text-align:inherit}
+.apex-layout-sample{table-layout:fixed;width:max-content;min-width:100%}
+.apex-layout-sample :is(th,td){min-width:100px}
+.apex-layout-manager .table-wrap{overflow:auto;max-width:100%;min-width:0;max-height:55vh}
+.apex-layout-manager .action-cell,.apex-layout-manager .action-head{position:sticky;right:0;background:var(--apex-surface,var(--surface));z-index:2}
+.apex-layout-manager-selectors{display:flex;gap:12px;flex-wrap:wrap;padding:14px;min-width:0}
+.apex-layout-manager-selectors label{display:grid;gap:5px;min-width:180px;max-width:100%;flex:1;font-size:12px}
+.apex-layout-manager-selectors select{max-width:100%;min-width:0}
+@media(max-width:600px){.apex-layout-controls label{flex:1;max-width:100%}.apex-layout-editor{padding:10px}.apex-layout-actions .btn{font-size:11px}.apex-layout-manager-selectors{display:grid;grid-template-columns:minmax(0,1fr)}}
+/* Resize handles must not paint through the opaque sticky Action header. */
+.apex-layout-editing th.apex-layout-positioned{z-index:1}
+.apex-layout-editing :is(th.action-head,th.invoice-sticky-action,th.ops-edit-line-column){z-index:25}

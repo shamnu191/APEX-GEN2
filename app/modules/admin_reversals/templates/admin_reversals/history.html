@@ -1,0 +1,31 @@
+{% extends 'layouts/base.html' %}
+{% from 'components/pagination.html' import render_pagination %}
+{% block title %}Action History &amp; Revert · {{ app_name }}{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static',filename='css/admin_reversals.css') }}?v=20261024-1">{% endblock %}
+{% block content %}
+<div class="reversal-page-heading"><div><p class="eyebrow">Admin Profile · Protected corrections</p><h2>Action History &amp; Revert</h2><p>Review original actions. Preview supported corrections. Preserve every audit record.</p></div><a class="btn btn-secondary" href="{{ url_for('auth.my_profile') }}">My Profile</a></div>
+<section class="panel reversal-history-panel">
+  <div class="reversal-scope-note"><strong>Explicit handlers only — not a global rewind.</strong><p>Stock, receipt, invoice and other unsupported actions use their existing correction workflows. “Preview Required” identifies a supported action family, not permission to revert it.</p><small>Reversal audit enabled: {% if activation_at %}{{ activation_at|business_datetime }}{% else %}Activation timestamp unavailable{% endif %}. Older supported actions require verified existing history; missing previous values are never invented.</small></div>
+  <form class="reversal-filter-grid" method="get" aria-label="Action history filters">
+    <label>Committed search<input type="search" name="q" value="{{ filters.q }}" placeholder="Reference or change summary"></label>
+    <label>User<input type="search" name="user" value="{{ filters.user }}" placeholder="User name"></label>
+    <label>Module<input name="module" value="{{ filters.module }}" placeholder="e.g. procurement"></label>
+    <label>Business Reference<input name="reference" value="{{ filters.reference }}" placeholder="PO / WHH / reference"></label>
+    <label>Action Type<input name="action" value="{{ filters.action }}" placeholder="Recorded action"></label>
+    <label>Reversal Eligibility<select name="eligibility">{% for key,label in filter_states.items() %}<option value="{{ key }}" {% if filters.eligibility==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <label>From<input type="date" name="date_from" value="{{ filters.date_from }}"></label>
+    <label>To<input type="date" name="date_to" value="{{ filters.date_to }}"></label>
+    <label>Direction<select name="direction"><option value="desc" {% if filters.direction=='desc' %}selected{% endif %}>Newest first</option><option value="asc" {% if filters.direction=='asc' %}selected{% endif %}>Oldest first</option></select></label>
+    <div class="reversal-filter-actions"><button type="submit" class="btn btn-primary">Search</button><a class="btn btn-ghost" href="{{ url_for('admin_reversals.history') }}">Clear</a></div>
+  </form>
+  <div class="table-wrap"><table data-layout-key="admin_reversals.history" class="erp-table reversal-history-table"><thead><tr><th data-layout-column="date_time">Date / Time</th><th data-layout-column="user">User</th><th data-layout-column="module">Module</th><th data-layout-column="reference">Reference</th><th data-layout-column="action">Action</th><th data-layout-column="change_summary">Change Summary</th><th data-layout-column="reversal_status">Reversal Status</th><th data-layout-column="actions" class="action-cell">Action</th></tr></thead><tbody>
+  {% for row in history_page.items %}<tr>
+    <td>{{ row.created_at|business_datetime }}</td><td>{{ row.username or 'System / Historical' }}</td><td>{{ row.module|replace('_',' ')|title }}</td><td class="mono">{{ row.reference or '—' }}</td><td>{{ row.action|replace('_',' ')|title }}</td><td>{{ row.summary }}</td>
+    <td><span class="reversal-state" data-state="{{ row.eligibility }}">{{ 'Compensation / Reversal' if row.eligibility=='compensation' else (filter_states[row.eligibility] if row.eligibility!='preview_required' else 'Preview Required') }}</span></td>
+    <td class="action-cell"><a class="btn btn-row-action" href="{{ url_for('admin_reversals.view_event',event_id=row.id) }}">View Changes</a></td>
+  </tr>{% else %}<tr><td colspan="8"><div class="empty-state"><strong>No matching committed actions</strong><p>Adjust the filters. No history is created by viewing this page.</p></div></td></tr>{% endfor %}
+  </tbody></table></div>
+  {{ render_pagination(history_page,'actions','admin_reversals.history') }}
+</section>
+<details class="panel reversal-coverage"><summary>Reversal coverage and protected correction paths</summary><div class="table-wrap"><table data-layout-key="admin_reversals.history.2b16ca14" class="erp-table"><thead><tr><th data-layout-column="action_family">Action family</th><th data-layout-column="coverage">Coverage</th><th data-layout-column="rule">Rule</th></tr></thead><tbody>{% for family,status,rule in coverage %}<tr><td>{{ family }}</td><td>{{ status }}</td><td>{{ rule }}</td></tr>{% endfor %}</tbody></table></div></details>
+{% endblock %}

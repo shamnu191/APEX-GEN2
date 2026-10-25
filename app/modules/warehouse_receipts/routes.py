@@ -1,23 +1,22 @@
 from __future__ import annotations
 
-from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, send_file, url_for
+from flask import Blueprint, abort, current_app, jsonify, render_template, request, send_file
 import re
 from flask_login import current_user, login_required
 from sqlalchemy import case, func, or_, select
-from sqlalchemy.orm import joinedload, selectinload
 
 from app.core.audit import add_audit_event
-from app.core.excel import excel_report_filename, xlsx_response_bytes, EXCEL_RECORD_COUNT
+from app.core.excel import excel_report_filename, xlsx_response_bytes, EXCEL_RECORD_COUNT, excel_total_metric
 from app.core.pagination import paginate
 from app.core.security import module_permissions, permission_required
 from app.core.timezone import business_date_bounds, format_business_date, format_business_datetime
 from app.extensions import db
-from app.modules.locations.models import Location, LOCATION_KIND_PHYSICAL, LOCATION_KIND_UNALLOCATED
+from app.modules.locations.models import Location, LOCATION_KIND_PHYSICAL, LOCATION_KIND_UNALLOCATED, LOCATION_KIND_AISLE
 from app.modules.locations.display import format_location_display, location_display_name
+from app.modules.locations.selection import destination_location_clause, search_tokens
 from app.modules.warehouses.models import Warehouse
 from app.modules.inventory.sfda import SFDA_CLEARED, SFDA_PENDING, sfda_status_label
 from app.modules.inventory.balances import inventory_location_balance_subquery
-from app.modules.inventory.models import InboundReceiptBatch, InventoryReceipt, InventoryReceiptLocation
 from app.modules.shipments.models import SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_CLEARED_PORT, SHIPMENT_RECEIVED_WAREHOUSE, ShipmentLine, ShipmentLineBatch, WarehouseReceipt
 from app.modules.warehouse_receipts.queries import (
     warehouse_receipt_export_statement,
@@ -52,49 +51,23 @@ LOOKUP_LIMIT = 10
 
 
 def _unallocated_qty_by_inventory_receipt(receipts) -> dict[int, int]:
-    from .services import current_unallocated_by_inventory
-    return current_unallocated_by_inventory(receipts)
+    inventory_ids=[int(row.inventory_receipt_id) for row in receipts or [] if row.inventory_receipt_id is not None]
+    if not inventory_ids:
+        return {}
+    balances=inventory_location_balance_subquery("warehouse_receipt_unallocated_state")
+    stmt=(select(balances.c.receipt_id,func.coalesce(func.sum(balances.c.remaining_qty),0).label("qty"))
+          .select_from(balances).join(Location,Location.id==balances.c.location_id)
+          .where(balances.c.receipt_id.in_(inventory_ids),Location.location_kind==LOCATION_KIND_UNALLOCATED)
+          .group_by(balances.c.receipt_id))
+    return {int(r.receipt_id):int(r.qty or 0) for r in db.session.execute(stmt)}
 
 def _receipt_history(receipts, *, can_allocate: bool = False, live_unallocated=None) -> list[dict]:
     rows = []
     unallocated_by_inventory=live_unallocated if live_unallocated is not None else _unallocated_qty_by_inventory_receipt(receipts)
-    # Historical multi-batch RCV rows have NULL legacy receipt-wide batch fields.
-    # Resolve all linked real batches in a single eager-loaded query, rather
-    # than displaying only the first scalar Inventory compatibility pointer.
-    recovered_receipt_ids = tuple(int(r.id) for r in (receipts or [])
-                                  if r.inventory_receipt_id is not None and r.batch is None)
-    recovered_lots_by_wr = {}
-    if recovered_receipt_ids:
-        lot_rows = db.session.execute(
-            select(InboundReceiptBatch)
-            .where(InboundReceiptBatch.warehouse_receipt_id.in_(recovered_receipt_ids),
-                   InboundReceiptBatch.inventory_receipt_id.is_not(None))
-            .options(joinedload(InboundReceiptBatch.inventory_receipt)
-                     .selectinload(InventoryReceipt.allocations)
-                     .joinedload(InventoryReceiptLocation.location))
-            .order_by(InboundReceiptBatch.id)
-        ).scalars().all()
-        for lot in lot_rows:
-            recovered_lots_by_wr.setdefault(int(lot.warehouse_receipt_id), []).append(lot)
     for row in sorted(receipts or [], key=lambda r: (r.created_at, r.id)):
         damage = row.damage_report
         inv = row.inventory_receipt
-        recovered_lots = recovered_lots_by_wr.get(int(row.id), [])
-        recovered_inventory = [lot.inventory_receipt for lot in recovered_lots if lot.inventory_receipt is not None]
-        active_inventory = recovered_inventory if len(recovered_lots) > 1 else ([inv] if inv else [])
-        location_totals = {}
-        location_labels = {}
-        for inv_part in active_inventory:
-            for allocation in inv_part.allocations:
-                if int(allocation.quantity or 0) <= 0:
-                    continue
-                location_totals[int(allocation.location_id)] = location_totals.get(int(allocation.location_id), 0) + int(allocation.quantity)
-                location_labels[int(allocation.location_id)] = location_display_name(allocation.location)
-        pending_placement_qty = int(
-            getattr(unallocated_by_inventory, 'by_warehouse_receipt', {}).get(
-                int(row.id), unallocated_by_inventory.get(int(row.inventory_receipt_id or 0), 0)
-            )
-        )
+        pending_placement_qty = int(unallocated_by_inventory.get(int(row.inventory_receipt_id or 0), 0))
         needs_allocation = bool(int(row.accepted_qty or 0) > 0 and pending_placement_qty > 0)
         shipment_line = row.shipment_line
         history_item = shipment_line.item if shipment_line is not None else row.shipment.item
@@ -106,7 +79,7 @@ def _receipt_history(receipts, *, can_allocate: bool = False, live_unallocated=N
             "item_code": history_item.item_code if history_item else None,
             "item_name": history_item.item_name if history_item else None,
             "shipment_qty": history_shipment_qty,
-            "inventory_ref": ", ".join(inventory.inventory_ref for inventory in recovered_inventory) if len(recovered_lots) > 1 else (inv.inventory_ref if inv else None),
+            "inventory_ref": inv.inventory_ref if inv else None,
             "accounted_qty": int(row.received_qty),
             "good_qty": int(row.accepted_qty),
             "damage_qty": int(row.damage_qty),
@@ -115,15 +88,9 @@ def _receipt_history(receipts, *, can_allocate: bool = False, live_unallocated=N
             "shortage_ref": row.shortage_report.shortage_ref if row.shortage_report else None,
             "damage_remarks": damage.remarks if damage else None,
             "shipment_line_batch_id": row.shipment_line_batch_id,
-            "batch": ", ".join(lot.batch for lot in recovered_lots) if len(recovered_lots) > 1 else row.batch,
+            "batch": row.batch,
             "mfg_date": row.mfg_date.isoformat() if row.mfg_date else None,
             "exp_date": row.exp_date.isoformat() if row.exp_date else None,
-            "recovered_batches": [
-                {"batch": lot.batch, "qty": int(lot.quantity), "mfg_date": lot.mfg_date.isoformat(),
-                 "exp_date": lot.exp_date.isoformat(),
-                 "inventory_ref": lot.inventory_receipt.inventory_ref if lot.inventory_receipt else None}
-                for lot in recovered_lots
-            ],
             "allocation_status": RECEIVING_AWAITING_ALLOCATION if needs_allocation else RECEIVING_ALLOCATED,
             "allocation_status_label": RECEIVING_STATUS_LABELS[RECEIVING_AWAITING_ALLOCATION if needs_allocation else RECEIVING_ALLOCATED],
             "needs_allocation": needs_allocation,
@@ -131,8 +98,13 @@ def _receipt_history(receipts, *, can_allocate: bool = False, live_unallocated=N
             "remaining_allocation_qty": pending_placement_qty,
             "allocate_url": f"/warehouse-receipts/receipts/{row.id}/allocate" if can_allocate and needs_allocation else None,
             "locations": [
-                {"location_id": lid, "label": location_labels[lid], "quantity": location_totals[lid]}
-                for lid in sorted(location_totals)
+                {
+                    "location_id": allocation.location_id,
+                    "label": location_display_name(allocation.location),
+                    "quantity": int(allocation.quantity),
+                }
+                for allocation in (inv.allocations if inv else [])
+                if int(allocation.quantity or 0) > 0
             ],
             "received_by": row.actor.username if row.actor else "System / former user",
             "received_at": format_business_date(row.created_at),
@@ -342,69 +314,19 @@ def list_receipts():
 @login_required
 @warehouse_receive_required
 def lookup_locations():
-    """Browse physical destination Locations for an UNCONFIRMED Warehouse Receipt.
-
-    This is deliberately Location Master only: no Inbound/Pending record and no
-    Inventory source position exists when a user opens the draft Allocate modal.
-    The warehouse_id is the receiving Warehouse selected in the Receipt UI.
-    The POST confirmation service revalidates Location IDs before moving stock.
-    """
+    """Existing Location IDs only; no receipt or stock creation is needed."""
+    from app.modules.locations.lookup import location_lookup_page
     warehouse_id = request.args.get("warehouse_id", type=int)
     if warehouse_id is None or warehouse_id <= 0:
         return jsonify({"ok": False, "message": "Select a receiving Warehouse."}), 400
     warehouse = db.session.get(Warehouse, warehouse_id)
     if warehouse is None or not warehouse.is_active:
         return jsonify({"ok": False, "message": "Select an active receiving Warehouse."}), 400
-
-    q = str(request.args.get("q", "") or "").strip()[:120]
-    requested_page = max(1, request.args.get("page", 1, type=int) or 1)
-    # Accept A01, L1, A01 L1, MW A01 L1 and MW-A01-L1.
-    tokens = [part.casefold() for part in re.findall(r"[\w]+", q, flags=re.UNICODE)]
-    warehouse_code = str(warehouse.warehouse_code or "").casefold()
-    if tokens and tokens[0] == warehouse_code:
-        tokens = tokens[1:]
-
-    searchable = func.concat_ws(
-        " ", func.coalesce(Location.location_ref, ""),
-        func.coalesce(Location.rack, ""), func.coalesce(Location.level, ""),
-        func.coalesce(Location.main_location, ""),
-    )
-    filters = [
-        Location.warehouse_id == warehouse.id,
-        Location.is_active.is_(True),
-        Location.location_kind == LOCATION_KIND_PHYSICAL,
-        Location.is_system.is_(False),
-    ]
-    if warehouse.is_rack_based:
-        filters.extend((Location.rack.is_not(None), Location.level.is_not(None)))
-    else:
-        filters.extend((Location.rack.is_(None), Location.level.is_(None)))
-    filters.extend(func.lower(searchable).contains(token) for token in tokens)
-
-    total = int(db.session.execute(select(func.count(Location.id)).where(*filters)).scalar_one())
-    pages = max(1, (total + LOOKUP_LIMIT - 1) // LOOKUP_LIMIT)
-    page = requested_page if requested_page <= pages else 1
-    stmt = (
-        select(Location.id, Location.location_ref, Location.rack, Location.level)
-        .where(*filters)
-        .order_by(Location.rack.asc(), Location.level.asc(), Location.id.asc())
-        .limit(LOOKUP_LIMIT)
-        .offset((page - 1) * LOOKUP_LIMIT)
-    )
-    rows = db.session.execute(stmt).all()
-    page_start = max(1, min(page - 5, pages - 10))
-    page_end = min(pages, page_start + 10)
-    return jsonify({
-        "ok": True, "warehouse_id": int(warehouse.id),
-        "page": page, "pages": pages, "total": total, "limit": LOOKUP_LIMIT,
-        "has_prev": page > 1, "has_next": page < pages,
-        "page_numbers": list(range(page_start, page_end + 1)),
-        "results": [
-            {"id": int(row.id), "label": format_location_display(warehouse.warehouse_code, row.rack, row.level),
-             "location_ref": row.location_ref}
-            for row in rows
-        ],
-    })
+    data = location_lookup_page(warehouse, query=request.args.get("q", ""),
+                               page=request.args.get("page", 1, type=int), receipt=True)
+    response = jsonify(data)
+    response.headers["Cache-Control"] = "no-store, private"
+    return response
 
 
 @bp.post("/<int:shipment_id>/arrival")
@@ -655,60 +577,3 @@ def export_receipts():
         download_name=excel_report_filename("Warehouse_Receipt_Report"),
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
-
-
-@bp.route('/admin/legacy-mw-batch-recovery', methods=['GET'])
-@login_required
-@warehouse_receive_required
-def legacy_mw_batch_recovery():
-    """Admin-only, OFF by default. Nothing is ever recovered on page load."""
-    if not current_user.is_admin:
-        abort(403)
-    from .legacy_batch_recovery import is_enabled, pending_legacy_rows, mw_unallocated
-    if not is_enabled():
-        abort(404)
-    warehouse, unallocated = mw_unallocated()
-    rows = pending_legacy_rows()
-    return render_template('warehouse_receipts/legacy_batch_recovery.html',
-                           rows=rows, unallocated=unallocated, warehouse=warehouse)
-
-
-@bp.route('/admin/legacy-mw-batch-recovery/<receipt_ref>', methods=['POST'])
-@login_required
-@warehouse_receive_required
-def complete_legacy_mw_batch(receipt_ref):
-    if not current_user.is_admin:
-        abort(403)
-    from .legacy_batch_recovery import is_enabled, recover_one, LegacyRecoveryError
-    if not is_enabled():
-        abort(404)
-    if str(request.form.get('confirm_ref') or '').strip() != receipt_ref:
-        flash('Receipt confirmation did not match. No data changed.', 'error')
-        return redirect(url_for('warehouse_receipts.legacy_mw_batch_recovery'))
-    if request.form.get('physically_verified') != 'yes':
-        flash('Physical batch verification is required before creating stock.', 'error')
-        return redirect(url_for('warehouse_receipts.legacy_mw_batch_recovery'))
-    try:
-        fields = [request.form.getlist(name) for name in ('batch', 'quantity', 'mfg_date', 'exp_date')]
-        lengths = [len(rows) for rows in fields]
-        if not lengths[0] or len(set(lengths)) != 1:
-            raise LegacyRecoveryError('Batch rows are incomplete. No stock was created.')
-        lot_rows = [
-            {'batch':vals[0], 'quantity':vals[1], 'mfg_date':vals[2], 'exp_date':vals[3]}
-            for vals in zip(*fields)
-        ]
-        result = recover_one(
-            receipt_ref=receipt_ref,
-            lots=lot_rows,
-            operator_note=request.form.get('operator_note',''),
-            actor_id=current_user.id,
-        )
-    except LegacyRecoveryError as exc:
-        flash(f'Recovery was blocked: {exc}', 'error')
-    except Exception:
-        db.session.rollback()
-        current_app.logger.exception('Legacy MW receipt recovery failed for %s', receipt_ref)
-        flash('Recovery failed and was rolled back. Contact the administrator.', 'error')
-    else:
-        flash(f"Recovered {result['receipt_ref']}: {result['quantity']:,} pcs in {result['batch_count']} verified batch(es) at MW - Unallocated ({', '.join(result['inventory_refs'])}).", 'success')
-    return redirect(url_for('warehouse_receipts.legacy_mw_batch_recovery'))

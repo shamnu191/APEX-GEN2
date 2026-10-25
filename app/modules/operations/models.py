@@ -51,6 +51,7 @@ class OperationsOrderLine(db.Model):
         Index("ix_operations_lines_item_type", "item_type"),
         Index("ix_operations_lines_area", "area"),
         Index("ix_operations_lines_type", "type"),
+        Index("ix_operations_lines_po_type", "po_type_id", "id"),
         Index("ix_operations_lines_hospital", "hospital"),
         Index("ix_operations_lines_schedule_date", "schedule_date"),
         Index("ix_operations_lines_hospital_internal_po", "hospital_internal_po"),
@@ -70,7 +71,10 @@ class OperationsOrderLine(db.Model):
     product_description: Mapped[str | None] = mapped_column(String(500), nullable=True)
     item_type: Mapped[str | None] = mapped_column(String(120), nullable=True)
     area: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    # Historical booking compatibility value: never automatically remap on master rename.
     type: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    po_type_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("po_types.id", name="fk_operations_lines_po_type", ondelete="RESTRICT"), nullable=True)
+    po_type = relationship("POType")
     hospital: Mapped[str | None] = mapped_column(String(300), nullable=True)
     schedule_date: Mapped[object | None] = mapped_column(Date, nullable=True)
     price_wo_vat: Mapped[Decimal | None] = mapped_column(Numeric(18, 3), nullable=True)

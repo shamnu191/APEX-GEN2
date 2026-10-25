@@ -3,12 +3,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from flask import abort, g, has_request_context
-from sqlalchemy import and_, false, func, or_, select
-from sqlalchemy.orm import selectinload
+from sqlalchemy import and_, exists, false, func, or_, select
+from sqlalchemy.orm import aliased, selectinload
 
 from app.core.models import SalesProfile, User
 from app.extensions import db
 from app.modules.operations.models import OperationsOrderLine
+from app.modules.operations.sales_assignment_policy import (
+    MEDREP_ROLES, assignment_ids_for_scope, assignment_supervisor_id,
+    scope_allows_operations_line, validate_assignment_scope, validate_profile_pair,
+)
 
 
 @dataclass(frozen=True)
@@ -60,7 +64,7 @@ def operations_line_scope_predicate(user):
         return None
     if scope.sales_role == "SALESMAN":
         return OperationsOrderLine.salesman_user_id == scope.user_id
-    report_clause = OperationsOrderLine.salesman_user_id.in_(scope.direct_report_ids) if scope.direct_report_ids else false()
+    report_clause = OperationsOrderLine.salesman_user_id.in_(assignment_ids_for_scope(scope))
     own_supervisor_clause = and_(
         OperationsOrderLine.salesman_user_id.is_(None),
         OperationsOrderLine.supervisor_user_id == scope.user_id,
@@ -74,14 +78,7 @@ def apply_operations_scope(stmt, user):
 
 
 def can_access_operations_line(user, line: OperationsOrderLine) -> bool:
-    scope = scope_for_user(user)
-    if not scope.restricted:
-        return True
-    if scope.sales_role == "SALESMAN":
-        return int(line.salesman_user_id or 0) == int(scope.user_id or 0)
-    if line.salesman_user_id is not None:
-        return int(line.salesman_user_id) in set(scope.direct_report_ids)
-    return int(line.supervisor_user_id or 0) == int(scope.user_id or 0)
+    return scope_allows_operations_line(scope_for_user(user), line)
 
 
 def require_operations_line_access(user, line: OperationsOrderLine) -> None:
@@ -98,84 +95,117 @@ def active_sales_profiles(*, role: str | None = None):
     return list(db.session.execute(stmt.order_by(SalesProfile.display_name.asc(), SalesProfile.user_id.asc())).scalars())
 
 
+def _active_profiles_by_ids(user_ids, *, lock=False) -> dict[int, SalesProfile]:
+    """Small bounded canonical lookup; callers retain the surrounding transaction."""
+    ids = sorted({int(value) for value in user_ids if value is not None})
+    if not ids:
+        return {}
+    stmt = (select(SalesProfile).join(User, User.id == SalesProfile.user_id)
+            .where(SalesProfile.user_id.in_(ids), SalesProfile.active.is_(True),
+                   User.is_active.is_(True), User.access_status == "ACTIVE")
+            .order_by(SalesProfile.user_id))
+    if lock:
+        stmt = stmt.with_for_update(read=True, of=(SalesProfile, User)).execution_options(populate_existing=True)
+    return {int(p.user_id): p for p in db.session.execute(stmt).scalars()}
+
+
 def assignment_options_for_user(user) -> dict:
+    """Initial selected values only. Full Sales lists are searched/paged server-side."""
     scope = scope_for_user(user)
-    if not scope.restricted:
-        supervisors = active_sales_profiles(role="SUPERVISOR")
-        salesmen = active_sales_profiles(role="SALESMAN")
-    elif scope.sales_role == "SALESMAN":
-        profile = sales_profile_for_user(user)
-        if profile and profile.supervisor_user_id:
-            current_supervisor = db.session.execute(
-                select(SalesProfile).options(selectinload(SalesProfile.user)).where(
-                    SalesProfile.user_id == int(profile.supervisor_user_id),
-                    SalesProfile.sales_role == "SUPERVISOR",
-                )
-            ).scalar_one_or_none()
-            supervisors = [current_supervisor] if current_supervisor is not None else []
+    supervisors, salesmen = [], []
+    if scope.restricted:
+        own = _active_profiles_by_ids([scope.user_id]).get(int(scope.user_id or 0))
+        if own is not None:
+            sid = assignment_supervisor_id(own)
+            parent = own if sid == own.user_id else _active_profiles_by_ids([sid]).get(sid)
+            if parent is not None and parent.sales_role == "SUPERVISOR":
+                supervisors = [parent]
+                salesmen = [own]
+    return {"scope": scope, "supervisors": supervisors, "salesmen": salesmen}
+
+
+def assignment_candidates_statement(user, *, field: str, search: str = "", supervisor_id=None):
+    """Committed, warehouse-independent Sales selector with canonical scope/roles.
+
+    The route applies offset/limit. There is no per-row hierarchy query and no
+    all-Sales-user preload. Existing Ops page permissions are enforced by route.
+    """
+    if field not in {"supervisor", "medrep"}:
+        raise ValueError("Choose Supervisor or MedRep.")
+    scope = scope_for_user(user)
+    stmt = (select(SalesProfile).join(User, User.id == SalesProfile.user_id)
+            .options(selectinload(SalesProfile.user))
+            .where(SalesProfile.active.is_(True), User.is_active.is_(True), User.access_status == "ACTIVE",
+                   SalesProfile.sales_role.in_(("SUPERVISOR",) if field == "supervisor" else MEDREP_ROLES)))
+    if field == "medrep":
+        parent = aliased(SalesProfile, name="assignment_parent")
+        parent_user = aliased(User, name="assignment_parent_user")
+        valid_parent = exists(select(parent.id).join(parent_user, parent_user.id == parent.user_id).where(
+            parent.user_id == SalesProfile.supervisor_user_id, parent.sales_role == "SUPERVISOR",
+            parent.active.is_(True), parent_user.is_active.is_(True), parent_user.access_status == "ACTIVE",
+            parent.user_id != SalesProfile.user_id,
+        ))
+        stmt = stmt.where(or_(SalesProfile.sales_role == "SUPERVISOR", valid_parent))
+    if scope.restricted:
+        if field == "medrep":
+            stmt = stmt.where(SalesProfile.user_id.in_(assignment_ids_for_scope(scope)))
         else:
-            supervisors = []
-        salesmen = [profile] if profile else []
-    else:
-        supervisors = [sales_profile_for_user(user)]
-        allowed = set(scope.direct_report_ids)
-        salesmen = [p for p in active_sales_profiles(role="SALESMAN") if p.user_id in allowed]
-    return {
-        "scope": scope,
-        "supervisors": [p for p in supervisors if p is not None],
-        "salesmen": [p for p in salesmen if p is not None],
-    }
+            own = sales_profile_for_user(user)
+            sid = assignment_supervisor_id(own)
+            stmt = stmt.where(SalesProfile.user_id == sid) if sid else stmt.where(false())
+    if field == "medrep" and supervisor_id is not None:
+        stmt = stmt.where(or_(
+            and_(SalesProfile.sales_role == "SUPERVISOR", SalesProfile.user_id == int(supervisor_id)),
+            and_(SalesProfile.sales_role == "SALESMAN", SalesProfile.supervisor_user_id == int(supervisor_id)),
+        ))
+    committed = str(search or "").strip()[:200]
+    if committed:
+        # Literal contains search, not client-supplied wildcard expansion.
+        pattern = "%" + committed.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        stmt = stmt.where(or_(SalesProfile.display_name.ilike(pattern, escape="\\"),
+                              User.username.ilike(pattern, escape="\\"),
+                              User.email.ilike(pattern, escape="\\")))
+    return stmt.order_by(func.lower(SalesProfile.display_name).asc(), SalesProfile.user_id.asc())
+
+
+def _optional_user_id(value, label: str) -> int | None:
+    if value is None or str(value).strip() == "":
+        return None
+    text = str(value).strip()
+    if not text.isascii() or not text.isdigit() or not 0 < int(text) <= 9223372036854775807:
+        raise ValueError(f"Select a valid {label} account.")
+    return int(text)
 
 
 def resolve_assignment(payload: dict, *, actor_user) -> tuple[int | None, int | None, str | None, str | None]:
-    """Validate and normalize one Operations sales assignment using BIGINT User IDs."""
+    """Normalize business assignment; never updates User or SalesProfile hierarchy."""
     scope = scope_for_user(actor_user)
-    raw_salesman = payload.get("salesman_user_id")
-    raw_supervisor = payload.get("supervisor_user_id")
-    salesman_id = int(raw_salesman) if str(raw_salesman or "").strip().isdigit() else None
-    supervisor_id = int(raw_supervisor) if str(raw_supervisor or "").strip().isdigit() else None
-
+    salesman_id = _optional_user_id(payload.get("salesman_user_id"), "MedRep")
+    supervisor_id = _optional_user_id(payload.get("supervisor_user_id"), "Supervisor")
     if scope.restricted and scope.sales_role == "SALESMAN":
-        salesman_id = int(actor_user.id)
+        if salesman_id is not None and salesman_id != int(scope.user_id):
+            raise ValueError("You can assign Operations records only to your own Sales account.")
+        salesman_id = int(scope.user_id)
     elif scope.restricted and scope.sales_role == "SUPERVISOR":
-        if salesman_id is not None and salesman_id not in set(scope.direct_report_ids):
-            raise ValueError("You can assign Operations records only to your direct Salesmen.")
-        supervisor_id = int(actor_user.id)
-
-    salesman_profile = None
-    if salesman_id is not None:
-        salesman_profile = db.session.execute(select(SalesProfile).join(User, User.id == SalesProfile.user_id).where(
-            SalesProfile.user_id == salesman_id, SalesProfile.sales_role == "SALESMAN", SalesProfile.active.is_(True),
-            User.is_active.is_(True), User.access_status == "ACTIVE",
-        )).scalar_one_or_none()
-        if salesman_profile is None:
-            raise ValueError("Select an active Salesman from Sales Logins.")
-        supervisor_id = int(salesman_profile.supervisor_user_id)
-
-    supervisor_profile = None
-    if supervisor_id is not None:
-        supervisor_stmt = select(SalesProfile).join(User, User.id == SalesProfile.user_id).where(
-            SalesProfile.user_id == supervisor_id, SalesProfile.sales_role == "SUPERVISOR"
-        )
-        # A selected active Salesman carries his current hierarchy even if that
-        # Supervisor account is temporarily blocked. Staff cannot explicitly
-        # choose a blocked Supervisor for a new supervisor-only assignment.
-        if salesman_profile is None:
-            supervisor_stmt = supervisor_stmt.where(
-                SalesProfile.active.is_(True), User.is_active.is_(True), User.access_status == "ACTIVE"
-            )
-        supervisor_profile = db.session.execute(supervisor_stmt).scalar_one_or_none()
-        if supervisor_profile is None:
-            raise ValueError("Select an active Supervisor from Sales Logins." if salesman_profile is None else "The selected Salesman's Reporting Supervisor is not valid.")
-    if salesman_profile and int(salesman_profile.supervisor_user_id or 0) != int(supervisor_id or 0):
-        raise ValueError("The selected Salesman does not report to the selected Supervisor.")
-
-    return (
-        int(supervisor_id) if supervisor_id else None,
-        int(salesman_id) if salesman_id else None,
-        supervisor_profile.display_name if supervisor_profile else None,
-        salesman_profile.display_name if salesman_profile else None,
-    )
+        if supervisor_id is not None and supervisor_id != int(scope.user_id):
+            raise ValueError("You can assign Operations records only within your own Sales team.")
+        supervisor_id = int(scope.user_id)
+    profiles = _active_profiles_by_ids([supervisor_id, salesman_id], lock=True)
+    medrep = profiles.get(salesman_id)
+    if salesman_id is not None and medrep is None:
+        raise ValueError("Select an active MedRep or Supervisor from Sales Logins.")
+    if medrep is not None:
+        expected = assignment_supervisor_id(medrep)
+        if not expected or (supervisor_id is not None and supervisor_id != expected):
+            raise ValueError("MedRep and Supervisor do not match the canonical Sales hierarchy.")
+        supervisor_id = expected
+        if expected not in profiles:
+            profiles.update(_active_profiles_by_ids([expected], lock=True))
+    supervisor = profiles.get(supervisor_id)
+    if supervisor_id is not None and supervisor is None:
+        raise ValueError("Select an active Supervisor from Sales Logins.")
+    validate_assignment_scope(scope, supervisor_id, salesman_id)
+    return validate_profile_pair(supervisor, medrep)
 
 
 def sales_transfer_targets_statement(user, line: OperationsOrderLine, *, search: str | None = None):
@@ -195,7 +225,7 @@ def sales_transfer_targets_statement(user, line: OperationsOrderLine, *, search:
         .join(User, User.id == SalesProfile.user_id)
         .options(selectinload(SalesProfile.user), selectinload(SalesProfile.supervisor_user))
         .where(
-            SalesProfile.sales_role == "SALESMAN",
+            SalesProfile.sales_role.in_(MEDREP_ROLES),
             SalesProfile.active.is_(True),
             User.is_active.is_(True),
             User.access_status == "ACTIVE",
@@ -204,7 +234,7 @@ def sales_transfer_targets_statement(user, line: OperationsOrderLine, *, search:
     if line.salesman_user_id is not None:
         stmt = stmt.where(SalesProfile.user_id != int(line.salesman_user_id))
     # Business rule: an authorized Sales actor may transfer a Line they can
-    # already see to any other active Salesman. This does not widen source-row
+    # already see to any other active MedRep-eligible Sales account. This does not widen source-row
     # visibility; can_access_operations_line() above remains authoritative.
 
     committed = str(search or "").strip()
@@ -251,19 +281,17 @@ def transferable_operations_line_ids_for_user(user, lines) -> frozenset[int]:
     scope = scope_for_user(user)
     if not scope.restricted or scope.sales_role not in {"SALESMAN", "SUPERVISOR"}:
         return frozenset()
-    salesmen = active_sales_profiles(role="SALESMAN")
-    target_ids = {int(profile.user_id) for profile in salesmen}
-    if not target_ids:
-        return frozenset()
-    eligible: set[int] = set()
-    for line in rows:
-        current_id = int(line.salesman_user_id or 0)
-        if not line.is_active or not (target_ids - ({current_id} if current_id else set())):
-            continue
-        if not can_access_operations_line(user, line):
-            continue
-        eligible.add(int(line.id))
-    return frozenset(eligible)
+    # Two distinct active targets suffice to determine whether a different
+    # destination exists for every visible source line on this bounded page.
+    target_ids = {int(value) for value in db.session.execute(
+        select(SalesProfile.user_id).join(User, User.id == SalesProfile.user_id).where(
+            SalesProfile.sales_role.in_(MEDREP_ROLES), SalesProfile.active.is_(True),
+            User.is_active.is_(True), User.access_status == "ACTIVE",
+        ).order_by(SalesProfile.user_id).limit(2)
+    ).scalars()}
+    return frozenset(int(line.id) for line in rows
+                     if line.is_active and scope_allows_operations_line(scope, line)
+                     and target_ids - ({int(line.salesman_user_id)} if line.salesman_user_id else set()))
 
 def backfill_unambiguous_sales_assignments() -> dict[str, int]:
     """Link legacy readable names only where exactly one active profile matches."""

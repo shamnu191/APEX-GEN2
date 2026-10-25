@@ -103,7 +103,7 @@ def _available_stock_statement(spec: dict, *, expiry_only: bool = False):
             InventoryReceipt.id.label("inventory_id"), InventoryReceipt.inventory_ref,
             InventoryReceipt.batch, InventoryReceipt.exp_date,
             Location.id.label("location_id"), Location.location_kind,
-            Warehouse.warehouse_code, Location.rack, Location.level,
+            Warehouse.warehouse_code, Location.rack, Location.level, Location.aisle_name,
             balances.c.allocation_id, balances.c.available_qty.label("available_qty"),
         )
         .select_from(balances)
@@ -178,7 +178,7 @@ def allocation_simulation(user, spec: dict, *, expiry_only=False):
                     supply_idx += 1
                     continue
                 take = min(position_remaining[supply_idx], pending)
-                location = format_location_display(stock.warehouse_code, stock.rack, stock.level, location_kind=stock.location_kind)
+                location = format_location_display(stock.warehouse_code, stock.rack, stock.level, location_kind=stock.location_kind, aisle_name=getattr(stock, "aisle_name", None))
                 allocations.append({
                     "ITEM CODE": stock.item_code, "NUPCO": stock.nupco_code,
                     "ITEM NAME": stock.item_name, "SUPPLIER": stock.supplier,
@@ -228,7 +228,7 @@ def allocation_simulation(user, spec: dict, *, expiry_only=False):
                 {"ITEM CODE": stock.item_code, "ITEM NAME": stock.item_name,
                  "BATCH": stock.batch, "EXP DATE": stock.exp_date,
                  "WAREHOUSE": stock.warehouse_code,
-                 "LOCATION": format_location_display(stock.warehouse_code, stock.rack, stock.level, location_kind=stock.location_kind),
+                 "LOCATION": format_location_display(stock.warehouse_code, stock.rack, stock.level, location_kind=stock.location_kind, aisle_name=getattr(stock, "aisle_name", None)),
                  "AVAILABLE BEFORE": int(stock.available_qty),
                  "SUGGESTED ALLOCATED": int(stock.available_qty) - position_remaining[i],
                  "SURPLUS AFTER": position_remaining[i], "SUPPLIER": stock.supplier}

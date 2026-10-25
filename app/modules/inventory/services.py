@@ -9,7 +9,7 @@ from typing import Iterable
 from openpyxl import load_workbook
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import selectinload
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from app.core.audit import add_audit_event
 from app.core.change_control import ChangeReasonError, normalize_reason
@@ -21,6 +21,8 @@ from app.modules.shortage_reports.models import SHORTAGE_SOURCE_DIRECT, Warehous
 from app.modules.inventory.balances import inventory_location_balance_subquery, load_current_receipt_balances
 from app.modules.inventory.position_reservations import (PositionReservationError, locked_active_position_reservations,
     move_active_position_reservations, relabel_active_position_reservations)
+from app.modules.inventory.relocation_input import positive_quantity, request_identity, request_fingerprint
+from app.modules.inventory.relocation_errors import relocation_database_message
 from app.modules.inventory.sfda import SFDA_CLEARED, SFDA_PENDING, normalize_sfda_status
 from app.modules.inventory.models import (
     INBOUND_ALLOCATED, INBOUND_AWAITING_ALLOCATION, INBOUND_PARTIALLY_ALLOCATED, INBOUND_SOURCE_DIRECT, INBOUND_SOURCE_PURCHASE,
@@ -28,7 +30,7 @@ from app.modules.inventory.models import (
     InventoryStockRemoval, StockActivity, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_CLEAR, STOCK_ISSUE_RESOLVED,
 )
 from app.modules.items.models import Item
-from app.modules.locations.models import Location, LOCATION_KIND_PHYSICAL, LOCATION_KIND_UNALLOCATED
+from app.modules.locations.models import Location, LOCATION_KIND_PHYSICAL, LOCATION_KIND_UNALLOCATED, LOCATION_KIND_AISLE
 from app.modules.locations.display import format_location_display, location_display_name
 from app.modules.notifications.services import emit_event, emit_permission_event
 from app.modules.transfer_out.models import TransferOutLine
@@ -398,7 +400,7 @@ def _load_locations(location_ids: set[int]) -> dict[int, Location]:
         return {}
     return {
         location.id: location
-        for location in db.session.execute(select(Location).where(Location.id.in_(location_ids)).options(selectinload(Location.warehouse))).scalars()
+        for location in db.session.execute(select(Location).where(Location.id.in_(location_ids)).options(selectinload(Location.warehouse)).order_by(Location.id).with_for_update(of=Location).execution_options(populate_existing=True)).scalars()
     }
 
 
@@ -440,7 +442,10 @@ def normalize_allocations(
         location_label = location_display_name(location)
         if not location.is_active and location_id not in existing_location_ids:
             raise InventoryValidationError(f"Selected location {location_label} is inactive.")
-        if location.location_kind == LOCATION_KIND_UNALLOCATED:
+        if location.location_kind == LOCATION_KIND_AISLE:
+            from app.modules.warehouse_map.aisle_locations import require_eligible_aisle
+            require_eligible_aisle(location, InventoryValidationError)
+        elif location.location_kind == LOCATION_KIND_UNALLOCATED:
             pass
         elif location.warehouse is not None and not location.warehouse.is_rack_based:
             pass
@@ -579,20 +584,29 @@ def relocate_inventory_location(
     destination_location_id: int,
     actor_id: int | None,
     reason,
+    quantity=None,
+    request_id=None,
     expected_source_location_id: int | None = None,
     expected_warehouse_id: int | None = None,
 ) -> dict:
-    """Atomically relocate one exact current Inventory allocation to another shelf.
+    """Atomically move a requested physical quantity using canonical stock positions.
 
-    This is a location-only move.  The canonical InventoryReceipt and its quantity,
-    Item/Batch/MFG/EXP/SFDA/issue/PO lineage are not recreated or rewritten.
-    Active Operations reservations and Delivery Request holds retain their
-    original allocation identities and follow the position to its new Location.
+    Full moves retain the existing allocation identity where possible. Partial
+    moves split only the exact receipt/location position and reuse the existing
+    reservation split service. No receipt, receiving or pending-allocation
+    workflow is called. The caller must supply an explicit Qty and retry UUID;
+    old browser code cannot silently request a full-stock movement.
     """
     try:
         try:
             normalized_reason = normalize_reason(reason, label="Relocation Reason")
         except ChangeReasonError as exc:
+            raise InventoryValidationError(str(exc)) from exc
+
+        try:
+            moved_qty = positive_quantity(quantity)
+            retry_id = request_identity(request_id)
+        except ValueError as exc:
             raise InventoryValidationError(str(exc)) from exc
 
         try:
@@ -613,7 +627,36 @@ def relocate_inventory_location(
         if receipt_id is None:
             raise InventoryValidationError("The selected stock is no longer available. Refresh and try again.")
 
-        receipt, allocations = _lock_inventory_lot(int(receipt_id))
+        receipt, allocations = _lock_inventory_lot(int(receipt_id), refresh_existing=True)
+        try:
+            fingerprint = request_fingerprint(
+                allocation_id=allocation_id, destination_id=destination_id, quantity=moved_qty,
+                source_location_id=expected_source_location_id, warehouse_id=expected_warehouse_id,
+                reason=normalized_reason,
+            )
+        except (ValueError, TypeError):
+            raise InventoryValidationError("Selected source location or warehouse is invalid.") from None
+        # The canonical receipt lock serializes all relocations of this lot.
+        # Query the EXISTING movement ledger only after that lock is acquired.
+        # A committed request is replayed without a second movement or audit.
+        previous = db.session.execute(
+            select(StockActivity).where(
+                StockActivity.inventory_receipt_id == int(receipt.id),
+                StockActivity.activity_type == "RELOCATION",
+                StockActivity.performed_by == actor_id,
+                StockActivity.activity_metadata["relocation_request_id"].astext == retry_id,
+            ).order_by(StockActivity.id.asc()).limit(1)
+        ).scalar_one_or_none()
+        if previous is not None:
+            saved = previous.activity_metadata or {}
+            if saved.get("relocation_fingerprint") != fingerprint or not isinstance(saved.get("relocation_result"), dict):
+                raise InventoryValidationError("This relocation confirmation was already used for different details. Refresh and try again.")
+            result = dict(saved["relocation_result"])
+            result["replayed"] = True
+            db.session.commit()  # release read/row locks; no stock write
+            return result
+        if receipt.stock_removed:
+            raise InventoryValidationError("The selected stock is no longer available. Refresh and try again.")
         source_allocation = next((row for row in allocations if int(row.id) == allocation_id), None)
         if source_allocation is None:
             raise InventoryValidationError("The selected stock is no longer available. Refresh and try again.")
@@ -633,7 +676,8 @@ def relocate_inventory_location(
             select(Location)
             .where(Location.id.in_({source_location_id, destination_id}))
             .order_by(Location.id.asc())
-            .with_for_update()
+            .with_for_update(of=Location)
+            .execution_options(populate_existing=True)
         ).scalars())
         locations = {int(row.id): row for row in location_rows}
         source_location = locations.get(source_location_id)
@@ -644,8 +688,11 @@ def relocate_inventory_location(
             raise InventoryValidationError("Destination location is no longer active.")
         if not source_location.is_active:
             raise InventoryValidationError("The source location is no longer active. Refresh and try again.")
-        if not str(destination_location.rack or "").strip() or not str(destination_location.level or "").strip():
-            raise InventoryValidationError("Select an active rack and shelf level as the destination.")
+        if destination_location.location_kind == LOCATION_KIND_AISLE:
+            from app.modules.warehouse_map.aisle_locations import require_eligible_aisle
+            require_eligible_aisle(destination_location, InventoryValidationError)
+        elif destination_location.location_kind != LOCATION_KIND_PHYSICAL or not str(destination_location.rack or "").strip() or not str(destination_location.level or "").strip():
+            raise InventoryValidationError("Select an active rack/shelf or approved storage aisle destination.")
         if source_location.warehouse_id is None or destination_location.warehouse_id is None:
             raise InventoryValidationError("Source and destination must belong to the same warehouse.")
         if int(source_location.warehouse_id) != int(destination_location.warehouse_id):
@@ -673,26 +720,39 @@ def relocate_inventory_location(
                 balances.c.remaining_qty,
                 balances.c.booking_allocated_qty,
                 balances.c.on_hold_qty,
+                balances.c.warehouse_held_qty,
             ).where(balances.c.allocation_id == allocation_id)
         ).one_or_none()
         if balance is None or int(balance.remaining_qty or 0) <= 0:
             raise InventoryValidationError("Stock availability changed. Refresh and try again.")
-        moved_qty = int(balance.remaining_qty or 0)
+        source_on_hand = int(balance.remaining_qty or 0)
+        if moved_qty > source_on_hand:
+            raise InventoryValidationError(
+                f"Relocation Qty exceeds the current physical source quantity ({source_on_hand:,}). Refresh and try again."
+            )
         allocated_qty = int(balance.booking_allocated_qty or 0)
         on_hold_qty = int(balance.on_hold_qty or 0)
-        if allocated_qty + on_hold_qty > moved_qty:
+        warehouse_held_qty = int(balance.warehouse_held_qty or 0)
+        if allocated_qty + on_hold_qty + warehouse_held_qty > source_on_hand:
             raise InventoryValidationError(
                 "Current reservations exceed physical stock at this location. "
                 "Relocation has been stopped to protect Booking and Hold lineage."
             )
 
-        before_total = load_current_receipt_balances([int(receipt.id)]).get(int(receipt.id), {}).get("remaining_qty", 0)
-        before_total = int(before_total or 0)
+        before_balance = load_current_receipt_balances([int(receipt.id)]).get(int(receipt.id), {})
+        before_total = int(before_balance.get("remaining_qty", 0) or 0)
+        destination_before = 0
+        if destination_same_receipt is not None:
+            destination_before = int(db.session.execute(
+                select(balances.c.remaining_qty).where(balances.c.allocation_id == int(destination_same_receipt.id))
+            ).scalar_one_or_none() or 0)
         now = utcnow()
         source_label = source_location.display_name
         destination_label = destination_location.display_name
 
-        if destination_same_receipt is None:
+        target_allocation = source_allocation
+        full_position_move = moved_qty == source_on_hand and destination_same_receipt is None
+        if full_position_move:
             # Destination might contain other Items/Batches. Keep the existing
             # BIGINT allocation id so active reservation links remain canonical.
             try:
@@ -702,10 +762,17 @@ def relocate_inventory_location(
             source_allocation.location_id = destination_id
             source_allocation.updated_at = now
         else:
-            # Identical Receipt, compatible Item/Batch/MFG/EXP/PO lineage:
-            # merge the currently present physical quantity into the destination
-            # allocation while retaining the source id for historical returns.
-            # Stock previously transferred out can remain linked to its source.
+            # Partial move or compatible same-receipt merge. Keep the source
+            # allocation for remaining stock and historic transfer/return links.
+            # Different receipts/batches at the destination are never merged.
+            if destination_same_receipt is None:
+                destination_same_receipt = InventoryReceiptLocation(
+                    receipt_id=int(receipt.id), location_id=destination_id, quantity=0,
+                    created_at=now, updated_at=now,
+                )
+                db.session.add(destination_same_receipt)
+                db.session.flush()
+            target_allocation = destination_same_receipt
             if int(source_allocation.quantity) < moved_qty:
                 raise InventoryValidationError(
                     "This historical stock position cannot be merged safely because returned stock exceeds its original allocation. "
@@ -714,7 +781,7 @@ def relocate_inventory_location(
             try:
                 move_active_position_reservations(
                     source=source_allocation, destination=destination_same_receipt,
-                    move_qty=moved_qty, source_on_hand=moved_qty,
+                    move_qty=moved_qty, source_on_hand=source_on_hand,
                 )
             except PositionReservationError as exc:
                 raise InventoryValidationError(str(exc)) from exc
@@ -726,10 +793,27 @@ def relocate_inventory_location(
         receipt.updated_at = now
         db.session.flush()
 
-        after_total = load_current_receipt_balances([int(receipt.id)]).get(int(receipt.id), {}).get("remaining_qty", 0)
-        after_total = int(after_total or 0)
+        after_balance = load_current_receipt_balances([int(receipt.id)]).get(int(receipt.id), {})
+        after_total = int(after_balance.get("remaining_qty", 0) or 0)
         if after_total != before_total:
             raise InventoryValidationError("Relocation safety check failed because total On Hand changed. No changes were saved.")
+        for key in ("booking_allocated_qty", "on_hold_qty", "warehouse_held_qty"):
+            if int(after_balance.get(key, 0) or 0) != int(before_balance.get(key, 0) or 0):
+                raise InventoryValidationError("Relocation safety check failed because reserved quantities changed. No changes were saved.")
+        # Verify physical conservation at the EXACT positions, not just Item totals.
+        after_positions = list(db.session.execute(
+            select(balances.c.allocation_id, balances.c.remaining_qty,
+                   balances.c.booking_allocated_qty, balances.c.on_hold_qty, balances.c.warehouse_held_qty)
+            .where(balances.c.allocation_id.in_({allocation_id, int(target_allocation.id)}))
+        ))
+        position_by_id = {int(row.allocation_id): row for row in after_positions}
+        actual_source = 0 if full_position_move else int(position_by_id[allocation_id].remaining_qty or 0)
+        actual_target = int(position_by_id[int(target_allocation.id)].remaining_qty or 0)
+        if actual_source != source_on_hand - moved_qty or actual_target != destination_before + moved_qty:
+            raise InventoryValidationError("Relocation safety check failed for source/destination quantities. No changes were saved.")
+        for row in after_positions:
+            if sum(int(getattr(row, key) or 0) for key in ("booking_allocated_qty", "on_hold_qty", "warehouse_held_qty")) > int(row.remaining_qty or 0):
+                raise InventoryValidationError("Relocation safety check failed for reservation lineage. No changes were saved.")
 
         activity = record_stock_activity(
             receipt=receipt,
@@ -738,10 +822,23 @@ def relocate_inventory_location(
             actor_id=actor_id,
             old_quantity=moved_qty,
             new_quantity=moved_qty,
+            # Internal relocation is stock-neutral at the company ledger level.
+            # Migration 0071 permits only ONE external direction per activity.
+            # Preserve one event and its BIGINT From/To lineage; Movement History
+            # projects the moved quantity on both location legs from metadata.
+            quantity_in=None,
+            quantity_out=None,
             from_location_id=source_location_id,
             to_location_id=destination_id,
             metadata={
                 "movement_type": "RELOCATION",
+                "relocation_request_id": retry_id,
+                "relocation_fingerprint": fingerprint,
+                "destination_inventory_allocation_id": int(target_allocation.id),
+                "source_physical_before": source_on_hand,
+                "source_physical_after": actual_source,
+                "destination_physical_before": destination_before,
+                "destination_physical_after": actual_target,
                 "quantity": moved_qty,
                 "inventory_allocation_id": allocation_id,
                 "inventory_receipt_id": int(receipt.id),
@@ -779,9 +876,13 @@ def relocate_inventory_location(
             },
             actor_id=actor_id,
         )
-        db.session.commit()
-        return {
+        result = {
             "inventory_allocation_id": allocation_id,
+            "destination_inventory_allocation_id": int(target_allocation.id),
+            "source_remaining_qty": actual_source,
+            "destination_current_qty": actual_target,
+            "request_id": retry_id,
+            "replayed": False,
             "inventory_receipt_id": int(receipt.id),
             "inventory_ref": receipt.inventory_ref,
             "item_id": int(receipt.item_id),
@@ -797,9 +898,16 @@ def relocate_inventory_location(
             "purchase_order_id": int(receipt.purchase_order_id) if receipt.purchase_order_id is not None else None,
             "activity_ref": activity.activity_ref,
         }
-    except IntegrityError as exc:
+        # Assign a new JSON object so SQLAlchemy persists the retry receipt.
+        # Canonical physical lineage remains in existing BIGINT FK columns.
+        activity.activity_metadata = {**(activity.activity_metadata or {}), "relocation_result": result}
+        db.session.commit()
+        return result
+    except DBAPIError as exc:
         db.session.rollback()
-        raise InventoryValidationError("Stock location changed concurrently. Refresh and try again.") from exc
+        # A CHECK/FK violation is not a concurrency conflict. Keep the original
+        # database protections and log only safe SQLSTATE/constraint identifiers.
+        raise InventoryValidationError(relocation_database_message(exc)) from None
     except InventoryValidationError:
         db.session.rollback()
         raise
@@ -860,7 +968,7 @@ def purchase_physical_placement_totals(inventory_receipt_ids: Iterable[int]) -> 
         .where(StockActivity.inventory_receipt_id.in_(ids),
                StockActivity.activity_type == "ALLOCATION_PLACEMENT",
                source.location_kind == LOCATION_KIND_UNALLOCATED,
-               destination.location_kind == LOCATION_KIND_PHYSICAL,
+               destination.location_kind.in_((LOCATION_KIND_PHYSICAL, LOCATION_KIND_AISLE)),
                source.warehouse_id == destination.warehouse_id,
                StockActivity.quantity_out > 0)
         .group_by(StockActivity.inventory_receipt_id)
@@ -1257,7 +1365,7 @@ def _place_purchase_batches_from_unallocated(*, inbound: InboundReceipt, line: I
             raise InventoryValidationError(f"Only {placeable:,} physical units remain at the Warehouse Unallocated location.")
         normalized=normalize_allocations(allocation_rows,received_qty=requested_total)
         for alloc in normalized:
-            if alloc.location.location_kind != LOCATION_KIND_PHYSICAL:
+            if alloc.location.location_kind not in (LOCATION_KIND_PHYSICAL, LOCATION_KIND_AISLE):
                 raise InventoryValidationError("Pending Placement destinations must be physical Locations.")
             if int(alloc.location.warehouse_id or 0) != warehouse_id:
                 raise InventoryValidationError("Pending Placement must stay within the Warehouse that physically received the stock.")
@@ -1822,9 +1930,14 @@ def _normalize_issue_text(value, *, label: str) -> str:
     return text
 
 
-def _lock_inventory_lot(receipt_id: int) -> tuple[InventoryReceipt, list[InventoryReceiptLocation]]:
+def _lock_inventory_lot(
+    receipt_id: int, *, refresh_existing: bool = False,
+) -> tuple[InventoryReceipt, list[InventoryReceiptLocation]]:
+    # Relocation opts into refreshing already-loaded ORM objects under the lock.
+    # Other existing callers retain their original behavior.
     receipt = db.session.execute(
         select(InventoryReceipt).where(InventoryReceipt.id == int(receipt_id)).with_for_update()
+        .execution_options(populate_existing=refresh_existing)
     ).scalar_one_or_none()
     if receipt is None:
         raise InventoryValidationError("Inventory receipt was not found.")
@@ -1833,6 +1946,7 @@ def _lock_inventory_lot(receipt_id: int) -> tuple[InventoryReceipt, list[Invento
         .where(InventoryReceiptLocation.receipt_id == receipt.id)
         .order_by(InventoryReceiptLocation.id)
         .with_for_update()
+        .execution_options(populate_existing=refresh_existing)
     ).scalars())
     return receipt, allocations
 
@@ -2228,6 +2342,7 @@ def remove_stock(*, receipt_id: int, actor_id: int | None, removal_reason) -> In
                 "returned_qty": int(row.returned_qty or 0),
                 "remaining_qty": int(row.remaining_qty or 0),
                 "allocated_qty": int(row.allocated_qty or 0),
+                "warehouse_held_qty": int(row.warehouse_held_qty or 0),
                 "available_qty": int(row.available_qty or 0),
             }
             for row in db.session.execute(
@@ -2237,10 +2352,13 @@ def remove_stock(*, receipt_id: int, actor_id: int | None, removal_reason) -> In
                     current_balances.c.returned_qty,
                     current_balances.c.remaining_qty,
                     current_balances.c.allocated_qty,
+                    current_balances.c.warehouse_held_qty,
                     current_balances.c.available_qty,
                 ).where(current_balances.c.allocation_id.in_(allocation_ids))
             )
         } if allocation_ids else {}
+        if any(current_by_source.get(row.id, {}).get("warehouse_held_qty", 0) > 0 for row in allocations):
+            raise InventoryValidationError("This Inventory receipt has active Warehouse Holdings. Release or consume them before removing stock.")
         if any(current_by_source.get(row.id, {}).get("allocated_qty", 0) > 0 for row in allocations):
             raise InventoryValidationError("This Inventory receipt has active Operations Batch Allocation stock. Release or consume the allocation before removing stock.")
         remaining_by_source = {
@@ -2318,7 +2436,7 @@ def remove_stock(*, receipt_id: int, actor_id: int | None, removal_reason) -> In
 
 
 def _location_display(location: Location) -> str:
-    return format_location_display(location.warehouse_code, location.rack, location.level)
+    return format_location_display(location.warehouse_code, location.rack, location.level, location_kind=location.location_kind, aisle_name=location.aisle_name)
 
 
 def _rack_from_location_display(value: str) -> str:

@@ -181,57 +181,25 @@ def _progress_from_values(
     return ReceivingProgress(shipped, accounted, accepted, damage, missing, remaining, allocated, awaiting, status)
 
 
-class WarehouseUnallocatedBalances(dict):
-    """Inventory-keyed map with receipt aggregates for legacy multi-lot RCV rows."""
-    def __init__(self, *args, by_warehouse_receipt=None, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.by_warehouse_receipt = by_warehouse_receipt or {}
-
-
-def current_unallocated_by_inventory(receipts) -> WarehouseUnallocatedBalances:
-    """Group all stock positions per Receipt without an N+1 query.
-
-    Normal Warehouse Receipts still have exactly one linked InventoryReceipt.
-    Older recovery may have several; WarehouseReceipt.inventory_receipt_id is
-    only the first compatibility pointer and must never be used as the total.
-    """
+def current_unallocated_by_inventory(receipts) -> dict[int, int]:
+    """One grouped balance lookup, avoiding post-receipt false 'placed' status."""
     from app.modules.inventory.balances import inventory_location_balance_subquery
     from app.modules.locations.models import Location, LOCATION_KIND_UNALLOCATED
-    refs = tuple(sorted({int(r.id) for r in (receipts or [])}))
-    if not refs:
-        return WarehouseUnallocatedBalances()
-    inv_pairs = list(db.session.execute(
-        select(InventoryReceipt.id, InventoryReceipt.warehouse_receipt_id)
-        .where(InventoryReceipt.warehouse_receipt_id.in_(refs))
-    ).all())
-    inv_ids = {int(inv_id) for inv_id, _ in inv_pairs}
-    for r in receipts:
-        if r.inventory_receipt_id is not None:
-            inv_ids.add(int(r.inventory_receipt_id))
-    if not inv_ids:
-        return WarehouseUnallocatedBalances()
+    ids = tuple({int(r.inventory_receipt_id) for r in receipts if r.inventory_receipt_id is not None})
+    if not ids:
+        return {}
     b = inventory_location_balance_subquery("receiving_live_unallocated")
     stmt = (select(b.c.receipt_id, func.coalesce(func.sum(b.c.remaining_qty), 0).label("pending"))
             .select_from(b).join(Location, Location.id == b.c.location_id)
-            .where(b.c.receipt_id.in_(tuple(sorted(inv_ids))), Location.location_kind == LOCATION_KIND_UNALLOCATED)
+            .where(b.c.receipt_id.in_(ids), Location.location_kind == LOCATION_KIND_UNALLOCATED)
             .group_by(b.c.receipt_id))
-    balances = {int(row.receipt_id): int(row.pending or 0) for row in db.session.execute(stmt)}
-    by_wr = {}
-    for inv_id, wr_id in inv_pairs:
-        by_wr[int(wr_id)] = by_wr.get(int(wr_id), 0) + balances.get(int(inv_id), 0)
-    for r in receipts:
-        if int(r.id) not in by_wr and r.inventory_receipt_id is not None:
-            by_wr[int(r.id)] = balances.get(int(r.inventory_receipt_id), 0)
-    return WarehouseUnallocatedBalances(balances, by_warehouse_receipt=by_wr)
+    return {int(row.receipt_id): int(row.pending or 0) for row in db.session.execute(stmt)}
 
 
 def _pending_placement(receipts, live: dict[int, int]):
-    wr_totals = getattr(live, "by_warehouse_receipt", {})
-    return sum(
-        int(r.accepted_qty or 0) if r.inventory_receipt_id is None
-        else wr_totals.get(int(r.id), live.get(int(r.inventory_receipt_id), 0))
-        for r in receipts
-    )
+    return sum(int(r.accepted_qty or 0) if r.inventory_receipt_id is None
+               else live.get(int(r.inventory_receipt_id), 0) for r in receipts)
+
 
 def receiving_progress(shipment_id: int) -> ReceivingProgress:
     shipment = db.session.get(Shipment, int(shipment_id))

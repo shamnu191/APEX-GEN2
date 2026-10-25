@@ -9,6 +9,7 @@ from app.modules.locations.display import format_location_display
 
 LOCATION_KIND_PHYSICAL = "PHYSICAL"
 LOCATION_KIND_UNALLOCATED = "UNALLOCATED"
+LOCATION_KIND_AISLE = "AISLE"
 
 
 class Location(db.Model):
@@ -18,8 +19,10 @@ class Location(db.Model):
         CheckConstraint("btrim(main_location) <> ''", name="ck_locations_main_location_not_blank"),
         CheckConstraint("rack IS NULL OR btrim(rack) <> ''", name="ck_locations_rack_not_blank"),
         CheckConstraint("level IS NULL OR btrim(level) <> ''", name="ck_locations_level_not_blank"),
-        CheckConstraint("location_kind IN ('PHYSICAL','UNALLOCATED')", name="ck_locations_location_kind"),
+        CheckConstraint("location_kind IN ('PHYSICAL','UNALLOCATED','AISLE')", name="ck_locations_location_kind"),
         CheckConstraint("location_kind <> 'UNALLOCATED' OR (rack IS NULL AND level IS NULL AND is_system IS TRUE)", name="ck_locations_unallocated_shape"),
+        CheckConstraint("location_kind <> 'AISLE' OR (warehouse_id IS NOT NULL AND rack IS NULL AND level IS NULL AND aisle_name IS NOT NULL AND aisle_key IS NOT NULL AND is_system IS TRUE)", name="ck_locations_aisle_shape"),
+        CheckConstraint("location_kind <> 'AISLE' OR (NOT allocation_eligible OR is_active)", name="ck_locations_aisle_eligibility"),
         Index("ix_locations_created_id", "created_at", "id"),
         Index("ix_locations_main_location", "main_location"),
         Index("ix_locations_warehouse_id", "warehouse_id"),
@@ -33,6 +36,10 @@ class Location(db.Model):
     rack: Mapped[str | None] = mapped_column(String(120), nullable=True)
     level: Mapped[str | None] = mapped_column(String(80), nullable=True)
     location_kind: Mapped[str] = mapped_column(String(20), nullable=False, default=LOCATION_KIND_PHYSICAL, server_default=LOCATION_KIND_PHYSICAL)
+    aisle_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    aisle_key: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    aisle_purpose: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    allocation_eligible: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     is_system: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     created_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
@@ -48,7 +55,7 @@ class Location(db.Model):
 
     @property
     def display_name(self) -> str:
-        return format_location_display(self.warehouse_code, self.rack, self.level, location_kind=self.location_kind)
+        return format_location_display(self.warehouse_code, self.rack, self.level, location_kind=self.location_kind, aisle_name=self.aisle_name)
 
     @property
     def is_unallocated(self) -> bool:
@@ -77,3 +84,6 @@ Index(
     postgresql_where=text("warehouse_id IS NOT NULL AND location_kind='UNALLOCATED'"),
 )
 Index("ix_locations_kind_warehouse", Location.location_kind, Location.warehouse_id, Location.id)
+
+Index("uq_locations_aisle_key_per_warehouse", Location.warehouse_id, Location.aisle_key, unique=True, postgresql_where=text("location_kind = 'AISLE'"))
+Index("uq_locations_aisle_name_per_warehouse", Location.warehouse_id, func.lower(func.btrim(Location.aisle_name)), unique=True, postgresql_where=text("location_kind = 'AISLE'"))

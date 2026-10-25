@@ -12,12 +12,14 @@ from app.core.pagination import PAGE_SIZE
 from app.core.security import module_permissions, permission_required
 from app.core.timezone import business_today, format_business_date
 from app.extensions import db
-from app.modules.locations.models import Location
+from app.modules.locations.models import Location, LOCATION_KIND_AISLE, LOCATION_KIND_PHYSICAL
 from app.modules.locations.display import format_location_display
+from app.modules.locations.selection import approved_aisle_clause
 from app.modules.warehouses.models import Warehouse
 from app.modules.items.product_images import image_key
 from app.modules.inventory.services import InventoryValidationError, relocate_inventory_location
 from app.modules.warehouse_map.models import LAYOUT_STATUS_DRAFT, LAYOUT_STATUS_PUBLISHED
+from app.modules.warehouse_map.aisles import management_layout, derive_aisle_gaps
 from app.modules.warehouse_map.mw_layout import (
     MW_LAYOUT_PROFILE,
     build_mw_sketch_layout,
@@ -30,8 +32,10 @@ from app.modules.warehouse_map.services import (
     get_layout,
     publish_draft,
     rollback_previous_published,
+    reconcile_saved_published_aisles,
     save_draft,
     serialize_layout,
+    validate_layout_payload,
 )
 from app.modules.warehouse_map.queries import (
     direct_location_statement,
@@ -81,7 +85,7 @@ def _selected_warehouse(*, require_3d: bool = False) -> Warehouse:
 
 def _combined_location_label(location: Location) -> str:
     code = location.warehouse.warehouse_code if location.warehouse else location.main_location
-    return format_location_display(code, location.rack, location.level)
+    return format_location_display(code, location.rack, location.level, location_kind=location.location_kind, aisle_name=location.aisle_name)
 
 
 def _geometry_from_active_locations(location_rows, warehouse_code: str) -> dict:
@@ -168,10 +172,16 @@ def _default_visual_layout(geometry: dict, warehouse_code: str) -> dict:
 
 
 def _merge_visual_layout(saved: dict | None, geometry: dict, warehouse_code: str) -> dict:
+    """Load persisted objects even when an old template profile marker is absent.
+
+    Only the all-or-nothing profile gate is removed. Existing authoritative
+    MW rack fallback and explicit Designer override rules remain unchanged.
+    This projection never writes Warehouse Locations or Inventory.
+    """
     if _norm(warehouse_code) != MW_WAREHOUSE_CODE:
-        return saved or _generic_visual_layout(geometry)
+        return saved if saved is not None else _generic_visual_layout(geometry)
     default = _default_visual_layout(geometry, warehouse_code)
-    if not saved or not layout_has_profile(saved):
+    if saved is None:
         return default
     active_racks = {rack for racks in (geometry.get("racks_by_face") or {}).values() for rack in racks}
     saved_objects = list(saved.get("objects") or [])
@@ -219,6 +229,10 @@ def warehouse_map():
         selected_warehouse=warehouse,
         map_scope=warehouse.warehouse_code,
         layout_url=url_for("warehouse_map.layout_api", **query),
+        areas_url=url_for("warehouse_map.area_details_api", **query),
+        areas_summary_url=url_for("warehouse_map.area_summary_api", **query),
+        can_view_holding_area=bool(module_permissions(current_user, "warehouse_stock_holdings").view),
+        can_view_damage_area=bool(module_permissions(current_user, "damage_reports").view),
         search_url=url_for("warehouse_map.stock_search_api", **query),
         stock_url_template=url_for("warehouse_map.location_stock_api", location_id=0, **query).replace("/0/", "/__LOCATION_ID__/"),
         relocate_url=url_for("warehouse_map.relocate_stock_api", **query),
@@ -235,7 +249,17 @@ def warehouse_map():
 def location_report():
     warehouse = _selected_warehouse(require_3d=True)
     location_rows = list(db.session.execute(direct_location_statement(warehouse.id)).mappings())
-    location_ids = [int(row["location_id"]) for row in location_rows]
+    # Aisle locations are canonical physical locations, not rack geometry.
+    # Include storage-approved aisles without inventing rack/level labels.
+    aisle_rows = list(db.session.execute(select(
+        Location.id.label("location_id"), Location.location_ref, Location.main_location,
+        Location.rack, Location.level, Location.location_kind, Location.aisle_name,
+    ).where(
+        Location.warehouse_id == warehouse.id, Location.location_kind == LOCATION_KIND_AISLE,
+        approved_aisle_clause(),
+    ).order_by(Location.aisle_name.asc(), Location.id.asc())).mappings())
+    all_location_rows = location_rows + aisle_rows
+    location_ids = [int(row["location_id"]) for row in all_location_rows]
     stock_by_location = {int(row.location_id): int(row.remaining_qty or 0) for row in db.session.execute(direct_location_stock_statement(location_ids))}
     stock_rows = list(db.session.execute(warehouse_location_report_stock_statement(warehouse.id)).mappings())
     rack_map: dict[str, list[dict]] = defaultdict(list)
@@ -258,16 +282,20 @@ def location_report():
     for row in stock_rows:
         stock_detail_by_location[int(row["location_id"])].append(row)
     detail_rows = []
-    for loc in location_rows:
-        loc_id = int(loc["location_id"]); combined = format_location_display(warehouse.warehouse_code, loc["rack"], loc["level"])
+    for loc in all_location_rows:
+        loc_id = int(loc["location_id"])
+        combined = format_location_display(
+            warehouse.warehouse_code, loc["rack"], loc["level"],
+            location_kind=loc.get("location_kind"), aisle_name=loc.get("aisle_name"),
+        )
         rows = stock_detail_by_location.get(loc_id, [])
         if not rows:
             detail_rows.append({"Main Location": warehouse.warehouse_code, "Rack": loc["rack"], "Level": loc["level"], "Combined Location": combined, "Location Status": "Free", "Item Code": "", "Item Name": "", "Batch": "", "Current Qty": 0, "MFG": "", "EXP": ""})
             continue
         for row in rows:
             detail_rows.append({"Main Location": warehouse.warehouse_code, "Rack": loc["rack"], "Level": loc["level"], "Combined Location": combined, "Location Status": "Occupied", "Item Code": row["item_code"], "Item Name": row["item_name"], "Batch": row["batch"], "Current Qty": int(row["current_qty"] or 0), "MFG": row["mfg_date"], "EXP": row["exp_date"]})
-    occupied_locations = sum(1 for row in location_rows if stock_by_location.get(int(row["location_id"]), 0) > 0)
-    summary = {"total_active_locations": len(location_rows), "free_locations": len(location_rows) - occupied_locations, "occupied_locations": occupied_locations, "free_racks": free_racks, "partial_racks": partial_racks, "full_racks": full_racks, "total_current_qty": sum(stock_by_location.values())}
+    occupied_locations = sum(1 for row in all_location_rows if stock_by_location.get(int(row["location_id"]), 0) > 0)
+    summary = {"total_active_locations": len(all_location_rows), "free_locations": len(all_location_rows) - occupied_locations, "occupied_locations": occupied_locations, "free_racks": free_racks, "partial_racks": partial_racks, "full_racks": full_racks, "total_current_qty": sum(stock_by_location.values())}
     today = business_today()
     content = warehouse_location_report_bytes(warehouse=warehouse.warehouse_code, generated_date=today, summary=summary, rack_rows=rack_rows, detail_rows=detail_rows)
     return send_file(BytesIO(content), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", as_attachment=True, download_name=f"{warehouse.warehouse_code}_Warehouse_Location_Report_{today.isoformat()}.xlsx", max_age=0)
@@ -291,9 +319,13 @@ def layout_api():
         location_id = int(row["location_id"])
         positions.append({"position_code": position_code, "location_id": location_id, "location_ref": row["location_ref"], "location_label": format_location_display(warehouse.warehouse_code, row["rack"], row["level"]), "has_stock": stock_by_location.get(location_id, 0) > 0})
     published_layout = serialize_layout(get_layout(warehouse.id, LAYOUT_STATUS_PUBLISHED))
-    visual_layout = _merge_visual_layout(published_layout, geometry, warehouse.warehouse_code)
+    visual_layout = management_layout(_merge_visual_layout(published_layout, geometry, warehouse.warehouse_code))
+    from app.modules.warehouse_map.aisle_projection import attach_aisle_location_state
+    visual_layout = attach_aisle_location_state(visual_layout, warehouse)
     is_mw = _norm(warehouse.warehouse_code) == MW_WAREHOUSE_CODE
-    return jsonify({"ok": True, "phase": 5, "warehouse_id": warehouse.id, "map_scope": warehouse.warehouse_code, "resolution": "ACTIVE_LOCATION_MASTER_DIRECT", "geometry": geometry, "positions": positions, "active_location_count": len(positions), "stock_location_count": sum(1 for row in positions if row["has_stock"]), "conflict_count": conflict_count, "layout_profile": visual_layout.get("layout_profile") or (MW_LAYOUT_PROFILE if is_mw else "generic-warehouse-v1"), "layout_source": "MW_SKETCH_REFERENCE" if is_mw else ("PUBLISHED" if published_layout else "GENERIC_LOCATION_STRUCTURE"), "visual_layout": visual_layout})
+    response = jsonify({"ok": True, "phase": 5, "warehouse_id": warehouse.id, "map_scope": warehouse.warehouse_code, "resolution": "ACTIVE_LOCATION_MASTER_DIRECT", "geometry": geometry, "positions": positions, "active_location_count": len(positions), "stock_location_count": sum(1 for row in positions if row["has_stock"]), "conflict_count": conflict_count, "layout_profile": visual_layout.get("layout_profile") or (MW_LAYOUT_PROFILE if is_mw else "generic-warehouse-v1"), "layout_source": "PUBLISHED" if published_layout else ("MW_SKETCH_REFERENCE" if is_mw else "GENERIC_LOCATION_STRUCTURE"), "layout_id": published_layout.get("id") if published_layout else None, "visual_layout": visual_layout})
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @bp.get("/search")
@@ -306,7 +338,7 @@ def stock_search_api():
     query = query[:120]
     rows = list(db.session.execute(stock_search_statement(query, warehouse.id, limit=SEARCH_RESULT_LIMIT + 1)).mappings())
     truncated = len(rows) > SEARCH_RESULT_LIMIT; rows = rows[:SEARCH_RESULT_LIMIT]
-    results = [{"location_id": int(row["location_id"]), "location_ref": row["location_ref"], "location_label": format_location_display(warehouse.warehouse_code, row["rack"], row["level"]), "rack": row["rack"], "level": row["level"], "position_code": f"{_norm(row['rack'])}-{_norm(row['level'])}", "matching_qty": int(row["matching_qty"] or 0)} for row in rows]
+    results = [{"location_id": int(row["location_id"]), "location_ref": row["location_ref"], "location_label": format_location_display(warehouse.warehouse_code, row["rack"], row["level"], location_kind=row["location_kind"], aisle_name=row["aisle_name"]), "rack": row["rack"], "level": row["level"], "position_code": (str(row["aisle_name"] or "") if row["location_kind"] == LOCATION_KIND_AISLE else f"{_norm(row['rack'])}-{_norm(row['level'])}"), "matching_qty": int(row["matching_qty"] or 0)} for row in rows]
     return jsonify({"ok": True, "query": query, "results": results, "count": len(results), "truncated": truncated, "limit": SEARCH_RESULT_LIMIT})
 
 
@@ -315,9 +347,14 @@ def stock_search_api():
 def location_stock_api(location_id: int):
     warehouse = _selected_warehouse(require_3d=True)
     location = db.session.get(Location, location_id)
-    if location is None or not location.is_active or int(location.warehouse_id or 0) != int(warehouse.id) or not _norm(location.rack) or not _norm(location.level):
+    if location is None or not location.is_active or int(location.warehouse_id or 0) != int(warehouse.id):
         abort(404)
-    position_code = f"{_norm(location.rack)}-{_norm(location.level)}"
+    if location.location_kind == LOCATION_KIND_AISLE:
+        position_code = str(location.aisle_name or "Aisle")
+    elif location.location_kind == LOCATION_KIND_PHYSICAL and _norm(location.rack) and _norm(location.level):
+        position_code = f"{_norm(location.rack)}-{_norm(location.level)}"
+    else:
+        abort(404)
     page = max(1, request.args.get("page", 1, type=int) or 1)
     preview_query = str(request.args.get("preview_q") or "").strip()[:120]
     stmt = stock_details_statement(location.id, preview_query)
@@ -327,7 +364,7 @@ def location_stock_api(location_id: int):
     pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE); page = min(page, pages)
     rows = list(db.session.execute(stmt.limit(PAGE_SIZE).offset((page - 1) * PAGE_SIZE)).mappings())
     can_relocate = bool(module_permissions(current_user, "inventory").edit)
-    return jsonify({"ok": True, "position": {"position_code": position_code}, "location": {"id": location.id, "location_ref": location.location_ref, "label": _combined_location_label(location), "active": True}, "status": "STOCK_EXISTS" if total_qty > 0 else "EMPTY", "total_qty": total_qty, "page": page, "pages": pages, "page_size": PAGE_SIZE, "total_rows": total, "can_relocate": can_relocate, "rows": [{"inventory_allocation_id": int(row["inventory_allocation_id"]), "inventory_receipt_id": int(row["inventory_receipt_id"]), "inventory_ref": row["inventory_ref"], "item_id": int(row["item_id"]), "item_code": row["item_code"], "nupco_code": row["nupco_code"], "item_name": row["item_name"], "product_image_url": (url_for("items.product_image_file", image_key=image_key(row["product_image_path"])) if image_key(row["product_image_path"]) else None), "batch": row["batch"], "remaining_qty": int(row["remaining_qty"] or 0), "booking_allocated_qty": int(row["booking_allocated_qty"] or 0), "on_hold_qty": int(row["on_hold_qty"] or 0), "mfg_date": format_business_date(row["mfg_date"]), "exp_date": format_business_date(row["exp_date"]), "po_ref": row["po_ref"]} for row in rows]})
+    return jsonify({"ok": True, "position": {"position_code": position_code}, "location": {"id": location.id, "location_ref": location.location_ref, "label": _combined_location_label(location), "active": True}, "status": "STOCK_EXISTS" if total_qty > 0 else "EMPTY", "total_qty": total_qty, "page": page, "pages": pages, "page_size": PAGE_SIZE, "total_rows": total, "can_relocate": can_relocate, "rows": [{"inventory_allocation_id": int(row["inventory_allocation_id"]), "inventory_receipt_id": int(row["inventory_receipt_id"]), "inventory_ref": row["inventory_ref"], "item_id": int(row["item_id"]), "item_code": row["item_code"], "nupco_code": row["nupco_code"], "item_name": row["item_name"], "product_image_url": (url_for("items.product_image_file", image_key=image_key(row["product_image_path"])) if image_key(row["product_image_path"]) else None), "batch": row["batch"], "remaining_qty": int(row["remaining_qty"] or 0), "booking_allocated_qty": int(row["booking_allocated_qty"] or 0), "on_hold_qty": int(row["on_hold_qty"] or 0), "warehouse_held_qty": int(row["warehouse_held_qty"] or 0), "available_qty": int(row["available_qty"] or 0), "mfg_date": format_business_date(row["mfg_date"]), "exp_date": format_business_date(row["exp_date"]), "po_ref": row["po_ref"]} for row in rows]})
 
 
 @bp.get("/relocation-destinations")
@@ -338,8 +375,13 @@ def relocation_destinations_api():
     warehouse = _selected_warehouse(require_3d=True)
     location_rows = list(db.session.execute(direct_location_statement(warehouse.id)).mappings())
     location_ids = [int(row["location_id"]) for row in location_rows]
+    aisle_ids = list(db.session.execute(select(Location.id).where(
+        Location.warehouse_id == warehouse.id,
+        approved_aisle_clause(),
+    )).scalars())
+    location_ids.extend(int(value) for value in aisle_ids)
     occupied = {int(row.location_id) for row in db.session.execute(direct_location_stock_statement(location_ids)) if int(row.remaining_qty or 0) > 0}
-    active_ids = [int(row["location_id"]) for row in location_rows]
+    active_ids = location_ids
     return jsonify({
         "ok": True,
         "warehouse_id": int(warehouse.id),
@@ -359,6 +401,8 @@ def relocate_stock_api():
         result = relocate_inventory_location(
             inventory_allocation_id=payload.get("inventory_allocation_id"),
             destination_location_id=payload.get("destination_location_id"),
+            quantity=payload.get("quantity"),
+            request_id=payload.get("request_id"),
             actor_id=current_user.id,
             reason=payload.get("reason"),
             expected_source_location_id=payload.get("source_location_id"),
@@ -371,7 +415,7 @@ def relocate_stock_api():
         })
     except InventoryValidationError as exc:
         message = str(exc)
-        conflict_tokens = ("changed", "active commitments", "no longer", "already has stock history")
+        conflict_tokens = ("changed", "active commitments", "no longer", "already has stock history", "already used")
         status = 409 if any(token in message.lower() for token in conflict_tokens) else 400
         return jsonify({"ok": False, "message": message}), status
     except Exception:
@@ -384,7 +428,7 @@ def relocate_stock_api():
 def layout_designer():
     warehouse = _selected_warehouse(require_3d=True)
     query = {"warehouse_id": warehouse.id}
-    return render_template("warehouse_map/designer.html", map_scope=warehouse.warehouse_code, state_url=url_for("warehouse_map.designer_state_api", **query), save_url=url_for("warehouse_map.designer_save_draft_api", **query), publish_url=url_for("warehouse_map.designer_publish_api", **query), discard_url=url_for("warehouse_map.designer_discard_api", **query), rollback_url=url_for("warehouse_map.designer_rollback_api", **query), viewer_url=url_for("warehouse_map.warehouse_map", **query))
+    return render_template("warehouse_map/designer.html", map_scope=warehouse.warehouse_code, state_url=url_for("warehouse_map.designer_state_api", **query), gaps_url=url_for("warehouse_map.designer_aisle_gaps_api", **query), save_url=url_for("warehouse_map.designer_save_layout_api", **query), reconcile_url=url_for("warehouse_map.designer_reconcile_aisles_api", **query), layout_url=url_for("warehouse_map.layout_api", **query), publish_url=url_for("warehouse_map.designer_publish_api", **query), discard_url=url_for("warehouse_map.designer_discard_api", **query), rollback_url=url_for("warehouse_map.designer_rollback_api", **query), viewer_url=url_for("warehouse_map.warehouse_map", **query))
 
 
 @bp.get("/designer/state")
@@ -399,8 +443,56 @@ def designer_state_api():
         source, source_name = published, ("PUBLISHED" if published else "DEFAULT")
     else:
         source, source_name = draft or published, ("DRAFT" if draft else ("PUBLISHED" if published else "DEFAULT"))
-    working = _merge_visual_layout(source, geometry, warehouse.warehouse_code)
-    return jsonify({"ok": True, "warehouse_id": warehouse.id, "map_scope": warehouse.warehouse_code, "source": source_name, "draft_exists": draft is not None, "published_exists": published is not None, "published_version": published.get("version_no") if published else None, "geometry": geometry, "layout": working})
+    working = management_layout(_merge_visual_layout(source, geometry, warehouse.warehouse_code))
+    unlinked_count = sum(1 for obj in (published or {}).get("objects", [])
+                         if obj.get("type") == "ZONE" and obj.get("active", True)
+                         and (obj.get("settings") or {}).get("zone_kind") == "AISLE"
+                         and not obj.get("location_id"))
+    response = jsonify({"ok": True, "warehouse_id": warehouse.id, "map_scope": warehouse.warehouse_code, "source": source_name, "draft_exists": draft is not None, "published_exists": published is not None, "published_version": published.get("version_no") if published else None, "unlinked_published_aisle_count": unlinked_count, "geometry": geometry, "layout": working})
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@bp.post("/designer/reconcile-aisles")
+@warehouse_map_edit_required
+def designer_reconcile_aisles_api():
+    """One-click idempotent repair for previously saved, unlinked aisle objects."""
+    warehouse = _area_warehouse()  # strict warehouse ID, never fall back to MW
+    try:
+        result = reconcile_saved_published_aisles(warehouse.id, actor_id=current_user.id)
+        response = jsonify({"ok": True, "message": f"{result['active_aisles']} saved aisles checked against Location Master.", **result})
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    except LayoutValidationError as exc:
+        db.session.rollback()
+        return jsonify({"ok": False, "message": str(exc)}), 400
+    except Exception:
+        db.session.rollback()
+        current_app.logger.error("Saved aisle reconciliation failed for warehouse_id=%s", warehouse.id)
+        return jsonify({"ok": False, "message": "Saved aisles could not be reconciled. No changes were committed."}), 500
+
+
+@bp.post("/designer/save")
+@warehouse_map_edit_required
+def designer_save_layout_api():
+    """Normal Save Layout atomically saves AND applies to operational 3D."""
+    warehouse = _selected_warehouse(require_3d=True)
+    try:
+        layout = save_draft(warehouse.id, request.get_json(silent=True) or {},
+                            actor_id=current_user.id, activate=True)
+        response = jsonify({"ok": True, "message": "Layout saved and applied to operational 3D.",
+                            "operational_applied": True, "warehouse_id": warehouse.id,
+                            "layout": serialize_layout(layout)})
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    except LayoutValidationError as exc:
+        db.session.rollback()
+        return jsonify({"ok": False, "message": str(exc)}), 400
+    except Exception:
+        db.session.rollback()
+        # No SQL, connection URL, credentials, or payload in the error response.
+        current_app.logger.error("Warehouse layout save failed for warehouse_id=%s", warehouse.id)
+        return jsonify({"ok": False, "message": "The server could not confirm the saved layout. Reload the selected warehouse to verify before retrying."}), 500
 
 
 @bp.post("/designer/draft")
@@ -452,3 +544,63 @@ def map_setup():
     geometry = _geometry_from_active_locations(location_rows, warehouse.warehouse_code)
     return render_template("warehouse_map/setup.html", map_scope=warehouse.warehouse_code, geometry=geometry)
 
+
+
+# New read-only management-area projections require BOTH 3D permission and the
+# underlying module permission. Never silently fall back to another Warehouse.
+def _area_warehouse():
+    raw = str(request.args.get("warehouse_id") or "")
+    if not raw.isdigit() or int(raw) <= 0 or int(raw) > 9223372036854775807:
+        abort(400)
+    warehouse = db.session.get(Warehouse, int(raw))
+    if warehouse is None or not warehouse.is_active or not warehouse.is_3d_enabled or not warehouse.is_rack_based:
+        abort(404)
+    return warehouse
+
+
+@bp.get("/areas")
+@warehouse_map_view_required
+def area_details_api():
+    warehouse = _area_warehouse()
+    kind = str(request.args.get("kind") or "").strip().lower()
+    module = {"holding": "warehouse_stock_holdings", "damage": "damage_reports"}.get(kind)
+    if module is None:
+        abort(400)
+    if not module_permissions(current_user, module).view:
+        abort(403)
+    from app.modules.warehouse_map.areas import area_page
+    response = jsonify(area_page(kind, warehouse.id, str(request.args.get("q") or "").strip()[:120], request.args.get("page", 1, type=int)))
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@bp.get("/areas/summary")
+@warehouse_map_view_required
+def area_summary_api():
+    warehouse = _area_warehouse()
+    from app.modules.warehouse_map.areas import area_statement, summary_statement
+    summaries = {}
+    for kind, module in (("holding", "warehouse_stock_holdings"), ("damage", "damage_reports")):
+        if not module_permissions(current_user, module).view:
+            continue
+        row = db.session.execute(summary_statement(area_statement(kind, warehouse.id), kind)).mappings().one()
+        summaries[kind] = {"quantity": str(row["quantity"] or 0), "items": int(row["items"] or 0), "records": int(row["total"] or 0)}
+    response = jsonify({"ok": True, "warehouse_id": str(warehouse.id), "areas": summaries})
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@bp.post("/designer/aisle-gaps")
+@warehouse_map_edit_required
+def designer_aisle_gaps_api():
+    warehouse = _area_warehouse()
+    try:
+        width, depth, rows = validate_layout_payload(warehouse.id, request.get_json(silent=True) or {})
+        visual = [{"type": r["object_type"], "key": r["object_key"], "x": r["x_position"], "z": r["z_position"],
+                   "rotation_y": r["rotation_y"], "width": r["width"], "depth": r["depth"], "height": r["height"],
+                   "label": r["label"], "settings": r["settings"], "active": r["is_active"]} for r in rows]
+        gaps = derive_aisle_gaps({"floor_width": width, "floor_depth": depth, "objects": visual})
+        return jsonify({"ok": True, "warehouse_id": str(warehouse.id), "gaps": gaps,
+                        "note": "Visual designations only. Emergency access must stay clear; no physical stock storage is enabled."})
+    except (LayoutValidationError, ValueError) as exc:
+        return jsonify({"ok": False, "message": str(exc)}), 400

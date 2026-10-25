@@ -405,13 +405,18 @@ def _resolve_po_line(po_id: int, line_id, *, require: bool = True) -> PurchaseOr
 
 def prepare_purchase_order(
     *, requester_id: int, actor_id: int, supplier_id=None, supplier_name=None, supplier_email=None,
-    lines=None, item_id=None, ordered_qty=None,
+    lines=None, item_id=None, ordered_qty=None, planned_etd=None,
 ) -> PurchaseOrder:
     """Create one Draft PO header with one or more relational Product lines.
 
     ``item_id``/``ordered_qty`` remain accepted for legacy single-line callers and
     tests. New UI/API callers must send the Supplier plus ``lines``.
     """
+    from app.modules.procurement.planned_etd import parse_planned_etd
+    try:
+        planned_etd_date = parse_planned_etd(planned_etd)
+    except ValueError as exc:
+        raise ProcurementValidationError(str(exc)) from None
     if (not isinstance(lines, list) or not lines) and item_id not in (None, ""):
         legacy_item = _active_item(item_id)
         supplier_id = supplier_id or legacy_item.supplier_id
@@ -449,6 +454,7 @@ def prepare_purchase_order(
             po_ref=next_serial_reference("PO", pad=6), requester_id=requester_id,
             supplier_name_snapshot=supplier_name, supplier_email_snapshot=supplier_email, supplier_id=supplier.id,
             status=PO_STATUS_DRAFT, email_status=PO_EMAIL_NOT_SENT,
+            planned_etd=planned_etd_date,
             created_by=actor_id, updated_by=actor_id,
         )
         db.session.add(po)
@@ -468,6 +474,7 @@ def prepare_purchase_order(
                 "supplier_name_snapshot": supplier_name,
                 "supplier_email_snapshot": supplier_email,
                 "email_status": PO_EMAIL_NOT_SENT,
+                "planned_etd": planned_etd_date.isoformat() if planned_etd_date else None,
                 "lines": [
                     {"purchase_order_line_id": line.id, "item_id": item.id, "item_code": item.item_code, "ordered_qty": qty}
                     for line, (item, qty) in zip(created_lines, normalized)

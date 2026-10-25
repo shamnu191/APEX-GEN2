@@ -28,8 +28,8 @@
   </form>
 
   <div class="table-wrap commercial-table-wrap stock-activity-table-wrap">
-    <table class="erp-table stock-activity-table commercial-table">
-      <thead><tr><th>Activity ID</th><th>Inventory / PO</th><th>Item</th><th>Activity</th><th>Quantity</th><th>Date / Time</th><th>Performed By</th><th>Action</th></tr></thead>
+    <table data-layout-key="admin.stock_activity.stockactivitypanel" class="erp-table stock-activity-table commercial-table">
+      <thead><tr><th data-layout-column="activity_id">Activity ID</th><th data-layout-column="inventory_po">Inventory / PO</th><th data-layout-column="item">Item</th><th data-layout-column="activity">Activity</th><th data-layout-column="quantity">Quantity</th><th data-layout-column="date_time">Date / Time</th><th data-layout-column="performed_by">Performed By</th><th data-layout-column="action">Action</th></tr></thead>
       <tbody>
       {% for activity in stock_activity_page.items %}
         {% set meta = activity.activity_metadata or {} %}

@@ -1,0 +1,58 @@
+/* Exact Invoice List endpoint only. Keep the shared header/sidebar unchanged. */
+body.invoice-workspace-mode .content-wrap{width:100%!important;max-width:none!important;margin:0!important;padding:10px 12px 18px!important;min-width:0}
+body.invoice-workspace-mode .main-area{min-width:0}
+body.invoice-workspace-mode .invoice-workspace{width:100%!important;max-width:none!important;min-width:0!important;margin:0;padding:0!important;border:0!important;box-shadow:none!important;background:transparent!important}
+.invoice-workspace-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 10px;padding:0}
+.invoice-workspace-title{min-width:180px;flex:1 1 250px}
+.invoice-workspace-title h1{margin:0;font-size:19px;line-height:1.35;letter-spacing:-.02em}
+.invoice-workspace-title p{margin:3px 0 0;font-size:12px;color:var(--muted)}
+.invoice-workspace .invoice-list-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;min-width:0}
+.invoice-workspace .invoice-list-actions>.btn,.invoice-workspace .invoice-list-actions>.ops-popover-wrap>.btn{font-size:12px;min-height:32px;padding:6px 9px;white-space:nowrap}
+.invoice-workspace [hidden]{display:none!important}
+.invoice-workspace .invoice-filter-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,210px));align-items:end;gap:8px;padding:9px 0 12px;margin:0;border:0}
+.invoice-workspace .invoice-filter-control{display:flex;flex-direction:column;gap:4px;min-width:0;margin:0;font-size:12px}
+.invoice-workspace .invoice-filter-control>span,.invoice-workspace .invoice-date-range label>span{color:var(--muted);font-weight:600;font-size:11px}
+.invoice-workspace .invoice-filter-wide{grid-column:span 2}
+.invoice-workspace .invoice-filter-control[data-invoice-filter="date_range"]{grid-column:span 2}
+.invoice-workspace .invoice-filter-grid input,.invoice-workspace .invoice-filter-grid select{min-height:34px;height:34px;font-size:13px;padding:6px 8px;min-width:0}
+.invoice-workspace .invoice-date-range{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.invoice-workspace .invoice-date-range label{display:flex;flex-direction:column;gap:3px;min-width:0}
+.invoice-workspace .invoice-filter-actions{justify-content:flex-start;align-self:end;min-height:34px;gap:6px}
+.invoice-workspace .invoice-filter-popover{position:fixed!important;z-index:1600;width:320px;max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:10px;box-shadow:0 14px 38px #0f172a33;overflow:hidden}
+.invoice-filter-popover .ops-popover-head{padding:10px 12px}
+.invoice-filter-popover .ops-popover-head strong{font-size:13px}
+.invoice-filter-popover .ops-popover-head span{font-size:11px}
+.invoice-filter-options{display:flex;flex-direction:column;max-height:min(320px,calc(100dvh - 155px));overflow-y:auto;padding:4px 8px;overscroll-behavior:contain}
+.invoice-filter-options label{display:flex!important;flex-direction:row!important;align-items:center;gap:8px;min-height:34px;padding:5px 6px;margin:0;cursor:pointer;color:var(--text);font-size:13px;line-height:20px;flex-shrink:0;border-radius:5px}
+.invoice-filter-options label:hover{background:var(--surface-soft)}
+.invoice-filter-options input[type="checkbox"]{width:15px!important;height:15px!important;min-height:15px!important;flex:0 0 15px;margin:0;appearance:auto}
+.invoice-filter-options label span{display:inline;white-space:normal;overflow-wrap:anywhere}
+.invoice-filter-popover .ops-popover-actions{display:flex;gap:6px;justify-content:flex-end;padding:9px;border-top:1px solid var(--line)}
+.invoice-workspace .invoice-filter-error{padding:8px 10px;margin:6px 0;border:1px solid var(--danger);color:var(--text);background:var(--surface);border-radius:6px;font-size:12px}
+.invoice-workspace #invoiceListResults{min-width:0;width:100%}
+.invoice-workspace .invoice-table-scroll{width:100%;min-width:0;max-width:100%;min-height:180px;overflow:auto!important;overscroll-behavior-x:contain;background:var(--surface);border:1px solid var(--line);border-radius:8px;isolation:isolate}
+.invoice-workspace .invoice-list-table{width:max-content!important;min-width:2400px!important;max-width:none!important;table-layout:auto!important}
+.invoice-workspace .invoice-list-table th,.invoice-workspace .invoice-list-table td{font-size:13.5px!important;padding:8px 10px!important}
+.invoice-workspace .invoice-list-table .invoice-sticky-action{position:sticky!important;right:0!important;min-width:105px!important;width:105px!important;z-index:4}
+.invoice-workspace .invoice-list-table thead th{position:sticky;top:0;z-index:3}
+.invoice-workspace .invoice-list-table thead .invoice-sticky-action{z-index:6}
+.invoice-workspace .pagination-row{margin-top:0;padding:10px 4px;background:transparent}
+@media(max-width:800px){.invoice-workspace-head{align-items:flex-start}.invoice-workspace .invoice-list-actions{justify-content:flex-start}.invoice-workspace .invoice-filter-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.invoice-workspace-title{flex-basis:100%}}
+@media(max-width:430px){body.invoice-workspace-mode .content-wrap{padding-inline:10px!important}.invoice-workspace .invoice-list-actions>.btn,.invoice-workspace .invoice-list-actions>.ops-popover-wrap>.btn{font-size:11px;padding:6px 8px}.invoice-workspace .invoice-filter-grid{gap:7px}.invoice-workspace .invoice-filter-actions{grid-column:1/-1}}
+
+/* Invoice Full View uses the existing Order Tracking shell and viewport classes.
+   These scoped adaptations retain Invoice toolbar/filters above its table. */
+body.invoice-fullscreen-mode .content-wrap{padding:10px 12px!important}
+.invoice-workspace-controls{min-width:0}
+body.invoice-fullscreen-mode .invoice-fullscreen-shell{height:calc(100vh - 20px)!important;height:calc(100dvh - 20px)!important;grid-template-rows:minmax(0,auto) minmax(0,1fr);gap:8px;overflow:visible}
+body.invoice-fullscreen-mode .invoice-workspace-controls{min-height:0;max-height:58vh;max-height:58dvh;overflow:auto;overscroll-behavior:contain}
+body.invoice-fullscreen-mode .invoice-workspace-head{margin-bottom:0;min-height:40px}
+body.invoice-fullscreen-mode .invoice-workspace-title{min-width:120px;flex-basis:160px}
+body.invoice-fullscreen-mode .invoice-workspace-title h1{font-size:16px}
+body.invoice-fullscreen-mode .invoice-workspace-title p{font-size:11px}
+body.invoice-fullscreen-mode #invoiceListResults{border-radius:8px;border:1px solid var(--line)}
+body.invoice-fullscreen-mode .invoice-table-scroll{min-height:0!important;border:0;border-radius:0}
+body.invoice-fullscreen-mode .invoice-list-table thead th{background:var(--surface-soft)}
+/* Both pickers remain outside scrolling/clipping contexts in full view. */
+body.invoice-fullscreen-mode #invoiceColumnsPanel{position:fixed!important;z-index:1600;max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);overflow:auto}
+@media(max-width:430px){body.invoice-fullscreen-mode .content-wrap{padding:10px 12px!important}}

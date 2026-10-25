@@ -128,7 +128,7 @@ def _friendly_integrity_error(exc: IntegrityError) -> LocationValidationError:
 
 
 def _location_display(location: Location) -> str:
-    return _display_parts(location.warehouse_code, location.rack, location.level)
+    return location.display_name
 
 
 
@@ -179,7 +179,7 @@ def create_location(*, actor_id: int | None, warehouse_id, rack=None, level=None
 
 def update_location(location: Location, *, actor_id: int | None, warehouse_id, rack=None, level=None, edit_reason=None, is_active: bool | None = None) -> Location:
     if location.is_system or location.location_kind == LOCATION_KIND_UNALLOCATED:
-        raise LocationValidationError("System Unallocated Locations are managed by APEX and cannot be edited.")
+        raise LocationValidationError("System-managed Locations (including Aisles) must be edited through their authorized module.")
     warehouse = _warehouse_by_id(warehouse_id)
     values = normalize_location_values(warehouse=warehouse, rack=rack, level=level)
     desired_active = bool(location.is_active) if is_active is None else bool(is_active)
@@ -207,7 +207,7 @@ def update_location(location: Location, *, actor_id: int | None, warehouse_id, r
 
 def remove_location(location: Location, *, actor_id: int | None, removal_reason) -> Location:
     if location.is_system or location.location_kind == LOCATION_KIND_UNALLOCATED:
-        raise LocationValidationError("System Unallocated Locations cannot be removed.")
+        raise LocationValidationError("System-managed Locations (including Aisles) must be removed through their authorized module.")
     if not location.is_active: raise LocationValidationError("Location is already inactive.")
     try:
         try: reason = normalize_reason(removal_reason, label="Reason for Removal")

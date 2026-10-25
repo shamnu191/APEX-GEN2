@@ -124,6 +124,11 @@ def active_operations_allocated_qty_by_source_subquery(name: str = "active_opera
     )
 
 
+def active_warehouse_held_qty_by_source_subquery(name="active_warehouse_held_qty_by_source"):
+    from app.modules.warehouse_stock_holdings.queries import warehouse_held_by_allocation_subquery
+    return warehouse_held_by_allocation_subquery(name)
+
+
 def inventory_location_balance_subquery(name: str = "inventory_location_balance"):
     """Canonical CURRENT balance for every exact Inventory location allocation.
 
@@ -134,6 +139,8 @@ def inventory_location_balance_subquery(name: str = "inventory_location_balance"
     transferred = confirmed_transfer_qty_by_allocation_subquery(f"{name}_transferred")
     returned = confirmed_return_qty_by_allocation_subquery(f"{name}_returned")
     allocated = active_operations_allocated_qty_by_source_subquery(f"{name}_allocated")
+    warehouse_held = active_warehouse_held_qty_by_source_subquery(f"{name}_warehouse_held")
+    warehouse_held_qty = func.coalesce(warehouse_held.c.warehouse_held_qty, 0)
     transferred_qty = func.coalesce(transferred.c.transferred_out_qty, 0)
     returned_qty = func.coalesce(returned.c.returned_qty, 0)
     booking_allocated_qty = func.coalesce(allocated.c.booking_allocated_qty, 0)
@@ -142,7 +149,7 @@ def inventory_location_balance_subquery(name: str = "inventory_location_balance"
     # remaining_qty remains the physical On Hand balance for backwards compatibility.
     # Available is the stock that other consuming workflows may use.
     remaining_qty = func.greatest(0, InventoryReceiptLocation.quantity - transferred_qty + returned_qty)
-    normal_available_qty = func.greatest(0, remaining_qty - allocated_qty)
+    normal_available_qty = func.greatest(0, remaining_qty - allocated_qty - warehouse_held_qty)
     # SFDA and Stock Issue are independent usability gates only. Physical On Hand
     # remains visible and unchanged. Keep the SFDA gate explicit, then layer the
     # exact-lot issue restriction on top of that canonical result.
@@ -159,6 +166,7 @@ def inventory_location_balance_subquery(name: str = "inventory_location_balance"
             remaining_qty.label("remaining_qty"),
             booking_allocated_qty.label("booking_allocated_qty"),
             on_hold_qty.label("on_hold_qty"),
+            warehouse_held_qty.label("warehouse_held_qty"),
             allocated_qty.label("allocated_qty"),
             available_qty.label("available_qty"),
         )
@@ -167,6 +175,7 @@ def inventory_location_balance_subquery(name: str = "inventory_location_balance"
         .outerjoin(transferred, transferred.c.allocation_id == InventoryReceiptLocation.id)
         .outerjoin(returned, returned.c.allocation_id == InventoryReceiptLocation.id)
         .outerjoin(allocated, allocated.c.allocation_id == InventoryReceiptLocation.id)
+        .outerjoin(warehouse_held, warehouse_held.c.allocation_id == InventoryReceiptLocation.id)
         .subquery(name)
     )
 
@@ -179,6 +188,7 @@ def inventory_receipt_balance_subquery(name: str = "inventory_receipt_balance"):
     location_remaining = func.coalesce(func.sum(locations.c.remaining_qty), 0)
     location_booking_allocated = func.coalesce(func.sum(locations.c.booking_allocated_qty), 0)
     location_on_hold = func.coalesce(func.sum(locations.c.on_hold_qty), 0)
+    location_warehouse_held = func.coalesce(func.sum(locations.c.warehouse_held_qty), 0)
     location_allocated = func.coalesce(func.sum(locations.c.allocated_qty), 0)
     location_available = func.coalesce(func.sum(locations.c.available_qty), 0)
     removed_id = func.max(InventoryStockRemoval.id)
@@ -191,6 +201,7 @@ def inventory_receipt_balance_subquery(name: str = "inventory_receipt_balance"):
             case((removed_id.is_not(None), 0), else_=location_remaining).label("remaining_qty"),
             case((removed_id.is_not(None), 0), else_=location_booking_allocated).label("booking_allocated_qty"),
             case((removed_id.is_not(None), 0), else_=location_on_hold).label("on_hold_qty"),
+            case((removed_id.is_not(None), 0), else_=location_warehouse_held).label("warehouse_held_qty"),
             case((removed_id.is_not(None), 0), else_=location_allocated).label("allocated_qty"),
             case((removed_id.is_not(None), 0), else_=location_available).label("available_qty"),
             (removed_id.is_not(None)).label("stock_removed"),
@@ -226,6 +237,7 @@ def current_location_balances_statement(
             Location.main_location,
             Location.rack,
             Location.level,
+            Location.aisle_name,
             Location.location_kind,
             Location.is_system,
             Location.is_active.label("location_is_active"),
@@ -253,6 +265,7 @@ def load_current_receipt_balances(receipt_ids: Iterable[int]) -> dict[int, dict]
             "remaining_qty": int(row.remaining_qty or 0),
             "booking_allocated_qty": int(row.booking_allocated_qty or 0),
             "on_hold_qty": int(row.on_hold_qty or 0),
+            "warehouse_held_qty": int(row.warehouse_held_qty or 0),
             "allocated_qty": int(row.allocated_qty or 0),
             "available_qty": int(row.available_qty or 0),
             "stock_removed": bool(row.stock_removed),
@@ -274,7 +287,7 @@ def load_current_inventory_snapshot(receipt_ids: Iterable[int]) -> dict[int, dic
         receipt_id = int(row.receipt_id)
         snapshot = snapshots.setdefault(
             receipt_id,
-            {"received_qty": 0, "transferred_out_qty": 0, "returned_qty": 0, "remaining_qty": 0, "booking_allocated_qty": 0, "on_hold_qty": 0, "allocated_qty": 0, "available_qty": 0, "stock_removed": False, "locations": []},
+            {"received_qty": 0, "transferred_out_qty": 0, "returned_qty": 0, "remaining_qty": 0, "booking_allocated_qty": 0, "on_hold_qty": 0, "warehouse_held_qty": 0, "allocated_qty": 0, "available_qty": 0, "stock_removed": False, "locations": []},
         )
         snapshot["locations"].append({
             "allocation_id": int(row.allocation_id),
@@ -284,6 +297,7 @@ def load_current_inventory_snapshot(receipt_ids: Iterable[int]) -> dict[int, dic
             "main_location": row.main_location,
             "rack": row.rack,
             "level": row.level,
+            "aisle_name": row.aisle_name,
             "location_kind": row.location_kind,
             "is_system": bool(row.is_system),
             "location_is_active": bool(row.location_is_active),
@@ -293,6 +307,7 @@ def load_current_inventory_snapshot(receipt_ids: Iterable[int]) -> dict[int, dic
             "remaining_qty": int(row.remaining_qty or 0),
             "booking_allocated_qty": int(row.booking_allocated_qty or 0),
             "on_hold_qty": int(row.on_hold_qty or 0),
+            "warehouse_held_qty": int(row.warehouse_held_qty or 0),
             "allocated_qty": int(row.allocated_qty or 0),
             "available_qty": int(row.available_qty or 0),
         })

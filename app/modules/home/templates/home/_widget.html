@@ -3,7 +3,7 @@
 {% set data = widget.data %}
 {% set title = data.title_override or definition.title %}
 <article class="smart-widget smart-widget-{{ data.kind }}"
-         data-widget-key="{{ definition.key }}" data-widget-instance="{{ spec.instance_key }}"
+         data-ref-chart="{{ data.chart_type|default('') }}" data-widget-key="{{ definition.key }}" data-widget-instance="{{ spec.instance_key }}"
          data-widget-width-span="{{ spec.width_span }}" data-widget-height-span="{{ spec.height_span }}"
          data-widget-min-width-span="{{ spec.min_width_span }}" data-widget-min-height-span="{{ spec.min_height_span }}"
          style="--widget-col-span:{{ spec.width_span }};--widget-row-span:{{ spec.height_span }}">
@@ -19,10 +19,11 @@
   <span class="smart-resize-handle smart-resize-corner" data-widget-resize-edge="corner" aria-hidden="true"></span>
   <span class="smart-resize-dimensions" data-widget-resize-dimensions aria-hidden="true"></span>
 
+  {% if definition.chart_types %}<script type="application/json" data-widget-metric-options>{{ {'options': data.metric_options|default([]), 'selected': data.selected_metrics|default(none)}|tojson }}</script>{% endif %}
   {% if data.kind == 'kpi' %}
     {% if data.target_url %}<a class="smart-kpi smart-tone-{{ data.tone|default('blue') }}" href="{{ data.target_url }}">{% else %}<div class="smart-kpi smart-tone-{{ data.tone|default('blue') }}">{% endif %}
       <span class="smart-kpi-icon" aria-hidden="true">{{ nav_icon(definition.icon) }}</span>
-      <span class="smart-kpi-body"><span class="smart-kpi-label">{{ title }}</span><strong>{{ data.display }}</strong><small>{{ data.caption or 'Live authorized ERP data' }}</small></span>
+      <span class="smart-kpi-body"><span class="smart-kpi-label">{{ title }}</span><strong data-analytics-counter="{{ data.value|default(0) }}" data-counter-decimals="0">{{ data.display }}</strong><small>{{ data.caption or 'Live authorized ERP data' }}</small></span>
       <span class="smart-kpi-accent" aria-hidden="true"></span>
     {% if data.target_url %}</a>{% else %}</div>{% endif %}
   {% elif data.kind == 'attention' %}
@@ -51,77 +52,32 @@
     </div>
   {% elif data.kind == 'chart' %}
     {% set chart_type = data.chart_type|default('BAR') %}
-    <header class="smart-widget-head smart-chart-head"><div><p class="eyebrow">ANALYTICS</p><h3>{{ title }}</h3>{% if data.subtitle %}<small>{{ data.subtitle }}</small>{% endif %}</div><div class="smart-chart-actions">{% if data.detail_available %}<button type="button" class="smart-refresh-button" data-widget-details aria-label="View details for {{ title }}">View Details</button>{% endif %}<button type="button" class="smart-refresh-button" data-widget-excel aria-label="Download Excel for {{ title }}">Excel</button><button type="button" class="smart-refresh-button" data-widget-refresh aria-label="Refresh {{ title }}">Refresh</button></div></header>
-    {% if data.kpis %}<div class="smart-analytics-kpis">{% for kpi in data.kpis %}<div><span>{{ kpi.label }}</span><strong>{{ '{:,.2f}'.format(kpi.value|float).rstrip('0').rstrip('.') }}</strong></div>{% endfor %}</div>{% endif %}
+    <header class="smart-widget-head smart-chart-head"><div><p class="eyebrow">ANALYTICS</p><h3>{{ title }}</h3>{% if data.subtitle %}<small>{{ data.subtitle }}</small>{% endif %}</div><div class="smart-chart-actions"><button type="button" class="smart-refresh-button" data-widget-configure aria-label="Configure {{ title }}">Configure</button>{% if data.detail_available %}<button type="button" class="smart-refresh-button" data-widget-details aria-label="View details for {{ title }}">View Details</button>{% endif %}<button type="button" class="smart-refresh-button" data-widget-excel aria-label="Download Excel for {{ title }}">Excel</button><button type="button" class="smart-refresh-button" data-widget-refresh aria-label="Refresh {{ title }}">Refresh</button></div></header>
+    {% if data.kpis %}<div class="smart-analytics-kpis" aria-label="Overall summary for the current scope">{% for kpi in data.kpis %}<div><span>{{ kpi.label }}</span><strong data-analytics-counter="{{ kpi.value }}">{{ '{:,.2f}'.format(kpi.value|float).rstrip('0').rstrip('.') }}</strong></div>{% endfor %}</div>{% endif %}
     {% if data.footnote %}<p class="smart-chart-footnote">{{ data.footnote }}</p>{% endif %}
-    {% if data.series_labels and chart_type not in ('DONUT','PIE') %}<div class="smart-chart-legend">{% for label in data.series_labels %}<span><i class="series-{{ loop.index }}"></i>{{ label }}</span>{% endfor %}</div>{% endif %}
     {% if data.points %}
-      {% if chart_type in ('LINE', 'MULTI_LINE') %}
-      <div class="smart-line-chart" role="img" aria-label="{{ title }} line chart">
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-          {% set point_count = data.points|length %}
-          {% if point_count == 1 %}<circle class="series-dot series-1" cx="50" cy="{{ 100 - data.points[0].height }}" r="1.8"></circle>{% endif %}
-          {% for point in data.points %}
-            {% if not loop.first %}
-              {% set previous = data.points[loop.index0 - 1] %}
-              {% set x1 = ((loop.index0 - 1) * 100 / (point_count - 1)) %}
-              {% set x2 = (loop.index0 * 100 / (point_count - 1)) %}
-              <line class="series-line series-1" x1="{{ x1 }}" y1="{{ 100 - previous.height }}" x2="{{ x2 }}" y2="{{ 100 - point.height }}"></line>
-              {% if point.secondary is defined and previous.secondary is defined %}<line class="series-line series-2" x1="{{ x1 }}" y1="{{ 100 - previous.secondary_height }}" x2="{{ x2 }}" y2="{{ 100 - point.secondary_height }}"></line>{% endif %}
-              {% if point.tertiary is defined and previous.tertiary is defined %}<line class="series-line series-3" x1="{{ x1 }}" y1="{{ 100 - previous.tertiary_height }}" x2="{{ x2 }}" y2="{{ 100 - point.tertiary_height }}"></line>{% endif %}
-            {% endif %}
-          {% endfor %}
-        </svg>
-        <div class="smart-line-labels">{% for point in data.points %}<span title="{{ point.label }}: {{ '{:,.0f}'.format(point.primary) }}">{{ point.label }}</span>{% endfor %}</div>
+    <div class="smart-interactive-chart" data-analytics-chart>
+      <script type="application/json" data-analytics-data>{{ {
+        'title': title, 'type': chart_type, 'points': data.points,
+        'series': data.series_labels|default([]), 'series_keys': data.series_keys|default([]),
+        'series_colors': data.series_colors|default([]), 'unit': data.unit|default('')
+      }|tojson }}</script>
+      <div class="smart-chart-stage" data-chart-stage aria-label="{{ title }}">
+        <div class="smart-chart-loading" role="status">Loading analytics…</div>
       </div>
-      {% elif chart_type in ('HORIZONTAL_BAR', 'RANKING') %}
-      <div class="smart-ranking-chart" role="img" aria-label="{{ title }} ranking chart">
-        {% for point in data.points %}
-        <div class="smart-ranking-row" title="{{ point.label }}: {{ '{:,.0f}'.format(point.primary) }}">
-          <span class="smart-ranking-index">{{ loop.index }}</span>
-          <strong>{{ point.label }}</strong>
-          <div class="smart-ranking-track"><span style="width:{{ point.height }}%"></span></div>
-          <small>{{ '{:,.0f}'.format(point.primary) }}</small>
-        </div>
-        {% endfor %}
+      <div class="smart-chart-selection-bar">
+        <span data-chart-selection-status role="status" aria-live="polite">Select parameters below</span>
+        <div><button type="button" data-chart-select-all>All</button><span aria-hidden="true">/</span><button type="button" data-chart-select-none>None</button></div>
       </div>
-      {% elif chart_type in ('DONUT','PIE') %}
-      <div class="smart-donut-layout" role="img" aria-label="{{ title }} donut chart">
-        <svg class="smart-donut" viewBox="0 0 42 42" aria-hidden="true">
-          <circle class="smart-donut-track" cx="21" cy="21" r="15.9155" pathLength="100"></circle>
-          {% for point in data.points %}<circle class="smart-donut-segment series-stroke-{{ ((loop.index0 % 4) + 1) }}" cx="21" cy="21" r="15.9155" pathLength="100" stroke-dasharray="{{ point.donut_share }} {{ 100 - point.donut_share }}" stroke-dashoffset="-{{ point.donut_offset }}"></circle>{% endfor %}
-          <text x="21" y="20" text-anchor="middle">TOTAL</text><text class="smart-donut-total" x="21" y="24" text-anchor="middle">{{ '{:,.0f}'.format(data.donut_total|default(0)) }}</text>
-        </svg>
-        <div class="smart-donut-legend">{% for point in data.points %}<span><i class="series-{{ ((loop.index0 % 4) + 1) }}"></i><strong>{{ point.label }}</strong><small>{{ '{:,.0f}'.format(point.primary) }}</small></span>{% endfor %}</div>
-      </div>
-      {% else %}
-      <div class="smart-analytic-chart{% if chart_type in ('STACKED_BAR','PERCENT_STACKED_BAR') %} is-stacked{% endif %}" role="img" aria-label="{{ title }}">
-        {% for point in data.points %}
-        <div class="smart-analytic-column" title="{{ point.label }}">
-          <div class="smart-analytic-values">
-            {% if chart_type in ('STACKED_BAR','PERCENT_STACKED_BAR') %}
-              <span class="series-1" style="height:{{ point.primary_stack_height|default(0) }}%"></span>
-              {% if point.secondary is defined %}<span class="series-2" style="height:{{ point.secondary_stack_height|default(0) }}%"></span>{% endif %}
-              {% if point.tertiary is defined %}<span class="series-3" style="height:{{ point.tertiary_stack_height|default(0) }}%"></span>{% endif %}
-              {% if point.quaternary is defined %}<span class="series-4" style="height:{{ point.quaternary_stack_height|default(0) }}%"></span>{% endif %}
-            {% else %}
-              <span class="series-1" style="height:{{ point.height }}%"></span>
-              {% if point.secondary is defined %}<span class="series-2" style="height:{{ point.secondary_height|default(5) }}%"></span>{% endif %}
-              {% if point.tertiary is defined %}<span class="series-3" style="height:{{ point.tertiary_height|default(5) }}%"></span>{% endif %}
-              {% if point.quaternary is defined %}<span class="series-4" style="height:{{ point.quaternary_height|default(5) }}%"></span>{% endif %}
-            {% endif %}
-          </div>
-          <strong>{{ point.label }}</strong><small>{{ '{:,.0f}'.format(point.primary) }}</small>
-        </div>
-        {% endfor %}
-      </div>
-      {% endif %}
+      <div class="smart-chart-controls" data-chart-controls role="group" aria-label="Visible parameters for {{ title }}"></div>
+      <noscript><p>Enable JavaScript for interactive charts. Excel and View Details remain available.</p></noscript>
+    </div>
     {% else %}<div class="smart-empty-state"><span class="smart-empty-icon">{{ nav_icon(definition.icon) }}</span><strong>No data in this scope</strong><small>{{ data.empty_state or 'No authorized ERP activity exists for the selected period and filters.' }}</small></div>{% endif %}
   {% elif data.kind == 'error' %}
-    <header class="smart-widget-head"><div><p class="eyebrow">WIDGET</p><h3>{{ title }}</h3></div></header>
+    <header class="smart-widget-head"><div><p class="eyebrow">WIDGET</p><h3>{{ title }}</h3></div>{% if definition.chart_types %}<button type="button" class="smart-refresh-button" data-widget-configure aria-label="Configure {{ title }}">Configure</button>{% endif %}</header>
     <div class="smart-empty-state"><span class="smart-empty-icon">{{ nav_icon('warning') }}</span><strong>Unable to load widget</strong><small>{{ data.message }}</small></div>
   {% else %}
-    <header class="smart-widget-head"><div><p class="eyebrow">WIDGET</p><h3>{{ title }}</h3></div></header>
+    <header class="smart-widget-head"><div><p class="eyebrow">WIDGET</p><h3>{{ title }}</h3></div>{% if definition.chart_types %}<button type="button" class="smart-refresh-button" data-widget-configure aria-label="Configure {{ title }}">Configure</button>{% endif %}</header>
     <div class="smart-empty-state"><strong>No data</strong><small>{{ data.message or 'No canonical data is available.' }}</small></div>
   {% endif %}
 </article>

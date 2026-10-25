@@ -1,12 +1,13 @@
 {% extends 'layouts/base.html' %}
 {% block title %}{{ module.name }} · {{ app_name }}{% endblock %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static', filename='css/module_hub_motion.css') }}">{% endblock %}
 {% block page_heading %}{{ module.name }}{% endblock %}
 {% block content %}
-<section class="apex-nav-workspace" aria-labelledby="apexModuleHubHeading">
+<section class="apex-nav-workspace apex-hub-motion" aria-labelledby="apexModuleHubHeading">
   <header class="apex-nav-heading"><p class="eyebrow">APEX GEN2 · MODULE HUB</p><h2 id="apexModuleHubHeading">{{ module.name }}</h2><p>{{ module.description }} · Choose what you want to work with.</p></header>
   <div class="apex-nav-cards">
     {% for link in module.links %}
-    <a class="apex-nav-card" href="{{ url_for(link.endpoint) }}{% if link.fragment %}#{{ link.fragment }}{% endif %}" aria-label="Open {{ link.label }}">
+    <a class="apex-nav-card" style="--hub-index:{{ [loop.index0, 8]|min }}" href="{{ url_for(link.endpoint) }}{% if link.fragment %}#{{ link.fragment }}{% endif %}" aria-label="Open {{ link.label }}">
       <span class="apex-nav-card-icon">{{ nav_icon(link.icon) }}</span>
       <span class="apex-nav-card-copy"><strong>{{ link.label }}</strong><small>{{ link.description }}</small></span>
       <span class="apex-nav-card-arrow" aria-hidden="true">→</span>

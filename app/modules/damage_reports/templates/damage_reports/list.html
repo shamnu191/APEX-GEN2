@@ -20,8 +20,8 @@
     <a class="btn btn-ghost" href="{{ url_for('damage_reports.list_reports') }}">Clear</a>
   </form>
   <div class="table-wrap commercial-table-wrap damage-report-table-wrap">
-    <table class="erp-table damage-report-table commercial-table">
-      <thead><tr><th>Damage ID</th><th>PO / Direct Receipt</th><th>Item</th><th class="quantity-head">Damage Qty</th><th>Reported Date</th><th class="action-head">Action</th></tr></thead>
+    <table data-layout-key="damage_reports.list.damagereportspanel" class="erp-table damage-report-table commercial-table">
+      <thead><tr><th data-layout-column="damage_id">Damage ID</th><th data-layout-column="po_direct_receipt">PO / Direct Receipt</th><th data-layout-column="item">Item</th><th data-layout-column="damage_qty" class="quantity-head">Damage Qty</th><th data-layout-column="reported_date">Reported Date</th><th data-layout-column="action" class="action-head">Action</th></tr></thead>
       <tbody>
       {% for row in report_page.items %}
         <tr>

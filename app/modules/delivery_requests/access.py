@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.modules.operations.sales_scope import scope_for_user
+from app.modules.operations.sales_assignment_policy import scope_allows_operations_line
 
 
 def order_request_owner_ids(user) -> tuple[int, ...]:
@@ -48,15 +49,8 @@ def visible_operations_request_lines(user, delivery_request, *, scope=None) -> t
         operations_line = getattr(request_line, "operations_entry", None)
         if operations_line is None:
             continue
-        if scope.restricted:
-            if scope.sales_role == "SALESMAN":
-                if int(operations_line.salesman_user_id or 0) != int(scope.user_id or 0):
-                    continue
-            elif operations_line.salesman_user_id is not None:
-                if int(operations_line.salesman_user_id) not in set(scope.direct_report_ids):
-                    continue
-            elif int(operations_line.supervisor_user_id or 0) != int(scope.user_id or 0):
-                continue
+        if not scope_allows_operations_line(scope, operations_line):
+            continue
         rows.append(request_line)
     return tuple(rows)
 

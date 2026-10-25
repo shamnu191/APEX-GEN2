@@ -14,10 +14,15 @@ class PermissionDefinition:
 
 # Stable internal keys. Display labels may change without changing persisted access.
 PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
+    PermissionDefinition("admin_table_layouts", "Global Table Layout — Admin only", "ADMIN", "Display widths and alignment only; backend also requires an active Admin."),
     PermissionDefinition("admin_audit", "Admin Dashboard / Audit", "ADMIN"),
     PermissionDefinition("admin_stock_activity", "Stock Activity", "ADMIN"),
     PermissionDefinition("items", "Item Master", "MASTER DATA"),
     PermissionDefinition("suppliers", "Supplier Master", "MASTER DATA"),
+    PermissionDefinition("po_types", "PO Type — View", "MASTER DATA"),
+    PermissionDefinition("po_types_create", "PO Type — Create", "MASTER DATA"),
+    PermissionDefinition("po_types_edit", "PO Type — Edit Name / Color", "MASTER DATA"),
+    PermissionDefinition("po_types_status", "PO Type — Activate / Deactivate", "MASTER DATA"),
     PermissionDefinition("item_types", "Item Type Master", "MASTER DATA"),
     PermissionDefinition("hospital_list", "Hospital List", "MASTER DATA"),
     PermissionDefinition("hospital_codes", "Hospital Codes", "MASTER DATA"),
@@ -28,6 +33,11 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("inventory", "Inventory", "WAREHOUSE"),
     PermissionDefinition("direct_stock_entry", "Direct Stock Entry", "WAREHOUSE"),
     PermissionDefinition("pending_allocation", "Pending Allocation", "WAREHOUSE"),
+    PermissionDefinition("warehouse_stock_holdings", "Holded Stock by Warehouse", "WAREHOUSE"),
+    PermissionDefinition("warehouse_holding_create", "Warehouse Holding — Create", "WAREHOUSE"),
+    PermissionDefinition("warehouse_holding_release", "Warehouse Holding — Release", "WAREHOUSE"),
+    PermissionDefinition("warehouse_holding_cancel", "Warehouse Holding — Cancel", "WAREHOUSE"),
+    PermissionDefinition("warehouse_holding_transfer", "Warehouse Holding — Transfer Out", "WAREHOUSE"),
     PermissionDefinition("warehouse_receipt", "Warehouse Receipt", "WAREHOUSE"),
     PermissionDefinition("warehouse_delivery_requests", "Delivery Requests", "WAREHOUSE"),
     PermissionDefinition("damage_reports", "Damage Reports", "WAREHOUSE"),
@@ -64,6 +74,7 @@ PERMISSION_GROUPS: tuple[tuple[str, tuple[PermissionDefinition, ...]], ...] = tu
 # Legacy module names remain compatibility aliases for existing decorators. The
 # endpoint policy below is authoritative for page/action granularity.
 LEGACY_PERMISSION_ALIASES: dict[str, tuple[str, ...]] = {
+    "po_types": ("po_types", "po_types_create", "po_types_edit", "po_types_status"),
     "inventory": ("inventory", "direct_stock_entry", "pending_allocation"),
     "procurement": (
         "procurement_my_orders", "procurement_create_po", "procurement_pending_orders",
@@ -97,7 +108,7 @@ def _policy(endpoint: str, *, view: Iterable[str] = (), get_edit: Iterable[str] 
 
 
 _ENDPOINT_POLICIES["home.dashboard"] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),)}
-for ep in ("home.save_layout", "home.reset_layout", "home.widget_preview"):
+for ep in ("home.save_layout", "home.reset_layout", "home.widget_preview", "home.widget_configure"):
     _ENDPOINT_POLICIES[ep] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
 for ep in ("home.item_lookup",):
     _ENDPOINT_POLICIES[ep] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),)}
@@ -214,6 +225,15 @@ _policy("delivery_requests.send_offer", edit=("warehouse_delivery_requests",))
 _policy("delivery_requests.respond_offer", edit=("operations_delivery_request",))
 _policy("delivery_requests.cancel_requester_delivery_request", edit=("operations_delivery_request",))
 
+# Warehouse Holding is isolated from receiving and physical placement permissions.
+for ep in ("warehouse_stock_holdings.list_holdings", "warehouse_stock_holdings.details", "warehouse_stock_holdings.history", "warehouse_stock_holdings.export_holdings"):
+    _policy(ep, view=("warehouse_stock_holdings",))
+for ep in ("warehouse_stock_holdings.new_holding", "warehouse_stock_holdings.lookup"):
+    _policy(ep, get_edit=("warehouse_holding_create",), edit=("warehouse_holding_create",))
+_policy("warehouse_stock_holdings.release", edit=("warehouse_holding_release",))
+_policy("warehouse_stock_holdings.cancel", edit=("warehouse_holding_cancel",))
+_policy("warehouse_stock_holdings.transfer", edit=("warehouse_holding_transfer",))
+
 # Warehouse receipt/reporting.
 for ep in ("warehouse_receipts.list_receipts", "warehouse_receipts.receipt_details", "warehouse_receipts.export_receipts"):
     _policy(ep, view=("warehouse_receipt",))
@@ -238,11 +258,11 @@ _policy("transfer_out.authorize_transfer_return", edit=("transfer_return",))
 _policy("transfer_out.return_transfer", get_edit=("transfer_return",), edit=("transfer_return",))
 
 # 3D Warehouse.
-for ep in ("warehouse_map.warehouse_map", "warehouse_map.location_report", "warehouse_map.layout_api", "warehouse_map.stock_search_api", "warehouse_map.location_stock_api"):
+for ep in ("warehouse_map.warehouse_map", "warehouse_map.location_report", "warehouse_map.layout_api", "warehouse_map.stock_search_api", "warehouse_map.location_stock_api", "warehouse_map.area_details_api", "warehouse_map.area_summary_api"):
     _policy(ep, view=("warehouse_3d",))
 for ep in ("warehouse_map.layout_designer", "warehouse_map.designer_state_api", "warehouse_map.map_setup"):
     _policy(ep, get_edit=("warehouse_3d",))
-for ep in ("warehouse_map.designer_save_draft_api", "warehouse_map.designer_publish_api", "warehouse_map.designer_discard_api", "warehouse_map.designer_rollback_api"):
+for ep in ("warehouse_map.designer_save_draft_api", "warehouse_map.designer_publish_api", "warehouse_map.designer_discard_api", "warehouse_map.designer_rollback_api", "warehouse_map.designer_aisle_gaps_api"):
     _policy(ep, edit=("warehouse_3d",))
 _policy("warehouse_map.relocate_stock_api", edit=("inventory",))
 _policy("warehouse_map.relocation_destinations_api", get_edit=("inventory",))
@@ -321,7 +341,7 @@ for ep in (
 _policy("operations.booking_download_template", get_edit=("operations_booked_qty",))
 
 # Invoices. List/details/export require View; creation, lookups and bulk workflows require Edit.
-for ep in ("invoices.list_invoices", "invoices.invoice_details", "invoices.invoice_quick_view", "invoices.export_invoices"):
+for ep in ("invoices.list_invoices", "invoices.full_view", "invoices.invoice_details", "invoices.invoice_quick_view", "invoices.export_invoices"):
     _policy(ep, view=("invoices",))
 for ep in (
     "invoices.add_invoice", "invoices.bulk_entry", "invoices.check_number", "invoices.lookup_orders",
@@ -353,6 +373,7 @@ def default_landing_candidates() -> tuple[tuple[str, str], ...]:
         ("items", "items.list_items"),
         ("suppliers", "suppliers.list_suppliers"),
         ("item_types", "item_types.list_item_types"),
+        ("po_types", "po_types.list_types"),
         ("hospital_list", "hospitals.list_hospitals"),
         ("hospital_codes", "hospital_codes.list_codes"),
         ("warehouses", "warehouses.list_warehouses"),
@@ -361,6 +382,7 @@ def default_landing_candidates() -> tuple[tuple[str, str], ...]:
         ("direct_stock_entry", "inventory.add_receipt"),
         ("pending_allocation", "inventory.pending_allocation"),
         ("warehouse_receipt", "warehouse_receipts.list_receipts"),
+        ("warehouse_stock_holdings", "warehouse_stock_holdings.list_holdings"),
         ("warehouse_delivery_requests", "delivery_requests.list_requests"),
         ("damage_reports", "damage_reports.list_reports"),
         ("shortage_reports", "shortage_reports.list_reports"),
@@ -380,3 +402,16 @@ def default_landing_candidates() -> tuple[tuple[str, str], ...]:
         ("invoices", "invoices.list_invoices"),
         ("tasks_team", "tasks.list_tasks"),
     )
+
+# User-managed PO Type actions; no blanket grant to ordinary users.
+for ep in ("po_types.list_types", "po_types.details"):
+    _policy(ep, view=("po_types", "po_types_create", "po_types_edit", "po_types_status"))
+_policy("po_types.create_type", edit=("po_types_create",))
+_policy("po_types.update_type", edit=("po_types_edit", "po_types_status"))
+
+# Display customization has an explicit capability and an additional Admin guard.
+_policy("table_layouts.manager", get_edit=("admin_table_layouts",))
+_policy("table_layouts.update", edit=("admin_table_layouts",))
+_ENDPOINT_POLICIES["table_layouts.configuration"]={"GET":((AUTHENTICATED_SELF_SERVICE,"view"),)}
+_policy("invoices.excel_errors",edit=("invoices",))
+_policy("operations.upload_errors",edit=("operations_order_tracking",))

@@ -4,6 +4,7 @@ from markupsafe import Markup, escape
 
 # Small first-party SVG set: one stroke language, currentColor, no runtime dependency.
 _PATHS = {
+    "search": '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/>',
     "analytics": '<path d="M4 20V12M10 20V8M16 20V14M22 20V4"/><path d="M2 22h20"/>',
     "settings": '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/>',
     "home": '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10.5V20h13v-9.5"/><path d="M9 20v-6h6v6"/>',
@@ -11,7 +12,7 @@ _PATHS = {
     "bell": '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>',
     "users": '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
     "audit": '<path d="M12 8v5l3 2"/><circle cx="12" cy="12" r="9"/><path d="M3 12H1m22 0h-2"/>',
-    "package": '<path d="m3 7 9 5 9-5-9-5-9 5Z"/><path d="m3 7 9 5v10M21 7l-9 5v10M7.5 4.5l9 5"/>',
+    "package": '<path d="m12 2 9 5v10l-9 5-9-5V7l9-5Z"/><path d="m3 7 9 5 9-5M12 12v10M7.5 4.5l9 5v4"/>',
     "building": '<path d="M4 21V3h12v18M16 9h4v12M8 7h4M8 11h4M8 15h4M8 19h4"/>',
     "tag": '<path d="M20 13 11 22l-9-9V4h9l9 9Z"/><circle cx="7" cy="9" r="1"/>',
     "warehouse": '<path d="m3 10 9-6 9 6v11H3V10Z"/><path d="M7 21v-7h10v7M7 10h10"/>',
@@ -26,7 +27,7 @@ _PATHS = {
     "shortage": '<path d="M4 5h16v14H4zM8 9h8M8 13h5"/><path d="M17 14v5m-2-2 2 2 2-2"/>',
     "transfer-out": '<path d="M4 5h9v14H4zM10 12h11m0 0-4-4m4 4-4 4"/>',
     "return": '<path d="M20 6h-9a7 7 0 0 0-7 7v5M4 18l-3-3m3 3 3-3"/><path d="M14 10h6v9h-8v-4"/>',
-    "cube": '<path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 7 9 5v10M21 7l-9 5v10"/>',
+    "cube": '<path d="m12 2 9 5v10l-9 5-9-5V7l9-5Z"/><path d="m3 7 9 5 9-5M12 12v10"/>',
     "expand": '<path d="M8 3H3v5M16 3h5v5M3 16v5h5M21 16v5h-5"/><path d="M3 8l5-5M21 8l-5-5M3 16l5 5M21 16l-5 5"/>',
     "procurement": '<path d="M3 4h2l2 11h10l2-7H7M9 20h.01M17 20h.01"/><path d="M10 6h6M13 3v6"/>',
     "order-request": '<path d="M6 3h12v18H6zM9 7h6M9 11h6M9 15h3"/>',

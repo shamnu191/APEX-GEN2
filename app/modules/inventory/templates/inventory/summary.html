@@ -40,9 +40,9 @@
   <p class="inventory-summary-booked-note">Booked Qty and On Hold Qty require Operations Order Tracking view permission. A dash means restricted data, not zero.</p>
   {% endif %}
   <div class="table-wrap inventory-summary-table-wrap">
-    <table class="erp-table commercial-table erp-sticky-action-table inventory-summary-table">
+    <table data-layout-key="inventory.summary" class="erp-table commercial-table erp-sticky-action-table inventory-summary-table">
       <colgroup><col class="col-item-code"><col class="col-nupco"><col class="col-item-name"><col class="col-supplier"><col class="col-item-type"><col class="col-qty"><col class="col-qty"><col class="col-qty"><col class="col-qty"><col class="col-action"></colgroup>
-      <thead><tr><th>Item Code</th><th>NUPCO</th><th>Item Name</th><th>Supplier</th><th>Item Type</th><th class="quantity-cell">On Hand Qty</th><th class="quantity-cell">Booked Qty</th><th class="quantity-cell">On Hold Qty</th><th class="quantity-cell">Available Qty</th><th class="action-head">Action</th></tr></thead>
+      <thead><tr><th data-layout-column="item_code">Item Code</th><th data-layout-column="nupco">NUPCO</th><th data-layout-column="item_name">Item Name</th><th data-layout-column="supplier">Supplier</th><th data-layout-column="item_type">Item Type</th><th data-layout-column="on_hand_qty" class="quantity-cell">On Hand Qty</th><th data-layout-column="booked_qty" class="quantity-cell">Booked Qty</th><th data-layout-column="on_hold_qty" class="quantity-cell">On Hold Qty</th><th data-layout-column="available_qty" class="quantity-cell">Available Qty</th><th data-layout-column="action" class="action-head">Action</th></tr></thead>
       <tbody>
       {% for row in summary_page.items %}
         <tr class="inventory-summary-row" data-summary-item="{{ row.item_id }}">

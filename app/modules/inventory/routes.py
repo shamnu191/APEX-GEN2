@@ -21,7 +21,7 @@ from app.core.security import module_permissions, permission_required, verify_cu
 from app.core.timezone import business_date_bounds, format_business_date, format_business_datetime
 from app.extensions import db
 from app.modules.inventory.balances import inventory_location_balance_subquery, load_current_inventory_snapshot
-from app.modules.inventory.procurement_cycle import CYCLE_COLUMNS, CYCLE_SORT_KEYS, COLUMN_BY_KEY, parse_cycle_columns
+from app.modules.inventory.procurement_cycle import CYCLE_COLUMNS, CYCLE_SORT_KEYS, COLUMN_BY_KEY, parse_cycle_columns, CYCLE_SCOPE_NOTE
 from app.modules.inventory.forms import DirectAllocationForm, DirectReceiptForm, InventoryReceiptForm, InventoryUploadForm
 from app.modules.inventory.models import INBOUND_SOURCE_DIRECT, INBOUND_SOURCE_PURCHASE, InboundReceiptBatch, InboundReceiptLine, InventoryReceipt, InventoryStockRemoval, StockActivity, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_CLEAR, STOCK_ISSUE_RESOLVED
 from app.modules.inventory.movements import movement_row, movement_statement
@@ -57,7 +57,8 @@ from app.modules.inventory.services import (
 from app.modules.items.models import Item
 from app.modules.item_types.models import ItemType
 from app.modules.suppliers.models import Supplier
-from app.modules.locations.models import Location, LOCATION_KIND_PHYSICAL
+from app.modules.locations.models import Location, LOCATION_KIND_PHYSICAL, LOCATION_KIND_AISLE
+from app.modules.locations.selection import destination_location_clause, search_tokens, normalized_location_key
 from app.modules.locations.display import format_location_display, location_display_name
 from app.modules.warehouses.models import Warehouse
 from app.modules.warehouses.services import active_warehouses
@@ -117,13 +118,13 @@ def _load_preview(token: str) -> list[dict]:
         raise InventoryValidationError("This import preview could not be read. Upload the Excel file again.") from None
 
 
-def _combined_location_label(main_location, rack, level=None, *, location_kind=None, separator: str = " - ") -> str:
-    label = format_location_display(main_location, rack, level, location_kind=location_kind)
+def _combined_location_label(main_location, rack, level=None, *, location_kind=None, aisle_name=None, separator: str = " - ") -> str:
+    label = format_location_display(main_location, rack, level, location_kind=location_kind, aisle_name=aisle_name)
     return label if separator == " - " else separator.join(part.strip() for part in label.split(" - ") if part.strip())
 
 def _storage_summary(current_locations: list[dict]) -> tuple[str, str]:
     labels = [
-        f"{_combined_location_label(row.get('warehouse_code') or row['main_location'], row['rack'], row.get('level'), location_kind=row.get('location_kind'))} · On Hand {int(row['remaining_qty']):,} · Booked {int(row.get('booking_allocated_qty') or 0):,} · On Hold {int(row.get('on_hold_qty') or 0):,} · Available {int(row.get('available_qty') or 0):,}"
+        f"{_combined_location_label(row.get('warehouse_code') or row['main_location'], row['rack'], row.get('level'), location_kind=row.get('location_kind'), aisle_name=row.get('aisle_name'))} · On Hand {int(row['remaining_qty']):,} · Booked {int(row.get('booking_allocated_qty') or 0):,} · On Hold {int(row.get('on_hold_qty') or 0):,} · Available {int(row.get('available_qty') or 0):,}"
         for row in current_locations
         if int(row.get("remaining_qty") or 0) > 0
     ]
@@ -131,7 +132,7 @@ def _storage_summary(current_locations: list[dict]) -> tuple[str, str]:
         return "No current stock", ""
     if len(labels) == 1:
         first = current_locations[0]
-        short = _combined_location_label(first.get('warehouse_code') or first['main_location'], first['rack'], first.get('level'), location_kind=first.get('location_kind'))
+        short = _combined_location_label(first.get('warehouse_code') or first['main_location'], first['rack'], first.get('level'), location_kind=first.get('location_kind'), aisle_name=first.get('aisle_name'))
         return short, labels[0]
     return f"{len(labels)} Locations", "\n".join(labels)
 
@@ -146,6 +147,7 @@ def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dic
     remaining_qty = int(snapshot.get("remaining_qty", 0 if receipt.stock_removed else receipt.received_qty or 0))
     booking_allocated_qty = int(snapshot.get("booking_allocated_qty", 0))
     on_hold_qty = int(snapshot.get("on_hold_qty", 0))
+    warehouse_held_qty = int(snapshot.get("warehouse_held_qty", 0))
     allocated_qty = int(snapshot.get("allocated_qty", 0))
     available_qty = int(snapshot.get("available_qty", remaining_qty))
     return {
@@ -161,6 +163,7 @@ def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dic
         "remaining_qty": remaining_qty,
         "booking_allocated_qty": booking_allocated_qty,
         "on_hold_qty": on_hold_qty,
+        "warehouse_held_qty": warehouse_held_qty,
         "allocated_qty": allocated_qty,
         "available_qty": available_qty,
         "mfg_date": receipt.mfg_date.isoformat(),
@@ -176,13 +179,16 @@ def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dic
                 "main_location": row["main_location"],
                 "rack": row["rack"],
                 "level": row.get("level"),
-                "location_label": _combined_location_label(row.get("warehouse_code") or row["main_location"], row["rack"], row.get("level")),
+                "location_kind": row.get("location_kind"),
+                "aisle_name": row.get("aisle_name"),
+                "location_label": _combined_location_label(row.get("warehouse_code") or row["main_location"], row["rack"], row.get("level"), location_kind=row.get("location_kind"), aisle_name=row.get("aisle_name")),
                 # In Inventory View, quantity is the CURRENT physical rack balance.
                 # Original allocated quantity remains preserved in PostgreSQL/history.
                 "quantity": str(int(row["remaining_qty"])),
                 "received_location_quantity": str(int(row["received_location_qty"])),
                 "booking_allocated_quantity": str(int(row.get("booking_allocated_qty") or 0)),
                 "on_hold_quantity": str(int(row.get("on_hold_qty") or 0)),
+                "warehouse_held_quantity": str(int(row.get("warehouse_held_qty") or 0)),
                 "allocated_quantity": str(int(row.get("allocated_qty") or 0)),
                 "available_quantity": str(int(row.get("available_qty") or 0)),
                 "can_relocate": bool(
@@ -227,7 +233,7 @@ def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dic
         "allocated_breakdown_url": f"/inventory/{receipt.id}/allocated-breakdown" if booking_allocated_qty > 0 else None,
         "on_hold_breakdown_url": f"/inventory/{receipt.id}/on-hold-breakdown" if on_hold_qty > 0 else None,
         "sfda_clear_url": f"/inventory/{receipt.id}/sfda/clear" if can_edit and not receipt.stock_removed and receipt.sfda_status == SFDA_PENDING else None,
-        "stock_status": "Stock Removed" if receipt.stock_removed else ("FLAGGED / ISSUE" if receipt.stock_issue_status == STOCK_ISSUE_ACTIVE else ("SFDA Pending" if receipt.sfda_status == SFDA_PENDING else ("No Free Stock" if remaining_qty > 0 and available_qty == 0 else ("Partially Reserved" if allocated_qty > 0 else "Available")))),
+        "stock_status": "Stock Removed" if receipt.stock_removed else ("FLAGGED / ISSUE" if receipt.stock_issue_status == STOCK_ISSUE_ACTIVE else ("SFDA Pending" if receipt.sfda_status == SFDA_PENDING else ("No Free Stock" if remaining_qty > 0 and available_qty == 0 else ("Partially Reserved" if allocated_qty > 0 or int(snapshot.get("warehouse_held_qty") or 0) > 0 else "Available")))),
         "stock_removed": bool(receipt.stock_removed),
         "removal": (
             {
@@ -246,7 +252,7 @@ def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dic
             "Editing is unavailable because this Inventory receipt has been removed."
             if can_edit and receipt.stock_removed else None
         ),
-        "can_remove": bool(can_edit and not receipt.stock_removed and remaining_qty > 0 and allocated_qty == 0),
+        "can_remove": bool(can_edit and not receipt.stock_removed and remaining_qty > 0 and allocated_qty == 0 and int(snapshot.get("warehouse_held_qty") or 0) == 0),
     }
 
 
@@ -364,7 +370,7 @@ def _allocation_rows_for_render(payload: list[dict]) -> list[dict]:
         location = locations.get(location_id)
         result.append({
             "location_id": location_id or "",
-            "location_label": _combined_location_label(location.main_location, location.rack, location.level) if location else "",
+            "location_label": _combined_location_label(location.main_location, location.rack, location.level, location_kind=location.location_kind, aisle_name=location.aisle_name) if location else "",
             "quantity": row.get("quantity") or "",
         })
     return result
@@ -411,6 +417,7 @@ def list_inventory():
             receipt.current_remaining_qty = sum(int(row.get("remaining_qty") or 0) for row in visible_locations)
             receipt.current_booking_allocated_qty = sum(int(row.get("booking_allocated_qty") or 0) for row in visible_locations)
             receipt.current_on_hold_qty = sum(int(row.get("on_hold_qty") or 0) for row in visible_locations)
+            receipt.current_warehouse_held_qty = sum(int(row.get("warehouse_held_qty") or 0) for row in visible_locations)
             receipt.current_allocated_qty = sum(int(row.get("allocated_qty") or 0) for row in visible_locations)
             receipt.current_available_qty = sum(int(row.get("available_qty") or 0) for row in visible_locations)
         else:
@@ -419,6 +426,7 @@ def list_inventory():
             receipt.current_remaining_qty = int(snapshot.get("remaining_qty") or 0)
             receipt.current_booking_allocated_qty = int(snapshot.get("booking_allocated_qty") or 0)
             receipt.current_on_hold_qty = int(snapshot.get("on_hold_qty") or 0)
+            receipt.current_warehouse_held_qty = int(snapshot.get("warehouse_held_qty") or 0)
             receipt.current_allocated_qty = int(snapshot.get("allocated_qty") or 0)
             receipt.current_available_qty = int(snapshot.get("available_qty") or 0)
         receipt.current_locations = visible_locations
@@ -647,7 +655,7 @@ def inventory_summary_details(item_id: int):
             "mfg_date": row.mfg_date.isoformat() if row.mfg_date else "",
             "exp_date": row.exp_date.isoformat() if row.exp_date else "",
             "warehouse": row.warehouse_code or "",
-            "location": format_location_display(row.warehouse_code or row.main_location, row.rack, row.level, location_kind=row.location_kind),
+            "location": format_location_display(row.warehouse_code or row.main_location, row.rack, row.level, location_kind=row.location_kind, aisle_name=row.aisle_name),
         })
     # On-demand authoritative item totals, never copied from stale/blank
     # button data attributes. Both values reuse the main summary's canonical,
@@ -695,14 +703,21 @@ def inventory_summary_details(item_id: int):
 
 
 
-def _item_analysis_filter_values() -> dict:
-    item_status = str(request.args.get("item_status") or "").strip().upper()
-    stock_status = str(request.args.get("stock_status") or "").strip().upper()
-    requirement_status = str(request.args.get("requirement_status") or "").strip().upper()
-    sort_key = str(request.args.get("sort") or "ITEM_NAME").strip().upper()
+def _item_analysis_filter_values(args=None) -> dict:
+    args = request.args if args is None else args
+
+    def optional_id(key):
+        try:
+            return int(args.get(key))
+        except (TypeError, ValueError):
+            return None
+    item_status = str(args.get("item_status") or "").strip().upper()
+    stock_status = str(args.get("stock_status") or "").strip().upper()
+    requirement_status = str(args.get("requirement_status") or "").strip().upper()
+    sort_key = str(args.get("sort") or "ITEM_NAME").strip().upper()
     if sort_key in {"PRODUCT_READY", "READY_FOR_DISPATCH"}:
         sort_key = "ITEM_NAME"  # Retired saved Item Analysis sort keys.
-    direction = str(request.args.get("direction") or "ASC").strip().upper()
+    direction = str(args.get("direction") or "ASC").strip().upper()
     if item_status not in ITEM_STATUS_KEYS:
         raise InventoryValidationError("Item Status filter is invalid.")
     if stock_status not in STOCK_STATUS_KEYS:
@@ -714,15 +729,15 @@ def _item_analysis_filter_values() -> dict:
     if direction not in SORT_DIRECTIONS:
         raise InventoryValidationError("Item Analysis sort direction is invalid.")
     try:
-        lifecycle_columns = parse_cycle_columns(request.args.get("cycle") or "")
+        lifecycle_columns = parse_cycle_columns(args.get("cycle") or "")
     except ValueError as exc:
         raise InventoryValidationError(str(exc)) from None
     return {
         "lifecycle_columns": lifecycle_columns,
-        "search": str(request.args.get("q") or "").strip(),
-        "warehouse_id": request.args.get("warehouse_id", type=int),
-        "supplier_id": request.args.get("supplier_id", type=int),
-        "item_type_id": request.args.get("item_type_id", type=int),
+        "search": str(args.get("q") or "").strip(),
+        "warehouse_id": optional_id("warehouse_id"),
+        "supplier_id": optional_id("supplier_id"),
+        "item_type_id": optional_id("item_type_id"),
         "item_status": item_status,
         "stock_status": stock_status,
         "requirement_status": requirement_status,
@@ -788,11 +803,12 @@ def item_analysis():
         "inventory/item_analysis.html",
         analysis_page=analysis_page, summary=summary, filters=filters, operations_metrics_visible=operations_metrics_visible,
         procurement_metrics_visible=procurement_metrics_visible,
-        cycle_column_options=CYCLE_COLUMNS, cycle_column_lookup=COLUMN_BY_KEY,
+        cycle_column_options=CYCLE_COLUMNS, cycle_column_lookup=COLUMN_BY_KEY, cycle_scope_note=CYCLE_SCOPE_NOTE,
         warehouses=active_warehouses(),
         suppliers=list(db.session.execute(select(Supplier).order_by(Supplier.name.asc(), Supplier.id.asc())).scalars()),
         item_types=list(db.session.execute(select(ItemType).order_by(ItemType.name.asc(), ItemType.id.asc())).scalars()),
-        export_url=url_for("inventory.export_item_analysis", **{k: v for k, v in request.args.items() if k != "page"}),
+        export_url=url_for("inventory.export_item_analysis", export_scope="filtered", **{k: v for k, v in request.args.items() if k not in {"page", "export_scope"}}),
+        full_export_url=url_for("inventory.export_item_analysis", export_scope="full", sort=filters["sort"], direction=filters["direction"]),
     )
 
 
@@ -814,7 +830,7 @@ def item_analysis_details(item_id: int):
             "mfg_date": row.mfg_date.isoformat() if row.mfg_date else "",
             "exp_date": row.exp_date.isoformat() if row.exp_date else "",
             "warehouse": row.warehouse_code or "",
-            "location": format_location_display(row.warehouse_code or row.main_location, row.rack, row.level, location_kind=row.location_kind),
+            "location": format_location_display(row.warehouse_code or row.main_location, row.rack, row.level, location_kind=row.location_kind, aisle_name=row.aisle_name),
             "on_hand_qty": int(row.on_hand_qty or 0),
             "available_qty": int(row.available_qty or 0),
             "booked_qty": int(row.booked_qty or 0),
@@ -829,13 +845,15 @@ def item_analysis_details(item_id: int):
 @login_required
 @inventory_view_required
 def export_item_analysis():
+    from app.modules.inventory.item_analysis_export import export_arguments, applied_item_filters
+    procurement_metrics_visible = module_permissions(current_user, "procurement_purchase_orders").view
     try:
-        filters = _item_analysis_filter_values()
-    except InventoryValidationError as exc:
+        export_scope, export_args = export_arguments(request.args, procurement_visible=procurement_metrics_visible)
+        filters = _item_analysis_filter_values(export_args)
+    except (InventoryValidationError, ValueError) as exc:
         flash(str(exc), "error")
         return redirect(url_for("inventory.item_analysis"))
     operations_metrics_visible = module_permissions(current_user, "operations_order_tracking").view
-    procurement_metrics_visible = module_permissions(current_user, "procurement_purchase_orders").view
     if not procurement_metrics_visible:
         filters["lifecycle_columns"] = ()
     if filters.get("sort") in CYCLE_SORT_KEYS and (not procurement_metrics_visible or filters["sort"] not in filters["lifecycle_columns"]):
@@ -850,60 +868,74 @@ def export_item_analysis():
                                    lifecycle_columns=filters["lifecycle_columns"])
     filtered = stmt.order_by(None).subquery("item_analysis_export_items")
     def analysis_rows():
-        main_rows = db.session.execute(
-            select(filtered).order_by(filtered.c.item_name.asc(), filtered.c.item_id.asc())
-            .execution_options(stream_results=True, max_row_buffer=1000)
+        main_rows = report_connection.execute(
+            stmt.execution_options(stream_results=True, max_row_buffer=1000)
         ).yield_per(1000)
         for row in main_rows:
             coverage = "No Current Requirement" if row.coverage_pct is None else round(float(row.coverage_pct), 1)
             yield (
                 row.item_code, row.nupco_code, row.item_name, row.supplier_name or "", row.item_type_name or "",
                 "Active" if row.is_active else "Inactive", int(row.inventory_qty or 0),
-                int(row.booked_qty or 0) if operations_metrics_visible else "",
-                int(row.on_hold_qty or 0) if operations_metrics_visible else "",
+                *((int(row.booked_qty or 0), int(row.on_hold_qty or 0)) if operations_metrics_visible else ()),
                 int(row.available_qty or 0),
-                int(row.remaining_requirement or 0) if operations_metrics_visible else "",
-                int(row.shortfall or 0) if operations_metrics_visible else "",
-                int(row.surplus or 0) if operations_metrics_visible else "",
-                coverage if operations_metrics_visible else "",
+                *((int(row.remaining_requirement or 0), int(row.shortfall or 0), int(row.surplus or 0), coverage)
+                  if operations_metrics_visible else ()) ,
                 *(int(getattr(row, COLUMN_BY_KEY[key][1]) or 0) for key in filters["lifecycle_columns"]),
             )
 
     def detail_rows():
-        detail_result = db.session.execute(
+        detail_result = report_connection.execute(
             item_analysis_detail_for_items_statement(filtered, warehouse_id=filters.get("warehouse_id"))
             .execution_options(stream_results=True, max_row_buffer=1000)
         ).yield_per(1000)
         for row in detail_result:
-            full_location = format_location_display(row.warehouse_code, row.rack, row.level, location_kind=row.location_kind)
+            full_location = format_location_display(row.warehouse_code, row.rack, row.level, location_kind=row.location_kind, aisle_name=row.aisle_name)
             yield (
                 row.item_code, row.nupco_code, row.item_name, row.batch or "", row.mfg_date, row.exp_date,
                 row.warehouse_code or "", row.rack or "", row.level or "", full_location, int(row.on_hand_qty or 0),
-                int(row.booked_qty or 0), int(row.on_hold_qty or 0), int(row.available_qty or 0),
-                sfda_status_label(row.sfda_status), _flag_status_label(row.flag_status),
+                *((int(row.booked_qty or 0), int(row.on_hold_qty or 0)) if operations_metrics_visible else ()),
+                int(row.available_qty or 0), sfda_status_label(row.sfda_status), _flag_status_label(row.flag_status),
             )
 
-    filter_labels = {
-        "Search": filters.get("search") or "All",
-        "Item Status": filters.get("item_status") or "All",
-        "Stock Status": filters.get("stock_status") or "All",
-        "Requirement Status": filters.get("requirement_status") or "All",
-        "Sort": f"{filters.get('sort')} {filters.get('direction')}",
-        "Procurement / Shipment Columns": ", ".join(COLUMN_BY_KEY[key][0] for key in filters["lifecycle_columns"]) or "None",
+    filter_labels = applied_item_filters(filters)
+    from app.core.timezone import business_now
+    report_metadata = {
+        "export_type": "Full Data" if export_scope == "full" else "Filtered Data",
+        "optional_columns": ", ".join(COLUMN_BY_KEY[key][0] for key in filters["lifecycle_columns"]) or "None",
+        "sort": f"{filters.get('sort')} {filters.get('direction')}",
+        "generated_at": business_now().strftime("%d %b %Y, %H:%M:%S %Z"),
+        "scope_note": CYCLE_SCOPE_NOTE if filters["lifecycle_columns"] else "Authorized Item Master dataset; no Procurement / Shipment columns selected.",
     }
-    output = xlsx_multi_sheet_response_bytes([
+    sheets = [
         {
             "name": "Item Analysis",
-            "headers": ["ITEM CODE", "NUPCO", "ITEM NAME", "SUPPLIER", "ITEM TYPE", "STATUS", "ON HAND QTY", "BOOKED QTY", "ON HOLD QTY", "AVAILABLE QTY", "REMAINING REQUIREMENT", "SHORTFALL", "SURPLUS", "COVERAGE %"]
+            "headers": ["ITEM CODE", "NUPCO", "ITEM NAME", "SUPPLIER", "ITEM TYPE", "STATUS", "ON HAND QTY"]
+                       + (["BOOKED QTY", "ON HOLD QTY"] if operations_metrics_visible else [])
+                       + ["AVAILABLE QTY"]
+                       + (["REMAINING REQUIREMENT", "SHORTFALL", "SURPLUS", "COVERAGE %"] if operations_metrics_visible else [])
                        + [COLUMN_BY_KEY[key][0].upper() for key in filters["lifecycle_columns"]],
+            "report_metadata": report_metadata,
             "rows": analysis_rows(),
         },
         {
             "name": "Batch Location Detail",
-            "headers": ["ITEM CODE", "NUPCO", "ITEM NAME", "BATCH", "MFG", "EXP", "WAREHOUSE", "RACK", "LEVEL", "FULL LOCATION", "ON HAND", "BOOKED", "ON HOLD", "AVAILABLE", "SFDA", "FLAG"],
+            "headers": ["ITEM CODE", "NUPCO", "ITEM NAME", "BATCH", "MFG", "EXP", "WAREHOUSE", "RACK", "LEVEL", "FULL LOCATION", "ON HAND"]
+                       + (["BOOKED", "ON HOLD"] if operations_metrics_visible else []) + ["AVAILABLE", "SFDA", "FLAG"],
             "rows": detail_rows(),
         },
-    ], report_name="Item Analysis", filters=filter_labels)
+    ]
+    if filters["lifecycle_columns"]:
+        def review_rows():
+            from app.modules.inventory.procurement_cycle import REVIEW_COLUMNS
+            source = stmt.order_by(None).subquery("ia_export_review")
+            review = select(source).where(or_(*[source.c[key] > 0 for key in REVIEW_COLUMNS])).order_by(source.c.item_code, source.c.item_id)
+            for row in report_connection.execute(review.execution_options(stream_results=True, max_row_buffer=1000)).yield_per(1000):
+                yield (row.item_code, row.nupco_code, row.item_name,
+                       *(int(getattr(row, key) or 0) for key in REVIEW_COLUMNS))
+        sheets.append({"name": "Procurement Review", "headers": ["ITEM CODE", "NUPCO", "ITEM NAME", "DISPATCH ABOVE CONFIRMATION", "DISPATCH / SHIPMENT MISMATCH", "LEGACY OPERATIONAL CONFIRMATION", "RECEIPT ABOVE SHIPPED"], "rows": review_rows()})
+    from app.core.report_snapshot import report_snapshot
+    with report_snapshot() as report_connection:
+        output = xlsx_multi_sheet_response_bytes(sheets, report_name="Item Analysis", filters=filter_labels)
     return send_file(
         output, as_attachment=True, download_name=excel_report_filename("APEX_Item_Analysis"),
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1257,161 +1289,22 @@ def _location_search_key(*parts) -> str:
 def lookup_locations():
     if not (module_permissions(current_user, "pending_allocation").edit or module_permissions(current_user, "inventory").edit or module_permissions(current_user, "warehouse_receipt").edit):
         abort(403)
-    q = request.args.get("q", "").strip()
+    from app.modules.locations.lookup import location_lookup_page
     warehouse_id = request.args.get("warehouse_id", type=int)
-    source_location_id = request.args.get("source_location_id", type=int)
-    relocation_mode = str(request.args.get("relocation", "")).strip().lower() in {"1", "true", "yes", "on"}
-    free_only = str(request.args.get("free_only", "")).strip().lower() in {"1", "true", "yes", "on"}
     if not warehouse_id:
-        return jsonify({"ok": True, "results": []})
+        return jsonify({"ok": True, "results": [], "message": "Select a Warehouse."})
     warehouse = db.session.get(Warehouse, warehouse_id)
     if warehouse is None or not warehouse.is_active:
         return jsonify({"ok": False, "message": "Select an active Warehouse."}), 400
-    if relocation_mode:
-        free_only = False  # Occupancy is not a physical-relocation restriction.
-    if not q and not free_only:
-        return jsonify({"ok": True, "results": []})
-
-    # Relocation search is commit-only in the browser. Accept human display forms
-    # such as MW-B05-L4 by tokenizing punctuation instead of treating the whole
-    # hyphenated string as one SQL LIKE token. The selected result still resolves
-    # to the canonical BIGINT Location.id.
-    tokens = [token.casefold() for token in (re.findall(r"[A-Za-z0-9]+", q) if relocation_mode else q.split()) if token.strip()]
-    if relocation_mode and q and not tokens:
-        return jsonify({"ok": True, "relocation": True, "limit": LOCATION_LOOKUP_LIMIT, "exact_match_id": None, "message": "Location not found.", "results": []})
-    active_tokens = list(tokens)
-    if relocation_mode and active_tokens and active_tokens[0] == str(warehouse.warehouse_code or "").casefold():
-        active_tokens = active_tokens[1:]
-    searchable = func.concat_ws(
-        " ",
-        func.coalesce(Location.location_ref, ""),
-        func.coalesce(Location.main_location, ""),
-        func.coalesce(Location.rack, ""),
-        func.coalesce(Location.level, ""),
-    )
-    filters = [
-        Location.is_active.is_(True),
-        Location.warehouse_id == warehouse.id,
-        Location.location_kind == LOCATION_KIND_PHYSICAL,
-    ]
-    if relocation_mode:
-        filters.extend((Location.rack.is_not(None), Location.level.is_not(None)))
-        filters.extend((func.length(func.trim(Location.rack)) > 0, func.length(func.trim(Location.level)) > 0))
-        if source_location_id:
-            filters.append(Location.id != source_location_id)
-    filters.extend(func.lower(searchable).like(f"%{token}%") for token in active_tokens)
-    normalized = q.casefold()
-
-    balances = inventory_location_balance_subquery("pending_allocation_location_free_filter")
-    removed_receipt = select(InventoryStockRemoval.inventory_receipt_id).where(InventoryStockRemoval.inventory_receipt_id == balances.c.receipt_id).exists()
-    current_by_location = (
-        select(
-            balances.c.location_id.label("location_id"),
-            func.coalesce(func.sum(balances.c.remaining_qty), 0).label("current_qty"),
-        )
-        .where(~removed_receipt, balances.c.remaining_qty > 0)
-        .group_by(balances.c.location_id)
-        .subquery("pending_allocation_current_by_location")
-    )
-    stmt = (
-        select(
-            Location.id, Location.location_ref, Location.main_location, Location.rack, Location.level,
-            func.coalesce(current_by_location.c.current_qty, 0).label("current_qty"),
-        )
-        .outerjoin(current_by_location, current_by_location.c.location_id == Location.id)
-        .where(*filters)
-    )
-    if free_only:
-        stmt = stmt.where(func.coalesce(current_by_location.c.current_qty, 0) == 0)
-    stmt = stmt.order_by(
-        case((func.lower(Location.rack) == normalized, 0), else_=1),
-        Location.main_location.asc(), Location.rack.asc(), Location.level.asc(), Location.id.asc(),
-    ).limit(LOCATION_LOOKUP_LIMIT)
-    rows = list(db.session.execute(stmt))
-
-    query_key = _location_search_key(q)
-    exact_match_id = None
-    results = []
-    for row in rows:
-        result = {
-            "id": int(row.id),
-            "warehouse_id": int(warehouse.id),
-            "warehouse_code": warehouse.warehouse_code,
-            "location_ref": row.location_ref,
-            "main_location": row.main_location,
-            "rack": row.rack,
-            "level": row.level,
-            "position_code": f"{str(row.rack or '').strip().upper()}-{str(row.level or '').strip().upper()}",
-            "label": format_location_display(warehouse.warehouse_code, row.rack, row.level),
-            "current_qty": int(row.current_qty or 0),
-        }
-        result_keys = {
-            _location_search_key(row.location_ref),
-            _location_search_key(warehouse.warehouse_code, row.rack, row.level),
-            _location_search_key(row.main_location, row.rack, row.level),
-        }
-        if relocation_mode and query_key and query_key in result_keys:
-            exact_match_id = int(row.id)
-        results.append(result)
-
-    diagnostic_message = ""
-    if relocation_mode and q and not results:
-        # Diagnose exact inactive / source / other-warehouse codes without making
-        # display text authoritative. This query is bounded and only runs after an
-        # explicit Find/Enter when the active same-warehouse search returned none.
-        diagnostic_searchable = func.concat_ws(
-            " ",
-            func.coalesce(Warehouse.warehouse_code, ""),
-            func.coalesce(Location.location_ref, ""),
-            func.coalesce(Location.main_location, ""),
-            func.coalesce(Location.rack, ""),
-            func.coalesce(Location.level, ""),
-        )
-        diagnostic_stmt = (
-            select(Location, Warehouse.warehouse_code)
-            .join(Warehouse, Warehouse.id == Location.warehouse_id)
-            .where(*(func.lower(diagnostic_searchable).like(f"%{token}%") for token in tokens))
-            .order_by(Location.id.asc())
-            .limit(LOCATION_LOOKUP_LIMIT)
-        )
-        exact_candidate = None
-        for candidate, candidate_warehouse_code in db.session.execute(diagnostic_stmt):
-            candidate_keys = {
-                _location_search_key(candidate.location_ref),
-                _location_search_key(candidate_warehouse_code, candidate.rack, candidate.level),
-                _location_search_key(candidate.main_location, candidate.rack, candidate.level),
-            }
-            if query_key and query_key in candidate_keys:
-                exact_candidate = (candidate, candidate_warehouse_code)
-                break
-        if exact_candidate:
-            candidate, _candidate_warehouse_code = exact_candidate
-            if source_location_id and int(candidate.id) == int(source_location_id):
-                diagnostic_message = "Select a different destination location."
-            elif not candidate.is_active:
-                diagnostic_message = "This location is inactive."
-            elif int(candidate.warehouse_id or 0) != int(warehouse.id):
-                diagnostic_message = "Select a location within the current warehouse."
-            elif free_only:
-                occupied_qty = db.session.execute(
-                    select(func.coalesce(current_by_location.c.current_qty, 0))
-                    .where(current_by_location.c.location_id == int(candidate.id))
-                ).scalar_one_or_none()
-                diagnostic_message = "Destination location is occupied and is not available." if int(occupied_qty or 0) > 0 else "Location not found."
-            else:
-                diagnostic_message = "Location not found."
-        else:
-            diagnostic_message = "Location not found."
-
-    return jsonify({
-        "ok": True,
-        "free_only": free_only,
-        "relocation": relocation_mode,
-        "limit": LOCATION_LOOKUP_LIMIT,
-        "exact_match_id": exact_match_id,
-        "message": diagnostic_message,
-        "results": results,
-    })
+    truthy = {"1", "true", "yes", "on"}
+    data = location_lookup_page(warehouse, query=request.args.get("q", ""),
+        page=request.args.get("page", 1, type=int),
+        source_location_id=request.args.get("source_location_id", type=int),
+        relocation=str(request.args.get("relocation", "")).strip().lower() in truthy,
+        free_only=str(request.args.get("free_only", "")).strip().lower() in truthy)
+    response = jsonify(data)
+    response.headers["Cache-Control"] = "no-store, private"
+    return response
 
 
 @bp.get("/<int:receipt_id>/details")
@@ -1434,29 +1327,32 @@ def relocate_inventory_api():
         result = relocate_inventory_location(
             inventory_allocation_id=payload.get("inventory_allocation_id"),
             destination_location_id=payload.get("destination_location_id"),
+            quantity=payload.get("quantity"),
+            request_id=payload.get("request_id"),
             actor_id=current_user.id,
             reason=payload.get("reason"),
             expected_source_location_id=payload.get("source_location_id"),
             expected_warehouse_id=payload.get("warehouse_id"),
         )
-        receipt = db.session.execute(inventory_by_id_statement(int(result["inventory_receipt_id"]))).scalar_one_or_none()
-        if receipt is None:
-            return jsonify({"ok": True, "relocation": result, "message": f"{int(result['quantity']):,} pcs relocated successfully."})
-        inventory = _receipt_payload(receipt, can_edit=True)
-        return jsonify({
-            "ok": True,
-            "relocation": result,
-            "inventory": inventory,
-            "message": f"{int(result['quantity']):,} pcs relocated from {result['source_location']} to {result['destination_location']}."
-        })
     except InventoryValidationError as exc:
         message = str(exc)
-        conflict_tokens = ("changed", "active commitments", "no longer", "already has stock history")
+        conflict_tokens = ("changed", "active commitments", "no longer", "already has stock history", "already used")
         status = 409 if any(token in message.lower() for token in conflict_tokens) else 400
         return jsonify({"ok": False, "message": message}), status
     except Exception:
         current_app.logger.exception("Inventory relocation failed")
         return jsonify({"ok": False, "message": "Relocation could not be completed. No stock was moved."}), 500
+
+    # The canonical service has already committed. Refresh is best-effort only.
+    message = f"{int(result['quantity']):,} pcs relocated from {result['source_location']} to {result['destination_location']}."
+    try:
+        receipt = db.session.execute(inventory_by_id_statement(int(result["inventory_receipt_id"]))).scalar_one_or_none()
+        inventory = _receipt_payload(receipt, can_edit=True) if receipt is not None else None
+    except Exception:
+        db.session.rollback()
+        current_app.logger.warning("Relocation committed; Inventory details refresh failed for receipt_id=%s", result["inventory_receipt_id"])
+        return jsonify(ok=True, relocation=result, message=message + " Refresh Inventory to see the updated details.", refresh_required=True)
+    return jsonify(ok=True, relocation=result, inventory=inventory, message=message)
 
 
 @bp.get("/movements")
@@ -1890,7 +1786,7 @@ def export_inventory():
         )
         result = db.session.execute(stmt.execution_options(stream_results=True, max_row_buffer=1000)).yield_per(1000)
         for row in result:
-            full_location = format_location_display(row.warehouse_code, row.rack, row.level, location_kind=row.location_kind)
+            full_location = format_location_display(row.warehouse_code, row.rack, row.level, location_kind=row.location_kind, aisle_name=row.aisle_name)
             yield (
                 row.item_code, row.nupco_code, row.item_name, row.item_type or "", row.supplier_name or "",
                 row.batch, row.mfg_date, row.exp_date, row.po_ref or "",

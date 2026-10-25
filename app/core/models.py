@@ -159,6 +159,7 @@ class AuditEvent(db.Model):
         Index("ix_audit_events_created_id", "created_at", "id"),
         Index("ix_audit_events_actor_created", "actor_id", "created_at"),
         Index("ix_audit_events_module_entity", "module", "entity_type"),
+        Index("ix_audit_events_entity_order", "entity_type", "entity_id", "id"),
         Index("ix_audit_events_action_created", "action", "created_at"),
     )
 

@@ -20,8 +20,8 @@
     </tr>`).join('');
     return `<div class="item-analysis-detail-card">
       <div class="item-analysis-detail-title"><div><strong>Batch / Location Detail</strong><small>Current canonical stock positions only</small></div></div>
-      <div class="table-wrap"><table class="erp-table item-analysis-detail-table">
-        <thead><tr><th>Batch</th><th>MFG</th><th>EXP</th><th>Warehouse</th><th>Location</th><th class="quantity-cell">On Hand Qty</th><th class="quantity-cell">Booked Qty</th><th class="quantity-cell">On Hold Qty</th><th class="quantity-cell">Available Qty</th><th>SFDA Status</th><th>Flag Status</th></tr></thead>
+      <div class="table-wrap"><table data-layout-key="inventory.item_analysis_positions" class="erp-table item-analysis-detail-table">
+        <thead><tr><th data-layout-column="batch">Batch</th><th data-layout-column="mfg">MFG</th><th data-layout-column="exp">EXP</th><th data-layout-column="warehouse">Warehouse</th><th data-layout-column="location">Location</th><th class="quantity-cell" data-layout-column="on_hand_qty">On Hand Qty</th><th class="quantity-cell" data-layout-column="booked_qty">Booked Qty</th><th class="quantity-cell" data-layout-column="on_hold_qty">On Hold Qty</th><th class="quantity-cell" data-layout-column="available_qty">Available Qty</th><th data-layout-column="sfda_status">SFDA Status</th><th data-layout-column="flag_status">Flag Status</th></tr></thead>
         <tbody>${body}</tbody>
       </table></div>
     </div>`;

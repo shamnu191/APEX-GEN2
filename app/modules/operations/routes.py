@@ -41,7 +41,9 @@ from app.modules.operations.booking_services import (
 )
 from app.modules.operations.booking_quantities import canonical_quantities
 from app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
-from app.modules.operations.sales_scope import assignment_options_for_user, require_operations_line_access, sales_transfer_targets_for_user, scope_for_user
+from app.modules.po_types.services import type_options
+from app.modules.po_types.presentation import ColoredRow
+from app.modules.operations.sales_scope import assignment_candidates_statement, _active_profiles_by_ids, _optional_user_id, assignment_options_for_user, require_operations_line_access, sales_transfer_targets_for_user, scope_for_user
 from app.modules.operations.booking_importing import (
     MAX_BOOKING_UPLOAD_BYTES, BookingImportError, booking_template_bytes, import_booking_rows, validate_booking_workbook,
 )
@@ -49,6 +51,8 @@ from app.modules.transfer_out.queries import (
     active_batches_for_item_statement, active_locations_for_inventory_ids_statement,
     active_locations_for_inventory_statement,
 )
+
+from app.modules.operations.sales_assignment_policy import assignment_supervisor_id
 
 bp = Blueprint("operations", __name__, url_prefix="/operations", template_folder="templates")
 PERMISSION_KEY = "operations_order_tracking"
@@ -87,7 +91,7 @@ def _serialize_operations_line_for_current_user(line) -> dict:
 
 def _query_state() -> dict:
     keys = (
-        "q", "item_type", "area", "type", "hospital", "schedule_from", "schedule_to",
+        "q", "item_type", "area", "type", "po_type_id", "hospital", "schedule_from", "schedule_to",
         "supervisor", "med_rep", "update_from", "update_to", "sort", "dir",
     )
     state = {key: request.args.get(key, "").strip() for key in keys}
@@ -174,6 +178,8 @@ def _render_tracking(*, full_view: bool):
     default_columns = (*default_base, "edit_line") if permissions.edit else default_base
     return render_template(
         "operations/order_tracking.html",
+        po_type_options=type_options(),
+        po_type_filter_options=type_options(active_only=False),
         line_page=line_page,
         summary=summary,
         columns=columns,
@@ -208,6 +214,8 @@ def _entry_existing_line_payload(line: OperationsOrderLine) -> dict:
     item = line.item
     payload = {
         "operations_entry_id": int(line.id),
+        "po_type_id": line.po_type_id,
+        "po_type": line.po_type.name if line.po_type else None,
         "line_number": line.line_number,
         "item_id": int(line.item_id) if line.item_id else None,
         "nupco_code": item.nupco_code if item else "",
@@ -236,12 +244,46 @@ def _consistent_line_value(lines, field):
     return next(iter(values)) if len(values) == 1 else None
 
 
+@bp.get("/sales-assignment-options")
+@login_required
+@operations_edit_required
+def sales_assignment_options():
+    """Committed ten-result canonical picker; no account directory preloading."""
+    try:
+        field = str(request.args.get("field", "medrep"))
+        page = int(request.args.get("page", "1"))
+        if page < 1 or page > 100000:
+            raise ValueError("Invalid Sales selection page.")
+        supervisor_id = _optional_user_id(request.args.get("supervisor_user_id"), "Supervisor")
+        stmt = assignment_candidates_statement(current_user, field=field,
+            search=request.args.get("q", ""), supervisor_id=supervisor_id)
+        fetched = list(db.session.execute(stmt.offset((page - 1) * 10).limit(11)).scalars())
+        rows = fetched[:10]
+        parents = _active_profiles_by_ids({assignment_supervisor_id(p) for p in rows})
+        results = []
+        for profile in rows:
+            sid = assignment_supervisor_id(profile)
+            parent = parents.get(sid)
+            results.append({
+                "user_id": str(profile.user_id), "display_name": profile.display_name,
+                "role_label": "Supervisor" if profile.sales_role == "SUPERVISOR" else "MedRep",
+                "assignment_supervisor_user_id": str(sid) if sid is not None else None,
+                "assignment_supervisor_name": parent.display_name if parent is not None else "",
+            })
+        response = jsonify({"ok": True, "results": results, "page": page, "has_more": len(fetched) > 10})
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    except (ValueError, TypeError) as exc:
+        return _error(str(exc) or "Invalid Sales selection.", 400)
+
+
 @bp.get("/add-entry")
 @login_required
 @operations_edit_required
 def order_tracking_add_entry():
     return render_template(
         "operations/order_tracking_add.html",
+        po_type_options=type_options(),
         sales_assignment_options=assignment_options_for_user(current_user),
         sales_restricted=_sales_order_view(),
     )
@@ -277,11 +319,13 @@ def order_tracking_check_po():
         all_active = lines if _sales_order_view() else list(db.session.execute(
             select(OperationsOrderLine)
             .where(OperationsOrderLine.operations_order_id == int(order.id), OperationsOrderLine.is_active.is_(True))
-            .options(joinedload(OperationsOrderLine.item))
+            .options(joinedload(OperationsOrderLine.item), joinedload(OperationsOrderLine.po_type))
             .order_by(OperationsOrderLine.line_number.asc(), OperationsOrderLine.id.asc())
         ).scalars().unique().all())
-        common_fields = ("area", "type", "hospital", "moh_code", "hospital_code", "hospital_internal_po", "tender", "remarks", "supervisor_user_id", "salesman_user_id")
+        common_fields = ("area", "type", "po_type_id", "hospital", "moh_code", "hospital_code", "hospital_internal_po", "tender", "remarks", "supervisor_user_id", "salesman_user_id")
         common = {field: _consistent_line_value(all_active, field) if all_active else None for field in common_fields}
+        common["supervisor"] = _consistent_line_value(all_active, "supervisor") if all_active else None
+        common["med_rep"] = _consistent_line_value(all_active, "med_rep") if all_active else None
         return jsonify({
             "ok": True,
             "exists": True,
@@ -437,7 +481,8 @@ def transfer_sales_targets(line_id: int):
                 "user_id": int(profile.user_id),
                 "display_name": profile.display_name,
                 "username": profile.user.username if profile.user else "",
-                "supervisor_user_id": int(profile.supervisor_user_id) if profile.supervisor_user_id else None,
+                "supervisor_user_id": assignment_supervisor_id(profile),
+                "role_label": "Supervisor" if profile.sales_role == "SUPERVISOR" else "MedRep",
             }
             for profile in rows
         ],
@@ -577,13 +622,16 @@ def _selected_export_columns() -> list[str]:
         return allowed_business
     raw = request.args.get("columns", "")
     requested = [item.strip() for item in raw.split(",") if item.strip()]
-    selected_business = [key for key in allowed_business if key in requested]
+    selected_business = [key for key in allowed_business if key in requested or (key == "po_type" and requested)]
     if _sales_order_view():
         fallback = [key for key in SALES_DEFAULT_OPERATION_KEYS if key in allowed_business]
     else:
         fallback = list(DEFAULT_COLUMN_KEYS)
     # ID is permanently visible in the ERP table, so visible-column export includes it first.
-    return ["id", *(selected_business or fallback)]
+    chosen = selected_business or fallback
+    if "po_type" not in chosen:
+        chosen.insert(chosen.index("line_number") + 1 if "line_number" in chosen else 0, "po_type")
+    return ["id", *chosen]
 
 
 def _excel_value(value, *, money: bool = False):
@@ -603,14 +651,15 @@ def export_excel():
 
     def rendered_rows():
         for line in rows:
-            yield tuple(_excel_value(line_value(line, column.key), money=column.money) for column in selected_columns)
+            yield ColoredRow((_excel_value(line_value(line, column.key), money=column.money) for column in selected_columns), line.po_type)
 
     summary = operations_summary(state, user=current_user)
     report_filters = {
         "Search": state["q"] or None,
         "Item Type": state["item_type"] or None,
         "Area": state["area"] or None,
-        "Type": state["type"] or None,
+        "Legacy Type": state["type"] or None,
+        "PO Type ID": state["po_type_id"] or None,
         "Hospital": state["hospital"] or None,
         "Supervisor": state["supervisor"] or None,
         "Med Rep": state["med_rep"] or None,
@@ -1003,7 +1052,7 @@ def _draft_allocation_line(operations_entry_id: int) -> OperationsOrderLine:
     line = db.session.execute(
         select(OperationsOrderLine)
         .where(OperationsOrderLine.id == int(operations_entry_id), OperationsOrderLine.is_active.is_(True))
-        .options(joinedload(OperationsOrderLine.order), joinedload(OperationsOrderLine.item))
+        .options(joinedload(OperationsOrderLine.order), joinedload(OperationsOrderLine.item), joinedload(OperationsOrderLine.po_type))
     ).scalar_one_or_none()
     if line is None:
         from flask import abort
@@ -1080,7 +1129,7 @@ def booking_draft_stock_sources(operations_entry_id: int, item_id: int):
         "item_id": int(row.item_id), "item_code": row.item_code, "nupco_code": row.nupco_code, "item_name": row.item_name,
         "batch": row.batch, "mfg_date": format_business_date(row.mfg_date), "exp_date": format_business_date(row.exp_date),
         "location_id": int(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location, "rack": row.rack, "level": row.level,
-        "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None)), "available_qty": int(row.available_qty),
+        "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None), aisle_name=getattr(row, "aisle_name", None)), "available_qty": int(row.available_qty),
     } for row in location_rows]})
 
 
@@ -1657,7 +1706,7 @@ def booking_stock_batches(booking_id: int, item_id: int):
         "item_id": int(row.item_id), "item_code": row.item_code, "nupco_code": row.nupco_code, "item_name": row.item_name,
         "batch": row.batch, "mfg_date": format_business_date(row.mfg_date), "exp_date": format_business_date(row.exp_date),
         "location_id": int(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location, "rack": row.rack, "level": row.level,
-        "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None)), "available_qty": int(row.available_qty), "recommended": idx == 0,
+        "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None), aisle_name=getattr(row, "aisle_name", None)), "available_qty": int(row.available_qty), "recommended": idx == 0,
     } for idx, row in enumerate(rows) if int(row.item_id) == required_item_id and int(row.available_qty or 0) > 0]})
 
 
@@ -1674,7 +1723,7 @@ def booking_stock_locations(booking_id: int, inventory_id: int):
         "item_id": int(row.item_id), "item_code": row.item_code, "nupco_code": row.nupco_code, "item_name": row.item_name,
         "batch": row.batch, "mfg_date": format_business_date(row.mfg_date), "exp_date": format_business_date(row.exp_date),
         "location_id": int(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location, "rack": row.rack, "level": row.level,
-        "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None)), "available_qty": int(row.available_qty),
+        "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None), aisle_name=getattr(row, "aisle_name", None)), "available_qty": int(row.available_qty),
     } for row in rows]})
 
 
@@ -1704,6 +1753,22 @@ def booking_stock_batch_locations(booking_id: int):
             "item_id": int(row.item_id), "item_code": row.item_code, "nupco_code": row.nupco_code, "item_name": row.item_name,
             "batch": row.batch, "mfg_date": format_business_date(row.mfg_date), "exp_date": format_business_date(row.exp_date),
             "location_id": int(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location, "rack": row.rack, "level": row.level,
-            "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None)), "available_qty": int(row.available_qty),
+            "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None), aisle_name=getattr(row, "aisle_name", None)), "available_qty": int(row.available_qty),
         })
     return jsonify({"ok": True, "results": groups})
+
+
+@bp.post('/upload/errors.xlsx')
+@login_required
+@operations_edit_required
+def upload_errors():
+    if scope_for_user(current_user).restricted:
+        return _error('Sales accounts cannot use bulk Order Tracking upload.',403)
+    from app.core.upload_errors import error_workbook_bytes
+    try:
+        _name,data=_uploaded_xlsx_bytes()
+        result=validate_operations_workbook(data,check_database=True)
+        errors=[e.as_dict() for e in result.errors]
+    except OperationsValidationError as exc:
+        errors=[{'row':1,'column':'Workbook','reason':str(exc)}]
+    return send_file(error_workbook_bytes(errors),as_attachment=True,download_name='APEX_Operations_Upload_Errors.xlsx',mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',max_age=0)

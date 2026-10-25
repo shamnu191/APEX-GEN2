@@ -5,7 +5,8 @@ from sqlalchemy import case, exists, func, or_, select
 from app.modules.inventory.balances import inventory_location_balance_subquery
 from app.modules.inventory.models import InventoryReceipt, InventoryStockRemoval
 from app.modules.items.models import Item
-from app.modules.locations.models import Location, LOCATION_KIND_PHYSICAL
+from app.modules.locations.models import Location, LOCATION_KIND_PHYSICAL, LOCATION_KIND_AISLE
+from app.modules.locations.selection import approved_aisle_clause
 from app.modules.procurement.models import PurchaseOrder
 
 
@@ -94,6 +95,8 @@ def stock_details_statement(location_id: int, search_text: str | None = None):
             balances.c.remaining_qty.label("remaining_qty"),
             balances.c.booking_allocated_qty.label("booking_allocated_qty"),
             balances.c.on_hold_qty.label("on_hold_qty"),
+            balances.c.warehouse_held_qty.label("warehouse_held_qty"),
+            balances.c.available_qty.label("available_qty"),
             InventoryReceipt.mfg_date,
             InventoryReceipt.exp_date,
             PurchaseOrder.po_ref,
@@ -168,6 +171,7 @@ def stock_search_statement(search_text: str, warehouse_id: int, *, limit: int = 
             Location.main_location,
             Location.rack,
             Location.level,
+            Location.location_kind, Location.aisle_name,
             func.sum(balances.c.remaining_qty).label("matching_qty"),
             func.min(match_rank).label("match_rank"),
         )
@@ -179,10 +183,10 @@ def stock_search_statement(search_text: str, warehouse_id: int, *, limit: int = 
             ~removed,
             balances.c.remaining_qty > 0,
             Location.is_active.is_(True),
-            Location.location_kind == LOCATION_KIND_PHYSICAL,
-            Location.level.is_not(None),
-            func.btrim(Location.level) != "",
-            func.btrim(Location.rack) != "",
+            or_(
+                (Location.location_kind == LOCATION_KIND_PHYSICAL) & Location.level.is_not(None) & (func.btrim(Location.level) != "") & (func.btrim(Location.rack) != ""),
+                (Location.location_kind == LOCATION_KIND_AISLE) & Location.is_active.is_(True),
+            ),
             Location.warehouse_id == int(warehouse_id),
             match_filter,
         )
@@ -192,6 +196,7 @@ def stock_search_statement(search_text: str, warehouse_id: int, *, limit: int = 
             Location.main_location,
             Location.rack,
             Location.level,
+            Location.location_kind, Location.aisle_name,
         )
         .order_by(
             func.min(match_rank).asc(),
@@ -232,11 +237,12 @@ def warehouse_location_report_stock_statement(warehouse_id: int):
             ~removed,
             balances.c.remaining_qty > 0,
             Location.is_active.is_(True),
-            Location.location_kind == LOCATION_KIND_PHYSICAL,
-            Location.level.is_not(None),
-            func.btrim(Location.level) != "",
-            func.btrim(Location.rack) != "",
             Location.warehouse_id == int(warehouse_id),
+            or_(
+                (Location.location_kind == LOCATION_KIND_PHYSICAL) & Location.level.is_not(None)
+                & (func.btrim(Location.level) != "") & (func.btrim(Location.rack) != ""),
+                approved_aisle_clause(),
+            ),
         )
         .order_by(Location.rack.asc(), Location.level.asc(), Item.item_code.asc(), InventoryReceipt.exp_date.asc(), InventoryReceipt.batch.asc(), InventoryReceipt.id.asc())
     )

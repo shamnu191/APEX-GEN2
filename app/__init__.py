@@ -9,6 +9,8 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from app.core.config import Config
 from app.core.excel import ExcelExportError
 from app.core.models import AuditEvent, ReferenceCounter, User, UserModulePermission
+from app.modules.table_layouts.models import TableLayout, TableLayoutColumn  # noqa: F401
+from app.modules.admin_reversals.models import AdminActionReversal  # noqa: F401
 from app.core.navigation_models import NavigationMainOverride, NavigationSubOverride  # noqa: F401 - registers metadata
 from app.core.permissions import endpoint_policy
 from app.core.navigation import NAV_MODE_SIDEBAR, all_modules_navigation, current_page_title, launcher_modules, normalize_navigation_mode, quick_launcher_modules, sidebar_sections
@@ -18,6 +20,7 @@ from app.core.security import ModulePermissions, default_landing_endpoint, has_a
 from app.core.timezone import format_business_date, format_business_datetime
 from app.extensions import csrf, db, login_manager, migrate
 from app.modules.suppliers.models import Supplier  # noqa: F401 - registers metadata
+from app.modules.po_types.models import POType  # noqa: F401
 from app.modules.item_types.models import ItemType  # noqa: F401 - registers metadata
 from app.modules.hospitals.models import Hospital, HospitalItemCode  # noqa: F401 - registers metadata
 from app.modules.items.models import Item  # noqa: F401 - registers metadata
@@ -53,16 +56,14 @@ from app.modules.delivery_requests.models import (  # noqa: F401 - registers met
     DeliveryRequest, DeliveryRequestLine, DeliveryRequestOffer, DeliveryRequestOfferLine, DeliveryRequestOfferAllocationLine,
 )
 from app.modules.invoices.models import Invoice, InvoiceLine  # noqa: F401 - registers metadata
+from app.modules.warehouse_stock_holdings import models as warehouse_stock_holding_models  # noqa: F401
 from app.modules.home.models import UserDashboardLayout, UserDashboardWidget  # noqa: F401 - registers metadata
 
 
 def create_app(config_class=Config):
     app = Flask(__name__)
     app.config.from_object(config_class)
-    # Optional admin-only historical MW batch recovery, disabled by default.
-    import os as _os
-    app.config['APEX_LEGACY_MW_RECOVERY_ENABLED'] = _os.environ.get('APEX_LEGACY_MW_RECOVERY_ENABLED', '')
-    # DigitalOcean terminates HTTPS at one trusted reverse proxy.
+    # Trust one DigitalOcean App Platform reverse proxy hop for HTTPS / host.
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_port=1)
 
     db.init_app(app)
@@ -94,9 +95,13 @@ def create_app(config_class=Config):
     from app.modules.home.routes import bp as home_bp
     from app.modules.email_connections.routes import bp as email_connections_bp
     from app.modules.admin.routes import bp as admin_bp
+    from app.modules.admin_reversals.routes import bp as admin_reversals_bp
     from app.modules.items.routes import bp as items_bp
     from app.modules.suppliers.routes import bp as suppliers_bp
     from app.modules.hospitals.routes import hospital_list_bp, hospital_codes_bp
+    from app.modules.po_types.routes import bp as po_types_bp
+    from app.modules.po_types.presentation import row_style
+    app.jinja_env.globals["po_type_style"] = row_style
     from app.modules.item_types.routes import bp as item_types_bp
     from app.modules.warehouses.routes import bp as warehouses_bp
     from app.modules.locations.routes import bp as locations_bp
@@ -113,14 +118,17 @@ def create_app(config_class=Config):
     from app.modules.tasks.routes import bp as tasks_bp
     from app.modules.notifications.routes import bp as notifications_bp
     from app.modules.invoices.routes import bp as invoices_bp
+    from app.modules.warehouse_stock_holdings.routes import bp as warehouse_stock_holdings_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(home_bp)
     app.register_blueprint(email_connections_bp)
     app.register_blueprint(admin_bp)
+    app.register_blueprint(admin_reversals_bp)
     app.register_blueprint(items_bp)
     app.register_blueprint(suppliers_bp)
     app.register_blueprint(item_types_bp)
+    app.register_blueprint(po_types_bp)
     app.register_blueprint(hospital_list_bp)
     app.register_blueprint(hospital_codes_bp)
     app.register_blueprint(warehouses_bp)
@@ -138,6 +146,14 @@ def create_app(config_class=Config):
     app.register_blueprint(tasks_bp)
     app.register_blueprint(notifications_bp)
     app.register_blueprint(invoices_bp)
+    app.register_blueprint(warehouse_stock_holdings_bp)
+    from app.modules.table_layouts.routes import bp as table_layouts_bp
+    app.register_blueprint(table_layouts_bp)
+
+    @app.context_processor
+    def inject_table_layout_permissions():
+        from app.modules.table_layouts.services import can_manage
+        return {"can_manage_table_layouts": can_manage(current_user)}
 
     @app.before_request
     def enforce_current_access():
@@ -254,7 +270,7 @@ def create_app(config_class=Config):
             perms = {
                 key: module_permissions(current_user, key)
                 for key in (
-                    "admin_audit", "admin_stock_activity", "items", "suppliers", "item_types", "hospital_list", "hospital_codes", "hospital_codes_import", "hospital_codes_export", "warehouses", "locations", "inventory",
+                    "admin_audit", "admin_stock_activity", "items", "suppliers", "item_types", "po_types", "hospital_list", "hospital_codes", "hospital_codes_import", "hospital_codes_export", "warehouses", "locations", "inventory",
                     "direct_stock_entry", "pending_allocation", "warehouse_receipt", "warehouse_delivery_requests", "damage_reports",
                     "shortage_reports", "transfer_out", "transfer_return", "warehouse_3d",
                     "procurement_my_orders", "procurement_create_po", "procurement_pending_orders",
@@ -264,7 +280,7 @@ def create_app(config_class=Config):
             }
         else:
             perms = {key: ModulePermissions() for key in (
-                "admin_audit", "admin_stock_activity", "items", "suppliers", "item_types", "hospital_list", "hospital_codes", "hospital_codes_import", "hospital_codes_export", "warehouses", "locations", "inventory",
+                "admin_audit", "admin_stock_activity", "items", "suppliers", "item_types", "po_types", "hospital_list", "hospital_codes", "hospital_codes_import", "hospital_codes_export", "warehouses", "locations", "inventory",
                 "direct_stock_entry", "pending_allocation", "warehouse_receipt", "warehouse_delivery_requests", "damage_reports",
                 "shortage_reports", "transfer_out", "transfer_return", "warehouse_3d",
                 "procurement_my_orders", "procurement_create_po", "procurement_pending_orders",
@@ -279,6 +295,8 @@ def create_app(config_class=Config):
             master_start_endpoint = "locations.list_locations"
         elif perms["suppliers"].view:
             master_start_endpoint = "suppliers.list_suppliers"
+        elif perms["po_types"].view:
+            master_start_endpoint = "po_types.list_types"
         elif perms["hospital_list"].view:
             master_start_endpoint = "hospitals.list_hospitals"
         elif perms["hospital_codes"].view:
@@ -345,7 +363,7 @@ def create_app(config_class=Config):
             "operations_booked_qty_nav_permissions": perms["operations_booked_qty"],
             "operations_delivery_request_nav_permissions": perms["operations_delivery_request"],
             "tasks_team_nav_permissions": perms["tasks_team"],
-            "master_nav_visible": bool(perms["items"].view or perms["suppliers"].view or perms["item_types"].view or perms["warehouses"].view or perms["locations"].view),
+            "master_nav_visible": bool(perms["items"].view or perms["suppliers"].view or perms["item_types"].view or perms["po_types"].view or perms["warehouses"].view or perms["locations"].view),
             "master_start_endpoint": master_start_endpoint,
         }
 

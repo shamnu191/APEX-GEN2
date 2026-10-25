@@ -1,0 +1,27 @@
+{% from 'components/pagination.html' import render_pagination %}
+<div id="invoiceListResults"{% if full_view %} class="panel operations-panel operations-full-view-panel"{% endif %}>
+  <div class="table-wrap commercial-table-wrap invoice-table-scroll{% if full_view %} operations-full-view-table-wrap{% endif %}" id="invoiceTableScroll" role="region" aria-label="Invoice list horizontal scroll">
+    <table data-layout-key="invoices.invoice_list" class="erp-table commercial-table invoice-list-table"><thead><tr>
+      <th data-layout-column="po" data-invoice-column="po">PO</th><th data-layout-column="line" data-invoice-column="line">LINE</th><th data-layout-column="po_type" data-invoice-column="po_type" data-invoice-always-visible="true">PO TYPE</th><th data-layout-column="invoice_number" data-invoice-column="invoice_number">INVOICE NUMBER</th><th data-layout-column="item" data-invoice-column="item">ITEM</th><th data-layout-column="invoice_qty" data-invoice-column="invoice_qty" class="quantity-head">INVOICE QTY</th><th data-layout-column="receipt" data-invoice-column="receipt">RECEIPT</th><th data-layout-column="asn" data-invoice-column="asn">ASN</th><th data-layout-column="gr" data-invoice-column="gr">GR</th><th data-layout-column="sus" data-invoice-column="sus">SUS</th><th data-layout-column="value" data-invoice-column="value" class="quantity-head">VALUE</th><th data-layout-column="paid" data-invoice-column="paid">PAID</th><th data-layout-column="payment_date" data-invoice-column="payment_date">PAYMENT DATE</th><th data-layout-column="tender" data-invoice-column="tender">TENDER</th><th data-layout-column="hospital" data-invoice-column="hospital">HOSPITAL / NUPCO STORE</th><th data-layout-column="sales_rep" data-invoice-column="sales_rep">SALES REP</th><th data-layout-column="created" data-invoice-column="created">CREATED</th><th data-layout-column="remarks" data-invoice-column="remarks">REMARKS</th><th data-layout-column="status" data-invoice-column="status">STATUS</th><th data-layout-column="action" data-invoice-column="action" data-invoice-always-visible="true" class="action-head invoice-sticky-action">ACTION</th>
+    </tr></thead><tbody>
+    {% for line in rows %}{% set inv=line.invoice %}{% set item=line.item %}{% set pt=line.operations_line.po_type if line.operations_line else none %}<tr class="{{ 'po-type-row' if pt else '' }}" style="{{ po_type_style(pt) }}">
+      <td data-invoice-column="po"><strong class="mono">{{ line.operations_order.external_po_number if line.operations_order else '—' }}</strong></td>
+      <td data-invoice-column="line" class="mono">{{ line.operations_line.line_number if line.operations_line else '—' }}</td>
+      <td data-invoice-column="po_type" data-invoice-always-visible="true">{{ pt.name if pt else '—' }}</td>
+      <td data-invoice-column="invoice_number"><span class="reference-chip mono">{{ inv.invoice_number }}</span></td>
+      <td data-invoice-column="item"><strong>{{ item.item_code if item else '—' }} — {{ item.item_name if item else 'Unknown Item' }}</strong>{% if item and item.nupco_code %}<small class="cell-secondary table-subline mono">NUPCO {{ item.nupco_code }}</small>{% endif %}</td>
+      <td data-invoice-column="invoice_qty" class="quantity-cell"><strong>{{ '{:,}'.format(line.invoice_qty or 0) }}</strong></td>
+      <td data-invoice-column="receipt"><span class="status-badge {{ 'active' if inv.receipt else 'neutral' }}">{{ 'Yes' if inv.receipt else 'No' }}</span></td>
+      <td data-invoice-column="asn" class="mono">{{ inv.asn_number or '—' }}</td><td data-invoice-column="gr" class="mono">{{ inv.gr_number or '—' }}</td><td data-invoice-column="sus" class="mono">{{ inv.sus_number or '—' }}</td>
+      <td data-invoice-column="value" class="quantity-cell"><strong>{% if money_hidden %}Restricted{% else %}{{ '{:,.3f}'.format(line.line_value or 0) }}{% endif %}</strong></td>
+      <td data-invoice-column="paid"><span class="status-badge {{ 'active' if inv.paid else 'warning' }}">{{ 'Yes' if inv.paid else 'No' }}</span></td>
+      <td data-invoice-column="payment_date" class="date-cell">{{ inv.payment_date|business_date if inv.payment_date else '—' }}</td>
+      <td data-invoice-column="tender">{{ line.tender_snapshot or '—' }}</td><td data-invoice-column="hospital">{{ line.hospital_store_snapshot or '—' }}</td><td data-invoice-column="sales_rep">{{ line.sales_rep_name_snapshot or (line.sales_rep.username if line.sales_rep else '—') }}</td>
+      <td data-invoice-column="created" class="date-cell">{{ inv.created_at|business_datetime }}</td>
+      <td data-invoice-column="remarks">{{ inv.remarks or '—' }}</td><td data-invoice-column="status"><span class="status-badge {{ 'active' if inv.status=='ACTIVE' else 'warning' }}">{{ inv.status|title }}</span></td>
+      <td data-invoice-column="action" data-invoice-always-visible="true" class="action-cell invoice-sticky-action"><button class="btn btn-row-action" type="button" data-invoice-quick-view data-url="{{ url_for('invoices.invoice_quick_view', invoice_id=inv.id) }}" data-full-url="{{ url_for('invoices.invoice_details', invoice_id=inv.id) }}">View</button></td>
+    </tr>{% else %}<tr><td colspan="20"><div class="empty-state compact-empty-state"><strong>No invoice lines found</strong><span>Change the committed filters or add a new Invoice.</span></div></td></tr>{% endfor %}
+    </tbody></table>
+  </div>
+  {{ render_pagination(page, 'Invoice Lines', view_endpoint|default('invoices.list_invoices'), 'page') }}
+</div>

@@ -1,14 +1,20 @@
 {
-  "source": "APEX_GEN2_GLOBAL_EXCEL_PERFORMANCE_DIGITALOCEAN_LOCAL_CANDIDATE(1).zip",
-  "previous_package": "APEX_GEN2_OPEN_ORDERS_QTY_DISPATCHED_REMAINING_DIGITALOCEAN_READY.zip",
-  "migration_head": "20261020_0090",
-  "migration_count": 90,
-  "new_migration": "20261020_0090_hospital_master_codes.py",
-  "prior_migrations_unchanged": true,
-  "jinja_templates_checked": 94,
-  "automatic_startup_migration": true,
-  "predeploy_job_included": false,
-  "MW_multi_batch_recovery_retained": true,
-  "preserved_previous_PO_ready_migration": true,
-  "removed_internal_files": []
+  "source": "APEX_GEN2_SUPERVISOR_MEDREP_0090_VARIANT_B_FIX(1).zip",
+  "target_live_revision": "20261020_0090",
+  "expected_final_head": "20261025_0097",
+  "original_migrations_0001_0090_unchanged": true,
+  "migration_count": 97,
+  "automatic_upgrade": true,
+  "preflight_read_only": true,
+  "production_database_tested": false,
+  "temporary_mw_recovery_page_included": false,
+  "new_migrations": [
+    "20261025_0091_warehouse_stock_holdings.py",
+    "20261025_0092_warehouse_holding_actions.py",
+    "20261025_0093_purchase_order_planned_etd.py",
+    "20261025_0094_warehouse_aisle_locations.py",
+    "20261025_0095_po_type_master.py",
+    "20261025_0096_admin_action_reversals.py",
+    "20261025_0097_global_table_layouts.py"
+  ]
 }

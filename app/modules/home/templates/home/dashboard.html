@@ -1,11 +1,11 @@
 {% extends 'layouts/base.html' %}
 {% block title %}Home · {{ app_name }}{% endblock %}
 {% block page_heading %}Home{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}?v=20261007-profile-resize-v1">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}?v=20261022-saved-parameters-v2"><link rel="stylesheet" href="{{ url_for('static',filename='css/home_metric_parameters.css') }}?v=20261022-release-v1">{% endblock %}
 {% block content %}
 <div class="smart-home" id="smartHomeRoot" data-start-edit="{{ '1' if start_edit_mode else '0' }}" data-start-reset="{{ '1' if start_reset_prompt else '0' }}">
   <section class="smart-home-welcome" aria-labelledby="smartHomeWelcome">
-    <div><h2 id="smartHomeWelcome">{{ greeting }}, {{ identity.display_name }}</h2><p>Build a personal business workspace using only the ERP data you are authorized to see.</p></div>
+    <div class="ref-welcome-copy"><p class="ref-workspace-eyebrow">YOUR WORKSPACE</p><h2 id="smartHomeWelcome">{{ greeting }}, {{ identity.display_name }}</h2><p>Your operations at a glance. Select chart parameters to explore your business data.</p></div>
     <div class="smart-home-welcome-actions">
       <div class="smart-home-date" aria-label="Current business date"><span>{{ business_now.strftime('%A') }}</span><strong>{{ business_now.strftime('%d %B %Y') }}</strong><small>{{ identity.role_label }}</small></div>
       <a class="btn btn-secondary" id="downloadAnalyticsReport" href="{{ url_for('home.analytics_excel') }}">Download Analytics Report</a>
@@ -14,7 +14,7 @@
   </section>
 
   <section class="smart-edit-toolbar" id="smartEditToolbar" hidden aria-label="Dashboard edit mode">
-    <div><strong>Dashboard Edit Mode</strong><span>Move, resize, configure or remove widgets. Changes are saved only when you choose Save Layout.</span></div>
+    <div><strong>Dashboard Edit Mode</strong><span>Move, resize or remove widgets, then Save Layout. Analytics configuration is saved immediately when you choose Apply.</span></div>
     <div class="smart-edit-toolbar-actions"><button class="btn btn-secondary" type="button" id="addWidgetButton">+ Add Widget</button><button class="btn btn-primary" type="button" id="saveHomeButton">Save Layout</button><button class="btn btn-ghost" type="button" id="cancelHomeButton">Cancel</button><button class="btn btn-danger" type="button" id="resetHomeButton">Reset to Default</button></div>
   </section>
 
@@ -62,11 +62,13 @@ window.APEX_DASHBOARD_CONFIG={{ {
   'saveUrl': url_for('home.save_layout'),
   'resetUrl': url_for('home.reset_layout'),
   'previewUrl': url_for('home.widget_preview'),
+  'configureUrl': url_for('home.widget_configure'),
   'itemLookupUrl': url_for('home.item_lookup'),
   'detailUrl': url_for('home.widget_details'),
   'excelUrl': url_for('home.widget_excel'),
   'analyticsExcelUrl': url_for('home.analytics_excel')
 }|tojson }};
 </script>
-<script src="{{ url_for('static', filename='js/dashboard_customizer.js') }}?v=20261007-profile-resize-v1" defer></script>
+<script src="{{ url_for('static', filename='js/dashboard_analytics.js') }}?v=20261022-saved-parameters-v2" defer></script>
+<script src="{{ url_for('static', filename='js/dashboard_customizer.js') }}?v=20261022-saved-parameters-v2" defer></script>
 {% endblock %}

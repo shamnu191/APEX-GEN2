@@ -16,6 +16,7 @@ from app.modules.email_connections.models import EMAIL_PROVIDER_GOOGLE, EMAIL_PR
 from app.modules.email_connections.services import configured_providers, get_connection_for_user, request_password_reset
 from app.modules.notifications.preferences import configurable_categories_for_user, preferences_for_page, save_user_preferences
 from app.modules.auth.forms import ChangePasswordForm, ForgotPasswordForm, LoginForm
+from app.modules.auth.identity import resolve_login_identifier
 
 bp = Blueprint("auth", __name__)
 
@@ -28,12 +29,8 @@ def login():
 
     form = LoginForm()
     if form.validate_on_submit():
-        username = form.username.data.strip()
-        normalized = username.casefold()
-        user = db.session.execute(
-            select(User).where(func.lower(func.btrim(User.username)) == normalized)
-        ).scalar_one_or_none()
-        if user and user.is_active and user.check_password(form.password.data):
+        user = resolve_login_identifier(form.username.data)
+        if user and user.is_active and user.access_status == "ACTIVE" and user.check_password(form.password.data):
             user.last_login_at = utcnow()
             add_audit_event(module="auth", action="login", summary=f"User {user.username} signed in.", actor_id=user.id)
             db.session.commit()
@@ -44,7 +41,7 @@ def login():
 
         add_audit_event(module="auth", action="login_failed", summary="Invalid login attempt.")
         db.session.commit()
-        flash("Invalid username or password.", "error")
+        flash("Invalid email/username or password.", "error")
 
     return render_template("auth/login.html", form=form)
 
@@ -400,73 +397,83 @@ def forgot_password():
     return render_template("auth/forgot_password.html", form=form, submitted=submitted or request.args.get("requested") == "1")
 
 
+def _own_password_form(*, forced=False):
+    """One self-service change path for every active role; no client user ID."""
+    from flask import abort
+    from app.core.security import verify_current_password
+    if not current_user.is_active or current_user.access_status != "ACTIVE":
+        abort(403)
+    form = ChangePasswordForm()
+    if form.validate_on_submit():
+        try:
+            user = db.session.execute(
+                select(User).where(User.id == current_user.id)
+                .with_for_update().execution_options(populate_existing=True)
+            ).scalar_one_or_none()
+            if not user or not user.is_active or user.access_status != "ACTIVE":
+                db.session.rollback()
+                abort(403)
+            if int(session.get("auth_version", 0)) != int(user.auth_version or 1):
+                db.session.rollback()
+                logout_user()
+                session.pop("auth_version", None)
+                flash("Your account session changed. Sign in again.", "error")
+                return redirect(url_for("auth.login"))
+            if not verify_current_password(user, form.current_password.data):
+                form.current_password.errors.append("Current password is incorrect.")
+            elif verify_current_password(user, form.new_password.data):
+                form.new_password.errors.append("Choose a different new password.")
+            else:
+                policy_error = password_strength_error(form.new_password.data)
+                if policy_error:
+                    form.new_password.errors.append(policy_error)
+                else:
+                    user.set_password(form.new_password.data)
+                    user.must_change_password = False
+                    user.auth_version = int(user.auth_version or 1) + 1
+                    new_version = int(user.auth_version)
+                    add_audit_event(module="auth", action="password_changed",
+                        summary="User changed their own password.", actor_id=user.id,
+                        entity_type="user", entity_id=user.id)
+                    db.session.commit()
+                    session["auth_version"] = new_version
+                    flash("Password changed successfully.", "success")
+                    return redirect(url_for(default_landing_endpoint(user) if forced else "auth.my_profile"))
+            db.session.rollback()
+        except Exception as exc:
+            db.session.rollback()
+            # Preserve explicit access denials; never expose DB statements or passwords.
+            from werkzeug.exceptions import HTTPException
+            if isinstance(exc, HTTPException):
+                raise
+            flash("Unable to confirm the password change. Sign in again or contact your administrator.", "error")
+    template = "auth/change_password.html" if forced else "auth/admin_self_password.html"
+    return render_template(template, form=form, forced=forced)
+
+
 @bp.route("/change-password", methods=["GET", "POST"])
 @login_required
 def change_password():
-    # The legacy password-set screen is intentionally retained for forced changes.
-    # An authenticated Admin changing their own existing password must verify
-    # the current secret through the separate in-ERP self-service route.
-    if current_user.is_admin and not current_user.must_change_password:
-        return redirect(url_for("auth.admin_self_password"))
-    form = ChangePasswordForm()
-    if form.validate_on_submit():
-        error = password_strength_error(form.new_password.data)
-        if error:
-            flash(error, "error")
-        else:
-            current_user.set_password(form.new_password.data)
-            current_user.must_change_password = False
-            current_user.auth_version = int(current_user.auth_version or 1) + 1
-            add_audit_event(
-                module="auth",
-                action="password_changed",
-                summary=f"User {current_user.username} changed their password.",
-                entity_type="user",
-                entity_id=current_user.id,
-            )
-            db.session.commit()
-            session["auth_version"] = int(current_user.auth_version)
-            flash("Password changed successfully.", "success")
-            return redirect(url_for(default_landing_endpoint(current_user)))
-    return render_template("auth/change_password.html", form=form, forced=bool(current_user.must_change_password))
+    return _own_password_form(forced=bool(current_user.must_change_password))
 
+
+@bp.route("/my-profile/change-password", methods=["GET", "POST"])
+@login_required
+def self_password():
+    if current_user.must_change_password:
+        return redirect(url_for("auth.change_password"))
+    return _own_password_form()
 
 
 @bp.route("/my-profile/admin/change-password", methods=["GET", "POST"])
 @login_required
 def admin_self_password():
-    from app.core.security import verify_current_password
-    from app.modules.auth.forms import AdminSelfPasswordForm
+    # Preserve the old Admin URL and access boundary, with the shared form/service.
     from flask import abort
-    if not current_user.is_admin or not current_user.is_active:
+    if not current_user.is_admin:
         abort(403)
-    if current_user.must_change_password:
-        return redirect(url_for("auth.change_password"))
-    form = AdminSelfPasswordForm()
-    if form.validate_on_submit():
-        if not verify_current_password(current_user, form.current_password.data):
-            form.current_password.errors.append("Current password is incorrect.")
-        else:
-            policy_error = password_strength_error(form.new_password.data)
-            if policy_error:
-                form.new_password.errors.append(policy_error)
-            else:
-                try:
-                    current_user.set_password(form.new_password.data)
-                    # Existing session-version protocol keeps this session active and revokes other sessions.
-                    current_user.auth_version = int(current_user.auth_version or 1) + 1
-                    add_audit_event(module="auth", action="admin_self_password_changed",
-                        summary="Administrator changed their own password.", actor_id=current_user.id,
-                        entity_type="user", entity_id=current_user.id)
-                    db.session.commit()
-                    session["auth_version"] = int(current_user.auth_version)
-                except Exception:
-                    db.session.rollback()
-                    flash("Password could not be changed. Your previous password remains valid.", "error")
-                else:
-                    flash("Password changed successfully.", "success")
-                    return redirect(url_for("auth.my_profile"))
-    return render_template("auth/admin_self_password.html", form=form)
+    return self_password()
+
 
 @bp.get("/no-access")
 @login_required

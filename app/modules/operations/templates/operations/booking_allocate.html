@@ -87,9 +87,9 @@
 
       <div class="ops-allocation-stock-status" id="opsDraftStockStatus">Loading available stock…</div>
       <div class="ops-allocation-source-scroll" role="region" aria-label="Available stock sources" tabindex="0">
-        <table class="ops-allocation-source-table">
+        <table data-layout-key="operations.booking_allocate.opsdraftstockstatus" class="ops-allocation-source-table">
           <thead>
-            <tr><th>SELECT</th><th>ITEM</th><th>BATCH</th><th>LOCATION</th><th>EXPIRY</th><th>AVAILABLE</th><th>QTY</th></tr>
+            <tr><th data-layout-column="select">SELECT</th><th data-layout-column="item">ITEM</th><th data-layout-column="batch">BATCH</th><th data-layout-column="location">LOCATION</th><th data-layout-column="expiry">EXPIRY</th><th data-layout-column="available">AVAILABLE</th><th data-layout-column="qty">QTY</th></tr>
           </thead>
           <tbody id="opsDraftStockBody"></tbody>
         </table>

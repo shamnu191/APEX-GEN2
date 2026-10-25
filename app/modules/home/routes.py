@@ -6,6 +6,7 @@ from flask_login import current_user, login_required
 from app.extensions import db
 from app.modules.home.customization import (
     build_custom_dashboard_context,
+    configure_widget,
     dashboard_specs,
     dashboard_storage_ready,
     item_lookup as dashboard_item_lookup,
@@ -82,6 +83,27 @@ def widget_preview():
         return jsonify({"ok": False, "error": "Unable to refresh this widget with the selected filters."}), 500
 
 
+@bp.post("/widget/configure")
+@login_required
+def widget_configure():
+    if not dashboard_storage_ready():
+        return jsonify({"ok": False, "error": "Apply requires the latest dashboard migration. Run flask db upgrade, then refresh Home."}), 503
+    try:
+        widget, identity_map = configure_widget(current_user, request.get_json(silent=True) or {})
+        html = render_template("home/_widget.html", widget=widget, edit_markup=True)
+        return jsonify({"ok": True, "widget": widget, "html": html, "identity_map": identity_map,
+                        "message": "Analytics parameters saved."})
+    except PermissionError as exc:
+        db.session.rollback()
+        return jsonify({"ok": False, "error": str(exc)}), 403
+    except ValueError as exc:
+        db.session.rollback()
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception:
+        db.session.rollback()
+        return jsonify({"ok": False, "error": "Unable to save this configuration. Your previous settings were kept."}), 500
+
+
 @bp.get("/items/search")
 @login_required
 def item_lookup():
@@ -113,7 +135,16 @@ def widget_details():
         perms = _dashboard_permission_map(current_user)
         spec = validate_widget_spec(current_user, payload, 1, perms)
         # Authorization is rechecked by widget_payload before any detail query.
-        widget_payload(current_user, spec, perms=perms)
+        widget = widget_payload(current_user, spec, perms=perms)
+        from app.modules.home.metric_registry import DOMAINS
+        if spec["widget_key"] in DOMAINS:
+            from app.modules.home.metric_selection import SERIES_FIELDS
+            data = widget["data"]
+            labels = data.get("series_labels") or []
+            return jsonify({"ok": True, "detail": {"title": data.get("title_override") or widget["definition"]["title"],
+                "columns": ["Parameter / Period", *labels],
+                "rows": [[point.get("label"), *[point.get(field, 0) for field in SERIES_FIELDS[:len(labels)]]] for point in data.get("points", [])],
+                "subtitle": data.get("subtitle", ""), "total_rows": len(data.get("points", []))}})
         from app.modules.home.mnc_analytics import analytics_detail_bundle
         from app.modules.home.planning_analytics import PLANNING_KEYS, planning_detail_bundle
         if spec.get("widget_key") in PLANNING_KEYS:

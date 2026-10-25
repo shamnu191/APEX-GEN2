@@ -1,0 +1,134 @@
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Identity, Index, String, Text, UniqueConstraint
+from sqlalchemy.orm import mapped_column, relationship
+
+from app.core.timezone import utcnow
+from app.extensions import db
+
+ACTIVE_STATUSES = ("ACTIVE", "PARTIALLY TRANSFERRED")
+
+
+class WarehouseStockHolding(db.Model):
+    __tablename__ = "warehouse_stock_holdings"
+    __table_args__ = (
+        CheckConstraint("btrim(held_for) <> '' AND btrim(remarks) <> ''", name="ck_whh_required_text"),
+        CheckConstraint("status IN ('ACTIVE','PARTIALLY TRANSFERRED','TRANSFERRED OUT','CANCELLED')", name="ck_whh_status"),
+        CheckConstraint("status <> 'CANCELLED' OR (cancel_reason IS NOT NULL AND btrim(cancel_reason) <> '')", name="ck_whh_cancel_reason"),
+        Index("ix_whh_warehouse_status_date", "warehouse_id", "status", "created_at", "id"),
+        Index("ix_whh_created", "created_at", "id"),
+    )
+    id = mapped_column(BigInteger, Identity(), primary_key=True)
+    holding_ref = mapped_column(String(32), unique=True, nullable=False)
+    warehouse_id = mapped_column(BigInteger, ForeignKey("warehouses.id", ondelete="RESTRICT"), nullable=False)
+    hospital_id = mapped_column(BigInteger, ForeignKey("hospitals.id", ondelete="RESTRICT"))
+    held_for = mapped_column(String(255), nullable=False)
+    remarks = mapped_column(Text, nullable=False)
+    status = mapped_column(String(24), nullable=False, default="ACTIVE", server_default="ACTIVE")
+    created_by = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
+    created_at = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    cancelled_by = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
+    cancelled_at = mapped_column(DateTime(timezone=True))
+    cancel_reason = mapped_column(Text)
+    warehouse = relationship("Warehouse")
+    hospital = relationship("Hospital")
+    creator = relationship("User", foreign_keys=[created_by])
+    lines = relationship("WarehouseStockHoldingLine", back_populates="holding", order_by="WarehouseStockHoldingLine.id")
+
+
+class WarehouseStockHoldingLine(db.Model):
+    """Immutable original commitment identity and cumulative transfer quantity."""
+    __tablename__ = "warehouse_stock_holding_lines"
+    __table_args__ = (
+        CheckConstraint("held_qty > 0 AND transferred_qty >= 0 AND transferred_qty <= held_qty", name="ck_whhl_quantities"),
+        UniqueConstraint("holding_id", "original_allocation_id", name="uq_whhl_original_position"),
+        Index("ix_whhl_holding", "holding_id"),
+    )
+    id = mapped_column(BigInteger, Identity(), primary_key=True)
+    holding_id = mapped_column(BigInteger, ForeignKey("warehouse_stock_holdings.id", ondelete="RESTRICT"), nullable=False)
+    item_id = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=False)
+    inventory_receipt_id = mapped_column(BigInteger, ForeignKey("inventory_receipts.id", ondelete="RESTRICT"), nullable=False)
+    original_allocation_id = mapped_column(BigInteger, ForeignKey("inventory_receipt_locations.id", ondelete="RESTRICT"), nullable=False)
+    original_location_id = mapped_column(BigInteger, ForeignKey("locations.id", ondelete="RESTRICT"), nullable=False)
+    held_qty = mapped_column(BigInteger, nullable=False)
+    transferred_qty = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    holding = relationship("WarehouseStockHolding", back_populates="lines")
+    item = relationship("Item")
+    receipt = relationship("InventoryReceipt")
+    original_location = relationship("Location")
+    positions = relationship("WarehouseStockHoldingPosition", back_populates="line", order_by="WarehouseStockHoldingPosition.id")
+
+
+class WarehouseStockHoldingPosition(db.Model):
+    """Remaining reservation links; split/relabel together with physical allocation."""
+    __tablename__ = "warehouse_stock_holding_positions"
+    __table_args__ = (
+        CheckConstraint("allocated_qty >= 0", name="ck_whhp_qty"),
+        UniqueConstraint("holding_line_id", "inventory_allocation_id", name="uq_whhp_line_position"),
+        Index("ix_whhp_allocation", "inventory_allocation_id", "holding_line_id"),
+    )
+    id = mapped_column(BigInteger, Identity(), primary_key=True)
+    holding_line_id = mapped_column(BigInteger, ForeignKey("warehouse_stock_holding_lines.id", ondelete="RESTRICT"), nullable=False)
+    inventory_receipt_id = mapped_column(BigInteger, ForeignKey("inventory_receipts.id", ondelete="RESTRICT"), nullable=False)
+    inventory_allocation_id = mapped_column(BigInteger, ForeignKey("inventory_receipt_locations.id", ondelete="RESTRICT"), nullable=False)
+    location_id = mapped_column(BigInteger, ForeignKey("locations.id", ondelete="RESTRICT"), nullable=False)
+    allocated_qty = mapped_column(BigInteger, nullable=False)
+    line = relationship("WarehouseStockHoldingLine", back_populates="positions")
+    location = relationship("Location")
+
+
+class WarehouseStockHoldingTransfer(db.Model):
+    """Exact business line → physical Transfer Out line lineage, including splits."""
+    __tablename__ = "warehouse_stock_holding_transfers"
+    __table_args__ = (
+        CheckConstraint("quantity > 0", name="ck_whht_qty"),
+        UniqueConstraint("holding_line_id", "transfer_out_line_id", name="uq_whht_line_transfer"),
+        Index("ix_whht_transfer", "transfer_out_id"),
+    )
+    id = mapped_column(BigInteger, Identity(), primary_key=True)
+    holding_line_id = mapped_column(BigInteger, ForeignKey("warehouse_stock_holding_lines.id", ondelete="RESTRICT"), nullable=False)
+    transfer_out_id = mapped_column(BigInteger, ForeignKey("transfer_outs.id", ondelete="RESTRICT"), nullable=False)
+    transfer_out_line_id = mapped_column(BigInteger, ForeignKey("transfer_out_lines.id", ondelete="RESTRICT"), nullable=False)
+    inventory_allocation_id = mapped_column(BigInteger, ForeignKey("inventory_receipt_locations.id", ondelete="RESTRICT"), nullable=False)
+    quantity = mapped_column(BigInteger, nullable=False)
+    created_at = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class WarehouseHoldingAction(db.Model):
+    """Durable request identity; all writes share the main ERP transaction."""
+    __tablename__ = "warehouse_holding_actions"
+    __table_args__ = (
+        UniqueConstraint("actor_id", "idempotency_key", name="uq_whha_actor_request"),
+        CheckConstraint("kind IN ('CREATE','RELEASE','CANCEL','TRANSFER')", name="ck_whha_kind"),
+        CheckConstraint("btrim(reason) <> ''", name="ck_whha_reason"),
+        Index("ix_whha_holding_date", "holding_id", "created_at", "id"),
+    )
+    id = mapped_column(BigInteger, Identity(), primary_key=True)
+    holding_id = mapped_column(BigInteger, ForeignKey("warehouse_stock_holdings.id", ondelete="RESTRICT"), nullable=False)
+    actor_id = mapped_column(BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    kind = mapped_column(String(12), nullable=False)
+    idempotency_key = mapped_column(String(36), nullable=False)
+    request_hash = mapped_column(String(64), nullable=False)
+    reason = mapped_column(Text, nullable=False)
+    transfer_out_id = mapped_column(BigInteger, ForeignKey("transfer_outs.id", ondelete="RESTRICT"))
+    created_at = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    actor = relationship("User", foreign_keys=[actor_id])
+    lines = relationship("WarehouseHoldingActionLine", order_by="WarehouseHoldingActionLine.id")
+
+
+class WarehouseHoldingActionLine(db.Model):
+    """Reservation consumption audit, not an Inventory receipt/movement."""
+    __tablename__ = "warehouse_holding_action_lines"
+    __table_args__ = (
+        CheckConstraint("quantity > 0 AND held_before_qty >= quantity AND held_after_qty = held_before_qty - quantity", name="ck_whhal_balance"),
+        UniqueConstraint("action_id", "holding_position_id", name="uq_whhal_action_position"),
+        Index("ix_whhal_line_action", "holding_line_id", "action_id"),
+    )
+    id = mapped_column(BigInteger, Identity(), primary_key=True)
+    action_id = mapped_column(BigInteger, ForeignKey("warehouse_holding_actions.id", ondelete="RESTRICT"), nullable=False)
+    holding_line_id = mapped_column(BigInteger, ForeignKey("warehouse_stock_holding_lines.id", ondelete="RESTRICT"), nullable=False)
+    holding_position_id = mapped_column(BigInteger, ForeignKey("warehouse_stock_holding_positions.id", ondelete="RESTRICT"), nullable=False)
+    inventory_receipt_id = mapped_column(BigInteger, ForeignKey("inventory_receipts.id", ondelete="RESTRICT"), nullable=False)
+    inventory_allocation_id = mapped_column(BigInteger, ForeignKey("inventory_receipt_locations.id", ondelete="RESTRICT"), nullable=False)
+    location_id = mapped_column(BigInteger, ForeignKey("locations.id", ondelete="RESTRICT"), nullable=False)
+    quantity = mapped_column(BigInteger, nullable=False)
+    held_before_qty = mapped_column(BigInteger, nullable=False)
+    held_after_qty = mapped_column(BigInteger, nullable=False)

@@ -20,15 +20,15 @@
   <div class="modal-error" id="procurementCancellationReviewError" hidden></div>
 
   <div class="table-wrap commercial-table-wrap procurement-review-table-wrap">
-    <table class="erp-table cancellation-request-table procurement-review-request-table">
+    <table data-layout-key="procurement.review_cancellation.procurementcancellationreviewerror" class="erp-table cancellation-request-table procurement-review-request-table">
       <thead><tr>
-        <th>Requested</th>
-        <th>Item</th>
-        <th class="quantity-head">Order Qty</th>
-        <th class="quantity-head">Dispatched Qty</th>
-        <th class="quantity-head">Already Cancelled</th>
-        <th class="quantity-head">Current Available</th>
-        <th class="quantity-head">Requested Cancel</th>
+        <th data-layout-column="requested">Requested</th>
+        <th data-layout-column="item">Item</th>
+        <th data-layout-column="order_qty" class="quantity-head">Order Qty</th>
+        <th data-layout-column="dispatched_qty" class="quantity-head">Dispatched Qty</th>
+        <th data-layout-column="already_cancelled" class="quantity-head">Already Cancelled</th>
+        <th data-layout-column="current_available" class="quantity-head">Current Available</th>
+        <th data-layout-column="requested_cancel" class="quantity-head">Requested Cancel</th>
       </tr></thead>
       <tbody>
       {% for line in review.lines %}

@@ -24,8 +24,8 @@
   </form>
 
   <div class="table-wrap commercial-table-wrap transfer-out-table-wrap">
-    <table class="erp-table commercial-table transfer-out-table">
-      <thead><tr><th>Transfer ID</th><th>Type</th><th>Destination</th><th>Items</th><th class="quantity-head">Total Qty</th><th>Transfer Date</th><th>Status</th><th class="action-head">Action</th></tr></thead>
+    <table data-layout-key="transfer_out.list.transferoutlistpanel" class="erp-table commercial-table transfer-out-table">
+      <thead><tr><th data-layout-column="transfer_id">Transfer ID</th><th data-layout-column="type">Type</th><th data-layout-column="destination">Destination</th><th data-layout-column="items">Items</th><th data-layout-column="total_qty" class="quantity-head">Total Qty</th><th data-layout-column="transfer_date">Transfer Date</th><th data-layout-column="status">Status</th><th data-layout-column="action" class="action-head">Action</th></tr></thead>
       <tbody>
       {% for transfer in transfer_page.items %}
         <tr>

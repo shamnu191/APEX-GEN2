@@ -123,6 +123,18 @@ def directional_quantities(activity: StockActivity) -> tuple[int | None, int | N
     old = int(activity.old_quantity) if activity.old_quantity is not None else None
     new = int(activity.new_quantity) if activity.new_quantity is not None else None
     key = str(activity.activity_type or "").upper()
+    if key == "RELOCATION":
+        # One internal movement, not an external receipt or stock-out. The
+        # existing company-ledger direction columns remain NULL (0071 CHECK).
+        # Show the same physical quantity at From and To in the shared screen/
+        # Excel projection, without adding another ledger row or stock change.
+        value = metadata.get("quantity")
+        if value is None and old is not None and old == new:
+            value = old
+        if isinstance(value, bool) or not str(value or "").isascii() or not str(value or "").isdigit():
+            return None, None
+        moved = int(value)
+        return (moved, moved) if moved > 0 else (None, None)
     if key in {"RECEIVED", "TRANSFER_RETURN"}:
         value = int(metadata.get("quantity") or ((new - old) if old is not None and new is not None else (new or 0)) or 0)
         return (value or None), None

@@ -3,20 +3,24 @@
 {% block page_heading %}Warehouse Layout Designer{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_layout_designer.css') }}?v=20261002-theme-surface-v1">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_management_areas.css') }}?v=20261022-areas-v1">
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.185.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/"}}
 </script>
 {% endblock %}
 {% block content %}
 <section class="hero-strip layout-designer-hero">
-  <div><span class="phase-tag">LAYOUT DESIGNER · VISUAL ONLY</span><div><h2>{{ map_scope }} Warehouse Layout</h2><p>Select → drag → resize → save. Location Master, Inventory and stock transactions never change here.</p></div></div>
+  <div><span class="phase-tag">LAYOUT DESIGNER · CONTROLLED STORAGE</span><div><h2>{{ map_scope }} Warehouse Layout</h2><p>Select → drag → resize → save. Save Layout applies to operational 3D. Saving approved storage aisles also registers their canonical Location Master entries; it never creates stock or changes physical Inventory.</p></div></div>
   <div class="designer-hero-actions"><span class="designer-status-pill" id="designerSourcePill">Loading…</span><a class="btn btn-ghost designer-exit-link" href="{{ viewer_url }}">Exit Designer</a></div>
 </section>
 
 <section id="warehouseLayoutDesigner"
   class="warehouse-layout-designer"
   data-state-url="{{ state_url }}"
+  data-layout-url="{{ layout_url }}"
+  data-gaps-url="{{ gaps_url }}"
   data-save-url="{{ save_url }}"
+  data-reconcile-url="{{ reconcile_url }}"
   data-publish-url="{{ publish_url }}"
   data-discard-url="{{ discard_url }}"
   data-rollback-url="{{ rollback_url }}"
@@ -30,6 +34,7 @@
       <button class="btn btn-ghost" type="button" id="designerUndo" disabled>Undo</button>
       <button class="btn btn-ghost" type="button" id="designerRedo" disabled>Redo</button>
       <button class="btn btn-secondary" type="button" id="designerSave">Save Layout</button>
+      <button class="btn btn-ghost" type="button" id="designerReconcileAisles" hidden>Sync Existing Aisles</button>
       <a class="btn btn-ghost designer-exit-link" href="{{ viewer_url }}">Exit Designer</a>
     </div>
     <div class="designer-command-group designer-command-right">
@@ -73,6 +78,7 @@
     </main>
 
     <aside class="designer-mini-panel">
+      {% include "warehouse_map/_aisle_editor.html" %}
       <div class="designer-panel-block">
         <p class="eyebrow">Warehouse Footprint</p>
         <div class="designer-two-col">
@@ -122,4 +128,4 @@
   </div>
 </div>
 {% endblock %}
-{% block extra_scripts %}<script type="module" src="{{ url_for('static', filename='js/warehouse_layout_designer.js') }}?v=20260927-floor-crop-v2"></script>{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static', filename='js/warehouse_aisle_editor.js') }}?v=20261023-storage-use-v1"></script><script type="module" src="{{ url_for('static', filename='js/warehouse_layout_designer.js') }}?v=20261023-storage-use-v1"></script>{% endblock %}

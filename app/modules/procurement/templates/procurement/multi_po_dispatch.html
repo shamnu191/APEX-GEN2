@@ -56,8 +56,8 @@
     <div class="mpd-step-head"><div><p class="eyebrow">Step 5</p><h3>Review & Confirm</h3><p>Final validation is repeated against PostgreSQL inside one transaction before anything is created.</p></div></div>
     <div class="mpd-review-supplier" id="mpdReviewSupplier"></div>
     <div class="table-scroll mpd-review-table-wrap">
-      <table class="erp-table commercial-table mpd-review-table">
-        <thead><tr><th>PO</th><th>Product</th><th>Item Code</th><th class="number-cell">Dispatch Qty</th></tr></thead>
+      <table data-layout-key="procurement.multi_po_dispatch.mpdreviewsupplier" class="erp-table commercial-table mpd-review-table">
+        <thead><tr><th data-layout-column="po">PO</th><th data-layout-column="product">Product</th><th data-layout-column="item_code">Item Code</th><th data-layout-column="dispatch_qty" class="number-cell">Dispatch Qty</th></tr></thead>
         <tbody id="mpdReviewBody"></tbody>
       </table>
     </div>

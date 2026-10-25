@@ -9,6 +9,7 @@ from sqlalchemy.orm import joinedload, with_expression
 
 from app.extensions import db
 from app.modules.items.models import Item
+from app.modules.po_types.models import POType
 from app.modules.operations.models import OperationsOrder, OperationsOrderLine
 from app.modules.operations.tracking_quantities import (
     active_booked_qty_subquery,
@@ -52,6 +53,7 @@ def tracking_total_price_remaining_expression():
 SEARCH_FIELDS = (
     OperationsOrder.external_po_number,
     OperationsOrderLine.line_number,
+    POType.name,
     OperationsOrderLine.item_code,
     OperationsOrderLine.product_description,
     Item.item_code,
@@ -78,6 +80,7 @@ SORT_COLUMNS = {
     "id": OperationsOrderLine.id,
     "po_number": OperationsOrder.external_po_number,
     "line_number": OperationsOrderLine.line_number,
+    "po_type": POType.name,
     "nupco_code": Item.nupco_code,
     "item_code": func.coalesce(Item.item_code, OperationsOrderLine.item_code),
     "product_description": func.coalesce(Item.item_name, OperationsOrderLine.product_description),
@@ -128,6 +131,7 @@ def _column_filter_defs():
         "id": (OperationsOrderLine.id, "int", "exact"),
         "po_number": (OperationsOrder.external_po_number, "text", "contains"),
         "line_number": (OperationsOrderLine.line_number, "text", "contains"),
+        "po_type": (OperationsOrderLine.po_type_id, "int", "exact"),
         "nupco_code": (Item.nupco_code, "text", "contains"),
         "item_code": (func.coalesce(Item.item_code, OperationsOrderLine.item_code), "text", "contains"),
         "product_description": (func.coalesce(Item.item_name, OperationsOrderLine.product_description), "text", "contains"),
@@ -187,6 +191,13 @@ def _apply_column_filters(stmt, args):
             else:
                 stmt = stmt.where(column == value)
             continue
+        if key == "po_type":
+            # Canonical BIGINT filter; reject forged/out-of-range values before SQL.
+            if not (raw.isascii() and raw.isdigit() and len(raw) <= 19 and 0 < int(raw) <= 9223372036854775807):
+                stmt = stmt.where(false())
+            else:
+                stmt = stmt.where(column == int(raw))
+            continue
         if value_type == "int":
             try:
                 value = int(raw.replace(",", ""))
@@ -218,6 +229,11 @@ def _apply_filters(stmt, args):
         if value:
             stmt = stmt.where(column == value)
 
+    type_filter = str(args.get("po_type_id", "") or "").strip()
+    if type_filter == "none":
+        stmt = stmt.where(OperationsOrderLine.po_type_id.is_(None))
+    elif type_filter:
+        stmt = stmt.where(OperationsOrderLine.po_type_id == int(type_filter)) if type_filter.isascii() and type_filter.isdigit() and len(type_filter) <= 19 and 0 < int(type_filter) <= 9223372036854775807 else stmt.where(false())
     schedule_from = _parsed_date(args, "schedule_from")
     schedule_to = _parsed_date(args, "schedule_to")
     update_from = _parsed_date(args, "update_from")
@@ -239,12 +255,14 @@ def operations_line_statement(args, *, user=None):
         select(OperationsOrderLine)
         .join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
         .outerjoin(Item, Item.id == OperationsOrderLine.item_id)
+        .outerjoin(POType, POType.id == OperationsOrderLine.po_type_id)
         .outerjoin(_ACTIVE_INVOICE_TOTALS, _ACTIVE_INVOICE_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(_ACTIVE_BOOKING_TOTALS, _ACTIVE_BOOKING_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(_ACTIVE_HOLD_TOTALS, _ACTIVE_HOLD_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
         .options(
             joinedload(OperationsOrderLine.order),
             joinedload(OperationsOrderLine.item),
+            joinedload(OperationsOrderLine.po_type),
             with_expression(OperationsOrderLine.tracking_invoiced_qty, tracking_invoiced_qty_expression()),
             with_expression(OperationsOrderLine.tracking_booked_qty, tracking_booked_qty_expression()),
             with_expression(OperationsOrderLine.tracking_on_hold_qty, tracking_on_hold_qty_expression()),
@@ -285,6 +303,7 @@ def operations_summary(args, *, user=None) -> dict:
         .select_from(OperationsOrderLine)
         .join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
         .outerjoin(Item, Item.id == OperationsOrderLine.item_id)
+        .outerjoin(POType, POType.id == OperationsOrderLine.po_type_id)
         .outerjoin(_ACTIVE_INVOICE_TOTALS, _ACTIVE_INVOICE_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(_ACTIVE_BOOKING_TOTALS, _ACTIVE_BOOKING_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(_ACTIVE_HOLD_TOTALS, _ACTIVE_HOLD_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
@@ -311,6 +330,7 @@ def filter_options(*, user=None) -> dict[str, list[str]]:
             select(distinct(column))
             .select_from(OperationsOrderLine)
             .outerjoin(Item, Item.id == OperationsOrderLine.item_id)
+        .outerjoin(POType, POType.id == OperationsOrderLine.po_type_id)
             .where(OperationsOrderLine.is_active.is_(True), column.is_not(None), func.btrim(column) != "")
             .order_by(column)
             .limit(150)

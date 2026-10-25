@@ -526,21 +526,10 @@ def get_connection_for_user(user_id: int) -> UserEmailConnection | None:
 
 
 def request_password_reset(identifier: str) -> None:
-    normalized = str(identifier or "").strip().casefold()
-    if not normalized:
+    from app.modules.auth.identity import resolve_login_identifier
+    user = resolve_login_identifier(identifier)
+    if user is None:
         return
-    matches = list(db.session.execute(
-        select(User).where(
-            (func.lower(func.btrim(User.username)) == normalized)
-            | (func.lower(func.btrim(User.email)) == normalized)
-        ).limit(2)
-    ).scalars())
-    # An identifier that ambiguously matches one User's username and another
-    # User's email must never reset the wrong account. Public behavior remains
-    # the same neutral response in all cases.
-    if len(matches) != 1:
-        return
-    user = matches[0]
     if user.access_status == "REMOVED":
         return
     pending = db.session.execute(

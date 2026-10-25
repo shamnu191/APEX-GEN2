@@ -9,6 +9,7 @@ from sqlalchemy.orm import joinedload
 
 from app.modules.invoices.models import Invoice, InvoiceLine
 from app.modules.items.models import Item
+from app.modules.po_types.models import POType
 from app.modules.operations.models import OperationsOrder, OperationsOrderLine
 from app.modules.operations.sales_scope import operations_line_scope_predicate
 
@@ -65,6 +66,11 @@ def _apply_line_filters(stmt, user, filters: dict):
         pattern = f"%{item}%"
         stmt = stmt.where(or_(Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern), Item.item_name.ilike(pattern)))
 
+    type_id = str(filters.get("po_type_id") or "").strip()
+    if type_id == "none":
+        stmt = stmt.where(OperationsOrderLine.po_type_id.is_(None))
+    elif type_id:
+        stmt = stmt.where(OperationsOrderLine.po_type_id == int(type_id)) if type_id.isascii() and type_id.isdigit() and len(type_id) <= 19 and 0 < int(type_id) <= 9223372036854775807 else stmt.where(false())
     receipt = str(filters.get("receipt") or "").strip().lower()
     if receipt in {"yes", "1", "true"}:
         stmt = stmt.where(Invoice.receipt.is_(True))
@@ -98,16 +104,23 @@ def invoice_line_list_statement(user, filters: dict):
         .join(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id)
         .join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
         .join(Item, Item.id == InvoiceLine.item_id)
+        .outerjoin(POType, POType.id == OperationsOrderLine.po_type_id)
         .options(
             joinedload(InvoiceLine.invoice).joinedload(Invoice.created_by),
             joinedload(InvoiceLine.operations_order),
-            joinedload(InvoiceLine.operations_line),
+            joinedload(InvoiceLine.operations_line).joinedload(OperationsOrderLine.po_type),
             joinedload(InvoiceLine.item),
             joinedload(InvoiceLine.sales_rep),
         )
     )
     stmt = _apply_line_filters(stmt, user, filters)
-    return stmt.order_by(Invoice.created_at.desc(), Invoice.id.desc(), InvoiceLine.id.asc())
+    columns = {"created": Invoice.created_at, "po": OperationsOrder.external_po_number,
+               "line": OperationsOrderLine.line_number, "po_type": POType.name,
+               "invoice_number": Invoice.invoice_number, "invoice_qty": InvoiceLine.invoice_qty,
+               "item": Item.item_name, "paid": Invoice.paid, "receipt": Invoice.receipt}
+    column = columns.get(str(filters.get("sort") or ""), Invoice.created_at)
+    ordered = column.asc() if filters.get("dir") == "asc" else column.desc()
+    return stmt.order_by(ordered, Invoice.id.desc(), InvoiceLine.id.asc())
 
 
 def invoice_list_statement(user, filters: dict):
@@ -125,7 +138,7 @@ def visible_lines_statement(user, invoice_ids: list[int] | tuple[int, ...]):
         .join(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id)
         .options(
             joinedload(InvoiceLine.operations_order),
-            joinedload(InvoiceLine.operations_line),
+            joinedload(InvoiceLine.operations_line).joinedload(OperationsOrderLine.po_type),
             joinedload(InvoiceLine.item),
             joinedload(InvoiceLine.sales_rep),
         )

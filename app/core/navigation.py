@@ -84,13 +84,14 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         links=(
             _link("Item Master", "package", "items", "items.list_items", active_prefixes=("items.",)),
             _link("Supplier Master", "building", "suppliers", "suppliers.list_suppliers", active_prefixes=("suppliers.",)),
+            _link("PO Type", "tag", "po_types", "po_types.list_types", active_prefixes=("po_types.",)),
             _link("Item Type Master", "tag", "item_types", "item_types.list_item_types", active_prefixes=("item_types.",)),
             _link("Hospital List", "building", "hospital_list", "hospitals.list_hospitals", active_prefixes=("hospitals.",)),
             _link("Hospital Codes", "tag", "hospital_codes", "hospital_codes.list_codes", active_prefixes=("hospital_codes.",)),
             _link("Warehouse Master", "warehouse", "warehouses", "warehouses.list_warehouses", active_prefixes=("warehouses.",)),
             _link("Location Master", "pin", "locations", "locations.list_locations", active_prefixes=("locations.",)),
         ),
-        active_prefixes=("items.", "suppliers.", "item_types.", "hospitals.", "hospital_codes.", "warehouses.", "locations."),
+        active_prefixes=("items.", "suppliers.", "item_types.", "po_types.", "hospitals.", "hospital_codes.", "warehouses.", "locations."),
     ),
     ModuleDefinition(
         key="inventory", name="Inventory", icon="inventory", description="Stock, batches, locations and movement history", group="OPERATIONS",
@@ -113,9 +114,10 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
             _link("Delivery Requests", "delivery", "warehouse_delivery_requests", "delivery_requests.list_requests", active_endpoints=("delivery_requests.list_requests", "delivery_requests.request_details", "delivery_requests.prepare_offer")),
             _link("Damage Reports", "warning", "damage_reports", "damage_reports.list_reports", active_prefixes=("damage_reports.",)),
             _link("Shortage Report", "shortage", "shortage_reports", "shortage_reports.list_reports", active_prefixes=("shortage_reports.",)),
+            _link("Holded Stock by Warehouse", "warehouse", "warehouse_stock_holdings", "warehouse_stock_holdings.list_holdings", description="Reserve, release and transfer existing stock", active_prefixes=("warehouse_stock_holdings.",)),
             NavigationLink("Transfer Out", "transfer-out", (("transfer_out", "transfer_out.list_transfers"), ("transfer_return", "transfer_out.list_transfers")), active_prefixes=("transfer_out.",)),
         ),
-        active_prefixes=("warehouse_receipts.", "damage_reports.", "shortage_reports.", "transfer_out."),
+        active_prefixes=("warehouse_receipts.", "damage_reports.", "shortage_reports.", "transfer_out.", "warehouse_stock_holdings."),
         active_endpoints=("delivery_requests.list_requests", "delivery_requests.request_details", "delivery_requests.prepare_offer"),
     ),
     ModuleDefinition(
@@ -147,7 +149,7 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         key="invoices", name="Invoices", icon="invoice", description="Invoice entry, bulk processing and PO-line quantity control", group="OPERATIONS",
         launcher_order=30, sidebar_section="Operations", sidebar_section_icon="workflow", sidebar_order=20,
         links=(
-            _link("Invoice List", "invoice", "invoices", "invoices.list_invoices", active_endpoints=("invoices.list_invoices", "invoices.invoice_details", "invoices.invoice_quick_view", "invoices.export_invoices")),
+            _link("Invoice List", "invoice", "invoices", "invoices.list_invoices", active_endpoints=("invoices.list_invoices", "invoices.full_view", "invoices.invoice_details", "invoices.invoice_quick_view", "invoices.export_invoices")),
             _link("Add Invoice", "file-plus", "invoices", "invoices.add_invoice", active_endpoints=("invoices.add_invoice",)),
             _link("Bulk Invoice Entry", "bulk", "invoices", "invoices.bulk_entry", description="Enter multiple invoices efficiently", active_endpoints=("invoices.bulk_entry",)),
         ),
@@ -184,7 +186,10 @@ PAGE_TITLE_OVERRIDES: dict[str, str] = {
     "auth.change_password": "Change Password",
     "admin.user_details": "User Details",
     "admin.dashboard": "Audit / Activity",
+    "admin_reversals.history": "Action History & Revert",
+    "admin_reversals.view_event": "Review Action",
     "invoices.list_invoices": "Invoices",
+    "invoices.full_view": "Invoice List · Full View",
     "invoices.invoice_details": "Invoice View",
     "invoices.invoice_quick_view": "Invoices",
 }
@@ -354,7 +359,11 @@ def authorized_quick_destinations(user, current_endpoint: str | None = None) -> 
 
 
 def quick_launcher_modules(user, current_endpoint: str | None = None, *, limit: int | None = None) -> tuple[dict, ...]:
-    """Saved direct shortcuts retained for Home/Quick Modules; launcher itself uses mains."""
+    """One saved, ordered shortcut list for the nine-dot launcher and Home.
+
+    No implicit main-module fallback after the user clears the list. The full
+    authorized catalog remains accessible through View All Modules.
+    """
     rows = {r["key"]: r for r in authorized_quick_destinations(user, current_endpoint)}
     try:
         n = int(limit or getattr(user, "quick_module_limit", 5) or 5)
@@ -363,7 +372,7 @@ def quick_launcher_modules(user, current_endpoint: str | None = None, *, limit: 
     n = max(1, min(n, max(1, len(rows)), 500))
     saved = sorted(getattr(user, "quick_modules", ()) or (), key=lambda r: (int(r.position), int(r.id or 0)))
     if not saved:
-        return launcher_modules(user, current_endpoint, limit=n)
+        return tuple()
     result = []; seen = set()
     for pref in saved:
         key = str(pref.module_key)

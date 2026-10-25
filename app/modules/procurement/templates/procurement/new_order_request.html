@@ -31,6 +31,7 @@
         <div class="lookup-results supplier-lookup-results" id="purchaseOrderSupplierResults" hidden></div>
       </label>
       <div class="selected-supplier-line" id="purchaseOrderSelectedSupplier" hidden></div>
+      <label class="form-field phase2-supplier-field"><span>Planned ETD</span><input id="purchaseOrderPlannedEtd" name="planned_etd" type="date"><small>Optional order-level departure plan. Individual Shipment ETDs remain separate.</small></label>
       <div class="form-actions phase2-wizard-actions"><span></span><button class="btn btn-primary" type="button" id="continuePoSupplier" disabled>Continue</button></div>
     </section>
 
@@ -64,7 +65,7 @@
     <section class="po-create-step po-create-success" id="poCreateStep4" hidden>
       <div class="po-success-mark">✓</div>
       <div><p class="eyebrow">Purchase Order Created</p><h2 id="createdPoRef">—</h2><p id="createdPoSummary">The Purchase Order was created successfully.</p></div>
-      <div class="po-success-details"><div><span>Supplier</span><strong id="createdPoSupplier">—</strong></div><div><span>Product Lines</span><strong id="createdPoProducts">0</strong></div></div>
+      <div class="po-success-details"><div><span>Supplier</span><strong id="createdPoSupplier">—</strong></div><div><span>Product Lines</span><strong id="createdPoProducts">0</strong></div><div><span>Planned ETD</span><strong id="createdPoPlannedEtd">—</strong></div></div>
       <div class="form-actions po-success-actions"><a class="btn btn-secondary" id="viewCreatedPo" href="{{ url_for('procurement.purchase_orders') }}">View PO</a><a class="btn btn-primary" href="{{ url_for('procurement.pending_orders') }}">Go to Pending Orders</a><button class="btn btn-ghost" type="button" id="createAnotherPo">Create Another PO</button></div>
     </section>
     </fieldset>

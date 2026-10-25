@@ -69,7 +69,7 @@
     popup.querySelector('[data-wrp-warehouse]').textContent=receivingWarehouse.selectedOptions[0]?.textContent||'';
     function addLocation(initial=null){
       const r=document.createElement('div');r.dataset.wrpLocation='1';r.className='wrp-physical-location-row';
-      r.innerHTML=`<div class="wrp-location-picker"><div class="wrp-location-searchbar"><input type="search" data-wrp-search placeholder="Location (e.g. A01 L1)" autocomplete="off" aria-label="Search physical Locations"><button type="button" class="btn btn-secondary" data-wrp-find>Search</button><button type="button" class="btn btn-ghost" data-wrp-reset>Clear</button></div><div class="wrp-location-selected" data-wrp-selected hidden></div><div class="wrp-location-results" data-wrp-results aria-label="Warehouse physical Locations"><div class="wrp-location-message">Loading physical Locations…</div></div><div class="wrp-location-pager" data-wrp-pager hidden></div></div><input class="wrp-location-qty" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" data-wrp-qty placeholder="Qty" aria-label="Location allocation Qty" value=""><button type="button" class="btn btn-ghost" data-wrp-remove aria-label="Remove location allocation">×</button>`;
+      r.innerHTML=`<div class="wrp-location-picker"><div class="wrp-location-searchbar"><input type="search" data-wrp-search placeholder="Location name or rack / level" autocomplete="off" aria-label="Search physical Locations"><button type="button" class="btn btn-secondary" data-wrp-find>Search</button><button type="button" class="btn btn-ghost" data-wrp-reset>Clear</button></div><div class="wrp-location-selected" data-wrp-selected hidden></div><div class="wrp-location-results" data-wrp-results aria-label="Warehouse physical Locations"><div class="wrp-location-message">Loading physical Locations…</div></div><div class="wrp-location-pager" data-wrp-pager hidden></div></div><input class="wrp-location-qty" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" data-wrp-qty placeholder="Qty" aria-label="Location allocation Qty" value=""><button type="button" class="btn btn-ghost" data-wrp-remove aria-label="Remove location allocation">×</button>`;
       r.dataset.locationId=initial?.location_id||'';
       r.dataset.locationLabel=initial?.label||'';
       const search=r.querySelector('[data-wrp-search]');
@@ -109,7 +109,7 @@
             };
             results.append(b);
           });
-          if(!locations.length)showMessage('No active physical Locations found for this Warehouse.');
+          if(!locations.length)showMessage(data.message||'No active physical Locations found for this Warehouse.');
           else results.hidden=false;
           pager.replaceChildren();
           const pages=Number(data.pages||1),currentPage=Number(data.page||1);
@@ -133,6 +133,7 @@
         }
       };
       search.addEventListener('input',()=>{
+        requestId++; // Discard an in-flight page after the committed query changes.
         // No DB lookup on a keystroke. A changed label must be reselected.
         r.dataset.locationId='';r.dataset.locationLabel='';showSelected();
         results.hidden=true;pager.hidden=true;

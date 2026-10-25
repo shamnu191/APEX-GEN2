@@ -731,6 +731,9 @@ def confirm_transfer_return(
         for location in locations.values():
             if not location.is_active:
                 raise TransferOutValidationError(f"Location {location_display_name(location)} is inactive.")
+            if location.location_kind == "AISLE":
+                from app.modules.warehouse_map.aisle_locations import require_eligible_aisle
+                require_eligible_aisle(location, TransferOutValidationError)
 
         # Revalidate returnable quantities while the original TRO lines are locked.
         returnable_by_inventory: dict[int, int] = {}

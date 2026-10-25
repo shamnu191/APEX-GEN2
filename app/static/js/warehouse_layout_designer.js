@@ -34,6 +34,7 @@
     reload: document.getElementById('designerReloadPublished'),
     rollback: document.getElementById('designerRollbackPrevious'),
     save: document.getElementById('designerSave'),
+    reconcile: document.getElementById('designerReconcileAisles'),
     publish: document.getElementById('designerPublish'),
     discard: document.getElementById('designerDiscard'),
     badge: document.getElementById('designerViewBadge'),
@@ -57,13 +58,16 @@
   const urls = {
     state: root.dataset.stateUrl,
     save: root.dataset.saveUrl,
+    reconcile: root.dataset.reconcileUrl,
     publish: root.dataset.publishUrl,
+    layout: root.dataset.layoutUrl,
     discard: root.dataset.discardUrl,
     rollback: root.dataset.rollbackUrl,
     viewer: root.dataset.viewerUrl,
   };
   const withQuery = (url, query) => `${url}${url.includes('?') ? '&' : '?'}${query}`;
 
+  let aisleEditor = null;
   let state = null;
   let savedBaseline = null;
   let geometry = null;
@@ -228,6 +232,7 @@
     geometry = data.geometry || {};
     source = data.source || 'DEFAULT';
     state = clone(data.layout);
+    state.warehouse_id = String(data.warehouse_id);
     state.objects = Array.isArray(state.objects) ? state.objects : [];
     savedBaseline = clone(state);
     clearSelection(false);
@@ -237,6 +242,7 @@
     setDirty(false);
     updateUndoButtons();
     if (sourcePill) sourcePill.textContent = source === 'DRAFT' ? 'Saved Draft' : (source === 'PUBLISHED' ? `Published v${state.version_no}` : 'Unsaved Default Layout');
+    if (els.reconcile) els.reconcile.hidden = Number(data.unlinked_published_aisle_count || 0) === 0;
     if (versionText) versionText.textContent = data.published_version ? `Published Version ${data.published_version}` : 'Published layout not yet saved';
     rebuildScene();
     syncAllUi();
@@ -329,9 +335,11 @@
     let mesh;
     if (obj.type === 'RACK') mesh = createRackMesh(obj, m);
     else if (obj.type === 'ZONE') {
-      mesh = new THREE.Mesh(new THREE.PlaneGeometry(obj.width, obj.depth), m.zone.clone());
-      mesh.rotation.x = -Math.PI / 2;
-      mesh.position.y = .025;
+      const managed = obj.settings?.zone_kind==='AISLE' || ['damage_area','holding_area'].includes(obj.settings?.structural_role);
+      mesh = new THREE.Mesh(managed ? new THREE.BoxGeometry(obj.width,.04,obj.depth) : new THREE.PlaneGeometry(obj.width,obj.depth), m.zone.clone());
+      if(!managed) mesh.rotation.x = -Math.PI / 2;
+      if(managed){mesh.material.opacity=.35;mesh.material.color.setHex(obj.settings?.structural_role==='damage_area'?0xb86754:obj.settings?.structural_role==='holding_area'?0x8861be:obj.settings?.category==='EMERGENCY_ACCESS'?0xbb8e36:0x668ba4);}
+      mesh.position.y = .045;
     } else if (obj.type === 'COLUMN') mesh = new THREE.Mesh(new THREE.BoxGeometry(obj.width, obj.height, obj.depth), m.column);
     else if (obj.type === 'OFFICE') mesh = createOfficeMesh(obj, m);
     else {
@@ -802,6 +810,7 @@
     objectCount.textContent = `${racks} active Racks · ${structures} structural objects`;
   }
   function syncSelectionUi(writeLength = true) {
+    aisleEditor?.sync(floorSelected ? null : selectedObject());
     const selected = selectedObjects(), count = selected.length;
     if (floorSelected) {
       if (els.selectionCount) els.selectionCount.textContent = 'Floor Selected';
@@ -928,9 +937,36 @@
   els.previewView?.addEventListener('click', () => setView('preview'));
   els.preview?.addEventListener('click', () => setView('preview'));
 
+  aisleEditor = window.ApexAisleEditor?.create({
+    root, getState:()=>state, payload, request:api, gapsUrl:root.dataset.gapsUrl,
+    select:key=>{floorSelected=false;setSelection(key?[key]:[],key||null);syncSelectionUi();},
+    change:(mutate,key)=>{pushUndo();mutate();markDirty(key);rebuildScene();syncSelectionUi();}
+  }) || null;
+
   els.reload?.addEventListener('click', async () => {
     if (dirty && !(await window.erpConfirm({title: 'Replace Unsaved Changes?', message: 'Replace unsaved browser changes with the current Published layout?', confirmText: 'Replace', cancelText: 'Keep Editing', danger: true}))) return;
     await loadState('published'); showMessage('Published layout loaded into the Designer.', 'success');
+  });
+  // Existing layouts saved before the 0093 Location link can be repaired by
+  // an explicit authorized POST, without redrawing aisles or altering stock.
+  els.reconcile?.addEventListener('click', async () => {
+    if (dirty || aisleEditor?.hasPending()) {
+      showMessage('Save or discard pending layout changes before syncing existing aisles.', 'error');
+      return;
+    }
+    if (!urls.reconcile) return;
+    els.reconcile.disabled = true;
+    showMessage('Checking saved aisle Locations…');
+    try {
+      const result = await api(urls.reconcile, {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+      // No success on POST alone: verify the published links through the server.
+      const checked = await api(withQuery(urls.state, 'source=published'));
+      if (checked.unlinked_published_aisle_count > 0) throw new Error('Some saved aisle Locations are still unlinked. Review them before allocating stock.');
+      await loadState('published');
+      els.reconcile.hidden = true;
+      showMessage(result.message || 'Saved aisle Locations synchronized.', 'success');
+    } catch (error) { showMessage(error.message || 'The reconciliation failed.', 'error'); }
+    finally { els.reconcile.disabled = false; }
   });
   els.save?.addEventListener('click', saveDraft);
   els.publish?.addEventListener('click', publishDraft);
@@ -938,9 +974,21 @@
   els.rollback?.addEventListener('click', rollbackPrevious);
 
   function payload() {
-    return {floor_width: Number(state.floor_width), floor_depth: Number(state.floor_depth), objects: state.objects.map(obj => ({...obj, rack_code: obj.type === 'RACK' ? obj.key.replace(/^RACK:/, '') : undefined}))};
+    return {warehouse_id: state.warehouse_id, expected_layout_id: savedBaseline?.id ?? null, expected_layout_updated_at: savedBaseline?.updated_at ?? null, floor_width: Number(state.floor_width), floor_depth: Number(state.floor_depth), objects: state.objects.map(obj => ({...obj, rack_code: obj.type === 'RACK' ? obj.key.replace(/^RACK:/, '') : undefined}))};
+  }
+  function aisleSignature(layout) {
+    // Compare persisted visual identity, geometry and names, not regenerated DB
+    // IDs. Number normalization matches the existing server's four decimals.
+    return JSON.stringify((layout?.objects || []).filter(obj => obj.type === 'ZONE' && obj.settings?.zone_kind === 'AISLE').map(obj => ({
+      key: obj.key, label: String(obj.label || '').trim(), active: obj.active !== false,
+      x: Number(Number(obj.x || 0).toFixed(4)), y: Number(Number(obj.y || 0).toFixed(4)), z: Number(Number(obj.z || 0).toFixed(4)),
+      width: Number(Number(obj.width).toFixed(4)), depth: Number(Number(obj.depth).toFixed(4)), height: Number(Number(obj.height).toFixed(4)),
+      rotation_y: ((Number(Number(obj.rotation_y || 0).toFixed(4)) % 360) + 360) % 360,
+      category: obj.settings?.category, storage_enabled: obj.settings?.storage_enabled===true, between_racks: obj.settings?.between_racks,
+    })).sort((a,b) => a.key.localeCompare(b.key)));
   }
   async function saveDraft() {
+    if(aisleEditor?.hasPending()){showMessage('Apply Aisle Changes before saving the layout.', 'error');return false;}
     const outside = outsideFloorObjects();
     if (outside.length) {
       const names = outside.slice(0, 5).map(obj => obj.label || obj.key).join(', ');
@@ -949,13 +997,48 @@
     }
     els.save.disabled = true; showMessage('Saving Layout…');
     try {
-      const data = await api(urls.save, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload())});
-      source = 'DRAFT'; savedBaseline = clone(state); dirtyKeys.clear(); setDirty(false); undoStack = []; redoStack = []; updateUndoButtons();
-      if (sourcePill) sourcePill.textContent = 'Saved Draft'; showMessage(data.message || 'Warehouse layout saved.', 'success'); return true;
+      const submitted = payload();
+      const data = await api(urls.save, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(submitted)});
+      // A successful POST alone previously marked browser memory as saved.
+      // Read back through the SAME endpoint used after leaving/reopening.
+      if (data.operational_applied !== true || data.layout?.status !== 'PUBLISHED') {
+        throw new Error('The server did not confirm an applied layout. Your edits remain on screen.');
+      }
+      const publishedStateUrl = new URL(urls.state, location.origin);
+      publishedStateUrl.searchParams.set('source', 'published');
+      const reloaded = await api(publishedStateUrl.pathname + publishedStateUrl.search);
+      if (reloaded.source !== 'PUBLISHED' || !urls.layout) {
+        throw new Error('The saved layout could not be verified in operational 3D. Your edits remain on screen.');
+      }
+      const operational = await api(urls.layout);
+      if (String(reloaded.warehouse_id) !== String(submitted.warehouse_id)
+          || !data.layout?.id || String(reloaded.layout?.id) !== String(data.layout.id)
+          || aisleSignature(submitted) !== aisleSignature(reloaded.layout)
+          || String(operational.warehouse_id) !== String(submitted.warehouse_id)
+          || String(operational.layout_id) !== String(data.layout.id)
+          || operational.layout_source !== 'PUBLISHED'
+          || aisleSignature(submitted) !== aisleSignature(operational.visual_layout)) {
+        throw new Error('The server saved a layout, but its warehouse/aisle reload did not match. Your edits remain on screen; reload and verify before leaving.');
+      }
+      // Do not lose edits made while the request was in flight.
+      if (JSON.stringify(payload()) !== JSON.stringify(submitted)) {
+        savedBaseline = clone(reloaded.layout); savedBaseline.warehouse_id = String(reloaded.warehouse_id);
+        source = 'PUBLISHED'; recomputeDirty();
+        showMessage('The submitted layout was saved. Newer on-screen edits still need Save Layout.', 'warning');
+        return false;
+      }
+      state = clone(reloaded.layout); state.warehouse_id = String(reloaded.warehouse_id);
+      source = 'PUBLISHED'; savedBaseline = clone(state); dirtyKeys.clear(); setDirty(false); undoStack = []; redoStack = []; updateUndoButtons();
+      rebuildScene(); syncAllUi();
+      if (sourcePill) sourcePill.textContent = `Published v${state.version_no}`;
+      if (versionText) versionText.textContent = `Published Version ${state.version_no}`;
+      if (els.reconcile) els.reconcile.hidden = true;
+      showMessage('Layout saved, Locations synchronized and operational 3D verified. Exit Designer to view it.', 'success'); return true;
     } catch (error) { showMessage(error.message, 'error'); return false; }
     finally { els.save.disabled = false; }
   }
   async function publishDraft() {
+    if (!dirty && source === 'PUBLISHED') { showMessage('This saved layout is already applied to operational 3D.', 'success'); return; }
     if (dirty) { showMessage('Save Layout before publishing.', 'error'); return; }
     if (source !== 'DRAFT' && !String(sourcePill?.textContent || '').includes('Draft')) { showMessage('Save Layout before publishing.', 'error'); return; }
     if (!(await window.erpConfirm({title: 'Publish Warehouse Layout?', message: 'Employees will begin seeing the new visual layout after refresh.', confirmText: 'Publish', cancelText: 'Keep Draft'}))) return;

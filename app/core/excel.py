@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from copy import copy
 from dataclasses import dataclass
 from decimal import Decimal
 from numbers import Number
@@ -538,6 +539,7 @@ def _build_xlsx_response_bytes(
 
     row_count = 0
     max_data_rows = XLSX_MAX_ROWS - TABLE_HEADER_ROW - (1 if totals_by_index else 0)
+    row_style_cache = {}
     row_iterator = iter(rows)
     while True:
         try:
@@ -558,12 +560,23 @@ def _build_xlsx_response_bytes(
 
         row_count += 1
         base_fill = FILL_ALT if row_count % 2 == 0 else FILL_WHITE
+        base_font = FONT_BODY
+        row_color = getattr(raw_row, "excel_background", None)
+        row_text = getattr(raw_row, "excel_foreground", None)
+        typed_color = bool(isinstance(row_color, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", row_color)
+                           and row_text in {"#000000", "#FFFFFF"})
+        if typed_color:
+            style_key = (row_color, row_text)
+            if style_key not in row_style_cache:
+                colored_font = copy(FONT_BODY); colored_font.color = row_text[1:]
+                row_style_cache[style_key] = (PatternFill("solid", fgColor=row_color[1:]), colored_font)
+            base_fill, base_font = row_style_cache[style_key]
         rendered = []
         row_needs_wrap = False
         for idx, (header, raw_value) in enumerate(zip(headers, values)):
             normalized = _normalize_date_value(header, _safe(raw_value))
             fill = base_fill
-            font = FONT_BODY
+            font = base_font
             number_format = None
             alignment = ALIGN_LEFT
 
@@ -585,7 +598,7 @@ def _build_xlsx_response_bytes(
             quantity_style = _special_quantity_style(header, normalized) if _is_quantity_header(header) else None
             expiry_style = _expiry_style(header, normalized, report_date)
             special = quantity_style or expiry_style or status_style
-            if special:
+            if special and not typed_color:
                 fill, font = special
 
             if idx in totals_by_index and isinstance(normalized, Number):
@@ -690,6 +703,7 @@ def xlsx_multi_sheet_response_bytes(
             if not headers:
                 raise ValueError("Excel sheet requires at least one header.")
 
+            report_metadata = spec.get("report_metadata") or {}
             sheet_name = _clean_sheet_name(str(spec.get("name") or f"Sheet {created + 1}"))
             sheet_report_name = str(spec.get("report_name") or f"{report_name} — {sheet_name}")
             sheet_filters = spec.get("filters")
@@ -764,30 +778,61 @@ def xlsx_multi_sheet_response_bytes(
             ws.row_dimensions[3].height = 19
 
             filter_text = _filter_summary(sheet_filters)
+            if report_metadata and not sheet_filters:
+                filter_text = "No item filters applied — exporting all authorized Items."
             filter_row = []
             for idx in range(len(headers)):
                 if idx == 0:
-                    filter_row.append(_styled_cell(ws, "REPORT FILTERS", font=FONT_META_LABEL, fill=FILL_BLUE_SOFT, alignment=ALIGN_LEFT, border=Border()))
+                    filter_row.append(_styled_cell(ws, "APPLIED ITEM FILTERS" if report_metadata else "REPORT FILTERS", font=FONT_META_LABEL, fill=FILL_BLUE_SOFT, alignment=ALIGN_LEFT, border=Border()))
                 elif idx == 1:
                     filter_row.append(_styled_cell(ws, filter_text, font=FONT_META_VALUE, fill=FILL_BLUE_SOFT, alignment=ALIGN_LEFT_WRAP, border=Border()))
                 else:
                     filter_row.append(_styled_cell(ws, "", font=FONT_META_VALUE, fill=FILL_BLUE_SOFT, alignment=ALIGN_LEFT, border=Border()))
             ws.append(filter_row)
             ws.row_dimensions[4].height = 26 if len(filter_text) > 80 else 20
+            if report_metadata and len(headers) > 2:
+                # This report's filter summary may describe several row filters.
+                # Give it the existing metadata band, not a narrow NUPCO cell.
+                ws.merged_cells.add(f"B4:{_column_letter(len(headers))}4")
+                ws.row_dimensions[4].height = 30
 
             kpi_row = []
             for idx in range(len(headers)):
                 if idx == 0:
-                    kpi_row.append(_styled_cell(ws, "MATCHING RECORDS", font=FONT_KPI_LABEL, fill=FILL_BLUE_PALE, alignment=ALIGN_LEFT, border=Border()))
+                    kpi_row.append(_styled_cell(ws, "AUTHORIZED ITEM COUNT" if report_metadata else "MATCHING RECORDS", font=FONT_KPI_LABEL, fill=FILL_BLUE_PALE, alignment=ALIGN_LEFT, border=Border()))
                 elif idx == 1:
                     kpi_row.append(_styled_cell(ws, count_value, font=FONT_KPI_VALUE, fill=FILL_BLUE_PALE, alignment=ALIGN_RIGHT, border=Border(), number_format="#,##0"))
+                elif report_metadata and idx in {2, 3, 4, 5}:
+                    value = {2: "EXPORT TYPE", 3: report_metadata.get("export_type", ""),
+                             4: "SORT", 5: report_metadata.get("sort", "")}[idx]
+                    kpi_row.append(_styled_cell(ws, _safe(value), font=FONT_META_LABEL if idx in {2, 4} else FONT_META_VALUE,
+                                                fill=FILL_BLUE_PALE, alignment=ALIGN_LEFT, border=Border()))
                 else:
                     kpi_row.append(_styled_cell(ws, "", fill=FILL_BLUE_PALE, border=Border()))
             ws.append(kpi_row)
             ws.row_dimensions[5].height = 24
 
-            ws.append([_styled_cell(ws, "", fill=FILL_WHITE, border=Border()) for _ in headers])
-            ws.append([_styled_cell(ws, "", fill=FILL_WHITE, border=Border()) for _ in headers])
+            if report_metadata:
+                # Existing two blank metadata rows; bounded text, no formulas,
+                # expanded body formatting or table-header/pane changes.
+                metadata_rows = (
+                    (6, "INCLUDED OPTIONAL COLUMNS", str(report_metadata.get("optional_columns") or "None")),
+                    (7, "REPORT SCOPE / GENERATED AT", str(report_metadata.get("scope_note") or "")
+                         + " | Generated at: " + str(report_metadata.get("generated_at") or "")),
+                )
+                for row_number, label, text_value in metadata_rows:
+                    cells = []
+                    for idx in range(len(headers)):
+                        value = label if idx == 0 else (text_value if idx == 1 else "")
+                        cells.append(_styled_cell(ws, _safe(value), font=FONT_META_LABEL if idx == 0 else FONT_META_VALUE,
+                                                  fill=FILL_WHITE, alignment=ALIGN_LEFT_WRAP, border=Border()))
+                    ws.append(cells)
+                    ws.row_dimensions[row_number].height = 30
+                    if len(headers) > 2:
+                        ws.merged_cells.add(f"B{row_number}:{_column_letter(len(headers))}{row_number}")
+            else:
+                ws.append([_styled_cell(ws, "", fill=FILL_WHITE, border=Border()) for _ in headers])
+                ws.append([_styled_cell(ws, "", fill=FILL_WHITE, border=Border()) for _ in headers])
 
             header_row = []
             for header in headers:

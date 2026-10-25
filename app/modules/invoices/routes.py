@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from openpyxl import load_workbook
 
 from app.core.excel import excel_report_filename, xlsx_response_bytes
+from app.core.import_identifiers import nupco_identifier
 from app.core.pagination import paginate
 from app.core.security import module_permissions, permission_required
 from app.core.timezone import format_business_datetime
@@ -22,6 +23,11 @@ from app.modules.invoices.services import (
     resolve_bulk_po_lines, resolve_bulk_rows, save_invoice_groups, searchable_orders, serialize_line_state, update_invoice_header as update_invoice_header_service,
 )
 from app.modules.operations.sales_scope import scope_for_user
+from app.core.upload_contracts import MAX_XLSX_ROWS
+from app.modules.invoices.uploading import upload_bytes, parse_invoice_workbook, invoice_template_bytes
+from app.modules.invoices.upload_flow import (preview_token, checked_preview, begin_idempotent_import, record_import, public_preview)
+from app.modules.po_types.services import type_options
+from app.modules.po_types.presentation import ColoredRow
 
 bp = Blueprint("invoices", __name__, url_prefix="/invoices", template_folder="templates")
 PERMISSION_KEY = "invoices"
@@ -36,7 +42,7 @@ def _money_hidden() -> bool:
 def _filters() -> dict:
     return {
         key: request.args.get(key, "")
-        for key in ("q", "po", "line", "item", "receipt", "paid", "payment_date", "asn", "gr", "sus", "tender", "hospital", "sales_rep", "date_from", "date_to", "status")
+        for key in ("q", "po", "line", "item", "receipt", "paid", "payment_date", "asn", "gr", "sus", "tender", "hospital", "sales_rep", "date_from", "date_to", "status", "po_type_id", "sort", "dir")
     }
 
 
@@ -91,19 +97,26 @@ def _invoice_summary(invoice: Invoice, lines: list, *, include_money: bool) -> d
     }
 
 
+@bp.get("/full-view", endpoint="full_view")
 @bp.get("")
 @login_required
 @invoices_view_required
 def list_invoices():
+    full_view = getattr(request, "endpoint", None) == "invoices.full_view"
     filters = _filters()
     # Operational Invoice List is intentionally line-level: one row per Invoice
     # Line while Header normalization remains one Invoice -> many Lines.
     page = paginate(invoice_line_list_statement(current_user, filters), request.args.get("page", 1))
     include_money = not _money_hidden()
-    return render_template(
-        "invoices/list.html", page=page, rows=page.items, filters=filters,
-        invoice_permissions=module_permissions(current_user, PERMISSION_KEY), money_hidden=not include_money,
-    )
+    partial = request.headers.get("X-Invoice-Fragment") == "results"
+    context = dict(page=page, rows=page.items, filters=filters, full_view=full_view,
+                   view_endpoint="invoices.full_view" if full_view else "invoices.list_invoices",
+                   invoice_permissions=module_permissions(current_user, PERMISSION_KEY), money_hidden=not include_money)
+    if not partial:
+        context["po_type_options"] = type_options(active_only=False)
+    # Same authorized query/sort/pagination for both full page and compact refresh.
+    html = render_template("invoices/_list_results.html" if partial else "invoices/list.html", **context)
+    return html, 200, {"Cache-Control": "no-store, private", "Vary": "X-Invoice-Fragment, Cookie"}
 
 
 @bp.get("/add")
@@ -307,53 +320,11 @@ def update_invoice_header(invoice_id: int):
 
 
 def _excel_invoice_rows(upload) -> list[dict]:
-    if upload is None or not getattr(upload, "filename", ""):
-        raise InvoiceValidationError("Choose an Invoice Excel file.")
-    if not str(upload.filename).lower().endswith(".xlsx"):
-        raise InvoiceValidationError("Invoice upload must be an .xlsx file.")
-    try:
-        wb = load_workbook(upload.stream, read_only=True, data_only=True)
-        ws = wb.active
-    except Exception as exc:
-        raise InvoiceValidationError("Unable to read the Invoice Excel file.") from exc
-    def key(value):
-        return " ".join(str(value or "").strip().upper().replace("_", " ").split())
-    aliases = {
-        "PO NUMBER": "po_number", "PO NUMBER *": "po_number", "PO": "po_number",
-        "PO LINE": "line_number", "PO LINE *": "line_number", "LINE": "line_number",
-        "INVOICE QTY": "invoice_qty", "INVOICE QTY *": "invoice_qty", "QTY": "invoice_qty",
-        "INVOICE NUMBER": "invoice_number", "INVOICE NUMBER *": "invoice_number",
-    }
-    required = {"po_number", "line_number", "invoice_qty", "invoice_number"}
-    header_row=None
-    mapped=[]
-    # APEX styled exports/templates place headers below report metadata; also accept a plain row-1 workbook.
-    for row_no, values in enumerate(ws.iter_rows(min_row=1, max_row=min(20, ws.max_row or 20), values_only=True), start=1):
-        candidate=[aliases.get(key(value)) for value in values]
-        if required.issubset({value for value in candidate if value}):
-            header_row=row_no; mapped=candidate; break
-    if header_row is None:
-        raise InvoiceValidationError("Excel must contain PO NUMBER, PO LINE, INVOICE QTY and INVOICE NUMBER columns.")
-    rows=[]
-    for excel_row_no, values in enumerate(ws.iter_rows(min_row=header_row+1, values_only=True), start=header_row+1):
-        row={}
-        for field, value in zip(mapped, values):
-            if field:
-                row[field] = "" if value is None else str(value).strip()
-        if not any(str(row.get(field) or "").strip() for field in required):
-            continue
-        row.update({"receipt": False, "asn_number": "", "gr_number": "", "sus_number": "", "paid": False, "payment_date": "", "remarks": ""})
-        row["excel_row"] = excel_row_no
-        rows.append(row)
-        if len(rows) > MAX_BULK_ROWS:
-            raise InvoiceValidationError(f"Invoice Excel Upload supports up to {MAX_BULK_ROWS} rows per submission.")
-    if not rows:
-        raise InvoiceValidationError("Invoice Excel file contains no data rows.")
-    return rows
+    return parse_invoice_workbook(upload_bytes(upload))
 
 
 def _save_uploaded_invoice_rows(raw_rows: list[dict]):
-    preview = resolve_bulk_rows(raw_rows, actor_user=current_user, include_money=not _money_hidden())
+    preview = resolve_bulk_rows(raw_rows, actor_user=current_user, include_money=not _money_hidden(), require_nupco=True, max_rows=MAX_XLSX_ROWS)
     if not preview.get("ok"):
         raise InvoiceValidationError("Excel validation failed. Correct all rows before saving.", errors=preview.get("errors") or [])
     resolved_by_row = {int(row["row"]): row for row in preview.get("rows") or []}
@@ -361,6 +332,10 @@ def _save_uploaded_invoice_rows(raw_rows: list[dict]):
     for idx,row in enumerate(raw_rows,start=1):
         merged=dict(row)
         merged["operations_line_id"] = resolved_by_row[idx].get("operations_line_id")
+        merged["expected_item_id"] = resolved_by_row[idx].get("item_id")
+        merged["expected_nupco_code"] = nupco_identifier(row.get("nupco_code"))
+        merged["upload_identity"] = {"po_number":row.get("po_number"),"line_number":row.get("line_number")}
+        merged["uploaded_context"] = {key:row.get(key) for key in ("value","tender","hospital_store","sales_rep")}
         enriched.append(merged)
     groups=groups_from_bulk_rows(enriched)
     created=save_invoice_groups(groups=groups, actor_user=current_user, bulk=True)
@@ -372,38 +347,65 @@ def _save_uploaded_invoice_rows(raw_rows: list[dict]):
 @invoices_edit_required
 def excel_preview():
     try:
-        raw_rows=_excel_invoice_rows(request.files.get("file"))
-        preview=resolve_bulk_rows(raw_rows, actor_user=current_user, include_money=not _money_hidden())
-        return jsonify(ok=bool(preview.get("ok")), rows=preview.get("rows") or [], errors=preview.get("errors") or [], raw_rows=raw_rows, line_count=len(raw_rows)), (200 if preview.get("ok") else 400)
+        data=upload_bytes(request.files.get("file"))
+        raw_rows=parse_invoice_workbook(data)
+        result=resolve_bulk_rows(raw_rows, actor_user=current_user, include_money=not _money_hidden(), require_nupco=True, max_rows=MAX_XLSX_ROWS)
+        public=public_preview(result, raw_rows)
+        if result.get("ok"):
+            public["preview_token"]=preview_token(data, current_user.id)
+        return jsonify(public), (200 if result.get("ok") else 400)
     except InvoiceValidationError as exc:
-        return jsonify(ok=False, error=str(exc), errors=exc.errors), 400
+        from .upload_flow import public_validation_failure
+        return jsonify(public_validation_failure(exc)),400
 
 
 @bp.post("/excel/save")
 @login_required
 @invoices_edit_required
 def excel_save():
-    payload=request.get_json(silent=True) or {}
-    raw_rows=payload.get("rows") or []
     try:
+        data=upload_bytes(request.files.get("file"))
+        claims=checked_preview(request.form.get("preview_token"),data,current_user.id)
+        replay=begin_idempotent_import(claims)
+        if replay is not None:
+            db.session.rollback()
+            return jsonify(ok=True, **replay, message="This confirmed workbook was already imported.", redirect=url_for("invoices.list_invoices"))
+        raw_rows=parse_invoice_workbook(data)
         created,groups,_preview=_save_uploaded_invoice_rows(raw_rows)
+        result={"invoice_count":len(created),"line_count":sum(len(g.get("lines") or []) for g in groups)}
+        record_import(claims,**result)
         db.session.commit()
-        return jsonify(ok=True, invoice_count=len(created), line_count=sum(len(group.get("lines") or []) for group in groups), message=f"{len(created)} Invoice(s) imported successfully. No partial save occurred.", redirect=url_for("invoices.list_invoices"))
+        return jsonify(ok=True, **result, message=f"{len(created)} Invoice(s) imported. All rows committed together.", redirect=url_for("invoices.list_invoices"))
     except InvoiceValidationError as exc:
         db.session.rollback()
-        return jsonify(ok=False, error=str(exc), errors=exc.errors), 400
+        return jsonify(ok=False,error=str(exc),errors=exc.errors),400
     except IntegrityError:
         db.session.rollback()
-        return jsonify(ok=False, error="Invoice Excel Upload rejected because an Invoice Number already exists. No Invoices were saved."), 409
+        return jsonify(ok=False,error="Invoice import conflicts with an existing Invoice Number or changed relationship. No partial import was committed."),409
+    except Exception:
+        db.session.rollback()
+        raise
+
+
+@bp.post("/excel/errors.xlsx")
+@login_required
+@invoices_edit_required
+def excel_errors():
+    from app.core.upload_errors import error_workbook_bytes
+    try:
+        raw_rows=_excel_invoice_rows(request.files.get("file"))
+        result=resolve_bulk_rows(raw_rows, actor_user=current_user, include_money=not _money_hidden(), require_nupco=True, max_rows=MAX_XLSX_ROWS)
+        errors=public_preview(result,raw_rows,error_limit=None)['errors']
+    except InvoiceValidationError as exc:
+        errors=exc.errors or [{"row":1,"column":"Workbook","reason":str(exc)}]
+    return send_file(error_workbook_bytes(errors),as_attachment=True,download_name="APEX_Invoice_Upload_Errors.xlsx",mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",max_age=0)
 
 
 @bp.get("/excel-template.xlsx")
 @login_required
 @invoices_edit_required
 def excel_template():
-    headers=["PO NUMBER *","PO LINE *","INVOICE QTY *","INVOICE NUMBER *"]
-    output=xlsx_response_bytes(headers, [], report_name="Invoice Excel Upload Template", sheet_name="Invoices")
-    return send_file(output, as_attachment=True, download_name="APEX_Invoice_Excel_Upload_Template.xlsx", mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", max_age=0)
+    return send_file(invoice_template_bytes(), as_attachment=True, download_name="APEX_Invoice_Excel_Upload_Template.xlsx", mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", max_age=0)
 
 
 @bp.get("/export.xlsx")
@@ -414,9 +416,9 @@ def export_invoices():
     include_money = not _money_hidden()
     lines = db.session.execute(invoice_export_lines_statement(current_user, filters)).unique().scalars()
     headers = [
-        "PO", "LINE", "INVOICE NUMBER", "ITEM CODE", "NUPCO", "ITEM NAME", "INVOICE QTY",
+        "PO", "LINE", "PO TYPE", "INVOICE NUMBER", "ITEM CODE", "NUPCO", "ITEM NAME", "INVOICE QTY",
         "RECEIPT", "ASN", "GR", "SUS", "VALUE", "PAID", "PAYMENT DATE", "TENDER",
-        "HOSPITAL / NUPCO STORE", "SALES REP", "CREATED",
+        "HOSPITAL / NUPCO STORE", "SALES REP", "CREATED", "REMARKS", "STATUS",
     ]
 
     def rows():
@@ -424,17 +426,18 @@ def export_invoices():
             invoice = line.invoice
             item = line.item
             value = Decimal(line.line_value or 0) if include_money else "Restricted"
-            yield [
+            yield ColoredRow([
                 line.operations_order.external_po_number if line.operations_order else "",
                 line.operations_line.line_number if line.operations_line else "",
+                line.operations_line.po_type.name if line.operations_line and line.operations_line.po_type else "",
                 invoice.invoice_number,
                 item.item_code if item else "", item.nupco_code if item else "", item.item_name if item else "",
                 int(line.invoice_qty or 0), "Yes" if invoice.receipt else "No", invoice.asn_number or "",
                 invoice.gr_number or "", invoice.sus_number or "", value, "Yes" if invoice.paid else "No",
                 invoice.payment_date.isoformat() if invoice.payment_date else "", line.tender_snapshot or "",
                 line.hospital_store_snapshot or "", line.sales_rep_name_snapshot or (line.sales_rep.username if line.sales_rep else ""),
-                format_business_datetime(invoice.created_at),
-            ]
+                format_business_datetime(invoice.created_at), invoice.remarks or "", invoice.status,
+            ], line.operations_line.po_type if line.operations_line else None)
 
     output = xlsx_response_bytes(
         headers, rows(), report_name="Invoice Detail Report", sheet_name="Invoices", filters={k: v for k, v in filters.items() if v},

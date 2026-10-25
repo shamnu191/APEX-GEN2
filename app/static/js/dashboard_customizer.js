@@ -34,6 +34,7 @@
   let specs = deepCopy(cfg.specs || []);
   let editMode = false;
   let configuringInstance = null;
+  let configuringMetrics = [];
   let draftCounter = 0;
   const catalogByKey = new Map((cfg.catalog || []).map(row => [row.key, row]));
   const options = cfg.options || {};
@@ -118,14 +119,16 @@
     if (editMode) showMessage('Edit mode is active. Drag a card to move it, or drag its right/bottom/corner edge to resize. Save Layout to persist changes.', 'info');
     else showMessage('', 'info');
   };
-  const replaceWidgetHtml = (instance, html) => {
+  const replaceWidgetHtml = (instance, html, preserveLegend = true) => {
     const old = widgetNode(instance);
     if (!old) return false;
     const wrapper = document.createElement('div');
     wrapper.innerHTML = String(html || '').trim();
     const next = wrapper.firstElementChild;
     if (!next) return false;
+    const selection = window.APEX_ANALYTICS?.unmount(old);
     old.replaceWith(next);
+    window.APEX_ANALYTICS?.mount(next, preserveLegend ? selection : undefined);
     root.classList.toggle('is-editing', editMode);
     syncGridOrder();
     return true;
@@ -161,6 +164,7 @@
       status_key: null,
       config: {}
     };
+    if (Array.isArray(def.default_selected_metrics)) spec.config.selected_metrics = [...def.default_selected_metrics];
     if ((def.filters || []).includes('movement_basis')) spec.config.movement_basis = 'QTY_OUT';
     if ((def.filters || []).includes('demand_basis')) spec.config.demand_basis = def.demand_bases?.[0]?.key || '';
     if ((def.filters || []).includes('grouping')) spec.config.grouping = 'AUTO';
@@ -172,7 +176,11 @@
       specs.push(spec);
       const wrapper = document.createElement('div');
       wrapper.innerHTML = String(data.html || '').trim();
-      if (wrapper.firstElementChild) grid.insertBefore(wrapper.firstElementChild, addSlot || null);
+      if (wrapper.firstElementChild) {
+        const added = wrapper.firstElementChild;
+        grid.insertBefore(added, addSlot || null);
+        window.APEX_ANALYTICS?.mount(added);
+      }
       closeModal(catalogModal);
       renderCatalog(catalogSearch?.value || '');
       syncGridOrder();
@@ -186,7 +194,8 @@
     if (specs.length <= 1) return showMessage('Keep at least one Home widget.', 'error');
     const spec = findSpec(instance), def = definitionForSpec(spec);
     specs = specs.filter(row => row.instance_key !== instance);
-    widgetNode(instance)?.remove();
+    const removed = widgetNode(instance);
+    if (removed) { window.APEX_ANALYTICS?.unmount(removed); removed.remove(); }
     normalizePositions();
     renderCatalog(catalogSearch?.value || '');
     syncGridOrder();
@@ -286,6 +295,73 @@
     const opts = [`<option value="">${escapeHtml(allLabel)}</option>`].concat((rows || []).map(row => `<option value="${row.id}" ${String(value || '') === String(row.id) ? 'selected' : ''}>${escapeHtml(row.label)}</option>`));
     return `<label class="detail-field"><span>${escapeHtml(label)}</span><select data-config-field="${name}">${opts.join('')}</select></label>`;
   };
+  const metricMetadata = (spec, def) => {
+    let payload = {};
+    try { payload = JSON.parse(widgetNode(spec.instance_key)?.querySelector('[data-widget-metric-options]')?.textContent || '{}'); } catch (_) {}
+    const rows = payload.options?.length ? payload.options : (def.metric_options || []);
+    const selected = Array.isArray(spec.config?.selected_metrics) ? spec.config.selected_metrics
+      : Array.isArray(payload.selected) ? payload.selected
+      : Array.isArray(def.default_selected_metrics) ? def.default_selected_metrics : rows.map(row => row.key);
+    return {rows, selected};
+  };
+  const parameterFields = (spec, def) => {
+    const {rows, selected} = metricMetadata(spec, def);
+    configuringMetrics = rows;
+    if (!rows.length) return '';
+    return `<section class="smart-parameter-section" aria-labelledby="smartParameterHeading">
+      <header><strong id="smartParameterHeading">ANALYTICS PARAMETERS</strong><span data-parameter-count role="status" aria-live="polite"></span></header>
+      <div class="smart-parameter-actions"><button type="button" data-parameter-all>Select All Compatible</button><button type="button" data-parameter-clear>Clear</button></div>
+      <div class="smart-parameter-list" role="group" aria-label="Analytics parameters">${rows.map(row => `<label class="smart-parameter-row"><input type="checkbox" data-parameter-key="${escapeHtml(row.key)}" ${selected.includes(row.key) ? 'checked' : ''}><span>${escapeHtml(row.label)}</span><small>${escapeHtml(row.unit || '')}</small></label>`).join('')}</div>
+      <div class="smart-parameter-guidance" data-parameter-guidance hidden><span data-parameter-explanation></span><button type="button" data-parameter-use-bar>Use Bar</button></div>
+      <small class="smart-parameter-note">Apply saves these parameters for your account. Chart legend selections remain temporary.</small>
+    </section>`;
+  };
+  const selectedMetricOptions = () => {
+    const selected = new Set([...configFields.querySelectorAll('[data-parameter-key]:checked')].map(input => input.dataset.parameterKey));
+    return configuringMetrics.filter(row => selected.has(row.key));
+  };
+  const metricCompatibility = (rows, chartType) => {
+    if (new Set(rows.map(row => row.unit || '')).size > 1) return 'Counts, quantities and monetary values need separate charts. Select parameters with the same unit.';
+    const spec = findSpec(configuringInstance);
+    if (spec?.widget_key === 'warehouse_analytics' && new Set(rows.map(row => row.family)).size > 1) return 'Current physical balances and historical movements need separate charts. Select one group.';
+    if (['LINE', 'MULTI_LINE'].includes(chartType) && rows.some(row => row.time_series === false)) return 'These are current balances or states. Historical snapshots are unavailable. Use Bar to compare them.';
+    if (['DONUT', 'PIE', 'STACKED_BAR', 'PERCENT_STACKED_BAR'].includes(chartType) && rows.length > 1) {
+      const groups = rows[0].composition_groups || [];
+      if (!groups.some(group => rows.every(row => (row.composition_groups || []).includes(group)))) return 'These parameters are not a verified part-to-whole total. Use Bar for comparisons, or choose compatible components.';
+    }
+    return '';
+  };
+  const syncParameterSelection = () => {
+    const section = configFields.querySelector('.smart-parameter-section');
+    if (!section) return;
+    const selected = selectedMetricOptions();
+    section.querySelector('[data-parameter-count]').textContent = `${selected.length} of ${configuringMetrics.length} selected`;
+    const chartType = configFields.querySelector('[data-config-field="chart_type"]')?.value || '';
+    const explanation = metricCompatibility(selected, chartType);
+    const guidance = section.querySelector('[data-parameter-guidance]');
+    guidance.hidden = !explanation;
+    section.querySelector('[data-parameter-explanation]').textContent = explanation;
+    const bar = section.querySelector('[data-parameter-use-bar]');
+    bar.hidden = chartType === 'BAR' || !definitionForSpec(findSpec(configuringInstance))?.chart_types?.includes('BAR');
+  };
+  const selectAllCompatible = () => {
+    const chartType = configFields.querySelector('[data-config-field="chart_type"]')?.value || '';
+    const current = selectedMetricOptions();
+    const seed = current[0];
+    // Pick the largest compatible set, preferring the user's current unit/group.
+    const candidates = configuringMetrics.map(first => {
+      const picked = [first];
+      if (metricCompatibility(picked, chartType)) return [];
+      for (const row of configuringMetrics) {
+        if (row.key !== first.key && !metricCompatibility([...picked, row], chartType)) picked.push(row);
+      }
+      return picked;
+    }).filter(rows => rows.length && (!seed || rows.some(row => row.key === seed.key)));
+    const chosen = candidates.sort((a, b) => b.length - a.length)[0] || [];
+    const keys = new Set(chosen.map(row => row.key));
+    configFields.querySelectorAll('[data-parameter-key]').forEach(input => { input.checked = keys.has(input.dataset.parameterKey); });
+    syncParameterSelection();
+  };
   const buildConfigFields = (spec, def) => {
     const fields = [];
     if ((def.chart_types || []).length) fields.push(`<label class="detail-field"><span>Graph Type</span><select data-config-field="chart_type">${def.chart_types.map(v => `<option value="${v}" ${v === spec.chart_type ? 'selected' : ''}>${v.replaceAll('_',' ')}</option>`).join('')}</select></label>`);
@@ -306,6 +382,7 @@
     if (filters.includes('item')) fields.push(`<div class="detail-field smart-item-config"><span>Item</span><div class="smart-commit-search"><input type="search" data-item-search placeholder="Item code / name / NUPCO" autocomplete="off"><button class="btn btn-secondary btn-small" type="button" data-item-search-button>Search</button><button class="btn btn-ghost btn-small" type="button" data-item-clear>Clear</button></div><select data-config-field="item_id"><option value="${spec.item_id || ''}">${spec.item_id ? `Selected Item #${spec.item_id}` : 'All Items'}</option></select><small>Search runs only on Enter/Search; no database call while typing.</small></div>`);
     if ((def.date_ranges || []).length) fields.push(`<div class="smart-custom-dates" data-custom-dates><label class="detail-field"><span>From Date</span><input type="date" data-config-field="from_date" value="${escapeHtml(spec.config?.from_date || '')}"></label><label class="detail-field"><span>To Date</span><input type="date" data-config-field="to_date" value="${escapeHtml(spec.config?.to_date || '')}"></label></div>`);
     if (filters.includes('expiry_range')) fields.push(`<div class="smart-custom-dates" data-custom-expiry-dates><label class="detail-field"><span>Expiry From</span><input type="date" data-config-field="expiry_from" value="${escapeHtml(spec.config?.expiry_from || '')}"></label><label class="detail-field"><span>Expiry To</span><input type="date" data-config-field="expiry_to" value="${escapeHtml(spec.config?.expiry_to || '')}"></label></div>`);
+    fields.push(parameterFields(spec, def));
     return fields.join('');
   };
   const syncCustomDateVisibility = () => {
@@ -331,7 +408,7 @@
     if (!spec || !def) return;
     configuringInstance = instance;
     configTitle.textContent = def.title;
-    configSubtitle.textContent = 'Metric, period, grouping and filters can only narrow your current authorized ERP scope.';
+    configSubtitle.textContent = 'Choose parameters and filters. Apply saves this widget immediately for your account.';
     configError.hidden = true;
     configError.textContent = '';
     configFields.innerHTML = buildConfigFields(spec, def);
@@ -345,6 +422,7 @@
     syncCustomDateVisibility();
     syncExpiryDateVisibility();
     syncDemandScopeVisibility();
+    syncParameterSelection();
     openModal(configModal);
   };
   const readConfig = () => {
@@ -361,6 +439,7 @@
       }
     }
     spec.config = {...(spec.config || {})};
+    if (configFields.querySelector('.smart-parameter-section')) spec.config.selected_metrics = selectedMetricOptions().map(row => row.key);
     if ((def.filters || []).includes('movement_basis')) spec.config.movement_basis = get('movement_basis') || 'QTY_OUT';
     if ((def.filters || []).includes('demand_basis')) {
       spec.config.demand_basis = get('demand_basis') || def.demand_bases?.[0]?.key || '';
@@ -380,22 +459,53 @@
     } else {
       delete spec.config.from_date; delete spec.config.to_date;
     }
+    const original = findSpec(configuringInstance);
+    if (['movement_basis', 'demand_basis'].some(key => spec.config[key] !== original?.config?.[key] && (def.filters || []).includes(key))) {
+      // The basis changes the canonical legacy series; derive fresh keys on Apply.
+      delete spec.config.selected_metrics;
+    }
+    if (Array.isArray(spec.config.selected_metrics)) {
+      const incompatibility = metricCompatibility(selectedMetricOptions(), spec.chart_type);
+      if (incompatibility) throw new Error(incompatibility);
+    }
     return spec;
   };
   const applyWidgetConfiguration = async () => {
     if (!configuringInstance) return;
     let draft;
     try { draft = readConfig(); } catch (error) { configError.hidden = false; configError.textContent = error.message; return; }
-    applyConfig.disabled = true; applyConfig.textContent = 'Applying…';
+    applyConfig.disabled = true; applyConfig.textContent = 'Saving…';
+    configError.hidden = true;
+    const oldInstance = configuringInstance;
     try {
-      const data = await previewSpec(draft);
-      const index = specs.findIndex(row => row.instance_key === configuringInstance);
-      if (index >= 0) specs[index] = draft;
-      replaceWidgetHtml(configuringInstance, data.html);
+      const data = await api(cfg.configureUrl, {method: 'POST', body: JSON.stringify(draft)});
+      const index = specs.findIndex(row => row.instance_key === oldInstance);
+      const saved = deepCopy(data.widget?.spec || draft);
+      if (editMode) {
+        for (const key of ['position', 'width_span', 'height_span', 'size_key']) saved[key] = draft[key];
+      }
+      // Defaults gain database IDs on their first Apply. Only identities change on other cards.
+      for (const [oldKey, newKey] of Object.entries(data.identity_map || {})) {
+        if (oldKey === oldInstance) continue;
+        const node = widgetNode(oldKey);
+        const spec = findSpec(oldKey);
+        if (node) node.dataset.widgetInstance = newKey;
+        if (spec) { spec.instance_key = newKey; spec.id = /^db-\d+$/.test(newKey) ? Number(newKey.slice(3)) : spec.id; }
+      }
+      if (index >= 0) specs[index] = saved;
+      replaceWidgetHtml(oldInstance, data.html, false);
+      configuringInstance = saved.instance_key;
       closeModal(configModal);
-      showMessage(`${definitionForSpec(draft)?.title || 'Analytics'} updated. Save Layout to keep the configuration.`, 'success');
+      showMessage(`${definitionForSpec(saved)?.title || 'Analytics'} configuration saved.`, 'success');
     } catch (error) {
-      configError.hidden = false; configError.textContent = error.message || 'Unable to apply widget configuration.';
+      configError.hidden = false; configError.textContent = error.message || 'Unable to save widget configuration.';
+      syncParameterSelection();
+      // Some canonical query restrictions can only be evaluated by the server.
+      const bar = configFields.querySelector('[data-parameter-use-bar]');
+      if (bar && /bar/i.test(configError.textContent)) {
+        bar.hidden = false;
+        bar.closest('[data-parameter-guidance]').hidden = false;
+      }
     } finally {
       applyConfig.disabled = false; applyConfig.textContent = 'Apply';
     }
@@ -473,18 +583,22 @@
   };
   const renderDetail = detail => {
     if (!detailBody) return;
-    const sections = Object.entries(detail?.sheets || {});
-    detailBody.innerHTML = sections.map(([name, rows]) => {
-      const data = Array.isArray(rows) ? rows : []; if (!data.length) return `<section><h3>${escapeHtml(name)}</h3><p class="smart-empty-copy">No authorized records.</p></section>`;
-      const headers = Object.keys(data[0]);
-      return `<section class="smart-detail-section"><h3>${escapeHtml(name)}</h3><div class="smart-detail-table-wrap"><table class="smart-detail-table"><thead><tr>${headers.map(h=>`<th>${escapeHtml(String(h).replaceAll('_',' '))}</th>`).join('')}</tr></thead><tbody>${data.map(row=>`<tr>${headers.map(h=>`<td>${escapeHtml(row[h] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`;
+    const sections = Array.isArray(detail?.columns) && Array.isArray(detail?.rows)
+      ? [[detail.title || 'Selected Analytics', detail.rows, detail.columns]]
+      : Object.entries(detail?.sheets || {}).map(([name, rows]) => [name, rows, null]);
+    detailBody.innerHTML = sections.map(([name, rows, columns]) => {
+      const data = Array.isArray(rows) ? rows : [];
+      if (!data.length) return `<section><h3>${escapeHtml(name)}</h3><p class="smart-empty-copy">No authorized records.</p></section>`;
+      const headers = columns || Object.keys(data[0]);
+      const cells = row => columns ? headers.map((_, index) => row[index]) : headers.map(key => row[key]);
+      return `<section class="smart-detail-section"><h3>${escapeHtml(name)}</h3><div class="smart-detail-table-wrap"><table class="smart-detail-table"><thead><tr>${headers.map(h=>`<th>${escapeHtml(String(h).replaceAll('_',' '))}</th>`).join('')}</tr></thead><tbody>${data.map(row=>`<tr>${cells(row).map(value=>`<td>${escapeHtml(value ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`;
     }).join('');
   };
   const openWidgetDetails = async (instance, button) => {
     const spec = findSpec(instance); if (!spec) return;
     detailTitle.textContent = definitionForSpec(spec)?.title || 'Analytics Details'; detailSubtitle.textContent = 'Authorized contributing records only.'; detailError.hidden=true; detailBody.innerHTML='<div class="smart-empty-state compact"><strong>Loading details…</strong></div>'; openModal(detailModal);
     button.disabled=true;
-    try { const data=await api(cfg.detailUrl,{method:'POST',body:JSON.stringify({...deepCopy(spec),position:1})}); renderDetail(data.detail); if (data.detail?.truncated) detailSubtitle.textContent='Browser drill-down is capped for readability. Excel uses the reporting service.'; }
+    try { const data=await api(cfg.detailUrl,{method:'POST',body:JSON.stringify({...deepCopy(spec),position:1})}); renderDetail(data.detail); if (data.detail?.subtitle) detailSubtitle.textContent=data.detail.subtitle; if (data.detail?.truncated) detailSubtitle.textContent='Browser drill-down is capped for readability. Excel uses the reporting service.'; }
     catch(error){ detailError.hidden=false; detailError.textContent=error.message || 'Unable to load analytics detail.'; detailBody.innerHTML=''; }
     finally { button.disabled=false; }
   };
@@ -525,8 +639,20 @@
     if (event.target.matches('[data-config-field="date_range_key"]')) syncCustomDateVisibility();
     if (event.target.matches('[data-config-field="expiry_range_key"]')) syncExpiryDateVisibility();
     if (event.target.matches('[data-config-field="demand_basis"]')) syncDemandScopeVisibility();
+    if (event.target.matches('[data-parameter-key], [data-config-field="chart_type"]')) syncParameterSelection();
   });
   configFields?.addEventListener('click', event => {
+    if (event.target.closest('[data-parameter-all]')) selectAllCompatible();
+    if (event.target.closest('[data-parameter-clear]')) {
+      configFields.querySelectorAll('[data-parameter-key]').forEach(input => { input.checked = false; });
+      syncParameterSelection();
+    }
+    if (event.target.closest('[data-parameter-use-bar]')) {
+      const chart = configFields.querySelector('[data-config-field="chart_type"]');
+      if (chart && [...chart.options].some(option => option.value === 'BAR')) chart.value = 'BAR';
+      configError.hidden = true;
+      syncParameterSelection();
+    }
     if (event.target.closest('[data-item-search-button]')) searchItems();
     if (event.target.closest('[data-item-clear]')) {
       const select = configFields.querySelector('[data-config-field="item_id"]');
