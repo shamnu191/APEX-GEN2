@@ -307,6 +307,24 @@ def _operations_values(user, spec, selected):
 
 
 def _invoice_metric(user, spec, key, *, trend=False):
+    if key == "effective_invoiced":
+        # Quantity-only openings have no invoice issue date, paid status or money.
+        # Group their canonical effective balance by the real PO-line creation
+        # cohort, rather than fabricating a historical invoice event/date.
+        from app.modules.invoices.aggregates import effective_invoiced_qty_subquery
+        inv = effective_invoiced_qty_subquery("advanced_canonical_effective_qty")
+        column = OperationsOrderLine.created_at
+        stmt = (select().select_from(OperationsOrderLine)
+                .join(Item, Item.id == OperationsOrderLine.item_id)
+                .outerjoin(inv, inv.c.operations_order_line_id == OperationsOrderLine.id)
+                .where(OperationsOrderLine.is_active.is_(True)))
+        stmt = _date_filters(_scope(stmt, user, spec), column, spec)
+        aggregate = _sum(func.coalesce(inv.c.invoiced_qty, 0))
+        if trend:
+            period, unit = _period(spec, column)
+            return list(db.session.execute(stmt.add_columns(period, aggregate.label("value"))
+                                           .group_by(period).order_by(period))), unit
+        return db.session.execute(stmt.add_columns(aggregate)).scalar_one()
     active = Invoice.status == "ACTIVE"
     predicates = {
         "issued_count": active, "cancelled_count": Invoice.status == "CANCELLED",
@@ -353,9 +371,9 @@ def _trend(user, spec, key, selected):
         label = period.strftime("%b %Y" if unit == "month" else "%d %b %Y")
         points.append({"label": label, "period": period.isoformat(),
                        **{_slot(i): row.get(metric, 0) for i, metric in enumerate(selected)}})
-    note = ("Recorded event volumes, grouped in Asia/Riyadh. Orders use creation date; effective invoices use issue/creation date "
-            "and exclude currently cancelled invoices; cancellations use cancelled date; payments use recorded payment date; "
-            "fulfilments use actual delivered date. Missing event dates are excluded. These are event cohorts, not historical balances.")
+    note = ("Grouped in Asia/Riyadh. Effective Invoiced Qty is the current canonical quantity (unmatched historical opening plus active real invoices), "
+            "grouped by actual PO-line creation cohort; it is NOT historical invoicing activity. Other series are recorded events: orders use creation date; "
+            "cancellations use cancellation date; payments use payment date; fulfilments use actual delivery date. Opening quantities have no invented invoice dates.")
     if key == "warehouse_analytics":
         note = ("Recorded receipt and transfer event volumes in Asia/Riyadh; current balances are not reconstructed. "
                 "Received Good and Damaged include purchasing receipts plus direct inbound receipts. Transfer volumes use "
@@ -389,7 +407,7 @@ def build_advanced_payload(user, spec, perms):
         points, note = _trend(user, spec, key, selected)
         return {**payload, "points": points, "series_labels": [METRICS[k].label for k in selected],
                 "series_keys": selected, "series_colors": [METRICS[k].color for k in selected],
-                "footnote": note, "subtitle": "Recorded events in the selected period"}
+                "footnote": note, "subtitle": "Current effective quantities by PO-line cohort; other series use real events" if "effective_invoiced" in selected else "Recorded events in the selected period"}
     if key in {"inventory_analytics", "warehouse_analytics"} and METRICS[selected[0]].family == "current":
         values, note = _stock_values(spec)
         if key == "warehouse_analytics":
@@ -413,7 +431,9 @@ def build_advanced_payload(user, spec, perms):
         values = {metric: _invoice_metric(user, spec, metric) for metric in selected}
         note = ("Current invoice states for invoices created in the selected period. Issued means ACTIVE, excluding cancellations. "
                 "Counts use distinct invoices with authorized matching lines; quantity and SAR values sum only those lines. "
-                "Paid/unpaid totals exclude cancelled invoices.")
+                "Paid/unpaid totals exclude cancelled invoices. Effective Invoiced Qty uses the shared Order Tracking calculation, "
+                "including unmatched openings, for active PO lines created in the selected period. This quantity-only cohort "
+                "does not create invoice dates, counts, payment statuses or financial values.")
     points = [{"label": METRICS[k].label, "primary": float(values.get(k, 0) or 0),
                "metric_key": k, "color": METRICS[k].color} for k in selected]
     if chart in {"DONUT", "PIE", "STACKED_BAR", "PERCENT_STACKED_BAR"} and any(p["primary"] < 0 for p in points):

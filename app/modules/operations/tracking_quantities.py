@@ -28,27 +28,29 @@ class TrackingQuantitySnapshot:
     remaining_qty: int
 
 
-def active_booked_qty_subquery(name: str = "active_booked_qty"):
+def active_booked_qty_subquery(name: str = "active_booked_qty", *, line_ids=None):
     """One row per Operations line with effective ACTIVE Booking Qty."""
-    return (
+    stmt = (
         select(
             OperationsBooking.operations_entry_id.label("operations_order_line_id"),
             func.coalesce(func.sum(OperationsBooking.booked_qty), 0).label("booked_qty"),
         )
         .where(OperationsBooking.status == ACTIVE_BOOKING_STATUS)
         .group_by(OperationsBooking.operations_entry_id)
-        .subquery(name)
     )
+    if line_ids is not None:
+        stmt = stmt.where(OperationsBooking.operations_entry_id.in_(line_ids))
+    return stmt.subquery(name)
 
 
-def active_on_hold_qty_subquery(name: str = "active_on_hold_qty"):
+def active_on_hold_qty_subquery(name: str = "active_on_hold_qty", *, line_ids=None):
     """One row per Operations line with genuine current Delivery-Request hold Qty.
 
     A hold exists only while the Warehouse Offer is in the canonical active hold
     status and the Offer Line is a positive stock proposal. Accepted/auto-approved,
     rejected, cancelled, expired and unable offers therefore contribute zero.
     """
-    return (
+    stmt = (
         select(
             DeliveryRequestLine.operations_entry_id.label("operations_order_line_id"),
             func.coalesce(func.sum(DeliveryRequestOfferLine.original_qty_consumed), 0).label("on_hold_qty"),
@@ -62,8 +64,10 @@ def active_on_hold_qty_subquery(name: str = "active_on_hold_qty"):
             DeliveryRequestOfferLine.disposition == OFFER_LINE_STOCK_PROPOSED,
         )
         .group_by(DeliveryRequestLine.operations_entry_id)
-        .subquery(name)
     )
+    if line_ids is not None:
+        stmt = stmt.where(DeliveryRequestLine.operations_entry_id.in_(line_ids))
+    return stmt.subquery(name)
 
 
 def remaining_qty_value(quantity, invoiced_qty=0, booked_qty=0, on_hold_qty=0) -> int:
@@ -86,9 +90,9 @@ def tracking_quantity_snapshots_by_line_ids(line_ids: Iterable[int]) -> dict[int
     if not ids:
         return {}
 
-    invoices = effective_invoiced_qty_subquery("tracking_snapshot_invoices")
-    bookings = active_booked_qty_subquery("tracking_snapshot_bookings")
-    holds = active_on_hold_qty_subquery("tracking_snapshot_holds")
+    invoices = effective_invoiced_qty_subquery("tracking_snapshot_invoices", line_ids=ids)
+    bookings = active_booked_qty_subquery("tracking_snapshot_bookings", line_ids=ids)
+    holds = active_on_hold_qty_subquery("tracking_snapshot_holds", line_ids=ids)
     rows = db.session.execute(
         select(
             OperationsOrderLine.id,

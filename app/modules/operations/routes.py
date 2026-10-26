@@ -739,32 +739,7 @@ def validate_upload():
 @login_required
 @operations_edit_required
 def import_upload():
-    if scope_for_user(current_user).restricted:
-        return _error("Sales accounts cannot use bulk Order Tracking upload. Use the scoped Add/Edit workflow.", 403)
-    try:
-        filename, file_bytes = _uploaded_xlsx_bytes()
-        # Re-validate against current PostgreSQL state immediately before the atomic import.
-        validation = validate_operations_workbook(file_bytes, check_database=True)
-        if not validation.is_valid:
-            payload = validation.response_payload()
-            payload.update({"ok": False, "error": "The workbook is no longer valid. Nothing was imported."})
-            return jsonify(payload), 409
-        result = import_operations_rows(validation.rows, actor_id=current_user.id, filename=filename)
-        db.session.commit()
-        return jsonify({
-            "ok": True,
-            "message": f"Imported {result['rows_imported']} Operations line(s) successfully.",
-            **result,
-        }), 201
-    except OperationsValidationError as exc:
-        db.session.rollback()
-        return _error(str(exc), 400)
-    except IntegrityError:
-        db.session.rollback()
-        return _error("The workbook conflicts with an Operations PO + Line that already exists. Revalidate and try again.", 409)
-    except Exception:
-        db.session.rollback()
-        raise
+    return _error("Order Tracking imports now require a saved, paginated preview. Reopen Upload Excel, validate, then confirm that batch.", 409)
 
 # ---------------------------------------------------------------------------
 # Operations → Booked Qty

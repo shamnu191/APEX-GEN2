@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only preflight for APEX's ORIGINAL deployed 20261020_0090 path.
+"""Read-only preflight for APEX's ORIGINAL deployed 20261020_0090 path plus Historical Openings 0099.
 
 Protects DB business records and revision history. Does not stamp or migrate.
 The subsequent actual migration is executed by gunicorn only AFTER passing.
@@ -11,7 +11,7 @@ from sqlalchemy.engine import make_url
 
 ROOT=Path(__file__).resolve().parents[1]
 HISTORIC_FINGERPRINTS={'20261019_0088_legacy_warehouse_multi_batch_recovery.py': '84cd7bf89d9c1b97af6a2fa0e306c22ee79feaba36b8431188e3f1f48d8acd6e', '20261020_0089_po_ready_module_and_legacy_compat.py': '955e831bc1f66b22361b37d1d589d7507dbc40acf3e2f0b162a363b2d6de06a2', '20261020_0090_hospital_master_codes.py': '8afe6905996dc2a57870f4656a0d1e978129cc3e1a334974d7c8391505ed5f1b'}
-CHAIN=['20261020_0090', '20261025_0091', '20261025_0092', '20261025_0093', '20261025_0094', '20261025_0095', '20261025_0096', '20261025_0097', '20261025_0098']
+CHAIN=['20261020_0090', '20261025_0091', '20261025_0092', '20261025_0093', '20261025_0094', '20261025_0095', '20261025_0096', '20261025_0097', '20261025_0098', '20261026_0099']
 
 
 def verify_local_versions():
@@ -32,14 +32,14 @@ def verify_local_versions():
         if not rev or rev in found:
             raise RuntimeError('Missing or duplicate migration revision: '+str(rev))
         found[rev]=(path,assigns.get('down_revision'))
-    if len(found)!=98:
-        raise RuntimeError('Expected exactly 98 migration scripts; found '+str(len(found))+' (stale or missing files)')
+    if len(found)!=99:
+        raise RuntimeError('Expected exactly 99 migration scripts; found '+str(len(found))+' (stale or missing files)')
     for rev,(path,parent) in found.items():
         if parent is not None:
             if not isinstance(parent,str) or parent not in found:
                 raise RuntimeError('Unknown migration parent: '+str(parent)+' for '+rev)
             parents.add(parent)
-    if set(found)-parents!={'20261025_0098'}:
+    if set(found)-parents!={'20261026_0099'}:
         raise RuntimeError('Unexpected migration head: '+str(set(found)-parents))
     for name,digest in HISTORIC_FINGERPRINTS.items():
         path=versions/name
@@ -52,14 +52,14 @@ def verify_local_versions():
     expected = json.loads(manifest_file.read_text('utf-8'))
     filenames = {path.name for path, _ in found.values()}
     if filenames != set(expected):
-        raise RuntimeError('Migration files differ from reviewed 0098 production package')
+        raise RuntimeError('Migration files differ from reviewed 0099 production package')
     for name, digest in expected.items():
         path = versions / name
         if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
             raise RuntimeError('Migration hash mismatch: ' + name)
     for prev, nxt in zip(CHAIN, CHAIN[1:]):
         if nxt not in found or found[nxt][1] != prev:
-            raise RuntimeError('Incompatible 0090-0098 migration path at ' + nxt)
+            raise RuntimeError('Incompatible 0090-0099 migration path at ' + nxt)
     return found
 
 
@@ -146,6 +146,30 @@ def check_database(conn):
         old_unique = constraint_exists(conn, 'warehouse_stock_holding_positions', 'uq_whhp_line_position')
         if old_unique == already_applied:
             raise RuntimeError('0098 Holding unique constraint has unexpected state')
+    # Historical Remaining 0099 adds six new tables but never manufactures
+    # historical quantities. Block partial or manually-created lookalike tables.
+    historical_tables = (
+        'operations_opening_import_batches',
+        'operations_opening_import_rows',
+        'operations_historical_openings',
+        'operations_opening_invoice_matches',
+        'operations_opening_corrections',
+        'operations_opening_import_invoice_selections',
+    )
+    historical_applied = CHAIN.index(current) >= CHAIN.index('20261026_0099')
+    for tab in historical_tables:
+        present = table_exists(conn, tab)
+        if present != historical_applied:
+            raise RuntimeError('Historical Openings 0099 schema/revision mismatch: ' + tab)
+    if historical_applied:
+        for table, col in (
+            ('operations_historical_openings', 'historical_invoiced_qty'),
+            ('operations_opening_import_rows', 'imported_remaining_qty'),
+            ('operations_opening_invoice_matches', 'invoice_line_id'),
+            ('operations_opening_import_invoice_selections', 'invoice_line_id'),
+        ):
+            if not column_exists(conn, table, col):
+                raise RuntimeError('0099 revision missing '+table+'.'+col)
     return current
 
 

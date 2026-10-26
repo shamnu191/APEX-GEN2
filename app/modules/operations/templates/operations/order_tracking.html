@@ -49,7 +49,7 @@
   <div class="operations-hero-actions">
     {% if operations_permissions.edit %}<a class="btn btn-primary ops-title-action" href="{{ url_for('operations.order_tracking_add_entry') }}">＋ Add or Edit Entry</a>{% endif %}
     {% if operations_permissions.edit or delivery_request_permissions.edit %}<a class="btn btn-secondary ops-title-action" href="{{ url_for('delivery_requests.request_page') }}">Request for Delivery</a>{% endif %}
-    {% if operations_permissions.edit %}<button class="btn btn-secondary ops-title-action" type="button" id="opsOpenUpload">Upload Excel</button>{% endif %}
+    {% if operations_permissions.edit %}<a class="btn btn-secondary ops-title-action" href="{{ url_for('historical_openings.workspace') }}">Upload Excel</a>{% endif %}
     {{ columns_control() }}
     <div class="ops-popover-wrap"><button class="btn btn-secondary ops-title-action" type="button" id="opsExportButton">Export Excel</button>
       <div class="ops-popover ops-export-popover" id="opsExportPanel" hidden>

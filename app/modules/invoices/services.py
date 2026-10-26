@@ -25,6 +25,26 @@ MAX_BULK_ROWS = 500
 # Excel capacity is separate from the existing fast-entry screen limit.
 from app.core.upload_contracts import chunks, MAX_XLSX_ROWS
 from .upload_validation import CONTEXT_KEYS, context_errors
+from app.modules.historical_openings.rules import OpeningValidationError, invoice_mode
+from app.modules.historical_openings.services import opening_states, add_invoice_matches, require_admin, require_reason
+
+
+def _opening_states(ids, *, lock=False):
+    try:
+        return opening_states(ids, lock=lock)
+    except OpeningValidationError as exc:
+        raise InvoiceValidationError(str(exc)) from exc
+
+
+def _invoice_mode(raw, opening, actor, reason=None):
+    try:
+        mode = invoice_mode(raw, has_opening=opening is not None)
+        if mode == 'HISTORICAL':
+            require_admin(actor)
+            require_reason(reason)
+        return mode
+    except OpeningValidationError as exc:
+        raise InvoiceValidationError(str(exc)) from exc
 
 
 class InvoiceValidationError(ValueError):
@@ -40,6 +60,8 @@ class InvoiceLineState:
     invoiced_qty: int
     remaining_qty: int
     unit_price: Decimal
+    opening_id: int | None = None
+    unmatched_historical_qty: int = 0
 
 
 def clean_text(value, *, max_length: int | None = None) -> str:
@@ -143,6 +165,7 @@ def line_state(
     *,
     invoiced_qty: int = 0,
     tracking_snapshot: TrackingQuantitySnapshot | None = None,
+    opening_state=None,
 ) -> InvoiceLineState:
     effective = _effective_qty(line)
     invoiced = max(0, int(invoiced_qty or 0))
@@ -156,6 +179,8 @@ def line_state(
         invoiced_qty=invoiced,
         remaining_qty=max(0, remaining),
         unit_price=canonical_unit_price(line),
+        opening_id=int(opening_state.opening.id) if opening_state else None,
+        unmatched_historical_qty=opening_state.unmatched_qty if opening_state else 0,
     )
 
 
@@ -175,13 +200,15 @@ def serialize_line_state(state: InvoiceLineState, *, include_money: bool = True)
         "item_type": item.item_type if item else (line.item_type or ""),
         "effective_qty": _effective_qty(line),
         "already_invoiced": state.invoiced_qty,
+        "opening_id": str(state.opening_id) if state.opening_id is not None else None,
+        "unmatched_historical_qty": state.unmatched_historical_qty,
         "remaining_qty": state.remaining_qty,
         "unit_price": f"{price:.3f}" if include_money else None,
         "tender": line.tender or "",
         "hospital_store": line.hospital or "",
         "sales_rep_user_id": int(line.salesman_user_id) if line.salesman_user_id else None,
         "sales_rep": line.med_rep or (line.salesman_user.username if line.salesman_user else ""),
-        "invoiceable": bool(line.is_active and line.item_id and state.remaining_qty > 0),
+        "invoiceable": bool(line.is_active and line.item_id and (state.remaining_qty > 0 or state.unmatched_historical_qty > 0)),
     }
 
 
@@ -229,12 +256,13 @@ def order_line_states(user, order_id: int) -> list[InvoiceLineState]:
     lines = list(db.session.execute(stmt).unique().scalars())
     invoice_map = invoiced_qty_by_line(line.id for line in lines)
     tracking_map = tracking_quantity_snapshots_by_line_ids(line.id for line in lines)
+    opening_map = _opening_states(line.id for line in lines)
     states: list[InvoiceLineState] = []
     for line in lines:
         if line.item_id is None:
             continue
         try:
-            states.append(line_state(line, invoiced_qty=invoice_map.get(int(line.id), 0), tracking_snapshot=tracking_map.get(int(line.id))))
+            states.append(line_state(line, invoiced_qty=invoice_map.get(int(line.id), 0), tracking_snapshot=tracking_map.get(int(line.id)), opening_state=opening_map.get(int(line.id))))
         except InvoiceValidationError:
             # Keep lines with missing pricing visible at route layer through the
             # dedicated resolver only if requested; normal picker should not offer
@@ -314,7 +342,9 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
                 raise InvoiceValidationError(f"Invoice {header['invoice_number']} line {row_index}: select a valid PO Line.")
             line_id = int(raw_id)
             qty = parse_positive_qty(row.get("invoice_qty"))
-            normalized_line = {"operations_line_id": line_id, "invoice_qty": qty}
+            normalized_line = {"operations_line_id": line_id, "invoice_qty": qty,
+                "invoice_mode": row.get("invoice_mode"),
+                "reconciliation_reason": row.get("reconciliation_reason")}
             if row.get("expected_nupco_code") is not None:
                 try:
                     normalized_line["expected_nupco_code"] = nupco_identifier(row["expected_nupco_code"])
@@ -329,7 +359,6 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
                 normalized_line["uploaded_context"] = {key: (row.get("uploaded_context") or {}).get(key) for key in CONTEXT_KEYS}
             normalized_lines.append(normalized_line)
             all_line_ids.append(line_id)
-            requested_by_line[line_id] += qty
         normalized_headers.append(header)
         normalized_group_lines.append(normalized_lines)
 
@@ -386,6 +415,25 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
                 if problems:
                     raise InvoiceValidationError(problems[0][1])
 
+    opening_map = _opening_states(line_map.keys(), lock=True)
+    historical_requested = defaultdict(int)
+    for group_rows in normalized_group_lines:
+        for row in group_rows:
+            line_id = row['operations_line_id']
+            opening = opening_map.get(line_id)
+            mode = _invoice_mode(row.get('invoice_mode'), opening, actor_user, row.get('reconciliation_reason'))
+            row['invoice_mode'] = mode
+            if mode == 'HISTORICAL':
+                historical_requested[line_id] += row['invoice_qty']
+            else:
+                requested_by_line[line_id] += row['invoice_qty']
+    for line_id, qty in historical_requested.items():
+        if qty > opening_map[line_id].unmatched_qty:
+            raise InvoiceValidationError(f'Historical Invoice Qty {qty:,} exceeds unmatched opening Qty {opening_map[line_id].unmatched_qty:,} for PO Line {line_id}.')
+    # Price validation also applies to fully historical invoices with zero NEW delta.
+    for line in line_map.values():
+        canonical_unit_price(line)
+
     existing_qty = invoiced_qty_by_line(line_map.keys())
     tracking_map = tracking_quantity_snapshots_by_line_ids(line_map.keys())
     for line_id, requested in requested_by_line.items():
@@ -402,6 +450,7 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
         canonical_unit_price(line)
 
     created: list[Invoice] = []
+    pending_matches = []
     for header, rows in zip(normalized_headers, normalized_group_lines):
         invoice = Invoice(
             **header,
@@ -417,7 +466,7 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
             price = canonical_unit_price(line)
             value = calculate_line_value(qty, price)
             total += value
-            db.session.add(InvoiceLine(
+            invoice_line = InvoiceLine(
                 invoice_id=invoice.id,
                 operations_order_id=line.operations_order_id,
                 operations_order_line_id=line.id,
@@ -436,7 +485,10 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
                     line.med_rep or (line.salesman_user.username if line.salesman_user is not None else None),
                     max_length=200,
                 ),
-            ))
+            )
+            db.session.add(invoice_line)
+            if row['invoice_mode'] == 'HISTORICAL':
+                pending_matches.append((opening_map[int(line.id)].opening, invoice_line, qty, row['reconciliation_reason']))
         add_audit_event(
             module="INVOICES",
             action="INVOICE_CREATED",
@@ -444,7 +496,10 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
             entity_id=invoice.id,
             reference=invoice.invoice_number,
             summary=f"Invoice {invoice.invoice_number} created with {len(rows)} line(s).",
-            metadata={"line_count": len(rows), "total_value": f"{total.quantize(MONEY_QUANTUM):.3f}", "bulk": bool(bulk)},
+            metadata={"line_count": len(rows), "total_value": f"{total.quantize(MONEY_QUANTUM):.3f}", "bulk": bool(bulk),
+                      "opening_classifications": [{"operations_line_id": row["operations_line_id"],
+                          "mode": row["invoice_mode"], "invoice_qty": row["invoice_qty"],
+                          "reconciliation_reason": row.get("reconciliation_reason")} for row in rows]},
             actor_id=int(actor_user.id),
         )
         created.append(invoice)
@@ -462,6 +517,16 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
             },
             actor_id=int(actor_user.id),
         )
+    if pending_matches:
+        db.session.flush()  # real InvoiceLine BIGINT identities; still one transaction
+        try:
+            for opening, line, qty, reason in pending_matches:
+                add_invoice_matches([(opening, line, qty)], actor=actor_user, reason=reason)
+        except OpeningValidationError as exc:
+            raise InvoiceValidationError(str(exc)) from exc
+        add_audit_event(module='INVOICES', action='HISTORICAL_INVOICES_RECONCILED', entity_type='InvoiceBatch',
+            summary='Real historical Invoice Lines reconciled without increasing effective invoiced Qty.',
+            actor_id=actor_user.id, metadata={'line_count':len(pending_matches), 'matched_qty':sum(r[2] for r in pending_matches)})
     return created
 
 
@@ -578,6 +643,7 @@ def resolve_bulk_po_lines(rows: list[dict], *, actor_user, include_money: bool =
     by_pair = {(row.order.external_po_number, row.line_number): row for row in resolved}
     invoice_map = invoiced_qty_by_line(row.id for row in resolved)
     tracking_map = tracking_quantity_snapshots_by_line_ids(row.id for row in resolved)
+    opening_map = _opening_states(row.id for row in resolved)
     for idx, po, line_no in prepared:
         result = results[idx]
         line = by_pair.get((po, line_no))
@@ -591,7 +657,7 @@ def resolve_bulk_po_lines(rows: list[dict], *, actor_user, include_money: bool =
             result["errors"].append("PO Line is not linked to Item Master.")
             continue
         try:
-            state = line_state(line, invoiced_qty=invoice_map.get(int(line.id), 0), tracking_snapshot=tracking_map.get(int(line.id)))
+            state = line_state(line, invoiced_qty=invoice_map.get(int(line.id), 0), tracking_snapshot=tracking_map.get(int(line.id)), opening_state=opening_map.get(int(line.id)))
             result.update(serialize_line_state(state, include_money=include_money))
             result["resolved"] = True
         except InvoiceValidationError as exc:
@@ -683,8 +749,10 @@ def resolve_bulk_rows(rows: list[dict], *, actor_user, include_money: bool = Tru
             group_errors[norm] = str(exc)
     invoice_map = invoiced_qty_by_line(line.id for line in resolved_lines)
     tracking_map = tracking_quantity_snapshots_by_line_ids(line.id for line in resolved_lines)
+    opening_map = _opening_states(line.id for line in resolved_lines)
 
     aggregate_requested: dict[int, int] = defaultdict(int)
+    historical_requested: dict[int, int] = defaultdict(int)
     for entry in prepared:
         result = result_by_row[entry["row"]]
         row_errors = result["errors"]
@@ -716,10 +784,15 @@ def resolve_bulk_rows(rows: list[dict], *, actor_user, include_money: bool = Tru
         state = None
         if line is not None and not row_errors:
             try:
-                state = line_state(line, invoiced_qty=invoice_map.get(int(line.id), 0), tracking_snapshot=tracking_map.get(int(line.id)))
+                state = line_state(line, invoiced_qty=invoice_map.get(int(line.id), 0), tracking_snapshot=tracking_map.get(int(line.id)), opening_state=opening_map.get(int(line.id)))
                 if require_nupco:
                     row_errors.extend(message for _,message in context_errors(entry['raw'], line, entry['invoice_qty']))
-                aggregate_requested[int(line.id)] += entry["invoice_qty"]
+                mode = _invoice_mode(entry['raw'].get('invoice_mode'), opening_map.get(int(line.id)), actor_user, entry['raw'].get('reconciliation_reason'))
+                result['invoice_mode'] = mode
+                if mode == 'HISTORICAL':
+                    historical_requested[int(line.id)] += entry['invoice_qty']
+                else:
+                    aggregate_requested[int(line.id)] += entry['invoice_qty']
             except InvoiceValidationError as exc:
                 row_errors.append(str(exc))
         if state is not None:
@@ -746,6 +819,10 @@ def resolve_bulk_rows(rows: list[dict], *, actor_user, include_money: bool = Tru
                 f"PO {line.order.external_po_number} / Line {line.line_number}: Remaining Qty {remaining:,}; "
                 f"Bulk Invoice Qty {requested:,}; exceeds by {requested - remaining:,}."
             )
+    for line_id, requested in historical_requested.items():
+        opening = opening_map[line_id]
+        if requested > opening.unmatched_qty:
+            aggregate_errors[line_id] = f'Historical Invoice Qty {requested:,} exceeds unmatched opening Qty {opening.unmatched_qty:,}.'
     if aggregate_errors:
         for result in result_by_row.values():
             line_id = result.get("operations_line_id")
@@ -792,6 +869,8 @@ def groups_from_bulk_rows(rows: list[dict]) -> list[dict]:
         groups[norm]["lines"].append({
             "operations_line_id": raw.get("operations_line_id"),
             "invoice_qty": raw.get("invoice_qty"),
+            "invoice_mode": raw.get("invoice_mode"),
+            "reconciliation_reason": raw.get("reconciliation_reason"),
             **({"expected_item_id": raw["expected_item_id"], "expected_nupco_code": raw["expected_nupco_code"]}
                if raw.get("expected_nupco_code") is not None else {}),
             **({"upload_identity": raw["upload_identity"], "uploaded_context": raw.get("uploaded_context") or {}}

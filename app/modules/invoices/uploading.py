@@ -24,6 +24,8 @@ COLUMNS = (
     ('invoice_number', 'INVOICE NUMBER', True, 'text'),
     ('nupco_code', 'NUPCO CODE', True, 'text'),
     ('invoice_qty', 'INVOICE QTY', True, 'quantity'),
+    ('invoice_mode', 'INVOICE MODE', False, 'text'),
+    ('reconciliation_reason', 'RECONCILIATION REASON', False, 'note'),
     ('receipt', 'RECEIPT', False, 'bool'),
     ('asn_number', 'ASN NUMBER', False, 'text'),
     ('gr_number', 'GR NUMBER', False, 'text'),
@@ -48,7 +50,7 @@ REQUIRED = {key for key, _, required, _ in COLUMNS if required}
 KIND = {key: kind for key, _, _, kind in COLUMNS}
 LIMITS = {'po_number':120, 'line_number':80, 'invoice_number':160, 'asn_number':160,
           'gr_number':160, 'sus_number':160, 'tender':180, 'hospital_store':300,
-          'sales_rep':200, 'remarks':4000}
+          'sales_rep':200, 'remarks':4000, 'invoice_mode':24, 'reconciliation_reason':2000}
 
 
 def upload_bytes(upload):
@@ -158,7 +160,9 @@ def invoice_template_bytes():
         cell.font = Font(name='Aptos', size=11, bold=True, color='FFFFFF')
         cell.alignment = Alignment(wrap_text=True, vertical='center')
         comment = 'Required. ' if required else 'Optional; may be left blank. '
-        if key == 'value': comment += 'Line value, not entire invoice total. Blank is calculated; supplied value must equal the current PO line price including VAT × invoice quantity, at 3 decimals.'
+        if key == 'invoice_mode': comment += 'NEW increases effective invoiced Qty; HISTORICAL replaces unmatched opening Qty. Required explicitly for opening-balance lines. Historical mode requires an active Admin.'
+        elif key == 'reconciliation_reason': comment += 'Required (5–2000 characters) for HISTORICAL mode. Never inferred from a date.'
+        elif key == 'value': comment += 'Line value, not entire invoice total. Blank is calculated; supplied value must equal the current PO line price including VAT × invoice quantity, at 3 decimals.'
         elif key in {'tender', 'hospital_store', 'sales_rep'}: comment += 'Blank uses the matched Order Tracking line. A supplied value is validated against that same line, never used to change it.'
         elif key == 'payment_date': comment += 'Required when the invoice group is Paid = Yes. Use an Excel date or YYYY-MM-DD.'
         elif key in {'receipt', 'paid'}: comment += 'Yes/No. Blank inherits an explicit sibling-row value for this invoice; otherwise defaults to No.'
@@ -171,6 +175,10 @@ def invoice_template_bytes():
         # Bound formatting to the starter input rows; validation range has no cells.
         for r in range(2, 102):
             ws.cell(r,index).number_format = ws.column_dimensions[col].number_format
+        if key == 'invoice_mode':
+            dv=DataValidation(type='list', formula1='"NEW,HISTORICAL"', allow_blank=True)
+            dv.showErrorMessage=True; dv.errorStyle='stop'; dv.error='Choose NEW or HISTORICAL.'
+            ws.add_data_validation(dv); dv.add(f'{col}2:{col}{MAX_XLSX_ROWS+1}')
         if kind == 'bool':
             dv=DataValidation(type='list', formula1='"Yes,No"', allow_blank=True)
             dv.error='Select Yes or No, or leave blank.'; dv.showErrorMessage=True; dv.errorStyle='stop'
@@ -179,9 +187,10 @@ def invoice_template_bytes():
     ws.auto_filter.ref = f'A1:{get_column_letter(len(COLUMNS))}101'
     info=wb.create_sheet('Instructions')
     instructions=[
-        ('APEX Invoice Upload — NUPCO only', 'Version 2; 16 supported business columns.'),
+        ('APEX Invoice Upload — NUPCO only', 'Version 3; existing business columns plus explicit Invoice Mode and Reconciliation Reason.'),
         ('Required', 'PO Number, PO Line Number, Invoice Number, NUPCO Code, Invoice Qty.'),
         ('Item Code / Item Name', 'Not upload columns, not hidden inputs; read from the matched canonical Item Master.'),
+        ('Opening balances', 'For a PO Line with an opening, explicitly enter NEW or HISTORICAL. HISTORICAL requires Admin and an audit reason; it must fit unmatched historical quantity. No invoice date is guessed.'),
         ('Grouping', 'Same Invoice Number produces one Header and multiple Lines. Conflicting explicit Header values reject the file.'),
         ('Optional context', 'Value, Tender, Hospital / NUPCO Store and Sales Representative are checks against the matched PO line; blank values are derived.'),
         ('Payment', 'Paid Yes requires Payment Date. Paid No cannot carry a Payment Date in this workbook.'),

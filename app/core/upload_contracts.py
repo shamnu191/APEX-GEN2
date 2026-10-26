@@ -20,13 +20,13 @@ def chunks(values, size=BATCH_SIZE):
         yield values[start:start + size]
 
 
-def checked_xlsx(data: bytes) -> bytes:
-    if not data or len(data) > MAX_XLSX_BYTES:
-        raise ValueError("Choose a non-empty XLSX file no larger than 10 MB.")
+def checked_xlsx(data: bytes, *, max_bytes=MAX_XLSX_BYTES, max_expanded_bytes=MAX_EXPANDED_BYTES) -> bytes:
+    if not data or len(data) > max_bytes:
+        raise ValueError(f"Choose a non-empty XLSX file no larger than {max_bytes // (1024*1024)} MB.")
     try:
         with zipfile.ZipFile(BytesIO(data)) as archive:
             entries = archive.infolist()
-            if len(entries) > 2048 or sum(e.file_size for e in entries) > MAX_EXPANDED_BYTES:
+            if len(entries) > 2048 or sum(e.file_size for e in entries) > max_expanded_bytes:
                 raise ValueError("Workbook exceeds the safe expanded-size limit.")
             names = {e.filename for e in entries}
             if len(names) != len(entries):

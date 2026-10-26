@@ -56,6 +56,7 @@ from app.modules.delivery_requests.models import (  # noqa: F401 - registers met
     DeliveryRequest, DeliveryRequestLine, DeliveryRequestOffer, DeliveryRequestOfferLine, DeliveryRequestOfferAllocationLine,
 )
 from app.modules.invoices.models import Invoice, InvoiceLine  # noqa: F401 - registers metadata
+from app.modules.historical_openings import models as historical_opening_models  # noqa: F401
 from app.modules.warehouse_stock_holdings import models as warehouse_stock_holding_models  # noqa: F401
 from app.modules.home.models import UserDashboardLayout, UserDashboardWidget  # noqa: F401 - registers metadata
 
@@ -143,6 +144,8 @@ def create_app(config_class=Config):
     app.register_blueprint(transfer_out_bp)
     app.register_blueprint(warehouse_map_bp)
     app.register_blueprint(operations_bp)
+    from app.modules.historical_openings.routes import bp as historical_openings_bp
+    app.register_blueprint(historical_openings_bp)
     app.register_blueprint(tasks_bp)
     app.register_blueprint(notifications_bp)
     app.register_blueprint(invoices_bp)

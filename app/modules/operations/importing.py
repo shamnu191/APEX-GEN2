@@ -609,6 +609,9 @@ def operations_template_bytes() -> BytesIO:
     ws.title = "Operations Order Tracking"
     ws.sheet_view.showGridLines = False
     template_columns = [column for column in OPERATIONS_COLUMNS if column.importable and column.key not in DERIVED_INPUT_KEYS]
+    # Import-only snapshot input; normal table Remaining remains derived/read-only.
+    remaining_column = next(c for c in OPERATIONS_COLUMNS if c.key == "remaining")
+    template_columns.insert(next(i for i,c in enumerate(template_columns) if c.key == "quantity") + 1, remaining_column)
     headers = [column.label for column in template_columns]
     ws.append(headers)
 
@@ -638,13 +641,14 @@ def operations_template_bytes() -> BytesIO:
     for index, column in enumerate(template_columns, 1):
         key = column.key
         ws.cell(1,index).comment = Comment(('Required. ' if key in REQUIRED_HEADER_KEYS else 'Optional. ') +
-            ('Identifier: use Text and preserve leading zeros.' if key in CODE_KEYS else
+            ('Historical snapshot: blank means no opening; 0 means fully invoiced. Historical invoiced = QTY minus Remaining Qty. Never a live Remaining override.' if key == 'remaining' else
+             'Identifier: use Text and preserve leading zeros.' if key in CODE_KEYS else
              'Use an Excel date or YYYY-MM-DD; blank remains unset.' if key in DATE_KEYS else
              'Select an active canonical Sales account. Med Rep accepts Salesmen and Supervisors; the same Supervisor may fill both fields. When different, the reporting relationship must match. Blank remains unassigned or is inferred from the selected Med Rep.' if key in {'supervisor','med_rep'} else
              'Blank leaves PO Type unassigned; supplied name must match active PO Type Master.' if key=='po_type' else
              'Item Master controls Item Type; a supplied mismatch is rejected.' if key=='item_type' else
              'Use current ERP units and precision; derived values are not manual inputs.'), 'APEX')
-        fmt = '@' if key in CODE_KEYS else 'yyyy-mm-dd' if key in DATE_KEYS else '0.000' if key=='price_wo_vat' else '0' if key in {'quantity','vat_rate'} else 'General'
+        fmt = '@' if key in CODE_KEYS else 'yyyy-mm-dd' if key in DATE_KEYS else '0.000' if key=='price_wo_vat' else '0' if key in {'quantity','vat_rate','remaining'} else 'General'
         for r in range(2,102): ws.cell(r,index).number_format = fmt
     lookup = wb.create_sheet("_POTypeLookups")
     lookup.append(["Active PO Type Names"])
@@ -663,21 +667,23 @@ def operations_template_bytes() -> BytesIO:
     validation.prompt = "Active names at download time. Server validates again on upload."
     ws.add_data_validation(validation)
     col = get_column_letter(next(i for i,c in enumerate(template_columns, 1) if c.key == "po_type"))
-    validation.add(f"{col}2:{col}{MAX_XLSX_ROWS+1}")
+    validation.add(f"{col}2:{col}{100001}")
     vat_col = get_column_letter(next(i for i,c in enumerate(template_columns, 1) if c.key == "vat_rate"))
     vat_validation = DataValidation(type="list", formula1='"0,15"', allow_blank=False)
     vat_validation.showErrorMessage = True; vat_validation.error = "Select the applicable supported VAT rate: 0 or 15."
     vat_validation.errorStyle = "stop"; vat_validation.showDropDown = False
-    ws.add_data_validation(vat_validation); vat_validation.add(f"{vat_col}2:{vat_col}{MAX_XLSX_ROWS+1}")
+    ws.add_data_validation(vat_validation); vat_validation.add(f"{vat_col}2:{vat_col}{100001}")
     metadata = wb.create_sheet("_APEXTemplate")
-    metadata.append(["Template", "APEX_OPERATIONS_NUPCO_ONLY_V4"])
+    metadata.append(["Template", "APEX_OPERATIONS_HISTORICAL_OPENING_V5"])
     metadata.append(["Price W VAT", "Calculated server-side as UNIT PRICE, using the explicitly supplied VAT % and existing Decimal rounding."])
+    metadata.append(["Remaining Qty", "Optional historical opening snapshot. Blank is not zero. Server computes QTY minus Remaining; Invoice Mode prevents double counting."])
+    metadata.append(["Capacity", "100,000 rows / 50 MB via the paginated Order Tracking upload workspace."])
     metadata.append(["Legacy Type", "Historical database values are preserved; new inputs use PO Type Master."])
     metadata.append(["VAT policy", "Current ERP supports only 0 and 15 percent. No exemption category or discount engine exists in this source."])
     metadata.append(["Required", "PO Number, Line Number, NUPCO Code, QTY and VAT %. Other entry fields are optional. No VAT rate is guessed."])
     metadata.append(["Item identity", "NUPCO only. Item Code/Name come from Item Master; ambiguity is rejected."])
     metadata.append(["Derived fields", "Price W VAT, totals and workflow counters are calculated, not upload inputs. Legacy supplied values must agree."])
-    metadata.append(["Limits", "10 MB / 10,000 rows per workbook. Full file is validated and committed atomically."])
+    metadata.append(["Limits", "50 MB / 100,000 rows via the Order Tracking upload workspace. Final business import is all-or-nothing."])
     metadata.sheet_state = "hidden"
     output = BytesIO()
     wb.save(output)

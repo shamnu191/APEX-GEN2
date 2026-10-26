@@ -415,3 +415,10 @@ _policy("table_layouts.update", edit=("admin_table_layouts",))
 _ENDPOINT_POLICIES["table_layouts.configuration"]={"GET":((AUTHENTICATED_SELF_SERVICE,"view"),)}
 _policy("invoices.excel_errors",edit=("invoices",))
 _policy("operations.upload_errors",edit=("operations_order_tracking",))
+
+# Historical opening import has the existing Order Tracking Edit entitlement.
+# Admin reconciliation/correction and Sales scope are additionally enforced inside the blueprint/services.
+for _endpoint in ('workspace','batches','batch_preview','row_invoices','errors_csv','openings_search','opening_invoices'):
+    _policy('historical_openings.' + _endpoint, get_edit=('operations_order_tracking',))
+for _endpoint in ('preview','confirm','refresh','batch_policy','row_policy','correction','reconcile_invoice'):
+    _policy('historical_openings.' + _endpoint, edit=('operations_order_tracking',))

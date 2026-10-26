@@ -628,6 +628,20 @@ def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id
     reason = required_text(reason, "Reason", max_length=1000)
     if not line.is_active:
         raise OperationsValidationError("This Operations line has already been removed.")
+    from app.modules.historical_openings.models import HistoricalOpening
+    # Sales-only edits do not need an extra historical-quantity lookup.
+    has_opening = (db.session.execute(select(HistoricalOpening.id).where(
+        HistoricalOpening.operations_line_id == line.id)).scalar_one_or_none()
+        if 'item_id' in payload or 'quantity' in payload else None)
+    if has_opening:
+        from app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
+        if payload.get('item_id') and int(payload['item_id']) != int(line.item_id or 0):
+            raise OperationsValidationError('A line with historical invoicing cannot be reassigned to another Item.')
+        if 'quantity' in payload:
+            new_qty = parse_quantity(payload.get('quantity'), 'Quantity', required=True, positive=True)
+            snap = tracking_quantity_snapshots_by_line_ids([line.id])[int(line.id)]
+            if new_qty < snap.invoiced_qty + snap.booked_qty + snap.on_hold_qty:
+                raise OperationsValidationError('PO Quantity cannot be less than effective invoiced + active booked + Operations on-hold quantities.')
     po_number = required_text(payload.get("po_number", line.order.external_po_number), "PO Number", max_length=120)
     line_number = required_text(payload.get("line_number", line.line_number), "Line Number", max_length=80)
     order = db.session.execute(

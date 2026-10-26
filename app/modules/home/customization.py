@@ -903,7 +903,7 @@ def _invoice_trend(user, spec):
     stmt = _apply_date_range(stmt, Invoice.created_at, spec)
     if spec.get("sales_rep_user_id"): stmt = stmt.where(InvoiceLine.sales_rep_user_id == int(spec["sales_rep_user_id"]))
     stmt = _apply_item_filters(stmt, spec, item_col=InvoiceLine.item_id).group_by(period).order_by(period)
-    return {"kind": "chart", "series_labels": ["Invoice Qty"], "points": _period_series(stmt, value_col="qty", unit=unit), "subtitle": f"{_period_label(spec)} · grouped by {unit}", "title_override": "Invoice Qty Trend"}
+    return {"kind": "chart", "series_labels": ["Invoice Qty"], "points": _period_series(stmt, value_col="qty", unit=unit), "subtitle": f"{_period_label(spec)} · grouped by {unit} · actual registered invoices only; opening-only quantity has no invoice date", "title_override": "Invoice Qty Trend"}
 
 
 def _invoice_value_trend(user, spec):
@@ -931,16 +931,32 @@ def _invoice_paid_distribution(user, spec):
     return {"kind": "chart", "series_labels": ["Invoices"], "points": _pairs_points([("Paid", values.get(True, 0)), ("Unpaid", values.get(False, 0))]), "subtitle": _period_label(spec), "title_override": "Paid vs Unpaid"}
 
 
-def _top_invoiced_items(user, spec):
-    from app.modules.invoices.models import Invoice, InvoiceLine, INVOICE_STATUS_ACTIVE
-    top_n = int(spec.get("top_n") or 10); metric = func.coalesce(func.sum(InvoiceLine.invoice_qty), 0)
-    stmt = select(Item.item_code.label("label"), metric.label("primary")).select_from(InvoiceLine).join(Invoice, Invoice.id == InvoiceLine.invoice_id).join(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id).join(Item, Item.id == InvoiceLine.item_id).where(Invoice.status == INVOICE_STATUS_ACTIVE)
+def _effective_invoice_item_query(user, spec):
+    """Current effective quantity by PO-line cohort, never a fake invoice date."""
+    from app.modules.invoices.aggregates import effective_invoiced_qty_subquery
+    inv = effective_invoiced_qty_subquery("legacy_item_effective_invoiced")
+    metric = func.coalesce(func.sum(inv.c.invoiced_qty), 0)
+    stmt = (select(Item.item_code.label("label"), metric.label("primary"))
+            .select_from(OperationsOrderLine)
+            .join(Item, Item.id == OperationsOrderLine.item_id)
+            .join(inv, inv.c.operations_order_line_id == OperationsOrderLine.id))
     pred = operations_line_scope_predicate(user)
-    if pred is not None: stmt = stmt.where(pred)
-    stmt = _apply_date_range(stmt, Invoice.created_at, spec)
-    if spec.get("sales_rep_user_id"): stmt = stmt.where(InvoiceLine.sales_rep_user_id == int(spec["sales_rep_user_id"]))
-    stmt = _apply_item_filters(stmt, spec, item_col=InvoiceLine.item_id).group_by(Item.id, Item.item_code).order_by(metric.desc()).limit(top_n)
-    return {"kind": "chart", "series_labels": ["Invoice Qty"], "points": _chart_points(list(db.session.execute(stmt))), "subtitle": f"{_period_label(spec)} · Top {top_n}", "title_override": f"Top {top_n} Invoiced Items"}
+    if pred is not None:
+        stmt = stmt.where(pred)
+    stmt = _apply_date_range(stmt, OperationsOrderLine.created_at, spec)
+    if spec.get("sales_rep_user_id"):
+        stmt = stmt.where(OperationsOrderLine.salesman_user_id == int(spec["sales_rep_user_id"]))
+    return _apply_item_filters(stmt, spec, item_col=OperationsOrderLine.item_id), metric
+
+
+def _top_invoiced_items(user, spec):
+    top_n = int(spec.get("top_n") or 10)
+    stmt, metric = _effective_invoice_item_query(user, spec)
+    stmt = stmt.group_by(Item.id, Item.item_code).order_by(metric.desc(), Item.item_code).limit(top_n)
+    return {"kind": "chart", "series_labels": ["Invoice Qty"],
+            "points": _chart_points(list(db.session.execute(stmt))),
+            "subtitle": f"{_period_label(spec)} · PO-line creation cohort · current effective invoiced · Top {top_n}",
+            "title_override": f"Top {top_n} Effectively Invoiced Items"}
 
 
 def _item_demand(user, spec):
@@ -949,12 +965,7 @@ def _item_demand(user, spec):
     if basis not in allowed: raise PermissionError("Selected demand basis is outside your current permissions.")
     top_n = int(spec.get("top_n") or 10); pred = operations_line_scope_predicate(user)
     if basis == "INVOICED_QTY":
-        from app.modules.invoices.models import Invoice, InvoiceLine, INVOICE_STATUS_ACTIVE
-        metric = func.coalesce(func.sum(InvoiceLine.invoice_qty), 0); stmt = select(Item.item_code.label("label"), metric.label("primary")).select_from(InvoiceLine).join(Invoice, Invoice.id == InvoiceLine.invoice_id).join(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id).join(Item, Item.id == InvoiceLine.item_id).where(Invoice.status == INVOICE_STATUS_ACTIVE)
-        if pred is not None: stmt = stmt.where(pred)
-        stmt = _apply_date_range(stmt, Invoice.created_at, spec)
-        if spec.get("sales_rep_user_id"): stmt = stmt.where(InvoiceLine.sales_rep_user_id == int(spec["sales_rep_user_id"]))
-        stmt = _apply_item_filters(stmt, spec, item_col=InvoiceLine.item_id)
+        stmt, metric = _effective_invoice_item_query(user, spec)
     elif basis == "DELIVERY_REQUESTED_QTY":
         metric = func.coalesce(func.sum(DeliveryRequestLine.requested_qty), 0); stmt = select(Item.item_code.label("label"), metric.label("primary")).select_from(DeliveryRequestLine).join(OperationsOrderLine, OperationsOrderLine.id == DeliveryRequestLine.operations_entry_id).join(Item, Item.id == DeliveryRequestLine.item_id)
         if pred is not None: stmt = stmt.where(pred)
@@ -985,7 +996,8 @@ def _item_demand(user, spec):
         if spec.get("sales_rep_user_id"): stmt = stmt.where(OperationsOrderLine.salesman_user_id == int(spec["sales_rep_user_id"]))
         stmt = _apply_item_filters(stmt, spec, item_col=OperationsOrderLine.item_id)
     stmt = stmt.group_by(Item.id, Item.item_code).order_by(metric.desc()).limit(top_n); title = allowed[basis]
-    return {"kind": "chart", "series_labels": [title], "points": _chart_points(list(db.session.execute(stmt))), "subtitle": f"{_period_label(spec)} · Top {top_n}", "title_override": f"Top Items by {title}"}
+    note = " · PO-line creation cohort · current effective invoiced" if basis == "INVOICED_QTY" else ""
+    return {"kind": "chart", "series_labels": [title], "points": _chart_points(list(db.session.execute(stmt))), "subtitle": f"{_period_label(spec)}{note} · Top {top_n}", "title_override": f"Top Items by {title}"}
 
 
 def _aggregate_period_map(stmt, value_col: str) -> dict:
@@ -993,7 +1005,7 @@ def _aggregate_period_map(stmt, value_col: str) -> dict:
 
 
 def _operations_multi(user, spec):
-    from app.modules.invoices.models import Invoice, InvoiceLine, INVOICE_STATUS_ACTIVE
+    from app.modules.invoices.aggregates import effective_invoiced_qty_subquery
     pred = operations_line_scope_predicate(user)
     op_period, unit = _trend_period(spec, OperationsOrderLine.created_at)
     ordered_stmt = select(op_period, func.coalesce(func.sum(OperationsOrderLine.quantity), 0).label("value")).select_from(OperationsOrderLine).join(Item, Item.id == OperationsOrderLine.item_id).where(OperationsOrderLine.is_active.is_(True))
@@ -1002,12 +1014,15 @@ def _operations_multi(user, spec):
     if spec.get("sales_rep_user_id"): ordered_stmt = ordered_stmt.where(OperationsOrderLine.salesman_user_id == int(spec["sales_rep_user_id"]))
     ordered_stmt = _apply_item_filters(ordered_stmt, spec, item_col=OperationsOrderLine.item_id).group_by(op_period).order_by(op_period)
 
-    inv_period = func.date_trunc(unit, func.timezone("Asia/Riyadh", Invoice.created_at)).label("period")
-    invoiced_stmt = select(inv_period, func.coalesce(func.sum(InvoiceLine.invoice_qty), 0).label("value")).select_from(InvoiceLine).join(Invoice, Invoice.id == InvoiceLine.invoice_id).join(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id).join(Item, Item.id == InvoiceLine.item_id).where(Invoice.status == INVOICE_STATUS_ACTIVE)
+    inv = effective_invoiced_qty_subquery("legacy_operations_effective_invoiced")
+    invoiced_stmt = (select(op_period, func.coalesce(func.sum(inv.c.invoiced_qty), 0).label("value"))
+                    .select_from(OperationsOrderLine)
+                    .join(inv, inv.c.operations_order_line_id == OperationsOrderLine.id)
+                    .join(Item, Item.id == OperationsOrderLine.item_id))
     if pred is not None: invoiced_stmt = invoiced_stmt.where(pred)
-    invoiced_stmt = _apply_date_range(invoiced_stmt, Invoice.created_at, spec)
-    if spec.get("sales_rep_user_id"): invoiced_stmt = invoiced_stmt.where(InvoiceLine.sales_rep_user_id == int(spec["sales_rep_user_id"]))
-    invoiced_stmt = _apply_item_filters(invoiced_stmt, spec, item_col=InvoiceLine.item_id).group_by(inv_period).order_by(inv_period)
+    invoiced_stmt = _apply_date_range(invoiced_stmt, OperationsOrderLine.created_at, spec)
+    if spec.get("sales_rep_user_id"): invoiced_stmt = invoiced_stmt.where(OperationsOrderLine.salesman_user_id == int(spec["sales_rep_user_id"]))
+    invoiced_stmt = _apply_item_filters(invoiced_stmt, spec, item_col=OperationsOrderLine.item_id).group_by(op_period).order_by(op_period)
 
     book_period = func.date_trunc(unit, func.timezone("Asia/Riyadh", OperationsBooking.created_at)).label("period")
     booked_stmt = select(book_period, func.coalesce(func.sum(OperationsBooking.booked_qty), 0).label("value")).select_from(OperationsBooking).join(OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id).join(Item, Item.id == OperationsBooking.item_id).where(OperationsBooking.status != "CANCELLED")
@@ -1022,7 +1037,7 @@ def _operations_multi(user, spec):
         label = period.strftime("%d %b") if unit == "day" else (f"Wk {period.strftime('%d %b')}" if unit == "week" else period.strftime("%b %y"))
         a, b, c = ordered.get(period, 0), invoiced.get(period, 0), booked.get(period, 0)
         points.append({"label": label, "primary": a, "secondary": b, "tertiary": c, "height": 0 if maxv <= 0 else max(5, round(a / maxv * 100)), "secondary_height": 0 if maxv <= 0 else max(5, round(b / maxv * 100)), "tertiary_height": 0 if maxv <= 0 else max(5, round(c / maxv * 100))})
-    return {"kind": "chart", "series_labels": ["Ordered Qty", "Invoiced Qty", "Booked Qty"], "points": points, "subtitle": f"{_period_label(spec)} · grouped by {unit}", "title_override": "Ordered vs Invoiced vs Booked Qty"}
+    return {"kind": "chart", "series_labels": ["Ordered Qty", "Invoiced Qty", "Booked Qty"], "points": points, "subtitle": f"{_period_label(spec)} · {unit} · Invoiced: current effective qty by PO-line creation; Booked: booking creation", "title_override": "Ordered vs Invoiced vs Booked Qty"}
 
 
 def _prepare_chart_style(data: dict, spec: dict) -> dict:
