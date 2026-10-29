@@ -286,7 +286,12 @@ def _detail_payload(transfer, *, can_return: bool = False) -> dict:
 def list_transfers():
     q = request.args.get("q", "").strip()
     page = request.args.get("page", 1, type=int)
-    transfer_page = paginate(transfer_out_list_statement(q), page=page, per_page=10)
+    stmt = transfer_out_list_statement(q)
+    open_id = request.args.get("open_transfer", type=int)
+    if open_id:
+        stmt = stmt.where(TransferOut.id == open_id)
+        page = 1
+    transfer_page = paginate(stmt, page=page, per_page=10)
     permissions = module_permissions(current_user, "transfer_out")
     return render_template(
         "transfer_out/list.html",

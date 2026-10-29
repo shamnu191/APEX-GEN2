@@ -22,7 +22,7 @@ def context_errors(values, line, quantity):
     for key, canonical in expected.items():
         supplied=values.get(key)
         if supplied is not None and str(supplied).strip() and text(supplied) != text(canonical):
-            errors.append((labels[key], f'{labels[key]} does not match the selected Order Tracking line. Leave it blank to derive the canonical value.'))
+            errors.append((labels[key], f'{labels[key]} does not match the selected Sales Orders line. Leave it blank to derive the canonical value.'))
     if values.get('value') not in (None, ''):
         try:
             actual=money(values['value'], 'Value')

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from flask import current_app
+
 from datetime import date, datetime
 import html
 import re
@@ -17,7 +19,7 @@ from app.core.timezone import business_today, format_business_date, utcnow
 from app.extensions import db
 from app.core.models import User, AuditEvent
 from app.modules.items.models import Item
-from app.modules.email_connections.services import EmailNotConnectedError, mark_connection_needs_reconnect, send_user_email
+from app.modules.email_connections.erp_transport import normalize_recipients
 from app.modules.suppliers.models import Supplier
 from app.modules.inventory.models import InboundReceipt, InventoryReceipt
 from app.modules.notifications.services import emit_event, emit_permission_event
@@ -356,6 +358,7 @@ def po_line_progress(po_id: int) -> list[dict]:
         cancelled = int(quantity_state.cancelled_qty)
         remaining_ordered = int(quantity_state.remaining_qty)
         sr_line = response_lines.get(line.id)
+        responded = bool(sr_line is not None and sr_line.response_recorded) or legacy
         recorded_approved = int(sr_line.approved_qty) if sr_line is not None else (remaining_ordered if legacy else 0)
         # Supplier Response is now entered against the CURRENT supplier quantity
         # (Original Ordered - Effective Cancelled).  Historical responses created
@@ -369,12 +372,13 @@ def po_line_progress(po_id: int) -> list[dict]:
         # After Supplier Review, only the current confirmed, undispatched quantity
         # remains cancellable.  Cancellation is already reflected in both values,
         # so never subtract it a second time here.
-        cancellation_basis = effective if (response is not None or legacy) else remaining_ordered
+        cancellation_basis = effective if responded else remaining_ordered
         cancellable = max(0, cancellation_basis - dispatched)
         rows.append({
             "line": line, "line_id": line.id, "ordered": ordered,
             "current_qty": remaining_ordered, "recorded_approved": recorded_approved,
-            "approved": approved, "shortfall": max(0, remaining_ordered - approved),
+            "approved": approved, "responded": responded, "shortfall": max(0, remaining_ordered - approved) if responded else 0,
+            "waiting": 0 if responded else remaining_ordered,
             "excess_confirmed": max(0, recorded_approved - remaining_ordered),
             "cancelled": cancelled, "remaining_ordered": remaining_ordered,
             "effective": effective, "dispatched": dispatched,
@@ -660,22 +664,43 @@ def send_purchase_order_email(
     subject_override: str | None = None, body_override: str | None = None,
     loaded_state_token: str | None = None, loaded_recipient_email: str | None = None,
     supporting_attachments: list[EmailAttachment] | tuple[EmailAttachment, ...] | None = None,
-    include_official_pdf: bool = True,
+    include_official_pdf: bool = True, cc_recipients=None, send_request_key: str | None = None,
 ) -> tuple[PurchaseOrder, PurchaseOrderEmailAttempt]:
-    """Send the persisted PO from the acting User's OAuth-connected mailbox.
-
-    The PO is never marked Sent before the connected provider reports success. PDF generation and
-    email body content both come from the persisted PO; failures retain the PO
-    and record a Failed email attempt without changing Supplier Response logic.
-    """
+    """Persist a central outbox record before submitting via the ERP identity."""
+    from uuid import UUID
+    from app.modules.email_connections.erp_service import enqueue_message, dispatch_message, current_sender
+    from app.modules.email_connections.erp_models import ERPEmailMessage
+    from app.modules.email_connections.erp_transport import normalize_recipients
     try:
+        nonce = UUID(str(send_request_key)).hex
+    except (ValueError, TypeError, AttributeError):
+        raise ProcurementValidationError("Reload Send Email to obtain a valid request key.") from None
+    key = f"po:{int(po_id)}:actor:{int(actor_id)}:{nonce}"
+    try:
+        actor = db.session.get(User, actor_id)
+        from app.core.security import module_permissions
+        if actor is None or not actor.is_active or actor.access_status != 'ACTIVE' or not module_permissions(actor,'procurement_purchase_orders').edit:
+            raise ProcurementValidationError('You are not authorized to send this Purchase Order.')
         po = db.session.execute(
             select(PurchaseOrder).where(PurchaseOrder.id == po_id).with_for_update()
         ).scalar_one_or_none()
         if po is None:
             raise ProcurementValidationError("Purchase Order was not found.")
+        existing_message = db.session.execute(select(ERPEmailMessage).where(ERPEmailMessage.idempotency_key==key)).scalar_one_or_none()
+        if existing_message is not None:
+            message_id = int(existing_message.id)
+            db.session.commit()
+            outcome = dispatch_message(message_id, retry_failed=True)
+            if not outcome.success:
+                raise ProcurementValidationError(f"ERP email {message_id}: {outcome.error or outcome.status}")
+            attempt = db.session.execute(select(PurchaseOrderEmailAttempt).where(PurchaseOrderEmailAttempt.erp_email_message_id==message_id)).scalar_one()
+            return db.session.get(PurchaseOrder,po_id), attempt
         if po.email_status == PO_EMAIL_SENT:
-            raise ProcurementValidationError("Purchase Order has already been sent.")
+            raise ProcurementValidationError("Purchase Order has already been submitted to the email provider.")
+        active_email = db.session.execute(select(ERPEmailMessage.id).where(ERPEmailMessage.purchase_order_id==po_id,
+            ERPEmailMessage.status.in_(("PENDING","SENDING","SUBMITTED","UNKNOWN")))).scalar_one_or_none()
+        if active_email is not None:
+            raise ProcurementValidationError(f"ERP email {active_email} is already queued, submitted or awaiting reconciliation. A duplicate message was not created.")
         if po.status == PO_STATUS_CANCELLED:
             raise ProcurementValidationError("Purchase Order has been cancelled and has no active quantity to send.")
 
@@ -694,10 +719,14 @@ def send_purchase_order_email(
             raise ProcurementValidationError("Purchase Order has been cancelled and has no active quantity to send.")
 
         actor = db.session.get(User, actor_id)
+        from app.core.security import module_permissions
+        if actor is None or not actor.is_active or actor.access_status != 'ACTIVE' or not module_permissions(actor,'procurement_purchase_orders').edit:
+            raise ProcurementValidationError('You are not authorized to send this Purchase Order.')
+        central_sender = current_sender()
         content = po_email_content(
             po,
-            sender_name=(actor.username if actor else None),
-            sender_email=(actor.email if actor else None),
+            sender_name=(central_sender.display_name if central_sender else "APEX GEN2 ERP"),
+            sender_email=(central_sender.sender_email if central_sender else None),
             supplier_order=supplier_order,
         )
         page_was_stale = bool(loaded_state_token and loaded_state_token != supplier_order.state_token)
@@ -706,6 +735,7 @@ def send_purchase_order_email(
         # submit its loaded value for stale-page detection, but it cannot redirect
         # a PO to an arbitrary address or stale Item/PO snapshot.
         recipient = str(content["to"]).strip()
+        primary, copies = normalize_recipients(recipient, cc_recipients)
         subject = str(subject_override or content["subject"]).strip()
         canonical_text = str(content["text"] or "").strip()
         body_text = str(body_override if body_override is not None else canonical_text).replace("\r\n", "\n").replace("\r", "\n").strip()
@@ -738,142 +768,36 @@ def send_purchase_order_email(
                     f"Unable to generate the Purchase Order PDF. Email was not sent. {exc}"
                 ) from exc
 
-        # Reserve/validate the email-attempt row before the external OAuth provider call,
-        # but do not mark either the attempt or PO as Sent yet.
-        attempt = PurchaseOrderEmailAttempt(
-            email_ref=next_serial_reference("EML", pad=6),
-            purchase_order_id=po.id,
-            recipient_email=recipient,
-            subject=subject,
-            status="PENDING",
-            delivery_mode=EMAIL_DELIVERY_USER_OAUTH,
-            error_summary=None,
-            attempted_by=actor_id,
-        )
-        db.session.add(attempt)
-        db.session.flush()
-
-        try:
-            attachments: list[EmailAttachment] = []
-            if pdf is not None:
-                attachments.append(EmailAttachment(filename=pdf.filename, content=pdf.content, mimetype="application/pdf"))
-            attachments.extend(list(supporting_attachments or ()))
-            result = send_user_email(
-                user_id=actor_id,
-                recipient=recipient,
-                subject=subject,
-                text_body=body_text,
-                html_body=body_html,
-                attachments=attachments,
-            )
-        except EmailNotConnectedError as exc:
-            # Roll back the PO/email-attempt transaction first, then persist only
-            # the connection status in a clean transaction. No PO is marked sent.
-            db.session.rollback()
-            try:
-                mark_connection_needs_reconnect(user_id=actor_id, reason="provider_authorization_failed")
-            except Exception:
-                db.session.rollback()
-            raise ProcurementValidationError(str(exc)) from exc
-        attempt.status = PO_EMAIL_SENT if result.success else PO_EMAIL_FAILED
-        attempt.error_summary = None if result.success else (result.error or "Email provider delivery failed.")
-
-        if not result.success:
-            po.email_status = PO_EMAIL_FAILED
-            po.updated_by = actor_id
-            po.updated_at = utcnow()
-            refresh_po_status(po)
-            add_audit_event(
-                module="procurement",
-                action="purchase_order_email_failed",
-                summary=f"Purchase Order {po.po_ref} email to {attempt.recipient_email} failed; no successful send state was recorded.",
-                entity_type="purchase_order_email_attempt",
-                entity_id=attempt.id,
-                reference=po.po_ref,
-                metadata={
-                    "purchase_order_id": po.id,
-                    "email_ref": attempt.email_ref,
-                    "recipient": attempt.recipient_email,
-                    "subject": attempt.subject,
-                    "status": attempt.status,
-                    "delivery_mode": EMAIL_DELIVERY_USER_OAUTH,
-                    "sender_mode": "USER_OAUTH",
-                    "sender_email": actor.email if actor else None,
-                    "pdf_attached": bool(pdf is not None),
-                    "pdf_filename": pdf.filename if pdf is not None else None,
-                    "supporting_attachment_count": len(supporting_attachments or ()),
-                    "attachment_count": (1 if pdf is not None else 0) + len(supporting_attachments or ()),
-                    "active_product_count": supplier_order.product_count,
-                    "active_supplier_qty": supplier_order.active_qty,
-                    "page_was_stale": page_was_stale,
-                    "error": attempt.error_summary,
-                },
-                actor_id=actor_id,
-            )
-            failure_message = attempt.error_summary or "Email provider delivery failed."
-            db.session.commit()
-            raise ProcurementValidationError(
-                f"Purchase Order email was not sent. {failure_message}"
-            )
-
-        po.email_status = PO_EMAIL_SENT
-        po.updated_by = actor_id
-        po.updated_at = utcnow()
-        refresh_po_status(po)
-        add_audit_event(
-            module="procurement",
-            action="purchase_order_email_sent",
-            summary=f"Purchase Order {po.po_ref} was emailed to {attempt.recipient_email} with {('the official PDF and ') if pdf is not None else ''}{len(supporting_attachments or ())} supporting attachment(s).",
-            entity_type="purchase_order_email_attempt",
-            entity_id=attempt.id,
-            reference=po.po_ref,
-            metadata={
-                "purchase_order_id": po.id,
-                "email_ref": attempt.email_ref,
-                "recipient": attempt.recipient_email,
-                "subject": attempt.subject,
-                "status": attempt.status,
-                "delivery_mode": EMAIL_DELIVERY_USER_OAUTH,
-                "sender_mode": "USER_OAUTH",
-                "sender_email": actor.email if actor else None,
-                "pdf_attached": bool(pdf is not None),
-                "pdf_filename": pdf.filename if pdf is not None else None,
-                "supporting_attachment_count": len(supporting_attachments or ()),
-                "attachment_count": (1 if pdf is not None else 0) + len(supporting_attachments or ()),
-                "active_product_count": supplier_order.product_count,
-                "active_supplier_qty": supplier_order.active_qty,
-                "page_was_stale": page_was_stale,
-            },
-            actor_id=actor_id,
-        )
-        emit_event(
-            event_code="PO_SENT", user_ids=(po.requester_id,), permission_key="procurement_my_orders",
-            message=f"{po.po_ref} has been sent to {po.supplier_name_snapshot}.",
-            source_type="PURCHASE_ORDER", source_id=po.id, target_action="PROCUREMENT_MY_ORDER",
-            event_key=f"po-sent:{attempt.id}", reference=po.po_ref,
-        )
-        emit_permission_event(
-            event_code="PO_SENT", permission_key="procurement_purchase_orders", capability="view",
-            exclude_user_ids=(po.requester_id,), message=f"{po.po_ref} has been sent to {po.supplier_name_snapshot}.",
-            source_type="PURCHASE_ORDER", source_id=po.id, target_action="PROCUREMENT_ORDER",
-            event_key=f"po-sent:{attempt.id}", reference=po.po_ref,
-        )
+        attachments: list[EmailAttachment] = []
+        if pdf is not None:
+            attachments.append(EmailAttachment(filename=pdf.filename,content=pdf.content,mimetype="application/pdf"))
+        attachments.extend(list(supporting_attachments or ()))
+        message = enqueue_message(actor_id=actor_id,purpose="PURCHASE_ORDER",idempotency_key=key,
+            to=primary,cc=copies,subject=subject,text_body=body_text,html_body=body_html,attachments=attachments,
+            purchase_order_id=po.id,source_state_token=supplier_order.state_token)
+        attempt = PurchaseOrderEmailAttempt(email_ref=next_serial_reference("EML",pad=6),purchase_order_id=po.id,
+            recipient_email=recipient,subject=subject,status="PENDING",delivery_mode="ERP_SERVICE",
+            attempted_by=actor_id,erp_email_message_id=message.id)
+        db.session.add(attempt); db.session.flush()
+        message_id, attempt_id = int(message.id),int(attempt.id)
+        add_audit_event(module="procurement",action="purchase_order_email_queued",
+            summary=f"ERP email {message_id} queued for {po.po_ref}.",entity_type="erp_email_message",entity_id=message_id,
+            reference=po.po_ref,actor_id=actor_id,metadata={"purchase_order_id":po.id,"cc":copies,"attachment_count":len(attachments)})
         db.session.commit()
-        return po, attempt
-    except ProcurementValidationError:
-        # A failure branch above may already have committed its Failed attempt.
-        # Rollback is harmless after commit and guarantees no pending transaction
-        # survives validation/PDF failures that happened before the attempt write.
+        outcome=dispatch_message(message_id,retry_failed=True)
+        if not outcome.success:
+            raise ProcurementValidationError(f"ERP email {message_id}: {outcome.error or outcome.status}. The message and attachment records are retained.")
+        return db.session.get(PurchaseOrder,po_id),db.session.get(PurchaseOrderEmailAttempt,attempt_id)
+    except (ProcurementValidationError, ValueError) as exc:
         db.session.rollback()
-        raise
+        raise ProcurementValidationError(str(exc)) from exc
     except IntegrityError:
         db.session.rollback()
-        raise ProcurementValidationError(
-            "Purchase Order send activity failed database validation. No successful send state was recorded."
-        ) from None
+        raise ProcurementValidationError("Email was not duplicated. Another send may already be queued; check Email Delivery before retrying.") from None
     except Exception:
         db.session.rollback()
-        raise
+        current_app.logger.exception("Central PO email operation failed purchase_order_id=%s",po_id)
+        raise ProcurementValidationError("Email result could not be confirmed. Check Admin Email Delivery before retrying; any saved outbox record is retained.") from None
 
 
 def _approved_cancelled_qty(po_id: int) -> int:
@@ -955,7 +879,9 @@ def supplier_review_state(po_id: int) -> dict:
     shortfall = sum(row["shortfall"] for row in line_rows)
     excess = sum(row["excess_confirmed"] for row in line_rows)
     positive = approved > 0
-    review_status = response.status if response is not None else ("LEGACY_CONFIRMED" if legacy else "WAITING")
+    from .confirmation_rules import confirmation_summary
+    summary = confirmation_summary([{"ordered":row["remaining_ordered"],"confirmed":row["approved"],"responded":row["responded"]} for row in line_rows])
+    review_status = summary["status"] if response is not None else ("LEGACY_CONFIRMED" if legacy else "WAITING")
     effective = sum(row["effective"] for row in line_rows)
     remaining = sum(row["remaining_dispatch"] for row in line_rows)
     return {
@@ -964,6 +890,7 @@ def supplier_review_state(po_id: int) -> dict:
         "cancelled": cancelled, "effective": effective, "dispatched": dispatched,
         "remaining_dispatch": remaining, "cancellable": remaining,
         "positive_confirmation": positive, "downstream_allowed": bool(positive or legacy),
+        "has_answered_lines": any(row["responded"] for row in line_rows), "confirmation_summary":summary,
         "lines": line_rows,
     }
 
@@ -1054,12 +981,12 @@ def refresh_po_status(po: PurchaseOrder) -> str:
         status = PO_STATUS_DRAFT
     elif review["response"] is None and not review["legacy"]:
         status = PO_STATUS_WAITING_SUPPLIER_REVIEW
-    elif review["response"] is not None and not any(int(row["approved"]) > 0 for row in review["lines"]):
-        status = PO_STATUS_SUPPLIER_NOT_CONFIRMED
     elif review["response"] is not None:
-        # SupplierResponse keeps CONFIRMED / PARTIALLY_CONFIRMED as negotiation
-        # history. The PO itself enters the operational lifecycle as Order Placed.
-        status = PO_STATUS_OPEN
+        # Partial describes unanswered lines, never the numeric shortage of an answer.
+        from .models import PO_STATUS_SUPPLIER_SHORTFALL
+        summary=review["confirmation_summary"]
+        status={"CONFIRMED":PO_STATUS_SUPPLIER_CONFIRMED,"PARTIALLY_CONFIRMED":PO_STATUS_SUPPLIER_PARTIALLY_CONFIRMED,
+                "SHORTFALL":PO_STATUS_SUPPLIER_SHORTFALL}.get(summary["status"],PO_STATUS_WAITING_SUPPLIER_REVIEW)
     else:
         # Legacy email-sent records with historical downstream are represented by
         # their existing operational state; if no later state applies, keep Open.
@@ -1130,14 +1057,9 @@ def record_supplier_response(
         if ordered_total <= 0:
             raise ProcurementValidationError("No current supplier quantity remains to confirm for this Purchase Order.")
         approved_total = sum(row[3] for row in line_values)
-        status = (
-            SUPPLIER_REVIEW_NOT_CONFIRMED if approved_total == 0
-            else (
-                SUPPLIER_REVIEW_CONFIRMED
-                if all(approved == current_qty for _, _, current_qty, approved in line_values if current_qty > 0)
-                else SUPPLIER_REVIEW_PARTIAL
-            )
-        )
+        from .confirmation_rules import confirmation_summary
+        status=confirmation_summary([{"ordered":current_qty,"confirmed":approved,"responded":True}
+            for _,_,current_qty,approved in line_values])["status"]
         response = db.session.execute(
             select(SupplierResponse).where(SupplierResponse.purchase_order_id == po.id).with_for_update()
         ).scalar_one_or_none()
@@ -1192,7 +1114,7 @@ def record_supplier_response(
             if current_qty <= 0:
                 continue
             response_line = SupplierResponseLine(
-                supplier_response_id=response.id, purchase_order_line_id=line.id,
+                supplier_response_id=response.id, purchase_order_line_id=line.id, response_recorded=True,
                 ordered_qty=current_qty, approved_qty=approved, created_at=now, updated_at=now,
             )
             db.session.add(response_line)
@@ -1351,6 +1273,11 @@ def create_purchase_order_from_shortfalls(*, shortfall_ids, requester_id: int, a
         ).scalars())
         if len(rows) != len(ids):
             raise ProcurementValidationError("One or more selected Shortfalls were not found.")
+        response_ids={row.supplier_response_line_id for row in rows if row.supplier_response_line_id is not None}
+        answer_flags=dict(db.session.execute(select(SupplierResponseLine.id,SupplierResponseLine.response_recorded)
+            .where(SupplierResponseLine.id.in_(response_ids))).all()) if response_ids else {}
+        if any(row.supplier_response_line_id is not None and not answer_flags.get(row.supplier_response_line_id,False) for row in rows):
+            raise ProcurementValidationError("An unanswered supplier line is not a Shortfall and cannot be reordered.")
         if any(row.status != SHORTFALL_OPEN or int(row.shortfall_qty) <= 0 for row in rows):
             raise ProcurementValidationError("Only open Shortfalls with a remaining quantity can be reordered.")
         # Shortfall snapshots remain historical. Current Supplier identity comes

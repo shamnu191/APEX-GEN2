@@ -1,4 +1,4 @@
-Flask==3.1.2
+Flask==3.1.3
 Flask-SQLAlchemy==3.1.1
 Flask-Migrate==4.1.0
 Flask-Login==0.6.3
@@ -8,9 +8,14 @@ SQLAlchemy==2.0.43
 Alembic==1.16.5
 python-dotenv==1.1.1
 openpyxl==3.1.5
+pytest==8.4.2
 reportlab==4.4.9
 
 Pillow==12.3.0
 cryptography==46.0.4
-gunicorn==26.2.0
-boto3==1.43.98
+
+# Linux production web process; Order Tracking import runs through bounded HTTP requests.
+gunicorn==26.0.0; platform_system != "Windows"
+
+# Optional persistent Product Images on DigitalOcean Spaces
+boto3>=1.34,<2

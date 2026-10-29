@@ -22,6 +22,7 @@
     }catch(e){if(e.name!=='AbortError'&&error){error.textContent=e.message||'Unable to load movement.';error.hidden=false;}}
     finally{if(loading)loading.hidden=true;}
   }
+  if(new URLSearchParams(location.search).get('open_activity')){const button=document.querySelector('.movement-details-trigger');if(button)open(button);}
   document.addEventListener('click',event=>{const button=event.target.closest('.movement-details-trigger');if(button)open(button);});
   modal.querySelectorAll('[data-movement-close]').forEach(node=>node.addEventListener('click',close));
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&modal.classList.contains('open'))close();});

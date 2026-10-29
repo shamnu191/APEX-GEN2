@@ -6,18 +6,22 @@ from sqlalchemy import select
 from app.extensions import db
 
 
-def notification_target_url(*, target_action: str, source_id: int | None, task_id: int | None = None, external: bool = False) -> str:
+def notification_target_url(*, target_action: str, source_id: int | None, task_id: int | None = None, task_message_id: int | None = None, external: bool = False) -> str:
     """Resolve a canonical authenticated APEX deep-link from controlled event metadata."""
     action = str(target_action or "").upper()
     source_id = int(source_id) if source_id is not None else None
     task_id = int(task_id) if task_id is not None else None
     kwargs = {"_external": external}
     if action == "TASK_DETAIL" and task_id:
-        return url_for("tasks.task_details", task_id=task_id, **kwargs)
+        return url_for("tasks.task_details", task_id=task_id, _anchor=f"task-message-{int(task_message_id)}" if task_message_id else "conversation", **kwargs)
+    if action == "SALES_ORDER_APPROVAL" and source_id:
+        return url_for('operations.approval_details', request_id=source_id, **kwargs)
+    if action == "DELIVERY_WAREHOUSE_REVISION" and source_id:
+        return url_for('delivery_requests.prepare_offer', request_id=source_id, **kwargs)
     if action == "DELIVERY_WAREHOUSE_REVIEW" and source_id:
         return url_for("delivery_requests.request_details", request_id=source_id, **kwargs)
     if action == "DELIVERY_REQUESTER_REVIEW" and source_id:
-        return url_for("delivery_requests.operations_request_details", request_id=source_id, **kwargs)
+        return url_for("delivery_requests.operations_request_details", request_id=source_id, _anchor="warehouse-response", **kwargs)
     if action == "WAREHOUSE_RECEIPT" and source_id:
         return url_for("warehouse_receipts.list_receipts", open_shipment=source_id, **kwargs)
     if action == "PENDING_ALLOCATION" and source_id:

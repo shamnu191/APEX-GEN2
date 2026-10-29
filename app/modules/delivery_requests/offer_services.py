@@ -10,8 +10,9 @@ from app.core.audit import add_audit_event
 from app.core.references import next_reference, reserve_references
 from app.core.timezone import business_today, utcnow
 from app.extensions import db
-from app.modules.notifications.services import emit_event, emit_permission_event
+from app.modules.delivery_requests.workflow_notifications import emit_event, emit_permission_event
 from app.modules.delivery_requests.models import (
+    DELIVERY_REQUEST_REVISION, OFFER_STATUS_CHANGES_REQUESTED,
     DELIVERY_REQUEST_ACCEPTED,
     DELIVERY_REQUEST_CANCELLED,
     DELIVERY_REQUEST_AWAITING_RESPONSE,
@@ -40,7 +41,9 @@ from app.modules.delivery_requests.models import (
 )
 from app.modules.inventory.balances import inventory_location_balance_subquery
 from app.modules.inventory.models import InventoryReceipt, InventoryReceiptLocation, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_CLEAR
+from app.modules.delivery_requests.revision_models import DeliveryReplacementGroup, DeliveryReplacementItem, DeliveryReplacementMapping
 from app.modules.items.models import Item
+from app.modules.locations.models import Location
 from app.modules.operations.booking_quantities import OperationsQuantityError, canonical_quantities, sync_operations_quantities
 from app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
 from app.modules.transfer_out.services import confirm_transfer_out
@@ -58,7 +61,7 @@ def _positive_int(value, label: str) -> int:
         parsed = int(str(value or "").strip())
     except (TypeError, ValueError):
         raise DeliveryRequestOfferError(f"{label} must be a positive whole number.") from None
-    if parsed <= 0:
+    if parsed <= 0 or parsed > 9223372036854775807:
         raise DeliveryRequestOfferError(f"{label} must be a positive whole number.")
     return parsed
 
@@ -86,7 +89,7 @@ def _parse_allocation_lines(values) -> list[tuple[int, int]]:
     return sorted(parsed.items())
 
 
-def _normalize_offer_payload(payload: dict, valid_request_line_ids: set[int], *, is_private: bool = False) -> list[dict]:
+def _normalize_offer_payload(payload: dict, valid_request_line_ids: set[int], *, is_private: bool = False, collective_owners: dict[int, int] | None = None) -> list[dict]:
     """Normalize one explicit Warehouse decision for every requested Line.
 
     A STOCK_PROPOSED row owns one original/business PO quantity and one or more
@@ -98,6 +101,7 @@ def _normalize_offer_payload(payload: dict, valid_request_line_ids: set[int], *,
     if not isinstance(raw_lines, list) or not raw_lines:
         raise DeliveryRequestOfferError("Every requested Line must have a Warehouse response decision.")
 
+    collective_owners = collective_owners or {}
     normalized: list[dict] = []
     seen: set[int] = set()
     for index, row in enumerate(raw_lines, start=1):
@@ -129,6 +133,13 @@ def _normalize_offer_payload(payload: dict, valid_request_line_ids: set[int], *,
                 "unable_remark": remark,
             })
             continue
+        if disposition == 'SUGGESTED':
+            if is_private or not any(int(s.get('request_line_id',0)) == request_line_id for s in payload.get('suggestions', [])):
+                raise DeliveryRequestOfferError('Suggestion-only decisions require a validated alternative on this request line.')
+            normalized.append({'request_line_id':request_line_id,'disposition':'SUGGESTED',
+                'actual_item_id':None,'original_qty_consumed':0,'actual_fulfillment_qty':0,
+                'proposed_qty':0,'fulfillments':[],'allocations':[],'unable_remark':None})
+            continue
         if disposition != OFFER_LINE_STOCK_PROPOSED:
             raise DeliveryRequestOfferError(f"Response Line {index}: Warehouse response decision is invalid.")
 
@@ -136,6 +147,19 @@ def _normalize_offer_payload(payload: dict, valid_request_line_ids: set[int], *,
             _first_present(row.get("original_qty_consumed"), row.get("proposed_qty")),
             f"Response Line {index} Original PO Qty to Consume",
         )
+
+        owner_rid = collective_owners.get(request_line_id)
+        if owner_rid is not None and owner_rid != request_line_id:
+            if is_private or row.get('fulfillments') or row.get('allocations'):
+                raise DeliveryRequestOfferError('Collective coverage lines cannot carry a second physical allocation.')
+            normalized.append({
+                'request_line_id': request_line_id, 'disposition': OFFER_LINE_STOCK_PROPOSED,
+                'actual_item_id': None, 'original_qty_consumed': original_qty_consumed,
+                'actual_fulfillment_qty': 0, 'proposed_qty': original_qty_consumed,
+                'fulfillments': [], 'allocations': [], 'unable_remark': None,
+                'fulfillment_owner_request_line_id': owner_rid, 'collective': True,
+            })
+            continue
 
         raw_fulfillments = row.get("fulfillments")
         fulfillments: list[dict] = []
@@ -212,6 +236,8 @@ def _normalize_offer_payload(payload: dict, valid_request_line_ids: set[int], *,
             "fulfillments": fulfillments,
             "allocations": flat_allocations,
             "unable_remark": None,
+            "fulfillment_owner_request_line_id": None,
+            "collective": request_line_id in collective_owners,
         })
 
     missing = valid_request_line_ids - seen
@@ -222,7 +248,7 @@ def _normalize_offer_payload(payload: dict, valid_request_line_ids: set[int], *,
 
 def _load_request_lines_locked(request_id: int) -> tuple[DeliveryRequest, list[DeliveryRequestLine]]:
     request_row = db.session.execute(
-        select(DeliveryRequest).where(DeliveryRequest.id == int(request_id)).with_for_update()
+        select(DeliveryRequest).where(DeliveryRequest.id == int(request_id)).with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if request_row is None:
         raise DeliveryRequestOfferError("Delivery Request not found.")
@@ -230,7 +256,7 @@ def _load_request_lines_locked(request_id: int) -> tuple[DeliveryRequest, list[D
         select(DeliveryRequestLine)
         .where(DeliveryRequestLine.delivery_request_id == request_row.id)
         .order_by(DeliveryRequestLine.id.asc())
-        .with_for_update()
+        .with_for_update().execution_options(populate_existing=True)
     ).scalars())
     if not lines:
         raise DeliveryRequestOfferError("Delivery Request has no request Lines.")
@@ -254,7 +280,7 @@ def _load_request_lines_locked(request_id: int) -> tuple[DeliveryRequest, list[D
             .where(OperationsOrderLine.id.in_(entry_ids), OperationsOrderLine.is_active.is_(True))
             .options(joinedload(OperationsOrderLine.item), joinedload(OperationsOrderLine.order))
             .order_by(OperationsOrderLine.id.asc())
-            .with_for_update(of=OperationsOrderLine)
+            .with_for_update(of=OperationsOrderLine).execution_options(populate_existing=True)
         ).scalars().unique()
     }
     for line in lines:
@@ -294,17 +320,84 @@ def _is_exact_match_offer(*, request_lines: list[DeliveryRequestLine], offer: De
 
 def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> DeliveryRequestOffer:
     """Atomically save Warehouse fulfillment and create business-quantity holds."""
+    if not isinstance(payload,dict):raise DeliveryRequestOfferError("Invalid Warehouse response.")
     request_row, request_lines = _load_request_lines_locked(request_id)
-    if request_row.status not in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE}:
+    revising = request_row.status == DELIVERY_REQUEST_REVISION
+    if request_row.status not in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_REVISION}:
         raise DeliveryRequestOfferError("Only a Delivery Request pending Warehouse review can receive a Warehouse response.")
     existing = db.session.execute(
-        select(DeliveryRequestOffer).where(DeliveryRequestOffer.delivery_request_id == request_row.id).with_for_update()
+        select(DeliveryRequestOffer).where(DeliveryRequestOffer.delivery_request_id == request_row.id).with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
-    if existing is not None:
+    if existing is not None and not revising:
         raise DeliveryRequestOfferError("This Delivery Request already has Warehouse response history.")
+    if revising and (existing is None or existing.status != OFFER_STATUS_CHANGES_REQUESTED):
+        raise DeliveryRequestOfferError("This response is not awaiting Warehouse revision.")
+    if revising:
+        require_offer_version(existing, (payload or {}).get('version'))
+        existing = _offer_with_relations(existing.id,lock=False)
+    from app.modules.delivery_requests.groups import expand_group_payload, persist_groups
+    try:
+        payload, replacement_groups = expand_group_payload(payload, request_lines)
+    except ValueError as exc:
+        raise DeliveryRequestOfferError(str(exc)) from exc
 
+
+    collective_owners = {rid: plan['owner_request_line_id'] for plan in replacement_groups
+                         if plan.get('mapping_mode') == 'COLLECTIVE' for rid in plan['originals']}
+    # Original Only has a deliberately narrow exception for the newly requested
+    # *Warehouse-stock-backed alternative proposal*. Each such group must
+    # explicitly opt in, contain ONE canonical original line, and have a real
+    # shortage. It remains subject to requester approval; no auto-booking.
+    original_only_stock_group_ids = set()
+    if collective_owners:
+        if request_row.request_type == REQUEST_TYPE_PRIVATE:
+            raise DeliveryRequestOfferError('Replacement groups are not allowed for Private / Cash requests.')
+        if request_row.request_mode == REQUEST_MODE_ORIGINAL_ONLY:
+            for raw, plan in zip(payload.get('groups') or [], replacement_groups, strict=True):
+                if raw.get('original_only_stock_proposal') is not True or len(plan['originals']) != 1:
+                    raise DeliveryRequestOfferError('Original Only permits a stock-backed alternative for one original line at a time, subject to requester review.')
+                if any(int(item['item_id']) == int(next(line.item_id for line in request_lines if int(line.id) == rid))
+                       for rid in plan['originals'] for item in raw['items']):
+                    raise DeliveryRequestOfferError('Supply the original item through its own stock selector.')
+                original_only_stock_group_ids.update(int(rid) for rid in plan['originals'])
+        elif request_row.request_mode != REQUEST_MODE_REPLACEMENT_ALLOWED:
+            raise DeliveryRequestOfferError('This request does not permit a stock-backed replacement proposal.')
     by_id = {int(row.id): row for row in request_lines}
-    normalized = _normalize_offer_payload(payload, set(by_id), is_private=request_row.request_type == REQUEST_TYPE_PRIVATE)
+    if original_only_stock_group_ids:
+        from .suggestion_policy import original_only_suggestion_eligible
+        from app.modules.inventory.availability import available_by_item_statement
+        source_item_ids = {int(by_id[rid].item_id) for rid in original_only_stock_group_ids}
+        stock_available = {int(row.item_id): int(row.available_qty or 0)
+            for row in db.session.execute(available_by_item_statement(source_item_ids))}
+        op_ids = {int(by_id[rid].operations_entry_id) for rid in original_only_stock_group_ids
+                  if by_id[rid].operations_entry_id is not None}
+        outstanding = tracking_quantity_snapshots_by_line_ids(op_ids) if op_ids else {}
+        for rid in original_only_stock_group_ids:
+            original = by_id[rid]
+            remaining = int(original.requested_qty)
+            if original.operations_entry_id is not None:
+                snapshot = outstanding.get(int(original.operations_entry_id))
+                remaining = min(remaining, max(0, int(snapshot.remaining_qty))) if snapshot is not None else 0
+            if not original_only_suggestion_eligible(request_row.request_mode, request_row.request_type,
+                                                    stock_available.get(int(original.item_id), 0), remaining):
+                raise DeliveryRequestOfferError('Original Only stock-backed alternatives require a current eligible original-stock shortage.')
+    normalized = _normalize_offer_payload(payload, set(by_id), is_private=request_row.request_type == REQUEST_TYPE_PRIVATE, collective_owners=collective_owners)
+    from .stock_response_rules import normalize_suggestions
+    try:
+        suggestions = normalize_suggestions(payload,request_lines,normalized)
+    except ValueError as exc:
+        raise DeliveryRequestOfferError(str(exc)) from exc
+    if suggestions and (request_row.request_type == REQUEST_TYPE_PRIVATE or request_row.request_mode not in {REQUEST_MODE_ORIGINAL_ONLY, REQUEST_MODE_REPLACEMENT_ALLOWED}):
+        raise DeliveryRequestOfferError('This request does not authorize replacement suggestions.')
+    if suggestions and request_row.request_mode == REQUEST_MODE_ORIGINAL_ONLY:
+        raise DeliveryRequestOfferError(
+            'Original Only replacements require selected eligible batches and quantities. '
+            'Use Suggest Replacement in Step 2 and add the stock-backed item before sending.')
+    suggestion_ids = {row['item_id'] for row in suggestions}
+    if suggestion_ids:
+        active_ids = set(db.session.scalars(select(Item.id).where(Item.id.in_(suggestion_ids),Item.is_active.is_(True))))
+        if active_ids != suggestion_ids:
+            raise DeliveryRequestOfferError('A suggested Item is no longer active in Item Master.')
     warehouse_reply_remarks = str((payload or {}).get("warehouse_reply_remarks") or "").strip() or None
     if warehouse_reply_remarks and len(warehouse_reply_remarks) > 4000:
         raise DeliveryRequestOfferError("Warehouse Reply Remarks must be 4,000 characters or fewer.")
@@ -331,11 +424,19 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
         for child in row["fulfillments"]
         for source_id, _qty in child["allocations"]
     })
+    if requested_sources:
+        from app.modules.inventory.internal_movements import lock_inventory_receipts
+        receipt_ids = db.session.scalars(select(InventoryReceiptLocation.receipt_id)
+            .where(InventoryReceiptLocation.id.in_(requested_sources)).distinct()).all()
+        try:
+            lock_inventory_receipts(receipt_ids)
+        except ValueError as exc:
+            raise DeliveryRequestOfferError(str(exc)) from exc
     locked_source_ids = list(db.session.execute(
         select(InventoryReceiptLocation.id)
         .where(InventoryReceiptLocation.id.in_(requested_sources))
         .order_by(InventoryReceiptLocation.id.asc())
-        .with_for_update()
+        .with_for_update().execution_options(populate_existing=True)
     ).scalars()) if requested_sources else []
     if set(locked_source_ids) != set(requested_sources):
         raise DeliveryRequestOfferError("One or more selected Inventory sources no longer exist.")
@@ -345,7 +446,7 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
             select(InventoryReceiptLocation)
             .where(InventoryReceiptLocation.id.in_(requested_sources))
             .options(
-                joinedload(InventoryReceiptLocation.location),
+                joinedload(InventoryReceiptLocation.location).joinedload(Location.warehouse),
                 joinedload(InventoryReceiptLocation.receipt).joinedload(InventoryReceipt.item),
                 joinedload(InventoryReceiptLocation.receipt).joinedload(InventoryReceipt.stock_removal),
             )
@@ -365,6 +466,11 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
     hold_by_entry: dict[int, int] = defaultdict(int)
     offer_entry_ids = [int(row.operations_entry.id) for row in request_lines if row.operations_entry is not None]
     tracking_map = tracking_quantity_snapshots_by_line_ids(offer_entry_ids)
+    for suggestion in suggestions:
+        op = by_id[suggestion['request_line_id']].operations_entry
+        snapshot = tracking_map.get(int(op.id)) if op is not None else None
+        if snapshot is not None and int(snapshot.remaining_qty) <= 0:
+            raise DeliveryRequestOfferError('The suggested alternative has no remaining original requirement.')
     for row in normalized:
         request_line = by_id[row["request_line_id"]]
         op_line = request_line.operations_entry
@@ -379,6 +485,10 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
             })
             continue
 
+        if row['disposition'] == 'SUGGESTED':
+            audit_lines.append({'delivery_request_line_id':int(request_line.id),'disposition':'SUGGESTED',
+                'original_qty_consumed':0,'actual_fulfillment_qty':0})
+            continue
         business_qty = int(row["original_qty_consumed"])
         fulfillments = list(row["fulfillments"])
         is_private = request_row.request_type == REQUEST_TYPE_PRIVATE
@@ -402,24 +512,28 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
         has_replacement = any(item_id != original_item_id for item_id in fulfillment_item_ids)
         has_original = original_item_id in fulfillment_item_ids
         if not is_private and request_row.request_mode == REQUEST_MODE_ORIGINAL_ONLY:
-            if len(fulfillments) != 1 or fulfillment_item_ids != {original_item_id}:
+            if int(request_line.id) in original_only_stock_group_ids:
+                if not has_replacement or not row.get('collective'):
+                    raise DeliveryRequestOfferError(f'{line_label}: no authorized alternative stock selection was supplied.')
+            elif len(fulfillments) != 1 or fulfillment_item_ids != {original_item_id}:
                 raise DeliveryRequestOfferError(
-                    f"{line_label}: Request Mode is Original Item Only; Warehouse cannot substitute another Item."
+                    f"{line_label}: Original Only stock cannot be silently substituted; propose an explicitly reviewed alternative."
                 )
-        elif has_replacement and has_original:
+        elif has_replacement and has_original and not row.get("collective"):
             raise DeliveryRequestOfferError(
                 f"{line_label}: choose either the Original Item or Replacement Item(s), not a mixture of both."
             )
 
-        if not has_replacement:
+        if not has_replacement and not row.get("collective"):
             if len(fulfillments) != 1 or int(fulfillments[0]["item_id"]) != original_item_id:
                 raise DeliveryRequestOfferError(f"{line_label}: Original fulfillment must use the requested Item only.")
             if int(fulfillments[0]["physical_qty"]) != business_qty:
                 raise DeliveryRequestOfferError(
                     f"{line_label}: Original Item response quantity must equal Requested Qty covered {business_qty:,}."
                 )
-        elif not is_private and request_row.request_mode != REQUEST_MODE_REPLACEMENT_ALLOWED:
-            raise DeliveryRequestOfferError(f"{line_label}: Replacement Item is not allowed for this request.")
+        elif (has_replacement and not is_private and request_row.request_mode != REQUEST_MODE_REPLACEMENT_ALLOWED
+              and int(request_line.id) not in original_only_stock_group_ids):
+            raise DeliveryRequestOfferError(f"{line_label}: Replacement Item is not authorized for this request.")
         if is_private and sum(int(child["physical_qty"]) for child in fulfillments) != business_qty:
             raise DeliveryRequestOfferError(f"{line_label}: Private / Cash physical stock Qty must equal the fulfilled request Qty.")
 
@@ -442,6 +556,10 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
                     )
                 if receipt.stock_removal is not None or not receipt.item.is_active or not source.location.is_active:
                     raise DeliveryRequestOfferError("One or more selected Inventory Item/Location records are no longer active.")
+                if getattr(receipt, "stock_issue_status", STOCK_ISSUE_CLEAR) == STOCK_ISSUE_ACTIVE:
+                    raise DeliveryRequestOfferError(f"Batch {receipt.batch} has an active stock issue.")
+                from app.modules.inventory.eligibility import ensure_receipt_eligible
+                ensure_receipt_eligible(receipt, source.location, error_type=DeliveryRequestOfferError)
                 if receipt.exp_date < business_today():
                     raise DeliveryRequestOfferError(f"Batch {receipt.batch} is expired and cannot be proposed.")
                 source_use_totals[source_id] += int(qty)
@@ -471,57 +589,64 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
             "requested_qty": int(request_line.requested_qty),
             "original_qty_consumed": business_qty,
             "actual_fulfillment_qty": int(row["actual_fulfillment_qty"]),
-            "replacement": has_replacement,
+            "replacement": has_replacement or bool(row.get("collective")),
+            "collective_owner_request_line_id": collective_owners.get(int(request_line.id)),
             "fulfillments": fulfillment_audit,
         })
 
     now = utcnow()
     has_stock = bool(stock_rows)
-    offer = DeliveryRequestOffer(
-        offer_ref=next_reference("DRO"),
-        delivery_request_id=int(request_row.id),
-        status=OFFER_STATUS_AWAITING_RESPONSE if has_stock else OFFER_STATUS_UNABLE_TO_SUPPLY,
-        created_by_user_id=int(actor_id),
-        response_at=now,
-        expires_at=(now + timedelta(days=3)) if has_stock else None,
-        warehouse_reply_remarks=warehouse_reply_remarks,
-        created_at=now,
-        updated_at=now,
+    has_response = has_stock or bool(suggestions)
+    offer = existing if revising else DeliveryRequestOffer(
+        offer_ref=next_reference("DRO"), delivery_request_id=int(request_row.id),
+        created_by_user_id=int(actor_id), created_at=now, version=1,
     )
+    if revising:
+        offer.version += 1
+    offer.status = OFFER_STATUS_AWAITING_RESPONSE if has_response else OFFER_STATUS_UNABLE_TO_SUPPLY
+    offer.response_at = now
+    offer.expires_at = now + timedelta(days=3) if has_response else None
+    offer.warehouse_reply_remarks = warehouse_reply_remarks
+    offer.responded_by_user_id = None
+    offer.responded_at = None
+    offer.rejection_reason = None
+    offer.updated_at = now
     db.session.add(offer)
     db.session.flush()
-
-    for row in normalized:
-        request_line = by_id[row["request_line_id"]]
-        offer_line = DeliveryRequestOfferLine(
-            offer_id=int(offer.id),
-            delivery_request_line_id=int(request_line.id),
-            disposition=row["disposition"],
-            actual_item_id=int(row["actual_item_id"]) if row["actual_item_id"] is not None else None,
-            proposed_qty=int(row["original_qty_consumed"]),
-            original_qty_consumed=int(row["original_qty_consumed"]),
-            actual_fulfillment_qty=int(row["actual_fulfillment_qty"]),
-            unable_remark=row["unable_remark"],
-            created_at=now,
-        )
-        db.session.add(offer_line)
-        db.session.flush()
-        if row["disposition"] == OFFER_LINE_STOCK_PROPOSED:
-            for child in row["fulfillments"]:
-                for source_id, qty in child["allocations"]:
-                    source = sources[source_id]
-                    db.session.add(DeliveryRequestOfferAllocationLine(
-                        offer_line_id=int(offer_line.id),
-                        inventory_receipt_id=int(source.receipt_id),
-                        inventory_allocation_id=int(source.id),
-                        location_id=int(source.location_id),
-                        allocated_qty=int(qty),
-                        created_at=now,
-                    ))
-            request_line.status = DELIVERY_REQUEST_AWAITING_RESPONSE
-        else:
-            request_line.status = DELIVERY_REQUEST_UNABLE_TO_SUPPLY
-        request_line.updated_at = now
+    group_by_request = persist_groups(offer, replacement_groups, int(actor_id))
+    old_lines = {int(row.delivery_request_line_id):row for row in offer.lines} if revising else {}
+    # Assemble all values and owner links before flushing. In a revision the
+    # physical owner may change; no intermediate zero-stock standalone row is
+    # written and historical revision/group records remain immutable.
+    offer_line_by_request = dict(old_lines)
+    with db.session.no_autoflush:
+        for row in normalized:
+            request_line = by_id[row['request_line_id']]
+            line = offer_line_by_request.get(int(request_line.id))
+            if line is None:
+                line = DeliveryRequestOfferLine(offer_id=int(offer.id), delivery_request_line_id=int(request_line.id),created_at=now)
+                offer_line_by_request[int(request_line.id)] = line
+                db.session.add(line)
+            line.disposition = row['disposition']
+            line.actual_item_id = row['actual_item_id']
+            line.proposed_qty = int(row['original_qty_consumed'])
+            line.original_qty_consumed = int(row['original_qty_consumed'])
+            line.actual_fulfillment_qty = int(row['actual_fulfillment_qty'])
+            line.unable_remark = row['unable_remark']
+            line.replacement_group = group_by_request.get(int(request_line.id))
+            line.fulfillment_owner_line = None
+            line.actual_item = items.get(row['actual_item_id'])
+            from app.modules.delivery_requests.allocation_updates import reconcile_offer_allocations
+            reconcile_offer_allocations(line,
+                [(source_id, qty) for child in row['fulfillments'] for source_id, qty in child['allocations']],
+                sources, now, DeliveryRequestOfferAllocationLine)
+            request_line.status = DELIVERY_REQUEST_AWAITING_RESPONSE if row['disposition'] in {OFFER_LINE_STOCK_PROPOSED,'SUGGESTED'} or any(s['request_line_id']==int(request_line.id) for s in suggestions) else DELIVERY_REQUEST_UNABLE_TO_SUPPLY
+            request_line.updated_at = now
+        for row in normalized:
+            owner_rid = row.get('fulfillment_owner_request_line_id')
+            if owner_rid is not None:
+                offer_line_by_request[row['request_line_id']].fulfillment_owner_line = offer_line_by_request[owner_rid]
+    db.session.flush()
 
     operations_by_id = {int(row.operations_entry_id): row.operations_entry for row in request_lines if row.operations_entry_id is not None}
     for entry_id, qty in hold_by_entry.items():
@@ -531,7 +656,7 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
         sync_operations_quantities(op_line)
         op_line.updated_at = now
 
-    request_row.status = DELIVERY_REQUEST_AWAITING_RESPONSE if has_stock else DELIVERY_REQUEST_UNABLE_TO_SUPPLY
+    request_row.status = DELIVERY_REQUEST_AWAITING_RESPONSE if has_response else DELIVERY_REQUEST_UNABLE_TO_SUPPLY
     request_row.updated_at = now
     db.session.flush()
 
@@ -541,6 +666,8 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
     exact_match = bool(
         request_row.request_type != REQUEST_TYPE_PRIVATE
         and has_stock
+        and not suggestions
+        and not revising
         and _is_exact_match_offer(request_lines=request_lines, offer=persisted_offer)
     )
     auto_booking = None
@@ -612,7 +739,7 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
             f"Warehouse response {offer.offer_ref} sent and auto-approved for {request_row.request_ref}."
             if exact_match else
             (f"Warehouse response {offer.offer_ref} sent for {request_row.request_ref}."
-             if has_stock else f"Warehouse reported Unable to Supply for all Lines in {request_row.request_ref}.")
+             if has_response else f"Warehouse reported Unable to Supply for all Lines in {request_row.request_ref}.")
         ),
         entity_type="delivery_request_offer",
         entity_id=int(offer.id),
@@ -633,13 +760,22 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
         },
     )
     db.session.flush()
+    db.session.expire(persisted_offer, ['lines'])
+    persisted_offer = _offer_with_relations(persisted_offer.id,lock=False)
+    from app.modules.delivery_requests.revisions import record_revision
+    original_sources = {rid: selected for plan in replacement_groups for rid, selected in plan.get('original_stock_sources', {}).items()}
+    revision = record_revision(persisted_offer, 'WAREHOUSE_REVISED' if revising else 'WAREHOUSE_REPLIED',int(actor_id),warehouse_reply_remarks,
+        original_sources=original_sources)
+    from .suggestions import persist_suggestions
+    persist_suggestions(persisted_offer,revision,suggestions,by_id,actor_id)
+    db.session.flush()
     return persisted_offer
 
 
 def _offer_with_relations(offer_id: int, *, lock: bool = False) -> DeliveryRequestOffer | None:
     stmt = select(DeliveryRequestOffer).where(DeliveryRequestOffer.id == int(offer_id))
     if lock:
-        stmt = stmt.with_for_update()
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     offer = db.session.execute(stmt).scalar_one_or_none()
     if offer is None:
         return None
@@ -651,6 +787,7 @@ def _offer_with_relations(offer_id: int, *, lock: bool = False) -> DeliveryReque
             joinedload(DeliveryRequestOffer.delivery_request).joinedload(DeliveryRequest.requested_by),
             selectinload(DeliveryRequestOffer.lines).options(
                 joinedload(DeliveryRequestOfferLine.actual_item),
+                joinedload(DeliveryRequestOfferLine.replacement_group).selectinload(DeliveryReplacementGroup.items).selectinload(DeliveryReplacementItem.mappings).joinedload(DeliveryReplacementMapping.original),
                 joinedload(DeliveryRequestOfferLine.request_line).joinedload(DeliveryRequestLine.item),
                 joinedload(DeliveryRequestOfferLine.request_line).joinedload(DeliveryRequestLine.operations_entry).joinedload(OperationsOrderLine.order),
                 selectinload(DeliveryRequestOfferLine.allocation_lines).options(
@@ -673,7 +810,7 @@ def _lock_offer_graph(offer_id: int) -> DeliveryRequestOffer | None:
     locked_offer_id = db.session.execute(
         select(DeliveryRequestOffer.id)
         .where(DeliveryRequestOffer.id == int(offer_id))
-        .with_for_update()
+        .with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if locked_offer_id is None:
         return None
@@ -681,14 +818,14 @@ def _lock_offer_graph(offer_id: int) -> DeliveryRequestOffer | None:
         select(DeliveryRequestOfferLine.id)
         .where(DeliveryRequestOfferLine.offer_id == int(locked_offer_id))
         .order_by(DeliveryRequestOfferLine.id.asc())
-        .with_for_update()
+        .with_for_update().execution_options(populate_existing=True)
     ).scalars())
     if line_ids:
         list(db.session.execute(
             select(DeliveryRequestOfferAllocationLine.id)
             .where(DeliveryRequestOfferAllocationLine.offer_line_id.in_(line_ids))
             .order_by(DeliveryRequestOfferAllocationLine.id.asc())
-            .with_for_update()
+            .with_for_update().execution_options(populate_existing=True)
         ).scalars())
     return _offer_with_relations(int(locked_offer_id), lock=False)
 
@@ -708,7 +845,7 @@ def _release_offer_holds(offer: DeliveryRequestOffer, *, terminal_status: str, r
             select(OperationsOrderLine)
             .where(OperationsOrderLine.id.in_(entry_ids))
             .order_by(OperationsOrderLine.id.asc())
-            .with_for_update()
+            .with_for_update().execution_options(populate_existing=True)
         ).scalars()
     } if entry_ids else {}
     now = utcnow()
@@ -849,10 +986,14 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
     and its exact Batch/Location allocations. Replacement totals intentionally do
     not need to equal the original business quantity.
     """
+    from .suggestions import current_suggestions
+    if current_suggestions(offer):
+        raise DeliveryRequestOfferError('Suggested alternatives have no committed stock. Request verified batches from Warehouse before approval or booking.')
+
     existing_header = db.session.execute(
         select(OperationsBookingHeader)
         .where(OperationsBookingHeader.source_delivery_request_id == int(request_row.id))
-        .with_for_update()
+        .with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if existing_header is not None:
         raise DeliveryRequestOfferError(
@@ -863,13 +1004,23 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
         select(DeliveryRequestLine)
         .where(DeliveryRequestLine.delivery_request_id == int(request_row.id))
         .order_by(DeliveryRequestLine.id.asc())
-        .with_for_update()
+        .with_for_update().execution_options(populate_existing=True)
     ).scalars())
     request_by_id = {int(row.id): row for row in request_lines}
     stock_offer_lines = [row for row in offer.lines if row.disposition == OFFER_LINE_STOCK_PROPOSED]
     if not stock_offer_lines:
         raise DeliveryRequestOfferError("This Warehouse response contains no stock proposal to Accept.")
 
+    offer_line_by_id = {int(row.id): row for row in stock_offer_lines}
+    for row in stock_offer_lines:
+        if row.fulfillment_owner_line_id is not None:
+            owner = offer_line_by_id.get(int(row.fulfillment_owner_line_id))
+            if (owner is None or owner.fulfillment_owner_line_id is not None
+                    or owner.replacement_group_id != row.replacement_group_id
+                    or row.replacement_group is None or row.replacement_group.mapping_mode != 'COLLECTIVE'
+                    or int(owner.offer_id) != int(row.offer_id)):
+                raise DeliveryRequestOfferError('Collective proposal lineage is invalid; request a corrected Warehouse reply.')
+    stock_offer_lines.sort(key=lambda row: (row.fulfillment_owner_line_id is not None, int(row.id)))
     offered_request_line_ids = [int(row.delivery_request_line_id) for row in stock_offer_lines]
     if any(line_id not in request_by_id for line_id in offered_request_line_ids):
         raise DeliveryRequestOfferError("Warehouse proposal no longer matches the Delivery Request Lines.")
@@ -885,7 +1036,7 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
             select(OperationsOrderLine)
             .where(OperationsOrderLine.id.in_(entry_ids), OperationsOrderLine.is_active.is_(True))
             .order_by(OperationsOrderLine.id.asc())
-            .with_for_update()
+            .with_for_update().execution_options(populate_existing=True)
         ).scalars()
     }
     if set(entries) != set(entry_ids):
@@ -896,11 +1047,19 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
         for offer_line in stock_offer_lines
         for allocation in offer_line.allocation_lines
     })
+    if source_ids:
+        from app.modules.inventory.internal_movements import lock_inventory_receipts
+        receipt_ids = db.session.scalars(select(InventoryReceiptLocation.receipt_id)
+            .where(InventoryReceiptLocation.id.in_(source_ids)).distinct()).all()
+        try:
+            lock_inventory_receipts(receipt_ids)
+        except ValueError as exc:
+            raise DeliveryRequestOfferError(str(exc)) from exc
     locked_source_ids = list(db.session.execute(
         select(InventoryReceiptLocation.id)
         .where(InventoryReceiptLocation.id.in_(source_ids))
         .order_by(InventoryReceiptLocation.id.asc())
-        .with_for_update()
+        .with_for_update().execution_options(populate_existing=True)
     ).scalars()) if source_ids else []
     if set(locked_source_ids) != set(source_ids):
         raise DeliveryRequestOfferError("One or more Warehouse-held Inventory sources no longer exist.")
@@ -910,12 +1069,17 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
             select(InventoryReceiptLocation)
             .where(InventoryReceiptLocation.id.in_(source_ids))
             .options(
-                joinedload(InventoryReceiptLocation.location),
+                joinedload(InventoryReceiptLocation.location).joinedload(Location.warehouse),
                 joinedload(InventoryReceiptLocation.receipt).joinedload(InventoryReceipt.item),
                 joinedload(InventoryReceiptLocation.receipt).joinedload(InventoryReceipt.stock_removal),
             )
         ).scalars().unique()
     } if source_ids else {}
+
+    held_balance = inventory_location_balance_subquery("dr_accept_locked_balances")
+    for balance in db.session.execute(select(held_balance).where(held_balance.c.allocation_id.in_(source_ids))):
+        if int(balance.raw_remaining_qty) < int(balance.allocated_qty) + int(balance.warehouse_held_qty):
+            raise DeliveryRequestOfferError("An exact stock source is overcommitted. Request a Warehouse revision; no booking was created.")
 
     order_ids = {int(entries[entry_id].operations_order_id) for entry_id in entry_ids}
     if len(order_ids) != 1:
@@ -930,13 +1094,15 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
             raise DeliveryRequestOfferError("Delivery Request Line is missing exact Operations lineage.")
         op_line = entries[int(request_line.operations_entry_id)]
         business_qty = int(offer_line.original_qty_consumed or offer_line.proposed_qty or 0)
+        collective = bool(offer_line.replacement_group and offer_line.replacement_group.mapping_mode == "COLLECTIVE")
+        follower = offer_line.fulfillment_owner_line_id is not None
         groups = list(offer_line.fulfillment_groups)
         physical_qty = sum(int(group["quantity"] or 0) for group in groups)
         original_item_id = int(request_line.item_id)
 
         if business_qty <= 0 or business_qty > int(request_line.requested_qty or 0):
             raise DeliveryRequestOfferError(f"Line {op_line.line_number}: Warehouse Original PO Qty to Consume is invalid.")
-        if not groups or physical_qty <= 0:
+        if (not follower and (not groups or physical_qty <= 0)) or (follower and (groups or physical_qty != 0)):
             raise DeliveryRequestOfferError(f"Line {op_line.line_number}: Warehouse physical fulfillment is missing.")
         if int(offer_line.actual_fulfillment_qty or 0) != physical_qty:
             raise DeliveryRequestOfferError(
@@ -945,16 +1111,22 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
 
         group_item_ids = {int(group["item_id"]) for group in groups}
         if request_row.request_mode == REQUEST_MODE_ORIGINAL_ONLY:
-            if group_item_ids != {original_item_id} or len(groups) != 1:
-                raise DeliveryRequestOfferError(f"Line {op_line.line_number}: Original Item Only request cannot become Replacement.")
-        else:
+            # A persisted collective group represents a Warehouse-selected,
+            # requester-reviewed stock-backed alternative. Its exact Inventory
+            # allocations and source BIGINT relationships are validated below;
+            # approval is explicit, never an auto-approved Original Only bypass.
+            if not collective and (group_item_ids != {original_item_id} or len(groups) != 1):
+                raise DeliveryRequestOfferError(f"Line {op_line.line_number}: Original Item Only request cannot be silently replaced.")
+            if collective and (not offer_line.replacement_group or not group_item_ids or group_item_ids == {original_item_id}):
+                raise DeliveryRequestOfferError('Original Only alternative has no validated substitute stock.')
+        elif not collective:
             # Replacement Allowed means either the original Item OR one/many replacements.
             # Do not allow mixing original and replacement Items inside one business Line.
             if original_item_id in group_item_ids and group_item_ids != {original_item_id}:
                 raise DeliveryRequestOfferError(
                     f"Line {op_line.line_number}: choose either the Original Item or Replacement Item(s), not both."
                 )
-        if group_item_ids == {original_item_id}:
+        if group_item_ids == {original_item_id} and not collective:
             if len(groups) != 1 or physical_qty != business_qty:
                 raise DeliveryRequestOfferError(
                     f"Line {op_line.line_number}: Original Item fulfillment must physically equal the Original PO Qty to Consume."
@@ -991,6 +1163,8 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
                 # already-loaded legacy ORM identities during a rolling application restart.
                 if getattr(source.receipt, "stock_issue_status", STOCK_ISSUE_CLEAR) == STOCK_ISSUE_ACTIVE:
                     raise DeliveryRequestOfferError(f"Batch {source.receipt.batch} is flagged with an active stock issue and cannot be accepted.")
+                from app.modules.inventory.eligibility import ensure_receipt_eligible
+                ensure_receipt_eligible(source.receipt, source.location, error_type=DeliveryRequestOfferError)
                 if source.receipt.exp_date < business_today():
                     raise DeliveryRequestOfferError(f"Batch {source.receipt.batch} expired before acceptance.")
             normalized_groups.append({
@@ -1047,6 +1221,7 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
     db.session.flush()
 
     created_bookings: list[OperationsBooking] = []
+    bookings_by_offer_line: dict[int, OperationsBooking] = {}
     for offer_line in stock_offer_lines:
         request_line = request_by_id[int(offer_line.delivery_request_line_id)]
         op_line = entries[int(request_line.operations_entry_id)]
@@ -1054,7 +1229,8 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
         groups = validated_groups[int(offer_line.id)]
         physical_qty = sum(int(row["quantity"]) for row in groups)
         original_item_id = int(request_line.item_id)
-        all_original = len(groups) == 1 and int(groups[0]["item_id"]) == original_item_id
+        collective = bool(offer_line.replacement_group and offer_line.replacement_group.mapping_mode == "COLLECTIVE")
+        all_original = len(groups) == 1 and int(groups[0]["item_id"]) == original_item_id and not collective
         fulfillment_mode = "NORMAL" if all_original else "REPLACEMENT"
         replacement_item_id = (
             int(groups[0]["item_id"])
@@ -1087,6 +1263,8 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
             replacement_item_id=replacement_item_id,
             booked_qty=business_qty,
             actual_fulfillment_qty=physical_qty,
+            replacement_group_id=offer_line.replacement_group_id,
+            fulfillment_owner_booking_id=(bookings_by_offer_line[int(offer_line.fulfillment_owner_line_id)].id if offer_line.fulfillment_owner_line_id is not None else None),
             delivery_date=None,
             remarks=booking_remark,
             status="AWAITING_DELIVERY",
@@ -1136,6 +1314,7 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
                 ))
 
         created_bookings.append(booking)
+        bookings_by_offer_line[int(offer_line.id)] = booking
         add_audit_event(
             module="operations",
             action="operations_qty_booked_from_delivery_request",
@@ -1220,7 +1399,7 @@ def cancel_delivery_request(*, request_id: int, actor_user, cancellation_reason:
         raise DeliveryRequestOfferError("Cancellation Reason must be 2,000 characters or fewer.")
 
     request_row = db.session.execute(
-        select(DeliveryRequest).where(DeliveryRequest.id == int(request_id)).with_for_update()
+        select(DeliveryRequest).where(DeliveryRequest.id == int(request_id)).with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if request_row is None:
         raise DeliveryRequestOfferError("Delivery Request not found.")
@@ -1231,18 +1410,18 @@ def cancel_delivery_request(*, request_id: int, actor_user, cancellation_reason:
     existing_header = db.session.execute(
         select(OperationsBookingHeader)
         .where(OperationsBookingHeader.source_delivery_request_id == int(request_row.id))
-        .with_for_update()
+        .with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if existing_header is not None:
         raise DeliveryRequestOfferError(
-            f"This request already created Booking {existing_header.booking_ref}. Use Booked Qty cancellation instead."
+            f"This request already created Booking {existing_header.booking_ref}. Use Delivery Schedule cancellation instead."
         )
 
     now = utcnow()
     offer_id = db.session.execute(
         select(DeliveryRequestOffer.id)
         .where(DeliveryRequestOffer.delivery_request_id == int(request_row.id))
-        .with_for_update()
+        .with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if request_row.status == DELIVERY_REQUEST_AWAITING_RESPONSE:
         if offer_id is None:
@@ -1356,20 +1535,34 @@ def _fulfill_private_offer(*, request_row: DeliveryRequest, offer: DeliveryReque
     return transfer
 
 
-def respond_to_warehouse_offer(*, request_id: int, actor_user, action: str, rejection_reason: str | None = None) -> DeliveryRequestOffer:
+def _require_full_request_scope(actor_user, request_row):
+    from app.core.security import module_permissions
+    from app.modules.delivery_requests.access import visible_operations_request_lines
+    if not getattr(actor_user, "is_active", False) or not module_permissions(actor_user, "operations_delivery_request").edit:
+        raise DeliveryRequestOfferError("Your account is not authorized to respond to this request.")
+    if len(visible_operations_request_lines(actor_user, request_row)) != len(request_row.lines):
+        raise DeliveryRequestOfferError("Your Sales scope no longer covers the entire proposal. Ask an authorized Admin to review it.")
+
+
+def respond_to_warehouse_offer(*, request_id: int, actor_user, action: str, rejection_reason: str | None = None, expected_version=None) -> DeliveryRequestOffer:
     request_row = db.session.execute(
-        select(DeliveryRequest).where(DeliveryRequest.id == int(request_id)).with_for_update()
+        select(DeliveryRequest).where(DeliveryRequest.id == int(request_id)).with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if request_row is None:
         raise DeliveryRequestOfferError("Delivery Request not found.")
     offer_id = db.session.execute(
-        select(DeliveryRequestOffer.id).where(DeliveryRequestOffer.delivery_request_id == request_row.id).with_for_update()
+        select(DeliveryRequestOffer.id).where(DeliveryRequestOffer.delivery_request_id == request_row.id).with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if offer_id is None:
         raise DeliveryRequestOfferError("Warehouse has not sent a stock proposal for this request.")
     offer = _lock_offer_graph(int(offer_id))
     if offer is None:
         raise DeliveryRequestOfferError("Warehouse response no longer exists for this Delivery Request.")
+    if int(actor_user.id) != int(request_row.requested_by_user_id) and not bool(getattr(actor_user, "is_admin", False)):
+        raise DeliveryRequestOfferError("Only the actual requester may respond to this Warehouse proposal.")
+    _require_full_request_scope(actor_user, request_row)
+    if expected_version is not None:
+        require_offer_version(offer, expected_version)
     normalized_action = str(action or "").strip().upper()
     if normalized_action not in {"ACCEPT", "REJECT"}:
         raise DeliveryRequestOfferError("Response must be Accept or Reject.")
@@ -1387,7 +1580,7 @@ def respond_to_warehouse_offer(*, request_id: int, actor_user, action: str, reje
         existing_header = db.session.execute(
             select(OperationsBookingHeader)
             .where(OperationsBookingHeader.source_delivery_request_id == int(request_row.id))
-            .with_for_update()
+            .with_for_update().execution_options(populate_existing=True)
         ).scalar_one_or_none()
         if existing_header is not None:
             return offer
@@ -1403,6 +1596,9 @@ def respond_to_warehouse_offer(*, request_id: int, actor_user, action: str, reje
         raise DeliveryRequestOfferError("Only the actual requester may Accept or Reject this Warehouse proposal.")
 
     if normalized_action == "ACCEPT":
+        from .suggestions import current_suggestions
+        if current_suggestions(offer):
+            raise DeliveryRequestOfferError('Suggested alternatives have no committed stock. Request verified Warehouse stock before approval; no Booking was created.')
         if request_row.request_type == REQUEST_TYPE_PRIVATE:
             transfer = _fulfill_private_offer(
                 request_row=request_row, offer=offer, actor_id=int(actor_user.id), now=now
@@ -1467,5 +1663,48 @@ def respond_to_warehouse_offer(*, request_id: int, actor_user, action: str, reje
         )
     else:
         raise DeliveryRequestOfferError("Response must be Accept or Reject.")
+    from app.modules.delivery_requests.revisions import record_revision
+    offer.version += 1
+    record_revision(offer, 'REQUESTER_APPROVED' if normalized_action == 'ACCEPT' else 'REQUESTER_REJECTED',int(actor_user.id),rejection_reason)
+    db.session.flush()
+    return offer
+
+
+def require_offer_version(offer, expected_version):
+    try:
+        version = int(str(expected_version))
+    except (TypeError, ValueError):
+        raise DeliveryRequestOfferError("Response version is required. Reload the latest response.") from None
+    if version != int(offer.version):
+        raise DeliveryRequestOfferError("This response changed in another session. Reload before continuing.")
+
+
+def request_warehouse_changes(*, request_id, actor_user, remarks, expected_version):
+    reason = str(remarks or '').strip()
+    if not reason or len(reason) > 2000:
+        raise DeliveryRequestOfferError("Explain the changes required (up to 2,000 characters).")
+    request_row, _lines = _load_request_lines_locked(request_id)
+    _require_full_request_scope(actor_user, request_row)
+    if int(actor_user.id) != int(request_row.requested_by_user_id) and not getattr(actor_user,'is_admin',False):
+        raise DeliveryRequestOfferError("Only the requester may request changes.")
+    offer_id = db.session.execute(select(DeliveryRequestOffer.id).where(DeliveryRequestOffer.delivery_request_id==request_id)).scalar_one_or_none()
+    offer = _lock_offer_graph(offer_id) if offer_id else None
+    if offer is None:
+        raise DeliveryRequestOfferError("Warehouse has not replied yet.")
+    require_offer_version(offer, expected_version)
+    if request_row.booking_header is not None or offer.status not in {OFFER_STATUS_AWAITING_RESPONSE,OFFER_STATUS_UNABLE_TO_SUPPLY}:
+        raise DeliveryRequestOfferError("Only an uncommitted Warehouse response can be returned for correction.")
+    if offer.expires_at and offer.expires_at <= utcnow():
+        raise DeliveryRequestOfferError("The 3-day response window has expired. Refresh Request Details.")
+    from app.modules.delivery_requests.revisions import record_revision
+    record_revision(offer,'WAREHOUSE_REPLIED',offer.created_by_user_id or actor_user.id,offer.warehouse_reply_remarks)
+    _release_offer_holds(offer,terminal_status=OFFER_STATUS_CHANGES_REQUESTED,request_status=DELIVERY_REQUEST_REVISION,actor_id=actor_user.id)
+    offer.expires_at = None
+    offer.change_request_remarks = reason
+    offer.version += 1
+    record_revision(offer,'CHANGES_REQUESTED',actor_user.id,reason)
+    add_audit_event(module='delivery_requests',action='warehouse_revision_requested',summary=f'Changes requested for {request_row.request_ref}.',
+        entity_type='delivery_request_offer',entity_id=offer.id,actor_id=actor_user.id,reference=offer.offer_ref,
+        metadata={'delivery_request_id':request_row.id,'version':offer.version,'remarks':reason})
     db.session.flush()
     return offer

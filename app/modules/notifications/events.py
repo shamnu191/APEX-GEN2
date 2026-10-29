@@ -52,6 +52,11 @@ class NotificationEventDefinition:
 # Centralized business-event catalogue.  Business modules emit these event codes
 # after a genuine state change; templates/pages never manufacture notifications.
 EVENT_CATALOG: dict[str, NotificationEventDefinition] = {
+    "SALES_ORDER_SUBMITTED": NotificationEventDefinition("OPERATIONS_ACTION", CATEGORY_OPERATIONS, PRESENTATION_ACTION_REQUIRED, "Sales Order Pending Approval"),
+    "SALES_ORDER_APPROVED": NotificationEventDefinition("OPERATIONS_ACTION", CATEGORY_OPERATIONS, PRESENTATION_COMPLETED, "Sales Order Approved"),
+    "SALES_ORDER_REJECTED": NotificationEventDefinition("OPERATIONS_ACTION", CATEGORY_OPERATIONS, PRESENTATION_WARNING, "Sales Order Rejected"),
+    "DELIVERY_REQUEST_CHANGES": NotificationEventDefinition("DELIVERY_REQUEST", CATEGORY_DELIVERY_REQUEST, PRESENTATION_ACTION_REQUIRED, "Warehouse Revision Requested"),
+    "DELIVERY_REQUEST_REVISED": NotificationEventDefinition("DELIVERY_REQUEST", CATEGORY_DELIVERY_REQUEST, PRESENTATION_ACTION_REQUIRED, "Revised Warehouse Reply"),
     # Task collaboration
     "TASK_CREATED": NotificationEventDefinition("TASK_ASSIGNMENT", CATEGORY_TASK, PRESENTATION_ACTION_REQUIRED, "New Task Assigned", True, "Open Task"),
     "TASK_REASSIGNED": NotificationEventDefinition("TASK_ASSIGNMENT", CATEGORY_TASK, PRESENTATION_ACTION_REQUIRED, "Task Reassigned", True, "Open Task"),

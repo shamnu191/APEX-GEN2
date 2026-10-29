@@ -6,7 +6,7 @@
 {% include 'components/master_tabs.html' %}
 <section class="panel">
   <div class="panel-head"><div><p class="eyebrow">Master Data</p><h2>Suppliers</h2><p>One canonical Supplier record controls current contact information across Items and Procurement.</p></div>{% if supplier_permissions.edit %}<button class="btn btn-primary" type="button" id="addSupplierButton" data-create-url="{{ url_for('suppliers.create_supplier_route') }}">+ Add Supplier</button>{% endif %}</div>
-  <form method="get" class="table-toolbar compact-toolbar">
+  <form method="get" class="table-toolbar compact-toolbar apex-filterbar">
     <div class="search-field"><span>⌕</span><input type="search" name="q" value="{{ q }}" placeholder="Search Supplier ID, Company, Email, Rep or Contact"></div>
     <select name="status" class="filter-select"><option value="">All Status</option><option value="ACTIVE" {% if status_filter=='ACTIVE' %}selected{% endif %}>Active</option><option value="INACTIVE" {% if status_filter=='INACTIVE' %}selected{% endif %}>Inactive</option></select>
     <button class="btn btn-secondary" type="submit">Search</button><a class="btn btn-ghost" href="{{ url_for('suppliers.list_suppliers') }}">Clear</a>

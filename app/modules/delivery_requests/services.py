@@ -65,7 +65,7 @@ def _normalize_requested_lines(values: dict | None) -> dict[int, int]:
         line_text = str(raw_line_id or "").strip()
         qty_text = str(raw_qty or "").strip()
         if not line_text.isdigit():
-            raise DeliveryRequestValidationError("Select valid Order Tracking Lines for delivery.")
+            raise DeliveryRequestValidationError("Select valid Sales Orders Lines for delivery.")
         if not qty_text.isdigit():
             raise DeliveryRequestValidationError(f"Line {line_text}: Required Qty must be a positive whole number.")
         line_id = int(line_text)
@@ -73,7 +73,7 @@ def _normalize_requested_lines(values: dict | None) -> dict[int, int]:
         if line_id <= 0 or qty <= 0:
             raise DeliveryRequestValidationError(f"Line {line_text}: Required Qty must be greater than zero.")
         if line_id in normalized:
-            raise DeliveryRequestValidationError("Select each Order Tracking Line only once.")
+            raise DeliveryRequestValidationError("Select each Sales Orders Line only once.")
         normalized[line_id] = qty
     return dict(sorted(normalized.items()))
 
@@ -81,7 +81,7 @@ def _normalize_requested_lines(values: dict | None) -> dict[int, int]:
 def active_requested_qty_by_entry(entry_ids: list[int] | tuple[int, ...]) -> dict[int, int]:
     """Informational pending Delivery Request Qty by Operations line.
 
-    This value is NOT a fourth subtraction from Order Tracking Remaining. The
+    This value is NOT a fourth subtraction from Sales Orders Remaining. The
     canonical Remaining formula already consumes only ACTIVE Invoice, ACTIVE
     Booking, and genuine ACTIVE Warehouse On Hold quantities. Once a Warehouse
     proposal is awaiting requester response, its held portion is represented by
@@ -204,14 +204,14 @@ def create_delivery_request(
         .with_for_update(of=OperationsOrderLine)
     ).scalars())
     if len(locked_lines) != len(entry_ids) or {int(line.id) for line in locked_lines} != set(entry_ids):
-        raise DeliveryRequestValidationError("One or more selected Order Tracking Lines no longer exist or are inactive.")
+        raise DeliveryRequestValidationError("One or more selected Sales Orders Lines no longer exist or are inactive.")
 
     # Backend scope is authoritative even if IDs were injected into the POST or
     # the user's reporting hierarchy changed after the page was opened.
     for line in locked_lines:
         if not can_access_operations_line(requested_by_user, line):
             raise DeliveryRequestValidationError(
-                f"Line {line.line_number}: this Order Tracking Line is outside your authorized Sales scope."
+                f"Line {line.line_number}: this Sales Orders Line is outside your authorized Sales scope."
             )
         if line.item_id is None or line.item is None:
             raise DeliveryRequestValidationError(f"Line {line.line_number}: Item Master linkage is missing.")

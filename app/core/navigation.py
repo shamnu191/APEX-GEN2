@@ -138,8 +138,8 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         key="operations", name="Operations", icon="workflow", description="Order tracking, bookings and delivery requests", group="OPERATIONS",
         launcher_order=10, sidebar_section="Operations", sidebar_section_icon="workflow", sidebar_order=10,
         links=(
-            _link("Order Tracking", "tracking", "operations_order_tracking", "operations.order_tracking", active_prefixes=("operations.order_tracking", "operations.full_view", "operations.line_details"), active_endpoints=("delivery_requests.request_page", "delivery_requests.create_request")),
-            _link("Booked Qty", "booked", "operations_booked_qty", "operations.booked_qty", active_prefixes=("operations.booking_",), active_endpoints=("operations.booked_qty", "operations.lookup_bookable_lines", "operations.create_bookings_bulk_route", "operations.create_booking_route", "operations.cancel_booking_route", "operations.confirm_booking_delivery")),
+            _link("Sales Orders", "tracking", "operations_order_tracking", "operations.order_tracking", active_prefixes=("operations.order_tracking", "operations.full_view", "operations.line_details"), active_endpoints=("delivery_requests.request_page", "delivery_requests.create_request")),
+            _link("Delivery Schedule", "booked", "operations_booked_qty", "operations.booked_qty", active_prefixes=("operations.booking_",), active_endpoints=("operations.booked_qty", "operations.lookup_bookable_lines", "operations.create_bookings_bulk_route", "operations.create_booking_route", "operations.cancel_booking_route", "operations.confirm_booking_delivery")),
             _link("Request Details", "delivery", "operations_delivery_request", "delivery_requests.operations_requests", active_endpoints=("delivery_requests.operations_requests", "delivery_requests.operations_request_details")),
         ),
         active_prefixes=("operations.",),

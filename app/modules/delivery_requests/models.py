@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Identity, Index, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Identity, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.timezone import utcnow
@@ -13,6 +13,9 @@ if TYPE_CHECKING:
     from app.modules.items.models import Item
     from app.modules.procurement.models import PurchaseOrder, PurchaseOrderLine
     from app.modules.operations.models import OperationsBookingHeader, OperationsOrder, OperationsOrderLine
+
+DELIVERY_REQUEST_REVISION = "AWAITING_WAREHOUSE_REVISION"
+OFFER_STATUS_CHANGES_REQUESTED = "CHANGES_REQUESTED"
 
 DELIVERY_REQUEST_PENDING = "PENDING"
 DELIVERY_REQUEST_PENDING_WAREHOUSE = "PENDING_WAREHOUSE_REVIEW"
@@ -43,6 +46,7 @@ DELIVERY_REQUEST_TERMINAL_STATUSES = frozenset({
     "COMPLETED", DELIVERY_REQUEST_REJECTED, "CANCELLED", "RELEASED", "CLOSED", DELIVERY_REQUEST_EXPIRED, DELIVERY_REQUEST_UNABLE_TO_SUPPLY
 })
 DELIVERY_REQUEST_STATUS_LABELS = {
+    DELIVERY_REQUEST_REVISION: "Awaiting Warehouse Revision",
     DELIVERY_REQUEST_PENDING: "Pending Warehouse Review",
     DELIVERY_REQUEST_PENDING_WAREHOUSE: "Pending Warehouse Review",
     DELIVERY_REQUEST_AWAITING_RESPONSE: "Awaiting Your Response",
@@ -52,6 +56,10 @@ DELIVERY_REQUEST_STATUS_LABELS = {
     DELIVERY_REQUEST_CANCELLED: "Cancelled",
     DELIVERY_REQUEST_UNABLE_TO_SUPPLY: "Unable to Supply",
 }
+
+# Role-aware presentation of the same canonical status, not new workflow states.
+WAREHOUSE_REQUEST_STATUS_LABELS = {**DELIVERY_REQUEST_STATUS_LABELS,
+    DELIVERY_REQUEST_AWAITING_RESPONSE: "Awaiting Requester Approval"}
 
 OFFER_STATUS_AWAITING_RESPONSE = "AWAITING_RESPONSE"
 OFFER_STATUS_ACCEPTED = "ACCEPTED"
@@ -151,6 +159,10 @@ class DeliveryRequest(db.Model):
     @property
     def status_label(self) -> str:
         return DELIVERY_REQUEST_STATUS_LABELS.get(self.status, str(self.status or "").replace("_", " ").title())
+
+    @property
+    def warehouse_status_label(self) -> str:
+        return WAREHOUSE_REQUEST_STATUS_LABELS.get(self.status, self.status_label)
 
     @property
     def request_mode_label(self) -> str:
@@ -287,7 +299,7 @@ class DeliveryRequestOffer(db.Model):
         UniqueConstraint("offer_ref", name="uq_delivery_request_offers_ref"),
         UniqueConstraint("delivery_request_id", name="uq_delivery_request_offers_request"),
         CheckConstraint(
-            "status IN ('AWAITING_RESPONSE','ACCEPTED','REJECTED','EXPIRED','CANCELLED','CONVERTED_TO_BOOKING','UNABLE_TO_SUPPLY')",
+            "status IN ('AWAITING_RESPONSE','ACCEPTED','REJECTED','EXPIRED','CANCELLED','CONVERTED_TO_BOOKING','UNABLE_TO_SUPPLY','CHANGES_REQUESTED')",
             name="ck_delivery_request_offers_status",
         ),
         Index("ix_delivery_request_offers_status_expiry", "status", "expires_at", "id"),
@@ -296,6 +308,8 @@ class DeliveryRequestOffer(db.Model):
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     offer_ref: Mapped[str] = mapped_column(String(32), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    change_request_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
     delivery_request_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("delivery_requests.id", ondelete="RESTRICT"), nullable=False
     )
@@ -327,6 +341,7 @@ class DeliveryRequestOffer(db.Model):
     def status_label(self) -> str:
         return {
             OFFER_STATUS_AWAITING_RESPONSE: "Awaiting Requester Response",
+            OFFER_STATUS_CHANGES_REQUESTED: "Changes Requested",
             OFFER_STATUS_ACCEPTED: "Accepted",
             OFFER_STATUS_REJECTED: "Rejected",
             OFFER_STATUS_EXPIRED: "Expired",
@@ -406,12 +421,14 @@ class DeliveryRequestOfferLine(db.Model):
         CheckConstraint("original_qty_consumed >= 0", name="ck_dr_offer_lines_original_qty_nonnegative"),
         CheckConstraint("actual_fulfillment_qty >= 0", name="ck_dr_offer_lines_actual_qty_nonnegative"),
         CheckConstraint("proposed_qty = original_qty_consumed", name="ck_dr_offer_lines_qty_identity"),
-        CheckConstraint("disposition IN ('STOCK_PROPOSED','UNABLE_TO_SUPPLY')", name="ck_dr_offer_lines_disposition"),
+        CheckConstraint("disposition IN ('STOCK_PROPOSED','UNABLE_TO_SUPPLY','SUGGESTED')", name="ck_dr_offer_lines_disposition"),
         CheckConstraint(
-            "(disposition = 'STOCK_PROPOSED' AND original_qty_consumed > 0 AND actual_fulfillment_qty > 0 AND unable_remark IS NULL) OR "
-            "(disposition = 'UNABLE_TO_SUPPLY' AND actual_item_id IS NULL AND proposed_qty = 0 AND original_qty_consumed = 0 AND actual_fulfillment_qty = 0 AND unable_remark IS NOT NULL AND length(trim(unable_remark)) > 0)",
+            "(disposition = 'STOCK_PROPOSED' AND original_qty_consumed > 0 AND ((fulfillment_owner_line_id IS NULL AND actual_fulfillment_qty > 0) OR (fulfillment_owner_line_id IS NOT NULL AND actual_fulfillment_qty = 0 AND actual_item_id IS NULL)) AND unable_remark IS NULL) OR "
+            "(disposition = 'UNABLE_TO_SUPPLY' AND fulfillment_owner_line_id IS NULL AND actual_item_id IS NULL AND proposed_qty = 0 AND original_qty_consumed = 0 AND actual_fulfillment_qty = 0 AND unable_remark IS NOT NULL AND length(trim(unable_remark)) > 0) OR "
+            "(disposition = 'SUGGESTED' AND fulfillment_owner_line_id IS NULL AND replacement_group_id IS NULL AND actual_item_id IS NULL AND proposed_qty = 0 AND original_qty_consumed = 0 AND actual_fulfillment_qty = 0 AND unable_remark IS NULL)",
             name="ck_dr_offer_lines_disposition_values",
         ),
+        CheckConstraint("fulfillment_owner_line_id IS NULL OR fulfillment_owner_line_id <> id", name="ck_dr_offer_owner_not_self"),
         Index("ix_dr_offer_lines_request_line", "delivery_request_line_id", "id"),
         Index("ix_dr_offer_lines_actual_item", "actual_item_id", "id"),
         Index("ix_dr_offer_lines_disposition", "disposition", "id"),
@@ -431,6 +448,10 @@ class DeliveryRequestOfferLine(db.Model):
     proposed_qty: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     original_qty_consumed: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     actual_fulfillment_qty: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    replacement_group_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("delivery_replacement_groups.id", ondelete="RESTRICT"), nullable=True, index=True)
+    replacement_group = relationship("DeliveryReplacementGroup", foreign_keys=[replacement_group_id])
+    fulfillment_owner_line_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("delivery_request_offer_lines.id", ondelete="RESTRICT"), nullable=True, index=True)
+    fulfillment_owner_line = relationship("DeliveryRequestOfferLine", remote_side="DeliveryRequestOfferLine.id", foreign_keys=[fulfillment_owner_line_id])
     unable_remark: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 

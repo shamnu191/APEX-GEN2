@@ -20,6 +20,7 @@ PO_EMAIL_FAILED = "FAILED"
 EMAIL_DELIVERY_SIMULATED = "SIMULATED"
 EMAIL_DELIVERY_SMTP = "SMTP"
 EMAIL_DELIVERY_USER_OAUTH = "USER_OAUTH"
+EMAIL_DELIVERY_ERP = "ERP_SERVICE"
 
 PO_STATUS_DRAFT = "DRAFT"
 PO_STATUS_EMAIL_FAILED = "EMAIL_FAILED"
@@ -28,6 +29,7 @@ PO_STATUS_WAITING_SUPPLIER_REVIEW = "WAITING_SUPPLIER_REVIEW"
 PO_STATUS_SUPPLIER_CONFIRMED = "SUPPLIER_CONFIRMED"
 PO_STATUS_SUPPLIER_PARTIALLY_CONFIRMED = "SUPPLIER_PARTIALLY_CONFIRMED"
 PO_STATUS_SUPPLIER_NOT_CONFIRMED = "SUPPLIER_NOT_CONFIRMED"
+PO_STATUS_SUPPLIER_SHORTFALL = "SUPPLIER_SHORTFALL"
 PO_STATUS_CANCELLATION_REQUESTED = "CANCELLATION_REQUESTED"
 PO_STATUS_PARTIALLY_CANCELLED = "PARTIALLY_CANCELLED"
 PO_STATUS_PARTIAL_CANCELLED = PO_STATUS_PARTIALLY_CANCELLED  # backward-compatible test/import alias
@@ -45,9 +47,10 @@ PO_STATUS_LABELS = {
     PO_STATUS_EMAIL_FAILED: "Email Failed",
     PO_STATUS_OPEN: "Order Placed",
     PO_STATUS_WAITING_SUPPLIER_REVIEW: "Waiting for Supplier Review",
-    PO_STATUS_SUPPLIER_CONFIRMED: "Supplier Confirmed",
-    PO_STATUS_SUPPLIER_PARTIALLY_CONFIRMED: "Supplier Partially Confirmed",
+    PO_STATUS_SUPPLIER_CONFIRMED: "Confirmed",
+    PO_STATUS_SUPPLIER_PARTIALLY_CONFIRMED: "Partially Confirmed",
     PO_STATUS_SUPPLIER_NOT_CONFIRMED: "Supplier Not Confirmed",
+    PO_STATUS_SUPPLIER_SHORTFALL: "Shortfall",
     PO_STATUS_CANCELLATION_REQUESTED: "Cancellation Requested",
     PO_STATUS_PARTIALLY_CANCELLED: "Partially Cancelled",
     PO_STATUS_CANCELLED: "Cancelled",
@@ -66,13 +69,13 @@ PO_STATUS_LABELS = {
 def canonical_po_status_label(status: str) -> str:
     """Single display label for the PO's current operational state.
 
-    Supplier-review terminology remains on SupplierResponse. Once a positive
-    response exists, the Purchase Order itself is operationally Order Placed
-    until downstream Dispatch/Shipment activity advances it. Legacy stored
-    positive-review status codes are normalized here for consistent display.
+    Supplier confirmation remains distinct from fulfillment. Positive Supplier
+    states display Confirmed or Partially Confirmed until a higher-priority
+    cancellation or Dispatch/Shipment state applies. Historical OPEN retains
+    its existing Order Placed label; historical records are not rewritten.
     """
     code = str(status or "").strip().upper()
-    if code in {PO_STATUS_OPEN, PO_STATUS_SUPPLIER_CONFIRMED, PO_STATUS_SUPPLIER_PARTIALLY_CONFIRMED}:
+    if code == PO_STATUS_OPEN:
         return "Order Placed"
     if code == PO_STATUS_FULL_DISPATCH:
         return "Dispatched"
@@ -123,7 +126,7 @@ class PurchaseOrder(db.Model):
     __table_args__ = (
         UniqueConstraint("po_ref", name="uq_purchase_orders_ref"),
         CheckConstraint(
-            "status IN ('DRAFT','EMAIL_FAILED','OPEN','WAITING_SUPPLIER_REVIEW','SUPPLIER_CONFIRMED','SUPPLIER_PARTIALLY_CONFIRMED','SUPPLIER_NOT_CONFIRMED','CANCELLATION_REQUESTED','PARTIALLY_CANCELLED','CANCELLED','PARTIALLY_DISPATCHED','FULLY_DISPATCHED','IN_TRANSIT','PARTIALLY_ARRIVED','ARRIVED_AT_PORT','CLEARED_FROM_PORT','ARRIVED_AT_WAREHOUSE','RECEIVED_IN_WAREHOUSE')",
+            "status IN ('DRAFT','EMAIL_FAILED','OPEN','WAITING_SUPPLIER_REVIEW','SUPPLIER_CONFIRMED','SUPPLIER_PARTIALLY_CONFIRMED','SUPPLIER_NOT_CONFIRMED','SUPPLIER_SHORTFALL','CANCELLATION_REQUESTED','PARTIALLY_CANCELLED','CANCELLED','PARTIALLY_DISPATCHED','FULLY_DISPATCHED','IN_TRANSIT','PARTIALLY_ARRIVED','ARRIVED_AT_PORT','CLEARED_FROM_PORT','ARRIVED_AT_WAREHOUSE','RECEIVED_IN_WAREHOUSE')",
             name="ck_purchase_orders_status",
         ),
         CheckConstraint("email_status IN ('NOT_SENT','SENT','FAILED')", name="ck_purchase_orders_email_status"),
@@ -297,12 +300,13 @@ class PurchaseOrderEmailAttempt(db.Model):
     __table_args__ = (
         UniqueConstraint("email_ref", name="uq_purchase_order_email_attempts_ref"),
         CheckConstraint("status IN ('PENDING','SENT','FAILED')", name="ck_purchase_order_email_attempts_status"),
-        CheckConstraint("delivery_mode IN ('SIMULATED','SMTP','USER_OAUTH')", name="ck_purchase_order_email_attempts_delivery_mode"),
+        CheckConstraint("delivery_mode IN ('SIMULATED','SMTP','USER_OAUTH','ERP_SERVICE')", name="ck_purchase_order_email_attempts_delivery_mode"),
         Index("ix_purchase_order_email_attempts_po_created", "purchase_order_id", "created_at"),
         Index("ix_purchase_order_email_attempts_status_created", "status", "created_at"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    erp_email_message_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("erp_email_messages.id", ondelete="RESTRICT"), nullable=True, unique=True, index=True)
     email_ref: Mapped[str] = mapped_column(String(32), nullable=False)
     purchase_order_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("purchase_orders.id", ondelete="RESTRICT"), nullable=False)
     recipient_email: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -320,10 +324,12 @@ class PurchaseOrderEmailAttempt(db.Model):
 SUPPLIER_REVIEW_CONFIRMED = "CONFIRMED"
 SUPPLIER_REVIEW_PARTIAL = "PARTIALLY_CONFIRMED"
 SUPPLIER_REVIEW_NOT_CONFIRMED = "NOT_CONFIRMED"
+SUPPLIER_REVIEW_SHORTFALL = "SHORTFALL"
 SUPPLIER_REVIEW_LABELS = {
     SUPPLIER_REVIEW_CONFIRMED: "Confirmed",
     SUPPLIER_REVIEW_PARTIAL: "Partially Confirmed",
     SUPPLIER_REVIEW_NOT_CONFIRMED: "Not Confirmed",
+    SUPPLIER_REVIEW_SHORTFALL: "Shortfall",
 }
 
 
@@ -334,7 +340,7 @@ class SupplierResponse(db.Model):
         UniqueConstraint("purchase_order_id", name="uq_supplier_responses_purchase_order_id"),
         CheckConstraint("ordered_qty > 0", name="ck_supplier_responses_ordered_qty_positive"),
         CheckConstraint("approved_qty >= 0", name="ck_supplier_responses_approved_qty_nonnegative"),
-        CheckConstraint("status IN ('CONFIRMED','PARTIALLY_CONFIRMED','NOT_CONFIRMED')", name="ck_supplier_responses_status"),
+        CheckConstraint("status IN ('CONFIRMED','PARTIALLY_CONFIRMED','NOT_CONFIRMED','SHORTFALL')", name="ck_supplier_responses_status"),
         CheckConstraint("btrim(supplier_reference) <> ''", name="ck_supplier_responses_reference_not_blank"),
         Index("ix_supplier_responses_po_id", "purchase_order_id"),
         Index("ix_supplier_responses_created_at", "recorded_at"),
@@ -381,6 +387,8 @@ class SupplierResponseLine(db.Model):
     purchase_order_line_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("purchase_order_lines.id", ondelete="RESTRICT"), nullable=False)
     ordered_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
     approved_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # An explicit zero is an answer. Old 0106 blank placeholders are not.
+    response_recorded: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
@@ -389,7 +397,7 @@ class SupplierResponseLine(db.Model):
 
     @property
     def shortfall_qty(self) -> int:
-        return max(0, int(self.ordered_qty) - int(self.approved_qty))
+        return max(0, int(self.ordered_qty) - int(self.approved_qty)) if self.response_recorded else 0
 
     @property
     def excess_confirmed_qty(self) -> int:

@@ -4,11 +4,11 @@
 {% block content %}
 <section class="hero-strip inventory-hero">
   <div><span class="phase-tag">INVENTORY · SUMMARY</span><div><h2>Inventory Summary</h2><p>One row per Item using current effective stock. Expand only the Item you need for Batch and Location detail.</p></div></div>
-  <div class="hero-actions"><a class="btn btn-secondary" href="{{ export_url }}">Export Excel</a><a class="btn btn-ghost" href="{{ url_for('inventory.list_inventory') }}">Inventory</a><a class="btn btn-ghost" href="{{ url_for('inventory.item_analysis') }}">Item Analysis</a><a class="btn btn-ghost" href="{{ url_for('inventory.movement_history') }}">Inventory Movement</a></div>
+  <div class="hero-actions"><a class="btn btn-secondary" href="{{ export_url }}">Export Excel</a></div>
 </section>
 
 <section class="panel inventory-summary-panel">
-  <form class="inventory-summary-filters" method="get" action="{{ url_for('inventory.inventory_summary') }}" data-inventory-summary-filter>
+  <form class="inventory-summary-filters apex-filter-grid" method="get" action="{{ url_for('inventory.inventory_summary') }}" data-inventory-summary-filter>
     <label><span>Item Search</span><input type="search" name="q" value="{{ filters.search }}" placeholder="Item code, NUPCO, name or supplier"></label>
     <label><span>Warehouse</span><select name="warehouse_id"><option value="">All Warehouses</option>{% for row in warehouses %}<option value="{{ row.id }}" {% if filters.warehouse_id == row.id %}selected{% endif %}>{{ row.warehouse_code }}</option>{% endfor %}</select></label>
     <label><span>Supplier</span><select name="supplier_id"><option value="">All Suppliers</option>{% for row in suppliers %}<option value="{{ row.id }}" {% if filters.supplier_id == row.id %}selected{% endif %}>{{ row.name }}</option>{% endfor %}</select></label>
@@ -31,13 +31,13 @@
         <input type="date" name="expiry_to" value="{{ filters.expiry_to.isoformat() if filters.expiry_to else '' }}" data-expiry-to>
       </div>
     </div>
-    <div class="inventory-summary-filter-actions"><button class="btn btn-primary" type="submit">Apply</button><a class="btn btn-ghost" href="{{ url_for('inventory.inventory_summary') }}">Clear</a></div>
+    <div class="inventory-summary-filter-actions apex-filter-actions"><button class="btn btn-primary" type="submit">Apply</button><a class="btn btn-ghost" href="{{ url_for('inventory.inventory_summary') }}">Clear</a></div>
   </form>
 
   {% if operations_metrics_visible %}
   <p class="inventory-summary-booked-note">Booked Qty and On Hold Qty use current authorized Operations Item totals. Expanded rows show only reservations linked to each exact Batch/Location; quantities outside stock filters or without a matching physical assignment appear separately.</p>
   {% else %}
-  <p class="inventory-summary-booked-note">Booked Qty and On Hold Qty require Operations Order Tracking view permission. A dash means restricted data, not zero.</p>
+  <p class="inventory-summary-booked-note">Booked Qty and On Hold Qty require Operations Sales Orders view permission. A dash means restricted data, not zero.</p>
   {% endif %}
   <div class="table-wrap inventory-summary-table-wrap">
     <table data-layout-key="inventory.summary" class="erp-table commercial-table erp-sticky-action-table inventory-summary-table">

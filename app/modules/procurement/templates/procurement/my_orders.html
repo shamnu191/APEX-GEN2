@@ -5,7 +5,7 @@
 <section class="hero-strip phase4-hero"><div><span class="phase-tag">PROCUREMENT</span><div><h2>Order Request</h2><p>Authorized Purchase Orders · request delivery, review operational status, and track Shipment progress.</p></div></div></section>
 <section class="panel procurement-workspace-panel" id="myOrdersPanel">
   <div class="panel-head"><div><p class="eyebrow">Requester Workspace</p><h2>Order Request</h2><p>Sales scope is applied before search/results; normal Staff retains the existing requester access behavior.</p></div></div>
-  <form class="items-searchbar phase4-filter-toolbar" method="get">
+  <form class="items-searchbar phase4-filter-toolbar apex-filterbar" method="get">
     <div class="search-field"><span>⌕</span><input type="search" name="q" value="{{ q }}" placeholder="Search PO, Supplier or Product"></div>
     <select class="filter-select" name="status"><option value="">All Statuses</option><option value="ACTION_REQUIRED" {% if status_filter=="ACTION_REQUIRED" %}selected{% endif %}>Action Required</option>{% for code,label in status_options.items() %}<option value="{{ code }}" {% if status_filter==code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
     <select class="filter-select" name="cancellation"><option value="">All Cancellation States</option>{% for code,label in cancellation_options.items() %}<option value="{{ code }}" {% if cancellation_filter==code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>

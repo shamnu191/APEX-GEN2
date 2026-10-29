@@ -17,7 +17,7 @@
     <div class="toolbar-actions"><a data-excel-export-choice class="btn btn-ghost" href="{{ url_for('transfer_out.export_transfers', q=q) }}">Export Excel</a></div>
   </div>
 
-  <form class="items-searchbar" method="get">
+  <form class="items-searchbar apex-filterbar" method="get">
     <div class="search-field"><span>⌕</span><input type="search" name="q" value="{{ q }}" placeholder="Search Transfer ID, destination, reference, item or batch"></div>
     <button class="btn btn-primary" type="submit">Search</button>
     <a class="btn btn-ghost" href="{{ url_for('transfer_out.list_transfers') }}">Clear</a>

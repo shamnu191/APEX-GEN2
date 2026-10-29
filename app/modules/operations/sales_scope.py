@@ -44,12 +44,19 @@ def sales_profile_for_user(user) -> SalesProfile | None:
 
 
 def scope_for_user(user) -> SalesScope:
+    # A Sales profile is an additional business assignment, not a restriction on
+    # an existing Staff identity. Page/action permissions are still checked by
+    # the caller; this resolver never grants View or Edit by itself.
+    if not getattr(user, "is_authenticated", False) or not getattr(user, "is_active", False):
+        return SalesScope("SALES_DISABLED")
+    if getattr(user, "is_admin", False) or getattr(user, "staff_access", False):
+        return SalesScope("STAFF")
     profile = sales_profile_for_user(user)
     if profile is None:
         historical = getattr(user, "sales_profile", None)
         if historical is not None:
             return SalesScope("SALES_DISABLED", None, int(user.id), ())
-        return SalesScope("STAFF")
+        return SalesScope("SALES_DISABLED", None, int(user.id), ())
     if profile.sales_role == "SALESMAN":
         return SalesScope("SALES", "SALESMAN", int(user.id), ())
     ids = tuple(int(value) for value in db.session.execute(

@@ -14,7 +14,7 @@ class OpeningValidationError(ValueError):
     pass
 
 
-def quantity(value, label, *, optional=False, positive=False):
+def quantity(value, label, *, optional=False, positive=False, signed=False):
     if value is None or (isinstance(value, str) and not value.strip()):
         if optional:
             return None
@@ -27,11 +27,11 @@ def quantity(value, label, *, optional=False, positive=False):
         raise OpeningValidationError(f'{label} must be numeric and a whole number.') from None
     if not number.is_finite():
         raise OpeningValidationError(f'{label} must be numeric and finite.')
-    if number < 0:
+    if number < 0 and not signed:
         raise OpeningValidationError(f'{label} cannot be negative.')
     if number != number.to_integral_value():
         raise OpeningValidationError(f'{label} must be a whole number.')
-    if number > MAX_QUANTITY:
+    if abs(number) > MAX_QUANTITY:
         raise OpeningValidationError(f'{label} exceeds the supported whole-number range.')
     if positive and number == 0:
         raise OpeningValidationError(f'{label} must be greater than zero.')
@@ -39,8 +39,8 @@ def quantity(value, label, *, optional=False, positive=False):
 
 
 def historical_quantity(po_qty, imported_remaining):
-    qty = quantity(po_qty, 'PO Quantity', positive=True)
-    remaining = quantity(imported_remaining, 'Remaining Qty', optional=True)
+    qty = quantity(po_qty, 'PO Quantity')
+    remaining = quantity(imported_remaining, 'Remaining Qty', optional=True, signed=True)
     if remaining is None:
         return None
     if remaining > qty:
@@ -84,11 +84,11 @@ def project_opening(*, po_qty, imported_remaining, actual=0, effective=0,
     reupload is a no-op even if NEW invoices/bookings were created subsequently.
     """
     hist = historical_quantity(po_qty, imported_remaining)
-    qty = quantity(po_qty, 'PO Quantity', positive=True)
+    qty = quantity(po_qty, 'PO Quantity')
     if hist is None:
         return Projection(None, effective, qty-effective-booked-held, 0, 'NO_OPENING')
     if existing_opening is not None:
-        if tuple(existing_opening) == (qty, quantity(imported_remaining, 'Remaining Qty')):
+        if tuple(existing_opening) == (qty, quantity(imported_remaining, 'Remaining Qty', signed=True)):
             return Projection(hist, effective, qty-effective-booked-held, 0, 'UNCHANGED')
         return Projection(hist, effective, qty-effective-booked-held, 0, 'RECONCILIATION',
             ('A different historical opening already exists. Use Admin opening correction with a reason; reupload cannot overwrite it.',))
@@ -112,7 +112,7 @@ def project_opening(*, po_qty, imported_remaining, actual=0, effective=0,
     if booked or held:
         if not commitments_acknowledged:
             issues.append(f'Active Booked Qty {booked} / Operations On Hold Qty {held}: imported Remaining {imported_remaining}, projected live Remaining {live_remaining}. Admin reconciliation acknowledgement is required.')
-    if live_remaining < 0:
-        issues.append(f'Projected Remaining Qty would be {live_remaining}; reconcile invoices/bookings/holds or correct source data first.')
+    # Signed historical remaining is intentional. Existing invoice classification
+    # and commitment acknowledgement still apply; NEW invoice capacity does not change.
     return Projection(hist, result, live_remaining, matched,
                       'RECONCILIATION' if issues else 'ADD_OPENING', tuple(issues))

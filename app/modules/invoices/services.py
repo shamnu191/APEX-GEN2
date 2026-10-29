@@ -144,7 +144,7 @@ def _effective_qty(line: OperationsOrderLine) -> int:
 
 
 def invoiced_qty_by_line(line_ids: Iterable[int]) -> dict[int, int]:
-    # Shared canonical ACTIVE-Invoice aggregate used by Operations Order Tracking
+    # Shared canonical ACTIVE-Invoice aggregate used by Operations Sales Orders
     # and Invoice validation; exact BIGINT Operations-line lineage only.
     return effective_invoiced_qty_by_operations_line_ids(line_ids)
 
@@ -759,7 +759,7 @@ def resolve_bulk_rows(rows: list[dict], *, actor_user, include_money: bool = Tru
         pair=(entry["po_number"], entry["line_number"])
         line = by_pair.get(pair)
         if pair in ambiguous_pairs:
-            row_errors.append("PO / Line is ambiguous; no Order Tracking line was chosen.")
+            row_errors.append("PO / Line is ambiguous; no Sales Orders line was chosen.")
         if entry["invoice_number_norm"] in group_errors:
             row_errors.append(group_errors[entry["invoice_number_norm"]])
         if entry["invoice_number_norm"] in existing_numbers:

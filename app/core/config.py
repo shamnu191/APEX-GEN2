@@ -32,6 +32,8 @@ def _validated_postgres_url(name: str, value: str | None) -> str:
     parsed = urlparse(value)
     if parsed.scheme not in {"postgresql", "postgresql+psycopg"}:
         raise RuntimeError(f"{name} must use PostgreSQL; received scheme {parsed.scheme!r}.")
+    # DigitalOcean managed PostgreSQL exports a plain postgresql:// URL.
+    # Explicitly select psycopg v3 rather than SQLAlchemy's default psycopg2.
     if parsed.scheme == "postgresql":
         return "postgresql+psycopg://" + value.split("://", 1)[1]
     return value
@@ -57,21 +59,16 @@ class Config:
     # stores only a relative storage reference so this can later be replaced by
     # an object-storage adapter without changing the Item schema.
     PRODUCT_IMAGE_STORAGE_DIR = os.getenv("PRODUCT_IMAGE_STORAGE_DIR", "").strip()
-    # Optional DigitalOcean Spaces (S3-compatible) storage for persistent Product Images.
-    # App Platform local files are ephemeral, so use Spaces when product images are enabled.
+    # DigitalOcean App Platform local filesystem is ephemeral. Use Spaces for durable images.
     SPACES_BUCKET = os.getenv("SPACES_BUCKET", "").strip()
     SPACES_REGION = os.getenv("SPACES_REGION", "").strip()
     SPACES_ENDPOINT_URL = os.getenv("SPACES_ENDPOINT_URL", "").strip()
     SPACES_ACCESS_KEY_ID = os.getenv("SPACES_ACCESS_KEY_ID", "").strip()
     SPACES_SECRET_ACCESS_KEY = os.getenv("SPACES_SECRET_ACCESS_KEY", "").strip()
     SPACES_PREFIX = os.getenv("SPACES_PREFIX", "apex-gen2").strip().strip("/")
-
-    _spaces_values = (SPACES_BUCKET, SPACES_REGION, SPACES_ACCESS_KEY_ID, SPACES_SECRET_ACCESS_KEY)
-    if any(_spaces_values) and not all(_spaces_values):
-        raise RuntimeError(
-            "DigitalOcean Spaces configuration is incomplete. Set SPACES_BUCKET, "
-            "SPACES_REGION, SPACES_ACCESS_KEY_ID and SPACES_SECRET_ACCESS_KEY together."
-        )
+    _spaces_required = (SPACES_BUCKET, SPACES_REGION, SPACES_ACCESS_KEY_ID, SPACES_SECRET_ACCESS_KEY)
+    if any(_spaces_required) and not all(_spaces_required):
+        raise RuntimeError("Incomplete Spaces configuration: configure bucket, region, key ID and secret together.")
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
     SESSION_COOKIE_SECURE = _bool("SESSION_COOKIE_SECURE", False)
@@ -80,8 +77,14 @@ class Config:
     WTF_CSRF_TIME_LIMIT = None
     REFERENCE_PAD = _int("REFERENCE_PAD", 3, 2)
 
-    # Optional legacy/system SMTP transport only. User-originated supplier PO
-    # email uses the acting User OAuth mailbox configured below.
+    # Central ERP application-only Microsoft identity. No personal token fallback.
+    ERP_EMAIL_TENANT_ID = os.getenv("ERP_EMAIL_TENANT_ID", "").strip()
+    ERP_EMAIL_CLIENT_ID = os.getenv("ERP_EMAIL_CLIENT_ID", "").strip()
+    ERP_EMAIL_CLIENT_SECRET = os.getenv("ERP_EMAIL_CLIENT_SECRET", "")
+    ERP_MAIL_USE_SSL = _bool("ERP_MAIL_USE_SSL", False)
+
+    # Optional authorized service-mailbox SMTP. Enable/configure the actual
+    # sender in Admin > Email Delivery. Credentials remain server-side.
     MAIL_SERVER = os.getenv("MAIL_SERVER", "").strip()
     MAIL_PORT = _int("MAIL_PORT", 587, 1)
     MAIL_USERNAME = os.getenv("MAIL_USERNAME", "").strip()
@@ -105,11 +108,11 @@ class Config:
 
 class TestConfig(Config):
     TESTING = True
-    # Keep production boot independent of TEST_DATABASE_URL (test DB is opt-in).
-    _TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
-    SQLALCHEMY_DATABASE_URI = (
-        _validated_postgres_url("TEST_DATABASE_URL", _TEST_DATABASE_URL)
-        if _TEST_DATABASE_URL else None
+    # A missing test URL must never stop production imports or silently target production.
+    # A non-routable test-only URL fails closed if an unconfigured test tries DB access.
+    SQLALCHEMY_DATABASE_URI = _validated_postgres_url(
+        "TEST_DATABASE_URL",
+        os.getenv("TEST_DATABASE_URL") or "postgresql+psycopg://apex_test_disabled:disabled@127.0.0.1:1/apex_test_disabled",
     )
     WTF_CSRF_ENABLED = False
     SESSION_COOKIE_SECURE = False

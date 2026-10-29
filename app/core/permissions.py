@@ -52,8 +52,8 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("procurement_shortfall_orders", "Shortfall Orders", "PROCUREMENT"),
     PermissionDefinition("procurement_upcoming_shipments", "Shipments", "PROCUREMENT"),
     PermissionDefinition("procurement_purchase_orders", "Purchase Orders", "PROCUREMENT"),
-    PermissionDefinition("operations_order_tracking", "Order Tracking", "OPERATIONS"),
-    PermissionDefinition("operations_booked_qty", "Booked Qty", "OPERATIONS"),
+    PermissionDefinition("operations_order_tracking", "Sales Orders", "OPERATIONS"),
+    PermissionDefinition("operations_booked_qty", "Delivery Schedule", "OPERATIONS"),
     PermissionDefinition("operations_delivery_request", "Request Details", "OPERATIONS"),
     PermissionDefinition("invoices", "Invoices", "OPERATIONS", "View Invoices; Edit allows Add Invoice and Bulk Invoice Entry."),
     PermissionDefinition("tasks_team", "Tasks — Team View / Supervision", "COLLABORATION", "View all Tasks; Edit allows team reassignment and closure."),
@@ -300,6 +300,9 @@ for ep in ("procurement.my_orders", "procurement.order_status"):
 _policy("procurement.request_cancellation_page", get_edit=("procurement_my_orders",))
 _policy("procurement.request_cancellation", edit=("procurement_my_orders",))
 
+_policy("procurement.confirm_supplier_quantities_action", edit=("procurement_pending_orders", "procurement_open_orders", "procurement_purchase_orders"))
+_policy("procurement.supplier_confirmation_history", view=("procurement_pending_orders", "procurement_open_orders", "procurement_purchase_orders"))
+
 # Shared PO documents/details are reachable from multiple PO workspaces.
 _shared_po_view = ("procurement_pending_orders", "procurement_open_orders", "procurement_purchase_orders")
 for ep in ("procurement.download_po_pdf", "procurement.po_details"):
@@ -315,7 +318,7 @@ for ep in ("shipments.upcoming_shipments", "shipments.shipment_details", "shipme
 for ep in ("shipments.update_shipment_route", "shipments.update_shipment_eta_route", "shipments.progress_shipment_status_route", "shipments.shipment_comments_add", "shipments.shipment_comments_edit", "shipments.shipment_comments_remove"):
     _policy(ep, edit=("procurement_upcoming_shipments",))
 
-# Operations Order Tracking. Export is a View capability; creation/update require Edit.
+# Operations Sales Orders. Export is a View capability; creation/update require Edit.
 for ep in ("operations.order_tracking", "operations.full_view", "operations.filter_options_route", "operations.line_details", "operations.export_excel"):
     _policy(ep, view=("operations_order_tracking",))
 for ep in ("operations.create_line", "operations.update_line", "operations.remove_line", "operations.transfer_sales_assignment", "operations.transfer_sales_targets", "operations.validate_upload", "operations.import_upload", "operations.order_tracking_add_entry", "operations.order_tracking_check_po", "operations.create_order_tracking_entry"):
@@ -416,9 +419,24 @@ _ENDPOINT_POLICIES["table_layouts.configuration"]={"GET":((AUTHENTICATED_SELF_SE
 _policy("invoices.excel_errors",edit=("invoices",))
 _policy("operations.upload_errors",edit=("operations_order_tracking",))
 
-# Historical opening import has the existing Order Tracking Edit entitlement.
+# Historical opening import has the existing Sales Orders Edit entitlement.
 # Admin reconciliation/correction and Sales scope are additionally enforced inside the blueprint/services.
-for _endpoint in ('workspace','batches','batch_preview','row_invoices','errors_csv','openings_search','opening_invoices'):
+for _endpoint in ('workspace','batches','batch_preview','row_invoices','errors_csv','openings_search','opening_invoices','current_upload','job_status'):
     _policy('historical_openings.' + _endpoint, get_edit=('operations_order_tracking',))
-for _endpoint in ('preview','confirm','refresh','batch_policy','row_policy','correction','reconcile_invoice'):
+for _endpoint in ('preview','confirm','refresh','batch_policy','row_policy','correction','reconcile_invoice','validate_next','dismiss_upload','recover_upload'):
     _policy('historical_openings.' + _endpoint, edit=('operations_order_tracking',))
+
+
+# Controlled workflow endpoints. Record ownership and write capability are
+# checked again by the route/service; a Sales request never grants Staff Edit.
+for _ep in ("order_tracking_add_entry", "order_tracking_check_po", "lookup_items"):
+    _policy("operations." + _ep, view=("operations_order_tracking",))
+_policy("operations.create_order_tracking_entry", view=("operations_order_tracking",))
+_ENDPOINT_POLICIES["operations.create_order_tracking_entry"]["POST"] = (("operations_order_tracking", "view"),)
+for _ep in ("sales_approvals", "approval_details"):
+    _policy("operations." + _ep, view=("operations_order_tracking",))
+_policy("operations.sales_assignment_options", get_edit=("operations_order_tracking",))
+_policy("operations.review_sales_approval", edit=("operations_order_tracking",))
+_policy("delivery_requests.request_changes", edit=("operations_delivery_request",))
+for _ep in ("home.display_preferences", "home.attention_queue"):
+    _ENDPOINT_POLICIES[_ep] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),), "POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}

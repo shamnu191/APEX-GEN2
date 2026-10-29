@@ -16,13 +16,13 @@
 
   <div class="po-email-alert po-email-alert-error" id="poEmailSendError" role="alert" {% if not error %}hidden{% endif %}><strong>Email not sent.</strong><span>{{ error or '' }}</span></div>
   {% if blocked_message %}
-    <div class="po-email-alert po-email-alert-warning" role="status"><strong>Send unavailable.</strong><span>{{ blocked_message }}</span>{% if not email_connected %}<a class="btn btn-secondary btn-small" href="{{ connect_email_url }}">Connect Email</a>{% endif %}</div>
+    <div class="po-email-alert po-email-alert-warning" role="status"><strong>Send unavailable.</strong><span>{{ blocked_message }}</span>{% if not email_connected and connect_email_url %}<a class="btn btn-secondary btn-small" href="{{ connect_email_url }}">ERP Sender Settings</a>{% endif %}</div>
   {% endif %}
 
   <section class="po-email-summary" aria-label="Purchase Order summary">
     <div class="po-email-summary-item"><span>PO Number</span><strong class="mono">{{ po.po_ref }}</strong></div>
     <div class="po-email-summary-item"><span>Supplier</span><strong>{{ content.supplier_name }}</strong></div>
-    <div class="po-email-summary-item"><span>From</span><strong class="po-email-break">{{ email_connection.connected_email if email_connection and email_connected else 'Email not connected' }}</strong></div>
+    <div class="po-email-summary-item"><span>From</span><strong class="po-email-break">{{ email_sender.display_name ~ ' <' ~ email_sender.sender_email ~ '>' if email_sender else 'ERP sender not configured' }}</strong></div>
     <div class="po-email-summary-item"><span>Current Supplier Email</span><strong class="po-email-break">{{ content.to or '—' }}</strong></div>
     <div class="po-email-summary-item"><span>Product Count</span><strong>{{ supplier_order.product_count }}</strong></div>
     <div class="po-email-summary-item"><span>Current Supplier Order Qty</span><strong>{{ '{:,}'.format(supplier_order.active_qty) }} pcs</strong></div>
@@ -31,6 +31,7 @@
 
   <form method="post" action="{{ url_for('procurement.send_po', po_id=po.id) }}" class="po-email-form" id="poEmailForm" enctype="multipart/form-data" data-back-url="{{ back_url }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="send_request_key" id="erpEmailRequestKey" value="{{ send_request_key }}">
     <input type="hidden" name="loaded_state_token" value="{{ content.supplier_order_state_token }}">
     <input type="hidden" name="loaded_recipient_email" value="{{ content.to }}">
 
@@ -45,6 +46,14 @@
           <span>To *</span>
           <input type="email" name="recipient_email" value="{{ recipient_value }}" required maxlength="320" autocomplete="off" readonly aria-readonly="true">
         </label>
+        <div class="po-email-field" data-email-recipients>
+          <label for="erpEmailCC"><span>CC <small>(optional)</small></span></label>
+          <div id="erpEmailCCChips" class="erp-recipient-chips" aria-live="polite"></div>
+          <input type="text" id="erpEmailCC" autocomplete="off" placeholder="Add email addresses, separated by commas" aria-describedby="erpEmailCCHelp">
+          <input type="hidden" name="cc_recipients" id="erpEmailCCValue" value="{{ cc_value }}">
+          <small id="erpEmailCCHelp">Press Enter to add. Each address can be removed independently.</small>
+          <small id="erpEmailCCError" role="alert" hidden></small>
+        </div>
         <label class="po-email-field">
           <span>Subject *</span>
           <input type="text" name="subject" value="{{ subject_value }}" required maxlength="255">
@@ -99,11 +108,7 @@
 
     <footer class="po-email-footer">
       <a class="btn btn-ghost" href="{{ back_url }}">Back</a>
-      {% if email_connection_required %}
-        <button class="btn btn-primary" type="button" id="openEmailConnectionRequired">Send Email</button>
-      {% else %}
-        <button class="btn btn-primary" type="submit" id="poEmailSendButton" {% if not can_send %}disabled aria-disabled="true"{% endif %}>Send Email</button>
-      {% endif %}
+      <button class="btn btn-primary" type="submit" id="poEmailSendButton" {% if not can_send %}disabled aria-disabled="true"{% endif %}>Send Email</button>
     </footer>
   </form>
 </div>
@@ -201,23 +206,6 @@
   render();
 })();
 </script>
-{% if email_connection_required %}
-<div class="erp-modal" id="emailConnectionRequiredModal" aria-hidden="true" role="dialog" aria-modal="true">
-  <div class="erp-modal-backdrop" data-email-connection-close></div>
-  <div class="erp-modal-card user-password-modal">
-    <header class="erp-modal-header"><div><p class="eyebrow">EMAIL NOT CONNECTED</p><h2>Connect Your Email</h2></div><button class="modal-close-button" type="button" data-email-connection-close>×</button></header>
-    <div class="erp-modal-body"><p>Connect your email account before sending supplier emails.</p><p class="cell-secondary">The Purchase Order will be sent only from your own connected mailbox.</p></div>
-    <footer class="erp-modal-footer"><button class="btn btn-ghost" type="button" data-email-connection-close>Cancel</button><a class="btn btn-primary" href="{{ connect_email_url }}">Connect Email</a></footer>
-  </div>
-</div>
-<script>
-(() => {
-  const modal=document.getElementById('emailConnectionRequiredModal');
-  const openButton=document.getElementById('openEmailConnectionRequired');
-  const setOpen=(open)=>{if(!modal)return;modal.classList.toggle('open',open);modal.setAttribute('aria-hidden',open?'false':'true');document.body.classList.toggle('modal-open',Boolean(document.querySelector('.erp-modal.open')));};
-  openButton?.addEventListener('click',()=>setOpen(true));
-  modal?.querySelectorAll('[data-email-connection-close]').forEach(el=>el.addEventListener('click',()=>setOpen(false)));
-})();
-</script>
-{% endif %}
+<script src="{{ url_for('static',filename='js/erp_email_recipients.js') }}?v=0105" defer></script>
+<style>.po-email-workspace [hidden]{display:none!important}.po-email-workspace .po-email-alert-error{color:var(--text)}.erp-recipient-chips{display:flex;flex-wrap:wrap;gap:6px}.erp-recipient-chips>span{display:inline-flex;align-items:center;gap:6px;padding:3px 7px;border:1px solid var(--border-color,#b8c7d6);border-radius:5px}.erp-recipient-chips button{padding:0 3px;border:0;background:transparent;color:inherit;cursor:pointer}#erpEmailCCError{color:var(--danger,#b42318)}</style>
 {% endblock %}

@@ -14,7 +14,7 @@
     <div><p class="eyebrow">Warehouse exceptions</p><h2>Damage Reports</h2><p>Damaged quantity is historical only and never enters usable Inventory.</p></div>
     <div class="toolbar-actions"><a data-excel-export-choice class="btn btn-ghost" href="{{ url_for('damage_reports.export_reports', q=q) }}">Export Excel</a></div>
   </div>
-  <form class="items-searchbar" method="get">
+  <form class="items-searchbar apex-filterbar" method="get">
     <div class="search-field"><span>⌕</span><input type="search" name="q" value="{{ q }}" placeholder="Search DMG, PO, Dispatch, Shipment, Receipt or Item"></div>
     <button class="btn btn-primary" type="submit">Search</button>
     <a class="btn btn-ghost" href="{{ url_for('damage_reports.list_reports') }}">Clear</a>

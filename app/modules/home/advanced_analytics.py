@@ -279,7 +279,7 @@ def _operation_event(user, spec, key, *, trend=False):
 
 
 def _operations_values(user, spec, selected):
-    # Reuse exactly Order Tracking's preaggregated commitments. Apply Riyadh
+    # Reuse exactly Sales Orders's preaggregated commitments. Apply Riyadh
     # date cohort before aggregation rather than the older naive-date helper.
     from app.modules.invoices.aggregates import effective_invoiced_qty_subquery
     from app.modules.operations.tracking_quantities import active_booked_qty_subquery, active_on_hold_qty_subquery
@@ -431,7 +431,7 @@ def build_advanced_payload(user, spec, perms):
         values = {metric: _invoice_metric(user, spec, metric) for metric in selected}
         note = ("Current invoice states for invoices created in the selected period. Issued means ACTIVE, excluding cancellations. "
                 "Counts use distinct invoices with authorized matching lines; quantity and SAR values sum only those lines. "
-                "Paid/unpaid totals exclude cancelled invoices. Effective Invoiced Qty uses the shared Order Tracking calculation, "
+                "Paid/unpaid totals exclude cancelled invoices. Effective Invoiced Qty uses the shared Sales Orders calculation, "
                 "including unmatched openings, for active PO lines created in the selected period. This quantity-only cohort "
                 "does not create invoice dates, counts, payment statuses or financial values.")
     points = [{"label": METRICS[k].label, "primary": float(values.get(k, 0) or 0),

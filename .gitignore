@@ -1,51 +1,41 @@
-# Python / virtualenv / caches
+# Local secret/venv/cache files (never commit real data)
+.env
+.env.*
+!.env.example
+!.env.digitalocean.example
 .venv/
 venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
-.coverage
-htmlcov/
-
-# Secrets / local environment
-.env
-.env.*
-!.env.example
-!.env.digitalocean.example
-
-# Local/runtime data (never push production data files)
-instance/
-data/
-uploads/
-logs/
-backups/
+.mypy_cache/
+.ruff_cache/
 *.db
 *.sqlite
 *.sqlite3
-
-# Verification / development artifacts
-verification*/
-verification_*
-verify_*
-test/
-tests/
-test-results/
-playwright-report/
+*.dump
+*.bak
 *.log
 *.tmp
-*.bak
-*.orig
-*.patch
-*.diff
-
-# Generated office verification files
-verification_*.xlsx
-verification_*.png
-verification_*.jpg
-
-# Candidate-only local test assets
-validation/
-results/
-reports/
-*_ACCEPTANCE.md
-READ_FIRST_*.md
+*.zip
+*.7z
+*.rar
+*.trace
+instance/
+data/
+uploads/
+backups/
+logs/
+verification/
+verification_artifacts/
+verification_logs/
+playwright-report/
+test-results/
+htmlcov/
+.coverage
+# Keep official Excel report/upload templates inside their application directories.
+/*.xlsx
+/*.xls
+# Project-specific local testing artifacts
+**/browser_evidence/
+**/regression_browser_evidence/

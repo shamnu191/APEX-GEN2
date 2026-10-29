@@ -107,7 +107,7 @@ def operations_requirement_subquery(user, spec: dict, name: str = "mnc_requireme
     """Canonical open requirement by Item.
 
     Requirement = Operations Qty - effective Invoice - active Booking - active Hold.
-    The exact same normalized sources used by Order Tracking are reused here.
+    The exact same normalized sources used by Sales Orders are reused here.
     """
     invoiced = effective_invoiced_qty_subquery(f"{name}_invoice")
     booked = active_booked_qty_subquery(f"{name}_booking")

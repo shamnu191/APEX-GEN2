@@ -62,17 +62,12 @@ def parse_quantity(value, label: str, *, required: bool = False, positive: bool 
 
 
 def parse_price(value, label: str) -> Decimal | None:
-    if value is None or str(value).strip() == "":
-        return None
+    """Compatibility helper sharing the canonical signed Sales Orders rule."""
+    from app.modules.operations.entry_rules import money, EntryValidationError
     try:
-        number = Decimal(str(value).strip().replace(",", ""))
-    except (InvalidOperation, ValueError):
-        raise OperationsValidationError(f"{label} must be a valid number.") from None
-    if not number.is_finite() or number < 0:
-        raise OperationsValidationError(f"{label} cannot be negative.")
-    if number > Decimal("999999999999999.999"):
-        raise OperationsValidationError(f"{label} is too large.")
-    return number.quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
+        return money(value, label, signed=True)
+    except EntryValidationError as exc:
+        raise OperationsValidationError(str(exc)) from None
 
 
 def parse_vat_rate(value, *, required: bool = True) -> int | None:
@@ -172,13 +167,40 @@ def _sales_assignment_values(payload: dict, *, actor_id: int) -> dict:
     }
 
 
+def _entry_amounts(payload, *, current=None, require_price=False):
+    """One backend entry rule for manual and XLSX contexts; never workflow stock rules."""
+    from app.modules.operations.entry_rules import validate_entry
+    def value(key, default=None):
+        return payload[key] if key in payload else getattr(current, key, default) if current is not None else default
+    kind = value('line_type', 'NORMAL')
+    if current is not None and kind != current.line_type:
+        raise OperationsValidationError('Stored Line Type is immutable. Do not convert a quantity-bearing line into a penalty.')
+    try:
+        result = validate_entry(kind=kind, qty=value('quantity'), remaining=payload.get('imported_remaining_qty'),
+            unit_price=value('price_wo_vat'), vat_rate=value('vat_rate'),
+            value=payload.get('entry_value',value('adjustment_value')),
+            vat_amount=payload.get('vat_amount'),description=value('adjustment_description'))
+        if require_price and result.line_type == 'NORMAL' and result.quantity > 0 and result.unit_price is None:
+            raise ValueError('Price W/O VAT is required.')
+        return result
+    except ValueError as exc:
+        raise OperationsValidationError(str(exc)) from None
+
+
+def _manual_opening(line, payload, *, actor_id, reason=None):
+    from app.modules.historical_openings.manual import apply_manual_opening
+    try:
+        return apply_manual_opening(line,payload,actor_id=actor_id,reason=reason)
+    except ValueError as exc:
+        raise OperationsValidationError(str(exc)) from None
+
+
 def create_operations_line(payload: dict, *, actor_id: int) -> OperationsOrderLine:
     po_number = required_text(payload.get("po_number"), "PO Number", max_length=120)
     line_number = required_text(payload.get("line_number"), "Line Number", max_length=80)
-    item = resolve_active_item(payload.get("item_id"))
-    quantity = parse_quantity(payload.get("quantity"), "Quantity", required=True, positive=True)
-    vat_rate = parse_vat_rate(payload.get("vat_rate"), required=True)
-    price_wo_vat = parse_price(payload.get("price_wo_vat"), "Price W/O VAT")
+    amounts = _entry_amounts(payload)
+    item = resolve_active_item(payload.get('item_id')) if amounts.line_type == 'NORMAL' or payload.get('item_id') else None
+    quantity, vat_rate, price_wo_vat = amounts.quantity, amounts.vat_rate, amounts.unit_price
     values = _common_text_and_dates(payload)
     po_type = _po_type_assignment(payload.get("po_type_id"))
     values["po_type_id"] = po_type.id if po_type else None
@@ -188,10 +210,10 @@ def create_operations_line(payload: dict, *, actor_id: int) -> OperationsOrderLi
         values["type"] = po_type.name
     values.update(_sales_assignment_values(payload, actor_id=actor_id))
     values.update({
-        "item_id": item.id,
-        "item_code": item.item_code,
-        "product_description": item.item_name,
-        "item_type": item.item_type,
+        "item_id": item.id if item else None,
+        "item_code": item.item_code if item else None,
+        "product_description": item.item_name if item else amounts.adjustment_description,
+        "item_type": item.item_type if item else None,
         "quantity": quantity,
         "on_hold": 0,
         "booked": 0,
@@ -200,14 +222,18 @@ def create_operations_line(payload: dict, *, actor_id: int) -> OperationsOrderLi
         "remaining": quantity,
         "price_wo_vat": price_wo_vat,
         "vat_rate": vat_rate,
-        "price_w_vat": calculate_price_w_vat(price_wo_vat, vat_rate),
+        "price_w_vat": amounts.unit_price_with_vat,
+        "line_type": amounts.line_type, "adjustment_value": amounts.adjustment_value, "adjustment_description": amounts.adjustment_description,
     })
 
     order = _find_order(po_number, lock=True)
+    if order is None and amounts.line_type == 'PENALTY':
+        raise OperationsValidationError('A penalty must reference an existing PO. Create its genuine normal PO lines first.')
     if order is None:
         order = OperationsOrder(
             operations_ref=next_reference("OPS"),
             external_po_number=po_number,
+        po_date=parse_date(payload.get("po_date"), "PO Date"),
             created_by=actor_id,
             updated_by=actor_id,
         )
@@ -234,15 +260,16 @@ def create_operations_line(payload: dict, *, actor_id: int) -> OperationsOrderLi
         entity_type="operations_order_line",
         entity_id=line.id,
         reference=order.operations_ref,
-        metadata={"po_number": po_number, "line_number": line_number, "item_id": item.id, "vat_rate": vat_rate},
+        metadata={"po_number": po_number, "line_number": line_number, "item_id": item.id if item else None, "vat_rate": vat_rate},
         actor_id=actor_id,
     )
+    _manual_opening(line,payload,actor_id=actor_id)
     return line
 
 
 
 def operations_po_exists(po_number) -> bool:
-    """Return whether the exact business PO number already exists in Order Tracking."""
+    """Return whether the exact business PO number already exists in Sales Orders."""
     po_clean = required_text(po_number, "PO Number", max_length=120)
     return db.session.execute(
         select(OperationsOrder.id).where(OperationsOrder.external_po_number == po_clean).limit(1)
@@ -254,15 +281,15 @@ def create_operations_order_with_lines(payload: dict, *, actor_id: int) -> list[
 
     The caller owns commit/rollback.  This service intentionally creates no
     intermediate/header-only record: a failure on any row leaves the whole draft
-    uncommitted.  Line numbers are generated server-side as 00010, 00020, ... so
-    browser values can never become the source of truth.
+    uncommitted. Explicit customer PO line labels are validated for uniqueness;
+    legacy callers without a label retain the 00010, 00020 default sequence.
     """
     po_number = required_text(payload.get("po_number"), "PO Number", max_length=120)
     raw_lines = payload.get("lines")
     if not isinstance(raw_lines, list) or not raw_lines:
         raise OperationsValidationError("Add at least one Product line before saving.")
     if _find_order(po_number) is not None:
-        raise OperationsValidationError("PO Number already exists in Order Tracking.")
+        raise OperationsValidationError("PO Number already exists in Sales Orders.")
 
     # These values existed on the legacy single-line Add Entry form.  The new
     # dedicated page treats them as common draft context and writes them to each
@@ -285,18 +312,20 @@ def create_operations_order_with_lines(payload: dict, *, actor_id: int) -> list[
 
     raw_prepared: list[dict] = []
     item_ids: set[int] = set()
+    seen_line_numbers: set[str] = set()
     for index, row in enumerate(raw_lines, start=1):
         if not isinstance(row, dict):
             raise OperationsValidationError(f"Line {index}: invalid Product row.")
-        line_number = f"{index * 10:05d}"
-        item_id = _item_id(row.get("item_id"))
-        item_ids.add(item_id)
+        line_number = required_text(row.get("line_number") or f"{index * 10:05d}", "PO Line Number", max_length=80)
+        if line_number in seen_line_numbers:
+            raise OperationsValidationError(f"PO Line {line_number} appears more than once.")
+        seen_line_numbers.add(line_number)
+        amounts = _entry_amounts(row, require_price=True)
+        item_id = _item_id(row.get('item_id')) if amounts.line_type == 'NORMAL' or row.get('item_id') else None
+        if item_id is not None:
+            item_ids.add(item_id)
         schedule_date = parse_date(row.get("schedule_date"), f"Line {line_number} Schedule Date")
-        quantity = parse_quantity(row.get("quantity"), f"Line {line_number} Quantity", required=True, positive=True)
-        vat_rate = parse_vat_rate(row.get("vat_rate"), required=True)
-        price_wo_vat = parse_price(row.get("price_wo_vat"), f"Line {line_number} Price W/O VAT")
-        if price_wo_vat is None:
-            raise OperationsValidationError(f"Line {line_number} Price W/O VAT is required.")
+        quantity, vat_rate, price_wo_vat = amounts.quantity, amounts.vat_rate, amounts.unit_price
         raw_prepared.append({
             "line_number": line_number,
             "item_id": item_id,
@@ -304,9 +333,13 @@ def create_operations_order_with_lines(payload: dict, *, actor_id: int) -> list[
             "quantity": quantity,
             "vat_rate": vat_rate,
             "price_wo_vat": price_wo_vat,
-            "price_w_vat": calculate_price_w_vat(price_wo_vat, vat_rate),
+            "price_w_vat": amounts.unit_price_with_vat,
+            "line_type": amounts.line_type, "adjustment_value": amounts.adjustment_value,
+            "adjustment_description": amounts.adjustment_description, "source_payload": row,
         })
 
+    if not any(row['line_type'] == 'NORMAL' for row in raw_prepared):
+        raise OperationsValidationError('A new PO requires a genuine normal line. PO-level penalties must link to an existing PO.')
     items = {
         int(item.id): item
         for item in db.session.execute(
@@ -315,12 +348,13 @@ def create_operations_order_with_lines(payload: dict, *, actor_id: int) -> list[
     }
     if set(items) != item_ids:
         raise OperationsValidationError("One or more selected Products are no longer active in Item Master.")
-    prepared = [{**row, "item": items[row["item_id"]]} for row in raw_prepared]
+    prepared = [{**row, "item": items.get(row["item_id"])} for row in raw_prepared]
 
     now = utcnow()
     order = OperationsOrder(
         operations_ref=next_reference("OPS"),
         external_po_number=po_number,
+        po_date=parse_date(payload.get("po_date"), "PO Date"),
         created_by=actor_id,
         updated_by=actor_id,
         created_at=now,
@@ -335,10 +369,10 @@ def create_operations_order_with_lines(payload: dict, *, actor_id: int) -> list[
         line = OperationsOrderLine(
             operations_order_id=order.id,
             line_number=row["line_number"],
-            item_id=item.id,
-            item_code=item.item_code,
-            product_description=item.item_name,
-            item_type=item.item_type,
+            item_id=item.id if item else None,
+            item_code=item.item_code if item else None,
+            product_description=item.item_name if item else row["adjustment_description"],
+            item_type=item.item_type if item else None,
             area=common["area"],
             type=common["type"],
             po_type_id=common["po_type_id"],
@@ -348,6 +382,7 @@ def create_operations_order_with_lines(payload: dict, *, actor_id: int) -> list[
             vat_rate=row["vat_rate"],
             price_w_vat=row["price_w_vat"],
             quantity=row["quantity"],
+            line_type=row["line_type"], adjustment_value=row["adjustment_value"], adjustment_description=row["adjustment_description"],
             on_hold=0,
             booked=0,
             delivered=0,
@@ -366,6 +401,7 @@ def create_operations_order_with_lines(payload: dict, *, actor_id: int) -> list[
         )
         db.session.add(line)
         db.session.flush()
+        _manual_opening(line,row["source_payload"],actor_id=actor_id)
         created.append(line)
         add_audit_event(
             module="operations",
@@ -377,7 +413,7 @@ def create_operations_order_with_lines(payload: dict, *, actor_id: int) -> list[
             metadata={
                 "po_number": po_number,
                 "line_number": line.line_number,
-                "item_id": int(item.id),
+                "item_id": int(item.id) if item else None,
                 "vat_rate": row["vat_rate"],
                 "supervisor_user_id": common["supervisor_user_id"],
                 "salesman_user_id": common["salesman_user_id"],
@@ -408,7 +444,7 @@ def save_operations_order_add_or_edit(
     raw_existing = payload.get("existing_lines") or []
     raw_new = payload.get("new_lines") or payload.get("lines") or []
     if not isinstance(raw_existing, list) or not isinstance(raw_new, list):
-        raise OperationsValidationError("Order Tracking line payload is invalid.")
+        raise OperationsValidationError("Sales Orders line payload is invalid.")
 
     if order is None:
         if raw_existing:
@@ -418,8 +454,14 @@ def save_operations_order_add_or_edit(
         created = create_operations_order_with_lines(new_payload, actor_id=actor_id)
         return {"mode": "created", "created": created, "updated": [], "order": created[0].order if created else None}
 
+    proposed_po_date = parse_date(payload.get("po_date"), "PO Date")
+    if proposed_po_date and order.po_date and proposed_po_date != order.po_date:
+        raise OperationsValidationError("PO Date must match the existing PO.")
+    if proposed_po_date and order.po_date is None:
+        order.po_date = proposed_po_date
+
     if not raw_existing and not raw_new:
-        raise OperationsValidationError("No Order Tracking changes were submitted.")
+        raise OperationsValidationError("No Sales Orders changes were submitted.")
 
     # Lock submitted stored lines before validating optimistic timestamps or edits.
     submitted_ids: list[int] = []
@@ -498,6 +540,10 @@ def save_operations_order_add_or_edit(
             while line_number in {str(value) for value in line_numbers}:
                 next_number += 10
                 line_number = f"{next_number:05d}"
+            if row.get("line_number"):
+                line_number = required_text(row.get("line_number"), "PO Line Number", max_length=80)
+                if line_number in {str(value) for value in line_numbers}:
+                    raise OperationsValidationError(f"PO Line {line_number} already exists.")
             create_payload = {**common, **row, "po_number": po_number, "line_number": line_number}
             line = create_operations_line(create_payload, actor_id=actor_id)
             created.append(line)
@@ -505,7 +551,7 @@ def save_operations_order_add_or_edit(
             next_number += 10
 
     if not updated and not created:
-        raise OperationsValidationError("No Order Tracking changes were detected.")
+        raise OperationsValidationError("No Sales Orders changes were detected.")
     order.updated_by = actor_id
     order.updated_at = utcnow()
     return {"mode": "updated", "created": created, "updated": updated, "order": order}
@@ -628,6 +674,12 @@ def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id
     reason = required_text(reason, "Reason", max_length=1000)
     if not line.is_active:
         raise OperationsValidationError("This Operations line has already been removed.")
+    amounts = None
+    entry_fields = {'line_type','price_wo_vat','vat_rate','entry_value','adjustment_value','adjustment_description','vat_amount'}
+    # Quantity-only/historical corrections must not force a legacy unknown VAT rate.
+    # Penalties always validate their zero-quantity invariant.
+    if entry_fields.intersection(payload) or line.line_type == 'PENALTY':
+        amounts = _entry_amounts(payload,current=line)
     from app.modules.historical_openings.models import HistoricalOpening
     # Sales-only edits do not need an extra historical-quantity lookup.
     has_opening = (db.session.execute(select(HistoricalOpening.id).where(
@@ -638,9 +690,9 @@ def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id
         if payload.get('item_id') and int(payload['item_id']) != int(line.item_id or 0):
             raise OperationsValidationError('A line with historical invoicing cannot be reassigned to another Item.')
         if 'quantity' in payload:
-            new_qty = parse_quantity(payload.get('quantity'), 'Quantity', required=True, positive=True)
+            new_qty = parse_quantity(payload.get('quantity'), 'Quantity', required=True, positive=False)
             snap = tracking_quantity_snapshots_by_line_ids([line.id])[int(line.id)]
-            if new_qty < snap.invoiced_qty + snap.booked_qty + snap.on_hold_qty:
+            if new_qty != line.quantity and new_qty < snap.invoiced_qty + snap.booked_qty + snap.on_hold_qty:
                 raise OperationsValidationError('PO Quantity cannot be less than effective invoiced + active booked + Operations on-hold quantities.')
     po_number = required_text(payload.get("po_number", line.order.external_po_number), "PO Number", max_length=120)
     line_number = required_text(payload.get("line_number", line.line_number), "Line Number", max_length=80)
@@ -737,12 +789,16 @@ def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id
             setattr(line, field, new_value)
 
     # From the Booked Qty phase onward, Booked / Delivered / Remaining
-    # and On Hold are system-controlled. Generic Order Tracking Edit may only
+    # and On Hold are system-controlled. Generic Sales Orders Edit may only
     # correct the base ordered Quantity.
     if "quantity" in payload:
-        new_value = parse_quantity(payload.get("quantity"), "Quantity", required=True, positive=True)
+        new_value = parse_quantity(payload.get("quantity"), "Quantity", required=True, positive=False)
         old_value = line.quantity
         if old_value != new_value:
+            from app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
+            snapshot = tracking_quantity_snapshots_by_line_ids([line.id])[int(line.id)]
+            if new_value < snapshot.invoiced_qty + snapshot.booked_qty + snapshot.on_hold_qty:
+                raise OperationsValidationError('PO Quantity cannot be reduced below its effective invoices and active commitments.')
             line.quantity = new_value
             try:
                 sync_operations_quantities(line)
@@ -750,20 +806,24 @@ def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id
                 raise OperationsValidationError(str(exc)) from None
             changes.append({"field": "Quantity", "old": old_value, "new": new_value})
 
-    pricing_touched = "price_wo_vat" in payload or "vat_rate" in payload
-    if pricing_touched:
-        price_wo_vat = parse_price(payload.get("price_wo_vat", line.price_wo_vat), "Price W/O VAT")
-        vat_rate = parse_vat_rate(payload.get("vat_rate", line.vat_rate), required=True)
-        price_w_vat = calculate_price_w_vat(price_wo_vat, vat_rate)
+    if amounts is not None:
         for field, label, new_value in (
-            ("price_wo_vat", "Price W/O VAT", price_wo_vat),
-            ("vat_rate", "VAT %", vat_rate),
-            ("price_w_vat", "Price W VAT", price_w_vat),
+            ('price_wo_vat','Price W/O VAT',amounts.unit_price),
+            ('vat_rate','VAT %',amounts.vat_rate),
+            ('price_w_vat','Price W VAT',amounts.unit_price_with_vat),
+            ('adjustment_value','Penalty Value',amounts.adjustment_value),
+            ('adjustment_description','Penalty Description',amounts.adjustment_description),
         ):
-            old_value = getattr(line, field)
+            old_value=getattr(line,field)
             if old_value != new_value:
-                changes.append({"field": label, "old": _audit_value(old_value), "new": _audit_value(new_value)})
-                setattr(line, field, new_value)
+                changes.append({'field':label,'old':_audit_value(old_value),'new':_audit_value(new_value)})
+                setattr(line,field,new_value)
+        if line.line_type == 'PENALTY' and line.item_id is None:
+            line.product_description=amounts.adjustment_description
+    opening_result = _manual_opening(line,payload,actor_id=actor_id,reason=reason)
+    if opening_result is not None and not opening_result.get('unchanged'):
+        changes.append({'field':'Historical opening Remaining','new':payload['imported_remaining_qty'],
+                        'opening_version':opening_result.get('version')})
 
     if not changes:
         raise OperationsValidationError("No changes were detected.")
@@ -809,7 +869,7 @@ def remove_operations_line(line: OperationsOrderLine, *, actor_id: int, reason: 
     add_audit_event(
         module="operations",
         action="operations_line_removed",
-        summary=f"Operations line ID {line.id} was removed from active Order Tracking.",
+        summary=f"Operations line ID {line.id} was removed from active Sales Orders.",
         entity_type="operations_order_line",
         entity_id=line.id,
         reference=line.order.operations_ref,

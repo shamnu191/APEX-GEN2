@@ -42,7 +42,7 @@ _SOURCE_TO_CATEGORY = {
 
 def _open_target(row: Notification) -> str:
     return notification_target_url(
-        target_action=row.target_action, source_id=row.source_id, task_id=row.task_id, external=False
+        target_action=row.target_action, source_id=row.source_id, task_id=row.task_id, task_message_id=row.task_message_id, external=False
     )
 
 
@@ -191,32 +191,29 @@ def email_delivery_admin():
     if state != "ALL":
         stmt = stmt.where(NotificationEmailDelivery.status == state)
     page_obj = paginate(stmt, page=page, per_page=10)
-    connections = list(db.session.execute(
-        select(UserEmailConnection).options(selectinload(UserEmailConnection.user)).where(
-            UserEmailConnection.provider == EMAIL_PROVIDER_MICROSOFT,
-            UserEmailConnection.connection_status == EMAIL_CONNECTION_CONNECTED,
-        ).order_by(UserEmailConnection.is_notification_sender.desc(), UserEmailConnection.connected_email.asc())
-    ).scalars())
-    return render_template(
-        "notifications/email_delivery.html", delivery_page=page_obj, state=state,
-        connections=connections,
-    )
+    from app.modules.email_connections.erp_service import sender_status
+    from app.modules.email_connections.erp_models import ERPEmailMessage
+    sender,sender_error=sender_status()
+    mail_page=max(1,request.args.get("mail_page",1,type=int) or 1)
+    mail_stmt=select(ERPEmailMessage).options(selectinload(ERPEmailMessage.initiator),
+        selectinload(ERPEmailMessage.recipients)).order_by(ERPEmailMessage.created_at.desc(),ERPEmailMessage.id.desc())
+    return render_template("notifications/email_delivery.html",delivery_page=page_obj,state=state,
+        erp_sender=sender,sender_error=sender_error,erp_mail_page=paginate(mail_stmt,page=mail_page,per_page=10))
+
 
 
 @bp.post("/email-delivery/sender")
 @login_required
 def set_email_notification_sender():
-    if not current_user.is_admin:
-        abort(403)
-    raw = str(request.form.get("connection_id") or "").strip()
+    if not current_user.is_admin: abort(403)
+    from app.modules.email_connections.erp_service import save_sender
     try:
-        connection_id = int(raw) if raw else None
-        designate_notification_sender(connection_id=connection_id)
-        db.session.commit()
-        flash("APEX Notification Sender updated.", "success")
-    except (TypeError, ValueError) as exc:
-        db.session.rollback()
-        flash(str(exc), "error")
+        save_sender(actor=current_user,provider=str(request.form.get("provider") or ""),
+            sender_email=request.form.get("sender_email"),display_name=request.form.get("display_name"),
+            enabled=request.form.get("enabled")=="1")
+        db.session.commit();flash("Central ERP sender saved. Personal mailbox fallback is disabled.","success")
+    except ValueError as exc:
+        db.session.rollback();flash(str(exc),"error")
     return redirect(url_for("notifications.email_delivery_admin"))
 
 
@@ -231,7 +228,7 @@ def retry_email_delivery(delivery_id: int):
     if row is None:
         abort(404)
     if row.status == STATUS_SENT:
-        flash("Sent email is not retried automatically. It already has a successful delivery record.", "warning")
+        flash("Submitted email is not retried automatically. Provider acceptance is recorded; recipient delivery is not independently verified.", "warning")
         db.session.rollback()
         return redirect(url_for("notifications.email_delivery_admin"))
     if row.status == STATUS_NO_EMAIL:
@@ -242,12 +239,15 @@ def retry_email_delivery(delivery_id: int):
         flash("This delivery is currently being processed.", "warning")
         db.session.rollback()
         return redirect(url_for("notifications.email_delivery_admin"))
+    # An explicit Admin retry can start a new bounded retry cycle. The central
+    # outbox still refuses any SENDING/SUBMITTED/UNKNOWN provider attempt.
+    row.attempt_count = 0
     row.next_attempt_at = None
     row.last_error_code = None
     row.last_error_summary = None
     db.session.commit()
     sent = dispatch_delivery(int(row.id))
-    flash("Email sent successfully." if sent else "Retry processed. Check the delivery status for details.", "success" if sent else "warning")
+    flash("Email submitted to the ERP provider." if sent else "Retry processed. Check the delivery status for details.", "success" if sent else "warning")
     return redirect(url_for("notifications.email_delivery_admin"))
 
 
@@ -257,5 +257,79 @@ def dispatch_email_delivery_queue():
     if not current_user.is_admin:
         abort(403)
     sent = dispatch_due_deliveries(limit=20)
-    flash(f"Email delivery queue processed. {sent} message(s) sent.", "success")
+    flash(f"Email delivery queue processed. {sent} message(s) submitted to the ERP provider.", "success")
     return redirect(url_for("notifications.email_delivery_admin"))
+
+
+@bp.post("/email-delivery/sender/verify")
+@login_required
+def verify_erp_sender():
+    if not current_user.is_admin: abort(403)
+    from flask import current_app
+    from app.modules.email_connections.erp_service import current_sender
+    from app.modules.email_connections.erp_transport import verify_connection
+    sender=current_sender()
+    result=verify_connection(sender,current_app.config)
+    if sender:
+        sender.verified_at=utcnow() if result.success else None
+        sender.verification_note=result.error
+        db.session.commit()
+    flash(result.error or "Connection checked.","success" if result.success else "error")
+    return redirect(url_for("notifications.email_delivery_admin"))
+
+
+@bp.get("/email-delivery/messages/<int:message_id>")
+@login_required
+def erp_email_details(message_id):
+    if not current_user.is_admin: abort(403)
+    from app.modules.email_connections.erp_models import ERPEmailMessage
+    row=db.session.execute(select(ERPEmailMessage).where(ERPEmailMessage.id==message_id).options(
+        selectinload(ERPEmailMessage.recipients),selectinload(ERPEmailMessage.attachments),
+        selectinload(ERPEmailMessage.attempts),selectinload(ERPEmailMessage.initiator))).scalar_one_or_none()
+    if row is None:abort(404)
+    return render_template("notifications/erp_email_details.html",email=row)
+
+
+@bp.post("/email-delivery/messages/<int:message_id>/retry")
+@login_required
+def retry_erp_email(message_id):
+    if not current_user.is_admin:abort(403)
+    from app.modules.email_connections.erp_models import ERPEmailMessage
+    from app.modules.email_connections.erp_service import dispatch_message
+    row=db.session.execute(select(ERPEmailMessage).where(ERPEmailMessage.id==message_id).with_for_update()).scalar_one_or_none()
+    if row is None:abort(404)
+    if row.status!="FAILED":
+        db.session.rollback();flash("Only definitively failed messages can be retried. Submitted or uncertain sends are not resent.","warning")
+    else:
+        from app.core.audit import add_audit_event
+        add_audit_event(module="notifications",action="erp_email_retry_requested",summary=f"Admin requested safe retry of ERP email {message_id}.",
+            entity_type="erp_email_message",entity_id=message_id,actor_id=int(current_user.id))
+        notification_id=row.notification_delivery_id
+        db.session.commit()
+        if notification_id:
+            delivery=db.session.get(NotificationEmailDelivery,notification_id)
+            if delivery and delivery.status!=STATUS_SENT:
+                delivery.status=STATUS_PENDING;delivery.attempt_count=0;db.session.commit()
+                ok=dispatch_delivery(notification_id)
+                flash("Email submitted to the ERP provider." if ok else "Retry processed; inspect the stored result.","success" if ok else "warning")
+        else:
+            result=dispatch_message(message_id,retry_failed=True)
+            flash("Email submitted to the ERP provider; recipient delivery is not verified." if result.success else result.error or result.status,
+                "success" if result.success else "warning")
+    return redirect(url_for("notifications.erp_email_details",message_id=message_id))
+
+
+@bp.get("/email-delivery/messages/<int:message_id>/attachments/<int:attachment_id>")
+@login_required
+def erp_email_attachment(message_id,attachment_id):
+    if not current_user.is_admin:abort(403)
+    from io import BytesIO
+    from flask import send_file
+    from sqlalchemy.orm import undefer
+    from app.modules.email_connections.erp_models import ERPEmailAttachmentRecord
+    attachment=db.session.execute(select(ERPEmailAttachmentRecord).where(ERPEmailAttachmentRecord.id==attachment_id,
+        ERPEmailAttachmentRecord.message_id==message_id).options(undefer(ERPEmailAttachmentRecord.content))).scalar_one_or_none()
+    if attachment is None:abort(404)
+    response=send_file(BytesIO(attachment.content),mimetype="application/octet-stream",as_attachment=True,download_name=attachment.filename,max_age=0)
+    response.headers["X-Content-Type-Options"]="nosniff"
+    return response

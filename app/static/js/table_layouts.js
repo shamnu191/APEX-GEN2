@@ -37,6 +37,17 @@
     }
   }
   function apply(table, settings) {
+    const readable= /^(operations|procurement|delivery_requests)\./.test(table.dataset.layoutKey||'');
+    if(readable){settings=clone(settings);for(const [key,spec] of Object.entries(settings)){
+      if(Number.isInteger(spec.width))spec.width=Math.max(spec.width,columnDef(table,key).min_width||100);
+    }}
+    requestAnimationFrame(()=>syncWarehousePinnedColumns(table));
+    const requiredQueue = table.classList.contains('warehouse-request-status-table');
+    if(requiredQueue) {
+      settings=clone(settings);
+      settings.status={...(settings.status||{}),width:Math.max(228,settings.status?.width||228)};
+      settings.action={...(settings.action||{}),width:Math.max(168,settings.action?.width||168)};
+    }
     const saved = remember(table), hs = headers(table);
     if (!hs.length) return;
     const cellsByKey = new Map(hs.map(h => [keyOf(h), []]));
@@ -73,7 +84,8 @@
       const total = hs.filter(visible).reduce((sum, h) => sum + (settings[keyOf(h)]?.width || saved.width.get(keyOf(h)) || 140), 0);
       table.style.setProperty('width',total+'px','important');
       table.style.setProperty('min-width',total+'px','important');
-      table.style.setProperty('table-layout','fixed','important');
+      table.style.setProperty('table-layout',requiredQueue?'auto':'fixed','important');
+      if(requiredQueue){table.style.setProperty('width',Math.max(1900,total)+'px','important');table.style.setProperty('min-width',Math.max(1900,total)+'px','important');}
     } else {
       // Preserve all unrelated table style values; only our three properties reset.
       const temp=document.createElement('table'); if(saved.tableStyle)temp.setAttribute('style',saved.tableStyle);
@@ -83,6 +95,12 @@
       }
     }
   }
+  function syncWarehousePinnedColumns(table) {
+    if (!table.classList.contains('warehouse-request-status-table')) return;
+    const action = table.querySelector('thead .action-head');
+    if(action) table.style.setProperty('--warehouse-action-width',action.getBoundingClientRect().width+'px');
+  }
+  window.addEventListener('resize',()=>document.querySelectorAll('.warehouse-request-status-table').forEach(syncWarehousePinnedColumns));
   function definition(table) { return definitions.get(table.dataset.layoutKey); }
   function columnDef(table, key) { return definition(table)?.columns.find(c => c.key === key) || {key,label:key,min_width:48}; }
   function setWidth(table, key, width) {
@@ -200,7 +218,7 @@
     const current=layouts.get(table.dataset.layoutKey);if(!current)return;
     const saved=remember(table);
     if(!active||active.table!==table)apply(table,current.columns||{});
-    if(canEdit && !saved.button){
+    if(canEdit && document.body.classList.contains('module-table_layouts') && !saved.button){
       const button=document.createElement('button');button.type='button';button.className='btn btn-ghost btn-small apex-table-layout-trigger';
       button.textContent='Table Layout';button.title='Admin: column width and alignment only';button.addEventListener('click',()=>openEditor(table,button));
       const wrapper=table.closest('.table-wrap')||table.parentElement;

@@ -17,7 +17,7 @@ def _canonical_qty_parts(line):
     on_hold = _whole_qty(getattr(line, "on_hold", 0))
     booked = _whole_qty(getattr(line, "booked", 0))
     delivered = _whole_qty(getattr(line, "delivered", 0))
-    remaining = max(0, quantity - on_hold - booked)
+    remaining = quantity - int(getattr(line, "tracking_invoiced_qty", None) or 0) - on_hold - booked
     return quantity, on_hold, booked, delivered, remaining
 
 def _timestamp_business_date(value):
@@ -76,7 +76,7 @@ OPERATIONS_COLUMNS: tuple[OperationsColumn, ...] = (
     OperationsColumn("area", "Area", width_px=105, default_visible=True, filterable=True, filter_control_type="select", details_section="order"),
     OperationsColumn("type", "Legacy Type", width_px=120, importable=False, editable=False, filterable=True, filter_control_type="select", details_section="order"),
     OperationsColumn("hospital", "Hospital", width_px=155, default_visible=True, searchable=True, filterable=True, filter_control_type="select", details_section="order"),
-    OperationsColumn("schedule_date", "Schedule Date", date=True, width_px=112, filterable=True, filter_control_type="date", default_visible=True, details_section="order"),
+    OperationsColumn("schedule_date", "Schedule Date", date=True, width_px=176, filterable=True, filter_control_type="date", default_visible=True, details_section="order"),
     OperationsColumn("price_wo_vat", "Price W/O VAT", numeric=True, money=True, width_px=112, alignment="right", filterable=True, filter_control_type="number", details_section="pricing"),
     OperationsColumn("vat_rate", "VAT %", numeric=True, width_px=78, alignment="right", filterable=True, filter_control_type="vat", details_section="pricing"),
     OperationsColumn("price_w_vat", "Price W VAT", importable=False, numeric=True, money=True, width_px=112, alignment="right", filterable=True, filter_control_type="number", editable=False, details_section="pricing"),
@@ -85,6 +85,7 @@ OPERATIONS_COLUMNS: tuple[OperationsColumn, ...] = (
     OperationsColumn("booked", "BOOKED QTY", numeric=True, quantity=True, width_px=100, alignment="right", default_visible=True, filterable=True, filter_control_type="number", details_section="quantity"),
     OperationsColumn("on_hold", "ON HOLD QTY", numeric=True, quantity=True, width_px=104, alignment="right", default_visible=True, filterable=True, filter_control_type="number", details_section="quantity"),
     OperationsColumn("remaining", "REMAINING QTY", numeric=True, quantity=True, width_px=112, alignment="right", default_visible=True, importable=False, editable=False, filterable=True, filter_control_type="number", details_section="quantity"),
+    OperationsColumn("stock_availability_qty", "Stock Availability", width_px=200, default_visible=True, importable=False, editable=False, filterable=True, filter_control_type="stock_status", details_section="quantity"),
     OperationsColumn("delivered", "Delivered", numeric=True, quantity=True, width_px=92, alignment="right", default_visible=True, filterable=True, filter_control_type="number", details_section="quantity"),
     OperationsColumn("total_price", "Total Price", numeric=True, money=True, width_px=120, alignment="right", filterable=True, filter_control_type="number", editable=False, details_section="pricing"),
     OperationsColumn("total_price_on_hold", "Total Price On Hold", numeric=True, money=True, width_px=130, alignment="right", filterable=True, filter_control_type="number", editable=False, details_section="pricing"),
@@ -100,6 +101,8 @@ OPERATIONS_COLUMNS: tuple[OperationsColumn, ...] = (
     OperationsColumn("update_date", "Update Date", date=True, width_px=112, filterable=True, filter_control_type="date", importable=False, editable=False, details_section="order"),
     OperationsColumn("remarks", "Remarks", long_text=True, width_px=190, searchable=True, filterable=True, filter_control_type="text", details_section="management"),
     OperationsColumn("supervisor", "Supervisor", width_px=122, searchable=True, filterable=True, filter_control_type="select", details_section="management"),
+    OperationsColumn("line_type", "Line Type", width_px=115, default_visible=False, searchable=True, filterable=True, filter_control_type="select", editable=False, details_section="order"),
+    OperationsColumn("adjustment_description", "Penalty Description", width_px=210, long_text=True, default_visible=False, importable=False, sortable=False, editable=False, details_section="pricing"),
     OperationsColumn("med_rep", "Med Rep", width_px=122, searchable=True, filterable=True, filter_control_type="select", details_section="management"),
 )
 
@@ -119,6 +122,9 @@ DEFAULT_COLUMN_KEYS = tuple(column.key for column in OPERATIONS_COLUMNS if colum
 
 
 def line_value(line, key: str):
+    if key == "stock_availability_qty":
+        from app.modules.inventory.availability import stock_coverage
+        return stock_coverage(getattr(line,key,None),getattr(line,"quantity",None)).label
     if key == "id":
         return int(line.id)
     if key == "po_type":

@@ -25,6 +25,9 @@ from app.modules.item_types.models import ItemType  # noqa: F401 - registers met
 from app.modules.hospitals.models import Hospital, HospitalItemCode  # noqa: F401 - registers metadata
 from app.modules.items.models import Item  # noqa: F401 - registers metadata
 from app.modules.warehouses.models import Warehouse  # noqa: F401 - registers metadata
+from app.modules.procurement import confirmation_models  # normalized confirmation history
+from app.modules.delivery_requests import suggestion_models
+from app.modules.email_connections import erp_models  # noqa: F401 - centralized mail metadata
 from app.modules.email_connections.models import PasswordResetRequest, UserEmailConnection  # noqa: F401 - registers metadata
 from app.modules.tasks.models import Task, TaskMessage  # noqa: F401 - registers metadata
 from app.modules.tasks.presentation import task_status_class, task_status_from_event_key, task_status_label
@@ -58,13 +61,16 @@ from app.modules.delivery_requests.models import (  # noqa: F401 - registers met
 from app.modules.invoices.models import Invoice, InvoiceLine  # noqa: F401 - registers metadata
 from app.modules.historical_openings import models as historical_opening_models  # noqa: F401
 from app.modules.warehouse_stock_holdings import models as warehouse_stock_holding_models  # noqa: F401
+from app.modules.delivery_requests import revision_models  # noqa: F401
+from app.modules.operations import approval_models  # noqa: F401
 from app.modules.home.models import UserDashboardLayout, UserDashboardWidget  # noqa: F401 - registers metadata
 
 
 def create_app(config_class=Config):
     app = Flask(__name__)
     app.config.from_object(config_class)
-    # Honor HTTPS / host headers from the single DigitalOcean ingress proxy.
+
+    # The public client uses HTTPS at the App Platform proxy, not inside Gunicorn.
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_port=1)
 
     db.init_app(app)
@@ -148,6 +154,8 @@ def create_app(config_class=Config):
     app.register_blueprint(historical_openings_bp)
     app.register_blueprint(tasks_bp)
     app.register_blueprint(notifications_bp)
+    from app.modules.compat_0102.routes import bp as compat_0102_bp
+    app.register_blueprint(compat_0102_bp)
     app.register_blueprint(invoices_bp)
     app.register_blueprint(warehouse_stock_holdings_bp)
     from app.modules.table_layouts.routes import bp as table_layouts_bp

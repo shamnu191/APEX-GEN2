@@ -393,10 +393,12 @@ def list_inventory():
     if warehouse_id not in active_ids:
         warehouse_id = None
     page = request.args.get("page", 1, type=int)
-    inventory_page = paginate(
-        inventory_list_statement(q, sfda_status=sfda_status, flag_status=flag_status, warehouse_id=warehouse_id),
-        page=page,
-    )
+    stmt = inventory_list_statement(q, sfda_status=sfda_status, flag_status=flag_status, warehouse_id=warehouse_id)
+    open_id = request.args.get("open_inventory", type=int)
+    if open_id:
+        stmt = stmt.where(InventoryReceipt.id == open_id)
+        page = 1
+    inventory_page = paginate(stmt, page=page)
     snapshots = load_current_inventory_snapshot([receipt.id for receipt in inventory_page.items])
     for receipt in inventory_page.items:
         snapshot = snapshots.get(receipt.id, {
@@ -1361,7 +1363,13 @@ def relocate_inventory_api():
 def movement_history():
     filters = _movement_filters()
     page_number = request.args.get("page", 1, type=int)
-    movement_page = paginate(movement_statement(filters=filters), page=page_number)
+    activity_id = request.args.get("open_activity", type=int)
+    if activity_id:
+        filters, page_number = {}, 1
+    statement = movement_statement(filters=filters)
+    if activity_id:
+        statement = statement.where(StockActivity.id == activity_id)
+    movement_page = paginate(statement, page=page_number)
     rows = [movement_row(activity) for activity in movement_page.items]
     scoped_inventory = None
     if filters.get("inventory_id"):
@@ -1530,7 +1538,7 @@ def allocated_breakdown(receipt_id: int):
         "total_qty": sum(int(row.allocated_qty or 0) for row in rows),
         "rows": [
             {
-                "source": "Booked Qty",
+                "source": "Delivery Schedule",
                 "reference": row.allocation.booking.booking_ref if row.allocation and row.allocation.booking else row.allocation.allocation_ref,
                 "item": row.inventory_receipt.item.item_name if row.inventory_receipt and row.inventory_receipt.item else receipt.item.item_name,
                 "batch": row.inventory_receipt.batch if row.inventory_receipt else receipt.batch,

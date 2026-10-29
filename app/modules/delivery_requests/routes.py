@@ -15,7 +15,10 @@ from app.core.timezone import business_today, utcnow
 from app.core.security import module_permissions
 from app.extensions import db
 from app.modules.delivery_requests.access import operations_delivery_request_view
+from app.modules.delivery_requests.comparison import proposal_comparison, requester_comparison
+from app.modules.delivery_requests.suggestions import current_suggestions
 from app.modules.delivery_requests.models import (
+    DELIVERY_REQUEST_REVISION, OFFER_STATUS_CHANGES_REQUESTED,
     DELIVERY_REQUEST_AWAITING_RESPONSE, DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE,
     DELIVERY_REQUEST_CANCELLED,
     DELIVERY_REQUEST_STATUS_LABELS, OFFER_STATUS_AWAITING_RESPONSE, OFFER_STATUS_ACCEPTED, OFFER_STATUS_REJECTED,
@@ -33,13 +36,13 @@ from app.modules.delivery_requests.queries import (
 from app.modules.delivery_requests.services import DeliveryRequestValidationError, create_delivery_request, create_private_delivery_request, delivery_line_availability
 from app.modules.delivery_requests.pdf import build_delivery_request_summary_pdf, delivery_request_summary_filename
 from app.modules.delivery_requests.offer_services import (
-    DeliveryRequestOfferError, cancel_delivery_request, create_warehouse_offer, expire_delivery_request_offers, respond_to_warehouse_offer,
+    request_warehouse_changes, DeliveryRequestOfferError, cancel_delivery_request, create_warehouse_offer, expire_delivery_request_offers, respond_to_warehouse_offer,
 )
 from app.modules.items.models import Item
 from app.modules.locations.display import format_location_display
 from app.modules.item_types.models import ItemType
 from app.modules.suppliers.models import Supplier
-from app.modules.notifications.services import emit_event, emit_permission_event
+from app.modules.delivery_requests.workflow_notifications import emit_event, emit_permission_event, warnings as communication_warnings
 from app.modules.transfer_out.queries import (
     active_batches_for_item_statement,
     active_item_lookup_statement,
@@ -55,11 +58,11 @@ bp = Blueprint("delivery_requests", __name__, url_prefix="/delivery-requests", t
 
 
 def _require_order_tracking_edit() -> None:
-    """Authorize Request for Delivery without weakening Order Tracking row scope.
+    """Authorize Request for Delivery without weakening Sales Orders row scope.
 
-    Legacy Staff/Admin access through Order Tracking Edit remains valid. Sales
+    Legacy Staff/Admin access through Sales Orders Edit remains valid. Sales
     accounts may use the dedicated Operations Delivery Request Edit capability,
-    but they must still have Order Tracking View so the workflow cannot grant
+    but they must still have Sales Orders View so the workflow cannot grant
     access to Operations data by itself.
     """
     order_permissions = module_permissions(current_user, "operations_order_tracking")
@@ -404,12 +407,12 @@ def operations_request_details(request_id: int):
         abort(404)
     offer_map = _offer_line_map(row)
     request_permissions = module_permissions(current_user, "operations_delivery_request")
-    is_requester_or_admin = int(row.requested_by_user_id) == int(current_user.id) or bool(current_user.is_admin)
+    is_requester_or_admin = (int(row.requested_by_user_id) == int(current_user.id) or bool(current_user.is_admin)) and len(scoped.lines) == len(row.lines)
     can_respond = bool(
         row.offer is not None
         and row.status == DELIVERY_REQUEST_AWAITING_RESPONSE
         and row.offer.status == OFFER_STATUS_AWAITING_RESPONSE
-        and row.offer.expires_at > utcnow()
+        and row.offer.expires_at is not None and row.offer.expires_at > utcnow()
         and is_requester_or_admin
         and request_permissions.edit
     )
@@ -419,9 +422,12 @@ def operations_request_details(request_id: int):
         and is_requester_or_admin
         and request_permissions.edit
     )
+    suggestions = current_suggestions(row.offer, [line.id for line in scoped.lines])
     return render_template(
         "delivery_requests/operations_details.html",
-        delivery_request=scoped, offer_by_line=offer_map, can_respond=can_respond, can_cancel=can_cancel,
+        delivery_request=scoped, offer_by_line=offer_map, comparison_groups=requester_comparison(proposal_comparison(scoped.lines, offer_map, suggestions)), has_suggestions=bool(suggestions), can_respond=can_respond, can_cancel=can_cancel,
+        can_request_changes=bool(row.offer and row.offer.status in {OFFER_STATUS_AWAITING_RESPONSE,OFFER_STATUS_UNABLE_TO_SUPPLY} and is_requester_or_admin and request_permissions.edit and not row.booking_header and (row.offer.expires_at is None or row.offer.expires_at > utcnow())),
+        revisions=__import__('app.modules.delivery_requests.revisions',fromlist=['revision_history']).revision_history(row.offer,request_line_ids=[line.id for line in scoped.lines]),
     )
 
 
@@ -444,16 +450,107 @@ def operations_request_po_summary_pdf(request_id: int):
     if row.offer is None:
         abort(404)
     try:
-        content = build_delivery_request_summary_pdf(scoped)
+        content = build_delivery_request_summary_pdf(scoped, current_suggestions(row.offer, [line.id for line in scoped.lines]))
     except ValueError as exc:
         abort(409, description=str(exc))
     return send_file(
         BytesIO(content),
         mimetype="application/pdf",
         as_attachment=True,
-        download_name=delivery_request_summary_filename(row.request_ref, scoped.order_reference),
+        download_name=delivery_request_summary_filename(row.request_ref, scoped.order_reference, revision=row.offer.version),
         max_age=0,
     )
+
+
+@bp.post("/<int:request_id>/draft-summary.pdf")
+@login_required
+def warehouse_draft_summary_pdf(request_id: int):
+    """Preview one UNSENT Warehouse draft; no offer, hold, booking or audit write.
+
+    Source IDs are resolved and checked against authorized original lines and
+    currently eligible canonical Inventory locations in batched SQL queries.
+    The real submission independently revalidates and commits under locks.
+    """
+    _warehouse_edit_required()
+    request_row = db.session.execute(delivery_request_by_id_statement(request_id)).scalar_one_or_none()
+    if request_row is None:
+        abort(404)
+    if request_row.status not in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_REVISION}:
+        abort(409, description='This request is no longer accepting a Warehouse draft.')
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        abort(400, description='A valid Warehouse draft is required.')
+    if request_row.request_mode == REQUEST_MODE_ORIGINAL_ONLY and payload.get('suggestions'):
+        abort(409, description='Select replacement batches before downloading the stock response draft.')
+    if int(payload.get('version') or 0) != int(request_row.offer.version if request_row.offer else 0):
+        abort(409, description='The Warehouse response has changed; refresh before downloading the draft.')
+    from app.modules.delivery_requests.draft_pdf import draft_pdf_comparisons
+    from app.modules.delivery_requests.pdf import render_delivery_response_pdf
+    from app.modules.inventory.models import InventoryReceiptLocation, InventoryReceipt, STOCK_ISSUE_ACTIVE
+    from app.modules.inventory.balances import inventory_location_balance_subquery
+    from app.modules.inventory.eligibility import ensure_receipt_eligible
+    from app.modules.locations.models import Location
+    from .group_rules import positive_int64
+    try:
+        stock_items = list(payload.get('original_stock') or [])
+        for group in payload.get('groups') or []:
+            stock_items.extend(group.get('items') or [])
+        if len(stock_items) > 300:
+            raise ValueError('The draft contains too many stock items.')
+        sources = set()
+        items = set()
+        for item in stock_items:
+            items.add(positive_int64(item.get('item_id'),'Stock Item'))
+            for allocation in item.get('allocations') or []:
+                sources.add(positive_int64(allocation.get('allocation_id'),'Selected stock source'))
+        for suggestion in payload.get('suggestions') or []:
+            items.add(positive_int64(suggestion.get('item_id'),'Suggested Item'))
+        if len(sources) > 3000:
+            raise ValueError('Too many batch selections in this draft.')
+        rows = {int(source.id):source for source in db.session.execute(
+            select(InventoryReceiptLocation).where(InventoryReceiptLocation.id.in_(sources))
+            .options(joinedload(InventoryReceiptLocation.receipt).joinedload(InventoryReceipt.stock_removal),
+                     joinedload(InventoryReceiptLocation.location).joinedload(Location.warehouse))
+        ).scalars().unique()} if sources else {}
+        item_rows = {int(row.id):row for row in db.session.execute(
+            select(Item).where(Item.id.in_(items),Item.is_active.is_(True))
+        ).scalars()} if items else {}
+        comparisons, selected_qty = draft_pdf_comparisons(request_row.lines, payload, rows, item_rows)
+        if set(selected_qty) != sources:
+            raise ValueError('The selected Batch/Location sources could not be verified.')
+        if selected_qty:
+            balances = inventory_location_balance_subquery('dr_draft_pdf_eligible')
+            available = {int(row.allocation_id):int(row.available_qty or 0) for row in db.session.execute(
+                select(balances.c.allocation_id,balances.c.available_qty).where(balances.c.allocation_id.in_(sources)))}
+            for source_id, quantity in selected_qty.items():
+                source = rows[source_id]
+                receipt = source.receipt
+                if receipt.stock_removal is not None or getattr(receipt,'stock_issue_status',None)==STOCK_ISSUE_ACTIVE:
+                    raise ValueError('The selected draft batch is no longer eligible.')
+                ensure_receipt_eligible(receipt,source.location,error_type=ValueError)
+                if receipt.exp_date < business_today() or quantity > max(0,available.get(source_id,0)):
+                    raise ValueError('Selected draft stock is expired or exceeds current Available Qty.')
+        # A draft PDF is not proof of accepted substitution: the request mode and
+        # one-original alternative rules are also checked on actual submission.
+        if request_row.request_mode == REQUEST_MODE_ORIGINAL_ONLY and payload.get('groups'):
+            for group in payload['groups']:
+                if group.get('original_only_stock_proposal') is not True or len(group.get('originals') or []) != 1:
+                    raise ValueError('Original Only requires an explicit, single-original stock-backed proposal.')
+        po_ref = request_row.order_reference
+        pdf = render_delivery_response_pdf(request_ref=request_row.request_ref,po_ref=po_ref,
+            requester=getattr(request_row.requested_by,'username','—'),request_date=request_row.created_at,
+            request_type=request_row.request_type_label,status=request_row.status_label,
+            response_ref=request_row.offer.offer_ref if request_row.offer else None,response_date=None,
+            remarks=str(payload.get('warehouse_reply_remarks') or ''),comparisons=comparisons,
+            draft=True,include_internal_details=True,revision=(request_row.offer.version+1 if request_row.offer else 1),
+            requester_remarks=request_row.remarks,
+            hospital=', '.join(dict.fromkeys(str(line.operations_entry.hospital).strip() for line in request_row.lines
+                      if line.operations_entry is not None and line.operations_entry.hospital)) or None)
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        abort(409, description=str(exc))
+    return send_file(BytesIO(pdf),mimetype='application/pdf',as_attachment=True,
+        download_name=delivery_request_summary_filename(request_row.request_ref,po_ref).replace('_Summary','_DRAFT_Summary'),
+        max_age=0)
 
 
 @bp.get("/")
@@ -461,6 +558,7 @@ def operations_request_po_summary_pdf(request_id: int):
 def list_requests():
     if not module_permissions(current_user, "warehouse_delivery_requests").view:
         abort(403)
+    from app.modules.delivery_requests.models import WAREHOUSE_REQUEST_STATUS_LABELS
     _expire_due_offers()
     page = request.args.get("page", 1, type=int)
     requested_date = None
@@ -499,9 +597,32 @@ def list_requests():
             "request_type": request_type,
             "requested_date": raw_date,
         },
-        status_options=DELIVERY_REQUEST_STATUS_LABELS,
+        status_options=WAREHOUSE_REQUEST_STATUS_LABELS,
         delivery_request_permissions=module_permissions(current_user, "warehouse_delivery_requests"),
     )
+
+
+def _remaining_for_request(row):
+    entries = [line.operations_entry for line in row.lines if line.operations_entry is not None]
+    snapshots = tracking_quantity_snapshots_by_line_ids(int(entry.id) for entry in entries) if entries else {}
+    return {int(line.id): (
+        int(line.requested_qty) if row.request_type == REQUEST_TYPE_PRIVATE else
+        int(snapshots[int(line.operations_entry_id)].remaining_qty) if line.operations_entry_id and int(line.operations_entry_id) in snapshots else
+        int(line.operations_entry.quantity or 0) if line.operations_entry is not None else 0
+    ) for line in row.lines}
+
+
+def _warehouse_return_url():
+    from urllib.parse import urlsplit
+    fallback = url_for('delivery_requests.list_requests')
+    value = str(request.args.get('return_to') or '').strip()
+    try:
+        parsed = urlsplit(value)
+        if not parsed.scheme and not parsed.netloc and parsed.path == fallback and not any(c in value for c in ('\\','\r','\n')):
+            return parsed.path + ('?' + parsed.query if parsed.query else '')
+    except ValueError:
+        pass
+    return fallback
 
 
 @bp.get("/<int:request_id>")
@@ -515,42 +636,63 @@ def request_details(request_id: int):
         abort(404)
     return render_template(
         "delivery_requests/details.html", delivery_request=row, offer_by_line=_offer_line_map(row),
+        remaining_by_line=_remaining_for_request(row),
+        comparison_groups=proposal_comparison(row.lines, _offer_line_map(row), current_suggestions(row.offer)),
+        return_to=_warehouse_return_url(),
         delivery_request_permissions=module_permissions(current_user, "warehouse_delivery_requests"),
+        revisions=__import__("app.modules.delivery_requests.revisions",fromlist=["revision_history"]).revision_history(row.offer),
     )
 
 
 @bp.get("/<int:request_id>/prepare-stock-response")
 @login_required
 def prepare_offer(request_id: int):
+    """Stable list/task/deep-link entry point: always review the request first."""
+    _warehouse_edit_required()
+    return redirect(url_for("delivery_requests.request_details", request_id=request_id))
+
+
+@bp.get("/<int:request_id>/stock-response")
+@login_required
+def edit_stock_response(request_id: int):
     _warehouse_edit_required()
     _expire_due_offers(request_id=request_id)
     row = db.session.execute(delivery_request_by_id_statement(request_id)).scalar_one_or_none()
     if row is None:
         abort(404)
-    if row.status not in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE} or row.offer is not None:
+    if row.status not in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_REVISION} or (row.offer is not None and row.status != DELIVERY_REQUEST_REVISION):
         flash("This Delivery Request is no longer pending Warehouse review.", "warning")
         return redirect(url_for("delivery_requests.request_details", request_id=request_id))
-    operations_entries = [line.operations_entry for line in row.lines if line.operations_entry is not None]
-    tracking_map = tracking_quantity_snapshots_by_line_ids(int(entry.id) for entry in operations_entries)
-    remaining_by_line = {
-        int(line.id): (
-            int(line.requested_qty)
-            if row.request_type == REQUEST_TYPE_PRIVATE
-            else (int(tracking_map[int(line.operations_entry.id)].remaining_qty)
-                  if line.operations_entry is not None and int(line.operations_entry.id) in tracking_map
-                  else int(line.operations_entry.quantity or 0))
-        )
-        for line in row.lines
-    }
-    item_type_rows = db.session.execute(
-        select(ItemType).where(ItemType.is_active.is_(True)).order_by(ItemType.code.asc(), ItemType.id.asc())
-    ).scalars().all()
-    item_type_options = [{"id": int(item.id), "code": item.code, "name": item.name} for item in item_type_rows]
+    remaining_by_line = _remaining_for_request(row)
+    from app.modules.delivery_requests.revisions import editor_payload
+    try:
+        editor_data = editor_payload(row)
+    except ValueError as exc:
+        current_app.logger.exception("Warehouse revision prefill failed request_id=%s", request_id)
+        flash(str(exc), "error")
+        return redirect(url_for("delivery_requests.request_details", request_id=request_id))
+    # One canonical, grouped lookup for this request's original items. This
+    # read-only snapshot exposes the alternative action before opening batches;
+    # the stock picker and final service still revalidate current availability.
+    from app.modules.inventory.availability import available_by_item_statement
+    item_ids = {line.item_id for line in row.lines}
+    available = {int(stock.item_id): int(stock.available_qty or 0)
+                 for stock in db.session.execute(available_by_item_statement(item_ids))} if item_ids else {}
+    original_availability = {str(line.id): str(available.get(line.item_id, 0)) for line in row.lines}
+    # Restore the prior working Replacement Allowed editor without changing
+    # the Original Only stock preparation or its suggestion-only controls.
+    editor_template = (
+        "delivery_requests/group_offer_replacement_allowed.html"
+        if row.request_mode == REQUEST_MODE_REPLACEMENT_ALLOWED and row.request_type != REQUEST_TYPE_PRIVATE
+        else "delivery_requests/group_offer.html"
+    )
     return render_template(
-        "delivery_requests/warehouse_offer.html",
+        editor_template,
         delivery_request=row,
         remaining_by_line=remaining_by_line,
-        item_type_options=item_type_options,
+        original_availability=original_availability,
+        editor_data=editor_data,
+        return_to=_warehouse_return_url(),
     )
 
 
@@ -609,6 +751,38 @@ def lookup_offer_items(request_id: int):
     if request_line is None:
         return jsonify({"ok": False, "error": "Delivery Request Line not found."}), 404
 
+    if request.args.get('suggestion') == '1':
+        if request_row.request_type == REQUEST_TYPE_PRIVATE or request_row.request_mode not in {REQUEST_MODE_ORIGINAL_ONLY, REQUEST_MODE_REPLACEMENT_ALLOWED}:
+            return jsonify({'ok':False,'error':'Replacement suggestions are not permitted for this request.'}),403
+        if request_row.request_mode == REQUEST_MODE_ORIGINAL_ONLY:
+            from app.modules.delivery_requests.suggestion_policy import original_only_suggestion_eligible
+            from app.modules.inventory.availability import available_by_item_statement
+            remaining = _remaining_for_request(request_row)
+            original_available = db.session.execute(
+                available_by_item_statement([int(request_line.item_id)])
+            ).first()
+            stock_qty = int(original_available.available_qty or 0) if original_available else 0
+            if not original_only_suggestion_eligible(
+                request_row.request_mode, request_row.request_type,
+                stock_qty, min(int(request_line.requested_qty), max(0, int(remaining.get(int(request_line.id), 0))))
+            ):
+                return jsonify({'ok':False,'error':'The original Item has enough eligible stock or no outstanding requirement; a suggestion is not available.'}),403
+        if len(q) < 2:
+            return jsonify({'ok':True,'results':[],'page':page,'has_next':False,'has_prev':page>1,'search_required':True})
+        pattern = '%' + q[:160].replace('\\','\\\\').replace('%','\\%').replace('_','\\_') + '%'
+        query = select(Item.id,Item.item_code,Item.nupco_code,Item.item_name).where(
+            Item.is_active.is_(True),Item.id != request_line.item_id,
+            or_(Item.item_name.ilike(pattern,escape='\\'),Item.item_code.ilike(pattern,escape='\\'),Item.nupco_code.ilike(pattern,escape='\\')))
+        rows = db.session.execute(query.order_by(Item.item_code,Item.id).offset((page-1)*10).limit(11)).all()
+        from app.modules.inventory.availability import available_by_item_statement
+        visible = rows[:10]
+        available = {int(stock.item_id): int(stock.available_qty or 0)
+                     for stock in db.session.execute(available_by_item_statement([r.id for r in visible]))} if visible else {}
+        return jsonify({'ok':True,'results':[{'id':str(r.id),'item_id':str(r.id),'item_code':r.item_code,
+            'nupco_code':r.nupco_code,'item_name':r.item_name,'suggestion_only':True,
+            'available_qty':str(available.get(r.id,0))} for r in visible],
+            'page':page,'has_next':len(rows)>10,'has_prev':page>1})
+
     if request_row.request_type != REQUEST_TYPE_PRIVATE and request_row.request_mode != REQUEST_MODE_REPLACEMENT_ALLOWED:
         item = request_line.item
         return jsonify({
@@ -640,11 +814,11 @@ def lookup_offer_items(request_id: int):
         rows = list(db.session.execute(active_item_lookup_statement(q, **kwargs)))
     total = int(rows[0].total_count) if rows else 0
     results = [{
-        "id": int(row.item_id), "item_id": int(row.item_id),
+        "id": str(row.item_id), "item_id": str(row.item_id),
         "item_code": row.item_code, "nupco_code": row.nupco_code, "item_name": row.item_name,
-        "item_type": row.item_type, "item_type_id": int(row.item_type_id),
-        "supplier_id": int(row.supplier_id), "supplier_name": row.supplier_name,
-        "supplier_email": row.supplier_email or "", "available_qty": int(row.available_qty),
+        "item_type": row.item_type, "item_type_id": str(row.item_type_id),
+        "supplier_id": str(row.supplier_id), "supplier_name": row.supplier_name,
+        "supplier_email": row.supplier_email or "", "available_qty": str(row.available_qty),
         "batch_count": int(row.batch_count),
     } for row in rows]
     per_page = 10
@@ -671,34 +845,43 @@ def lookup_offer_stock(request_id: int):
     if request_line is None:
         return jsonify({"ok": False, "error": "Delivery Request Line not found."}), 404
     if request_row.request_type != REQUEST_TYPE_PRIVATE and request_row.request_mode == REQUEST_MODE_ORIGINAL_ONLY and int(item_id) != int(request_line.item_id):
-        return jsonify({"ok": False, "error": "This request permits the original ordered Item only."}), 400
+        if request.args.get('original_only_proposal') != '1' or request_row.request_type != REQUEST_TYPE_PO_DELIVERY:
+            return jsonify({"ok": False, "error": "Original Only requires an explicit alternative stock proposal."}), 403
+        from .suggestion_policy import original_only_suggestion_eligible
+        from app.modules.inventory.availability import available_by_item_statement
+        stock = db.session.execute(available_by_item_statement([int(request_line.item_id)])).first()
+        eligible = int(stock.available_qty or 0) if stock else 0
+        effective = min(int(request_line.requested_qty), max(0,int(_remaining_for_request(request_row).get(int(request_line.id),0))))
+        if not original_only_suggestion_eligible(request_row.request_mode,request_row.request_type,eligible,effective):
+            return jsonify({"ok":False,"error":"A stock-backed alternative is available only when the original Item has a current shortage."}),403
     actual_item = db.session.get(Item, int(item_id))
     if actual_item is None or not actual_item.is_active:
         return jsonify({"ok": False, "error": "Select an active Item."}), 400
     batches = db.session.execute(
         active_batches_for_item_statement(int(item_id), today=business_today())
     ).all()
-    inventory_ids = [int(row.inventory_id) for row in batches]
+    inventory_ids = [str(row.inventory_id) for row in batches]
     locations = db.session.execute(
         active_locations_for_inventory_ids_statement(inventory_ids, today=business_today())
     ).all() if inventory_ids else []
     results = [{
-        "allocation_id": int(row.allocation_id), "inventory_id": int(row.inventory_id),
-        "inventory_ref": row.inventory_ref, "item_id": int(row.item_id), "item_code": row.item_code,
+        "allocation_id": str(row.allocation_id), "inventory_id": str(row.inventory_id),
+        "inventory_ref": row.inventory_ref, "item_id": str(row.item_id), "item_code": row.item_code,
         "item_name": row.item_name, "batch": row.batch,
         "mfg_date": row.mfg_date.isoformat() if row.mfg_date else None,
         "expiry": row.exp_date.isoformat() if row.exp_date else None,
-        "location_id": int(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location,
+        "location_id": str(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location,
         "rack": row.rack, "level": row.level, "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None), aisle_name=getattr(row, "aisle_name", None)),
-        "available_qty": int(row.available_qty or 0),
+        "available_qty": str(row.available_qty or 0),
     } for row in locations]
-    return jsonify({"ok": True, "item": {"id": int(actual_item.id), "item_code": actual_item.item_code, "item_name": actual_item.item_name}, "results": results})
+    return jsonify({"ok": True, "item": {"id": str(actual_item.id), "item_code": actual_item.item_code, "item_name": actual_item.item_name}, "results": results})
 
 
 @bp.post("/<int:request_id>/offer")
 @login_required
 def send_offer(request_id: int):
     _warehouse_edit_required()
+    committing = False
     try:
         offer = create_warehouse_offer(request_id=request_id, payload=request.get_json(silent=True) or {}, actor_id=int(current_user.id))
         auto_approved = offer.is_auto_approved
@@ -727,40 +910,50 @@ def send_offer(request_id: int):
                 permission_key="operations_delivery_request",
                 message=f"Warehouse marked one or more lines of {request_row.request_ref} as Unable to Supply.",
                 source_type="DELIVERY_REQUEST", source_id=request_row.id, target_action="DELIVERY_REQUESTER_REVIEW",
-                event_key=f"delivery-request-unable:{offer.id}", reference=request_row.request_ref,
+                event_key=f"delivery-request-unable:{offer.id}:{offer.version}", reference=request_row.request_ref,
             )
         else:
             response_message = f"Warehouse has responded to {request_row.request_ref}."
             emit_event(
-                event_code="DELIVERY_REQUEST_RESPONSE", user_ids=(request_row.requested_by_user_id,),
+                event_code="DELIVERY_REQUEST_REVISED" if offer.version > 1 else "DELIVERY_REQUEST_RESPONSE", user_ids=(request_row.requested_by_user_id,),
                 permission_key="operations_delivery_request", message=response_message, source_type="DELIVERY_REQUEST",
                 source_id=request_row.id, target_action="DELIVERY_REQUESTER_REVIEW",
-                event_key=f"delivery-request-response:{offer.id}", reference=request_row.request_ref,
+                event_key=f"delivery-request-response:{offer.id}:{offer.version}", reference=request_row.request_ref,
             )
             emit_event(
                 event_code="DELIVERY_REQUEST_AWAITING_APPROVAL", user_ids=(request_row.requested_by_user_id,),
                 permission_key="operations_delivery_request",
                 message=f"Warehouse proposal for {request_row.request_ref} is waiting for your response.",
                 source_type="DELIVERY_REQUEST", source_id=request_row.id, target_action="DELIVERY_REQUESTER_REVIEW",
-                event_key=f"delivery-request-awaiting-approval:{offer.id}", reference=request_row.request_ref,
+                event_key=f"delivery-request-awaiting-approval:{offer.id}:{offer.version}", reference=request_row.request_ref,
             )
-        db.session.commit()
         message = (
             f"Warehouse response {offer.offer_ref} matched every requested Item and Qty exactly and was auto-approved"
-            + (f" as Booking {booking_ref}." if booking_ref else ". Booked Qty was created automatically.")
+            + (f" as Booking {booking_ref}." if booking_ref else ". A Delivery Schedule booking was created automatically.")
             if auto_approved else f"Warehouse response {offer.offer_ref} sent to the requester."
         )
-        return jsonify({
+        response = {
             "ok": True, "message": message, "offer_ref": offer.offer_ref,
-            "auto_approved": bool(auto_approved), "booking_ref": booking_ref,
-        })
+            "version": offer.version, "auto_approved": bool(auto_approved), "booking_ref": booking_ref,
+            "warnings": communication_warnings(),
+        }
+        committing = True
+        db.session.commit()
+        return jsonify(response)
     except DeliveryRequestOfferError as exc:
         db.session.rollback()
-        return jsonify({"ok": False, "error": str(exc)}), 400
+        conflict = any(text in str(exc) for text in ("another session", "already has Warehouse response", "Only a Delivery Request pending"))
+        return jsonify({"ok": False, "error": str(exc)}), 409 if conflict else 400
+    except IntegrityError:
+        db.session.rollback()
+        current_app.logger.exception("Warehouse response integrity failure request_id=%s", request_id)
+        return jsonify({"ok": False, "error": "A database constraint rejected this response. The previous reply remains unchanged. Your edits are still on this page; check the server log for this request."}), 409
     except Exception:
         db.session.rollback()
         current_app.logger.exception("Warehouse Delivery Request response failed request_id=%s", request_id)
-        return jsonify({"ok": False, "error": "Unable to send the stock proposal. Nothing was saved."}), 500
+        message = ("The save could not be confirmed. Open the request summary in another tab before retrying; your edits remain on this page."
+                   if committing else "Unable to save the stock response. The previous reply is unchanged and your edits remain on this page. Check the server log for this request.")
+        return jsonify({"ok": False, "error": message}), 500
 
 
 @bp.post("/operations/status/<int:request_id>/cancel")
@@ -798,6 +991,8 @@ def respond_offer(request_id: int):
     if not module_permissions(current_user, "operations_delivery_request").edit:
         abort(403)
     payload = request.get_json(silent=True) or request.form.to_dict()
+    if not isinstance(payload,dict) or payload.get('version') is None:
+        return jsonify(ok=False,error='Reload the current Warehouse reply before responding.'),400
     try:
         # If the deadline has passed, expiry wins and is committed before a late
         # requester response can be attempted. This preserves the released stock.
@@ -807,10 +1002,10 @@ def respond_offer(request_id: int):
             return jsonify({"ok": False, "error": "The 3-day response window expired. The temporary stock hold was released."}), 409
         offer = respond_to_warehouse_offer(
             request_id=request_id, actor_user=current_user, action=payload.get("action"),
-            rejection_reason=payload.get("rejection_reason"),
+            rejection_reason=payload.get("rejection_reason"), expected_version=payload.get("version"),
         )
-        decision_event = "DELIVERY_REQUEST_ACCEPTED" if offer.status == OFFER_STATUS_ACCEPTED else "DELIVERY_REQUEST_REJECTED"
-        decision_word = "accepted" if offer.status == OFFER_STATUS_ACCEPTED else "rejected"
+        decision_event = "DELIVERY_REQUEST_ACCEPTED" if offer.status in {OFFER_STATUS_ACCEPTED, "CONVERTED_TO_BOOKING"} else "DELIVERY_REQUEST_REJECTED"
+        decision_word = "accepted" if offer.status in {OFFER_STATUS_ACCEPTED, "CONVERTED_TO_BOOKING"} else "rejected"
         warehouse_recipients = tuple(sorted({
             int(value) for value in (offer.created_by_user_id, offer.responded_by_user_id)
             if value is not None and int(value) != int(current_user.id)
@@ -911,3 +1106,24 @@ def respond_offer(request_id: int):
         db.session.rollback()
         current_app.logger.exception("Requester response failed request_id=%s", request_id)
         return jsonify({"ok": False, "error": "Unable to save the response. Nothing was changed."}), 500
+
+
+@bp.post('/operations/status/<int:request_id>/request-changes')
+@login_required
+def request_changes(request_id):
+    if not module_permissions(current_user,'operations_delivery_request').edit:abort(403)
+    data=request.get_json(silent=True) or {}
+    try:
+        offer=request_warehouse_changes(request_id=request_id,actor_user=current_user,remarks=data.get('remarks'),expected_version=data.get('version'))
+        values=dict(event_code='DELIVERY_REQUEST_CHANGES',message=f'{offer.delivery_request.request_ref}: {offer.change_request_remarks}',
+            source_type='DELIVERY_REQUEST',source_id=request_id,target_action='DELIVERY_WAREHOUSE_REVISION',
+            event_key=f'delivery-changes:{offer.id}:{offer.version}',reference=offer.delivery_request.request_ref)
+        if offer.created_by_user_id:
+            emit_event(user_ids=(offer.created_by_user_id,),permission_key='warehouse_delivery_requests',capability='edit',**values)
+        else:
+            emit_permission_event(permission_key='warehouse_delivery_requests',capability='edit',**values)
+        response = dict(ok=True,version=offer.version,warnings=communication_warnings(),message='Returned to Warehouse for revision. Previous selections are retained; stock is revalidated on resubmission.')
+        db.session.commit()
+        return jsonify(response)
+    except DeliveryRequestOfferError as exc:
+        db.session.rollback();return jsonify(ok=False,error=str(exc)),409 if 'another session' in str(exc) else 400

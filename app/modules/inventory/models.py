@@ -89,7 +89,7 @@ class InboundReceiptLine(db.Model):
 class InboundReceiptBatch(db.Model):
     __tablename__ = "inbound_receipt_batches"
     __table_args__ = (
-        UniqueConstraint("warehouse_receipt_id", "batch", "mfg_date", "exp_date", name="uq_inbound_receipt_batches_wr_lot_identity"),
+        UniqueConstraint("warehouse_receipt_id", name="uq_inbound_receipt_batches_warehouse_receipt"),
         UniqueConstraint("inventory_receipt_id", name="uq_inbound_receipt_batches_inventory_receipt"),
         CheckConstraint("quantity > 0", name="ck_inbound_receipt_batches_qty_positive"),
         CheckConstraint("exp_date > mfg_date", name="ck_inbound_receipt_batches_dates"),

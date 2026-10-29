@@ -193,6 +193,8 @@ def _load_and_lock_sources(parsed: list[tuple[int, int]], *, transfer_date: date
     for source_id in source_ids:
         source = sources[source_id]
         receipt = source.receipt
+        from app.modules.inventory.eligibility import ensure_receipt_eligible
+        ensure_receipt_eligible(receipt, source.location, allow_expired=allow_expired, today=validity_date, error_type=TransferOutValidationError)
         if receipt.stock_removal is not None:
             raise TransferOutValidationError(f"Selected Inventory {receipt.inventory_ref} is no longer active stock.")
         if not receipt.item.is_active:

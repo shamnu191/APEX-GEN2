@@ -4,13 +4,13 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from flask import current_app
-from sqlalchemy import asc, desc, distinct, false, func, or_, select
+from sqlalchemy import asc, case, desc, distinct, false, func, or_, select
 from sqlalchemy.orm import joinedload, with_expression
 
 from app.extensions import db
 from app.modules.items.models import Item
 from app.modules.po_types.models import POType
-from app.modules.operations.models import OperationsOrder, OperationsOrderLine
+from app.modules.operations.models import OperationsOrder, OperationsOrderLine, OperationsBooking
 from app.modules.operations.tracking_quantities import (
     active_booked_qty_subquery,
     active_on_hold_qty_subquery,
@@ -50,7 +50,14 @@ def tracking_remaining_qty_expression():
 def tracking_total_price_remaining_expression():
     return func.coalesce(OperationsOrderLine.price_w_vat, 0) * tracking_remaining_qty_expression()
 
+def total_financial_value_expression():
+    """Signed Sales Orders value, not an invoice/payment metric."""
+    return case((OperationsOrderLine.line_type == "PENALTY", OperationsOrderLine.adjustment_value),
+                else_=OperationsOrderLine.price_w_vat * OperationsOrderLine.quantity)
+
 SEARCH_FIELDS = (
+    OperationsOrderLine.line_type,
+    OperationsOrderLine.adjustment_description,
     OperationsOrder.external_po_number,
     OperationsOrderLine.line_number,
     POType.name,
@@ -91,6 +98,7 @@ SORT_COLUMNS = {
     "schedule_date": OperationsOrderLine.schedule_date,
     "price_wo_vat": OperationsOrderLine.price_wo_vat,
     "vat_rate": OperationsOrderLine.vat_rate,
+    "line_type": OperationsOrderLine.line_type,
     "price_w_vat": OperationsOrderLine.price_w_vat,
     "quantity": OperationsOrderLine.quantity,
     "invoiced_qty": tracking_invoiced_qty_expression(),
@@ -98,7 +106,7 @@ SORT_COLUMNS = {
     "booked": tracking_booked_qty_expression(),
     "delivered": OperationsOrderLine.delivered,
     "remaining": tracking_remaining_qty_expression(),
-    "total_price": OperationsOrderLine.price_w_vat * OperationsOrderLine.quantity,
+    "total_price": total_financial_value_expression(),
     "total_price_on_hold": OperationsOrderLine.price_w_vat * tracking_on_hold_qty_expression(),
     "total_price_booked": OperationsOrderLine.price_w_vat * tracking_booked_qty_expression(),
     "total_price_delivered": OperationsOrderLine.price_w_vat * OperationsOrderLine.delivered,
@@ -114,6 +122,7 @@ SORT_COLUMNS = {
 }
 
 FILTER_COLUMNS = {
+    "line_type": OperationsOrderLine.line_type,
     "item_type": func.coalesce(Item.item_type, OperationsOrderLine.item_type),
     "area": OperationsOrderLine.area,
     "type": OperationsOrderLine.type,
@@ -142,6 +151,7 @@ def _column_filter_defs():
         "schedule_date": (OperationsOrderLine.schedule_date, "date", "exact"),
         "price_wo_vat": (OperationsOrderLine.price_wo_vat, "decimal", "exact"),
         "vat_rate": (OperationsOrderLine.vat_rate, "int", "exact"),
+        "line_type": (OperationsOrderLine.line_type, "text", "exact"),
         "price_w_vat": (OperationsOrderLine.price_w_vat, "decimal", "exact"),
         "quantity": (OperationsOrderLine.quantity, "int", "exact"),
         "invoiced_qty": (tracking_invoiced_qty_expression(), "int", "exact"),
@@ -149,7 +159,7 @@ def _column_filter_defs():
         "booked": (tracking_booked_qty_expression(), "int", "exact"),
         "delivered": (OperationsOrderLine.delivered, "int", "exact"),
         "remaining": (tracking_remaining_qty_expression(), "int", "exact"),
-        "total_price": (OperationsOrderLine.price_w_vat * OperationsOrderLine.quantity, "decimal", "exact"),
+        "total_price": (total_financial_value_expression(), "decimal", "exact"),
         "total_price_on_hold": (OperationsOrderLine.price_w_vat * tracking_on_hold_qty_expression(), "decimal", "exact"),
         "total_price_booked": (OperationsOrderLine.price_w_vat * tracking_booked_qty_expression(), "decimal", "exact"),
         "total_price_delivered": (OperationsOrderLine.price_w_vat * OperationsOrderLine.delivered, "decimal", "exact"),
@@ -234,8 +244,8 @@ def _apply_filters(stmt, args):
         stmt = stmt.where(OperationsOrderLine.po_type_id.is_(None))
     elif type_filter:
         stmt = stmt.where(OperationsOrderLine.po_type_id == int(type_filter)) if type_filter.isascii() and type_filter.isdigit() and len(type_filter) <= 19 and 0 < int(type_filter) <= 9223372036854775807 else stmt.where(false())
-    schedule_from = _parsed_date(args, "schedule_from")
-    schedule_to = _parsed_date(args, "schedule_to")
+    from .date_ranges import date_window
+    schedule_from,schedule_to=date_window(args,"schedule","Schedule Date")
     update_from = _parsed_date(args, "update_from")
     update_to = _parsed_date(args, "update_to")
     update_expr = system_update_date_expr()
@@ -247,10 +257,20 @@ def _apply_filters(stmt, args):
         stmt = stmt.where(update_expr >= update_from)
     if update_to:
         stmt = stmt.where(update_expr <= update_to)
+    from .date_ranges import date_window
+    delivery_from,delivery_to=date_window(args,"delivery","Delivery Date")
+    if delivery_from or delivery_to:
+        deliveries=select(1).where(OperationsBooking.operations_entry_id==OperationsOrderLine.id,OperationsBooking.status!="CANCELLED")
+        if delivery_from:deliveries=deliveries.where(OperationsBooking.delivery_date>=delivery_from)
+        if delivery_to:deliveries=deliveries.where(OperationsBooking.delivery_date<=delivery_to)
+        stmt=stmt.where(deliveries.correlate(OperationsOrderLine).exists())
     return _apply_column_filters(stmt, args)
 
 
 def operations_line_statement(args, *, user=None):
+    # Normal pages fetch canonical inventory once for the visible item IDs.
+    # Only status-filter/sort requests require a grouped SQL join before paging.
+    stock_needed=bool(args.get("cf_stock_availability_qty") or args.get("sort")=="stock_availability_qty")
     stmt = (
         select(OperationsOrderLine)
         .join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
@@ -271,10 +291,14 @@ def operations_line_statement(args, *, user=None):
         )
     )
     stmt = _apply_filters(stmt, args)
+    stock_qty=None
+    if stock_needed:
+        stmt,stock_qty=_join_authorized_stock(stmt,args,user,"shared_stock")
+        stmt=_stock_filter(stmt,args,stock_qty)
     if user is not None:
         stmt = apply_operations_scope(stmt, user)
     sort_key = str(args.get("sort", "") or "").strip()
-    sort_col = SORT_COLUMNS.get(sort_key)
+    sort_col = _stock_status_expression(stock_qty) if sort_key == "stock_availability_qty" else SORT_COLUMNS.get(sort_key)
     direction = str(args.get("dir", "desc") or "desc").lower()
     if sort_col is not None:
         stmt = stmt.order_by(asc(sort_col) if direction == "asc" else desc(sort_col), OperationsOrderLine.id.desc())
@@ -287,6 +311,34 @@ def operations_line_statement(args, *, user=None):
 
 def operations_export_statement(args, *, user=None):
     return operations_line_statement(args, user=user)
+
+
+def _stock_status_expression(stock_qty):
+    # Stock status concerns the effective ordered quantity, not fulfillment.
+    ordered = func.coalesce(OperationsOrderLine.quantity, 0)
+    return case((ordered <= 0, "NONE"), (stock_qty >= ordered, "FULL"),
+                (stock_qty * 4 >= ordered, "PARTIAL"), else_="NONE")
+
+def _join_authorized_stock(stmt,args,user,name):
+    from app.modules.inventory.availability import available_by_item_statement
+    # Scope the aggregate to authorized filtered Item IDs, not the entire master.
+    ids=select(OperationsOrderLine.item_id).join(OperationsOrder,OperationsOrder.id==OperationsOrderLine.operations_order_id).outerjoin(Item,Item.id==OperationsOrderLine.item_id).outerjoin(POType,POType.id==OperationsOrderLine.po_type_id).outerjoin(_ACTIVE_INVOICE_TOTALS,_ACTIVE_INVOICE_TOTALS.c.operations_order_line_id==OperationsOrderLine.id).outerjoin(_ACTIVE_BOOKING_TOTALS,_ACTIVE_BOOKING_TOTALS.c.operations_order_line_id==OperationsOrderLine.id).outerjoin(_ACTIVE_HOLD_TOTALS,_ACTIVE_HOLD_TOTALS.c.operations_order_line_id==OperationsOrderLine.id)
+    ids=_apply_filters(ids,args)
+    if user is not None:ids=apply_operations_scope(ids,user)
+    stock=available_by_item_statement(item_id_query=ids.distinct()).subquery(name)
+    return stmt.outerjoin(stock,stock.c.item_id==OperationsOrderLine.item_id),func.coalesce(stock.c.available_qty,0)
+
+def _stock_filter(stmt,args,stock_qty):
+    raw=str(args.get("cf_stock_availability_qty") or "").strip()
+    aliases={"Available":"FULL", "Partially Available":"PARTIAL", "—":"NONE",
+             # Old bookmarks remain usable, but no fulfillment label is emitted.
+             "Insufficient Stock":"NONE", "Not Available":"NONE",
+             "Fulfilled / No Open Requirement":"NONE", "INSUFFICIENT":"NONE", "FULFILLED":"NONE"}
+    if raw:
+        value=aliases.get(raw,raw.upper())
+        if value not in {"FULL","PARTIAL","NONE"}:return stmt.where(false())
+        stmt=stmt.where(_stock_status_expression(stock_qty)==value)
+    return stmt
 
 
 def operations_summary(args, *, user=None) -> dict:
@@ -308,6 +360,9 @@ def operations_summary(args, *, user=None) -> dict:
         .outerjoin(_ACTIVE_BOOKING_TOTALS, _ACTIVE_BOOKING_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(_ACTIVE_HOLD_TOTALS, _ACTIVE_HOLD_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
     )
+    if args.get('cf_stock_availability_qty'):
+        base,stock_qty=_join_authorized_stock(base,args,user,"summary_stock")
+        base=_stock_filter(base,args,stock_qty)
     base = _apply_filters(base, args)
     if user is not None:
         base = apply_operations_scope(base, user)

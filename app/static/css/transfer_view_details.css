@@ -1,0 +1,21 @@
+/* Only the existing Transfer Out detail modal. */
+#transferOutViewModal .transfer-view-item-card{padding:12px 14px;border-color:var(--apex-border);border-radius:9px}
+#transferOutViewModal .transfer-view-batch-head{align-items:center;gap:12px;margin:0;flex-wrap:wrap}
+#transferOutViewModal .transfer-view-item-name{display:flex;gap:10px;align-items:center;flex:1;min-width:190px}
+#transferOutViewModal .transfer-item-icon{color:var(--apex-primary);background:var(--apex-table-header);border-radius:8px;font-size:26px;padding:6px 10px}
+#transferOutViewModal .transfer-view-item-name strong{display:block;font-size:14px}
+#transferOutViewModal .transfer-view-item-name small{display:block;font-size:12px;margin-top:3px}
+#transferOutViewModal .transfer-view-batch-qty{display:grid;grid-template-columns:repeat(3,minmax(78px,1fr));gap:7px}
+#transferOutViewModal .transfer-view-batch-qty>div{padding:7px 9px;background:var(--apex-table-header);border:0;border-radius:7px}
+#transferOutViewModal .transfer-view-batch-qty span{font-size:11px}
+#transferOutViewModal .transfer-view-batch-qty strong{font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
+#transferOutViewModal .transfer-item-details[hidden]{display:none!important}
+#transferOutViewModal .transfer-item-batch-detail{border:1px solid var(--apex-border);border-radius:7px;margin-top:12px;padding:10px;background:var(--apex-table-header)}
+#transferOutViewModal .transfer-view-batch-meta{margin:0;font-size:12px}
+#transferOutViewModal .transfer-view-batch-meta strong{font-size:12px}
+#transferOutViewModal .transfer-view-trace{padding:8px 0;margin:0;border-top:0;font-size:12px}
+#transferOutViewModal .transfer-view-sources{padding-top:8px}
+#transferOutViewModal .transfer-view-source-row{padding:7px 0;font-size:12px}
+#transferOutViewModal #troViewOperationsPo{white-space:pre-line}
+@media(max-width:600px){#transferOutViewModal .transfer-view-batch-meta{grid-template-columns:repeat(2,minmax(0,1fr))}#transferOutViewModal .transfer-view-batch-qty{flex:1}#transferOutViewModal .transfer-view-source-row{flex-wrap:wrap;gap:6px}}
+#transferOutViewModal .transfer-view-source-values{display:flex;align-items:center;gap:12px;flex-wrap:wrap}

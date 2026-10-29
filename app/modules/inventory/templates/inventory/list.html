@@ -18,13 +18,13 @@
       {% if direct_stock_entry_permissions.view %}<a class="btn btn-primary" href="{{ url_for('inventory.add_receipt') }}">＋ Direct Stock Entry</a>{% endif %}
       {% if inventory_permissions.edit %}<a class="btn btn-secondary" href="{{ url_for('inventory.upload_inventory') }}">⇧ Upload Excel</a>{% endif %}
       <a data-excel-download class="btn btn-ghost" href="{{ url_for('inventory.download_template') }}">↓ Template</a>
-      <a class="btn btn-ghost" href="{{ url_for('inventory.item_analysis') }}">Item Analysis</a>
+      
       <a class="btn btn-ghost" href="{{ url_for('inventory.movement_history') }}">Inventory Movement</a>
       <a class="btn btn-ghost" data-excel-export-choice href="{{ url_for('inventory.export_inventory', q=q, sfda_status=sfda_status, flag_status=flag_status, warehouse_id=warehouse_id) }}">Export Excel</a>
     </div>
   </div>
 
-  <form class="items-searchbar inventory-search-toolbar" method="get">
+  <form class="items-searchbar inventory-search-toolbar apex-filterbar" method="get">
     <div class="search-field"><span aria-hidden="true">{{ nav_icon('search') }}</span><input type="search" name="q" value="{{ q }}" aria-label="Search Inventory ID, PO, receipt, item, batch or location" placeholder="Search inventory, PO, receipt, item or batch"></div>
     <select name="warehouse_id" aria-label="Warehouse"><option value="">All Warehouses</option>{% for warehouse in warehouses %}<option value="{{ warehouse.id }}" {% if warehouse_id == warehouse.id %}selected{% endif %}>{{ warehouse.warehouse_code }} — {{ warehouse.warehouse_name }}</option>{% endfor %}</select>
     <select name="sfda_status" aria-label="SFDA Status"><option value="">All SFDA Status</option>{% for value, label in sfda_status_options %}{% if value %}<option value="{{ value }}" {% if sfda_status == value %}selected{% endif %}>{{ label }}</option>{% endif %}{% endfor %}</select>

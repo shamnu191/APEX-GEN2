@@ -194,10 +194,10 @@ def _normalized_permission_payload(payload) -> dict[str, tuple[bool, bool]]:
 
 
 def _sales_permission_defaults(permissions: dict[str, tuple[bool, bool]]) -> dict[str, tuple[bool, bool]]:
-    """Keep Request-for-Delivery/status access available for Sales Order Tracking users.
+    """Keep Request-for-Delivery/status access available for Sales Sales Orders users.
 
-    This does not grant Order Tracking itself. It only couples the newer
-    Operations Delivery Request capability to an already-selected Order Tracking
+    This does not grant Sales Orders itself. It only couples the newer
+    Operations Delivery Request capability to an already-selected Sales Orders
     View permission for Sales accounts.
     """
     normalized = dict(permissions)

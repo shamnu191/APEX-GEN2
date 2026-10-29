@@ -18,6 +18,8 @@
   const saveButtons = [...document.querySelectorAll('[data-ops-multi-save]')];
   const backLinks = [...document.querySelectorAll('[data-ops-entry-back]')];
 
+  const submissionToken = typeof crypto.randomUUID === 'function' ? crypto.randomUUID()
+    : Array.from(crypto.getRandomValues(new Uint8Array(20)),n=>n.toString(16).padStart(2,'0')).join('');
   let poAccepted = false;
   let existingPo = false;
   let rowSerial = 0;
@@ -54,7 +56,7 @@
   const rows = () => [...lineBody.querySelectorAll('[data-ops-multi-line]')];
   const existingRows = () => rows().filter((row) => row.dataset.existing === '1');
   const newRows = () => rows().filter((row) => row.dataset.existing !== '1');
-  const syncSave = () => saveButtons.forEach((button) => { button.disabled = !poAccepted || rows().length === 0; });
+  const syncSave = () => saveButtons.forEach((button) => { button.disabled = saving || !poAccepted || rows().length === 0; button.textContent=salesRestricted && (!cfg.canEditExisting || newRows().length) ? 'Submit for Approval' : 'Save Entry'; });
   const syncEmpty = () => { if (emptyState) emptyState.hidden = rows().length > 0; syncSave(); };
 
   const setStep = (step, {focus = true} = {}) => {
@@ -66,12 +68,13 @@
   };
 
   const decimalWithVat = (raw, vat) => {
-    const text = String(raw || '').trim();
-    if (!/^\d+(?:\.\d{0,3})?$/.test(text) || !['0','15'].includes(String(vat))) return '';
-    const [whole, fraction=''] = text.split('.');
+    const text = String(raw ?? '').trim();
+    if (!/^-?\d+(?:\.\d{0,3})?$/.test(text) || !['0','15'].includes(String(vat))) return '';
+    const negative = text.startsWith('-');
+    const [whole, fraction=''] = text.replace(/^-/, '').split('.');
     const mills = BigInt(whole) * 1000n + BigInt((fraction + '000').slice(0,3));
     const result = String(vat) === '15' ? (mills * 115n + 50n) / 100n : mills;
-    return `${result / 1000n}.${String(result % 1000n).padStart(3,'0')}`;
+    return `${negative && result !== 0n ? '-' : ''}${result / 1000n}.${String(result % 1000n).padStart(3,'0')}`;
   };
 
   const ensureOverlay = () => {
@@ -183,15 +186,62 @@
   };
 
   const priceCells = (id, existing, data = {}) => salesRestricted ? '' : `
-      <td><input type="number" data-line-price min="0" step="0.001" inputmode="decimal" placeholder="0.000" value="${esc(data.price_wo_vat || '')}" ${existing ? 'readonly' : ''}></td>
+      <td><input type="number" data-line-price step="0.001" inputmode="decimal" placeholder="0.000" value="${esc(data.price_wo_vat || '')}" ${existing ? 'readonly' : ''}></td>
       <td><div class="ops-entry-vat-stack"><label><input type="radio" name="ops-multi-vat-${id}" value="15" data-line-vat ${Number(data.vat_rate ?? 15) === 15 ? 'checked' : ''} ${existing ? 'disabled' : ''}> 15%</label><label><input type="radio" name="ops-multi-vat-${id}" value="0" data-line-vat ${Number(data.vat_rate) === 0 ? 'checked' : ''} ${existing ? 'disabled' : ''}> 0%</label></div></td>`;
   const priceWithVatCell = (existing, data = {}) => salesRestricted ? '' : `<td><input type="text" data-line-price-vat readonly class="readonly-faded" value="${esc(data.price_w_vat || '')}" placeholder="Calculated"></td>`;
 
-  const addLine = () => {
-    if (salesRestricted) {
-      showError('Sales Team price fields are protected. Add new priced PO Lines from an authorized Staff account.');
-      return;
+  const specialCells = (existing, data={}) => salesRestricted ? '' : `
+      <td><select data-line-type ${existing ? 'disabled' : ''}><option value="NORMAL" ${data.line_type !== 'PENALTY' ? 'selected' : ''}>NORMAL</option><option value="PENALTY" ${data.line_type === 'PENALTY' ? 'selected' : ''}>PENALTY · zero quantity / VAT</option></select>
+      <div data-penalty-fields ${data.line_type === 'PENALTY' ? '' : 'hidden'}><input data-line-penalty-value type="text" inputmode="decimal" placeholder="Negative value, e.g. -500" value="${esc(data.adjustment_value ?? '')}" ${existing ? 'readonly' : ''}>
+      <input data-line-penalty-description maxlength="500" placeholder="Penalty description *" value="${esc(data.adjustment_description ?? '')}" ${existing ? 'readonly' : ''}>
+      ${existing ? '' : '<button type="button" class="btn btn-ghost btn-small" data-penalty-po-level>PO-level: no item</button>'}</div></td>
+      <td><input data-line-opening type="text" inputmode="numeric" placeholder="Optional opening Remaining" value="${esc(data.imported_remaining_qty ?? '')}" ${existing ? 'readonly' : ''}>
+      <small>Blank: no opening. Zero and negative values are valid.</small><textarea data-line-opening-reason maxlength="1000" rows="2" placeholder="Opening reason (required when changed)" ${existing ? 'readonly' : ''}></textarea>
+      <label><input type="checkbox" data-line-opening-ack ${existing ? 'disabled' : ''}>Reviewed existing bookings / holds (Admin correction)</label></td>`;
+  const bindSpecial = (row) => {
+    if (salesRestricted) return;
+    row.querySelector('[data-line-type]').addEventListener('change', () => {
+      const penalty = row.querySelector('[data-line-type]').value === 'PENALTY';
+      row.querySelector('[data-penalty-fields]').hidden = !penalty;
+      if (penalty) {
+        row.querySelector('[data-line-quantity]').value='0';
+        row.querySelector('[data-line-opening]').value='0';
+        row.querySelector('[data-line-price]').value='0';
+        row.querySelectorAll('[data-line-vat]').forEach(x=>x.checked=x.value==='0');
+        row.querySelector('[data-line-price-vat]').value='0.000';
+      }
+      markDirty();
+    });
+    row.querySelector('[data-penalty-po-level]')?.addEventListener('click', () => {
+      row.dataset.itemId=''; row._selectedItem=null;
+      row.querySelector('[data-line-nupco]').value=''; row.querySelector('[data-line-product]').value='';
+      row.querySelector('[data-line-item-meta]').textContent='PO-level penalty: linked to this PO, no product stock.';markDirty();
+    });
+  };
+  const collectSpecial = (row, data, original=null) => {
+    if (salesRestricted) return;
+    const kind=row.querySelector('[data-line-type]').value;
+    if (!original) data.line_type=kind;
+    if (kind==='PENALTY') {
+      const amount=row.querySelector('[data-line-penalty-value]').value.trim();
+      const description=row.querySelector('[data-line-penalty-description]').value.trim();
+      if (!/^-[0-9]+(?:\.[0-9]{1,3})?$/.test(amount) || Number(amount)>=0) throw new Error('Explicit penalties require a negative value using up to 3 decimal places.');
+      if (!description) throw new Error('A penalty description is required.');
+      if (!original || amount!==String(original.adjustment_value ?? '')) data.adjustment_value=amount;
+      if (!original || description!==String(original.adjustment_description ?? '')) data.adjustment_description=description;
     }
+    const input=row.querySelector('[data-line-opening]').value.trim();
+    const old=original?.imported_remaining_qty;
+    if (input!=='' && (!original || old===null || old===undefined || input!==String(old))) {
+      if (!/^-?\d+$/.test(input)) throw new Error('Historical opening Remaining must be a signed whole number.');
+      data.imported_remaining_qty=input;
+      data.opening_reason=row.querySelector('[data-line-opening-reason]').value.trim();
+      if (data.opening_reason.length<5) throw new Error('Provide an opening audit reason of at least five characters.');
+      if (original?.opening_version!=null) data.opening_version=Number(original.opening_version);
+      data.acknowledge_commitments=row.querySelector('[data-line-opening-ack]').checked;
+    }
+  };
+  const addLine = () => {
     const id = ++rowSerial;
     const number = String(nextNewLineNumber).padStart(5, '0');
     nextNewLineNumber += 10;
@@ -201,13 +251,13 @@
     tr.dataset.lineNumber = number;
     tr.dataset.itemId = '';
     tr.innerHTML = `
-      <td class="ops-entry-line-cell"><strong class="mono" data-line-number>${number}</strong><span class="ops-entry-row-badge is-new">New</span><button class="ops-entry-remove-link" type="button" data-line-remove>Remove</button></td>
+      <td class="ops-entry-line-cell"><input class="mono" data-line-number value="${number}" maxlength="80" aria-label="PO Line Number" required><span class="ops-entry-row-badge is-new">New</span><button class="ops-entry-remove-link" type="button" data-line-remove>Remove</button></td>
       <td class="remote-field"><div class="ops-entry-item-search"><input type="search" data-line-nupco autocomplete="off" placeholder="NUPCO"><button class="btn btn-ghost btn-small" type="button" data-item-search-button="nupco">Search</button></div></td>
       <td class="remote-field"><div class="ops-entry-item-search"><input type="search" data-line-product autocomplete="off" placeholder="Product"><button class="btn btn-ghost btn-small" type="button" data-item-search-button="name">Search</button></div><small class="ops-entry-cell-meta" data-line-item-meta>Select one Item Master product.</small></td>
       <td><input type="date" data-line-schedule></td>${priceCells(id, false)}
-      <td><input type="number" data-line-quantity min="1" step="1" inputmode="numeric"></td>${priceWithVatCell(false)}`;
+      <td><input type="number" data-line-quantity min="0" step="1" inputmode="numeric"></td>${specialCells(false)}${priceWithVatCell(false)}`;
     lineBody.append(tr);
-    bindRow(tr);
+    bindRow(tr); bindSpecial(tr);
     tr.querySelector('[data-line-remove]').addEventListener('click', () => { if (overlayRow === tr) closeItemOverlay(); tr.remove(); syncEmpty(); markDirty(); });
     syncEmpty();
     markDirty();
@@ -219,6 +269,9 @@
     row.querySelectorAll('[data-line-nupco],[data-line-product],[data-line-schedule],[data-line-quantity],[data-line-price]').forEach((el) => { el.readOnly = !enabled; });
     row.querySelectorAll('[data-item-search-button]').forEach((el) => { el.disabled = !enabled; });
     row.querySelectorAll('[data-line-vat]').forEach((el) => { el.disabled = !enabled; });
+    row.querySelectorAll('[data-line-penalty-value],[data-line-penalty-description],[data-line-opening-reason]').forEach(el=>el.readOnly=!enabled);
+    const opening=row.querySelector('[data-line-opening]'); if(opening)opening.readOnly=!enabled || (row._original?.opening_version!=null && !cfg.canCorrectOpening);
+    const ack=row.querySelector('[data-line-opening-ack]'); if(ack)ack.disabled=!enabled || !cfg.canCorrectOpening;
     const reason = row.querySelector('[data-line-edit-reason-wrap]');
     if (reason) reason.hidden = !enabled;
     const button = row.querySelector('[data-line-enable-edit]');
@@ -228,6 +281,12 @@
 
   const applyExistingValues = (row, data) => {
     row.dataset.itemId = String(data.item_id || '');
+    if (!salesRestricted) {
+      const opening=row.querySelector('[data-line-opening]'); if(opening)opening.value=data.imported_remaining_qty ?? '';
+      const pv=row.querySelector('[data-line-penalty-value]'); if(pv)pv.value=data.adjustment_value ?? '';
+      const pd=row.querySelector('[data-line-penalty-description]'); if(pd)pd.value=data.adjustment_description ?? '';
+      const reason=row.querySelector('[data-line-opening-reason]'); if(reason)reason.value='';
+    }
     row._selectedItem = {id:data.item_id,nupco_code:data.nupco_code,item_code:data.item_code,item_name:data.product_name,item_type:data.item_type};
     const nupco=row.querySelector('[data-line-nupco]'); if(nupco)nupco.value=data.nupco_code||'';
     const product=row.querySelector('[data-line-product]'); if(product)product.value=data.product_name||'';
@@ -256,10 +315,11 @@
       <td class="remote-field"><div class="ops-entry-item-search"><input type="search" data-line-nupco autocomplete="off" readonly><button class="btn btn-ghost btn-small" type="button" data-item-search-button="nupco" disabled>Search</button></div></td>
       <td class="remote-field"><div class="ops-entry-item-search"><input type="search" data-line-product autocomplete="off" readonly><button class="btn btn-ghost btn-small" type="button" data-item-search-button="name" disabled>Search</button></div><small class="ops-entry-cell-meta" data-line-item-meta></small><small class="ops-entry-cell-meta">Committed: Hold ${Number(data.on_hold||0).toLocaleString()} · Booked ${Number(data.booked||0).toLocaleString()} · Delivered ${Number(data.delivered||0).toLocaleString()}</small></td>
       <td><input type="date" data-line-schedule readonly></td>${priceCells(id, true, data)}
-      <td><input type="number" data-line-quantity min="1" step="1" inputmode="numeric" readonly></td>${priceWithVatCell(true, data)}`;
+      <td><input type="number" data-line-quantity min="0" step="1" inputmode="numeric" readonly></td>${specialCells(true,data)}${priceWithVatCell(true, data)}`;
     lineBody.append(tr);
-    bindRow(tr);
+    bindRow(tr); bindSpecial(tr);
     applyExistingValues(tr, data);
+    tr.querySelector('[data-line-enable-edit]').hidden = salesRestricted && !cfg.canEditExisting;
     tr.querySelector('[data-line-enable-edit]').addEventListener('click', () => { setExistingEditable(tr, tr.dataset.editing !== '1'); markDirty(); });
   };
 
@@ -267,7 +327,7 @@
 
   const fillCommon = (common = {}) => {
     const mapping = {
-      opsMultiArea:'area', opsMultiPOType:'po_type_id', opsMultiHospital:'hospital', opsMultiHospitalInternalPo:'hospital_internal_po', opsMultiTender:'tender',
+      opsMultiPoDate:'po_date', opsMultiArea:'area', opsMultiPOType:'po_type_id', opsMultiHospital:'hospital', opsMultiHospitalInternalPo:'hospital_internal_po', opsMultiTender:'tender',
       opsMultiMohCode:'moh_code', opsMultiHospitalCode:'hospital_code', opsMultiRemarks:'remarks', opsMultiSupervisorUser:'supervisor_user_id', opsMultiSalesmanUser:'salesman_user_id',
     };
     [['opsMultiSupervisorUser','supervisor_user_id','supervisor'],['opsMultiSalesmanUser','salesman_user_id','med_rep']].forEach(([id,key,label])=>{
@@ -322,48 +382,62 @@
     } finally { addPoButton.disabled = false; }
   };
 
+  function wholeQuantity(raw, label) {
+    const text = String(raw ?? '').trim();
+    if (!/^[0-9]+$/.test(text) || BigInt(text) <= 0n || BigInt(text) > 9223372036854775807n) throw new Error(`${label}: enter a positive whole quantity.`);
+    return text;
+  }
   const collectNewLine = (row) => {
     const lineNo = row.dataset.lineNumber;
-    const itemId = Number(row.dataset.itemId || 0);
-    if (!itemId) throw new Error(`Line ${lineNo}: select a Product using NUPCO Code or Product Name.`);
+    const itemId = String(row.dataset.itemId || '');
+    const kind=row.querySelector('[data-line-type]')?.value || 'NORMAL';
+    if (!itemId && kind !== 'PENALTY') throw new Error(`Line ${lineNo}: select a Product using NUPCO Code or Product Name.`);
     const schedule = row.querySelector('[data-line-schedule]').value;
-    if (!schedule) throw new Error(`Line ${lineNo}: Schedule Date is required.`);
+    if (!schedule && kind !== 'PENALTY') throw new Error(`Line ${lineNo}: Schedule Date is required.`);
     const quantityText = row.querySelector('[data-line-quantity]').value.trim();
-    if (!/^\d+$/.test(quantityText) || Number(quantityText) <= 0) throw new Error(`Line ${lineNo}: Quantity must be a positive whole number.`);
-    const data = {item_id:itemId,schedule_date:schedule,quantity:Number(quantityText)};
+    if (!/^\d+$/.test(quantityText) || Number(quantityText) < 0) throw new Error(`Line ${lineNo}: Quantity must be a whole number of zero or greater.`);
+    if (BigInt(quantityText) > 9223372036854775807n) throw new Error(`Line ${lineNo}: Quantity exceeds the supported range.`);
+    if (salesRestricted && BigInt(quantityText) === 0n) throw new Error(`Line ${lineNo}: Quantity must be positive.`);
+    const lineNumber=(row.querySelector('[data-line-number]')?.value || lineNo || '').trim();
+    if (!lineNumber || lineNumber.length > 80) throw new Error('Enter a PO Line Number of at most 80 characters.');
+    const data = {line_number:lineNumber,item_id:itemId || null,schedule_date:schedule || null,quantity:quantityText};
     if (!salesRestricted) {
       const price = row.querySelector('[data-line-price]').value.trim();
-      if (!price || !/^\d+(?:\.\d{1,3})?$/.test(price)) throw new Error(`Line ${lineNo}: Price W/O VAT is required and may use up to 3 decimal places.`);
+      if ((!price && Number(quantityText) > 0) || (price && !/^-?\d+(?:\.\d{1,3})?$/.test(price))) throw new Error(`Line ${lineNo}: Price W/O VAT is required for positive quantities and may use up to 3 decimal places.`);
       const vat = row.querySelector('[data-line-vat]:checked')?.value || '';
       if (!['0','15'].includes(vat)) throw new Error(`Line ${lineNo}: select VAT 15% or 0%.`);
-      data.price_wo_vat = price; data.vat_rate = Number(vat);
+      data.price_wo_vat = price || null; data.vat_rate = Number(vat);
     }
+    collectSpecial(row,data);
     return data;
   };
 
   const collectExistingEdit = (row) => {
     if (row.dataset.editing !== '1') return null;
+    if(salesRestricted && !cfg.canEditExisting) throw new Error('You may request new lines but cannot edit stored Sales Orders.');
     const original = row._original || {};
     const changes = {};
-    const itemId = Number(row.dataset.itemId || 0);
-    if (!itemId) throw new Error(`Line ${row.dataset.lineNumber}: select a valid Product.`);
-    if (itemId !== Number(original.item_id || 0)) changes.item_id = itemId;
+    const itemId = String(row.dataset.itemId || '');
+    if (!itemId && original.line_type !== 'PENALTY') throw new Error(`Line ${row.dataset.lineNumber}: select a valid Product.`);
+    if (itemId !== String(original.item_id || '')) changes.item_id = itemId;
     const schedule = row.querySelector('[data-line-schedule]').value;
     if (schedule !== String(original.schedule_date || '')) changes.schedule_date = schedule || null;
     const quantityText = row.querySelector('[data-line-quantity]').value.trim();
-    if (!/^\d+$/.test(quantityText) || Number(quantityText) <= 0) throw new Error(`Line ${row.dataset.lineNumber}: Quantity must be a positive whole number.`);
-    if (Number(quantityText) !== Number(original.quantity || 0)) changes.quantity = Number(quantityText);
+    if (!/^\d+$/.test(quantityText) || Number(quantityText) < 0) throw new Error(`Line ${row.dataset.lineNumber}: Quantity must be a whole number of zero or greater.`);
+    if (BigInt(quantityText) > 9223372036854775807n) throw new Error('Quantity exceeds the supported whole-number range.');
+    if (BigInt(quantityText) !== BigInt(original.quantity || 0)) changes.quantity = quantityText;
     if (!salesRestricted) {
       const price = row.querySelector('[data-line-price]').value.trim();
-      if (!price || !/^\d+(?:\.\d{1,3})?$/.test(price)) throw new Error(`Line ${row.dataset.lineNumber}: Price W/O VAT is invalid.`);
-      if (String(price) !== String(original.price_wo_vat || '')) changes.price_wo_vat = price;
+      if ((!price && Number(quantityText) > 0) || (price && !/^-?\d+(?:\.\d{1,3})?$/.test(price))) throw new Error(`Line ${row.dataset.lineNumber}: Price W/O VAT is invalid.`);
+      if (String(price) !== String(original.price_wo_vat || '')) changes.price_wo_vat = price || null;
       const vat = Number(row.querySelector('[data-line-vat]:checked')?.value || 15);
       if (vat !== Number(original.vat_rate ?? 15)) changes.vat_rate = vat;
     }
+    collectSpecial(row,changes,original);
     if (!Object.keys(changes).length) return null;
     const reason = row.querySelector('[data-line-edit-reason]')?.value?.trim() || '';
     if (!reason) throw new Error(`Line ${row.dataset.lineNumber}: Edit Reason is required for stored Line changes.`);
-    return {operations_entry_id:Number(row.dataset.operationsEntryId),updated_at:row.dataset.updatedAt,changes,reason};
+    return {operations_entry_id:String(row.dataset.operationsEntryId),updated_at:row.dataset.updatedAt,changes,reason};
   };
 
   const validateProductStep = () => {
@@ -391,7 +465,7 @@
 
   document.querySelector('[data-ops-section-next="2"]')?.addEventListener('click', async () => {
     const ok = poAccepted || await validatePo(); if (!ok) return;
-    if (!existingPo && !rows().length && !salesRestricted) addLine();
+    if (!existingPo && !rows().length) addLine();
     setStep(2);
   });
   document.querySelector('[data-ops-section-back="1"]')?.addEventListener('click', () => setStep(1));
@@ -412,31 +486,32 @@
       existing_lines = existingRows().map(collectExistingEdit).filter(Boolean);
       new_lines = newRows().map(collectNewLine);
     } catch (error) { return showError(error.message); }
-    if (existingPo && !existing_lines.length && !new_lines.length) return showError('No Order Tracking changes were detected. Enable Edit on a stored Line or add a new Line.');
+    if (existingPo && !existing_lines.length && !new_lines.length) return showError('No Sales Orders changes were detected. Enable Edit on a stored Line or add a new Line.');
     if (!existingPo && !new_lines.length) return showError('Add at least one Product line before saving.');
     const payload = {
-      po_number:poInput.value.trim(), area:field('opsMultiArea')||null, po_type_id:field('opsMultiPOType')||null,
+      po_number:poInput.value.trim(), po_date:field('opsMultiPoDate')||null, area:field('opsMultiArea')||null, po_type_id:field('opsMultiPOType')||null,
       hospital:field('opsMultiHospital')||null, hospital_internal_po:field('opsMultiHospitalInternalPo')||null,
       tender:field('opsMultiTender')||null, moh_code:field('opsMultiMohCode')||null, hospital_code:field('opsMultiHospitalCode')||null,
       supervisor_user_id:field('opsMultiSupervisorUser')||null, salesman_user_id:field('opsMultiSalesmanUser')||null,
       remarks:document.getElementById('opsMultiRemarks')?.value?.trim()||null,
-      existing_lines, new_lines,
+      existing_lines, new_lines, submission_token:submissionToken,
     };
+    if(salesRestricted){delete payload.salesman_user_id;delete payload.supervisor_user_id;}
     saving = true;
     saveButtons.forEach((button)=>{button.disabled=true;button.dataset.originalText=button.textContent;button.textContent='Saving…';});
     try {
       const data=await api(cfg.createUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-      dirty=false; sessionStorage.setItem('erpOpsOrderEntrySuccess',data.message||'Operations entry saved successfully.'); location.assign(cfg.backUrl);
+      dirty=false; sessionStorage.setItem('erpOpsOrderEntrySuccess',data.message||'Operations entry saved successfully.'); location.assign(data.redirect_url || cfg.backUrl);
     } catch(error){saving=false;showError(error.message);syncSave();saveButtons.forEach((button)=>{button.textContent=button.dataset.originalText||'Save Entry';});}
   };
 
   saveButtons.forEach((button)=>button.addEventListener('click',save));
-  backLinks.forEach((link)=>link.addEventListener('click',async(event)=>{if(!dirty||saving)return;event.preventDefault();if(await window.erpConfirm({title:'Unsaved Changes',message:'Leaving this page will discard unsaved Order Tracking changes.',confirmText:'Discard & Continue',cancelText:'Stay Here',danger:true}))location.assign(link.href);}));
+  backLinks.forEach((link)=>link.addEventListener('click',async(event)=>{if(!dirty||saving)return;event.preventDefault();if(await window.erpConfirm({title:'Unsaved Changes',message:'Leaving this page will discard unsaved Sales Orders changes.',confirmText:'Discard & Continue',cancelText:'Stay Here',danger:true}))location.assign(link.href);}));
   // Internal ERP navigation uses the professional confirmation modal; no native beforeunload warning.
   document.addEventListener('mousedown',(event)=>{if(itemOverlay&&!itemOverlay.hidden&&!itemOverlay.contains(event.target)&&!overlayAnchor?.contains(event.target))closeItemOverlay();});
   document.addEventListener('keydown',(event)=>{if(event.key==='Escape')closeItemOverlay();});
   window.addEventListener('resize',positionItemOverlay); window.addEventListener('scroll',positionItemOverlay,true);
 
-  if (salesRestricted && addLineButton) addLineButton.hidden = true;
+  if (salesRestricted) saveButtons.forEach(button=>button.textContent='Submit for Approval');
   poAccepted=false; existingPo=false; setStep(1,{focus:false}); syncEmpty();
 })();

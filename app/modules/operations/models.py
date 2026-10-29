@@ -22,6 +22,7 @@ class OperationsOrder(db.Model):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     operations_ref: Mapped[str] = mapped_column(String(32), nullable=False)
     external_po_number: Mapped[str] = mapped_column(String(120), nullable=False)
+    po_date: Mapped[object | None] = mapped_column(Date, nullable=True)
     created_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     updated_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
@@ -36,13 +37,21 @@ class OperationsOrderLine(db.Model):
     __tablename__ = "operations_order_lines"
     __table_args__ = (
         UniqueConstraint("operations_order_id", "line_number", name="uq_operations_order_lines_order_line"),
-        CheckConstraint("price_wo_vat IS NULL OR price_wo_vat >= 0", name="ck_operations_lines_price_wo_nonnegative"),
-        CheckConstraint("price_w_vat IS NULL OR price_w_vat >= 0", name="ck_operations_lines_price_w_nonnegative"),
+        CheckConstraint("price_wo_vat IS NULL OR price_wo_vat BETWEEN -999999999999999.999 AND 999999999999999.999", name="ck_operations_lines_price_wo_finite"),
+        CheckConstraint("price_w_vat IS NULL OR price_w_vat BETWEEN -999999999999999.999 AND 999999999999999.999", name="ck_operations_lines_price_w_finite"),
         CheckConstraint("quantity IS NULL OR quantity >= 0", name="ck_operations_lines_quantity_nonnegative"),
         CheckConstraint("on_hold IS NULL OR on_hold >= 0", name="ck_operations_lines_on_hold_nonnegative"),
         CheckConstraint("booked IS NULL OR booked >= 0", name="ck_operations_lines_booked_nonnegative"),
         CheckConstraint("delivered IS NULL OR delivered >= 0", name="ck_operations_lines_delivered_nonnegative"),
-        CheckConstraint("remaining IS NULL OR remaining >= 0", name="ck_operations_lines_remaining_nonnegative"),
+        CheckConstraint("line_type IN ('NORMAL','PENALTY')", name="ck_operations_lines_line_type"),
+        CheckConstraint("(line_type = 'NORMAL' AND adjustment_value IS NULL AND adjustment_description IS NULL) OR "
+                        "(line_type = 'PENALTY' AND quantity IS NOT NULL AND quantity = 0 "
+                        "AND on_hold IS NOT NULL AND on_hold = 0 AND booked IS NOT NULL AND booked = 0 "
+                        "AND delivered IS NOT NULL AND delivered = 0 AND remaining IS NOT NULL AND remaining = 0 "
+                        "AND vat_rate IS NOT NULL AND vat_rate = 0 AND price_wo_vat IS NOT NULL AND price_wo_vat = 0 "
+                        "AND price_w_vat IS NOT NULL AND price_w_vat = 0 AND adjustment_value IS NOT NULL AND adjustment_value < 0 "
+                        "AND adjustment_description IS NOT NULL AND length(btrim(adjustment_description)) > 0)",
+                        name="ck_operations_lines_penalty"),
         CheckConstraint("vat_rate IS NULL OR vat_rate IN (0, 15)", name="ck_operations_lines_vat_rate"),
         Index("ix_operations_lines_order", "operations_order_id"),
         Index("ix_operations_lines_item_id", "item_id"),
@@ -85,10 +94,14 @@ class OperationsOrderLine(db.Model):
     booked: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     delivered: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     remaining: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    # Read-only query expressions used by Operations Order Tracking. They are
+    line_type: Mapped[str] = mapped_column(String(16), nullable=False, default="NORMAL", server_default="NORMAL")
+    adjustment_value: Mapped[Decimal | None] = mapped_column(Numeric(18, 3), nullable=True)
+    adjustment_description: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Read-only query expressions used by Operations Sales Orders. They are
     # hydrated from canonical ACTIVE Invoice, Booking and On-Hold aggregates and
     # require no schema column/migration. Persisted workflow counters continue to
     # support legacy transaction mechanics but are not the tracking source.
+    stock_availability_qty: Mapped[int | None] = query_expression()
     tracking_invoiced_qty: Mapped[int | None] = query_expression()
     tracking_booked_qty: Mapped[int | None] = query_expression()
     tracking_on_hold_qty: Mapped[int | None] = query_expression()
@@ -127,6 +140,8 @@ class OperationsOrderLine(db.Model):
 
     @property
     def total_price(self) -> Decimal:
+        if self.line_type == "PENALTY":
+            return Decimal(self.adjustment_value or 0).quantize(Decimal("0.001"))
         return self._total(self.price_w_vat, self.quantity)
 
     @property
@@ -143,14 +158,14 @@ class OperationsOrderLine(db.Model):
 
     @property
     def total_price_remaining(self) -> Decimal:
-        # Remaining is a synchronized cache; calculations follow the canonical
-        # quantity formula so stale legacy/imported cache values cannot create a
-        # second source of truth.
-        quantity = max(0, int(self.quantity or 0))
-        on_hold = max(0, int(self.on_hold or 0))
-        booked = max(0, int(self.booked or 0))
-        remaining = max(0, quantity - on_hold - booked)
-        return self._total(self.price_w_vat, remaining)
+        # Query consumers hydrate the shared invoice/opening/commitment aggregate.
+        # Never hide negative historical balances, and never perform a per-row query.
+        remaining = self.tracking_remaining_qty
+        if remaining is None:
+            from app.modules.operations.columns import line_value
+            remaining = line_value(self, "remaining")
+        return self._total(self.price_w_vat, int(remaining))
+
 
 
 class OperationsSalesTransfer(db.Model):
@@ -229,7 +244,8 @@ class OperationsBooking(db.Model):
         UniqueConstraint("transfer_out_id", name="uq_operations_bookings_transfer_out"),
         UniqueConstraint("source_delivery_request_line_id", name="uq_operations_bookings_source_delivery_request_line"),
         CheckConstraint("booked_qty > 0", name="ck_operations_bookings_qty_positive"),
-        CheckConstraint("actual_fulfillment_qty > 0", name="ck_operations_bookings_actual_fulfillment_qty_positive"),
+        CheckConstraint("(fulfillment_owner_booking_id IS NULL AND actual_fulfillment_qty > 0) OR (fulfillment_owner_booking_id IS NOT NULL AND actual_fulfillment_qty = 0 AND fulfillment_mode = 'REPLACEMENT' AND transfer_out_id IS NULL)", name="ck_operations_bookings_actual_fulfillment_qty_positive"),
+        CheckConstraint("fulfillment_owner_booking_id IS NULL OR fulfillment_owner_booking_id <> id", name="ck_operations_booking_owner_not_self"),
         CheckConstraint("status IN ('AWAITING_DELIVERY','DELIVERED','CANCELLED')", name="ck_operations_bookings_status"),
         CheckConstraint("fulfillment_mode IN ('NORMAL','REPLACEMENT')", name="ck_operations_bookings_fulfillment_mode"),
         CheckConstraint(
@@ -262,6 +278,11 @@ class OperationsBooking(db.Model):
     replacement_item_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=True)
     booked_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
     actual_fulfillment_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    replacement_group_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("delivery_replacement_groups.id", ondelete="RESTRICT"), nullable=True, index=True)
+    replacement_group = relationship("DeliveryReplacementGroup", foreign_keys=[replacement_group_id])
+    fulfillment_owner_booking_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("operations_bookings.id", ondelete="RESTRICT"), nullable=True, index=True)
+    fulfillment_owner_booking = relationship("OperationsBooking", remote_side="OperationsBooking.id", foreign_keys=[fulfillment_owner_booking_id], back_populates="fulfillment_members")
+    fulfillment_members = relationship("OperationsBooking", foreign_keys=[fulfillment_owner_booking_id], back_populates="fulfillment_owner_booking", order_by="OperationsBooking.id")
     delivery_date: Mapped[object | None] = mapped_column(Date, nullable=True)
     remarks: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="AWAITING_DELIVERY", server_default="AWAITING_DELIVERY")
@@ -318,7 +339,7 @@ class OperationsBooking(db.Model):
         booked_qty remains the original Operations/PO business quantity. For
         replacement fulfillment these quantities may intentionally differ.
         """
-        return int(self.actual_fulfillment_qty or self.booked_qty or 0)
+        return int(self.actual_fulfillment_qty if self.actual_fulfillment_qty is not None else self.booked_qty or 0)
 
     @property
     def actual_delivery_item_id(self) -> int:
@@ -346,7 +367,7 @@ class OperationsBooking(db.Model):
         """
         if self.status != "DELIVERED":
             return self.status
-        transfer = self.transfer_out
+        transfer = self.transfer_out or (self.fulfillment_owner_booking.transfer_out if self.fulfillment_owner_booking_id and self.fulfillment_owner_booking else None)
         if transfer is None:
             return "DELIVERED"
         returned = int(transfer.returned_quantity or 0)

@@ -16,7 +16,7 @@
     <div><p class="eyebrow">Movement Log</p><h2>Latest Stock Activity</h2><p>What changed, who changed it, when it changed, and why.</p></div>
   </div>
 
-  <form class="items-searchbar stock-activity-search" method="get">
+  <form class="items-searchbar stock-activity-search apex-filterbar" method="get">
     <div class="search-field"><span>⌕</span><input type="search" name="q" value="{{ q }}" placeholder="Search Activity, Inventory, PO, Dispatch, Shipment, Warehouse Receipt, Item, Batch or User"></div>
     <select class="filter-select" name="activity" aria-label="Activity filter">
       <option value="all" {% if activity_filter == 'all' %}selected{% endif %}>All Activity</option>

@@ -1,0 +1,16 @@
+{
+  "source": "APEX_0112_Delivery_Plan_Transfer_View_Local(1).zip",
+  "migration_count": 107,
+  "migration_head": "20261028_0107_response",
+  "source_zip_file_count": 1022,
+  "package_file_count": 632,
+  "python_file_count": 382,
+  "jinja_templates_parsed": 115,
+  "original_migrations_byte_identical": true,
+  "auto_migration_hook": true,
+  "read_only_migration_preflight": true,
+  "database_live_tested": false,
+  "production_migration_safe_without_restore_test": false,
+  "postgresql_psycopg3": true,
+  "optional_spaces": true
+}

@@ -106,7 +106,7 @@ def reconcile_existing_invoice(*, invoice_line_id, matched_qty, actor, reason):
     return {'unchanged': False, 'matched_qty': qty}
 
 
-def correct_opening(*, opening_id, imported_remaining_qty, expected_version, actor, reason):
+def correct_opening(*, opening_id, imported_remaining_qty, expected_version, actor, reason, acknowledge_commitments=False):
     require_admin(actor); reason = require_reason(reason)
     line_id = db.session.execute(select(HistoricalOpening.operations_line_id).where(HistoricalOpening.id == opening_id)).scalar_one_or_none()
     if line_id is None:
@@ -115,7 +115,7 @@ def correct_opening(*, opening_id, imported_remaining_qty, expected_version, act
         .with_for_update().execution_options(populate_existing=True)).scalar_one()
     state = opening_states([line_id], lock=True)[int(line_id)]
     opening = state.opening
-    if int(expected_version) != opening.version:
+    if type(expected_version) is not int or expected_version != opening.version:
         raise OpeningValidationError('Opening was changed by another user. Reload before correcting it.')
     new_hist = historical_quantity(opening.original_po_qty, imported_remaining_qty)
     if new_hist is None:
@@ -128,8 +128,10 @@ def correct_opening(*, opening_id, imported_remaining_qty, expected_version, act
     from app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
     snap = tracking_quantity_snapshots_by_line_ids([line_id])[int(line_id)]
     resulting = snap.invoiced_qty - opening.historical_invoiced_qty + new_hist
-    if int(line.quantity or 0) - resulting - snap.booked_qty - snap.on_hold_qty < 0:
-        raise OpeningValidationError('Correction conflicts with subsequent invoices, bookings or Operations holds.')
+    if (snap.booked_qty or snap.on_hold_qty) and acknowledge_commitments is not True:
+        raise OpeningValidationError(f'Active Booked {snap.booked_qty} / Operations On Hold {snap.on_hold_qty}: acknowledge the projected live Remaining difference before correcting this opening.')
+    # Signed historical over-invoicing is valid. Real matched-invoice dependency
+    # checks above remain enforced; this does not authorize a NEW invoice.
     if new_hist == opening.historical_invoiced_qty:
         return {'unchanged': True, 'version': opening.version}
     version = opening.version + 1
@@ -142,5 +144,8 @@ def correct_opening(*, opening_id, imported_remaining_qty, expected_version, act
     opening.updated_by = actor.id; opening.updated_at = utcnow(); opening.version = version
     add_audit_event(module='operations', action='historical_opening_corrected', entity_type='HistoricalOpening',
         entity_id=opening.id, actor_id=actor.id, summary='Historical opening corrected with dependency validation.',
-        metadata={'version': version, 'historical_qty': new_hist, 'reason': reason})
+        metadata={'version': version, 'historical_qty': new_hist, 'reason': reason,
+            'effective_invoiced_qty':resulting, 'booked_qty':snap.booked_qty,'on_hold_qty':snap.on_hold_qty,
+            'projected_remaining_qty':int(line.quantity or 0)-resulting-snap.booked_qty-snap.on_hold_qty,
+            'acknowledge_commitments':bool(acknowledge_commitments)})
     return {'unchanged': False, 'version': version, 'effective_invoiced_qty': resulting}

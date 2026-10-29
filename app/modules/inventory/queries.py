@@ -366,7 +366,7 @@ def _inventory_summary_operations_qty_by_item_subquery(user, *, kind: str, name:
     """Canonical, permission-scoped Operations commitment, grouped by Item.
 
     Each source is first aggregated by Operations line by the same effective
-    Booking/Hold services used by Item Analysis/Order Tracking. Booked and Hold
+    Booking/Hold services used by Item Analysis/Sales Orders. Booked and Hold
     never share an unaggregated join with Inventory locations or each other.
     """
     from app.modules.operations.models import OperationsOrderLine
@@ -507,7 +507,7 @@ def inventory_summary_item_commitments_statement(item_id: int, user):
     Uses exactly the same grouped, effective Booking/Hold sources as the main
     Inventory Summary statement, with independent item_id joins. No stock
     location/batch joins and no fabricated batch-level commitment values.
-    Run only when the caller has Operations Order Tracking view permission.
+    Run only when the caller has Operations Sales Orders view permission.
     """
     booked = _inventory_summary_operations_qty_by_item_subquery(
         user, kind="booked", name="inventory_summary_detail_booked_by_item"

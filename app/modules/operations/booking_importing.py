@@ -154,14 +154,14 @@ def _read_workbook(file_bytes: bytes):
             header_row, mapping = idx, row_map
             break
     if not header_row or not mapping:
-        raise BookingImportError("Workbook headers do not match the Booked Qty template.")
+        raise BookingImportError("Workbook headers do not match the Delivery Schedule template.")
     return wb, ws, header_row, mapping
 
 
 def booking_template_bytes() -> BytesIO:
     wb = Workbook()
     ws = wb.active
-    ws.title = "Booked Qty"
+    ws.title = "Delivery Schedule"
     ws.append(BOOKING_TEMPLATE_HEADERS)
     for cell in ws[1]:
         cell.font = Font(bold=True)
@@ -356,7 +356,7 @@ def import_booking_rows(rows: list[dict], *, actor_id: int, filename: str) -> di
     add_audit_event(
         module="operations",
         action="operations_booking_excel_import",
-        summary=f"Booked Qty Excel import created {len(bookings)} booking(s).",
+        summary=f"Delivery Schedule Excel import created {len(bookings)} booking(s).",
         entity_type="operations_booking_import",
         metadata={"file_name": filename, "rows_imported": len(bookings)},
         actor_id=actor_id,

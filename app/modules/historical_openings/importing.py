@@ -10,9 +10,10 @@ import json
 from datetime import date, datetime
 from decimal import Decimal
 from io import BytesIO
+from app.modules.operations.entry_rules import validate_entry, money, line_type, blank
 from itertools import islice
 from openpyxl import load_workbook
-from sqlalchemy import select, func, insert, update, tuple_, text
+from sqlalchemy import select, func, insert, update, tuple_, text, values, column, cast
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from app.extensions import db
 from app.core.audit import add_audit_event
@@ -31,13 +32,14 @@ from .models import OpeningImportBatch as Batch, OpeningImportRow as Stage, Hist
 from .rules import (OpeningValidationError, historical_quantity, quantity, project_opening,
                     MAX_IMPORT_ROWS, MAX_IMPORT_BYTES, CHUNK_SIZE, EXISTING_MODES)
 from .services import opening_states, require_admin, require_reason
+from .observability import measured
 
 # Canonical line fields; no historical quantity is copied into workflow counters.
 LINE_FIELDS = frozenset({
     'line_number','item_id','item_code','product_description','item_type','area','type','po_type_id',
     'hospital','schedule_date','price_wo_vat','vat_rate','price_w_vat','quantity','moh_code',
     'hospital_code','hospital_internal_po','tender','remarks','supervisor','med_rep',
-    'supervisor_user_id','salesman_user_id',
+    'supervisor_user_id','salesman_user_id','line_type','adjustment_value','adjustment_description',
 })
 RELATION_FIELDS = ('item_id','po_type_id','supervisor_user_id','salesman_user_id')
 
@@ -64,33 +66,44 @@ def _fingerprint(source):
 
 
 def _error(row, field, value, reason):
-    return {'row': int(row), 'column': str(field), 'value': str(value or '')[:240], 'reason': str(reason)}
+    return {'row': int(row), 'column': str(field), 'value': str(value if value is not None else '')[:240], 'reason': str(reason)}
 
 
 def parse_cells(cells, mapping, excel_row):
-    """Reuse existing identifier, Item, date, VAT and price contracts unchanged."""
+    """Shared exact entry rules; no old new-line Remaining guard is invoked."""
+    def cell_for(key):
+        index = mapping.get(key)
+        return cells[index] if index is not None and index < len(cells) else None
     parsed = {'excel_row': excel_row, '_input_fields': sorted(mapping)}
     errors = []
+    kind_cell = cell_for('line_type')
+    try:
+        if kind_cell is not None and getattr(kind_cell, 'data_type', '') == 'f':
+            raise OpeningValidationError('LINE TYPE must be a literal value.')
+        parsed['line_type'] = line_type(kind_cell.value if kind_cell else None)
+    except ValueError as exc:
+        parsed['line_type'] = 'NORMAL'
+        errors.append(_error(excel_row, 'LINE TYPE', '', str(exc)))
     for column in OPERATIONS_COLUMNS:
         key, label = column.key, column.label
-        if key == 'update_date' or key not in mapping:
-            parsed[key] = None
+        if key == 'line_type':
             continue
-        cell = cells[mapping[key]] if mapping[key] < len(cells) else None
-        if cell is None:
+        cell = cell_for(key)
+        if key == 'update_date' or cell is None:
             parsed[key] = None
             continue
         try:
             if getattr(cell, 'data_type', '') == 'f':
                 raise OpeningValidationError(f'{label} must be a literal value, not an Excel formula.')
             if key == 'nupco_code':
-                value = legacy.nupco_identifier(cell)
+                value = None if parsed['line_type'] == 'PENALTY' and blank(cell.value) else legacy.nupco_identifier(cell)
             elif key in legacy.CODE_KEYS:
                 value = legacy._text_with_limit(cell, label, legacy.TEXT_LENGTHS.get(key), identifier=True)
             elif key in legacy.QUANTITY_KEYS or key == 'invoiced_qty':
-                value = quantity(cell.value, 'Remaining Qty' if key == 'remaining' else label, optional=True)
+                value = quantity(cell.value, 'Remaining Qty' if key == 'remaining' else label,
+                                 optional=True, signed=key == 'remaining')
             elif key in legacy.PRICE_KEYS or key in legacy.TOTAL_KEYS:
-                value = legacy._decimal_from_cell(cell, label)
+                value = money(cell.value, label, signed=True)
             elif key == 'vat_rate':
                 value = legacy._vat_from_cell(cell)
             elif key in legacy.DATE_KEYS:
@@ -101,37 +114,57 @@ def parse_cells(cells, mapping, excel_row):
         except ValueError as exc:
             parsed[key] = None
             errors.append(_error(excel_row, label, cell.value, str(exc)))
+    for key, label in (('entry_value','VALUE'),('vat_amount','VAT AMOUNT'),('adjustment_description','PENALTY DESCRIPTION')):
+        cell = cell_for(key)
+        try:
+            if cell is not None and getattr(cell, 'data_type', '') == 'f':
+                raise OpeningValidationError(f'{label} must be a literal value.')
+            raw = cell.value if cell is not None else None
+            parsed[key] = str(raw).strip() if key == 'adjustment_description' and raw is not None else money(raw, label, signed=True) if key != 'adjustment_description' else None
+        except ValueError as exc:
+            parsed[key] = None
+            errors.append(_error(excel_row, label, '', str(exc)))
     for key, label in (('po_number','PO Number'),('line_number','PO Line Number')):
         if not parsed.get(key):
             errors.append(_error(excel_row, label, '', f'{label} is required.'))
-    remaining = parsed.get('remaining')  # preserve None versus explicit zero
-    try:
-        parsed['historical_invoiced_qty'] = historical_quantity(parsed.get('quantity'), remaining)
-    except ValueError as exc:
-        errors.append(_error(excel_row, 'QTY / REMAINING QTY', remaining, str(exc)))
-        parsed['historical_invoiced_qty'] = None
-    parsed['imported_remaining_qty'] = remaining
     derived = {key: parsed.get(key) for key in legacy.DERIVED_INPUT_KEYS if key != 'remaining'}
-    old_errors = []
-    legacy._infer_or_validate_vat(parsed, excel_row, old_errors, 'vat_rate' in mapping)
-    legacy._validate_derived_values(parsed, derived, excel_row, old_errors)
-    errors.extend(e.as_dict() for e in old_errors)
+    parsed['imported_remaining_qty'] = parsed.get('remaining')
+    parsed['historical_invoiced_qty'] = None
+    try:
+        values = validate_entry(kind=parsed['line_type'], qty=parsed.get('quantity'),
+            remaining=parsed.get('remaining'), unit_price=parsed.get('price_wo_vat'),
+            vat_rate=parsed.get('vat_rate'), value=parsed.get('entry_value'),
+            vat_amount=parsed.get('vat_amount'), description=parsed.get('adjustment_description'))
+        parsed.update(quantity=values.quantity, historical_invoiced_qty=values.historical_invoiced,
+            vat_rate=values.vat_rate, price_wo_vat=values.unit_price, price_w_vat=values.unit_price_with_vat,
+            adjustment_value=values.adjustment_value, adjustment_description=values.adjustment_description,
+            entry_indicator=values.indicator, entry_value=values.value, vat_amount=values.vat_amount)
+        old_errors = []
+        legacy._validate_derived_values(parsed, derived, excel_row, old_errors)
+        errors.extend(e.as_dict() for e in old_errors)
+    except ValueError as exc:
+        errors.append(_error(excel_row, 'Entry validation', '', str(exc)))
     for key in legacy.TOTAL_KEYS:
         parsed.pop(key, None)
     parsed.update(on_hold=0, booked=0, delivered=0, remaining=parsed.get('quantity'))
     return parsed, errors
 
 
-def iter_workbook(data):
-    checked_xlsx(data, max_bytes=MAX_IMPORT_BYTES, max_expanded_bytes=320*1024*1024)
-    wb = load_workbook(BytesIO(data), read_only=True, data_only=False, keep_links=False)
+def iter_workbook(data, *, trace=None):
+    from .xlsx_stream import checked_source
+    source = checked_source(data)
+    if trace:
+        trace('FILE_CONTAINER_VALIDATED')
+    wb = load_workbook(source, read_only=True, data_only=False, keep_links=False)
     try:
         ws = wb.active
         if (ws.max_column or 0) > MAX_XLSX_COLUMNS or (ws.max_row or 0) > MAX_IMPORT_ROWS + 12:
-            raise OpeningValidationError('Order Tracking upload supports at most 100,000 rows and 64 columns.')
+            raise OpeningValidationError('Sales Orders upload supports at most 100,000 rows and 64 columns.')
         header_row, mapping, errors = legacy._header_mapping(ws)
         if errors:
             raise OpeningValidationError('; '.join(e.reason for e in errors))
+        if trace:
+            trace('HEADERS_VALIDATED')
         count = 0
         for excel_row, cells in enumerate(ws.iter_rows(min_row=header_row+1, max_col=MAX_XLSX_COLUMNS), header_row+1):
             if all((cells[index].value if index < len(cells) else None) in (None, '') for index in mapping.values()):
@@ -140,10 +173,12 @@ def iter_workbook(data):
                 continue
             count += 1
             if count > MAX_IMPORT_ROWS:
-                raise OpeningValidationError('Order Tracking upload supports at most 100,000 data rows.')
+                raise OpeningValidationError('Sales Orders upload supports at most 100,000 data rows.')
             yield parse_cells(cells, mapping, excel_row)
         if not count:
-            raise OpeningValidationError('No Order Tracking data rows were found.')
+            raise OpeningValidationError('No Sales Orders data rows were found.')
+        if trace:
+            trace('FILE_PARSED', rows=count)
     finally:
         wb.close()
 
@@ -151,9 +186,16 @@ def iter_workbook(data):
 def _resolve(rows, *, lock=False):
     errors = {r['excel_row']: [] for r in rows}
     # Item and PO Type lookup helpers already batch values, never one query/row.
-    legacy._resolve_items(rows, errors)
-    legacy._resolve_po_types(rows, errors)
-    resolve_sales_rows(rows, errors, legacy.ImportError, lock=lock)
+    item_rows = [r for r in rows if r.get('line_type') != 'PENALTY' or r.get('nupco_code')]
+    with measured('NUPCO_RESOLVED', rows=len(rows)):
+        legacy._resolve_items(item_rows, errors)
+    for row in rows:
+        if row.get('line_type') == 'PENALTY' and not row.get('nupco_code'):
+            row.update(item_id=None, item_code=None, item_type=None, product_description=row.get('adjustment_description'))
+    with measured('PO_TYPES_RESOLVED', rows=len(rows)):
+        legacy._resolve_po_types(rows, errors)
+    with measured('SALES_PROFILES_RESOLVED', rows=len(rows)):
+        resolve_sales_rows(rows, errors, legacy.ImportError, lock=lock)
     if lock:
         # Protect item eligibility through the commit; all canonical PO lines
         # have already been locked, matching the Invoice write lock order.
@@ -163,7 +205,7 @@ def _resolve(rows, *, lock=False):
                 .with_for_update(read=True, of=Item)).scalars())
             # Re-resolve from fresh identity-map state after lock acquisition.
             db.session.execute(select(Item).where(Item.id.in_(ids)).execution_options(populate_existing=True)).scalars().all()
-            legacy._resolve_items(rows, errors)
+            legacy._resolve_items(item_rows, errors)
         _, type_errors = legacy.resolve_upload_types(rows, lock=True)
         for row in rows:
             key = str(row.get('po_type') or '').lower()
@@ -194,25 +236,27 @@ def _existing_context(rows):
 def _metadata_conflicts(row, line):
     # Existing orders are never overwritten by a reupload. Explicit supplied
     # business values must agree; blank optional fields are not an edit command.
-    aliases = {'po_type': 'po_type_id', 'supervisor': 'supervisor_user_id', 'med_rep': 'salesman_user_id'}
+    aliases = {'po_type': 'po_type_id', 'supervisor': 'supervisor_user_id', 'med_rep': 'salesman_user_id', 'entry_value':'adjustment_value'}
     ignored = {'po_number','line_number','nupco_code','item_code','product_description','item_type','remaining'} | set(legacy.DERIVED_INPUT_KEYS)
     conflicts = []
     for key in row.get('_input_fields', []):
-        if key in ignored or key == 'quantity':
+        if key in ignored or key == 'quantity' or (key == 'entry_value' and row.get('line_type') != 'PENALTY'):
             continue
         field = aliases.get(key, key)
         if field not in LINE_FIELDS:
             continue
         value = row.get(field)
-        if value is not None and value != getattr(line, field):
-            conflicts.append(f'{key} differs from the existing Order Tracking line; import never overwrites existing business details.')
+        old_value = (getattr(line, field) or 'NORMAL') if field == 'line_type' else getattr(line, field)
+        if value is not None and value != old_value:
+            conflicts.append(f'{key} differs from the existing Sales Orders line; import never overwrites existing business details.')
     return conflicts
 
 
 def _evaluate_chunk(rows_with_errors, batch, *, lock=False, expected=None, locked_line_ids=None):
     rows = [r for r, errors in rows_with_errors]
     resolved_errors = _resolve(rows, lock=lock)
-    lines, snapshots, openings, actual = _existing_context(rows)
+    with measured('PO_LINES_AND_EFFECTIVE_INVOICES_RESOLVED', rows=len(rows)):
+        lines, snapshots, openings, actual = _existing_context(rows)
     if lock and locked_line_ids is not None and any(int(line.id) not in locked_line_ids for line in lines.values()):
         raise OpeningValidationError('A canonical PO Line was created after the locking snapshot. Revalidate and retry; nothing was imported.')
     selected = {}
@@ -241,16 +285,16 @@ def _evaluate_chunk(rows_with_errors, batch, *, lock=False, expected=None, locke
         snap = snapshots.get(int(line.id)) if line else None
         if expected is not None:
             old = expected[n]
-            if old.get('operations_line_id') is not None and (line is None or int(line.id) != int(old['operations_line_id'])):
+            if old.get('check_identity', True) and old.get('operations_line_id') is not None and (line is None or int(line.id) != int(old['operations_line_id'])):
                 errors.append(_error(n, 'PO / Line identity', '', 'The canonical PO Line identity changed since preview. Correct the source workbook; it cannot create a replacement line.'))
             for field in RELATION_FIELDS:
-                if old.get(field) != source.get(field):
+                if old.get('check_identity', True) and old.get(field) != source.get(field):
                     errors.append(_error(n, field, source.get(field), 'Canonical identity changed since preview. Validate again.'))
         original_id = original_keys.get((source.get('po_number'), source.get('line_number')))
         if original_id and (line is None or int(line.id) != original_id):
             errors.append(_error(n, 'PO / Line', '', 'This source identity already has an opening on a renamed/reassigned canonical line. Admin review is required; no duplicate line will be created.'))
         if line:
-            if not line.is_active or line.item_id != source.get('item_id') or line.quantity != source.get('quantity'):
+            if not line.is_active or line.item_id != source.get('item_id') or line.quantity != source.get('quantity') or (line.line_type or 'NORMAL') != source.get('line_type', 'NORMAL'):
                 errors.append(_error(n, 'PO / Line', '', 'Existing PO Line is inactive or its Item / PO Quantity differs. Use the authorized edit/correction workflow.'))
             for message in _metadata_conflicts(source, line):
                 errors.append(_error(n, 'Existing line', '', message))
@@ -326,6 +370,45 @@ def _duplicates(batch_id):
     '''), {'batch': batch_id})
 
 
+
+def bulk_stage_update(records):
+    """One set-based UPDATE FROM VALUES per bounded field-group, not N row SQL."""
+    if not records:
+        return
+    table = Stage.__table__
+    groups = {}
+    for row in records:
+        keys = tuple(sorted(k for k in row if k in table.c and k != 'id'))
+        groups.setdefault(keys, []).append(row)
+    for keys, rows in groups.items():
+        for chunk in chunks_iter(rows):
+            cols = ('id',) + keys
+            source = values(*(column(k, table.c[k].type) for k in cols), name='stage_values').data(
+                [tuple(row.get(k) for k in cols) for row in chunk])
+            stmt = update(table).where(table.c.id == source.c.id).values({k:cast(source.c[k], table.c[k].type) for k in keys})
+            db.session.execute(stmt)
+
+
+def validate_penalty_parents(batch_id, *, mark_errors):
+    """A PO-only penalty must refer to an actual PO or a valid normal source line."""
+    predicate = """
+       r.batch_id=:batch AND r.payload->>'line_type'='PENALTY'
+       AND r.status IN ('VALID','UNCHANGED')
+       AND NOT EXISTS (SELECT 1 FROM operations_orders o WHERE o.external_po_number=r.po_number)
+       AND NOT EXISTS (SELECT 1 FROM operations_opening_import_rows n
+          WHERE n.batch_id=r.batch_id AND n.po_number=r.po_number
+          AND coalesce(n.payload->>'line_type','NORMAL')='NORMAL'
+          AND n.status IN ('VALID','UNCHANGED'))
+    """
+    if mark_errors:
+        db.session.execute(text("""UPDATE operations_opening_import_rows r SET status='INVALID',
+            errors=coalesce(r.errors,'[]'::jsonb) || jsonb_build_array(jsonb_build_object(
+              'row',r.excel_row,'column','PO Number','value',r.po_number,
+              'reason','A PO-level penalty must link to an existing Operations PO or a valid normal line in the same workbook.'))
+            WHERE """ + predicate), {'batch':batch_id})
+    elif db.session.execute(text('SELECT EXISTS (SELECT 1 FROM operations_opening_import_rows r WHERE '+predicate+')'), {'batch':batch_id}).scalar_one():
+        raise OpeningValidationError('A penalty no longer has a valid PO parent. Revalidate the workbook.')
+
 def summary_for(batch_id):
     s = Stage
     row = db.session.execute(select(
@@ -365,11 +448,12 @@ def stage_workbook(data, *, filename, actor, existing_mode='UNCLASSIFIED', ackno
         records = _evaluate_chunk(chunk, batch)
         db.session.execute(insert(Stage).execution_options(render_nulls=True), records)
     _duplicates(batch.id)
+    validate_penalty_parents(batch.id, mark_errors=True)
     batch.summary = summary_for(batch.id)
     batch.state = 'VALID' if not (batch.summary['invalid_rows'] or batch.summary['reconciliation_rows']) else 'INVALID'
     add_audit_event(module='operations', action='order_opening_preview_created', entity_type='OpeningImportBatch',
         entity_id=batch.id, reference=batch.reference, actor_id=actor.id,
-        summary='Order Tracking workbook staged for review; no business quantities imported.',
+        summary='Sales Orders workbook staged for review; no business quantities imported.',
         metadata={'sha256':batch.file_sha256, **batch.summary})
     return batch
 
@@ -378,7 +462,7 @@ def _source(stage):
     result = dict(stage.payload)
     for field in RELATION_FIELDS:
         result[field] = getattr(stage, field)
-    for field in ('price_wo_vat','price_w_vat'):
+    for field in ('price_wo_vat','price_w_vat','adjustment_value','entry_value','vat_amount'):
         if result.get(field) is not None:
             result[field] = Decimal(result[field])
     if result.get('schedule_date'):
@@ -409,8 +493,9 @@ def revalidate_batch(batch, *, actor):
         records = _evaluate_chunk([(_source(r), r.payload.get('_parse_errors', [])) for r in staged], batch, expected=expected)
         for record, original in zip(records, staged):
             record['id'] = original.id
-        db.session.execute(update(Stage), records)
+        bulk_stage_update(records)
     _duplicates(batch.id)
+    validate_penalty_parents(batch.id, mark_errors=True)
     batch.summary = summary_for(batch.id)
     batch.state = 'VALID' if not (batch.summary['invalid_rows'] or batch.summary['reconciliation_rows']) else 'INVALID'
     batch.version += 1
@@ -429,8 +514,8 @@ def _lock_target_lines(batch_id):
         locked_ids.add(int(row[0]))
     # A PO-number rename locks its canonical parent. Protect that identity too,
     # after line locks (the existing Operations edit lock order), in bounded SQL.
-    parent_ids = (select(OperationsOrderLine.operations_order_id).join(Stage,
-        Stage.operations_line_id == OperationsOrderLine.id).where(Stage.batch_id == batch_id))
+    parent_ids = (select(OperationsOrder.id).join(Stage,
+        Stage.po_number == OperationsOrder.external_po_number).where(Stage.batch_id == batch_id))
     for _ in db.session.execute(select(OperationsOrder.id).where(OperationsOrder.id.in_(parent_ids))
         .order_by(OperationsOrder.id).with_for_update(read=True,of=OperationsOrder)
         .execution_options(yield_per=CHUNK_SIZE)):
@@ -455,7 +540,7 @@ def _create_orders(records, *, actor_id):
     return existing
 
 
-def commit_batch(batch, *, actor, expected_version):
+def commit_batch(batch, *, actor, expected_version, progress=None):
     """Caller must lock Batch first, then commit once or rollback on ANY error."""
     if batch.state == 'COMMITTED':
         return dict(batch.summary, replayed=True, batch_id=batch.id, reference=batch.reference)
@@ -466,11 +551,16 @@ def commit_batch(batch, *, actor, expected_version):
     _policy(actor=actor, existing_mode=batch.existing_invoice_mode,
             acknowledge=batch.acknowledge_commitments, reason=batch.reconciliation_reason)
     locked_line_ids = _lock_target_lines(batch.id)
+    validate_penalty_parents(batch.id, mark_errors=False)
+    processed = 0
     imported = new_openings = historical_total = unchanged = 0
     for staged in _staged_chunks(batch.id):
         active = [r for r in staged if r.status != 'DUPLICATE']
         unchanged += len(staged) - len(active)
+        processed += len(staged)
         if not active:
+            if progress:
+                progress(processed)
             continue
         for row in active:
             if row.existing_invoice_mode or row.acknowledge_commitments:
@@ -493,7 +583,7 @@ def commit_batch(batch, *, actor, expected_version):
                 source.update(record['payload'])
                 # Price/date strings are restored, and canonical master fields
                 # come from the freshly revalidated row, never browser JSON.
-                for key in ('price_wo_vat','price_w_vat'):
+                for key in ('price_wo_vat','price_w_vat','adjustment_value','entry_value','vat_amount'):
                     if source.get(key) is not None: source[key] = Decimal(source[key])
                 if source.get('schedule_date'): source['schedule_date'] = date.fromisoformat(str(source['schedule_date']))
                 source.update({field:record[field] for field in RELATION_FIELDS})
@@ -544,7 +634,9 @@ def commit_batch(batch, *, actor, expected_version):
         # Preserve exact committed canonical lineage in import history.
         updates = [dict(id=by_row[r['excel_row']].id, operations_line_id=r['operations_line_id'],
                         projected_effective_qty=r['projected_effective_qty'], projected_remaining_qty=r['projected_remaining_qty']) for r in records]
-        db.session.execute(update(Stage), updates)
+        bulk_stage_update(updates)
+        if progress:
+            progress(processed)
     batch.state = 'COMMITTED'; batch.committed_by = actor.id; batch.committed_at = utcnow()
     result = dict(batch.summary, imported_lines=imported, openings_created=new_openings,
                   historical_qty_added=historical_total, unchanged_lines=unchanged)

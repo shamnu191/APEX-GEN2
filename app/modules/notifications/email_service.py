@@ -13,12 +13,7 @@ from sqlalchemy import or_, select, update
 from app.core.models import User
 from app.core.timezone import format_business_date, format_business_datetime, utcnow
 from app.extensions import db
-from app.modules.email_connections.models import (
-    EMAIL_CONNECTION_CONNECTED,
-    EMAIL_PROVIDER_MICROSOFT,
-    UserEmailConnection,
-)
-from app.modules.email_connections.services import EmailNotConnectedError, normalize_user_email, send_user_email
+from app.modules.email_connections.services import normalize_user_email
 from app.modules.notifications.events import PRESENTATION_ACTION_REQUIRED, event_definition
 from app.modules.notifications.models import Notification, NotificationEmailDelivery
 from app.modules.notifications.targets import notification_target_url
@@ -104,7 +99,7 @@ def _absolute_target_url(snapshot: EventEmailSnapshot, *, notification_id: int |
     try:
         path = notification_target_url(
             target_action=snapshot.target_action, source_id=snapshot.source_id,
-            task_id=snapshot.task_id, external=False,
+            task_id=snapshot.task_id, task_message_id=snapshot.task_message_id, external=False,
         )
     except Exception:
         path = "/notifications/"
@@ -115,7 +110,7 @@ def _absolute_target_url(snapshot: EventEmailSnapshot, *, notification_id: int |
         try:
             return notification_target_url(
                 target_action=snapshot.target_action, source_id=snapshot.source_id,
-                task_id=snapshot.task_id, external=True,
+                task_id=snapshot.task_id, task_message_id=snapshot.task_message_id, external=True,
             )
         except Exception:
             return url_for("notifications.list_notifications", _external=True)
@@ -212,9 +207,10 @@ def _delivery_request_details(notification: EventEmailSnapshot | Notification) -
             groups = list(offer_line.fulfillment_groups)
             if not groups:
                 continue
-            replacement_names = ", ".join(_value(getattr(group.get("item"), "item_name", None)) for group in groups)
-            offered_qty = sum(int(group.get("quantity") or 0) for group in groups)
-            details.append((f"Offer for {getattr(original, 'item_name', 'Item')}", f"{replacement_names} — {_qty(offered_qty)}"))
+            # Do not combine unlike product quantities into an equivalence.
+            for group in groups:
+                details.append((f"Stock proposed for {getattr(original, 'item_name', 'Item')}",
+                    f"{_value(getattr(group.get('item'), 'item_name', None))} — {_qty(group.get('quantity'))}"))
             stock_parts = []
             for allocation in list(offer_line.allocation_lines)[:8]:
                 receipt = allocation.inventory_receipt
@@ -228,6 +224,10 @@ def _delivery_request_details(notification: EventEmailSnapshot | Notification) -
                 )
             if stock_parts:
                 details.append(("Warehouse Offered Stock", "; ".join(stock_parts)))
+        from app.modules.delivery_requests.suggestions import current_suggestions
+        for suggestion in current_suggestions(offer):
+            details.append((f"Suggestion for {suggestion.original_item.item_name}",
+                f"{suggestion.replacement_item.item_name} — {_qty(suggestion.suggested_qty)} suggested only; no batches, booking or hold. {suggestion.remarks or ''}".strip()))
     return details, rows, narrative
 
 
@@ -567,136 +567,64 @@ def queue_notification_email(*, notification_id: int, event_code: str, actor_use
         task_id=snapshot.task_id, task_message_id=snapshot.task_message_id,
     )
 
-def _sender_connection(actor_user_id: int | None) -> UserEmailConnection | None:
-    # Human-triggered workflow email uses the acting user's existing connected
-    # Microsoft mailbox first. The designated APEX Notification Sender remains a
-    # dependable fallback for system/automated events or an unconnected actor.
-    if actor_user_id:
-        actor_connection = db.session.execute(
-            select(UserEmailConnection).where(
-                UserEmailConnection.user_id == int(actor_user_id),
-                UserEmailConnection.connection_status == EMAIL_CONNECTION_CONNECTED,
-                UserEmailConnection.provider == EMAIL_PROVIDER_MICROSOFT,
-            ).limit(1)
-        ).scalar_one_or_none()
-        if actor_connection is not None:
-            return actor_connection
-    return db.session.execute(
-        select(UserEmailConnection).where(
-            UserEmailConnection.is_notification_sender.is_(True),
-            UserEmailConnection.connection_status == EMAIL_CONNECTION_CONNECTED,
-            UserEmailConnection.provider == EMAIL_PROVIDER_MICROSOFT,
-        ).limit(1)
-    ).scalar_one_or_none()
+def _sender_connection(actor_user_id):
+    """Deprecated personal-mailbox resolver: never used for ERP business mail."""
+    return None
 
 
 def dispatch_delivery(delivery_id: int) -> bool:
-    now = utcnow()
-    row = db.session.execute(
-        select(NotificationEmailDelivery).where(NotificationEmailDelivery.id == int(delivery_id)).with_for_update(skip_locked=True)
-    ).scalar_one_or_none()
-    if row is None or row.status in {STATUS_SENT, STATUS_NO_EMAIL, STATUS_FAILED_PERMANENT}:
-        db.session.rollback()
-        return False
+    """Existing notification queue, with central ERP outbox/transport only."""
+    from app.modules.email_connections.erp_service import enqueue_message,dispatch_message
+    from app.modules.email_connections.erp_models import ERPEmailMessage
+    row = db.session.execute(select(NotificationEmailDelivery).where(NotificationEmailDelivery.id==int(delivery_id))
+        .with_for_update(skip_locked=True)).scalar_one_or_none()
+    if row is None or row.status in {STATUS_SENT,STATUS_NO_EMAIL,STATUS_FAILED_PERMANENT,STATUS_SENDING}:
+        db.session.rollback(); return False
     if row.attempt_count >= MAX_ATTEMPTS:
-        row.status = STATUS_FAILED_PERMANENT
-        row.last_error_code = "MAX_ATTEMPTS"
-        row.last_error_summary = "Maximum email retry attempts reached."
-        db.session.commit()
-        return False
-    if row.status == STATUS_SENDING:
-        # A process can die after Microsoft accepts a message but before APEX
-        # records SENT. Automatically retrying that ambiguous state can create a
-        # duplicate email, so SENDING rows require explicit Admin diagnosis.
-        db.session.rollback()
-        return False
-    recipient = db.session.get(User, int(row.recipient_user_id))
-    if recipient is None or not recipient.is_active or recipient.access_status != "ACTIVE":
-        row.status = STATUS_FAILED_PERMANENT
-        row.last_error_code = "RECIPIENT_INACTIVE"
-        row.last_error_summary = "Recipient is inactive or no longer available."
-        db.session.commit()
-        return False
-    recipient_email = normalize_user_email(recipient.email)
-    if not recipient_email:
-        row.status = STATUS_NO_EMAIL
-        row.last_error_code = "NO_EMAIL"
-        row.last_error_summary = "Recipient has no valid email address."
-        db.session.commit()
-        return False
-    if row.event_code in {"SHIPMENT_ETA_UPDATED", "SHIPMENT_DATES_UPDATED"}:
-        # ETA is a human-triggered event. Never silently send via someone
-        # else's designated/central notification mailbox.
-        sender = db.session.execute(
-            select(UserEmailConnection).where(
-                UserEmailConnection.user_id == row.actor_user_id,
-                UserEmailConnection.connection_status == EMAIL_CONNECTION_CONNECTED,
-                UserEmailConnection.provider == EMAIL_PROVIDER_MICROSOFT,
-            ).limit(1)
-        ).scalar_one_or_none() if row.actor_user_id else None
-    else:
-        sender = _sender_connection(row.actor_user_id)
-    if sender is None:
-        row.status = STATUS_FAILED_RETRYABLE
-        row.last_error_code = "NO_SENDER"
-        row.last_error_summary = "No connected actor mailbox or APEX Notification Sender is currently available."
-        row.next_attempt_at = now + timedelta(minutes=15)
-        db.session.commit()
-        return False
-    row.status = STATUS_SENDING
-    row.sender_connection_id = int(sender.id)
-    row.attempt_count = int(row.attempt_count or 0) + 1
-    row.last_attempt_at = now
-    row.last_error_code = None
-    row.last_error_summary = None
-    db.session.commit()
-
-    callbacks = {
-        "MICROSOFT": str(current_app.config.get("MICROSOFT_OAUTH_REDIRECT_URI") or ""),
-        "GOOGLE": str(current_app.config.get("GOOGLE_OAUTH_REDIRECT_URI") or ""),
-    }
+        row.status=STATUS_FAILED_PERMANENT;row.last_error_code="MAX_ATTEMPTS";row.last_error_summary="Maximum email attempts reached. Review the saved ERP outbox record."
+        db.session.commit();return False
+    recipient=db.session.get(User,int(row.recipient_user_id))
+    if recipient is None or not recipient.is_active or recipient.access_status!="ACTIVE":
+        row.status=STATUS_FAILED_PERMANENT;row.last_error_code="RECIPIENT_INACTIVE";row.last_error_summary="Recipient is inactive or unavailable."
+        db.session.commit();return False
+    email=normalize_user_email(recipient.email)
+    if not email:
+        row.status=STATUS_NO_EMAIL;row.last_error_code="NO_EMAIL";row.last_error_summary="Recipient has no valid email address."
+        db.session.commit();return False
     try:
-        result = send_user_email(
-            user_id=int(sender.user_id), recipient=recipient_email, subject=row.subject,
-            text_body=row.text_body, html_body=row.html_body, attachments=[], callback_uri_by_provider=callbacks,
-        )
-        fresh = db.session.get(NotificationEmailDelivery, int(delivery_id))
-        if fresh is None:
-            db.session.rollback()
-            return False
-        if result.success:
-            fresh.status = STATUS_SENT
-            fresh.sent_at = utcnow()
-            fresh.next_attempt_at = None
-            fresh.last_error_code = None
-            fresh.last_error_summary = None
-            db.session.commit()
-            return True
-        fresh.status = STATUS_FAILED_RETRYABLE if fresh.attempt_count < MAX_ATTEMPTS else STATUS_FAILED_PERMANENT
-        fresh.last_error_code = "PROVIDER_ERROR"
-        fresh.last_error_summary = str(result.error or "Email provider rejected the message.")[:1000]
-        fresh.next_attempt_at = utcnow() + timedelta(minutes=min(60, 2 ** min(fresh.attempt_count, 5))) if fresh.status == STATUS_FAILED_RETRYABLE else None
+        message=enqueue_message(actor_id=row.actor_user_id,purpose="NOTIFICATION",idempotency_key=f"notification:{row.id}",
+            to=email,cc=[],subject=row.subject,text_body=row.text_body,html_body=row.html_body,notification_delivery_id=row.id)
+        mid=int(message.id)
+        row.status=STATUS_SENDING;row.sender_connection_id=None
+        row.last_attempt_at=utcnow();row.attempt_count=int(row.attempt_count or 0)+1
         db.session.commit()
-        return False
-    except EmailNotConnectedError as exc:
-        fresh = db.session.get(NotificationEmailDelivery, int(delivery_id))
-        if fresh is not None:
-            fresh.status = STATUS_FAILED_RETRYABLE if fresh.attempt_count < MAX_ATTEMPTS else STATUS_FAILED_PERMANENT
-            fresh.last_error_code = "SENDER_RECONNECT_REQUIRED"
-            fresh.last_error_summary = "Notification sender connection requires attention. Reconnect the mailbox and retry."
-            fresh.next_attempt_at = utcnow() + timedelta(minutes=30) if fresh.status == STATUS_FAILED_RETRYABLE else None
-            db.session.commit()
+        result=dispatch_message(mid,retry_failed=True)
+        fresh=db.session.execute(select(NotificationEmailDelivery).where(NotificationEmailDelivery.id==int(delivery_id)).with_for_update()).scalar_one_or_none()
+        if fresh is None:db.session.rollback();return False
+        if result.success:
+            fresh.status=STATUS_SENT;fresh.sent_at=utcnow();fresh.next_attempt_at=None
+            fresh.last_error_code=None;fresh.last_error_summary=None
+        elif result.status in {"SENDING","UNKNOWN"}:
+            fresh.status=STATUS_SENDING;fresh.next_attempt_at=None
+            fresh.last_error_code="SUBMISSION_UNCONFIRMED";fresh.last_error_summary=result.error
         else:
-            db.session.rollback()
-        return False
-    except Exception as exc:
+            fresh.status=STATUS_FAILED_RETRYABLE if fresh.attempt_count<MAX_ATTEMPTS else STATUS_FAILED_PERMANENT
+            fresh.last_error_code="ERP_SENDER_FAILURE";fresh.last_error_summary=result.error
+            fresh.next_attempt_at=utcnow()+timedelta(minutes=15) if fresh.status==STATUS_FAILED_RETRYABLE else None
+        db.session.commit();return result.success
+    except Exception:
         db.session.rollback()
-        fresh = db.session.get(NotificationEmailDelivery, int(delivery_id))
+        # A previous claim may already have reached the provider. Do not turn
+        # that unknown outcome into an automatically retryable message.
+        fresh=db.session.get(NotificationEmailDelivery,int(delivery_id))
         if fresh is not None:
-            fresh.status = STATUS_FAILED_RETRYABLE if fresh.attempt_count < MAX_ATTEMPTS else STATUS_FAILED_PERMANENT
-            fresh.last_error_code = "UNEXPECTED_DELIVERY_ERROR"
-            fresh.last_error_summary = "Unexpected email delivery error. Retry is available."
-            fresh.next_attempt_at = utcnow() + timedelta(minutes=15) if fresh.status == STATUS_FAILED_RETRYABLE else None
+            if fresh.status==STATUS_SENDING:
+                fresh.last_error_code="SUBMISSION_UNCONFIRMED";fresh.next_attempt_at=None
+                fresh.last_error_summary="The ERP outbox result needs review. Automatic resending is blocked."
+            else:
+                fresh.status=STATUS_FAILED_RETRYABLE;fresh.last_error_code="OUTBOX_QUEUE_ERROR"
+                fresh.last_error_summary="The optional email could not be queued. Business records and in-app notifications remain saved."
+                fresh.next_attempt_at=utcnow()+timedelta(minutes=15)
             db.session.commit()
         return False
 
@@ -722,19 +650,4 @@ def dispatch_due_deliveries(*, limit: int = 20) -> int:
 
 
 def designate_notification_sender(*, connection_id: int | None) -> None:
-    selected = None
-    if connection_id is not None:
-        selected = db.session.execute(
-            select(UserEmailConnection).where(UserEmailConnection.id == int(connection_id)).with_for_update()
-        ).scalar_one_or_none()
-        if selected is None:
-            raise ValueError("Select an existing email connection.")
-        if selected.provider != EMAIL_PROVIDER_MICROSOFT or selected.connection_status != EMAIL_CONNECTION_CONNECTED:
-            raise ValueError("APEX Notification Sender must be a connected Microsoft 365 mailbox.")
-    # Clear first and flush so PostgreSQL's partial unique index can never see
-    # two designated senders during a sender switch.
-    db.session.execute(update(UserEmailConnection).values(is_notification_sender=False))
-    db.session.flush()
-    if selected is not None:
-        selected.is_notification_sender = True
-        db.session.flush()
+    raise ValueError("Personal mailbox designation is no longer used for ERP business email. Configure the central ERP Sender in Email Delivery.")

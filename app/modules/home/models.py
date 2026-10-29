@@ -20,6 +20,8 @@ class UserDashboardLayout(db.Model):
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
+    ui_preferences: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+
     user = relationship("User")
     widgets: Mapped[list["UserDashboardWidget"]] = relationship(
         "UserDashboardWidget", back_populates="layout", cascade="all, delete-orphan",

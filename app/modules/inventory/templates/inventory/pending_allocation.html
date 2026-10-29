@@ -6,7 +6,7 @@
 <section class="hero-strip inventory-hero"><div><span class="status-dot"></span><strong>Pending Allocation</strong><p>Purchase Good Qty is already usable at the receiving Warehouse's protected Unallocated position. This queue tracks physical placement; Direct receipts retain their existing two-stage flow.</p></div><span class="phase-tag">WAREHOUSE</span></section>
 <section class="panel items-panel pending-allocation-panel">
   <div class="panel-head items-panel-head"><div><p class="eyebrow">Warehouse · Allocation</p><h2>Good Stock Awaiting Physical Placement</h2><p>Purchase stock can be booked, delivered or transferred directly from Unallocated before rack placement. Placement moves physical On Hand (including Booked/On Hold units) and never recreates Inventory.</p></div></div>
-  <form class="items-searchbar" method="get">
+  <form class="items-searchbar apex-filterbar" method="get">
     <div class="search-field"><span>⌕</span><input type="search" name="q" value="{{ q }}" placeholder="Search receipt, PO, Shipment, Item or Batch"></div>
     <select class="filter-select" name="source"><option value="">All Sources</option><option value="PURCHASE" {% if source_filter=='PURCHASE' %}selected{% endif %}>Purchase Shipment</option><option value="DIRECT" {% if source_filter=='DIRECT' %}selected{% endif %}>Direct Stock</option></select>
     <button class="btn btn-primary" type="submit">Search</button><a class="btn btn-ghost" href="{{ url_for('inventory.pending_allocation') }}">Clear</a>

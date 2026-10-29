@@ -1368,7 +1368,7 @@
         return;
       }
       if (bookingPreallocated) {
-        if (!cart.size) { if (detailsMessage) { detailsMessage.textContent = 'The linked Batch Allocation could not be loaded. Return to Booked Qty and reopen Delivery Confirmed.'; detailsMessage.hidden = false; detailsMessage.classList.add('error'); } return; }
+        if (!cart.size) { if (detailsMessage) { detailsMessage.textContent = 'The linked Batch Allocation could not be loaded. Return to Delivery Schedule and reopen Delivery Confirmed.'; detailsMessage.hidden = false; detailsMessage.classList.add('error'); } return; }
         selectedReviewItemId = String(Array.from(groupsByItem().keys())[0]);
         goToWorkflowStep(logicalReviewStep());
       } else if (isReplacementMode()) {
@@ -2039,18 +2039,28 @@
     const error = document.getElementById('troViewError');
     const batches = document.getElementById('troViewBatches');
 
-    const renderBatchCard = (batch, replacementView = false) => {
-      const card = document.createElement('article');
-      card.className = 'transfer-view-batch-card';
-      const sourceRows = (batch.sources || []).map((source) => replacementView
-        ? `<div class="transfer-view-source-row"><span><strong>${escapeHtml(locationDisplay(source))}</strong></span></div>`
-        : `<div class="transfer-view-source-row"><span><strong>${escapeHtml(locationDisplay(source))}</strong></span><span class="transfer-view-source-values"><small>Original ${escapeHtml(formatQty(source.quantity))}</small><small>Returned ${escapeHtml(formatQty(source.returned_qty || 0))}</small><strong>Still Out ${escapeHtml(formatQty(source.still_out_qty ?? source.quantity))} pcs</strong></span></div>`).join('');
-      const procurement = [batch.po_ref, batch.shipment_ref, batch.warehouse_receipt_ref].filter(Boolean).join(' · ') || 'Manual / non-PO stock';
-      card.innerHTML = `
-        <div class="transfer-view-batch-head"><div><span class="transfer-cart-label">ITEM</span><strong>${escapeHtml(batch.item_name)}</strong><small>${escapeHtml(batch.item_code)}${batch.nupco_code ? ` · NUPCO ${escapeHtml(batch.nupco_code)}` : ''}</small></div>${replacementView?'':`<div class="transfer-view-batch-qty"><div><span>Original</span><strong>${escapeHtml(formatQty(batch.quantity))} pcs</strong></div><div><span>Returned</span><strong>${escapeHtml(formatQty(batch.returned_qty || 0))} pcs</strong></div><div><span>Still Out</span><strong>${escapeHtml(formatQty(batch.still_out_qty ?? batch.quantity))} pcs</strong></div></div>`}</div>
-        <div class="transfer-view-batch-meta"><div><span>Batch</span><strong class="mono">${escapeHtml(batch.batch)}</strong></div><div><span>Inventory</span><strong class="mono">${escapeHtml(batch.inventory_ref)}</strong></div><div><span>MFG</span><strong>${escapeHtml(batch.mfg_date)}</strong></div><div><span>EXP</span><strong>${escapeHtml(batch.exp_date)}</strong></div></div>
-        <div class="transfer-view-trace"><span>Procurement Trace</span><strong class="mono">${escapeHtml(procurement)}</strong></div>
-        <div class="transfer-view-sources"><span class="transfer-cart-label">LOCATION DEDUCTIONS</span>${sourceRows}</div>`;
+    // Presentation grouping uses the existing selected receipt/batch payload.
+    // Every receipt and source remains visible inside its owning item card.
+    const renderItemCard = (selectedBatches, index) => {
+      const item = selectedBatches[0], card = document.createElement('article');
+      card.className = 'transfer-view-batch-card transfer-view-item-card';
+      const total = key => selectedBatches.reduce((sum, batch) => sum + BigInt(String(batch[key] ?? (key === 'still_out_qty' ? batch.quantity : 0))), 0n).toLocaleString();
+      const detailId = `tro-item-details-${index}`;
+      card.innerHTML = `<div class="transfer-view-batch-head"><div class="transfer-view-item-name"><span class="transfer-item-icon" aria-hidden="true">◇</span><div><strong>${escapeHtml(item.item_name)}</strong><small>${escapeHtml(item.item_code)}${item.nupco_code ? ` · NUPCO ${escapeHtml(item.nupco_code)}` : ''}</small></div></div><div class="transfer-view-batch-qty"><div><span>Original</span><strong>${total('quantity')} pcs</strong></div><div><span>Returned</span><strong>${total('returned_qty')} pcs</strong></div><div><span>Still Out</span><strong>${total('still_out_qty')} pcs</strong></div></div><button type="button" class="btn btn-ghost btn-small" data-transfer-details aria-expanded="false" aria-controls="${detailId}">View Details</button></div><div id="${detailId}" class="transfer-item-details" hidden></div>`;
+      const details = card.querySelector('.transfer-item-details');
+      selectedBatches.forEach(batch => {
+        const block = document.createElement('section'); block.className = 'transfer-item-batch-detail';
+        const sourceRows = (batch.sources || []).map(source => `<div class="transfer-view-source-row"><span><strong>${escapeHtml(locationDisplay(source))}</strong></span><span class="transfer-view-source-values"><small>Original ${escapeHtml(formatQty(source.quantity))}</small><small>Returned ${escapeHtml(formatQty(source.returned_qty || 0))}</small><strong>Still Out ${escapeHtml(formatQty(source.still_out_qty ?? source.quantity))} pcs</strong></span></div>`).join('');
+        const procurement = [batch.po_ref, batch.shipment_ref, batch.warehouse_receipt_ref].filter(Boolean).join(' · ') || 'Manual / non-PO stock';
+        block.innerHTML = `<div class="transfer-view-batch-meta"><div><span>Batch</span><strong class="mono">${escapeHtml(batch.batch)}</strong></div><div><span>Inventory</span><strong class="mono">${escapeHtml(batch.inventory_ref)}</strong></div><div><span>MFG</span><strong>${escapeHtml(batch.mfg_date)}</strong></div><div><span>EXP</span><strong>${escapeHtml(batch.exp_date)}</strong></div></div><div class="transfer-view-trace"><span>Procurement Trace</span><strong class="mono">${escapeHtml(procurement)}</strong></div><div class="transfer-view-sources"><span class="transfer-cart-label">LOCATION DEDUCTIONS</span>${sourceRows}</div>`;
+        details.append(block);
+      });
+      const toggle = card.querySelector('[data-transfer-details]');
+      toggle.onclick = () => {
+        details.hidden = !details.hidden;
+        toggle.setAttribute('aria-expanded', String(!details.hidden));
+        toggle.textContent = details.hidden ? 'View Details' : 'Hide Details';
+      };
       return card;
     };
 
@@ -2093,7 +2103,7 @@
         const opsBooking=t.operations_booking||null;
         const opsFields=['troViewOperationsIdField','troViewAsnField','troViewOperationsPoField'];
         opsFields.forEach(id=>{const el=document.getElementById(id);if(el)el.hidden=!opsBooking;});
-        if(opsBooking){setText('troViewOperationsId', opsBooking.operations_id ?? '—');setText('troViewAsnRef', opsBooking.booking_ref || '—');setText('troViewOperationsPo', `${opsBooking.po_number || '—'} · ${opsBooking.line_number || '—'}`);}
+        if(opsBooking){setText('troViewOperationsId', opsBooking.operations_id ?? '—');setText('troViewAsnRef', opsBooking.booking_ref || '—');setText('troViewOperationsPo', `PO: ${opsBooking.po_number || '—'}\nLine: ${opsBooking.line_number || '—'}`);}
         setText('troViewDate', t.transfer_date);
         ['troViewOriginalQtyField','troViewReturnedQtyField','troViewStillOutQtyField'].forEach(id=>{const field=document.getElementById(id);if(field)field.hidden=Boolean(t.replacement_mode);});
         setText('troViewTotal', `${formatQty(t.total_quantity)} pcs`);
@@ -2114,7 +2124,13 @@
         setText('troTransferredStockTitle', t.replacement_mode ? 'Replacement Items Delivered' : 'Transferred Stock');
         setText('troTransferredStockSubtitle', t.replacement_mode ? 'Actual Item, Batch and Location stock deductions' : 'Item, Batch, rack deductions and original procurement traceability');
         setText('troReturnSectionNo', t.replacement_mode ? '04' : '03');
-        (t.batches || []).forEach((batch) => batches.appendChild(renderBatchCard(batch, Boolean(t.replacement_mode))));
+        const items = new Map();
+        (t.batches || []).forEach(batch => {
+          const key = String(batch.item_id);
+          if (!items.has(key)) items.set(key, []);
+          items.get(key).push(batch);
+        });
+        [...items.values()].forEach((rows, index) => batches.appendChild(renderItemCard(rows, index)));
 
         const returnHistorySection = document.getElementById('troReturnHistorySection');
         const returnHistory = document.getElementById('troReturnHistory');

@@ -1,12 +1,18 @@
-"""DigitalOcean Gunicorn initialization. One master invokes migration preflight."""
+"""DigitalOcean runtime hook for APEX GEN2 (single web instance recommended)."""
 from __future__ import annotations
-import subprocess,sys
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+_ROOT = Path(__file__).resolve().parent
 
 def on_starting(server):
-    server.log.info("APEX: read-only database revision/schema safety gate")
-    # Safe-path mode prevents app/core/email.py from shadowing Python's stdlib email package.
-    # Available in Python 3.11+; the DigitalOcean runtime is Python 3.12.
-    subprocess.run([sys.executable, "-P", "app/core/predeploy_db_safety.py"], check=True)
-    server.log.info("APEX: applying forward-only Alembic migrations if pending")
-    subprocess.run([sys.executable,"-m","flask","--app","run.py","db","upgrade"],check=True)
-    server.log.info("APEX: migration check completed")
+    server.log.info("APEX: verifying migration files and checking PostgreSQL state (READ ONLY)")
+    subprocess.run([sys.executable, "-m", "deploy.predeploy_gate"], cwd=str(_ROOT), check=True)
+    # One migration runner per deployment is preferable. This hook supports the
+    # existing DigitalOcean web run command with ONE container. Do not scale out
+    # without moving this command to a dedicated DigitalOcean PRE_DEPLOY Job.
+    server.log.info("APEX: applying forward Alembic migrations (if pending)")
+    subprocess.run([sys.executable, "-m", "flask", "--app", "run.py", "db", "upgrade"], cwd=str(_ROOT), check=True)
+    server.log.info("APEX: Alembic check/upgrade finished")

@@ -19,7 +19,7 @@
   </div>
   {% endif %}
 
-  <form class="movement-filter-grid" method="get" action="{{ url_for('inventory.movement_history') }}">
+  <form class="movement-filter-grid apex-filter-grid" method="get" action="{{ url_for('inventory.movement_history') }}">
     {% if filters.inventory_id %}<input type="hidden" name="inventory_id" value="{{ filters.inventory_id }}">{% endif %}
     <label class="form-field"><span>PO</span><input type="search" name="po" value="{{ filters.po }}" placeholder="PO reference"></label>
     <label class="form-field"><span>Item</span><input type="search" name="item" value="{{ filters.item }}" placeholder="Code, NUPCO or name"></label>
@@ -32,7 +32,7 @@
     <label class="form-field"><span>User</span><input type="search" name="user" value="{{ filters.user }}" placeholder="Username"></label>
     <label class="form-field"><span>Date From</span><input type="date" name="date_from" value="{{ filters.date_from }}"></label>
     <label class="form-field"><span>Date To</span><input type="date" name="date_to" value="{{ filters.date_to }}"></label>
-    <div class="movement-filter-actions"><button class="btn btn-primary" type="submit">Apply</button><a class="btn btn-ghost" href="{{ url_for('inventory.movement_history', inventory_id=filters.inventory_id) if filters.inventory_id else url_for('inventory.movement_history') }}">Clear</a></div>
+    <div class="movement-filter-actions apex-filter-actions"><button class="btn btn-primary" type="submit">Apply</button><a class="btn btn-ghost" href="{{ url_for('inventory.movement_history', inventory_id=filters.inventory_id) if filters.inventory_id else url_for('inventory.movement_history') }}">Clear</a></div>
   </form>
 
   <div class="table-wrap commercial-table-wrap inventory-movement-table-wrap">

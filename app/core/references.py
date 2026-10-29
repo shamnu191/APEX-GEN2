@@ -96,3 +96,23 @@ def reserve_serial_references(prefix: str, count: int, pad: int = 6) -> list[str
 def next_serial_reference(prefix: str, pad: int = 6) -> str:
     """Return a concurrency-safe global serial reference such as ITM-000001."""
     return reserve_serial_references(prefix, 1, pad=pad)[0]
+
+
+def reserve_reference_span(prefix: str, count: int, business_date: date | None = None, *, date_format: str = "%d%m%y") -> tuple[str, int, int]:
+    """Reserve a dated range for INSERT ... SELECT without building N strings.
+
+    Uses the SAME ReferenceCounter, unique constraint and transaction as
+    next_reference/reserve_references. Returns (formatted_prefix, first, pad).
+    No MAX(id), row-count reference generator, new engine or internal commit.
+    """
+    clean_prefix = _clean_prefix(prefix)
+    count = int(count)
+    if count < 1:
+        raise ValueError('A positive reference count is required.')
+    business_date = business_date or datetime.now(ZoneInfo(current_app.config['APP_TIMEZONE'])).date()
+    stmt = insert(ReferenceCounter).values(prefix=clean_prefix, business_date=business_date, last_value=count)
+    stmt = stmt.on_conflict_do_update(constraint='uq_reference_counter_prefix_date',
+        set_={'last_value': ReferenceCounter.last_value + count, 'updated_at': func.now()})
+    final_value = db.session.execute(stmt.returning(ReferenceCounter.last_value)).scalar_one()
+    return (f'{clean_prefix}-{business_date.strftime(date_format)}-', int(final_value) - count + 1,
+            int(current_app.config.get('REFERENCE_PAD', 3)))

@@ -25,7 +25,7 @@ from app.modules.po_types.presentation import normalize_name, POTypeValidationEr
 from app.core.references import next_reference
 from app.extensions import db
 from app.modules.items.models import Item
-from app.modules.operations.columns import OPERATIONS_COLUMNS
+from app.modules.operations.columns import OPERATIONS_COLUMNS, OperationsColumn
 from app.modules.operations.models import OperationsOrder, OperationsOrderLine
 from app.modules.operations.services import MONEY_QUANTUM, OperationsValidationError, calculate_price_w_vat
 
@@ -72,6 +72,12 @@ _HEADER_ALIASES.update({
     "vat": "vat_rate",
     "vat %": "vat_rate",
     "vat rate": "vat_rate",
+    "remaining": "remaining", "remaining quantity": "remaining",
+    "po qty": "quantity", "po quantity": "quantity",
+    "line type": "line_type", "adjustment type": "line_type",
+    "value": "entry_value", "penalty value": "entry_value",
+    "vat amount": "vat_amount",
+    "description": "adjustment_description", "penalty description": "adjustment_description",
 })
 
 
@@ -305,15 +311,21 @@ def _infer_or_validate_vat(parsed: dict, excel_row: int, errors: list[ImportErro
 
 
 def _validate_derived_values(row, supplied, excel_row, errors):
-    """Validate optional old report totals; never import computed workflow balances."""
+    """Validate legacy report columns, never persist independent workflow totals."""
     qty = int(row.get("quantity") or 0)
+    remaining = row.get("imported_remaining_qty")
+    remaining = qty if remaining is None else int(remaining)
+    invoiced = row.get("historical_invoiced_qty")
+    invoiced = 0 if invoiced is None else int(invoiced)
     price = row.get("price_w_vat")
-    expected = {"booked": 0, "on_hold": 0, "delivered": 0, "remaining": qty,
-                "invoiced_qty": 0, "price_w_vat": price,
-                "total_price": (price * qty).quantize(MONEY_QUANTUM) if price is not None else None,
-                "total_price_remaining": (price * qty).quantize(MONEY_QUANTUM) if price is not None else None,
+    penalty = row.get('line_type') == 'PENALTY'
+    total = row.get('adjustment_value') if penalty else (price * qty).quantize(MONEY_QUANTUM) if price is not None else None
+    expected = {"booked": 0, "on_hold": 0, "delivered": 0,
+                "invoiced_qty": invoiced, "price_w_vat": price, "total_price": total,
+                "total_price_remaining": (price * remaining).quantize(MONEY_QUANTUM) if price is not None else None,
                 "total_price_booked": Decimal("0.000"), "total_price_delivered": Decimal("0.000"),
                 "total_price_on_hold": Decimal("0.000")}
+    # Remaining itself is the historical snapshot input, NOT a derived column.
     for key, actual in supplied.items():
         if actual is None or key not in expected:
             continue
@@ -321,7 +333,8 @@ def _validate_derived_values(row, supplied, excel_row, errors):
         if value is None or actual != value:
             label = next((c.label for c in OPERATIONS_COLUMNS if c.key == key), key)
             errors.append(ImportError(excel_row, label, str(actual),
-                f"Derived value conflicts with the canonical new-line value ({value if value is not None else 'not calculable without unit price'}). Leave it blank; business balances are not imported."))
+                f"Read-only {label} conflicts with the calculated opening value ({value if value is not None else 'unit price missing'}). "
+                "Use QTY and REMAINING QTY for the historical snapshot; workflow counters cannot be imported."))
 
 
 def _resolve_po_types(rows: list[dict], row_errors: dict[int, list[ImportError]]) -> None:
@@ -410,67 +423,9 @@ def validate_operations_workbook(file_bytes: bytes, *, check_database: bool = Tr
             rows_found += 1
             if rows_found > MAX_XLSX_ROWS:
                 return ImportValidation(rows_found, [], [ImportError(excel_row, "Workbook", "", "Upload at most 10,000 rows per workbook.")])
-            parsed: dict = {"excel_row": excel_row}
-            errors: list[ImportError] = []
-
-            for column in OPERATIONS_COLUMNS:
-                key, label = column.key, column.label
-                if key == "update_date":
-                    # Legacy files may contain this header/value. It is accepted
-                    # structurally but never controls the system edit timestamp.
-                    parsed[key] = None
-                    continue
-                if key not in mapping:
-                    parsed[key] = None
-                    continue
-                cell = cell_for(key)
-                try:
-                    if getattr(cell, "data_type", "") == "f":
-                        raise OperationsValidationError(f"{label} must be a literal value, not an Excel formula.")
-                    if key == "nupco_code":
-                        try:
-                            value = nupco_identifier(cell)
-                        except ValueError as exc:
-                            raise OperationsValidationError(str(exc)) from exc
-                    elif key in CODE_KEYS:
-                        value = _text_with_limit(cell, label, TEXT_LENGTHS.get(key), identifier=True)
-                    elif key in QUANTITY_KEYS:
-                        value = _quantity_from_cell(cell, label)
-                    elif key in PRICE_KEYS or key in TOTAL_KEYS:
-                        value = _decimal_from_cell(cell, label)
-                    elif key == "vat_rate":
-                        value = _vat_from_cell(cell)
-                    elif key in DATE_KEYS:
-                        value = _date_from_cell(cell, label)
-                    else:
-                        value = _text_with_limit(cell, label, TEXT_LENGTHS.get(key))
-                    parsed[key] = value
-                except OperationsValidationError as exc:
-                    errors.append(ImportError(excel_row, label, _display_value(cell.value), str(exc)))
-
-            if not parsed.get("po_number"):
-                errors.append(ImportError(excel_row, "PO Number", "", "PO Number is required."))
-            if not parsed.get("line_number"):
-                errors.append(ImportError(excel_row, "Line Number", "", "Line Number is required."))
-            if not parsed.get("quantity") or int(parsed.get("quantity") or 0) <= 0:
-                errors.append(ImportError(excel_row, "Quantity", _display_value(parsed.get("quantity")), "Quantity is required and must be greater than zero."))
-
-            supplied_derived = {key: parsed.get(key) for key in DERIVED_INPUT_KEYS}
-            # Booked / Delivered / Remaining are workflow-controlled. Older
-            # workbook headers remain structurally accepted, but new Operations
-            # rows always begin from the canonical state so ASN discovery cannot
-            # be broken by blank/stale spreadsheet quantity-state cells.
-            if parsed.get("quantity") and int(parsed.get("quantity") or 0) > 0:
-                parsed["on_hold"] = 0
-                parsed["booked"] = 0
-                parsed["delivered"] = 0
-                parsed["remaining"] = int(parsed["quantity"])
-
-            _infer_or_validate_vat(parsed, excel_row, errors, "vat_rate" in mapping)
-
-            _validate_derived_values(parsed, supplied_derived, excel_row, errors)
-            for total_key in TOTAL_KEYS:
-                parsed.pop(total_key, None)  # canonical totals remain derived in the ERP
+            from app.modules.historical_openings.importing import parse_cells
+            parsed, messages = parse_cells(cells, mapping, excel_row)
+            errors = [ImportError(e['row'], e['column'], e['value'], e['reason']) for e in messages]
 
             if parsed.get("po_number") and parsed.get("line_number"):
                 row_keys.append((excel_row, (parsed["po_number"], parsed["line_number"])))
@@ -499,7 +454,7 @@ def validate_operations_workbook(file_bytes: bytes, *, check_database: bool = Tr
             key = (row.get("po_number"), row.get("line_number"))
             if key[0] and key[1] and key in existing:
                 row_errors.setdefault(row["excel_row"], []).append(
-                    ImportError(row["excel_row"], "PO Number + Line Number", f"{key[0]} / {key[1]}", "Already Exists in Operations Order Tracking.")
+                    ImportError(row["excel_row"], "PO Number + Line Number", f"{key[0]} / {key[1]}", "Already Exists in Operations Sales Orders.")
                 )
 
     all_errors = [error for excel_row in sorted(row_errors) for error in row_errors[excel_row]]
@@ -510,6 +465,8 @@ def validate_operations_workbook(file_bytes: bytes, *, check_database: bool = Tr
 
 
 def import_operations_rows(rows: list[dict], *, actor_id: int, filename: str) -> dict:
+    if any(row.get('imported_remaining_qty') is not None or row.get('line_type') == 'PENALTY' for row in rows):
+        raise OperationsValidationError('Historical/penalty entries require the durable Sales Orders preview and confirmation workflow.')
     if not rows:
         raise OperationsValidationError("No valid Operations rows are available to import.")
 
@@ -606,12 +563,19 @@ def operations_template_bytes() -> BytesIO:
     wb = Workbook()
     configure_report_calculation(wb)
     ws = wb.active
-    ws.title = "Operations Order Tracking"
+    ws.title = "Operations Sales Orders"
     ws.sheet_view.showGridLines = False
     template_columns = [column for column in OPERATIONS_COLUMNS if column.importable and column.key not in DERIVED_INPUT_KEYS]
     # Import-only snapshot input; normal table Remaining remains derived/read-only.
     remaining_column = next(c for c in OPERATIONS_COLUMNS if c.key == "remaining")
     template_columns.insert(next(i for i,c in enumerate(template_columns) if c.key == "quantity") + 1, remaining_column)
+    # Independent adjustment VALUE and description are input-only; normal rows do
+    # not need them. Existing columns stay in their established order.
+    template_columns.extend([
+        OperationsColumn('entry_value', 'VALUE', numeric=True, money=True),
+        OperationsColumn('vat_amount', 'VAT AMOUNT', numeric=True, money=True),
+        OperationsColumn('adjustment_description', 'PENALTY DESCRIPTION', long_text=True),
+    ])
     headers = [column.label for column in template_columns]
     ws.append(headers)
 
@@ -640,15 +604,20 @@ def operations_template_bytes() -> BytesIO:
     from openpyxl.comments import Comment
     for index, column in enumerate(template_columns, 1):
         key = column.key
-        ws.cell(1,index).comment = Comment(('Required. ' if key in REQUIRED_HEADER_KEYS else 'Optional. ') +
-            ('Historical snapshot: blank means no opening; 0 means fully invoiced. Historical invoiced = QTY minus Remaining Qty. Never a live Remaining override.' if key == 'remaining' else
+        ws.cell(1,index).comment = Comment(('Required for NORMAL item rows. ' if key in {'nupco_code','vat_rate'} else 'Required. ' if key in REQUIRED_HEADER_KEYS else 'Optional. ') +
+            ('Historical snapshot: blank means no opening; 0 is valid; negative values record historical over-invoicing. QTY may be 0. Historical invoiced = QTY minus Remaining Qty. Never a live Remaining override.' if key == 'remaining' else
+             'NORMAL by default. Select PENALTY explicitly for a negative financial adjustment with zero quantity and zero VAT.' if key == 'line_type' else
+             'For PENALTY: required negative signed adjustment, entered independently. For NORMAL: optional verification of QTY × Unit Price With VAT.' if key == 'entry_value' else
+             'PENALTY: blank means zero VAT. NORMAL: optional verification of calculated line VAT amount.' if key == 'vat_amount' else
+             'Required for PENALTY, up to 500 characters. Leave blank for NORMAL.' if key == 'adjustment_description' else
              'Identifier: use Text and preserve leading zeros.' if key in CODE_KEYS else
              'Use an Excel date or YYYY-MM-DD; blank remains unset.' if key in DATE_KEYS else
              'Select an active canonical Sales account. Med Rep accepts Salesmen and Supervisors; the same Supervisor may fill both fields. When different, the reporting relationship must match. Blank remains unassigned or is inferred from the selected Med Rep.' if key in {'supervisor','med_rep'} else
              'Blank leaves PO Type unassigned; supplied name must match active PO Type Master.' if key=='po_type' else
              'Item Master controls Item Type; a supplied mismatch is rejected.' if key=='item_type' else
+             'Signed unit prices are permitted, with existing Decimal precision and normal VAT calculation.' if key == 'price_wo_vat' else
              'Use current ERP units and precision; derived values are not manual inputs.'), 'APEX')
-        fmt = '@' if key in CODE_KEYS else 'yyyy-mm-dd' if key in DATE_KEYS else '0.000' if key=='price_wo_vat' else '0' if key in {'quantity','vat_rate','remaining'} else 'General'
+        fmt = '@' if key in CODE_KEYS else 'yyyy-mm-dd' if key in DATE_KEYS else '0.000' if key in {'price_wo_vat','entry_value','vat_amount'} else '0' if key in {'quantity','vat_rate','remaining'} else 'General'
         for r in range(2,102): ws.cell(r,index).number_format = fmt
     lookup = wb.create_sheet("_POTypeLookups")
     lookup.append(["Active PO Type Names"])
@@ -669,21 +638,30 @@ def operations_template_bytes() -> BytesIO:
     col = get_column_letter(next(i for i,c in enumerate(template_columns, 1) if c.key == "po_type"))
     validation.add(f"{col}2:{col}{100001}")
     vat_col = get_column_letter(next(i for i,c in enumerate(template_columns, 1) if c.key == "vat_rate"))
-    vat_validation = DataValidation(type="list", formula1='"0,15"', allow_blank=False)
+    vat_validation = DataValidation(type="list", formula1='"0,15"', allow_blank=True)
     vat_validation.showErrorMessage = True; vat_validation.error = "Select the applicable supported VAT rate: 0 or 15."
     vat_validation.errorStyle = "stop"; vat_validation.showDropDown = False
     ws.add_data_validation(vat_validation); vat_validation.add(f"{vat_col}2:{vat_col}{100001}")
+    type_col = get_column_letter(next(i for i,c in enumerate(template_columns,1) if c.key == 'line_type'))
+    line_validation = DataValidation(type='list', formula1='"NORMAL,PENALTY"', allow_blank=True)
+    line_validation.errorStyle = 'stop'; line_validation.showErrorMessage = True
+    line_validation.error = 'Choose NORMAL or PENALTY; blank means NORMAL.'
+    ws.add_data_validation(line_validation); line_validation.add(f'{type_col}2:{type_col}100001')
+    ws.column_dimensions[get_column_letter(len(template_columns))].width = 36
     metadata = wb.create_sheet("_APEXTemplate")
-    metadata.append(["Template", "APEX_OPERATIONS_HISTORICAL_OPENING_V5"])
+    metadata.append(["Template", "APEX_OPERATIONS_REQUEST_IMPORT_V7_0101"])
     metadata.append(["Price W VAT", "Calculated server-side as UNIT PRICE, using the explicitly supplied VAT % and existing Decimal rounding."])
     metadata.append(["Remaining Qty", "Optional historical opening snapshot. Blank is not zero. Server computes QTY minus Remaining; Invoice Mode prevents double counting."])
-    metadata.append(["Capacity", "100,000 rows / 50 MB via the paginated Order Tracking upload workspace."])
+    metadata.append(["Capacity", "100,000 rows / 50 MB via the paginated Sales Orders upload workspace."])
     metadata.append(["Legacy Type", "Historical database values are preserved; new inputs use PO Type Master."])
-    metadata.append(["VAT policy", "Current ERP supports only 0 and 15 percent. No exemption category or discount engine exists in this source."])
-    metadata.append(["Required", "PO Number, Line Number, NUPCO Code, QTY and VAT %. Other entry fields are optional. No VAT rate is guessed."])
+    metadata.append(["VAT policy", "NORMAL: explicit 0 or 15 percent. Explicit PENALTY: zero VAT; blank defaults zero only for this type. No blanket negative-transaction exemption."])
+    metadata.append(["Required", "PO Number, Line Number and QTY. NORMAL also requires NUPCO and explicit VAT %. PENALTY requires VALUE and PENALTY DESCRIPTION; QTY zero, VAT blank/zero. An itemless penalty needs an existing canonical PO or NORMAL line in this workbook."])
     metadata.append(["Item identity", "NUPCO only. Item Code/Name come from Item Master; ambiguity is rejected."])
-    metadata.append(["Derived fields", "Price W VAT, totals and workflow counters are calculated, not upload inputs. Legacy supplied values must agree."])
-    metadata.append(["Limits", "50 MB / 100,000 rows via the Order Tracking upload workspace. Final business import is all-or-nothing."])
+    metadata.append(["Derived fields", "Price W VAT and workflow counters are calculated. REMAINING QTY is an opening snapshot. VALUE is independent only for explicit PENALTY; ordinary sale values must agree."])
+    metadata.append(["Limits", "50 MB / 100,000 rows via the Sales Orders upload workspace. Final business import is all-or-nothing."])
+    metadata.append(['Negative/zero', 'QTY 1000 / Remaining -100 creates historical 1100. QTY 0 / Remaining 0 creates zero. Live Remaining uses invoices, bookings and Operations On Hold without clamping.'])
+    metadata.append(['Execution', 'Workbook is parsed once into PostgreSQL staging. The current browser interaction advances short validation requests. Explicit Confirm uses one atomic business transaction. No import worker or queue.'])
+    metadata.append(['Signed prices', 'Signed NORMAL unit prices are allowed. VALUE and VAT AMOUNT must match the signed quantity/price/VAT calculation. Independent zero-quantity negative values require explicit PENALTY.'])
     metadata.sheet_state = "hidden"
     output = BytesIO()
     wb.save(output)

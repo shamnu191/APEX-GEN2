@@ -288,7 +288,12 @@ def list_receipts():
     if status not in VALID_FILTERS and status != "ACTION_REQUIRED":
         status = ""
     page = request.args.get("page", 1, type=int)
-    receipt_page = paginate(warehouse_receipt_queue_statement(q, status=status), page=page)
+    stmt = warehouse_receipt_queue_statement(q, status=status)
+    open_id = request.args.get("open_shipment", type=int)
+    if open_id:
+        stmt = stmt.where(Shipment.id == open_id)
+        page = 1
+    receipt_page = paginate(stmt, page=page)
     permissions = module_permissions(current_user, "warehouse_receipt")
     _, yesterday, tomorrow = business_date_bounds()
     return render_template(

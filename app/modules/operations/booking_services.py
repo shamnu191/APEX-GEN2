@@ -533,6 +533,8 @@ def update_booking(*, booking_id: int, booked_qty, remarks, delivery_date=None, 
     old_remarks = booking.remarks
     old_delivery_date = booking.delivery_date
     qty_changed = qty != current_qty
+    if qty_changed and booking.replacement_group is not None and booking.replacement_group.mapping_mode == 'COLLECTIVE':
+        raise BookingValidationError('Collective coverage quantities cannot be edited independently. Cancel the group and submit a corrected Delivery Request.')
     remarks_changed = remarks_clean != old_remarks
     date_changed = delivery_date_value != old_delivery_date
     if not (qty_changed or remarks_changed or date_changed):
@@ -614,6 +616,8 @@ def allocate_booking_stock(
     ).scalar_one_or_none()
     if booking is None:
         raise BookingValidationError("Booking not found.")
+    if booking.replacement_group is not None and booking.replacement_group.mapping_mode == 'COLLECTIVE':
+        raise BookingValidationError('This collective proposal already owns its exact stock allocation. Do not allocate its member lines again.')
     if booking.status != "AWAITING_DELIVERY":
         raise BookingValidationError("Only an Awaiting Delivery booking can be allocated.")
     existing = db.session.execute(
@@ -806,7 +810,7 @@ def release_active_booking_allocation(*, booking: OperationsBooking, reason: str
         )
     return allocations[0]
 
-def cancel_booking(*, booking_id: int, reason, actor_id: int) -> OperationsBooking:
+def _cancel_single_booking(*, booking_id: int, reason, actor_id: int) -> OperationsBooking:
     reason_clean = _remarks(reason, label="Cancellation Reason")
     booking = db.session.execute(
         select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update()
@@ -851,7 +855,7 @@ def cancel_booking(*, booking_id: int, reason, actor_id: int) -> OperationsBooki
     return booking
 
 
-def deliver_booking_with_transfer_out(
+def _deliver_single_booking_with_transfer_out(
     *,
     booking_id: int,
     actor_id: int,
@@ -861,6 +865,7 @@ def deliver_booking_with_transfer_out(
     transfer_date,
     remarks,
     lines: Iterable[dict],
+    collective_bookings: tuple = (),
 ):
     booking = db.session.execute(
         select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update()
@@ -890,6 +895,9 @@ def deliver_booking_with_transfer_out(
             for allocation in active_allocations
             for row in allocation.lines
         })
+        from app.modules.inventory.internal_movements import lock_inventory_receipts
+        receipt_ids = db.session.scalars(select(InventoryReceiptLocation.receipt_id).where(InventoryReceiptLocation.id.in_(source_ids))).all()
+        lock_inventory_receipts(receipt_ids)
         locked_ids = list(db.session.execute(
             select(InventoryReceiptLocation.id)
             .where(InventoryReceiptLocation.id.in_(source_ids))
@@ -905,7 +913,7 @@ def deliver_booking_with_transfer_out(
                 select(InventoryReceiptLocation)
                 .where(InventoryReceiptLocation.id.in_(source_ids))
                 .options(
-                    joinedload(InventoryReceiptLocation.location),
+                    joinedload(InventoryReceiptLocation.location).joinedload(Location.warehouse),
                     joinedload(InventoryReceiptLocation.receipt).joinedload(InventoryReceipt.item),
                     joinedload(InventoryReceiptLocation.receipt).joinedload(InventoryReceipt.stock_removal),
                 )
@@ -945,6 +953,8 @@ def deliver_booking_with_transfer_out(
                     raise BookingValidationError("Allocated stock is no longer active Inventory.")
                 if source.receipt.stock_issue_status == STOCK_ISSUE_ACTIVE:
                     raise BookingValidationError(f"Batch {source.receipt.batch} is flagged with an active stock issue and cannot be delivered.")
+                from app.modules.inventory.eligibility import ensure_receipt_eligible
+                ensure_receipt_eligible(source.receipt, source.location, error_type=BookingValidationError)
                 if source.receipt.exp_date < business_today():
                     raise BookingValidationError(f"Batch {source.receipt.batch} is expired and cannot be delivered.")
                 if physical.get(source_id, 0) < int(row.allocated_qty):
@@ -965,13 +975,13 @@ def deliver_booking_with_transfer_out(
 
         original_item_id = int(booking.item_id)
         group_item_ids = {int(group["item_id"]) for group in fulfillment_groups}
-        if original_item_id in group_item_ids and group_item_ids != {original_item_id}:
+        if not collective_bookings and original_item_id in group_item_ids and group_item_ids != {original_item_id}:
             raise BookingValidationError("A Booking cannot mix the Original Item with Replacement Items in one fulfillment line.")
         actual_replacement = any(int(group["item_id"]) != original_item_id for group in fulfillment_groups)
-        if not actual_replacement:
+        if not actual_replacement and not collective_bookings:
             if len(fulfillment_groups) != 1 or int(fulfillment_groups[0]["quantity"]) != int(booking.booked_qty):
                 raise BookingValidationError("Normal fulfillment must use the original Item and equal the original booked business Qty.")
-        elif booking.fulfillment_mode != "REPLACEMENT":
+        elif (actual_replacement or collective_bookings) and booking.fulfillment_mode != "REPLACEMENT":
             raise BookingValidationError("Replacement physical fulfillment is not marked as Replacement on this Booking.")
 
         # Release the holds only inside this transaction so the existing Transfer
@@ -982,6 +992,8 @@ def deliver_booking_with_transfer_out(
         transfer_lines = [row for group in fulfillment_groups for row in group["lines"]]
         replacement_mode = actual_replacement
     else:
+        if collective_bookings:
+            raise BookingValidationError("The collective proposal has no active physical allocation. Cancel the group and create a corrected request.")
         # Legacy/manual Booked Qty path remains single-item and uses submitted stock.
         actual_item_id = int(booking.actual_delivery_item_id)
         replacement_mode = booking.fulfillment_mode == "REPLACEMENT"
@@ -997,7 +1009,7 @@ def deliver_booking_with_transfer_out(
         }]
 
     replacement_pairs = None
-    if replacement_mode:
+    if replacement_mode and not collective_bookings:
         replacement_pairs = [
             {
                 "original_item_id": int(booking.item_id),
@@ -1023,7 +1035,7 @@ def deliver_booking_with_transfer_out(
             transfer_date=transfer_date or business_today().isoformat(),
             remarks=remarks or f"Operations delivery for {booking.booking_ref}",
             lines=transfer_lines,
-            replacement_mode=replacement_mode,
+            replacement_mode=replacement_mode and not collective_bookings,
             original_lines=None,
             replacement_pairs=replacement_pairs,
             commit=False,
@@ -1032,6 +1044,16 @@ def deliver_booking_with_transfer_out(
         )
     except TransferOutValidationError as exc:
         raise BookingValidationError(str(exc)) from None
+
+    if collective_bookings:
+        from app.modules.transfer_out.models import TransferOutReplacementOriginalLine
+        # One original coverage record per canonical booking, no guessed
+        # Original->Replacement ratio and no duplication per physical item.
+        transfer.replacement_mode = True
+        for member in collective_bookings:
+            transfer.replacement_original_lines.append(TransferOutReplacementOriginalLine(
+                item_id=member.item_id, reference_qty=member.booked_qty,
+                operations_order_line_id=member.operations_entry_id, operations_booking_id=member.id))
 
     if int(transfer.total_quantity) != physical_qty:
         raise BookingValidationError(
@@ -1121,3 +1143,103 @@ def ensure_manual_quantity_edit_allowed(line: OperationsOrderLine, new_quantity:
         raise BookingValidationError(
             f"Quantity cannot be below Effective Invoiced + Active Booked + Active On Hold ({consumed:,})."
         )
+
+
+def _locked_booking_group(booking_id: int, actor_id: int):
+    """Serialize all actions on a collective group through its existing header.
+
+    This is not a reservation on reads. It runs only for mutation services.
+    Authorization is rechecked for every original, not merely the clicked row.
+    """
+    identity = db.session.execute(select(OperationsBooking.booking_header_id,
+        OperationsBooking.fulfillment_owner_booking_id).where(OperationsBooking.id == int(booking_id))).one_or_none()
+    if identity is None:
+        raise BookingValidationError('Booking not found.')
+    if identity.booking_header_id is not None:
+        locked_header = db.session.execute(select(OperationsBookingHeader.id).where(
+            OperationsBookingHeader.id == identity.booking_header_id).with_for_update().execution_options(populate_existing=True)).scalar_one_or_none()
+        if locked_header is None:
+            raise BookingValidationError('The Booking header is unavailable.')
+    owner_id = int(identity.fulfillment_owner_booking_id or booking_id)
+    rows = list(db.session.scalars(select(OperationsBooking).where(
+        (OperationsBooking.id == owner_id) | (OperationsBooking.fulfillment_owner_booking_id == owner_id)
+    ).order_by(OperationsBooking.id).with_for_update().execution_options(populate_existing=True)))
+    by_id = {int(row.id): row for row in rows}
+    requested, owner = by_id.get(int(booking_id)), by_id.get(owner_id)
+    if requested is None or owner is None or owner.fulfillment_owner_booking_id is not None:
+        raise BookingValidationError('Collective Booking lineage is invalid.')
+    group = owner.replacement_group
+    collective = group is not None and group.mapping_mode == 'COLLECTIVE'
+    if len(rows) > 1 and not collective:
+        raise BookingValidationError('Booking group has no collective proposal lineage.')
+    if any(row.booking_header_id != owner.booking_header_id or row.replacement_group_id != owner.replacement_group_id for row in rows):
+        raise BookingValidationError('Collective Bookings must belong to the same PO proposal.')
+    actor = db.session.get(User, actor_id)
+    if actor is None or not actor.is_active or actor.access_status != 'ACTIVE':
+        raise BookingValidationError('Your account is not authorized to change this Booking.')
+    entry_ids = sorted({int(row.operations_entry_id) for row in rows})
+    entries = {int(row.id): row for row in db.session.scalars(select(OperationsOrderLine)
+        .where(OperationsOrderLine.id.in_(entry_ids)).order_by(OperationsOrderLine.id).with_for_update().execution_options(populate_existing=True))}
+    if len(entries) != len(entry_ids):
+        raise BookingValidationError('One or more original PO lines are unavailable.')
+    for row in rows:
+        row.operations_entry = entries[int(row.operations_entry_id)]
+        if not can_access_operations_line(actor, row.operations_entry):
+            raise BookingValidationError('You must have authorized access to every original line in this collective proposal.')
+    return requested, owner, tuple(rows), collective
+
+
+def cancel_booking(*, booking_id: int, reason, actor_id: int) -> OperationsBooking:
+    reason_clean = _remarks(reason, label='Cancellation Reason')
+    requested, owner, members, collective = _locked_booking_group(booking_id, actor_id)
+    if not collective:
+        return _cancel_single_booking(booking_id=booking_id, reason=reason_clean, actor_id=actor_id)
+    if all(row.status == 'CANCELLED' for row in members):
+        return requested
+    if any(row.status != 'AWAITING_DELIVERY' for row in members):
+        raise BookingValidationError('The collective group is no longer entirely awaiting delivery; no cancellation was posted.')
+    for member in members:
+        _cancel_single_booking(booking_id=member.id, reason=reason_clean, actor_id=actor_id)
+    add_audit_event(module='operations', action='collective_booking_cancelled',
+        summary=f'{owner.booking_ref}: collective proposal cancelled atomically.',
+        entity_type='operations_booking', entity_id=owner.id, actor_id=actor_id,
+        reference=owner.booking_ref, metadata={'booking_ids':[row.id for row in members], 'reason':reason_clean})
+    db.session.flush()
+    return requested
+
+
+def deliver_booking_with_transfer_out(*, booking_id: int, actor_id: int, destination_type,
+        destination_name, external_reference, transfer_date, remarks, lines: Iterable[dict]):
+    requested, owner, members, collective = _locked_booking_group(booking_id, actor_id)
+    if collective and any(row.status != owner.status for row in members):
+        raise BookingValidationError('Collective group states differ; no physical stock was moved.')
+    _, transfer = _deliver_single_booking_with_transfer_out(booking_id=owner.id, actor_id=actor_id,
+        destination_type=destination_type, destination_name=destination_name,
+        external_reference=external_reference, transfer_date=transfer_date, remarks=remarks,
+        lines=lines, collective_bookings=members if collective else ())
+    if getattr(owner, '_delivery_already_completed', False):
+        setattr(requested, '_delivery_already_completed', True)
+        return requested, transfer
+    for member in members:
+        if member.id == owner.id:
+            continue
+        line = member.operations_entry
+        saved_updated_at = line.updated_at
+        try:
+            apply_delivery_quantity(line, int(member.booked_qty))
+        except OperationsQuantityError as exc:
+            raise BookingValidationError(str(exc)) from exc
+        line.updated_at = saved_updated_at
+        member.status = 'DELIVERED'
+        member.delivered_by = actor_id
+        member.delivered_at = owner.delivered_at
+        member.updated_at = owner.updated_at
+        # transfer_out_id stays unique on the physical owner. The indexed owner
+        # FK is the exact relationship to that same Transfer Out / Return.
+        add_audit_event(module='operations', action='collective_booking_coverage_delivered',
+            summary=f'{member.booking_ref}: original Qty {member.booked_qty:,} fulfilled through the shared proposal.',
+            entity_type='operations_booking', entity_id=member.id, actor_id=actor_id,
+            reference=member.booking_ref, metadata={'fulfillment_owner_booking_id':owner.id,
+                'transfer_out_id':transfer.id,'original_qty':member.booked_qty,'physical_qty':0})
+    db.session.flush()
+    return requested, transfer

@@ -14,63 +14,16 @@
     {% if delivery_request.offer and delivery_request.offer.expires_at %}<div class="response-due"><span>Response Due</span><strong>{{ delivery_request.offer.expires_at|business_datetime }}</strong></div>{% endif %}
     {% if delivery_request.booking_header %}<div><span>Linked Booking</span><strong class="mono">{{ delivery_request.booking_header.booking_ref }}</strong></div>{% endif %}
   </div>
-  {% if not delivery_request.is_private and delivery_request.offer and delivery_request.offer.has_stock_proposal %}
-  <div class="request-pdf-action"><div><strong>PO Summary PDF</strong><small>{% if delivery_request.offer.has_replacement %}Two pages: Replacement Summary + Customer PO Summary.{% else %}One page: Customer PO Summary.{% endif %}</small></div><a class="btn btn-secondary" href="{{ url_for('delivery_requests.operations_request_po_summary_pdf', request_id=delivery_request.request.id) }}">Download PO Summary PDF</a></div>
+  {% if not delivery_request.is_private and delivery_request.offer %}
+  <div class="request-pdf-action"><div><strong>Delivery Request Summary PDF</strong><small>{% if delivery_request.offer.has_replacement %}Replacement Summary + Customer PO Summary; continuation pages where needed.{% else %}Customer PO Summary; continuation pages where needed.{% endif %}</small></div><a class="btn btn-secondary" href="{{ url_for('delivery_requests.operations_request_po_summary_pdf', request_id=delivery_request.request.id) }}">Download PO Summary PDF</a></div>
   {% endif %}
 
-  {% if delivery_request.remarks or (delivery_request.offer and delivery_request.offer.warehouse_reply_remarks) or (delivery_request.offer and delivery_request.offer.rejection_reason) or delivery_request.cancellation_reason %}
-  <section class="detail-section request-communication-section">
-    <div class="detail-section-heading"><span>C</span><div><strong>Communication</strong><small>Requester and Warehouse messages remain separate and stay with this request history.</small></div></div>
-    <div class="request-communication-grid">
-      <div><span>Requester Remark</span><p>{{ delivery_request.remarks or '—' }}</p></div>
-      <div><span>Warehouse Reply Remark</span><p>{{ delivery_request.offer.warehouse_reply_remarks if delivery_request.offer and delivery_request.offer.warehouse_reply_remarks else '—' }}</p></div>
-      {% if delivery_request.offer and delivery_request.offer.rejection_reason %}<div><span>Rejection Reason</span><p>{{ delivery_request.offer.rejection_reason }}</p></div>{% endif %}
-      {% if delivery_request.cancellation_reason %}<div><span>Cancellation Reason</span><p>{{ delivery_request.cancellation_reason }}</p></div>{% endif %}
-    </div>
-  </section>
-  {% endif %}
+  {% set warehouse_history=false %}{% include 'delivery_requests/_revision_history.html' %}
 
-  <section class="detail-section request-comparison-section">
-    <div class="detail-section-heading"><span>01</span><div><strong>Requested / Warehouse Reply</strong><small>Warehouse Locations and internal Inventory IDs remain hidden from the requester.</small></div></div>
-    <div class="request-comparison-list unified-requester-cards">
-      {% for line in delivery_request.lines %}
-        {% set op=line.operations_entry %}
-        {% set offer_line=offer_by_line.get(line.id) %}
-        {% set replacement=offer_line and offer_line.is_stock_proposed and offer_line.has_actual_replacement %}
-        <article class="request-fulfillment-card">
-          <div class="request-fulfillment-card-head">
-            <div><span>{{ ('PO LINE ' ~ op.line_number) if op else ('PRIVATE DELIVERY' if delivery_request.is_private else '—') }}</span><strong>{{ line.item.item_name }}</strong></div>
-            <span class="status-badge {{ line.status|delivery_status_class }}">{{ line.status_label }}</span>
-          </div>
-          <div class="request-fulfillment-requested">
-            <div><span>Requested</span><strong>{{ line.item.item_name }}</strong><small class="mono">{{ line.item.item_code }}</small></div>
-            <div><span>Requested Qty</span><strong>{{ '{:,}'.format(line.requested_qty) }} pcs</strong></div>
-          </div>
-          <div class="request-fulfillment-reply">
-            <span class="request-fulfillment-reply-title">Warehouse Reply</span>
-            {% if offer_line and offer_line.is_unable_to_supply %}
-              <div class="request-fulfillment-unable"><span class="status-badge status-tone-unable">Unable to Supply</span><p>{{ offer_line.unable_remark }}</p></div>
-            {% elif offer_line %}
-              <div class="request-fulfillment-reply-meta">
-                <span>Fulfillment<b>{{ 'Replacement' if replacement else 'Original Item' }}</b></span>
-                <span>{{ 'PO Qty Covered' if replacement else 'Can Supply' }}<b>{{ '{:,}'.format(offer_line.original_qty_consumed) }} pcs</b></span>
-              </div>
-              <div class="request-fulfillment-items">
-                {% for group in offer_line.fulfillment_groups %}
-                <div class="request-fulfillment-item">
-                  <div><span>{{ 'Replacement Item' if group.item_id != line.item_id else 'Actual Item' }}</span><strong>{{ group.item.item_name if group.item else ('Item #' ~ group.item_id) }}</strong>{% if group.item %}<small class="mono">{{ group.item.item_code }}</small>{% endif %}</div>
-                  <div><span>Physical Qty</span><strong>{{ '{:,}'.format(group.quantity) }} pcs</strong></div>
-                  <div class="request-fulfillment-stock-detail"><span>Stock Detail</span><div class="request-fulfillment-batches">{% for alloc in group.allocations %}<span><span>Batch</span> <b class="mono">{{ alloc.inventory_receipt.batch }}</b> · <span>Expiry</span> {{ alloc.inventory_receipt.exp_date|business_date }} · {{ '{:,}'.format(alloc.allocated_qty) }} pcs</span>{% endfor %}</div></div>
-                </div>
-                {% endfor %}
-              </div>
-            {% else %}
-              <div class="warehouse-reply-pending"><strong>Awaiting Warehouse Reply</strong><small>No Warehouse response has been sent yet.</small></div>
-            {% endif %}
-          </div>
-        </article>
-      {% endfor %}
-    </div>
+  <section class="detail-section request-comparison-section" id="warehouse-response">
+    {% if delivery_request.offer %}<span id="reply-{{ delivery_request.offer.id }}"></span>{% endif %}
+    <div class="detail-section-heading"><span>01</span><div><strong>Requested / Warehouse Reply</strong><small>Compare requested items, proposed stock and selected batches.</small></div></div>
+    {% include 'delivery_requests/_proposal_table.html' %}
   </section>
 
   {% if delivery_request.offer %}
@@ -80,13 +33,14 @@
     {% if delivery_request.status == 'UNABLE_TO_SUPPLY' %}<div class="request-response-actions"><div><strong>Unable to Supply</strong><small>Warehouse could not propose stock for any requested Line. No stock was allocated and there is nothing to Accept.</small></div></div>{% endif %}
     {% if delivery_request.booking_header %}<div class="request-response-actions"><div><strong>{% if delivery_request.offer and delivery_request.offer.is_auto_approved %}Auto Approved{% else %}Accepted{% endif %}</strong><small>{% if delivery_request.offer and delivery_request.offer.is_auto_approved %}Warehouse Item and Qty matched every requested Line exactly. Booked Qty was created automatically with no requester decision window.{% else %}Positive Warehouse allocations were carried into Booked Qty. Unable-to-Supply Lines were not booked.{% endif %}</small></div><div><a class="btn btn-secondary" href="{{ url_for('operations.booked_qty', q=delivery_request.booking_header.booking_ref) }}">View Booking</a></div></div>{% endif %}
     {% if delivery_request.is_private and delivery_request.status == 'ACCEPTED' %}<div class="request-response-actions"><div><strong>Private Delivery Fulfilled</strong><small>The accepted Warehouse stock was deducted through the canonical Transfer Out service. No Operations Booking or PO quantity was created.</small></div></div>{% endif %}
-    {% if can_respond %}<div class="request-response-actions"><div><strong>Your response is required</strong><small>{% if delivery_request.is_private %}Accept fulfils the Private request using the exact proposed Inventory stock. Reject releases the active Warehouse stock hold.{% else %}Accept creates Booked Qty only for positively proposed Lines. Reject releases the active Warehouse stock hold.{% endif %}</small></div><div><button class="btn btn-secondary" type="button" id="rejectDeliveryOffer">Reject</button><button class="btn btn-primary" type="button" id="acceptDeliveryOffer">Accept</button></div></div><div class="request-reject-form" id="deliveryOfferRejectForm" hidden><label class="form-field"><span>Rejection Reason *</span><textarea id="deliveryOfferRejectReason" rows="3" maxlength="2000"></textarea></label><div class="form-actions"><button class="btn btn-ghost" type="button" id="cancelRejectDeliveryOffer">Cancel</button><button class="btn btn-danger" type="button" id="confirmRejectDeliveryOffer">Confirm Reject</button></div></div>{% endif %}
+    {% if can_respond %}<div class="request-response-actions"><div><strong>Your response is required</strong><small>{% if has_suggestions %}Alternatives are suggestions only, not allocated stock. Request Verified Stock returns the saved proposal to Warehouse for batch selection. No suggested quantity is booked.{% elif delivery_request.is_private %}Accept fulfils the Private request using the exact proposed Inventory stock. Reject releases the active Warehouse stock hold.{% else %}Accept creates Booked Qty only for positively proposed Lines. Reject releases the active Warehouse stock hold.{% endif %}</small></div><div><button class="btn btn-secondary" type="button" id="rejectDeliveryOffer">Reject</button><button class="btn btn-primary" type="button" id="acceptDeliveryOffer">{{ "Request Verified Stock" if has_suggestions else "Approve" }}</button></div></div><div class="request-reject-form" id="deliveryOfferRejectForm" hidden><label class="form-field"><span>Rejection Reason *</span><textarea id="deliveryOfferRejectReason" rows="3" maxlength="2000"></textarea></label><div class="form-actions"><button class="btn btn-ghost" type="button" id="cancelRejectDeliveryOffer">Cancel</button><button class="btn btn-danger" type="button" id="confirmRejectDeliveryOffer">Confirm Reject</button></div></div>{% endif %}
   </section>
   {% endif %}
 
+  {% if can_request_changes %}<section class="detail-section"><button type="button" class="btn btn-secondary" id="requestWarehouseChanges">Request Changes</button><dialog id="warehouseChangesForm" class="controlled-action-dialog" aria-labelledby="warehouseChangesTitle"><h3 id="warehouseChangesTitle">Request Warehouse Changes</h3><div class="modal-error" id="warehouseChangesError" role="alert" hidden></div><label class="form-field"><span>Explain the changes required *</span><textarea id="warehouseChangesRemarks" rows="3" maxlength="2000" placeholder="Explain the quantity, item, batch or reason correction required"></textarea></label><div class="controlled-actions"><button type="button" class="btn btn-ghost" id="closeWarehouseChanges">Cancel</button><button type="button" class="btn btn-primary" id="sendWarehouseChanges">Send Request for Changes</button></div></dialog></section>{% endif %}
   {% if delivery_request.cancellation_reason %}<section class="detail-section"><div class="detail-section-heading"><span>!</span><div><strong>Cancelled</strong><small>This request is read-only.</small></div></div><div class="request-rejection-note"><strong>Cancellation Reason</strong><p>{{ delivery_request.cancellation_reason }}</p></div></section>{% endif %}
   {% if can_cancel %}<section class="detail-section request-cancel-section"><div class="detail-section-heading"><span>×</span><div><strong>Cancel Request</strong><small>Before acceptance only. Any temporary Warehouse stock hold will be released; no Booking or Transfer Return is created.</small></div></div><div class="request-response-actions"><div><strong>Cancel this Delivery Request</strong><small>Cancellation Reason is mandatory.</small></div><div><button class="btn btn-danger" type="button" id="cancelDeliveryRequest">Cancel Request</button></div></div><div class="request-reject-form" id="deliveryRequestCancelForm" hidden><label class="form-field"><span>Cancellation Reason *</span><textarea id="deliveryRequestCancelReason" rows="3" maxlength="2000"></textarea></label><div class="form-actions"><button class="btn btn-ghost" type="button" id="closeCancelDeliveryRequest">Back</button><button class="btn btn-danger" type="button" id="confirmCancelDeliveryRequest">Confirm Cancellation</button></div></div></section>{% endif %}
-  {% if can_respond or can_cancel %}<div class="modal-error" id="deliveryOfferResponseError" hidden></div>{% endif %}
+  {% if can_respond or can_cancel or can_request_changes %}<div class="modal-error" id="deliveryOfferResponseError" hidden></div>{% endif %}
 </section>
 {% endblock %}
-{% block extra_scripts %}{% if can_respond or can_cancel %}<script>window.DELIVERY_OFFER_RESPONSE_URL={{ (url_for('delivery_requests.respond_offer', request_id=delivery_request.request.id) if can_respond else '')|tojson }};window.DELIVERY_REQUEST_CANCEL_URL={{ (url_for('delivery_requests.cancel_requester_delivery_request', request_id=delivery_request.request.id) if can_cancel else '')|tojson }};</script><script src="{{ url_for('static', filename='js/delivery_request_response.js') }}?v=20260916-followup-v1" defer></script>{% endif %}{% endblock %}
+{% block extra_scripts %}{% if can_respond or can_cancel or can_request_changes %}<script>window.DELIVERY_HAS_SUGGESTIONS={{ (has_suggestions|default(false))|tojson }};window.DELIVERY_OFFER_VERSION={{ delivery_request.offer.version if delivery_request.offer else 0 }};window.DELIVERY_CHANGES_URL={{ (url_for('delivery_requests.request_changes',request_id=delivery_request.request.id) if can_request_changes else '')|tojson }};window.DELIVERY_OFFER_RESPONSE_URL={{ (url_for('delivery_requests.respond_offer', request_id=delivery_request.request.id) if can_respond else '')|tojson }};window.DELIVERY_REQUEST_CANCEL_URL={{ (url_for('delivery_requests.cancel_requester_delivery_request', request_id=delivery_request.request.id) if can_cancel else '')|tojson }};</script><script src="{{ url_for('static', filename='js/delivery_request_response.js') }}?v=20261028-email-suggest" defer></script>{% endif %}{% endblock %}

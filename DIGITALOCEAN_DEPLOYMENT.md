@@ -1,88 +1,44 @@
-# APEX GEN2 — Historical Remaining — DigitalOcean-compatible release
+# APEX GEN2 0112 — DigitalOcean deployment guide
 
-## Scope and migration continuity
+Source: `APEX_0112_Delivery_Plan_Transfer_View_Local(1).zip`.
 
-Source: `APEX_GEN2_0098_HISTORICAL_REMAINING_CANDIDATE(1).zip`.
+## What this package contains
 
-**Production compatibility baseline:** the previous 0098 DigitalOcean-ready package
-`APEX_GEN2_0097_HOLDING_STAFF_SALES_DIGITALOCEAN_COMPAT_0098.zip`, which is
-based on the original 0088 multi-batch / 0089 PO-Ready / 0090 Hospital Master
-branch used by the cloud (previously confirmed at `20261020_0090`).
+- Full selected 0112 application, including Delivery Plan, requester public batch details, Transfer Out view, canonical models and permissions.
+- Original 107 Alembic migration Python scripts copied byte-for-byte; single head `20261028_0107_response`.
+- PostgreSQL psycopg3 URL normalization, HTTPS proxy, Gunicorn, persistent image storage through optional Spaces, Python 3.12.13.
+- Read-only predeploy DB safety check and automatic forward `flask --app run.py db upgrade` through `gunicorn.conf.py` for the existing single-instance DO web service.
+- No test screenshots/reports, local .env, local DB, or backups.
 
-The incoming Historical Remaining candidate reused revision ID `20261025_0098`
-that already belongs to Physical Holdings on this production branch. To avoid
-rewriting previous migration files, its additive new-tables migration was
-rebased **only** as `20261026_0099_historical_order_openings.py`:
+## Important: production migration compatibility
 
-- Revision: `20261026_0099`
-- Down revision: `20261025_0098`
-- Total migration files: 99 (all prior 98 scripts byte-for-byte unchanged)
-- Latest head: `20261026_0099` (one head)
+The 0112 source is a later application lineage, NOT the same as the earlier 0099 DigitalOcean-compatible migration files. Historical IDs 0088–0099 have been reused across separate source lines. The actual production database revision and schema MUST be checked before pushing.
 
-The new 0099 migration defines six new historical opening/import/matching
-history tables with BIGINT IDs and FKs, without inserting, deleting, or
-rewriting existing Orders, Shipments, Invoices or Inventory rows.
-It is forward-only (no automatic destructive downgrade).
+A database showing `20261020_0090` alone is NOT enough: an older production build used that revision for Hospital Master, while 0112 expects `20261020_0089` for Hospital Master and `20261022_0090` for Warehouse Holdings. Database revision names can conflict with completely different SQL schemas. The included read-only safety checker will block known mismatches. It is not an exhaustive schema/data proof.
 
-## Feature summary
+## Before GitHub push
 
-Adds **Operations → Order Tracking → Upload Excel** historical Remaining preview
-and confirmation, with administrative review of existing invoice matches and
-commitment quantities. New app code, templates and JS/CSS have been merged into
-the previous DigitalOcean-ready baseline without dropping the prior physical
-warehouse holding, Staff/Sales, sidebar, and multi-batch compatibility changes.
-See the source candidate's `00_READ_FIRST_0098_HISTORICAL_REMAINING.md` for
-functional usage and limitations; the actual migration in this package is **0099**.
+1. Make a fresh full production `.dump` using `pg_dump -F c`. Confirm nonempty backup and preferably rehearse restoring to a disposable DB.
+2. Check what has actually been deployed: `flask --app run.py db current` in the existing DigitalOcean console. If it reports an unfamiliar revision, STOP.
+3. On an isolated restored copy with the same source code, run `python -m deploy.predeploy_gate`, then `flask --app run.py db upgrade` and test key workflows. This is especially important for 0102/0103 migrations requiring reviewed legacy history.
+4. Verify the exact source branch is compatible, not just the text of revision IDs.
+5. Keep `.git` and your current secrets. Use the clean production ZIP for source files. Do not carry forward stale migration files from another branch.
+6. Commit/push and inspect DigitalOcean Runtime and Deploy Logs. Keep one web container for the embedded migration hook.
 
-The temporary 12-receipt MW Legacy Recovery admin screen was not present in the
-previous baseline or incoming source and is NOT included here.
+## Existing web service Run Command (unchanged)
 
-## DigitalOcean configuration and deployment safety
-
-- Runtime: Python `python-3.12.13`.
-- Existing Gunicorn run command is unchanged; see `DIGITALOCEAN_RUN_COMMAND.txt`.
-- DigitalOcean-managed PostgreSQL `DATABASE_URL` (psycopg3) is mandatory.
-- The original HTTPS proxy handling, runtime secrets protection and optional
-  DigitalOcean Spaces product images remain.
-- Gunicorn calls the read-only preflight in `app/core/predeploy_db_safety.py`,
-  so even a production-only sync that retains a stale `tools/` folder will use
-  the new 99-migration safety manifest.
-- **Only if the preflight passes** Gunicorn executes `flask --app run.py db upgrade`.
-- The preflight rejects both an incompatible 0088–0090 history and any leftover
-  differently numbered 0098 migration files copied into the GitHub repository.
-- The check also rejects partial/pre-existing historical opening tables at
-  a revision below 0099.
-
-Current configured run command:
-
-```
+```bash
 gunicorn --worker-tmp-dir /dev/shm --bind 0.0.0.0:${PORT:-8080} --workers ${GUNICORN_WORKERS:-1} --threads ${GUNICORN_THREADS:-4} --timeout ${GUNICORN_TIMEOUT:-600} run:app
 ```
 
-## Deployment gate — MUST perform before production push
+`gunicorn.conf.py` is discovered automatically when Gunicorn starts from the repo root. Its `on_starting` hook runs the safe-path, module-based `deploy.predeploy_gate` first, followed by normal forward-only Alembic. It never runs a reset/stamp/down migration. A successful empty upgrade is a no-op. A failed check/migration exits instead of booting incompatible code.
 
-1. Confirm the actual current cloud revision by `flask --app run.py db current`;
-   the earlier confirmed revision was 0090, but may have advanced since.
-2. Make a fresh, verified full PostgreSQL dump and keep the prior GitHub commit.
-3. Restore the production dump into a truly **isolated staging PostgreSQL** DB
-   (separate credentials, notifications/email disabled), then run the preflight
-   and migration there. Confirm it reaches `20261026_0099` and test app login,
-   Order Tracking, existing invoices, analytics and affected warehouse flows.
-4. Review real business conditions, including existing invoice matching,
-   cancellation, correction, concurrent imports and a large sample workbook.
-   The incoming candidate itself was not production-accepted or cloud-tested.
-5. Update the current local GitHub repository code (never delete `.git`).
-   **Ensure the migrations/versions folder contains exactly the 99 supplied
-   files, not stale old migration variants**. Only remove obsolete local code
-   files; never drop/reset production database objects.
-6. Commit and push to the DigitalOcean-connected branch after staging acceptance;
-   verify migration output and live ERP behavior.
+**Better for scaling:** Configure DigitalOcean App Platform `PRE_DEPLOY` job running `python -m deploy.predeploy_gate && python -m flask --app run.py db upgrade`, then move the migration commands out of Gunicorn's `on_starting` hook. The included hook is designed for the existing one-instance web service, not multiple replicas.
 
-`gunicorn.conf.py`, `app/core/predeploy_db_safety.py` and
-`app/core/migration_fingerprints.json` all must be kept in the pushed repo.
-When manually replacing files, also replace `tools/predeploy_db_safety.py` and
-`tools/migration_fingerprints.json`. A strict V5 deploy-manager sync may retain
-its old tools files, but the Gunicorn startup now uses the *in-app* checker.
+## Data separation
 
-**This ZIP is a deployment candidate, not authorization to migrate live data.
-Offline checks cannot prove live-data compatibility or import correctness.**
+`DATABASE_URL` must stay bound to the same managed `apex-gen2-db`. Code pushes do not themselves delete PostgreSQL data. Schema migrations can alter data and should be reviewed and backed up first. Product images in local App Platform filesystems are ephemeral; configure DigitalOcean Spaces separately if you use durable uploaded product images. Other attachment types may need separate storage integration.
+
+## Tests and limitations
+
+Packaged source: checked for migrations (original bytes), syntax, Jinja parse, ZIP CRC, no forbidden files. No DigitalOcean deployment or actual live PostgreSQL connection was executed here. This package is a deployment **candidate** and is NOT proof that all 107 migrations can safely upgrade the current cloud DB; compatibility must be verified on a restored copy before production push.

@@ -238,15 +238,15 @@ def quick_access(user, identity: DashboardIdentity) -> tuple[dict, ...]:
             })
 
     if identity.role_label in {"Supervisor", "Salesman"}:
-        desired = ("Order Tracking", "Request Details", "Booked Qty", "Tasks", "Notifications", "Order Request")
+        desired = ("Sales Orders", "Request Details", "Delivery Schedule", "Tasks", "Notifications", "Order Request")
     elif identity.role_label == "Warehouse":
         desired = ("Warehouse Receipt", "Pending Allocation", "Delivery Requests", "Transfer Out", "3D Warehouse Map", "Inventory", "Tasks", "Notifications")
     elif identity.role_label == "Procurement":
         desired = ("Create PO", "Pending Orders", "Open Orders", "Purchase Orders", "Shipments", "Order Request", "Tasks", "Notifications")
     elif identity.role_label == "Administrator":
-        desired = ("Inventory", "Purchase Orders", "Warehouse Receipt", "Pending Allocation", "Order Tracking", "Tasks", "Notifications", "Dashboard / Audit")
+        desired = ("Inventory", "Purchase Orders", "Warehouse Receipt", "Pending Allocation", "Sales Orders", "Tasks", "Notifications", "Dashboard / Audit")
     else:
-        desired = ("Tasks", "Notifications", "Inventory", "Order Tracking", "Order Request")
+        desired = ("Tasks", "Notifications", "Inventory", "Sales Orders", "Order Request")
 
     by_label = {row["label"]: row for row in flattened}
     result: list[dict] = []
@@ -476,7 +476,7 @@ def _operations_metrics(user, perms: dict[str, bool]) -> list[dict]:
         if predicate is not None:
             stmt = stmt.where(predicate)
         pending_bookings = _scalar_count(stmt)
-        rows.append(_metric("booked_pending", "Booked Qty Pending", pending_bookings, icon="▣", tone="warning", endpoint="operations.booked_qty", caption="Awaiting delivery"))
+        rows.append(_metric("booked_pending", "Delivery Schedule Pending", pending_bookings, icon="▣", tone="warning", endpoint="operations.booked_qty", caption="Awaiting delivery"))
     if perms.get("operations_delivery_request"):
         stmt = (
             select(func.count(distinct(DeliveryRequest.id)))

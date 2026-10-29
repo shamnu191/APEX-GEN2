@@ -133,6 +133,7 @@ class TransferOutReplacementOriginalLine(db.Model):
     """
     __tablename__ = "transfer_out_replacement_original_lines"
     __table_args__ = (
+        UniqueConstraint("transfer_out_id", "operations_booking_id", name="uq_tro_collective_booking_coverage"),
         CheckConstraint("reference_qty > 0", name="ck_tro_replacement_original_qty_positive"),
         Index("ix_tro_replacement_original_transfer", "transfer_out_id", "id"),
         Index("ix_tro_replacement_original_po_line", "purchase_order_line_id"),
@@ -150,6 +151,10 @@ class TransferOutReplacementOriginalLine(db.Model):
     purchase_order_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("purchase_orders.id", ondelete="RESTRICT"), nullable=True)
     purchase_order_line_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("purchase_order_lines.id", ondelete="RESTRICT"), nullable=True)
     item_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=False)
+    operations_order_line_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("operations_order_lines.id", ondelete="RESTRICT"), nullable=True, index=True)
+    operations_booking_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("operations_bookings.id", ondelete="RESTRICT"), nullable=True, index=True)
+    operations_order_line = relationship("OperationsOrderLine", foreign_keys=[operations_order_line_id])
+    operations_booking = relationship("OperationsBooking", foreign_keys=[operations_booking_id])
     reference_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
     replacement_item_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=True)
     replacement_qty: Mapped[int | None] = mapped_column(BigInteger, nullable=True)

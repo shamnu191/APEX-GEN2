@@ -27,7 +27,7 @@ def _text(value, fallback: str = "-") -> str:
     # Standard ReportLab fonts render Western ERP content reliably. Normalize
     # punctuation that commonly causes inconsistent glyphs in PDF viewers.
     return (
-        text.replace("\u2014", "-")
+        text.replace("\n", " ").replace("\u2014", "-")
         .replace("\u2013", "-")
         .replace("\u2022", "-")
         .replace("\u00a0", " ")
@@ -77,6 +77,35 @@ def _delivered_item_rows(transfer) -> list[dict]:
         row["returned_qty"] += returned
         row["net_qty"] += max(0, quantity - returned)
     return list(grouped.values())
+
+
+def _transferred_batch_rows(transfer) -> list[dict]:
+    """Exact transferred sources, as recorded on each immutable TRO Line.
+
+    No currently available stock lookup occurs: transfers may already have
+    been returned, relocated or expired since the historical transaction.
+    """
+    rows = []
+    for line in getattr(transfer, "lines", ()) or ():
+        item = getattr(line, "item", None)
+        location = getattr(line, "location", None)
+        receipt = getattr(line, "inventory_receipt", None)
+        if int(getattr(line, 'quantity', 0) or 0) <= 0:
+            raise ValueError('The Transfer Out contains a nonpositive historical batch quantity.')
+        if receipt is not None and int(getattr(receipt, 'item_id')) != int(getattr(line, 'item_id')):
+            raise ValueError('Transfer Out batch Item identity does not match the transferred Item.')
+        rows.append({
+            'item_code': _text(getattr(item, 'item_code', None)),
+            'nupco': _text(getattr(item, 'nupco_code', None)),
+            'item_name': _text(getattr(item, 'item_name', None)),
+            'batch': _text(getattr(line, 'batch', None)),
+            'mfg_date': _date_only(getattr(line, 'mfg_date', None)),
+            'exp_date': _date_only(getattr(line, 'exp_date', None)),
+            'location': location_display_name(location) if location is not None else '-',
+            'quantity': int(line.quantity),
+            'po_ref': _text(getattr(getattr(receipt, 'purchase_order', None), 'po_ref', None)),
+        })
+    return rows
 
 
 def _original_item_rows(transfer) -> list[dict]:
@@ -415,6 +444,29 @@ def build_transfer_out_pdf(transfer) -> BytesIO:
             Spacer(1, 2 * mm),
             _total_block("CURRENT NET OUT", sum(int(row["net_qty"]) for row in delivered), styles),
         ])
+
+    batch_rows = _transferred_batch_rows(transfer)
+    # Every physical source must be represented, including multiple racks of
+    # the same Batch. These are original transferred quantities, NOT today's
+    # Available balance and NOT Current Net Out after later returns.
+    if sum(row['quantity'] for row in batch_rows) != sum(int(line.quantity) for line in getattr(transfer, 'lines', ()) or ()):
+        raise ValueError('Transferred batch totals do not reconcile.')
+    story.extend([
+        Spacer(1, 5 * mm),
+        Paragraph("ACTUAL TRANSFERRED BATCHES & LOCATIONS", styles["section"]),
+        _items_table(
+            ["Item / NUPCO", "Batch", "MFG", "EXP", "Location", "Transferred Qty"],
+            [[f"{row['item_code']} / {row['nupco']}\n{row['item_name']}",row['batch'],row['mfg_date'],row['exp_date'],row['location'],_qty(row['quantity'])] for row in batch_rows],
+            [39 * mm, 27 * mm, 22 * mm, 22 * mm, 34 * mm, 24 * mm],
+            styles,
+            right_columns={5},
+        ),
+        Spacer(1, 2 * mm),
+        _total_block("TOTAL ACTUALLY TRANSFERRED", sum(row["quantity"] for row in batch_rows), styles),
+    ])
+    if any(row['po_ref'] != '-' for row in batch_rows):
+        references = ', '.join(dict.fromkeys(row['po_ref'] for row in batch_rows if row['po_ref'] != '-'))
+        story.append(Paragraph(f"Source Procurement PO(s): {_safe_html(references)}", styles['body']))
 
     returns = _return_rows(transfer)
     if returns:

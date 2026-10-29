@@ -2,10 +2,10 @@
 {% from 'components/pagination.html' import render_pagination %}
 {% block title %}Request Details · Operations · {{ app_name }}{% endblock %}
 {% block content %}
-<section class="hero-strip phase4-hero"><div><span class="phase-tag">OPERATIONS · REQUEST DETAILS</span><div><h2>Request Details</h2><p>Track Delivery Requests created from Order Tracking. Track requests, Warehouse proposals and your response status using the same normalized Delivery Request records.</p></div></div></section>
+<section class="hero-strip phase4-hero"><div><span class="phase-tag">OPERATIONS · REQUEST DETAILS</span><div><h2>Request Details</h2><p>Track Delivery Requests created from Sales Orders. Track requests, Warehouse proposals and your response status using the same normalized Delivery Request records.</p></div></div></section>
 <section class="panel delivery-request-queue operations-delivery-request-page">
   <div class="panel-head"><div><p class="eyebrow">Requester Status Tracking</p><h2>Request Details</h2><p>Only requests and Product Lines inside your current Operations access scope are shown.</p></div></div>
-  <form class="items-searchbar phase4-filter-toolbar delivery-request-filters" method="get" action="{{ url_for('delivery_requests.operations_requests') }}">
+  <form class="items-searchbar phase4-filter-toolbar delivery-request-filters apex-filterbar" method="get" action="{{ url_for('delivery_requests.operations_requests') }}">
     <div class="search-field"><span>⌕</span><input type="search" name="q" value="{{ filters.q }}" placeholder="Search DRQ, PO, Product or requester"></div>
     <input class="filter-input" name="request_ref" value="{{ filters.request_ref }}" placeholder="Request Ref">
     <input class="filter-input" name="order_ref" value="{{ filters.order_ref }}" placeholder="PO Number">

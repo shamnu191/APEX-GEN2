@@ -31,7 +31,7 @@ def canonical_remaining_expression():
     """PostgreSQL expression matching :func:`canonical_quantities` Remaining.
 
     Persisted ``remaining`` is a legacy synchronized workflow cache, not the
-    authoritative Order Tracking source. Delivered is intentionally not
+    authoritative Sales Orders source. Delivered is intentionally not
     subtracted; ACTIVE Invoice Qty is supplied by the normalized tracking layer.
     """
     return func.greatest(
@@ -47,7 +47,7 @@ def canonical_quantities(line: OperationsOrderLine) -> OperationsQuantitySnapsho
     booked = _whole(line.booked)
     delivered = _whole(line.delivered)
     # Legacy synchronized workflow balance deliberately excludes Delivered.
-    # The authoritative Order Tracking Remaining also subtracts ACTIVE Invoice
+    # The authoritative Sales Orders Remaining also subtracts ACTIVE Invoice
     # Qty through the normalized tracking aggregate service.
     remaining = quantity - on_hold - booked
     return OperationsQuantitySnapshot(

@@ -2,7 +2,7 @@
 {% block title %}Request for Delivery · Operations · {{ app_name }}{% endblock %}
 {% block content %}
 <section class="hero-strip phase4-hero delivery-request-hero">
-  <div><span class="phase-tag">OPERATIONS · ORDER TRACKING</span><div><h2>Request for Delivery</h2><p>Choose one available PO from your authorized Operations scope, then select the exact Lines and Required Qty.</p></div></div>
+  <div><span class="phase-tag">OPERATIONS · SALES ORDERS</span><div><h2>Request for Delivery</h2><p>Choose one available PO from your authorized Operations scope, then select the exact Lines and Required Qty.</p></div></div>
 </section>
 
 <div class="modal-error ops-entry-page-error" id="deliveryRequestError" hidden></div>
@@ -43,7 +43,7 @@
       </table>
     </div>
     <div class="delivery-request-po-loading" id="deliveryRequestPoLoading" hidden><span class="loading-ring"></span><span>Loading available purchase orders…</span></div>
-    <div class="empty-state" id="deliveryRequestPoEmpty" hidden><strong>No available purchase orders</strong><span>Try another committed search or check your authorized Order Tracking scope.</span></div>
+    <div class="empty-state" id="deliveryRequestPoEmpty" hidden><strong>No available purchase orders</strong><span>Try another committed search or check your authorized Sales Orders scope.</span></div>
     <div class="delivery-request-po-pagination" id="deliveryRequestPoPagination" hidden></div>
 
     <div class="delivery-request-po-continue-row">
@@ -87,7 +87,7 @@
           <tbody id="deliveryRequestLineBody"></tbody>
         </table>
       </div>
-      <div class="empty-state" id="deliveryRequestLinesEmpty" hidden><strong>No available Lines</strong><span>This PO no longer has requestable Order Tracking Lines in your authorized scope.</span></div>
+      <div class="empty-state" id="deliveryRequestLinesEmpty" hidden><strong>No available Lines</strong><span>This PO no longer has requestable Sales Orders Lines in your authorized scope.</span></div>
     </section>
 
     <section class="detail-section" id="deliveryRequestInfoSection" hidden>

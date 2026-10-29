@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from functools import wraps
 
-from flask import Blueprint, current_app, jsonify, render_template, request, send_file, url_for
+from flask import Blueprint, abort, current_app, jsonify, render_template, request, send_file, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -58,21 +59,37 @@ bp = Blueprint("operations", __name__, url_prefix="/operations", template_folder
 PERMISSION_KEY = "operations_order_tracking"
 operations_view_required = permission_required(PERMISSION_KEY, "view")
 operations_edit_required = permission_required(PERMISSION_KEY, "edit")
+
+
+def order_entry_required(view):
+    """Sales View permits a pending request, not a direct effective-order write."""
+    @wraps(view)
+    def guarded(*args, **kwargs):
+        permissions = module_permissions(current_user, PERMISSION_KEY)
+        scope = scope_for_user(current_user)
+        sales_request = scope.restricted and scope.sales_role in {"SALESMAN", "SUPERVISOR"}
+        if not (permissions.view if sales_request else permissions.edit):
+            abort(403)
+        return view(*args, **kwargs)
+    return guarded
+
 BOOKING_PERMISSION_KEY = "operations_booked_qty"
 booking_view_required = permission_required(BOOKING_PERMISSION_KEY, "view")
 booking_edit_required = permission_required(BOOKING_PERMISSION_KEY, "edit")
 
 # The Sales-facing Operations view is intentionally operational-only. Monetary data remains
 # stored and available to authorized Staff/Admin users, but is not rendered,
-# exported, or returned by the Sales-facing Order Tracking JSON endpoints.
+# exported, or returned by the Sales-facing Sales Orders JSON endpoints.
 SALES_HIDDEN_OPERATION_KEYS = frozenset({
     "price_wo_vat", "vat_rate", "price_w_vat",
+    "adjustment_value", "entry_value", "vat_amount", "adjustment_description",
+    "imported_remaining_qty", "opening_reason", "opening_version", "acknowledge_commitments", "line_type",
     "total_price", "total_price_on_hold", "total_price_booked",
     "total_price_delivered", "total_price_remaining",
 })
 SALES_DEFAULT_OPERATION_KEYS = (
     "po_number", "line_number", "item_code", "product_description",
-    "area", "type", "hospital", "schedule_date", "quantity", "invoiced_qty", "booked", "on_hold", "remaining",
+    "area", "type", "hospital", "schedule_date", "quantity", "invoiced_qty", "booked", "on_hold", "remaining", "stock_availability_qty",
     "delivered",
 )
 
@@ -81,8 +98,17 @@ def _sales_order_view() -> bool:
     return bool(scope_for_user(current_user).restricted)
 
 
-def _serialize_operations_line_for_current_user(line) -> dict:
+def _serialize_operations_line_for_current_user(line, *, include_opening=False) -> dict:
+    from app.modules.inventory.availability import attach_stock_availability
+    attach_stock_availability([line])
     data = serialize_line(line)
+    if include_opening and not _sales_order_view():
+        from app.modules.historical_openings.services import opening_states
+        state = opening_states([int(line.id)]).get(int(line.id))
+        data.update(adjustment_value=str(line.adjustment_value) if line.adjustment_value is not None else None,
+                    imported_remaining_qty=state.opening.imported_remaining_qty if state else None,
+                    opening_version=state.opening.version if state else None,
+                    can_correct_opening=bool(current_user.is_admin))
     if _sales_order_view():
         for key in SALES_HIDDEN_OPERATION_KEYS:
             data.pop(key, None)
@@ -91,7 +117,7 @@ def _serialize_operations_line_for_current_user(line) -> dict:
 
 def _query_state() -> dict:
     keys = (
-        "q", "item_type", "area", "type", "po_type_id", "hospital", "schedule_from", "schedule_to",
+        "q", "item_type", "area", "type", "po_type_id", "hospital", "schedule_from", "schedule_to", "delivery_from", "delivery_to",
         "supervisor", "med_rep", "update_from", "update_to", "sort", "dir",
     )
     state = {key: request.args.get(key, "").strip() for key in keys}
@@ -104,7 +130,9 @@ def _query_state() -> dict:
             state["dir"] = ""
         for key in SALES_HIDDEN_OPERATION_KEYS:
             state[f"cf_{key}"] = ""
-    return state
+    from .date_ranges import normalize_ranges, DateRangeError
+    try:return normalize_ranges(state)
+    except DateRangeError as exc:abort(400,description=str(exc))
 
 
 def _error(message: str, status: int = 400):
@@ -136,7 +164,11 @@ def _render_tracking(*, full_view: bool):
     if expired:
         db.session.commit()
     state = _query_state()
-    if full_view:
+    open_line = request.args.get("open_line", type=int)
+    if open_line:
+        rows = list(db.session.execute(operations_line_statement({}, user=current_user).where(OperationsOrderLine.id == open_line)).scalars().unique().all())
+        line_page = Page(items=rows, page=1, per_page=10, total=len(rows))
+    elif full_view:
         page = request.args.get("page", 1, type=int)
         line_page = paginate(
             operations_line_statement(state, user=current_user),
@@ -145,7 +177,7 @@ def _render_tracking(*, full_view: bool):
             max_per_page=10,
         )
     else:
-        # Main Order Tracking intentionally shows only the latest 50 matching
+        # Main Sales Orders intentionally shows only the latest 50 matching
         # PostgreSQL rows, then presents that selected window chronologically
         # so the newest row sits at the bottom. No older-record pagination.
         latest_stmt = (
@@ -157,6 +189,8 @@ def _render_tracking(*, full_view: bool):
         latest_rows = list(db.session.execute(latest_stmt).scalars().unique().all())
         latest_rows.reverse()
         line_page = Page(items=latest_rows, page=1, per_page=50, total=len(latest_rows))
+    from app.modules.inventory.availability import attach_stock_availability
+    attach_stock_availability(line_page.items)
     summary = None if full_view else operations_summary(state, user=current_user)
     permissions = module_permissions(current_user, PERMISSION_KEY)
     delivery_request_permissions = module_permissions(current_user, "operations_delivery_request")
@@ -189,6 +223,7 @@ def _render_tracking(*, full_view: bool):
         operations_permissions=permissions,
         delivery_request_permissions=delivery_request_permissions,
         full_view=full_view,
+        stock_coverage=__import__("app.modules.inventory.availability",fromlist=["stock_coverage"]).stock_coverage,
         column_filters={column.key: state.get(f"cf_{column.key}", "") for column in TABLE_COLUMNS if column.filterable},
         view_endpoint="operations.full_view" if full_view else "operations.order_tracking",
         sales_assignment_options=assignment_options_for_user(current_user),
@@ -232,6 +267,11 @@ def _entry_existing_line_payload(line: OperationsOrderLine) -> dict:
     }
     if not _sales_order_view():
         payload.update({
+            "line_type": line.line_type,
+            "imported_remaining_qty": getattr(line,'manual_opening_remaining',None),
+            "opening_version": getattr(line,'manual_opening_version',None),
+            "adjustment_value": str(line.adjustment_value) if line.adjustment_value is not None else "",
+            "adjustment_description": line.adjustment_description or "",
             "price_wo_vat": str(line.price_wo_vat) if line.price_wo_vat is not None else "",
             "vat_rate": int(line.vat_rate) if line.vat_rate is not None else 15,
             "price_w_vat": str(line.price_w_vat) if line.price_w_vat is not None else "",
@@ -279,19 +319,20 @@ def sales_assignment_options():
 
 @bp.get("/add-entry")
 @login_required
-@operations_edit_required
+@order_entry_required
 def order_tracking_add_entry():
     return render_template(
         "operations/order_tracking_add.html",
         po_type_options=type_options(),
         sales_assignment_options=assignment_options_for_user(current_user),
         sales_restricted=_sales_order_view(),
+        can_edit_existing=module_permissions(current_user, PERMISSION_KEY).edit,
     )
 
 
 @bp.get("/add-entry/check-po")
 @login_required
-@operations_edit_required
+@order_entry_required
 def order_tracking_check_po():
     try:
         po_number = str(request.args.get("po_number", "") or "").strip()
@@ -322,8 +363,17 @@ def order_tracking_check_po():
             .options(joinedload(OperationsOrderLine.item), joinedload(OperationsOrderLine.po_type))
             .order_by(OperationsOrderLine.line_number.asc(), OperationsOrderLine.id.asc())
         ).scalars().unique().all())
+        # Batched lookup, never one historical-balance query per displayed line.
+        if not _sales_order_view():
+            from app.modules.historical_openings.services import opening_states
+            states = opening_states([line.id for line in all_active])
+            for line in all_active:
+                state = states.get(int(line.id))
+                line.manual_opening_remaining = state.opening.imported_remaining_qty if state else None
+                line.manual_opening_version = state.opening.version if state else None
         common_fields = ("area", "type", "po_type_id", "hospital", "moh_code", "hospital_code", "hospital_internal_po", "tender", "remarks", "supervisor_user_id", "salesman_user_id")
         common = {field: _consistent_line_value(all_active, field) if all_active else None for field in common_fields}
+        common["po_date"] = order.po_date.isoformat() if order.po_date else None
         common["supervisor"] = _consistent_line_value(all_active, "supervisor") if all_active else None
         common["med_rep"] = _consistent_line_value(all_active, "med_rep") if all_active else None
         return jsonify({
@@ -331,7 +381,7 @@ def order_tracking_check_po():
             "exists": True,
             "mode": "existing",
             "po_number": po_number,
-            "operations_order_id": int(order.id),
+            "operations_order_id": str(order.id),
             "message": "Existing PO Loaded",
             "common": common,
             "lines": [_entry_existing_line_payload(line) for line in all_active],
@@ -342,11 +392,20 @@ def order_tracking_check_po():
 
 @bp.post("/add-entry")
 @login_required
-@operations_edit_required
+@order_entry_required
 def create_order_tracking_entry():
     payload = request.get_json(silent=True) or {}
     try:
         po_number = str(payload.get("po_number") or "").strip()
+        if _sales_order_view() and (payload.get('new_lines') or payload.get('lines')):
+            from app.modules.operations.approval_services import submit_sales_order
+            pending = submit_sales_order(payload, current_user)
+            db.session.commit()
+            return jsonify(ok=True, mode='pending_approval', request_id=str(pending.id),
+                redirect_url=url_for('operations.approval_details', request_id=pending.id),
+                message=f'{pending.request_ref} submitted for Admin approval. Sales Orders and stock remain unchanged.'), 201
+        if not module_permissions(current_user, PERMISSION_KEY).edit:
+            return _error("Your account may request new PO lines, but cannot edit effective Sales Orders.", 403)
         existing_order = db.session.execute(
             select(OperationsOrder).where(OperationsOrder.external_po_number == po_number).limit(1)
         ).scalar_one_or_none() if po_number else None
@@ -387,12 +446,12 @@ def create_order_tracking_entry():
             "updated_line_ids": [int(line.id) for line in updated],
             "line_numbers": [line.line_number for line in (*updated, *created)],
         }), status
-    except OperationsValidationError as exc:
+    except ValueError as exc:
         db.session.rollback()
         return _error(str(exc), 400)
     except IntegrityError:
         db.session.rollback()
-        return _error("Order Tracking changed while you were saving. Refresh the PO and try again.", 409)
+        return _error("Sales Orders changed while you were saving. Refresh the PO and try again.", 409)
     except Exception:
         db.session.rollback()
         raise
@@ -407,7 +466,7 @@ def filter_options_route():
 
 @bp.get("/lookup/items")
 @login_required
-@operations_edit_required
+@order_entry_required
 def lookup_items():
     q = request.args.get("q", "").strip()
     mode = request.args.get("mode", "name").strip().lower()
@@ -425,7 +484,7 @@ def lookup_items():
         select(Item).where(Item.is_active.is_(True), predicate).order_by(*ordering).limit(20)
     ).scalars().all()
     return jsonify({"ok": True, "results": [{
-        "id": int(item.id), "nupco_code": item.nupco_code, "item_code": item.item_code,
+        "id": str(item.id), "nupco_code": item.nupco_code, "item_code": item.item_code,
         "item_name": item.item_name, "item_type": item.item_type,
     } for item in rows]})
 
@@ -451,7 +510,7 @@ def line_details(line_id: int):
     )
     return jsonify({
         "ok": True,
-        "line": _serialize_operations_line_for_current_user(line),
+        "line": _serialize_operations_line_for_current_user(line, include_opening=True),
         "can_edit": can_edit,
         "can_transfer": can_transfer,
     })
@@ -493,7 +552,17 @@ def transfer_sales_targets(line_id: int):
 @login_required
 @operations_edit_required
 def create_line():
+    if _sales_order_view():
+        return _error("New Sales Order lines must be submitted through Add / Edit Entry for Admin approval.", 403)
     payload = request.get_json(silent=True) or request.form.to_dict()
+    # The legacy single-line endpoint must not bypass the same Staff-only
+    # opening/adjustment controls used by bulk entry and the import workspace.
+    if _sales_order_view() and any(key in payload for key in {
+        "line_type", "adjustment_value", "entry_value", "vat_amount",
+        "adjustment_description", "imported_remaining_qty", "opening_reason",
+        "opening_version", "acknowledge_commitments",
+    }):
+        return _error("Historical openings and financial adjustments require authorized Staff access.", 403)
     try:
         line = create_operations_line(payload, actor_id=current_user.id)
         db.session.commit()
@@ -538,7 +607,7 @@ def update_line(line_id: int):
             .order_by(None)
             .limit(1)
         ).scalar_one()
-        return jsonify({"ok": True, "message": "Operations entry updated.", "line": _serialize_operations_line_for_current_user(refreshed), "changes": changes})
+        return jsonify({"ok": True, "message": "Operations entry updated.", "line": _serialize_operations_line_for_current_user(refreshed, include_opening=True), "changes": changes})
     except OperationsValidationError as exc:
         db.session.rollback()
         return _error(str(exc), 400)
@@ -601,7 +670,7 @@ def remove_line(line_id: int):
     try:
         remove_operations_line(line, actor_id=current_user.id, reason=str(payload.get("reason", "") or ""))
         db.session.commit()
-        return jsonify({"ok": True, "message": "Operations line removed from active Order Tracking.", "id": int(line.id)})
+        return jsonify({"ok": True, "message": "Operations line removed from active Sales Orders.", "id": int(line.id)})
     except OperationsValidationError as exc:
         db.session.rollback()
         return _error(str(exc), 400)
@@ -618,7 +687,7 @@ def _selected_export_columns() -> list[str]:
     ]
     if mode == "all":
         # Staff/Admin retain the complete business format. Sales exports follow
-        # the same no-monetary-data rule as their Order Tracking view/API.
+        # the same no-monetary-data rule as their Sales Orders view/API.
         return allowed_business
     raw = request.args.get("columns", "")
     requested = [item.strip() for item in raw.split(",") if item.strip()]
@@ -650,8 +719,15 @@ def export_excel():
     rows = db.session.execute(operations_export_statement(state, user=current_user).execution_options(stream_results=True, max_row_buffer=1000)).scalars().yield_per(1000)
 
     def rendered_rows():
-        for line in rows:
-            yield ColoredRow((_excel_value(line_value(line, column.key), money=column.money) for column in selected_columns), line.po_type)
+        from itertools import islice
+        from app.modules.inventory.availability import attach_stock_availability
+        iterator=iter(rows)
+        while chunk:=list(islice(iterator,250)):
+            if "stock_availability_qty" in selected_keys:
+                attach_stock_availability(chunk)
+            for line in chunk:
+                # Materialize values before advancing the streaming database cursor.
+                yield ColoredRow([_excel_value(line_value(line, column.key), money=column.money) for column in selected_columns], line.po_type)
 
     summary = operations_summary(state, user=current_user)
     report_filters = {
@@ -663,6 +739,8 @@ def export_excel():
         "Hospital": state["hospital"] or None,
         "Supervisor": state["supervisor"] or None,
         "Med Rep": state["med_rep"] or None,
+        "Delivery Date From":state["delivery_from"] or None,
+        "Delivery Date To":state["delivery_to"] or None,
         "Schedule From": state["schedule_from"] or None,
         "Schedule To": state["schedule_to"] or None,
         "Update From": state["update_from"] or None,
@@ -675,8 +753,8 @@ def export_excel():
     output = xlsx_response_bytes(
         [column.label for column in selected_columns],
         rendered_rows(),
-        report_name="Operations Order Tracking Report",
-        sheet_name="Operations Order Tracking",
+        report_name="Operations Sales Orders Report",
+        sheet_name="Operations Sales Orders",
         filters=report_filters,
         summary_metrics=[
             ("POs", summary["po_count"]),
@@ -688,7 +766,7 @@ def export_excel():
     add_audit_event(
         module="operations",
         action="operations_exported",
-        summary="Operations Order Tracking Excel report was exported.",
+        summary="Operations Sales Orders Excel report was exported.",
         entity_type="operations_export",
         metadata={"mode": request.args.get("mode", "visible"), "columns": selected_keys, "filters": state},
         actor_id=current_user.id,
@@ -697,7 +775,7 @@ def export_excel():
     return send_file(
         output,
         as_attachment=True,
-        download_name=excel_report_filename("Operations_Order_Tracking"),
+        download_name=excel_report_filename("Sales_Orders"),
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
 
@@ -709,7 +787,7 @@ def download_template():
     return send_file(
         operations_template_bytes(),
         as_attachment=True,
-        download_name="Operations_Order_Tracking_Import_Template.xlsx",
+        download_name="Sales_Orders_Import_Template.xlsx",
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
 
@@ -719,27 +797,18 @@ def download_template():
 @operations_edit_required
 def validate_upload():
     if scope_for_user(current_user).restricted:
-        return _error("Sales accounts cannot use bulk Order Tracking upload. Use the scoped Add/Edit workflow.", 403)
-    try:
-        filename, file_bytes = _uploaded_xlsx_bytes()
-        validation = validate_operations_workbook(file_bytes, check_database=True)
-        payload = validation.response_payload()
-        payload["file_name"] = filename
-        payload["message"] = (
-            "Validation passed. Confirm Import to write all rows in one transaction."
-            if validation.is_valid
-            else "Validation found errors. No rows have been imported."
-        )
-        return jsonify(payload)
-    except OperationsValidationError as exc:
-        return _error(str(exc), 400)
+        return _error("Sales accounts cannot use bulk Sales Orders upload. Use the scoped Add/Edit workflow.", 403)
+    # Old browser tabs must reload rather than silently entering an incompatible
+    # synchronous validation/commit protocol. No workbook is parsed on this route.
+    return jsonify(ok=False, error="Sales Orders upload now uses request-driven validation. Reopen Upload Excel to select a fresh workbook; Remaining Qty is supported as a historical opening input.",
+                   redirect=url_for('historical_openings.workspace')), 409
 
 
 @bp.post("/upload/import")
 @login_required
 @operations_edit_required
 def import_upload():
-    return _error("Order Tracking imports now require a saved, paginated preview. Reopen Upload Excel, validate, then confirm that batch.", 409)
+    return _error("Sales Orders imports now require a saved, paginated preview. Reopen Upload Excel, validate, then confirm that batch.", 409)
 
 # ---------------------------------------------------------------------------
 # Operations → Booked Qty
@@ -748,7 +817,7 @@ def import_upload():
 def _booking_query_state() -> dict:
     keys = (
         "q", "status", "filter_po_number", "filter_line_number", "filter_item", "filter_area", "filter_type",
-        "created_from", "created_to", "delivery_from", "delivery_to", "no_delivery_date",
+        "created_from", "created_to", "delivery_from", "delivery_to", "schedule_from", "schedule_to", "no_delivery_date",
         "cf_asn_ref", "cf_operations_id", "cf_po_number", "cf_line_number", "cf_nupco_code", "cf_item_code",
         "cf_product_name", "cf_item", "cf_area", "cf_type", "cf_booked_qty", "cf_batch", "cf_delivery_date", "cf_remarks",
         "cf_created_date", "cf_allocation_status", "cf_transfer_ref", "cf_status",
@@ -757,7 +826,9 @@ def _booking_query_state() -> dict:
     state["status"] = state["status"].upper()
     state["cf_status"] = state["cf_status"].upper()
     state["cf_allocation_status"] = state["cf_allocation_status"].upper()
-    return state
+    from .date_ranges import normalize_ranges, DateRangeError
+    try:return normalize_ranges(state,booking=True)
+    except DateRangeError as exc:abort(400,description=str(exc))
 
 
 def _allocation_payload(allocation: OperationsBatchAllocation | None) -> dict | None:
@@ -838,7 +909,8 @@ def _booking_batch_summary(booking: OperationsBooking) -> dict:
 def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool = True) -> dict:
     line = booking.operations_entry
     item = booking.item or line.item
-    transfer = booking.transfer_out
+    transfer = booking.transfer_out or (booking.fulfillment_owner_booking.transfer_out if booking.fulfillment_owner_booking_id and booking.fulfillment_owner_booking else None)
+    collective = booking.replacement_group is not None and booking.replacement_group.mapping_mode == "COLLECTIVE"
     quantities = canonical_quantities(line)
     tracking = tracking_quantity_snapshots_by_line_ids([line.id]).get(int(line.id)) if include_line_tracking else None
     active_allocations = list(booking.active_batch_allocations)
@@ -921,6 +993,9 @@ def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool 
         "batch_lines": batch_summary["rows"],
         "actual_fulfillment_qty": int(booking.physical_delivery_qty),
         "physical_delivery_qty": int(booking.physical_delivery_qty),
+        "collective_fulfillment": collective,
+        "fulfillment_owner_booking_id": str(booking.fulfillment_owner_booking_id) if booking.fulfillment_owner_booking_id else None,
+        "delivery_action_id": str(booking.fulfillment_owner_booking_id or booking.id),
         "this_booking_qty": int(booking.booked_qty),
         "line_booked_qty": int(tracking.booked_qty if tracking is not None else quantities.booked),
         "line_on_hold_qty": int(tracking.on_hold_qty if tracking is not None else quantities.on_hold),
@@ -934,7 +1009,7 @@ def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool 
         # The current Booking Status UI uses line_delivered_qty instead.
         "delivered_qty": int(booking.booked_qty) if booking.status == "DELIVERED" else 0,
         "allocated_qty": sum(int(row.allocated_qty) for row in active_allocations),
-        "allocation_status": ("Batch Allocated" if active_allocations else (allocation_data["status_label"] if allocation_data else "Not Allocated")),
+        "allocation_status": ("Collective allocation" if booking.fulfillment_owner_booking_id else "Batch Allocated" if active_allocations else (allocation_data["status_label"] if allocation_data else "Not Allocated")),
         "allocation": allocation_data,
         "allocations": allocation_groups,
         "remarks": booking.remarks,
@@ -960,7 +1035,7 @@ def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool 
         ),
         "return_refs": [row["return_ref"] for row in transfer_returns],
         "returns": transfer_returns,
-        "can_allocate": booking.status == "AWAITING_DELIVERY" and not booking.batch_allocations,
+        "can_allocate": booking.status == "AWAITING_DELIVERY" and not booking.batch_allocations and not collective,
         "can_cancel": booking.status == "AWAITING_DELIVERY",
         "can_deliver": booking.status == "AWAITING_DELIVERY",
     }
@@ -988,11 +1063,15 @@ def _booking_upload_bytes():
 @booking_view_required
 def booked_qty():
     state = _booking_query_state()
+    stmt = booking_list_statement(state=state, user=current_user)
+    open_id = request.args.get("open_booking", type=int)
+    if open_id:
+        stmt = stmt.where(OperationsBooking.id == open_id)
     # Main Booked Qty intentionally shows only the latest 50 matching rows.
     # PostgreSQL selects the newest window; only those 50 are reversed for
     # chronological display so the newest Booking line appears at the bottom.
     latest_stmt = (
-        booking_list_statement(state=state, user=current_user)
+        stmt
         .order_by(None)
         .order_by(OperationsBooking.created_at.desc(), OperationsBooking.id.desc())
         .limit(50)
@@ -1077,7 +1156,7 @@ def booking_draft_replacement_items(operations_entry_id: int):
         .limit(20)
     ).scalars().all()
     return jsonify({"ok": True, "results": [{
-        "item_id": int(item.id), "item_code": item.item_code, "nupco_code": item.nupco_code,
+        "item_id": str(item.id), "item_code": item.item_code, "nupco_code": item.nupco_code,
         "item_name": item.item_name,
     } for item in rows]})
 
@@ -1363,7 +1442,7 @@ def booking_download_template():
 @booking_edit_required
 def booking_upload_validate():
     if scope_for_user(current_user).restricted:
-        return _error("Sales accounts cannot use bulk Booked Qty upload. Use the scoped Book Quantity page.", 403)
+        return _error("Sales accounts cannot use bulk Delivery Schedule upload. Use the scoped Book Quantity page.", 403)
     try:
         filename, data = _booking_upload_bytes()
         validation = validate_booking_workbook(data)
@@ -1382,7 +1461,7 @@ def booking_upload_validate():
 @booking_edit_required
 def booking_upload_import():
     if scope_for_user(current_user).restricted:
-        return _error("Sales accounts cannot use bulk Booked Qty upload. Use the scoped Book Quantity page.", 403)
+        return _error("Sales accounts cannot use bulk Delivery Schedule upload. Use the scoped Book Quantity page.", 403)
     try:
         filename, data = _booking_upload_bytes()
         validation = validate_booking_workbook(data)
@@ -1453,8 +1532,8 @@ def export_bookings():
     output = xlsx_response_bytes(
         headers,
         rows(),
-        report_name="Booked Qty Report",
-        sheet_name="Booked Qty",
+        report_name="Delivery Schedule Report",
+        sheet_name="Delivery Schedule",
         filters={
             "PO Number": state["filter_po_number"] or state["cf_po_number"] or None,
             "Line Number": state["filter_line_number"] or state["cf_line_number"] or None,
@@ -1464,6 +1543,8 @@ def export_bookings():
             "Status": state["status"] or state["cf_status"] or None,
             "Created From": state["created_from"] or None,
             "Created To": state["created_to"] or None,
+            "Schedule Date From":state["schedule_from"] or None,
+            "Schedule Date To":state["schedule_to"] or None,
             "Delivery Date From": state["delivery_from"] or None,
             "Delivery Date To": state["delivery_to"] or None,
             "No Delivery Date": "Yes" if state["no_delivery_date"] else None,
@@ -1481,7 +1562,7 @@ def export_bookings():
     add_audit_event(
         module="operations",
         action="operations_booking_exported",
-        summary="Booked Qty Excel history was exported.",
+        summary="Delivery Schedule Excel history was exported.",
         entity_type="operations_booking_export",
         metadata={"filters": {key: value for key, value in state.items() if value}},
         actor_id=current_user.id,
@@ -1499,6 +1580,11 @@ def _load_delivery_booking(booking_id: int) -> OperationsBooking:
     booking = db.session.execute(booking_by_id_statement(booking_id, user=current_user)).unique().scalar_one_or_none()
     if booking is None:
         raise BookingValidationError("Booking not found.")
+    if booking.fulfillment_owner_booking_id:
+        owner = db.session.execute(booking_by_id_statement(booking.fulfillment_owner_booking_id, user=current_user)).unique().scalar_one_or_none()
+        if owner is None:
+            raise BookingValidationError('The collective stock owner is not available to your account.')
+        booking = owner
     if booking.status != "AWAITING_DELIVERY":
         raise BookingValidationError("Only an Awaiting Delivery booking can be delivered.")
     return booking
@@ -1512,9 +1598,16 @@ def booking_delivery(booking_id: int):
         booking = _load_delivery_booking(booking_id)
     except BookingValidationError as exc:
         return render_template("errors/403.html", default_landing_endpoint="operations.booked_qty"), 403
+    from app.modules.operations.sales_scope import can_access_operations_line
+    collective = booking.replacement_group is not None and booking.replacement_group.mapping_mode == 'COLLECTIVE'
+    collective_members = [booking, *booking.fulfillment_members] if collective else [booking]
+    # These are existing member rows, fetched in a bounded batch. Recheck every
+    # original before displaying the group's complete fulfillment context.
+    if any(not can_access_operations_line(current_user, member.operations_entry) for member in collective_members):
+        abort(403)
     line = booking.operations_entry
     active_allocations = list(booking.active_batch_allocations)
-    actual_replacement = any(int(row.item_id) != int(booking.item_id) for row in active_allocations) if active_allocations else booking.fulfillment_mode == "REPLACEMENT"
+    actual_replacement = collective or any(int(row.item_id) != int(booking.item_id) for row in active_allocations) if active_allocations else collective or booking.fulfillment_mode == "REPLACEMENT"
     values = {
         "destination_type": "Hospital" if str(line.hospital or "").strip() else "Customer",
         "destination_name": str(line.hospital or f"Operations PO {line.order.external_po_number}").strip(),
@@ -1544,13 +1637,13 @@ def booking_delivery(booking_id: int):
             "available_qty": int(row.allocated_qty),
         } for group in active_allocations for row in group.lines],
         replacement_original_rows=([{
-            "item_id": int(booking.item_id),
-            "item_code": booking.item.item_code,
-            "nupco_code": booking.item.nupco_code,
-            "item_name": booking.item.item_name,
-            "reference_qty": int(booking.booked_qty),
-            "po_ref": f"PO {line.order.external_po_number} / Line {line.line_number}",
-        }] if actual_replacement else []),
+            "item_id": str(member.item_id),
+            "item_code": member.item.item_code,
+            "nupco_code": member.item.nupco_code,
+            "item_name": member.item.item_name,
+            "reference_qty": int(member.booked_qty),
+            "po_ref": f"PO {line.order.external_po_number} / Line {member.operations_entry.line_number}",
+        } for member in collective_members] if actual_replacement else []),
         booking_preallocated=bool(active_allocations),
         destination_types=("Customer", "Hospital", "Branch", "Other Warehouse", "Other"),
         booking_delivery_mode=True,
@@ -1738,12 +1831,45 @@ def booking_stock_batch_locations(booking_id: int):
 @operations_edit_required
 def upload_errors():
     if scope_for_user(current_user).restricted:
-        return _error('Sales accounts cannot use bulk Order Tracking upload.',403)
-    from app.core.upload_errors import error_workbook_bytes
+        return _error('Sales accounts cannot use bulk Sales Orders upload.',403)
+    return jsonify({"ok":False,"error":"Use the saved import job's validation-error download. Re-uploading a workbook to the legacy errors endpoint is no longer supported.","workspace_url":url_for('historical_openings.workspace')}),409
+
+
+@bp.get('/approvals')
+@login_required
+@operations_view_required
+def sales_approvals():
+    from app.modules.operations.approval_services import approval_statement
+    from app.modules.operations.approval_models import SalesOrderApproval
+    state = str(request.args.get('status') or '').upper()
+    stmt = approval_statement(current_user)
+    if state in {'PENDING','APPROVED','REJECTED'}:
+        stmt = stmt.where(SalesOrderApproval.status == state)
+    page = paginate(stmt.order_by(SalesOrderApproval.created_at.desc(),SalesOrderApproval.id.desc()),page=request.args.get('page',1,type=int),per_page=10)
+    return render_template('operations/approvals.html',approval_page=page,status_filter=state)
+
+
+@bp.get('/approvals/<int:request_id>')
+@login_required
+@operations_view_required
+def approval_details(request_id):
+    from app.modules.operations.approval_services import approval_statement
+    from app.modules.operations.approval_models import SalesOrderApproval
+    row = db.session.execute(approval_statement(current_user).where(SalesOrderApproval.id==request_id)).scalar_one_or_none()
+    if row is None:abort(404)
+    return render_template('operations/approval_details.html',approval=row)
+
+
+@bp.post('/approvals/<int:request_id>/review')
+@login_required
+def review_sales_approval(request_id):
+    if not current_user.is_admin:abort(403)
+    from app.modules.operations.approval_services import review_sales_order
     try:
-        _name,data=_uploaded_xlsx_bytes()
-        result=validate_operations_workbook(data,check_database=True)
-        errors=[e.as_dict() for e in result.errors]
-    except OperationsValidationError as exc:
-        errors=[{'row':1,'column':'Workbook','reason':str(exc)}]
-    return send_file(error_workbook_bytes(errors),as_attachment=True,download_name='APEX_Operations_Upload_Errors.xlsx',mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',max_age=0)
+        row=review_sales_order(request_id,request.get_json(silent=True) or {},current_user)
+        db.session.commit()
+        return jsonify(ok=True,status=row.status,message=f'Sales Order request {row.status.lower()}.')
+    except ValueError as exc:
+        db.session.rollback();return _error(str(exc),400)
+    except IntegrityError:
+        db.session.rollback();return _error('The PO or approval changed concurrently. Nothing was partially saved; reload this request.',409)

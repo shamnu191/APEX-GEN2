@@ -1,4 +1,4 @@
-/* Full View uses the same server-route navigation and CSS shell as Order Tracking.
+/* Full View uses the same server-route navigation and CSS shell as Sales Orders.
  * Preserve applied query/page plus unsaved presentation drafts across that route.
  * No native Fullscreen API and no duplicate Invoice query/filtering engine.
  */

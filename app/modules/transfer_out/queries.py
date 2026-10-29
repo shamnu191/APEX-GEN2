@@ -121,6 +121,8 @@ def transfer_out_pdf_statement(transfer_id: int):
         .limit(1)
         .options(
             selectinload(TransferOut.lines).joinedload(TransferOutLine.item),
+            selectinload(TransferOut.lines).joinedload(TransferOutLine.location).joinedload(Location.warehouse),
+            selectinload(TransferOut.lines).joinedload(TransferOutLine.inventory_receipt).joinedload(InventoryReceipt.purchase_order),
             selectinload(TransferOut.lines).selectinload(TransferOutLine.return_lines).joinedload(TransferOutReturnLine.return_transaction),
             selectinload(TransferOut.returns).selectinload(TransferOutReturn.lines).options(joinedload(TransferOutReturnLine.item), selectinload(TransferOutReturnLine.locations).joinedload(TransferOutReturnLocation.location).joinedload(Location.warehouse)),
             selectinload(TransferOut.replacement_original_lines).options(
@@ -192,6 +194,7 @@ def _active_source_statement(*, today: date, allow_expired: bool = False):
             ~removed,
             Item.is_active.is_(True),
             Location.is_active.is_(True),
+            (Warehouse.id.is_(None) | Warehouse.is_active.is_(True)),
             *(([]) if allow_expired else [InventoryReceipt.exp_date >= today]),
             balances.c.available_qty > 0,
         )

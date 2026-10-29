@@ -68,7 +68,7 @@ def _po_type(event, *, lock=False):
     return Assessment('can_revert', 'Restore this recorded PO Type edit through the canonical PO Type service. Linked rows keep the same master ID.',
         handler='PO_TYPE_EDIT', changes=display,
         effects=['No Inventory, pricing, Invoice values or order quantities change.',
-                 'Linked Order Tracking and Invoice rows will show the restored master name/color.',
+                 'Linked Sales Orders and Invoice rows will show the restored master name/color.',
                  'Historical assignments remain linked if the Type becomes inactive; new assignments follow the normal active-Type rule.',
                  'Sent emails and prior notifications remain recorded. This handler does not send or replay email.'],
         correction_endpoint='po_types.list_types', target=row, proposed=proposed,

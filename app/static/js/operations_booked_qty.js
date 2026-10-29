@@ -74,8 +74,8 @@
     let changed = false;
     document.querySelectorAll('[data-booking-column-filter]').forEach((control) => {
       const key = control.dataset.bookingColumnFilter;
-      if (key === 'status' || selected.has(key) || !url.searchParams.has(`cf_${key}`)) return;
-      url.searchParams.delete(`cf_${key}`);
+      if (key === 'status' || selected.has(key) || !url.searchParams.has(control.dataset.queryParam||`cf_${key}`)) return;
+      url.searchParams.delete(control.dataset.queryParam||`cf_${key}`);
       changed = true;
     });
     if (changed) {
@@ -117,19 +117,24 @@
   const bookingFilterPanel = document.getElementById('opsBookingFilterPanel');
   document.getElementById('opsBookingFiltersButton')?.addEventListener('click', () => { if (bookingFilterPanel) bookingFilterPanel.hidden = !bookingFilterPanel.hidden; });
   const applyColumnFilters = () => {
+    if(!window.apexDateRanges?.validate(document))return;
     const url = new URL(location.href);
     document.querySelectorAll('[data-booking-column-filter]').forEach((control) => {
       const key = control.dataset.bookingColumnFilter;
       if (!visibleColumns.has(key) && key !== 'status') return;
       const value = String(control.value || '').trim();
-      if (value) url.searchParams.set(`cf_${key}`, value); else url.searchParams.delete(`cf_${key}`);
+      const parameter=control.dataset.queryParam||`cf_${key}`;
+      if(control.dataset.queryParam)url.searchParams.delete(`cf_${key}`);
+      if(value)url.searchParams.set(parameter,value);else url.searchParams.delete(parameter);
     });
-    url.searchParams.delete('q'); url.searchParams.set('page', '1'); location.assign(url.toString());
+    url.searchParams.set('page', '1'); location.assign(url.toString());
   };
   document.querySelectorAll('[data-booking-column-filter]').forEach((control) => {
-    if (control.tagName === 'SELECT' || control.type === 'date') control.addEventListener('change', applyColumnFilters);
+    if (control.tagName === 'SELECT') control.addEventListener('change', applyColumnFilters);
     else control.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); applyColumnFilters(); } });
   });
+
+  document.querySelectorAll('[data-apply-date-range]').forEach(button=>button.addEventListener('click',applyColumnFilters));
 
   // Book Quantity popup: PO -> line. Server remains authoritative for quantities.
   const createModal = document.getElementById('opsBookingCreateModal');
@@ -200,7 +205,7 @@
     if (!activeBooking) return;
     const allowed = Boolean(enabled && activeCanEdit && activeBooking.status === 'AWAITING_DELIVERY');
     const allocationActive = (activeBooking.allocations || (activeBooking.allocation ? [activeBooking.allocation] : [])).some((row) => row?.status === 'ACTIVE');
-    detailQty.readOnly = !allowed || allocationActive; detailDeliveryDate.readOnly = !allowed; detailRemarks.readOnly = !allowed;
+    detailQty.readOnly = !allowed || allocationActive || activeBooking.collective_fulfillment; detailDeliveryDate.readOnly = !allowed; detailRemarks.readOnly = !allowed;
     if (enableEdit) enableEdit.checked = allowed; if (editBadge) editBadge.hidden = !allowed; if (editModeLabel) editModeLabel.textContent = allowed ? 'Edit mode' : 'Read-only details';
     if (editControls) editControls.hidden = !activeCanEdit; editReasonWrap.hidden = !allowed; editActions.hidden = !allowed;
     if (!allowed) { detailQty.value = activeBooking.booked_qty || 0; detailDeliveryDate.value = activeBooking.delivery_date || ''; detailRemarks.value = activeBooking.remarks || ''; if (editReason) editReason.value = ''; }
@@ -210,7 +215,8 @@
     const b = data.booking; activeBooking = b; activeCanEdit = Boolean(data.can_edit && b.status === 'AWAITING_DELIVERY');
     detailRef.textContent = b.booking_ref || '—'; statusBadge.textContent = b.status_label || '—'; const statusClass={AWAITING_DELIVERY:'is-pending',DELIVERED:'is-delivered',PARTIALLY_RETURNED:'is-partially-returned',RETURNED:'is-returned',CANCELLED:'is-cancelled'}[String(b.status||'').toUpperCase()]||''; statusBadge.className = `status-badge ops-booking-status-badge ${statusClass}`;
     const identityRows = [['Booking Ref',b.booking_ref],['Operations ID',b.operations_id],['PO Number',b.po_number],['Line Number',b.line_number],['Delivery Type',b.delivery_type || 'Normal'],['Ordered Item',b.product_name],['NUPCO Code',b.nupco_code],['Item Code',b.item_code]]; if(b.source_request_ref) identityRows.push(['Source Request',b.source_request_ref]);
-    if (b.fulfillment_mode === 'REPLACEMENT') identityRows.push(['Replacement Item(s)',b.actual_delivery_items_summary || b.replacement_item_name || 'Multiple Replacement Items'],['Actual Delivery Qty',fmt(b.actual_fulfillment_qty || b.booked_qty)]);
+    if (b.fulfillment_mode === 'REPLACEMENT') identityRows.push(['Replacement Item(s)',b.actual_delivery_items_summary || b.replacement_item_name || 'Multiple Replacement Items'],['Actual Delivery Qty',fmt(b.actual_fulfillment_qty ?? b.booked_qty)]);
+    if (b.collective_fulfillment) identityRows.push(['Collective proposal',b.fulfillment_owner_booking_id ? 'Physical stock is carried by the linked group owner; not allocated twice.' : 'Deliver or cancel the original lines together.']);
     identityRows.push(['Area',b.area],['Type',b.type]);
     orderGrid.innerHTML = identityRows.map(([k,v]) => detailPair(k,v)).join('');
     quantityCards.innerHTML = [
@@ -225,13 +231,14 @@
     infoGrid.innerHTML = [['Delivery Date',b.delivery_date_display || '-'],['Created By',b.created_by],['Created Date',b.created_date],['Current Status',b.status_label]].map(([k,v]) => detailPair(k,v)).join('');
     const allocationGroups = b.allocations || (b.allocation ? [b.allocation] : []);
     if (allocationGroups.length) reservationBox.innerHTML = allocationGroupsHtml(b);
+    else if(b.fulfillment_owner_booking_id) reservationBox.innerHTML = '<div class="ops-booking-no-reservation"><strong>Collective stock allocation</strong><span>Stock belongs to the linked group owner. This line records original requirement coverage only.</span></div>';
     else reservationBox.innerHTML = '<div class="ops-booking-no-reservation"><strong>Not Allocated</strong><span>No Batch Allocation is linked to this booking.</span></div>';
     allocateButton && (allocateButton.hidden = !(activeCanEdit && b.can_allocate)); viewAllocationButton && (viewAllocationButton.hidden = !allocationGroups.length);
     const returnRows=(b.returns||[]).map((row)=>`<div class="ops-booking-return-row"><span class="mono">${esc(row.return_ref||'—')}</span><strong>${fmt(row.returned_qty)} pcs</strong><small>${esc(row.return_date||'')}</small></div>`).join('');
     const transferReturn = b.transfer_ref ? `<div class="ops-booking-transfer-return"><div class="ops-booking-transfer-return-head"><strong>TRANSFER / RETURN</strong><span>${esc(b.return_status || b.status_label || '')}</span></div><div class="ops-booking-return-metrics">${detailPair('Transfer Out',b.transfer_ref)}${detailPair('Transferred',`${fmt(b.transferred_qty)} pcs`)}${detailPair('Returned',`${fmt(b.returned_qty)} pcs`)}${detailPair('Net',`${fmt(b.net_delivered_qty)} pcs`)}</div>${returnRows?`<div class="ops-booking-return-list">${returnRows}</div>`:''}</div>` : '';
     history.innerHTML = `<div><span>Cancellation</span><strong>${esc(b.cancellation_reason || '—')}</strong><small>${esc(b.cancelled_by || '')}${b.cancelled_date ? ` · ${esc(b.cancelled_date)}` : ''}</small></div><div><span>Delivery / Transfer Out</span><strong>${b.transfer_ref ? `<span class="mono">${esc(b.transfer_ref)}</span>` : '—'}</strong><small>${esc(b.delivered_by || '')}${b.delivered_date ? ` · ${esc(b.delivered_date)}` : ''}</small></div>${transferReturn}`;
     if (editModeBar) editModeBar.hidden = !activeCanEdit; setEditMode(false); workflowActions.hidden = !(activeCanEdit && b.status === 'AWAITING_DELIVERY');
-    detailDeliver.href = templateUrl(cfg.deliveryTemplate, b.id); detailCancel.dataset.bookingId = String(b.id); detailCancel.dataset.bookingRef = b.booking_ref || '';
+    detailDeliver.href = templateUrl(cfg.deliveryTemplate, b.delivery_action_id || b.id); detailCancel.dataset.bookingId = String(b.id); detailCancel.dataset.bookingRef = b.booking_ref || '';
     detailLoading.hidden = true; detailContent.hidden = false;
   };
   const showDetail = async (url) => { if (!url) return; if (editModeBar) editModeBar.hidden = true; if (enableEdit) enableEdit.checked = false; if (editBadge) editBadge.hidden = true; open(detailModal); if (detailLoading) detailLoading.hidden = false; if (detailContent) detailContent.hidden = true; if (detailError) detailError.hidden = true; try { renderDetail(await api(url)); } catch (e) { detailLoading.hidden = true; detailError.textContent = e.message; detailError.hidden = false; } };

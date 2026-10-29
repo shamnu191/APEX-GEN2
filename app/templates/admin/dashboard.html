@@ -17,7 +17,7 @@
 
 <section class="panel" id="activity">
   <div class="panel-head"><div><p class="eyebrow">Audit & activity</p><h2>Latest system activity</h2><p>Newest-first, database-side pagination with a maximum of 10 records per page.</p></div><a data-excel-export-choice class="btn btn-secondary" href="{{ url_for('admin.export_activity', **request.args) }}">Export Excel</a></div>
-  <form class="filter-bar" method="get">
+  <form class="filter-bar apex-filterbar" method="get">
     <input type="search" name="q" value="{{ request.args.get('q','') }}" placeholder="Search reference, module, action or summary">
     <select name="module"><option value="">All modules</option>{% for item in module_options %}<option value="{{ item }}" {% if request.args.get('module') == item %}selected{% endif %}>{{ item|title }}</option>{% endfor %}</select>
     <select name="action"><option value="">All actions</option>{% for item in action_options %}<option value="{{ item }}" {% if request.args.get('action') == item %}selected{% endif %}>{{ item|replace('_',' ')|title }}</option>{% endfor %}</select>

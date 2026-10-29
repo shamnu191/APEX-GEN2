@@ -167,7 +167,8 @@ def purchase_orders_statement(search: str = "", *, status: str = "", email_statu
             cancellation_request_match,
             cancellation_action_match,
         ))
-    stmt = filter_workflow_status(stmt, "purchase_orders", PurchaseOrder.status, status)
+    from .confirmation_queries import filter_response_status
+    stmt = filter_response_status(stmt,status)
     if email_status:
         stmt = stmt.where(PurchaseOrder.email_status == email_status)
     supplier_q = (supplier or "").strip()
@@ -215,7 +216,8 @@ def accessible_requester_orders_statement(user, search: str = "", *, status: str
             PurchaseOrder.supplier_response.has(or_(SupplierResponse.response_ref.ilike(pattern), SupplierResponse.supplier_reference.ilike(pattern))),
             line_match,
         ))
-    stmt = filter_workflow_status(stmt, "purchase_orders", PurchaseOrder.status, status)
+    from .confirmation_queries import filter_response_status
+    stmt = filter_response_status(stmt,status)
     stmt = _apply_cancellation_filter(stmt, cancellation)
     return _with_po_relations(stmt).order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))
 
@@ -235,7 +237,8 @@ def requester_orders_statement(requester_id: int, search: str = "", *, status: s
             )
         )
         stmt = stmt.where(or_(PurchaseOrder.po_ref.ilike(pattern), PurchaseOrder.supplier.has(or_(Supplier.name.ilike(pattern), Supplier.email.ilike(pattern))), PurchaseOrder.status.ilike(pattern), PurchaseOrder.supplier_response.has(or_(SupplierResponse.response_ref.ilike(pattern), SupplierResponse.supplier_reference.ilike(pattern))), line_match))
-    stmt = filter_workflow_status(stmt, "purchase_orders", PurchaseOrder.status, status)
+    from .confirmation_queries import filter_response_status
+    stmt = filter_response_status(stmt,status)
     stmt = _apply_cancellation_filter(stmt, cancellation)
     return _with_po_relations(stmt).order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))
 
@@ -288,9 +291,12 @@ def purchase_order_list_aggregates_statement(po_ids):
         .subquery()
     )
 
-    confirmed_after_cancel = (
-        func.coalesce(SupplierResponseLine.approved_qty, 0)
-        - func.coalesce(cancelled_by_line.c.cancelled_qty, 0)
+    # Match canonical po_line_progress: confirmations already refer to the
+    # current supplier order. Cap at uncancelled ordered quantity; do not
+    # subtract cancellation from the confirmation a second time.
+    confirmed_after_cancel = func.least(
+        func.coalesce(SupplierResponseLine.approved_qty, 0),
+        func.greatest(0, PurchaseOrderLine.ordered_qty - func.coalesce(cancelled_by_line.c.cancelled_qty, 0)),
     )
     operational_agg = (
         select(
@@ -349,6 +355,11 @@ def purchase_order_shortfalls_statement(search: str = "", *, status: str = "OPEN
         joinedload(PurchaseOrderShortfall.item),
         joinedload(PurchaseOrderShortfall.reordered_po),
     )
+    # 0106 created placeholder shortfalls for unanswered lines. Preserve their
+    # historical rows, but never expose them as actionable supplier Shortfalls.
+    stmt=stmt.where(or_(PurchaseOrderShortfall.supplier_response_line_id.is_(None),
+        exists(select(1).where(SupplierResponseLine.id==PurchaseOrderShortfall.supplier_response_line_id,
+                              SupplierResponseLine.response_recorded.is_(True)))))
     q = (search or "").strip()
     if q:
         pattern = f"%{q}%"
@@ -365,21 +376,23 @@ def purchase_order_shortfalls_statement(search: str = "", *, status: str = "OPEN
 
 
 def open_purchase_orders_statement(search: str = ""):
-    """POs whose Supplier Review exists and has at least one positive confirmed line."""
+    """POs with at least one explicit supplier answer, including zero."""
     positive = exists(
         select(1)
         .select_from(SupplierResponseLine)
         .join(SupplierResponse, SupplierResponse.id == SupplierResponseLine.supplier_response_id)
         .where(
             SupplierResponse.purchase_order_id == PurchaseOrder.id,
-            SupplierResponseLine.approved_qty > 0,
+            SupplierResponseLine.response_recorded.is_(True),
         )
     )
     # Open Orders is an operational queue, not PO history. Reuse the same
     # canonical effective-quantity + active-dispatch eligibility used by the
     # Multi-PO dispatch picker so fully shipped POs disappear here while
     # remaining available in Purchase Orders history.
-    stmt = select(PurchaseOrder).where(positive, _dispatchable_open_line_exists())
+    from .confirmation_queries import waiting_confirmation_exists, shortfall_confirmation_exists
+    stmt = select(PurchaseOrder).where(positive, PurchaseOrder.status != "CANCELLED",
+        or_(_dispatchable_open_line_exists(), waiting_confirmation_exists(), shortfall_confirmation_exists()))
     q = (search or "").strip()
     if q:
         pattern = f"%{q}%"
@@ -402,7 +415,7 @@ def pending_purchase_orders_statement(search: str = ""):
     positive = exists(
         select(1).select_from(SupplierResponseLine)
         .join(SupplierResponse, SupplierResponse.id == SupplierResponseLine.supplier_response_id)
-        .where(SupplierResponse.purchase_order_id == PurchaseOrder.id, SupplierResponseLine.approved_qty > 0)
+        .where(SupplierResponse.purchase_order_id == PurchaseOrder.id, SupplierResponseLine.response_recorded.is_(True))
     )
     stmt = select(PurchaseOrder).where(
         ~positive,
@@ -559,7 +572,22 @@ def purchase_orders_export_statement(search: str = "", *, status: str = "", emai
         (legacy_downstream, PurchaseOrderLine.ordered_qty),
         else_=literal(0),
     )
-    effective = func.greatest(0, confirmed_base - func.coalesce(cancelled.c.cancelled_qty, 0))
+    current_ordered = func.greatest(0, PurchaseOrderLine.ordered_qty - func.coalesce(cancelled.c.cancelled_qty, 0))
+    actual_confirmed = func.coalesce(SupplierResponseLine.approved_qty, 0)
+    from .confirmation_queries import confirmation_lines_statement
+    response_rows=confirmation_lines_statement().subquery("supplier_export_answers")
+    response_totals=select(response_rows.c.po_id,
+        func.sum(case(((response_rows.c.ordered>0)&response_rows.c.responded,1),else_=0)).label("answered"),
+        func.sum(case((response_rows.c.waiting>0,1),else_=0)).label("waiting"),
+        func.sum(case((response_rows.c.shortfall>0,1),else_=0)).label("shortfall")).group_by(response_rows.c.po_id).subquery("supplier_export_summary")
+    response_status=case((response_totals.c.answered==0,"WAITING_SUPPLIER_REVIEW"),
+        (response_totals.c.waiting>0,"SUPPLIER_PARTIALLY_CONFIRMED"),
+        (response_totals.c.shortfall>0,"SUPPLIER_SHORTFALL"),else_="SUPPLIER_CONFIRMED")
+    effective_status=case(((SupplierResponse.id.is_not(None)) & PurchaseOrder.status.in_(("OPEN","WAITING_SUPPLIER_REVIEW","SUPPLIER_CONFIRMED","SUPPLIER_PARTIALLY_CONFIRMED","SUPPLIER_NOT_CONFIRMED","SUPPLIER_SHORTFALL")),response_status),else_=PurchaseOrder.status)
+    response_recorded = func.coalesce(SupplierResponseLine.response_recorded,False)
+    waiting_confirmation = case((response_recorded,0),else_=current_ordered)
+    supplier_shortfall = case((response_recorded,func.greatest(0,current_ordered-actual_confirmed)),else_=0)
+    effective = func.least(func.greatest(0, confirmed_base), current_ordered)
     remaining = func.greatest(0, effective - func.coalesce(dispatched.c.dispatched_qty, 0))
     stmt = (
         select(
@@ -574,7 +602,7 @@ def purchase_orders_export_statement(search: str = "", *, status: str = "", emai
             effective.label("effective_qty"),
             func.coalesce(dispatched.c.dispatched_qty, 0).label("dispatched_qty"),
             remaining.label("remaining_qty"),
-            PurchaseOrder.status,
+            effective_status.label("status"),
             PurchaseOrder.email_status,
             cancellation_state.label("cancellation_state"),
             pending_row.c.request_ref.label("pending_cancel_request_ref"),
@@ -587,8 +615,16 @@ def purchase_orders_export_statement(search: str = "", *, status: str = "", emai
             action_request_row.c.request_ref.label("action_request_ref"),
             action_request_row.c.remarks.label("action_request_reason"),
             PurchaseOrder.created_at,
+            PurchaseOrder.id.label("purchase_order_id"),
+            PurchaseOrderLine.id.label("purchase_order_line_id"),
+            current_ordered.label("current_ordered_qty"),
+            actual_confirmed.label("supplier_confirmed_qty"),
+            waiting_confirmation.label("waiting_confirmation_qty"),
+            supplier_shortfall.label("supplier_shortfall_qty"),
+            response_recorded.label("supplier_response_recorded"),
         )
         .select_from(PurchaseOrder)
+        .outerjoin(response_totals,response_totals.c.po_id==PurchaseOrder.id)
         .join(PurchaseOrderLine, PurchaseOrderLine.purchase_order_id == PurchaseOrder.id)
         .join(Item, Item.id == PurchaseOrderLine.item_id)
         .outerjoin(User, User.id == PurchaseOrder.requester_id)
@@ -625,7 +661,7 @@ def purchase_orders_export_statement(search: str = "", *, status: str = "", emai
             latest_action_row.c.action_ref.ilike(pattern),
             latest_action_row.c.remarks.ilike(pattern),
         ))
-    stmt = filter_workflow_status(stmt, "purchase_orders", PurchaseOrder.status, status)
+    stmt = filter_workflow_status(stmt,"purchase_orders",effective_status,status)
     if email_status:
         stmt = stmt.where(PurchaseOrder.email_status == email_status)
     supplier_q = (supplier or "").strip()

@@ -163,7 +163,7 @@ def invoice_template_bytes():
         if key == 'invoice_mode': comment += 'NEW increases effective invoiced Qty; HISTORICAL replaces unmatched opening Qty. Required explicitly for opening-balance lines. Historical mode requires an active Admin.'
         elif key == 'reconciliation_reason': comment += 'Required (5–2000 characters) for HISTORICAL mode. Never inferred from a date.'
         elif key == 'value': comment += 'Line value, not entire invoice total. Blank is calculated; supplied value must equal the current PO line price including VAT × invoice quantity, at 3 decimals.'
-        elif key in {'tender', 'hospital_store', 'sales_rep'}: comment += 'Blank uses the matched Order Tracking line. A supplied value is validated against that same line, never used to change it.'
+        elif key in {'tender', 'hospital_store', 'sales_rep'}: comment += 'Blank uses the matched Sales Orders line. A supplied value is validated against that same line, never used to change it.'
         elif key == 'payment_date': comment += 'Required when the invoice group is Paid = Yes. Use an Excel date or YYYY-MM-DD.'
         elif key in {'receipt', 'paid'}: comment += 'Yes/No. Blank inherits an explicit sibling-row value for this invoice; otherwise defaults to No.'
         elif key == 'nupco_code': comment += 'Text identifier. Must match PO + Line and the existing canonical Item Master item. Preserve leading zeros.'

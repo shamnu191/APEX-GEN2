@@ -4,7 +4,7 @@ from datetime import date
 
 from flask import current_app
 from sqlalchemy import exists, func, or_, select
-from sqlalchemy.orm import joinedload, selectinload, with_expression
+from sqlalchemy.orm import joinedload, selectinload, with_expression, aliased
 from app.core.workflow_actionability import action_first_order, action_required_predicate
 
 from app.modules.items.models import Item
@@ -60,6 +60,10 @@ def _booking_relations(stmt):
         joinedload(OperationsBooking.operations_entry).joinedload(OperationsOrderLine.item),
         joinedload(OperationsBooking.item),
         joinedload(OperationsBooking.replacement_item),
+        joinedload(OperationsBooking.replacement_group),
+        selectinload(OperationsBooking.fulfillment_members).joinedload(OperationsBooking.operations_entry).joinedload(OperationsOrderLine.order),
+        selectinload(OperationsBooking.fulfillment_members).joinedload(OperationsBooking.item),
+        joinedload(OperationsBooking.fulfillment_owner_booking).joinedload(OperationsBooking.transfer_out).selectinload(TransferOut.returns).selectinload(TransferOutReturn.lines),
         joinedload(OperationsBooking.source_delivery_request_line).joinedload(DeliveryRequestLine.delivery_request),
         joinedload(OperationsBooking.transfer_out)
         .selectinload(TransferOut.returns)
@@ -99,13 +103,25 @@ def _contains(column, value: str):
     return column.ilike(f"%{value}%")
 
 
+def _effective_transfer_id_expr():
+    owner = aliased(OperationsBooking, name='collective_transfer_owner')
+    inherited = select(owner.transfer_out_id).where(owner.id == OperationsBooking.fulfillment_owner_booking_id).correlate(OperationsBooking).scalar_subquery()
+    return func.coalesce(OperationsBooking.transfer_out_id, inherited)
+
+
+def _effective_physical_qty_expr():
+    owner = aliased(OperationsBooking, name='collective_quantity_owner')
+    inherited = select(owner.actual_fulfillment_qty).where(owner.id == OperationsBooking.fulfillment_owner_booking_id).correlate(OperationsBooking).scalar_subquery()
+    return func.coalesce(inherited, OperationsBooking.actual_fulfillment_qty)
+
+
 def _effective_returned_qty_expr():
     """Confirmed returned quantity for the exact Transfer Out linked to a Booking."""
     return (
         select(func.coalesce(func.sum(TransferOutReturnLine.return_qty), 0))
         .join(TransferOutReturn, TransferOutReturn.id == TransferOutReturnLine.return_id)
         .where(
-            TransferOutReturn.transfer_out_id == OperationsBooking.transfer_out_id,
+            TransferOutReturn.transfer_out_id == _effective_transfer_id_expr(),
             TransferOutReturn.status == "Confirmed",
         )
         .correlate(OperationsBooking)
@@ -129,12 +145,12 @@ def _apply_effective_status_filter(stmt, normalized_status: str):
         return stmt.where(
             OperationsBooking.status == "DELIVERED",
             returned_qty > 0,
-            returned_qty < OperationsBooking.actual_fulfillment_qty,
+            returned_qty < _effective_physical_qty_expr(),
         )
     if normalized_status == "RETURNED":
         return stmt.where(
             OperationsBooking.status == "DELIVERED",
-            returned_qty >= OperationsBooking.actual_fulfillment_qty,
+            returned_qty > 0, returned_qty >= _effective_physical_qty_expr(),
         )
     return stmt.where(OperationsBooking.id == -1)
 
@@ -188,8 +204,11 @@ def _apply_booking_state(stmt, state: dict | None):
     if created_to:
         stmt = stmt.where(created_expr <= created_to)
 
-    delivery_from = _date_value(state.get("delivery_from"))
-    delivery_to = _date_value(state.get("delivery_to"))
+    from .date_ranges import date_window
+    delivery_from,delivery_to=date_window(state,"delivery","Delivery Date")
+    schedule_from,schedule_to=date_window(state,"schedule","Schedule Date")
+    if schedule_from:stmt=stmt.where(OperationsOrderLine.schedule_date>=schedule_from)
+    if schedule_to:stmt=stmt.where(OperationsOrderLine.schedule_date<=schedule_to)
     if delivery_from:
         stmt = stmt.where(OperationsBooking.delivery_date >= delivery_from)
     if delivery_to:
@@ -244,7 +263,7 @@ def _apply_booking_state(stmt, state: dict | None):
             .join(OperationsBatchAllocationLine, OperationsBatchAllocationLine.allocation_id == OperationsBatchAllocation.id)
             .join(InventoryReceipt, InventoryReceipt.id == OperationsBatchAllocationLine.inventory_receipt_id)
             .where(
-                OperationsBatchAllocation.operations_booking_id == OperationsBooking.id,
+                OperationsBatchAllocation.operations_booking_id == func.coalesce(OperationsBooking.fulfillment_owner_booking_id, OperationsBooking.id),
                 InventoryReceipt.batch.ilike(batch_pattern),
             )
         ))
@@ -264,10 +283,10 @@ def _apply_booking_state(stmt, state: dict | None):
     allocation_status = str(state.get("cf_allocation_status", "") or "").strip().upper()
     if allocation_status:
         if allocation_status == "NOT_ALLOCATED":
-            stmt = stmt.where(~exists(select(1).where(OperationsBatchAllocation.operations_booking_id == OperationsBooking.id)))
+            stmt = stmt.where(~exists(select(1).where(OperationsBatchAllocation.operations_booking_id == func.coalesce(OperationsBooking.fulfillment_owner_booking_id, OperationsBooking.id))))
         elif allocation_status in {"ACTIVE", "RELEASED", "CONSUMED"}:
             stmt = stmt.where(exists(select(1).where(
-                OperationsBatchAllocation.operations_booking_id == OperationsBooking.id,
+                OperationsBatchAllocation.operations_booking_id == func.coalesce(OperationsBooking.fulfillment_owner_booking_id, OperationsBooking.id),
                 OperationsBatchAllocation.status == allocation_status,
             )))
         else:
@@ -284,7 +303,7 @@ def booking_list_statement(*, state: dict | None = None, search: str = "", statu
         OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id
     ).join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id).join(
         Item, Item.id == OperationsBooking.item_id
-    ).outerjoin(TransferOut, TransferOut.id == OperationsBooking.transfer_out_id)
+    ).outerjoin(TransferOut, TransferOut.id == _effective_transfer_id_expr())
     effective_state = dict(state or {})
     if search and not effective_state.get("q"):
         effective_state["q"] = search
@@ -308,7 +327,7 @@ def booking_by_id_statement(booking_id: int, *, user=None):
 
 
 def _bookable_line_base():
-    # Order Tracking and ASN must discover the same active Operations lines.
+    # Sales Orders and ASN must discover the same active Operations lines.
     # Bookability is line-specific and is based on the canonical quantity
     # formula, never the independently persisted Remaining cache. Product /
     # Area / Type completeness is validated after the exact line is selected,

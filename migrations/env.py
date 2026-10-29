@@ -1,5 +1,6 @@
 from logging.config import fileConfig
 from pathlib import Path
+import sys
 
 from alembic import context
 from flask import current_app
@@ -28,15 +29,37 @@ def run_migrations_offline():
         context.run_migrations()
 
 
-def run_migrations_online():
-    with target_db.engine.connect() as connection:
-        context.configure(
-            connection=connection,
-            target_metadata=target_metadata,
-            compare_type=True,
-        )
-        with context.begin_transaction():
+def _run_on_connection(connection):
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        compare_type=True,
+    )
+    # This is a scoped validation-policy extension, not a replacement revision.
+    # Ordinary CLI upgrades retain the frozen guard. Only the guided updater
+    # supplies the flag after backup/restore and while holding table locks.
+    tools = str(Path(__file__).resolve().parents[1] / "tools")
+    if tools not in sys.path:
+        sys.path.insert(0, tools)
+    from compat_0102_task_history import CONFIG_FLAG, scoped_guided_review
+    with context.begin_transaction():
+        if config.attributes.get(CONFIG_FLAG) is True:
+            with scoped_guided_review(context.script, connection, enabled=True):
+                context.run_migrations()
+        else:
             context.run_migrations()
+
+
+def run_migrations_online():
+    # The guided local updater supplies one already-locked transaction so its
+    # existing-data checks and migration commit/rollback are atomic. Normal
+    # Flask-Migrate commands continue to use the canonical application engine.
+    supplied = config.attributes.get("connection")
+    if supplied is not None:
+        _run_on_connection(supplied)
+    else:
+        with target_db.engine.connect() as connection:
+            _run_on_connection(connection)
 
 
 if context.is_offline_mode():

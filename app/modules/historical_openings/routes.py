@@ -10,6 +10,7 @@ from sqlalchemy import select, func, or_, delete, update
 from sqlalchemy.exc import IntegrityError, DBAPIError
 from app.extensions import db
 from app.core.audit import add_audit_event
+from app.core.timezone import utcnow
 from app.core.security import permission_required
 from app.modules.operations.sales_scope import scope_for_user
 from app.modules.operations.models import OperationsOrder, OperationsOrderLine
@@ -17,9 +18,13 @@ from app.modules.invoices.models import Invoice, InvoiceLine, INVOICE_STATUS_ACT
 from .models import (OpeningImportBatch as Batch, OpeningImportRow as Stage, HistoricalOpening,
                      OpeningInvoiceMatch, OpeningImportInvoiceSelection as Selection)
 from .rules import OpeningValidationError, quantity, MAX_IMPORT_BYTES, EXISTING_MODES
+from .request_imports import (accept_workbook, validation_step, restart_validation,
+    mutable_batch, dismiss_attempt, cleanup_temporary, authorize_token, token_for,
+    transaction_limits, owner_gate, ensure_current, SOURCE_KIND, BUSY_STATES,
+    RequestConflict, RequestBudgetExceeded, _request_key)
+from .request_commit import commit_request
 from .services import require_admin, require_reason, opening_states, correct_opening, reconcile_existing_invoice
-from .importing import (stage_workbook, commit_batch, revalidate_batch, summary_for, _policy,
-                        _evaluate_chunk, _source, _duplicates, RELATION_FIELDS)
+from .importing import _policy
 
 bp = Blueprint('historical_openings', __name__, url_prefix='/operations/import', template_folder='templates')
 
@@ -30,41 +35,89 @@ bp = Blueprint('historical_openings', __name__, url_prefix='/operations/import',
 def check_access():
     # Same restriction as the pre-existing unrestricted bulk Operations upload.
     if scope_for_user(current_user).restricted:
-        abort(403, description='Bulk Order Tracking upload is not available to Sales-scoped accounts.')
+        abort(403, description='Bulk Sales Orders upload is not available to Sales-scoped accounts.')
+    # Limit multipart buffering before accessing request.files, even without a
+    # Content-Length header (Flask 3.1+ per-request body limit).
+    request.max_content_length = MAX_IMPORT_BYTES + 1024 * 1024
+    if getattr(request, 'content_length', None) is not None and request.content_length > request.max_content_length:
+        raise OpeningValidationError('Maximum Sales Orders workbook size is 50 MB.')
+    # Bound database lock/query waits on every workspace request.
+    transaction_limits()
+
+
+@bp.after_request
+def no_cached_upload_state(response):
+    response.headers['Cache-Control'] = 'no-store, private'
+    return response
+
+
+@bp.errorhandler(BadZipFile)
+@bp.errorhandler(ParseError)
+@bp.errorhandler(InvalidFileException)
+def invalid_workbook(exc):
+    db.session.rollback()
+    return jsonify(ok=False, code='INVALID_WORKBOOK', error='The uploaded XLSX workbook could not be read. Re-save it as .xlsx and select the file again.'), 400
+
+
+@bp.errorhandler(413)
+def upload_too_large(exc):
+    db.session.rollback()
+    return jsonify(ok=False, code='FILE_TOO_LARGE', error='Upload exceeds the 50 MB workbook limit.'), 413
 
 
 @bp.errorhandler(OpeningValidationError)
 def validation_error(exc):
     db.session.rollback()
-    return jsonify(ok=False, error=str(exc), message='No business changes were committed.'), 400
+    return jsonify(ok=False, code='VALIDATION_ERROR', error=str(exc)), 400
+
+
+@bp.errorhandler(RequestBudgetExceeded)
+def request_budget_error(exc):
+    db.session.rollback()
+    return jsonify(ok=False, code='REQUEST_BUDGET', error=str(exc)), 422
+
+
+@bp.errorhandler(RequestConflict)
+def request_conflict(exc):
+    db.session.rollback()
+    return jsonify(ok=False, code='IN_FLIGHT', error=str(exc)), 409
 
 
 @bp.errorhandler(IntegrityError)
 def integrity_error(exc):
     db.session.rollback()
-    return jsonify(ok=False, error='A concurrent edit or canonical constraint rejected the entire transaction. Reload and revalidate; no partial import was committed.'), 409
+    return jsonify(ok=False, code='CONCURRENT_CHANGE', error='A concurrent edit or canonical constraint rejected the entire transaction. Revalidate the current workbook; no partial import was committed.'), 409
 
 
 @bp.errorhandler(DBAPIError)
 def database_error(exc):
     db.session.rollback()
-    # Do not reveal connection details or raw SQL to the browser.
-    return jsonify(ok=False, error='The transaction failed or its confirmation could not be verified. Import is all-or-nothing; reload the batch status before retrying.'), 409
+    state = getattr(getattr(exc, 'orig', None), 'sqlstate', None)
+    if state in {'55P03', '40P01', '40001', '57014', '23514', '23505', '23503'}:
+        return jsonify(ok=False, code='DATABASE_CONFLICT', error='The database rejected or timed out this transaction. No partial business import was committed. Revalidate the current workbook.'), 409
+    if state in {'42P01', '42703'}:
+        return jsonify(ok=False, code='SCHEMA_MISSING', error='The deployed schema is missing a required import migration. Verify the complete migration chain through 20261026_0101; do not reset or stamp the database.'), 503
+    # A lost COMMIT response cannot prove rollback. The receipt/state and business
+    # records share one transaction; status checks resolve that same attempt.
+    return jsonify(ok=False, code='OUTCOME_UNKNOWN', error='The transaction outcome could not be confirmed. Check the current confirmation result before retrying; a lost response does not prove rollback.'), 503
 
 
 def _actor():
     return current_user._get_current_object()
 
 
-def _batch(batch_id, *, lock=False):
-    stmt = select(Batch).where(Batch.id == batch_id)
+def _batch(batch_id, *, lock=False, outcome_only=False):
+    stmt = select(Batch).where(Batch.id == batch_id).execution_options(populate_existing=True)
     if lock:
-        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+        stmt = stmt.with_for_update(nowait=True)
     batch = db.session.execute(stmt).scalar_one_or_none()
     if batch is None:
         abort(404)
-    if int(batch.created_by) != int(current_user.id) and not current_user.is_admin:
+    # A temporary upload belongs to its authenticated owner, including Admin.
+    # Separate canonical opening correction endpoints retain their Admin scope.
+    if int(batch.created_by) != int(current_user.id):
         abort(403)
+    authorize_token(batch, actor=_actor(), token=request.headers.get('X-Import-Token'), outcome_only=outcome_only)
     return batch
 
 
@@ -84,13 +137,18 @@ def _page():
 
 def _batch_data(batch):
     return dict(id=str(batch.id), reference=batch.reference, state=batch.state, version=batch.version,
-        filename=batch.file_name, summary=batch.summary, created_at=batch.created_at.isoformat(),
+        filename=batch.file_name, summary=batch.summary or {},
         existing_invoice_mode=batch.existing_invoice_mode, acknowledge_commitments=batch.acknowledge_commitments,
-        reconciliation_reason=batch.reconciliation_reason or '')
+        reconciliation_reason=batch.reconciliation_reason or '', processed_rows=batch.processed_rows,
+        total_rows=batch.total_rows, cursor=batch.validation_cursor, error_code=batch.error_code,
+        error=batch.error_summary, timings=batch.timings or {}, busy=batch.state in BUSY_STATES,
+        closed=batch.dismissed_at is not None,
+        expires_at=batch.expires_at.isoformat() if batch.expires_at else None)
 
 
 @bp.get('/')
 def workspace():
+    # Always empty. No current/previous attempt is queried or restored here.
     return render_template('historical_openings/workspace.html', can_reconcile=bool(current_user.is_admin))
 
 
@@ -98,23 +156,69 @@ def workspace():
 def preview():
     upload = request.files.get('file')
     if upload is None or not str(upload.filename or '').lower().endswith('.xlsx'):
-        raise OpeningValidationError('Choose an .xlsx Order Tracking workbook.')
-    data = upload.stream.read(MAX_IMPORT_BYTES + 1)
-    try:
-        batch = stage_workbook(data, filename=upload.filename, actor=_actor())
-    except (ValueError, BadZipFile, ParseError, InvalidFileException, EOFError) as exc:
-        raise OpeningValidationError(str(exc) or 'Invalid XLSX workbook.') from None
-    db.session.commit()  # staging only; no Order/Invoice/opening writes
-    return jsonify(ok=True, batch=_batch_data(batch)), 201
+        raise OpeningValidationError('Choose an .xlsx Sales Orders workbook.')
+    cleanup_temporary(limit=1, row_limit=500)
+    batch, token, replay = accept_workbook(upload.stream, filename=upload.filename, actor=_actor(),
+        request_key=request.headers.get('Idempotency-Key') or request.form.get('request_key'))
+    db.session.commit()  # temporary staging/audit only, no Sales Orders records
+    return jsonify(ok=True, token=token, replay=replay, batch=_batch_data(batch)), 201
+
+
+@bp.get('/current')
+def current_upload():
+    # Compatibility/outcome endpoint: an ordinary reopen returns nothing.
+    # The browser uses a key ONLY from an unresolved request in THIS interaction.
+    key = request.args.get('request_key')
+    if not key:
+        return jsonify(ok=True, batch=None, acceptance_pending=False)
+    key = _request_key(key)
+    if not owner_gate(current_user.id, probe=True):
+        return jsonify(ok=True, batch=None, acceptance_pending=True)
+    batch = db.session.execute(select(Batch).where(Batch.created_by == current_user.id,
+        Batch.request_key == key, Batch.source_kind == SOURCE_KIND)).scalar_one_or_none()
+    if batch is None:
+        return jsonify(ok=True, batch=None, acceptance_pending=False)
+    ensure_current(batch)
+    if (batch.dismissed_at is not None or batch.cleaned_at is not None
+            or batch.expires_at is None or batch.expires_at <= utcnow()):
+        return jsonify(ok=True, batch=None, acceptance_pending=False)
+    return jsonify(ok=True, token=token_for(batch), batch=_batch_data(batch), acceptance_pending=False)
+
+
+@bp.post('/batches/<int:batch_id>/step')
+def validate_next(batch_id):
+    batch = _batch(batch_id, lock=True)
+    payload = request.get_json(silent=True) or {}
+    validation_step(batch, actor=_actor(), version=payload.get('version'), cursor=payload.get('cursor'))
+    db.session.commit()  # one checkpoint, still no business records
+    return jsonify(ok=True, batch=_batch_data(batch))
+
+
+@bp.post('/batches/<int:batch_id>/dismiss')
+def dismiss_upload(batch_id):
+    batch = _batch(batch_id, lock=True, outcome_only=True)
+    dismiss_attempt(batch, actor=_actor())
+    db.session.commit()
+    return jsonify(ok=True, batch=_batch_data(batch))
+
+
+@bp.post('/batches/<int:batch_id>/recover')
+def recover_upload(batch_id):
+    return jsonify(ok=False, code='RETIRED_ENDPOINT', error='Start a fresh upload. Previous execution attempts are not resumed.'), 410
 
 
 @bp.get('/batches')
 def batches():
-    stmt = select(Batch)
-    if not current_user.is_admin:
-        stmt = stmt.where(Batch.created_by == current_user.id)
-    rows = db.session.execute(stmt.order_by(Batch.id.desc()).limit(20)).scalars()
-    return jsonify(ok=True, batches=[_batch_data(row) for row in rows])
+    return jsonify(ok=False, code='RETIRED_ENDPOINT', error='The upload screen does not list previous attempts. Required business audit records remain retained.'), 410
+
+
+@bp.get('/batches/<int:batch_id>/status')
+def job_status(batch_id):
+    # Probe BEFORE reading state so a transaction finishing between reads cannot
+    # be falsely described as rolled back. Success holds the gate to request end.
+    in_progress = not owner_gate(current_user.id, probe=True)
+    batch = _batch(batch_id, outcome_only=True)
+    return jsonify(ok=True, batch=_batch_data(batch), confirmation_in_progress=in_progress)
 
 
 @bp.get('/batches/<int:batch_id>')
@@ -142,24 +246,59 @@ def batch_preview(batch_id):
             'historical_invoiced_qty','existing_effective_qty','projected_effective_qty','current_remaining_qty',
             'projected_remaining_qty','booked_qty','on_hold_qty','status','action','errors',
             'existing_invoice_mode','acknowledge_commitments','reconciliation_reason')},
+            'line_type':(row.payload or {}).get('line_type','NORMAL'),
+            'value':(row.payload or {}).get('adjustment_value') if (row.payload or {}).get('line_type') == 'PENALTY' else (row.payload or {}).get('entry_value'),
+            'indicator':(row.payload or {}).get('entry_indicator','NORMAL'),
             'id':str(row.id), 'operations_line_id':str(row.operations_line_id) if row.operations_line_id else None})
     return jsonify(ok=True, batch=_batch_data(batch), rows=public, page=page, per_page=size,
                    total=count, pages=max(1,(count+size-1)//size))
 
 
+def _invalidate_after_known_failure(batch_id, message):
+    """Separate metadata transaction AFTER a known business rollback, never success."""
+    try:
+        owner_gate(current_user.id)
+        batch = _batch(batch_id, lock=True, outcome_only=True)
+        if batch.state != 'COMMITTED' and batch.dismissed_at is None:
+            batch.state = 'INVALID'
+            batch.version += 1
+            batch.error_code = 'CONFIRMATION_REVALIDATION_REQUIRED'
+            batch.error_summary = str(message)[:1600]
+            db.session.commit()
+    except Exception:
+        db.session.rollback()  # never mask the original error/outcome
+
+
 @bp.post('/batches/<int:batch_id>/confirm')
 def confirm(batch_id):
-    batch = _batch(batch_id, lock=True)
+    owner_gate(current_user.id)
+    batch = _batch(batch_id, lock=True, outcome_only=True)
     payload = request.get_json(silent=True) or {}
-    result = commit_batch(batch, actor=_actor(), expected_version=payload.get('version'))
-    db.session.commit()  # only business commit in this import path
+    if batch.state != 'COMMITTED':
+        authorize_token(batch, actor=_actor(), token=request.headers.get('X-Import-Token'))
+    try:
+        result = commit_request(batch, actor=_actor(), expected_version=payload.get('version'))
+    except (OpeningValidationError, IntegrityError) as exc:
+        db.session.rollback()
+        _invalidate_after_known_failure(batch_id, str(exc) if isinstance(exc, OpeningValidationError) else 'A canonical conflict rejected the import. Revalidate.')
+        raise
+    except DBAPIError as exc:
+        db.session.rollback()
+        state = getattr(getattr(exc, 'orig', None), 'sqlstate', None)
+        if state in {'55P03','40P01','40001','57014','23514','23505','23503'}:
+            _invalidate_after_known_failure(batch_id, 'Database conflict or timeout. Revalidate the current workbook.')
+        raise
+    # All canonical writes AND the COMMITTED receipt are one transaction. A
+    # failure to acknowledge COMMIT is handled as uncertain, not false rollback.
+    db.session.commit()
     return jsonify(ok=True, result=result, batch=_batch_data(batch))
 
 
 @bp.post('/batches/<int:batch_id>/refresh')
+@bp.post('/batches/<int:batch_id>/retry')
 def refresh(batch_id):
     batch = _batch(batch_id, lock=True)
-    revalidate_batch(batch, actor=_actor())
+    restart_validation(batch, actor=_actor())
     db.session.commit()
     return jsonify(ok=True, batch=_batch_data(batch))
 
@@ -168,8 +307,7 @@ def refresh(batch_id):
 def batch_policy(batch_id):
     require_admin(_actor())
     batch = _batch(batch_id, lock=True)
-    if batch.state == 'COMMITTED':
-        raise OpeningValidationError('Committed batches cannot be changed.')
+    mutable_batch(batch)
     payload = request.get_json(silent=True) or {}
     mode = str(payload.get('existing_invoice_mode','UNCLASSIFIED')).upper()
     if mode == 'SELECTED':
@@ -177,7 +315,7 @@ def batch_policy(batch_id):
     ack = _bool(payload, 'acknowledge_commitments')
     reason = _policy(actor=_actor(), existing_mode=mode, acknowledge=ack, reason=payload.get('reason'))
     batch.existing_invoice_mode=mode; batch.acknowledge_commitments=ack; batch.reconciliation_reason=reason
-    revalidate_batch(batch, actor=_actor())
+    restart_validation(batch, actor=_actor())
     add_audit_event(module='operations', action='opening_import_policy_reviewed', entity_type='OpeningImportBatch',
         entity_id=batch.id, reference=batch.reference, actor_id=current_user.id, summary='Admin explicitly classified existing invoice/commitment relationship.',
         metadata={'mode':mode,'acknowledge_commitments':ack,'reason':reason})
@@ -221,8 +359,7 @@ def _invoice_page(line_id, *, stage_row_id=None):
 def row_policy(batch_id,row_id):
     actor=_actor(); require_admin(actor)
     batch=_batch(batch_id,lock=True)
-    if batch.state=='COMMITTED':
-        raise OpeningValidationError('Committed batches cannot be changed.')
+    mutable_batch(batch)
     row=_row(batch_id,row_id)
     data=request.get_json(silent=True) or {}
     mode=str(data.get('existing_invoice_mode') or 'UNCLASSIFIED').upper()
@@ -260,12 +397,7 @@ def row_policy(batch_id,row_id):
                 db.session.add(Selection(stage_row_id=row.id,invoice_line_id=invoice_id,matched_qty=qty,created_by=actor.id,reason=require_reason(reason)))
     row.existing_invoice_mode=mode; row.acknowledge_commitments=ack; row.reconciliation_reason=reason
     db.session.flush()
-    expected={row.excel_row:dict(id=row.id,operations_line_id=row.operations_line_id,**{k:getattr(row,k) for k in RELATION_FIELDS},existing_invoice_mode=mode,acknowledge_commitments=ack)}
-    record=_evaluate_chunk([(_source(row),row.payload.get('_parse_errors',[]))],batch,expected=expected)[0]
-    record['id']=row.id
-    db.session.execute(update(Stage),[record]); _duplicates(batch.id)
-    batch.summary=summary_for(batch.id); batch.version+=1
-    batch.state='VALID' if not(batch.summary['invalid_rows'] or batch.summary['reconciliation_rows']) else 'INVALID'
+    restart_validation(batch, actor=actor)
     add_audit_event(module='operations',action='opening_import_row_reviewed',entity_type='OpeningImportRow',entity_id=row.id,
         reference=batch.reference,actor_id=actor.id,summary='Admin reviewed a single import row and explicit real-invoice matches.',
         metadata={'mode':mode,'reason':reason,'acknowledge_commitments':ack,'invoice_line_ids':ids,'selected_qty':sum(desired.values())})
@@ -332,7 +464,8 @@ def correction(opening_id):
     if type(data.get('expected_version')) is not int:
         raise OpeningValidationError('Reload the opening before correcting it.')
     result=correct_opening(opening_id=opening_id,imported_remaining_qty=data.get('remaining_qty'),
-        expected_version=data['expected_version'],actor=_actor(),reason=data.get('reason'))
+        expected_version=data['expected_version'],actor=_actor(),reason=data.get('reason'),
+        acknowledge_commitments=_bool(data,'acknowledge_commitments'))
     db.session.commit();return jsonify(ok=True,result=result)
 
 

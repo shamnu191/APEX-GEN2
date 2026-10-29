@@ -13,6 +13,7 @@ from app.modules.delivery_requests.models import (
     OFFER_ACTIVE_ALLOCATION_STATUSES, REQUEST_TYPE_PRIVATE, DeliveryRequest, DeliveryRequestLine, DeliveryRequestOffer,
     DeliveryRequestOfferLine, DeliveryRequestOfferAllocationLine,
 )
+from app.modules.delivery_requests.revision_models import DeliveryReplacementGroup, DeliveryReplacementItem, DeliveryReplacementMapping
 from app.modules.items.models import Item
 from app.modules.inventory.models import InventoryReceipt
 from app.modules.locations.models import Location
@@ -118,6 +119,7 @@ def delivery_request_statement(
                 joinedload(DeliveryRequestOffer.creator),
                 joinedload(DeliveryRequestOffer.responder),
                 selectinload(DeliveryRequestOffer.lines).options(
+                    joinedload(DeliveryRequestOfferLine.replacement_group).selectinload(DeliveryReplacementGroup.items).selectinload(DeliveryReplacementItem.mappings).joinedload(DeliveryReplacementMapping.original),
                     joinedload(DeliveryRequestOfferLine.actual_item),
                     selectinload(DeliveryRequestOfferLine.allocation_lines).options(
                         joinedload(DeliveryRequestOfferAllocationLine.inventory_receipt).joinedload(InventoryReceipt.item),
@@ -227,6 +229,7 @@ def delivery_request_by_id_statement(request_id: int):
                 joinedload(DeliveryRequestOffer.creator),
                 joinedload(DeliveryRequestOffer.responder),
                 selectinload(DeliveryRequestOffer.lines).options(
+                    joinedload(DeliveryRequestOfferLine.replacement_group).selectinload(DeliveryReplacementGroup.items).selectinload(DeliveryReplacementItem.mappings).joinedload(DeliveryReplacementMapping.original),
                     joinedload(DeliveryRequestOfferLine.actual_item),
                     selectinload(DeliveryRequestOfferLine.allocation_lines).options(
                         joinedload(DeliveryRequestOfferAllocationLine.inventory_receipt).joinedload(InventoryReceipt.item),
@@ -314,6 +317,7 @@ def operations_delivery_request_statement(
                 joinedload(DeliveryRequestOffer.creator),
                 joinedload(DeliveryRequestOffer.responder),
                 selectinload(DeliveryRequestOffer.lines).options(
+                    joinedload(DeliveryRequestOfferLine.replacement_group).selectinload(DeliveryReplacementGroup.items).selectinload(DeliveryReplacementItem.mappings).joinedload(DeliveryReplacementMapping.original),
                     joinedload(DeliveryRequestOfferLine.actual_item),
                     selectinload(DeliveryRequestOfferLine.allocation_lines).options(
                         joinedload(DeliveryRequestOfferAllocationLine.inventory_receipt).joinedload(InventoryReceipt.item),
@@ -402,6 +406,7 @@ def operations_delivery_request_by_id_statement(request_id: int, *, user):
                 joinedload(DeliveryRequestOffer.creator),
                 joinedload(DeliveryRequestOffer.responder),
                 selectinload(DeliveryRequestOffer.lines).options(
+                    joinedload(DeliveryRequestOfferLine.replacement_group).selectinload(DeliveryReplacementGroup.items).selectinload(DeliveryReplacementItem.mappings).joinedload(DeliveryReplacementMapping.original),
                     joinedload(DeliveryRequestOfferLine.actual_item),
                     selectinload(DeliveryRequestOfferLine.allocation_lines).options(
                         joinedload(DeliveryRequestOfferAllocationLine.inventory_receipt).joinedload(InventoryReceipt.item),

@@ -58,8 +58,8 @@ def dashboard_storage_ready() -> bool:
     layout without these preference tables; only Save/Reset require them.
     """
     try:
-        bind = db.session.get_bind()
-        inspector = inspect(bind)
+        # Reuse this request's central connection; no second pool checkout.
+        inspector = inspect(db.session.connection())
         if not (inspector.has_table("user_dashboard_layouts") and inspector.has_table("user_dashboard_widgets")):
             return False
         widget_columns = {str(column.get("name")) for column in inspector.get_columns("user_dashboard_widgets")}
@@ -415,7 +415,7 @@ def dashboard_specs(user, perms=None, identity=None, *, storage_ready: bool | No
         specs = [_spec_from_definition(WIDGET_REGISTRY[key], position=i, perms=perms) for i, key in enumerate(_default_widget_keys(user, perms, identity), 1)]
         return specs, False
     layout = db.session.execute(select(UserDashboardLayout).where(UserDashboardLayout.user_id == int(user.id))).scalar_one_or_none()
-    if layout is None:
+    if layout is None or not layout.widgets:
         specs = [_spec_from_definition(WIDGET_REGISTRY[key], position=i, perms=perms) for i, key in enumerate(_default_widget_keys(user, perms, identity), 1)]
         return specs, False
     specs = []
@@ -1078,7 +1078,9 @@ def widget_payload(user, spec: dict, *, perms=None, service=None) -> dict:
         from app.modules.home.advanced_analytics import build_advanced_payload
         data = build_advanced_payload(user, spec, perms)
     elif definition.widget_type == "KPI": data = _kpi_payload(service, definition)
-    elif key == "attention_required": data = {"kind": "attention", "items": list(smart_home_attention(user, perms))}
+    elif key == "attention_required":
+        from app.modules.home.attention import attention_payload
+        data = attention_payload(user)
     elif key == "my_tasks": data = {"kind": "tasks", "items": list(task_summary(user)), "count": service.tasks()["open_tasks"], "target_url": url_for("tasks.list_tasks", tab="mine")}
     elif key == "quick_links": data = _quick_links_payload(user)
     elif key in __import__("app.modules.home.planning_analytics", fromlist=["PLANNING_KEYS"]).PLANNING_KEYS:
@@ -1303,7 +1305,9 @@ def save_layout(user, widgets: list[dict]) -> list[dict]:
 def reset_layout(user) -> None:
     _lock_dashboard_user(user)
     layout=db.session.execute(select(UserDashboardLayout).where(UserDashboardLayout.user_id==int(user.id)).with_for_update()).scalar_one_or_none()
-    if layout is not None: db.session.delete(layout)
+    if layout is not None:
+        if layout.ui_preferences: layout.widgets.clear()
+        else: db.session.delete(layout)
     db.session.commit()
 
 

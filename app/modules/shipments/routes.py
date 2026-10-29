@@ -271,7 +271,12 @@ def upcoming_shipments():
     status_filter = _filter_value("status", SHIPMENT_FILTER_STATUSES)
     transport_filter = _filter_value("transport", SHIPMENT_FILTER_TRANSPORT)
     page = request.args.get("page", 1, type=int)
-    shipment_page = paginate(upcoming_shipments_statement(q, status=status_filter, transport=transport_filter), page=page)
+    stmt = upcoming_shipments_statement(q, status=status_filter, transport=transport_filter)
+    open_id = request.args.get("open", type=int)
+    if open_id:
+        stmt = stmt.where(Shipment.id == open_id)
+        page = 1
+    shipment_page = paginate(stmt, page=page)
     permissions = shipment_workspace_permissions(current_user)
     return render_template(
         "shipments/upcoming.html",

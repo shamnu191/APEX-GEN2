@@ -199,3 +199,36 @@ def analytics_excel():
         db.session.rollback(); return jsonify({"ok": False, "error": str(exc)}), 400
     except Exception:
         db.session.rollback(); return jsonify({"ok": False, "error": "Unable to generate the Home Analytics report."}), 500
+
+
+@bp.route('/display-preferences', methods=['GET','POST'])
+@login_required
+def display_preferences():
+    from app.modules.home.ui_preferences import read_preferences,save_preference
+    if request.method=='GET':return jsonify(ok=True,preferences=read_preferences(current_user))
+    data=request.get_json(silent=True) or {}
+    if not isinstance(data,dict):return jsonify(ok=False,error='Invalid preferences.'),400
+    try:
+        prefs=save_preference(current_user,str(data.get('key') or ''),data.get('value'))
+        db.session.commit();return jsonify(ok=True,preferences=prefs)
+    except ValueError as exc:
+        db.session.rollback();return jsonify(ok=False,error=str(exc)),400
+
+
+@bp.get('/attention')
+@login_required
+def attention_queue():
+    category=str(request.args.get("category") or "")
+    from flask import abort
+    from app.core.pagination import Page
+    from app.modules.home.attention import allowed_categories,queue_statement,record_url
+    definition=next((r for r in allowed_categories(current_user) if r['key']==category),None)
+    if definition is None:abort(403)
+    stmt=queue_statement(current_user,category).subquery()
+    from sqlalchemy import select,func
+    total=db.session.execute(select(func.count()).select_from(stmt)).scalar_one()
+    page_number=max(1,request.args.get('page',1,type=int) or 1)
+    if page_number > max(1,(total+9)//10):page_number=1
+    rows=list(db.session.execute(select(stmt).order_by(stmt.c.id.desc()).limit(10).offset((page_number-1)*10)).mappings())
+    page=Page(items=rows,page=page_number,per_page=10,total=total)
+    return render_template('home/attention_queue.html',definition=definition,queue_page=page,record_url=lambda row:record_url(current_user,category,row.id))

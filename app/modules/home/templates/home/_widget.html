@@ -27,10 +27,10 @@
       <span class="smart-kpi-accent" aria-hidden="true"></span>
     {% if data.target_url %}</a>{% else %}</div>{% endif %}
   {% elif data.kind == 'attention' %}
-    <header class="smart-widget-head"><div><p class="eyebrow">WORK QUEUE</p><h3>{{ title }}</h3></div><span class="smart-count-badge">{{ data['items']|length }}</span></header>
+    <header class="smart-widget-head"><div><p class="eyebrow">WORK QUEUE</p><h3>{{ title }}</h3></div><button type="button" class="smart-refresh-button" data-attention-configure>Configure</button><script type="application/json" data-attention-options>{{ {'categories':data.categories,'settings':data.settings}|tojson }}</script></header>
     <div class="smart-attention-list">
       {% for item in data['items'] %}
-      <a class="smart-attention-item smart-attention-{{ item.tone }}" href="{{ url_for(item.endpoint, **item.params) }}">
+      <a class="smart-attention-item smart-attention-{{ item.tone }}" {% if item.target_url %}href="{{ item.target_url }}"{% else %}aria-disabled="true"{% endif %}>
         <span class="smart-attention-icon" aria-hidden="true">{{ nav_icon(item.icon) }}</span>
         <span class="smart-attention-copy"><strong>{{ item.count }} {{ item.label }}</strong><small>{{ item.detail }}</small></span><span class="smart-attention-arrow" aria-hidden="true">›</span>
       </a>
