@@ -55,7 +55,7 @@ def safe_error(exc):
     if state == '57014':
         return 'DATABASE_TIMEOUT', 'Database operation timed out. The job did not finish; check its state before retrying.'
     if state in {'42P01', '42703'}:
-        return 'SCHEMA_MISSING', 'Required import schema is missing. Admin must verify the migration chain through 20261026_0100.'
+        return 'SCHEMA_MISSING', 'Required import schema is missing. Admin must verify the migration chain through 20261029_0101_attempt.'
     if isinstance(exc, OpeningValidationError):
         return 'VALIDATION_ERROR', str(exc)[:1600]
     if isinstance(exc, IntegrityError):

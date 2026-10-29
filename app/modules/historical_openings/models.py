@@ -229,4 +229,4 @@ class OpeningImportWorker(db.Model):
     phase: Mapped[str | None] = mapped_column(String(48))
     processed_rows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     total_rows: Mapped[int | None] = mapped_column(Integer)
-    code_revision: Mapped[str] = mapped_column(String(32), nullable=False, default='20261026_0100')
+    code_revision: Mapped[str] = mapped_column(String(32), nullable=False, default='20261029_0101_attempt')

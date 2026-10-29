@@ -20,10 +20,10 @@ from typing import Callable
 
 import sqlalchemy as sa
 
-BASE = "20261026_0102"
-COMPAT = "20261027_0103_compat"
+BASE = "20261029_0103_workflow"
+COMPAT = "20261029_0104_compat"
 CONFIG_FLAG = "apex_retain_reviewed_0102_delivery_task_links"
-SOURCE_HASH = "becf177dc7ef4f5730863617003317ff83953ed4a0cb6ad4f9d9a74a36b0c233"
+SOURCE_HASH = "6df26e2ebd40689ed11a3f40b85279aaf9b82b793617e665b283a68365e044f5"
 LEGACY_LINK_BLOCKER = (
     "workflow_task_links contains legacy business history; a reviewed conversion is required."
 )
@@ -85,7 +85,7 @@ def verify_revision(module) -> None:
     path = Path(module.__file__).resolve()
     if (getattr(module, "revision", None) != COMPAT
             or getattr(module, "down_revision", None) != BASE
-            or path.name != "20261027_0103_compat.py"
+            or path.name != "20261029_0104_compat_compat.py"
             or hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest() != SOURCE_HASH):
         raise ValueError("0102 task-history review requires the unchanged authentic 0103 migration.")
 

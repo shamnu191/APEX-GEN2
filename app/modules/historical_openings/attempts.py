@@ -16,7 +16,7 @@ from app.core.audit import add_audit_event
 from .models import OpeningImportBatch as Batch, OpeningImportWorker as Worker
 from .rules import OpeningValidationError
 
-CODE_REVISION = '20261026_0100'
+CODE_REVISION = '20261029_0101_attempt'
 PROCESSING_STATES = frozenset({'QUEUED', 'VALIDATING', 'REVALIDATING', 'COMMIT_QUEUED', 'COMMITTING'})
 RUNNING_STATES = frozenset({'VALIDATING', 'REVALIDATING', 'COMMITTING'})
 ACTIVE_STATES = PROCESSING_STATES | {'VALID'}

@@ -86,37 +86,42 @@ def check_database(manifest):
             def exists(table): return table in tables
             def column_exists(table,col):
                 return bool(connection.execute(text("SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name=:table AND column_name=:col)"),{"table":table,"col":col}).scalar_one())
-            if at_or_after("20261019_0088"):
-                if not exists("purchase_order_ready_events") or not column_exists("navigation_main_module_overrides", "sort_order_override"):
-                    raise RuntimeError("0088 source schema fingerprint missing. This database used a different 0088 migration history.")
+            # Proven canonical production lineage (old 0099 = Historical Openings,
+            # not the alternate branch's 0099 Durable Import).
             if at_or_after("20261020_0089"):
-                if not exists("hospitals") or not exists("hospital_item_codes"):
-                    raise RuntimeError("0089 hospital master fingerprint missing. Conflicting historical migration variant.")
-            if at_or_after("20261022_0090"):
-                has_a = all(exists(t) for t in ("warehouse_stock_holdings","warehouse_stock_holding_lines","warehouse_stock_holding_positions","warehouse_stock_holding_transfers"))
-                has_b = all(exists(t) for t in ("warehouse_holdings","warehouse_holding_lines","warehouse_holding_transfer_lines"))
-                if at_or_after("20261022_0091"):
-                    if not has_a or not exists("warehouse_holding_actions"):
-                        raise RuntimeError("0091+ warehouse holding lineage is missing or different from this source. Do not force migration.")
-                elif has_a == has_b:
-                    raise RuntimeError("0090 warehouse holding A/B schema is missing, partial, or mixed. Stop for provenance review.")
-                else:
-                    # The authentic 0091 migration independently validates variant B
-                    # balances/constraints and reconciles it transactionally if safe.
-                    print("APEX read-only preflight: 0090 warehouse schema variant " + ("A" if has_a else "B"),flush=True)
-            if at_or_after("20261025_0098"):
-                if not exists("operations_historical_openings") or not exists("operations_opening_import_batches"):
-                    raise RuntimeError("0098 Historical Openings schema missing. A different 0098 may have been applied.")
+                if not exists("purchase_order_ready_events") or not column_exists("navigation_main_module_overrides", "sort_order_override"):
+                    raise RuntimeError("0089 PO readiness fingerprint missing: cloud migration history differs.")
+            if at_or_after("20261020_0090"):
+                if not all(exists(t) for t in ("hospitals", "hospital_item_codes")):
+                    raise RuntimeError("0090 Hospital Master schema missing; do not force an upgrade.")
+            if at_or_after("20261025_0091"):
+                has_a = all(exists(t) for t in ("warehouse_stock_holdings", "warehouse_stock_holding_lines", "warehouse_stock_holding_positions", "warehouse_stock_holding_transfers"))
+                has_b = any(exists(t) for t in ("warehouse_holdings", "warehouse_holding_lines", "warehouse_holding_transfer_lines"))
+                if not has_a or has_b:
+                    raise RuntimeError("0091 A-type Warehouse Stock Holdings not exactly present; do not force an upgrade.")
+            if at_or_after("20261025_0092"):
+                if not all(exists(t) for t in ("warehouse_holding_actions", "warehouse_holding_action_lines")):
+                    raise RuntimeError("0092 Warehouse Holding action schema not present.")
             if at_or_after("20261026_0099"):
-                if not exists("operations_import_file_chunks") or not exists("operations_import_workers"):
-                    raise RuntimeError("0099 Durable Import schema missing. Database uses a different 0099 revision.")
-            if at_or_after("20261027_0103_compat"):
-                required = ("sales_order_approvals","delivery_offer_revisions", "legacy_0102_delivery_replacement_groups", "legacy_0102_delivery_replacement_mappings")
+                required = ("operations_opening_import_batches", "operations_opening_import_rows",
+                            "operations_historical_openings", "operations_opening_invoice_matches",
+                            "operations_opening_corrections", "operations_opening_import_invoice_selections")
                 if not all(exists(t) for t in required):
-                    raise RuntimeError("0103 canonical compatibility schema not found; do not stamp/merge histories.")
-            if at_or_after("20261028_0107_response"):
-                if not (column_exists("supplier_response_lines", "response_recorded") and column_exists("supplier_confirmation_events", "response_mode") and column_exists("supplier_confirmation_event_lines", "shortfall_qty")):
-                    raise RuntimeError("0107 supplier confirmation schema missing.")
+                    raise RuntimeError("0099 Historical Openings tables missing; this is not the compatible production lineage.")
+                # Guard against a deceptive alphanumeric revision match. The old
+                # historical-opening schema does NOT have the Durable Import features yet.
+                if at_or_after("20261029_0100_import"):
+                    if not all(exists(t) for t in ("operations_import_file_chunks", "operations_import_workers")):
+                        raise RuntimeError("0100 Durable Import tables missing; do not stamp or skip migration.")
+            if at_or_after("20261029_0104_compat"):
+                required = ("sales_order_approvals", "delivery_offer_revisions", "delivery_replacement_groups", "delivery_replacement_mappings")
+                if not all(exists(t) for t in required):
+                    raise RuntimeError("0104 Delivery Request compatibility tables missing; do not force migration.")
+            if at_or_after("20261029_0108_response"):
+                if not (column_exists("supplier_response_lines", "response_recorded")
+                        and column_exists("supplier_confirmation_events", "response_mode")
+                        and column_exists("supplier_confirmation_event_lines", "shortfall_qty")):
+                    raise RuntimeError("0108 supplier response schema fingerprint missing.")
             connection.rollback()
         print("APEX read-only preflight PASSED: DB revision="+revision+", source head="+manifest["head"],flush=True)
         if revision != manifest["head"]:

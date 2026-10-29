@@ -96,7 +96,7 @@ def database_error(exc):
     if state in {'55P03', '40P01', '40001', '57014', '23514', '23505', '23503'}:
         return jsonify(ok=False, code='DATABASE_CONFLICT', error='The database rejected or timed out this transaction. No partial business import was committed. Revalidate the current workbook.'), 409
     if state in {'42P01', '42703'}:
-        return jsonify(ok=False, code='SCHEMA_MISSING', error='The deployed schema is missing a required import migration. Verify the complete migration chain through 20261026_0101; do not reset or stamp the database.'), 503
+        return jsonify(ok=False, code='SCHEMA_MISSING', error='The deployed schema is missing a required import migration. Verify the complete migration chain through 20261029_0102_request; do not reset or stamp the database.'), 503
     # A lost COMMIT response cannot prove rollback. The receipt/state and business
     # records share one transaction; status checks resolve that same attempt.
     return jsonify(ok=False, code='OUTCOME_UNKNOWN', error='The transaction outcome could not be confirmed. Check the current confirmation result before retrying; a lost response does not prove rollback.'), 503

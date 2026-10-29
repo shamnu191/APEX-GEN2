@@ -1,44 +1,31 @@
-# APEX GEN2 0112 — DigitalOcean deployment guide
+# APEX GEN2 0112 - Cloud 0099-lineage compatibility package
 
-Source: `APEX_0112_Delivery_Plan_Transfer_View_Local(1).zip`.
+**Deployment readiness: staging only until a migration rehearsal passes on a restored cloud backup.**
 
-## What this package contains
+- Current confirmed production revision (29 October): `20261026_0099` = Historical Order Openings.
+- All 99 already-applied migration scripts from the last working DO 0099 build retained **byte-for-byte**.
+- The alternate 0088-0099 migration branch found in the 0112 candidate is **not** included.
+- Added nine pending revisions for Durable Import through Supplier Response as `20261029_0100_import` ... `20261029_0108_response`.
+- Migration schema-operation bodies in all nine new revisions are unchanged; their `revision`/`down_revision` metadata alone is reparented.
+- Existing `DATABASE_URL` / PostgreSQL, Gunicorn, HTTPS and optional Spaces settings are retained.
+- The `deploy.predeploy_gate` startup check strictly verifies one migration chain and checks existing database schema **read-only**, failing closed on unknown states.
+- Automatic Alembic upgrade remains configured at Gunicorn startup; therefore **DO NOT PUSH TO PRODUCTION until tests have passed on a separate restored copy**.
 
-- Full selected 0112 application, including Delivery Plan, requester public batch details, Transfer Out view, canonical models and permissions.
-- Original 107 Alembic migration Python scripts copied byte-for-byte; single head `20261028_0107_response`.
-- PostgreSQL psycopg3 URL normalization, HTTPS proxy, Gunicorn, persistent image storage through optional Spaces, Python 3.12.13.
-- Read-only predeploy DB safety check and automatic forward `flask --app run.py db upgrade` through `gunicorn.conf.py` for the existing single-instance DO web service.
-- No test screenshots/reports, local .env, local DB, or backups.
+## Important local GitHub cleanup
 
-## Important: production migration compatibility
+Copying the ZIP on top of an existing repository is **not enough** because stale migration files persist.
+After saving a Git commit/backup of the repo, replace the complete LOCAL `migrations/versions` directory with this ZIP's `migrations/versions` directory.
+Keep the repository `.git`, local `.env` and all production PostgreSQL data untouched. Do not run the old V5 deploy-manager migration-preservation mode for this one-time lineage correction.
+Review GitHub Desktop changes before pushing.
 
-The 0112 source is a later application lineage, NOT the same as the earlier 0099 DigitalOcean-compatible migration files. Historical IDs 0088–0099 have been reused across separate source lines. The actual production database revision and schema MUST be checked before pushing.
+**Never** delete, stamp, reset, downgrade, truncate, or recreate production database tables to resolve an Alembic collision.
 
-A database showing `20261020_0090` alone is NOT enough: an older production build used that revision for Hospital Master, while 0112 expects `20261020_0089` for Hospital Master and `20261022_0090` for Warehouse Holdings. Database revision names can conflict with completely different SQL schemas. The included read-only safety checker will block known mismatches. It is not an exhaustive schema/data proof.
+## Verification prerequisites
 
-## Before GitHub push
+1. Back up the full production PostgreSQL database and ensure restore is possible.
+2. Restore it into an ISOLATED TEST PostgreSQL database (never connect staging tests to production).
+3. Test all nine forward migrations, inspect SQL output and test login, Inventory, Warehouse, Delivery Requests, Operations/Imports and Supplier responses.
+4. If any failure occurs, repair the source; do NOT bypass the read-only predeploy check.
+5. Only then replace the existing GitHub working-tree application files, with the migration-folder cleanup described above, and push to deploy.
 
-1. Make a fresh full production `.dump` using `pg_dump -F c`. Confirm nonempty backup and preferably rehearse restoring to a disposable DB.
-2. Check what has actually been deployed: `flask --app run.py db current` in the existing DigitalOcean console. If it reports an unfamiliar revision, STOP.
-3. On an isolated restored copy with the same source code, run `python -m deploy.predeploy_gate`, then `flask --app run.py db upgrade` and test key workflows. This is especially important for 0102/0103 migrations requiring reviewed legacy history.
-4. Verify the exact source branch is compatible, not just the text of revision IDs.
-5. Keep `.git` and your current secrets. Use the clean production ZIP for source files. Do not carry forward stale migration files from another branch.
-6. Commit/push and inspect DigitalOcean Runtime and Deploy Logs. Keep one web container for the embedded migration hook.
-
-## Existing web service Run Command (unchanged)
-
-```bash
-gunicorn --worker-tmp-dir /dev/shm --bind 0.0.0.0:${PORT:-8080} --workers ${GUNICORN_WORKERS:-1} --threads ${GUNICORN_THREADS:-4} --timeout ${GUNICORN_TIMEOUT:-600} run:app
-```
-
-`gunicorn.conf.py` is discovered automatically when Gunicorn starts from the repo root. Its `on_starting` hook runs the safe-path, module-based `deploy.predeploy_gate` first, followed by normal forward-only Alembic. It never runs a reset/stamp/down migration. A successful empty upgrade is a no-op. A failed check/migration exits instead of booting incompatible code.
-
-**Better for scaling:** Configure DigitalOcean App Platform `PRE_DEPLOY` job running `python -m deploy.predeploy_gate && python -m flask --app run.py db upgrade`, then move the migration commands out of Gunicorn's `on_starting` hook. The included hook is designed for the existing one-instance web service, not multiple replicas.
-
-## Data separation
-
-`DATABASE_URL` must stay bound to the same managed `apex-gen2-db`. Code pushes do not themselves delete PostgreSQL data. Schema migrations can alter data and should be reviewed and backed up first. Product images in local App Platform filesystems are ephemeral; configure DigitalOcean Spaces separately if you use durable uploaded product images. Other attachment types may need separate storage integration.
-
-## Tests and limitations
-
-Packaged source: checked for migrations (original bytes), syntax, Jinja parse, ZIP CRC, no forbidden files. No DigitalOcean deployment or actual live PostgreSQL connection was executed here. This package is a deployment **candidate** and is NOT proof that all 107 migrations can safely upgrade the current cloud DB; compatibility must be verified on a restored copy before production push.
+Run command remains in `DIGITALOCEAN_RUN_COMMAND.txt`. No production deployment or production DB access performed in preparation of this ZIP.

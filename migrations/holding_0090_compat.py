@@ -150,7 +150,7 @@ def validate_b_data(conn):
 def _create_a_tables():
     # Reuse the immutable original A DDL, under the CURRENT 0091 transaction.
     # This does not invoke Alembic upgrade/stamp or change the revision table.
-    path = Path(__file__).parent / "versions" / "20261022_0090_warehouse_stock_holdings.py"
+    path = Path(__file__).parent / "versions" / "20261025_0091_warehouse_stock_holdings.py"
     spec = importlib.util.spec_from_file_location("original_0090_a_schema", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -214,7 +214,7 @@ def ensure_current_holding_schema(conn):
     conn.execute(sa.text("""INSERT INTO audit_events (created_at,module,action,summary,entity_type,reference,metadata)
         VALUES (CURRENT_TIMESTAMP,'warehouse_stock_holdings','schema_0090b_reconciled',
         'Version B 0090 holdings reconciled to current storage; original records retained in legacy_0090b tables. No physical stock posted.',
-        'warehouse_holding_schema','20261022_0091',jsonb_build_object(
+        'warehouse_holding_schema','20261025_0092',jsonb_build_object(
         'source_variant','B','holdings',CAST(:holdings AS BIGINT),'copied_lines',CAST(:copied_lines AS BIGINT),
         'archived_zero_lines',CAST(:archived_zero_lines AS BIGINT),'transfers',CAST(:transfers AS BIGINT),
         'remaining_qty',CAST(:remaining_qty AS BIGINT),'transferred_qty',CAST(:transferred_qty AS BIGINT),
