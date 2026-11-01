@@ -21,7 +21,7 @@
   const fmt = value => safe(String(value ?? 0)).toLocaleString();
   const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
   const replacementsAllowed = cfg.requestMode === 'REPLACEMENT_ALLOWED' && cfg.requestType !== 'PRIVATE';
-  const originalOnlySuggestion = cfg.requestMode === 'ORIGINAL_ONLY' && cfg.requestType === 'PO_DELIVERY';
+  const originalOnlySuggestion = cfg.requestMode === 'ORIGINAL_ONLY' && ['PO_DELIVERY', 'CELIAC'].includes(cfg.requestType);
   const originals = [...document.querySelectorAll('[data-original]')].map(el => ({
     id:String(el.dataset.original), item_id:String(el.dataset.itemId), line:el.dataset.line, po:el.dataset.po,
     requested:safe(el.dataset.requested), eligible:safe(el.dataset.eligible),

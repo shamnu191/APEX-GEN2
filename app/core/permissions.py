@@ -212,6 +212,12 @@ _policy("inventory.lookup_locations", get_edit=("pending_allocation", "inventory
 # Warehouse Delivery Requests. Creation is part of the authorized Operations Order
 # Tracking workspace; Warehouse viewing has its own normalized page permission.
 _policy("delivery_requests.request_page", get_edit=("operations_order_tracking", "operations_delivery_request"))
+for ep in ("delivery_requests.celiac_request_page", "delivery_requests.lookup_celiac_areas"):
+    _policy(ep, get_edit=("operations_order_tracking", "operations_delivery_request"))
+_ENDPOINT_POLICIES["delivery_requests.create_celiac_request"] = {"POST": (("operations_order_tracking", "edit"), ("operations_delivery_request", "edit"))}
+for ep in ("delivery_requests.lookup_celiac_pos", "delivery_requests.lookup_celiac_po_lines"):
+    _policy(ep, get_edit=("warehouse_delivery_requests",))
+_policy("delivery_requests.select_celiac_po", get_edit=("warehouse_delivery_requests",), edit=("warehouse_delivery_requests",))
 _policy("delivery_requests.lookup_operations_pos", get_edit=("operations_order_tracking", "operations_delivery_request"))
 _policy("delivery_requests.lookup_operations_po_lines", get_edit=("operations_order_tracking", "operations_delivery_request"))
 _ENDPOINT_POLICIES["delivery_requests.create_request"] = {"POST": (("operations_order_tracking", "edit"), ("operations_delivery_request", "edit"))}
@@ -421,7 +427,8 @@ _policy("operations.upload_errors",edit=("operations_order_tracking",))
 
 # Historical opening import has the existing Sales Orders Edit entitlement.
 # Admin reconciliation/correction and Sales scope are additionally enforced inside the blueprint/services.
-for _endpoint in ('workspace','batches','batch_preview','row_invoices','errors_csv','openings_search','opening_invoices','current_upload','job_status'):
+for _endpoint in ('workspace','batches','batch_preview','row_invoices','errors_csv','openings_search','opening_invoices','current_upload','job_status',
+                  'comparison_access','comparison_history','comparison_excel'):
     _policy('historical_openings.' + _endpoint, get_edit=('operations_order_tracking',))
 for _endpoint in ('preview','confirm','refresh','batch_policy','row_policy','correction','reconcile_invoice','validate_next','dismiss_upload','recover_upload'):
     _policy('historical_openings.' + _endpoint, edit=('operations_order_tracking',))

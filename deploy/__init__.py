@@ -1,1 +1,1 @@
-"""APEX GEN2 deployment safety utilities."""
+"""DigitalOcean deployment support; no application import side effects."""

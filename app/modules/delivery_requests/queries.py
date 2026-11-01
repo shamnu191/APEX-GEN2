@@ -10,14 +10,14 @@ from app.core.workflow_actionability import filter_workflow_status, action_first
 from app.core.models import User
 from app.modules.delivery_requests.models import (
     DELIVERY_REQUEST_ACCEPTED, DELIVERY_REQUEST_AWAITING_RESPONSE, DELIVERY_REQUEST_TERMINAL_STATUSES,
-    OFFER_ACTIVE_ALLOCATION_STATUSES, REQUEST_TYPE_PRIVATE, DeliveryRequest, DeliveryRequestLine, DeliveryRequestOffer,
+    OFFER_ACTIVE_ALLOCATION_STATUSES, REQUEST_TYPE_PRIVATE, REQUEST_TYPE_CELIAC, DeliveryRequest, DeliveryRequestLine, DeliveryRequestOffer,
     DeliveryRequestOfferLine, DeliveryRequestOfferAllocationLine,
 )
 from app.modules.delivery_requests.revision_models import DeliveryReplacementGroup, DeliveryReplacementItem, DeliveryReplacementMapping
 from app.modules.items.models import Item
 from app.modules.inventory.models import InventoryReceipt
 from app.modules.locations.models import Location
-from app.modules.operations.models import OperationsBookingHeader, OperationsOrder, OperationsOrderLine
+from app.modules.operations.models import OperationsBookingHeader, OperationsOrder, OperationsOrderLine, SalesArea
 from app.modules.invoices.aggregates import effective_invoiced_qty_subquery
 from app.modules.operations.tracking_quantities import active_booked_qty_subquery, active_on_hold_qty_subquery
 from app.modules.operations.sales_scope import operations_line_scope_predicate
@@ -33,6 +33,7 @@ def available_delivery_request_pos_statement(*, user, search: str = ""):
     Invoiced - ACTIVE Booked - ACTIVE On Hold. Pending Delivery Request quantity
     is not subtracted separately; only an actual Warehouse hold consumes On Hold.
     """
+    from app.modules.delivery_requests.celiac import ordinary_po_predicate
     invoice_totals = effective_invoiced_qty_subquery("drq_po_selector_invoice_totals")
     booking_totals = active_booked_qty_subquery("drq_po_selector_booking_totals")
     hold_totals = active_on_hold_qty_subquery("drq_po_selector_hold_totals")
@@ -66,7 +67,7 @@ def available_delivery_request_pos_statement(*, user, search: str = ""):
         .outerjoin(invoice_totals, invoice_totals.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(booking_totals, booking_totals.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(hold_totals, hold_totals.c.operations_order_line_id == OperationsOrderLine.id)
-        .where(OperationsOrderLine.is_active.is_(True))
+        .where(OperationsOrderLine.is_active.is_(True), ordinary_po_predicate())
     )
     scope_predicate = operations_line_scope_predicate(user)
     if scope_predicate is not None:
@@ -113,6 +114,7 @@ def delivery_request_statement(
         .join(requester_user, requester_user.c.id == DeliveryRequest.requested_by_user_id)
         .options(
             joinedload(DeliveryRequest.requested_by),
+            joinedload(DeliveryRequest.celiac_area),
             joinedload(DeliveryRequest.cancelled_by),
             selectinload(DeliveryRequest.booking_header).selectinload(OperationsBookingHeader.lines),
             selectinload(DeliveryRequest.offer).options(
@@ -129,8 +131,10 @@ def delivery_request_statement(
             ),
             joinedload(DeliveryRequest.operations_order),
             joinedload(DeliveryRequest.source_order).joinedload(PurchaseOrder.requester),
+            joinedload(DeliveryRequest.operations_order),
             selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.item),
             selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.operations_entry).joinedload(OperationsOrderLine.order),
+            selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.operations_entry).joinedload(OperationsOrderLine.po_type),
             selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.source_order_line).joinedload(PurchaseOrderLine.item),
         )
     )
@@ -164,6 +168,8 @@ def delivery_request_statement(
         )
         stmt = stmt.where(or_(
             DeliveryRequest.request_ref.ilike(pattern),
+            DeliveryRequest.hospital_name.ilike(pattern),
+            DeliveryRequest.celiac_area.has(SalesArea.name.ilike(pattern)),
             DeliveryRequest.lines.any(
                 DeliveryRequestLine.operations_entry.has(
                     OperationsOrderLine.order.has(OperationsOrder.external_po_number.ilike(pattern))
@@ -223,6 +229,7 @@ def delivery_request_by_id_statement(request_id: int):
         .where(DeliveryRequest.id == int(request_id))
         .options(
             joinedload(DeliveryRequest.requested_by),
+            joinedload(DeliveryRequest.celiac_area),
             joinedload(DeliveryRequest.cancelled_by),
             selectinload(DeliveryRequest.booking_header).selectinload(OperationsBookingHeader.lines),
             selectinload(DeliveryRequest.offer).options(
@@ -239,8 +246,10 @@ def delivery_request_by_id_statement(request_id: int):
             ),
             joinedload(DeliveryRequest.operations_order),
             joinedload(DeliveryRequest.source_order).joinedload(PurchaseOrder.requester),
+            joinedload(DeliveryRequest.operations_order),
             selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.item),
             selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.operations_entry).joinedload(OperationsOrderLine.order),
+            selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.operations_entry).joinedload(OperationsOrderLine.po_type),
             selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.source_order_line).joinedload(PurchaseOrderLine.item),
         )
         .limit(1)
@@ -283,6 +292,14 @@ def _private_request_access_predicate(user):
     return and_(DeliveryRequest.request_type == REQUEST_TYPE_PRIVATE, DeliveryRequest.requested_by_user_id.in_(allowed))
 
 
+def _request_access_predicate(user):
+    from app.modules.delivery_requests.celiac import celiac_request_access_predicate
+    return or_(
+        and_(DeliveryRequest.request_type != REQUEST_TYPE_CELIAC, _operations_request_line_exists(user)),
+        _private_request_access_predicate(user), celiac_request_access_predicate(user),
+    )
+
+
 def operations_delivery_request_statement(
     *,
     user,
@@ -308,9 +325,10 @@ def operations_delivery_request_statement(
     stmt = (
         select(DeliveryRequest)
         .join(requester_user, requester_user.c.id == DeliveryRequest.requested_by_user_id)
-        .where(or_(_operations_request_line_exists(user), _private_request_access_predicate(user)))
+        .where(_request_access_predicate(user))
         .options(
             joinedload(DeliveryRequest.requested_by),
+            joinedload(DeliveryRequest.celiac_area),
             joinedload(DeliveryRequest.cancelled_by),
             selectinload(DeliveryRequest.booking_header).selectinload(OperationsBookingHeader.lines),
             selectinload(DeliveryRequest.offer).options(
@@ -325,8 +343,10 @@ def operations_delivery_request_statement(
                     ),
                 ),
             ),
+            joinedload(DeliveryRequest.operations_order),
             selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.item),
             selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.operations_entry).joinedload(OperationsOrderLine.order),
+            selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.operations_entry).joinedload(OperationsOrderLine.po_type),
         )
     )
 
@@ -354,6 +374,8 @@ def operations_delivery_request_statement(
         )
         stmt = stmt.where(or_(
             DeliveryRequest.request_ref.ilike(pattern),
+            DeliveryRequest.hospital_name.ilike(pattern),
+            DeliveryRequest.celiac_area.has(SalesArea.name.ilike(pattern)),
             requester_user.c.username.ilike(pattern),
             DeliveryRequest.status.ilike(pattern),
             DeliveryRequest.request_type.ilike(pattern),
@@ -396,10 +418,11 @@ def operations_delivery_request_by_id_statement(request_id: int, *, user):
         select(DeliveryRequest)
         .where(
             DeliveryRequest.id == int(request_id),
-            or_(_operations_request_line_exists(user), _private_request_access_predicate(user)),
+            _request_access_predicate(user),
         )
         .options(
             joinedload(DeliveryRequest.requested_by),
+            joinedload(DeliveryRequest.celiac_area),
             joinedload(DeliveryRequest.cancelled_by),
             selectinload(DeliveryRequest.booking_header).selectinload(OperationsBookingHeader.lines),
             selectinload(DeliveryRequest.offer).options(
@@ -414,8 +437,10 @@ def operations_delivery_request_by_id_statement(request_id: int, *, user):
                     ),
                 ),
             ),
+            joinedload(DeliveryRequest.operations_order),
             selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.item),
             selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.operations_entry).joinedload(OperationsOrderLine.order),
+            selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.operations_entry).joinedload(OperationsOrderLine.po_type),
         )
         .limit(1)
     )

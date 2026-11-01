@@ -45,7 +45,7 @@ OPTIONAL_HEADER_KEYS = {c.key for c in OPERATIONS_COLUMNS} - REQUIRED_HEADER_KEY
 
 TEXT_LENGTHS = {
     "po_number": 120, "line_number": 80, "nupco_code": 160, "item_code": 160, "product_description": 500,
-    "item_type": 120, "area": 180, "type": 180, "po_type": 120, "hospital": 300, "moh_code": 160,
+    "item_type": 120, "area": 180, "type": 180, "po_type": 120, "hospital": 300, "delivery_location": 300, "moh_code": 160,
     "hospital_code": 160, "hospital_internal_po": 180, "tender": 180, "supervisor": 200, "med_rep": 200,
 }
 
@@ -533,7 +533,7 @@ def import_operations_rows(rows: list[dict], *, actor_id: int, filename: str) ->
     db.session.flush()
 
     allowed_line_fields = {
-        "line_number", "item_id", "item_code", "product_description", "item_type", "area", "type", "po_type_id", "hospital",
+        "line_number", "item_id", "item_code", "product_description", "item_type", "area", "type", "po_type_id", "hospital", "delivery_location",
         "schedule_date", "price_wo_vat", "vat_rate", "price_w_vat", "quantity", "on_hold", "booked", "delivered",
         "remaining", "moh_code", "hospital_code", "hospital_internal_po", "tender", "remarks",
         "supervisor", "med_rep", "supervisor_user_id", "salesman_user_id",
@@ -559,12 +559,8 @@ def import_operations_rows(rows: list[dict], *, actor_id: int, filename: str) ->
     return {"rows_imported": len(created_lines), "po_count": len(po_numbers), "new_parent_count": new_parent_count}
 
 
-def operations_template_bytes() -> BytesIO:
-    wb = Workbook()
-    configure_report_calculation(wb)
-    ws = wb.active
-    ws.title = "Operations Sales Orders"
-    ws.sheet_view.showGridLines = False
+def operations_template_columns():
+    """The official upload headings, shared by the template and patch parser."""
     template_columns = [column for column in OPERATIONS_COLUMNS if column.importable and column.key not in DERIVED_INPUT_KEYS]
     # Import-only snapshot input; normal table Remaining remains derived/read-only.
     remaining_column = next(c for c in OPERATIONS_COLUMNS if c.key == "remaining")
@@ -576,6 +572,16 @@ def operations_template_bytes() -> BytesIO:
         OperationsColumn('vat_amount', 'VAT AMOUNT', numeric=True, money=True),
         OperationsColumn('adjustment_description', 'PENALTY DESCRIPTION', long_text=True),
     ])
+    return tuple(template_columns)
+
+
+def operations_template_bytes() -> BytesIO:
+    wb = Workbook()
+    configure_report_calculation(wb)
+    ws = wb.active
+    ws.title = "Operations Sales Orders"
+    ws.sheet_view.showGridLines = False
+    template_columns = operations_template_columns()
     headers = [column.label for column in template_columns]
     ws.append(headers)
 
@@ -590,7 +596,7 @@ def operations_template_bytes() -> BytesIO:
 
     width_by_key = {
         "po_number": 18, "line_number": 14, "po_type": 24, "nupco_code": 18, "item_code": 18, "product_description": 34, "item_type": 14,
-        "area": 18, "type": 16, "hospital": 28, "schedule_date": 16, "price_wo_vat": 16, "vat_rate": 11,
+        "area": 18, "type": 16, "hospital": 28, "delivery_location": 32, "schedule_date": 16, "price_wo_vat": 16, "vat_rate": 11,
         "price_w_vat": 16, "quantity": 13, "on_hold": 13, "booked": 13, "delivered": 13, "remaining": 13,
         "total_price": 18, "total_price_on_hold": 20, "total_price_booked": 20, "total_price_delivered": 21,
         "total_price_remaining": 21, "moh_code": 17, "hospital_code": 18, "hospital_internal_po": 22,
@@ -604,16 +610,21 @@ def operations_template_bytes() -> BytesIO:
     from openpyxl.comments import Comment
     for index, column in enumerate(template_columns, 1):
         key = column.key
-        ws.cell(1,index).comment = Comment(('Required for NORMAL item rows. ' if key in {'nupco_code','vat_rate'} else 'Required. ' if key in REQUIRED_HEADER_KEYS else 'Optional. ') +
-            ('Historical snapshot: blank means no opening; 0 is valid; negative values record historical over-invoicing. QTY may be 0. Historical invoiced = QTY minus Remaining Qty. Never a live Remaining override.' if key == 'remaining' else
+        requirement = ('Required identification header. ' if key in {'po_number','line_number','nupco_code'} else
+                       'Optional for existing-line updates; required for new NORMAL rows. ' if key in {'quantity','vat_rate'} else
+                       'Optional. ')
+        ws.cell(1,index).comment = Comment(requirement +
+            ('Existing line: requested live Remaining target. The preview shows any necessary QTY adjustment; both supplied QTY and Remaining must agree with current commitments. New line: historical opening snapshot; blank means no opening, zero is a value, negative records historical over-invoicing. Never a direct calculated-column overwrite.' if key == 'remaining' else
              'NORMAL by default. Select PENALTY explicitly for a negative financial adjustment with zero quantity and zero VAT.' if key == 'line_type' else
              'For PENALTY: required negative signed adjustment, entered independently. For NORMAL: optional verification of QTY × Unit Price With VAT.' if key == 'entry_value' else
              'PENALTY: blank means zero VAT. NORMAL: optional verification of calculated line VAT amount.' if key == 'vat_amount' else
              'Required for PENALTY, up to 500 characters. Leave blank for NORMAL.' if key == 'adjustment_description' else
+             'Delivery Type preserves the former Hospital field. Older official Hospital headings remain accepted; include only one of Hospital or Delivery Type. Blank means no change for an existing line; [CLEAR] deliberately clears it.' if key == 'hospital' else
+             'Optional delivery destination, up to 300 characters, independent of Delivery Type. Existing-line omitted/blank means no change; [CLEAR] deliberately clears it. Historical blanks are not copied from another field.' if key == 'delivery_location' else
              'Identifier: use Text and preserve leading zeros.' if key in CODE_KEYS else
-             'Use an Excel date or YYYY-MM-DD; blank remains unset.' if key in DATE_KEYS else
-             'Select an active canonical Sales account. Med Rep accepts Salesmen and Supervisors; the same Supervisor may fill both fields. When different, the reporting relationship must match. Blank remains unassigned or is inferred from the selected Med Rep.' if key in {'supervisor','med_rep'} else
-             'Blank leaves PO Type unassigned; supplied name must match active PO Type Master.' if key=='po_type' else
+             'Use an Excel date or YYYY-MM-DD. Existing-line blank means no change; [CLEAR] deliberately clears it.' if key in DATE_KEYS else
+             'Select an active canonical Sales account. Med Rep accepts Salesmen and Supervisors; the relationship must match. For existing lines, omitted/blank counterparts retain their canonical IDs; include both columns to change teams. [CLEAR] is deliberate and must leave a valid pair. New-line assignment inference remains supported.' if key in {'supervisor','med_rep'} else
+             'Existing-line blank means no change; [CLEAR] removes the assignment. New-line blank leaves PO Type unassigned. Supplied names must match active PO Type Master.' if key=='po_type' else
              'Item Master controls Item Type; a supplied mismatch is rejected.' if key=='item_type' else
              'Signed unit prices are permitted, with existing Decimal precision and normal VAT calculation.' if key == 'price_wo_vat' else
              'Use current ERP units and precision; derived values are not manual inputs.'), 'APEX')
@@ -649,15 +660,16 @@ def operations_template_bytes() -> BytesIO:
     ws.add_data_validation(line_validation); line_validation.add(f'{type_col}2:{type_col}100001')
     ws.column_dimensions[get_column_letter(len(template_columns))].width = 36
     metadata = wb.create_sheet("_APEXTemplate")
-    metadata.append(["Template", "APEX_OPERATIONS_REQUEST_IMPORT_V7_0101"])
+    metadata.append(["Template", "APEX_OPERATIONS_PARTIAL_UPDATE_V8_0115"])
     metadata.append(["Price W VAT", "Calculated server-side as UNIT PRICE, using the explicitly supplied VAT % and existing Decimal rounding."])
-    metadata.append(["Remaining Qty", "Optional historical opening snapshot. Blank is not zero. Server computes QTY minus Remaining; Invoice Mode prevents double counting."])
+    metadata.append(["Remaining Qty", "Existing lines: a live Remaining target, achieved only by a previewed safe QTY adjustment. New lines: existing historical opening snapshot rules. Blank is not zero."])
     metadata.append(["Capacity", "100,000 rows / 50 MB via the paginated Sales Orders upload workspace."])
     metadata.append(["Legacy Type", "Historical database values are preserved; new inputs use PO Type Master."])
-    metadata.append(["VAT policy", "NORMAL: explicit 0 or 15 percent. Explicit PENALTY: zero VAT; blank defaults zero only for this type. No blanket negative-transaction exemption."])
-    metadata.append(["Required", "PO Number, Line Number and QTY. NORMAL also requires NUPCO and explicit VAT %. PENALTY requires VALUE and PENALTY DESCRIPTION; QTY zero, VAT blank/zero. An itemless penalty needs an existing canonical PO or NORMAL line in this workbook."])
+    metadata.append(["VAT policy", "Existing line: omit or leave blank to preserve VAT. New NORMAL: explicit 0 or 15 percent. Explicit PENALTY: zero VAT; blank defaults zero only for this type."])
+    metadata.append(["Required", "Existing-line updates require only PO Number, Line Number and NUPCO Code headers/identifiers; every other column is optional. New NORMAL lines also need QTY and explicit VAT %. Full-template PENALTY rules remain: QTY zero, VALUE, PENALTY DESCRIPTION, VAT blank/zero; canonical itemless penalties retain blank NUPCO."])
     metadata.append(["Item identity", "NUPCO only. Item Code/Name come from Item Master; ambiguity is rejected."])
-    metadata.append(["Derived fields", "Price W VAT and workflow counters are calculated. REMAINING QTY is an opening snapshot. VALUE is independent only for explicit PENALTY; ordinary sale values must agree."])
+    metadata.append(["Derived fields", "Price W VAT and workflow counters remain calculated. Existing-line Remaining targets preview the necessary QTY and calculated effects; no invoices/bookings/holds are rewritten. VALUE is independent only for PENALTY."])
+    metadata.append(["Partial columns", "Keep the three identification headings plus any selected official optional headings, in any order. Absent columns and blank optional cells mean no change. Zero is an actual value. [CLEAR] deliberately clears supported nullable fields after preview and confirmation."])
     metadata.append(["Limits", "50 MB / 100,000 rows via the Sales Orders upload workspace. Final business import is all-or-nothing."])
     metadata.append(['Negative/zero', 'QTY 1000 / Remaining -100 creates historical 1100. QTY 0 / Remaining 0 creates zero. Live Remaining uses invoices, bookings and Operations On Hold without clamping.'])
     metadata.append(['Execution', 'Workbook is parsed once into PostgreSQL staging. The current browser interaction advances short validation requests. Explicit Confirm uses one atomic business transaction. No import worker or queue.'])

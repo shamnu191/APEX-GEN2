@@ -32,8 +32,6 @@ def _validated_postgres_url(name: str, value: str | None) -> str:
     parsed = urlparse(value)
     if parsed.scheme not in {"postgresql", "postgresql+psycopg"}:
         raise RuntimeError(f"{name} must use PostgreSQL; received scheme {parsed.scheme!r}.")
-    # DigitalOcean managed PostgreSQL exports a plain postgresql:// URL.
-    # Explicitly select psycopg v3 rather than SQLAlchemy's default psycopg2.
     if parsed.scheme == "postgresql":
         return "postgresql+psycopg://" + value.split("://", 1)[1]
     return value
@@ -47,8 +45,8 @@ class Config:
     SQLALCHEMY_DATABASE_URI = _validated_postgres_url("DATABASE_URL", os.getenv("DATABASE_URL"))
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     SQLALCHEMY_ENGINE_OPTIONS = {
-        "pool_size": _int("DB_POOL_SIZE", 10, 1),
-        "max_overflow": _int("DB_MAX_OVERFLOW", 20, 0),
+        "pool_size": _int("DB_POOL_SIZE", 3, 1),
+        "max_overflow": _int("DB_MAX_OVERFLOW", 2, 0),
         "pool_timeout": _int("DB_POOL_TIMEOUT", 30, 1),
         "pool_recycle": _int("DB_POOL_RECYCLE", 1800, 1),
         "pool_pre_ping": _bool("DB_POOL_PRE_PING", True),
@@ -59,7 +57,7 @@ class Config:
     # stores only a relative storage reference so this can later be replaced by
     # an object-storage adapter without changing the Item schema.
     PRODUCT_IMAGE_STORAGE_DIR = os.getenv("PRODUCT_IMAGE_STORAGE_DIR", "").strip()
-    # DigitalOcean App Platform local filesystem is ephemeral. Use Spaces for durable images.
+    # Optional persistent product-image storage on DigitalOcean Spaces.
     SPACES_BUCKET = os.getenv("SPACES_BUCKET", "").strip()
     SPACES_REGION = os.getenv("SPACES_REGION", "").strip()
     SPACES_ENDPOINT_URL = os.getenv("SPACES_ENDPOINT_URL", "").strip()
@@ -108,11 +106,10 @@ class Config:
 
 class TestConfig(Config):
     TESTING = True
-    # A missing test URL must never stop production imports or silently target production.
-    # A non-routable test-only URL fails closed if an unconfigured test tries DB access.
-    SQLALCHEMY_DATABASE_URI = _validated_postgres_url(
-        "TEST_DATABASE_URL",
-        os.getenv("TEST_DATABASE_URL") or "postgresql+psycopg://apex_test_disabled:disabled@127.0.0.1:1/apex_test_disabled",
+    # Do not require a test database during production import, and never fall back to production.
+    SQLALCHEMY_DATABASE_URI = (
+        _validated_postgres_url("TEST_DATABASE_URL", os.getenv("TEST_DATABASE_URL"))
+        if os.getenv("TEST_DATABASE_URL") else None
     )
     WTF_CSRF_ENABLED = False
     SESSION_COOKIE_SECURE = False

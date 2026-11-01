@@ -106,7 +106,12 @@ def list_invoices():
     filters = _filters()
     # Operational Invoice List is intentionally line-level: one row per Invoice
     # Line while Header normalization remains one Invoice -> many Lines.
-    page = paginate(invoice_line_list_statement(current_user, filters), request.args.get("page", 1))
+    page = paginate(
+        invoice_line_list_statement(current_user, filters),
+        request.args.get("page", 1),
+        per_page=10,
+        max_per_page=10,
+    )
     include_money = not _money_hidden()
     partial = request.headers.get("X-Invoice-Fragment") == "results"
     context = dict(page=page, rows=page.items, filters=filters, full_view=full_view,

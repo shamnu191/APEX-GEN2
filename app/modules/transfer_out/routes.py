@@ -931,6 +931,55 @@ def return_transfer(transfer_id: int):
     )
 
 
+def _celiac_transfer_pdf_contexts(transfer_id):
+    """One bounded relational query for Celiac origins of this actual transfer.
+
+    Collective fulfillment may place the Transfer Out FK on its owner booking;
+    the member links and coverage rows retain the original PO-line identities.
+    Never infer a Delivery Request from a human-readable reference or item name.
+    """
+    from sqlalchemy import or_
+    from app.modules.operations.models import OperationsBooking, OperationsOrder, OperationsOrderLine, SalesArea
+    from app.modules.delivery_requests.models import DeliveryRequest, DeliveryRequestLine
+    from app.modules.items.models import Item
+    from app.modules.transfer_out.models import TransferOutReplacementOriginalLine
+
+    owners = select(OperationsBooking.id).where(OperationsBooking.transfer_out_id == transfer_id)
+    coverage = select(TransferOutReplacementOriginalLine.operations_booking_id).where(
+        TransferOutReplacementOriginalLine.transfer_out_id == transfer_id,
+        TransferOutReplacementOriginalLine.operations_booking_id.is_not(None),
+    )
+    rows = db.session.execute(select(
+        DeliveryRequest.id.label('request_id'), DeliveryRequest.request_ref,
+        SalesArea.name.label('area_name'), DeliveryRequest.hospital_name,
+        DeliveryRequest.number_of_meals, DeliveryRequest.replacement_allowed,
+        OperationsOrder.external_po_number.label('po_number'),
+        OperationsOrderLine.line_number, Item.item_code, Item.item_name,
+        OperationsBooking.booked_qty.label('covered_qty'),
+    ).select_from(OperationsBooking)
+      .join(DeliveryRequestLine, DeliveryRequestLine.id == OperationsBooking.source_delivery_request_line_id)
+      .join(DeliveryRequest, DeliveryRequest.id == DeliveryRequestLine.delivery_request_id)
+      .join(SalesArea, SalesArea.id == DeliveryRequest.celiac_area_id)
+      .join(OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id)
+      .join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
+      .join(Item, Item.id == OperationsBooking.item_id)
+      .where(DeliveryRequest.request_type == 'CELIAC', or_(
+          OperationsBooking.transfer_out_id == transfer_id,
+          OperationsBooking.fulfillment_owner_booking_id.in_(owners),
+          OperationsBooking.id.in_(coverage),
+      )).order_by(DeliveryRequest.id, OperationsBooking.id)).mappings()
+    contexts = OrderedDict()
+    for row in rows:
+        context = contexts.setdefault(row['request_id'], {
+            key: row[key] for key in ('request_ref', 'area_name', 'hospital_name',
+                                      'number_of_meals', 'replacement_allowed', 'po_number')
+        })
+        context.setdefault('lines', []).append({
+            key: row[key] for key in ('po_number', 'line_number', 'item_code', 'item_name', 'covered_qty')
+        })
+    return list(contexts.values())
+
+
 @bp.get("/<int:transfer_id>/pdf")
 @login_required
 @transfer_out_view_required
@@ -941,7 +990,7 @@ def download_transfer_pdf(transfer_id: int):
         abort(404)
 
     try:
-        output = build_transfer_out_pdf(transfer)
+        output = build_transfer_out_pdf(transfer, celiac_contexts=_celiac_transfer_pdf_contexts(transfer.id))
         filename = transfer_out_pdf_filename(transfer)
     except Exception:
         current_app.logger.exception("Transfer Out PDF generation failed for transfer_id=%s", transfer_id)

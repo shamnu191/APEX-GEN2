@@ -89,7 +89,7 @@ SALES_HIDDEN_OPERATION_KEYS = frozenset({
 })
 SALES_DEFAULT_OPERATION_KEYS = (
     "po_number", "line_number", "item_code", "product_description",
-    "area", "type", "hospital", "schedule_date", "quantity", "invoiced_qty", "booked", "on_hold", "remaining", "stock_availability_qty",
+    "area", "type", "hospital", "delivery_location", "schedule_date", "quantity", "invoiced_qty", "booked", "on_hold", "remaining", "stock_availability_qty",
     "delivered",
 )
 
@@ -101,7 +101,8 @@ def _sales_order_view() -> bool:
 def _serialize_operations_line_for_current_user(line, *, include_opening=False) -> dict:
     from app.modules.inventory.availability import attach_stock_availability
     attach_stock_availability([line])
-    data = serialize_line(line)
+    quantities = tracking_quantity_snapshots_by_line_ids([line.id])
+    data = serialize_line(line, quantity_snapshot=quantities[int(line.id)])
     if include_opening and not _sales_order_view():
         from app.modules.historical_openings.services import opening_states
         state = opening_states([int(line.id)]).get(int(line.id))
@@ -117,7 +118,7 @@ def _serialize_operations_line_for_current_user(line, *, include_opening=False) 
 
 def _query_state() -> dict:
     keys = (
-        "q", "item_type", "area", "type", "po_type_id", "hospital", "schedule_from", "schedule_to", "delivery_from", "delivery_to",
+        "q", "item_type", "area", "type", "po_type_id", "hospital", "delivery_location", "schedule_from", "schedule_to", "delivery_from", "delivery_to",
         "supervisor", "med_rep", "update_from", "update_to", "sort", "dir",
     )
     state = {key: request.args.get(key, "").strip() for key in keys}
@@ -164,34 +165,28 @@ def _render_tracking(*, full_view: bool):
     if expired:
         db.session.commit()
     state = _query_state()
+    per_page = 50 if full_view else 10
     open_line = request.args.get("open_line", type=int)
     if open_line:
         rows = list(db.session.execute(operations_line_statement({}, user=current_user).where(OperationsOrderLine.id == open_line)).scalars().unique().all())
-        line_page = Page(items=rows, page=1, per_page=10, total=len(rows))
-    elif full_view:
+        line_page = Page(items=rows, page=1, per_page=per_page, total=len(rows))
+    else:
+        # Both list presentations share the authorized, filtered SQL query.
+        # Its default is newest first with the canonical line ID as a stable
+        # tie-breaker; older matches remain reachable through the same pager.
         page = request.args.get("page", 1, type=int)
         line_page = paginate(
             operations_line_statement(state, user=current_user),
             page=page,
-            per_page=10,
-            max_per_page=10,
+            per_page=per_page,
+            max_per_page=per_page,
         )
-    else:
-        # Main Sales Orders intentionally shows only the latest 50 matching
-        # PostgreSQL rows, then presents that selected window chronologically
-        # so the newest row sits at the bottom. No older-record pagination.
-        latest_stmt = (
-            operations_line_statement(state, user=current_user)
-            .order_by(None)
-            .order_by(OperationsOrderLine.created_at.desc(), OperationsOrderLine.id.desc())
-            .limit(50)
-        )
-        latest_rows = list(db.session.execute(latest_stmt).scalars().unique().all())
-        latest_rows.reverse()
-        line_page = Page(items=latest_rows, page=1, per_page=50, total=len(latest_rows))
     from app.modules.inventory.availability import attach_stock_availability
     attach_stock_availability(line_page.items)
     summary = None if full_view else operations_summary(state, user=current_user)
+    # Only authorized visible IDs are passed to the shared grouped calculation.
+    # Keep its immutable values outside the ORM's expirable query_expression state.
+    quantity_snapshots = tracking_quantity_snapshots_by_line_ids(line.id for line in line_page.items)
     permissions = module_permissions(current_user, PERMISSION_KEY)
     delivery_request_permissions = module_permissions(current_user, "operations_delivery_request")
     sales_restricted = _sales_order_view()
@@ -215,6 +210,8 @@ def _render_tracking(*, full_view: bool):
         po_type_options=type_options(),
         po_type_filter_options=type_options(active_only=False),
         line_page=line_page,
+        quantity_snapshots=quantity_snapshots,
+        line_value=line_value,
         summary=summary,
         columns=columns,
         selectable_columns=selectable_columns,
@@ -257,6 +254,8 @@ def _entry_existing_line_payload(line: OperationsOrderLine) -> dict:
         "item_code": item.item_code if item else (line.item_code or ""),
         "product_name": item.item_name if item else (line.product_description or ""),
         "item_type": item.item_type if item else (line.item_type or ""),
+        "hospital": line.hospital,
+        "delivery_location": line.delivery_location,
         "schedule_date": line.schedule_date.isoformat() if line.schedule_date else "",
         "quantity": int(line.quantity or 0),
         "on_hold": int(getattr(line, "tracking_on_hold_qty", None) if getattr(line, "tracking_on_hold_qty", None) is not None else (line.on_hold or 0)),
@@ -273,7 +272,7 @@ def _entry_existing_line_payload(line: OperationsOrderLine) -> dict:
             "adjustment_value": str(line.adjustment_value) if line.adjustment_value is not None else "",
             "adjustment_description": line.adjustment_description or "",
             "price_wo_vat": str(line.price_wo_vat) if line.price_wo_vat is not None else "",
-            "vat_rate": int(line.vat_rate) if line.vat_rate is not None else 15,
+            "vat_rate": int(line.vat_rate) if line.vat_rate is not None else None,
             "price_w_vat": str(line.price_w_vat) if line.price_w_vat is not None else "",
         })
     return payload
@@ -371,7 +370,7 @@ def order_tracking_check_po():
                 state = states.get(int(line.id))
                 line.manual_opening_remaining = state.opening.imported_remaining_qty if state else None
                 line.manual_opening_version = state.opening.version if state else None
-        common_fields = ("area", "type", "po_type_id", "hospital", "moh_code", "hospital_code", "hospital_internal_po", "tender", "remarks", "supervisor_user_id", "salesman_user_id")
+        common_fields = ("area", "type", "po_type_id", "hospital", "delivery_location", "moh_code", "hospital_code", "hospital_internal_po", "tender", "remarks", "supervisor_user_id", "salesman_user_id")
         common = {field: _consistent_line_value(all_active, field) if all_active else None for field in common_fields}
         common["po_date"] = order.po_date.isoformat() if order.po_date else None
         common["supervisor"] = _consistent_line_value(all_active, "supervisor") if all_active else None
@@ -586,7 +585,8 @@ def update_line(line_id: int):
     # joined eager-loading into SELECT ... FOR UPDATE, which PostgreSQL can reject
     # when the eager join is nullable. The service separately locks the parent order.
     line = db.session.execute(
-        select(OperationsOrderLine).where(OperationsOrderLine.id == int(line_id)).with_for_update()
+        select(OperationsOrderLine).where(OperationsOrderLine.id == int(line_id))
+        .execution_options(populate_existing=True).with_for_update()
     ).scalar_one_or_none()
     if line is None:
         return _error("Operations record not found.", 404)
@@ -725,9 +725,10 @@ def export_excel():
         while chunk:=list(islice(iterator,250)):
             if "stock_availability_qty" in selected_keys:
                 attach_stock_availability(chunk)
+            quantity_snapshots = tracking_quantity_snapshots_by_line_ids(line.id for line in chunk)
             for line in chunk:
                 # Materialize values before advancing the streaming database cursor.
-                yield ColoredRow([_excel_value(line_value(line, column.key), money=column.money) for column in selected_columns], line.po_type)
+                yield ColoredRow([_excel_value(line_value(line, column.key, quantity_snapshot=quantity_snapshots[int(line.id)]), money=column.money) for column in selected_columns], line.po_type)
 
     summary = operations_summary(state, user=current_user)
     report_filters = {
@@ -736,7 +737,8 @@ def export_excel():
         "Area": state["area"] or None,
         "Legacy Type": state["type"] or None,
         "PO Type ID": state["po_type_id"] or None,
-        "Hospital": state["hospital"] or None,
+        "Delivery Type": state["hospital"] or None,
+        "Delivery Location": state["delivery_location"] or None,
         "Supervisor": state["supervisor"] or None,
         "Med Rep": state["med_rep"] or None,
         "Delivery Date From":state["delivery_from"] or None,

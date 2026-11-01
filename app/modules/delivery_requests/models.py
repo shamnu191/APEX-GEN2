@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Identity, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Identity, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.timezone import utcnow
@@ -107,6 +107,16 @@ class DeliveryRequest(db.Model):
         Index("ix_delivery_requests_operations_order_created", "operations_order_id", "created_at", "id"),
         Index("ix_delivery_requests_requester_created", "requested_by_user_id", "created_at", "id"),
         Index("ix_delivery_requests_status_created", "status", "created_at", "id"),
+        Index("ix_delivery_requests_celiac_area_created", "celiac_area_id", "created_at", "id"),
+        UniqueConstraint("requested_by_user_id", "celiac_submission_key", name="uq_delivery_requests_celiac_submission"),
+        CheckConstraint(
+            "request_type <> 'CELIAC' OR (celiac_area_id IS NOT NULL AND hospital_name IS NOT NULL "
+            "AND length(btrim(hospital_name)) > 0 AND number_of_meals IS NOT NULL AND number_of_meals > 0 "
+            "AND replacement_allowed IS NOT NULL AND celiac_submission_key IS NOT NULL "
+            "AND ((replacement_allowed AND request_mode = 'REPLACEMENT_ALLOWED') "
+            "OR (NOT replacement_allowed AND request_mode = 'ORIGINAL_ONLY')))",
+            name="ck_delivery_requests_celiac_fields",
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
@@ -129,6 +139,14 @@ class DeliveryRequest(db.Model):
     request_mode: Mapped[str | None] = mapped_column(
         String(32), nullable=True, default=None
     )
+    celiac_area_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("sales_areas.id", ondelete="RESTRICT"), nullable=True
+    )
+    hospital_name: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    number_of_meals: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    replacement_allowed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    celiac_submission_key: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    celiac_area = relationship("SalesArea")
     remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
     cancelled_by_user_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
@@ -181,6 +199,14 @@ class DeliveryRequest(db.Model):
     @property
     def is_po_delivery(self) -> bool:
         return self.request_type == REQUEST_TYPE_PO_DELIVERY
+
+    @property
+    def is_celiac(self) -> bool:
+        return self.request_type == REQUEST_TYPE_CELIAC
+
+    @property
+    def celiac_area_name(self) -> str:
+        return self.celiac_area.name if self.celiac_area is not None else "—"
 
     @property
     def po_references(self) -> list[str]:

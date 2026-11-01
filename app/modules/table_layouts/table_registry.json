@@ -2483,9 +2483,15 @@
       },
       {
         "key": "hospital",
-        "label": "Hospital",
+        "label": "Delivery Type",
         "min_width": 100,
         "default_width": 155
+      },
+      {
+        "key": "delivery_location",
+        "label": "Delivery Location",
+        "min_width": 100,
+        "default_width": 200
       },
       {
         "key": "schedule_date",

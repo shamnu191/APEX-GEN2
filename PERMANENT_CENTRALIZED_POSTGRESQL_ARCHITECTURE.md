@@ -282,9 +282,27 @@ Require:
 
 Preserve ordinary 10-row pagination where applicable.
 
-Preserve special latest-50 behavior in existing Sales Orders and Delivery Schedule/Booked Qty workflows.
+Sales Orders use newest-first database pagination across all authorized records;
+the main table uses ten rows and Full View uses fifty rows per page, initially
+the latest fifty. Older records must remain reachable through pagination and
+search/filter queries across the complete authorized scope. Preserve the existing
+special latest-50 behavior in Delivery Schedule/Booked Qty workflows.
 
 Responsive horizontal scrolling must not disable backend pagination.
+
+### Shared table viewport behavior (0118 and later)
+
+Wide ERP data tables retain readable column widths and scroll inside their own
+containers. While a table is visible, its horizontal scrollbar must be reachable
+within the usable viewport; any companion scrollbar stays synchronized with that
+table and releases at its end. Tables that fit need no companion scrollbar.
+
+Headings and existing filter rows stay visible below the application header in
+the actual page, modal or drawer scroll area, remain aligned during horizontal
+scrolling and release at the table's end. Preserve sticky Action columns,
+original controls/listeners/focus, selected columns and filter preferences.
+Multiple tables manage their own bounds. These presentation behaviors must not
+write business records, duplicate controls or cause page-wide horizontal overflow.
 
 ## 8.15 Permissions
 
@@ -305,12 +323,53 @@ An additional Sales Profile must not remove authorized Staff PO visibility.
 
 Do not expose unauthorized information through details, selectors, Excel, notifications, or direct URLs.
 
+### Authorized Item lookup and shared selectors (0116 and later)
+
+- Item Master management and permission to select an existing Item for an
+  authorized workflow are separate capabilities. Sales-only users and Sales
+  Supervisors who may request a Sales PO must be able to search eligible active
+  Items without receiving Item Master navigation, creation, editing, deletion,
+  classification, NUPCO-maintenance or financial-data access.
+- Reuse the one canonical centralized Item Master and its BIGINT identities.
+  Do not create Sales-specific, Staff-specific, per-user or per-role Item
+  tables, databases, authoritative lists or substitute free-text relationships.
+- Read-only lookup authorization follows the calling business workflow and
+  current account/profile eligibility. Preserve authorized Staff rights when
+  the same user also has a Sales Profile. Unrelated workflow permissions,
+  territory rules, stock eligibility and Item Master management restrictions
+  remain in effect at their backend endpoints and query boundaries.
+- Search by the existing Item Code, NUPCO Code and Item Name with bounded
+  PostgreSQL queries. Return only the identifiers and permitted descriptive
+  fields needed for selection, preserve leading-zero text, and serialize
+  BIGINT identifiers without JavaScript integer rounding. Do not preload the
+  entire Item Master or introduce per-result queries.
+- Revalidate selected canonical Item identities and eligibility on final
+  business submission and approval. A lookup or selection is read-only: it
+  creates no Item, Sales PO, stock commitment, Audit write or Inventory
+  Movement. Actual business writes retain the existing atomic audit process.
+- A Sales PO request derives its Salesperson from the authenticated requester.
+  It remains pending until authorized Admin approval creates the effective
+  canonical Sales PO lines. Preserve idempotency, requester/Admin
+  notifications, central ERP email/CC, current account revalidation and
+  Sales-only Excel Upload restrictions.
+- Shared searchable dropdowns must remain anchored to the actual triggering
+  field. Body-mounted or reused popup nodes must declare their current anchor;
+  do not infer an unrelated page control or let two components compete to
+  position the same popup. Preserve existing appearance and selection rules,
+  bounded height, keyboard/mouse access, scroll/resize behavior, modal/drawer
+  layering and narrow-window containment. Ignore stale asynchronous results
+  after the user changes the query, active field, line or form step.
+- These lookup and presentation corrections do not change Remaining Qty,
+  Inventory Available, quantities, Item identities, existing stock/PO lineage,
+  reporting, allocation rules, Sales assignments or other business services.
+
 ## 8.16 Tasks, notifications and ERP email
 
 Reuse canonical:
 
 - Tasks.
 - Task Messages.
+- Normalized Task Assignments.
 - Notifications.
 - Users.
 - Existing centralized ERP email service.
@@ -322,6 +381,34 @@ Deep links must open the exact authorized records.
 Prevent duplicate sends, notifications, and business actions.
 
 Optional email delivery failures must not create misleading business transaction outcomes.
+
+### One shared Task with multiple assignees (0117 and later)
+
+- Keep one canonical `tasks.id`, one Task reference and one conversation for all
+  assignees. Use `task_assignments` with BIGINT PK/FKs to canonical Tasks and
+  Users; never clone Tasks or store authoritative comma-separated/JSON user IDs.
+- Enforce one Task/User relationship and retain removed relationships, prior
+  replies, notifications and centralized assignment audit history. Active
+  membership is `removed_at IS NULL`; re-adding a user reuses the relationship
+  and records the new assignment action in Audit History.
+- Preserve legacy Tasks through additive backfill. The old scalar assignee is
+  only a synchronized compatibility projection, never an independent source
+  for authorization, list visibility, counts, notifications or email details.
+- Use membership `EXISTS` predicates for assigned lists, filters, Home and
+  attention counts. Shared Tasks appear once per authorized list; obtain the
+  visible page's assignee labels in one batch. Search eligible canonical Users
+  with bounded server queries without User Master management permission.
+- Preserve creator/team permissions and existing shared Task statuses. Adding,
+  removing and replacing an assignment set are explicit, reviewed actions.
+  Lock the Task, verify assignment freshness, validate all selected identities,
+  update normalized relationships, audit and notify in the same transaction.
+  At least one assignee must remain; never silently overwrite a stale set.
+- Notify newly added assignees without notifying retained users again. Replies
+  notify the creator and current assignees under existing communication rules,
+  excluding the acting user. Keep exact Task/reply deep links and central ERP
+  sender/CC settings. Former assignment alone grants no access after removal.
+- Task assignment and conversation actions are not Inventory Movements and
+  must not modify invoices, Sales quantities or warehouse commitments.
 
 ## 8.17 Reports and Excel
 
@@ -340,6 +427,130 @@ Preserve:
 For Sales Orders Stock Availability specifically, export the text status only, not the numeric physical availability.
 
 Do not create separate reporting databases.
+
+### Sales quantity consistency (0117 and later)
+
+Sales Orders main/full lists, line detail and selected-column Excel export must
+use the same canonical effective-invoice, booking, hold and Remaining Qty
+service. Do not render absent or expired ORM loader fields as authoritative
+zero balances. Resolve authorized visible line BIGINT IDs and obtain immutable
+read-only quantity snapshots in batches; exports use bounded batches too.
+Keep SQL-side filtering, sorting, authorization and stable pagination: ten rows
+on the main Sales list and fifty on Full View.
+Preserve historical openings/matches, effective invoice status rules, line-type
+semantics, negative balances and the canonical Remaining Qty formula. Correcting
+display state must not rewrite legitimate invoices or operational commitments.
+
+### Sales Delivery Type and Delivery Location (0118 and later)
+
+The existing Sales `hospital` field retains its stored values and preference key;
+its Sales-facing label is Delivery Type. Other modules' genuine Hospital Name
+fields, including Celiac requests and Hospital Master, keep their meaning.
+
+Delivery Location is an independent nullable relational `VARCHAR(300)` on
+`operations_order_lines`, with corresponding typed storage in pending
+`sales_order_approvals`. Historical rows remain NULL until an authorized entry.
+Do not copy Delivery Type, invent locations, duplicate Sales records or alter
+canonical quantities, dates, invoices or inventory commitments for this field.
+
+Use the same canonical field for authorized entry/edit, details, request/review/
+approval, filtering, reports and Excel. The official headings are Delivery Type
+and Delivery Location. Accept the previous official Hospital heading only as an
+explicit compatibility alias to Delivery Type; conflicting duplicate headings
+must be rejected. Existing-line partial imports preserve omitted fields and
+blank optional cells, display each proposed old/new value, offer the difference
+workbook and write only after confirmation with current authorization and
+freshness checks. Manual and confirmed import changes retain centralized audit
+history and are not physical inventory movements.
+
+### Sales PO Excel comparison and confirmed updates
+
+The existing Sales Orders Excel upload uses the centralized PostgreSQL import
+batch and row infrastructure. Upload, comparison, pagination, report download,
+and cancellation must not change canonical Sales Orders or their commitments.
+
+- Match the globally unique Operations PO reference and its exact text line
+  reference, then retain the actual BIGINT parent and line IDs. Preserve leading
+  zeros. Item identity, PO/line identity, and lifecycle state cannot be silently
+  reassigned by an ordinary matched-line Excel update.
+- Store each proposed field difference as normalized comparison/audit metadata,
+  linked to its existing import batch, source row, canonical PO and line. The
+  live Operations tables remain the only authoritative Sales Orders records.
+- Compare numeric inputs with Decimal/integer rules and dates as DATE values.
+  Blank optional input preserves an existing value. The explicit `[CLEAR]`
+  marker may clear supported optional text, date or assignment fields only.
+- Detect New, Changed, Unchanged, Invalid and Conflict rows. Every duplicate
+  uploaded PO/line identity blocks the whole import, including identical copies.
+  Omitted workbook lines never imply deletion.
+- Provide a Changes Excel report from the exact saved comparison version,
+  including one row per changed field, old/new values, new lines and validation
+  issues. Preview and report queries must hold a consistent batch snapshot.
+  Financial data remains subject to the existing Staff/Admin upload permission.
+- Require an explicit final confirmation. Recheck current authorization,
+  canonical line/master identities, compared values, and effective invoice,
+  booking and hold quantities under the established transaction locks.
+  A stale comparison requires a fresh review; it cannot overwrite a later edit.
+- Update only reviewed fields and their required derived caches. Unchanged rows
+  receive no UPDATE, timestamp change or per-field audit. Preserve effective
+  invoices, historical openings, bookings, holds, allocations and movements.
+- Persist actual result counts, the confirmation actor/time, file checksum and
+  every changed field's before/after values in the same atomic transaction.
+  Repeated confirmation returns its committed receipt without applying twice.
+- Use bounded server-side parsing/validation checkpoints, batched lookups,
+  indexed PostgreSQL pagination and set-based writes. Confirmation has an
+  enforced deadline and statement/lock budgets; any failure rolls back the
+  complete business transaction. Do not revive the retired import executor.
+- Keep confirmed comparison/audit evidence durable. Expired unconfirmed staging
+  may be removed in bounded cleanup without affecting business records.
+
+New-line historical Remaining inputs retain the established opening rules.
+Matched-line live Remaining, Booked, On Hold, Invoiced, Stock Availability and
+system Update Date are not directly editable workbook fields. Existing Admin
+historical-opening correction/reconciliation remains a separate authorized
+business operation inside the same import workspace.
+
+### Dynamic partial-column Sales PO updates (0115 and later)
+
+- Existing item-backed Sales PO updates require only the current official
+  identification headings **PO Number**, **Line Number**, and **NUPCO Code**.
+  Every other current template column is optional. Resolve PO/line by their
+  canonical BIGINT identities and verify NUPCO against the linked Item; never
+  match a different line by NUPCO alone or reassign the Item through a patch.
+- Use the same official template-column registry for generation and detection.
+  Columns may appear in any order; case and whitespace normalization do not
+  authorize guessed aliases or spelling corrections. Unknown, duplicate or
+  missing required headings produce blocking, downloadable validation issues.
+- Persist the uploaded-column set and per-row explicit values in the immutable
+  input snapshot. An absent column or blank optional cell is not an edit.
+  A literal numeric zero is a value. `[CLEAR]` remains the only workbook clear
+  instruction for supported nullable fields. Missing new-line creation data
+  must not be inferred from an update-only workbook.
+- For an existing line, a supplied Remaining target is interpreted through
+  the unchanged canonical formula. When safe, propose Ordered Qty = target +
+  effective invoiced + active booked + active held. Preserve all historical
+  openings, invoices, bookings, holds and delivery records. Preview both the
+  requested target and actual underlying Qty adjustment. If Qty and Remaining
+  are both submitted, they must agree exactly or the row is conflicted.
+- An unchanged historical negative Remaining balance is preserved. A new target
+  that requires quantity below current commitments is rejected. Do not invoke
+  the separate Admin historical-opening correction workflow automatically.
+- Retain omitted Supervisor/Med Rep counterparts by canonical User ID, never by
+  a mutable or ambiguous display name. Validate the resulting pair. Changing
+  teams requires explicitly supplied compatible assignments; a missing retained
+  Supervisor is not silently filled. Preserve unchanged assignment display
+  snapshots, and distinguish different users with identical display names in
+  the review when an explicit unique identifier resolves the proposed change.
+- The same saved diff includes required calculated consequences, such as live
+  Remaining, current-price totals, VAT-inclusive price and stock coverage
+  status. Distinguish requested targets, physical field modifications and
+  calculated effects. Calculated metadata must never become direct SQL input
+  for Remaining, stock or totals, or cause unchanged-line timestamp updates.
+- Version these interpretation rules in immutable input metadata. Existing
+  saved v1 comparisons retain their prior meaning and audit snapshots; newly
+  uploaded v2 comparisons use partial-column/Remaining-target semantics.
+- Preserve the full-template new NORMAL and PENALTY workflows, including the
+  established itemless PENALTY exception and new-line historical openings.
+  No new canonical table, separate database or duplicate sales engine is needed.
 
 ## 8.18 Permanent architecture verification
 
@@ -363,3 +574,27 @@ Verify for every relevant build:
 16. Preserved historical records and existing module functionality.
 
 **THIS ARCHITECTURE IS PERMANENT AND NON-NEGOTIABLE.**
+
+## Celiac Delivery Requests (0113)
+
+- Existing Sales Order area text is retained. `sales_areas` supplies connected
+  BIGINT area identities, populated from those values and synchronized by a
+  PostgreSQL trigger on Sales Order insert/update. No separate manual area list
+  or second permission system is introduced.
+- Celiac classification uses the existing `po_types` identity on Sales Order
+  lines. Ordinary PO Delivery excludes POs containing active Celiac lines.
+- Celiac intake records the authorized Area, requester, manually entered
+  Hospital Name, positive integer Number of Meals, and explicit replacement
+  Boolean. The meal count never becomes a PO-line or stock quantity.
+- Before a response, Warehouse resolves one actual `operations_orders` PO and
+  selects its authorized `operations_order_lines` identities and quantities.
+  These are the established customer Sales PO records in this application;
+  Procurement records are not copied or fabricated.
+- Salesman/Supervisor scope is reapplied to selectors, intake, detail queries,
+  PO selection, final stock response and requester acceptance. Existing Staff
+  permissions remain independent of additional Sales Profiles.
+- Original Only and Replacement Allowed reuse the existing stock, revision,
+  hold, booking and transfer services. A submitted response's PO is immutable.
+- Requester PDFs contain actual Batch/MFG/EXP/Qty and omit Warehouse-only
+  Inventory IDs and Locations. Warehouse drafts and Transfer Out PDFs retain
+  their proper internal or actual-transfer lineage.

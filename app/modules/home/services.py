@@ -54,6 +54,7 @@ from app.modules.shipments.models import (
     WarehouseReceipt,
 )
 from app.modules.tasks.models import TASK_ACTION_REQUIRED_STATUSES, Task
+from app.modules.tasks.assignments import assigned_task_predicate
 
 
 OPEN_TASK_STATUSES = TASK_ACTION_REQUIRED_STATUSES
@@ -168,7 +169,7 @@ def task_summary(user) -> tuple[dict, ...]:
     uid = int(user.id)
     rows = list(db.session.execute(
         select(Task)
-        .where(Task.assigned_to_user_id == uid, action_required_predicate("tasks", Task.status))
+        .where(assigned_task_predicate(uid), action_required_predicate("tasks", Task.status))
         .order_by(Task.created_at.desc(), Task.id.desc())
         .limit(6)
     ).scalars())
@@ -274,7 +275,7 @@ def _task_notification_metrics(user) -> list[dict]:
             func.count(Task.id).filter(
                 action_required_predicate("tasks", Task.status), Task.due_date.is_not(None), Task.due_date < today
             ).label("overdue_count"),
-        ).where(Task.assigned_to_user_id == uid)
+        ).where(assigned_task_predicate(uid))
     ).one()
     open_tasks = int(task_counts.open_count or 0)
     overdue = int(task_counts.overdue_count or 0)
@@ -587,7 +588,7 @@ def _home_task_counts(user) -> tuple[int, int]:
             func.count(Task.id).filter(
                 action_required_predicate("tasks", Task.status), Task.due_date.is_not(None), Task.due_date < today
             ).label("overdue_count"),
-        ).where(Task.assigned_to_user_id == int(user.id))
+        ).where(assigned_task_predicate(user.id))
     ).one()
     return int(row.active_count or 0), int(row.overdue_count or 0)
 
@@ -838,7 +839,7 @@ def smart_home_attention(user, perms: dict[str, bool]) -> tuple[dict, ...]:
 
     # Task actionability follows the same registry as the Tasks workspace.
     count = _scalar_count(select(func.count(Task.id)).where(
-        Task.assigned_to_user_id == int(user.id),
+        assigned_task_predicate(user.id),
         action_required_predicate("tasks", Task.status),
     ))
     if count:

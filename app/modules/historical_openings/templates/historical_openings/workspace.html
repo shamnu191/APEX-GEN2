@@ -1,32 +1,82 @@
 {% extends 'layouts/base.html' %}
 {% block title %}Sales Orders Import · {{ app_name }}{% endblock %}
-{% block content %}
+{% block extra_head %}
+{{ super() }}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/historical_openings.css') }}?v=0101">
-<div id="openingWorkspace" data-root="{{ url_for('historical_openings.workspace') }}" data-admin="{{ '1' if can_reconcile else '0' }}" data-user="{{ current_user.id }}">
-  <div class="hero-strip"><div><span class="status-dot"></span><strong>Sales Orders · Excel Import</strong><p>Preview every row before one all-or-nothing confirmation. Existing orders are never silently overwritten.</p></div><span class="phase-tag">HISTORICAL OPENING</span></div>
-  <section class="panel">
-    <div class="panel-head"><div><h2>Upload and validate</h2><p>Remaining blank = normal order. Remaining 0 = historically fully invoiced (QTY 0 stays 0). Negative Remaining is permitted for historical over-invoicing. Historical invoiced = QTY − imported Remaining.</p></div><div class="toolbar-actions"><a class="btn btn-secondary" data-excel-download href="{{ url_for('operations.download_template') }}">Download template</a><a class="btn btn-ghost" href="{{ url_for('operations.order_tracking') }}">Sales Orders</a></div></div>
-    <div class="opening-note">The imported Remaining is an opening snapshot, not a live override. Current Remaining continues to subtract effective invoices, active bookings and Operations On Hold. No invoice numbers, values or payment statuses are invented.</div>
-    <div id="openingMessage" role="status" aria-live="polite" hidden></div>
-    <form id="openingUpload" class="opening-toolbar"><label class="form-field"><span>Sales Orders workbook (.xlsx)</span><input id="openingFile" type="file" accept=".xlsx" required></label><button class="btn btn-primary" type="submit">Upload &amp; Validate</button><span class="cell-secondary">Up to 100,000 rows · 50 MB · literal quantities, not formulas</span></form>
-    <div class="opening-toolbar opening-attempt-actions"><span class="cell-secondary" id="openingAttemptHelp">Select a workbook, validate every row, then confirm the complete import.</span><button id="openingCheckCurrent" class="btn btn-ghost" type="button" hidden>Check / continue this upload</button></div>
-  </section>
-  <section id="openingPreview" class="panel" hidden>
-    <div class="panel-head"><div><h2 id="openingReference">Import preview</h2><p id="openingFilename"></p></div><strong id="openingBatchState" class="status-badge neutral"></strong></div>
-    <div id="openingJobProgress" class="opening-note" aria-live="polite"><strong id="openingJobPhase"></strong><p id="openingJobDetail"></p><progress id="openingProgressBar" hidden></progress><p id="openingJobError" role="alert" hidden></p></div>
-    <div id="openingSummary" class="opening-summary"></div>
-    {% if can_reconcile %}
-    <details class="opening-policy"><summary>Admin reconciliation for this batch</summary><p>Use a batch classification only when verified for every affected line. For mixed invoices or exceptions, use <strong>Review</strong> on the individual row. Invoice dates never decide the classification.</p><div class="opening-policy-grid"><label class="form-field"><span>Existing active invoices</span><select id="openingGlobalMode"><option value="UNCLASSIFIED">Unclassified — block ambiguous rows</option><option value="ALL_INCLUDED">All are already included in historical quantity</option><option value="ALL_ADDITIONAL">All are additional to historical quantity</option></select></label><label class="opening-check"><input id="openingGlobalAck" type="checkbox">I verified the live Remaining difference caused by existing bookings / Operations holds.</label><label class="form-field"><span>Audit reason *</span><textarea id="openingGlobalReason" rows="2" maxlength="2000"></textarea></label><button id="openingApplyPolicy" class="btn btn-secondary" type="button">Apply and revalidate batch</button></div></details>
-    {% endif %}
-    <div id="openingFilterBar" class="opening-toolbar apex-filterbar"><label class="form-field"><span>Search PO / exact line / NUPCO</span><input id="openingSearch" type="search" maxlength="160"></label><label class="form-field"><span>Validation status</span><select id="openingStatus"><option value="">All rows</option><option value="ISSUES">Issues only</option><option value="VALID">Valid</option><option value="UNCHANGED">Unchanged</option><option value="DUPLICATE">Identical duplicate</option><option value="INVALID">Invalid</option><option value="RECONCILIATION">Needs reconciliation</option></select></label><button id="openingApplyFilter" class="btn btn-secondary" type="button">Apply</button><a id="openingErrors" class="btn btn-ghost">Download all validation errors</a></div>
-    <div class="table-wrap opening-table"><table class="erp-table compact-table"><thead><tr><th>Excel row</th><th>PO number / line</th><th>NUPCO / item</th><th>PO QTY</th><th>Imported Remaining</th><th>Historical Invoiced</th><th>Existing Effective Invoiced</th><th>Resulting Effective Invoiced</th><th>Active Booked / Hold</th><th>Current / Projected Remaining</th><th>Line type / Value</th><th>Status / validation</th>{% if can_reconcile %}<th>Action</th>{% endif %}</tr></thead><tbody id="openingRows"></tbody></table></div>
-    <div id="openingPager" class="opening-toolbar"><button id="openingPrev" class="btn btn-ghost" type="button">Previous</button><span id="openingPageState"></span><button id="openingNext" class="btn btn-ghost" type="button">Next</button><span class="cell-secondary">50 rows per page; all validation runs on the server.</span></div>
-    <div class="form-actions"><button id="openingRevalidate" class="btn btn-secondary" type="button">Revalidate current database state</button><button id="openingConfirm" class="btn btn-primary" type="button" disabled hidden>Confirm Import</button><span id="openingCommitHelp" class="cell-secondary"></span><button id="openingDone" class="btn btn-ghost" type="button" hidden>Done</button></div>
-  </section>
-  {% if can_reconcile %}
-  <button id="openingBusinessReviewToggle" type="button" class="btn btn-ghost">Review existing business opening balances</button><section id="openingBusinessReview" class="panel" hidden><div class="panel-head"><div><h2>Historical opening review</h2><p>Search an exact PO to review an existing opening. Corrections require a reason and preserve later invoices, bookings and the original import record.</p></div></div><form id="openingFind" class="opening-toolbar apex-filterbar"><label class="form-field"><span>Exact PO number *</span><input id="openingFindPo" required maxlength="120"></label><label class="form-field"><span>Exact line (optional)</span><input id="openingFindLine" maxlength="80"></label><button class="btn btn-secondary">Find openings</button></form><div class="table-wrap"><table class="erp-table compact-table"><thead><tr><th>PO / Line</th><th>Original QTY</th><th>Opening Remaining</th><th>Historical Invoiced</th><th>Unmatched</th><th>Effective Invoiced</th><th>Live Remaining</th><th>Action</th></tr></thead><tbody id="openingExistingRows"></tbody></table></div><div class="opening-toolbar"><button id="openingFindPrev" type="button" class="btn btn-ghost">Previous</button><span id="openingFindPage"></span><button id="openingFindNext" type="button" class="btn btn-ghost">Next</button></div></section>
-  <dialog id="openingReviewDialog" class="opening-dialog"><form method="dialog"><button class="btn btn-ghost opening-close" aria-label="Close reconciliation">Close</button></form><h2 id="openingReviewTitle">Reconciliation</h2><div id="openingReviewMessage" role="alert" hidden></div><div id="openingRowPolicy"><label class="form-field"><span>Existing invoice classification</span><select id="openingRowMode"><option value="UNCLASSIFIED">Unclassified — block ambiguous rows</option><option value="ALL_INCLUDED">All included in historical opening</option><option value="ALL_ADDITIONAL">All additional to historical opening</option><option value="SELECTED">Mixed — explicitly select matched quantities below</option></select></label><label class="opening-check"><input id="openingRowAck" type="checkbox">Verified: bookings / Operations holds reduce live Remaining separately.</label><p>In Mixed mode, enter only the quantity already represented in the historical opening. Unselected invoice quantity is additional. Save this page before changing invoice pages.</p></div><div id="openingCorrectionFields" hidden><label class="form-field"><span>Corrected opening Remaining Qty</span><input id="openingCorrectedRemaining" inputmode="numeric" type="text"></label><label class="opening-check"><input id="openingCorrectionAck" type="checkbox">I reviewed any active bookings / Operations holds and the projected live Remaining difference.</label><button class="btn btn-secondary" id="openingCorrect" type="button">Apply authorized correction</button><p>For an already-registered historical invoice, reconcile its actual line below. This changes its overlap classification, not the real invoice.</p></div><label class="form-field"><span>Audit reason *</span><textarea id="openingRowReason" maxlength="2000" rows="2"></textarea></label><div class="table-wrap"><table class="erp-table compact-table"><thead><tr><th>Real invoice number</th><th>Status</th><th>Invoice Qty</th><th>Already matched</th><th>Quantity included in opening</th><th>Action</th></tr></thead><tbody id="openingInvoiceRows"></tbody></table></div><div class="opening-toolbar"><button id="openingInvoicePrev" type="button" class="btn btn-ghost">Previous invoices</button><span id="openingInvoicePage"></span><button id="openingInvoiceNext" type="button" class="btn btn-ghost">Next invoices</button></div><button id="openingSaveRow" class="btn btn-primary" type="button">Save row reconciliation</button></dialog>
-  {% endif %}
-</div>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/sales_po_smart_import.css') }}?v=0115">
 {% endblock %}
-{% block extra_scripts %}<script src="{{ url_for('static', filename='js/historical_openings.js') }}?v=0101" defer></script>{% endblock %}
+{% block content %}
+<div id="salesPoImportWorkspace" data-root="{{ url_for('historical_openings.workspace') }}" data-user="{{ current_user.id }}">
+  <section class="hero-strip">
+    <div><span class="phase-tag">SALES ORDERS</span><h2>Excel Import</h2><p>Upload the columns you want to update, review every changed field, and confirm the validated update.</p></div>
+    <a class="btn btn-ghost" href="{{ url_for('operations.order_tracking') }}">Sales Orders</a>
+  </section>
+  <div id="poImportMessage" class="opening-message" role="status" aria-live="polite" hidden></div>
+  <section class="panel po-import-upload">
+    <div class="panel-head"><div><h2>Upload and compare</h2><p>Sales Order data changes only after you select Confirm Update.</p></div><a class="btn btn-secondary" data-excel-download href="{{ url_for('operations.download_template') }}">Download Template</a></div>
+    <form id="poImportUpload" class="opening-toolbar" enctype="multipart/form-data">
+      <label class="form-field"><span>Sales Orders workbook (.xlsx)</span><input id="poImportFile" name="file" type="file" accept=".xlsx" required></label>
+      <button id="poImportUploadButton" class="btn btn-primary" type="submit">Upload &amp; Compare</button>
+      <span class="cell-secondary">Up to 100,000 rows · 50 MB · official template headers detected automatically</span>
+    </form>
+    <p id="poImportRequiredHeaders" class="po-import-columns-rule"><strong>Required headers:</strong> <code>PO Number</code>, <code>Line Number</code>, <code>NUPCO Code</code>. Include any other official template columns you want to update.</p>
+    <details class="po-import-rules"><summary>Partial columns, blank cells, and Remaining Qty</summary>
+      <p>On existing lines, omitted columns and blank optional cells preserve current values. <strong>Zero is an actual value.</strong> To intentionally clear a supported optional text, date, or assignment field, enter <code>[CLEAR]</code>. The comparison will show the current value and <strong>Blank</strong> before you confirm. Use the official template header spelling; duplicate or unrecognized headers require correction.</p>
+      <p><strong>REMAINING QTY is a requested target.</strong> The comparison shows that target and the QTY adjustment needed using current invoices, bookings, and active holds. If QTY and REMAINING QTY are both supplied, they must agree. Review the requested target, the underlying QTY change, and any calculated effects before confirming.</p>
+      <p>New lines must include the values required to create a valid Sales Order line. Their Remaining Qty retains its existing historical opening meaning; missing creation values appear as validation issues.</p>
+    </details>
+    <div class="opening-toolbar po-import-recovery"><button id="poImportCheck" class="btn btn-ghost" type="button" hidden>Check Current Import</button><span id="poImportRecoveryHelp" class="cell-secondary"></span></div>
+  </section>
+  <section id="poImportPreview" class="panel" hidden aria-labelledby="poImportReference">
+    <div class="panel-head"><div><h2 id="poImportReference">Excel comparison results</h2><p id="poImportFilename"></p><p id="poImportComparedAt" class="cell-secondary"></p></div><span id="poImportState" class="status-badge neutral"></span></div>
+    <div id="poImportProgress" class="opening-note" aria-live="polite"><strong id="poImportPhase"></strong><p id="poImportProgressText"></p><progress id="poImportProgressBar" hidden></progress></div>
+    <div id="poImportError" class="opening-message is-error" role="alert" hidden></div>
+    <div id="poImportHeaderErrors" class="opening-message is-error po-import-header-errors" role="alert" hidden><strong>Workbook headers need correction</strong><ul id="poImportHeaderErrorList"></ul></div>
+    <dl id="poImportSummary" class="po-import-summary" aria-label="Comparison totals"></dl>
+    <dl id="poImportColumns" class="po-import-column-summary" aria-label="Detected workbook columns" hidden>
+      <div><dt>Detected update columns</dt><dd id="poImportUpdateColumns"></dd></div>
+      <div id="poImportReferenceColumnsRow" hidden><dt>Reference-only columns</dt><dd id="poImportReferenceColumns"></dd></div>
+    </dl>
+    <p id="poImportRemainingHelp" class="po-import-target-help" hidden>For existing lines, a REMAINING QTY target is achieved through a validated QTY adjustment. Review both changes below. Existing invoices, bookings, and active holds are preserved.</p>
+    <div id="poImportResult" class="po-import-result" role="status" hidden></div>
+    <form id="poImportFilters" class="opening-toolbar apex-filterbar" hidden>
+      <label class="form-field"><span>Search PO / exact line / NUPCO</span><input id="poImportSearch" name="q" type="search" maxlength="160"></label>
+      <label class="form-field"><span>Comparison result</span><select id="poImportStatus" name="status"><option value="">All</option><option value="CHANGED">Changed</option><option value="NEW">New</option><option value="UNCHANGED">Unchanged</option><option value="INVALID">Invalid</option><option value="CONFLICT">Conflicts</option></select></label>
+      <button id="poImportApplyFilter" class="btn btn-secondary" type="submit">Apply</button>
+      <button id="poImportClearFilter" class="btn btn-ghost" type="button">Clear</button>
+      <span class="cell-secondary">10 source lines per page · all differences for each line</span>
+    </form>
+    <div id="poImportTableWrap" class="table-wrap po-import-table" hidden tabindex="0" aria-label="Field comparison; scroll horizontally for all columns">
+      <table class="erp-table compact-table"><thead><tr><th>Excel Row</th><th>PO Number / Line</th><th>Item Code / NUPCO</th><th>Change Type</th><th>Changed Column</th><th class="po-import-old-heading">Old Value</th><th class="po-import-new-heading">New Value</th><th>Validation Status</th></tr></thead><tbody id="poImportRows"></tbody></table>
+    </div>
+    <div id="poImportPager" hidden></div>
+    <div class="form-actions po-import-actions">
+      <span id="poImportCommitHelp" class="cell-secondary"></span>
+      <button id="poImportDownload" class="btn btn-secondary" type="button" hidden>Download Changes Excel</button>
+      <button id="poImportRecompare" class="btn btn-ghost" type="button" hidden>Compare Current Data</button>
+      <button id="poImportCancel" class="btn btn-ghost" type="button" hidden>Cancel Import</button>
+      <button id="poImportConfirm" class="btn btn-primary" type="button" disabled hidden>Confirm &amp; Apply Updates</button>
+    </div>
+  </section>
+  <details id="poImportHistory" class="panel po-import-history">
+    <summary>My import comparisons <span class="cell-secondary">Reopen a saved comparison or committed result</span></summary>
+    <div id="poImportHistoryMessage" class="opening-message" role="status" hidden></div>
+    <div class="table-wrap"><table class="erp-table compact-table"><thead><tr><th>Comparison Reference</th><th>File Name</th><th>Compared</th><th>Status</th><th>Changed / New</th><th>Action</th></tr></thead><tbody id="poImportHistoryRows"></tbody></table></div>
+    <div id="poImportHistoryPager"></div>
+  </details>
+  <dialog id="poImportConfirmDialog" class="opening-dialog po-import-confirm-dialog" aria-labelledby="poImportConfirmTitle" aria-describedby="poImportConfirmText">
+    <div class="panel-head"><div><p class="eyebrow">SALES ORDERS</p><h2 id="poImportConfirmTitle">Confirm Sales PO Update</h2></div></div>
+    <p id="poImportConfirmFile" class="cell-secondary"></p>
+    <dl id="poImportConfirmSummary" class="po-import-confirm-summary"></dl>
+    <p id="poImportConfirmText">Confirm applying these validated changes to the existing Sales Orders? <strong>Confirm Update changes the centralized database.</strong> Existing lines will receive the reviewed field changes, and valid new lines will be inserted.</p>
+    <p id="poImportConfirmRemaining" class="po-import-target-help" hidden>Any reviewed REMAINING QTY target on existing lines will be applied through its validated QTY adjustment. Existing invoices, bookings, and active holds are preserved.</p>
+    <p class="cell-secondary">All rows must pass validation. The complete update is checked again and committed together.</p>
+    <div class="form-actions"><button id="poImportConfirmBack" class="btn btn-ghost" type="button" autofocus>Cancel</button><button id="poImportConfirmApply" class="btn btn-primary" type="button">Confirm Update</button></div>
+  </dialog>
+</div>
+{% if can_reconcile %}{% include 'historical_openings/_business_opening_review.html' %}{% endif %}
+{% endblock %}
+{% block extra_scripts %}
+<script src="{{ url_for('static', filename='js/sales_po_smart_import.js') }}?v=0115" defer></script>
+{% if can_reconcile %}<script src="{{ url_for('static', filename='js/historical_opening_review.js') }}?v=0114" defer></script>{% endif %}
+{% endblock %}

@@ -23,5 +23,5 @@
     </tr>{% else %}<tr><td colspan="20"><div class="empty-state compact-empty-state"><strong>No invoice lines found</strong><span>Change the committed filters or add a new Invoice.</span></div></td></tr>{% endfor %}
     </tbody></table>
   </div>
-  {{ render_pagination(page, 'Invoice Lines', view_endpoint|default('invoices.list_invoices'), 'page') }}
+  {{ render_pagination(page, 'Invoice Lines', view_endpoint|default('invoices.list_invoices'), 'page', page_window=5) }}
 </div>

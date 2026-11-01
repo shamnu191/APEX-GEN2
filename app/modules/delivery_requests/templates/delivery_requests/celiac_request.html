@@ -1,0 +1,32 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Celiac Delivery Request · {{ app_name }}{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/celiac_delivery.css') }}?v=0113">{% endblock %}
+{% block content %}
+<section class="hero-strip phase4-hero delivery-request-hero"><div><span class="phase-tag">OPERATIONS · CELIAC</span><div><h2>Celiac Delivery Request</h2><p>Choose your assigned area and enter the hospital and meal requirement.</p></div></div></section>
+<section class="panel delivery-request-page celiac-delivery-page" id="celiacRequestPage">
+  <div class="panel-head delivery-request-page-head"><div><a class="btn btn-ghost" href="{{ return_url }}">← Back</a></div><div><p class="eyebrow">NEW CELIAC REQUEST</p><h2>Request Details</h2><p>Warehouse will select the Celiac PO and its actual item quantities for this area.</p></div></div>
+  <div class="modal-error" id="celiacError" role="alert" hidden></div>
+  <form method="post" action="{{ url_for('delivery_requests.create_celiac_request') }}" id="celiacRequestForm">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="form_token" value="{{ form_token }}">
+    <div class="celiac-entry-grid">
+      <div class="form-field celiac-area-field">
+        <label for="celiacAreaSearch">Area <span aria-hidden="true">*</span></label>
+        <div class="transfer-filter-combobox celiac-lookup">
+          <div class="celiac-search-row"><input type="search" id="celiacAreaSearch" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="celiacAreaOptions" autocomplete="off" placeholder="Select assigned area" required><button type="button" class="btn btn-secondary btn-small" id="celiacAreaSearchButton">Search</button></div>
+          <div class="transfer-filter-options" id="celiacAreaOptions" role="listbox" aria-label="Authorized Celiac areas" hidden></div>
+        </div>
+        <input type="hidden" name="area_id" id="celiacAreaId">
+        <small id="celiacAreaStatus" role="status">Loading your authorized Celiac areas…</small>
+      </div>
+      <label class="form-field"><span>Hospital Name *</span><input type="text" name="hospital_name" id="celiacHospital" maxlength="300" autocomplete="off" placeholder="Enter hospital name" required></label>
+      <label class="form-field"><span>Number of Meals *</span><input type="number" name="number_of_meals" id="celiacMeals" min="1" step="1" inputmode="numeric" placeholder="Enter meals" required><small>Meal count is separate from PO item quantities.</small></label>
+      <fieldset class="form-field celiac-replacement-field"><legend>Replacement Allowed *</legend><div class="celiac-radio-row"><label><input type="radio" name="replacement_allowed" value="yes" required> Yes</label><label><input type="radio" name="replacement_allowed" value="no" required> No</label></div></fieldset>
+    </div>
+    <label class="form-field celiac-remarks"><span>Remarks</span><textarea name="remarks" rows="2" maxlength="2000" placeholder="Message for Warehouse (optional)"></textarea></label>
+    <div class="form-actions"><a class="btn btn-ghost" href="{{ return_url }}">Cancel</a><button type="submit" class="btn btn-primary" id="celiacSubmit">Submit Delivery Request</button></div>
+  </form>
+</section>
+<script type="application/json" id="celiacConfig">{{ {'areaUrl':url_for('delivery_requests.lookup_celiac_areas')}|tojson }}</script>
+{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static', filename='js/celiac_delivery.js') }}?v=0113" defer></script>{% endblock %}

@@ -734,7 +734,7 @@ def xlsx_multi_sheet_response_bytes(
 
             for idx, header in enumerate(headers, start=1):
                 dimension = ws.column_dimensions[_column_letter(idx)]
-                dimension.width = _column_width(header)
+                dimension.width = float((spec.get("column_widths") or {}).get(header, _column_width(header)))
                 # Column defaults keep streamed raw cells in the same Aptos/APEX
                 # report family without allocating one Python style object per
                 # ordinary text cell. Explicit header/status/date styles still
@@ -745,6 +745,8 @@ def xlsx_multi_sheet_response_bytes(
                     dimension.number_format = "#,##0"
                 elif _is_date_header(header):
                     dimension.number_format = "dd mmm yyyy"
+                if header in (spec.get("text_columns") or ()):
+                    dimension.number_format = "@"
 
             _band_row(
                 ws, len(headers), company_title, fill=FILL_NAVY, font=FONT_TITLE, height=25, row_number=1
@@ -862,7 +864,15 @@ def xlsx_multi_sheet_response_bytes(
                     # small fixed set of worksheet rules below supplies APEX row
                     # borders/banding. Avoid per-cell style allocation here so
                     # 100k+/200k row exports retain the existing scale profile.
-                    rendered.append(_normalize_date_value(header, _safe(raw_value)))
+                    value = _normalize_date_value(header, _safe(raw_value))
+                    if spec.get("typed_value_formats"):
+                        fmt = "dd mmm yyyy" if isinstance(value, (date, datetime)) else "#,##0.###" if isinstance(value, (Decimal, float)) else "#,##0" if isinstance(value, int) and not isinstance(value, bool) else "@" if isinstance(value, str) and header in (spec.get("text_columns") or ()) else None
+                        wrap = header in (spec.get("wrap_columns") or ())
+                        if fmt or wrap:
+                            value = _styled_cell(ws, value, number_format=fmt,
+                                alignment=ALIGN_LEFT_WRAP if wrap and fmt in (None, "@") else ALIGN_RIGHT if fmt and fmt != "@" else ALIGN_LEFT,
+                                border=Border())
+                    rendered.append(value)
                 ws.append(rendered)
                 row_count += 1
 
@@ -901,6 +911,16 @@ def xlsx_multi_sheet_response_bytes(
                     ws.conditional_formatting.add(
                         band_range, FormulaRule(formula=["MOD(ROW(),2)=0"], fill=FILL_ALT)
                     )
+                for header, palette in (spec.get("status_colors") or {}).items():
+                    if header not in headers:
+                        continue
+                    letter = _column_letter(headers.index(header) + 1)
+                    for label, color in palette.items():
+                        escaped = str(label).replace('"', '""')
+                        ws.conditional_formatting.add(
+                            f"{letter}{DATA_START_ROW}:{letter}{last_data_row}",
+                            FormulaRule(formula=[f'${letter}{DATA_START_ROW}="{escaped}"'],
+                                        fill=PatternFill('solid', fgColor=str(color))))
 
         if not created:
             raise ValueError("Excel workbook requires at least one sheet.")

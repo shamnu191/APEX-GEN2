@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from uuid import uuid4
 from io import BytesIO
 from datetime import date
 
@@ -9,6 +10,7 @@ from flask_login import current_user, login_required
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 
 from app.core.pagination import paginate
 from app.core.timezone import business_today, utcnow
@@ -23,7 +25,7 @@ from app.modules.delivery_requests.models import (
     DELIVERY_REQUEST_CANCELLED,
     DELIVERY_REQUEST_STATUS_LABELS, OFFER_STATUS_AWAITING_RESPONSE, OFFER_STATUS_ACCEPTED, OFFER_STATUS_REJECTED,
     OFFER_STATUS_UNABLE_TO_SUPPLY, REQUEST_MODE_ORIGINAL_ONLY,
-    REQUEST_MODE_REPLACEMENT_ALLOWED, REQUEST_TYPE_PO_DELIVERY, REQUEST_TYPE_PRIVATE,
+    REQUEST_MODE_REPLACEMENT_ALLOWED, REQUEST_TYPE_PO_DELIVERY, REQUEST_TYPE_PRIVATE, REQUEST_TYPE_CELIAC,
     DeliveryRequest, DeliveryRequestLine,
 )
 from app.modules.delivery_requests.queries import (
@@ -50,7 +52,7 @@ from app.modules.transfer_out.queries import (
     transferable_supplier_lookup_statement,
 )
 from app.modules.operations.booking_queries import bookable_operations_lines_statement
-from app.modules.operations.models import OperationsOrderLine
+from app.modules.operations.models import OperationsOrderLine, SalesArea
 from app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
 from app.modules.operations.sales_scope import scope_for_user
 
@@ -112,6 +114,173 @@ def po_request_page():
         "delivery_requests/request.html",
         return_url=url_for("delivery_requests.request_page"),
     )
+
+
+def _celiac_form_token():
+    return URLSafeTimedSerializer(current_app.secret_key, salt="celiac-intake").dumps(
+        {"user_id": str(current_user.id), "key": str(uuid4())})
+
+
+@bp.get("/operations/celiac/new")
+@login_required
+def celiac_request_page():
+    _require_order_tracking_edit()
+    from .celiac import authorized_area_statement
+    has_areas = db.session.scalar(authorized_area_statement(current_user).limit(1)) is not None
+    return render_template("delivery_requests/celiac_request.html", form_token=_celiac_form_token(),
+        has_areas=has_areas, return_url=url_for("delivery_requests.request_page"))
+
+
+@bp.get("/operations/celiac/areas")
+@login_required
+def lookup_celiac_areas():
+    _require_order_tracking_edit()
+    from .celiac import authorized_area_statement
+    page_obj = paginate(authorized_area_statement(current_user, search=request.args.get("q", "")),
+                        request.args.get("page", 1, type=int))
+    return jsonify(ok=True, items=[{"id": str(row.id), "text": row.name} for row in page_obj.items],
+                   page=page_obj.page, pages=page_obj.pages, total=page_obj.total, has_more=page_obj.has_next)
+
+
+@bp.post("/operations/celiac/new")
+@login_required
+def create_celiac_request():
+    _require_order_tracking_edit()
+    from .celiac import create_celiac_request as create_intake
+    payload = (request.get_json(silent=True) or {}) if request.is_json else request.form
+    try:
+        try:
+            token = URLSafeTimedSerializer(current_app.secret_key, salt="celiac-intake").loads(
+                str(payload.get("form_token", "")), max_age=86400)
+            if not isinstance(token, dict) or token.get("user_id") != str(current_user.id):
+                raise BadSignature("Wrong requester")
+        except (BadSignature, SignatureExpired):
+            raise DeliveryRequestValidationError("This request form expired or is invalid. Reload the Celiac form and try again.") from None
+        row = create_intake(requested_by_user=current_user, area_id=payload.get("area_id"),
+            hospital_name=payload.get("hospital_name"), number_of_meals=payload.get("number_of_meals"),
+            replacement_allowed=payload.get("replacement_allowed"), submission_key=token.get("key"),
+            remarks=payload.get("remarks"))
+        db.session.commit()
+    except DeliveryRequestValidationError as exc:
+        db.session.rollback()
+        if request.is_json:
+            return jsonify(ok=False, error=str(exc)), 400
+        flash(str(exc), "error")
+        return render_template("delivery_requests/celiac_request.html", form_token=_celiac_form_token(),
+            has_areas=True, return_url=url_for("delivery_requests.request_page")), 400
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Celiac request creation failed user_id=%s", current_user.id)
+        if request.is_json:
+            return jsonify(ok=False, error="Unable to save the Celiac request. Please refresh before retrying."), 500
+        flash("Unable to save the Celiac request. Please refresh before retrying.", "error")
+        return redirect(url_for("delivery_requests.celiac_request_page"))
+    target = url_for("delivery_requests.operations_request_details", request_id=row.id)
+    if request.is_json:
+        return jsonify(ok=True, request_id=str(row.id), request_ref=row.request_ref, redirect=target)
+    flash(f"Celiac Delivery Request {row.request_ref} submitted to Warehouse.", "success")
+    return redirect(target if module_permissions(current_user, "operations_delivery_request").view else url_for("operations.order_tracking"))
+
+
+def _celiac_warehouse_request(request_id):
+    _warehouse_edit_required()
+    row = db.session.execute(delivery_request_by_id_statement(request_id)).scalar_one_or_none()
+    if row is None or not row.is_celiac:
+        abort(404)
+    return row
+
+
+def _celiac_po_dict(value, area_name):
+    return {"id": str(value["id"]), "text": value["po_number"], "po_number": value["po_number"],
+            "po_date": value["po_date"].isoformat() if value["po_date"] else None,
+            "status": "Eligible", "area_name": area_name, "line_count": int(value["line_count"])}
+
+
+@bp.get("/<int:request_id>/celiac/pos")
+@login_required
+def lookup_celiac_pos(request_id):
+    row = _celiac_warehouse_request(request_id)
+    from .celiac import eligible_celiac_pos_statement
+    stmt = eligible_celiac_pos_statement(row, search=request.args.get("q", ""))
+    total = int(db.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
+    pages = max(1, (total + 9) // 10)
+    page = max(1, request.args.get("page", 1, type=int) or 1)
+    page = page if page <= pages else 1
+    items = [_celiac_po_dict(p, row.celiac_area_name) for p in db.session.execute(stmt.limit(10).offset((page-1)*10)).mappings()]
+    return jsonify(ok=True, items=items, total=total, page=page, pages=pages, has_more=page < pages)
+
+
+@bp.get("/<int:request_id>/celiac/po-lines")
+@login_required
+def lookup_celiac_po_lines(request_id):
+    row = _celiac_warehouse_request(request_id)
+    from .celiac import eligible_celiac_lines_statement
+    from .group_rules import positive_int64
+    try:
+        po_id = positive_int64(request.args.get("po_id"), "Purchase Order")
+    except ValueError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    page_obj = paginate(eligible_celiac_lines_statement(row, po_id=po_id, search=request.args.get("q", "")),
+                        request.args.get("page", 1, type=int))
+    if not page_obj.total:
+        return jsonify(ok=False, error="No eligible Celiac PO lines found for this request's authorized Area and Purchase Order."), 404
+    availability = {r.operations_entry_id: r for r in delivery_line_availability(page_obj.items)}
+    from app.modules.inventory.availability import available_by_item_statement
+    stock = {int(r.item_id): int(r.available_qty or 0) for r in db.session.execute(
+        available_by_item_statement({r.item_id for r in page_obj.items if r.item_id}))}
+    selected = {line.operations_entry_id: line.requested_qty for line in row.lines}
+    items = [{"id": str(line.id), "po_number": line.order.external_po_number,
+        "line_number": line.line_number, "item_id": str(line.item_id), "item_code": line.item.item_code,
+        "nupco_code": line.item.nupco_code or "", "item_name": line.item.item_name,
+        "po_qty": str(line.quantity or 0), "remaining_qty": str(availability[line.id].requestable_qty),
+        "available_qty": str(stock.get(line.item_id, 0)), "requested_qty": str(selected.get(line.id, ""))}
+        for line in page_obj.items if line.id in availability]
+    return jsonify(ok=True, items=items, page=page_obj.page, pages=page_obj.pages, total=page_obj.total, has_more=page_obj.has_next)
+
+
+@bp.route("/<int:request_id>/celiac/select-po", methods=["GET", "POST"])
+@login_required
+def select_celiac_po(request_id):
+    row = _celiac_warehouse_request(request_id)
+    if row.offer is not None or row.status not in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE}:
+        abort(409, description="The PO selection is fixed after a Warehouse response is submitted.")
+    if request.method == "POST":
+        from .celiac import select_celiac_purchase_order
+        payload = (request.get_json(silent=True) or {}) if request.is_json else request.form
+        requested_lines = payload.get("lines", {}) if request.is_json else {
+            key[len("requested_qty["):-1]: value for key, value in request.form.items()
+            if key.startswith("requested_qty[") and key.endswith("]") and str(value).strip()
+        }
+        try:
+            row = select_celiac_purchase_order(request_id=request_id, po_id=payload.get("operations_order_id"),
+                requested_lines=requested_lines, actor_user=current_user)
+            db.session.commit()
+        except DeliveryRequestValidationError as exc:
+            db.session.rollback()
+            if request.is_json:
+                return jsonify(ok=False, error=str(exc)), 400
+            flash(str(exc), "error")
+            return redirect(url_for("delivery_requests.select_celiac_po", request_id=request_id))
+        except Exception:
+            db.session.rollback()
+            current_app.logger.exception("Celiac PO selection failed request_id=%s", request_id)
+            if request.is_json:
+                return jsonify(ok=False, error="Unable to save PO selection. Refresh and try again."), 500
+            flash("Unable to save PO selection. Refresh and try again.", "error")
+            return redirect(url_for("delivery_requests.select_celiac_po", request_id=request_id))
+        target = url_for("delivery_requests.edit_stock_response", request_id=request_id)
+        if request.is_json:
+            return jsonify(ok=True, redirect=target)
+        return redirect(target)
+    selected_po = None
+    if row.operations_order is not None:
+        selected_po = {"id": str(row.operations_order_id), "text": row.operations_order.external_po_number,
+            "po_number": row.operations_order.external_po_number,
+            "po_date": row.operations_order.po_date.isoformat() if row.operations_order.po_date else None,
+            "status": "Selected", "area_name": row.celiac_area_name, "line_count": len(row.lines)}
+    return render_template("delivery_requests/celiac_select_po.html", delivery_request=row,
+        return_to=url_for("delivery_requests.request_details", request_id=row.id), selected_po=selected_po,
+        selected_lines=[{"id": str(line.operations_entry_id), "requested_qty": str(line.requested_qty)} for line in row.lines])
 
 
 @bp.get("/operations/private/new")
@@ -269,8 +438,9 @@ def lookup_operations_po_lines():
     po_number = str(request.args.get("po_number", "") or "").strip()
     if not po_number:
         return {"ok": False, "error": "Select a PO Number first."}, 400
+    from .celiac import ordinary_po_predicate
     lines = db.session.execute(
-        bookable_operations_lines_statement("", po_number=po_number, limit=None, user=current_user)
+        bookable_operations_lines_statement("", po_number=po_number, limit=None, user=current_user).where(ordinary_po_predicate())
     ).scalars().unique().all()
     availability = {
         row.operations_entry_id: row
@@ -403,7 +573,7 @@ def operations_request_details(request_id: int):
     if row is None:
         abort(404)
     scoped = operations_delivery_request_view(current_user, row, scope=scope_for_user(current_user))
-    if not scoped.lines:
+    if not scoped.lines and not (row.is_celiac and not row.lines):
         abort(404)
     offer_map = _offer_line_map(row)
     request_permissions = module_permissions(current_user, "operations_delivery_request")
@@ -477,6 +647,12 @@ def warehouse_draft_summary_pdf(request_id: int):
         abort(404)
     if request_row.status not in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_REVISION}:
         abort(409, description='This request is no longer accepting a Warehouse draft.')
+    if request_row.is_celiac:
+        from .celiac import validate_celiac_response_lineage
+        try:
+            validate_celiac_response_lineage(request_row)
+        except DeliveryRequestValidationError as exc:
+            abort(409, description=str(exc))
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         abort(400, description='A valid Warehouse draft is required.')
@@ -540,12 +716,18 @@ def warehouse_draft_summary_pdf(request_id: int):
         pdf = render_delivery_response_pdf(request_ref=request_row.request_ref,po_ref=po_ref,
             requester=getattr(request_row.requested_by,'username','—'),request_date=request_row.created_at,
             request_type=request_row.request_type_label,status=request_row.status_label,
+            request_type_code=request_row.request_type,
             response_ref=request_row.offer.offer_ref if request_row.offer else None,response_date=None,
             remarks=str(payload.get('warehouse_reply_remarks') or ''),comparisons=comparisons,
             draft=True,include_internal_details=True,revision=(request_row.offer.version+1 if request_row.offer else 1),
             requester_remarks=request_row.remarks,
-            hospital=', '.join(dict.fromkeys(str(line.operations_entry.hospital).strip() for line in request_row.lines
-                      if line.operations_entry is not None and line.operations_entry.hospital)) or None)
+            hospital=request_row.hospital_name if request_row.is_celiac else ', '.join(dict.fromkeys(str(line.operations_entry.hospital).strip() for line in request_row.lines
+                      if line.operations_entry is not None and line.operations_entry.hospital)) or None,
+            delivery_location=None if not request_row.is_po_delivery else ', '.join(dict.fromkeys(str(line.operations_entry.delivery_location).strip() for line in request_row.lines
+                      if line.operations_entry is not None and getattr(line.operations_entry, 'delivery_location', None))) or None,
+            celiac_area=request_row.celiac_area_name if request_row.is_celiac else None,
+            number_of_meals=request_row.number_of_meals if request_row.is_celiac else None,
+            replacement_allowed=request_row.replacement_allowed if request_row.is_celiac else None)
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         abort(409, description=str(exc))
     return send_file(BytesIO(pdf),mimetype='application/pdf',as_attachment=True,
@@ -663,6 +845,15 @@ def edit_stock_response(request_id: int):
     if row.status not in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_REVISION} or (row.offer is not None and row.status != DELIVERY_REQUEST_REVISION):
         flash("This Delivery Request is no longer pending Warehouse review.", "warning")
         return redirect(url_for("delivery_requests.request_details", request_id=request_id))
+    if row.is_celiac:
+        if row.operations_order_id is None or not row.lines:
+            return redirect(url_for("delivery_requests.select_celiac_po", request_id=request_id))
+        from .celiac import validate_celiac_response_lineage
+        try:
+            validate_celiac_response_lineage(row)
+        except DeliveryRequestValidationError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("delivery_requests.request_details", request_id=request_id))
     remaining_by_line = _remaining_for_request(row)
     from app.modules.delivery_requests.revisions import editor_payload
     try:
@@ -845,7 +1036,7 @@ def lookup_offer_stock(request_id: int):
     if request_line is None:
         return jsonify({"ok": False, "error": "Delivery Request Line not found."}), 404
     if request_row.request_type != REQUEST_TYPE_PRIVATE and request_row.request_mode == REQUEST_MODE_ORIGINAL_ONLY and int(item_id) != int(request_line.item_id):
-        if request.args.get('original_only_proposal') != '1' or request_row.request_type != REQUEST_TYPE_PO_DELIVERY:
+        if request.args.get('original_only_proposal') != '1' or request_row.request_type not in {REQUEST_TYPE_PO_DELIVERY, REQUEST_TYPE_CELIAC}:
             return jsonify({"ok": False, "error": "Original Only requires an explicit alternative stock proposal."}), 403
         from .suggestion_policy import original_only_suggestion_eligible
         from app.modules.inventory.availability import available_by_item_statement

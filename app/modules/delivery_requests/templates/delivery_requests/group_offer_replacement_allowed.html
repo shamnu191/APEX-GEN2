@@ -4,6 +4,7 @@
 {% block extra_head %}<link rel="stylesheet" href="{{ url_for('static',filename='css/warehouse_stock_response_replacement_allowed.css') }}?v=0112">{% endblock %}
 {% block content %}
 <section class="hero-strip"><div><span class="phase-tag">WAREHOUSE · DELIVERY REQUEST</span><div><h2>{{ 'Edit Stock Response' if delivery_request.offer else 'Prepare Stock Response' }}</h2><p>{{ delivery_request.request_ref }} · {{ delivery_request.order_reference }} · {{ delivery_request.request_type_label }}</p></div></div><a class="btn btn-ghost" href="{{ url_for('delivery_requests.request_details',request_id=delivery_request.id,return_to=return_to|default('')) }}">← View Request</a></section>
+{% include 'delivery_requests/_celiac_summary.html' %}
 {% if delivery_request.offer and delivery_request.offer.change_request_remarks %}<aside class="controlled-notice"><strong>Changes requested</strong><p>{{ delivery_request.offer.change_request_remarks }}</p></aside>{% endif %}
 {% if delivery_request.remarks %}<p class="controlled-request-note"><strong>Requester:</strong> {{ delivery_request.remarks }}</p>{% endif %}
 <section class="panel controlled-panel group-offer warehouse-response-flow" id="groupOffer">

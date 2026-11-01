@@ -17,7 +17,7 @@ from app.modules.operations.booking_quantities import OperationsQuantityError, s
 
 MONEY_QUANTUM = Decimal("0.001")
 CREATE_TEXT_FIELDS = (
-    "area", "type", "hospital", "moh_code", "hospital_code", "hospital_internal_po",
+    "area", "type", "hospital", "delivery_location", "moh_code", "hospital_code", "hospital_internal_po",
     "tender", "remarks", "supervisor", "med_rep",
 )
 UPDATE_TEXT_FIELDS = CREATE_TEXT_FIELDS
@@ -140,6 +140,7 @@ def _common_text_and_dates(payload: dict) -> dict:
         "area": clean_text(payload.get("area"), max_length=180),
         "type": clean_text(payload.get("type"), max_length=180),
         "hospital": clean_text(payload.get("hospital"), max_length=300),
+        "delivery_location": clean_text(payload.get("delivery_location"), max_length=300),
         "schedule_date": parse_date(payload.get("schedule_date"), "Schedule Date"),
         "moh_code": clean_text(payload.get("moh_code"), max_length=160),
         "hospital_code": clean_text(payload.get("hospital_code"), max_length=160),
@@ -298,6 +299,7 @@ def create_operations_order_with_lines(payload: dict, *, actor_id: int) -> list[
         "area": clean_text(payload.get("area"), max_length=180),
         "type": clean_text(payload.get("type"), max_length=180),
         "hospital": clean_text(payload.get("hospital"), max_length=300),
+        "delivery_location": clean_text(payload.get("delivery_location"), max_length=300),
         "moh_code": clean_text(payload.get("moh_code"), max_length=160),
         "hospital_code": clean_text(payload.get("hospital_code"), max_length=160),
         "hospital_internal_po": clean_text(payload.get("hospital_internal_po"), max_length=180),
@@ -377,6 +379,7 @@ def create_operations_order_with_lines(payload: dict, *, actor_id: int) -> list[
             type=common["type"],
             po_type_id=common["po_type_id"],
             hospital=common["hospital"],
+            delivery_location=common["delivery_location"],
             schedule_date=row["schedule_date"],
             price_wo_vat=row["price_wo_vat"],
             vat_rate=row["vat_rate"],
@@ -486,6 +489,7 @@ def save_operations_order_add_or_edit(
                 OperationsOrderLine.is_active.is_(True),
             )
             .order_by(OperationsOrderLine.id)
+            .execution_options(populate_existing=True)
             .with_for_update()
         ).scalars())
         locked_by_id = {int(row.id): row for row in locked_rows}
@@ -509,6 +513,8 @@ def save_operations_order_add_or_edit(
         edit_payload.pop("line_number", None)
         if not edit_payload:
             continue
+        if expected_version:
+            edit_payload["updated_at"] = expected_version
         update_operations_line(
             line,
             edit_payload,
@@ -529,7 +535,7 @@ def save_operations_order_add_or_edit(
         numeric = [int(str(value)) for value in line_numbers if str(value or "").isdigit()]
         next_number = (((max(numeric) // 10) + 1) * 10) if numeric else 10
         common_keys = (
-            "area", "type", "po_type_id", "hospital", "moh_code", "hospital_code", "hospital_internal_po",
+            "area", "type", "po_type_id", "hospital", "delivery_location", "moh_code", "hospital_code", "hospital_internal_po",
             "tender", "remarks", "supervisor_user_id", "salesman_user_id",
         )
         common = {key: payload.get(key) for key in common_keys if key in payload}
@@ -674,6 +680,14 @@ def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id
     reason = required_text(reason, "Reason", max_length=1000)
     if not line.is_active:
         raise OperationsValidationError("This Operations line has already been removed.")
+    # New location edits must be based on the exact row that was reviewed.
+    # Existing integrations that omit this new field retain their old contract.
+    expected_version = str(payload.get("updated_at") or "").strip()
+    location_changed = ("delivery_location" in payload and
+        clean_text(payload.get("delivery_location"), max_length=300) != line.delivery_location)
+    current_version = line.updated_at.isoformat() if line.updated_at is not None else ""
+    if (location_changed and not expected_version) or (expected_version and expected_version != current_version):
+        raise OperationsValidationError("This Sales Order line changed after it was loaded. Reload and review the current values before saving.")
     amounts = None
     entry_fields = {'line_type','price_wo_vat','vat_rate','entry_value','adjustment_value','adjustment_description','vat_amount'}
     # Quantity-only/historical corrections must not force a legacy unknown VAT rate.
@@ -765,7 +779,8 @@ def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id
             line.po_type = po_type
 
     text_specs = {
-        "area": ("Area", 180), "type": ("Type", 180), "hospital": ("Hospital", 300),
+        "area": ("Area", 180), "type": ("Type", 180), "hospital": ("Delivery Type", 300),
+        "delivery_location": ("Delivery Location", 300),
         "moh_code": ("MOH Code", 160), "hospital_code": ("Hospital Code", 160),
         "hospital_internal_po": ("Hospital Internal PO", 180), "tender": ("Tender", 180),
         "remarks": ("Remarks", None),

@@ -83,8 +83,10 @@ def remaining_qty_value(quantity, invoiced_qty=0, booked_qty=0, on_hold_qty=0) -
 def tracking_quantity_snapshots_by_line_ids(line_ids: Iterable[int]) -> dict[int, TrackingQuantitySnapshot]:
     """Batch-load all four canonical quantities using exact BIGINT lineage.
 
-    This is used by locked write workflows for final revalidation. List/report
-    pages use joined aggregate subqueries instead so they remain one SQL query.
+    Locked write workflows use this for final revalidation. List/detail/export
+    display uses the same immutable snapshot for the authorized visible IDs (or
+    bounded export chunk), independent of expirable ORM query_expression state.
+    SQL filters and sorting retain the matching joined aggregate expressions.
     """
     ids = sorted({int(value) for value in line_ids if value is not None and int(value) > 0})
     if not ids:

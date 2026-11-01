@@ -21,6 +21,7 @@ class SalesOrderApproval(db.Model):
     salesman_user_id = db.Column(BigInteger,ForeignKey('users.id',ondelete='RESTRICT'),nullable=False,index=True)
     area = db.Column(String(180))
     hospital = db.Column(String(300))
+    delivery_location = db.Column(String(300))
     hospital_internal_po = db.Column(String(180))
     tender = db.Column(String(180))
     moh_code = db.Column(String(160))

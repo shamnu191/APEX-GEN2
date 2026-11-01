@@ -12,7 +12,7 @@
     <input class="filter-input" name="requester" value="{{ filters.requester }}" placeholder="Requester">
     <input class="filter-input" name="salesman" value="{{ filters.salesman }}" placeholder="Salesman">
     <input class="filter-input" name="supervisor" value="{{ filters.supervisor }}" placeholder="Supervisor">
-    <select class="filter-select" name="request_type"><option value="">All Types</option><option value="PO_DELIVERY" {% if filters.request_type == 'PO_DELIVERY' %}selected{% endif %}>PO Delivery</option><option value="PRIVATE" {% if filters.request_type == 'PRIVATE' %}selected{% endif %}>Private / Cash</option></select><select class="filter-select" name="status"><option value="">All Statuses</option><option value="ACTION_REQUIRED" {% if filters.status == "ACTION_REQUIRED" %}selected{% endif %}>Action Required</option>{% for code,label in status_options.items() %}<option value="{{ code }}" {% if filters.status == code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+    <select class="filter-select" name="request_type"><option value="">All Types</option><option value="PO_DELIVERY" {% if filters.request_type == 'PO_DELIVERY' %}selected{% endif %}>PO Delivery</option><option value="PRIVATE" {% if filters.request_type == 'PRIVATE' %}selected{% endif %}>Private / Cash</option><option value="CELIAC" {% if filters.request_type == 'CELIAC' %}selected{% endif %}>Celiac</option></select><select class="filter-select" name="status"><option value="">All Statuses</option><option value="ACTION_REQUIRED" {% if filters.status == "ACTION_REQUIRED" %}selected{% endif %}>Action Required</option>{% for code,label in status_options.items() %}<option value="{{ code }}" {% if filters.status == code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
     <input class="filter-input" type="date" name="requested_date" value="{{ filters.requested_date }}" aria-label="Requested Date">
     <button class="btn btn-primary" type="submit">Search</button><a class="btn btn-ghost" href="{{ url_for('delivery_requests.list_requests') }}">Clear</a>
   </form>
@@ -32,7 +32,7 @@
         <td class="date-cell">{{ row.created_at|business_date }}</td>
         <td class="action-cell"><a class="btn btn-row-action warehouse-status-action status-badge {{ row.status|delivery_status_class }}" data-request-status="{{ row.status }}" aria-label="View request {{ row.request_ref }}: {{ row.warehouse_status_label|default(row.status_label) }}" href="{{ url_for('delivery_requests.request_details', request_id=row.id, return_to=request.full_path if request is defined else '') }}">{{ row.warehouse_status_label|default(row.status_label) }}</a></td>
       </tr>
-    {% else %}<tr><td colspan="11"><div class="empty-state"><strong>No Delivery Requests found</strong><span>PO and Private Delivery Requests requiring Warehouse action will appear here.</span></div></td></tr>{% endfor %}
+    {% else %}<tr><td colspan="11"><div class="empty-state"><strong>No Delivery Requests found</strong><span>PO, Celiac and Private Delivery Requests requiring Warehouse action will appear here.</span></div></td></tr>{% endfor %}
     </tbody>
   </table></div>
   {{ render_pagination(request_page, 'delivery requests', 'delivery_requests.list_requests', 'page') }}

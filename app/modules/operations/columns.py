@@ -75,7 +75,8 @@ OPERATIONS_COLUMNS: tuple[OperationsColumn, ...] = (
     OperationsColumn("item_type", "Item Type", width_px=92, default_visible=True, filterable=True, filter_control_type="select", details_section="product"),
     OperationsColumn("area", "Area", width_px=105, default_visible=True, filterable=True, filter_control_type="select", details_section="order"),
     OperationsColumn("type", "Legacy Type", width_px=120, importable=False, editable=False, filterable=True, filter_control_type="select", details_section="order"),
-    OperationsColumn("hospital", "Hospital", width_px=155, default_visible=True, searchable=True, filterable=True, filter_control_type="select", details_section="order"),
+    OperationsColumn("hospital", "Delivery Type", width_px=155, default_visible=True, searchable=True, filterable=True, filter_control_type="select", details_section="order"),
+    OperationsColumn("delivery_location", "Delivery Location", width_px=200, default_visible=True, searchable=True, filterable=True, filter_control_type="text", details_section="order"),
     OperationsColumn("schedule_date", "Schedule Date", date=True, width_px=176, filterable=True, filter_control_type="date", default_visible=True, details_section="order"),
     OperationsColumn("price_wo_vat", "Price W/O VAT", numeric=True, money=True, width_px=112, alignment="right", filterable=True, filter_control_type="number", details_section="pricing"),
     OperationsColumn("vat_rate", "VAT %", numeric=True, width_px=78, alignment="right", filterable=True, filter_control_type="vat", details_section="pricing"),
@@ -121,7 +122,19 @@ TABLE_COLUMN_KEYS = tuple(column.key for column in TABLE_COLUMNS)
 DEFAULT_COLUMN_KEYS = tuple(column.key for column in OPERATIONS_COLUMNS if column.default_visible)
 
 
-def line_value(line, key: str):
+def line_value(line, key: str, *, quantity_snapshot=None):
+    # Display callers supply a canonical, immutable batch snapshot. SQLAlchemy
+    # query_expression attributes are temporary loader state: a refresh/expiry
+    # can discard them even while the real Invoice/Booking/Hold rows still exist.
+    # Never interpret that missing state as a zero in list/detail/export output.
+    if quantity_snapshot is not None:
+        quantity_fields = {
+            "quantity": "quantity", "invoiced_qty": "invoiced_qty",
+            "booked": "booked_qty", "on_hold": "on_hold_qty",
+            "remaining": "remaining_qty",
+        }
+        if key in quantity_fields:
+            return getattr(quantity_snapshot, quantity_fields[key])
     if key == "stock_availability_qty":
         from app.modules.inventory.availability import stock_coverage
         return stock_coverage(getattr(line,key,None),getattr(line,"quantity",None)).label
@@ -167,18 +180,18 @@ def line_value(line, key: str):
         return _canonical_qty_parts(line)[3]
     if key in {"total_price_on_hold", "total_price_booked", "total_price_delivered"}:
         qty = {
-            "total_price_on_hold": line_value(line, "on_hold"),
-            "total_price_booked": line_value(line, "booked"),
+            "total_price_on_hold": line_value(line, "on_hold", quantity_snapshot=quantity_snapshot),
+            "total_price_booked": line_value(line, "booked", quantity_snapshot=quantity_snapshot),
             "total_price_delivered": _canonical_qty_parts(line)[3],
         }[key]
         price = Decimal(getattr(line, "price_w_vat", None) or 0)
         return (price * Decimal(qty)).quantize(Decimal("0.001"))
     if key == "total_price_remaining":
-        loaded = getattr(line, "tracking_total_price_remaining", None)
+        loaded = getattr(line, "tracking_total_price_remaining", None) if quantity_snapshot is None else None
         if loaded is not None:
             return Decimal(loaded).quantize(Decimal("0.001"))
         price = Decimal(getattr(line, "price_w_vat", None) or 0)
-        return (price * Decimal(line_value(line, "remaining"))).quantize(Decimal("0.001"))
+        return (price * Decimal(line_value(line, "remaining", quantity_snapshot=quantity_snapshot))).quantize(Decimal("0.001"))
     if key in {"total_price", "total_price_delivered", "total_price_remaining"}:
         return getattr(line, key)
     return getattr(line, key)
@@ -194,8 +207,8 @@ def json_value(value):
     return value
 
 
-def serialize_line(line) -> dict:
-    data = {key: json_value(line_value(line, key)) for key in CANONICAL_COLUMN_KEYS}
+def serialize_line(line, *, quantity_snapshot=None) -> dict:
+    data = {key: json_value(line_value(line, key, quantity_snapshot=quantity_snapshot)) for key in CANONICAL_COLUMN_KEYS}
     data.update({
         "id": int(line.id),
         "operations_ref": line.order.operations_ref,
@@ -208,7 +221,8 @@ def serialize_line(line) -> dict:
         "nupco_code": line.item.nupco_code if getattr(line, "item", None) is not None else None,
         "product_name": line.item.item_name if getattr(line, "item", None) is not None else line.product_description,
         "added_date": json_value(_timestamp_business_date(line.created_at)),
+        "updated_at": json_value(line.updated_at),
         "is_active": bool(getattr(line, "is_active", True)),
-        "invoice_overage": bool(int(line_value(line, "remaining")) < 0),
+        "invoice_overage": bool(int(line_value(line, "remaining", quantity_snapshot=quantity_snapshot)) < 0),
     })
     return data

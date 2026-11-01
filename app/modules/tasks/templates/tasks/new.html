@@ -1,20 +1,23 @@
 {% extends 'layouts/base.html' %}
+{% from 'tasks/_assignees.html' import assignee_picker %}
 {% block title %}New Task · {{ app_name }}{% endblock %}
 {% block page_heading %}New Task{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/task_assignees.css') }}?v=0117">{% endblock %}
 {% block content %}
+{% set values = form_values|default({}) %}
 <section class="panel task-form-card">
-  <div class="panel-head"><div><p class="eyebrow">Tasks · New Issue</p><h2>Create Task</h2><p>Assign a clear action or issue to an active ERP User.</p></div><a class="btn btn-ghost" href="{{ url_for('tasks.list_tasks') }}">Back to Tasks</a></div>
+  <div class="panel-head"><div><p class="eyebrow">Tasks · New Issue</p><h2>Create Task</h2><p>Assign one shared action or issue to one or more active ERP users.</p></div><a class="btn btn-ghost" href="{{ url_for('tasks.list_tasks') }}">Back to Tasks</a></div>
   <form method="post" class="task-form" id="taskCreateForm">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="creation_token" value="{{ creation_token }}"><input type="hidden" name="assigned_to_user_id" id="taskAssigneeId">
-    <label class="field"><span>Task Title <b>*</b></span><input name="title" maxlength="255" required></label>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="creation_token" value="{{ creation_token }}">
+    <label class="field"><span>Task Title <b>*</b></span><input name="title" maxlength="255" value="{{ values.get('title', '') }}" required></label>
     <div class="task-form-grid">
-      <label class="field task-user-picker"><span>Assign To <b>*</b></span><input type="search" id="taskAssigneeSearch" autocomplete="off" placeholder="Search active ERP user" required><div class="task-user-results" id="taskAssigneeResults" hidden></div><small id="taskAssigneeSelected">No User selected</small></label>
-      <label class="field"><span>Priority</span><select name="priority">{% for value in priority_options %}<option value="{{ value }}" {% if value=='NORMAL' %}selected{% endif %}>{{ value|title }}</option>{% endfor %}</select></label>
-      <label class="field"><span>Due Date</span><input type="date" name="due_date"></label>
+      {{ assignee_picker(selected_assignees|default([]), [], max_assignees=max_assignees|default(100)) }}
+      <label class="field"><span>Priority</span><select name="priority">{% for value in priority_options %}<option value="{{ value }}" {% if value==(values.get('priority') or 'NORMAL') %}selected{% endif %}>{{ value|title }}</option>{% endfor %}</select></label>
+      <label class="field"><span>Due Date</span><input type="date" name="due_date" value="{{ values.get('due_date', '') }}"></label>
     </div>
-    <label class="field"><span>Description / Message <b>*</b></span><textarea name="description" rows="8" maxlength="10000" required placeholder="Describe the issue, required action or expected outcome."></textarea></label>
+    <label class="field"><span>Description / Message <b>*</b></span><textarea name="description" rows="8" maxlength="10000" required placeholder="Describe the issue, required action or expected outcome.">{{ values.get('description', '') }}</textarea></label>
     <div class="form-actions"><a class="btn btn-ghost" href="{{ url_for('tasks.list_tasks') }}">Cancel</a><button class="btn btn-primary" type="submit">Create Task</button></div>
   </form>
 </section>
 {% endblock %}
-{% block extra_scripts %}<script src="{{ url_for('static', filename='js/tasks.js') }}?v=20260920-tasks-v1" defer></script>{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static', filename='js/tasks.js') }}?v=0117" defer></script>{% endblock %}

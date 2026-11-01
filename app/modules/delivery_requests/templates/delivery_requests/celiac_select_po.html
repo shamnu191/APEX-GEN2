@@ -1,0 +1,31 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Select Celiac PO · {{ delivery_request.request_ref }} · {{ app_name }}{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/celiac_delivery.css') }}?v=0113">{% endblock %}
+{% block content %}
+<section class="hero-strip phase4-hero"><div><span class="phase-tag">WAREHOUSE · CELIAC DELIVERY</span><div><h2>Select Purchase Order</h2><p>{{ delivery_request.request_ref }} · Requested by {{ delivery_request.requested_by.username }}</p></div></div><a class="btn btn-ghost" href="{{ return_to }}">← View Request</a></section>
+<section class="panel delivery-request-page celiac-delivery-page" id="celiacPoPage">
+  {% include 'delivery_requests/_celiac_summary.html' %}
+  {% if delivery_request.remarks %}<p class="controlled-request-note"><strong>Requester Remarks:</strong> {{ delivery_request.remarks }}</p>{% endif %}
+  <div class="modal-error" id="celiacError" role="alert" hidden></div>
+  <form method="post" action="{{ url_for('delivery_requests.select_celiac_po', request_id=delivery_request.id) }}" id="celiacPoForm">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="return_to" value="{{ return_to }}">
+    <section class="detail-section">
+      <div class="detail-section-heading"><span>01</span><div><strong>Select Purchase Order</strong><small>Choose one eligible Celiac PO for {{ delivery_request.celiac_area_name }} before selecting its items.</small></div></div>
+      <div class="form-field celiac-po-lookup"><label for="celiacPoSearch">Celiac Purchase Order *</label><div class="transfer-filter-combobox celiac-lookup"><div class="celiac-search-row"><input type="search" id="celiacPoSearch" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="celiacPoOptions" autocomplete="off" placeholder="Search PO number" required><button type="button" class="btn btn-secondary btn-small" id="celiacPoSearchButton">Search</button></div><div class="transfer-filter-options" id="celiacPoOptions" role="listbox" aria-label="Eligible Celiac Purchase Orders" hidden></div></div><input type="hidden" name="operations_order_id" id="celiacPoId"><small id="celiacPoStatus" role="status">Loading eligible Celiac Purchase Orders…</small></div>
+      <div class="system-detail-grid compact-system-grid" id="celiacSelectedPo" hidden></div>
+    </section>
+    <section class="detail-section" id="celiacPoLinesSection" hidden>
+      <div class="detail-section-heading"><span>02</span><div><strong>Select Actual PO Items</strong><small>Select the items and quantities to prepare. Number of Meals does not set these quantities.</small></div></div>
+      <div class="celiac-lines-toolbar"><div class="celiac-search-row"><input type="search" id="celiacLineSearch" placeholder="Search PO line or item" aria-label="Search selected PO lines"><button class="btn btn-secondary btn-small" id="celiacLineSearchButton" type="button">Search</button><button class="btn btn-ghost btn-small" id="celiacLineClearButton" type="button">Clear</button></div><span class="muted-text" id="celiacLineStatus" role="status"></span></div>
+      <div class="table-wrap celiac-po-lines-wrap"><table class="erp-table compact-table celiac-po-lines"><thead><tr><th>Select</th><th>PO Number</th><th>PO Line</th><th>Item Code / NUPCO</th><th>Item Name</th><th>PO Qty</th><th>Remaining Eligible Qty</th><th>Available Stock</th><th>Qty to Prepare</th></tr></thead><tbody id="celiacPoLineBody"></tbody></table></div>
+      <div class="pagination-row" id="celiacLinePager" hidden><span id="celiacLinePageStatus"></span><nav class="pagination-actions" aria-label="PO line pages"><button type="button" class="btn btn-ghost" id="celiacLinePrev">Previous</button><button type="button" class="btn btn-ghost" id="celiacLineNext">Next</button></nav></div>
+      <p class="muted-text" id="celiacSelectionStatus">No PO items selected.</p>
+      <div id="celiacSelectedInputs"></div>
+    </section>
+    <div class="form-actions"><a class="btn btn-ghost" href="{{ return_to }}">Cancel</a><button class="btn btn-primary" type="submit" id="celiacContinue" disabled>Continue to Stock Response →</button></div>
+  </form>
+</section>
+<script type="application/json" id="celiacConfig">{{ {'poUrl':url_for('delivery_requests.lookup_celiac_pos',request_id=delivery_request.id),'lineUrl':url_for('delivery_requests.lookup_celiac_po_lines',request_id=delivery_request.id),'selectedPo':selected_po|default(none),'selectedLines':selected_lines|default([]),'actorId':current_user.id|string,'requestId':delivery_request.id|string}|tojson }}</script>
+{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static', filename='js/celiac_delivery.js') }}?v=0113" defer></script>{% endblock %}

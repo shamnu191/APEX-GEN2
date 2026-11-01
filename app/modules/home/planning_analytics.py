@@ -65,7 +65,7 @@ def _active_demand_statement(user, spec: dict):
             Supplier.name.label("supplier"), OperationsOrder.external_po_number.label("po"),
             OperationsOrderLine.line_number, OperationsOrderLine.schedule_date.label("due_date"),
             OperationsOrder.created_at.label("order_date"),
-            OperationsOrderLine.hospital.label("hospital"), OperationsOrderLine.med_rep.label("sales_rep"),
+            OperationsOrderLine.hospital.label("delivery_type"), OperationsOrderLine.delivery_location, OperationsOrderLine.med_rep.label("sales_rep"),
             OperationsOrderLine.tender, remaining.label("open_requirement"),
             OperationsOrderLine.quantity.label("ordered_qty"),
             func.coalesce(invoiced.c.invoiced_qty, 0).label("invoiced_qty"),
@@ -188,7 +188,7 @@ def allocation_simulation(user, spec: dict, *, expiry_only=False):
                     "INVENTORY ID": int(stock.inventory_id), "LOCATION ID": int(stock.location_id),
                     "PO": demand.po, "PO LINE": demand.line_number,
                     "OPERATIONS LINE ID": int(demand.line_id),
-                    "HOSPITAL / STORE": demand.hospital, "SALES REP": demand.sales_rep,
+                    "DELIVERY TYPE": demand.delivery_type, "DELIVERY LOCATION": demand.delivery_location, "SALES REP": demand.sales_rep,
                     "DUE DATE": demand.due_date,
                     "OPEN REQUIREMENT BEFORE": before,
                     "SUGGESTED ALLOCATED QTY": take,
@@ -208,7 +208,7 @@ def allocation_simulation(user, spec: dict, *, expiry_only=False):
                     "OPEN REQUIREMENT": int(demand.open_requirement),
                     "SUGGESTED ALLOCATED": int(demand.open_requirement) - pending,
                     "UNFULFILLED": pending, "SALES REP": demand.sales_rep,
-                    "HOSPITAL / STORE": demand.hospital, "TENDER": demand.tender,
+                    "DELIVERY TYPE": demand.delivery_type, "DELIVERY LOCATION": demand.delivery_location, "TENDER": demand.tender,
                 })
         suggested = sum(int(r["SUGGESTED ALLOCATED QTY"]) for r in allocations)
         shortage = required - suggested

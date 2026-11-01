@@ -159,11 +159,14 @@ def raw_input(row):
     source = dict(row.input_snapshot)
     if not hmac.compare_digest(_fingerprint(source), row.fingerprint):
         raise OpeningValidationError(f'Excel row {row.excel_row}: the staged workbook snapshot changed. Upload it again.')
-    for key in ('price_wo_vat', 'price_w_vat', 'adjustment_value', 'entry_value', 'vat_amount'):
+    for key in ('price_wo_vat', 'price_w_vat', 'adjustment_value', 'entry_value', 'vat_amount',
+                'total_price', 'total_price_on_hold', 'total_price_booked', 'total_price_delivered', 'total_price_remaining'):
         if source.get(key) is not None:
             source[key] = Decimal(str(source[key]))
     if source.get('schedule_date'):
         source['schedule_date'] = date.fromisoformat(str(source['schedule_date']))
+    if source.get('update_date'):
+        source['update_date'] = date.fromisoformat(str(source['update_date']))
     source['_fingerprint'] = row.fingerprint
     return source
 
@@ -176,9 +179,12 @@ def expected_rows(rows):
         'check_identity': r.status != 'PENDING'} for r in rows}
 
 
-def accept_workbook(stream, *, filename, actor, request_key):
+def accept_workbook(stream, *, filename, actor, request_key, comparison_version=0):
     """Single streaming parse; only durable staging/audit writes, never business."""
     budget = RequestBudget('upload', 25)
+    if comparison_version == 1:
+        from .smart_comparison import require_import_actor
+        require_import_actor(actor)
     budget.check(database=True)
     key = _request_key(request_key)
     owner_gate(actor.id)
@@ -210,7 +216,7 @@ def accept_workbook(stream, *, filename, actor, request_key):
     batch = Batch(reference=next_reference('OPI'),
         file_name=str(filename or 'upload.xlsx').replace('\\', '/').rsplit('/', 1)[-1][:240],
         file_sha256=fingerprint, request_key=key, created_by=int(actor.id), source_kind=SOURCE_KIND,
-        state='DRAFT', single_attempt=False, job_operation=None,
+        state='DRAFT', single_attempt=False, job_operation=None, comparison_version=comparison_version,
         existing_invoice_mode='UNCLASSIFIED', acknowledge_commitments=False,
         created_at=utcnow(), updated_at=utcnow(), expires_at=utcnow() + TTL,
         validation_cursor=0, validated_digest=EMPTY_DIGEST, source_digest=EMPTY_DIGEST,
@@ -219,7 +225,13 @@ def accept_workbook(stream, *, filename, actor, request_key):
     db.session.flush()
     count = 0
     chain = EMPTY_DIGEST
-    for chunk in chunks_iter(iter_workbook(stream)):
+    detected_columns = {}
+    if comparison_version == 1:
+        from .smart_comparison import iter_smart_workbook
+        workbook_rows = iter_smart_workbook(stream, metadata=detected_columns)
+    else:
+        workbook_rows = iter_workbook(stream)
+    for chunk in chunks_iter(workbook_rows):
         budget.check(database=True)
         rows = []
         for source, errors in chunk:
@@ -238,7 +250,7 @@ def accept_workbook(stream, *, filename, actor, request_key):
     budget.check()
     batch.total_rows = count
     batch.source_digest = chain
-    batch.summary = {'total_rows': count, 'valid_rows': 0, 'invalid_rows': 0, 'reconciliation_rows': 0}
+    batch.summary = {'total_rows': count, 'valid_rows': 0, 'invalid_rows': 0, 'reconciliation_rows': 0, **detected_columns}
     batch.timings = {'upload_parse_stage_seconds': budget.elapsed}
     # This supersedes, but does not delete, old temporary previews. Even if an
     # old validation request is locked, ensure_current fences its next write.
@@ -282,7 +294,12 @@ def validation_step(batch, *, actor, version, cursor):
     chain = batch.validated_digest or EMPTY_DIGEST
     if rows:
         parsed = [(raw_input(row), row.input_snapshot.get('_parse_errors', [])) for row in rows]
-        result = _evaluate_chunk(parsed, batch, expected=expected_rows(rows))
+        if batch.comparison_version == 1:
+            from .smart_comparison import evaluate_smart_chunk, save_changes
+            result = evaluate_smart_chunk(parsed, batch, actor=actor)
+            save_changes(result, rows, batch=batch)
+        else:
+            result = _evaluate_chunk(parsed, batch, expected=expected_rows(rows))
         budget.check(database=True)
         for record, row in zip(result, rows):
             record['id'] = row.id
@@ -303,10 +320,20 @@ def validation_step(batch, *, actor, version, cursor):
         if not hmac.compare_digest(chain, batch.source_digest or ''):
             raise OpeningValidationError('The staged workbook fingerprint changed. Upload a fresh workbook.')
         budget.check(database=True)
-        _duplicates(batch.id)
+        if batch.comparison_version == 1:
+            from .smart_comparison import mark_duplicates, smart_summary
+            mark_duplicates(batch.id)
+        else:
+            _duplicates(batch.id)
         validate_penalty_parents(batch.id, mark_errors=True)
-        batch.summary = summary_for(batch.id)
-        batch.state = 'INVALID' if batch.summary['invalid_rows'] or batch.summary['reconciliation_rows'] else 'VALID'
+        if batch.comparison_version == 1:
+            from .smart_columns import comparison_metadata
+            batch.summary = {**smart_summary(batch.id), **comparison_metadata(batch.summary)}
+        else:
+            batch.summary = summary_for(batch.id)
+        batch.state = 'INVALID' if batch.summary['invalid_rows'] or batch.summary.get('reconciliation_rows') or batch.summary.get('conflict_rows') or batch.summary.get('header_errors') else 'VALID'
+        if batch.comparison_version == 1:
+            batch.compared_at = utcnow()
         add_audit_event(module='operations', action='order_opening_preview_created', entity_type='OpeningImportBatch',
             entity_id=batch.id, reference=batch.reference, actor_id=actor.id,
             summary='All workbook rows validated before confirmation; no business import performed.',
@@ -333,7 +360,14 @@ def restart_validation(batch, *, actor):
     batch.updated_at = utcnow()
     batch.expires_at = utcnow() + TTL
     batch.error_code = batch.error_summary = None
-    batch.summary = {'total_rows': batch.total_rows, 'valid_rows': 0, 'invalid_rows': 0, 'reconciliation_rows': 0}
+    if batch.comparison_version == 1:
+        from .models import SalesPOImportChange
+        db.session.execute(delete(SalesPOImportChange).where(SalesPOImportChange.batch_id == batch.id,
+                                                           SalesPOImportChange.applied_at.is_(None)))
+        batch.compared_at = None
+    from .smart_columns import comparison_metadata
+    batch.summary = {'total_rows': batch.total_rows, 'valid_rows': 0, 'invalid_rows': 0,
+                     'reconciliation_rows': 0, **comparison_metadata(batch.summary)}
     batch.timings = {**(batch.timings or {}), 'validation_seconds': 0}
     return batch
 
@@ -368,7 +402,25 @@ def cleanup_temporary(*, limit=2, row_limit=500):
     duplicate input snapshots and unlinked validation artifacts are temporary.
     Requires migration 0101's protocol fence before legacy cleanup is eligible.
     """
-    batches = list(db.session.execute(select(Batch).where(Batch.expires_at < utcnow(),
+    # Confirmed smart comparisons are permanent import/audit evidence. Expired,
+    # unconfirmed comparisons can discard their temporary rows in bounded work.
+    from .models import SalesPOImportChange
+    smart_batches = list(db.session.execute(select(Batch).where(Batch.comparison_version == 1,
+        Batch.state != 'COMMITTED', Batch.expires_at < utcnow(), Batch.cleaned_at.is_(None))
+        .order_by(Batch.expires_at, Batch.id).limit(limit).with_for_update(skip_locked=True)).scalars())
+    for batch in smart_batches:
+        ids = list(db.session.execute(select(Stage.id).where(Stage.batch_id == batch.id)
+            .order_by(Stage.id).limit(row_limit)).scalars())
+        if ids:
+            db.session.execute(delete(SalesPOImportChange).where(SalesPOImportChange.stage_row_id.in_(ids), SalesPOImportChange.applied_at.is_(None)))
+            db.session.execute(delete(Selection).where(Selection.stage_row_id.in_(ids)))
+            db.session.execute(delete(Stage).where(Stage.id.in_(ids)))
+        batch.state = 'FAILED'
+        batch.error_code = batch.error_code or 'EXPIRED'
+        batch.error_summary = batch.error_summary or 'Unconfirmed comparison expired without changing Sales Orders.'
+        if not db.session.execute(select(exists(select(Stage.id).where(Stage.batch_id == batch.id)))).scalar_one():
+            batch.cleaned_at = utcnow()
+    batches = list(db.session.execute(select(Batch).where(Batch.comparison_version == 0, Batch.expires_at < utcnow(),
         Batch.cleaned_at.is_(None), Batch.source_kind.in_([SOURCE_KIND, 'XLSX']))
         .order_by(Batch.expires_at, Batch.id).limit(limit).with_for_update(skip_locked=True)
         .execution_options(populate_existing=True)).scalars())

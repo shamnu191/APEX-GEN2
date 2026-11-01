@@ -119,6 +119,7 @@ def _absolute_target_url(snapshot: EventEmailSnapshot, *, notification_id: int |
 
 def _task_details(notification: EventEmailSnapshot | Notification) -> tuple[list[tuple[str, str]], list[list[str]], str | None]:
     from app.modules.tasks.models import Task, TaskMessage
+    from app.modules.tasks.assignments import task_assignees_by_task
 
     task_id = int(notification.task_id or notification.source_id or 0)
     task = db.session.get(Task, task_id) if task_id else None
@@ -129,7 +130,7 @@ def _task_details(notification: EventEmailSnapshot | Notification) -> tuple[list
         ("Title", task.title),
         ("Priority", str(task.priority).replace("_", " ").title()),
         ("Status", str(task.status).replace("_", " ").title()),
-        ("Assigned To", getattr(task.assigned_to, "username", None) or "—"),
+        ("Assigned Users", ", ".join(user["username"] for user in task_assignees_by_task([task.id])[task.id]) or "—"),
         ("Created By", getattr(task.created_by, "username", None) or "—"),
         ("Due Date", format_business_date(task.due_date) if task.due_date else "—"),
     ]
@@ -172,6 +173,13 @@ def _delivery_request_details(notification: EventEmailSnapshot | Notification) -
     ]
     if not request_row.is_private:
         details.insert(6, ("Fulfillment", request_row.request_mode_label))
+    if request_row.is_celiac:
+        details.extend([
+            ("Celiac Area", request_row.celiac_area_name),
+            ("Hospital Name", request_row.hospital_name or "—"),
+            ("Number of Meals", _qty(request_row.number_of_meals)),
+            ("Replacement Allowed", "Yes" if request_row.replacement_allowed else "No"),
+        ])
     rows: list[list[str]] = []
     for line in list(request_row.lines):
         op = line.operations_entry

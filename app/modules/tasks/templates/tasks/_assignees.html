@@ -1,0 +1,19 @@
+{% macro assignee_labels(users, extra_class='') -%}
+<div class="task-assignee-labels {{ extra_class }}">
+  {% for user in users %}<span class="task-assignee-label" data-user-id="{{ user.id }}" title="{{ user.username }} · User ID {{ user.id }}"><span>{{ user.display_name or user.username }}</span>{% if user.display_name and user.display_name != user.username %}<small>{{ user.username }}</small>{% endif %}</span>{% else %}<span class="cell-secondary">No assigned users</span>{% endfor %}
+</div>
+{%- endmacro %}
+
+{% macro assignee_picker(selected_users, current_users, label='Assign To', reassign=false, max_assignees=100) -%}
+<div class="field task-user-picker" data-task-assignee-picker data-lookup-url="{{ url_for('tasks.user_lookup') }}" data-max-assignees="{{ max_assignees }}">
+  <label for="taskAssigneeSearch">{{ label }} <b>*</b></label>
+  <div class="task-assignee-chips" id="taskAssigneeChips" aria-label="Selected users"></div>
+  <div id="taskAssigneeInputs"></div>
+  <input type="search" id="taskAssigneeSearch" autocomplete="off" spellcheck="false" placeholder="Search active users by name or username" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="taskAssigneeResults" aria-describedby="taskAssigneeSelected taskAssigneeHint taskAssigneeError">
+  <div class="task-user-results" id="taskAssigneeResults" role="listbox" aria-label="Matching users" hidden></div>
+  <small id="taskAssigneeSelected" role="status" aria-live="polite">No users selected</small>
+  <small id="taskAssigneeHint">{% if reassign %}Add selected users; all current assignees stay.{% else %}Select one or more users for this shared Task.{% endif %} Up to {{ max_assignees }} assigned users.</small>
+  <p class="task-assignee-error" id="taskAssigneeError" role="alert" hidden></p>
+  <script type="application/json" id="taskAssigneeData">{{ {'selected': selected_users, 'current': current_users}|tojson }}</script>
+</div>
+{%- endmacro %}

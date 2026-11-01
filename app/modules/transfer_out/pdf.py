@@ -122,6 +122,7 @@ def _original_item_rows(transfer) -> list[dict]:
             "replacement_item_code": _text(getattr(replacement_item, "item_code", None)),
             "replacement_item_name": _text(getattr(replacement_item, "item_name", None)),
             "replacement_qty": int(getattr(original, "replacement_qty", 0) or 0) if getattr(original, "replacement_qty", None) is not None else None,
+            "collective": getattr(original, "operations_booking_id", None) is not None and getattr(original, "replacement_item_id", None) is None,
         })
     return rows
 
@@ -184,6 +185,7 @@ def _styles():
             textColor=colors.HexColor("#111827"),
             spaceBefore=3 * mm,
             spaceAfter=2 * mm,
+            keepWithNext=True,
         ),
         "label": ParagraphStyle(
             "MetaLabel",
@@ -354,7 +356,7 @@ def _total_block(label: str, value: int, styles):
     return table
 
 
-def build_transfer_out_pdf(transfer) -> BytesIO:
+def build_transfer_out_pdf(transfer, *, celiac_contexts=()) -> BytesIO:
     """Build a Transfer Out PDF from one persisted TransferOut ORM object.
 
     The caller is responsible for loading the selected TRO and required related
@@ -384,6 +386,23 @@ def build_transfer_out_pdf(transfer) -> BytesIO:
         Spacer(1, 4 * mm),
     ]
 
+    for context in celiac_contexts:
+        story.extend([
+            Paragraph('CELIAC DELIVERY REQUEST', styles['section']),
+            _items_table(['Request / Selected PO', 'Area / Hospital', 'Meals / Replacement Allowed'], [[
+                f"{context['request_ref']}\nPO: {context['po_number']}",
+                f"{context['area_name']}\n{context['hospital_name']}",
+                f"Meals: {_qty(context['number_of_meals'])}\nReplacement Allowed: {'Yes' if context['replacement_allowed'] else 'No'}",
+            ]], [55 * mm, 65 * mm, 48 * mm], styles),
+            Paragraph('Original PO lines covered by this transfer', styles['section']),
+            _items_table(['PO / Line', 'Original Item', 'Original Qty Covered'], [[
+                f"{line['po_number']} / {line['line_number']}",
+                f"{line['item_code']}\n{line['item_name']}",
+                _qty(line['covered_qty']),
+            ] for line in context.get('lines', ())], [55 * mm, 81 * mm, 32 * mm], styles, right_columns={2}),
+            Spacer(1, 3 * mm),
+        ])
+
     remarks = _text(getattr(transfer, "remarks", None))
     if remarks != "-":
         story.extend([
@@ -412,7 +431,7 @@ def build_transfer_out_pdf(transfer) -> BytesIO:
             Paragraph("ORIGINAL -> REPLACEMENT PAIRS", styles["section"]),
             _items_table(
                 ["Original Item", "Original Qty", "Replacement Item", "Replacement Qty"],
-                [[row["item_name"], _qty(row["reference_qty"]), row["replacement_item_name"] if row["replacement_qty"] is not None else "Legacy / Unpaired", _qty(row["replacement_qty"]) if row["replacement_qty"] is not None else "-"] for row in originals],
+                [[row["item_name"], _qty(row["reference_qty"]), row["replacement_item_name"] if row["replacement_qty"] is not None else "Group Replacement" if row["collective"] else "Legacy / Unpaired", _qty(row["replacement_qty"]) if row["replacement_qty"] is not None else "-"] for row in originals],
                 [55 * mm, 28 * mm, 57 * mm, 28 * mm],
                 styles,
                 right_columns={1,3},

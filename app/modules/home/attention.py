@@ -7,6 +7,7 @@ from app.core.security import module_permissions
 from app.core.workflow_actionability import action_required_predicate
 from app.core.timezone import business_today
 from app.modules.tasks.models import Task
+from app.modules.tasks.assignments import assigned_task_predicate
 from app.modules.delivery_requests.models import DeliveryRequest,DELIVERY_REQUEST_PENDING,DELIVERY_REQUEST_PENDING_WAREHOUSE,DELIVERY_REQUEST_AWAITING_RESPONSE,DELIVERY_REQUEST_REVISION
 from app.modules.operations.approval_models import SalesOrderApproval
 from app.modules.procurement.models import PurchaseOrder
@@ -40,7 +41,7 @@ def allowed_categories(user):
 
 def queue_statement(user,key,*,inventory_receipts_with_stock=None):
     if key not in {c['key'] for c in allowed_categories(user)}:raise PermissionError('This attention category is not authorized.')
-    if key=='tasks':return select(Task.id.label('id'),Task.task_ref.label('reference'),Task.title.label('description')).where(Task.assigned_to_user_id==user.id,action_required_predicate('tasks',Task.status))
+    if key=='tasks':return select(Task.id.label('id'),Task.task_ref.label('reference'),Task.title.label('description')).where(assigned_task_predicate(user.id),action_required_predicate('tasks',Task.status))
     if key.startswith('delivery_'):
         if key=='delivery_response':
             from app.modules.delivery_requests.queries import operations_delivery_request_statement

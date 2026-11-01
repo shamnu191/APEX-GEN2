@@ -35,12 +35,16 @@ class Page:
         the window shifts to stay inside valid page numbers while preserving
         eleven buttons whenever enough pages exist.
         """
-        window = 11
+        return self.windowed_page_numbers(11)
+
+    def windowed_page_numbers(self, window: int = 5) -> list[int]:
+        """Sliding numeric window, optionally compact on a shared-table view."""
+        window = max(1, int(window))
         if self.pages <= window:
             return list(range(1, self.pages + 1))
         current = min(max(1, int(self.page)), self.pages)
-        start = current - 5
-        end = current + 5
+        start = current - (window - 1) // 2
+        end = start + window - 1
         if start < 1:
             end += 1 - start
             start = 1

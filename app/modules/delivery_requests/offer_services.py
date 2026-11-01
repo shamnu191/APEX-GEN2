@@ -278,7 +278,7 @@ def _load_request_lines_locked(request_id: int) -> tuple[DeliveryRequest, list[D
         for row in db.session.execute(
             select(OperationsOrderLine)
             .where(OperationsOrderLine.id.in_(entry_ids), OperationsOrderLine.is_active.is_(True))
-            .options(joinedload(OperationsOrderLine.item), joinedload(OperationsOrderLine.order))
+            .options(joinedload(OperationsOrderLine.item), joinedload(OperationsOrderLine.order), joinedload(OperationsOrderLine.po_type))
             .order_by(OperationsOrderLine.id.asc())
             .with_for_update(of=OperationsOrderLine).execution_options(populate_existing=True)
         ).scalars().unique()
@@ -287,6 +287,11 @@ def _load_request_lines_locked(request_id: int) -> tuple[DeliveryRequest, list[D
         if line.operations_entry_id is None or int(line.operations_entry_id) not in entries:
             raise DeliveryRequestOfferError("One or more source Operations Lines are missing or inactive.")
         line.operations_entry = entries[int(line.operations_entry_id)]
+    from app.modules.delivery_requests.celiac import validate_celiac_response_lineage
+    try:
+        validate_celiac_response_lineage(request_row, lines)
+    except ValueError as exc:
+        raise DeliveryRequestOfferError(str(exc)) from exc
     return request_row, lines
 
 
@@ -1030,17 +1035,28 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
         for offer_line in stock_offer_lines
         if request_by_id[int(offer_line.delivery_request_line_id)].operations_entry_id is not None
     })
+    if request_row.is_celiac:
+        entry_ids = sorted({int(line.operations_entry_id) for line in request_lines if line.operations_entry_id is not None})
     entries = {
         int(row.id): row
         for row in db.session.execute(
             select(OperationsOrderLine)
             .where(OperationsOrderLine.id.in_(entry_ids), OperationsOrderLine.is_active.is_(True))
+            .options(joinedload(OperationsOrderLine.po_type))
             .order_by(OperationsOrderLine.id.asc())
-            .with_for_update().execution_options(populate_existing=True)
+            .with_for_update(of=OperationsOrderLine).execution_options(populate_existing=True)
         ).scalars()
     }
     if set(entries) != set(entry_ids):
         raise DeliveryRequestOfferError("One or more Operations Lines are no longer active.")
+    if request_row.is_celiac:
+        from .celiac import validate_celiac_response_lineage
+        for line in request_lines:
+            line.operations_entry = entries.get(int(line.operations_entry_id or 0))
+        try:
+            validate_celiac_response_lineage(request_row, request_lines)
+        except ValueError as exc:
+            raise DeliveryRequestOfferError(str(exc)) from exc
 
     source_ids = sorted({
         int(allocation.inventory_allocation_id)
@@ -1405,6 +1421,8 @@ def cancel_delivery_request(*, request_id: int, actor_user, cancellation_reason:
         raise DeliveryRequestOfferError("Delivery Request not found.")
     if int(actor_user.id) != int(request_row.requested_by_user_id) and not bool(getattr(actor_user, "is_admin", False)):
         raise DeliveryRequestOfferError("Only the actual requester may cancel this Delivery Request.")
+    if request_row.is_celiac:
+        _require_full_request_scope(actor_user, request_row)
     if request_row.status not in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_AWAITING_RESPONSE}:
         raise DeliveryRequestOfferError("This Delivery Request can no longer be cancelled here. Use the current downstream workflow.")
     existing_header = db.session.execute(
@@ -1540,6 +1558,10 @@ def _require_full_request_scope(actor_user, request_row):
     from app.modules.delivery_requests.access import visible_operations_request_lines
     if not getattr(actor_user, "is_active", False) or not module_permissions(actor_user, "operations_delivery_request").edit:
         raise DeliveryRequestOfferError("Your account is not authorized to respond to this request.")
+    if getattr(request_row, "is_celiac", False):
+        from app.modules.delivery_requests.celiac import can_access_celiac_request
+        if not can_access_celiac_request(actor_user, request_row):
+            raise DeliveryRequestOfferError("Your current Celiac Area scope does not cover this request.")
     if len(visible_operations_request_lines(actor_user, request_row)) != len(request_row.lines):
         raise DeliveryRequestOfferError("Your Sales scope no longer covers the entire proposal. Ask an authorized Admin to review it.")
 

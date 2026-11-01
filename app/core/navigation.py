@@ -176,6 +176,9 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
 
 
 PAGE_TITLE_OVERRIDES: dict[str, str] = {
+    "historical_openings.workspace": "Sales Orders Import",
+    "delivery_requests.celiac_request_page": "Celiac Delivery Request",
+    "delivery_requests.select_celiac_po": "Select Celiac Purchase Order",
     "home.dashboard": "Home",
     "auth.my_profile": "My Profile",
     "auth.quick_modules_page": "Quick Modules",

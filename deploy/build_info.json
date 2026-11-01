@@ -1,0 +1,49 @@
+{
+  "release": "APEX GEN2 0118 DigitalOcean cloud-compatible",
+  "source_zip": "APEX_GEN2_0118_Table_Scrolling_Delivery_Location_Local (1).zip",
+  "source_zip_sha256": "3c6daf9ff17bfefff2823609ce6ea46da1e3245cc0b8d3a4748712a331ad86eb",
+  "confirmed_cloud_baseline": "20261026_0099",
+  "prior_compatible_head": "20261029_0108_response",
+  "migration_head": "20261101_0118_delivery_location",
+  "migration_scripts": 112,
+  "prior_compatible_scripts_byte_identical": 108,
+  "new_migration_operation_bodies_preserved": 4,
+  "new_parent_adjustment": "20261030_0113_celiac -> 20261029_0108_response",
+  "source_files": 1109,
+  "files": 657,
+  "application_files_preserved": 516,
+  "hosting_modified_app_paths": [
+    "app/core/config.py",
+    "app/__init__.py",
+    "app/modules/items/routes.py",
+    "app/modules/items/product_images.py"
+  ],
+  "offline_check_groups_passed": 33,
+  "validation": {
+    "python_syntax_files": 392,
+    "python_3_12_ast_syntax": true,
+    "jinja_syntax_templates": 120,
+    "javascript_syntax_files": 80,
+    "alembic_graph_loaded": true,
+    "cleanup_known_extras_and_refusal_tests": true,
+    "runner_transaction_boundary_tests": "mocked; not actual PostgreSQL"
+  },
+  "not_performed": [
+    "Live database access",
+    "Restored production migration rehearsal",
+    "PostgreSQL DDL execution",
+    "Full Flask runtime/HTTP test",
+    "Native Windows BAT execution",
+    "Actual DigitalOcean deployment"
+  ],
+  "status": "prepared and offline-checked; rehearsal required before production",
+  "automatic_upgrade": "guarded programmatic Alembic upgrade via Gunicorn master, or optional native PRE_DEPLOY job",
+  "fresh_database_auto_initialize": false,
+  "database_reset_or_stamp_added": false,
+  "offline_test_environment": {
+    "Python": "3.13.5",
+    "Alembic": "1.18.4",
+    "SQLAlchemy": "2.0.50",
+    "note": "Different from pinned production runtime; no full pinned-dependency runtime test."
+  }
+}

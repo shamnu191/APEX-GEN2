@@ -33,6 +33,7 @@ class OpeningImportBatch(db.Model):
               postgresql_where=text("cleaned_at IS NULL AND expires_at IS NOT NULL")),
         CheckConstraint("validation_cursor >= 0", name='ck_ops_request_cursor'),
         CheckConstraint("source_kind <> 'REQUEST_XLSX' OR (NOT single_attempt AND job_operation IS NULL AND lease_token IS NULL AND lease_until IS NULL)", name='ck_ops_request_no_executor'),
+        CheckConstraint('comparison_version IN (0, 1)', name='ck_ops_import_comparison_version'),
     )
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     reference: Mapped[str] = mapped_column(String(40), nullable=False)
@@ -76,6 +77,9 @@ class OpeningImportBatch(db.Model):
     validation_cursor: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default='0')
     source_digest: Mapped[str | None] = mapped_column(String(64))
     validated_digest: Mapped[str | None] = mapped_column(String(64))
+    # Version zero retains the existing historical-opening import protocol.
+    comparison_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    compared_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
 
 
 class OpeningImportRow(db.Model):
@@ -89,6 +93,7 @@ class OpeningImportRow(db.Model):
         Index('ix_ops_opening_stage_line', 'operations_line_id'),
         Index('ix_ops_opening_stage_source', 'po_number', 'line_number'),
         Index('ix_ops_opening_stage_item', 'item_id'),
+        Index('ix_ops_import_stage_order', 'operations_order_id'),
     )
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     batch_id: Mapped[int] = mapped_column(BigInteger, ForeignKey('operations_opening_import_batches.id', ondelete='RESTRICT'), nullable=False)
@@ -102,6 +107,9 @@ class OpeningImportRow(db.Model):
     supervisor_user_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey('users.id', ondelete='RESTRICT'))
     salesman_user_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey('users.id', ondelete='RESTRICT'))
     operations_line_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey('operations_order_lines.id', ondelete='RESTRICT'))
+    operations_order_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey('operations_orders.id', name='fk_ops_import_stage_order', ondelete='RESTRICT'))
+    expected_record_hash: Mapped[str | None] = mapped_column(String(64))
+    proposal_hash: Mapped[str | None] = mapped_column(String(64))
     po_qty: Mapped[int | None] = mapped_column(BigInteger)
     imported_remaining_qty: Mapped[int | None] = mapped_column(BigInteger)
     historical_invoiced_qty: Mapped[int | None] = mapped_column(BigInteger)
@@ -120,6 +128,37 @@ class OpeningImportRow(db.Model):
     payload: Mapped[dict] = mapped_column(JSONB, nullable=False)  # resolved preview, not FK authority
     input_snapshot: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))  # immutable normalized workbook input, temporary
     errors: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+
+
+class SalesPOImportChange(db.Model):
+    """Retained comparison/audit metadata linked to the canonical Sales PO line.
+
+    Canonical business values remain in OperationsOrderLine's typed columns;
+    these rows record one reviewed field difference for preview and audit.
+    """
+    __tablename__ = 'operations_po_import_changes'
+    __table_args__ = (
+        UniqueConstraint('stage_row_id', 'field_name', name='uq_ops_po_import_change_field'),
+        CheckConstraint("value_type IN ('text','integer','decimal','date','reference')", name='ck_ops_po_import_change_value_type'),
+        Index('ix_ops_po_import_change_batch', 'batch_id', 'id'),
+        Index('ix_ops_po_import_change_line', 'operations_line_id', 'applied_at', 'id'),
+        Index('ix_ops_po_import_change_stage', 'stage_row_id'),
+        Index('ix_ops_po_import_change_actor', 'applied_by', 'applied_at', 'id'),
+    )
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    batch_id: Mapped[int] = mapped_column(BigInteger, ForeignKey('operations_opening_import_batches.id', ondelete='RESTRICT'), nullable=False)
+    stage_row_id: Mapped[int] = mapped_column(BigInteger, ForeignKey('operations_opening_import_rows.id', ondelete='RESTRICT'), nullable=False)
+    operations_order_id: Mapped[int] = mapped_column(BigInteger, ForeignKey('operations_orders.id', ondelete='RESTRICT'), nullable=False)
+    operations_line_id: Mapped[int] = mapped_column(BigInteger, ForeignKey('operations_order_lines.id', ondelete='RESTRICT'), nullable=False)
+    field_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    column_label: Mapped[str] = mapped_column(String(120), nullable=False)
+    value_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    change_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    old_value: Mapped[str | None] = mapped_column(Text)
+    new_value: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=text('now()'))
+    applied_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey('users.id', ondelete='RESTRICT'))
+    applied_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
 
 
 class HistoricalOpening(db.Model):
@@ -229,4 +268,4 @@ class OpeningImportWorker(db.Model):
     phase: Mapped[str | None] = mapped_column(String(48))
     processed_rows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     total_rows: Mapped[int | None] = mapped_column(Integer)
-    code_revision: Mapped[str] = mapped_column(String(32), nullable=False, default='20261029_0101_attempt')
+    code_revision: Mapped[str] = mapped_column(String(32), nullable=False, default='20261026_0100')

@@ -26,7 +26,8 @@
     <label class="form-field"><span>PO Date</span><input id="opsMultiPoDate" type="date"></label>
     <label class="form-field"><span>Area</span><input id="opsMultiArea" type="text" maxlength="180"></label>
     <label class="form-field"><span>PO Type for New Lines</span><select id="opsMultiPOType"><option value="">— Not Assigned —</option>{% for pt in po_type_options %}<option value="{{ pt.id }}">{{ pt.name }}</option>{% endfor %}</select><small>Each stored line can be corrected separately through Edit Line.</small></label>
-    <label class="form-field"><span>Hospital</span><input id="opsMultiHospital" type="text" maxlength="300"></label>
+    <label class="form-field"><span>Delivery Type</span><input id="opsMultiHospital" type="text" maxlength="300"></label>
+    <label class="form-field"><span>Delivery Location</span><input id="opsMultiDeliveryLocation" type="text" maxlength="300"></label>
     <label class="form-field"><span>Hospital Internal PO</span><input id="opsMultiHospitalInternalPo" type="text" maxlength="180"></label>
     <label class="form-field"><span>Tender</span><input id="opsMultiTender" type="text" maxlength="180"></label>
   </div>
@@ -75,5 +76,5 @@
 {% endblock %}
 {% block extra_scripts %}<script src="{{ url_for('static', filename='js/sales_assignment_picker.js') }}?v=20261024-1" defer></script>
 <script>window.OPS_MULTI_ENTRY_CONFIG={{ {'poCheckUrl':url_for('operations.order_tracking_check_po'),'itemLookupUrl':url_for('operations.lookup_items'),'createUrl':url_for('operations.create_order_tracking_entry'),'backUrl':url_for('operations.order_tracking'),'salesRestricted':sales_restricted,'canCorrectOpening':current_user.is_admin,'canEditExisting':can_edit_existing}|tojson }};</script>
-<script src="{{ url_for('static', filename='js/operations_order_tracking_add.js') }}?v=20261026-request-0101" defer></script>
+<script src="{{ url_for('static', filename='js/operations_order_tracking_add.js') }}?v=0118-delivery-location-3" defer></script>
 {% endblock %}

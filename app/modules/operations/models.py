@@ -2,13 +2,29 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, Numeric, SmallInteger, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, Numeric, SmallInteger, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, query_expression, relationship
 
 from app.core.timezone import utcnow
 from app.extensions import db
 
 MONEY_ZERO = Decimal("0.000")
+
+
+class SalesArea(db.Model):
+    """Canonical identity for the existing Sales Order area values.
+
+    Populated and synchronized by PostgreSQL from OperationsOrderLine.area.
+    Area access is derived from the existing authorized Sales Order lines;
+    this is not an independent list of manually assigned permissions.
+    """
+    __tablename__ = "sales_areas"
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    name: Mapped[str] = mapped_column(String(180), nullable=False)
+    __table_args__ = (
+        CheckConstraint("name = btrim(name) AND length(name) > 0", name="ck_sales_areas_name"),
+        Index("uq_sales_areas_name_ci", func.lower(name), unique=True),
+    )
 
 
 class OperationsOrder(db.Model):
@@ -59,9 +75,11 @@ class OperationsOrderLine(db.Model):
         Index("ix_operations_lines_item_code", "item_code"),
         Index("ix_operations_lines_item_type", "item_type"),
         Index("ix_operations_lines_area", "area"),
+        Index("ix_operations_lines_area_type_order", "area_id", "po_type_id", "is_active", "operations_order_id", "id"),
         Index("ix_operations_lines_type", "type"),
         Index("ix_operations_lines_po_type", "po_type_id", "id"),
         Index("ix_operations_lines_hospital", "hospital"),
+        Index("ix_operations_lines_delivery_location", "delivery_location"),
         Index("ix_operations_lines_schedule_date", "schedule_date"),
         Index("ix_operations_lines_hospital_internal_po", "hospital_internal_po"),
         Index("ix_operations_lines_supervisor", "supervisor"),
@@ -80,11 +98,14 @@ class OperationsOrderLine(db.Model):
     product_description: Mapped[str | None] = mapped_column(String(500), nullable=True)
     item_type: Mapped[str | None] = mapped_column(String(120), nullable=True)
     area: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    area_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("sales_areas.id", ondelete="RESTRICT"), nullable=True)
+    sales_area: Mapped["SalesArea"] = relationship("SalesArea")
     # Historical booking compatibility value: never automatically remap on master rename.
     type: Mapped[str | None] = mapped_column(String(180), nullable=True)
     po_type_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("po_types.id", name="fk_operations_lines_po_type", ondelete="RESTRICT"), nullable=True)
     po_type = relationship("POType")
     hospital: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    delivery_location: Mapped[str | None] = mapped_column(String(300), nullable=True)
     schedule_date: Mapped[object | None] = mapped_column(Date, nullable=True)
     price_wo_vat: Mapped[Decimal | None] = mapped_column(Numeric(18, 3), nullable=True)
     price_w_vat: Mapped[Decimal | None] = mapped_column(Numeric(18, 3), nullable=True)

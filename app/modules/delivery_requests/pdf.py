@@ -96,7 +96,9 @@ def _footer(c, doc):
 
 def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date,
                                   request_type, status, response_ref, response_date,
-                                  remarks, comparisons, draft=False, revision=None, requester_remarks=None, hospital=None, include_internal_details=False):
+                                  remarks, comparisons, draft=False, revision=None, requester_remarks=None, hospital=None, include_internal_details=False,
+                                  celiac_area=None, number_of_meals=None, replacement_allowed=None, delivery_location=None,
+                                  request_type_code=None):
     """Render group-aware original requirements and exact selected batches.
 
     Every physical item is listed once, and its selected batch quantities must
@@ -105,6 +107,11 @@ def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date
     """
     if any(group.get('partial_scope') for group in comparisons):
         raise ValueError('A collective proposal is outside the authorized request scope.')
+    # Real callers pass the canonical type. Area text is optional metadata, not
+    # a classifier for Sales PO, Celiac, or Private requests. The fallback keeps
+    # older direct Celiac render calls compatible without relabeling other types.
+    is_celiac = request_type_code == 'CELIAC' or (request_type_code is None and celiac_area is not None)
+    is_sales_po = request_type_code == 'PO_DELIVERY'
     styles = _styles()
     buf = BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=38, rightMargin=38,
@@ -126,7 +133,12 @@ def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date
     if revision is not None:
         meta_rows.append(['Response Revision', str(revision), '', ''])
     if hospital:
-        meta_rows.append(['Hospital / NUPCO Store', hospital, '', ''])
+        meta_rows.append(['Hospital Name' if is_celiac else 'Delivery Type' if is_sales_po else 'Hospital / NUPCO Store', hospital, '', ''])
+    if delivery_location and is_sales_po:
+        meta_rows.append(['Delivery Location', delivery_location, '', ''])
+    if is_celiac:
+        meta_rows.append(['Celiac Area', celiac_area or '—', 'Number of Meals', _qty(number_of_meals)])
+        meta_rows.append(['Replacement Allowed', 'Yes' if replacement_allowed else 'No', '', ''])
     meta = Table([[Paragraph(_html(v), styles['body']) for v in row] for row in meta_rows], colWidths=[92,168,92,167])
     meta.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,-1),PANEL),('BOX',(0,0),(-1,-1),.45,LINE),('INNERGRID',(0,0),(-1,-1),.3,LINE),('VALIGN',(0,0),(-1,-1),'TOP'),('LEFTPADDING',(0,0),(-1,-1),6),('TOPPADDING',(0,0),(-1,-1),5),('BOTTOMPADDING',(0,0),(-1,-1),5)]))
     story.extend([meta, Paragraph('Requested items and proposed coverage', styles['section'])])
@@ -203,6 +215,8 @@ def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date
 
 def build_delivery_request_summary_pdf(view, suggestions=()):
     request_row = view.request
+    is_celiac = getattr(request_row, 'request_type', None) == 'CELIAC'
+    is_sales_po = getattr(request_row, 'request_type', None) == 'PO_DELIVERY'
     offer = request_row.offer
     if offer is None:
         raise ValueError('A Warehouse response is required to generate its summary.')
@@ -221,10 +235,18 @@ def build_delivery_request_summary_pdf(view, suggestions=()):
         request_ref=request_row.request_ref,po_ref=po_ref,
         requester=getattr(request_row.requested_by,'username','—'),request_date=request_row.created_at,
         request_type=request_row.request_type_label,status=request_row.status_label,
+        request_type_code=getattr(request_row, 'request_type', None),
         response_ref=offer.offer_ref,response_date=offer.response_at,
         remarks=offer.warehouse_reply_remarks or '',comparisons=comparisons,
         revision=int(offer.version),
         requester_remarks=request_row.remarks,
-        hospital=', '.join(dict.fromkeys(str(line.operations_entry.hospital).strip() for line in lines
-                      if line.operations_entry is not None and line.operations_entry.hospital)) or None,
+        hospital=(getattr(request_row, 'hospital_name', None) if is_celiac else
+                  ', '.join(dict.fromkeys(str(line.operations_entry.hospital).strip() for line in lines
+                      if line.operations_entry is not None and line.operations_entry.hospital)) or None),
+        delivery_location=(None if not is_sales_po else
+                  ', '.join(dict.fromkeys(str(line.operations_entry.delivery_location).strip() for line in lines
+                      if line.operations_entry is not None and getattr(line.operations_entry, 'delivery_location', None))) or None),
+        celiac_area=getattr(request_row, 'celiac_area_name', None) if is_celiac else None,
+        number_of_meals=getattr(request_row, 'number_of_meals', None),
+        replacement_allowed=getattr(request_row, 'replacement_allowed', None),
     )

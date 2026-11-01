@@ -165,6 +165,8 @@ class OperationsDeliveryRequestView:
 
     @property
     def salesman_display(self) -> str:
+        if self.request_type == "CELIAC" and not self.lines:
+            return getattr(self.request.requested_by, "username", None) or "—"
         if self.is_private:
             return getattr(self.request.requested_by, "username", None) or "—"
         values: list[str] = []

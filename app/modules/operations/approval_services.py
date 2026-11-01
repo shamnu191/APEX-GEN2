@@ -85,7 +85,7 @@ def submit_sales_order(payload, actor):
         if existing_numbers:raise OperationsValidationError('PO line already exists: '+', '.join(sorted(existing_numbers)))
         if po_date and target.po_date and po_date != target.po_date:
             raise OperationsValidationError('PO Date differs from the existing PO. Correct the date before submitting.')
-    common={key:clean_text(payload.get(key),max_length=limit) for key,limit in {'area':180,'hospital':300,'hospital_internal_po':180,'tender':180,'moh_code':160,'hospital_code':160,'remarks':4000}.items()}
+    common={key:clean_text(payload.get(key),max_length=limit) for key,limit in {'area':180,'hospital':300,'delivery_location':300,'hospital_internal_po':180,'tender':180,'moh_code':160,'hospital_code':160,'remarks':4000}.items()}
     req=SalesOrderApproval(request_ref=next_reference('SOR'),requester_id=actor.id,submission_token=token,payload_digest=digest,
         po_number=po,po_date=po_date,operations_order_id=target.id if target else None,supervisor_user_id=supervisor,salesman_user_id=salesman,po_type_id=po_type_id,**common)
     db.session.add(req);db.session.flush()
@@ -143,7 +143,7 @@ def review_sales_order(request_id,payload,actor):
             new_lines.append({'line_number':line.requested_line_number,'item_id':line.item_id,'quantity':line.quantity,'schedule_date':line.schedule_date.isoformat() if line.schedule_date else '',
                 'price_wo_vat':str(price),'vat_rate':vat})
             line.price_wo_vat=price;line.vat_rate=vat
-        data={k:getattr(req,k) for k in ('po_type_id','supervisor_user_id','salesman_user_id','area','hospital','hospital_internal_po','tender','moh_code','hospital_code','remarks')}
+        data={k:getattr(req,k) for k in ('po_type_id','supervisor_user_id','salesman_user_id','area','hospital','delivery_location','hospital_internal_po','tender','moh_code','hospital_code','remarks')}
         result=save_operations_order_add_or_edit({**data,'po_number':req.po_number,'po_date':req.po_date,'new_lines':new_lines},actor_id=actor.id,actor_user=requester)
         if len(result['created'])!=len(req.lines):raise OperationsValidationError('All proposed lines must be created atomically.')
         for pending,created in zip(req.lines,result['created']):pending.operations_order_line_id=created.id

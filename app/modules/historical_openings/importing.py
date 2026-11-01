@@ -37,7 +37,7 @@ from .observability import measured
 # Canonical line fields; no historical quantity is copied into workflow counters.
 LINE_FIELDS = frozenset({
     'line_number','item_id','item_code','product_description','item_type','area','type','po_type_id',
-    'hospital','schedule_date','price_wo_vat','vat_rate','price_w_vat','quantity','moh_code',
+    'hospital','delivery_location','schedule_date','price_wo_vat','vat_rate','price_w_vat','quantity','moh_code',
     'hospital_code','hospital_internal_po','tender','remarks','supervisor','med_rep',
     'supervisor_user_id','salesman_user_id','line_type','adjustment_value','adjustment_description',
 })
@@ -214,15 +214,23 @@ def _resolve(rows, *, lock=False):
     return {n: [e.as_dict() for e in values] for n, values in errors.items()}
 
 
-def _existing_context(rows):
+def _existing_context(rows, *, parent_ids=None):
     pairs = sorted({(r['po_number'], r['line_number']) for r in rows if r.get('po_number') and r.get('line_number')})
     lines = {}
     if pairs:
-        result = db.session.execute(select(OperationsOrderLine, OperationsOrder.external_po_number)
-            .join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
-            .where(tuple_(OperationsOrder.external_po_number, OperationsOrderLine.line_number).in_(pairs))
-            .execution_options(populate_existing=True))
-        lines = {(str(po), str(line.line_number)): line for line, po in result}
+        # Resolve parents once, then probe the actual composite unique line
+        # index. A tuple comparison spanning two joined tables can become an
+        # OR/filter scan of 200k+ lines when a whole chunk contains new keys.
+        if parent_ids is None:
+            parent_ids = dict(db.session.execute(select(OperationsOrder.external_po_number, OperationsOrder.id)
+                .where(OperationsOrder.external_po_number.in_(sorted({po for po, _ in pairs})))).all())
+        canonical_pairs = [(parent_ids[po], number) for po, number in pairs if po in parent_ids]
+        po_by_id = {int(value): key for key, value in parent_ids.items()}
+        if canonical_pairs:
+            result = db.session.execute(select(OperationsOrderLine)
+                .where(tuple_(OperationsOrderLine.operations_order_id, OperationsOrderLine.line_number).in_(canonical_pairs))
+                .execution_options(populate_existing=True)).scalars()
+            lines = {(str(po_by_id[int(line.operations_order_id)]), str(line.line_number)): line for line in result}
     ids = [line.id for line in lines.values()]
     snapshots = tracking_quantity_snapshots_by_line_ids(ids)
     openings = opening_states(ids)

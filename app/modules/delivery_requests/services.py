@@ -206,6 +206,15 @@ def create_delivery_request(
     if len(locked_lines) != len(entry_ids) or {int(line.id) for line in locked_lines} != set(entry_ids):
         raise DeliveryRequestValidationError("One or more selected Sales Orders Lines no longer exist or are inactive.")
 
+    # PO Type is canonical on the Sales PO lines. A crafted POST must not
+    # bypass the ordinary selector and route a Celiac PO through PO Delivery.
+    from app.modules.delivery_requests.celiac import celiac_line_predicate
+    if db.session.scalar(select(OperationsOrderLine.id).where(
+        OperationsOrderLine.operations_order_id.in_({line.operations_order_id for line in locked_lines}),
+        OperationsOrderLine.is_active.is_(True), celiac_line_predicate(),
+    ).limit(1)) is not None:
+        raise DeliveryRequestValidationError("Celiac Purchase Orders must be requested through Delivery Request → Celiac.")
+
     # Backend scope is authoritative even if IDs were injected into the POST or
     # the user's reporting hierarchy changed after the page was opened.
     for line in locked_lines:

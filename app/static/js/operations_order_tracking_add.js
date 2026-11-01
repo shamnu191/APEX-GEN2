@@ -29,6 +29,10 @@
   let itemOverlay = null;
   let overlayAnchor = null;
   let overlayRow = null;
+  let itemSearchSerial = 0;
+  let itemSearchController = null;
+  let itemSearchTimer = null;
+  let activeItemIndex = -1;
   let nextNewLineNumber = 10;
 
   document.body.classList.add('operations-entry-page');
@@ -47,8 +51,14 @@
     const response = await fetch(url, {...options, headers, credentials:'same-origin'});
     const type = String(response.headers.get('content-type') || '').toLowerCase();
     const text = await response.text();
-    let data = {};
-    if (type.includes('application/json')) { try { data = text ? JSON.parse(text) : {}; } catch (_) {} }
+    if (!type.includes('application/json')) {
+      if (new URL(response.url, location.origin).pathname.includes('/login')) throw new Error('Your session has expired. Sign in again to search or save.');
+      throw new Error(`The server returned an unexpected response (HTTP ${response.status}). Please try again.`);
+    }
+    let data;
+    try { data = JSON.parse(text); }
+    catch (_) { throw new Error('The server returned an invalid response. Please try again.'); }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('The server returned an invalid response. Please try again.');
     if (!response.ok || data.ok === false) throw new Error(data.error || data.message || `Request failed (HTTP ${response.status}).`);
     return data;
   };
@@ -80,47 +90,81 @@
   const ensureOverlay = () => {
     if (itemOverlay) return itemOverlay;
     itemOverlay = document.createElement('div');
+    itemOverlay.id = 'opsEntryItemResults';
     itemOverlay.className = 'lookup-results ops-entry-item-overlay';
+    itemOverlay.setAttribute('role', 'listbox');
+    itemOverlay.setAttribute('aria-label', 'Active Item results');
     itemOverlay.hidden = true;
     document.body.append(itemOverlay);
-    itemOverlay.addEventListener('mousedown', (event) => event.stopPropagation());
+    // Keep keyboard focus on the combobox while a mouse/touch result is chosen.
+    itemOverlay.addEventListener('mousedown', (event) => event.preventDefault());
+    itemOverlay.addEventListener('workspace-overlay-dismiss', closeItemOverlay);
     return itemOverlay;
   };
   const closeItemOverlay = () => {
+    clearTimeout(itemSearchTimer); itemSearchTimer = null;
+    itemSearchController?.abort(); itemSearchController = null; itemSearchSerial += 1;
+    if (overlayAnchor) {
+      overlayAnchor.setAttribute('aria-expanded', 'false');
+      overlayAnchor.removeAttribute('aria-activedescendant');
+      overlayAnchor.removeAttribute('aria-busy');
+    }
+    activeItemIndex = -1;
     if (!itemOverlay) return;
     itemOverlay.hidden = true;
+    itemOverlay.removeAttribute('aria-busy');
     itemOverlay.replaceChildren();
     overlayAnchor = null;
     overlayRow = null;
   };
-  const positionItemOverlay = () => {
-    if (!itemOverlay || itemOverlay.hidden || !overlayAnchor?.isConnected) return;
-    const rect = overlayAnchor.getBoundingClientRect();
-    const preferred = Math.max(360, Math.min(480, rect.width * 2.2));
-    const width = Math.min(preferred, window.innerWidth - 24);
-    const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const estimatedHeight = Math.min(320, itemOverlay.scrollHeight || 260);
-    const top = spaceBelow >= 230 ? rect.bottom + 6 : Math.max(12, rect.top - estimatedHeight - 6);
-    Object.assign(itemOverlay.style, {left:`${left}px`, top:`${top}px`, width:`${width}px`});
+  const setActiveItem = (index) => {
+    const options = [...(itemOverlay?.querySelectorAll('.ops-entry-overlay-option') || [])];
+    if (!options.length) return;
+    activeItemIndex = (index + options.length) % options.length;
+    options.forEach((option, at) => {
+      option.classList.toggle('is-active', at === activeItemIndex);
+      option.setAttribute('aria-selected', at === activeItemIndex ? 'true' : 'false');
+    });
+    const active = options[activeItemIndex];
+    overlayAnchor?.setAttribute('aria-activedescendant', active.id);
+    active.scrollIntoView({block:'nearest'});
   };
-  const renderItemOverlay = (row, input, results, error = '') => {
+  const renderItemOverlay = (row, input, results, {message = '', loading = false} = {}) => {
     const overlay = ensureOverlay();
     overlay.replaceChildren();
+    if (overlayAnchor && overlayAnchor !== input) {
+      overlayAnchor.setAttribute('aria-expanded', 'false');
+      overlayAnchor.removeAttribute('aria-activedescendant');
+      overlayAnchor.removeAttribute('aria-busy');
+    }
     overlayAnchor = input;
     overlayRow = row;
-    if (error) overlay.innerHTML = `<div class="lookup-empty">${esc(error)}</div>`;
-    else if (!results.length) overlay.innerHTML = '<div class="lookup-empty">No active Item Master match.</div>';
-    else results.forEach((item) => {
+    activeItemIndex = -1;
+    input.removeAttribute('aria-activedescendant');
+    input.setAttribute('aria-expanded', 'true');
+    input.setAttribute('aria-busy', loading ? 'true' : 'false');
+    overlay.setAttribute('aria-busy', loading ? 'true' : 'false');
+    if (message || !results.length) {
+      const status = document.createElement('div'); status.className = 'lookup-empty';
+      status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
+      status.textContent = message || 'No active items match. Try an Item Code, NUPCO Code or Product Name.';
+      overlay.append(status);
+    } else results.slice(0, 20).forEach((item, index) => {
       const button = document.createElement('button');
       button.type = 'button';
+      button.tabIndex = -1;
+      button.id = `opsEntryItemOption-${index}`;
+      button.dataset.itemId = String(item.id);
+      button.setAttribute('role', 'option'); button.setAttribute('aria-selected', 'false');
       button.className = 'lookup-option ops-item-option ops-entry-overlay-option';
       button.innerHTML = `<div><strong>${esc(item.nupco_code || '—')}</strong><b>${esc(item.item_name || '—')}</b></div><span>${esc(item.item_code || '')}${item.item_type ? ` · ${esc(item.item_type)}` : ''}</span>`;
+      button.addEventListener('pointermove', () => { if (activeItemIndex !== index) setActiveItem(index); });
       button.addEventListener('click', () => selectItem(row, item));
       overlay.append(button);
     });
+    // One positioning owner, with the actual input even though this is a portal.
+    window.ApexWorkspaceOverlays.bind(overlay, input, {matchWidth:true, maxHeight:320});
     overlay.hidden = false;
-    positionItemOverlay();
   };
   const clearItemSelection = (row, source) => {
     if (row.dataset.existing === '1' && row.dataset.editing !== '1') return;
@@ -139,27 +183,43 @@
     if (meta) meta.textContent = 'Select one Item Master product.';
   };
   const selectItem = (row, item) => {
+    const focus = overlayAnchor;
     row._selectedItem = item;
     row.dataset.itemId = String(item.id);
     row.querySelector('[data-line-nupco]').value = item.nupco_code || '';
     row.querySelector('[data-line-product]').value = item.item_name || '';
     row.querySelector('[data-line-item-meta]').textContent = [item.item_code, item.item_type].filter(Boolean).join(' · ') || 'Item Master linked';
     closeItemOverlay();
+    focus?.focus({preventScroll:true});
     markDirty();
     showError('');
   };
   const runItemSearch = async (row, mode) => {
     if (row.dataset.existing === '1' && row.dataset.editing !== '1') return;
     const input = row.querySelector(mode === 'nupco' ? '[data-line-nupco]' : '[data-line-product]');
+    if (!input || input.readOnly || !row.isConnected) return;
     const q = (input?.value || '').trim();
-    if (!q) return showError(`Line ${row.dataset.lineNumber}: enter ${mode === 'nupco' ? 'NUPCO Code' : 'Product Name'} and press Enter or Search.`);
+    closeItemOverlay();
+    if (!q) return renderItemOverlay(row, input, [], {message:'Type an Item Code, NUPCO Code or Product Name.'});
+    const run = itemSearchSerial;
+    itemSearchController = new AbortController();
+    renderItemOverlay(row, input, [], {message:'Searching active items…', loading:true});
     try {
       const url = new URL(cfg.itemLookupUrl, location.origin);
       url.searchParams.set('q', q);
-      url.searchParams.set('mode', mode);
-      const data = await api(url);
-      renderItemOverlay(row, input, data.results || []);
-    } catch (error) { renderItemOverlay(row, input, [], error.message); }
+      // The existing name mode searches all three canonical identification fields.
+      url.searchParams.set('mode', 'name');
+      const data = await api(url, {signal:itemSearchController.signal});
+      if (run !== itemSearchSerial || overlayAnchor !== input || !row.isConnected ||
+          q !== input.value.trim() || input.readOnly) return;
+      if (!Array.isArray(data.results)) throw new Error('The server returned an invalid item search response. Please try again.');
+      renderItemOverlay(row, input, data.results);
+    } catch (error) {
+      if (run === itemSearchSerial && error.name !== 'AbortError' && overlayAnchor === input &&
+          row.isConnected && q === input.value.trim() && !input.readOnly) renderItemOverlay(row, input, [], {message:error.message});
+    } finally {
+      if (run === itemSearchSerial) itemSearchController = null;
+    }
   };
 
   const updatePrice = (row) => {
@@ -174,9 +234,45 @@
     ['nupco','name'].forEach((mode) => {
       const input = row.querySelector(mode === 'nupco' ? '[data-line-nupco]' : '[data-line-product]');
       if (!input) return;
-      input.addEventListener('input', () => { clearItemSelection(row, mode); if (overlayRow === row) closeItemOverlay(); markDirty(); });
-      input.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); runItemSearch(row, mode); } });
-      row.querySelector(`[data-item-search-button="${mode}"]`)?.addEventListener('click', () => runItemSearch(row, mode));
+      const searchButton = row.querySelector(`[data-item-search-button="${mode}"]`);
+      input.id = `opsEntryItem-${row.dataset.opsMultiLine}-${mode}`;
+      input.placeholder = 'Code / NUPCO / Name';
+      input.title = 'Search active items by Item Code, NUPCO Code or Product Name';
+      input.setAttribute('aria-label', `${mode === 'nupco' ? 'NUPCO Code' : 'Product Name'} — search Item Code, NUPCO Code or Name`);
+      input.setAttribute('role', 'combobox'); input.setAttribute('aria-autocomplete', 'list');
+      input.setAttribute('aria-controls', 'opsEntryItemResults'); input.setAttribute('aria-expanded', 'false');
+      const queueSearch = () => { clearTimeout(itemSearchTimer); itemSearchTimer = setTimeout(() => runItemSearch(row, mode), 300); };
+      input.addEventListener('input', event => {
+        clearItemSelection(row, mode); closeItemOverlay(); markDirty();
+        if (!event.isComposing && input.value.trim()) queueSearch();
+      });
+      input.addEventListener('focus', () => {
+        if (overlayAnchor && overlayAnchor !== input) closeItemOverlay();
+        if (!input.readOnly && !row._selectedItem) {
+          if (input.value.trim()) queueSearch();
+          else renderItemOverlay(row, input, [], {message:'Type an Item Code, NUPCO Code or Product Name.'});
+        }
+      });
+      input.addEventListener('click', () => {
+        if (!input.readOnly && !row._selectedItem && (!itemOverlay || itemOverlay.hidden)) queueSearch();
+      });
+      input.addEventListener('keydown', event => {
+        if (event.isComposing || input.readOnly) return;
+        const visible = overlayAnchor === input && itemOverlay && !itemOverlay.hidden;
+        const options = visible ? [...itemOverlay.querySelectorAll('.ops-entry-overlay-option')] : [];
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          if (options.length) setActiveItem(event.key === 'ArrowDown' ? activeItemIndex + 1 : activeItemIndex < 0 ? options.length - 1 : activeItemIndex - 1);
+          else runItemSearch(row, mode);
+        } else if (event.key === 'Enter') {
+          event.preventDefault();
+          if (options.length) options[Math.max(0, activeItemIndex)].click(); else runItemSearch(row, mode);
+        } else if (event.key === 'Escape') {
+          event.preventDefault(); event.stopPropagation(); closeItemOverlay();
+        } else if (event.key === 'Tab') closeItemOverlay();
+      });
+      input.addEventListener('blur', event => { if (event.relatedTarget !== searchButton) closeItemOverlay(); });
+      searchButton?.addEventListener('click', () => { input.focus({preventScroll:true}); runItemSearch(row, mode); });
     });
     row.querySelectorAll('input,textarea,select').forEach((input) => {
       if (!input.matches('[data-line-nupco],[data-line-product]')) input.addEventListener('input', markDirty);
@@ -186,9 +282,9 @@
   };
 
   const priceCells = (id, existing, data = {}) => salesRestricted ? '' : `
-      <td><input type="number" data-line-price step="0.001" inputmode="decimal" placeholder="0.000" value="${esc(data.price_wo_vat || '')}" ${existing ? 'readonly' : ''}></td>
-      <td><div class="ops-entry-vat-stack"><label><input type="radio" name="ops-multi-vat-${id}" value="15" data-line-vat ${Number(data.vat_rate ?? 15) === 15 ? 'checked' : ''} ${existing ? 'disabled' : ''}> 15%</label><label><input type="radio" name="ops-multi-vat-${id}" value="0" data-line-vat ${Number(data.vat_rate) === 0 ? 'checked' : ''} ${existing ? 'disabled' : ''}> 0%</label></div></td>`;
-  const priceWithVatCell = (existing, data = {}) => salesRestricted ? '' : `<td><input type="text" data-line-price-vat readonly class="readonly-faded" value="${esc(data.price_w_vat || '')}" placeholder="Calculated"></td>`;
+      <td><input type="number" data-line-price step="0.001" inputmode="decimal" placeholder="0.000" value="${esc(data.price_wo_vat ?? '')}" ${existing ? 'readonly' : ''}></td>
+      <td><div class="ops-entry-vat-stack"><label><input type="radio" name="ops-multi-vat-${id}" value="15" data-line-vat ${(data.vat_rate == null ? !existing : Number(data.vat_rate) === 15) ? 'checked' : ''} ${existing ? 'disabled' : ''}> 15%</label><label><input type="radio" name="ops-multi-vat-${id}" value="0" data-line-vat ${data.vat_rate != null && Number(data.vat_rate) === 0 ? 'checked' : ''} ${existing ? 'disabled' : ''}> 0%</label></div></td>`;
+  const priceWithVatCell = (existing, data = {}) => salesRestricted ? '' : `<td><input type="text" data-line-price-vat readonly class="readonly-faded" value="${esc(data.price_w_vat ?? '')}" placeholder="Calculated"></td>`;
 
   const specialCells = (existing, data={}) => salesRestricted ? '' : `
       <td><select data-line-type ${existing ? 'disabled' : ''}><option value="NORMAL" ${data.line_type !== 'PENALTY' ? 'selected' : ''}>NORMAL</option><option value="PENALTY" ${data.line_type === 'PENALTY' ? 'selected' : ''}>PENALTY · zero quantity / VAT</option></select>
@@ -265,8 +361,9 @@
   };
 
   const setExistingEditable = (row, enabled) => {
+    if (!enabled && overlayRow === row) closeItemOverlay();
     row.dataset.editing = enabled ? '1' : '0';
-    row.querySelectorAll('[data-line-nupco],[data-line-product],[data-line-schedule],[data-line-quantity],[data-line-price]').forEach((el) => { el.readOnly = !enabled; });
+    row.querySelectorAll('[data-line-nupco],[data-line-product],[data-line-schedule],[data-line-quantity],[data-line-price],[data-line-hospital],[data-line-delivery-location]').forEach((el) => { el.readOnly = !enabled; });
     row.querySelectorAll('[data-item-search-button]').forEach((el) => { el.disabled = !enabled; });
     row.querySelectorAll('[data-line-vat]').forEach((el) => { el.disabled = !enabled; });
     row.querySelectorAll('[data-line-penalty-value],[data-line-penalty-description],[data-line-opening-reason]').forEach(el=>el.readOnly=!enabled);
@@ -292,10 +389,12 @@
     const product=row.querySelector('[data-line-product]'); if(product)product.value=data.product_name||'';
     const meta=row.querySelector('[data-line-item-meta]'); if(meta)meta.textContent=[data.item_code,data.item_type].filter(Boolean).join(' · ')||'Item Master linked';
     const schedule=row.querySelector('[data-line-schedule]'); if(schedule)schedule.value=data.schedule_date||'';
+    const deliveryType=row.querySelector('[data-line-hospital]'); if(deliveryType)deliveryType.value=data.hospital||'';
+    const deliveryLocation=row.querySelector('[data-line-delivery-location]'); if(deliveryLocation)deliveryLocation.value=data.delivery_location||'';
     const qty=row.querySelector('[data-line-quantity]'); if(qty)qty.value=String(data.quantity ?? '');
     if(!salesRestricted){
-      const price=row.querySelector('[data-line-price]'); if(price)price.value=data.price_wo_vat||'';
-      row.querySelectorAll('[data-line-vat]').forEach((radio)=>{radio.checked=Number(radio.value)===Number(data.vat_rate ?? 15);});
+      const price=row.querySelector('[data-line-price]'); if(price)price.value=data.price_wo_vat??'';
+      row.querySelectorAll('[data-line-vat]').forEach((radio)=>{radio.checked=data.vat_rate!=null&&String(radio.value)===String(data.vat_rate);});
       const pwv=row.querySelector('[data-line-price-vat]'); if(pwv)pwv.value=data.price_w_vat||decimalWithVat(data.price_wo_vat,data.vat_rate);
     }
   };
@@ -313,7 +412,7 @@
     tr.innerHTML = `
       <td class="ops-entry-line-cell"><strong class="mono" data-line-number>${esc(data.line_number)}</strong><span class="ops-entry-row-badge">Existing</span><button class="btn btn-ghost btn-small" type="button" data-line-enable-edit>Edit</button><label class="ops-entry-edit-reason" data-line-edit-reason-wrap hidden><span>Edit Reason *</span><textarea rows="2" maxlength="1000" data-line-edit-reason></textarea></label></td>
       <td class="remote-field"><div class="ops-entry-item-search"><input type="search" data-line-nupco autocomplete="off" readonly><button class="btn btn-ghost btn-small" type="button" data-item-search-button="nupco" disabled>Search</button></div></td>
-      <td class="remote-field"><div class="ops-entry-item-search"><input type="search" data-line-product autocomplete="off" readonly><button class="btn btn-ghost btn-small" type="button" data-item-search-button="name" disabled>Search</button></div><small class="ops-entry-cell-meta" data-line-item-meta></small><small class="ops-entry-cell-meta">Committed: Hold ${Number(data.on_hold||0).toLocaleString()} · Booked ${Number(data.booked||0).toLocaleString()} · Delivered ${Number(data.delivered||0).toLocaleString()}</small></td>
+      <td class="remote-field"><div class="ops-entry-item-search"><input type="search" data-line-product autocomplete="off" readonly><button class="btn btn-ghost btn-small" type="button" data-item-search-button="name" disabled>Search</button></div><small class="ops-entry-cell-meta" data-line-item-meta></small><label class="ops-entry-cell-meta">Delivery Type<input type="text" data-line-hospital maxlength="300" readonly></label><label class="ops-entry-cell-meta">Delivery Location<input type="text" data-line-delivery-location maxlength="300" readonly></label><small class="ops-entry-cell-meta">Committed: Hold ${Number(data.on_hold||0).toLocaleString()} · Booked ${Number(data.booked||0).toLocaleString()} · Delivered ${Number(data.delivered||0).toLocaleString()}</small></td>
       <td><input type="date" data-line-schedule readonly></td>${priceCells(id, true, data)}
       <td><input type="number" data-line-quantity min="0" step="1" inputmode="numeric" readonly></td>${specialCells(true,data)}${priceWithVatCell(true, data)}`;
     lineBody.append(tr);
@@ -327,7 +426,7 @@
 
   const fillCommon = (common = {}) => {
     const mapping = {
-      opsMultiPoDate:'po_date', opsMultiArea:'area', opsMultiPOType:'po_type_id', opsMultiHospital:'hospital', opsMultiHospitalInternalPo:'hospital_internal_po', opsMultiTender:'tender',
+      opsMultiPoDate:'po_date', opsMultiArea:'area', opsMultiPOType:'po_type_id', opsMultiHospital:'hospital', opsMultiDeliveryLocation:'delivery_location', opsMultiHospitalInternalPo:'hospital_internal_po', opsMultiTender:'tender',
       opsMultiMohCode:'moh_code', opsMultiHospitalCode:'hospital_code', opsMultiRemarks:'remarks', opsMultiSupervisorUser:'supervisor_user_id', opsMultiSalesmanUser:'salesman_user_id',
     };
     [['opsMultiSupervisorUser','supervisor_user_id','supervisor'],['opsMultiSalesmanUser','salesman_user_id','med_rep']].forEach(([id,key,label])=>{
@@ -412,6 +511,18 @@
     return data;
   };
 
+  const collectExistingPricing = (price, vat, quantityText, original, lineNumber) => {
+    const oldPrice=String(original.price_wo_vat??'');
+    const oldVat=original.vat_rate==null?'':String(original.vat_rate);
+    const changes={};
+    if(price===oldPrice&&vat===oldVat)return changes;
+    if((!price&&Number(quantityText)>0)||(price&&!/^-?\d+(?:\.\d{1,3})?$/.test(price)))throw new Error(`Line ${lineNumber}: Price W/O VAT is invalid.`);
+    if(!['0','15'].includes(vat))throw new Error(`Line ${lineNumber}: select VAT 15% or 0% before changing pricing.`);
+    if(price!==oldPrice)changes.price_wo_vat=price||null;
+    if(vat!==oldVat)changes.vat_rate=Number(vat);
+    return changes;
+  };
+
   const collectExistingEdit = (row) => {
     if (row.dataset.editing !== '1') return null;
     if(salesRestricted && !cfg.canEditExisting) throw new Error('You may request new lines but cannot edit stored Sales Orders.');
@@ -422,16 +533,21 @@
     if (itemId !== String(original.item_id || '')) changes.item_id = itemId;
     const schedule = row.querySelector('[data-line-schedule]').value;
     if (schedule !== String(original.schedule_date || '')) changes.schedule_date = schedule || null;
+    for (const [key, selector] of [['hospital','[data-line-hospital]'],['delivery_location','[data-line-delivery-location]']]) {
+      const raw = row.querySelector(selector).value;
+      if (raw === String(original[key] ?? '')) continue;
+      const value = raw.trim();
+      if (value.length > 300) throw new Error(`Line ${row.dataset.lineNumber}: Delivery fields must be at most 300 characters.`);
+      if (value !== String(original[key] || '')) changes[key] = value || null;
+    }
     const quantityText = row.querySelector('[data-line-quantity]').value.trim();
     if (!/^\d+$/.test(quantityText) || Number(quantityText) < 0) throw new Error(`Line ${row.dataset.lineNumber}: Quantity must be a whole number of zero or greater.`);
     if (BigInt(quantityText) > 9223372036854775807n) throw new Error('Quantity exceeds the supported whole-number range.');
     if (BigInt(quantityText) !== BigInt(original.quantity || 0)) changes.quantity = quantityText;
     if (!salesRestricted) {
       const price = row.querySelector('[data-line-price]').value.trim();
-      if ((!price && Number(quantityText) > 0) || (price && !/^-?\d+(?:\.\d{1,3})?$/.test(price))) throw new Error(`Line ${row.dataset.lineNumber}: Price W/O VAT is invalid.`);
-      if (String(price) !== String(original.price_wo_vat || '')) changes.price_wo_vat = price || null;
-      const vat = Number(row.querySelector('[data-line-vat]:checked')?.value || 15);
-      if (vat !== Number(original.vat_rate ?? 15)) changes.vat_rate = vat;
+      const vat = row.querySelector('[data-line-vat]:checked')?.value || '';
+      Object.assign(changes,collectExistingPricing(price,vat,quantityText,original,row.dataset.lineNumber));
     }
     collectSpecial(row,changes,original);
     if (!Object.keys(changes).length) return null;
@@ -490,7 +606,7 @@
     if (!existingPo && !new_lines.length) return showError('Add at least one Product line before saving.');
     const payload = {
       po_number:poInput.value.trim(), po_date:field('opsMultiPoDate')||null, area:field('opsMultiArea')||null, po_type_id:field('opsMultiPOType')||null,
-      hospital:field('opsMultiHospital')||null, hospital_internal_po:field('opsMultiHospitalInternalPo')||null,
+      hospital:field('opsMultiHospital')||null, delivery_location:field('opsMultiDeliveryLocation')||null, hospital_internal_po:field('opsMultiHospitalInternalPo')||null,
       tender:field('opsMultiTender')||null, moh_code:field('opsMultiMohCode')||null, hospital_code:field('opsMultiHospitalCode')||null,
       supervisor_user_id:field('opsMultiSupervisorUser')||null, salesman_user_id:field('opsMultiSalesmanUser')||null,
       remarks:document.getElementById('opsMultiRemarks')?.value?.trim()||null,
@@ -510,7 +626,6 @@
   // Internal ERP navigation uses the professional confirmation modal; no native beforeunload warning.
   document.addEventListener('mousedown',(event)=>{if(itemOverlay&&!itemOverlay.hidden&&!itemOverlay.contains(event.target)&&!overlayAnchor?.contains(event.target))closeItemOverlay();});
   document.addEventListener('keydown',(event)=>{if(event.key==='Escape')closeItemOverlay();});
-  window.addEventListener('resize',positionItemOverlay); window.addEventListener('scroll',positionItemOverlay,true);
 
   if (salesRestricted) saveButtons.forEach(button=>button.textContent='Submit for Approval');
   poAccepted=false; existingPo=false; setStep(1,{focus:false}); syncEmpty();

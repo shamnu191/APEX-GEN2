@@ -53,10 +53,20 @@ def available_by_item_statement(item_ids=None, *, item_id_query=None):
 
 
 def attach_stock_availability(lines):
+    from sqlalchemy import inspect
+    from sqlalchemy.orm.attributes import set_committed_value
     rows = list(lines)
     ids = {row.item_id for row in rows if row.item_id is not None}
     quantities = {int(r.item_id): int(r.available_qty) for r in db.session.execute(available_by_item_statement(ids))} if ids else {}
     for row in rows:
-        row.stock_availability_qty = quantities.get(row.item_id, 0)
+        quantity = quantities.get(row.item_id, 0)
+        state = inspect(row, raiseerr=False)
+        if state is not None and "stock_availability_qty" in state.mapper.attrs:
+            # This is a read-only query expression, not a business write.
+            # Ordinary assignment marks the line dirty; the next autoflush
+            # then expires the other hydrated Invoice/Booking/Hold totals.
+            set_committed_value(row, "stock_availability_qty", quantity)
+        else:
+            row.stock_availability_qty = quantity
         row.stock_coverage = stock_coverage(row.stock_availability_qty, getattr(row, 'quantity', None))
     return rows

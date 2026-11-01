@@ -73,7 +73,21 @@
 
   // Details / Edit Line.
   const detailModal=document.getElementById('opsDetailModal'),detailForm=document.getElementById('opsDetailForm'),detailLoading=document.getElementById('opsDetailLoading'),detailError=document.getElementById('opsDetailError');let currentUrl='',currentLine=null,editing=false;
-  const editableKeys=new Set(['po_number','line_number','item_id','area','po_type_id','hospital','schedule_date','price_wo_vat','vat_rate','quantity','moh_code','hospital_code','hospital_internal_po','tender','remarks','supervisor_user_id','salesman_user_id','adjustment_value','adjustment_description','imported_remaining_qty','opening_reason']);
+  const editableKeys=new Set(['po_number','line_number','item_id','area','po_type_id','hospital','delivery_location','schedule_date','price_wo_vat','vat_rate','quantity','moh_code','hospital_code','hospital_internal_po','tender','remarks','supervisor_user_id','salesman_user_id','adjustment_value','adjustment_description','imported_remaining_qty','opening_reason']);
+  // Send only explicit corrections. An untouched historical unknown price or
+  // VAT must not become a new pricing request during a destination edit.
+  const detailChanges=(submitted,current)=>{
+    const changes={};
+    Object.entries(submitted).forEach(([key,value])=>{
+      if(editableKeys.has(key)&&String(value??'')!==String(current?.[key]??''))changes[key]=value;
+    });
+    if('supervisor_user_id' in changes||'salesman_user_id' in changes){
+      changes.supervisor_user_id=submitted.supervisor_user_id??'';
+      changes.salesman_user_id=submitted.salesman_user_id??'';
+    }
+    changes.updated_at=current?.updated_at||'';
+    return changes;
+  };
   const detailItemId=document.getElementById('opsDetailItemId'),detailNupco=document.getElementById('opsDetailNupcoSearch'),detailProduct=document.getElementById('opsDetailProductSearch'),detailItemCode=document.getElementById('opsDetailItemCode'),detailItemType=document.getElementById('opsDetailItemType');
   let setDetailNupcoText=()=>{},setDetailProductText=()=>{},detailItemSelectionDirty=false;
   const selectDetailItem=(item)=>{if(!item){detailItemSelectionDirty=true;if(detailItemId)detailItemId.value='';return;}detailItemSelectionDirty=false;if(detailItemId)detailItemId.value=item.id;if(detailItemCode)detailItemCode.value=item.item_code;if(detailItemType)detailItemType.value=item.item_type;setDetailNupcoText(item.nupco_code);setDetailProductText(item.item_name);};
@@ -96,7 +110,7 @@
   const detailSupervisor=detailForm?.querySelector('[data-ops-detail-field="supervisor_user_id"]'),detailSalesman=detailForm?.querySelector('[data-ops-detail-field="salesman_user_id"]');
   detailSalesman?.addEventListener('change',()=>{const sid=detailSalesman.selectedOptions?.[0]?.dataset?.supervisorId||'';if(sid&&detailSupervisor)detailSupervisor.value=sid;});
   detailSupervisor?.addEventListener('change',()=>{const opt=detailSalesman?.selectedOptions?.[0];if(opt?.value&&opt.dataset.supervisorId&&opt.dataset.supervisorId!==detailSupervisor.value)detailSalesman.value='';});
-  document.getElementById('opsSaveEdit')?.addEventListener('click',async()=>{const button=document.getElementById('opsSaveEdit');detailError.hidden=true;const reason=document.getElementById('opsEditReason')?.value.trim()||'';if(!reason){showError(detailError,'Reason is required before saving a correction.');return;}if(detailItemSelectionDirty&&!detailItemId?.value){showError(detailError,'Select the Product from Item Master before saving.');return;}const payload=collect(detailForm,'data-ops-detail-field');Object.keys(payload).filter(k=>!editableKeys.has(k)).forEach(k=>delete payload[k]);
+  document.getElementById('opsSaveEdit')?.addEventListener('click',async()=>{const button=document.getElementById('opsSaveEdit');detailError.hidden=true;const reason=document.getElementById('opsEditReason')?.value.trim()||'';if(!reason){showError(detailError,'Reason is required before saving a correction.');return;}if(detailItemSelectionDirty&&!detailItemId?.value){showError(detailError,'Select the Product from Item Master before saving.');return;}const payload=detailChanges(collect(detailForm,'data-ops-detail-field'),currentLine);
     if(currentLine?.line_type!=='PENALTY'){delete payload.adjustment_value;delete payload.adjustment_description;}
     const snapshot=payload.imported_remaining_qty;
     if(snapshot===''||snapshot==null||String(snapshot)===String(currentLine?.imported_remaining_qty??'')){delete payload.imported_remaining_qty;delete payload.opening_reason;}

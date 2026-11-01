@@ -29,7 +29,7 @@ from app.modules.procurement import confirmation_models  # normalized confirmati
 from app.modules.delivery_requests import suggestion_models
 from app.modules.email_connections import erp_models  # noqa: F401 - centralized mail metadata
 from app.modules.email_connections.models import PasswordResetRequest, UserEmailConnection  # noqa: F401 - registers metadata
-from app.modules.tasks.models import Task, TaskMessage  # noqa: F401 - registers metadata
+from app.modules.tasks.models import Task, TaskAssignment, TaskMessage  # noqa: F401 - registers metadata
 from app.modules.tasks.presentation import task_status_class, task_status_from_event_key, task_status_label
 from app.modules.notifications.models import Notification, NotificationEmailDelivery, UserNotificationPreference  # noqa: F401 - registers metadata
 from app.modules.locations.models import Location  # noqa: F401 - registers metadata
@@ -69,8 +69,10 @@ from app.modules.home.models import UserDashboardLayout, UserDashboardWidget  # 
 def create_app(config_class=Config):
     app = Flask(__name__)
     app.config.from_object(config_class)
-
-    # The public client uses HTTPS at the App Platform proxy, not inside Gunicorn.
+    # A configured TestConfig must never silently connect to the production engine.
+    if app.config.get("TESTING") and not app.config.get("SQLALCHEMY_DATABASE_URI"):
+        raise RuntimeError("TEST_DATABASE_URL is required when running the test configuration.")
+    # DigitalOcean terminates TLS at its trusted application proxy.
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_port=1)
 
     db.init_app(app)

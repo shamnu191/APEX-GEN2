@@ -14,6 +14,8 @@
     {% if delivery_request.offer and delivery_request.offer.expires_at %}<div class="response-due"><span>Response Due</span><strong>{{ delivery_request.offer.expires_at|business_datetime }}</strong></div>{% endif %}
     {% if delivery_request.booking_header %}<div><span>Linked Booking</span><strong class="mono">{{ delivery_request.booking_header.booking_ref }}</strong></div>{% endif %}
   </div>
+  {% include 'delivery_requests/_celiac_summary.html' %}
+  {% if delivery_request.request_type == 'CELIAC' and not delivery_request.lines %}<p class="controlled-request-note">Warehouse will select the eligible Celiac PO and its actual item quantities for this request.</p>{% endif %}
   {% if not delivery_request.is_private and delivery_request.offer %}
   <div class="request-pdf-action"><div><strong>Delivery Request Summary PDF</strong><small>{% if delivery_request.offer.has_replacement %}Replacement Summary + Customer PO Summary; continuation pages where needed.{% else %}Customer PO Summary; continuation pages where needed.{% endif %}</small></div><a class="btn btn-secondary" href="{{ url_for('delivery_requests.operations_request_po_summary_pdf', request_id=delivery_request.request.id) }}">Download PO Summary PDF</a></div>
   {% endif %}

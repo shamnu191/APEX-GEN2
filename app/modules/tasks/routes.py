@@ -12,7 +12,11 @@ from app.core.models import SalesProfile, User
 from app.core.pagination import paginate
 from app.core.workflow_actionability import ACTION_REQUIRED, action_first_order, action_required_predicate
 from app.extensions import db
-from app.modules.tasks.models import Task, TaskMessage, TASK_ACTION_REQUIRED_STATUSES, TASK_PRIORITIES, TASK_STATUSES
+from app.modules.tasks.models import Task, TaskAssignment, TaskMessage, TASK_ACTION_REQUIRED_STATUSES, TASK_PRIORITIES, TASK_STATUSES
+from app.modules.tasks.assignments import (
+    MAX_TASK_ASSIGNEES, assigned_task_predicate, normalize_assignee_ids,
+    task_assignees_by_task, user_labels,
+)
 from app.modules.tasks.services import (
     TaskValidationError, add_task_message, can_access_task, can_reassign_task, can_team_view,
     change_task_status, create_task, reassign_task,
@@ -33,6 +37,7 @@ def _locked_task(task_id: int) -> Task | None:
         select(Task)
         .where(Task.id == int(task_id))
         .options(lazyload(Task.created_by), lazyload(Task.assigned_to))
+        .execution_options(populate_existing=True)
         .with_for_update(of=Task)
     )
     return db.session.execute(stmt).scalar_one_or_none()
@@ -47,7 +52,7 @@ def _log_task_action_exception(action: str, task_id: int) -> None:
 
 
 def _task_stmt_for_user(tab: str):
-    stmt = select(Task).options(joinedload(Task.created_by), joinedload(Task.assigned_to))
+    stmt = select(Task).options(joinedload(Task.created_by), lazyload(Task.assigned_to))
     uid = int(current_user.id)
     if tab == "team":
         if not can_team_view(current_user):
@@ -56,7 +61,7 @@ def _task_stmt_for_user(tab: str):
         stmt = stmt.where(Task.created_by_user_id == uid)
     else:
         tab = "mine"
-        stmt = stmt.where(Task.assigned_to_user_id == uid)
+        stmt = stmt.where(assigned_task_predicate(uid))
     return stmt, tab
 
 
@@ -86,9 +91,11 @@ def list_tasks():
     if assigned_to:
         assignee_user = aliased(User)
         pattern = f"%{assigned_to}%"
-        stmt = stmt.join(assignee_user, assignee_user.id == Task.assigned_to_user_id).where(
-            or_(assignee_user.username.ilike(pattern), assignee_user.email.ilike(pattern))
-        )
+        stmt = stmt.where(select(TaskAssignment.id)
+            .join(assignee_user, assignee_user.id == TaskAssignment.user_id)
+            .where(TaskAssignment.task_id == Task.id, TaskAssignment.removed_at.is_(None),
+                or_(assignee_user.username.ilike(pattern), assignee_user.email.ilike(pattern)))
+            .exists())
     if assigned_by:
         creator_user = aliased(User)
         pattern = f"%{assigned_by}%"
@@ -101,18 +108,21 @@ def list_tasks():
         "tasks/list.html", task_page=page_obj, tab=tab, q=q, status=status, priority=priority,
         assigned_to=assigned_to, assigned_by=assigned_by, status_options=TASK_STATUSES,
         priority_options=TASK_PRIORITIES, can_team=can_team_view(current_user),
+        task_assignees_by_task=task_assignees_by_task(task.id for task in page_obj.items),
     )
 
 
 @bp.route("/new", methods=["GET", "POST"])
 @login_required
 def new_task():
+    token = str(request.form.get("creation_token") or "") if request.method == "POST" else secrets.token_urlsafe(24)
+    selected_ids = request.form.getlist("assigned_to_user_ids") if "assigned_to_user_ids" in request.form else None
     if request.method == "POST":
-        token = str(request.form.get("creation_token") or "")
         try:
             task = create_task(
                 actor=current_user, title=request.form.get("title"), description=request.form.get("description"),
-                assigned_to_user_id=request.form.get("assigned_to_user_id"), priority=request.form.get("priority"),
+                assigned_to_user_id=request.form.get("assigned_to_user_id"), assigned_to_user_ids=selected_ids,
+                priority=request.form.get("priority"),
                 due_date=request.form.get("due_date"), creation_token=token,
             )
             db.session.commit()
@@ -129,9 +139,18 @@ def new_task():
                 return redirect(url_for("tasks.task_details", task_id=existing.id))
             flash("Unable to create the Task because the request conflicted with another update.", "error")
         except Exception:
+            _log_task_action_exception("creation", 0)
             db.session.rollback()
             flash("Unable to create the Task. Nothing was saved.", "error")
-    return render_template("tasks/new.html", priority_options=TASK_PRIORITIES, creation_token=secrets.token_urlsafe(24))
+    try:
+        ids = normalize_assignee_ids(selected_ids if selected_ids is not None else request.form.get("assigned_to_user_id"))
+    except TaskValidationError:
+        ids = []
+    return render_template("tasks/new.html", priority_options=TASK_PRIORITIES,
+        creation_token=token if token and len(token) <= 64 else secrets.token_urlsafe(24),
+        selected_assignees=user_labels(ids, active_only=True),
+        form_values={key: request.form.get(key, "") for key in ("title", "description", "priority", "due_date")},
+        max_assignees=MAX_TASK_ASSIGNEES)
 
 
 @bp.get("/users/lookup")
@@ -151,7 +170,7 @@ def user_lookup():
         .order_by(User.username.asc(), User.id.asc()).limit(20)
     )
     return jsonify(ok=True, results=[{
-        "id": int(row.id), "username": row.username, "email": row.email,
+        "id": str(row.id), "username": row.username, "email": row.email,
         "display_name": row.display_name or row.username,
     } for row in db.session.execute(stmt)])
 
@@ -160,7 +179,7 @@ def user_lookup():
 @login_required
 def task_details(task_id: int):
     task = db.session.execute(
-        select(Task).where(Task.id == int(task_id)).options(joinedload(Task.created_by), joinedload(Task.assigned_to))
+        select(Task).where(Task.id == int(task_id)).options(joinedload(Task.created_by), lazyload(Task.assigned_to))
     ).scalar_one_or_none()
     if task is None:
         abort(404)
@@ -172,6 +191,8 @@ def task_details(task_id: int):
     return render_template(
         "tasks/details.html", task=task, messages=messages, status_options=TASK_STATUSES,
         reply_token=secrets.token_urlsafe(24), can_reassign=can_reassign_task(current_user, task),
+        task_assignees=task_assignees_by_task([task.id])[task.id],
+        assignment_version=str(task.assignment_version), max_assignees=MAX_TASK_ASSIGNEES,
     )
 
 
@@ -225,8 +246,13 @@ def reassign(task_id: int):
     if task is None:
         abort(404)
     try:
-        reassign_task(task=task, actor=current_user, new_user_id=request.form.get("assigned_to_user_id"), reason=request.form.get("reason"))
-        db.session.commit(); flash("Task reassigned successfully.", "success")
+        plural = "assigned_to_user_ids" in request.form or "assignment_mode" in request.form
+        reassign_task(task=task, actor=current_user,
+            new_user_id=request.form.get("assigned_to_user_id"),
+            new_user_ids=request.form.getlist("assigned_to_user_ids") if plural else None,
+            assignment_mode=request.form.get("assignment_mode"),
+            assignment_version=request.form.get("assignment_version"), reason=request.form.get("reason"))
+        db.session.commit(); flash("Task assignments saved successfully.", "success")
     except TaskValidationError as exc:
         db.session.rollback(); flash(str(exc), "error")
     except Exception:

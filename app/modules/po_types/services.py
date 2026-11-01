@@ -40,7 +40,7 @@ def resolve_upload_types(rows, *, lock=False):
     for start in range(0, len(ordered_names), 500):
         stmt = select(POType).where(func.lower(POType.name).in_(ordered_names[start:start + 500])).order_by(POType.id)
         if lock:
-            stmt = stmt.with_for_update(read=True)
+            stmt = stmt.with_for_update(read=True).execution_options(populate_existing=True)
         for row in db.session.execute(stmt).scalars():
             key = row.name.lower()
             if key in found:

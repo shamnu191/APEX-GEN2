@@ -4,7 +4,7 @@ from io import StringIO
 from zipfile import BadZipFile
 from xml.etree.ElementTree import ParseError
 from openpyxl.utils.exceptions import InvalidFileException
-from flask import Blueprint, abort, jsonify, render_template, request, Response, stream_with_context
+from flask import Blueprint, abort, jsonify, render_template, render_template_string, request, Response, stream_with_context, send_file
 from flask_login import current_user, login_required
 from sqlalchemy import select, func, or_, delete, update
 from sqlalchemy.exc import IntegrityError, DBAPIError
@@ -16,7 +16,9 @@ from app.modules.operations.sales_scope import scope_for_user
 from app.modules.operations.models import OperationsOrder, OperationsOrderLine
 from app.modules.invoices.models import Invoice, InvoiceLine, INVOICE_STATUS_ACTIVE
 from .models import (OpeningImportBatch as Batch, OpeningImportRow as Stage, HistoricalOpening,
-                     OpeningInvoiceMatch, OpeningImportInvoiceSelection as Selection)
+                     OpeningInvoiceMatch, OpeningImportInvoiceSelection as Selection, SalesPOImportChange as Change)
+from app.core.pagination import paginate
+from .smart_comparison import (StaleComparison, public_status, public_changes, new_line_values)
 from .rules import OpeningValidationError, quantity, MAX_IMPORT_BYTES, EXISTING_MODES
 from .request_imports import (accept_workbook, validation_step, restart_validation,
     mutable_batch, dismiss_attempt, cleanup_temporary, authorize_token, token_for,
@@ -83,6 +85,12 @@ def request_conflict(exc):
     return jsonify(ok=False, code='IN_FLIGHT', error=str(exc)), 409
 
 
+@bp.errorhandler(StaleComparison)
+def stale_comparison(exc):
+    db.session.rollback()
+    return jsonify(ok=False, code='STALE_COMPARISON', error=str(exc)), 409
+
+
 @bp.errorhandler(IntegrityError)
 def integrity_error(exc):
     db.session.rollback()
@@ -96,7 +104,7 @@ def database_error(exc):
     if state in {'55P03', '40P01', '40001', '57014', '23514', '23505', '23503'}:
         return jsonify(ok=False, code='DATABASE_CONFLICT', error='The database rejected or timed out this transaction. No partial business import was committed. Revalidate the current workbook.'), 409
     if state in {'42P01', '42703'}:
-        return jsonify(ok=False, code='SCHEMA_MISSING', error='The deployed schema is missing a required import migration. Verify the complete migration chain through 20261029_0102_request; do not reset or stamp the database.'), 503
+        return jsonify(ok=False, code='SCHEMA_MISSING', error='The database is missing a required import migration. Verify the complete migration chain through 20261030_0114_smart_import; do not reset or stamp the database.'), 503
     # A lost COMMIT response cannot prove rollback. The receipt/state and business
     # records share one transaction; status checks resolve that same attempt.
     return jsonify(ok=False, code='OUTCOME_UNKNOWN', error='The transaction outcome could not be confirmed. Check the current confirmation result before retrying; a lost response does not prove rollback.'), 503
@@ -143,7 +151,11 @@ def _batch_data(batch):
         total_rows=batch.total_rows, cursor=batch.validation_cursor, error_code=batch.error_code,
         error=batch.error_summary, timings=batch.timings or {}, busy=batch.state in BUSY_STATES,
         closed=batch.dismissed_at is not None,
-        expires_at=batch.expires_at.isoformat() if batch.expires_at else None)
+        expires_at=batch.expires_at.isoformat() if batch.expires_at else None,
+        comparison_version=batch.comparison_version,
+        created_at=batch.created_at.isoformat() if batch.created_at else None,
+        compared_at=batch.compared_at.isoformat() if batch.compared_at else None,
+        committed_at=batch.committed_at.isoformat() if batch.committed_at else None)
 
 
 @bp.get('/')
@@ -159,7 +171,7 @@ def preview():
         raise OpeningValidationError('Choose an .xlsx Sales Orders workbook.')
     cleanup_temporary(limit=1, row_limit=500)
     batch, token, replay = accept_workbook(upload.stream, filename=upload.filename, actor=_actor(),
-        request_key=request.headers.get('Idempotency-Key') or request.form.get('request_key'))
+        request_key=request.headers.get('Idempotency-Key') or request.form.get('request_key'), comparison_version=1)
     db.session.commit()  # temporary staging/audit only, no Sales Orders records
     return jsonify(ok=True, token=token, replay=replay, batch=_batch_data(batch)), 201
 
@@ -221,9 +233,63 @@ def job_status(batch_id):
     return jsonify(ok=True, batch=_batch_data(batch), confirmation_in_progress=in_progress)
 
 
+@bp.get('/batches/<int:batch_id>/access')
+def comparison_access(batch_id):
+    # A signed token never enters a bookmark or URL. Reopening a saved result
+    # uses the same authenticated owner and Staff/Edit gates as the upload.
+    batch = db.session.execute(select(Batch).where(Batch.id == batch_id,
+        Batch.created_by == current_user.id, Batch.comparison_version == 1)).scalar_one_or_none()
+    if batch is None:
+        abort(404)
+    return jsonify(ok=True, batch=_batch_data(batch), token=token_for(batch))
+
+
+def _comparison_pager(page_obj, *, comparison=None, history=False):
+    args = request.args.to_dict()
+    args.pop('per_page', None)
+    if comparison is not None:
+        args['comparison'] = str(comparison)
+    if history:
+        args = {'history_page': page_obj.page}
+    return render_template_string(
+        "{% from 'components/pagination.html' import render_pagination %}"
+        "{{ render_pagination(page_obj, label=label, endpoint='historical_openings.workspace', "
+        "page_param=page_param, page_window=5, query_args=args) }}",
+        page_obj=page_obj, label='comparisons' if history else 'source lines',
+        page_param='history_page' if history else 'page', args=args)
+
+
+@bp.get('/history')
+def comparison_history():
+    page, _ = _page()
+    result = paginate(select(Batch).where(Batch.created_by == current_user.id,
+        Batch.comparison_version == 1).order_by(Batch.id.desc()), page, per_page=10)
+    return jsonify(ok=True, batches=[_batch_data(b) for b in result.items], page=result.page,
+        pages=result.pages, total=result.total, pagination_html=_comparison_pager(result, history=True))
+
+
+@bp.get('/batches/<int:batch_id>/changes.xlsx')
+def comparison_excel(batch_id):
+    from .smart_report import comparison_workbook
+    from app.core.excel import ExcelExportError
+    # Refresh, checkpoint and confirm share this lock. All workbook sheets must
+    # describe one saved version even when another tab requests a comparison.
+    batch = _batch(batch_id, lock=True, outcome_only=True)
+    try:
+        output = comparison_workbook(batch)
+    except ExcelExportError:
+        db.session.rollback()
+        return jsonify(ok=False, code='REPORT_FAILED', error='The saved comparison report could not be generated within the available resources. No Sales Order changes were applied by this download.'), 422
+    return send_file(output, mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                     as_attachment=True, download_name=f'{batch.reference}_Changes.xlsx', max_age=0)
+
+
 @bp.get('/batches/<int:batch_id>')
 def batch_preview(batch_id):
-    batch = _batch(batch_id)
+    batch = _batch(batch_id, lock=True, outcome_only=True)
+    if batch.comparison_version == 1:
+        return _smart_batch_preview(batch)
+    authorize_token(batch, actor=_actor(), token=request.headers.get('X-Import-Token'))
     page, size = _page()
     filters = [Stage.batch_id == batch_id]
     status = request.args.get('status', '').strip().upper()
@@ -254,6 +320,40 @@ def batch_preview(batch_id):
                    total=count, pages=max(1,(count+size-1)//size))
 
 
+def _smart_batch_preview(batch):
+    page, _ = _page()
+    stmt = select(Stage).where(Stage.batch_id == batch.id)
+    status = request.args.get('status', '').strip().upper()
+    if status == 'CHANGED':
+        stmt = stmt.where(Stage.action == 'UPDATE_LINE', Stage.status == 'VALID')
+    elif status == 'NEW':
+        stmt = stmt.where(Stage.action == 'NEW_LINE', Stage.status == 'VALID')
+    elif status in {'UNCHANGED', 'INVALID', 'CONFLICT', 'CONFLICTS'}:
+        stmt = stmt.where(Stage.status == ('CONFLICT' if status == 'CONFLICTS' else status))
+    elif status not in {'', 'ALL'}:
+        raise OpeningValidationError('Invalid comparison status.')
+    search = request.args.get('q', '').strip()[:160]
+    if search:
+        stmt = stmt.where(or_(Stage.po_number.contains(search, autoescape=True),
+                            Stage.line_number == search, Stage.nupco_code == search))
+    result = paginate(stmt.order_by(Stage.excel_row), page, per_page=10)
+    grouped = {}
+    if result.items:
+        for change in db.session.execute(select(Change).where(Change.stage_row_id.in_([r.id for r in result.items]))
+                .order_by(Change.stage_row_id, Change.field_name)).scalars():
+            grouped.setdefault(change.stage_row_id, []).append(change)
+    public = []
+    for row in result.items:
+        public.append(dict(id=str(row.id), excel_row=row.excel_row, po_number=row.po_number,
+            line_number=row.line_number, nupco_code=row.nupco_code, item_code=(row.payload or {}).get('item_code'),
+            item_name=row.item_name, status=public_status(row), action=row.action, errors=row.errors,
+            operations_order_id=str(row.operations_order_id) if row.operations_order_id else None,
+            operations_line_id=str(row.operations_line_id) if row.operations_line_id else None,
+            changes=public_changes(grouped.get(row.id, [])) if row.action != 'NEW_LINE' else new_line_values(row)))
+    return jsonify(ok=True, batch=_batch_data(batch), rows=public, page=result.page, per_page=10,
+                   total=result.total, pages=result.pages, pagination_html=_comparison_pager(result, comparison=batch.id))
+
+
 def _invalidate_after_known_failure(batch_id, message):
     """Separate metadata transaction AFTER a known business rollback, never success."""
     try:
@@ -262,7 +362,7 @@ def _invalidate_after_known_failure(batch_id, message):
         if batch.state != 'COMMITTED' and batch.dismissed_at is None:
             batch.state = 'INVALID'
             batch.version += 1
-            batch.error_code = 'CONFIRMATION_REVALIDATION_REQUIRED'
+            batch.error_code = 'STALE_COMPARISON' if batch.comparison_version == 1 else 'CONFIRMATION_REVALIDATION_REQUIRED'
             batch.error_summary = str(message)[:1600]
             db.session.commit()
     except Exception:
@@ -274,10 +374,16 @@ def confirm(batch_id):
     owner_gate(current_user.id)
     batch = _batch(batch_id, lock=True, outcome_only=True)
     payload = request.get_json(silent=True) or {}
+    if batch.comparison_version == 1 and payload.get('confirm') is not True:
+        raise OpeningValidationError('Explicit Confirm Update is required. No Sales Order data has changed.')
     if batch.state != 'COMMITTED':
         authorize_token(batch, actor=_actor(), token=request.headers.get('X-Import-Token'))
     try:
-        result = commit_request(batch, actor=_actor(), expected_version=payload.get('version'))
+        if batch.comparison_version == 1:
+            from .smart_commit import commit_smart_comparison
+            result = commit_smart_comparison(batch, actor=_actor(), expected_version=payload.get('version'))
+        else:
+            result = commit_request(batch, actor=_actor(), expected_version=payload.get('version'))
     except (OpeningValidationError, IntegrityError) as exc:
         db.session.rollback()
         _invalidate_after_known_failure(batch_id, str(exc) if isinstance(exc, OpeningValidationError) else 'A canonical conflict rejected the import. Revalidate.')

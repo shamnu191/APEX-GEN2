@@ -1,1 +1,1 @@
-web: python deploy/run_web.py
+web: gunicorn --config gunicorn.conf.py run:app

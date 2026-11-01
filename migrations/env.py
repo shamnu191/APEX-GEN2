@@ -13,7 +13,7 @@ if config.config_file_name and Path(config.config_file_name).is_file():
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_db = current_app.extensions["migrate"].db
-config.set_main_option("sqlalchemy.url", str(target_db.engine.url).replace("%", "%%"))
+config.set_main_option("sqlalchemy.url", target_db.engine.url.render_as_string(hide_password=False).replace("%", "%%"))
 target_metadata = target_db.metadata
 
 
