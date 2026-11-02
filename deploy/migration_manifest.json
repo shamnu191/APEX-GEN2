@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "head": "20261101_0118_delivery_location",
+  "head": "20261102_0122_requester",
   "chain": [
     "20260907_0001",
     "20260907_0002",
@@ -113,10 +113,14 @@
     "20261030_0113_celiac",
     "20261030_0114_smart_import",
     "20261101_0117_task_assignees",
-    "20261101_0118_delivery_location"
+    "20261101_0118_delivery_location",
+    "20261101_0119_factory",
+    "20261102_0120_sierra",
+    "20261102_0121_factory",
+    "20261102_0122_requester"
   ],
   "confirmed_production_base": "20261026_0099",
-  "compatible_previous_head": "20261029_0108_response",
+  "compatible_previous_head": "20261101_0118_delivery_location",
   "sha256_lf": {
     "20260907_0001_phase1_foundation.py": "335adf98b3dbbf639a18e059a52e18627f1050fecab5b3d8a6f4a79fcfdbc16c",
     "20260907_0002_phase2_item_master.py": "7f6538974c13fecf3b3acd61858867b05fbbdbaa0fb3f07d750739bce5554a1b",
@@ -229,7 +233,11 @@
     "20261030_0113_celiac_requests.py": "6c7d7e33005357627d25f6a2372ec43eae4dbb9723a755f76575cf147c584ccc",
     "20261030_0114_smart_import.py": "c8c20e2722c84dc45fd691e6af481a0993162949c108b2cc481ff9ef2bd6976e",
     "20261101_0117_task_assignees.py": "eda82a3841822e0573bf122a5bd1bc2d4dcde017297aaca07e48fa0eef070aac",
-    "20261101_0118_delivery_location.py": "1afc84dce96a110219f3aa3e725fe3cc2efaeb1d22df48b1288e6f7987db5fc7"
+    "20261101_0118_delivery_location.py": "1afc84dce96a110219f3aa3e725fe3cc2efaeb1d22df48b1288e6f7987db5fc7",
+    "20261101_0119_factory_procurement.py": "655b83b955a4ddd4bdd7718752ce1407aea06067f82cb7f24da749e88ee37d46",
+    "20261102_0120_sierra_restoration.py": "89affd21bbf5c9c96c92815baf96909486d4fe8819851d76d2de380155d02d64",
+    "20261102_0121_factory_internal.py": "2c1d6728499754bc603d7532c77996272169a69d0c906f3e8887f2b07c94b333",
+    "20261102_0122_requester_approval.py": "89d4fe83a46d8ece3ef9bed609582412440dfb873088fb4a817144886c8444c9"
   },
   "sha256_raw": {
     "20260907_0001_phase1_foundation.py": "335adf98b3dbbf639a18e059a52e18627f1050fecab5b3d8a6f4a79fcfdbc16c",
@@ -343,7 +351,11 @@
     "20261030_0113_celiac_requests.py": "6c7d7e33005357627d25f6a2372ec43eae4dbb9723a755f76575cf147c584ccc",
     "20261030_0114_smart_import.py": "c8c20e2722c84dc45fd691e6af481a0993162949c108b2cc481ff9ef2bd6976e",
     "20261101_0117_task_assignees.py": "eda82a3841822e0573bf122a5bd1bc2d4dcde017297aaca07e48fa0eef070aac",
-    "20261101_0118_delivery_location.py": "1afc84dce96a110219f3aa3e725fe3cc2efaeb1d22df48b1288e6f7987db5fc7"
+    "20261101_0118_delivery_location.py": "1afc84dce96a110219f3aa3e725fe3cc2efaeb1d22df48b1288e6f7987db5fc7",
+    "20261101_0119_factory_procurement.py": "655b83b955a4ddd4bdd7718752ce1407aea06067f82cb7f24da749e88ee37d46",
+    "20261102_0120_sierra_restoration.py": "89affd21bbf5c9c96c92815baf96909486d4fe8819851d76d2de380155d02d64",
+    "20261102_0121_factory_internal.py": "2c1d6728499754bc603d7532c77996272169a69d0c906f3e8887f2b07c94b333",
+    "20261102_0122_requester_approval.py": "89d4fe83a46d8ece3ef9bed609582412440dfb873088fb4a817144886c8444c9"
   },
   "known_alternate_files": {
     "20261026_0101_request_driven_import.py": [
@@ -406,5 +418,22 @@
     "20261022_0093_warehouse_aisle_locations.py": [
       "9cbc35b1d4e6c9ef533f48510c9527b6c25996c1f9bb6a2c4a40079d4cfcce97"
     ]
+  },
+  "deployment_sha256_lf": {
+    "deploy/__init__.py": "30066db726780066bf0b5d356c9308010e7d640e90f3bc7f6b6176867188e4f1",
+    "deploy/source_check.py": "9336eba25f8463539b1f7ba3bd4f7cfd763b7f8572580cfc845624a675ffbb8b",
+    "deploy/predeploy_gate.py": "07356ec3acb0e9f45d88f492791a7bee2cba443088d993c32cd4f6d820e06eea",
+    "deploy/migrate.py": "0ef067bdfab165281be0deed470fc868376fbbf33ebadce9575fc542390d499c",
+    "deploy/factory_contracts.py": "2a70547638a3be0fcaa40f4108fb787f82c9230fafd974b0276c630bf1c6a802",
+    "deploy/preservation.py": "3690ee13d0ffe1e1cf299e8153eeda4318eb5f1f21969e203b4725d575f56538",
+    "gunicorn.conf.py": "9d2ea8250714b4ad103c8a5e0cbd9e6f46c2eeab70369a3863ca1339cfc68a21",
+    "migrations/env.py": "6d09fa5407b1739a33359af09ff81e63f99ce8fe468821d1be12821385ea4adf",
+    "tools/compat_0102_task_history.py": "a9599c57a8873127d6fb0caaa87631ea415305cde1be52dcd0f0f222e03b7874",
+    "app/core/config.py": "eba0d5393b8406108e2d6bdce71786c7e90d585c0886e0a1dd1e18fe3f0b3bd3",
+    "app/__init__.py": "786be020e3bef431be7ee618f04583f181d6018e6027cf04f69907dda04ec03d",
+    "requirements.txt": "749be711041b1846b84400bd5438274968614c60946d719ced2b8284fbcc9b35",
+    "run.py": "d0e730c9f0089d5c52970d5cd0beec0557567936e631f7236b13f4245b7eea2a",
+    "runtime.txt": "322c1f7beac2944c506de4307cc2d5b9c0d3cedf305207353071f86bbd7dda9f",
+    ".python-version": "aa0d6581054e6e4ff3f91839deca7a854ad37221b8784d060b42d0f847ff1a3b"
   }
 }

@@ -1,235 +1,173 @@
-# APEX GEN2 0118 — DigitalOcean cloud-compatible package
+# APEX GEN2 0124 AURORA — existing DigitalOcean deployment
 
-## Scope and status
+## Scope and readiness
 
-Prepared from `APEX_GEN2_0118_Table_Scrolling_Delivery_Location_Local (1).zip`.
-The deployed cloud baseline last confirmed in the supplied audit was
-`20261026_0099` with Variant A Warehouse Stock Holdings. This package also retains
-the complete earlier compatible continuation through `20261029_0108_response`.
+This package uses `APEX_GEN2_0124_AURORA_Local_Catchup_Fix(1).zip` for current application code and the preceding `APEX_GEN2_0118_DIGITALOCEAN_CLOUD_COMPAT.zip` for the cloud's historical migration line. It is prepared for a compatibility rehearsal, not certified against an unseen production database.
 
-**Prepared and offline-checked, NOT live-DB certified.** No production credentials,
-cloud API, or production database were accessed. An actual PostgreSQL migration
-rehearsal and full Flask runtime test could not be executed in this environment:
-PostgreSQL/Flask tooling was unavailable and dependency download access failed.
-Do not interpret the source/hash tests as a successful database restore test.
-Run the upgrade on an isolated restored copy of production before the live push.
+The last database revision actually shown in this conversation was `20261026_0099`. The 0118 cloud package was prepared afterward; its successful live deployment was not independently confirmed. This build recognizes that same cloud line from `0099`, through `20261029_0108_response` and `20261101_0118_delivery_location`, to its new head. An alternate local history or mixed schema is deliberately rejected, even when revision text overlaps.
 
-## What is preserved
+- All 112 previous cloud migration files are retained byte-for-byte.
+- Four appended migrations are byte-identical to the uploaded source.
+- There are 116 revision scripts and one head: `20261102_0122_requester`.
+- Build labels 0123/0124 are UI/local-checker build labels, not new database migrations.
+- Application logic, templates, styles, JavaScript, models and assets are carried from the new source. Only four application files have hosting/storage changes: `app/__init__.py`, `app/core/config.py`, `app/modules/items/routes.py`, and `app/modules/items/product_images.py`.
+- This ZIP does not contain your business data, actual `.env`, keys, backups, verification/test files, screenshots or local launchers.
 
-All current application modules, UI assets, branding, import/export code, Celiac
-separation, batch/PDF functions, tables' scrolling and Delivery Location changes
-come from the uploaded candidate. All 108 previous cloud-compatible migration
-scripts are byte-for-byte preserved. The 99 confirmed production-lineage files
-are included in those 108. Only hosting configuration, optional existing Spaces
-support and migration deployment support were changed.
+## One-time source cleanup before this push
 
-The newer migrations are:
+Extract into an empty folder. Copy the package contents into the existing local Git repository, preserving `.git`, local `.env`, backups and uploads. Do not run the old V5 deploy manager: it can omit deployment support and retain incompatible migration files.
 
-1. `20261030_0113_celiac` — parent reconnected to `20261029_0108_response`.
-   The schema/data operation body is unchanged from the uploaded candidate.
-2. `20261030_0114_smart_import` — unchanged.
-3. `20261101_0117_task_assignees` — unchanged.
-4. `20261101_0118_delivery_location` — unchanged; final head.
+Run `APEX_CHECK_BEFORE_PUSH.bat` from the existing repository. It checks the complete migration chain, hashes (normalizing Windows line endings), and 15 required deployment files. If the only extra migrations are exact known alternate local scripts, it offers to **move** them into a timestamped archive outside the repository. Type `ARCHIVE` only after reviewing the list. It never modifies PostgreSQL, commits, or pushes. Unknown extras, nested migration scripts, altered expected revisions or mixed deployment code cause a stop.
 
-There are **112 migration scripts**, one linear chain and one head. File count,
-release labels such as 0118 and Alembic revision suffixes are not the same thing.
+Expected:
 
-| Current valid cloud revision | Pending migration scripts |
-| --- | ---: |
-| `20261026_0099` | 13 |
-| `20261029_0108_response` | 4 |
-| `20261030_0114_smart_import` | 2 |
-| `20261101_0117_task_assignees` | 1 |
-| `20261101_0118_delivery_location` | 0 |
-
-**Do not use this package to stamp/convert the different local 0099 Durable
-Import lineage.** The database gate checks schema fingerprints in addition to
-revision names, including the original multi-batch recovery constraint. A
-mismatched database is rejected before the automatic upgrade is attempted.
-
-## Before replacing local code
-
-1. Ask users to finish writes for the migration window. The shared Task migration
-   adds database triggers, so old code and new code should not concurrently edit
-   assignments during the transition.
-2. Make a fresh full PostgreSQL `.dump`, verify it and retain the current Git
-   commit. Test restoration and the new upgrade in an isolated database.
-3. Extract this ZIP into a new empty temporary folder. Keep `.git`, `.env`, local
-   backups and local runtime uploads in the existing GitHub repository.
-4. Copy the extracted CONTENTS into the existing GitHub repository, replacing
-   matching code/config files. Do not run the old V5 deploy manager.
-5. Run `APEX_CHECK_BEFORE_PUSH.bat` FROM THE EXISTING REPOSITORY. It requires only
-   Python; it does not contact a database, stage/commit, or push.
-6. If known old alternate migration files remain, it lists them and asks you to
-   type `ARCHIVE`. It then moves those EXACT known files to a timestamped sibling
-   folder outside GitHub, not deletes them. It refuses unknown/modified extras,
-   missing expected files or changed historical migration code. Review those
-   cases rather than force-removing them.
-7. Expect `SOURCE CHECK PASSED: 112 migrations; head=20261101_0118_delivery_location`.
-   Review GitHub Desktop; include the obsolete migration removals in the commit.
-   Review the whole change list for accidental local secrets/backups (ignores do
-   not untrack a file previously committed). Do not push before the DB rehearsal.
-
-Equivalent source-only CMD command, from the repository root:
-
-```cmd
-python -m deploy.source_check --clean-known-extras
+```text
+SOURCE CHECK PASSED: 116 migrations; head=20261102_0122_requester
 ```
 
-The archive is LOCAL SOURCE ONLY. No tables, company data, users, inventory or
-cloud migration rows are touched by this checker. Windows CRLF/LF conversion is
-normalized for hash comparison, without editing migration operations. Expected
-migration files shipped in the ZIP retain the original raw bytes.
+The same source-only check without cleanup is:
 
-## Cloud run command and variables
+```text
+python -m deploy.predeploy_gate --check-source
+```
 
-Keep the existing app, attached database and all existing secrets. NEVER replace
-`DATABASE_URL` with a local/test connection. Do not regenerate `SECRET_KEY` or
-`EMAIL_TOKEN_ENCRYPTION_KEY` just for an update.
+It needs Python only; it does not initialize Flask or connect to PostgreSQL. Review GitHub Desktop deletions as well as additions. Pushing only added files leaves stale revisions online.
 
-Existing `gunicorn ... run:app` commands are supported because the root
-`gunicorn.conf.py` is loaded. Explicit configuration is clearer:
+## Required isolated rehearsal before production
+
+Keep a successful backup and the last working code commit. A database backup is not validated merely because the file is non-empty; perform a restoration test.
+
+1. Restore the dump into a **new, isolated** PostgreSQL database, using client tools compatible with the server version. Do not use `--clean` against production. Do not point the live app at the rehearsal database.
+2. In a separate extracted copy of this package, create a Python 3.12 environment and install `requirements.txt`. Set `DATABASE_URL` only for that isolated process to the restored database, and set a separate test `SECRET_KEY`. Do not copy production mail credentials into rehearsal; do not send real emails during testing.
+3. Run the read-only preflight:
+
+   ```text
+   python -m deploy.predeploy_gate
+   ```
+
+4. Run the same controlled forward migration used by production startup:
+
+   ```text
+   python -m deploy.migrate
+   ```
+
+5. Verify the current revision, then run `deploy.migrate` again to verify the already-current/no-upgrade path:
+
+   ```text
+   python -m flask --app run.py db current
+   python -m deploy.migrate
+   ```
+
+6. Validate original business totals, permissions and workflows on the restored copy. Test login, Factory order requests/confirmed orders, PO amendments and requester decisions, local receiving, inventory, shipments, deliveries, shared tasks, Excel/PDF output and Aurora navigation.
+7. If any check fails, retain the backup, logs and rehearsal database. Do not stamp, reset, delete migration scripts or bypass a validator. Fix the source/data inconsistency under review first.
+
+## What the four new revisions actually do
+
+| Revision | Supplied behavior retained |
+|---|---|
+| `20261101_0119_factory` | Adds Factory/local procurement and same-PO amendment/email/receiving fields plus five normalized tables. Deterministically initializes new PO line numbers and counters. |
+| `20261102_0120_sierra` | Restores Sierra supplier-name routing, adjusts the existing confirmation rule, and updates three explicitly reviewed historical metadata fields: PO-line route, issued version, and prepared-amendment state. |
+| `20261102_0121_factory` | Adds five Factory lifecycle/document/dispatch tables, a receipt dispatch-line relationship, initializes Factory review metadata and copies existing Factory View/Edit access to the new Confirmed Orders permission. |
+| `20261102_0122_requester` | Adds requester decisions/corrections in five normalized tables, PO remarks and cancellation retry metadata, and updates the supported notification-source constraint. |
+
+These are the application's supplied forward migrations. It would be inaccurate to say they make no database changes. No database reset, blind inventory insertion, wholesale history deletion or revision stamping is added by this deployment conversion.
+
+## Automatic migration and data preservation
+
+Default compatibility mode uses the existing Gunicorn startup hook to run:
+
+```text
+python -m deploy.migrate
+```
+
+The runner validates source and performs read-only schema checks before taking its migration lock. It uses the same PostgreSQL transaction/connection for forward upgrades and verification. The existing historical migration validators remain enabled.
+
+For the four new Factory revisions it additionally:
+
+- Locks original public tables to prevent concurrent writes during preservation checks. Use a maintenance window; ordinary users must finish saves before the upgrade.
+- Captures original table columns, row fingerprints and physical table identities before each revision.
+- Compares original values after the revision, accepting only 0120's exact reviewed routing/issued/status projection.
+- Captures the original permissions before 0121. It checks the exact Factory permission copy while still fingerprinting every original permission row, including IDs and timestamps. It does not request a nonexistent pre-121 snapshot on every startup after 0122.
+- Allows only each revision's declared new tables and runs its own postchecks before continuing.
+- Commits only when the complete forward path and final schema validation pass. A raised error rolls back transactional changes; PostgreSQL sequences may still have gaps. External database writes outside this transaction are not controlled by the runner.
+
+An already-current database gets read-only validation, not new migration operations. Authorized later permission changes are not compared to an imaginary historical snapshot. The advisory lock coordinates this runner and the preceding cloud runner, not unrelated manual migration commands. Do not run `flask db upgrade` concurrently.
+
+Do not run the local-only catch-up/backup scripts against DigitalOcean. They target a different history and are intentionally absent from this clean cloud package.
+
+## DigitalOcean settings
+
+Retain the existing application, managed database and region. Keep the existing encrypted secrets. Do not upload a real `.env` to GitHub.
+
+```text
+DATABASE_URL=${apex-gen2-db.DATABASE_URL}
+SECRET_KEY=<keep your existing encrypted value>
+APP_TIMEZONE=Asia/Riyadh
+SESSION_COOKIE_SECURE=true
+DB_POOL_SIZE=3
+DB_MAX_OVERFLOW=2
+GUNICORN_WORKERS=1
+GUNICORN_THREADS=4
+GUNICORN_TIMEOUT=600
+APEX_MIGRATION_TIMEOUT_SECONDS=900
+APEX_MIGRATIONS_MANAGED_BY_JOB=0
+```
+
+The database component prefix above is the one previously shown in this app. Keep the actual correct attachment binding. Check both app-level and component-level variables: component values override app-level values.
+
+Python remains pinned to `3.12.13` in `runtime.txt` and `.python-version`; existing library pins are retained. Build command can remain blank. Public HTTP port: `8080`.
+
+Run command:
 
 ```text
 gunicorn --config gunicorn.conf.py --worker-tmp-dir /dev/shm --bind 0.0.0.0:8080 --workers 1 --threads 4 --timeout 600 run:app
 ```
 
-Keep the public HTTP port at 8080. The sample uses the existing one-container
-1-worker setup. Runtime remains Python 3.12.13. The requirements include the
-candidate's Gunicorn/psycopg dependencies, without pytest. No local `.env` is
-included; `.env.example` and `.env.digitalocean.example` are templates only.
+Startup is invoked as a Python module, not by running a script in `app/core`, preventing the earlier built-in `email` module shadowing error. Production import no longer requires `TEST_DATABASE_URL`; an absent test URL never falls back to production. Standard `postgresql://` bindings are normalized to the application's psycopg v3 driver.
 
-## Automatic migrations
+## Preferred native pre-deploy job (optional one-time platform setup)
 
-Default behavior keeps the existing automatic startup workflow. Gunicorn runs
-`python -m deploy.migrate` ONCE in its master before starting workers. The runner:
+DigitalOcean provides deploy-time jobs for migration work. Adding a file to GitHub does **not** automatically create or modify a job in an existing app.
 
-- validates the exact packaged revision graph and migration hashes;
-- checks the existing DB in an explicit read-only transaction;
-- acquires a shared PostgreSQL transaction advisory lock before upgrade;
-- rechecks state after acquiring that lock;
-- runs Alembic's forward upgrade on ONE supplied connection/transaction;
-- checks the resulting revision and schema before commit;
-- exits with a clear error instead of stamping, resetting or bypassing a check.
-
-No pending revision means no migration operations are executed. Ordinary manual
-`flask --app run.py db upgrade` still exists, but does not use this runner's
-advisory-lock wrapper; do not run it concurrently with automatic deployment.
-
-The runner passes no local-guided-updater bypass flags. Historical compatibility
-validators remain active. It does NOT claim every live database is compatible:
-existing legacy workflow history or pre-existing Celiac requests without the
-new required metadata can require a separate reviewed conversion.
-
-Database DDL is not automatically undone by DigitalOcean rolling back the app.
-An earlier app may be incompatible after a successful schema upgrade. Keep the
-matching code/backup and use the maintenance window; do not assume zero risk.
-
-### Preferred native PRE_DEPLOY job (one-time dashboard configuration)
-
-To run migrations outside web-service health-check startup:
-
-1. In the existing DigitalOcean app choose Add components > Create resources from
-   source code. Select the same private repository, branch and root directory.
-2. Change resource type to **Job**, name `db-migrate`.
-3. Trigger **Before every deploy** (`PRE_DEPLOY`).
-4. Run command: `python -m deploy.migrate`.
-5. Supply the SAME runtime `DATABASE_URL`, `SECRET_KEY` and other needed app
-   settings. A service-level environment variable is not automatically shared
-   with a separate job: use app-level secrets or explicitly bind the same values.
-6. Set `APEX_MIGRATIONS_MANAGED_BY_JOB=1` on the WEB SERVICE, and save both changes
-   together. Then the web process verifies that the job reached the target head
-   instead of running migrations a second time.
-
-Do not set the flag before the job exists. No job is created merely by copying
-this ZIP into GitHub. Dashboard resource changes and possible job charges remain
-your responsibility. No DigitalOcean resources were created during preparation.
-
-## Isolated rehearsal before production
-
-Restore your production backup into a NEW, separately named test database. Do
-not restore over production. In a separate environment point `DATABASE_URL` to
-that restored database, use a staging-only secret and disable outbound email
-credentials and automated integrations. Install requirements and run:
+After testing, configure one App Platform job named `db-migrate` from the same private repository, branch and source directory as the web component:
 
 ```text
-python -m deploy.predeploy_gate
-python -m deploy.migrate
-python -m flask --app run.py db current
-python -m deploy.predeploy_gate
+Resource type: Job
+Trigger: Before every deploy (PRE_DEPLOY)
+Run command: python -m deploy.migrate
 ```
 
-Then test login, existing records, Inventory/receipts/stock holdings, Sales PO
-partial-column compare/confirm, Delivery plans and batch PDFs, Tasks and location
-editing. Compare old record counts and important quantities before/after. The
-latest Location migration requires old Location values to remain NULL initially.
+Give the job the same runtime `DATABASE_URL` and necessary application configuration. Do not create another database. Review the job's cost before enabling it. Then set `APEX_MIGRATIONS_MANAGED_BY_JOB=1` on the web service. In this mode Gunicorn only checks that the job has reached the exact target head. Do not enable the flag without creating the job. No second migration command should be placed in `run.py`, the build command, or a parallel startup hook.
 
-Some migrations legitimately backfill non-stock metadata: sales area links and
-shared-task assignment rows. The retained Request Import migration marks obsolete
-queued import protocol attempts FAILED instead of executing them. This is not
-"no database changes". No reset/delete-all business-data operation was added.
+For a small one-container app, the retained startup-hook mode works without this platform change, but a native job separates migration duration from the web service readiness check. Neither mode makes a data-sensitive migration zero-downtime.
 
-## Read-only production check BEFORE push
+## Persistent files, email and sessions
 
-From your LOCAL extracted/repository folder (not the older cloud container), use
-an authorized public database connection with the same values as production.
-Keep it out of command history. In a new PowerShell session, with the existing
-backup environment variable already configured:
+The prior authenticated Spaces product-image adapter is retained. App Platform local files remain temporary; this conversion does not migrate existing local uploads. You said you are using table data only, so no Spaces configuration is needed for those database records. Inspect every other attachment module before relying on local files for permanent storage.
 
-```powershell
-$env:DATABASE_URL = $env:APEX_PROD_DATABASE_URL
-python -m deploy.predeploy_gate
-```
+Central ERP mail and existing OAuth settings are retained from the source. Keep `SECRET_KEY` and `EMAIL_TOKEN_ENCRYPTION_KEY` unchanged across ordinary deploys. This packaging task does not change session duration or user authentication policy.
 
-This command uses an explicitly read-only PostgreSQL transaction. It does not
-execute Flask startup or Alembic upgrade. Your PC must be an allowed Trusted
-Source. Do not paste credentials in chat. A passed preflight is NOT a replacement
-for the restored-database migration rehearsal above.
+## After deployment
 
-After a tested production deployment, verify in App Platform Console:
+Look for `APEX MIGRATION COMPLETE: 20261102_0122_requester`, or `APEX DATABASE ALREADY CURRENT` on a later restart. Then check:
 
 ```text
 python -m flask --app run.py db current
 ```
 
-Expected: `20261101_0118_delivery_location (head)`.
+Expected: `20261102_0122_requester (head)`. Do not recreate an admin or database. Confirm key functions and permissions before resuming writes. A healthy web status alone is not proof that every ERP workflow passed.
 
-## Rollback / stop rules
+If startup stops, retain the exact `APEX PREDEPLOY BLOCKED` or `APEX MIGRATION STOPPED` message. Do not disable the checks. Rolling code back does not roll database changes back; use a tested recovery plan and matching backup/code if needed, preserving transactions entered after that backup.
 
-Never delete/reset/truncate the DB, stamp a revision, fake a migration, or disable
-the checker to resolve a failure. A failed source check writes nothing to the
-DB. A failed read-only DB preflight writes nothing. The automatic migration
-runner uses a transaction for the forward upgrade and postcheck; a successful
-commit is real and is not undone by reverting GitHub. Read the specific error,
-not only the final subprocess exit code.
+## Validation limits
 
-Product images still need configured Spaces for persistence. Other uploaded
-files are not automatically migrated to Spaces. Existing cloud tables are NOT
-included in this ZIP. The temporary admin-only 12-receipt recovery UI is not in
-the uploaded candidate, and was not reintroduced; its existing migration/data
-constraints are preserved.
+Offline tests exercise migration-file cleanup, chain continuity, startup command selection, URL configuration, preservation failure handling, and permission-copy checks with test doubles/in-memory SQL fixtures. They are not real PostgreSQL DDL execution. Python/Jinja/JavaScript syntax checks and ZIP checks are also run. No live database, DigitalOcean account, GitHub repository or other external production resource was accessed or changed.
 
-## Official platform references
+The packaging/test environment used for these offline checks lacks Flask/psycopg/PostgreSQL executables and could not obtain the pinned dependencies. End-to-end Flask startup, actual PostgreSQL migration execution, Windows BAT execution and a restored-production rehearsal were **not performed here**. Refer to `deploy/build_info.json` for the recorded test scope.
 
-- Python runtime/buildpacks: https://docs.digitalocean.com/products/app-platform/reference/buildpacks/python/
-- Before-deploy jobs: https://docs.digitalocean.com/products/app-platform/how-to/manage-jobs/
-- Alembic supplied-connection transactions: https://alembic.sqlalchemy.org/en/latest/cookbook.html#sharing-a-connection-across-one-or-more-programmatic-migration-commands
-- PostgreSQL advisory locks: https://www.postgresql.org/docs/16/explicit-locking.html#ADVISORY-LOCKS
+## Official technical references
 
-## Checks actually performed for this package
-
-- 392 Python files compiled for syntax; all also parsed using Python 3.12 grammar.
-- 120 Jinja templates parsed (not live Flask rendering).
-- 80 JavaScript files passed Node syntax checks.
-- Real Alembic ScriptDirectory loaded all 112 revisions with one head and verified paths from 0099, 0108, 0114 and 0117. No SQL was executed by that graph inspection.
-- 108 prior compatible migration scripts match their previous archive byte-for-byte.
-- All four new operation bodies match the supplied candidate; only the first parent's revision metadata was adjusted.
-- Tested Windows line-ending handling, missing/changed historical files, refusal of unknown extra files, and archiving the exact 20 known alternate filenames.
-- Config was imported in isolation without TEST_DATABASE_URL; invalid/missing DB URLs and incomplete Spaces configurations were rejected. No connection was made.
-- Mocked runner boundaries verified lock invocation, shared connection handoff, no-op at head and rollback propagation on simulated failure. These are not PostgreSQL integration tests.
-- Windows BAT launcher was inspected, not run on a native Windows desktop.
-- ZIP was reopened and CRC/file count checked after packaging.
-
-Do not substitute these checks for the isolated restored-production rehearsal.
-
-Offline checks ran under Python 3.13.5, Alembic 1.18.4 and SQLAlchemy 2.0.50. The production requirements remain pinned separately; this was not a full pinned-dependency runtime certification.
+- DigitalOcean Python buildpack: https://docs.digitalocean.com/products/app-platform/reference/buildpacks/python/
+- Deploy-time jobs: https://docs.digitalocean.com/products/app-platform/how-to/manage-jobs/
+- Heroku-to-App-Platform release/migration mapping: https://docs.digitalocean.com/products/app-platform/getting-started/migrate-from-heroku/
+- PostgreSQL transaction/advisory locks: https://www.postgresql.org/docs/16/explicit-locking.html

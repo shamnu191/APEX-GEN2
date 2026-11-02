@@ -1,5 +1,6 @@
 {% extends 'layouts/base.html' %}
 {% block title %}Pending Allocation · {{ app_name }}{% endblock %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/pending_allocation_layout.css') }}?v=0120">{% endblock %}
 {% block page_heading %}Pending Allocation{% endblock %}
 {% block content %}
 {% set shipment_line=line.shipment_line %}
@@ -14,8 +15,8 @@
 
   <div class="readonly-summary-grid allocation-source-summary">
     <div class="readonly-value"><span>Receipt</span><strong class="mono">{{ inbound.receipt_ref }}</strong></div>
-    <div class="readonly-value"><span>Source</span><strong>{{ 'Purchase Shipment' if inbound.source_type=='PURCHASE' else 'Direct Stock' }}</strong></div>
-    {% if inbound.source_type=='PURCHASE' %}<div class="readonly-value"><span>PO Number</span><strong class="mono">{{ shipment_line.purchase_order.po_ref if shipment_line and shipment_line.purchase_order else '—' }}</strong></div><div class="readonly-value"><span>Shipment</span><strong class="mono">{{ shipment_line.shipment.shipment_ref if shipment_line and shipment_line.shipment else '—' }}</strong></div>{% endif %}
+    <div class="readonly-value"><span>Source</span><strong>{{ ('Local Purchase' if inbound.shipment_id is none else 'Purchase Shipment') if inbound.source_type=='PURCHASE' else 'Direct Stock' }}</strong></div>
+    {% if inbound.source_type=='PURCHASE' %}<div class="readonly-value"><span>PO Number</span><strong class="mono">{{ shipment_line.purchase_order.po_ref if shipment_line and shipment_line.purchase_order else line.warehouse_receipt.purchase_order.po_ref if line.warehouse_receipt and line.warehouse_receipt.purchase_order else '—' }}</strong></div>{% if inbound.shipment_id is not none %}<div class="readonly-value"><span>Shipment</span><strong class="mono">{{ shipment_line.shipment.shipment_ref if shipment_line and shipment_line.shipment else '—' }}</strong></div>{% endif %}{% endif %}
     <div class="readonly-value"><span>Item</span><strong>{{ line.item.item_code }} — {{ line.item.item_name }}</strong></div>
     <div class="readonly-value"><span>Good Qty</span><strong>{{ '{:,}'.format(line.good_qty) }}</strong></div>
   </div>

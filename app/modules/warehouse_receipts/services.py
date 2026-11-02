@@ -238,6 +238,15 @@ def receiving_progress_for_shipment(shipment: Shipment, *, live_unallocated=None
                                  awaiting_allocation_qty=awaiting)
 
 
+def _validate_local_line_balances(locked_pos, requested_by_line):
+    """An old Shipment must not receive goods already received directly locally."""
+    from app.modules.procurement.receiving_balance import ReceiptBalanceError, validate_combined_receipt_capacity
+    try:
+        validate_combined_receipt_capacity(locked_pos=locked_pos,requested_by_line=requested_by_line)
+    except ReceiptBalanceError as exc:
+        raise WarehouseReceiptValidationError(str(exc)) from exc
+
+
 def _po_accounted_qty(po_id: int) -> int:
     value = db.session.execute(
         select(func.coalesce(func.sum(WarehouseReceipt.received_qty), 0)).where(
@@ -524,6 +533,11 @@ def receive_shipment_lines(
             raise WarehouseReceiptValidationError("Shipment Purchase Order linkage is invalid.")
 
         active_po_ids = sorted({int(line_map[row["shipment_line_id"]].purchase_order_id) for row in active_rows})
+        requested_by_line={}
+        for row in active_rows:
+            po_line_id=int(line_map[row["shipment_line_id"]].purchase_order_line_id)
+            requested_by_line[po_line_id]=requested_by_line.get(po_line_id,0)+int(row["good_qty"])+int(row["damage_qty"])
+        _validate_local_line_balances(locked_pos,requested_by_line)
         inbound = InboundReceipt(
             receipt_ref=next_serial_reference("INB", pad=6),
             source_type=INBOUND_SOURCE_PURCHASE,
@@ -997,6 +1011,11 @@ def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iter
             if accounted != expected: raise WarehouseReceiptValidationError(f"Batch {b.batch_number}: Good + Damage + Missing must equal Expected Qty {expected:,}.")
         po_ids=sorted({int(line.purchase_order_id) for line in shipment_lines}); locked_pos=list(db.session.execute(select(PurchaseOrder).where(PurchaseOrder.id.in_(po_ids)).order_by(PurchaseOrder.id).with_for_update()).scalars())
         if len(locked_pos)!=len(po_ids): raise WarehouseReceiptValidationError("Shipment Purchase Order linkage is invalid.")
+        requested_by_line={}
+        for batch in pending:
+            row=norm_by[int(batch.id)];po_line_id=int(line_map[int(batch.shipment_line_id)].purchase_order_line_id)
+            requested_by_line[po_line_id]=requested_by_line.get(po_line_id,0)+int(row["good_qty"])+int(row["damage_qty"])
+        _validate_local_line_balances(locked_pos,requested_by_line)
         try:
             warehouse_pk=int(warehouse_id)
         except (TypeError,ValueError):
@@ -1234,6 +1253,7 @@ def receive_shipment_batches(
         if po is None or len(po_map) != len(po_ids):
             raise WarehouseReceiptValidationError("Shipment Purchase Order linkage is invalid.")
 
+        _validate_local_line_balances(locked_pos,{int(shipment_line.purchase_order_line_id):good+damage})
         line_receipts = list(db.session.execute(
             select(WarehouseReceipt).where(WarehouseReceipt.shipment_line_id == shipment_line.id).order_by(WarehouseReceipt.id)
         ).scalars())

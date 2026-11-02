@@ -1,0 +1,401 @@
+/* APEX GEN2 0123 · Aurora shared presentation system.
+ * Loaded after the maintained module styles. No layout DOM, field visibility,
+ * column widths, stock calculations, workflow events or permission state changes.
+ * The shell/navigation and Home have their own companion stylesheets.
+ */
+body.aurora-ui {
+  --apex-bg:#f0f6f8;
+  --apex-surface:#fff;
+  --apex-surface-raised:#fff;
+  --apex-surface-muted:#f2f7f9;
+  --apex-surface-soft:#f8fbfd;
+  --apex-border:#e0e9ef;
+  --apex-border-strong:#cbdbe6;
+  --apex-text:#172d45;
+  --apex-text-secondary:#415b73;
+  --apex-text-muted:#677e94;
+  --apex-text-soft:#758b9f;
+  --apex-primary:#008c72;
+  --apex-primary-hover:#00735e;
+  --apex-primary-soft:#e6f7f1;
+  --apex-cyan:#298eb1;
+  --apex-info:#316ba7;
+  --apex-info-soft:#eaf3ff;
+  --apex-success:#08785b;
+  --apex-success-soft:#def7ed;
+  --apex-warning:#926114;
+  --apex-warning-soft:#fff1d5;
+  --apex-danger:#bc3f58;
+  --apex-danger-soft:#ffedf1;
+  --apex-input-bg:#fcfdff;
+  --apex-input-readonly-bg:#f1f5f8;
+  --apex-table-header:#f0f4fb;
+  --apex-table-head:#f0f4fb;
+  --apex-table-head-background:#f0f4fb;
+  --apex-row-hover:#eef9f5;
+  --apex-shadow-sm:0 3px 12px -5px rgba(41,77,98,.09);
+  --apex-shadow-md:0 12px 35px -20px rgba(57,87,109,.22),0 1px 2px rgba(255,255,255,.6);
+  --apex-shadow-lg:0 24px 80px -22px rgba(30,61,86,.28),0 4px 16px rgba(46,74,100,.08);
+  --apex-radius-sm:8px;
+  --apex-radius-md:13px;
+  --apex-radius-lg:17px;
+  --apex-control-h:38px;
+  --aurora-glass:rgba(255,255,255,.88);
+  --aurora-glass-line:rgba(255,255,255,.94);
+  --aurora-violet:#7868c4;
+  --aurora-violet-soft:#f0edff;
+  --aurora-mint:#bce9df;
+  --aurora-lilac:#dcd7ff;
+  --aurora-focus:rgba(0,140,114,.17);
+  --aurora-workspace:radial-gradient(ellipse at 0% 0%,#e0f3ee 0,transparent 58%),radial-gradient(ellipse at 100% 0%,#eae7ff 0,transparent 53%),#f0f6f8;
+  --ref-workspace:var(--aurora-workspace);
+  --ref-header:rgba(255,255,255,.82);
+  --ref-modal-shade:rgba(21,45,65,.30);
+  --ref-peach:#e9b4a6;--ref-cyan:#9fd9d1;--ref-violet:#ccc4ed;
+  --ref-chart:#2b6f64;--ref-chart-muted:#bccbe0;
+  /* Aliases must be rebound here: inherited root aliases retain root values. */
+  --app-bg:var(--apex-bg);--bg:var(--apex-bg);--surface:var(--apex-surface);--panel:var(--apex-surface);
+  --surface-raised:var(--apex-surface-raised);--surface-muted:var(--apex-surface-muted);--surface-soft:var(--apex-surface-soft);--surface-2:var(--apex-surface-muted);
+  --border:var(--apex-border);--border-soft:var(--apex-border);--border-color:var(--apex-border);--line:var(--apex-border);--border-strong:var(--apex-border-strong);
+  --text-primary:var(--apex-text);--text-strong:var(--apex-text);--text:var(--apex-text);--text-secondary:var(--apex-text-secondary);--text-muted:var(--apex-text-muted);--muted:var(--apex-text-muted);
+  --input-bg:var(--apex-input-bg);--input-border:var(--apex-border-strong);--table-header:var(--apex-table-header);--hover:var(--apex-row-hover);
+  --accent:var(--apex-primary);--primary:var(--apex-primary);--apex-accent:var(--apex-primary);--brand:var(--apex-primary);--brand-2:var(--aurora-violet);--accent-soft:var(--apex-primary-soft);
+  --success:var(--apex-success);--good:var(--apex-success);--success-bg:var(--apex-success-soft);--warning:var(--apex-warning);--warning-bg:var(--apex-warning-soft);--danger:var(--apex-danger);--danger-bg:var(--apex-danger-soft);--info:var(--apex-info);
+  --topbar-bg:var(--ref-header);--shadow:var(--apex-shadow-md);--radius:var(--apex-radius-lg);
+  font-family:Inter,ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
+  font-size:13px;
+  line-height:1.5;
+  color:var(--apex-text);
+  background:var(--aurora-workspace);
+  -webkit-font-smoothing:antialiased;
+}
+html[data-theme="dark"] body.aurora-ui {
+  color-scheme:dark;
+  --apex-bg:#101e29;--apex-surface:#192c39;--apex-surface-raised:#203442;--apex-surface-muted:#142734;--apex-surface-soft:#213543;
+  --apex-border:#304858;--apex-border-strong:#486274;--apex-text:#edf6fc;--apex-text-secondary:#c1d3df;--apex-text-muted:#9eb5c5;--apex-text-soft:#91a9bc;
+  --apex-primary:#78dcc0;--apex-primary-hover:#a0ead6;--apex-primary-soft:#1c433e;--apex-cyan:#8bd6e6;
+  --apex-info:#92c1fb;--apex-info-soft:#203c58;--apex-success:#8de1bd;--apex-success-soft:#1c4338;--apex-warning:#f2ce8b;--apex-warning-soft:#493d28;--apex-danger:#ffb3c0;--apex-danger-soft:#4b2937;
+  --apex-input-bg:#142835;--apex-input-readonly-bg:#1a2b37;--apex-table-header:#223748;--apex-table-head:#223748;--apex-table-head-background:#223748;--apex-row-hover:#204139;
+  --apex-shadow-sm:0 3px 12px rgba(0,0,0,.12);--apex-shadow-md:0 12px 35px -15px rgba(0,0,0,.26);--apex-shadow-lg:0 24px 75px -15px rgba(0,0,0,.5);
+  --aurora-glass:rgba(25,44,57,.94);--aurora-glass-line:#354b5b;--aurora-violet:#c6baff;--aurora-violet-soft:#34344e;--aurora-mint:#326d61;--aurora-lilac:#545276;--aurora-focus:rgba(120,220,192,.2);
+  --aurora-workspace:radial-gradient(ellipse at 0% 0%,#183c38 0,transparent 60%),radial-gradient(ellipse at 100% 0%,#30314b 0,transparent 55%),#101e29;
+  --ref-header:rgba(20,39,52,.9);--ref-modal-shade:rgba(3,13,21,.62);--ref-chart:#9fdac9;--ref-chart-muted:#64728a;
+  background:var(--aurora-workspace);
+}
+body.aurora-ui ::selection {background:var(--aurora-mint);color:var(--apex-text)}
+body.aurora-ui :focus-visible {outline:2px solid var(--apex-primary);outline-offset:3px}
+body.aurora-ui :is(h1,h2,h3,h4){color:var(--apex-text);text-wrap:pretty}
+body.aurora-ui .eyebrow {font-size:9px;letter-spacing:.13em;font-weight:650;color:var(--apex-text-muted)}
+body.aurora-ui :is(.muted,.muted-text,.helper-text,.form-help){color:var(--apex-text-muted)}
+body.aurora-ui :is(.mono,.quantity-cell,.quantity-head,.numeric,.number-cell,.numeric-cell,.ia-qty){font-variant-numeric:tabular-nums}
+body.aurora-ui :is(.quantity-cell,.quantity-head,.numeric-cell,.number-cell){text-align:right}
+
+/* Shared page hierarchy: a quiet title, action group, filters, then work. */
+body.aurora-ui :is(.hero-strip,.phase4-hero,.inventory-hero,.warehouse-receipt-hero,.delivery-request-hero){
+  padding:6px 1px 18px;margin-bottom:8px;min-height:0;border:0!important;border-radius:0;background:none!important;box-shadow:none!important;gap:16px;
+}
+body.aurora-ui :is(.hero-strip,.phase4-hero,.inventory-hero,.warehouse-receipt-hero,.delivery-request-hero) :is(h2,strong){font-size:24px;font-weight:650;letter-spacing:-.035em;line-height:1.25;color:var(--apex-text)}
+body.aurora-ui :is(.hero-strip,.phase4-hero,.inventory-hero,.warehouse-receipt-hero,.delivery-request-hero) p{font-size:12px;color:var(--apex-text-muted);line-height:1.6;margin-top:5px}
+body.aurora-ui :is(.hero-strip,.phase4-hero) .status-dot{background:var(--apex-primary);box-shadow:0 0 0 6px var(--apex-primary-soft);width:8px;height:8px}
+body.aurora-ui .phase-tag{font-size:9px;font-weight:650;letter-spacing:.08em;padding:5px 9px;border:1px solid var(--apex-border);border-radius:7px;color:var(--apex-primary);background:var(--apex-primary-soft)}
+body.aurora-ui :is(.panel,.detail-section,.profile-section-card,.transfer-stock-column,.transfer-workflow-section,.po-product-panel,.group-card,.warehouse-reply-card){
+  border:1px solid var(--apex-border);border-radius:var(--apex-radius-lg);background:var(--aurora-glass);box-shadow:var(--apex-shadow-md);min-width:0;
+}
+body.aurora-ui :is(.panel-head,.items-panel-head,.profile-section-head){padding:19px 21px 16px;border-color:var(--apex-border);background:transparent;gap:12px}
+body.aurora-ui :is(.panel-head,.items-panel-head,.profile-section-head) h2{font-size:18px;font-weight:650;line-height:1.3;letter-spacing:-.025em;margin-top:2px}
+body.aurora-ui :is(.panel-head,.items-panel-head,.profile-section-head) h3{font-size:15px;letter-spacing:-.02em;font-weight:650}
+body.aurora-ui :is(.panel-head,.items-panel-head,.profile-section-head) p{font-size:12px;color:var(--apex-text-muted)}
+body.aurora-ui :is(.toolbar-actions,.controlled-actions,.factory-document-actions,.factory-detail-actions){gap:8px}
+body.aurora-ui :is(.detail-section,.system-detail,.readonly-value,.summary-card,.quantity-summary-card){background:var(--apex-surface-soft);border-color:var(--apex-border);box-shadow:none}
+body.aurora-ui .detail-section{padding:17px;border-radius:12px}
+body.aurora-ui :is(.system-detail,.readonly-value,.summary-card,.quantity-summary-card){border-radius:10px}
+body.aurora-ui :is(.system-detail,.readonly-value)>span{font-size:10px;color:var(--apex-text-muted);letter-spacing:.025em;font-weight:600}
+body.aurora-ui :is(.system-detail,.readonly-value)>strong{font-size:13px;color:var(--apex-text);font-weight:650}
+body.aurora-ui .detail-section-heading{background:transparent;border-color:var(--apex-border);gap:11px}
+body.aurora-ui .detail-section-heading>span{border:1px solid var(--apex-border);background:linear-gradient(135deg,var(--apex-primary-soft),var(--aurora-violet-soft));color:var(--apex-primary);border-radius:8px;font-size:11px}
+body.aurora-ui .detail-section-heading strong{font-size:13px;font-weight:650}
+body.aurora-ui .detail-section-heading small{font-size:11px;color:var(--apex-text-muted)}
+
+/* Controls stay in the original forms and retain all names, ids and handlers. */
+body.aurora-ui :is(.btn,.btn-row-action){
+  min-height:36px;border-radius:9px;padding:8px 13px;font-size:12px;line-height:1.35;letter-spacing:0;font-weight:600;box-shadow:none;
+  transition:background-color .16s ease,border-color .16s ease,box-shadow .16s ease,color .16s ease;
+}
+body.aurora-ui .btn-primary{background:linear-gradient(135deg,#0aab8a,#008e74);border:1px solid #008c72;color:#fff;box-shadow:inset 0 1px 0 #ffffff35,0 4px 9px -4px #008c7250}
+body.aurora-ui .btn-primary:hover{background:linear-gradient(135deg,#009779,#007b63);border-color:#007b63;box-shadow:0 5px 14px -6px #007b6370}
+body.aurora-ui .btn-primary:active{background:#007b63;box-shadow:inset 0 2px 4px #00463530}
+body.aurora-ui :is(.btn-secondary,.btn-ghost,.btn-row-action){background:var(--apex-surface);color:var(--apex-text-secondary);border:1px solid var(--apex-border-strong);box-shadow:0 2px 4px #29415403}
+body.aurora-ui .btn-secondary{color:var(--apex-primary);border-color:color-mix(in srgb,var(--apex-primary) 25%,var(--apex-border));background:var(--apex-primary-soft)}
+body.aurora-ui :is(.btn-secondary,.btn-ghost,.btn-row-action):hover{background:var(--apex-primary-soft);border-color:var(--apex-primary);color:var(--apex-primary);box-shadow:none}
+body.aurora-ui .btn-danger{background:var(--apex-danger-soft);color:var(--apex-danger);border:1px solid color-mix(in srgb,var(--apex-danger) 30%,var(--apex-border));box-shadow:none}
+body.aurora-ui .btn-danger:hover{background:color-mix(in srgb,var(--apex-danger) 16%,var(--apex-surface));border-color:var(--apex-danger)}
+body.aurora-ui .btn-small{min-height:29px;padding:5px 9px;font-size:11px;border-radius:7px}
+body.aurora-ui :is(.btn,.btn-row-action):disabled{opacity:.48;cursor:not-allowed;box-shadow:none}
+html[data-theme="dark"] body.aurora-ui .btn-primary{background:linear-gradient(135deg,#8ce2cb,#69c9ae);border-color:#78dcc0;color:#12362e}
+html[data-theme="dark"] body.aurora-ui .btn-primary:hover{background:#a0ead6;border-color:#a0ead6;color:#12362e}
+body.aurora-ui :is(input,select,textarea):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="hidden"]){
+  border:1px solid var(--apex-border-strong);border-radius:8px;background:var(--apex-input-bg);color:var(--apex-text);font-family:inherit;font-size:13px;min-height:37px;padding:8px 10px;
+  box-shadow:inset 0 1px 2px #24374b02;transition:border-color .15s,box-shadow .15s,background-color .15s;
+}
+body.aurora-ui :is(input,select,textarea):focus{outline:0;border-color:var(--apex-primary);box-shadow:0 0 0 3px var(--aurora-focus)}
+body.aurora-ui :is(input,textarea)::placeholder{color:var(--apex-text-soft);opacity:1}
+body.aurora-ui :is(input,select,textarea):disabled,body.aurora-ui :is(input,textarea)[readonly]{background:var(--apex-input-readonly-bg)!important;color:var(--apex-text-muted)!important;border-color:var(--apex-border)!important;box-shadow:none}
+body.aurora-ui :is(input[type="checkbox"],input[type="radio"]){accent-color:var(--apex-primary)}
+body.aurora-ui :is(.form-field,.detail-field,.field)>span{font-size:11px;font-weight:600;letter-spacing:.01em;color:var(--apex-text-secondary)}
+body.aurora-ui .detail-field>span{text-transform:none}
+body.aurora-ui :is(.form-field,.detail-field,.field) :is(small,.help-text){font-size:11px;line-height:1.5;color:var(--apex-text-muted)}
+body.aurora-ui .field-error,body.aurora-ui .form-field .field-error,body.aurora-ui [aria-invalid="true"]{color:var(--apex-danger)}
+body.aurora-ui :is(input,select,textarea)[aria-invalid="true"]{border-color:var(--apex-danger);box-shadow:0 0 0 2px color-mix(in srgb,var(--apex-danger) 10%,transparent)}
+body.aurora-ui :is(.search-field,.filter-bar,.items-searchbar,.simple-search-row,.phase4-filter-toolbar,.movement-filter-grid,.table-toolbar,.po-filterbar,.operations-filter-panel,.invoice-filter-grid){border-color:var(--apex-border);background:var(--apex-surface-soft);gap:9px}
+body.aurora-ui .search-field{border-radius:9px;background:var(--apex-input-bg);box-shadow:none}
+body.aurora-ui .search-field>span:first-child{color:var(--apex-text-muted)}
+body.aurora-ui .search-field:focus-within{outline:2px solid var(--apex-primary);outline-offset:1px}
+body.aurora-ui .search-field input{background:transparent!important;border:0!important;box-shadow:none!important}
+body.aurora-ui :is(.form-actions,.erp-modal-footer,.group-sticky-footer,.phase2-wizard-actions){border-color:var(--apex-border);background:var(--apex-surface-soft);gap:9px}
+body.aurora-ui .form-actions{padding:15px 18px;border-radius:0 0 16px 16px}
+
+/* Native table geometry, per-column saved settings, custom PO-type colors,
+ * sticky heading controller and internal scrollbar ownership are unchanged. */
+body.aurora-ui :is(.table-wrap,.table-scroll,.commercial-table-wrap,.invoice-table-scroll){scrollbar-width:thin;scrollbar-color:#a8bbce var(--apex-surface-soft);overscroll-behavior-inline:contain}
+body.aurora-ui :is(.table-wrap,.table-scroll,.commercial-table-wrap,.invoice-table-scroll)::-webkit-scrollbar{height:10px;width:10px}
+body.aurora-ui :is(.table-wrap,.table-scroll,.commercial-table-wrap,.invoice-table-scroll)::-webkit-scrollbar-track{background:var(--apex-surface-soft);border-radius:10px}
+body.aurora-ui :is(.table-wrap,.table-scroll,.commercial-table-wrap,.invoice-table-scroll)::-webkit-scrollbar-thumb{background:#a8bbce;border:2px solid var(--apex-surface-soft);border-radius:10px}
+body.aurora-ui .erp-table{background:var(--apex-surface);border-collapse:separate;border-spacing:0}
+body.aurora-ui .erp-table th{height:40px;padding:10px 12px;font-size:11px;line-height:1.35;font-weight:600;letter-spacing:.01em;background:var(--apex-table-header)!important;color:var(--apex-text-secondary);border-bottom:1px solid var(--apex-border)}
+body.aurora-ui .erp-table td{height:45px;padding:10px 12px;font-size:12.5px;line-height:1.5;border-bottom:1px solid var(--apex-border);color:var(--apex-text)}
+body.aurora-ui .erp-table td :is(strong,.cell-primary){font-weight:600}
+body.aurora-ui .erp-table .cell-secondary,body.aurora-ui .erp-table .table-subline{font-size:10.5px;line-height:1.4;color:var(--apex-text-muted);margin-top:3px}
+body.aurora-ui .erp-table tbody tr:not(.po-type-row):hover>td{background:var(--apex-row-hover)!important}
+body.aurora-ui .erp-table tfoot td{background:var(--apex-surface-soft);border-top:1px solid var(--apex-border);font-weight:600}
+body.aurora-ui .erp-table :is(.action-cell,.invoice-sticky-action){border-left-color:var(--apex-border);box-shadow:-6px 0 9px -9px rgba(35,60,85,.45)}
+body.aurora-ui :is(.reference-chip,.table-reference){background:var(--aurora-violet-soft);color:var(--aurora-violet);border-color:color-mix(in srgb,var(--aurora-violet) 14%,var(--apex-border));border-radius:6px;font-size:11px;font-weight:600}
+body.aurora-ui :is(.inventory-summary-detail-host,.inventory-summary-details,.item-analysis-detail-host){padding:12px;border:1px solid var(--apex-border);border-radius:11px;background:var(--apex-surface-soft)}
+body.aurora-ui :is(.inventory-summary-detail-host,.item-analysis-detail-host) .erp-table th{background:color-mix(in srgb,var(--apex-primary-soft) 55%,var(--apex-table-header))!important}
+body.aurora-ui .apex-table-viewport-bar{border-radius:6px;border-color:var(--apex-border);background:var(--apex-surface-soft);scrollbar-color:#93a9bd var(--apex-surface-soft)}
+body.aurora-ui .table-layout-resize-handle:hover{background:var(--apex-primary-soft)}
+
+/* Local tabs are page controls, never a replacement persistent main menu. */
+body.aurora-ui :is(.master-tabs,.task-tabs,.apex-tabs,.ops-tabs){border-color:var(--apex-border);gap:7px}
+body.aurora-ui :is(.master-tab,.task-tab,.apex-tab,.ops-tab,.tab){font-size:12px;font-weight:600;border-radius:9px;color:var(--apex-text-secondary);transition:background-color .15s,color .15s,border-color .15s}
+body.aurora-ui :is(.master-tab,.task-tab,.apex-tab,.ops-tab,.tab):hover{color:var(--apex-primary);background:var(--apex-primary-soft)}
+body.aurora-ui :is(.master-tab,.task-tab,.apex-tab,.ops-tab,.tab):is(.active,.is-active,[aria-selected="true"]){background:var(--apex-primary-soft);color:var(--apex-primary);border-color:color-mix(in srgb,var(--apex-primary) 26%,var(--apex-border));box-shadow:inset 0 -2px 0 var(--apex-primary)}
+body.aurora-ui :is(.transfer-progress-nav,.po-step-indicator,.group-step-nav,.apex-workflow-steps){background:var(--apex-surface-soft);border-color:var(--apex-border);border-radius:11px;box-shadow:none}
+body.aurora-ui :is(.group-step-nav,.po-step-indicator) [aria-current="step"]{color:var(--apex-primary);font-weight:700}
+
+/* Compact semantic pills. Do not infer status from label text or recolor user PO types. */
+body.aurora-ui :is(.status-badge,.task-priority,.task-status-pill,.health-badge){min-height:22px;padding:4px 9px!important;border-radius:7px!important;font-size:10.5px!important;font-weight:600!important;line-height:1.3;box-shadow:none}
+body.aurora-ui .status-badge:is(.active,.success){background:var(--apex-success-soft)!important;color:var(--apex-success)!important}
+body.aurora-ui .status-badge.warning{background:var(--apex-warning-soft)!important;color:var(--apex-warning)!important}
+body.aurora-ui .status-badge:is(.danger,.error){background:var(--apex-danger-soft)!important;color:var(--apex-danger)!important}
+body.aurora-ui .status-badge:is(.neutral,.inactive){background:var(--apex-surface-muted)!important;color:var(--apex-text-muted)!important}
+body.aurora-ui .status-badge.task-status-open{background:var(--apex-info-soft)!important;color:var(--apex-info)!important;border-color:color-mix(in srgb,var(--apex-info) 20%,var(--apex-border))!important}
+body.aurora-ui .status-badge.task-status-in-progress{background:var(--apex-warning-soft)!important;color:var(--apex-warning)!important;border-color:color-mix(in srgb,var(--apex-warning) 20%,var(--apex-border))!important}
+body.aurora-ui .status-badge.task-status-resolved{background:var(--apex-success-soft)!important;color:var(--apex-success)!important;border-color:color-mix(in srgb,var(--apex-success) 20%,var(--apex-border))!important}
+body.aurora-ui .status-badge.task-status-closed{background:var(--apex-surface-muted)!important;color:var(--apex-text-muted)!important;border-color:var(--apex-border)!important}
+body.aurora-ui .status-badge.task-status-cancelled{background:var(--apex-danger-soft)!important;color:var(--apex-danger)!important;border-color:color-mix(in srgb,var(--apex-danger) 20%,var(--apex-border))!important}
+body.aurora-ui :is(.factory-status-confirmed,.stock-availability-available){color:var(--apex-success);background:var(--apex-success-soft)}
+body.aurora-ui :is(.factory-status-waiting,.factory-status-partially_confirmed){color:var(--apex-warning);background:var(--apex-warning-soft)}
+body.aurora-ui .factory-status-shortfall{color:var(--apex-danger);background:var(--apex-danger-soft)}
+body.aurora-ui :is(.factory-draft-note,.factory-additional,.factory-overage-note){color:var(--apex-warning)}
+
+/* Pagination remains server-backed and preserves the current query arguments. */
+body.aurora-ui .pagination-row{background:var(--apex-surface-soft);border-color:var(--apex-border);padding:13px 18px;min-height:55px;gap:12px;color:var(--apex-text-muted);font-size:11px}
+body.aurora-ui .pagination-actions{gap:5px}
+body.aurora-ui .pagination-page{height:30px;min-width:30px;border:1px solid var(--apex-border);border-radius:7px;background:var(--apex-surface);color:var(--apex-text-secondary);font-size:11px;font-weight:600;box-shadow:none}
+body.aurora-ui .pagination-page:hover{background:var(--apex-primary-soft);border-color:var(--apex-primary);color:var(--apex-primary)}
+body.aurora-ui .pagination-page.is-active{background:var(--apex-primary-soft);border-color:var(--apex-primary);color:var(--apex-primary)}
+body.aurora-ui .pagination-nav{min-height:30px;padding:6px 10px;font-size:11px}
+body.aurora-ui .pagination-disabled{opacity:.42}
+
+/* Dialogs and existing drawers: fixed positioning/visibility stays script-owned. */
+body.aurora-ui .erp-modal-backdrop{background:var(--ref-modal-shade);backdrop-filter:blur(5px)}
+body.aurora-ui :is(.erp-modal-card,.group-picker-dialog,.factory-decision-dialog,.apex-drawer){border:1px solid var(--apex-border);border-radius:18px;background:var(--apex-surface);box-shadow:var(--apex-shadow-lg);color:var(--apex-text)}
+body.aurora-ui :is(.group-picker-dialog,.factory-decision-dialog)::backdrop{background:var(--ref-modal-shade);backdrop-filter:blur(4px)}
+body.aurora-ui .erp-modal-header{padding:19px 22px 16px;border-color:var(--apex-border);background:linear-gradient(115deg,var(--apex-surface-soft),var(--apex-surface))}
+body.aurora-ui .erp-modal-header h2{font-size:20px;letter-spacing:-.03em;font-weight:650}
+body.aurora-ui .modal-title-line{gap:10px}
+body.aurora-ui .modal-close-button{border:1px solid var(--apex-border);background:var(--apex-surface);border-radius:9px;color:var(--apex-text-muted);width:32px;height:32px;font-size:21px}
+body.aurora-ui .modal-close-button:hover{background:var(--apex-primary-soft);color:var(--apex-primary);border-color:var(--apex-primary)}
+body.aurora-ui .modal-mode-bar{background:var(--apex-surface-soft);border-color:var(--apex-border)}
+body.aurora-ui :is(.ops-popover,.ops-columns-popover,.lookup-results,.replacement-pair-results,.transfer-filter-options,.location-picker-results,.task-user-results){background:var(--apex-surface);border:1px solid var(--apex-border);border-radius:12px;color:var(--apex-text);box-shadow:var(--apex-shadow-lg)}
+body.aurora-ui :is(.lookup-option,.location-picker-result,.apex-item-picker-result){border-color:var(--apex-border);border-radius:8px;background:var(--apex-surface);color:var(--apex-text)}
+body.aurora-ui :is(.lookup-option,.location-picker-result,.apex-item-picker-result):hover{background:var(--apex-primary-soft)}
+body.aurora-ui .edit-enable-control input:checked+.edit-switch{background:var(--apex-primary)}
+body.aurora-ui .item-detail-form.editing .detail-section{border-color:color-mix(in srgb,var(--apex-primary) 34%,var(--apex-border))}
+
+/* Receiving, bookings, stock selection and factory forms keep their actual grids. */
+body.aurora-ui :is(.transfer-stock-three-column,.transfer-three-column,.group-three-card){gap:14px}
+body.aurora-ui :is(.transfer-column-head,.transfer-section-heading,.group-card-head,.po-product-panel-head){background:var(--apex-surface-soft);border-color:var(--apex-border);padding:13px 15px}
+body.aurora-ui :is(.transfer-column-number,.transfer-section-number){background:var(--apex-primary-soft);border:1px solid var(--apex-border);color:var(--apex-primary);border-radius:8px}
+body.aurora-ui :is(.transfer-selector-row,.transfer-batch-card,.transfer-location-row,.available-product-row,.selected-order-item){border-color:var(--apex-border);border-radius:10px;background:var(--apex-surface)}
+body.aurora-ui :is(.transfer-selector-row,.transfer-batch-card,.transfer-location-row,.available-product-row):hover{background:var(--apex-primary-soft);border-color:var(--apex-border-strong)}
+body.aurora-ui :is(.group-card,.transfer-stock-column,.po-product-panel){box-shadow:var(--apex-shadow-sm)}
+body.aurora-ui :is(.stock-selected-table,.stock-draft-table,.stock-review-table) th{background:var(--apex-table-header);color:var(--apex-text-secondary)}
+body.aurora-ui :is(.stock-selected-table,.stock-draft-table,.stock-review-table) td{border-color:var(--apex-border)}
+body.aurora-ui .stock-review-totals{padding:13px 15px;background:var(--apex-primary-soft);border:1px solid var(--apex-border);border-radius:10px}
+body.aurora-ui .stock-draft-section{border-color:var(--apex-border)}
+body.aurora-ui .group-sticky-footer{border-top:1px solid var(--apex-border);box-shadow:0 -7px 22px -16px rgba(25,55,77,.25);padding:13px 17px}
+body.aurora-ui :is(.allocation-summary,.whh-view-totals){background:var(--apex-primary-soft);border-color:var(--apex-border);border-radius:11px}
+body.aurora-ui :is(.factory-review-notice,.factory-review-remarks,.returned-order-reason,.factory-remark-text){border-color:var(--apex-border);border-radius:11px;background:var(--apex-surface-soft);color:var(--apex-text-secondary)}
+body.aurora-ui .factory-review-notice{box-shadow:inset 3px 0 0 var(--apex-warning)}
+body.aurora-ui .factory-current-value{font-weight:600;color:var(--apex-text)}
+body.aurora-ui .delivery-type-card{border-color:var(--apex-border);border-radius:15px;background:var(--aurora-glass);box-shadow:var(--apex-shadow-sm);transition:border-color .16s,box-shadow .16s}
+body.aurora-ui .delivery-type-card:hover{border-color:var(--apex-primary);box-shadow:var(--apex-shadow-md)}
+body.aurora-ui .delivery-type-icon{background:linear-gradient(135deg,var(--apex-primary-soft),var(--aurora-violet-soft));color:var(--apex-primary);border-radius:13px}
+
+/* The invoice grids remain dense, editable and horizontally scrollable. */
+body.aurora-ui :is(.invoice-filter-control,.ops-column-filter-control){border-radius:7px;background:var(--apex-input-bg);border-color:var(--apex-border-strong);color:var(--apex-text)}
+body.aurora-ui .invoice-list-table :is(th,td){padding-block:9px}
+body.aurora-ui :is(.invoice-inline-action,.invoice-line-remove){border-radius:6px}
+body.aurora-ui :is(.invoice-header-details,.invoice-header-grid,.invoice-line-builder,.invoice-bulk-summary,.invoice-excel-summary){border-color:var(--apex-border);background:var(--apex-surface-soft);border-radius:11px}
+body.aurora-ui :is(.invoice-bulk-table,.invoice-entry-table,.invoice-excel-preview) :is(input,select){border-radius:6px;font-size:12px;min-height:32px}
+body.aurora-ui :is(.ops-derived-field,.invoice-derived-field){background:var(--apex-input-readonly-bg);color:var(--apex-text-secondary)}
+
+/* Work, people and administration. */
+body.aurora-ui .task-summary-grid{gap:10px;padding:19px}
+body.aurora-ui .task-thread-message{background:var(--apex-surface);border:1px solid var(--apex-border);border-radius:12px;box-shadow:var(--apex-shadow-sm);padding:15px 17px}
+body.aurora-ui .task-thread-message:nth-child(even){background:var(--apex-surface-soft)}
+body.aurora-ui .task-thread-head{border-color:var(--apex-border);font-size:12px;color:var(--apex-text-secondary)}
+body.aurora-ui .task-thread-head span{font-size:10px;color:var(--apex-text-muted)}
+body.aurora-ui .task-message-text{font-size:13px;line-height:1.75;color:var(--apex-text)}
+body.aurora-ui .task-assignee-label{background:var(--aurora-violet-soft);border-color:color-mix(in srgb,var(--aurora-violet) 18%,var(--apex-border));color:var(--aurora-violet);border-radius:6px}
+body.aurora-ui :is(.task-assignee-chips,.task-assignment-preview){border-color:var(--apex-border);background:var(--apex-surface-soft)}
+body.aurora-ui .task-actions-section{background:var(--apex-surface-soft)}
+body.aurora-ui .notification-title{color:var(--apex-text)}
+body.aurora-ui .notification-unread-row .notification-title{color:var(--apex-primary)}
+body.aurora-ui :is(.notification-message,.notification-read-row .notification-message){color:var(--apex-text-muted)}
+body.aurora-ui :is(.quick-module-option,.quick-selected-row,.appearance-option,.navigation-style-option,.user-summary-card,.permission-card){border-color:var(--apex-border);border-radius:12px;background:var(--apex-surface-soft);box-shadow:none}
+body.aurora-ui :is(.appearance-option,.navigation-style-option,.quick-module-option):hover{border-color:var(--apex-primary);background:var(--apex-primary-soft)}
+body.aurora-ui :is(.profile-preference-block,.permission-section,.profile-section-card){border-color:var(--apex-border)}
+body.aurora-ui :is(.user-summary-card,.user-profile-summary){background:linear-gradient(135deg,var(--apex-primary-soft),var(--aurora-violet-soft));color:var(--apex-text)}
+
+/* Empty, validation and feedback states retain the original visibility rules. */
+body.aurora-ui :is(.empty-state,.stock-empty-note,.compact-empty-state){background:var(--apex-surface-soft);border:1px dashed var(--apex-border-strong);border-radius:12px;color:var(--apex-text-muted);padding:27px 20px}
+body.aurora-ui .empty-state strong{font-size:15px;font-weight:600;color:var(--apex-text)}
+body.aurora-ui .empty-state span{font-size:12px;line-height:1.6}
+body.aurora-ui .compact-empty-state{padding:18px}
+body.aurora-ui :is(.modal-loading,.loading-state){color:var(--apex-text-muted);font-size:12px}
+body.aurora-ui .loading-ring{border-color:var(--apex-border);border-top-color:var(--apex-primary)}
+body.aurora-ui .alert{border-radius:11px;border-color:var(--apex-border);box-shadow:var(--apex-shadow-sm);font-size:12px;line-height:1.6}
+body.aurora-ui :is(.alert-success,.inline-message.is-success){background:var(--apex-success-soft);color:var(--apex-success);border-color:color-mix(in srgb,var(--apex-success) 25%,var(--apex-border))}
+body.aurora-ui :is(.alert-warning,.controlled-notice,.proposal-warning){background:var(--apex-warning-soft);color:var(--apex-warning);border-color:color-mix(in srgb,var(--apex-warning) 25%,var(--apex-border))}
+body.aurora-ui :is(.alert-danger,.alert-error,.modal-error,.inline-message.is-error){background:var(--apex-danger-soft);color:var(--apex-danger);border-color:color-mix(in srgb,var(--apex-danger) 25%,var(--apex-border))}
+body.aurora-ui :is(.alert-info,.proposal-important-note){background:var(--apex-info-soft);color:var(--apex-info);border-color:color-mix(in srgb,var(--apex-info) 25%,var(--apex-border))}
+body.aurora-ui .modal-error{border-radius:9px;font-size:12px;line-height:1.5}
+
+/* Motion remains cosmetic. No transformed workspace ancestors or delayed input. */
+@media(prefers-reduced-motion:no-preference){
+  body.aurora-ui .content-wrap>.hero-strip{animation:aurora-heading-in .24s ease-out}
+  @keyframes aurora-heading-in{from{opacity:.15}to{opacity:1}}
+}
+@media(prefers-reduced-motion:reduce){
+  body.aurora-ui :is(.btn,.btn-row-action,.delivery-type-card,.master-tab,.task-tab,.apex-tab,.ops-tab,input,select,textarea){transition:none!important}
+  body.aurora-ui .loading-ring{animation-duration:1.8s}
+}
+@media(max-width:900px){
+  body.aurora-ui :is(.hero-strip,.phase4-hero,.inventory-hero,.warehouse-receipt-hero,.delivery-request-hero){flex-wrap:wrap;gap:11px}
+  body.aurora-ui :is(.hero-strip,.phase4-hero) :is(h2,strong){font-size:22px}
+  body.aurora-ui :is(.panel-head,.items-panel-head,.profile-section-head){padding:16px}
+  body.aurora-ui :is(.erp-modal-header,.erp-modal-footer){padding:15px 17px}
+}
+@media(max-width:600px){
+  body.aurora-ui :is(.hero-strip,.phase4-hero) :is(h2,strong){font-size:21px}
+  body.aurora-ui :is(.panel,.profile-section-card,.detail-section){border-radius:12px}
+  body.aurora-ui .detail-section{padding:13px}
+  body.aurora-ui :is(.toolbar-actions,.controlled-actions){flex-wrap:wrap}
+  body.aurora-ui .pagination-row{padding:12px;flex-wrap:wrap;gap:10px}
+  body.aurora-ui .pagination-actions{max-width:100%;flex-wrap:wrap}
+  body.aurora-ui .pagination-numbers{flex-wrap:wrap}
+  body.aurora-ui .task-summary-grid{padding:13px;gap:8px}
+  body.aurora-ui .group-sticky-footer{padding:11px 12px;gap:10px}
+  body.aurora-ui .form-actions{padding:12px;flex-wrap:wrap}
+  body.aurora-ui :is(.form-field,.detail-field,.field)>span{font-size:11px}
+}
+@media print {
+  body.aurora-ui{background:white!important;color:#172d45}
+  body.aurora-ui :is(.panel,.detail-section,.profile-section-card,.erp-modal-card){box-shadow:none!important;background:white!important;break-inside:auto}
+  body.aurora-ui .erp-table th{background:#eef3f7!important;color:#172d45!important}
+  body.aurora-ui :is(.btn,.btn-row-action){box-shadow:none!important}
+}
+
+/* Inventory Summary: keep eight ordinary filters in two compact desktop rows.
+ * The expiry group uses three cells, and its actions share the remaining cell.
+ * Existing [hidden] rules and expiry JavaScript still own optional date fields. */
+@media screen {
+  body.aurora-ui .inventory-summary-filters.apex-filter-grid {
+    grid-template-columns:minmax(220px,1.35fr) repeat(5,minmax(140px,1fr));
+    gap:10px 12px;
+    align-items:end;
+    padding:16px 19px;
+    background:var(--apex-surface-soft);
+  }
+  body.aurora-ui .inventory-summary-filters.apex-filter-grid > .inventory-expiry-filter {
+    grid-column:span 3;
+  }
+  body.aurora-ui .inventory-summary-filters.apex-filter-grid > .inventory-summary-filter-actions {
+    grid-column:auto;
+    align-self:end;
+    flex-wrap:nowrap;
+    justify-content:flex-end;
+    gap:7px;
+  }
+  body.aurora-ui .inventory-summary-filters.apex-filter-grid > label > span,
+  body.aurora-ui .inventory-summary-filters.apex-filter-grid > .inventory-expiry-filter > span {
+    font-size:10.5px;
+    font-weight:600;
+    letter-spacing:.01em;
+    text-transform:none;
+    color:var(--apex-text-secondary);
+  }
+  body.aurora-ui .inventory-summary-filters.apex-filter-grid .inventory-expiry-filter > div {
+    gap:8px;
+    align-items:center;
+  }
+  body.aurora-ui .inventory-summary-filters.apex-filter-grid .inventory-expiry-filter > div > :is(input,select) {
+    flex:1 1 140px;
+    min-width:min(100%,140px);
+    max-width:none;
+    width:auto;
+    height:38px;
+  }
+  body.aurora-ui .inventory-summary-filters.apex-filter-grid .inventory-summary-filter-actions > .btn {
+    padding-inline:11px;
+    min-width:0;
+  }
+  body.aurora-ui .inventory-summary-booked-note {
+    margin:0;
+    padding:11px 19px;
+    font-size:11px;
+    line-height:1.55;
+    color:var(--apex-text-muted);
+    border-bottom:1px solid var(--apex-border);
+    background:var(--apex-surface);
+  }
+}
+@media screen and (max-width:1199px) {
+  body.aurora-ui .inventory-summary-filters.apex-filter-grid {
+    grid-template-columns:minmax(200px,1.3fr) repeat(3,minmax(140px,1fr));
+  }
+}
+@media screen and (max-width:800px) {
+  body.aurora-ui .inventory-summary-filters.apex-filter-grid {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    padding:13px;
+  }
+  body.aurora-ui .inventory-summary-filters.apex-filter-grid > .inventory-expiry-filter {
+    grid-column:1/-1;
+  }
+  body.aurora-ui .inventory-summary-filters.apex-filter-grid > .inventory-summary-filter-actions {
+    grid-column:1/-1;
+    justify-content:flex-end;
+  }
+  body.aurora-ui .inventory-summary-booked-note {padding:10px 13px}
+}
+@media screen and (max-width:480px) {
+  body.aurora-ui .inventory-summary-filters.apex-filter-grid {
+    grid-template-columns:minmax(0,1fr);
+  }
+  body.aurora-ui .inventory-summary-filters.apex-filter-grid > .inventory-summary-filter-actions > .btn {
+    flex:1 1 auto;
+  }
+}

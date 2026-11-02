@@ -1,0 +1,26 @@
+{% extends 'layouts/base.html' %}
+{% from 'components/pagination.html' import render_pagination %}
+{% block title %}Amend PO · {{ po.po_ref }} · {{ app_name }}{% endblock %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/po_amendment.css') }}?v=0120">{% endblock %}
+{% block content %}
+<section class="hero-strip phase4-hero"><div><span class="phase-tag">PROCUREMENT</span><div><h2>Amend PO · {{ po.po_ref }}</h2><p>Select additional items, enter Ordered Qty and save.</p></div></div></section>
+<section class="panel" id="poAmendment" data-items-url="{{ url_for('procurement_amendments.lookup_items',po_id=po.id) }}" data-save-url="{{ url_for('procurement_amendments.save',po_id=po.id) }}" data-state-token="{{ state_token or '' }}">
+<div class="panel-head"><div><p class="eyebrow">{{ po.supplier.name }}</p><h2>{{ po.po_ref }}</h2></div></div>
+{% if blocked %}<div class="modal-error">{{ blocked }}</div><div class="form-actions"><a class="btn btn-ghost" href="{{ back_url }}">Cancel</a></div>{% else %}
+<details class="amend-existing" {% if lines_page.page > 1 %}open{% endif %}><summary>Existing PO items · {{ lines_page.total }}</summary>
+<div class="table-wrap"><table class="erp-table"><thead><tr><th>PO Line</th><th>Item</th><th>Ordered Qty</th><th>Confirmed Qty</th><th>ETA</th></tr></thead><tbody>
+{% for line,confirmed,responded,eta in existing_rows %}<tr><td class="mono">{{ line.line_number }}</td><td><strong>{{ line.item.item_code }}</strong><small class="cell-secondary">{{ line.item.item_name }}</small></td><td>{{ '{:,}'.format(line.ordered_qty) }}</td><td>{{ '{:,}'.format(confirmed) if responded else 'Awaiting Response' }}</td><td>{{ eta|business_date }}</td></tr>{% endfor %}
+</tbody></table></div>{{ render_pagination(lines_page,'PO lines','procurement_amendments.amend_po','page',query_args={'po_id':po.id}) }}
+</details>
+<div class="modal-error" id="amendError" role="alert" hidden></div>
+<form id="amendForm">
+<div class="po-product-two-panel" id="amendEntry">
+<section class="po-product-panel"><div class="po-product-panel-head"><h3>Select Item</h3></div><label class="form-field"><span>Search Item / NUPCO</span><div class="lookup-inline"><input type="search" id="amendSearch" autocomplete="off" placeholder="Item Code, Item Name or NUPCO"><button class="btn btn-secondary" type="button" id="amendSearchButton">Search</button></div></label><div id="amendResults" class="available-product-list" aria-live="polite"></div><div id="amendItemPages" class="po-product-pagination"></div></section>
+<section class="po-product-panel"><div class="po-product-panel-head"><h3>Additional Items</h3><span id="amendCount" class="count-chip">0 Items</span></div><div id="amendSelected" class="selected-order-items"></div></section>
+</div>
+<div class="form-actions"><a class="btn btn-ghost" href="{{ back_url }}">Cancel</a><button class="btn btn-primary" id="amendSave" type="submit">Save Amendment</button></div>
+</form>
+{% endif %}
+</section>
+{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static',filename='js/po_amendment.js') }}?v=0120" defer></script>{% endblock %}

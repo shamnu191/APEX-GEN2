@@ -17,7 +17,39 @@
 #supplierResponseModal .erp-modal-card { width:min(1000px,calc(100vw - 40px)); }
 #supplierResponseModal .erp-modal-body { overflow:auto; padding:14px 18px; }
 
+/* Keep the existing confirmation form aligned inside its horizontal viewport. */
+body.apex-ref-ui :is(#poDetailsModal, #supplierResponseModal) table.supplier-confirmation-table {
+  table-layout:auto !important;
+  width:max(100%, 1470px) !important;
+  min-width:1470px !important;
+  max-width:none !important;
+}
+body.apex-ref-ui .supplier-confirmation-table tr > :is(th,td) {
+  box-sizing:border-box; width:auto; vertical-align:top; white-space:normal;
+  word-break:normal; min-width:120px;
+}
+body.apex-ref-ui .supplier-confirmation-table tr > :nth-child(1) { min-width:90px; }
+body.apex-ref-ui .supplier-confirmation-table tr > :nth-child(2) { min-width:250px; max-width:320px; overflow-wrap:anywhere; }
+body.apex-ref-ui .supplier-confirmation-table tr > :nth-child(5) { min-width:210px; }
+body.apex-ref-ui .supplier-confirmation-table tr > :nth-child(7) { min-width:190px; }
+body.apex-ref-ui .supplier-confirmation-table tr > :nth-child(8) { min-width:200px; }
+body.apex-ref-ui .supplier-confirmation-table tr > :nth-child(9) { min-width:180px; }
+body.apex-ref-ui .supplier-confirmation-table :is(input[type="text"],input[type="date"]) {
+  display:block; box-sizing:border-box; width:100%; min-width:0; max-width:100%; height:36px;
+}
+body.apex-ref-ui .supplier-confirmation-table .supplier-additional-info,
+.supplier-additional-info { color:#95630e; line-height:1.4; }
+[data-theme="dark"] .supplier-additional-info { color:#f0cc81; }
+#supplierResponseModal .modal-footer-actions { flex-wrap:wrap; gap:8px; }
+
 body.apex-ref-ui .po-list-status .status-badge.supplier-confirmation-warning { color:#926000; background:rgba(220,155,20,.14); }
 body.apex-ref-ui .po-list-status .status-badge.supplier-confirmation-success { color:#167045; background:rgba(40,170,100,.12); }
 html[data-theme="dark"] body.apex-ref-ui .po-list-status .status-badge.supplier-confirmation-warning { color:#ffd382; }
 html[data-theme="dark"] body.apex-ref-ui .po-list-status .status-badge.supplier-confirmation-success { color:#82e4b0; }
+
+/* The existing per-line correction dialog uses the same compact form spacing. */
+body.apex-ref-ui .apex-po-ready-modal .erp-modal-body { padding:14px 18px; }
+body.apex-ref-ui .apex-po-ready-modal .erp-modal-footer {
+  display:flex; flex-direction:row; flex-wrap:wrap; justify-content:flex-end; gap:8px;
+}
+body.apex-ref-ui .apex-po-ready-modal .erp-modal-footer .btn { width:auto; margin:0; }

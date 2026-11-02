@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-echo APEX 0118 - LOCAL MIGRATION FILE CHECK. No database access. No automatic push.
+echo APEX 0124 - LOCAL MIGRATION FILE CHECK. No database access. No automatic push.
 where python >nul 2>nul
 if errorlevel 1 (
     echo Python is required. Install Python or add it to PATH, then run this again.

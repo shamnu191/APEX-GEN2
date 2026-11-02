@@ -50,48 +50,32 @@
           <label class="appearance-option">
             <input type="radio" name="appearance_theme" value="LIGHT" {% if appearance_preference == 'LIGHT' %}checked{% endif %}>
             <span class="appearance-swatch appearance-swatch-light" aria-hidden="true"><i></i><i></i></span>
-            <span><strong>Light</strong><small>Classic APEX light workspace.</small></span>
+            <span><strong>Light</strong><small>Aurora · frosted white, mint and lavender.</small></span>
           </label>
           <label class="appearance-option">
             <input type="radio" name="appearance_theme" value="DARK" {% if appearance_preference == 'DARK' %}checked{% endif %}>
             <span class="appearance-swatch appearance-swatch-dark" aria-hidden="true"><i></i><i></i></span>
-            <span><strong>Dark</strong><small>Charcoal enterprise workspace.</small></span>
+            <span><strong>Dark</strong><small>Aurora · a quieter dark workspace.</small></span>
           </label>
         </div>
       </div>
 
+      {# Preserve saved legacy values; Aurora changes navigation presentation only. #}
+      <input type="hidden" name="navigation_mode" value="{{ profile_navigation_mode }}">
+      <input type="hidden" name="sidebar_structure_mode" value="{{ profile_sidebar_structure }}">
       <div class="profile-preference-block" aria-labelledby="navigationPreferenceHeading">
-        <div class="profile-preference-copy"><p class="eyebrow">NAVIGATION STYLE</p><h4 id="navigationPreferenceHeading">Navigation</h4><p>The Sidebar opens your authorized modules. The nine-dot Module Launcher shows your saved module and submodule shortcuts.</p></div>
-        <div class="appearance-options navigation-preference-options" role="radiogroup" aria-label="Navigation Style">
-          <label class="appearance-option navigation-preference-option">
-            <input type="radio" name="navigation_mode" value="SIDEBAR" {% if profile_navigation_mode == 'SIDEBAR' %}checked{% endif %}>
-            <span class="navigation-preview navigation-preview-sidebar" aria-hidden="true"><i></i><i></i></span>
-            <span><strong>Sidebar</strong><small>Main module navigation, with an optional expandable page list.</small></span>
-          </label>
-          <label class="appearance-option navigation-preference-option">
-            <input type="radio" name="navigation_mode" value="MODULE_LAUNCHER" {% if profile_navigation_mode == 'MODULE_LAUNCHER' %}checked{% endif %}>
-            <span class="navigation-preview navigation-preview-launcher" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-            <span><strong>Module Launcher</strong><small>Your saved shortcuts, in your chosen order.</small></span>
-          </label>
-        </div>
-      </div>
-
-      <div class="profile-preference-block" id="sidebarStructurePreference" {% if profile_navigation_mode != 'SIDEBAR' %}hidden{% endif %} aria-labelledby="sidebarStructureHeading">
-        <div class="profile-preference-copy"><p class="eyebrow">SIDEBAR STRUCTURE</p><h4 id="sidebarStructureHeading">Sidebar Modules</h4><p>Choose whether module pages appear inside the Sidebar or on their module hub.</p></div>
-        <div class="appearance-options navigation-preference-options" role="radiogroup" aria-label="Sidebar Structure">
-          <label class="appearance-option navigation-preference-option"><input type="radio" name="sidebar_structure_mode" value="MAIN_ONLY" {% if profile_sidebar_structure == 'MAIN_ONLY' %}checked{% endif %}><span><strong>Main Modules Only</strong><small>Open a Module Hub to choose a page.</small></span></label>
-          <label class="appearance-option navigation-preference-option"><input type="radio" name="sidebar_structure_mode" value="EXPANDABLE" {% if profile_sidebar_structure == 'EXPANDABLE' %}checked{% endif %}><span><strong>Expandable Modules</strong><small>Expand to see authorized pages in Sidebar.</small></span></label>
-        </div>
+        <div class="profile-preference-copy"><p class="eyebrow">AURORA NAVIGATION</p><h4 id="navigationPreferenceHeading">Hidden module launcher</h4></div>
+        <div class="aurora-profile-navigation-info">{{ nav_icon('section') }}<div><strong>More space for your work.</strong><p>Click the small handle at the top of any page, or press Ctrl / ⌘ K, to open your main modules. Each module opens a full page of its authorized submodules. Choosing a page closes the launcher.</p></div></div>
       </div>
       <div class="profile-navigation-actions profile-preferences-save"><button class="btn btn-primary" type="submit">Save Preferences</button></div>
     </form>
 
     <div class="profile-preference-block profile-quick-summary" aria-labelledby="quickModulesHeading">
       <div class="profile-quick-summary-copy">
-        <div class="profile-preference-copy"><p class="eyebrow">QUICK MODULES</p><h4 id="quickModulesHeading">Module Launcher shortcuts</h4><p>Choose which authorized modules and submodules appear in your Module Launcher.</p></div>
+        <div class="profile-preference-copy"><p class="eyebrow">QUICK MODULES</p><h4 id="quickModulesHeading">Home quick shortcuts</h4><p>Choose the authorized shortcuts available to your Home dashboard. The top launcher always shows all your main modules.</p></div>
         <span class="quick-module-count">{{ quick_module_selected_count }} selected · display up to {{ quick_module_display_count }}</span>
       </div>
-      <a class="btn btn-secondary" href="{{ url_for('auth.quick_modules_page') }}">Customize Module Launcher</a>
+      <a class="btn btn-secondary" href="{{ url_for('auth.quick_modules_page') }}">Customize Quick Modules</a>
     </div>
 
     <div class="profile-preference-block profile-notification-summary" aria-labelledby="notificationPreferencesHeading">
@@ -136,4 +120,4 @@
 </div>
 {% endblock %}
 
-{% block extra_scripts %}<script defer src="{{ url_for('static', filename='js/sidebar_profile_pref.js') }}?v=20261016"></script>{% endblock %}
+

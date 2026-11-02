@@ -1,15 +1,23 @@
 {% extends 'layouts/base.html' %}
+{% from 'components/aurora_icons.html' import aurora_icon %}
 {% block title %}Home · {{ app_name }}{% endblock %}
 {% block page_heading %}Home{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}?v=20261022-saved-parameters-v2"><link rel="stylesheet" href="{{ url_for('static',filename='css/home_metric_parameters.css') }}?v=20261022-release-v1">{% endblock %}
 {% block content %}
 <div class="smart-home" id="smartHomeRoot" data-start-edit="{{ '1' if start_edit_mode else '0' }}" data-start-reset="{{ '1' if start_reset_prompt else '0' }}">
   <section class="smart-home-welcome" aria-labelledby="smartHomeWelcome">
-    <div class="ref-welcome-copy"><p class="ref-workspace-eyebrow">YOUR WORKSPACE</p><h2 id="smartHomeWelcome">{{ greeting }}, {{ identity.display_name }}</h2><p>Your operations at a glance. Select chart parameters to explore your business data.</p></div>
+    <div class="aurora-welcome-landscape" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="ref-welcome-copy">
+      <p class="ref-workspace-eyebrow"><span class="aurora-workspace-dot" aria-hidden="true"></span> YOUR WORKSPACE</p>
+      <h2 id="smartHomeWelcome"><span>{{ greeting }},</span> <strong>{{ identity.display_name }}</strong></h2>
+      <p>Your operations, clearly connected. Explore your data and focus on what needs you today.</p>
+    </div>
     <div class="smart-home-welcome-actions">
       <div class="smart-home-date" aria-label="Current business date"><span>{{ business_now.strftime('%A') }}</span><strong>{{ business_now.strftime('%d %B %Y') }}</strong><small>{{ identity.role_label }}</small></div>
-      <a class="btn btn-secondary" id="downloadAnalyticsReport" href="{{ url_for('home.analytics_excel') }}">Download Analytics Report</a>
-      <button class="btn btn-secondary" id="customizeHomeButton" type="button"{% if not dashboard_storage_ready %} disabled title="Apply the latest database migration to enable dashboard customization"{% endif %}>Customize Home</button>
+      <div class="aurora-home-actions">
+        <a class="btn btn-secondary" id="downloadAnalyticsReport" href="{{ url_for('home.analytics_excel') }}"><span aria-hidden="true">{{ nav_icon('reports') }}</span> Download Analytics Report</a>
+        <button class="btn btn-secondary" id="customizeHomeButton" type="button"{% if not dashboard_storage_ready %} disabled title="Apply the latest database migration to enable dashboard customization"{% endif %}><span aria-hidden="true">{{ nav_icon('settings') }}</span> Customize Home</button>
+      </div>
     </div>
   </section>
 

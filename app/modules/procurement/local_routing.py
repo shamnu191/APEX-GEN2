@@ -1,0 +1,29 @@
+"""One Sierra routing rule, based on the current canonical Supplier name."""
+from __future__ import annotations
+
+
+def is_sierra_supplier(supplier) -> bool:
+    """Supplier identity and name decide routing; product text is irrelevant.
+
+    Active status, user membership and PO lifecycle are separate authorization
+    checks. The retained legacy ``is_sierra_factory`` flag is not a prerequisite.
+    """
+    return supplier is not None and "sierra" in str(getattr(supplier, "name", "") or "").casefold()
+
+
+def sierra_supplier_condition(name_column=None):
+    """SQL equivalent for bounded, permission-scoped PostgreSQL queries."""
+    if name_column is None:
+        from app.modules.suppliers.models import Supplier
+        name_column = Supplier.name
+    return name_column.ilike("%sierra%")
+
+
+def route_for_item(item, supplier) -> str:
+    # Keep the established call signature. PO/item eligibility is validated by
+    # the caller; it must not become an extra manufacturer-based routing rule.
+    return "LOCAL_FACTORY" if is_sierra_supplier(supplier) else "INTERNATIONAL"
+
+
+def is_placed(po) -> bool:
+    return int(getattr(po, "issued_version", 0) or 0) > 0 or str(po.email_status) == "SENT"

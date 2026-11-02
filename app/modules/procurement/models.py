@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.timezone import utcnow
@@ -83,7 +83,8 @@ def canonical_po_status_label(status: str) -> str:
 
 TRANSPORT_AIR = "AIR"
 TRANSPORT_SEA = "SEA"
-TRANSPORT_LABELS = {TRANSPORT_AIR: "Air", TRANSPORT_SEA: "Sea"}
+TRANSPORT_LOCAL = "LOCAL"
+TRANSPORT_LABELS = {TRANSPORT_AIR: "Air", TRANSPORT_SEA: "Sea", TRANSPORT_LOCAL: "Local Factory"}
 
 CANCEL_TYPE_FULL = "FULL"
 CANCEL_TYPE_PARTIAL = "PARTIAL"
@@ -130,6 +131,7 @@ class PurchaseOrder(db.Model):
             name="ck_purchase_orders_status",
         ),
         CheckConstraint("email_status IN ('NOT_SENT','SENT','FAILED')", name="ck_purchase_orders_email_status"),
+        CheckConstraint("document_version >= 1 AND issued_version >= 0 AND issued_version <= document_version AND line_sequence >= 0", name="ck_purchase_orders_document_version"),
         Index("ix_purchase_orders_requester_created", "requester_id", "created_at"),
         Index("ix_purchase_orders_status_created", "status", "created_at"),
         Index("ix_purchase_orders_created_id", "created_at", "id"),
@@ -144,6 +146,13 @@ class PurchaseOrder(db.Model):
     # New Order Request creates this canonical PO directly; no duplicate request
     # table or Shipment-ETD fallback. Historical rows remain NULL.
     planned_etd: Mapped[object | None] = mapped_column(Date, nullable=True)
+    # Current requester-owned notes; Factory response remarks remain separate.
+    remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    document_version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1, server_default="1")
+    issued_version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    placed_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Atomic UPDATE ... RETURNING on the canonical parent allocates each line.
+    line_sequence: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     status: Mapped[str] = mapped_column(String(40), nullable=False, default=PO_STATUS_DRAFT, server_default=PO_STATUS_DRAFT)
     email_status: Mapped[str] = mapped_column(String(20), nullable=False, default=PO_EMAIL_NOT_SENT, server_default=PO_EMAIL_NOT_SENT)
     created_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
@@ -202,10 +211,31 @@ class PurchaseOrder(db.Model):
         return self.lines[0] if self.lines else None
 
 
+def _allocate_po_line_number(context):
+    """Reserve a scoped line number on the caller's existing SQL connection.
+
+    PostgreSQL serializes this parent UPDATE, including concurrent amendments.
+    The counter rolls back with the line insertion; identities are never reused
+    after a committed amendment. No per-module engine or reference scan exists.
+    """
+    parent_id = context.get_current_parameters().get("purchase_order_id")
+    table = PurchaseOrder.__table__
+    value = context.connection.execute(
+        table.update().where(table.c.id == parent_id)
+        .values(line_sequence=table.c.line_sequence + 10)
+        .returning(table.c.line_sequence)
+    ).scalar_one()
+    return str(value).zfill(5)
+
+
 class PurchaseOrderLine(db.Model):
     __tablename__ = "purchase_order_lines"
     __table_args__ = (
         CheckConstraint("ordered_qty > 0", name="ck_purchase_order_lines_qty_positive"),
+        UniqueConstraint("purchase_order_id", "line_number", name="uq_purchase_order_lines_po_number"),
+        UniqueConstraint("id", "purchase_order_id", name="uq_purchase_order_lines_id_po"),
+        CheckConstraint("added_version >= 1 AND procurement_route IN ('INTERNATIONAL','LOCAL_FACTORY')", name="ck_purchase_order_lines_route_version"),
+        Index("ix_purchase_order_lines_route_issued", "procurement_route", "purchase_order_id", "added_version"),
         Index("ix_purchase_order_lines_po_id", "purchase_order_id"),
         Index("ix_purchase_order_lines_item_id", "item_id"),
     )
@@ -214,6 +244,9 @@ class PurchaseOrderLine(db.Model):
     purchase_order_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("purchase_orders.id", ondelete="CASCADE"), nullable=False)
     item_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=False)
     ordered_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    line_number: Mapped[str] = mapped_column(String(32), nullable=False, default=_allocate_po_line_number)
+    added_version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1, server_default="1")
+    procurement_route: Mapped[str] = mapped_column(String(20), nullable=False, default="INTERNATIONAL", server_default="INTERNATIONAL")
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
@@ -229,8 +262,8 @@ class PurchaseOrderDispatch(db.Model):
     __table_args__ = (
         UniqueConstraint("dispatch_ref", name="uq_purchase_order_dispatches_ref"),
         CheckConstraint("dispatched_qty > 0", name="ck_purchase_order_dispatches_qty_positive"),
-        CheckConstraint("transport_mode IN ('AIR','SEA')", name="ck_purchase_order_dispatches_mode"),
-        CheckConstraint("expected_arrival_date >= dispatch_date", name="ck_purchase_order_dispatches_dates"),
+        CheckConstraint("transport_mode IN ('AIR','SEA','LOCAL')", name="ck_purchase_order_dispatches_mode"),
+        CheckConstraint("(transport_mode = 'LOCAL' AND expected_arrival_date IS NULL) OR (expected_arrival_date IS NOT NULL AND expected_arrival_date >= dispatch_date)", name="ck_purchase_order_dispatches_dates"),
         Index("ix_purchase_order_dispatches_po_id", "purchase_order_id"),
         Index("ix_purchase_order_dispatches_line_id", "purchase_order_line_id"),
         Index("ix_purchase_order_dispatches_dispatch_date", "dispatch_date"),
@@ -244,7 +277,7 @@ class PurchaseOrderDispatch(db.Model):
     dispatched_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
     transport_mode: Mapped[str] = mapped_column(String(10), nullable=False)
     dispatch_date: Mapped[object] = mapped_column(Date, nullable=False)
-    expected_arrival_date: Mapped[object] = mapped_column(Date, nullable=False)
+    expected_arrival_date: Mapped[object | None] = mapped_column(Date, nullable=True)
     created_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     updated_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
@@ -299,8 +332,9 @@ class PurchaseOrderEmailAttempt(db.Model):
     __tablename__ = "purchase_order_email_attempts"
     __table_args__ = (
         UniqueConstraint("email_ref", name="uq_purchase_order_email_attempts_ref"),
-        CheckConstraint("status IN ('PENDING','SENT','FAILED')", name="ck_purchase_order_email_attempts_status"),
-        CheckConstraint("delivery_mode IN ('SIMULATED','SMTP','USER_OAUTH','ERP_SERVICE')", name="ck_purchase_order_email_attempts_delivery_mode"),
+        UniqueConstraint("purchase_order_id", "request_key", name="uq_po_email_attempt_request"),
+        CheckConstraint("status IN ('PENDING','SENT','FAILED','PREPARED','EXTERNAL_SENT')", name="ck_purchase_order_email_attempts_status"),
+        CheckConstraint("delivery_mode IN ('SIMULATED','SMTP','USER_OAUTH','ERP_SERVICE','EXTERNAL')", name="ck_purchase_order_email_attempts_delivery_mode"),
         Index("ix_purchase_order_email_attempts_po_created", "purchase_order_id", "created_at"),
         Index("ix_purchase_order_email_attempts_status_created", "status", "created_at"),
     )
@@ -314,6 +348,18 @@ class PurchaseOrderEmailAttempt(db.Model):
     status: Mapped[str] = mapped_column(String(20), nullable=False)
     delivery_mode: Mapped[str] = mapped_column(String(20), nullable=False, default=EMAIL_DELIVERY_SIMULATED, server_default=EMAIL_DELIVERY_SIMULATED)
     error_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    request_key: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    source_state_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    payload_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    body_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cc_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    document_version: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    prepared_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    confirmed_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    confirmed_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    pdf_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    pdf_content: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True, deferred=True)
+    pdf_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
     attempted_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
@@ -352,7 +398,7 @@ class SupplierResponse(db.Model):
     ordered_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
     approved_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
     supplier_reference: Mapped[str] = mapped_column(String(255), nullable=False)
-    etd: Mapped[object] = mapped_column(Date, nullable=False)
+    etd: Mapped[object | None] = mapped_column(Date, nullable=True)
     remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(30), nullable=False)
     recorded_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
@@ -389,6 +435,8 @@ class SupplierResponseLine(db.Model):
     approved_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
     # An explicit zero is an answer. Old 0106 blank placeholders are not.
     response_recorded: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    eta: Mapped[object | None] = mapped_column(Date, nullable=True)
+    remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
@@ -460,6 +508,8 @@ class PurchaseOrderCancellationRequest(db.Model):
     __tablename__ = "purchase_order_cancellation_requests"
     __table_args__ = (
         UniqueConstraint("request_ref", name="uq_po_cancellation_requests_ref"),
+        UniqueConstraint("purchase_order_id", "request_key", name="uq_po_cancellation_requests_po_key"),
+        CheckConstraint("(request_key IS NULL AND payload_sha256 IS NULL) OR (request_key IS NOT NULL AND payload_sha256 IS NOT NULL)", name="ck_po_cancellation_requests_retry_pair"),
         CheckConstraint("cancellation_type IN ('FULL','PARTIAL')", name="ck_po_cancellation_requests_type"),
         CheckConstraint("status IN ('PENDING','APPROVED','PARTIALLY_APPROVED','CANNOT_CANCEL')", name="ck_po_cancellation_requests_status"),
         CheckConstraint("requested_qty > 0", name="ck_po_cancellation_requests_qty_positive"),
@@ -472,6 +522,8 @@ class PurchaseOrderCancellationRequest(db.Model):
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     request_ref: Mapped[str] = mapped_column(String(32), nullable=False)
+    request_key: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    payload_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     purchase_order_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("purchase_orders.id", ondelete="RESTRICT"), nullable=False)
     purchase_order_line_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("purchase_order_lines.id", ondelete="RESTRICT"), nullable=True)
     requested_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)

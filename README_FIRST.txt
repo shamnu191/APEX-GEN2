@@ -1,57 +1,46 @@
-APEX GEN2 0118 - DIGITALOCEAN CLOUD-COMPATIBLE PACKAGE
-===================================================
+APEX GEN2 0124 AURORA - DIGITALOCEAN CLOUD-COMPATIBLE PACKAGE
+==========================================================
 
-Prepared for the production lineage last confirmed as:
-  20261026_0099 (Historical Openings)
-Also preserves the prior compatible continuation:
-  20261029_0108_response
-New head:
-  20261101_0118_delivery_location
-There are 112 migration scripts. Do not mix with the alternate LOCAL history.
+USE THE SAME EXISTING DIGITALOCEAN APP AND POSTGRESQL DATABASE.
+This is code/configuration, not your database or a replacement database.
 
-THIS PACKAGE HAS NOT BEEN EXECUTED AGAINST YOUR LIVE DATABASE OR A RESTORED COPY.
-Source, revision graph, syntax and defensive tooling checks passed. Actual
-PostgreSQL integration and full Flask runtime checks were not available here.
-The candidate's own old verification reports are not proof for this cloud path.
+Build number: 0124. Actual database migration head: 20261102_0122_requester.
+There is no 0124 migration in the supplied application.
+112 previous cloud migration files + 4 new original files = 116 revisions.
 
-BEFORE PUSHING
---------------
-1. Take a fresh PostgreSQL backup and retain the current Git commit.
+BEFORE A LIVE PUSH
+1. Retain a successful full database backup and your previous Git commit.
 2. Extract this ZIP into a NEW EMPTY temporary folder.
-3. Copy its CONTENTS into the existing local APEX-GEN2 GitHub repository.
-   Keep .git, local .env, backups and runtime uploads. Do not run the old V5 BAT.
-4. In APEX-GEN2 double-click APEX_CHECK_BEFORE_PUSH.bat.
-   - It does not connect to PostgreSQL or push GitHub.
-   - Known leftover alternate migrations are listed.
-   - Type ARCHIVE only when prompted to move those known files into a backup
-     folder OUTSIDE the repository. They are not permanently deleted.
-   - Unknown/modified extra migrations stop the check for review.
-5. Confirm: SOURCE CHECK PASSED: 112 migrations.
-6. Rehearse the upgrade on a separately restored copy of your production backup.
-   See DIGITALOCEAN_DEPLOYMENT.md for read-only checks and rehearsal steps.
-7. Review GitHub changes, including the REMOVED obsolete files. Commit and push
-   only after the rehearsal passes. A push to the connected main branch can
-   start an automatic production deployment.
+3. Copy the contents into the existing local APEX-GEN2 repository.
+   Keep .git, your local .env, backups and uploads. Do not put a ZIP inside the repo.
+4. Run APEX_CHECK_BEFORE_PUSH.bat FROM THE EXISTING REPOSITORY.
+   If verified alternate migration files are listed, type ARCHIVE to move them
+   to a dated folder outside the repository. Nothing is silently deleted.
+   Unknown/modified/missing files cause a stop. Do not force the check.
+5. Expected result:
+   SOURCE CHECK PASSED: 116 migrations; head=20261102_0122_requester
+6. Rehearse on an isolated restored PostgreSQL copy before a production push.
+   See DIGITALOCEAN_DEPLOYMENT.md. Offline checks do not prove live data compatibility.
+7. Arrange a maintenance window and stop writes for this schema-changing upgrade.
+8. Review GitHub Desktop changes, including old migration-file removals, commit
+   and push. Autodeploy should use your existing connected branch.
+9. Review deploy logs. Successful migration target is 20261102_0122_requester.
+   Verify login, permissions, Factory/Procurement, receiving, inventory, tasks,
+   delivery requests and exports before normal work resumes.
 
-AUTOMATIC MIGRATION
--------------------
-The existing Gunicorn command still works. Root gunicorn.conf.py runs the
-checked migration runner automatically before starting workers. Keep the same
-DATABASE_URL and existing secrets. No cloud settings are changed by this ZIP.
-The guide also includes the preferred native Before every deploy job setup;
-that requires a one-time change in DigitalOcean, not just a file copy.
+DO NOT USE THE OLD V5 APEX_DEPLOY.bat FOR THIS PACKAGE.
+It may omit the deploy/ directory or retain conflicting migration files.
+Use APEX_CHECK_BEFORE_PUSH.bat and GitHub Desktop instead.
 
-During the upgrade ask users to stop saving transactions. The updated shared
-Task assignments add database triggers and require compatible application code.
-If migration fails, read the precise error. NEVER reset, truncate, stamp or
-bypass the safety gate. A successful DB migration is not reversed by Git rollback.
+Automatic upgrade remains enabled by default through gunicorn.conf.py and the
+transactional deploy.migrate runner. This is NOT a native DigitalOcean job unless
+you configure that component once. The guide includes the optional PRE_DEPLOY setup.
+Do not place migration commands in run.py or run two different migration runners.
 
-AFTER DEPLOYMENT (READ ONLY)
----------------------------
-In DigitalOcean Console:
-  python -m flask --app run.py db current
-Expected:
-  20261101_0118_delivery_location (head)
+Keep the existing DATABASE_URL, SECRET_KEY, email encryption key and provider
+credentials in DigitalOcean. Do not regenerate secrets on a code update.
 
-Then test login, Sales PO compare/import, Tasks, Delivery Location, Inventory
-and batch/PDF workflows before users resume normal writes.
+No production database was accessed. No PostgreSQL execution or end-to-end Flask
+runtime test was possible here. Keep that limitation distinct from the passing
+source/graph/template/control-flow checks. The package stops on unexpected data
+or schema rather than stamping, resetting or bypassing safety checks.

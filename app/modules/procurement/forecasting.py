@@ -5,7 +5,7 @@ independent reporting query layer, not a second inventory/PO ledger.
 """
 from __future__ import annotations
 
-from sqlalchemy import case, exists, func, literal, or_, select, false
+from sqlalchemy import and_, case, exists, func, literal, or_, select, false
 
 from app.modules.items.models import Item
 from app.modules.item_types.models import ItemType
@@ -31,8 +31,9 @@ FORECAST_FILTERS = frozenset(("", "CURRENT_SHORTAGE", "COVERED_AVAILABLE", "COVE
 def _effective_po_lines(*, supplier_id=None):
     """One row per canonical PO line, after supplier response and approved cancels.
 
-    Draft/fully cancelled/explicitly refused orders are excluded. The supplier
-    approval, if recorded, supersedes the originally ordered quantity.
+    Draft/fully cancelled/explicitly refused orders are excluded. Actual supplier
+    confirmation is shown intact, while future physical supply stays bounded by
+    the canonical uncancelled PO quantity.
     """
     canceled = (
         select(
@@ -44,19 +45,21 @@ def _effective_po_lines(*, supplier_id=None):
         .group_by(PurchaseOrderCancellationAction.purchase_order_line_id)
         .subquery("forecast_cancel_by_line")
     )
-    base = case(
-        (SupplierResponseLine.id.is_not(None), SupplierResponseLine.approved_qty),
-        else_=PurchaseOrderLine.ordered_qty,
-    )
+    active_ordered = func.greatest(0, PurchaseOrderLine.ordered_qty - func.coalesce(canceled.c.cancelled, 0))
+    confirmed = case((SupplierResponseLine.response_recorded.is_(True),
+        func.greatest(0,SupplierResponseLine.approved_qty)),else_=0)
+    effective_confirmed = func.least(confirmed,active_ordered)
+    effective = case((SupplierResponseLine.response_recorded.is_(True),effective_confirmed),else_=active_ordered)
     stmt = (
         select(
             PurchaseOrderLine.id.label("po_line_id"), PurchaseOrderLine.item_id.label("item_id"),
             PurchaseOrder.id.label("po_id"), PurchaseOrder.po_ref.label("po_ref"),
             PurchaseOrder.supplier_id.label("supplier_id"), Supplier.name.label("supplier_name"),
-            func.greatest(0, base - func.coalesce(canceled.c.cancelled, 0)).label("effective_qty"),
-            case((SupplierResponseLine.id.is_not(None),
-                  func.greatest(0, SupplierResponseLine.approved_qty - func.coalesce(canceled.c.cancelled, 0))),
-                 else_=0).label("supplier_confirmed_qty"),
+            PurchaseOrderLine.procurement_route,
+            effective.label("effective_qty"),
+            confirmed.label("supplier_confirmed_qty"),
+            effective_confirmed.label("effective_confirmed_qty"),
+            func.greatest(confirmed-active_ordered,0).label("additional_confirmed_qty"),
         )
         .select_from(PurchaseOrderLine)
         .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderLine.purchase_order_id)
@@ -110,6 +113,7 @@ def _shipments_by_line():
             ShipmentLine.purchase_order_line_id.label("po_line_id"),
             ShipmentLine.item_id.label("item_id"),
             Shipment.id.label("shipment_id"), Shipment.shipment_ref.label("shipment_ref"),
+            Shipment.dispatch_id.label("dispatch_id"),
             ShipmentLine.shipped_qty.label("shipped_qty"), Shipment.status.label("shipment_status"),
             Shipment.dispatch_date.label("dispatch_date"), Shipment.expected_arrival_date.label("eta"),
             Shipment.actual_port_arrival_date.label("port_date"),
@@ -126,25 +130,103 @@ def _shipments_by_line():
     )
 
 
-def _pipeline_by_item(po_lines, shipped):
+def _pipeline_projection_by_po_line(po_lines, shipped):
+    """Shared receipt/Dispatch offsets without changing a report's quantity basis.
+
+    PO inputs require only po_line_id and procurement_route. Shipment inputs
+    provide po_line_id, dispatch_id, shipped_qty, inbound_qty and stage, so a
+    caller can retain its existing active-record and historical-receipt scope.
+    Return line offsets and matching Shipment detail rows from one CTE graph.
+    """
+    from .receiving_balance import receipt_totals_by_po_line, commitment_projection_by_po_line
+    received = receipt_totals_by_po_line()
+    # A Supplier rename can return a locally received line to the international
+    # route. Match only its actual direct receipts against older canonical
+    # Dispatch capacity; never charge them again against a newer Dispatch.
+    affected_ids = select(po_lines.c.po_line_id).where(
+        po_lines.c.procurement_route != "LOCAL_FACTORY",
+        exists(select(WarehouseReceipt.id).where(
+            WarehouseReceipt.purchase_order_line_id == po_lines.c.po_line_id,
+            WarehouseReceipt.shipment_id.is_(None))),
+    )
+    commitments, capacity = commitment_projection_by_po_line(affected_ids)
+    matched_local = func.greatest(
+        commitments.c.direct_local_received - commitments.c.unpaired_local, 0)
+    older_capacity = func.coalesce(func.sum(capacity.c.quantity).over(
+        partition_by=capacity.c.line_id,
+        order_by=(capacity.c.occurred_at, capacity.c.dispatch_id),
+        rows=(None, -1)), 0)
+    local_credit = (
+        select(capacity.c.line_id, capacity.c.dispatch_id,
+               func.least(capacity.c.quantity,
+                   func.greatest(matched_local - older_capacity, 0)).label("quantity"))
+        .join(commitments, commitments.c.line_id == capacity.c.line_id)
+        .subquery("forecast_local_dispatch_credit")
+    )
+    # Explicit Shipment receipts have already been deducted by shipped.inbound_qty.
+    # Apply only the remaining direct-local credit, preserving each Shipment's
+    # recorded stage and leaving unrelated international lines unchanged.
+    shipment_inbound = func.greatest(
+        shipped.c.inbound_qty - func.coalesce(local_credit.c.quantity, 0), 0)
+    local = po_lines.c.procurement_route == "LOCAL_FACTORY"
+    shipment_rows = (
+        select(*shipped.c,
+               case((local, 0), else_=shipment_inbound).label("remaining_inbound_qty"))
+        .select_from(shipped)
+        .join(po_lines, po_lines.c.po_line_id == shipped.c.po_line_id)
+        .outerjoin(local_credit, and_(local_credit.c.line_id == shipped.c.po_line_id,
+                                     local_credit.c.dispatch_id == shipped.c.dispatch_id))
+        .subquery("forecast_shipment_balance")
+    )
     # First aggregate Shipment rows to PO-line identity. Avoid PO * shipment *
     # receipt * stock cardinality multiplication.
     shipment_sum = (
-        select(shipped.c.po_line_id,
-               func.coalesce(func.sum(shipped.c.shipped_qty), 0).label("shipped_total"),
-               *[func.coalesce(func.sum(case((shipped.c.stage == bucket, shipped.c.inbound_qty), else_=0)), 0).label(bucket)
+        select(shipment_rows.c.po_line_id,
+               func.coalesce(func.sum(shipment_rows.c.shipped_qty), 0).label("shipped_total"),
+               *[func.coalesce(func.sum(case((shipment_rows.c.stage == bucket, shipment_rows.c.remaining_inbound_qty), else_=0)), 0).label(bucket)
                  for bucket in BUCKETS if bucket != "ordered"])
-        .group_by(shipped.c.po_line_id)
+        .group_by(shipment_rows.c.po_line_id)
         .subquery("forecast_shipments_by_po_line")
     )
-    line_balance = (
+    # A converted Sierra order may retain old Shipment history. Its current
+    # local supply subtracts all actual receipts once and needs no import stage.
+    # International orders keep their existing current Shipment buckets.
+    offsets = (
         select(
-            po_lines.c.item_id, po_lines.c.supplier_id, po_lines.c.supplier_name,
-            func.greatest(po_lines.c.effective_qty - func.coalesce(shipment_sum.c.shipped_total, 0), 0).label("ordered"),
-            *[func.coalesce(shipment_sum.c[bucket], 0).label(bucket) for bucket in BUCKETS if bucket != "ordered"],
+            po_lines.c.po_line_id,
+            func.coalesce(shipment_sum.c.shipped_total, 0).label("shipped_total"),
+            func.coalesce(commitments.c.unpaired_local, 0).label("unpaired_local"),
+            func.coalesce(received.c.received, 0).label("physical_received"),
+            *[case((local,0),else_=func.coalesce(shipment_sum.c[bucket],0)).label(bucket) for bucket in BUCKETS if bucket != "ordered"],
         )
         .select_from(po_lines)
         .outerjoin(shipment_sum, shipment_sum.c.po_line_id == po_lines.c.po_line_id)
+        .outerjoin(received, received.c.line_id == po_lines.c.po_line_id)
+        .outerjoin(commitments, commitments.c.line_id == po_lines.c.po_line_id)
+        .subquery("forecast_po_line_offsets")
+    )
+    return offsets, shipment_rows
+
+
+def _pipeline_balance_by_po_line(po_lines, shipped):
+    """Compatibility accessor for reports that need aggregate offsets only."""
+    offsets, _ = _pipeline_projection_by_po_line(po_lines, shipped)
+    return offsets
+
+
+def _pipeline_by_item(po_lines, shipped):
+    offsets = _pipeline_balance_by_po_line(po_lines, shipped)
+    local = po_lines.c.procurement_route == "LOCAL_FACTORY"
+    line_balance = (
+        select(
+            po_lines.c.item_id, po_lines.c.supplier_id, po_lines.c.supplier_name,
+            case((local, func.greatest(po_lines.c.effective_qty - offsets.c.physical_received, 0)),
+                 else_=func.greatest(po_lines.c.effective_qty - offsets.c.shipped_total
+                                    - offsets.c.unpaired_local, 0)).label("ordered"),
+            *[offsets.c[bucket] for bucket in BUCKETS if bucket != "ordered"],
+        )
+        .select_from(po_lines)
+        .join(offsets, offsets.c.po_line_id == po_lines.c.po_line_id)
         .subquery("forecast_po_line_balance")
     )
     return (

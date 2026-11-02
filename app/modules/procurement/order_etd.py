@@ -49,10 +49,13 @@ def update_order_planned_etd(*, po_id: int, actor_id: int, planned_etd,
         if po.planned_etd == new_date:
             db.session.commit() if commit else db.session.flush()  # no duplicate audit/event
             return po
+        from app.modules.factory.documents import prepare_factory_po_change, mark_factory_po_changed
+        prepare_factory_po_change(po, actor_id)
         previous = po.planned_etd
         po.planned_etd = new_date
         po.updated_by = actor_id
         po.updated_at = utcnow()
+        mark_factory_po_changed(po, actor_id, reason=reason)
         add_audit_event(
             module="procurement", action="purchase_order_planned_etd_updated",
             summary=f"Order-level Planned ETD updated for {po.po_ref}.",

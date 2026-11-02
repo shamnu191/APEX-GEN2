@@ -1,19 +1,27 @@
 {% extends 'layouts/base.html' %}
-{% block title %}Create PO · {{ app_name }}{% endblock %}
+{% block title %}{{ 'Edit Order' if returned_editor else 'Create PO' }} · {{ app_name }}{% endblock %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/procurement_workflow_layout.css') }}?v=0122">{% endblock %}
 {% block content %}
 <section class="hero-strip phase4-hero phase2-page-hero">
-  <div><span class="phase-tag">PROCUREMENT</span><div><h2>Create Purchase Order</h2><p>Create one Purchase Order for one Supplier with one or more Product lines.</p></div></div>
+  <div><span class="phase-tag">PROCUREMENT</span><div><h2>{{ 'Edit Purchase Order' if returned_editor else 'Create Purchase Order' }}</h2><p>{{ 'Correct the saved order, then resubmit the same PO to Factory.' if returned_editor else 'Create one Purchase Order for one Supplier with one or more Product lines.' }}</p></div></div>
 </section>
 
 <section class="panel phase2-page-panel po-create-only" id="purchaseOrderCreatePanel"
  data-supplier-lookup-url="{{ url_for('procurement.lookup_suppliers') }}"
- data-product-lookup-url="{{ url_for('procurement.lookup_supplier_items') }}"
- data-create-url="{{ url_for('procurement.prepare_order_preview') }}"
+ data-product-lookup-url="{{ url_for('procurement_returned.items', po_id=po.id) if returned_editor else url_for('procurement.lookup_supplier_items') }}"
+ data-create-url="{{ url_for('procurement_returned.save', po_id=po.id) if returned_editor else url_for('procurement.prepare_order_preview') }}"
+ data-returned-editor="{{ '1' if returned_editor else '0' }}"
+ {% if returned_editor %}data-return-url="{{ return_url }}"{% endif %}
  data-purchase-orders-url="{{ url_for('procurement.purchase_orders') }}"
  data-pending-orders-url="{{ url_for('procurement.pending_orders') }}">
   <div class="panel-head phase2-compact-panel-head">
-    <div><p class="eyebrow">New Purchase Order</p><h2>Create PO</h2><p>Only the current step is shown. Your selections are preserved when you go Back.</p></div>
+    <div><p class="eyebrow">{{ 'Returned for Edit' if returned_editor else 'New Purchase Order' }}</p><h2>{{ po.po_ref if returned_editor else 'Create PO' }}</h2><p>Only the current step is shown. Your selections are preserved when you go Back.</p></div>
   </div>
+  {% if returned_editor %}
+  <section class="access-mode-note returned-order-reason" aria-label="Factory correction request"><strong>Factory Remarks</strong><p id="returnedFactoryRemarks">{{ returned_state.factory_remarks }}</p></section>
+  <p class="panel-footnote">Factory Supplier Response is read-only. Item selection and active Ordered Qty may be corrected where no accepted response or downstream commitment exists.</p>
+  <script type="application/json" id="returnedOrderState">{{ returned_state|tojson }}</script>
+  {% endif %}
 
   <div class="po-step-indicator phase2-po-progress" id="poCreateStepIndicator" aria-label="Create PO progress">
     <span class="active">1 Supplier</span><span>2 Products</span><span>3 Review</span>
@@ -27,11 +35,12 @@
       <div class="detail-section-heading"><span>01</span><div><strong>Supplier</strong><small>Select the Supplier before choosing Products.</small></div></div>
       <label class="form-field remote-field phase2-supplier-field">
         <span>Select Supplier *</span>
-        <input id="purchaseOrderSupplierSearch" type="search" autocomplete="off" placeholder="Search Supplier name or email">
+        <input id="purchaseOrderSupplierSearch" type="search" autocomplete="off" placeholder="Search Supplier name or email"{% if returned_editor %} readonly aria-readonly="true"{% endif %}>
         <div class="lookup-results supplier-lookup-results" id="purchaseOrderSupplierResults" hidden></div>
       </label>
       <div class="selected-supplier-line" id="purchaseOrderSelectedSupplier" hidden></div>
-      <label class="form-field phase2-supplier-field"><span>Planned ETD</span><input id="purchaseOrderPlannedEtd" name="planned_etd" type="date"><small>Optional order-level departure plan. Individual Shipment ETDs remain separate.</small></label>
+      <label class="form-field phase2-supplier-field"><span>Planned ETD</span><input id="purchaseOrderPlannedEtd" name="planned_etd" type="date"><small>{{ 'Optional order-level dispatch plan. Factory response ETA remains read-only.' if returned_editor else 'Optional order-level departure plan. Individual Shipment ETDs remain separate.' }}</small></label>
+      {% if returned_editor %}<label class="form-field"><span>PO Remarks</span><textarea id="returnedOrderRemarks" rows="3" maxlength="4000"></textarea></label>{% endif %}
       <div class="form-actions phase2-wizard-actions"><span></span><button class="btn btn-primary" type="button" id="continuePoSupplier" disabled>Continue</button></div>
     </section>
 
@@ -57,18 +66,20 @@
     </section>
 
     <section class="po-create-step" id="poCreateStep3" hidden>
-      <div class="detail-section-heading"><span>03</span><div><strong>Review</strong><small>Confirm the Supplier and Product quantities before creating the PO.</small></div></div>
+      <div class="detail-section-heading"><span>03</span><div><strong>Review</strong><small>{{ 'Review the corrected active order. Existing PO identity and Factory responses are preserved.' if returned_editor else 'Confirm the Supplier and Product quantities before creating the PO.' }}</small></div></div>
       <div class="po-review-card" id="purchaseOrderReview"></div>
-      <div class="form-actions phase2-wizard-actions"><button class="btn btn-ghost" type="button" id="backPoProducts">Back</button><button class="btn btn-primary" type="submit" id="createPurchaseOrderButton">Create PO</button></div>
+      {% if returned_editor %}<label class="form-field"><span>Correction Reason *</span><textarea id="returnedOrderReason" rows="3" maxlength="2000" placeholder="Explain the corrections made in response to Factory remarks." required></textarea></label>{% endif %}
+      <div class="form-actions phase2-wizard-actions"><button class="btn btn-ghost" type="button" id="backPoProducts">Back</button>{% if returned_editor %}<a class="btn btn-ghost" href="{{ return_url }}">Cancel</a><button class="btn btn-secondary" type="button" id="saveReturnedDraft">Save Draft</button>{% endif %}<button class="btn btn-primary" type="submit" id="createPurchaseOrderButton">{{ 'Resubmit to Factory' if returned_editor else 'Create PO' }}</button></div>
     </section>
 
     <section class="po-create-step po-create-success" id="poCreateStep4" hidden>
       <div class="po-success-mark">✓</div>
-      <div><p class="eyebrow">Purchase Order Created</p><h2 id="createdPoRef">—</h2><p id="createdPoSummary">The Purchase Order was created successfully.</p></div>
+      <div><p class="eyebrow">{{ 'Purchase Order Resubmitted' if returned_editor else 'Purchase Order Created' }}</p><h2 id="createdPoRef">—</h2><p id="createdPoSummary">The Purchase Order was saved successfully.</p></div>
       <div class="po-success-details"><div><span>Supplier</span><strong id="createdPoSupplier">—</strong></div><div><span>Product Lines</span><strong id="createdPoProducts">0</strong></div><div><span>Planned ETD</span><strong id="createdPoPlannedEtd">—</strong></div></div>
-      <div class="form-actions po-success-actions"><a class="btn btn-secondary" id="viewCreatedPo" href="{{ url_for('procurement.purchase_orders') }}">View PO</a><a class="btn btn-primary" href="{{ url_for('procurement.pending_orders') }}">Go to Pending Orders</a><button class="btn btn-ghost" type="button" id="createAnotherPo">Create Another PO</button></div>
+      <div class="form-actions po-success-actions"><a class="btn btn-secondary" id="viewCreatedPo" href="{{ return_url if returned_editor else url_for('procurement.purchase_orders') }}">View PO</a>{% if returned_editor %}<a class="btn btn-primary" id="viewReturnedPoPdf" href="#" target="_blank" rel="noopener">View Current PO PDF</a>{% else %}<a class="btn btn-primary" href="{{ url_for('procurement.pending_orders') }}">Go to Pending Orders</a><button class="btn btn-ghost" type="button" id="createAnotherPo">Create Another PO</button>{% endif %}</div>
     </section>
     </fieldset>
   </form>
+  {% if returned_editor %}<div class="form-actions"><a class="btn btn-ghost" id="cancelReturnedEditor" href="{{ return_url }}">Cancel</a></div>{% endif %}
 </section>
 {% endblock %}

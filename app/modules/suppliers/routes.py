@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from flask import Blueprint, jsonify, render_template, request
+from flask import Blueprint, jsonify, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import or_, select
 
@@ -18,6 +18,7 @@ edit_required = permission_required("suppliers", "edit")
 
 def _payload(row: Supplier, *, can_edit: bool) -> dict:
     return {
+        "factory_access_url": url_for("factory_access.details", supplier_id=row.id) if current_user.is_admin else None,
         "id": row.id,
         "supplier_ref": row.supplier_ref,
         "company_name": row.name,

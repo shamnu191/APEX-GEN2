@@ -65,14 +65,26 @@ def inspect_source(root: Path = ROOT) -> dict:
         for index, rev in enumerate(chain):
             if rev not in revisions or revisions[rev] != (chain[index - 1] if index else None):
                 chain_errors.append("Incorrect/missing parent at " + rev)
+    runtime_errors = []
+    for relative, expected_hash in manifest.get("deployment_sha256_lf", {}).items():
+        candidate = Path(relative)
+        if candidate.is_absolute() or ".." in candidate.parts or "\\" in relative:
+            runtime_errors.append("Unsafe deployment manifest path.")
+            continue
+        path = root / candidate
+        if not path.is_file() or path.is_symlink():
+            runtime_errors.append("Missing/unsafe deployment file: " + relative)
+        elif digest(path) != expected_hash:
+            runtime_errors.append("Mixed/modified deployment file: " + relative)
     return {"manifest": manifest, "missing": missing, "changed": changed,
-            "extras": extras, "safe_extras": safe_extras, "nested": nested, "chain_errors": chain_errors}
+            "extras": extras, "safe_extras": safe_extras, "nested": nested,
+            "chain_errors": chain_errors, "runtime_errors": runtime_errors}
 
 
 def check_source(root: Path = ROOT) -> dict:
     result = inspect_source(root)
     errors = []
-    for key in ("missing", "changed", "extras", "nested", "chain_errors"):
+    for key in ("missing", "changed", "extras", "nested", "chain_errors", "runtime_errors"):
         if result[key]:
             errors.append(key + ": " + ", ".join(result[key]))
     if errors:
@@ -82,7 +94,7 @@ def check_source(root: Path = ROOT) -> dict:
 
 
 def archive_known_extras(root: Path, report: dict) -> Path:
-    if any(report[k] for k in ("missing", "changed", "nested", "chain_errors")):
+    if any(report[k] for k in ("missing", "changed", "nested", "chain_errors", "runtime_errors")):
         raise RuntimeError("Required migration files must be intact before cleanup.")
     if not report["extras"] or report["extras"] != report["safe_extras"]:
         raise RuntimeError("Unknown or changed extra migrations need manual review; nothing was moved.")
@@ -90,7 +102,7 @@ def archive_known_extras(root: Path, report: dict) -> Path:
         raise RuntimeError("Run cleanup inside the existing local Git repository, not in the extracted download.")
     # Recheck every byte just before modifying local source files.
     current = inspect_source(root)
-    if any(current[k] != report[k] for k in ("missing", "changed", "extras", "safe_extras", "nested", "chain_errors")):
+    if any(current[k] != report[k] for k in ("missing", "changed", "extras", "safe_extras", "nested", "chain_errors", "runtime_errors")):
         raise RuntimeError("Files changed during review. Start the check again.")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
     backup = root.parent / ("APEX_MIGRATION_ARCHIVE_" + stamp)
@@ -117,11 +129,11 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         report = inspect_source()
-        for key in ("missing", "changed", "extras", "nested", "chain_errors"):
+        for key in ("missing", "changed", "extras", "nested", "chain_errors", "runtime_errors"):
             if report[key]:
                 print(key.upper() + ":", *report[key], sep="\n  ", flush=True)
         if report["extras"] and args.clean_known_extras:
-            if any(report[k] for k in ("missing", "changed", "nested", "chain_errors")) or report["extras"] != report["safe_extras"]:
+            if any(report[k] for k in ("missing", "changed", "nested", "chain_errors", "runtime_errors")) or report["extras"] != report["safe_extras"]:
                 raise RuntimeError("Cleanup refused: unknown or changed migrations. Restore the exact package; no database repair is needed for source mismatches.")
             print("These are verified alternate LOCAL migration files. They will be moved to an archive OUTSIDE this repository.")
             print(".git, .env, data, backups and PostgreSQL will NOT be changed. No commit or push is performed.")

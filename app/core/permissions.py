@@ -52,6 +52,8 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("procurement_shortfall_orders", "Shortfall Orders", "PROCUREMENT"),
     PermissionDefinition("procurement_upcoming_shipments", "Shipments", "PROCUREMENT"),
     PermissionDefinition("procurement_purchase_orders", "Purchase Orders", "PROCUREMENT"),
+    PermissionDefinition("factory_order_requests", "Order Request", "FACTORY", "View assigned Sierra POs; Edit permits acceptance, response, rejection and requests for correction."),
+    PermissionDefinition("factory_confirmed_orders", "Confirmed Orders", "FACTORY", "View assigned confirmed Sierra POs; Edit permits confirmation revisions and local Factory dispatch."),
     PermissionDefinition("operations_order_tracking", "Sales Orders", "OPERATIONS"),
     PermissionDefinition("operations_booked_qty", "Delivery Schedule", "OPERATIONS"),
     PermissionDefinition("operations_delivery_request", "Request Details", "OPERATIONS"),
@@ -68,7 +70,7 @@ AUTHENTICATED_SELF_SERVICE = "__authenticated_self_service__"
 
 PERMISSION_GROUPS: tuple[tuple[str, tuple[PermissionDefinition, ...]], ...] = tuple(
     (group, tuple(row for row in PERMISSION_REGISTRY if row.group == group))
-    for group in ("ADMIN", "MASTER DATA", "WAREHOUSE", "PROCUREMENT", "OPERATIONS", "COLLABORATION")
+    for group in ("ADMIN", "MASTER DATA", "WAREHOUSE", "PROCUREMENT", "FACTORY", "OPERATIONS", "COLLABORATION")
 )
 
 # Legacy module names remain compatibility aliases for existing decorators. The
@@ -305,6 +307,13 @@ for ep in ("procurement.my_orders", "procurement.order_status"):
     _policy(ep, view=("procurement_my_orders",))
 _policy("procurement.request_cancellation_page", get_edit=("procurement_my_orders",))
 _policy("procurement.request_cancellation", edit=("procurement_my_orders",))
+for ep in ("procurement_returned.editor", "procurement_returned.state", "procurement_returned.items"):
+    _policy(ep, get_edit=("procurement_my_orders", "procurement_create_po", "procurement_purchase_orders"))
+_policy("procurement_returned.save", edit=("procurement_my_orders", "procurement_create_po", "procurement_purchase_orders"))
+for ep in ("factory_proposals.order_proposals", "factory_proposals.proposal_details"):
+    _policy(ep, view=("procurement_my_orders", "procurement_create_po", "procurement_pending_orders", "procurement_open_orders",
+                     "procurement_shortfall_orders", "procurement_purchase_orders", "factory_order_requests", "factory_confirmed_orders"))
+_policy("factory_proposals.requester_decision", edit=("procurement_my_orders", "procurement_create_po", "procurement_purchase_orders"))
 
 _policy("procurement.confirm_supplier_quantities_action", edit=("procurement_pending_orders", "procurement_open_orders", "procurement_purchase_orders"))
 _policy("procurement.supplier_confirmation_history", view=("procurement_pending_orders", "procurement_open_orders", "procurement_purchase_orders"))
@@ -405,6 +414,8 @@ def default_landing_candidates() -> tuple[tuple[str, str], ...]:
         ("procurement_shortfall_orders", "procurement.shortfall_orders"),
         ("procurement_upcoming_shipments", "shipments.upcoming_shipments"),
         ("procurement_purchase_orders", "procurement.purchase_orders"),
+        ("factory_order_requests", "factory.order_requests"),
+        ("factory_confirmed_orders", "factory.confirmed_orders"),
         ("operations_order_tracking", "operations.order_tracking"),
         ("operations_booked_qty", "operations.booked_qty"),
         ("operations_delivery_request", "delivery_requests.operations_requests"),
@@ -447,3 +458,40 @@ _policy("operations.review_sales_approval", edit=("operations_order_tracking",))
 _policy("delivery_requests.request_changes", edit=("operations_delivery_request",))
 for _ep in ("home.display_preferences", "home.attention_queue"):
     _ENDPOINT_POLICIES[_ep] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),), "POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
+
+# Sierra Factory and same-PO amendments retain separate backend capabilities.
+for ep in ("factory.order_requests",):
+    _policy(ep, view=("factory_order_requests",))
+for ep in ("factory.order_details", "factory.export_orders", "factory.response_history", "factory.decision_history"):
+    _policy(ep, view=("factory_order_requests", "factory_confirmed_orders"))
+for ep in ("factory.confirmed_orders", "factory.confirmed_order_details", "factory_dispatch.dispatch_history"):
+    _policy(ep, view=("factory_confirmed_orders",))
+for ep in ("factory.save_draft", "factory.submit_response"):
+    _policy(ep, edit=("factory_order_requests",))
+_policy("factory.decide_order", edit=("factory_order_requests",))
+for ep in ("factory.revise_confirmation", "factory.save_confirmed_draft", "factory_dispatch.dispatch_order"):
+    _policy(ep, edit=("factory_confirmed_orders",))
+_policy("factory_dispatch.dispatch_form", get_edit=("factory_confirmed_orders",))
+_amend_keys = ("procurement_purchase_orders", "procurement_pending_orders", "procurement_open_orders")
+_policy("factory_documents.resend", edit=_amend_keys)
+for ep in ("factory_documents.current_document", "factory_documents.document_history"):
+    _policy(ep, view=("factory_order_requests", "factory_confirmed_orders", *_amend_keys, "procurement_my_orders", "procurement_shortfall_orders"))
+for ep in ("procurement_amendments.amend_po", "procurement_amendments.lookup_items"):
+    _policy(ep, get_edit=_amend_keys)
+for ep in ("procurement_amendments.review", "procurement_amendments.confirm", "procurement_amendments.save", "procurement.place_order"):
+    _policy(ep, edit=_amend_keys)
+_email_keys = ("procurement_pending_orders", "procurement_purchase_orders")
+for ep in ("procurement_email.external_detail", "procurement_email.external_pdf", "procurement_email.external_eml"):
+    _policy(ep, view=_email_keys)
+for ep in ("procurement_email.create_external", "procurement_email.mark_external_sent"):
+    _policy(ep, edit=_email_keys)
+for ep in ("local_factory_receiving.local_orders", "local_factory_receiving.local_order_details"):
+    _policy(ep, view=("warehouse_receipt",))
+_policy("local_factory_receiving.receive_local_order", edit=("warehouse_receipt",))
+for ep in ("factory_access.details", "factory_access.lookup_users"):
+    _policy(ep, view=("suppliers",))
+_policy("factory_access.update_access", edit=("suppliers",))
+
+_policy("procurement_email.external_handoff", edit=_email_keys)
+
+_policy("local_factory_receiving.warehouse_lookup", get_edit=("warehouse_receipt",))

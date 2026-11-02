@@ -57,6 +57,7 @@
       });
       Object.assign(target.record, result);
       if (bound === target) {
+        window.apexFactoryPoDocuments?.render(target.record);
         const value = document.getElementById(target.valueId);
         if (value) {
           value.textContent = display(result);

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Iterable
 
 from openpyxl import load_workbook
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
@@ -482,6 +482,7 @@ def create_receipt_in_transaction(
     mfg_date,
     exp_date,
     purchase_order_id: int | None = None,
+    purchase_order_line_id: int | None = None,
     shipment_id: int | None = None,
     dispatch_id: int | None = None,
     inventory_ref: str | None = None,
@@ -507,6 +508,7 @@ def create_receipt_in_transaction(
         created_by=actor_id,
         updated_by=actor_id,
         purchase_order_id=purchase_order_id,
+        purchase_order_line_id=purchase_order_line_id,
         shipment_id=shipment_id,
         dispatch_id=dispatch_id,
         sfda_status=normalized_sfda_status,
@@ -535,6 +537,7 @@ def create_receipt_in_transaction(
             "received_qty": int(receipt.received_qty),
             "allocations": _allocation_metadata(normalized_allocations),
             "purchase_order_id": purchase_order_id,
+            "purchase_order_line_id": purchase_order_line_id,
             "shipment_id": shipment_id,
             "dispatch_id": dispatch_id,
             "sfda_status": normalized_sfda_status,
@@ -1477,14 +1480,56 @@ def allocate_inbound_line(
         if inbound.source_type == INBOUND_SOURCE_PURCHASE:
             from app.modules.shipments.models import SHIPMENT_RECEIVED_WAREHOUSE, Shipment
             if inbound.shipment_id is None:
-                raise InventoryValidationError("Purchase receipt Shipment linkage is missing.")
-            purchase_shipment = db.session.execute(
-                select(Shipment).where(Shipment.id == inbound.shipment_id).with_for_update()
-            ).scalar_one_or_none()
-            if purchase_shipment is None or purchase_shipment.status != SHIPMENT_RECEIVED_WAREHOUSE:
-                raise InventoryValidationError(
-                    "Purchase Good Qty can be allocated only after all Shipment lines are physically received in Warehouse."
+                # A local Factory receipt already entered the canonical stock
+                # ledger without an international Shipment. Validate its actual
+                # PO-line/receipt/item lineage, then use the same placement flow.
+                from app.modules.procurement.models import PurchaseOrderLine, PurchaseOrderDispatch, PurchaseOrderDispatchLine
+                from app.modules.shipments.models import WarehouseReceipt
+                direct_source = and_(WarehouseReceipt.dispatch_id.is_(None),
+                    WarehouseReceipt.dispatch_line_id.is_(None), InventoryReceipt.dispatch_id.is_(None),
+                    inbound.dispatch_id is None)
+                dispatched_source = and_(
+                    PurchaseOrderDispatchLine.id == WarehouseReceipt.dispatch_line_id,
+                    PurchaseOrderDispatchLine.dispatch_id == WarehouseReceipt.dispatch_id,
+                    PurchaseOrderDispatchLine.purchase_order_id == inbound.purchase_order_id,
+                    PurchaseOrderDispatchLine.purchase_order_line_id == line.purchase_order_line_id,
+                    PurchaseOrderDispatchLine.item_id == line.item_id,
+                    PurchaseOrderDispatch.id == WarehouseReceipt.dispatch_id,
+                    PurchaseOrderDispatch.transport_mode == "LOCAL",
+                    InventoryReceipt.dispatch_id == WarehouseReceipt.dispatch_id,
+                    True if inbound.dispatch_id is None else WarehouseReceipt.dispatch_id == inbound.dispatch_id,
                 )
+                local_source = db.session.execute(
+                    select(WarehouseReceipt.id)
+                    .join(PurchaseOrderLine, PurchaseOrderLine.id == WarehouseReceipt.purchase_order_line_id)
+                    .join(InventoryReceipt, InventoryReceipt.id == WarehouseReceipt.inventory_receipt_id)
+                    .outerjoin(PurchaseOrderDispatchLine, PurchaseOrderDispatchLine.id == WarehouseReceipt.dispatch_line_id)
+                    .outerjoin(PurchaseOrderDispatch, PurchaseOrderDispatch.id == PurchaseOrderDispatchLine.dispatch_id)
+                    .where(
+                        WarehouseReceipt.id == line.warehouse_receipt_id,
+                        WarehouseReceipt.purchase_order_id == inbound.purchase_order_id,
+                        WarehouseReceipt.purchase_order_line_id == line.purchase_order_line_id,
+                        WarehouseReceipt.shipment_id.is_(None),
+                        WarehouseReceipt.shipment_line_id.is_(None), WarehouseReceipt.shipment_line_batch_id.is_(None),
+                        PurchaseOrderLine.purchase_order_id == inbound.purchase_order_id,
+                        PurchaseOrderLine.item_id == line.item_id,
+                        InventoryReceipt.purchase_order_id == inbound.purchase_order_id,
+                        InventoryReceipt.purchase_order_line_id == line.purchase_order_line_id,
+                        InventoryReceipt.item_id == line.item_id,
+                        InventoryReceipt.shipment_id.is_(None),
+                        or_(direct_source, dispatched_source),
+                    )
+                ).scalar_one_or_none()
+                if local_source is None or line.shipment_line_id is not None:
+                    raise InventoryValidationError("Purchase receipt canonical Shipment or local PO-line linkage is missing.")
+            else:
+                purchase_shipment = db.session.execute(
+                    select(Shipment).where(Shipment.id == inbound.shipment_id).with_for_update()
+                ).scalar_one_or_none()
+                if purchase_shipment is None or purchase_shipment.status != SHIPMENT_RECEIVED_WAREHOUSE:
+                    raise InventoryValidationError(
+                        "Purchase Good Qty can be allocated only after all Shipment lines are physically received in Warehouse."
+                    )
 
         existing_batches = list(db.session.execute(
             select(InboundReceiptBatch)
@@ -1494,6 +1539,10 @@ def allocate_inbound_line(
         ).scalars())
         existing_by_id = {int(batch.id): batch for batch in existing_batches}
         existing_total = sum(int(batch.quantity or 0) for batch in existing_batches)
+
+        if (inbound.source_type == INBOUND_SOURCE_PURCHASE and inbound.shipment_id is None
+                and (not existing_batches or any(batch.inventory_receipt_id is None for batch in existing_batches))):
+            raise InventoryValidationError("Local receipt Inventory lineage is incomplete. No stock was recreated.")
 
         # Purchase Good Qty now enters canonical Inventory immediately at the
         # Warehouse's protected Unallocated position. Pending Allocation therefore

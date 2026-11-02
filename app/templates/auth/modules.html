@@ -1,58 +1,24 @@
 {% extends 'layouts/base.html' %}
+{% from 'components/aurora_icons.html' import aurora_icon %}
 {% block title %}Modules · {{ app_name }}{% endblock %}
 {% block page_heading %}Modules{% endblock %}
 {% block content %}
-<section class="modules-page" aria-labelledby="modulesPageHeading">
-  <div class="modules-page-head">
-    <div>
-      <p class="eyebrow">APEX GEN2</p>
-      <h2 id="modulesPageHeading">All Modules</h2>
-      <p>Access all applications and pages available to your account.</p>
-    </div>
-    {% if all_navigation_modules %}
-    <label class="modules-search-wrap" for="moduleSearchInput">
-      <span aria-hidden="true">⌕</span>
-      <input id="moduleSearchInput" type="search" placeholder="Search modules..." autocomplete="off">
-    </label>
-    {% endif %}
-  </div>
-
+<section class="aurora-hub-page aurora-all-modules modules-page" aria-labelledby="modulesPageHeading">
+  <header class="aurora-hub-heading"><div><p class="eyebrow">APEX GEN2 · YOUR WORKSPACE</p><h2 id="modulesPageHeading">Everything in its place.</h2><p>Open a module, choose a page, and get to work.</p></div>{% if all_navigation_modules %}<label class="aurora-hub-search modules-search-wrap" for="moduleSearchInput">{{ nav_icon('search') }}<input id="moduleSearchInput" type="search" placeholder="Find a module…" autocomplete="off" spellcheck="false"></label>{% endif %}</header>
   {% if all_navigation_modules %}
-  <div class="modules-sections" id="modulesGrid">
+  <div class="aurora-submodule-grid" id="modulesGrid">
     {% for module in all_navigation_modules %}
-      <section class="modules-section" data-module-section>
-        <header class="modules-section-head">
-          <span class="modules-section-icon" aria-hidden="true">{{ nav_icon(module.icon) }}</span>
-          <div>
-            <h3>{{ module.name }}</h3>
-            <p>{{ module.description }}</p>
-          </div>
-        </header>
-        <div class="modules-grid">
-          {% for link in module.links %}
-            <a class="module-card{% if link.active %} current{% endif %}"
-               href="{{ url_for(link.endpoint) }}{% if link.fragment %}#{{ link.fragment }}{% endif %}"
-               data-module-card
-               data-search="{{ (module.name ~ ' ' ~ link.label ~ ' ' ~ module.description)|lower }}">
-              <span class="module-card-icon" aria-hidden="true">{{ nav_icon(link.icon) }}</span>
-              <span class="module-card-copy">
-                <strong>{{ link.label }}</strong>
-                <small>{{ module.name }}</small>
-              </span>
-              {% if link.active %}<span class="module-card-current">Current</span>{% endif %}
-            </a>
-          {% endfor %}
-        </div>
-      </section>
+    <a class="aurora-submodule-card aurora-main-module-card" style="--aurora-card-index:{{ [loop.index0, 10]|min }}" href="{{ url_for('auth.module_hub', module_key=module.key) }}" data-module-card data-search="{{ (module.name ~ ' ' ~ module.description)|lower }}" aria-label="Open {{ module.name }} submodules">
+      <span class="aurora-submodule-icon">{{ aurora_icon(module.key) }}</span>
+      <span class="aurora-submodule-copy"><strong>{{ module.name }}</strong><small>{{ module.description }}</small></span>
+      <span class="aurora-submodule-open">{{ module.links|length }} {{ 'page' if module.links|length == 1 else 'pages' }}<span aria-hidden="true">↗</span></span>
+    </a>
     {% endfor %}
   </div>
-  <div class="modules-filter-empty" id="modulesFilterEmpty" hidden>No modules match your search.</div>
+  <div class="aurora-hub-empty modules-filter-empty" id="modulesFilterEmpty" hidden><h3>No matching modules</h3><p>Try another name or clear your search.</p></div>
   {% else %}
-  <div class="modules-empty-state">
-    <div class="empty-icon">{{ nav_icon('section') }}</div>
-    <strong>No modules are currently available for your account.</strong>
-    <span>Your profile and Sign Out remain available from the user menu.</span>
-  </div>
+  <div class="aurora-hub-empty modules-empty-state"><h3>No modules are currently available.</h3><p>Your profile and Sign Out remain available under My Profile.</p><a class="btn btn-secondary" href="{{ url_for('auth.my_profile') }}">My Profile</a></div>
   {% endif %}
+  <footer class="aurora-hub-footer"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg> Your modules reflect your current permissions.</span><a href="{{ url_for('home.dashboard') }}">Back to Home ↗</a></footer>
 </section>
 {% endblock %}

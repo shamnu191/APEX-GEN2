@@ -1,22 +1,26 @@
 {% extends 'layouts/base.html' %}
-{% block title %}Send Purchase Order · {{ app_name }}{% endblock %}
+{% block title %}PO Email · {{ app_name }}{% endblock %}
 {% block content %}
-<div class="po-email-workspace">
+<div class="po-email-workspace" data-embedded="{{ '1' if embedded else '0' }}">
   <header class="po-email-header">
     <div class="po-email-header-copy">
       <span class="po-email-kicker">PROCUREMENT · PURCHASE ORDER</span>
-      <h1>Send Purchase Order</h1>
+      <h1>PO Email</h1>
       <div class="po-email-header-meta">
         <span class="reference-chip mono">{{ po.po_ref }}</span>
         <span>{{ content.supplier_name }}</span>
+        <span class="status-badge">{{ 'Amended · ' if document_version > 1 else '' }}Version {{ document_version }}</span>
       </div>
     </div>
-    <a class="btn btn-ghost" href="{{ back_url }}">Back</a>
+    <a class="btn btn-ghost" href="{{ back_url }}" data-email-back>{{ 'Close' if embedded else 'Back' }}</a>
   </header>
 
-  <div class="po-email-alert po-email-alert-error" id="poEmailSendError" role="alert" {% if not error %}hidden{% endif %}><strong>Email not sent.</strong><span>{{ error or '' }}</span></div>
+  <div class="po-email-alert po-email-alert-error" id="poEmailSendError" role="alert" {% if not error %}hidden{% endif %}><strong>Action not completed.</strong><span>{{ error or '' }}</span></div>
   {% if blocked_message %}
-    <div class="po-email-alert po-email-alert-warning" role="status"><strong>Send unavailable.</strong><span>{{ blocked_message }}</span>{% if not email_connected and connect_email_url %}<a class="btn btn-secondary btn-small" href="{{ connect_email_url }}">ERP Sender Settings</a>{% endif %}</div>
+    <div class="po-email-alert po-email-alert-warning" role="status"><span>{{ blocked_message }}</span></div>
+  {% endif %}
+  {% if not email_connected %}
+    <div class="po-email-alert po-email-alert-warning" role="status"><strong>ERP sending unavailable.</strong><span>You can still use Email Created to prepare this email and send it externally. Opening this page does not send or place the PO.</span>{% if connect_email_url %}<a class="btn btn-secondary btn-small" href="{{ connect_email_url }}" target="_top">ERP Sender Settings</a>{% endif %}</div>
   {% endif %}
 
   <section class="po-email-summary" aria-label="Purchase Order summary">
@@ -29,9 +33,11 @@
     <div class="po-email-summary-item"><span>PO Date</span><strong>{{ content.po_date }}</strong></div>
   </section>
 
-  <form method="post" action="{{ url_for('procurement.send_po', po_id=po.id) }}" class="po-email-form" id="poEmailForm" enctype="multipart/form-data" data-back-url="{{ back_url }}">
+  <form method="post" action="{{ url_for('procurement.send_po', po_id=po.id) }}" class="po-email-form" id="poEmailForm" enctype="multipart/form-data" data-back-url="{{ back_url }}" data-create-url="{{ url_for('procurement_email.create_external', po_id=po.id) }}" data-can-place="{{ '1' if can_place else '0' }}" data-document-version="{{ document_version }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="send_request_key" id="erpEmailRequestKey" value="{{ send_request_key }}">
+    <input type="hidden" name="external_request_key" value="{{ external_request_key }}">
+    <input type="hidden" name="loaded_document_version" value="{{ document_version }}">
     <input type="hidden" name="loaded_state_token" value="{{ content.supplier_order_state_token }}">
     <input type="hidden" name="loaded_recipient_email" value="{{ content.to }}">
 
@@ -60,12 +66,12 @@
         </label>
         <label class="po-email-field po-email-body-field">
           <span>Email Body *</span>
-          <textarea name="email_body" rows="17" required maxlength="12000">{{ body_value }}</textarea>
+          <textarea name="email_body" rows="10" required maxlength="12000">{{ body_value }}</textarea>
         </label>
       </div>
       <div class="po-email-items-preview" style="margin-top:14px">
         <strong>Items in this Purchase Order</strong>
-        <p class="cell-secondary">Live effective Item/Qty table included in the outgoing email. Message text above remains editable.</p>
+        <p class="cell-secondary">The current Item/Qty table is included in the prepared message. Message text above remains editable.</p>
         {{ content.items_html|safe if content.items_html else '' }}
       </div>
     </section>
@@ -73,7 +79,7 @@
     <section class="po-email-card po-email-attachments-card" aria-labelledby="poEmailAttachmentsTitle">
       <div class="po-email-section-head po-email-attachments-head">
         <div><span>ATTACHMENTS</span><h2 id="poEmailAttachmentsTitle">Email Attachments</h2></div>
-        <p>The official Purchase Order PDF is added by default and can be removed or restored for this email draft. Add supporting documents if required.</p>
+        <p>The current PO PDF is included by default. Supporting documents selected here are sent through ERP; attach them separately when using an external client.</p>
       </div>
       <div class="po-email-official-attachment" id="poEmailOfficialAttachment" data-attachment-kind="OFFICIAL_PO_PDF" {% if not official_pdf_included %}hidden{% endif %}>
         <div class="po-email-attachment-icon" aria-hidden="true">PDF</div>
@@ -84,7 +90,7 @@
         </div>
         <div class="po-email-official-actions">
           {% if supplier_order.has_active_quantity %}
-            <a class="btn btn-secondary" href="{{ url_for('procurement.download_po_pdf', po_id=po.id) }}" target="_blank" rel="noopener">View / Download</a>
+            <a class="btn btn-secondary" href="{{ url_for('procurement.download_po_pdf', po_id=po.id) }}" target="_blank" rel="noopener">Download PDF</a>
           {% endif %}
           <button class="btn btn-ghost" type="button" id="poEmailRemoveOfficialPdf">Remove</button>
         </div>
@@ -107,10 +113,39 @@
     </section>
 
     <footer class="po-email-footer">
-      <a class="btn btn-ghost" href="{{ back_url }}">Back</a>
-      <button class="btn btn-primary" type="submit" id="poEmailSendButton" {% if not can_send %}disabled aria-disabled="true"{% endif %}>Send Email</button>
+      <a class="btn btn-ghost" href="{{ back_url }}" data-email-back>{{ 'Close' if embedded else 'Back' }}</a>
+      <div class="form-actions">
+        {% if supplier_order.has_active_quantity %}<a class="btn btn-secondary" href="{{ url_for('procurement.download_po_pdf', po_id=po.id) }}" target="_blank" rel="noopener">Download PDF</a>{% endif %}
+        <button class="btn btn-secondary" type="button" id="poEmailCreatedButton" {% if not can_prepare %}disabled aria-disabled="true"{% endif %}>Email Created</button>
+        <button class="btn btn-primary" type="submit" id="poEmailSendButton" {% if not can_send %}disabled aria-disabled="true"{% endif %}>Send via ERP</button>
+      </div>
     </footer>
   </form>
+  <section class="po-email-card po-email-composer-card" id="poExternalDraft" hidden aria-live="polite">
+    <div class="po-email-section-head"><div><span>EXTERNAL EMAIL</span><h2 id="poExternalDraftTitle">Email Created</h2></div><span class="status-badge" id="poExternalDraftStatus">Prepared · Not sent</span></div>
+    <p class="cell-secondary" id="poExternalDraftNote">Open or copy the prepared email into Outlook or another client. A draft is not a sent order.</p>
+    <dl class="po-external-draft-info"><dt>To</dt><dd id="poExternalTo"></dd><dt>CC</dt><dd id="poExternalCc"></dd><dt>Subject</dt><dd id="poExternalSubject"></dd></dl>
+    <textarea id="poExternalCopyText" rows="6" readonly aria-label="Prepared external email" class="po-external-copy"></textarea>
+    <div class="form-actions">
+      <a class="btn btn-secondary" id="poExternalPdf" href="#" download>Download PDF</a>
+      <a class="btn btn-secondary" id="poExternalEml" href="#" download>Download Email (.eml)</a>
+      <a class="btn btn-secondary" id="poExternalMailto" href="#">Open Email Client</a>
+      <button class="btn btn-secondary" id="poExternalCopy" type="button">Copy Email</button>
+    </div>
+    <p class="cell-secondary">The .eml file includes the PO PDF and is marked as an unsent draft. Mail-client support varies. Open Email Client cannot attach the PDF automatically; download and attach it manually when needed.</p>
+    <div id="poExternalConfirmSection">
+      <label class="po-external-confirm"><input id="poExternalSentCheck" type="checkbox"> I have actually sent this email and its PO PDF using my external email system.</label>
+      <button class="btn btn-primary" id="poExternalMarkSent" type="button" disabled>Mark Sent Externally</button>
+    </div>
+    <p id="poExternalOutcome" class="cell-secondary" role="status"></p>
+  </section>
+  {% if external_email_history %}
+  <details class="po-email-card po-email-composer-card"><summary>Email history · latest {{ external_email_history|length }}</summary>
+    <div class="table-wrap"><table class="erp-table"><thead><tr><th>Reference</th><th>Version</th><th>Method</th><th>Status</th><th>Action</th></tr></thead><tbody>
+      {% for entry in external_email_history %}<tr><td>{{ entry.email_ref }}</td><td>{{ entry.document_version or 'Historical' }}</td><td>{{ 'External' if entry.delivery_mode == 'EXTERNAL' else entry.delivery_mode.replace('_',' ').title() }}</td><td>{{ 'Draft prepared · Not sent' if entry.status == 'PREPARED' else 'External send confirmed by user' if entry.status == 'EXTERNAL_SENT' else 'Submitted to provider' if entry.status == 'SENT' and entry.delivery_mode == 'ERP_SERVICE' else entry.status.replace('_',' ').title() }}</td><td>{% if entry.delivery_mode == 'EXTERNAL' %}<button class="btn btn-row-action" type="button" data-external-draft-url="{{ url_for('procurement_email.external_detail',po_id=po.id,attempt_id=entry.id) }}">View Email</button>{% else %}—{% endif %}</td></tr>{% endfor %}
+    </tbody></table></div>
+  </details>
+  {% endif %}
 </div>
 <script>
 (() => {
@@ -184,8 +219,9 @@
   });
 
   form.addEventListener('submit',async(event)=>{
+    event.preventDefault();
     if(!sendButton||sendButton.disabled)return;
-    event.preventDefault();showSendError();showAttachmentError();
+    showSendError();showAttachmentError();
     syncInput();
     const original=sendButton.innerHTML;
     sendButton.disabled=true;sendButton.setAttribute('aria-disabled','true');
@@ -195,7 +231,8 @@
       const data=await response.json().catch(()=>({}));
       if(!response.ok||data.ok===false)throw new Error(data.message||`Unable to send Purchase Order email (HTTP ${response.status}).`);
       window.erpPhase4?.toast?.(data.message||'Purchase Order email sent successfully.');
-      window.location.assign(data.redirect_url||form.dataset.backUrl);
+      if(window.parent!==window && form.closest('[data-embedded="1"]'))window.parent.postMessage({type:'apex-po-email-complete',poRef:data.po_ref},window.location.origin);
+      else window.location.assign(data.redirect_url||form.dataset.backUrl);
     }catch(error){
       showSendError(error?.message||'Unable to send Purchase Order email. Your message and supporting attachments have been kept on this page.');
       sendError?.scrollIntoView({block:'nearest',behavior:'smooth'});
@@ -207,5 +244,8 @@
 })();
 </script>
 <script src="{{ url_for('static',filename='js/erp_email_recipients.js') }}?v=0105" defer></script>
-<style>.po-email-workspace [hidden]{display:none!important}.po-email-workspace .po-email-alert-error{color:var(--text)}.erp-recipient-chips{display:flex;flex-wrap:wrap;gap:6px}.erp-recipient-chips>span{display:inline-flex;align-items:center;gap:6px;padding:3px 7px;border:1px solid var(--border-color,#b8c7d6);border-radius:5px}.erp-recipient-chips button{padding:0 3px;border:0;background:transparent;color:inherit;cursor:pointer}#erpEmailCCError{color:var(--danger,#b42318)}</style>
+<script src="{{ url_for('static',filename='js/po_external_email.js') }}?v=0119" defer></script>
+<style>.po-email-workspace [hidden]{display:none!important}.po-email-workspace .po-email-alert-error{color:var(--text)}html[data-theme="dark"] .po-email-workspace .po-email-alert-warning{color:var(--text)}.erp-recipient-chips{display:flex;flex-wrap:wrap;gap:6px}.erp-recipient-chips>span{display:inline-flex;align-items:center;gap:6px;padding:3px 7px;border:1px solid var(--border-color,#b8c7d6);border-radius:5px}.erp-recipient-chips button{padding:0 3px;border:0;background:transparent;color:inherit;cursor:pointer}#erpEmailCCError{color:var(--danger,#b42318)}</style>
+<style>.po-email-workspace .form-actions{flex-wrap:wrap}.po-email-workspace .po-external-draft-info{display:grid;grid-template-columns:60px minmax(0,1fr);gap:6px;font-size:12px}.po-external-draft-info dd{margin:0;overflow-wrap:anywhere}.po-external-copy{width:100%;resize:vertical;min-height:120px;background:var(--surface);color:var(--text);border:1px solid var(--line);padding:10px;border-radius:8px;margin-bottom:10px}.po-external-confirm{display:flex;align-items:flex-start;gap:8px;margin:15px 0 10px;font-size:12px}.po-external-confirm input{width:auto;margin-top:3px}.po-email-workspace .po-email-field textarea{min-height:220px}.po-email-workspace details summary{cursor:pointer;font-weight:600}.po-email-workspace .po-email-footer{flex-wrap:wrap}</style>
+{% if embedded %}<style>body .sidebar,body .topbar,body .ref-skip-link{display:none!important}body .app-shell{display:block!important;grid-template-columns:1fr!important;padding:0!important}html body.apex-ref-ui.module-procurement .app-shell .main-area{margin:0!important;padding:0!important;width:100%!important;min-width:0!important;max-width:100%!important;border:0!important;border-radius:0!important;box-shadow:none!important;transition:none!important}body .content-wrap{padding:12px!important;max-width:none!important}.po-email-workspace{max-width:100%;gap:10px}.po-email-header{padding:10px 12px}.po-email-summary{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.po-email-summary-item{padding:8px 10px}.po-email-composer-card{padding:12px}.po-email-header h1{font-size:18px}.po-email-card{box-shadow:none}.po-email-fields{gap:10px}.po-email-section-head{padding-bottom:10px}@media(max-width:640px){.po-email-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.po-email-section-head{flex-direction:column;align-items:flex-start}.po-email-footer>.form-actions{width:100%;justify-content:flex-start}}</style>{% endif %}
 {% endblock %}

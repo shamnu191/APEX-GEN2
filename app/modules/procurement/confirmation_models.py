@@ -10,6 +10,7 @@ class SupplierConfirmationEvent(db.Model):
     __table_args__ = (
         UniqueConstraint("purchase_order_id", "request_key", name="uq_supplier_confirmation_po_key"),
         CheckConstraint("status IN ('CONFIRMED','PARTIALLY_CONFIRMED','SHORTFALL')", name="ck_supplier_confirmation_status"),
+        CheckConstraint("response_mode IN ('INCREMENTAL_LEGACY','LINE_RESPONSE','FACTORY_RESPONSE','FACTORY_REVISION')", name="ck_supplier_confirmation_response_mode"),
         Index("ix_supplier_confirmation_po_created", "purchase_order_id", "created_at", "id"),
     )
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
@@ -19,7 +20,7 @@ class SupplierConfirmationEvent(db.Model):
     request_key: Mapped[str] = mapped_column(String(80), nullable=False)
     payload_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     supplier_reference: Mapped[str] = mapped_column(String(255), nullable=False)
-    etd: Mapped[object] = mapped_column(Date, nullable=False)
+    etd: Mapped[object | None] = mapped_column(Date, nullable=True)
     remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(24), nullable=False)
     # Preserve historical incremental events without relabeling their meaning.
@@ -32,8 +33,8 @@ class SupplierConfirmationEventLine(db.Model):
     __tablename__ = "supplier_confirmation_event_lines"
     __table_args__ = (
         UniqueConstraint("event_id", "purchase_order_line_id", name="uq_supplier_confirmation_event_line"),
-        CheckConstraint("added_qty >= 0 AND previous_qty >= 0 AND current_qty = previous_qty + added_qty", name="ck_supplier_confirmation_increment"),
-        CheckConstraint("ordered_qty >= current_qty AND waiting_qty >= 0 AND shortfall_qty >= 0 AND waiting_qty + shortfall_qty = ordered_qty - current_qty", name="ck_supplier_confirmation_waiting"),
+        CheckConstraint("previous_qty >= 0 AND current_qty >= 0 AND current_qty = previous_qty + added_qty", name="ck_supplier_confirmation_increment"),
+        CheckConstraint("ordered_qty >= 0 AND waiting_qty >= 0 AND shortfall_qty >= 0 AND waiting_qty + shortfall_qty = GREATEST(ordered_qty - current_qty, 0)", name="ck_supplier_confirmation_waiting"),
         Index("ix_supplier_confirmation_line_event", "purchase_order_line_id", "event_id"),
     )
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
@@ -45,5 +46,9 @@ class SupplierConfirmationEventLine(db.Model):
     current_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
     waiting_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
     shortfall_qty: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    previous_eta: Mapped[object | None] = mapped_column(Date, nullable=True)
+    current_eta: Mapped[object | None] = mapped_column(Date, nullable=True)
+    previous_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    current_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
     event: Mapped[SupplierConfirmationEvent] = relationship("SupplierConfirmationEvent", back_populates="lines")
     purchase_order_line = relationship("PurchaseOrderLine")

@@ -1,4 +1,4 @@
-from sqlalchemy import case, exists, func, or_, select
+from sqlalchemy import and_, case, exists, func, or_, select
 from sqlalchemy.orm import joinedload, selectinload
 
 from app.modules.inventory.balances import inventory_location_balance_subquery, inventory_receipt_balance_subquery
@@ -721,7 +721,9 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
     same allocation engine and fully allocated lines leave this query.
     """
     from app.modules.inventory.models import InboundReceipt, InboundReceiptBatch, InboundReceiptLine
-    from app.modules.procurement.models import PurchaseOrder
+    from app.modules.procurement.models import (
+        PurchaseOrder, PurchaseOrderLine, PurchaseOrderDispatch, PurchaseOrderDispatchLine,
+    )
     from app.modules.shipments.models import Shipment, ShipmentLine, WarehouseReceipt
 
     batch_qty = (
@@ -755,13 +757,54 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
             InboundReceiptBatch.batch.ilike(pattern),
         )
     )
+    # The physical receipt already owns the stock. Its exact LOCAL Dispatch
+    # lineage remains valid after a later Supplier/Factory routing change, and
+    # a single inbound receipt may contain batches from several dispatches.
+    direct_local_source = and_(
+        WarehouseReceipt.dispatch_id.is_(None), WarehouseReceipt.dispatch_line_id.is_(None),
+        InventoryReceipt.dispatch_id.is_(None), InboundReceipt.dispatch_id.is_(None),
+    )
+    dispatched_local_source = and_(
+        PurchaseOrderDispatchLine.id == WarehouseReceipt.dispatch_line_id,
+        PurchaseOrderDispatchLine.dispatch_id == WarehouseReceipt.dispatch_id,
+        PurchaseOrderDispatchLine.purchase_order_id == InboundReceipt.purchase_order_id,
+        PurchaseOrderDispatchLine.purchase_order_line_id == InboundReceiptLine.purchase_order_line_id,
+        PurchaseOrderDispatchLine.item_id == InboundReceiptLine.item_id,
+        PurchaseOrderDispatch.id == WarehouseReceipt.dispatch_id,
+        PurchaseOrderDispatch.purchase_order_id == InboundReceipt.purchase_order_id,
+        PurchaseOrderDispatch.transport_mode == "LOCAL",
+        InventoryReceipt.dispatch_id == WarehouseReceipt.dispatch_id,
+        or_(InboundReceipt.dispatch_id.is_(None), WarehouseReceipt.dispatch_id == InboundReceipt.dispatch_id),
+    )
+    local_received = exists(
+        select(WarehouseReceipt.id)
+        .join(PurchaseOrderLine, PurchaseOrderLine.id == WarehouseReceipt.purchase_order_line_id)
+        .join(InventoryReceipt, InventoryReceipt.id == WarehouseReceipt.inventory_receipt_id)
+        .outerjoin(PurchaseOrderDispatchLine, PurchaseOrderDispatchLine.id == WarehouseReceipt.dispatch_line_id)
+        .outerjoin(PurchaseOrderDispatch, PurchaseOrderDispatch.id == PurchaseOrderDispatchLine.dispatch_id)
+        .where(
+            WarehouseReceipt.id == InboundReceiptLine.warehouse_receipt_id,
+            WarehouseReceipt.purchase_order_id == InboundReceipt.purchase_order_id,
+            WarehouseReceipt.purchase_order_line_id == InboundReceiptLine.purchase_order_line_id,
+            WarehouseReceipt.shipment_id.is_(None), WarehouseReceipt.shipment_line_id.is_(None),
+            WarehouseReceipt.shipment_line_batch_id.is_(None),
+            PurchaseOrderLine.purchase_order_id == InboundReceipt.purchase_order_id,
+            PurchaseOrderLine.item_id == InboundReceiptLine.item_id,
+            InventoryReceipt.purchase_order_id == InboundReceipt.purchase_order_id,
+            InventoryReceipt.purchase_order_line_id == InboundReceiptLine.purchase_order_line_id,
+            InventoryReceipt.item_id == InboundReceiptLine.item_id, InventoryReceipt.shipment_id.is_(None),
+            InboundReceipt.shipment_id.is_(None),
+            InboundReceiptLine.shipment_line_id.is_(None),
+            or_(direct_local_source, dispatched_local_source),
+        ).correlate(InboundReceiptLine, InboundReceipt)
+    )
 
     stmt = (
         select(InboundReceiptLine)
         .join(InboundReceipt, InboundReceipt.id == InboundReceiptLine.inbound_receipt_id)
         .join(Item, Item.id == InboundReceiptLine.item_id)
         .outerjoin(ShipmentLine, ShipmentLine.id == InboundReceiptLine.shipment_line_id)
-        .outerjoin(PurchaseOrder, PurchaseOrder.id == ShipmentLine.purchase_order_id)
+        .outerjoin(PurchaseOrder, PurchaseOrder.id == func.coalesce(ShipmentLine.purchase_order_id, InboundReceipt.purchase_order_id))
         .outerjoin(Shipment, Shipment.id == InboundReceipt.shipment_id)
         .where(
             InboundReceiptLine.good_qty > 0,
@@ -774,12 +817,12 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
                     batch_qty < InboundReceiptLine.good_qty, unallocated_batch
                 ),
             ),
-            or_(InboundReceipt.source_type == "DIRECT", Shipment.status == "RECEIVED_IN_WAREHOUSE"),
+            or_(InboundReceipt.source_type == "DIRECT", Shipment.status == "RECEIVED_IN_WAREHOUSE", local_received),
         )
         .options(
             joinedload(InboundReceiptLine.item),
             joinedload(InboundReceiptLine.receipt),
-            joinedload(InboundReceiptLine.warehouse_receipt),
+            joinedload(InboundReceiptLine.warehouse_receipt).joinedload(WarehouseReceipt.purchase_order),
             joinedload(InboundReceiptLine.shipment_line).joinedload(ShipmentLine.purchase_order),
             joinedload(InboundReceiptLine.shipment_line).joinedload(ShipmentLine.shipment),
             selectinload(InboundReceiptLine.batches).joinedload(InboundReceiptBatch.inventory_receipt),

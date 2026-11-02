@@ -1,18 +1,24 @@
 {% extends 'layouts/base.html' %}
+{% from 'components/aurora_icons.html' import aurora_icon %}
 {% block title %}{{ module.name }} · {{ app_name }}{% endblock %}
-{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static', filename='css/module_hub_motion.css') }}">{% endblock %}
 {% block page_heading %}{{ module.name }}{% endblock %}
 {% block content %}
-<section class="apex-nav-workspace apex-hub-motion" aria-labelledby="apexModuleHubHeading">
-  <header class="apex-nav-heading"><p class="eyebrow">APEX GEN2 · MODULE HUB</p><h2 id="apexModuleHubHeading">{{ module.name }}</h2><p>{{ module.description }} · Choose what you want to work with.</p></header>
-  <div class="apex-nav-cards">
+<section class="aurora-hub-page" aria-labelledby="apexModuleHubHeading">
+  <header class="aurora-hub-heading">
+    <div class="aurora-hub-identity">{{ aurora_icon(module.key) }}<div><p class="eyebrow">YOUR {{ module.name|upper }} WORKSPACE</p><h2 id="apexModuleHubHeading">{{ module.name }}</h2><p>{{ module.description }}</p></div></div>
+    <a class="btn btn-secondary aurora-back-modules" href="{{ url_for('auth.modules_page') }}"><span aria-hidden="true">←</span> All modules</a>
+  </header>
+  <div class="aurora-hub-toolbar"><div><h3>Choose where to start</h3><p><span id="auroraHubCount">{{ module.links|length }}</span> pages available to you</p></div><label class="aurora-hub-search" for="auroraHubSearch">{{ nav_icon('search') }}<input type="search" id="auroraHubSearch" aria-label="Find pages in {{ module.name }}" placeholder="Find a page in {{ module.name }}…" autocomplete="off" spellcheck="false"></label></div>
+  <div class="aurora-submodule-grid">
     {% for link in module.links %}
-    <a class="apex-nav-card" style="--hub-index:{{ [loop.index0, 8]|min }}" href="{{ url_for(link.endpoint) }}{% if link.fragment %}#{{ link.fragment }}{% endif %}" aria-label="Open {{ link.label }}">
-      <span class="apex-nav-card-icon">{{ nav_icon(link.icon) }}</span>
-      <span class="apex-nav-card-copy"><strong>{{ link.label }}</strong><small>{{ link.description }}</small></span>
-      <span class="apex-nav-card-arrow" aria-hidden="true">→</span>
+    <a class="aurora-submodule-card" style="--aurora-card-index:{{ [loop.index0, 10]|min }}" href="{{ url_for(link.endpoint) }}{% if link.fragment %}#{{ link.fragment }}{% endif %}" data-aurora-submodule data-search="{{ (link.label ~ ' ' ~ link.description)|lower }}" aria-label="Open {{ link.label }}">
+      <span class="aurora-submodule-icon">{{ aurora_icon(link.icon) }}</span>
+      <span class="aurora-submodule-copy"><strong>{{ link.label }}</strong><small>{{ link.description }}</small></span>
+      <span class="aurora-submodule-open">Open page <span aria-hidden="true">↗</span></span>
     </a>
     {% endfor %}
   </div>
+  <div id="auroraHubEmpty" class="aurora-hub-empty" hidden>{{ nav_icon('search') }}<h3>No matching pages</h3><p>Try another page name or clear your search.</p><button class="btn btn-secondary" type="button" data-aurora-clear-hub>Clear search</button></div>
+  <footer class="aurora-hub-footer"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg> Only pages available to your account are shown.</span><span>The top handle opens your main modules from any page.</span></footer>
 </section>
 {% endblock %}

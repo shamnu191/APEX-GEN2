@@ -124,7 +124,10 @@ bp = Blueprint("procurement", __name__, url_prefix="/procurement", template_fold
 procurement_view_required = permission_required("procurement", "view")
 procurement_edit_required = permission_required("procurement", "edit")
 LOOKUP_LIMIT = 20
-PO_FILTER_STATUSES = set(PO_STATUS_LABELS) | {"ACTION_REQUIRED"}
+from app.modules.factory.current_status import CURRENT_STATUS_LABELS, current_po_statuses
+from app.modules.procurement.local_routing import is_sierra_supplier
+
+PO_FILTER_STATUSES = set(CURRENT_STATUS_LABELS) | {"ACTION_REQUIRED"}
 PO_EMAIL_FILTERS = {"NOT_SENT", "SENT", "FAILED"}
 PO_CANCELLATION_FILTERS = set(CANCEL_STATE_LABELS)
 
@@ -631,19 +634,23 @@ def _supplier_review_payload(po: PurchaseOrder, *, can_edit: bool = False) -> di
     state = supplier_review_state(po.id)
     response = po.supplier_response
     latest_email = po.email_attempts[-1] if po.email_attempts else None
-    email_sent = po.email_status == PO_EMAIL_SENT
+    email_sent = bool(int(po.issued_version or 0) or po.email_status == PO_EMAIL_SENT)
     response_line_map = {row.purchase_order_line_id: row for row in response.lines} if response is not None else {}
     line_rows = []
     for line_number, progress_row in enumerate(state.get("lines", []), 1):
         line = progress_row["line"]
         response_line = response_line_map.get(line.id)
         line_rows.append({
-            "purchase_order_line_id": str(line.id), "item_id": str(line.item_id), "po_line": str(line_number),
+            "purchase_order_line_id": str(line.id), "item_id": str(line.item_id), "po_line": str(line.line_number or line_number),
+            "eta": response_line.eta.isoformat() if response_line and response_line.eta else None,
+            "procurement_route": line.procurement_route, "local_received_qty":int(progress_row.get("local_received",0)),
+            "is_issued": int(line.added_version or 1) <= (int(po.issued_version or 0) or (1 if email_sent else 0)),
             "current_qty_exact": str(progress_row["remaining_ordered"]),
             "confirmed_qty_exact": str(progress_row["recorded_approved"]),
             "waiting_qty": str(progress_row["waiting"]),
             "response_recorded": bool(progress_row["responded"]),
             "shortfall_qty_exact": str(progress_row["shortfall"]),
+            "additional_confirmed_qty": str(progress_row.get("excess_confirmed",0)),
             "confirmation_status": line_confirmation(int(progress_row["remaining_ordered"]), int(progress_row["recorded_approved"]),responded=progress_row["responded"])["status"],
             "confirmation_status_label": line_confirmation(int(progress_row["remaining_ordered"]), int(progress_row["recorded_approved"]),responded=progress_row["responded"])["status_label"],
             "item_code": line.item.item_code, "item_name": line.item.item_name, "nupco_code": line.item.nupco_code,
@@ -662,7 +669,7 @@ def _supplier_review_payload(po: PurchaseOrder, *, can_edit: bool = False) -> di
         response_payload={
             "id":response.id,"response_ref":response.response_ref,"status":status,"status_label":status_label,
             "ordered_qty":sum(int(row["current_qty"]) for row in line_rows),"current_qty":sum(int(row["current_qty"]) for row in line_rows),"approved_qty":approved,"shortfall_qty":shortfall,"excess_confirmed_qty":excess,
-            "supplier_reference":response.supplier_reference,"etd":response.etd.isoformat(),"remarks":response.remarks or "",
+            "supplier_reference":response.supplier_reference,"etd":response.etd.isoformat() if response.etd else "","remarks":response.remarks or "",
             "recorded_by":response.recorder.username if response.recorder else "System / former user",
             "recorded_at":format_business_date(response.recorded_at),
             "updated_by":response.updater.username if response.updater else "System / former user",
@@ -676,7 +683,7 @@ def _supplier_review_payload(po: PurchaseOrder, *, can_edit: bool = False) -> di
         "visible":bool((email_sent and not state["legacy"]) or response is not None),"status":status,"status_label":status_label,
         "ordered_qty":int(state["ordered"]),"current_qty":sum(int(row["remaining_ordered"]) for row in state.get("lines", [])),
         "approved_qty":approved,"shortfall_qty":shortfall,"excess_confirmed_qty":int(state.get("excess_confirmed",0)) if response is not None else 0,
-        "supplier_reference":response.supplier_reference if response else "","etd":response.etd.isoformat() if response else "",
+        "supplier_reference":response.supplier_reference if response else "","etd":response.etd.isoformat() if response and response.etd else "",
         "remarks":response.remarks or "" if response else "","recorded_by":response.recorder.username if response and response.recorder else "",
         "recorded_at":format_business_date(response.recorded_at) if response else "","email_status":po.email_status_label,
         "email_ref":latest_email.email_ref if latest_email else "","sent_by":latest_email.actor.username if latest_email and latest_email.actor else "",
@@ -687,11 +694,12 @@ def _supplier_review_payload(po: PurchaseOrder, *, can_edit: bool = False) -> di
         "response_url":url_for("procurement.save_supplier_response",po_id=po.id),"lines":line_rows,
         "confirmation_url":url_for("procurement.confirm_supplier_quantities_action",po_id=po.id),
         "confirmation_token":uuid4().hex,
-        "can_correct":bool(can_edit and response is not None and not any(int(row["waiting_qty"])>0 for row in line_rows) and module_permissions(current_user,"procurement_pending_orders").edit),
+        "can_correct":bool(can_edit and response is not None and po.status != PO_STATUS_CANCELLED and not any(int(row["waiting_qty"])>0 or not row["is_issued"] for row in line_rows)
+            and module_permissions(current_user,"procurement_pending_orders").edit),
         "confirmation_summary":state["confirmation_summary"],
         "history_url":url_for("procurement.supplier_confirmation_history",po_id=po.id),
         "can_confirm":bool(can_edit and email_sent and po.status != PO_STATUS_CANCELLED and not state["legacy"]
-            and any(int(row["waiting_qty"]) > 0 for row in line_rows)
+            and any(int(row["waiting_qty"]) > 0 and row["is_issued"] for row in line_rows)
             and any(module_permissions(current_user,key).edit for key in
                 (("procurement_open_orders","procurement_purchase_orders") if state["has_answered_lines"] else ("procurement_pending_orders","procurement_purchase_orders")))),
     }
@@ -736,7 +744,7 @@ def _dispatch_line_payloads(
     return payload
 
 
-def _po_payload(po: PurchaseOrder, *, can_edit: bool, allow_dispatch_delete: bool = False) -> dict:
+def _build_po_payload(po: PurchaseOrder, *, can_edit: bool, allow_dispatch_delete: bool = False) -> dict:
     lines=list(po.lines or [])
     if not lines:return {}
     progress=po_progress(po.id);supplier_review=_supplier_review_payload(po,can_edit=can_edit)
@@ -744,7 +752,7 @@ def _po_payload(po: PurchaseOrder, *, can_edit: bool, allow_dispatch_delete: boo
     dispatches=list(db.session.execute(
         select(PurchaseOrderDispatch)
         .join(PurchaseOrderDispatchLine, PurchaseOrderDispatchLine.dispatch_id == PurchaseOrderDispatch.id)
-        .where(PurchaseOrderDispatchLine.purchase_order_id == po.id)
+        .where(PurchaseOrderDispatchLine.purchase_order_id == po.id, PurchaseOrderDispatch.transport_mode != "LOCAL")
         .options(
             joinedload(PurchaseOrderDispatch.purchase_order),
             joinedload(PurchaseOrderDispatch.line).joinedload(PurchaseOrderLine.item),
@@ -818,11 +826,26 @@ def _po_payload(po: PurchaseOrder, *, can_edit: bool, allow_dispatch_delete: boo
     for line in lines:
         lp=line_progress[line.id]
         line_payloads.append({"id":line.id,"item_id":line.item_id,"item_code":line.item.item_code,"item_name":line.item.item_name,"nupco_code":line.item.nupco_code,"manufacturer":po.supplier.name,"ordered_qty":int(line.ordered_qty),"supplier_approved_qty":int(lp["approved"]),"supplier_shortfall_qty":int(lp["shortfall"]),"supplier_excess_confirmed_qty":int(lp.get("excess_confirmed",0)),"cancelled_qty":int(lp["cancelled"]),"remaining_ordered_qty":int(lp["remaining_ordered"]),"effective_qty":int(lp["effective"]),"dispatched_qty":int(lp["dispatched"]),"remaining_dispatch":int(lp["remaining_dispatch"]),"cancellable_qty":int(lp["cancellable"]),
-            "eligible_outstanding_qty": int(lp["remaining_dispatch"])})
+            "eligible_outstanding_qty": int(lp["remaining_dispatch"]), "line_number":line.line_number,
+            "ordered_qty_exact":str(line.ordered_qty),"supplier_approved_qty_exact":str(lp["approved"]),
+            "cancelled_qty_exact":str(lp["cancelled"]),
+            "procurement_route":line.procurement_route,"local_received_qty":int(lp.get("local_received",0)),
+            "remaining_receipt":int(lp.get("remaining_receipt",0)),"eta":lp["eta"].isoformat() if lp.get("eta") else None})
     current_supplier = po.supplier
-    return {"id":po.id,"id_exact":str(po.id),"po_ref":po.po_ref,"planned_etd":po.planned_etd.isoformat() if po.planned_etd else None,"planned_etd_display":format_business_date(po.planned_etd),"status":po.status,"status_label":_open_order_status_label(po,supplier_review.get("confirmation_summary")) if supplier_review.get("has_response") else po.status_label,"open_order_status_label":_open_order_status_label(po,supplier_review.get("confirmation_summary")),"email_status":po.email_status,"email_status_label":po.email_status_label,"supplier_id":po.supplier_id,"supplier_name":current_supplier.name,"supplier_email":current_supplier.email,"supplier_name_snapshot":po.supplier_name_snapshot,"supplier_email_snapshot":po.supplier_email_snapshot,"requester":po.requester.username if po.requester else "System / former user","created_at":format_business_date(po.created_at),"updated_at":format_business_date(po.updated_at),"line":line_payloads[0],"lines":line_payloads,"line_count":len(line_payloads),"progress":progress,"supplier_review":supplier_review,"dispatches":dispatch_rows,"cancellations":cancellation_rows,"cancellation_conversations":cancellation_conversations,"cancellation_summary":_cancellation_summary(po,progress),"pending_cancellation":pending,"can_edit":bool(can_edit),"can_line_adjust":bool(can_edit),"can_qty_adjust":bool(can_edit and module_permissions(current_user, "procurement_purchase_orders").edit),"can_ready_adjust":False,"can_send":bool(can_edit and po.email_status!=PO_EMAIL_SENT and po.status!=PO_STATUS_CANCELLED),"show_downstream":bool(supplier_review["downstream_visible"]),"can_dispatch":bool(can_edit and supplier_review["downstream_visible"] and any(row["remaining_dispatch"]>0 for row in line_payloads)),"can_cancel":bool(can_edit and supplier_review["downstream_visible"] and any(row["cancellable_qty"]>0 for row in line_payloads) and po.status!=PO_STATUS_CANCELLED),"send_url":url_for("procurement.send_po",po_id=po.id),"email_url":url_for("procurement.po_email",po_id=po.id),"pdf_url":url_for("procurement.download_po_pdf",po_id=po.id),"direct_cancel_url":url_for("procurement.direct_cancellation",po_id=po.id),"direct_cancel_page_url":url_for("procurement.direct_cancellation_page",po_id=po.id)}
+    from app.modules.procurement.amendment_service import can_amend
+    from app.modules.procurement.placement import can_place, placement_form_token
+    from app.modules.procurement.email_workflow import current_version_has_sent_email
+    place_allowed = can_place(current_user, po)
+    can_prepare = any(module_permissions(current_user,key).edit for key in ("procurement_pending_orders","procurement_purchase_orders"))
+    return {"can_place":place_allowed,"place_url":url_for("procurement.place_order",po_id=po.id),"place_token":placement_form_token(po,current_user.id) if place_allowed else None,"can_prepare_email":can_prepare,"can_amend":can_amend(current_user) and po.status != PO_STATUS_CANCELLED,"amend_url":url_for("procurement_amendments.amend_po",po_id=po.id),"document_version":int(po.document_version),"issued_version":int(po.issued_version),"id":po.id,"id_exact":str(po.id),"po_ref":po.po_ref,"planned_etd":po.planned_etd.isoformat() if po.planned_etd else None,"planned_etd_display":format_business_date(po.planned_etd),"status":po.status,"status_label":_open_order_status_label(po,supplier_review.get("confirmation_summary")) if supplier_review.get("has_response") else po.status_label,"open_order_status_label":_open_order_status_label(po,supplier_review.get("confirmation_summary")),"email_status":po.email_status,"email_status_label":po.email_status_label,"supplier_id":po.supplier_id,"supplier_name":current_supplier.name,"supplier_email":current_supplier.email,"supplier_name_snapshot":po.supplier_name_snapshot,"supplier_email_snapshot":po.supplier_email_snapshot,"requester":po.requester.username if po.requester else "System / former user","created_at":format_business_date(po.created_at),"updated_at":format_business_date(po.updated_at),"line":line_payloads[0],"lines":line_payloads,"line_count":len(line_payloads),"progress":progress,"supplier_review":supplier_review,"dispatches":dispatch_rows,"cancellations":cancellation_rows,"cancellation_conversations":cancellation_conversations,"cancellation_summary":_cancellation_summary(po,progress),"pending_cancellation":pending,"can_edit":bool(can_edit),"can_line_adjust":bool(can_edit),"can_qty_adjust":bool(can_edit and module_permissions(current_user, "procurement_purchase_orders").edit),"can_ready_adjust":False,"can_send":bool(can_prepare and not current_version_has_sent_email(po) and po.status!=PO_STATUS_CANCELLED),"show_downstream":bool(supplier_review["downstream_visible"] and any(row["procurement_route"]=="INTERNATIONAL" for row in line_payloads)),"can_dispatch":bool(can_edit and supplier_review["downstream_visible"] and any(row["remaining_dispatch"]>0 for row in line_payloads)),"can_cancel":bool(can_edit and supplier_review["downstream_visible"] and any(row["cancellable_qty"]>0 for row in line_payloads) and po.status!=PO_STATUS_CANCELLED),"send_url":url_for("procurement.send_po",po_id=po.id),"email_url":url_for("procurement.po_email",po_id=po.id),"pdf_url":url_for("procurement.download_po_pdf",po_id=po.id),"direct_cancel_url":url_for("procurement.direct_cancellation",po_id=po.id),"direct_cancel_page_url":url_for("procurement.direct_cancellation_page",po_id=po.id)}
 
-def _status_payload(po: PurchaseOrder, *, can_request: bool = True) -> dict:
+def _po_payload(po: PurchaseOrder, *, can_edit: bool, allow_dispatch_delete: bool = False) -> dict:
+    from .factory_status import enrich_internal_status
+    return enrich_internal_status(po, current_user, _build_po_payload(
+        po, can_edit=can_edit, allow_dispatch_delete=allow_dispatch_delete))
+
+
+def _build_status_payload(po: PurchaseOrder, *, can_request: bool = True) -> dict:
     lines=list(po.lines or []);progress=po_progress(po.id);supplier_review=_supplier_review_payload(po,can_edit=False);line_progress={row["line_id"]:row for row in po_line_progress(po.id)}
     shipments=list(db.session.execute(
         select(Shipment)
@@ -846,9 +869,42 @@ def _status_payload(po: PurchaseOrder, *, can_request: bool = True) -> dict:
     line_payloads=[]
     for line in lines:
         lp=line_progress[line.id];line_payloads.append({"id":line.id,"item_code":line.item.item_code,"item_name":line.item.item_name,"nupco_code":line.item.nupco_code,"ordered_qty":int(line.ordered_qty),"supplier_approved_qty":int(lp["approved"]),"supplier_shortfall_qty":int(lp["shortfall"]),"supplier_excess_confirmed_qty":int(lp.get("excess_confirmed",0)),"cancelled_qty":int(lp["cancelled"]),"remaining_ordered_qty":int(lp["remaining_ordered"]),"effective_qty":int(lp["effective"]),"dispatched_qty":int(lp["dispatched"]),"remaining_dispatch":int(lp["remaining_dispatch"]),"cancellable_qty":int(lp["cancellable"])})
+    # The requester status view uses the same canonical routing/response fields
+    # as Procurement. Previously show_downstream read a missing dictionary key
+    # as soon as a response existed, raising HTTP500 for either supplier route.
+    response_lines = {
+        row.purchase_order_line_id: row
+        for row in (po.supplier_response.lines if po.supplier_response else [])
+    }
+    for payload in line_payloads:
+        lp = line_progress[payload["id"]]
+        canonical_line = lp["line"]
+        answer = response_lines.get(canonical_line.id)
+        confirmation = line_confirmation(
+            int(lp["remaining_ordered"]), int(lp["recorded_approved"]),
+            responded=bool(lp["responded"]),
+        )
+        payload.update(
+            purchase_order_line_id=str(canonical_line.id),
+            po_line=canonical_line.line_number,
+            item_id=str(canonical_line.item_id),
+            procurement_route=canonical_line.procurement_route,
+            response_recorded=bool(lp["responded"]),
+            confirmed_qty=int(lp["recorded_approved"]) if lp["responded"] else None,
+            eta=answer.eta.isoformat() if answer and answer.eta else None,
+            remarks=answer.remarks or "" if answer else "",
+            waiting_qty=int(lp["waiting"]),
+            confirmation_status=confirmation["status"],
+            confirmation_status_label=confirmation["status_label"],
+        )
     first=line_payloads[0] if line_payloads else {}
     current_supplier = po.supplier
-    return {"po_id":po.id,"po_ref":po.po_ref,"planned_etd":po.planned_etd.isoformat() if po.planned_etd else None,"planned_etd_display":format_business_date(po.planned_etd),"requester":po.requester.username if po.requester else "System / former user","item_code":first.get("item_code",""),"item_name":first.get("item_name",""),"supplier_id":po.supplier_id,"manufacturer":current_supplier.name if lines else "","supplier_email":current_supplier.email,"email_status":po.email_status_label,"original_ordered_qty":progress["original_ordered"],"supplier_approved_qty":progress["supplier_approved"],"supplier_shortfall_qty":progress["supplier_shortfall"],"supplier_review":supplier_review,"lines":line_payloads,"line_count":len(line_payloads),"cancelled_qty":progress["cancelled"],"effective_qty":progress["effective"],"dispatched_qty":progress["dispatched"],"remaining_dispatch":progress["remaining_dispatch"],"cancellable_qty":progress["cancellable"],"status":po.status_label,"request_date":format_business_date(po.created_at),"show_downstream":bool(supplier_review["downstream_visible"]),"shipments":shipment_rows,"cancellations":_cancellation_rows(po),"cancellation_conversations":_cancellation_conversations(po,list(line_progress.values())),"cancellation_summary":_cancellation_summary(po,progress),"cancellation_entry_visible":bool(po.status!=PO_STATUS_CANCELLED),"can_request_cancellation":bool(can_request and any(row["cancellable_qty"]>0 for row in line_payloads) and po.status!=PO_STATUS_CANCELLED and not any(req.status==CANCEL_REQUEST_PENDING for req in po.cancellation_requests)),"cancellation_request_url":url_for("procurement.request_cancellation",po_id=po.id),"cancellation_page_url":url_for("procurement.request_cancellation_page",po_id=po.id)}
+    return {"po_id":po.id,"po_ref":po.po_ref,"planned_etd":po.planned_etd.isoformat() if po.planned_etd else None,"planned_etd_display":format_business_date(po.planned_etd),"requester":po.requester.username if po.requester else "System / former user","item_code":first.get("item_code",""),"item_name":first.get("item_name",""),"supplier_id":po.supplier_id,"manufacturer":current_supplier.name if lines else "","supplier_email":current_supplier.email,"email_status":po.email_status_label,"original_ordered_qty":progress["original_ordered"],"supplier_approved_qty":progress["supplier_approved"],"supplier_shortfall_qty":progress["supplier_shortfall"],"supplier_review":supplier_review,"lines":line_payloads,"line_count":len(line_payloads),"cancelled_qty":progress["cancelled"],"effective_qty":progress["effective"],"dispatched_qty":progress["dispatched"],"remaining_dispatch":progress["remaining_dispatch"],"cancellable_qty":progress["cancellable"],"status":po.status_label,"request_date":format_business_date(po.created_at),"show_downstream":bool(supplier_review["downstream_visible"] and any(row["procurement_route"]=="INTERNATIONAL" for row in line_payloads)),"shipments":shipment_rows,"cancellations":_cancellation_rows(po),"cancellation_conversations":_cancellation_conversations(po,list(line_progress.values())),"cancellation_summary":_cancellation_summary(po,progress),"cancellation_entry_visible":bool(po.status!=PO_STATUS_CANCELLED),"can_request_cancellation":bool(can_request and any(row["cancellable_qty"]>0 for row in line_payloads) and po.status!=PO_STATUS_CANCELLED and not any(req.status==CANCEL_REQUEST_PENDING for req in po.cancellation_requests)),"cancellation_request_url":url_for("procurement.request_cancellation",po_id=po.id),"cancellation_page_url":url_for("procurement.request_cancellation_page",po_id=po.id)}
+
+def _status_payload(po: PurchaseOrder, *, can_request: bool = True) -> dict:
+    from .factory_status import enrich_internal_status
+    return enrich_internal_status(po, current_user, _build_status_payload(po, can_request=can_request))
+
 
 @bp.get("/lookup/suppliers")
 @login_required
@@ -1045,39 +1101,38 @@ def _po_email_workspace_context(po_id: int, *, submitted: dict | None = None, er
     subject_value = str(submitted.get("subject") or content.get("subject") or "")
     body_value = str(submitted.get("email_body") if "email_body" in submitted else content.get("text") or "")
     official_pdf_included = _form_bool(submitted.get("include_official_pdf"), default=True)
-    email_permission_keys = ("procurement_pending_orders", "procurement_purchase_orders")
-    email_can_edit = any(module_permissions(current_user, key).edit for key in email_permission_keys)
+    from app.modules.procurement.email_workflow import can_manage_po_email, current_document_version, current_version_is_issued, current_version_has_sent_email, current_email_is_blocked
+    from app.modules.procurement.models import PurchaseOrderEmailAttempt
+    email_can_edit = can_manage_po_email(current_user)
+    document_version = current_document_version(po)
+    version_issued = current_version_is_issued(po)
+    version_email_sent = current_version_has_sent_email(po)
     from app.modules.email_connections.erp_service import sender_status
     email_sender, sender_error = sender_status()
     email_connection = None  # Personal connection is deliberately irrelevant here.
     email_connected = not bool(sender_error)
     has_active_quantity = bool(supplier_order.has_active_quantity)
-    can_send = bool(
-        email_can_edit
-        and email_connected
-        and po.email_status != PO_EMAIL_SENT
-        and po.status != PO_STATUS_CANCELLED
-        and has_active_quantity
-    )
-    email_connection_required = bool(
-        email_can_edit
-        and po.email_status != PO_EMAIL_SENT
-        and po.status != PO_STATUS_CANCELLED
-        and has_active_quantity
-        and not email_connected
-    )
+    can_prepare = bool(email_can_edit and po.status != PO_STATUS_CANCELLED and has_active_quantity)
+    active_email = current_email_is_blocked(po.id, document_version)
+    can_place = bool(can_prepare and not version_email_sent and active_email is None)
+    can_send = bool(can_place and email_connected)
+    email_connection_required = False  # ERP transport is optional; external preparation remains available.
     if not has_active_quantity:
         blocked_message = "PO has been cancelled and has no active quantity to send."
-    elif po.email_status == PO_EMAIL_SENT:
-        blocked_message = "This Purchase Order has already been sent to the Supplier."
+    elif version_email_sent:
+        blocked_message = "A send is already recorded for this document version. Email/PDF preparation remains available for reference."
     elif po.status == PO_STATUS_CANCELLED:
         blocked_message = "This Purchase Order is cancelled and cannot be sent."
     elif not email_can_edit:
         blocked_message = "You have view-only access to this Purchase Order workspace and cannot send this Purchase Order."
-    elif not email_connected:
-        blocked_message = sender_error
+    elif active_email is not None:
+        blocked_message = "An ERP email is already queued, submitted, or awaiting reconciliation. Resolve that result before recording another send."
     else:
         blocked_message = ""
+
+    history = list(db.session.execute(select(PurchaseOrderEmailAttempt).where(
+        PurchaseOrderEmailAttempt.purchase_order_id == po.id).order_by(
+        PurchaseOrderEmailAttempt.created_at.desc(), PurchaseOrderEmailAttempt.id.desc()).limit(10)).scalars())
 
     return {
         "po": po,
@@ -1087,6 +1142,13 @@ def _po_email_workspace_context(po_id: int, *, submitted: dict | None = None, er
         "subject_value": subject_value,
         "body_value": body_value,
         "can_send": can_send,
+        "can_prepare": can_prepare,
+        "can_place": can_place,
+        "document_version": document_version,
+        "version_issued": version_issued,
+        "external_email_history": history,
+        "embedded": request.args.get("embedded") == "1",
+        "erp_sender_error": sender_error,
         "blocked_message": blocked_message,
         "email_connection": email_connection,
         "email_connected": email_connected,
@@ -1094,6 +1156,7 @@ def _po_email_workspace_context(po_id: int, *, submitted: dict | None = None, er
         "email_sender": email_sender,
         "cc_value": str(submitted.get("cc_recipients") or ""),
         "send_request_key": str(submitted.get("send_request_key") or __import__('uuid').uuid4()),
+        "external_request_key": str(submitted.get("external_request_key") or __import__('uuid').uuid4()),
         "connect_email_url": url_for("notifications.email_delivery_admin") if current_user.is_admin else None,
         "error": error,
         "attachment_filename": purchase_order_pdf_filename(po.po_ref),
@@ -1117,6 +1180,20 @@ def email_preview(po_id: int):
     return redirect(url_for("procurement.po_email", po_id=po_id))
 
 
+@bp.post("/purchase-orders/<int:po_id>/place-order")
+@login_required
+def place_order(po_id: int):
+    from app.modules.procurement.placement import place_without_email
+    from app.modules.procurement.local_routing import is_sierra_supplier
+    data = request.get_json(silent=True) or {}
+    try:
+        po, replayed = place_without_email(po_id=po_id, actor_id=current_user.id, state_token=data.get("state_token"))
+        return jsonify(ok=True, replayed=replayed, po_id=str(po.id), po_ref=po.po_ref,
+            message="Purchase Order was already placed." if replayed else ("Purchase Order placed internally; its PDF is available to Factory." if is_sierra_supplier(po.supplier) else "Purchase Order placed. Email remains optional."))
+    except ProcurementValidationError as exc:
+        return jsonify(ok=False, message=str(exc)), 400
+
+
 @bp.post("/purchase-orders/<int:po_id>/send")
 @login_required
 @procurement_edit_required
@@ -1137,6 +1214,7 @@ def send_po(po_id: int):
             include_official_pdf=include_official_pdf,
             cc_recipients=payload.get("cc_recipients"),
             send_request_key=payload.get("send_request_key"),
+            loaded_document_version=payload.get("loaded_document_version"),
         )
         supporting_count = len(supporting_attachments)
         if include_official_pdf and supporting_count:
@@ -1147,7 +1225,8 @@ def send_po(po_id: int):
             attachment_phrase = f"{supporting_count} supporting attachment(s)"
         else:
             attachment_phrase = "no attachments"
-        message = f"Purchase Order {po.po_ref} submitted through the ERP sender with {attachment_phrase}. Provider acceptance is recorded; recipient delivery is not yet independently confirmed."
+        version = int(getattr(attempt, 'document_version', None) or 1)
+        message = f"Purchase Order {po.po_ref}, document version {version}, submitted through the ERP sender with {attachment_phrase}. Provider acceptance is recorded; recipient delivery is not yet independently confirmed."
         if request.accept_mimetypes.best == "application/json" or request.is_json:
             return jsonify(ok=True, message=message, po_ref=po.po_ref, email_status=attempt.status, delivery_mode=attempt.delivery_mode, redirect_url=url_for("procurement.pending_orders", open=po.id))
         flash(message, "success")
@@ -1210,7 +1289,9 @@ def supplier_confirmation_history(po_id: int):
             "status":row.status,"response_mode":row.response_mode,"supplier_reference":row.supplier_reference,
             "lines":[{"purchase_order_line_id":str(line.purchase_order_line_id),
                 "previous_qty":str(line.previous_qty),"added_qty":str(line.added_qty),"current_qty":str(line.current_qty),
-                "ordered_qty":str(line.ordered_qty),"waiting_qty":str(line.waiting_qty),"shortfall_qty":str(line.shortfall_qty)} for line in row.lines]})
+                "ordered_qty":str(line.ordered_qty),"waiting_qty":str(line.waiting_qty),"shortfall_qty":str(line.shortfall_qty),
+                "previous_eta":line.previous_eta.isoformat() if line.previous_eta else None,
+                "current_eta":line.current_eta.isoformat() if line.current_eta else None} for line in row.lines]})
     response=jsonify(ok=True,events=data,page=page,has_next=len(rows)>10,has_prev=page>1)
     response.headers["Cache-Control"]="no-store"
     return response
@@ -1307,6 +1388,15 @@ def _open_order_status_label(po: PurchaseOrder, confirmation=None) -> str:
     return po.status_label
 
 
+def _optional_bigint_argument(name):
+    """Ignore malformed notification filters before binding PostgreSQL BIGINT."""
+    raw = request.args.get(name, "")
+    if not raw or len(raw) > 19 or not raw.isascii() or not raw.isdecimal():
+        return None
+    value = int(raw)
+    return value if 0 < value <= 9223372036854775807 else None
+
+
 def _render_po_workspace(*, statement, page_mode: str, title: str, description: str, show_po_table: bool = True, show_shortfalls: bool = False, multi_dispatch_enabled: bool = False):
     q = request.args.get("q", "").strip()
     page = request.args.get("page", 1, type=int)
@@ -1317,7 +1407,7 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
             stmt = statement(q, status=status_filter, supplier=supplier_filter)
         else:
             stmt = statement(q)
-        open_id = request.args.get("open", type=int)
+        open_id = _optional_bigint_argument("open")
         if open_id:
             stmt = stmt.where(PurchaseOrder.id == open_id)
             page = 1
@@ -1331,7 +1421,7 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
         shortfall_status = "OPEN"
     shortfall_page = None
     if show_shortfalls:
-        shortfall_id = request.args.get("open_shortfall", type=int)
+        shortfall_id = _optional_bigint_argument("open_shortfall")
         shortfall_number = request.args.get("shortfall_page", 1, type=int)
         if shortfall_id:
             shortfall_q, shortfall_status, shortfall_number = "", "", 1
@@ -1344,6 +1434,7 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
     if po_page is not None:
         page_aggregates = _po_list_aggregate_map(po_page.items)
         confirmation_summaries = confirmation_summary_map(po.id for po in po_page.items)
+        lifecycle = current_po_statuses(po.id for po in po_page.items)
         for po in po_page.items:
             aggregate = page_aggregates.get(int(po.id), {})
             product_count = int(aggregate.get("product_count", 0))
@@ -1364,6 +1455,11 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
                     "display_status":_open_order_status_label(po,confirmation_summaries.get(int(po.id))) if po.supplier_response is not None else po.status_label,
                     "cancellation_pending": any(req.status == CANCEL_REQUEST_PENDING for req in po.cancellation_requests),
                 }
+            if is_sierra_supplier(po.supplier):
+                state = lifecycle.get(int(po.id), {})
+                po_summaries[po.id].update(display_status=state.get("status_label", po.status_label),
+                    open_status=state.get("status_label", po.status_label), status_code=state.get("status", po.status),
+                    ordered_qty=int(aggregate.get("effective_order_qty", 0)))
 
     permission_key = {
         "pending": "procurement_pending_orders",
@@ -1375,7 +1471,7 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
     return render_template(
         "procurement/purchase_orders.html",
         po_page=po_page, shortfall_page=shortfall_page, po_summaries=po_summaries,
-        q=q, status_filter=status_filter, status_options=PO_STATUS_LABELS, supplier_filter=supplier_filter,
+        q=q, status_filter=status_filter, status_options=CURRENT_STATUS_LABELS, supplier_filter=supplier_filter,
         shortfall_q=shortfall_q, shortfall_status=shortfall_status,
         procurement_permissions=permissions,
         page_mode=page_mode, workspace_title=title, workspace_description=description,
@@ -1395,13 +1491,14 @@ def my_orders():
     status_filter = _filter_value("status", PO_FILTER_STATUSES)
     cancellation_filter = _filter_value("cancellation", PO_CANCELLATION_FILTERS)
     stmt = accessible_requester_orders_statement(current_user, q, status=status_filter, cancellation=cancellation_filter)
-    open_id = request.args.get("open", type=int)
+    open_id = _optional_bigint_argument("open")
     if open_id:
         stmt = stmt.where(PurchaseOrder.id == open_id)
         page = 1
     po_page = paginate(stmt, page=page, per_page=10)
     summaries = {}
     page_aggregates = _po_list_aggregate_map(po_page.items)
+    lifecycle = current_po_statuses(po.id for po in po_page.items)
     for po in po_page.items:
         aggregate = page_aggregates.get(int(po.id), {})
         # Preserve My Orders' existing quantity basis: operational confirmed qty
@@ -1411,7 +1508,10 @@ def my_orders():
             if po.supplier_response
             else int(aggregate.get("ordered_qty", 0))
         )
+        if is_sierra_supplier(po.supplier):
+            total_qty = int(aggregate.get("effective_order_qty", 0))
         summaries[po.id] = {
+            "display_status": lifecycle.get(int(po.id), {}).get("status_label", po.status_label),
             "product_count": int(aggregate.get("product_count", 0)),
             "qty": total_qty,
             "cancellation_pending": any(req.status == CANCEL_REQUEST_PENDING for req in po.cancellation_requests),
@@ -1422,7 +1522,7 @@ def my_orders():
         summaries=summaries,
         q=q,
         status_filter=status_filter,
-        status_options=PO_STATUS_LABELS,
+        status_options=CURRENT_STATUS_LABELS,
         cancellation_filter=cancellation_filter,
         cancellation_options=CANCEL_STATE_LABELS,
     )
@@ -1431,7 +1531,11 @@ def my_orders():
 @bp.get("/my-orders/<int:po_id>/request-cancellation")
 @login_required
 def request_cancellation_page(po_id: int):
-    po = db.session.execute(po_statement_by_id(po_id)).scalar_one_or_none()
+    from uuid import uuid4
+    from app.modules.procurement.sierra_cancellation import cancellation_token
+    if not 0 < po_id <= 9223372036854775807:
+        abort(404)
+    po = db.session.execute(po_statement_by_id(po_id).where(PurchaseOrder.requester_id == current_user.id)).scalar_one_or_none()
     if po is None:
         abort(404)
     if po.requester_id != current_user.id:
@@ -1446,6 +1550,8 @@ def request_cancellation_page(po_id: int):
         po=po,
         status=status,
         eligible_lines=eligible_lines,
+        cancellation_token=cancellation_token(po, current_user.id),
+        cancellation_request_key=uuid4().hex,
     )
 
 @bp.get("/pending-orders")
@@ -1625,6 +1731,8 @@ def _multi_po_dispatch_order_payloads(pos: list[PurchaseOrder]) -> list[dict]:
     for po in pos:
         lines = []
         for line in po.lines or []:
+            if line.procurement_route == "LOCAL_FACTORY":
+                continue
             approved = approved_map.get(int(line.id), 0)
             cancelled = cancelled_map.get(int(line.id), 0)
             dispatched = dispatched_map.get(int(line.id), 0)
@@ -1720,6 +1828,8 @@ def confirm_multi_po_dispatch():
 @login_required
 @procurement_view_required
 def po_details(po_id: int):
+    if not 0 < po_id <= 9223372036854775807:
+        abort(404)
     po = db.session.execute(po_statement_by_id(po_id)).scalar_one_or_none()
     if po is None:
         abort(404)
@@ -1794,8 +1904,11 @@ def update_order_etd(po_id: int):
             po_id=po_id, actor_id=current_user.id, planned_etd=payload["planned_etd"],
             expected_planned_etd=payload["expected_planned_etd"], remarks=payload.get("remarks"),
         )
+        from app.modules.factory.documents import internal_factory_actions
         response = jsonify(ok=True, message="Order-level Planned ETD saved.",
-                           po_id=po.id, po_ref=po.po_ref, **_order_etd_context(po))
+                           po_id=po.id, po_ref=po.po_ref, document_version=int(po.document_version),
+                           issued_version=int(po.issued_version),
+                           **_order_etd_context(po), **internal_factory_actions(po, current_user))
         response.headers["Cache-Control"] = "no-store"
         return response
     except OrderEtdConflictError as exc:
@@ -1821,6 +1934,7 @@ def revise_po_line(po_id: int, line_id: int):
     try:
         revised = revise_po_line_quantity(po_id=po_id, line_id=line_id, actor_id=current_user.id,
             new_qty=payload.get("new_qty"), new_confirmed_qty=payload.get("new_confirmed_qty"),
+            new_eta=payload.get("new_eta"),
             expected_po_qty=payload.get("expected_po_qty"),
             expected_confirmed_qty=payload.get("expected_confirmed_qty"),
             remarks=payload.get("remarks"))
@@ -1935,6 +2049,8 @@ def _dispatch_payload(
 @login_required
 @procurement_view_required
 def dispatch_details(dispatch_id: int):
+    if not 0 < dispatch_id <= 9223372036854775807:
+        abort(404)
     dispatch = db.session.execute(
         select(PurchaseOrderDispatch)
         .where(PurchaseOrderDispatch.id == dispatch_id)
@@ -1983,10 +2099,14 @@ def delete_dispatch_from_open_orders(dispatch_id: int):
 @login_required
 @procurement_edit_required
 def edit_dispatch(dispatch_id: int):
+    if not 0 < dispatch_id <= 9223372036854775807:
+        abort(404)
     payload = request.get_json(silent=True) or {}
     current_dispatch = db.session.get(PurchaseOrderDispatch, dispatch_id)
     if current_dispatch is None:
         abort(404)
+    if current_dispatch.transport_mode == "LOCAL":
+        return jsonify(ok=False, message="Local Factory Dispatch cannot be changed through the international Shipment editor."), 400
     movement_changes = []
     requested_mode = str(payload.get("transport_mode") or current_dispatch.transport_mode).strip().upper()
     if requested_mode != current_dispatch.transport_mode:
@@ -2024,13 +2144,26 @@ def edit_dispatch(dispatch_id: int):
 @bp.post("/orders/<int:po_id>/cancellation-request")
 @login_required
 def request_cancellation(po_id: int):
-    payload = request.get_json(silent=True) or {}
+    if not 0 < po_id <= 9223372036854775807:
+        abort(404)
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify(ok=False, message="Cancellation data must be an object."), 400
+    po = db.session.execute(select(PurchaseOrder).where(PurchaseOrder.id == po_id,
+        PurchaseOrder.requester_id == current_user.id)).scalar_one_or_none()
+    if po is None:
+        abort(404)
+    from app.modules.procurement.local_routing import is_sierra_supplier
+    local_factory = is_sierra_supplier(po.supplier)
+    if local_factory and (not payload.get("request_key") or not payload.get("cancellation_token")):
+        return jsonify(ok=False, message="Reopen the cancellation form before submitting this Factory order."), 400
+    retry = {"request_key": payload.get("request_key"), "cancellation_token": payload.get("cancellation_token")}
     try:
         if isinstance(payload.get("lines"), list):
             req = create_multi_product_cancellation_request(
                 po_id=po_id,
                 requester_id=current_user.id,
-                lines=payload.get("lines"),
+                lines=payload.get("lines"), **retry,
             )
         else:
             req = create_cancellation_request(
@@ -2039,7 +2172,7 @@ def request_cancellation(po_id: int):
                 cancellation_type=payload.get("cancellation_type"),
                 purchase_order_line_id=payload.get("purchase_order_line_id"),
                 requested_qty=payload.get("requested_qty"),
-                remarks=payload.get("remarks"),
+                remarks=payload.get("remarks"), **retry,
             )
         auto_approved = req.status == CANCEL_REQUEST_APPROVED and any(
             action.actor is None and str(action.remarks or "").startswith("Automatically approved")
@@ -2048,7 +2181,7 @@ def request_cancellation(po_id: int):
         return jsonify(
             ok=True,
             message=(
-                f"Cancellation request {req.request_ref} automatically approved before Supplier send."
+                f"Cancellation request {req.request_ref} automatically approved before {'Factory acceptance' if local_factory else 'Supplier send'}."
                 if auto_approved
                 else f"Cancellation request {req.request_ref} submitted for Procurement review."
             ),
@@ -2208,6 +2341,8 @@ def update_po_shipment_status(po_id: int, shipment_id: int):
 @bp.get("/orders/<int:po_id>/status")
 @login_required
 def order_status(po_id: int):
+    if not 0 < po_id <= 9223372036854775807:
+        abort(404)
     po = db.session.execute(po_statement_by_id(po_id)).scalar_one_or_none()
     if po is None:
         abort(404)
@@ -2251,7 +2386,7 @@ def export_purchase_orders():
                 int(row.effective_qty),
                 int(row.dispatched_qty),
                 max(0, int(row.remaining_qty)),
-                canonical_po_status_label(row.status),
+                row.current_status_label or canonical_po_status_label(row.status),
                 row.email_status.replace("_", " ").title(),
                 CANCEL_STATE_LABELS.get(row.cancellation_state, "No Cancellation"),
                 row.pending_cancel_request_ref or row.action_request_ref or "",
@@ -2270,6 +2405,9 @@ def export_purchase_orders():
                 int(row.supplier_shortfall_qty),
                 int(row.waiting_confirmation_qty),
                 line_confirmation(int(row.current_ordered_qty),int(row.supplier_confirmed_qty),responded=bool(row.supplier_response_recorded))["status_label"],
+                row.line_number,row.eta,"Local Factory" if row.procurement_route=="LOCAL_FACTORY" else "International",
+                int(row.local_received_qty),int(row.document_version),int(row.issued_version),
+                max(int(row.supplier_confirmed_qty)-int(row.current_ordered_qty),0) if row.supplier_response_recorded else 0,
             )
 
     output = xlsx_response_bytes(
@@ -2279,6 +2417,8 @@ def export_purchase_orders():
             "PO Status", "Email Status", "Cancellation Status", "Cancellation Request ID", "Cancellation Action ID",
             "Cancellation Source", "Requester Reason", "Procurement Remarks", "Processed By", "Created Date",
             "Effective Ordered Qty", "Supplier Responded Qty", "Shortfall Qty", "Waiting for Confirmation", "Confirmation Status",
+            "PO Line", "ETA", "Procurement Workflow", "Local Received Qty", "Document Version", "Issued Version",
+            "Additional Confirmed Qty",
         ],
         export_rows(),
         report_name="Purchase Orders Report",

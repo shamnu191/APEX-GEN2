@@ -1,8 +1,8 @@
 """Read-only Item Analysis procurement projection (canonical BIGINT lineage).
 
-Each source is aggregated before it is joined. Confirmation follows the current
-PO-line progress rule: cap the recorded response at Ordered - effective Cancelled;
-do NOT subtract cancellations from a response that is already net. This projection
+Each source is aggregated before it is joined. The actual supplier response is
+shown intact; physical progress remains bounded by Ordered - effective Cancelled.
+Do NOT subtract cancellations from a response that is already net. This projection
 never changes Procurement, Shipment, receiving or Inventory business records.
 """
 from __future__ import annotations
@@ -23,6 +23,7 @@ from app.modules.shipments.models import (
 CYCLE_COLUMNS = (
     ("ORDERED", "Effective Ordered Qty", "ordered_qty"),
     ("SUPPLIER_CONFIRMED", "Supplier Confirmed Qty — Total", "supplier_confirmed_qty"),
+    ("SUPPLIER_ADDITIONAL", "Additional Confirmed Qty", "additional_confirmed_qty"),
     ("TOTAL_DISPATCHED", "Total Dispatched Qty — Cumulative", "total_dispatched_qty"),
     ("DISPATCHED", "Dispatched — Current Stage", "dispatched_qty"),
     ("IN_TRANSIT", "In Transit Qty", "in_transit_qty"),
@@ -73,12 +74,16 @@ def _confirmed_po_lines(*, supplier_id=None):
         (exists(select(1).where(PurchaseOrderCancellationAction.purchase_order_id == PurchaseOrder.id))
          & PurchaseOrder.status.notin_((PO_STATUS_DRAFT, PO_STATUS_EMAIL_FAILED, PO_STATUS_WAITING_SUPPLIER_REVIEW, PO_STATUS_CANCELLED))),
     )
-    confirmed = case((SupplierResponseLine.id.is_not(None),
-                      func.least(func.greatest(SupplierResponseLine.approved_qty, 0), current)),
+    confirmed = case((SupplierResponseLine.response_recorded.is_(True),
+                      func.greatest(SupplierResponseLine.approved_qty, 0)),
                      (legacy, current), else_=0)
+    effective_confirmed = func.least(confirmed, current)
     stmt = (select(PurchaseOrderLine.id.label("po_line_id"), PurchaseOrderLine.item_id,
+                   PurchaseOrderLine.procurement_route,
                    current.label("ordered_qty"), confirmed.label("supplier_confirmed_qty"),
-                   case((SupplierResponse.id.is_not(None), func.greatest(current - confirmed, 0)), else_=0).label("supplier_shortfall_qty"),
+                   effective_confirmed.label("effective_confirmed_qty"),
+                   func.greatest(confirmed-current,0).label("additional_confirmed_qty"),
+                   case((SupplierResponseLine.response_recorded.is_(True), func.greatest(current - confirmed, 0)), else_=0).label("supplier_shortfall_qty"),
                    case((legacy, confirmed), else_=0).label("legacy_confirmed_qty"))
         .select_from(PurchaseOrderLine)
         .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderLine.purchase_order_id)
@@ -115,6 +120,7 @@ def _current_shipments():
                  (Shipment.status.in_((SHIPMENT_CLEARED_PORT, SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_RECEIVED_WAREHOUSE)), "cleared"),
                  else_="unclassified")
     return (select(ShipmentLine.purchase_order_line_id.label("po_line_id"),
+                   Shipment.dispatch_id.label("dispatch_id"),
                    ShipmentLine.shipped_qty.label("shipped"), remaining.label("inbound"), stage.label("stage"),
                    func.coalesce(receipts.c.good, 0).label("good"),
                    func.coalesce(receipts.c.damage, 0).label("damage"),
@@ -130,6 +136,13 @@ def procurement_cycle_by_item(*, supplier_id=None):
     """One row per Item; no screen/export calculation fork or stock writes."""
     po = _confirmed_po_lines(supplier_id=supplier_id)
     shipped = _current_shipments()
+    from app.modules.procurement.forecasting import _pipeline_balance_by_po_line
+    # Keep this report's established receipt/legacy resolution and quantity
+    # bases; reuse only the canonical future-supply overlap projection.
+    pipeline_shipments=(select(shipped.c.po_line_id,shipped.c.dispatch_id,
+        shipped.c.shipped.label("shipped_qty"),shipped.c.inbound.label("inbound_qty"),shipped.c.stage)
+        .subquery("ia_pipeline_shipments"))
+    future=_pipeline_balance_by_po_line(po,pipeline_shipments)
     stage_keys = ("dispatched", "in_transit", "in_port", "cleared")
     shipments = (select(shipped.c.po_line_id,
                         func.sum(shipped.c.shipped).label("shipment_qty"),
@@ -148,18 +161,29 @@ def procurement_cycle_by_item(*, supplier_id=None):
         .where(PurchaseOrderDispatch.is_active.is_(True))
         .group_by(PurchaseOrderDispatchLine.purchase_order_line_id).subquery("ia_active_dispatches"))
     cumulative = func.coalesce(dispatches.c.qty, 0)
+    local_receipts = (select(WarehouseReceipt.purchase_order_line_id.label("po_line_id"),
+        func.sum(WarehouseReceipt.accepted_qty).label("good"),
+        func.sum(WarehouseReceipt.received_qty-WarehouseReceipt.accepted_qty-WarehouseReceipt.missing_qty).label("damage"),
+        func.sum(WarehouseReceipt.missing_qty).label("missing"))
+        .where(WarehouseReceipt.shipment_id.is_(None),WarehouseReceipt.purchase_order_line_id.is_not(None))
+        .group_by(WarehouseReceipt.purchase_order_line_id).subquery("ia_local_receipts"))
+    international = po.c.procurement_route == "INTERNATIONAL"
     lines = (select(po.c.item_id, po.c.ordered_qty, po.c.supplier_confirmed_qty, po.c.supplier_shortfall_qty,
+                    po.c.additional_confirmed_qty,
                     po.c.legacy_confirmed_qty, cumulative.label("total_dispatched_qty"),
-                    func.greatest(po.c.ordered_qty - cumulative, 0).label("ordered_not_dispatched_qty"),
-                    func.greatest(cumulative - po.c.supplier_confirmed_qty, 0).label("excess_dispatch_qty"),
+                    case((international,func.greatest(po.c.ordered_qty-cumulative-func.coalesce(future.c.unpaired_local,0),0)),else_=0).label("ordered_not_dispatched_qty"),
+                    case((international,func.greatest(po.c.effective_confirmed_qty-cumulative-func.coalesce(future.c.unpaired_local,0),0)),else_=0).label("remaining_to_dispatch_qty"),
+                    (func.coalesce(shipments.c.received_qty,0)+func.coalesce(local_receipts.c.good,0)).label("received_qty"),
+                    (func.coalesce(shipments.c.received_damage_qty,0)+func.coalesce(local_receipts.c.damage,0)).label("received_damage_qty"),
+                    (func.coalesce(shipments.c.received_missing_qty,0)+func.coalesce(local_receipts.c.missing,0)).label("received_missing_qty"),
+                    func.greatest(cumulative - po.c.effective_confirmed_qty, 0).label("excess_dispatch_qty"),
                     (func.abs(cumulative - func.coalesce(shipments.c.shipment_qty, 0)) + func.coalesce(shipments.c.unclassified_qty, 0)).label("unclassified_dispatch_qty"),
-                    *[func.coalesce(shipments.c[k], 0).label(k) for k in
-                      ("received_qty", "received_damage_qty", "received_missing_qty", "receipt_overage_qty",
-                       *(f"{stage}_qty" for stage in stage_keys))])
+                    func.coalesce(shipments.c.receipt_overage_qty,0).label("receipt_overage_qty"),
+                    *[func.coalesce(future.c[stage],0).label(f"{stage}_qty") for stage in stage_keys])
         .select_from(po).outerjoin(dispatches, dispatches.c.po_line_id == po.c.po_line_id)
+        .outerjoin(local_receipts,local_receipts.c.po_line_id == po.c.po_line_id)
+        .outerjoin(future,future.c.po_line_id == po.c.po_line_id)
         .outerjoin(shipments, shipments.c.po_line_id == po.c.po_line_id).subquery("ia_po_line_progress"))
     totals = (select(lines.c.item_id, *[func.coalesce(func.sum(c), 0).label(c.key) for c in lines.c if c.key != "item_id"])
               .group_by(lines.c.item_id).subquery("ia_item_progress_totals"))
-    return (select(*totals.c,
-                   func.greatest(totals.c.supplier_confirmed_qty - totals.c.total_dispatched_qty, 0).label("remaining_to_dispatch_qty"))
-            .subquery("cycle_by_item"))
+    return select(*totals.c).subquery("cycle_by_item")

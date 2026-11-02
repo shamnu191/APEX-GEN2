@@ -26,6 +26,13 @@ from app.modules.hospitals.models import Hospital, HospitalItemCode  # noqa: F40
 from app.modules.items.models import Item  # noqa: F401 - registers metadata
 from app.modules.warehouses.models import Warehouse  # noqa: F401 - registers metadata
 from app.modules.procurement import confirmation_models  # normalized confirmation history
+from app.modules.procurement import amendment_models  # normalized, same-PO amendments
+from app.modules.factory import models as factory_models  # supplier scope and response drafts
+from app.modules.factory import lifecycle_models as factory_lifecycle_models  # canonical PO review state
+from app.modules.factory import document_models as factory_document_models  # immutable internal PO versions
+from app.modules.factory import dispatch_models as factory_dispatch_models  # canonical Dispatch idempotency
+from app.modules.factory import proposal_models as factory_proposal_models  # requester approval of quantity differences
+from app.modules.procurement import correction_models  # same-PO returned editing history
 from app.modules.delivery_requests import suggestion_models
 from app.modules.email_connections import erp_models  # noqa: F401 - centralized mail metadata
 from app.modules.email_connections.models import PasswordResetRequest, UserEmailConnection  # noqa: F401 - registers metadata
@@ -69,10 +76,8 @@ from app.modules.home.models import UserDashboardLayout, UserDashboardWidget  # 
 def create_app(config_class=Config):
     app = Flask(__name__)
     app.config.from_object(config_class)
-    # A configured TestConfig must never silently connect to the production engine.
-    if app.config.get("TESTING") and not app.config.get("SQLALCHEMY_DATABASE_URI"):
-        raise RuntimeError("TEST_DATABASE_URL is required when running the test configuration.")
-    # DigitalOcean terminates TLS at its trusted application proxy.
+
+    # Managed App Platform proxy terminates HTTPS before the Flask container.
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_port=1)
 
     db.init_app(app)
@@ -144,8 +149,26 @@ def create_app(config_class=Config):
     app.register_blueprint(locations_bp)
     app.register_blueprint(inventory_bp)
     app.register_blueprint(procurement_bp)
+    from app.modules.procurement.amendment_routes import bp as amendments_bp
+    from app.modules.procurement.email_routes import bp as procurement_email_bp
+    from app.modules.factory.routes import bp as factory_bp
+    from app.modules.factory.access_admin import bp as factory_access_bp
+    from app.modules.factory.document_routes import bp as factory_documents_bp
+    from app.modules.factory.dispatch_routes import bp as factory_dispatch_bp
+    app.register_blueprint(amendments_bp)
+    app.register_blueprint(procurement_email_bp)
+    app.register_blueprint(factory_bp)
+    app.register_blueprint(factory_access_bp)
+    app.register_blueprint(factory_documents_bp)
+    app.register_blueprint(factory_dispatch_bp)
+    from app.modules.factory.proposal_routes import bp as factory_proposals_bp
+    app.register_blueprint(factory_proposals_bp)
+    from app.modules.procurement.returned_routes import bp as returned_po_bp
+    app.register_blueprint(returned_po_bp)
     app.register_blueprint(shipments_bp)
     app.register_blueprint(warehouse_receipts_bp)
+    from app.modules.warehouse_receipts.local_factory_routes import bp as local_factory_receiving_bp
+    app.register_blueprint(local_factory_receiving_bp)
     app.register_blueprint(delivery_requests_bp)
     app.register_blueprint(damage_reports_bp)
     app.register_blueprint(shortage_reports_bp)

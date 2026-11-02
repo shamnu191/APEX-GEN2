@@ -1,0 +1,11 @@
+{% extends 'layouts/base.html' %}
+{% from 'components/pagination.html' import render_pagination %}
+{% block title %}{{ po.po_ref }} · Factory Quantity Proposals · {{ app_name }}{% endblock %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/factory_orders.css') }}?v=0122">{% endblock %}
+{% block content %}
+<section class="hero-strip phase4-hero"><div><span class="phase-tag">PROCUREMENT</span><div><h2>{{ po.po_ref }}</h2><p>Factory quantity proposals and requester decisions</p></div></div><a class="btn btn-secondary" href="{{ back_url }}">Back to Order</a></section>
+<section class="panel procurement-workspace-panel"><div class="panel-head"><h2>Factory Quantity Proposals</h2><span class="status-badge" data-current-po-status>{{ current_status.status_label }}</span></div>
+<div class="table-wrap"><table class="erp-table compact-table factory-proposal-list"><thead><tr><th>Proposal</th><th>PO Version</th><th>Submitted</th><th>Proposal Decision</th><th class="action-head">Action</th></tr></thead><tbody>
+{% for row in proposal_page.items %}<tr><td class="mono">{{ row.id }}</td><td>{{ row.document_version }}</td><td>{{ row.created_at|business_datetime }}</td><td>{{ proposal_labels.get(row.status,row.status) }}</td><td class="action-cell"><a class="btn btn-row-action" href="{{ url_for('factory_proposals.proposal_details',proposal_id=row.id) }}">Review Proposal</a></td></tr>{% else %}<tr><td colspan="5"><div class="empty-state"><strong>No Factory quantity proposals</strong><span>Equal quantities follow the existing confirmation workflow.</span></div></td></tr>{% endfor %}
+</tbody></table></div>{{ render_pagination(proposal_page,'proposals','factory_proposals.order_proposals',page_window=5,query_args={'po_id':po.id}) }}</section>
+{% endblock %}

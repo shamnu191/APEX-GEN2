@@ -18,6 +18,7 @@ def confirmation_lines_statement(po_ids=None):
     stmt=select(PurchaseOrderLine.purchase_order_id.label("po_id"),PurchaseOrderLine.id.label("line_id"),
         active.label("ordered"),confirmed.label("confirmed"),responded.label("responded"),
         case((responded,func.greatest(0,active-confirmed)),else_=0).label("shortfall"),
+        case((responded,func.greatest(0,confirmed-active)),else_=0).label("additional"),
         case((responded,0),else_=active).label("waiting")).select_from(PurchaseOrderLine).outerjoin(
         cancelled,cancelled.c.line_id==PurchaseOrderLine.id).outerjoin(SupplierResponse,SupplierResponse.purchase_order_id==PurchaseOrderLine.purchase_order_id).outerjoin(
         SupplierResponseLine,(SupplierResponseLine.purchase_order_line_id==PurchaseOrderLine.id)&(SupplierResponseLine.supplier_response_id==SupplierResponse.id))

@@ -1,13 +1,13 @@
 {% extends 'layouts/base.html' %}
-{% block title %}Customize Module Launcher · {{ app_name }}{% endblock %}
+{% block title %}Customize Quick Shortcuts · {{ app_name }}{% endblock %}
 {% block page_heading %}Quick Modules{% endblock %}
 {% block content %}
 <div class="quick-modules-page">
   <header class="quick-modules-page-head">
     <div>
       <p class="eyebrow">MY PROFILE · QUICK MODULES</p>
-      <h2>Customize Module Launcher</h2>
-      <p>Choose and arrange the authorized shortcuts shown in your Module Launcher. Quick Modules never grant access; current permissions remain authoritative.</p>
+      <h2>Customize Quick Shortcuts</h2>
+      <p>Choose and arrange your saved quick shortcuts for Home. The top launcher always shows your authorized main modules. Shortcuts never grant access; current permissions remain authoritative.</p>
     </div>
     <a class="btn btn-secondary" href="{{ url_for('auth.my_profile') }}">← Back to My Profile</a>
   </header>
@@ -19,7 +19,7 @@
       <div class="profile-quick-head">
         <div class="profile-preference-copy">
           <p class="eyebrow">DISPLAY COUNT</p>
-          <h3 id="quickModuleLimitHeading">Number of Launcher Shortcuts</h3>
+          <h3 id="quickModuleLimitHeading">Number of Quick Shortcuts</h3>
           <p>Choose how many shortcuts may be displayed. You can use 5, 10, 15, 20, or any valid count up to your authorized destinations.</p>
         </div>
         <strong class="quick-module-count" id="quickModuleCount">{{ selected_quick_order|length }} selected · max {{ quick_module_limit }}</strong>
@@ -67,7 +67,7 @@
       </section>
 
       <section class="panel quick-module-selected-panel" aria-labelledby="selectedQuickModulesHeading">
-        <div class="quick-editor-panel-head"><div><p class="eyebrow">MY QUICK MODULES</p><h3 id="selectedQuickModulesHeading">Launcher Order</h3><p>Drag to reorder, or use the arrow controls. Remove only affects the shortcut, never the permission.</p></div></div>
+        <div class="quick-editor-panel-head"><div><p class="eyebrow">MY QUICK MODULES</p><h3 id="selectedQuickModulesHeading">Shortcut Order</h3><p>Drag to reorder, or use the arrow controls. Remove only affects the shortcut, never the permission.</p></div></div>
         <div class="quick-selected-list quick-selected-list-dedicated" id="quickModuleSelectedOrder">
           {% for key in selected_quick_order %}
             {% set destination = quick_destination_by_key.get(key) %}
@@ -92,7 +92,7 @@
 
     <div class="quick-modules-savebar">
       <a class="btn btn-secondary" href="{{ url_for('auth.my_profile') }}">Cancel</a>
-      <button class="btn btn-primary" type="submit">Save Module Launcher</button>
+      <button class="btn btn-primary" type="submit">Save Quick Shortcuts</button>
     </div>
   </form>
 </div>

@@ -40,7 +40,7 @@ class ERPEmailMessage(db.Model):
         CheckConstraint("(purpose = 'PURCHASE_ORDER' AND purchase_order_id IS NOT NULL AND notification_delivery_id IS NULL) OR (purpose = 'NOTIFICATION' AND notification_delivery_id IS NOT NULL AND purchase_order_id IS NULL) OR (purpose = 'SYSTEM' AND purchase_order_id IS NULL AND notification_delivery_id IS NULL)", name='ck_erp_email_message_source'),
         Index('ix_erp_email_message_status_created', 'status', 'created_at', 'id'),
         Index('uq_erp_email_active_po', 'purchase_order_id', unique=True,
-              postgresql_where=text("purchase_order_id IS NOT NULL AND status IN ('PENDING','SENDING','SUBMITTED','UNKNOWN')")),
+              postgresql_where=text("purchase_order_id IS NOT NULL AND status IN ('PENDING','SENDING','UNKNOWN')")),
     )
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     idempotency_key: Mapped[str] = mapped_column(String(180), nullable=False)

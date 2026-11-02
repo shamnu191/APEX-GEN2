@@ -184,21 +184,25 @@ class WarehouseReceipt(db.Model):
         CheckConstraint("accepted_qty + missing_qty <= received_qty", name="ck_warehouse_receipts_good_missing_within_accounted"),
         CheckConstraint("((batch IS NULL AND mfg_date IS NULL AND exp_date IS NULL) OR (batch IS NOT NULL AND mfg_date IS NOT NULL AND exp_date IS NOT NULL AND exp_date > mfg_date))", name="ck_warehouse_receipts_lot_dates"),
         CheckConstraint("sfda_status IN ('CLEARED','PENDING')", name="ck_warehouse_receipts_sfda_status"),
+        CheckConstraint("(shipment_id IS NOT NULL AND dispatch_id IS NOT NULL AND dispatch_line_id IS NULL) OR (shipment_id IS NULL AND dispatch_id IS NULL AND dispatch_line_id IS NULL AND shipment_line_id IS NULL AND shipment_line_batch_id IS NULL AND purchase_order_line_id IS NOT NULL) OR (shipment_id IS NULL AND shipment_line_id IS NULL AND shipment_line_batch_id IS NULL AND dispatch_id IS NOT NULL AND dispatch_line_id IS NOT NULL AND purchase_order_line_id IS NOT NULL)", name="ck_warehouse_receipts_canonical_source"),
         Index("ix_warehouse_receipts_shipment_created", "shipment_id", "created_at"),
         Index("ix_warehouse_receipts_shipment_line_created", "shipment_line_id", "created_at"),
         Index("ix_warehouse_receipts_shipment_line_batch", "shipment_line_batch_id", unique=True),
         Index("ix_warehouse_receipts_po_created", "purchase_order_id", "created_at"),
         Index("ix_warehouse_receipts_dispatch_id", "dispatch_id"),
+        Index("ix_warehouse_receipts_dispatch_line_created", "dispatch_line_id", "created_at"),
         Index("ix_warehouse_receipts_created_id", "created_at", "id"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     receipt_ref: Mapped[str] = mapped_column(String(32), nullable=False)
     purchase_order_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("purchase_orders.id", ondelete="RESTRICT"), nullable=False)
-    shipment_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("shipments.id", ondelete="RESTRICT"), nullable=False)
+    shipment_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("shipments.id", ondelete="RESTRICT"), nullable=True)
     shipment_line_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("shipment_lines.id", ondelete="RESTRICT"), nullable=True)
     shipment_line_batch_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("shipment_line_batches.id", ondelete="RESTRICT"), nullable=True)
-    dispatch_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("purchase_order_dispatches.id", ondelete="RESTRICT"), nullable=False)
+    dispatch_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("purchase_order_dispatches.id", ondelete="RESTRICT"), nullable=True)
+    dispatch_line_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("purchase_order_dispatch_lines.id", ondelete="RESTRICT"), nullable=True)
+    purchase_order_line_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("purchase_order_lines.id", ondelete="RESTRICT"), nullable=True, index=True)
     inventory_receipt_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("inventory_receipts.id", ondelete="RESTRICT"), nullable=True)
     received_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)  # accounted = good + damaged + missing
     accepted_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
@@ -215,6 +219,7 @@ class WarehouseReceipt(db.Model):
     shipment_line_batch: Mapped["ShipmentLineBatch | None"] = relationship("ShipmentLineBatch", foreign_keys=[shipment_line_batch_id])
     purchase_order: Mapped["PurchaseOrder"] = relationship("PurchaseOrder")
     dispatch: Mapped["PurchaseOrderDispatch"] = relationship("PurchaseOrderDispatch", foreign_keys=[dispatch_id])
+    dispatch_line: Mapped["PurchaseOrderDispatchLine | None"] = relationship("PurchaseOrderDispatchLine", foreign_keys=[dispatch_line_id])
     inventory_receipt: Mapped["InventoryReceipt | None"] = relationship("InventoryReceipt", foreign_keys=[inventory_receipt_id], overlaps="warehouse_receipt")
     damage_report: Mapped[object | None] = relationship("WarehouseDamageReport", back_populates="warehouse_receipt", uselist=False, foreign_keys="WarehouseDamageReport.warehouse_receipt_id")
     shortage_report: Mapped[object | None] = relationship("WarehouseShortageReport", back_populates="warehouse_receipt", uselist=False, foreign_keys="WarehouseShortageReport.warehouse_receipt_id")

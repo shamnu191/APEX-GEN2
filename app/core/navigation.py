@@ -57,6 +57,15 @@ def _link(label: str, icon: str, permission_key: str | None, endpoint: str, **kw
 
 MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
     ModuleDefinition(
+        key="factory", name="Factory", icon="building", description="Sierra local Purchase Order requests and responses", group="PROCUREMENT",
+        launcher_order=25, sidebar_section="Factory", sidebar_section_icon="building", sidebar_order=10,
+        links=(
+            _link("Order Request", "procurement", "factory_order_requests", "factory.order_requests", active_endpoints=("factory.order_requests", "factory.order_details")),
+            _link("Confirmed Orders", "procurement", "factory_confirmed_orders", "factory.confirmed_orders", active_endpoints=("factory.confirmed_orders", "factory.confirmed_order_details"), active_prefixes=("factory_dispatch.",)),
+        ),
+        active_prefixes=("factory.", "factory_dispatch.", "factory_documents."),
+    ),
+    ModuleDefinition(
         key="tasks", name="Tasks", icon="tasks", description="Tasks, assignments and team work", group="MANAGEMENT",
         launcher_order=90, sidebar_section="Work", sidebar_section_icon="tasks", sidebar_order=10,
         links=(NavigationLink("Tasks", "tasks", ((None, "tasks.list_tasks"),), active_prefixes=("tasks.",), self_service=True),),
@@ -110,14 +119,14 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         key="warehouse", name="Warehouse", icon="warehouse", description="Receiving, allocation, delivery and transfers", group="OPERATIONS",
         launcher_order=50, sidebar_section="Warehouse", sidebar_section_icon="warehouse", sidebar_order=20,
         links=(
-            _link("Warehouse Receipt", "receiving", "warehouse_receipt", "warehouse_receipts.list_receipts", description="Confirm receipt of incoming shipments", active_prefixes=("warehouse_receipts.",)),
+            _link("Warehouse Receipt", "receiving", "warehouse_receipt", "warehouse_receipts.list_receipts", description="Confirm receipt of incoming shipments", active_prefixes=("warehouse_receipts.", "local_factory_receiving.")),
             _link("Delivery Requests", "delivery", "warehouse_delivery_requests", "delivery_requests.list_requests", active_endpoints=("delivery_requests.list_requests", "delivery_requests.request_details", "delivery_requests.prepare_offer")),
             _link("Damage Reports", "warning", "damage_reports", "damage_reports.list_reports", active_prefixes=("damage_reports.",)),
             _link("Shortage Report", "shortage", "shortage_reports", "shortage_reports.list_reports", active_prefixes=("shortage_reports.",)),
             _link("Holded Stock by Warehouse", "warehouse", "warehouse_stock_holdings", "warehouse_stock_holdings.list_holdings", description="Reserve, release and transfer existing stock", active_prefixes=("warehouse_stock_holdings.",)),
             NavigationLink("Transfer Out", "transfer-out", (("transfer_out", "transfer_out.list_transfers"), ("transfer_return", "transfer_out.list_transfers")), active_prefixes=("transfer_out.",)),
         ),
-        active_prefixes=("warehouse_receipts.", "damage_reports.", "shortage_reports.", "transfer_out.", "warehouse_stock_holdings."),
+        active_prefixes=("warehouse_receipts.", "local_factory_receiving.", "damage_reports.", "shortage_reports.", "transfer_out.", "warehouse_stock_holdings."),
         active_endpoints=("delivery_requests.list_requests", "delivery_requests.request_details", "delivery_requests.prepare_offer"),
     ),
     ModuleDefinition(

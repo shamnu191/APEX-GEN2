@@ -6,7 +6,7 @@ from datetime import date, datetime
 import html
 import re
 
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload, selectinload
 
@@ -21,6 +21,7 @@ from app.core.models import User, AuditEvent
 from app.modules.items.models import Item
 from app.modules.email_connections.erp_transport import normalize_recipients
 from app.modules.suppliers.models import Supplier
+from app.modules.procurement.local_routing import is_placed, is_sierra_supplier
 from app.modules.inventory.models import InboundReceipt, InventoryReceipt
 from app.modules.notifications.services import emit_event, emit_permission_event
 from app.modules.damage_reports.models import WarehouseDamageReport
@@ -350,6 +351,28 @@ def po_line_progress(po_id: int) -> list[dict]:
             .group_by(PurchaseOrderDispatchLine.purchase_order_line_id)
         ).all()
     }
+    for line_id,qty in db.session.execute(select(PurchaseOrderDispatch.purchase_order_line_id,
+            func.sum(PurchaseOrderDispatch.dispatched_qty)).where(
+            PurchaseOrderDispatch.purchase_order_id == po_id, PurchaseOrderDispatch.is_active.is_(True),
+            PurchaseOrderDispatch.purchase_order_line_id.in_(line_ids),
+            ~exists(select(PurchaseOrderDispatchLine.id).where(PurchaseOrderDispatchLine.dispatch_id == PurchaseOrderDispatch.id)))
+            .group_by(PurchaseOrderDispatch.purchase_order_line_id)):
+        dispatched_map[int(line_id)] = dispatched_map.get(int(line_id),0)+int(qty or 0)
+    # A local receipt may fulfil a historical Dispatch. Count each physical
+    # receipt once by canonical lineage, without adding the same commitment twice.
+    from .receiving_balance import receipt_totals_by_po_line, commitment_totals_by_po_line
+    receipt_totals = receipt_totals_by_po_line(line_ids)
+    received_map = {int(row.line_id):row for row in db.session.execute(select(receipt_totals))}
+    commitments = commitment_totals_by_po_line(line_ids,(po_id,))
+    committed_map = {int(row.line_id):int(row.committed or 0)
+                     for row in db.session.execute(select(commitments))}
+    from app.modules.factory.lifecycle_models import FactoryOrderRequest
+    from app.modules.factory.dispatch import local_dispatch_totals_by_po_line, factory_dispatch_authority_value
+    dispatch_required = bool(db.session.scalar(select(FactoryOrderRequest.requires_dispatch)
+        .where(FactoryOrderRequest.purchase_order_id == po_id)))
+    local_dispatch_totals = local_dispatch_totals_by_po_line(line_ids=line_ids, po_ids=(po_id,))
+    local_dispatch_map = {int(row.line_id): row
+        for row in db.session.execute(select(local_dispatch_totals))}
     legacy = response is None and _legacy_downstream_exists(po_id)
     rows = []
     for line in lines:
@@ -360,20 +383,36 @@ def po_line_progress(po_id: int) -> list[dict]:
         sr_line = response_lines.get(line.id)
         responded = bool(sr_line is not None and sr_line.response_recorded) or legacy
         recorded_approved = int(sr_line.approved_qty) if sr_line is not None else (remaining_ordered if legacy else 0)
-        # Supplier Response is now entered against the CURRENT supplier quantity
-        # (Original Ordered - Effective Cancelled).  Historical responses created
-        # before this rule may still contain a larger gross confirmation, so cap
-        # the operational confirmation at today's canonical current quantity.
-        approved = min(max(0, recorded_approved), remaining_ordered)
+        # Confirmation is the supplier's actual response, including additional
+        # production. Physical/cancellation authority remains a separate bounded
+        # quantity; recording excess never amends the original PO automatically.
+        approved = max(0, recorded_approved)
         dispatched = dispatched_map.get(line.id, 0)
-        effective = approved
-        remaining = max(0, effective - dispatched)
+        effective = min(approved, remaining_ordered)
+        local = getattr(line, "procurement_route", "INTERNATIONAL") == "LOCAL_FACTORY"
+        local_dispatch = local_dispatch_map.get(int(line.id))
+        strict_local = local and (dispatch_required or local_dispatch is not None)
+        if strict_local:
+            effective = factory_dispatch_authority_value(
+                remaining_ordered, approved,
+                int(sr_line.ordered_qty) if sr_line is not None else remaining_ordered,
+                responded,
+            )
+        receipts = received_map.get(int(line.id))
+        physical_received = int(receipts.received or 0) if receipts else 0
+        direct_received = int(receipts.local_received or 0) if receipts else 0
+        local_received = physical_received if local else direct_received
+        committed = committed_map.get(int(line.id),0)
+        remaining = (max(0, effective - committed) if strict_local or not local else 0)
         # Before Supplier Review, the current uncancelled quantity is the ceiling.
         # After Supplier Review, only the current confirmed, undispatched quantity
         # remains cancellable.  Cancellation is already reflected in both values,
         # so never subtract it a second time here.
-        cancellation_basis = effective if responded else remaining_ordered
-        cancellable = max(0, cancellation_basis - dispatched)
+        cancellation_basis = min(approved, remaining_ordered) if responded else remaining_ordered
+        cancellable = max(0, cancellation_basis - committed)
+        remaining_receipt = max(0, effective - physical_received) if local else 0
+        if strict_local:
+            remaining_receipt = min(remaining_receipt, int(local_dispatch.remaining or 0) if local_dispatch else 0)
         rows.append({
             "line": line, "line_id": line.id, "ordered": ordered,
             "current_qty": remaining_ordered, "recorded_approved": recorded_approved,
@@ -382,6 +421,11 @@ def po_line_progress(po_id: int) -> list[dict]:
             "excess_confirmed": max(0, recorded_approved - remaining_ordered),
             "cancelled": cancelled, "remaining_ordered": remaining_ordered,
             "effective": effective, "dispatched": dispatched,
+            "committed": committed,
+            "local_received": local_received, "remaining_receipt": remaining_receipt,
+            "requires_factory_dispatch": strict_local,
+            "physical_received":physical_received,"direct_local_received":direct_received,
+            "eta": sr_line.eta if sr_line is not None else None,
             "remaining_dispatch": remaining, "cancellable": cancellable, "legacy": legacy,
         })
     return rows
@@ -464,8 +508,10 @@ def prepare_purchase_order(
         db.session.add(po)
         db.session.flush()
         created_lines = []
+        from app.modules.procurement.local_routing import route_for_item
         for item, qty in normalized:
-            line = PurchaseOrderLine(purchase_order_id=po.id, item_id=item.id, ordered_qty=qty)
+            line = PurchaseOrderLine(purchase_order_id=po.id, item_id=item.id, ordered_qty=qty,
+                procurement_route=route_for_item(item,supplier))
             db.session.add(line)
             created_lines.append(line)
         db.session.flush()
@@ -596,13 +642,15 @@ def po_email_content(
     delivery_location = str(getattr(po, "delivery_location", None) or "Main Warehouse").strip()
 
     resolved_sender_name = str(sender_name or "Procurement Department").strip() or "Procurement Department"
-    # User-originated PO communication never falls back to the global/system
-    # SMTP identity. The actual send path additionally requires this User's
-    # OAuth-connected mailbox.
+    # The optional ERP transport uses the central sender. External preparation
+    # works without any configured sender and never uses a personal mailbox.
     resolved_sender_email = str(sender_email or "").strip()
     resolved_sender_phone = str(sender_phone or "").strip()
 
-    subject = f"Purchase Order {po.po_ref}"
+    document_version = int(getattr(po, "document_version", None) or 1)
+    amendment_note = f"Amended Purchase Order — Version {document_version}" if document_version > 1 else ""
+    subject = (f"Amended Purchase Order {po.po_ref} — Version {document_version}"
+               if amendment_note else f"Purchase Order {po.po_ref}")
     greeting_name = supplier_rep_name or "Sir/Madam"
     sender_line = resolved_sender_email
     if resolved_sender_phone:
@@ -622,6 +670,8 @@ def po_email_content(
         + (f"\n{sender_line}" if sender_line else "")
     )
 
+    if amendment_note:
+        text = f"{amendment_note}\nThis amendment belongs to the same existing PO {po.po_ref}.\n\n" + text
     contact_html = ""
     if sender_line:
         contact_html = f'<br>{html.escape(sender_line)}'
@@ -643,6 +693,8 @@ def po_email_content(
         f'Sierra Healthcare{contact_html}</p>'
         '</div>'
     )
+    if amendment_note:
+        body = f'<p><strong>{html.escape(amendment_note)}</strong><br>This amendment belongs to the same existing PO {html.escape(po.po_ref)}.</p>' + body
     return {
         "to": current_supplier_email,
         "subject": subject,
@@ -657,6 +709,8 @@ def po_email_content(
         "product_count": int(supplier_order.product_count),
         "current_supplier_qty": int(supplier_order.active_qty),
         "supplier_order_state_token": supplier_order.state_token,
+        "document_version": document_version,
+        "amendment_note": amendment_note,
     }
 
 def send_purchase_order_email(
@@ -665,24 +719,26 @@ def send_purchase_order_email(
     loaded_state_token: str | None = None, loaded_recipient_email: str | None = None,
     supporting_attachments: list[EmailAttachment] | tuple[EmailAttachment, ...] | None = None,
     include_official_pdf: bool = True, cc_recipients=None, send_request_key: str | None = None,
+    loaded_document_version=None,
 ) -> tuple[PurchaseOrder, PurchaseOrderEmailAttempt]:
     """Persist a central outbox record before submitting via the ERP identity."""
     from uuid import UUID
     from app.modules.email_connections.erp_service import enqueue_message, dispatch_message, current_sender
     from app.modules.email_connections.erp_models import ERPEmailMessage
     from app.modules.email_connections.erp_transport import normalize_recipients
+    from app.modules.procurement.email_workflow import (
+        require_email_actor, current_document_version, current_version_has_sent_email,
+        current_email_is_blocked,
+    )
     try:
         nonce = UUID(str(send_request_key)).hex
     except (ValueError, TypeError, AttributeError):
         raise ProcurementValidationError("Reload Send Email to obtain a valid request key.") from None
     key = f"po:{int(po_id)}:actor:{int(actor_id)}:{nonce}"
     try:
-        actor = db.session.get(User, actor_id)
-        from app.core.security import module_permissions
-        if actor is None or not actor.is_active or actor.access_status != 'ACTIVE' or not module_permissions(actor,'procurement_purchase_orders').edit:
-            raise ProcurementValidationError('You are not authorized to send this Purchase Order.')
+        require_email_actor(actor_id)
         po = db.session.execute(
-            select(PurchaseOrder).where(PurchaseOrder.id == po_id).with_for_update()
+            select(PurchaseOrder).where(PurchaseOrder.id == po_id).with_for_update().execution_options(populate_existing=True)
         ).scalar_one_or_none()
         if po is None:
             raise ProcurementValidationError("Purchase Order was not found.")
@@ -695,10 +751,12 @@ def send_purchase_order_email(
                 raise ProcurementValidationError(f"ERP email {message_id}: {outcome.error or outcome.status}")
             attempt = db.session.execute(select(PurchaseOrderEmailAttempt).where(PurchaseOrderEmailAttempt.erp_email_message_id==message_id)).scalar_one()
             return db.session.get(PurchaseOrder,po_id), attempt
-        if po.email_status == PO_EMAIL_SENT:
-            raise ProcurementValidationError("Purchase Order has already been submitted to the email provider.")
-        active_email = db.session.execute(select(ERPEmailMessage.id).where(ERPEmailMessage.purchase_order_id==po_id,
-            ERPEmailMessage.status.in_(("PENDING","SENDING","SUBMITTED","UNKNOWN")))).scalar_one_or_none()
+        version = current_document_version(po)
+        if current_version_has_sent_email(po):
+            raise ProcurementValidationError("A send is already recorded for this PO document version. A duplicate email was not created.")
+        if loaded_document_version is not None and str(loaded_document_version) != str(version):
+            raise ProcurementValidationError("The PO document version changed. Reopen PO Email and review the current document.")
+        active_email = current_email_is_blocked(po_id, version)
         if active_email is not None:
             raise ProcurementValidationError(f"ERP email {active_email} is already queued, submitted or awaiting reconciliation. A duplicate message was not created.")
         if po.status == PO_STATUS_CANCELLED:
@@ -718,10 +776,7 @@ def send_purchase_order_email(
         if not supplier_order.has_active_quantity:
             raise ProcurementValidationError("Purchase Order has been cancelled and has no active quantity to send.")
 
-        actor = db.session.get(User, actor_id)
-        from app.core.security import module_permissions
-        if actor is None or not actor.is_active or actor.access_status != 'ACTIVE' or not module_permissions(actor,'procurement_purchase_orders').edit:
-            raise ProcurementValidationError('You are not authorized to send this Purchase Order.')
+        require_email_actor(actor_id)
         central_sender = current_sender()
         content = po_email_content(
             po,
@@ -729,7 +784,10 @@ def send_purchase_order_email(
             sender_email=(central_sender.sender_email if central_sender else None),
             supplier_order=supplier_order,
         )
-        page_was_stale = bool(loaded_state_token and loaded_state_token != supplier_order.state_token)
+        if not loaded_state_token or loaded_state_token != supplier_order.state_token:
+            raise ProcurementValidationError("The Purchase Order changed or its preview is missing. Reopen PO Email and review the current document.")
+        if loaded_recipient_email is not None and str(loaded_recipient_email).strip().lower() != str(content["to"]).strip().lower():
+            raise ProcurementValidationError("Supplier email changed after the preview. Reopen PO Email before sending.")
 
         # Supplier Master is the canonical current recipient. The browser may
         # submit its loaded value for stale-page detection, but it cannot redirect
@@ -741,7 +799,7 @@ def send_purchase_order_email(
         body_text = str(body_override if body_override is not None else canonical_text).replace("\r\n", "\n").replace("\r", "\n").strip()
         if not recipient or "@" not in recipient:
             raise ProcurementValidationError("A valid recipient email is required.")
-        if not subject:
+        if not subject or any(char in subject for char in '\r\n\x00'):
             raise ProcurementValidationError("Email Subject is required.")
         if not body_text:
             raise ProcurementValidationError("Email Body is required.")
@@ -775,14 +833,20 @@ def send_purchase_order_email(
         message = enqueue_message(actor_id=actor_id,purpose="PURCHASE_ORDER",idempotency_key=key,
             to=primary,cc=copies,subject=subject,text_body=body_text,html_body=body_html,attachments=attachments,
             purchase_order_id=po.id,source_state_token=supplier_order.state_token)
+        from hashlib import sha256
         attempt = PurchaseOrderEmailAttempt(email_ref=next_serial_reference("EML",pad=6),purchase_order_id=po.id,
             recipient_email=recipient,subject=subject,status="PENDING",delivery_mode="ERP_SERVICE",
-            attempted_by=actor_id,erp_email_message_id=message.id)
+            attempted_by=actor_id,erp_email_message_id=message.id, document_version=version,
+            source_state_token=supplier_order.state_token, request_key=f"erp:{actor_id}:{nonce}",
+            payload_sha256=message.payload_hash, prepared_at=utcnow(), body_text=body_text,
+            cc_text=", ".join(copies), pdf_filename=pdf.filename if pdf else None,
+            pdf_content=pdf.content if pdf else None,
+            pdf_sha256=sha256(pdf.content).hexdigest() if pdf else None)
         db.session.add(attempt); db.session.flush()
         message_id, attempt_id = int(message.id),int(attempt.id)
         add_audit_event(module="procurement",action="purchase_order_email_queued",
             summary=f"ERP email {message_id} queued for {po.po_ref}.",entity_type="erp_email_message",entity_id=message_id,
-            reference=po.po_ref,actor_id=actor_id,metadata={"purchase_order_id":po.id,"cc":copies,"attachment_count":len(attachments)})
+            reference=po.po_ref,actor_id=actor_id,metadata={"purchase_order_id":po.id,"document_version":version,"cc":copies,"attachment_count":len(attachments)})
         db.session.commit()
         outcome=dispatch_message(message_id,retry_failed=True)
         if not outcome.success:
@@ -949,8 +1013,14 @@ def refresh_po_status(po: PurchaseOrder) -> str:
     # A fully approved cancellation closes the PO even when it occurs before
     # Supplier Review. Partial pre-send cancellation remains in the Draft/send
     # lifecycle for the uncancelled balance.
+    local_rows = [row for row in review.get("lines",[]) if getattr(row["line"],"procurement_route","INTERNATIONAL") == "LOCAL_FACTORY"]
+    local_complete = (bool(local_rows) and len(local_rows) == len(review.get("lines",[]))
+        and not any(row["waiting"] for row in local_rows) and effective > 0
+        and all(row["local_received"] >= row["effective"] for row in local_rows))
     if original > 0 and cancelled >= original:
         status = PO_STATUS_CANCELLED
+    elif local_complete:
+        status = PO_STATUS_RECEIVED_WAREHOUSE
     # Existing downstream history always remains readable. Shipment movement is
     # ARRIVED_AT_PORT -> CLEARED_FROM_PORT -> ARRIVED_AT_WAREHOUSE, followed by
     # physical receiving -> RECEIVED_IN_WAREHOUSE. All PO pages read this same
@@ -975,9 +1045,9 @@ def refresh_po_status(po: PurchaseOrder) -> str:
         status = PO_STATUS_PARTIAL_DISPATCH
     elif review["downstream_allowed"] and pending_cancel:
         status = PO_STATUS_CANCELLATION_REQUESTED
-    elif po.email_status == PO_EMAIL_FAILED:
+    elif not int(po.issued_version or 0) and po.email_status == PO_EMAIL_FAILED:
         status = PO_STATUS_EMAIL_FAILED
-    elif po.email_status != PO_EMAIL_SENT:
+    elif not int(po.issued_version or 0) and po.email_status != PO_EMAIL_SENT:
         status = PO_STATUS_DRAFT
     elif review["response"] is None and not review["legacy"]:
         status = PO_STATUS_WAITING_SUPPLIER_REVIEW
@@ -1005,17 +1075,28 @@ def record_supplier_response(
         raise ProcurementValidationError("Supplier Reference Number is required.")
     if len(supplier_ref) > 255:
         raise ProcurementValidationError("Supplier Reference Number is too long.")
-    etd_date = _parse_date(etd, "ETD")
+    etd_date = _parse_date(etd, "ETD") if etd not in (None, "") else None
     remarks_text = str(remarks or "").strip() or None
     try:
         po = db.session.execute(select(PurchaseOrder).where(PurchaseOrder.id == po_id).with_for_update()).scalar_one_or_none()
         if po is None:
             raise ProcurementValidationError("Purchase Order was not found.")
-        if po.email_status != PO_EMAIL_SENT:
-            raise ProcurementValidationError("Send the Purchase Order before recording Supplier Response.")
+        if is_sierra_supplier(po.supplier):
+            raise ProcurementValidationError("Factory owns Sierra supplier quantities, ETA and response remarks. Use Factory response actions, or Edit Order when the original PO is Returned for Edit.")
+        if not int(po.issued_version or 0) and po.email_status != PO_EMAIL_SENT:
+            raise ProcurementValidationError("Place the Purchase Order before recording Supplier Response.")
         lines = _po_lines(po.id, lock=True)
         if not lines:
             raise ProcurementValidationError("Purchase Order has no order lines.")
+        issued_version = int(po.issued_version or 0) or (1 if po.email_status == PO_EMAIL_SENT else 0)
+        if any(int(line.added_version or 1) > issued_version for line in lines):
+            raise ProcurementValidationError("Issue the amended Purchase Order before recording its new supplier responses.")
+        if any(line.procurement_route != "LOCAL_FACTORY" for line in lines) and etd_date is None:
+            raise ProcurementValidationError("ETD is required for international supplier responses.")
+        existing_response_lines = {row.purchase_order_line_id: row for row in db.session.execute(
+            select(SupplierResponseLine).join(SupplierResponse, SupplierResponse.id == SupplierResponseLine.supplier_response_id)
+            .where(SupplierResponse.purchase_order_id == po.id).order_by(SupplierResponseLine.purchase_order_line_id)
+            .with_for_update(of=SupplierResponseLine)).scalars()}
         if approvals is None:
             if len(lines) != 1:
                 raise ProcurementValidationError("Supplier Confirmed Qty must be entered for every Product line.")
@@ -1023,6 +1104,7 @@ def record_supplier_response(
         if not isinstance(approvals, list):
             raise ProcurementValidationError("Supplier line approvals are invalid.")
         supplied = {}
+        eta_submissions = {}
         for row in approvals:
             try:
                 line_id = int(row.get("purchase_order_line_id"))
@@ -1031,6 +1113,8 @@ def record_supplier_response(
             if line_id in supplied:
                 raise ProcurementValidationError("Each Product line may appear only once in Supplier Review.")
             supplied[line_id] = _nonnegative_qty(row.get("approved_qty"), "Supplier Confirmed Qty")
+            if "eta" in row:
+                eta_submissions[line_id] = row.get("eta")
         if set(supplied) != {line.id for line in lines}:
             raise ProcurementValidationError("Enter Supplier Confirmed Qty for every Product line.")
         current_progress = {row["line_id"]: row for row in po_line_progress(po.id)}
@@ -1039,24 +1123,34 @@ def record_supplier_response(
             for row in current_po_line_quantities(po.id, purchase_order_lines=lines)
         }
         line_values = []
+        eta_values = {}
+        from .confirmation_rules import response_eta, ConfirmationValidationError
         for line in lines:
             original_ordered = int(line.ordered_qty)
             current_qty = int(canonical_quantities[line.id].remaining_qty)
             approved = supplied[line.id]
-            if approved > current_qty:
-                raise ProcurementValidationError(
-                    f"Supplier Confirmed Qty for {line.item.item_code} cannot exceed Current Qty {current_qty:,}."
-                )
-            minimum = int(current_progress[line.id]["dispatched"])
+            previous = existing_response_lines.get(line.id)
+            if current_qty <= 0 and (previous is None or approved != int(previous.approved_qty)):
+                raise ProcurementValidationError("An inactive or cancelled PO line cannot receive a new supplier response.")
+            unchanged = (previous is not None and previous.response_recorded and approved == int(previous.approved_qty)
+                and line.id not in eta_submissions)
+            try:
+                eta_values[line.id] = response_eta(eta_submissions.get(line.id, previous.eta if previous else None),
+                    required=line.procurement_route == "LOCAL_FACTORY" and approved > 0 and not unchanged)
+            except ConfirmationValidationError as exc:
+                raise ProcurementValidationError(str(exc)) from exc
+            minimum = int(current_progress[line.id].get("committed", max(int(current_progress[line.id]["dispatched"]), int(current_progress[line.id].get("physical_received", 0)))))
             if approved < minimum:
                 raise ProcurementValidationError(
-                    f"Supplier Confirmed Qty for {line.item.item_code} cannot be below already dispatched quantity ({minimum:,})."
+                    f"Supplier Confirmed Qty for {line.item.item_code} cannot be below already dispatched/received quantity ({minimum:,})."
                 )
             line_values.append((line, original_ordered, current_qty, approved))
         ordered_total = sum(row[2] for row in line_values)
         if ordered_total <= 0:
             raise ProcurementValidationError("No current supplier quantity remains to confirm for this Purchase Order.")
         approved_total = sum(row[3] for row in line_values)
+        if max(ordered_total, approved_total) > 9223372036854775807:
+            raise ProcurementValidationError("PO aggregate quantity exceeds the supported BIGINT range.")
         from .confirmation_rules import confirmation_summary
         status=confirmation_summary([{"ordered":current_qty,"confirmed":approved,"responded":True}
             for _,_,current_qty,approved in line_values])["status"]
@@ -1077,47 +1171,60 @@ def record_supplier_response(
             db.session.flush()
         else:
             reason = _reason(edit_reason)
-            old_lines = {
-                row.purchase_order_line_id: int(row.approved_qty)
-                for row in db.session.execute(
-                    select(SupplierResponseLine).where(SupplierResponseLine.supplier_response_id == response.id)
-                ).scalars()
-            }
+            old_lines = {line_id: int(row.approved_qty) for line_id, row in existing_response_lines.items()}
             line_changes = {
                 str(line.id): {"old": old_lines.get(line.id), "new": approved}
                 for line, _, _, approved in line_values if old_lines.get(line.id) != approved
             }
+            eta_changes = {str(line.id): {
+                "old": existing_response_lines[line.id].eta.isoformat() if existing_response_lines.get(line.id) and existing_response_lines[line.id].eta else None,
+                "new": eta_values[line.id].isoformat() if eta_values[line.id] else None,
+            } for line, _, _, _ in line_values
+                if (existing_response_lines[line.id].eta if existing_response_lines.get(line.id) else None) != eta_values[line.id]}
             header_changed = any((
                 int(response.ordered_qty) != ordered_total,
                 int(response.approved_qty) != approved_total,
                 response.supplier_reference != supplier_ref,
-                response.etd != etd_date,
+                etd_date is not None and response.etd != etd_date,
                 (response.remarks or None) != remarks_text,
                 response.status != status,
             ))
-            if not line_changes and not header_changed:
+            if not line_changes and not eta_changes and not header_changed:
                 raise ProcurementValidationError("No Supplier Response changes to save.")
-            changes = {"lines": line_changes}
+            changes = {"lines": line_changes, "eta": eta_changes}
             response.ordered_qty = ordered_total
             response.approved_qty = approved_total
             response.supplier_reference = supplier_ref
-            response.etd = etd_date
+            if etd_date is not None: response.etd = etd_date
             response.remarks = remarks_text
             response.status = status
             response.updated_by = actor_id
             response.updated_at = now
-            db.session.execute(
-                SupplierResponseLine.__table__.delete().where(SupplierResponseLine.supplier_response_id == response.id)
-            )
         created_response_lines = []
         for line, original_ordered, current_qty, approved in line_values:
+            response_line = existing_response_lines.get(line.id)
             if current_qty <= 0:
                 continue
-            response_line = SupplierResponseLine(
-                supplier_response_id=response.id, purchase_order_line_id=line.id, response_recorded=True,
-                ordered_qty=current_qty, approved_qty=approved, created_at=now, updated_at=now,
-            )
-            db.session.add(response_line)
+            if response_line is None:
+                response_line = SupplierResponseLine(
+                    supplier_response_id=response.id, purchase_order_line_id=line.id, response_recorded=True,
+                    ordered_qty=current_qty, approved_qty=approved, eta=eta_values[line.id], created_at=now, updated_at=now,
+                )
+                db.session.add(response_line)
+            elif (int(response_line.approved_qty) != approved or response_line.eta != eta_values[line.id]
+                  or not response_line.response_recorded
+                  or (line.procurement_route != "LOCAL_FACTORY" and int(response_line.ordered_qty) != current_qty)):
+                # Preserve canonical response IDs, line ETA/remarks and all
+                # history/Shortfall references when correcting an existing PO.
+                if (int(response_line.approved_qty) != approved or not response_line.response_recorded
+                        or line.procurement_route != "LOCAL_FACTORY"):
+                    #An ETA-only revision does not reauthorize previously
+                    #cancelled excess above the original Factory response basis.
+                    response_line.ordered_qty = current_qty
+                response_line.approved_qty = approved
+                response_line.eta = eta_values[line.id]
+                response_line.response_recorded = True
+                response_line.updated_at = now
             created_response_lines.append((line, original_ordered, current_qty, approved, response_line))
         db.session.flush()
 
@@ -1183,13 +1290,14 @@ def record_supplier_response(
             "supplier_response_id": response.id, "supplier_response_ref": response.response_ref,
             "purchase_order_id": po.id, "ordered_qty": ordered_total, "approved_qty": approved_total,
             "supplier_shortfall_qty": sum(max(current_qty - approved, 0) for _, _, current_qty, approved in line_values),
-            "excess_confirmed_qty": 0,
+            "excess_confirmed_qty": sum(max(approved - current_qty, 0) for _, _, current_qty, approved in line_values),
             "supplier_reference": supplier_ref,
-            "etd": etd_date.isoformat(), "supplier_review_status": status, "remarks": remarks_text,
+            "etd": etd_date.isoformat() if etd_date else None, "supplier_review_status": status, "remarks": remarks_text,
             "lines": [
                 {"purchase_order_line_id": line.id, "item_code": line.item.item_code,
                  "original_ordered_qty": original_ordered, "current_qty": current_qty, "approved_qty": approved,
-                 "shortfall_qty": max(current_qty - approved, 0), "excess_confirmed_qty": 0}
+                 "shortfall_qty": max(current_qty - approved, 0), "excess_confirmed_qty": max(approved-current_qty,0),
+                 "eta": eta_values[line.id].isoformat() if eta_values[line.id] else None}
                 for line, original_ordered, current_qty, approved in line_values
             ],
         }
@@ -1208,7 +1316,7 @@ def record_supplier_response(
         if approved_total > 0:
             confirm_message = (
                 f"{po.po_ref} has been confirmed by the supplier. Confirmed Qty: {approved_total:,} pcs. "
-                f"Expected Dispatch: {format_business_date(etd_date)}."
+                + (f"Expected Dispatch: {format_business_date(etd_date)}." if etd_date else "Review the confirmed line ETAs.")
             )
             emit_event(
                 event_code="SUPPLIER_CONFIRMED", user_ids=(po.requester_id,), permission_key="procurement_my_orders",
@@ -1314,7 +1422,9 @@ def create_purchase_order_from_shortfalls(*, shortfall_ids, requester_id: int, a
         db.session.flush()
         new_lines = []
         for item_id, qty in item_qty.items():
-            line = PurchaseOrderLine(purchase_order_id=po.id, item_id=item_id, ordered_qty=qty)
+            from app.modules.procurement.local_routing import route_for_item
+            line = PurchaseOrderLine(purchase_order_id=po.id, item_id=item_id, ordered_qty=qty,
+                procurement_route=route_for_item(item_map[item_id],current_supplier))
             db.session.add(line)
             new_lines.append(line)
         db.session.flush()
@@ -1362,13 +1472,9 @@ _AUTO_CANCELLATION_REMARK = "Automatically approved before Supplier send."
 
 
 def _pre_supplier_auto_cancellation(po: PurchaseOrder) -> bool:
-    """Use the authoritative successful-send state for pre-send auto approval.
-
-    ``NOT_SENT`` and ``FAILED`` are both unsent.  Only a successfully persisted
-    ``SENT`` state moves requester cancellations into the existing Procurement
-    review workflow. The caller already holds the Purchase Order row lock.
-    """
-    return po.email_status != PO_EMAIL_SENT
+    """Sierra auto-approves until real Factory acceptance; other routes retain their rule."""
+    from app.modules.procurement.sierra_cancellation import automatic_cancellation_allowed
+    return automatic_cancellation_allowed(po)
 
 
 def _auto_approve_cancellation_request(
@@ -1382,6 +1488,11 @@ def _auto_approve_cancellation_request(
 
     approvals entries are: (purchase_order_line_id, requested_qty, available_at_request).
     """
+    from app.modules.procurement.local_routing import is_sierra_supplier
+    from app.modules.procurement.sierra_cancellation import prepare_cancellation_document, finish_cancellation_document
+    automatic_remark = ("Automatically approved before Factory acceptance."
+                        if is_sierra_supplier(po.supplier) else _AUTO_CANCELLATION_REMARK)
+    prepare_cancellation_document(po, requester_id)
     actions: list[PurchaseOrderCancellationAction] = []
     for line_id, requested_qty, available_at_request in approvals:
         action_type = (
@@ -1396,7 +1507,7 @@ def _auto_approve_cancellation_request(
             purchase_order_line_id=int(line_id),
             action_type=action_type,
             approved_cancel_qty=int(requested_qty),
-            remarks=_AUTO_CANCELLATION_REMARK,
+            remarks=automatic_remark,
             performed_by=None,
         )
         db.session.add(action)
@@ -1405,10 +1516,12 @@ def _auto_approve_cancellation_request(
     request_row.status = CANCEL_REQUEST_APPROVED
     request_row.updated_at = utcnow()
     refresh_po_status(po)
+    finish_cancellation_document(po, requester_id, reason=request_row.remarks,
+                                 cancellation_ref=request_row.request_ref)
     add_audit_event(
         module="procurement",
         action="po_cancellation_auto_approved",
-        summary=f"Cancellation request {request_row.request_ref} for {po.po_ref} was automatically approved before Supplier send.",
+        summary=f"Cancellation request {request_row.request_ref} for {po.po_ref}: {automatic_remark}",
         entity_type="purchase_order_cancellation_request",
         entity_id=request_row.id,
         reference=po.po_ref,
@@ -1416,6 +1529,7 @@ def _auto_approve_cancellation_request(
             "purchase_order_id": po.id,
             "request_ref": request_row.request_ref,
             "decision_source": "SYSTEM_AUTOMATIC",
+            "approval_basis": automatic_remark,
             "approved_cancel_qty": sum(int(qty) for _line_id, qty, _available in approvals),
             "actions": [
                 {
@@ -1438,7 +1552,7 @@ def _require_cancellation_reviewable(po: PurchaseOrder) -> dict:
     Dispatch remains gated by Supplier confirmation through _require_supplier_confirmation.
     """
     state = supplier_review_state(po.id)
-    if po.email_status == PO_EMAIL_SENT or state["downstream_allowed"]:
+    if is_placed(po) or state["downstream_allowed"]:
         return state
     raise ProcurementValidationError(
         "This pre-Supplier cancellation should have been automatically approved; Procurement review is not required."
@@ -1447,18 +1561,24 @@ def _require_cancellation_reviewable(po: PurchaseOrder) -> dict:
 
 def create_cancellation_request(
     *, po_id: int, requester_id: int, cancellation_type, purchase_order_line_id=None,
-    requested_qty=None, remarks=None,
+    requested_qty=None, remarks=None, request_key=None, cancellation_token=None,
 ) -> PurchaseOrderCancellationRequest:
     kind = str(cancellation_type or "").strip().upper()
     if kind not in {CANCEL_TYPE_FULL, CANCEL_TYPE_PARTIAL}:
         raise ProcurementValidationError("Cancellation Type must be Full or Partial.")
     reason = _reason(remarks, label="Cancellation Remarks")
     try:
-        po = db.session.execute(select(PurchaseOrder).where(PurchaseOrder.id == po_id).with_for_update()).scalar_one_or_none()
+        po = db.session.execute(select(PurchaseOrder).where(PurchaseOrder.id == po_id).with_for_update().execution_options(populate_existing=True)).scalar_one_or_none()
         if po is None:
             raise ProcurementValidationError("Purchase Order was not found.")
         if po.requester_id != requester_id:
             raise ProcurementValidationError("You can request cancellation only for your own Purchase Order.")
+        from app.modules.procurement.sierra_cancellation import check_cancellation_retry
+        previous, retry_key, retry_digest = check_cancellation_retry(po, requester_id,
+            request_key=request_key, token=cancellation_token, payload={"cancellation_type": kind, "purchase_order_line_id": purchase_order_line_id, "requested_qty": requested_qty, "remarks": reason})
+        if previous is not None:
+            db.session.commit()
+            return previous
         if po.status == PO_STATUS_CANCELLED:
             raise ProcurementValidationError("This Purchase Order is no longer cancellable.")
         line = _resolve_po_line(po.id, purchase_order_line_id)
@@ -1481,7 +1601,8 @@ def create_cancellation_request(
                 f"Cancellation quantity exceeds cancellable quantity for {line.item.item_code}. Maximum cancellable is {cancellable:,}."
             )
         request_row = PurchaseOrderCancellationRequest(
-            request_ref=next_serial_reference("PCR", pad=6), purchase_order_id=po.id,
+            request_ref=next_serial_reference("PCR", pad=6),
+            request_key=retry_key, payload_sha256=retry_digest, purchase_order_id=po.id,
             purchase_order_line_id=line.id, requested_by=requester_id, cancellation_type=kind,
             requested_qty=qty, remarks=reason, status=CANCEL_REQUEST_PENDING,
         )
@@ -1514,7 +1635,7 @@ def create_cancellation_request(
             )
         else:
             emit_event(
-                event_code="CANCELLATION_APPROVED", user_ids=(requester_id,), permission_key="procurement_my_orders",
+                event_code="FACTORY_ORDER_CANCELLED" if is_sierra_supplier(po.supplier) else "CANCELLATION_APPROVED", user_ids=(requester_id,), permission_key="procurement_my_orders",
                 message=f"{request_row.request_ref} for {po.po_ref} was automatically approved.",
                 source_type="PURCHASE_ORDER", source_id=po.id, target_action="PROCUREMENT_MY_ORDER",
                 event_key=f"cancellation-approved:{request_row.id}", reference=request_row.request_ref,
@@ -1530,7 +1651,7 @@ def create_cancellation_request(
 
 
 def create_multi_product_cancellation_request(
-    *, po_id: int, requester_id: int, lines,
+    *, po_id: int, requester_id: int, lines, request_key=None, cancellation_token=None,
 ) -> PurchaseOrderCancellationRequest:
     """Create one PCR header containing one or more normalized Product request lines."""
     raw_lines = list(lines or []) if isinstance(lines, list) else []
@@ -1538,12 +1659,18 @@ def create_multi_product_cancellation_request(
         raise ProcurementValidationError("Select at least one Product to cancel.")
     try:
         po = db.session.execute(
-            select(PurchaseOrder).where(PurchaseOrder.id == po_id).with_for_update()
+            select(PurchaseOrder).where(PurchaseOrder.id == po_id).with_for_update().execution_options(populate_existing=True)
         ).scalar_one_or_none()
         if po is None:
             raise ProcurementValidationError("Purchase Order was not found.")
         if po.requester_id != requester_id:
             raise ProcurementValidationError("You can request cancellation only for your own Purchase Order.")
+        from app.modules.procurement.sierra_cancellation import check_cancellation_retry
+        previous, retry_key, retry_digest = check_cancellation_retry(po, requester_id,
+            request_key=request_key, token=cancellation_token, payload={"lines": raw_lines})
+        if previous is not None:
+            db.session.commit()
+            return previous
         if po.status == PO_STATUS_CANCELLED:
             raise ProcurementValidationError("This Purchase Order is no longer cancellable.")
 
@@ -1592,6 +1719,7 @@ def create_multi_product_cancellation_request(
         )
         request_row = PurchaseOrderCancellationRequest(
             request_ref=next_serial_reference("PCR", pad=6),
+            request_key=retry_key, payload_sha256=retry_digest,
             purchase_order_id=po.id,
             purchase_order_line_id=None,
             requested_by=requester_id,
@@ -1658,7 +1786,7 @@ def create_multi_product_cancellation_request(
             )
         else:
             emit_event(
-                event_code="CANCELLATION_APPROVED", user_ids=(requester_id,), permission_key="procurement_my_orders",
+                event_code="FACTORY_ORDER_CANCELLED" if is_sierra_supplier(po.supplier) else "CANCELLATION_APPROVED", user_ids=(requester_id,), permission_key="procurement_my_orders",
                 message=f"{request_row.request_ref} for {po.po_ref} was automatically approved.",
                 source_type="PURCHASE_ORDER", source_id=po.id, target_action="PROCUREMENT_MY_ORDER",
                 event_key=f"cancellation-approved:{request_row.id}", reference=request_row.request_ref,
@@ -1758,6 +1886,9 @@ def review_multi_product_cancellation_request(
             if total_approved >= total_requested and all(approved == int(req_line.requested_qty) for req_line, approved, _ in normalized):
                 raise ProcurementValidationError("All requested quantities are approved. Use Approve instead of Approve Partial.")
 
+        from app.modules.procurement.sierra_cancellation import prepare_cancellation_document, finish_cancellation_document
+        if total_approved > 0:
+            prepare_cancellation_document(po, actor_id)
         actions: list[PurchaseOrderCancellationAction] = []
         for req_line, approved, _available in normalized:
             if decision_key == CANCEL_ACTION_CANNOT or (decision_key == CANCEL_ACTION_APPROVE_PARTIAL and approved == 0):
@@ -1788,6 +1919,8 @@ def review_multi_product_cancellation_request(
             request_row.status = CANCEL_REQUEST_PARTIAL
         request_row.updated_at = utcnow()
         refresh_po_status(po)
+        if total_approved > 0:
+            finish_cancellation_document(po, actor_id, reason=reason, cancellation_ref=request_row.request_ref)
         add_audit_event(
             module="procurement",
             action="po_cancellation_reviewed",
@@ -1814,7 +1947,7 @@ def review_multi_product_cancellation_request(
             },
             actor_id=actor_id,
         )
-        review_event = "CANCELLATION_REJECTED" if request_row.status == CANCEL_REQUEST_REJECTED else "CANCELLATION_APPROVED"
+        review_event = "CANCELLATION_REJECTED" if request_row.status == CANCEL_REQUEST_REJECTED else ("FACTORY_ORDER_CANCELLED" if is_sierra_supplier(po.supplier) else "CANCELLATION_APPROVED")
         review_message = (
             f"{request_row.request_ref} for {po.po_ref} was rejected."
             if review_event == "CANCELLATION_REJECTED"
@@ -1868,6 +2001,9 @@ def review_cancellation_request(*, request_id: int, actor_id: int, decision, app
             if approved > cancellable:
                 raise ProcurementValidationError(f"Approved cancellation exceeds current cancellable quantity for {line.item.item_code}. Maximum is {cancellable:,}.")
             request_row.status = CANCEL_REQUEST_PARTIAL
+        from app.modules.procurement.sierra_cancellation import prepare_cancellation_document, finish_cancellation_document
+        if approved > 0:
+            prepare_cancellation_document(po, actor_id)
         action = PurchaseOrderCancellationAction(
             action_ref=next_serial_reference("PCA", pad=6), cancellation_request_id=request_row.id,
             purchase_order_id=po.id, purchase_order_line_id=line.id, action_type=decision_key,
@@ -1877,6 +2013,8 @@ def review_cancellation_request(*, request_id: int, actor_id: int, decision, app
         db.session.flush()
         request_row.updated_at = utcnow()
         refresh_po_status(po)
+        if approved > 0:
+            finish_cancellation_document(po, actor_id, reason=reason, cancellation_ref=request_row.request_ref)
         add_audit_event(
             module="procurement", action="po_cancellation_reviewed",
             summary=f"Cancellation request {request_row.request_ref} for {po.po_ref} / {line.item.item_code}: {action.action_label}.",
@@ -1887,7 +2025,7 @@ def review_cancellation_request(*, request_id: int, actor_id: int, decision, app
                       "remarks": reason, "effective_qty_after": po_progress(po.id)["effective"]},
             actor_id=actor_id,
         )
-        review_event = "CANCELLATION_REJECTED" if request_row.status == CANCEL_REQUEST_REJECTED else "CANCELLATION_APPROVED"
+        review_event = "CANCELLATION_REJECTED" if request_row.status == CANCEL_REQUEST_REJECTED else ("FACTORY_ORDER_CANCELLED" if is_sierra_supplier(po.supplier) else "CANCELLATION_APPROVED")
         review_message = (
             f"{request_row.request_ref} for {po.po_ref} was rejected."
             if review_event == "CANCELLATION_REJECTED"
@@ -1930,6 +2068,9 @@ def direct_cancel_purchase_order(
         approved = cancellable if kind == CANCEL_TYPE_FULL else _qty(cancellation_qty, "Cancellation Quantity")
         if approved > cancellable:
             raise ProcurementValidationError(f"Cancellation quantity exceeds current cancellable quantity for {line.item.item_code}. Maximum is {cancellable:,}.")
+        from app.modules.procurement.sierra_cancellation import prepare_cancellation_document, finish_cancellation_document
+        if approved > 0:
+            prepare_cancellation_document(po, actor_id)
         action = PurchaseOrderCancellationAction(
             action_ref=next_serial_reference("PCA", pad=6), cancellation_request_id=None,
             purchase_order_id=po.id, purchase_order_line_id=line.id,
@@ -1939,6 +2080,8 @@ def direct_cancel_purchase_order(
         db.session.add(action)
         db.session.flush()
         refresh_po_status(po)
+        if approved > 0:
+            finish_cancellation_document(po, actor_id, reason=reason, cancellation_ref=action.action_ref)
         add_audit_event(
             module="procurement", action="po_procurement_cancellation",
             summary=f"{action.action_label} {action.action_ref} applied to {po.po_ref} / {line.item.item_code}.",
@@ -1949,7 +2092,7 @@ def direct_cancel_purchase_order(
             actor_id=actor_id,
         )
         emit_event(
-            event_code="CANCELLATION_APPROVED", user_ids=(po.requester_id,), permission_key="procurement_my_orders",
+            event_code="FACTORY_ORDER_CANCELLED" if is_sierra_supplier(po.supplier) else "CANCELLATION_APPROVED", user_ids=(po.requester_id,), permission_key="procurement_my_orders",
             exclude_user_ids=() if int(po.requester_id) != int(actor_id) else (actor_id,),
             message=f"{po.po_ref} cancellation was confirmed for {approved:,} pcs.",
             source_type="PURCHASE_ORDER", source_id=po.id, target_action="PROCUREMENT_MY_ORDER",
@@ -2008,8 +2151,8 @@ def create_dispatch(
         po = db.session.execute(select(PurchaseOrder).where(PurchaseOrder.id == po_id).with_for_update()).scalar_one_or_none()
         if po is None:
             raise ProcurementValidationError("Purchase Order was not found.")
-        if po.email_status != PO_EMAIL_SENT:
-            raise ProcurementValidationError("Send the Purchase Order before creating a dispatch.")
+        if not is_placed(po):
+            raise ProcurementValidationError("Place the Purchase Order before creating a dispatch.")
         _require_supplier_confirmation(po.id)
 
         selected_ids = [line_id for line_id, _, _ in normalized]
@@ -2022,6 +2165,8 @@ def create_dispatch(
         line_map = {line.id: line for line in locked_lines}
         if len(line_map) != len(selected_ids):
             raise ProcurementValidationError("One or more selected Products do not belong to this Purchase Order.")
+        if any(line.procurement_route == "LOCAL_FACTORY" for line in locked_lines):
+            raise ProcurementValidationError("Use Factory → Confirmed Orders to dispatch Sierra local goods. An international Shipment cannot be created for these lines.")
 
         progress_map = {row["line_id"]: row for row in po_line_progress(po.id)}
         validated: list[tuple[PurchaseOrderLine, int, dict, list[dict]]] = []
@@ -2195,11 +2340,11 @@ def create_multi_po_dispatch(
         if any(int(po.supplier_id) != int(supplier.id) for po in pos):
             raise ProcurementValidationError("Purchase Orders from different Suppliers cannot be combined into one Dispatch.")
         for po in pos:
-            if po.email_status != PO_EMAIL_SENT:
-                raise ProcurementValidationError(f"{po.po_ref} has not been sent to the Supplier.")
+            if not is_placed(po):
+                raise ProcurementValidationError(f"{po.po_ref} has not been placed with the Supplier.")
 
         # Lock only the selected relational PO lines. Quantity state for those
-        # lines is then calculated in three fixed-size PostgreSQL queries rather
+        # lines is then calculated in bounded PostgreSQL queries rather
         # than calling po_line_progress once per selected PO.
         # IMPORTANT: lock only purchase_order_lines. Using joinedload(Item) together
         # with FOR UPDATE produces a LEFT OUTER JOIN and PostgreSQL can reject the
@@ -2231,6 +2376,7 @@ def create_multi_po_dispatch(
                 .where(
                     SupplierResponse.purchase_order_id.in_(po_ids),
                     SupplierResponseLine.purchase_order_line_id.in_(selected_ids),
+                    SupplierResponseLine.response_recorded.is_(True),
                 )
             ).all()
         }
@@ -2264,23 +2410,44 @@ def create_multi_po_dispatch(
             ).all()
         }
 
+        # Match the canonical single-PO physical authority. Additional supplier
+        # confirmation is a recorded response, never permission for extra stock.
+        for line_id, qty in db.session.execute(select(PurchaseOrderDispatch.purchase_order_line_id,
+                func.sum(PurchaseOrderDispatch.dispatched_qty)).where(
+                PurchaseOrderDispatch.purchase_order_id.in_(po_ids),
+                PurchaseOrderDispatch.is_active.is_(True),
+                PurchaseOrderDispatch.purchase_order_line_id.in_(selected_ids),
+                ~exists(select(PurchaseOrderDispatchLine.id).where(
+                    PurchaseOrderDispatchLine.dispatch_id==PurchaseOrderDispatch.id)))
+                .group_by(PurchaseOrderDispatch.purchase_order_line_id)):
+            dispatched_map[int(line_id)]=dispatched_map.get(int(line_id),0)+int(qty or 0)
+        from .receiving_balance import commitment_totals_by_po_line
+        commitments=commitment_totals_by_po_line(selected_ids,po_ids)
+        committed_map={int(row.line_id):int(row.committed or 0) for row in db.session.execute(select(commitments))}
+
         input_map = {line_id: (qty, batches) for line_id, qty, batches in normalized}
         validated: list[tuple[PurchaseOrderLine, PurchaseOrder, int, dict, list[dict]]] = []
         po_map = {po.id: po for po in pos}
         for line_id in selected_ids:
             line = line_map[line_id]
+            if line.procurement_route == "LOCAL_FACTORY":
+                raise ProcurementValidationError("Use Factory → Confirmed Orders for local Dispatch, then Warehouse Receiving. International Dispatch is not available for these lines.")
             po = po_map[line.purchase_order_id]
             approved = approved_map.get(line.id)
             if approved is None or approved <= 0:
                 item = item_map[line.item_id]
                 raise ProcurementValidationError(f"{po.po_ref} / {item.item_code} is not an eligible Open Order line.")
             cancelled = cancelled_map.get(line.id, 0)
+            if cancelled > int(line.ordered_qty):
+                raise ProcurementValidationError(f"Effective cancellation exceeds original ordered quantity for PO line {line.id}.")
             dispatched = dispatched_map.get(line.id, 0)
-            effective = max(0, approved - cancelled)
-            remaining = max(0, effective - dispatched)
+            effective = min(approved, max(0,int(line.ordered_qty)-cancelled))
+            committed=committed_map.get(line.id,0)
+            remaining = max(0, effective - committed)
             progress = {
                 "approved": approved, "cancelled": cancelled, "effective": effective,
                 "dispatched": dispatched, "remaining_dispatch": remaining,
+                "committed": committed,
             }
             qty, batches = input_map[line_id]
             qty = int(qty)
@@ -2413,7 +2580,7 @@ def create_multi_po_dispatch(
 
 
 def revise_po_line_quantity(*, po_id: int, line_id: int, new_qty, new_confirmed_qty=None,
-                            remarks, actor_id: int, expected_po_qty=None, expected_confirmed_qty=None):
+                            remarks, actor_id: int, expected_po_qty=None, expected_confirmed_qty=None, new_eta=None):
     """Atomically revise current PO and cumulative Supplier Confirmed totals.
 
     Supplier confirmations are absolute, not additional quantities. Existing
@@ -2426,6 +2593,8 @@ def revise_po_line_quantity(*, po_id: int, line_id: int, new_qty, new_confirmed_
             PurchaseOrder.id == po_id).with_for_update()).scalar_one_or_none()
         if po is None or po.status == PO_STATUS_CANCELLED:
             raise ProcurementValidationError("Purchase Order is missing or cancelled.")
+        if is_sierra_supplier(po.supplier):
+            raise ProcurementValidationError("Factory owns Sierra supplier quantities, ETA and response remarks. Use Factory response actions, or Edit Order when the original PO is Returned for Edit.")
         line = db.session.execute(select(PurchaseOrderLine).where(
             PurchaseOrderLine.id == line_id,
             PurchaseOrderLine.purchase_order_id == po_id
@@ -2447,52 +2616,67 @@ def revise_po_line_quantity(*, po_id: int, line_id: int, new_qty, new_confirmed_
         previous_confirmed = int(response_line.approved_qty) if response_line is not None else 0
         confirmed = (previous_confirmed if new_confirmed_qty is None else
                      _nonnegative_qty(new_confirmed_qty, "New Total Supplier Confirmed Qty"))
+        previous_eta = response_line.eta if response_line is not None else None
+        from .confirmation_rules import response_eta, ConfirmationValidationError
+        try:
+            eta_value = response_eta(previous_eta if new_eta is None else new_eta,
+                required=line.procurement_route == "LOCAL_FACTORY" and confirmed > 0)
+        except ConfirmationValidationError as exc:
+            raise ProcurementValidationError(str(exc)) from exc
         if expected_po_qty is not None and int(expected_po_qty) != before:
             raise ProcurementValidationError("PO Qty has changed since this popup opened. Refresh and retry.")
         if expected_confirmed_qty is not None and int(expected_confirmed_qty) != previous_confirmed:
             raise ProcurementValidationError("Supplier Confirmed Qty changed since this popup opened. Refresh and retry.")
-        if requested == before and confirmed == previous_confirmed:
+        if requested == before and confirmed == previous_confirmed and eta_value == previous_eta:
             raise ProcurementValidationError("No PO or Supplier Confirmation quantity change to save.")
+        if confirmed != previous_confirmed or eta_value != previous_eta:
+            issued_version = int(po.issued_version or 0) or (1 if po.email_status == PO_EMAIL_SENT else 0)
+            if int(line.added_version or 1) > issued_version:
+                raise ProcurementValidationError("Place the Purchase Order before revising its supplier response.")
         reason = _reason(remarks)
         cancelled = int(progress["cancelled"])
         dispatched = int(progress["dispatched"])
-        if requested < cancelled + dispatched:
+        physical_received = int(progress.get("physical_received",progress.get("local_received",0)))
+        committed = int(progress.get("committed", max(dispatched,physical_received)))
+        if requested != before and requested < cancelled + committed:
             raise ProcurementValidationError(
-                f"Revised PO Qty cannot be below cancelled plus dispatched stock ({cancelled + dispatched:,} pcs)."
+                f"Revised PO Qty cannot be below cancelled plus dispatched/received stock ({cancelled + committed:,} pcs)."
             )
         available_order = requested - cancelled
         if response_line is not None and available_order <= 0:
             raise ProcurementValidationError("A Supplier Response line must retain a positive uncancelled PO Qty. Use the protected cancellation workflow instead.")
-        if confirmed > available_order:
+        if confirmed < committed:
             raise ProcurementValidationError(
-                f"New Supplier Confirmed total ({confirmed:,}) exceeds the revised uncancelled PO Qty "
-                f"({available_order:,}). Increase Revised PO Qty in the same save to authorize the excess."
+                f"Supplier Confirmed total cannot be less than already dispatched/received stock ({committed:,} pcs)."
             )
-        if confirmed < dispatched:
-            raise ProcurementValidationError(
-                f"Supplier Confirmed total cannot be less than already dispatched stock ({dispatched:,} pcs)."
-            )
-        if response_line is None and confirmed != 0:
+        if (response_line is None or not response_line.response_recorded) and confirmed != 0:
             raise ProcurementValidationError(
                 "Record the initial Supplier Response through Supplier Confirmation before revising its total."
             )
         old_gap = max(0, before - cancelled - previous_confirmed)
+        if requested != before:
+            from app.modules.factory.documents import prepare_factory_po_change
+            prepare_factory_po_change(po, actor_id)
         line.ordered_qty = requested
         now = utcnow()
         if response_line is not None:
-            response_line.ordered_qty = available_order
+            if requested != before or confirmed != previous_confirmed:
+                response_line.ordered_qty = available_order
             response_line.approved_qty = confirmed
+            response_line.eta = eta_value
             response_line.updated_at = now
         db.session.flush()
         current_lines = po_line_progress(po_id)
         if response is not None:
             response.ordered_qty = sum(int(row["remaining_ordered"]) for row in current_lines)
             response.approved_qty = sum(int(row["approved"]) for row in current_lines)
-            response.status = (SUPPLIER_REVIEW_NOT_CONFIRMED if response.approved_qty == 0 else
-                (SUPPLIER_REVIEW_CONFIRMED if all(
-                    int(row["approved"]) == int(row["remaining_ordered"])
-                    for row in current_lines if int(row["remaining_ordered"]) > 0
-                ) else SUPPLIER_REVIEW_PARTIAL))
+            if max(response.ordered_qty,response.approved_qty) > 9223372036854775807:
+                raise ProcurementValidationError("PO aggregate quantity exceeds the supported BIGINT range.")
+            from .confirmation_rules import confirmation_summary
+            response.status = confirmation_summary([{
+                "ordered": int(row["remaining_ordered"]), "confirmed": int(row["approved"]),
+                "responded": bool(row["responded"]),
+            } for row in current_lines])["status"]
             response.updated_by = actor_id
             response.updated_at = now
             if response_line is not None:
@@ -2523,6 +2707,9 @@ def revise_po_line_quantity(*, po_id: int, line_id: int, new_qty, new_confirmed_
                     ))
         po.updated_by = actor_id
         po.updated_at = now
+        if requested != before:
+            from app.modules.factory.documents import mark_factory_po_changed
+            mark_factory_po_changed(po, actor_id, reason=reason)
         refresh_po_status(po)
         add_audit_event(
             module="procurement", action="purchase_order_line_quantity_revised",
@@ -2537,10 +2724,16 @@ def revise_po_line_quantity(*, po_id: int, line_id: int, new_qty, new_confirmed_
                 "confirmed_difference": confirmed - previous_confirmed,
                 "previous_shortfall_qty": old_gap,
                 "new_shortfall_qty": max(0, available_order - confirmed),
+                "additional_confirmed_qty": max(0, confirmed - available_order),
+                "previous_eta": previous_eta.isoformat() if previous_eta else None,
+                "new_eta": eta_value.isoformat() if eta_value else None,
                 "remarks": reason,
             })
         db.session.commit()
         return line
+    except ProcurementValidationError:
+        db.session.rollback()
+        raise
     except (ValueError, TypeError):
         db.session.rollback()
         raise ProcurementValidationError("Invalid quantity or stale form values. Refresh and try again.") from None
@@ -2576,8 +2769,8 @@ def confirm_product_ready(*, po_id: int, line_id: int, new_ready_balance_qty, re
         po = db.session.execute(select(PurchaseOrder).where(PurchaseOrder.id == po_id).with_for_update()).scalar_one_or_none()
         if po is None or po.status == PO_STATUS_CANCELLED:
             raise ProcurementValidationError("Purchase Order is missing or cancelled.")
-        if po.email_status != PO_EMAIL_SENT:
-            raise ProcurementValidationError("Send the Purchase Order before recording Ready for Dispatch.")
+        if not is_placed(po):
+            raise ProcurementValidationError("Place the Purchase Order before recording Ready for Dispatch.")
         line = db.session.execute(select(PurchaseOrderLine).where(
             PurchaseOrderLine.id == line_id, PurchaseOrderLine.purchase_order_id == po_id
         ).with_for_update()).scalar_one_or_none()
@@ -2670,8 +2863,8 @@ def update_purchase_order(*, po_id: int, actor_id: int, ordered_qty, supplier_em
             line = lines[0]
             qty = _qty(ordered_qty, "Original Ordered Quantity")
             line_progress = po_line_progress(po.id)[0]
-            minimum_original = line_progress["cancelled"] + line_progress["dispatched"]
-            if qty < minimum_original:
+            minimum_original = line_progress["cancelled"] + int(line_progress.get("committed", max(line_progress["dispatched"],line_progress.get("physical_received",0))))
+            if int(line.ordered_qty) != qty and qty < minimum_original:
                 raise ProcurementValidationError(
                     f"Original Ordered Quantity cannot be below approved cancellations plus dispatched quantity ({minimum_original:,})."
                 )
@@ -2686,23 +2879,22 @@ def update_purchase_order(*, po_id: int, actor_id: int, ordered_qty, supplier_em
                         SupplierResponseLine.purchase_order_line_id == line.id,
                     ).with_for_update()
                 ).scalar_one_or_none()
-                approved = int(response_line.approved_qty) if response_line is not None else int(response.approved_qty)
-                if qty < approved:
-                    raise ProcurementValidationError(
-                        f"Original Ordered Quantity cannot be below Supplier Approved Qty {approved:,}."
-                    )
+                if qty <= int(line_progress["cancelled"]):
+                    raise ProcurementValidationError("Use the protected cancellation workflow to close the remaining PO quantity.")
             if int(line.ordered_qty) != qty:
+                from app.modules.factory.documents import prepare_factory_po_change
+                prepare_factory_po_change(po, actor_id)
                 changes["ordered_qty"] = {"old": int(line.ordered_qty), "new": qty}
                 line.ordered_qty = qty
                 if response is not None:
-                    response.ordered_qty = qty
+                    response.ordered_qty = qty - int(line_progress["cancelled"])
                     if response_line is not None:
-                        response_line.ordered_qty = qty
+                        response_line.ordered_qty = response.ordered_qty
                         response_line.updated_at = utcnow()
-                    response.status = (
-                        SUPPLIER_REVIEW_NOT_CONFIRMED if int(response.approved_qty) == 0
-                        else (SUPPLIER_REVIEW_CONFIRMED if int(response.approved_qty) == qty else SUPPLIER_REVIEW_PARTIAL)
-                    )
+                    from .confirmation_rules import confirmation_summary
+                    response.status = confirmation_summary([{"ordered":int(response.ordered_qty),
+                        "confirmed":int(response.approved_qty),
+                        "responded":bool(response_line.response_recorded) if response_line else False}])["status"]
                     response.updated_by = actor_id
                     response.updated_at = utcnow()
         else:
@@ -2725,6 +2917,9 @@ def update_purchase_order(*, po_id: int, actor_id: int, ordered_qty, supplier_em
         if not changes:
             raise ProcurementValidationError("No changes to save.")
         reason = _reason(edit_reason)
+        if "ordered_qty" in changes:
+            from app.modules.factory.documents import mark_factory_po_changed
+            mark_factory_po_changed(po, actor_id, reason=reason)
         po.updated_by = actor_id
         po.updated_at = utcnow()
         refresh_po_status(po)
@@ -2968,6 +3163,8 @@ def update_dispatch(
         ).with_for_update()).scalar_one_or_none()
         if dispatch is None:
             raise ProcurementValidationError("Dispatch was not found.")
+        if dispatch.transport_mode == "LOCAL":
+            raise ProcurementValidationError("Local Factory Dispatch cannot be changed through the international Shipment editor.")
         lines = list(db.session.execute(
             select(PurchaseOrderDispatchLine).where(PurchaseOrderDispatchLine.dispatch_id == dispatch.id).order_by(PurchaseOrderDispatchLine.id).with_for_update()
         ).scalars())

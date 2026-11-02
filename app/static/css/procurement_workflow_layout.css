@@ -1,0 +1,104 @@
+/* Keep the existing Create PO and PO-detail actions aligned within their forms. */
+#purchaseOrderCreatePanel [hidden] { display:none !important; }
+#purchaseOrderCreatePanel .phase2-product-search .lookup-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+#purchaseOrderCreatePanel .phase2-product-search input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+}
+#purchaseOrderCreatePanel .phase2-product-search button {
+  flex: 0 0 auto;
+  height: 38px;
+  margin: 0;
+}
+#purchaseOrderCreatePanel #purchaseOrderSupplierResults .lookup-option strong,
+#purchaseOrderCreatePanel #purchaseOrderSupplierResults .lookup-option > span:last-child {
+  color: var(--text);
+}
+#poDetailsModal #poModalContent { min-width: 0; max-width: 100%; }
+#poDetailsModal #poSendSection .email-preview-toolbar {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+#poDetailsModal #poSendSection .email-preview-toolbar > :is(a, button) {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+
+/* The returned-order editor reuses these same entry controls. Keep long Item
+   names, correction notes and all four footer actions inside their panel. */
+#purchaseOrderCreatePanel :is(.po-product-two-panel,.po-product-panel,.selected-order-items,
+    .available-product-list,.selected-order-item,.available-product-row,.form-field) { min-width: 0; }
+#purchaseOrderCreatePanel .selected-order-item input { box-sizing:border-box; max-width:100%; }
+#purchaseOrderCreatePanel :is(.selected-order-item,.available-product-row) :is(strong,small) {
+  overflow-wrap:anywhere;
+  word-break:normal;
+}
+#purchaseOrderCreatePanel :is(.selected-order-copy,.available-product-copy,.po-review-product,.po-review-details) :is(strong,small) {
+  white-space:normal;
+  overflow:visible;
+  text-overflow:clip;
+  overflow-wrap:anywhere;
+  word-break:normal;
+}
+#purchaseOrderCreatePanel .po-product-panel-head { flex-wrap:wrap; gap:8px; }
+#purchaseOrderCreatePanel .po-product-panel-head > div { min-width:0; }
+#purchaseOrderCreatePanel .po-product-panel-head .count-chip { flex:0 0 auto; }
+#purchaseOrderCreatePanel textarea {
+  display:block;
+  width:100%;
+  min-width:0;
+  max-width:100%;
+  box-sizing:border-box;
+  resize:vertical;
+}
+#purchaseOrderCreatePanel .returned-order-reason {
+  margin:14px 18px;
+  align-items:flex-start;
+  min-width:0;
+}
+#purchaseOrderCreatePanel .returned-order-reason p {
+  margin:6px 0 0;
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+}
+#purchaseOrderCreatePanel > .factory-help { margin:14px 18px; }
+#purchaseOrderCreatePanel .phase2-wizard-actions {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:flex-end;
+  gap:8px;
+}
+#purchaseOrderCreatePanel .phase2-wizard-actions > :first-child { margin-inline-end:auto; }
+#purchaseOrderCreatePanel .phase2-wizard-actions > :is(a,button) {
+  flex:0 0 auto;
+  width:auto;
+  max-width:100%;
+  min-height:36px;
+  white-space:normal;
+  text-align:center;
+}
+@media(max-width:1050px) {
+  #purchaseOrderCreatePanel .po-product-two-panel { grid-template-columns:minmax(0,1fr) !important; }
+}
+@media(max-width:600px) {
+  #purchaseOrderCreatePanel .selected-order-item { grid-template-columns:30px minmax(0,1fr); align-items:start; }
+  #purchaseOrderCreatePanel .selected-order-item .compact-qty-field { grid-column:2; max-width:100%; }
+  #purchaseOrderCreatePanel .po-step-indicator { flex-wrap:wrap; justify-content:center; gap:6px 8px; overflow:visible; }
+  #purchaseOrderCreatePanel .po-step-indicator > span { min-width:0; }
+  #purchaseOrderCreatePanel .po-step-indicator > span:not(:last-child)::after { margin-left:2px; }
+  #purchaseOrderCreatePanel .returned-order-reason { display:block; }
+  #purchaseOrderCreatePanel .po-review-table-row { grid-template-columns:28px minmax(0,1fr); }
+  #purchaseOrderCreatePanel .po-review-product { grid-column:2; }
+  #purchaseOrderCreatePanel .po-review-details { grid-column:2; }
+  #purchaseOrderCreatePanel .po-review-qty { grid-column:2; grid-row:auto; justify-self:start; text-align:left; }
+  #purchaseOrderCreatePanel .po-review-qty::before { content:'Qty: '; font-weight:400; color:var(--muted); }
+  #purchaseOrderCreatePanel .phase2-wizard-actions > :is(a,button) { flex:1 1 108px; }
+  #purchaseOrderCreatePanel .phase2-wizard-actions > :first-child { margin-inline-end:0; }
+}

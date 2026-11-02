@@ -24,6 +24,8 @@ def notification_target_url(*, target_action: str, source_id: int | None, task_i
         return url_for("delivery_requests.operations_request_details", request_id=source_id, _anchor="warehouse-response", **kwargs)
     if action == "WAREHOUSE_RECEIPT" and source_id:
         return url_for("warehouse_receipts.list_receipts", open_shipment=source_id, **kwargs)
+    if action == "LOCAL_FACTORY_RECEIPT" and source_id:
+        return url_for("local_factory_receiving.local_order_details", po_id=source_id, **kwargs)
     if action == "PENDING_ALLOCATION" and source_id:
         return url_for("inventory.allocate_pending_line", line_id=source_id, **kwargs)
     if action == "INVENTORY_DETAIL" and source_id:
@@ -41,6 +43,10 @@ def notification_target_url(*, target_action: str, source_id: int | None, task_i
         ).scalar_one_or_none()
         if transfer_out_id:
             return url_for("transfer_out.list_transfers", open_transfer=int(transfer_out_id), **kwargs)
+    if action == "FACTORY_ORDER" and source_id:
+        return url_for("factory.order_details", po_id=source_id, **kwargs)
+    if action == "FACTORY_QUANTITY_PROPOSAL" and source_id:
+        return url_for("factory_proposals.proposal_details", proposal_id=source_id, **kwargs)
     if action == "PROCUREMENT_ORDER" and source_id:
         return url_for("procurement.purchase_orders", open=source_id, **kwargs)
     if action == "PROCUREMENT_OPEN_ORDER" and source_id:
@@ -49,6 +55,8 @@ def notification_target_url(*, target_action: str, source_id: int | None, task_i
         return url_for("procurement.shortfall_orders", open_shortfall=source_id, **kwargs)
     if action == "PROCUREMENT_MY_ORDER" and source_id:
         return url_for("procurement.my_orders", open=source_id, **kwargs)
+    if action == "PROCUREMENT_RETURNED_ORDER" and source_id:
+        return url_for("procurement_returned.editor", po_id=source_id, **kwargs)
     if action == "PROCUREMENT_CANCELLATION_REVIEW" and source_id:
         return url_for("procurement.review_cancellation_page", request_id=source_id, **kwargs)
     return url_for("notifications.list_notifications", **kwargs)

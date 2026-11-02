@@ -278,8 +278,9 @@ def allocation_payload(user, spec: dict, *, expiry_only=False):
             "subtitle":"Planning only · FEFO Stock + Earliest Due PO · No ERP transaction"}
 
 
-def pipeline_subqueries(user, spec: dict):
-    """Canonical PO pipeline with effective cancellation/dispatch/receipt outcomes."""
+def _planning_pipeline_sources(spec: dict):
+    """One order-basis SQL source for planning summaries and detail exports."""
+    from app.modules.procurement.forecasting import _pipeline_projection_by_po_line
     cancel = (
         select(PurchaseOrderCancellationAction.purchase_order_line_id.label("line_id"),
                func.sum(PurchaseOrderCancellationAction.approved_cancel_qty).label("cancelled_qty"))
@@ -296,44 +297,64 @@ def pipeline_subqueries(user, spec: dict):
         .group_by(PurchaseOrderDispatchLine.purchase_order_line_id)
         .subquery("pipeline_dispatch")
     )
-    undisp = func.greatest(
-        PurchaseOrderLine.ordered_qty - func.coalesce(cancel.c.cancelled_qty, 0)
-        - func.coalesce(dispatch.c.dispatched_qty, 0), 0
-    )
-    ordered_not_dispatched = (
-        select(PurchaseOrderLine.item_id.label("item_id"), func.sum(undisp).label("qty"))
-        .select_from(PurchaseOrderLine)
-        .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderLine.purchase_order_id)
-        .outerjoin(cancel, cancel.c.line_id == PurchaseOrderLine.id)
-        .outerjoin(dispatch, dispatch.c.line_id == PurchaseOrderLine.id)
-        .where(PurchaseOrder.status.notin_((PO_STATUS_DRAFT, PO_STATUS_CANCELLED)))
-    )
+    # Preserve planning's Order basis even before a supplier response. Scope
+    # remains a PostgreSQL query; no list of all PO or Item identities is loaded.
+    po_statement=(select(PurchaseOrderLine.id.label("po_line_id"),PurchaseOrderLine.item_id,
+        PurchaseOrderLine.procurement_route,PurchaseOrder.status.label("po_status"),
+        PurchaseOrderLine.ordered_qty.label("original_ordered_qty"),
+        func.coalesce(cancel.c.cancelled_qty,0).label("cancelled_qty"),
+        func.greatest(PurchaseOrderLine.ordered_qty-func.coalesce(cancel.c.cancelled_qty,0),0).label("ordered_qty"))
+        .join(PurchaseOrder,PurchaseOrder.id==PurchaseOrderLine.purchase_order_id)
+        .outerjoin(cancel,cancel.c.line_id==PurchaseOrderLine.id))
     if spec.get("supplier_id"):
-        ordered_not_dispatched = ordered_not_dispatched.where(PurchaseOrder.supplier_id == int(spec["supplier_id"]))
+        po_statement=po_statement.where(PurchaseOrder.supplier_id==int(spec["supplier_id"]))
     if spec.get("item_id"):
-        ordered_not_dispatched = ordered_not_dispatched.where(PurchaseOrderLine.item_id == int(spec["item_id"]))
-    ordered_not_dispatched = ordered_not_dispatched.group_by(PurchaseOrderLine.item_id).subquery("pipeline_undispatched")
+        po_statement=po_statement.where(PurchaseOrderLine.item_id==int(spec["item_id"]))
+    po=po_statement.subquery("planning_pipeline_po_lines")
     processed = (
         select(WarehouseReceipt.shipment_line_id.label("line_id"),
                func.sum(WarehouseReceipt.received_qty).label("received_qty"))
         .where(WarehouseReceipt.shipment_line_id.is_not(None))
         .group_by(WarehouseReceipt.shipment_line_id).subquery("pipeline_received")
     )
-    waiting = func.greatest(ShipmentLine.shipped_qty - func.coalesce(processed.c.received_qty, 0), 0)
-    incoming = (
-        select(ShipmentLine.item_id.label("item_id"), func.sum(waiting).label("qty"))
-        .select_from(ShipmentLine)
-        .join(Shipment, Shipment.id == ShipmentLine.shipment_id)
-        .join(PurchaseOrderDispatch, PurchaseOrderDispatch.id == Shipment.dispatch_id)
-        .outerjoin(processed, processed.c.line_id == ShipmentLine.id)
-        .where(Shipment.is_active.is_(True), PurchaseOrderDispatch.is_active.is_(True))
-    )
-    if spec.get("item_id"):
-        incoming = incoming.where(ShipmentLine.item_id == int(spec["item_id"]))
-    if spec.get("supplier_id"):
-        incoming = incoming.join(PurchaseOrder, PurchaseOrder.id == ShipmentLine.purchase_order_id).where(PurchaseOrder.supplier_id == int(spec["supplier_id"]))
-    incoming = incoming.group_by(ShipmentLine.item_id).subquery("pipeline_waiting_receipt")
-    return ordered_not_dispatched, incoming
+    waiting=func.greatest(ShipmentLine.shipped_qty-func.coalesce(processed.c.received_qty,0),0)
+    stage=case((Shipment.status=="DISPATCHED","dispatched"),
+        (Shipment.status=="IN_TRANSIT","in_transit"),
+        (Shipment.status=="ARRIVED_AT_PORT","in_port"),else_="cleared")
+    shipped=(select(ShipmentLine.id.label("shipment_line_id"),ShipmentLine.item_id,
+        ShipmentLine.purchase_order_line_id.label("po_line_id"),Shipment.dispatch_id,
+        ShipmentLine.shipped_qty,func.coalesce(processed.c.received_qty,0).label("processed_qty"),
+        waiting.label("inbound_qty"),stage.label("stage"))
+        .select_from(ShipmentLine).join(Shipment,Shipment.id==ShipmentLine.shipment_id)
+        .join(PurchaseOrderDispatch,PurchaseOrderDispatch.id==Shipment.dispatch_id)
+        .outerjoin(processed,processed.c.line_id==ShipmentLine.id)
+        .where(Shipment.is_active.is_(True),PurchaseOrderDispatch.is_active.is_(True),
+               ShipmentLine.purchase_order_line_id.in_(select(po.c.po_line_id)))
+        .subquery("planning_pipeline_shipments"))
+    future,shipment_rows=_pipeline_projection_by_po_line(po,shipped)
+    undisp=case((po.c.procurement_route=="LOCAL_FACTORY",
+        func.greatest(po.c.ordered_qty-func.coalesce(future.c.physical_received,0),0)),
+        else_=func.greatest(po.c.ordered_qty-func.coalesce(dispatch.c.dispatched_qty,0)
+                           -func.coalesce(future.c.unpaired_local,0),0))
+    line_quantities=(select(po.c.po_line_id,po.c.item_id,po.c.po_status,
+        po.c.original_ordered_qty,po.c.cancelled_qty,
+        func.coalesce(dispatch.c.dispatched_qty,0).label("dispatched_qty"),
+        undisp.label("not_dispatched_qty"))
+        .select_from(po).outerjoin(dispatch,dispatch.c.line_id==po.c.po_line_id)
+        .outerjoin(future,future.c.po_line_id==po.c.po_line_id)
+        .subquery("planning_line_quantities"))
+    return line_quantities,shipment_rows
+
+
+def pipeline_subqueries(user, spec: dict):
+    """The exact order-basis totals also used by both planning detail exports."""
+    lines,shipments=_planning_pipeline_sources(spec)
+    ordered_not_dispatched=(select(lines.c.item_id,func.sum(lines.c.not_dispatched_qty).label("qty"))
+        .where(lines.c.po_status.notin_((PO_STATUS_DRAFT,PO_STATUS_CANCELLED)))
+        .group_by(lines.c.item_id).subquery("pipeline_undispatched"))
+    incoming=(select(shipments.c.item_id,func.sum(shipments.c.remaining_inbound_qty).label("qty"))
+        .group_by(shipments.c.item_id).subquery("pipeline_waiting_receipt"))
+    return ordered_not_dispatched,incoming
 
 
 def procurement_pipeline_statement(user, spec: dict):
@@ -422,35 +443,19 @@ def planning_payload(user, spec:dict):
 # These details and exports are generated only when explicitly requested,
 # never during normal dashboard shell loads.
 def ordered_not_dispatched_detail_statement(spec: dict):
-    cancellation = (
-        select(PurchaseOrderCancellationAction.purchase_order_line_id.label("line_id"),
-               func.sum(PurchaseOrderCancellationAction.approved_cancel_qty).label("cancelled"))
-        .where(PurchaseOrderCancellationAction.action_type.in_(tuple(APPROVED_CANCELLATION_ACTIONS)),
-               PurchaseOrderCancellationAction.purchase_order_line_id.is_not(None))
-        .group_by(PurchaseOrderCancellationAction.purchase_order_line_id)
-        .subquery("undisp_detail_cancel")
-    )
-    dispatched = (
-        select(PurchaseOrderDispatchLine.purchase_order_line_id.label("line_id"),
-               func.sum(PurchaseOrderDispatchLine.dispatched_qty).label("dispatched"))
-        .join(PurchaseOrderDispatch, PurchaseOrderDispatch.id == PurchaseOrderDispatchLine.dispatch_id)
-        .where(PurchaseOrderDispatch.is_active.is_(True))
-        .group_by(PurchaseOrderDispatchLine.purchase_order_line_id)
-        .subquery("undisp_detail_dispatch")
-    )
-    remaining = func.greatest(PurchaseOrderLine.ordered_qty - func.coalesce(cancellation.c.cancelled, 0) - func.coalesce(dispatched.c.dispatched, 0), 0)
+    quantities,_=_planning_pipeline_sources(spec)
+    remaining=quantities.c.not_dispatched_qty
     stmt = (
         select(PurchaseOrder.po_ref.label("PO"), PurchaseOrderLine.id.label("PO LINE ID"),
                Item.item_code.label("ITEM CODE"), Item.nupco_code.label("NUPCO"),
                Item.item_name.label("ITEM NAME"), Supplier.name.label("SUPPLIER"),
                PurchaseOrderLine.ordered_qty.label("ORDERED QTY"),
-               func.coalesce(cancellation.c.cancelled, 0).label("CANCELLED QTY"),
-               func.coalesce(dispatched.c.dispatched, 0).label("DISPATCHED QTY"),
+               quantities.c.cancelled_qty.label("CANCELLED QTY"),
+               quantities.c.dispatched_qty.label("DISPATCHED QTY"),
                remaining.label("NOT DISPATCHED QTY"))
         .select_from(PurchaseOrderLine).join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderLine.purchase_order_id)
         .join(Item, Item.id == PurchaseOrderLine.item_id).join(Supplier, Supplier.id == Item.supplier_id)
-        .outerjoin(cancellation, cancellation.c.line_id == PurchaseOrderLine.id)
-        .outerjoin(dispatched, dispatched.c.line_id == PurchaseOrderLine.id)
+        .join(quantities,quantities.c.po_line_id==PurchaseOrderLine.id)
         .where(PurchaseOrder.status.notin_((PO_STATUS_DRAFT, PO_STATUS_CANCELLED)), remaining > 0)
     )
     if spec.get("supplier_id"): stmt = stmt.where(PurchaseOrder.supplier_id == int(spec["supplier_id"]))
@@ -459,26 +464,20 @@ def ordered_not_dispatched_detail_statement(spec: dict):
 
 
 def waiting_arrival_detail_statement(spec: dict):
-    processed = (
-        select(WarehouseReceipt.shipment_line_id.label("line_id"),
-               func.sum(WarehouseReceipt.received_qty).label("processed"))
-        .where(WarehouseReceipt.shipment_line_id.is_not(None))
-        .group_by(WarehouseReceipt.shipment_line_id)
-        .subquery("waiting_detail_received")
-    )
-    waiting = func.greatest(ShipmentLine.shipped_qty - func.coalesce(processed.c.processed, 0), 0)
+    _,quantities=_planning_pipeline_sources(spec)
+    waiting=quantities.c.remaining_inbound_qty
     stmt = (
         select(Shipment.shipment_ref.label("SHIPMENT"), PurchaseOrder.po_ref.label("PO"),
                ShipmentLine.id.label("SHIPMENT LINE ID"), Item.item_code.label("ITEM CODE"),
                Item.nupco_code.label("NUPCO"), Item.item_name.label("ITEM NAME"),
                Supplier.name.label("SUPPLIER"), ShipmentLine.shipped_qty.label("SHIPPED QTY"),
-               func.coalesce(processed.c.processed, 0).label("RECEIPT PROCESSED QTY"),
+               quantities.c.processed_qty.label("RECEIPT PROCESSED QTY"),
                waiting.label("WAITING FOR RECEIPT QTY"))
         .select_from(ShipmentLine).join(Shipment, Shipment.id == ShipmentLine.shipment_id)
         .join(PurchaseOrderDispatch, PurchaseOrderDispatch.id == Shipment.dispatch_id)
         .join(PurchaseOrder, PurchaseOrder.id == ShipmentLine.purchase_order_id)
         .join(Item, Item.id == ShipmentLine.item_id).join(Supplier, Supplier.id == Item.supplier_id)
-        .outerjoin(processed, processed.c.line_id == ShipmentLine.id)
+        .join(quantities,quantities.c.shipment_line_id==ShipmentLine.id)
         .where(Shipment.is_active.is_(True), PurchaseOrderDispatch.is_active.is_(True), waiting > 0)
     )
     stmt = _filters(stmt, spec, ShipmentLine.item_id)

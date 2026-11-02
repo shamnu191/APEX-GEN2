@@ -1,0 +1,114 @@
+/* 0122 shared table corrections. Preserve the existing palette, typography,
+   pagination and saved per-column settings; keep overflow in each table. */
+@media screen {
+  body.apex-ref-ui :is(.panel,.detail-section,.erp-modal-body,.po-create-step,
+      .po-product-panel,.table-wrap,.commercial-table-wrap) {
+    min-width: 0;
+  }
+  body.apex-ref-ui :is(.table-wrap,.table-scroll,.commercial-table-wrap) {
+    max-width: 100%;
+    overscroll-behavior-inline: contain;
+  }
+  body.apex-ref-ui table.apex-table-viewport > :is(thead,tbody,tfoot) > tr > :is(th,td) {
+    box-sizing: border-box;
+    vertical-align: middle;
+  }
+  body.apex-ref-ui table.apex-table-viewport :is(.quantity-head,.quantity-cell,.numeric-cell,.number-cell) {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  body.apex-ref-ui table.apex-table-viewport :is(input,select,textarea) {
+    box-sizing: border-box;
+    max-width: 100%;
+  }
+  body.apex-ref-ui table.apex-table-viewport input:is([type="date"],[type="number"],.quantity-manual) {
+    min-width: 0;
+  }
+  body.apex-ref-ui table.apex-table-viewport input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    min-height: 16px;
+    margin: 0;
+    vertical-align: middle;
+  }
+  body.apex-ref-ui table.apex-table-viewport :is(.action-head,.action-cell) {
+    text-align: center;
+    vertical-align: middle;
+  }
+  body.apex-ref-ui table.apex-table-viewport :is(.action-cell,.action-head) :is(.row-actions,.action-buttons) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  body.apex-ref-ui table.apex-table-viewport .row-actions form { margin: 0; }
+  body.apex-ref-ui table.apex-table-viewport .status-badge {
+    box-sizing: border-box;
+    max-width: 100%;
+    white-space: normal;
+    line-height: 1.35;
+    overflow-wrap: normal;
+    word-break: normal;
+    vertical-align: middle;
+  }
+  body.apex-ref-ui table.apex-table-viewport .table-reference {
+    box-sizing: border-box;
+    max-width: 100%;
+  }
+
+  /* The legacy fixed percentage reset squeezes these lists below their readable
+     columns on narrow screens. Intrinsic column minimums allow the existing
+     wrapper to scroll, including when responsive rules hide optional columns. */
+  body.apex-ref-ui .panel :is(table.po-table,table.my-orders-table,table.item-table) {
+    width: 100% !important;
+    min-width: 100% !important;
+    max-width: none !important;
+    table-layout: auto !important;
+  }
+  body.apex-ref-ui .panel :is(table.po-table,table.my-orders-table,table.item-table) > :is(thead,tbody) > tr > :is(th,td) {
+    width: auto !important;
+    min-width: 110px !important;
+    max-width: none !important;
+    padding-inline: 12px !important;
+  }
+  body.apex-ref-ui .panel :is(table.po-table,table.my-orders-table,table.item-table) > :is(thead,tbody) > tr > :first-child {
+    min-width: 138px !important;
+  }
+  body.apex-ref-ui .panel table.my-orders-table > :is(thead,tbody) > tr > :nth-child(2) {
+    min-width: 170px !important;
+    max-width: 220px !important;
+  }
+  body.apex-ref-ui .panel table.my-orders-table > :is(thead,tbody) > tr > :nth-child(3),
+  body.apex-ref-ui .panel table.po-table > :is(thead,tbody) > tr > :nth-child(2),
+  body.apex-ref-ui .panel table.item-table > :is(thead,tbody) > tr > :nth-child(4),
+  body.apex-ref-ui .panel table.item-table > :is(thead,tbody) > tr > :nth-child(6) {
+    min-width: 240px !important;
+    max-width: 320px !important;
+  }
+  body.apex-ref-ui .panel table.my-orders-table > :is(thead,tbody) > tr > :nth-child(6),
+  body.apex-ref-ui .panel table.po-table > :is(thead,tbody) > tr > :nth-child(5) {
+    min-width: 210px !important;
+    max-width: 250px !important;
+    text-align: left !important;
+  }
+  body.apex-ref-ui .panel :is(table.po-table,table.my-orders-table) .status-badge {
+    max-width: 174px;
+  }
+  body.apex-ref-ui .panel table.my-orders-table > :is(thead,tbody) > tr > :is(:nth-child(7),:nth-child(8)),
+  body.apex-ref-ui .panel table.po-table > :is(thead,tbody) > tr > :is(:nth-child(6),:nth-child(7)) {
+    min-width: 124px !important;
+    white-space: nowrap;
+  }
+  body.apex-ref-ui .panel :is(table.po-table,table.my-orders-table,table.item-table) > :is(thead,tbody) > tr > :last-child {
+    min-width: 110px !important;
+    text-align: center !important;
+  }
+  /* Keep existing custom saved column width/alignment overrides authoritative.
+     Their inline !important settings have priority over the defaults above. */
+  body.apex-ref-ui .panel :is(table.po-table,table.my-orders-table,table.item-table) .table-clamp {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: normal;
+  }
+}

@@ -106,7 +106,7 @@ class Config:
 
 class TestConfig(Config):
     TESTING = True
-    # Do not require a test database during production import, and never fall back to production.
+    # Production imports must not require a test database; tests must NEVER fall back to production.
     SQLALCHEMY_DATABASE_URI = (
         _validated_postgres_url("TEST_DATABASE_URL", os.getenv("TEST_DATABASE_URL"))
         if os.getenv("TEST_DATABASE_URL") else None

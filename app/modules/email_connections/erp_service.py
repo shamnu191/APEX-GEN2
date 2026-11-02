@@ -106,15 +106,18 @@ def _message_query(mid, *, lock=True):
 
 def _po_for_dispatch(row):
     if row.purchase_order_id is None: return None
-    from app.modules.procurement.models import PurchaseOrder, PO_STATUS_CANCELLED, PO_EMAIL_SENT
-    from app.core.models import User
-    from app.core.security import module_permissions
-    actor = db.session.get(User,row.initiated_by_user_id) if row.initiated_by_user_id else None
-    if actor is None or not actor.is_active or actor.access_status != 'ACTIVE' or not module_permissions(actor,'procurement_purchase_orders').edit:
-        raise ValueError('The initiating user no longer has permission to send this Purchase Order. No mail was sent.')
+    from app.modules.procurement.models import PurchaseOrder, PurchaseOrderEmailAttempt, PO_STATUS_CANCELLED
+    from app.modules.procurement.email_workflow import require_email_actor, current_document_version, current_version_has_sent_email
+    require_email_actor(row.initiated_by_user_id)
     po = db.session.execute(select(PurchaseOrder).where(PurchaseOrder.id==row.purchase_order_id).with_for_update().execution_options(populate_existing=True)).scalar_one_or_none()
-    if po is None or po.status == PO_STATUS_CANCELLED or po.email_status == PO_EMAIL_SENT:
-        raise ValueError('Purchase Order is cancelled, unavailable or already sent. This email was not resubmitted.')
+    attempt = db.session.execute(select(PurchaseOrderEmailAttempt).where(PurchaseOrderEmailAttempt.erp_email_message_id == row.id)).scalar_one_or_none()
+    version = int(attempt.document_version or 1) if attempt else 1
+    if po is None or po.status == PO_STATUS_CANCELLED:
+        raise ValueError('Purchase Order is cancelled or unavailable. This email was not submitted.')
+    if current_document_version(po) != version:
+        raise ValueError('A newer PO amendment exists. Prepare its current email; this earlier version was not sent.')
+    if current_version_has_sent_email(po):
+        raise ValueError('A send is already recorded for this PO document version. This email was not resubmitted.')
     from app.modules.procurement.supplier_order import current_supplier_order_snapshot
     snap = current_supplier_order_snapshot(po.id,purchase_order=po)
     if not snap.has_active_quantity or snap.state_token != row.source_state_token:
@@ -139,6 +142,13 @@ def _finish_po(row, po):
     if attempt:
         attempt.status = 'SENT' if row.status=='SUBMITTED' else 'FAILED' if row.status=='FAILED' else 'PENDING'
         attempt.error_summary = row.last_error
+        if row.status == 'SUBMITTED':
+            attempt.confirmed_at, attempt.confirmed_by = utcnow(), row.initiated_by_user_id
+    if row.status == 'SUBMITTED' and po is not None:
+        from app.modules.procurement.placement import issue_purchase_order
+        issue_purchase_order(po, actor_id=row.initiated_by_user_id, method='ERP',
+            expected_version=int(attempt.document_version or 1) if attempt else 1,
+            source_ref=attempt.email_ref if attempt else str(row.id))
     if po is not None and row.status in {'SUBMITTED','FAILED'} and (row.status == 'SUBMITTED' or (po.email_status != 'SENT' and po.status != 'CANCELLED')):
         # An email failure never cancels the PO or rolls back the original order.
         po.email_status = PO_EMAIL_SENT if row.status=='SUBMITTED' else PO_EMAIL_FAILED
@@ -156,12 +166,16 @@ def _po_sent_notifications(row, po):
     try:
         with db.session.begin_nested():
             from app.modules.notifications.services import emit_event,emit_permission_event
+            from app.modules.procurement.models import PurchaseOrderEmailAttempt
+            attempt = db.session.execute(select(PurchaseOrderEmailAttempt).where(PurchaseOrderEmailAttempt.erp_email_message_id == row.id)).scalar_one_or_none()
+            version = int(attempt.document_version or 1) if attempt else 1
+            description = f'{po.po_ref} amendment version {version}' if version > 1 else po.po_ref
             emit_event(event_code='PO_SENT',user_ids=(po.requester_id,),permission_key='procurement_my_orders',
-                message=f'{po.po_ref} was submitted to the ERP email provider.',source_type='PURCHASE_ORDER',source_id=po.id,
-                target_action='PROCUREMENT_MY_ORDER',event_key=f'po-central-email:{row.id}',reference=po.po_ref)
+                message=f'{description} was submitted to the ERP email provider.',source_type='PURCHASE_ORDER',source_id=po.id,
+                target_action='PROCUREMENT_MY_ORDER',event_key=f'po-central-email:{row.id}:v{version}',reference=po.po_ref)
             emit_permission_event(event_code='PO_SENT',permission_key='procurement_purchase_orders',capability='view',
-                exclude_user_ids=(po.requester_id,),message=f'{po.po_ref} was submitted to the ERP email provider.',source_type='PURCHASE_ORDER',
-                source_id=po.id,target_action='PROCUREMENT_ORDER',event_key=f'po-central-email:{row.id}',reference=po.po_ref)
+                exclude_user_ids=(po.requester_id,),message=f'{description} was submitted to the ERP email provider.',source_type='PURCHASE_ORDER',
+                source_id=po.id,target_action='PROCUREMENT_ORDER',event_key=f'po-central-email:{row.id}:v{version}',reference=po.po_ref)
     except Exception:
         current_app.logger.warning('PO email submitted; optional notification could not be queued message_id=%s', row.id)
 

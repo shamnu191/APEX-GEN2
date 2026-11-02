@@ -5,6 +5,7 @@ The canonical SupplierResponseLine remains the cumulative confirmation source.
 """
 from __future__ import annotations
 from dataclasses import dataclass
+from datetime import date, datetime
 from hashlib import sha256
 import json
 import re
@@ -39,10 +40,11 @@ def line_confirmation(ordered, confirmed, *, responded):
     if not isinstance(responded, bool):
         raise ConfirmationValidationError("Supplier response existence must be explicit.")
     code = "INACTIVE" if ordered == 0 else "WAITING" if not responded else "SHORTFALL" if confirmed < ordered else "CONFIRMED"
-    return {"status":code, "status_label":STATUS_LABELS[code], "ordered":ordered,
+    additional = max(confirmed-ordered, 0) if responded else 0
+    return {"status":code, "status_label":"Confirmed — Above Ordered Qty" if code == "CONFIRMED" and additional else STATUS_LABELS[code], "ordered":ordered,
             "confirmed":confirmed, "responded":responded,
             "shortfall":max(ordered-confirmed,0) if responded else 0,
-            "waiting":ordered if not responded else 0}
+            "waiting":ordered if not responded else 0, "additional":additional}
 
 def confirmation_summary(rows):
     counts = {"CONFIRMED":0,"SHORTFALL":0,"WAITING":0,"INACTIVE":0}
@@ -84,6 +86,8 @@ def normalize_responses(rows):
         answered=row.get("expected_response_recorded")
         if not isinstance(answered,bool): raise ConfirmationValidationError("Reload the PO to obtain its response state.")
         result[line_id]={"quantity":value,"expected":expected,"expected_ordered":ordered,"expected_responded":answered}
+        if "eta" in row:
+            result[line_id]["eta"] = response_eta(row.get("eta"))
     if not result: raise ConfirmationValidationError("Enter at least one response. Blank means unanswered; 0 means unable to supply.")
     return result
 
@@ -98,14 +102,16 @@ def plan_responses(current, proposed):
         if answered:raise ConfirmationConflictError("This PO line already has a supplier response. This action only records unanswered lines; earlier answers were retained.")
         if before:raise ConfirmationConflictError("An unanswered line has an existing balance. A reviewed correction is required.")
         if ordered<=0:raise ConfirmationValidationError("An inactive PO line cannot receive a supplier response.")
-        if row["quantity"]>ordered:raise ConfirmationValidationError(f"Supplier Responded Qty for PO line {line_id} exceeds Effective Ordered Qty ({ordered:,}).")
-        result.append(SupplierLineAnswer(line_id,ordered,before,row["quantity"],row["quantity"],ordered-row["quantity"]))
+        result.append(SupplierLineAnswer(line_id,ordered,before,row["quantity"],row["quantity"],max(ordered-row["quantity"],0)))
     return tuple(result)
 
 def response_fingerprint(po_id,actor_id,proposed,supplier_reference,etd,remarks):
     payload={"mode":"LINE_RESPONSE","po_id":str(po_id),"actor_id":str(actor_id),
              "lines":[[str(k),str(v["quantity"]),str(v["expected"]),str(v["expected_ordered"]),v["expected_responded"]] for k,v in sorted(proposed.items())],
              "supplier_reference":supplier_reference,"etd":str(etd),"remarks":remarks or ""}
+    if any("eta" in row for row in proposed.values()):
+        payload["line_etas"] = [[str(key),str(row["eta"]) if row["eta"] else None]
+                                for key,row in sorted(proposed.items()) if "eta" in row]
     return sha256(json.dumps(payload,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
 
 @dataclass(frozen=True)
@@ -150,9 +156,10 @@ def plan_increments(current, proposed):
         before = exact_qty(before, "Cumulative Confirmed Qty")
         if row["expected"] != before or row["expected_ordered"] != ordered:
             raise ConfirmationConflictError("This PO line changed after the form was opened. Reopen the PO and review the latest quantities; nothing was added.")
-        if delta > max(ordered - before, 0):
-            raise ConfirmationValidationError(f"Confirm Now for PO line {line_id} exceeds Waiting for Confirmation ({max(ordered-before,0):,}).")
-        result.append(ConfirmationIncrement(line_id,ordered,before,delta,before+delta,ordered-before-delta))
+        if ordered <= 0:
+            raise ConfirmationValidationError("An inactive PO line cannot receive a supplier response.")
+        after = exact_qty(before + delta, "Cumulative Confirmed Qty")
+        result.append(ConfirmationIncrement(line_id,ordered,before,delta,after,max(ordered-after,0)))
     return tuple(result)
 
 def request_fingerprint(po_id, actor_id, proposed, supplier_reference, etd, remarks):
@@ -165,3 +172,19 @@ def idempotency_key(value):
     if not re.fullmatch(r"[A-Za-z0-9_-]{16,80}", key):
         raise ConfirmationValidationError("The confirmation token is missing or invalid. Reopen the PO before submitting.")
     return key
+
+
+def response_eta(value, *, required=False):
+    """A local supplier ETA is a real line date, independent of shipment ETD."""
+    if value is None or str(value).strip() == "":
+        if required:
+            raise ConfirmationValidationError("Enter an ETA for each positive local Factory confirmation.")
+        return None
+    if isinstance(value, datetime):
+        value = value.date()
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value).strip())
+    except ValueError:
+        raise ConfirmationValidationError("ETA must be a valid date.") from None

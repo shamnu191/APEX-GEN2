@@ -23,7 +23,7 @@ def database_engine():
         raise RuntimeError("DATABASE_URL is not a valid PostgreSQL URL (value hidden).") from None
     if url.drivername not in {"postgresql", "postgresql+psycopg"}:
         raise RuntimeError("Only the centralized PostgreSQL connection is supported.")
-    return create_engine(url.set(drivername="postgresql+psycopg"), poolclass=NullPool,
+    return create_engine(url.set(drivername="postgresql+psycopg"), poolclass=NullPool, hide_parameters=True,
                          connect_args={"connect_timeout": 15})
 
 
@@ -129,6 +129,8 @@ def inspect_connection(connection, manifest: dict) -> str:
         for table in ("operations_order_lines", "sales_order_approvals"):
             if table in tables and "delivery_location" in {c["name"] for c in inspector.get_columns(table, schema="public")}:
                 raise RuntimeError("Future delivery_location column already exists below its revision: " + table)
+    from deploy.factory_contracts import inspect_factory_schema
+    inspect_factory_schema(connection, manifest, revision)
     return revision
 
 
