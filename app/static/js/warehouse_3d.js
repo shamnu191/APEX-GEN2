@@ -4,6 +4,7 @@
 
   const root = document.getElementById('warehouseMapApp');
   if (!root) return;
+  const initialLoading = window.ApexModuleLoading?.begin({key:'warehouse-map',label:'3D Warehouse Map',essential:true,retry:()=>location.reload()});
 
   const stage = document.getElementById('warehouse3dStage');
   const loading = document.getElementById('warehouseMapLoading');
@@ -90,7 +91,8 @@
   }[ch]));
   const qty = value => Number(value || 0).toLocaleString('en-US');
 
-  const fail = message => {
+  const fail = (message, empty = false, error = null) => {
+    if(empty)initialLoading?.done();else initialLoading?.fail(error || new Error(message));
     if (loading) loading.hidden = true;
     if (fallbackText && message) fallbackText.textContent = message;
     if (fallback) fallback.hidden = false;
@@ -103,7 +105,8 @@
       headers:{Accept:'application/json'},
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok || data.ok === false) throw new Error(data.message || 'Request failed.');
+    if(response.redirected && /\/login(?:\?|$)/.test(response.url))throw Object.assign(new Error('Your session expired. Sign in and reopen this page.'),{status:401});
+    if (!response.ok || data.ok === false) throw Object.assign(new Error(data.message || 'Request failed.'),{status:response.status});
     return data;
   };
 
@@ -140,16 +143,18 @@
 
   Promise.all([import('three'), import('three/addons/controls/OrbitControls.js')])
     .then(async ([THREE, controlsModule]) => {
+      if(initialLoading&&!initialLoading.active())return;
       let layout;
       try {
         layout = await fetchJson(layoutUrl);
       } catch (error) {
         console.error('Warehouse layout status could not be loaded:', error);
-        fail('Unable to load active warehouse locations from Location Master. The rest of the ERP is unaffected.');
+        fail('Unable to load active warehouse locations from Location Master. The rest of the ERP is unaffected.',false,error);
         return;
       }
+      if(initialLoading&&!initialLoading.active())return;
       if (!layout?.positions?.length || !layout?.geometry?.row_pairs?.length) {
-        fail('No active level-aware MW Locations are available. Activate/create Rack + Level records in Location Master first.');
+        fail('No active level-aware MW Locations are available. Activate/create Rack + Level records in Location Master first.', true);
         return;
       }
       initWarehouse(THREE, controlsModule.OrbitControls, layout);
@@ -1611,6 +1616,7 @@
     clearSelection();
     if (loading) loading.hidden = true;
     animate(performance.now());
+    initialLoading?.done();
   }
 
 

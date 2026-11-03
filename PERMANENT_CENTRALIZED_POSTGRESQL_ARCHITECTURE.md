@@ -598,16 +598,3 @@ Verify for every relevant build:
 - Requester PDFs contain actual Batch/MFG/EXP/Qty and omit Warehouse-only
   Inventory IDs and Locations. Warehouse drafts and Transfer Out PDFs retain
   their proper internal or actual-transfer lineage.
-
-
-## Internal Sierra Factory workflow —0121
-
-Sierra classification uses the canonical Supplier Master name containing SIERRA anywhere, case-insensitively. Manufacturer and Product Name do not decide the route. Internal placement attaches an immutable versioned PO PDF and uses the existing in-app notifications without an email prerequisite. Non-Sierra email and international Shipment workflows retain their existing authorization and lifecycle.
-
-Factory review state, action history, immutable document versions and dispatch idempotency are normalized relational records in the same PostgreSQL database. They reference the existing canonical Purchase Order, User and Dispatch BIGINT identities. They do not copy authoritative ordered, confirmed or physical stock totals. Factory responses remain SupplierResponse/SupplierResponseLine with canonical confirmation event history. The same PO retains amendments and prior responses.
-
-For newly placed Sierra orders, local Dispatch is PurchaseOrderDispatch/PurchaseOrderDispatchLine with LOCAL mode and no mandatory arrival/port/Shipment. WarehouseReceipt.dispatch_line_id links actual receiving to the exact canonical Dispatch line; services validate its Dispatch header, PO, PO Line and Item identities before commit. Physical receiving and later Pending Allocation remain separate operations. Legacy direct local receipt and real historical Shipment lineages are retained and reconciled without double-counting.
-
-Local dispatch authority preserves explicitly confirmed excess using the response's original ordered basis. Approved cancellation and existing commitments remain effective; ETA-only revisions cannot reset that basis. This local rule does not change international dispatch caps, canonical Sales Remaining Qty or Inventory Available.
-
-The0121 migration preserves every original business column/value and adds five connected workflow/history tables, the nullable WarehouseReceipt Dispatch-line relationship and precise local/international Dispatch constraints. Confirmed Orders permissions are an explicitly verified copy of existing Factory View/Edit grants; original permission rows remain in preservation fingerprints. The startup guard checks validated/enforced constraints and complete valid/ready/live indexes for the0121 additions. No canonical table is destructively recreated.

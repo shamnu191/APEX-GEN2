@@ -23,6 +23,7 @@ from app.modules.items.models import Item
 from app.modules.item_types.models import ItemType
 from app.modules.locations.models import Location
 from app.modules.notifications.models import Notification
+from app.modules.notifications.workspace_scope import notification_workspace_predicate
 from app.modules.operations.models import OperationsOrderLine, OperationsBooking
 from app.modules.invoices.aggregates import effective_invoiced_qty_subquery
 from app.modules.operations.tracking_quantities import active_booked_qty_subquery, active_on_hold_qty_subquery
@@ -535,7 +536,7 @@ class DashboardDataService:
         return self._cached("tasks", load)
 
     def notifications(self):
-        return self._cached("notifications", lambda: int(db.session.execute(select(func.count(Notification.id)).where(Notification.recipient_user_id == int(self.user.id), Notification.is_read.is_(False))).scalar_one() or 0))
+        return self._cached("notifications", lambda: int(db.session.execute(select(func.count(Notification.id)).where(Notification.recipient_user_id == int(self.user.id), Notification.is_read.is_(False), notification_workspace_predicate(self.user))).scalar_one() or 0))
 
     def procurement(self):
         def load():

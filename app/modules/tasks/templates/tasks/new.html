@@ -1,12 +1,12 @@
 {% extends 'layouts/base.html' %}
-{% from 'tasks/_assignees.html' import assignee_picker %}
+{% from 'tasks/_assignees.html' import assignee_picker with context %}
 {% block title %}New Task · {{ app_name }}{% endblock %}
 {% block page_heading %}New Task{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/task_assignees.css') }}?v=0117">{% endblock %}
 {% block content %}
 {% set values = form_values|default({}) %}
 <section class="panel task-form-card">
-  <div class="panel-head"><div><p class="eyebrow">Tasks · New Issue</p><h2>Create Task</h2><p>Assign one shared action or issue to one or more active ERP users.</p></div><a class="btn btn-ghost" href="{{ url_for('tasks.list_tasks') }}">Back to Tasks</a></div>
+  <div class="panel-head"><div><p class="eyebrow">Tasks · New Issue</p><h2>Create Task</h2><p>Assign one shared action or issue to one or more active ERP users.</p></div><a class="btn btn-ghost" href="{{ workspace_url_for('tasks.list_tasks') }}">Back to Tasks</a></div>
   <form method="post" class="task-form" id="taskCreateForm">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="creation_token" value="{{ creation_token }}">
     <label class="field"><span>Task Title <b>*</b></span><input name="title" maxlength="255" value="{{ values.get('title', '') }}" required></label>
@@ -16,7 +16,7 @@
       <label class="field"><span>Due Date</span><input type="date" name="due_date" value="{{ values.get('due_date', '') }}"></label>
     </div>
     <label class="field"><span>Description / Message <b>*</b></span><textarea name="description" rows="8" maxlength="10000" required placeholder="Describe the issue, required action or expected outcome.">{{ values.get('description', '') }}</textarea></label>
-    <div class="form-actions"><a class="btn btn-ghost" href="{{ url_for('tasks.list_tasks') }}">Cancel</a><button class="btn btn-primary" type="submit">Create Task</button></div>
+    <div class="form-actions"><a class="btn btn-ghost" href="{{ workspace_url_for('tasks.list_tasks') }}">Cancel</a><button class="btn btn-primary" type="submit">Create Task</button></div>
   </form>
 </section>
 {% endblock %}

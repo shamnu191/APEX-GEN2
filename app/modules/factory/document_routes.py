@@ -10,16 +10,29 @@ from app.extensions import db
 from app.modules.procurement.confirmation_rules import ConfirmationValidationError, exact_qty
 from .document_models import FactoryPurchaseOrderDocument
 from .documents import (FactoryDocumentConflict, FactoryDocumentError, authorize_document_po,
-    issued_factory_document, resend_internal_order)
+    issued_factory_document, resend_internal_order, document_url)
 
 bp = Blueprint("factory_documents", __name__)
 
 
+def _document_access_scope():
+    if request.endpoint in {'factory_documents.healthcare_document', 'factory_documents.healthcare_document_history'}:
+        from app.core.security import module_permissions
+        if not any(module_permissions(current_user, key).view for key in
+                ('procurement_purchase_orders','procurement_pending_orders','procurement_open_orders',
+                 'procurement_shortfall_orders','procurement_my_orders')):
+            abort(403)
+        return "procurement"
+    return "factory"
+
+
+@bp.get("/procurement/purchase-orders/<int:po_id>/factory-document.pdf", endpoint="healthcare_document")
 @bp.get("/factory/order-requests/<int:po_id>/purchase-order.pdf")
 @login_required
 def current_document(po_id):
+    access_scope = _document_access_scope()
     try:
-        po = authorize_document_po(current_user, po_id, lock=True)
+        po = authorize_document_po(current_user, po_id, lock=True, access_scope=access_scope)
         if request.args.get("version"):
             try:
                 version = exact_qty(request.args["version"], "Document version", positive=True)
@@ -54,11 +67,13 @@ def current_document(po_id):
     return response
 
 
+@bp.get("/procurement/purchase-orders/<int:po_id>/factory-documents", endpoint="healthcare_document_history")
 @bp.get("/factory/order-requests/<int:po_id>/documents")
 @login_required
 def document_history(po_id):
+    access_scope = _document_access_scope()
     try:
-        po = authorize_document_po(current_user, po_id)
+        po = authorize_document_po(current_user, po_id, access_scope=access_scope)
     except PermissionError:
         abort(403)
     except LookupError:
@@ -73,8 +88,8 @@ def document_history(po_id):
             "filename": row.filename, "generated_at": row.generated_at.isoformat(),
             "current_issued": int(row.document_version) == int(po.issued_version),
             "pdf_sha256": row.pdf_sha256,
-            "view_url": url_for("factory_documents.current_document", po_id=po.id, version=row.document_version),
-            "download_url": url_for("factory_documents.current_document", po_id=po.id, version=row.document_version, download=1),
+            "view_url": document_url(po.id, version=row.document_version),
+            "download_url": document_url(po.id, version=row.document_version, download=1),
         } for row in page.items], page=page.page, pages=page.pages, total=page.total,
         has_next=page.has_next, has_prev=page.has_prev, per_page=page.per_page)
 
@@ -93,7 +108,7 @@ def resend(po_id):
             message=("This version was already sent to Factory." if result.replayed else
                      "Corrected Purchase Order and its current PDF sent internally to Factory." if result.changed else
                      "The current Purchase Order PDF is already available to Factory."),
-            pdf_url=url_for("factory_documents.current_document", po_id=po_id))
+            pdf_url=document_url(po_id))
     except PermissionError as exc:
         return jsonify(ok=False, message=str(exc)), 403
     except LookupError:

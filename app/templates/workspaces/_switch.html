@@ -1,0 +1,34 @@
+<dialog id="workspaceSwitchDialog" class="workspace-switch-dialog" aria-labelledby="workspaceSwitchTitle" aria-describedby="workspaceSwitchDescription">
+  <div class="workspace-switch-dialog-body">
+    <p class="eyebrow">WORKSPACE</p>
+    <h2 id="workspaceSwitchTitle">Switch workspace?</h2>
+    <p id="workspaceSwitchDescription"></p>
+  </div>
+  <footer class="workspace-switch-dialog-actions">
+    <button type="button" class="btn btn-secondary" id="workspaceSwitchCancel" autofocus>Cancel</button>
+    <button type="button" class="btn btn-primary" id="workspaceSwitchConfirm">Switch</button>
+  </footer>
+</dialog>
+<div id="workspaceTransition" class="workspace-transition" hidden role="dialog" aria-modal="true" aria-labelledby="workspaceTransitionTitle" aria-describedby="workspaceTransitionSubtitle" data-prepare-url="{{ url_for('workspaces.prepare_switch') }}">
+  <section class="workspace-transition-card" aria-busy="true">
+    <span class="workspace-transition-eyebrow">APEX GEN2</span>
+    <div class="workspace-transition-art" aria-hidden="true">
+      <div id="workspaceFactoryArt" hidden>
+        <img id="workspaceFactoryImage" width="480" height="250" alt="" src="{{ url_for('static',filename='workspaces/factory-still.svg') }}" data-motion-src="{{ url_for('static',filename='workspaces/factory-cartoon.svg') }}" data-still-src="{{ url_for('static',filename='workspaces/factory-still.svg') }}">
+      </div>
+      <div id="workspaceDeliveryArt" hidden>
+        <video id="workspaceDeliveryVideo" width="640" height="320" muted loop autoplay playsinline preload="none" poster="{{ url_for('static',filename='workspaces/delivery-still.svg') }}" data-webm="{{ url_for('static',filename='workspaces/healthcare-delivery.webm') }}" data-mp4="{{ url_for('static',filename='workspaces/healthcare-delivery.mp4') }}" hidden></video>
+        <img id="workspaceDeliveryFallback" width="480" height="250" alt="" src="{{ url_for('static',filename='workspaces/delivery-still.svg') }}" data-motion-src="{{ url_for('static',filename='workspaces/delivery-fallback.svg') }}" data-still-src="{{ url_for('static',filename='workspaces/delivery-still.svg') }}">
+      </div>
+    </div>
+    <h2 id="workspaceTransitionTitle" tabindex="-1"></h2>
+    <p id="workspaceTransitionSubtitle"></p>
+    <div id="workspaceTransitionProgress" class="workspace-transition-progress" role="status" aria-live="polite"><span aria-hidden="true"></span><span id="workspaceTransitionStatus">Checking access and preparing the workspace…</span></div>
+    <div id="workspaceTransitionError" class="workspace-transition-error" role="alert" hidden></div>
+    <div class="workspace-transition-actions">
+      <button type="button" class="btn btn-primary" id="workspaceTransitionRetry" hidden>Retry</button>
+      <a class="btn btn-primary" id="workspaceTransitionLogin" hidden>Sign in</a>
+      <button type="button" class="btn btn-secondary" id="workspaceTransitionReturn">Return</button>
+    </div>
+  </section>
+</div>

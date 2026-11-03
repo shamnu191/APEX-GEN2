@@ -1,5 +1,6 @@
 {% extends 'layouts/base.html' %}
 {% block title %}PO Email · {{ app_name }}{% endblock %}
+{% block application_header %}{% if not embedded %}{{ super() }}{% endif %}{% endblock %}
 {% block content %}
 <div class="po-email-workspace" data-embedded="{{ '1' if embedded else '0' }}">
   <header class="po-email-header">

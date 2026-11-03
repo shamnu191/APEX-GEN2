@@ -31,13 +31,7 @@
     columnPanel.style.left = `${Math.max(12, Math.min(box.left, innerWidth - width - 12))}px`;
     columnPanel.style.top = `${Math.max(12, Math.min(box.bottom + 6, innerHeight - columnPanel.offsetHeight - 12))}px`;
   };
-  columnButton?.addEventListener('click', () => {
-    // Same pair of independent pickers; never leave two overlays on top of one another.
-    const filters = document.getElementById('invoiceFilterColumnsPanel');
-    if (filters) filters.hidden = true;
-    document.getElementById('invoiceFilterColumnsButton')?.setAttribute('aria-expanded', 'false');
-    positionColumns();
-  });
+  columnButton?.addEventListener('click', positionColumns);
   window.addEventListener('resize', positionColumns);
   document.addEventListener('scroll', positionColumns, {capture: true, passive: true});
 
@@ -52,9 +46,7 @@
       at: Date.now(), to: destination.pathname + destination.search,
       fields: fields().map(field => [field.name, field.value]),
       columns: choices('invoiceColumnList'),
-      filters: choices('invoiceFilterColumnList'),
       columnsOpen: columnPanel ? !columnPanel.hidden : false,
-      filtersOpen: !document.getElementById('invoiceFilterColumnsPanel')?.hidden,
       left: scroll?.scrollLeft || 0, top: scroll?.scrollTop || 0,
     };
     // One-shot same-tab transition state, not persistent filter preferences.
@@ -83,10 +75,7 @@
   };
   restoreChoices('invoiceColumnList', draft.columns);
   if (draft.columnsOpen) columnButton?.click();
-  if (draft.filtersOpen) {
-    document.getElementById('invoiceFilterColumnsButton')?.click();
-    restoreChoices('invoiceFilterColumnList', draft.filters);
-  }
+  document.dispatchEvent(new CustomEvent('apex:invoice-draft-restored'));
   requestAnimationFrame(() => {
     const scroll = document.getElementById('invoiceTableScroll');
     if (scroll) {

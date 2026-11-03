@@ -23,6 +23,7 @@ from app.modules.email_connections.models import EMAIL_CONNECTION_CONNECTED, Use
 from app.modules.inventory.models import InventoryReceipt, STOCK_ISSUE_ACTIVE
 from app.modules.inventory.sfda import SFDA_PENDING
 from app.modules.notifications.models import Notification
+from app.modules.notifications.workspace_scope import notification_workspace_predicate
 from app.modules.notifications.presentation import notification_presentation
 from app.modules.operations.models import OperationsBooking, OperationsOrderLine
 from app.modules.invoices.aggregates import effective_invoiced_qty_subquery
@@ -189,7 +190,7 @@ def notification_summary(user) -> tuple[dict, ...]:
     uid = int(user.id)
     rows = list(db.session.execute(
         select(Notification)
-        .where(Notification.recipient_user_id == uid)
+        .where(Notification.recipient_user_id == uid, notification_workspace_predicate(user))
         .order_by(Notification.is_read.asc(), Notification.created_at.desc(), Notification.id.desc())
         .limit(6)
     ).scalars())
@@ -286,7 +287,7 @@ def _task_notification_metrics(user) -> list[dict]:
                 Notification.is_read.is_(False),
                 Notification.presentation_type.in_(("ACTION_REQUIRED", "WARNING")),
             ).label("action_count"),
-        ).where(Notification.recipient_user_id == uid)
+        ).where(Notification.recipient_user_id == uid, notification_workspace_predicate(user))
     ).one()
     unread = int(notification_counts.unread_count or 0)
     action_needed = int(notification_counts.action_count or 0)
@@ -813,7 +814,7 @@ def smart_home_metrics(user, perms: dict[str, bool], identity: DashboardIdentity
     if overdue_tasks:
         fallback.append(_home_metric("home_overdue", "Overdue Tasks", overdue_tasks, icon="warning", tone="danger", endpoint="tasks.list_tasks", params={"tab": "mine"}, caption="Past due date"))
     unread = _scalar_count(select(func.count(Notification.id)).where(
-        Notification.recipient_user_id == int(user.id), Notification.is_read.is_(False)
+        Notification.recipient_user_id == int(user.id), Notification.is_read.is_(False), notification_workspace_predicate(user)
     ))
     fallback.append(_home_metric("home_notifications", "Unread Notifications", unread, icon="bell", tone="blue",
                                  endpoint="notifications.list_notifications", params={"state": "UNREAD"}, caption="Recent ERP activity"))

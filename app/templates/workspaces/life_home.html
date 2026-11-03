@@ -1,0 +1,34 @@
+{% extends 'layouts/base.html' %}
+{% from 'components/aurora_icons.html' import aurora_icon %}
+{% block title %}Home · Sierra Life{% endblock %}
+{% block content %}
+<section class="aurora-hub-page workspace-life-home" aria-labelledby="lifeHomeHeading" data-workspace-home="life">
+  <header class="aurora-hub-heading">
+    <div class="aurora-hub-identity">{{ aurora_icon('factory') }}<div><p class="eyebrow">SIERRA LIFE</p><h2 id="lifeHomeHeading">Factory workspace</h2><p>Review order requests, respond to confirmed quantities and prepare authorized dispatches.</p></div></div>
+    <a class="btn btn-secondary aurora-back-modules" href="{{ workspace_url_for('auth.modules_page') }}">All modules <span aria-hidden="true">↗</span></a>
+  </header>
+  {% set life = namespace(factory=none) %}
+  {% for module in navigation_modules %}{% if module.key == 'factory' %}{% set life.factory = module %}{% endif %}{% endfor %}
+  {% if life.factory %}
+  <div class="aurora-hub-toolbar"><div><h3>{{ life.factory.name }}</h3><p>Your authorized Factory pages</p></div><a class="btn btn-secondary" href="{{ workspace_url_for('auth.module_hub', module_key='factory') }}">Open Factory Hub</a></div>
+  <div class="aurora-submodule-grid">
+    {% for link in life.factory.links %}
+    <a class="aurora-submodule-card" href="{{ workspace_url_for(link.endpoint) }}" style="--aurora-card-index:{{ loop.index0 }}">
+      <span class="aurora-submodule-icon">{{ aurora_icon(link.icon) }}</span>
+      <span class="aurora-submodule-copy"><strong>{{ link.label }}</strong><small>{{ link.description }}</small></span>
+      <span class="aurora-submodule-open">Open page <span aria-hidden="true">↗</span></span>
+    </a>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="aurora-hub-empty"><h3>No Factory pages are currently assigned.</h3><p>Your account can enter Sierra Life. An administrator can review your Factory module permissions.</p></div>
+  {% endif %}
+  {% if quick_navigation_modules %}
+  <div class="aurora-hub-toolbar"><div><h3>Your quick shortcuts</h3><p>Saved destinations for Sierra Life</p></div><a href="{{ workspace_url_for('auth.quick_modules_page') }}">Customize shortcuts</a></div>
+  <div class="workspace-life-shortcuts">
+    {% for shortcut in quick_navigation_modules %}<a class="btn btn-secondary" href="{{ workspace_url_for(shortcut.landing_endpoint, **shortcut.landing_kwargs) }}{% if shortcut.fragment %}#{{ shortcut.fragment }}{% endif %}">{{ nav_icon(shortcut.icon) }} {{ shortcut.name }}</a>{% endfor %}
+  </div>
+  {% endif %}
+  <footer class="aurora-hub-footer"><span>Orders and responses stay linked to the same Purchase Orders.</span><a href="{{ workspace_url_for('auth.my_profile') }}">My Profile <span aria-hidden="true">↗</span></a></footer>
+</section>
+{% endblock %}

@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import secrets
 
-from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request
 from flask_login import current_user, login_required
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased, joinedload, lazyload
 
 from app.core.models import SalesProfile, User
+from app.core.workspaces import workspace_url_for as url_for
 from app.core.pagination import paginate
 from app.core.workflow_actionability import ACTION_REQUIRED, action_first_order, action_required_predicate
 from app.extensions import db

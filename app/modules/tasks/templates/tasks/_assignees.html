@@ -5,7 +5,7 @@
 {%- endmacro %}
 
 {% macro assignee_picker(selected_users, current_users, label='Assign To', reassign=false, max_assignees=100) -%}
-<div class="field task-user-picker" data-task-assignee-picker data-lookup-url="{{ url_for('tasks.user_lookup') }}" data-max-assignees="{{ max_assignees }}">
+<div class="field task-user-picker" data-task-assignee-picker data-lookup-url="{{ workspace_url_for('tasks.user_lookup') }}" data-max-assignees="{{ max_assignees }}">
   <label for="taskAssigneeSearch">{{ label }} <b>*</b></label>
   <div class="task-assignee-chips" id="taskAssigneeChips" aria-label="Selected users"></div>
   <div id="taskAssigneeInputs"></div>

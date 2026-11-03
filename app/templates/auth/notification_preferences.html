@@ -9,10 +9,10 @@
       <h2>Customize Notifications</h2>
       <p>Choose which APEX workflow notifications you receive inside APEX, by email, or through both channels. Recipient eligibility and permissions remain authoritative.</p>
     </div>
-    <a class="btn btn-secondary" href="{{ url_for('auth.my_profile') }}">← Back to My Profile</a>
+    <a class="btn btn-secondary" href="{{ workspace_url_for('auth.my_profile') }}">← Back to My Profile</a>
   </header>
 
-  <form class="panel notification-preferences-card" id="notificationPreferenceForm" method="post" action="{{ url_for('auth.update_notification_preferences') }}">
+  <form class="panel notification-preferences-card" id="notificationPreferenceForm" method="post" action="{{ workspace_url_for('auth.update_notification_preferences') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="notification-preferences-toolbar">
       <div>
@@ -68,7 +68,7 @@
       <span>These settings control communication only. Tasks, requests, bookings, approvals and all other ERP transactions continue normally. Existing Notification history is never deleted.</span>
     </div>
     <div class="notification-preferences-actions">
-      <a class="btn btn-secondary" href="{{ url_for('auth.my_profile') }}">Cancel</a>
+      <a class="btn btn-secondary" href="{{ workspace_url_for('auth.my_profile') }}">Cancel</a>
       <button class="btn btn-primary" type="submit">Save Notification Preferences</button>
     </div>
   </form>

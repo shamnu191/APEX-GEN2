@@ -40,3 +40,55 @@ body.apex-ref-ui :is(.operations-table,.invoice-list-table) :is(.action-cell,.ac
 /* Resize handles must not paint through the opaque sticky Action header. */
 .apex-layout-editing th.apex-layout-positioned{z-index:1}
 .apex-layout-editing :is(th.action-head,th.invoice-sticky-action,th.ops-edit-line-column){z-index:25}
+
+/* 0125 personal presentation. These selectors affect only explicitly selected
+   settings; existing global/default layouts keep their current appearance. */
+body.apex-ref-ui table[data-personal-borders="none"] > :is(thead,tbody,tfoot) > tr > :is(th,td){border:0!important}
+body.apex-ref-ui table[data-personal-borders="horizontal"] > :is(thead,tbody,tfoot) > tr > :is(th,td){border:0!important;border-bottom:1px solid var(--apex-border-strong,var(--line))!important}
+body.apex-ref-ui table[data-personal-borders="grid"] > :is(thead,tbody,tfoot) > tr > :is(th,td){border:1px solid var(--apex-border-strong,var(--line))!important}
+body.apex-ref-ui table[data-personal-density="compact"] > :is(thead,tbody,tfoot) > tr > :is(th,td){padding-block:6px!important;height:auto!important;line-height:1.35!important}
+body.apex-ref-ui table[data-personal-density="normal"] > :is(thead,tbody,tfoot) > tr > :is(th,td){padding-block:11px!important;height:auto!important;line-height:1.45!important}
+body.apex-ref-ui table[data-personal-wrap="true"] > :is(thead,tbody,tfoot) > tr > .apex-layout-wrap-allowed{white-space:normal!important;overflow-wrap:break-word!important;word-break:normal!important}
+body.apex-ref-ui table[data-personal-wrap="true"] > :is(thead,tbody,tfoot) > tr > .apex-layout-wrap-allowed :is(.table-clamp,.ops-product-description,.cell-secondary,.factory-remark-text){white-space:normal!important;overflow:visible!important;text-overflow:clip!important;-webkit-line-clamp:unset!important;line-clamp:unset!important;max-height:none!important;overflow-wrap:break-word!important}
+body.apex-ref-ui table[data-personal-wrap="false"] > :is(thead,tbody,tfoot) > tr > .apex-layout-wrap-allowed{white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important}
+body.apex-ref-ui table[data-personal-wrap="false"] > :is(thead,tbody,tfoot) > tr > .apex-layout-wrap-allowed :is(.table-clamp,.ops-product-description,.cell-secondary,.factory-remark-text){display:block!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;-webkit-line-clamp:unset!important;line-clamp:unset!important;max-width:100%!important}
+body.apex-ref-ui table.apex-personal-layout > :is(thead,tbody,tfoot) > tr > .apex-layout-atomic :is(.mono,.ops-code,.ops-quantity,.ops-money,.date-cell){white-space:nowrap!important;word-break:normal!important;overflow-wrap:normal!important}
+body.apex-ref-ui table.apex-personal-layout :is(input,select,textarea,button){max-width:100%}
+.apex-personal-manager{min-width:0;max-width:100%;overflow:hidden}
+.personal-table-selectors{display:grid;grid-template-columns:minmax(160px,1fr) minmax(240px,2fr);gap:12px;padding:0 16px 12px}
+.personal-table-selectors .form-field{min-width:0}
+.personal-table-selectors :is(input,select){min-width:0;width:100%;max-width:100%}
+.personal-layout-notice{padding:0 16px 12px;margin:0;min-height:28px}
+.personal-customize-heading{display:flex;align-items:end;justify-content:space-between;gap:16px;padding:14px 16px 10px}
+.personal-customize-heading h3{font-size:15px;margin:2px 0 0}
+.personal-customize-heading .eyebrow{margin:0;font-size:10px}
+.personal-customize-heading>p{max-width:460px;margin:0;font-size:11px}
+.personal-column-settings{max-height:340px!important;overflow:auto!important;max-width:100%;margin:0 16px;border:1px solid var(--apex-border,var(--line));border-radius:10px}
+.personal-column-settings>table{min-width:700px!important;width:100%!important;table-layout:fixed}
+.personal-column-settings th:nth-child(1){width:90px}.personal-column-settings th:nth-child(2){width:30%}.personal-column-settings th:nth-child(3),.personal-column-settings th:nth-child(4){width:125px}.personal-column-settings th:nth-child(5){width:115px}.personal-column-settings th:nth-child(6){width:65px}
+.personal-column-settings thead{position:sticky;top:0;z-index:3}
+.personal-column-settings :is(th,td){padding:6px 9px!important;vertical-align:middle;font-size:12px!important}
+.personal-column-settings :is(input[type="number"],select){font-size:12px!important;min-height:32px!important;height:32px!important;padding:4px 7px!important;width:100%;min-width:0;max-width:100%}
+.personal-column-settings input[type="checkbox"]{width:16px;height:16px;min-height:0;margin:0;accent-color:var(--apex-primary)}
+.personal-column-settings td:nth-child(1),.personal-column-settings td:nth-child(6){text-align:center}
+.personal-column-settings td strong{font-size:12px;font-weight:500}
+.personal-column-settings td small{display:block;font-size:10px}
+.personal-column-grab{cursor:grab;font-size:19px!important;padding:1px 7px!important;min-height:25px!important;line-height:1!important}
+.personal-column-grab:disabled{cursor:default;opacity:.45}
+.personal-column-settings tr.is-dragging{opacity:.45}
+.personal-column-settings tr.is-drop-target td{border-top:2px solid var(--apex-primary)!important}
+.personal-appearance-controls{display:flex;flex-wrap:wrap;gap:12px;padding:16px 16px 0}
+.personal-appearance-controls>label{min-width:160px;flex:1;max-width:250px}
+.personal-appearance-controls select{min-height:35px;font-size:12px}
+.personal-table-preview{margin:0 16px;max-width:calc(100% - 32px)!important;max-height:330px;overflow:auto!important;border:1px solid var(--apex-border,var(--line));border-radius:10px}
+.personal-table-preview table{min-width:100%}
+.personal-table-preview :is(th,td){font-size:12px}
+.personal-table-preview .action-head,.personal-table-preview .action-cell{position:sticky;right:0;z-index:2;background:var(--apex-surface,var(--surface))}
+.personal-table-preview th.apex-layout-positioned{position:relative}
+.personal-layout-footer{padding:14px 16px 16px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.personal-layout-footer>p{font-size:11px;max-width:500px;margin:0}
+.personal-layout-footer .form-actions{margin:0;flex-wrap:wrap}
+@media(max-width:680px){.personal-table-selectors{grid-template-columns:minmax(0,1fr)}.personal-customize-heading{display:block}.personal-customize-heading>p{margin-top:6px}.personal-appearance-controls>label{max-width:none;min-width:120px}.personal-layout-footer{display:block}.personal-layout-footer .form-actions{margin-top:12px}.personal-column-settings{max-height:300px!important}}
+
+/* A revoked table cannot be exposed by a module-specific display override. */
+body.apex-ref-ui table[data-layout-access-revoked="1"]{display:none!important}

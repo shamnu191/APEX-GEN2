@@ -22,6 +22,7 @@ from app.modules.email_connections.services import (PasswordResetError, ensure_u
 from app.modules.items.models import Item
 from app.modules.operations.sales_scope import backfill_unambiguous_sales_assignments
 from app.modules.admin.sales_accounts import configure_sales_account
+from app.modules.admin.account_access import configure_account_access, stored_permission_snapshot
 from app.modules.procurement.models import PurchaseOrder, PurchaseOrderDispatch
 from app.modules.shipments.models import Shipment, WarehouseReceipt
 from app.extensions import db
@@ -254,7 +255,7 @@ def users():
     page_number = request.args.get("page", 1, type=int)
     stmt = select(User).outerjoin(SalesProfile, SalesProfile.user_id == User.id).options(selectinload(User.module_permissions), selectinload(User.sales_profile).selectinload(SalesProfile.supervisor_user).selectinload(User.sales_profile)).order_by(User.is_admin.desc(), User.username.asc(), User.id.asc())
     if tab == "staff":
-        stmt = stmt.where(User.staff_access.is_(True))
+        stmt = stmt.where(or_(User.staff_access.is_(True), User.is_factory_account.is_(True), User.is_admin.is_(True)))
     elif tab == "sales":
         stmt = stmt.where(SalesProfile.id.is_not(None))
     else:
@@ -337,6 +338,7 @@ def create_user():
         db.session.add(user)
         db.session.flush()
         configure_sales_account(user, data, actor_id=current_user.id)
+        permissions = configure_account_access(user, data, permissions, actor=current_user, creating=True)
         permission_changes = _sync_permissions(user, permissions)
         add_audit_event(
             module="admin_users", action="staff_login_created",
@@ -352,6 +354,9 @@ def create_user():
                 metadata={"changes": permission_changes},
             )
         db.session.commit()
+    except PermissionError as exc:
+        db.session.rollback()
+        return jsonify(ok=False, message=str(exc)), 403
     except ValueError as exc:
         db.session.rollback()
         return jsonify(ok=False, message=str(exc)), 400
@@ -415,12 +420,19 @@ def create_sales_user():
         db.session.add(user); db.session.flush()
         profile = SalesProfile(user_id=user.id, display_name=display_name, sales_role=role, supervisor_user_id=supervisor_user_id, active=enabled)
         db.session.add(profile)
+        user.sales_profile = profile
+        permissions = configure_account_access(user, data, permissions, actor=current_user, creating=True)
         permission_changes = _sync_permissions(user, permissions)
         backfill = backfill_unambiguous_sales_assignments()
         add_audit_event(module="admin_users", action="sales_login_created", summary=f"Sales Login {username} ({display_name}) created by {current_user.username}.", entity_type="user", entity_id=user.id, reference=username, metadata={"account_type":"Sales","sales_role":role,"supervisor_user_id":supervisor_user_id,"status":access_status,"backfill":backfill})
         if permission_changes:
             add_audit_event(module="admin_users", action="permissions_assigned", summary=f"Initial module permissions assigned to Sales Login {username}.", entity_type="user", entity_id=user.id, reference=username, metadata={"changes":permission_changes})
         db.session.commit()
+    except PermissionError as exc:
+        db.session.rollback()
+        return jsonify(ok=False, message=str(exc)), 403
+    except ValueError as exc:
+        db.session.rollback(); return jsonify(ok=False, message=str(exc)), 400
     except IntegrityError:
         db.session.rollback(); return jsonify(ok=False, message="Username or email already exists."), 409
     except Exception:
@@ -440,7 +452,7 @@ def user_details(user_id: int):
     ).scalar_one_or_none()
     if user is None:
         abort(404)
-    snapshot = _permission_snapshot(user)
+    snapshot = stored_permission_snapshot(user)
     supervisors = list(db.session.execute(
         select(SalesProfile).join(User, User.id == SalesProfile.user_id).options(selectinload(SalesProfile.user)).where(
             SalesProfile.sales_role == "SUPERVISOR", SalesProfile.active.is_(True), User.is_active.is_(True),
@@ -480,25 +492,29 @@ def user_details(user_id: int):
 @login_required
 @admin_required
 def update_user(user_id: int):
+    # Serialize account privilege changes before locking a target User. Existing
+    # identity and permissions then change within this same atomic transaction.
+    db.session.execute(text("SELECT pg_advisory_xact_lock(1280128)"))
     user = db.session.execute(
         select(User).where(User.id == user_id).options(selectinload(User.module_permissions)).with_for_update()
     ).scalar_one_or_none()
     if user is None:
         abort(404)
-    if user.is_admin:
-        return jsonify(ok=False, message="The primary Admin account is protected from User Management changes."), 403
-
     data = request.get_json(silent=True) or {}
     username = _username_value(data.get("username", user.username))
     error = _username_error(username, exclude_user_id=user.id)
     if error:
         return jsonify(ok=False, message=error), 400
     try:
-        email = validate_user_email(data.get("email", user.email))
-        ensure_user_email_unique(email, exclude_user_id=user.id)
+        requested_email = data.get("email", user.email)
+        # Existing legacy accounts may have no email. An entitlement-only edit
+        # must not force a new identity value; populated emails remain required.
+        email = None if not user.email and requested_email in (None, "") else validate_user_email(requested_email)
+        if email is not None:
+            ensure_user_email_unique(email, exclude_user_id=user.id)
     except ValueError as exc:
         return jsonify(ok=False, message=str(exc)), 400
-    desired = (_normalized_permission_payload(data["permissions"]) if "permissions" in data else _permission_snapshot(user))
+    desired = (_normalized_permission_payload(data["permissions"]) if "permissions" in data else stored_permission_snapshot(user))
     active = bool(user.is_active)  # Block/unblock is handled only by the dedicated audited actions.
     old_username = user.username
     old_email = str(user.email or "").strip().casefold()
@@ -528,6 +544,7 @@ def update_user(user_id: int):
             user.access_status = "ACTIVE" if active else "BLOCKED"
         user.updated_at = utcnow()
         configure_sales_account(user, data, actor_id=current_user.id)
+        desired = configure_account_access(user, data, desired, actor=current_user)
         changes = _sync_permissions(user, desired)
         if old_active and not active:
             user.auth_version = int(user.auth_version or 1) + 1
@@ -577,6 +594,9 @@ def update_user(user_id: int):
                 add_audit_event(module="admin_users", action="reporting_supervisor_changed", summary=f"Reporting Supervisor changed for {username}.", entity_type="user", entity_id=user.id, reference=username, metadata={"old_supervisor_user_id":old_supervisor,"new_supervisor_user_id":user.sales_profile.supervisor_user_id,"account_type":"Sales"})
             backfill_unambiguous_sales_assignments()
         db.session.commit()
+    except PermissionError as exc:
+        db.session.rollback()
+        return jsonify(ok=False, message=str(exc)), 403
     except ValueError as exc:
         db.session.rollback()
         return jsonify(ok=False, message=str(exc)), 400
@@ -925,20 +945,21 @@ def export_stock_activity():
 @login_required
 @admin_required
 def modify_modules():
-    from app.core.navigation import MODULE_REGISTRY, authorized_navigation
+    from app.core.navigation import workspace_module_definitions, authorized_navigation
     from app.core.navigation_models import NavigationMainOverride, NavigationSubOverride
+    definitions = workspace_module_definitions()
     nav = authorized_navigation(current_user)
     selected_key = request.args.get("module", "inventory")
-    module_keys = {m.key for m in MODULE_REGISTRY}
+    module_keys = {m.key for m in definitions}
     if selected_key not in module_keys:
-        selected_key = "inventory" if "inventory" in module_keys else MODULE_REGISTRY[0].key
+        selected_key = "inventory" if "inventory" in module_keys else definitions[0].key
     main_rows = db.session.execute(select(NavigationMainOverride)).scalars().all()
     child_rows = db.session.execute(select(NavigationSubOverride)).scalars().all()
     main_overrides = {row.module_key: row for row in main_rows}
     sub_overrides = {row.submodule_key: row for row in child_rows}
     by_key = {row["key"]: row for row in nav}
     sections = []
-    for definition in sorted(MODULE_REGISTRY, key=lambda m: (by_key.get(m.key) or {}).get("launcher_order", m.launcher_order)):
+    for definition in sorted(definitions, key=lambda m: (by_key.get(m.key) or {}).get("launcher_order", m.launcher_order)):
         module = by_key.get(definition.key)
         sections.append({
             "key": definition.key, "default_name": definition.name,
@@ -949,7 +970,7 @@ def modify_modules():
     current = by_key.get(selected_key)
     return render_template("admin/modify_modules.html", modules=sections,
         selected_key=selected_key, selected_module=current,
-        module_definitions=MODULE_REGISTRY, sub_overrides=sub_overrides)
+        module_definitions=definitions, sub_overrides=sub_overrides)
 
 
 def _navigation_new_label(value):
@@ -964,21 +985,23 @@ def _navigation_new_label(value):
 @login_required
 @admin_required
 def update_modules():
-    from app.core.navigation import MODULE_REGISTRY
+    from app.core.navigation import module_workspace_keys, workspace_module_definitions
+    from app.core.workspaces import workspace_url_for
     from app.core.navigation_models import NavigationMainOverride, NavigationSubOverride
+    definitions = workspace_module_definitions()
     action = request.form.get("action", "").strip()
     key = request.form.get("key", "").strip()
-    main_defs = {m.key: m for m in MODULE_REGISTRY}
+    main_defs = {m.key: m for m in definitions}
     # The internal shortcut key is generated only from immutable registry metadata.
-    sub_defs = {f"{m.key}::{l.candidates[0][1]}": (m, l) for m in MODULE_REGISTRY for l in m.links}
+    sub_defs = {f"{m.key}::{l.candidates[0][1]}": (m, l) for m in definitions for l in m.links}
     selected = request.form.get("selected_module", "inventory")
     def back():
-        return redirect(url_for("admin.modify_modules", module=selected if selected in main_defs else "inventory"))
+        return redirect(workspace_url_for("admin.modify_modules", module=selected if selected in main_defs else next(iter(main_defs))))
     try:
         # Serialize competing Admin edits; PostgreSQL transaction-scoped advisory lock.
         db.session.execute(text("SELECT pg_advisory_xact_lock(2026101601)"))
         if action in {"reorder_main", "reset_main_order"}:
-            base_order = [definition.key for definition in sorted(MODULE_REGISTRY, key=lambda m:m.launcher_order)]
+            base_order = [definition.key for definition in sorted(definitions, key=lambda m:m.launcher_order)]
             if action == "reorder_main":
                 ordered = request.form.getlist("ordered_main_keys")
                 if len(ordered) != len(base_order) or len(set(ordered)) != len(base_order) or set(ordered) != set(base_order):
@@ -1063,6 +1086,8 @@ def update_modules():
                     destination = request.form.get("parent_key", "").strip()
                     if destination not in main_defs:
                         raise ValueError("Unknown destination main module.")
+                    if frozenset(main_defs[destination].workspaces) != module_workspace_keys(key):
+                        raise ValueError("Pages must stay within their original workspace scope.")
                     dest_nav = next((m for m in authorized_navigation(current_user) if m["key"] == destination), None)
                     dest_orders = [int(child.get("sort_order", 0)) for child in (dest_nav["links"] if dest_nav else ()) if child["key"] != key]
                     appended_order = max([0] + dest_orders) + 10

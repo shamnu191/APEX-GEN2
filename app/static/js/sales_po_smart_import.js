@@ -75,8 +75,8 @@
       if (!data || typeof data.ok !== 'boolean') {
         if (response.status === 403) throw Object.assign(new Error('Your account cannot access this import comparison.'), {code: 'ACCESS_DENIED', status: 403});
         if (response.status === 404) throw Object.assign(new Error('This saved import comparison is not available.'), {code: 'NOT_FOUND', status: 404});
-        if (response.redirected && /\/login(?:\?|$)/.test(response.url)) throw Object.assign(new Error('Your session expired. Sign in and reopen this saved comparison.'), {code: 'SESSION_EXPIRED'});
-        throw Object.assign(new Error('The current request could not be verified. Check the saved import status before retrying.'), {code: 'OUTCOME_UNKNOWN'});
+        if (response.status===401 || response.redirected && /\/login(?:\?|$)/.test(response.url)) throw Object.assign(new Error('Your session expired. Sign in and reopen this saved comparison.'), {code: 'SESSION_EXPIRED',status:401});
+        throw Object.assign(new Error('The current request could not be verified. Check the saved import status before retrying.'), {code: 'OUTCOME_UNKNOWN',status:response.status});
       }
       if (!response.ok || !data.ok) throw Object.assign(new Error(data.error || 'The import request failed.'), {code: data.code || 'REQUEST', status: response.status, data});
       return data;
@@ -371,10 +371,15 @@
   $('poImportStatus').value = initial.searchParams.get('status') || '';
   page = Math.max(1, number(initial.searchParams.get('page')) || 1);
   sync();
-  if (/^\d+$/.test(initial.searchParams.get('comparison') || '')) task(() => restore(initial.searchParams.get('comparison')));
+  const restoreInitial = fn => task(async () => {
+    const readiness = window.ApexModuleLoading?.begin({key:'sales-import-initial',label:'Sales Orders Import',essential:true,retry:()=>restoreInitial(fn)});
+    try { await fn(); readiness?.done(); }
+    catch(error) { readiness?.fail(error); throw error; }
+  });
+  if (/^\d+$/.test(initial.searchParams.get('comparison') || '')) restoreInitial(() => restore(initial.searchParams.get('comparison')));
   else {
     try { uploadKey = sessionStorage.getItem(pendingKey); } catch (_) {}
-    if (uploadKey) { uncertain = true; task(checkCurrent); }
+    if (uploadKey) { uncertain = true; restoreInitial(checkCurrent); }
   }
   window.addEventListener('pageshow', event => { if (event.persisted && batch && !busy) task(() => restore(batch.id)); });
 })();

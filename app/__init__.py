@@ -7,9 +7,10 @@ from sqlalchemy import select
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from app.core.config import Config
+from app.core.asset_cache import VersionedAssetFlask, install_asset_cache
 from app.core.excel import ExcelExportError
 from app.core.models import AuditEvent, ReferenceCounter, User, UserModulePermission
-from app.modules.table_layouts.models import TableLayout, TableLayoutColumn  # noqa: F401
+from app.modules.table_layouts.models import TableLayout, TableLayoutColumn, UserTableLayout, UserTableLayoutColumn  # noqa: F401
 from app.modules.admin_reversals.models import AdminActionReversal  # noqa: F401
 from app.core.navigation_models import NavigationMainOverride, NavigationSubOverride  # noqa: F401 - registers metadata
 from app.core.permissions import endpoint_policy
@@ -27,6 +28,7 @@ from app.modules.items.models import Item  # noqa: F401 - registers metadata
 from app.modules.warehouses.models import Warehouse  # noqa: F401 - registers metadata
 from app.modules.procurement import confirmation_models  # normalized confirmation history
 from app.modules.procurement import amendment_models  # normalized, same-PO amendments
+from app.modules.procurement import ready_models  # normalized staging and canonical Dispatch allocations
 from app.modules.factory import models as factory_models  # supplier scope and response drafts
 from app.modules.factory import lifecycle_models as factory_lifecycle_models  # canonical PO review state
 from app.modules.factory import document_models as factory_document_models  # immutable internal PO versions
@@ -74,11 +76,13 @@ from app.modules.home.models import UserDashboardLayout, UserDashboardWidget  # 
 
 
 def create_app(config_class=Config):
-    app = Flask(__name__)
+    app = VersionedAssetFlask(__name__)
     app.config.from_object(config_class)
-
-    # Managed App Platform proxy terminates HTTPS before the Flask container.
+    if app.config.get("TESTING") and not app.config.get("SQLALCHEMY_DATABASE_URI"):
+        raise RuntimeError("TEST_DATABASE_URL is required for the test configuration.")
+    # Trust exactly one DigitalOcean TLS-terminating proxy hop.
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_port=1)
+    install_asset_cache(app)
 
     db.init_app(app)
     migrate.init_app(app, db)
@@ -121,6 +125,7 @@ def create_app(config_class=Config):
     from app.modules.locations.routes import bp as locations_bp
     from app.modules.inventory.routes import bp as inventory_bp
     from app.modules.procurement.routes import bp as procurement_bp
+    from app.modules.procurement.ready_routes import bp as ready_to_ship_bp
     from app.modules.shipments.routes import bp as shipments_bp
     from app.modules.warehouse_receipts.routes import bp as warehouse_receipts_bp
     from app.modules.delivery_requests.routes import bp as delivery_requests_bp
@@ -149,6 +154,7 @@ def create_app(config_class=Config):
     app.register_blueprint(locations_bp)
     app.register_blueprint(inventory_bp)
     app.register_blueprint(procurement_bp)
+    app.register_blueprint(ready_to_ship_bp)
     from app.modules.procurement.amendment_routes import bp as amendments_bp
     from app.modules.procurement.email_routes import bp as procurement_email_bp
     from app.modules.factory.routes import bp as factory_bp
@@ -185,6 +191,12 @@ def create_app(config_class=Config):
     app.register_blueprint(warehouse_stock_holdings_bp)
     from app.modules.table_layouts.routes import bp as table_layouts_bp
     app.register_blueprint(table_layouts_bp)
+    from app.modules.browser_cache.routes import bp as browser_cache_bp
+    app.register_blueprint(browser_cache_bp)
+    from app.modules.workspaces import init_workspaces
+    init_workspaces(app)
+    from app.core.module_loading import register_module_loading
+    register_module_loading(app)
 
     @app.context_processor
     def inject_table_layout_permissions():
@@ -194,7 +206,7 @@ def create_app(config_class=Config):
     @app.before_request
     def enforce_current_access():
         endpoint = request.endpoint or ""
-        if endpoint == "static" or endpoint.startswith("auth."):
+        if endpoint in {"static", "versioned_static"} or endpoint.startswith("auth."):
             return None
         if not current_user.is_authenticated:
             return None
@@ -207,7 +219,7 @@ def create_app(config_class=Config):
 
     @app.before_request
     def persist_inflight_sidebar_preference():
-        if request.method != "GET" or request.endpoint == "static" or not current_user.is_authenticated:
+        if request.method != "GET" or request.endpoint in {"static", "versioned_static"} or not current_user.is_authenticated:
             return None
         cookie = request.cookies.get(f"apex_sidebar_{current_user.id}")
         if not cookie:
@@ -321,6 +333,8 @@ def create_app(config_class=Config):
 
     @app.context_processor
     def inject_app_context():
+        from app.core.workspaces import current_workspace, workspace_context
+        workspace = workspace_context(current_user)
         if current_user.is_authenticated:
             perms = {
                 key: module_permissions(current_user, key)
@@ -329,7 +343,7 @@ def create_app(config_class=Config):
                     "direct_stock_entry", "pending_allocation", "warehouse_receipt", "warehouse_delivery_requests", "damage_reports",
                     "shortage_reports", "transfer_out", "transfer_return", "warehouse_3d",
                     "procurement_my_orders", "procurement_create_po", "procurement_pending_orders",
-                    "procurement_open_orders", "procurement_shortfall_orders",
+                    "procurement_open_orders", "procurement_ready_to_ship", "procurement_shortfall_orders",
                     "procurement_upcoming_shipments", "procurement_purchase_orders", "operations_order_tracking", "operations_booked_qty", "operations_delivery_request", "tasks_team",
                 )
             }
@@ -339,7 +353,7 @@ def create_app(config_class=Config):
                 "direct_stock_entry", "pending_allocation", "warehouse_receipt", "warehouse_delivery_requests", "damage_reports",
                 "shortage_reports", "transfer_out", "transfer_return", "warehouse_3d",
                 "procurement_my_orders", "procurement_create_po", "procurement_pending_orders",
-                "procurement_open_orders", "procurement_shortfall_orders",
+                "procurement_open_orders", "procurement_ready_to_ship", "procurement_shortfall_orders",
                 "procurement_upcoming_shipments", "procurement_purchase_orders", "operations_order_tracking", "operations_booked_qty", "operations_delivery_request", "tasks_team",
             )}
         if perms["items"].view:
@@ -361,7 +375,7 @@ def create_app(config_class=Config):
         admin_nav_visible = bool(current_user.is_authenticated and (current_user.is_admin or perms["admin_audit"].view or perms["admin_stock_activity"].view))
         warehouse_nav_visible = any(perms[key].view for key in ("inventory", "direct_stock_entry", "pending_allocation", "warehouse_receipt", "warehouse_delivery_requests", "damage_reports", "shortage_reports", "transfer_out", "transfer_return", "warehouse_3d"))
         transfer_workspace_nav_visible = bool(perms["transfer_out"].view or perms["transfer_return"].view)
-        procurement_nav_visible = any(perms[key].view for key in ("procurement_my_orders", "procurement_create_po", "procurement_pending_orders", "procurement_open_orders", "procurement_shortfall_orders", "procurement_upcoming_shipments", "procurement_purchase_orders"))
+        procurement_nav_visible = any(perms[key].view for key in ("procurement_my_orders", "procurement_create_po", "procurement_pending_orders", "procurement_open_orders", "procurement_ready_to_ship", "procurement_shortfall_orders", "procurement_upcoming_shipments", "procurement_purchase_orders"))
         operations_nav_visible = bool(perms["operations_order_tracking"].view or perms["operations_booked_qty"].view or perms["operations_delivery_request"].view)
         nav_mode = normalize_navigation_mode(getattr(current_user, "navigation_mode", NAV_MODE_SIDEBAR)) if current_user.is_authenticated else NAV_MODE_SIDEBAR
         appearance_theme = normalize_appearance_theme(getattr(current_user, "appearance_theme", APPEARANCE_LIGHT)) if current_user.is_authenticated else APPEARANCE_LIGHT
@@ -369,8 +383,11 @@ def create_app(config_class=Config):
         quick_nav_modules = quick_launcher_modules(current_user, request.endpoint) if current_user.is_authenticated else tuple()
         sidebar_nav_sections = sidebar_sections(current_user, request.endpoint) if current_user.is_authenticated else tuple()
         all_nav_modules = all_modules_navigation(current_user, request.endpoint) if current_user.is_authenticated else tuple()
+        page_title = current_page_title(current_user, request.endpoint) if current_user.is_authenticated else "Home"
+        from app.core.module_loading import loading_context
+        module_loading = loading_context(nav_modules, page_title) if current_user.is_authenticated else None
         return {
-            "app_name": "APEX Gen2",
+            "app_name": workspace["workspace_name"] if current_user.is_authenticated else "APEX Gen2",
             "nav_icon": render_icon,
             "navigation_mode": nav_mode,
             "appearance_theme": appearance_theme,
@@ -379,7 +396,8 @@ def create_app(config_class=Config):
             "quick_navigation_modules": quick_nav_modules,
             "sidebar_navigation_sections": sidebar_nav_sections,
             "all_navigation_modules": all_nav_modules,
-            "current_page_title": current_page_title(current_user, request.endpoint) if current_user.is_authenticated else "Home",
+            "current_page_title": page_title,
+            "module_loading": module_loading,
             "app_timezone": app.config["APP_TIMEZONE"],
             "default_landing_endpoint": default_landing_endpoint(current_user) if current_user.is_authenticated else "auth.login",
             "admin_nav_visible": admin_nav_visible,
@@ -407,6 +425,7 @@ def create_app(config_class=Config):
             "create_po_nav_permissions": perms["procurement_create_po"],
             "pending_orders_nav_permissions": perms["procurement_pending_orders"],
             "open_orders_nav_permissions": perms["procurement_open_orders"],
+            "ready_to_ship_nav_permissions": perms["procurement_ready_to_ship"],
             "shortfall_orders_nav_permissions": perms["procurement_shortfall_orders"],
             "shipment_nav_permissions": perms["procurement_upcoming_shipments"],
             "purchase_orders_nav_permissions": perms["procurement_purchase_orders"],

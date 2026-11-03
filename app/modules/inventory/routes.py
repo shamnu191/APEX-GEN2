@@ -936,6 +936,11 @@ def export_item_analysis():
                        *(int(getattr(row, key) or 0) for key in REVIEW_COLUMNS))
         sheets.append({"name": "Procurement Review", "headers": ["ITEM CODE", "NUPCO", "ITEM NAME", "DISPATCH ABOVE CONFIRMATION", "DISPATCH / SHIPMENT MISMATCH", "LEGACY OPERATIONAL CONFIRMATION", "RECEIPT ABOVE SHIPPED"], "rows": review_rows()})
     from app.core.report_snapshot import report_snapshot
+    # Authorization and filter reads are complete. Return their connection to
+    # the central pool before acquiring the report's own read-only snapshot;
+    # a small pool must not need two connections for a single Excel download.
+    # This GET route has no pending operational writes.
+    db.session.rollback()
     with report_snapshot() as report_connection:
         output = xlsx_multi_sheet_response_bytes(sheets, report_name="Item Analysis", filters=filter_labels)
     return send_file(

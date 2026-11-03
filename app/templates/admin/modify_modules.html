@@ -5,7 +5,7 @@
 <section class="module-control" aria-labelledby="moduleControlTitle">
   <header class="module-control-heading">
     <div><p class="eyebrow">MY PROFILE / ADMIN PROFILE</p><h2 id="moduleControlTitle">Module Control</h2><p>Manage module labels, group pages, and choose the order in which they appear. Access permissions and routes stay unchanged.</p></div>
-    <a href="{{ url_for('auth.my_profile') }}" class="btn btn-secondary">Back to Profile</a>
+    <a href="{{ workspace_url_for('auth.my_profile') }}" class="btn btn-secondary">Back to Profile</a>
   </header>
   <div class="module-control-grid">
     <aside class="panel module-control-main" aria-label="Main modules">
@@ -13,23 +13,23 @@
       <div class="module-control-main-items" id="apexMainOrderList">
         {% for item in modules %}
         <div class="module-control-main-item {% if selected_key == item.key %}selected{% endif %}" data-main-order-key="{{ item.key }}">
-          <a href="{{ url_for('admin.modify_modules', module=item.key) }}" class="module-control-main-link" {% if selected_key == item.key %}aria-current="true"{% endif %} title="{{ item.name }}">
+          <a href="{{ workspace_url_for('admin.modify_modules', module=item.key) }}" class="module-control-main-link" {% if selected_key == item.key %}aria-current="true"{% endif %} title="{{ item.name }}">
             <strong>{{ item.name }}</strong>
           </a>
           <div class="module-control-main-actions" aria-label="{{ item.name }} controls">
             <button class="btn btn-ghost btn-small" type="button" data-nav-edit data-action="rename_main" data-key="{{ item.key }}" data-name="{{ item.name }}" aria-label="Rename {{ item.name }}" title="Rename">✎</button>
             <button class="btn btn-ghost btn-small" type="button" data-main-up aria-label="Move {{ item.name }} up" title="Move up">↑</button>
             <button class="btn btn-ghost btn-small" type="button" data-main-down aria-label="Move {{ item.name }} down" title="Move down">↓</button>
-            {% if item.customized %}<form method="post" action="{{ url_for('admin.update_modules') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="reset_main"><input type="hidden" name="key" value="{{ item.key }}"><input type="hidden" name="selected_module" value="{{ selected_key }}"><button type="submit" class="btn btn-ghost btn-small" title="Reset name" aria-label="Reset {{ item.name }} name">↺</button></form>{% endif %}
+            {% if item.customized %}<form method="post" action="{{ workspace_url_for('admin.update_modules') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="reset_main"><input type="hidden" name="key" value="{{ item.key }}"><input type="hidden" name="selected_module" value="{{ selected_key }}"><button type="submit" class="btn btn-ghost btn-small" title="Reset name" aria-label="Reset {{ item.name }} name">↺</button></form>{% endif %}
           </div>
         </div>
         {% endfor %}
       </div>
-      <form method="post" action="{{ url_for('admin.update_modules') }}" id="apexMainOrderForm" class="apex-main-order-footer">
+      <form method="post" action="{{ workspace_url_for('admin.update_modules') }}" id="apexMainOrderForm" class="apex-main-order-footer">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="reorder_main"><input type="hidden" name="selected_module" value="{{ selected_key }}"><div id="apexMainOrderInputs"></div>
         <button class="btn btn-primary btn-small" type="submit">Save Main Order</button>
       </form>
-      <form method="post" action="{{ url_for('admin.update_modules') }}" class="apex-main-reset-form">
+      <form method="post" action="{{ workspace_url_for('admin.update_modules') }}" class="apex-main-reset-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="reset_main_order"><input type="hidden" name="selected_module" value="{{ selected_key }}"><button class="btn btn-secondary btn-small" type="submit">Reset Main Order</button>
       </form>
     </aside>
@@ -51,7 +51,7 @@
               <button type="button" class="btn btn-ghost btn-small" data-sort-down aria-label="Move {{ link.label }} down" title="Move down">↓</button>
               <button type="button" class="btn btn-secondary btn-small" data-nav-edit data-action="rename_child" data-key="{{ link.key }}" data-name="{{ link.label }}">Rename</button>
               <button type="button" class="btn btn-secondary btn-small" data-nav-edit data-action="move_child" data-key="{{ link.key }}" data-name="{{ link.label }}">Move</button>
-              {% if link.key in sub_overrides %}<form method="post" action="{{ url_for('admin.update_modules') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="reset_child"><input type="hidden" name="key" value="{{ link.key }}"><input type="hidden" name="selected_module" value="{{ selected_key }}"><button type="submit" class="btn btn-ghost btn-small">Reset</button></form>{% endif %}
+              {% if link.key in sub_overrides %}<form method="post" action="{{ workspace_url_for('admin.update_modules') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="reset_child"><input type="hidden" name="key" value="{{ link.key }}"><input type="hidden" name="selected_module" value="{{ selected_key }}"><button type="submit" class="btn btn-ghost btn-small">Reset</button></form>{% endif %}
             {% else %}<span class="cell-secondary">Protected</span>{% endif %}
             </div>
           </div>
@@ -59,7 +59,7 @@
         {% endif %}
       </div>
       {% if not selected_module or not selected_module.links %}<div class="module-control-empty">No submodules in this group.</div>{% endif %}
-      <form id="moduleControlSaveOrder" method="post" action="{{ url_for('admin.update_modules') }}" class="module-control-save">
+      <form id="moduleControlSaveOrder" method="post" action="{{ workspace_url_for('admin.update_modules') }}" class="module-control-save">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="reorder_children"><input type="hidden" name="key" value="{{ selected_key }}"><input type="hidden" name="selected_module" value="{{ selected_key }}">
         <div id="moduleControlOrderInputs"></div><small id="moduleControlSortNotice" role="status">Changes to the order are not saved until you select Save Order.</small>
         <button class="btn btn-primary" type="submit" {% if not selected_module %}disabled{% endif %}>Save Order</button>
@@ -71,7 +71,7 @@
   <div class="apex-nav-modal-shade" data-nav-close></div>
   <div class="apex-nav-modal panel" role="dialog" aria-modal="true" aria-labelledby="apexNavModalHeading">
     <div class="apex-nav-modal-title"><h3 id="apexNavModalHeading">Edit Module</h3><button class="btn btn-ghost btn-small" type="button" data-nav-close aria-label="Close">×</button></div>
-    <form id="apexNavEditForm" method="post" action="{{ url_for('admin.update_modules') }}">
+    <form id="apexNavEditForm" method="post" action="{{ workspace_url_for('admin.update_modules') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="selected_module" value="{{ selected_key }}"><input type="hidden" name="action" id="apexNavAction"><input type="hidden" name="key" id="apexNavKey">
       <label class="apex-nav-edit-field" id="apexNavNameField"><span>Display Name</span><input id="apexNavDisplayName" name="display_name" type="text" maxlength="80" autocomplete="off"></label>
       <label class="apex-nav-edit-field" id="apexNavParentField" hidden><span>Move To Main Module</span><select id="apexNavParentKey" name="parent_key">{% for item in modules %}<option value="{{ item.key }}">{{ item.name }}</option>{% endfor %}</select></label>

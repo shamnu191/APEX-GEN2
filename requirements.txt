@@ -16,5 +16,5 @@ cryptography==46.0.4
 # Linux production web process; Order Tracking import runs through bounded HTTP requests.
 gunicorn==26.0.0; platform_system != "Windows"
 
-# Optional persistent Product Images adapter (unchanged from cloud 0118)
+# Optional DigitalOcean Spaces for persistent product images
 boto3==1.43.18

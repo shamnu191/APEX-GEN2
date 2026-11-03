@@ -11,7 +11,7 @@
   const additional=(ordered,confirmed,responded)=>responded&&confirmed>ordered?`<small class="supplier-additional-info">Additional: ${fmt(confirmed-ordered)}</small>`:'';
   const badge=text=>`<span class="status-badge supplier-confirmation-${tone(text)}">${esc(text)}</span>`;
   function entry(host,review,{correction=false,onChange=()=>{}}={}) {
-    host.innerHTML='<div class="table-wrap"><table class="erp-table compact-table supplier-confirmation-table"><thead><tr><th>PO Line</th><th>Item</th><th>Ordered Qty</th><th>Recorded Response</th><th>'+(correction?'Corrected Total':'Supplier Responded Qty')+'</th><th>Shortfall Qty</th><th>Waiting for Confirmation</th><th>Status</th><th>ETA</th></tr></thead><tbody></tbody></table></div>';
+    host.innerHTML='<div class="table-wrap"><table data-layout-key="procurement.supplier_response" class="erp-table compact-table supplier-confirmation-table"><thead><tr><th data-layout-column="po_line">PO Line</th><th data-layout-column="item">Item</th><th data-layout-column="ordered_qty">Ordered Qty</th><th data-layout-column="recorded_qty">Recorded Response</th><th data-layout-column="response_qty">'+(correction?'Corrected Total':'Supplier Responded Qty')+'</th><th data-layout-column="shortfall_qty">Shortfall Qty</th><th data-layout-column="waiting_qty">Waiting for Confirmation</th><th data-layout-column="status">Status</th><th data-layout-column="eta">ETA</th></tr></thead><tbody></tbody></table></div>';
     for(const [index,line] of (review.lines||[]).entries()) {
       const {ordered,confirmed,responded}=balance(line),waiting=responded?0n:ordered,shortfall=responded&&ordered>confirmed?ordered-confirmed:0n;
       const tr=document.createElement('tr');tr.className='supplier-response-line';
@@ -48,7 +48,7 @@
   }
   function breakdown(host,review,operational=[]) {
     const byId=new Map(operational.map(row=>[String(row.id),row]));
-    host.innerHTML='<div class="table-wrap"><table class="erp-table compact-table supplier-confirmation-table"><thead><tr><th>PO Line</th><th>Item</th><th>Ordered Qty</th><th>Supplier Responded Qty</th><th>Shortfall Qty</th><th>Waiting for Confirmation</th><th>Line Confirmation Status</th><th>ETA</th><th>Received / Dispatched Qty</th></tr></thead><tbody></tbody></table></div>';
+    host.innerHTML='<div class="table-wrap"><table data-layout-key="procurement.supplier_review" class="erp-table compact-table supplier-confirmation-table"><thead><tr><th data-layout-column="po_line">PO Line</th><th data-layout-column="item">Item</th><th data-layout-column="ordered_qty">Ordered Qty</th><th data-layout-column="responded_qty">Supplier Responded Qty</th><th data-layout-column="shortfall_qty">Shortfall Qty</th><th data-layout-column="waiting_qty">Waiting for Confirmation</th><th data-layout-column="status">Line Confirmation Status</th><th data-layout-column="eta">ETA</th><th data-layout-column="movement_qty">Received / Dispatched Qty</th></tr></thead><tbody></tbody></table></div>';
     for(const [index,line] of (review.lines||[]).entries()) {
       const {ordered,confirmed,responded}=balance(line),waiting=(responded||line.awaiting_requester_approval)?0n:ordered,shortfall=responded&&ordered>confirmed?ordered-confirmed:0n;
       const tr=document.createElement('tr');tr.dataset.confirmationLine=String(line.purchase_order_line_id);

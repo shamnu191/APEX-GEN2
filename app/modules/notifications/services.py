@@ -8,7 +8,7 @@ from flask_login import current_user
 from sqlalchemy import and_, or_, select
 from sqlalchemy.dialects.postgresql import insert
 
-from app.core.models import User, UserModulePermission
+from app.core.models import User, UserModulePermission, SalesProfile
 from app.extensions import db
 from app.modules.notifications.events import (
     CATEGORY_DELIVERY_REQUEST,
@@ -84,6 +84,14 @@ def eligible_user_ids_for_permission(permission_key: str, *, capability: str = "
         .distinct()
         .order_by(User.id.asc())
     )
+    if str(permission_key) in {"factory_order_requests", "factory_confirmed_orders"}:
+        stmt = stmt.where(User.is_factory_account.is_(True))
+    elif str(permission_key) != "tasks_team":
+        # A stale Healthcare permission row is not a workspace entitlement.
+        # Explicit Sales access remains additive to normal Staff access.
+        sales = select(SalesProfile.id).where(SalesProfile.user_id == User.id,
+            SalesProfile.active.is_(True), SalesProfile.enabled.is_(True)).exists()
+        stmt = stmt.where(or_(User.is_admin.is_(True), User.staff_access.is_(True), sales))
     if excluded:
         stmt = stmt.where(User.id.notin_(tuple(sorted(excluded))))
     return tuple(int(value) for value in db.session.execute(stmt).scalars())

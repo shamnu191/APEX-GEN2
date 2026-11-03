@@ -55,6 +55,22 @@ def confirmation_summary_map(po_ids):
     return result
 
 
+def accepted_confirmed_summary_statement(po_ids=None):
+    """Actual accepted supplier answers; an unanswered PO is NULL, not zero.
+
+    Factory proposals are stored separately until requester approval applies
+    them to these canonical response rows. No Ordered-Qty cap is applied to the
+    displayed response, and this read never changes dispatch authority.
+    """
+    rows = confirmation_lines_statement(po_ids).subquery('accepted_confirmed_answers')
+    answered = func.sum(case((rows.c.responded, 1), else_=0))
+    quantity = func.sum(case((rows.c.responded, rows.c.confirmed), else_=0))
+    return select(rows.c.po_id, answered.label('responded_lines'),
+        quantity.label('confirmed_qty'),
+        case((answered > 0, quantity), else_=None).label('display_confirmed_qty')
+    ).group_by(rows.c.po_id)
+
+
 PRE_RESPONSE_STATES=("OPEN","WAITING_SUPPLIER_REVIEW","SUPPLIER_CONFIRMED","SUPPLIER_PARTIALLY_CONFIRMED","SUPPLIER_NOT_CONFIRMED","SUPPLIER_SHORTFALL")
 def response_status_projection(summary):
     """Current response classification without rewriting historical PO statuses."""

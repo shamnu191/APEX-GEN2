@@ -5,14 +5,14 @@
 <div class="quick-modules-page">
   <header class="quick-modules-page-head">
     <div>
-      <p class="eyebrow">MY PROFILE · QUICK MODULES</p>
+      <p class="eyebrow">{{ workspace_name|upper }} · QUICK MODULES</p>
       <h2>Customize Quick Shortcuts</h2>
-      <p>Choose and arrange your saved quick shortcuts for Home. The top launcher always shows your authorized main modules. Shortcuts never grant access; current permissions remain authoritative.</p>
+      <p>Choose and arrange your saved quick shortcuts for this workspace. Shortcuts in your other workspace are preserved. The top launcher always shows your authorized main modules.</p>
     </div>
-    <a class="btn btn-secondary" href="{{ url_for('auth.my_profile') }}">← Back to My Profile</a>
+    <a class="btn btn-secondary" href="{{ workspace_url_for('auth.my_profile') }}">← Back to My Profile</a>
   </header>
 
-  <form class="quick-modules-editor" id="quickModulePreferenceForm" method="post" action="{{ url_for('auth.update_quick_modules') }}" data-authorized-count="{{ quick_module_authorized_count }}">
+  <form class="quick-modules-editor" id="quickModulePreferenceForm" method="post" action="{{ workspace_url_for('auth.update_quick_modules') }}" data-authorized-count="{{ quick_module_authorized_count }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
     <section class="panel quick-module-limit-card" aria-labelledby="quickModuleLimitHeading">
@@ -91,7 +91,7 @@
     </div>
 
     <div class="quick-modules-savebar">
-      <a class="btn btn-secondary" href="{{ url_for('auth.my_profile') }}">Cancel</a>
+      <a class="btn btn-secondary" href="{{ workspace_url_for('auth.my_profile') }}">Cancel</a>
       <button class="btn btn-primary" type="submit">Save Quick Shortcuts</button>
     </div>
   </form>

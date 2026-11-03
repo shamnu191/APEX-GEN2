@@ -169,18 +169,23 @@ def dispatch_line_payloads(po_id, line_ids):
     commitments = commitment_totals_by_po_line(ids, (int(po_id),))
     receipts = receipt_totals_by_po_line(ids, (int(po_id),))
     dispatched = local_dispatch_totals_by_po_line(line_ids=ids, po_ids=(int(po_id),))
+    from app.modules.procurement.ready_queries import raw_ready_by_po_line
+    ready = raw_ready_by_po_line(ids)
     statement = (select(quantities, func.coalesce(commitments.c.committed, 0).label("committed"),
+        func.coalesce(ready.c.raw_ready_qty, 0).label("ready_reserved"),
         func.coalesce(receipts.c.received, 0).label("received"),
         func.coalesce(dispatched.c.dispatched, 0).label("local_dispatched"),
         func.coalesce(dispatched.c.received, 0).label("dispatch_received"),
         func.coalesce(dispatched.c.remaining, 0).label("dispatch_remaining_receipt"))
         .outerjoin(commitments, commitments.c.line_id == quantities.c.line_id)
         .outerjoin(receipts, receipts.c.line_id == quantities.c.line_id)
-        .outerjoin(dispatched, dispatched.c.line_id == quantities.c.line_id))
+        .outerjoin(dispatched, dispatched.c.line_id == quantities.c.line_id)
+        .outerjoin(ready, ready.c.line_id == quantities.c.line_id))
     result = {}
     for row in db.session.execute(statement):
         authority = factory_dispatch_authority_value(row.ordered, row.confirmed, row.response_ordered, row.responded)
         remaining = max(authority - int(row.committed), 0)
+        direct_remaining = max(remaining - int(row.ready_reserved), 0)
         shipped = int(row.local_dispatched)
         received = int(row.dispatch_received)
         status = ("Received" if shipped > 0 and received >= shipped and remaining == 0 else
@@ -190,7 +195,9 @@ def dispatch_line_payloads(po_id, line_ids):
         result[int(row.line_id)] = {
             "dispatched_qty": str(shipped), "received_qty": str(int(row.received)),
             "dispatch_received_qty": str(received), "remaining_to_receive": str(int(row.dispatch_remaining_receipt)),
-            "remaining_to_dispatch": str(remaining), "permitted_confirmed_qty": str(authority),
+            "remaining_to_dispatch": str(remaining), "available_for_direct_dispatch": str(direct_remaining),
+            "permitted_confirmed_qty": str(authority),
+            "ready_reserved_qty": str(int(row.ready_reserved)), "canonical_remaining_to_dispatch": str(remaining),
             "committed_qty": str(int(row.committed)), "dispatch_status": status,
         }
     return result
@@ -239,8 +246,16 @@ def _normalize_dispatch_rows(rows):
     return values
 
 
-def create_factory_dispatch(*, po_id, actor_id, lines, dispatch_date, remarks, request_key, state_token):
+def create_factory_dispatch(*, po_id, actor_id, lines, dispatch_date, remarks, request_key, state_token,
+                            _commit=True, _ready_allowance=None, batches_required=False):
     quantities = _normalize_dispatch_rows(lines)
+    from app.modules.procurement.dispatch_batches import normalize_dispatch_batches, persist_dispatch_batch_groups
+    try:
+        batches_by_line = {int(row['purchase_order_line_id']): normalize_dispatch_batches(
+            row.get('batches'), dispatch_qty=quantities[int(row['purchase_order_line_id'])],
+            required=batches_required) for row in lines}
+    except ValueError as exc:
+        raise FactoryDispatchValidationError(str(exc)) from exc
     try:
         key = idempotency_key(request_key)
         if not isinstance(dispatch_date, str) or len(dispatch_date) != 10:
@@ -251,8 +266,12 @@ def create_factory_dispatch(*, po_id, actor_id, lines, dispatch_date, remarks, r
     note = str(remarks or "").strip()
     if len(note) > 2000:
         raise FactoryDispatchValidationError("Dispatch Remarks must be at most 2,000 characters.")
-    digest = sha256(json.dumps({"po_id": int(po_id), "actor_id": int(actor_id),
-        "lines": sorted(quantities.items()), "date": day.isoformat(), "remarks": note},
+    digest_value = {"po_id": int(po_id), "actor_id": int(actor_id),
+        "lines": sorted(quantities.items()), "date": day.isoformat(), "remarks": note}
+    # Preserve retry hashes for historical service requests without batch data.
+    if any(batches_by_line.values()):
+        digest_value['batches'] = [[key, batches_by_line[key]] for key in sorted(batches_by_line)]
+    digest = sha256(json.dumps(digest_value,
         sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     try:
         actor = db.session.get(User, int(actor_id))
@@ -263,7 +282,7 @@ def create_factory_dispatch(*, po_id, actor_id, lines, dispatch_date, remarks, r
             if int(replay.actor_id) != int(actor_id) or replay.payload_sha256 != digest:
                 raise FactoryDispatchConflictError("This Dispatch token was already used with different values. Reload the order.")
             dispatch = db.session.get(PurchaseOrderDispatch, replay.dispatch_id)
-            db.session.commit()
+            if _commit: db.session.commit()
             return FactoryDispatchResult(dispatch, True)
         require_dispatchable_order(po, actor)
         try:
@@ -277,7 +296,11 @@ def create_factory_dispatch(*, po_id, actor_id, lines, dispatch_date, remarks, r
             raise FactoryDispatchConflictError("This order or its quantities changed. Reopen Dispatch before submitting.")
         balances = dispatch_line_payloads(po.id, tuple(quantities))
         for line_id, quantity in quantities.items():
-            remaining = int(balances[line_id]["remaining_to_dispatch"])
+            allowance = int((_ready_allowance or {}).get(line_id, 0))
+            if allowance < 0 or allowance > int(balances[line_id]['ready_reserved_qty']):
+                raise FactoryDispatchValidationError('Invalid reviewed Ready reservation allowance.')
+            capacity = int(balances[line_id]['canonical_remaining_to_dispatch'])
+            remaining = min(capacity, max(0, capacity - min(capacity, int(balances[line_id]['ready_reserved_qty'])) + allowance))
             if quantity > remaining:
                 raise FactoryDispatchValidationError(f"PO line {line_id} has only {remaining:,} confirmed units remaining to dispatch.")
         selected = list(db.session.scalars(select(PurchaseOrderLine).where(
@@ -296,6 +319,10 @@ def create_factory_dispatch(*, po_id, actor_id, lines, dispatch_date, remarks, r
                 created_at=now, updated_at=now)
             db.session.add(value); created.append(value)
         db.session.flush()
+        batch_groups = [{'dispatch_line': row, 'batches': batches_by_line[int(row.purchase_order_line_id)]}
+            for row in created if batches_by_line[int(row.purchase_order_line_id)]]
+        if batch_groups:
+            persist_dispatch_batch_groups(batch_groups)
         db.session.add(FactoryDispatchSubmission(purchase_order_id=po.id, dispatch_id=dispatch.id,
             actor_id=actor.id, request_key=key, payload_sha256=digest, remarks=note or None, created_at=now))
         po.updated_by = actor.id; po.updated_at = now
@@ -307,14 +334,15 @@ def create_factory_dispatch(*, po_id, actor_id, lines, dispatch_date, remarks, r
             metadata={"purchase_order_id": po.id, "document_version": int(po.document_version),
                 "dispatch_date": day.isoformat(), "remarks": note, "request_key": key,
                 "lines": [{"dispatch_line_id": row.id, "purchase_order_line_id": row.purchase_order_line_id,
-                           "item_id": row.item_id, "dispatched_qty": int(row.dispatched_qty)} for row in created],
+                           "item_id": row.item_id, "dispatched_qty": int(row.dispatched_qty),
+                           "batches": batches_by_line[int(row.purchase_order_line_id)]} for row in created],
                 "inventory_received": False})
         from app.modules.notifications.services import emit_permission_event
         emit_permission_event(event_code="FACTORY_LOCAL_DISPATCHED", permission_key="warehouse_receipt",
             capability="edit", message=f"Local Factory dispatch {dispatch.dispatch_ref} for {po.po_ref} is awaiting actual Warehouse receipt.",
             source_type="PURCHASE_ORDER", source_id=po.id, target_action="LOCAL_FACTORY_RECEIPT",
             event_key=f"factory-local-dispatched:{dispatch.id}", reference=dispatch.dispatch_ref, actor_user_id=actor.id)
-        db.session.commit()
+        if _commit: db.session.commit()
         return FactoryDispatchResult(dispatch)
     except IntegrityError:
         db.session.rollback()

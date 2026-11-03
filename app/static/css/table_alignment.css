@@ -72,37 +72,32 @@
     max-width: none !important;
     padding-inline: 12px !important;
   }
-  body.apex-ref-ui .panel :is(table.po-table,table.my-orders-table,table.item-table) > :is(thead,tbody) > tr > :first-child {
+  /* Stable column identities replace positional nth-child defaults. Personal
+     column order can now change without inheriting another column's width. */
+  body.apex-ref-ui .panel :is(table.po-table,table.my-orders-table,table.item-table) > :is(thead,tbody) > tr > :is([data-layout-column="po_id"],[data-layout-column="item_id"],[data-layout-column="po_number"]) {
     min-width: 138px !important;
   }
-  body.apex-ref-ui .panel table.my-orders-table > :is(thead,tbody) > tr > :nth-child(2) {
+  body.apex-ref-ui .panel table.my-orders-table > :is(thead,tbody) > tr > [data-layout-column="supplier"] {
     min-width: 170px !important;
     max-width: 220px !important;
   }
-  body.apex-ref-ui .panel table.my-orders-table > :is(thead,tbody) > tr > :nth-child(3),
-  body.apex-ref-ui .panel table.po-table > :is(thead,tbody) > tr > :nth-child(2),
-  body.apex-ref-ui .panel table.item-table > :is(thead,tbody) > tr > :nth-child(4),
-  body.apex-ref-ui .panel table.item-table > :is(thead,tbody) > tr > :nth-child(6) {
-    min-width: 240px !important;
+  body.apex-ref-ui .panel :is(table.po-table,table.my-orders-table,table.item-table) > :is(thead,tbody) > tr > :is([data-layout-column="products"],[data-layout-column="item_name"],[data-layout-column="supplier"]) {
+    min-width: 220px !important;
     max-width: 320px !important;
   }
-  body.apex-ref-ui .panel table.my-orders-table > :is(thead,tbody) > tr > :nth-child(6),
-  body.apex-ref-ui .panel table.po-table > :is(thead,tbody) > tr > :nth-child(5) {
+  body.apex-ref-ui .panel :is(table.po-table,table.my-orders-table) > :is(thead,tbody) > tr > :is([data-layout-column="current_status"],[data-layout-column="status"]) {
     min-width: 210px !important;
     max-width: 250px !important;
-    text-align: left !important;
   }
   body.apex-ref-ui .panel :is(table.po-table,table.my-orders-table) .status-badge {
     max-width: 174px;
   }
-  body.apex-ref-ui .panel table.my-orders-table > :is(thead,tbody) > tr > :is(:nth-child(7),:nth-child(8)),
-  body.apex-ref-ui .panel table.po-table > :is(thead,tbody) > tr > :is(:nth-child(6),:nth-child(7)) {
+  body.apex-ref-ui .panel :is(table.po-table,table.my-orders-table) > :is(thead,tbody) > tr > :is([data-layout-column="created_date"],[data-layout-column="planned_etd"],[data-layout-column="expected_date"]) {
     min-width: 124px !important;
     white-space: nowrap;
   }
-  body.apex-ref-ui .panel :is(table.po-table,table.my-orders-table,table.item-table) > :is(thead,tbody) > tr > :last-child {
+  body.apex-ref-ui .panel :is(table.po-table,table.my-orders-table,table.item-table) > :is(thead,tbody) > tr > [data-layout-column="action"] {
     min-width: 110px !important;
-    text-align: center !important;
   }
   /* Keep existing custom saved column width/alignment overrides authoritative.
      Their inline !important settings have priority over the defaults above. */
@@ -110,5 +105,75 @@
     white-space: normal;
     overflow-wrap: anywhere;
     word-break: normal;
+  }
+}
+
+/* 0131 shared alignment defaults. Target the original table cells by semantic
+   identity so headings, filter rows and data stay in one browser table grid.
+   Saved per-user inline !important formatting remains authoritative. */
+@media screen {
+  body.apex-ref-ui table.apex-table-viewport > :is(thead,tbody,tfoot) > tr > :is(th,td) {
+    vertical-align: middle;
+    background-clip: padding-box;
+  }
+  body.apex-ref-ui table.apex-table-viewport > :is(thead,tbody,tfoot) > tr > :is(
+      .quantity-head,.quantity-cell,.numeric-cell,.number-cell,
+      [data-layout-column="qty"],[data-layout-column$="_qty"],
+      [data-layout-column="quantity"],[data-layout-column="remaining"],
+      [data-layout-column="booked"],[data-layout-column="on_hold"],
+      [data-layout-column="unit_price"],[data-layout-column="line_value"],
+      [data-layout-column="value"],[data-layout-column="total_price"],
+      [data-layout-column="item_count"]) {
+    text-align: right !important;
+    font-variant-numeric: tabular-nums;
+  }
+  body.apex-ref-ui table.apex-table-viewport > :is(thead,tbody,tfoot) > tr > :is(
+      [data-layout-column="action"],[data-layout-column="actions"],
+      [data-layout-column="select"],[data-layout-column="selection"],
+      [data-layout-column="remove"],[data-layout-column="edit_line"]) {
+    text-align: center !important;
+    vertical-align: middle;
+  }
+  body.apex-ref-ui table.apex-table-viewport :is(input,select,textarea) {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    vertical-align: middle;
+  }
+  body.apex-ref-ui table.apex-table-viewport input:is([type="number"],[inputmode="numeric"],[inputmode="decimal"],.quantity-manual,.ready-quantity) {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    margin-block: 0;
+  }
+  body.apex-ref-ui table.apex-table-viewport input[type="date"] {
+    margin-block: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  body.apex-ref-ui table.apex-table-viewport input:is([type="checkbox"],[type="radio"]) {
+    flex: 0 0 auto;
+    vertical-align: middle;
+    margin-block: 0;
+  }
+  body.apex-ref-ui table.apex-table-viewport > :is(thead,tbody,tfoot) > tr > :is(th,td) > :is(.row-actions,.action-buttons,.ready-row-actions) {
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-width: 100%;
+  }
+  body.apex-ref-ui table.apex-table-viewport :is(.row-actions,.action-buttons,.ready-row-actions) > form {
+    margin: 0;
+    display: inline-flex;
+    align-items: center;
+  }
+  body.apex-ref-ui table.apex-table-viewport > :is(thead,tbody,tfoot) > tr > :is(th,td) > .btn {
+    vertical-align: middle;
+  }
+  body.apex-ref-ui table.apex-table-viewport :is(.ops-column-filter-row,.ops-booking-column-filter-row,.invoice-column-filter-row) :is(input,select,button) {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+    text-transform: none;
+    letter-spacing: normal;
   }
 }

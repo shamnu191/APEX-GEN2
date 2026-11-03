@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from app.core.audit import add_audit_event
 from app.core.models import User
 from app.core.security import module_permissions
+from app.core.workspaces import workspace_url_for
 from app.core.timezone import utcnow
 from app.extensions import db
 from app.modules.procurement.confirmation_rules import ConfirmationConflictError, ConfirmationValidationError, exact_qty, idempotency_key
@@ -287,15 +288,11 @@ def decide_factory_proposal(*, proposal_id, actor_id, decision, remarks, request
 
 
 def _notify_factory_decision(po, proposal, decision):
-    from .models import FactorySupplierAccess
-    from .routing import FACTORY_PERMISSION
+    from .routing import FACTORY_PERMISSION, CONFIRMED_PERMISSION, factory_recipient_ids
     from app.modules.notifications.services import emit_event
-    recipients = tuple(db.session.scalars(select(FactorySupplierAccess.user_id).join(User,
-        User.id == FactorySupplierAccess.user_id).where(FactorySupplierAccess.supplier_id == po.supplier_id,
-        FactorySupplierAccess.is_active.is_(True), User.is_active.is_(True), User.access_status == "ACTIVE")))
-    recipients = tuple(dict.fromkeys((*recipients, proposal.submitted_by)))
+    recipients = factory_recipient_ids(po.supplier_id, permission_keys=(FACTORY_PERMISSION,CONFIRMED_PERMISSION))
     emit_event(event_code="FACTORY_QUANTITY_REQUESTER_DECISION", user_ids=recipients,
-        permission_key=FACTORY_PERMISSION, message=f"{po.po_ref}: {PROPOSAL_LABELS[proposal.status]}." +
+        message=f"{po.po_ref}: {PROPOSAL_LABELS[proposal.status]}." +
         (f" {decision.remarks}" if decision.remarks else ""), source_type="PURCHASE_ORDER", source_id=po.id,
         target_action="FACTORY_ORDER", event_key=f"factory-quantity-decision:{decision.id}", reference=po.po_ref,
         actor_user_id=decision.actor_id)
@@ -305,5 +302,5 @@ def proposal_review_summary(po, actor):
     count, latest = db.session.execute(select(func.count(FactoryQuantityProposal.id), func.max(FactoryQuantityProposal.id)).where(
         FactoryQuantityProposal.purchase_order_id == po.id, FactoryQuantityProposal.status == "PENDING")).one()
     return {"pending_count": int(count), "can_decide": can_decide_factory_proposal(actor, po),
-        "url": url_for("factory_proposals.order_proposals", po_id=po.id),
+        "url": workspace_url_for("factory_proposals.order_proposals", po_id=po.id),
         "current_proposal_id": str(latest) if latest is not None else None}

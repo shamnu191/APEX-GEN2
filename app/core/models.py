@@ -16,6 +16,7 @@ class User(db.Model):
         CheckConstraint("sidebar_structure_mode IN ('MAIN_ONLY','EXPANDABLE')", name="ck_users_sidebar_structure_mode"),
         CheckConstraint("appearance_theme IN ('LIGHT','DARK')", name="ck_users_appearance_theme"),
         CheckConstraint("quick_module_limit BETWEEN 1 AND 500", name="ck_users_quick_module_limit"),
+        Index("ix_users_factory_active", "is_factory_account", "is_active", "access_status", "id"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
@@ -24,6 +25,7 @@ class User(db.Model):
     password_hash: Mapped[str] = mapped_column(String(512), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    is_factory_account: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     must_change_password: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     auth_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     navigation_mode: Mapped[str] = mapped_column(String(24), nullable=False, default="SIDEBAR", server_default="SIDEBAR")

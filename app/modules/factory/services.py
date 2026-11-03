@@ -1,7 +1,7 @@
 """Factory draft persistence and scoped centralized notifications."""
 from __future__ import annotations
 from datetime import date, datetime
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from app.core.audit import add_audit_event
 from app.core.models import User
 from app.core.timezone import utcnow
@@ -9,8 +9,8 @@ from app.extensions import db
 from app.modules.procurement.confirmation_rules import ConfirmationConflictError, ConfirmationValidationError, exact_qty
 from app.modules.procurement.models import PurchaseOrderLine, SupplierResponse, SupplierResponseLine
 from app.modules.procurement.supplier_order import current_po_line_quantities
-from .models import FactoryResponseDraftLine, FactorySupplierAccess
-from .routing import FACTORY_PERMISSION, authorized_factory_po, factory_lines_statement
+from .models import FactoryResponseDraftLine
+from .routing import FACTORY_PERMISSION, authorized_factory_po, factory_lines_statement, factory_recipient_ids
 
 
 def parse_eta(value, *, required=False):
@@ -140,10 +140,7 @@ def notify_factory_issue(po, actor_id, document_version, added_line_ids):
     eligible = list(db.session.execute(factory_lines_statement(po_ids=(po.id,)).where(
         PurchaseOrderLine.id.in_(tuple(added_line_ids or ())))).scalars())
     if not eligible: return 0
-    membership = select(FactorySupplierAccess.user_id).where(
-        FactorySupplierAccess.supplier_id == po.supplier_id, FactorySupplierAccess.is_active.is_(True))
-    recipients = tuple(db.session.execute(select(User.id).where(User.is_active.is_(True), User.access_status == "ACTIVE",
-        or_(User.id.in_(membership), User.is_admin.is_(True)))).scalars())
+    recipients = factory_recipient_ids(po.supplier_id)
     amended = int(document_version) > 1
     message = (f"{po.po_ref} Amended — {len(eligible)} New Item{'s' if len(eligible) != 1 else ''} Added"
                if amended else f"{po.po_ref}: {len(eligible)} Factory order item{'s' if len(eligible) != 1 else ''} awaiting response.")

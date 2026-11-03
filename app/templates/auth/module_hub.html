@@ -5,13 +5,13 @@
 {% block content %}
 <section class="aurora-hub-page" aria-labelledby="apexModuleHubHeading">
   <header class="aurora-hub-heading">
-    <div class="aurora-hub-identity">{{ aurora_icon(module.key) }}<div><p class="eyebrow">YOUR {{ module.name|upper }} WORKSPACE</p><h2 id="apexModuleHubHeading">{{ module.name }}</h2><p>{{ module.description }}</p></div></div>
-    <a class="btn btn-secondary aurora-back-modules" href="{{ url_for('auth.modules_page') }}"><span aria-hidden="true">←</span> All modules</a>
+    <div class="aurora-hub-identity">{{ aurora_icon(module.key) }}<div><p class="eyebrow">{{ workspace_name|upper }} · MODULE HUB</p><h2 id="apexModuleHubHeading">{{ module.name }}</h2><p>{{ module.description }}</p></div></div>
+    <a class="btn btn-secondary aurora-back-modules" href="{{ workspace_url_for('auth.modules_page') }}"><span aria-hidden="true">←</span> All modules</a>
   </header>
   <div class="aurora-hub-toolbar"><div><h3>Choose where to start</h3><p><span id="auroraHubCount">{{ module.links|length }}</span> pages available to you</p></div><label class="aurora-hub-search" for="auroraHubSearch">{{ nav_icon('search') }}<input type="search" id="auroraHubSearch" aria-label="Find pages in {{ module.name }}" placeholder="Find a page in {{ module.name }}…" autocomplete="off" spellcheck="false"></label></div>
   <div class="aurora-submodule-grid">
     {% for link in module.links %}
-    <a class="aurora-submodule-card" style="--aurora-card-index:{{ [loop.index0, 10]|min }}" href="{{ url_for(link.endpoint) }}{% if link.fragment %}#{{ link.fragment }}{% endif %}" data-aurora-submodule data-search="{{ (link.label ~ ' ' ~ link.description)|lower }}" aria-label="Open {{ link.label }}">
+    <a class="aurora-submodule-card" style="--aurora-card-index:{{ [loop.index0, 10]|min }}" href="{{ workspace_url_for(link.endpoint) }}{% if link.fragment %}#{{ link.fragment }}{% endif %}" data-aurora-submodule data-search="{{ (link.label ~ ' ' ~ link.description)|lower }}" aria-label="Open {{ link.label }}">
       <span class="aurora-submodule-icon">{{ aurora_icon(link.icon) }}</span>
       <span class="aurora-submodule-copy"><strong>{{ link.label }}</strong><small>{{ link.description }}</small></span>
       <span class="aurora-submodule-open">Open page <span aria-hidden="true">↗</span></span>

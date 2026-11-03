@@ -1,0 +1,3 @@
+{% extends 'procurement/ready_base.html' %}
+{% block title %}Ready to Ship · {{ app_name }}{% endblock %}
+{% block content %}<section class="hero-strip"><div><span class="phase-tag">PROCUREMENT</span><div><h2>Ready to Ship</h2><p>{{ message }}</p></div></div><a class="btn btn-secondary" href="{{ url_for('ready_to_ship.list_ready') }}">Back to Ready to Ship</a></section>{% endblock %}

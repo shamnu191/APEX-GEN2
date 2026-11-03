@@ -14,6 +14,27 @@ from app.modules.operations.models import OperationsOrder, OperationsOrderLine
 from app.modules.operations.sales_scope import operations_line_scope_predicate
 
 
+def invoice_quantity_filter(filters: dict):
+    """An optional exact-integer display query; never changes invoice data.
+
+    Invalid submitted bounds match no records instead of silently dropping the
+    restriction. Zero remains a real value; a blank quantity adds no predicate.
+    """
+    value = filters.get("invoice_qty")
+    raw = "" if value is None else str(value).strip()
+    operator = str(filters.get("qty_op") or "eq").strip()
+    if not raw:
+        return None, "eq", None
+    if operator not in {"eq", "gte", "lte"}:
+        return None, None, "Choose =, ≥ or ≤ for the Invoice Qty filter."
+    if not raw.isascii() or not raw.isdigit() or len(raw) > 19:
+        return None, None, "Invoice Qty must be a whole number from 0 to 9,223,372,036,854,775,807."
+    quantity = int(raw)
+    if quantity > 9223372036854775807:
+        return None, None, "Invoice Qty must be a whole number from 0 to 9,223,372,036,854,775,807."
+    return quantity, operator, None
+
+
 def _date_bound(value: str | None, *, end: bool = False):
     raw = str(value or "").strip()
     if not raw:
@@ -81,6 +102,15 @@ def _apply_line_filters(stmt, user, filters: dict):
         stmt = stmt.where(Invoice.paid.is_(True))
     elif paid in {"no", "0", "false"}:
         stmt = stmt.where(Invoice.paid.is_(False))
+
+    quantity, quantity_operator, quantity_error = invoice_quantity_filter(filters)
+    if quantity_error:
+        stmt = stmt.where(false())
+    elif quantity is not None:
+        predicate = (InvoiceLine.invoice_qty >= quantity if quantity_operator == "gte"
+                     else InvoiceLine.invoice_qty <= quantity if quantity_operator == "lte"
+                     else InvoiceLine.invoice_qty == quantity)
+        stmt = stmt.where(predicate)
 
     payment_date = str(filters.get("payment_date") or "").strip()
     if payment_date:

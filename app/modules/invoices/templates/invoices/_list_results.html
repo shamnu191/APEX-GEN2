@@ -1,9 +1,49 @@
 {% from 'components/pagination.html' import render_pagination %}
-<div id="invoiceListResults"{% if full_view %} class="panel operations-panel operations-full-view-panel"{% endif %}>
+{% from 'components/date_range.html' import date_range %}
+{% set invoice_view_endpoint = view_endpoint|default('invoices.list_invoices') %}
+{% set invoice_columns = [('po','PO'),('line','LINE'),('po_type','PO TYPE'),('invoice_number','INVOICE NUMBER'),('item','ITEM'),('invoice_qty','INVOICE QTY'),('receipt','RECEIPT'),('asn','ASN'),('gr','GR'),('sus','SUS'),('value','VALUE'),('paid','PAID'),('payment_date','PAYMENT DATE'),('tender','TENDER'),('hospital','HOSPITAL / NUPCO STORE'),('sales_rep','SALES REP'),('created','CREATED'),('remarks','REMARKS'),('status','STATUS'),('action','ACTION')] %}
+{% set sortable_columns = ['created','po','line','po_type','invoice_number','item','invoice_qty','paid','receipt'] %}
+<div id="invoiceListResults" data-invoice-filter-error="{{ invoice_filter_error or '' }}"{% if full_view %} class="panel operations-panel operations-full-view-panel"{% endif %}>
   <div class="table-wrap commercial-table-wrap invoice-table-scroll{% if full_view %} operations-full-view-table-wrap{% endif %}" id="invoiceTableScroll" role="region" aria-label="Invoice list horizontal scroll">
-    <table data-layout-key="invoices.invoice_list" class="erp-table commercial-table invoice-list-table"><thead><tr>
-      <th data-layout-column="po" data-invoice-column="po">PO</th><th data-layout-column="line" data-invoice-column="line">LINE</th><th data-layout-column="po_type" data-invoice-column="po_type" data-invoice-always-visible="true">PO TYPE</th><th data-layout-column="invoice_number" data-invoice-column="invoice_number">INVOICE NUMBER</th><th data-layout-column="item" data-invoice-column="item">ITEM</th><th data-layout-column="invoice_qty" data-invoice-column="invoice_qty" class="quantity-head">INVOICE QTY</th><th data-layout-column="receipt" data-invoice-column="receipt">RECEIPT</th><th data-layout-column="asn" data-invoice-column="asn">ASN</th><th data-layout-column="gr" data-invoice-column="gr">GR</th><th data-layout-column="sus" data-invoice-column="sus">SUS</th><th data-layout-column="value" data-invoice-column="value" class="quantity-head">VALUE</th><th data-layout-column="paid" data-invoice-column="paid">PAID</th><th data-layout-column="payment_date" data-invoice-column="payment_date">PAYMENT DATE</th><th data-layout-column="tender" data-invoice-column="tender">TENDER</th><th data-layout-column="hospital" data-invoice-column="hospital">HOSPITAL / NUPCO STORE</th><th data-layout-column="sales_rep" data-invoice-column="sales_rep">SALES REP</th><th data-layout-column="created" data-invoice-column="created">CREATED</th><th data-layout-column="remarks" data-invoice-column="remarks">REMARKS</th><th data-layout-column="status" data-invoice-column="status">STATUS</th><th data-layout-column="action" data-invoice-column="action" data-invoice-always-visible="true" class="action-head invoice-sticky-action">ACTION</th>
-    </tr></thead><tbody>
+    <table data-layout-key="invoices.invoice_list" class="erp-table commercial-table invoice-list-table">
+      <thead>
+        <tr class="invoice-label-row">
+        {% for key,label in invoice_columns %}
+          <th scope="col" data-layout-column="{{ key }}" data-invoice-column="{{ key }}"{% if key in ['po_type','action'] %} data-invoice-always-visible="true"{% endif %} class="{% if key in ['invoice_qty','value'] %}quantity-head{% elif key=='action' %}action-head invoice-sticky-action{% endif %}">
+            {% if key in sortable_columns %}
+              {% set args=request.args.to_dict() %}{% set selected_sort=filters.sort or 'created' %}{% set selected_dir=filters.dir or 'desc' %}{% set next_dir='desc' if selected_sort==key and selected_dir=='asc' else 'asc' %}{% set _=args.update({'sort':key,'dir':next_dir,'page':1}) %}
+              <a class="invoice-sort-link" data-invoice-sort href="{{ url_for(invoice_view_endpoint, **args) }}" title="Sort by {{ label|title }}">{{ label }}{% if selected_sort==key %}<span aria-label="{{ 'Ascending' if selected_dir=='asc' else 'Descending' }}">{{ '↑' if selected_dir=='asc' else '↓' }}</span>{% endif %}</a>
+            {% else %}{{ label }}{% endif %}
+          </th>
+        {% endfor %}
+        </tr>
+        <tr class="ops-column-filter-row invoice-column-filter-row" aria-label="Invoice column filters">
+        {% for key,label in invoice_columns %}
+          <th data-layout-column="{{ key }}" data-invoice-column="{{ key }}"{% if key in ['po_type','action'] %} data-invoice-always-visible="true"{% endif %} class="invoice-column-filter-cell{% if key=='action' %} invoice-sticky-action{% endif %}">
+            {% if key in ['po','line','item','asn','gr','sus','tender','hospital','sales_rep'] %}
+              <label class="invoice-filter-control" data-invoice-filter="{{ key }}"><input class="ops-column-filter-control" type="search" name="{{ key }}" value="{{ filters[key] }}" placeholder="Search…" autocomplete="off" aria-label="Filter {{ label|title }}"></label>
+            {% elif key=='invoice_number' %}
+              <label class="invoice-filter-control" data-invoice-filter="q"><input class="ops-column-filter-control" type="search" name="q" value="{{ filters.q }}" placeholder="Invoice / PO…" autocomplete="off" aria-label="Invoice / PO Search" title="Existing search: Invoice, PO, Line, Item, ASN, GR or SUS"></label>
+            {% elif key=='po_type' %}
+              <label class="invoice-filter-control" data-invoice-filter="po_type_id"><select class="ops-column-filter-control" name="po_type_id" aria-label="Filter PO Type"><option value="">All PO Types</option><option value="none"{% if filters.po_type_id=='none' %} selected{% endif %}>Not Assigned</option>{% for pt in po_type_options|default([]) %}<option value="{{ pt.id }}"{% if filters.po_type_id==pt.id|string %} selected{% endif %}>{{ pt.name }}{{ ' (Inactive)' if not pt.is_active else '' }}</option>{% endfor %}</select></label>
+            {% elif key=='invoice_qty' %}
+              <div class="invoice-filter-control invoice-quantity-filter" data-invoice-filter="invoice_qty"><select name="qty_op" aria-label="Invoice Qty comparison"><option value="eq"{% if not filters.qty_op or filters.qty_op=='eq' %} selected{% endif %}>=</option><option value="gte"{% if filters.qty_op=='gte' %} selected{% endif %}>≥</option><option value="lte"{% if filters.qty_op=='lte' %} selected{% endif %}>≤</option></select><input class="ops-column-filter-control" type="number" name="invoice_qty" value="{{ filters.invoice_qty }}" min="0" step="1" inputmode="numeric" placeholder="Qty…" aria-label="Filter Invoice Qty"></div>
+            {% elif key in ['receipt','paid'] %}
+              <label class="invoice-filter-control" data-invoice-filter="{{ key }}"><select class="ops-column-filter-control" name="{{ key }}" aria-label="Filter {{ label|title }}"><option value="">All</option><option value="yes"{% if filters[key]=='yes' %} selected{% endif %}>Yes</option><option value="no"{% if filters[key]=='no' %} selected{% endif %}>No</option></select></label>
+            {% elif key=='payment_date' %}
+              <label class="invoice-filter-control" data-invoice-filter="payment_date"><input class="ops-column-filter-control" type="date" name="payment_date" value="{{ filters.payment_date }}" aria-label="Filter Payment Date"></label>
+            {% elif key=='created' %}
+              <div class="invoice-filter-control" data-invoice-filter="date_range">{{ date_range('date', 'Created Date', filters) }}</div>
+            {% elif key=='status' %}
+              <label class="invoice-filter-control" data-invoice-filter="status"><select class="ops-column-filter-control" name="status" aria-label="Filter Invoice Status"><option value="ACTIVE"{% if not filters.status or filters.status=='ACTIVE' %} selected{% endif %}>Active</option><option value="CANCELLED"{% if filters.status=='CANCELLED' %} selected{% endif %}>Cancelled</option><option value="ALL"{% if filters.status=='ALL' %} selected{% endif %}>All Statuses</option></select></label>
+            {% elif key=='action' %}
+              <div class="invoice-filter-actions"><button class="btn btn-primary btn-small" type="submit">Apply</button><a class="btn btn-ghost btn-small" id="invoiceFiltersClear" href="{{ url_for(invoice_view_endpoint) }}">Clear</a></div>
+            {% else %}<span class="invoice-column-filter-empty" aria-hidden="true"></span>{% endif %}
+          </th>
+        {% endfor %}
+        </tr>
+      </thead>
+      <tbody>
     {% for line in rows %}{% set inv=line.invoice %}{% set item=line.item %}{% set pt=line.operations_line.po_type if line.operations_line else none %}<tr class="{{ 'po-type-row' if pt else '' }}" style="{{ po_type_style(pt) }}">
       <td data-invoice-column="po"><strong class="mono">{{ line.operations_order.external_po_number if line.operations_order else '—' }}</strong></td>
       <td data-invoice-column="line" class="mono">{{ line.operations_line.line_number if line.operations_line else '—' }}</td>

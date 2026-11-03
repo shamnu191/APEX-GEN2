@@ -83,3 +83,17 @@ body.apex-ref-ui #factoryDispatch .factory-dispatch-table tr > :nth-child(n+2):n
 @media (max-width: 600px) {
   .factory-dispatch-fields { grid-template-columns: 1fr; }
 }
+/* Compact per-item lots retain the ERP table and theme tokens. */
+.factory-dispatch-batch-card { margin:16px 18px; padding:14px; border:1px solid var(--border-color, #d6dee8); border-radius:8px; }
+.factory-dispatch-batch-card h3 { margin:0 0 10px; overflow-wrap:anywhere; }
+.factory-dispatch-batch-card .table-wrap { max-width:100%; overflow:auto !important; }
+body.apex-ref-ui table.factory-batch-table { table-layout:auto !important; width:max(100%,810px) !important; min-width:810px !important; max-width:none !important; }
+body.apex-ref-ui .factory-batch-table :is(th,td) { min-width:150px !important; width:auto !important; padding:10px 12px; vertical-align:middle; position:static !important; }
+body.apex-ref-ui .factory-batch-table thead th { position:sticky !important; top:0; z-index:2; }
+body.apex-ref-ui .factory-batch-table tr > :first-child { min-width:190px !important; }
+body.apex-ref-ui .factory-batch-table .numeric { text-align:right; font-variant-numeric:tabular-nums; }
+.factory-batch-table input { width:100%; min-width:120px; min-height:38px; height:38px; box-sizing:border-box; }
+.factory-batch-table [data-batch-qty] { text-align:right; font-variant-numeric:tabular-nums; }
+.factory-batch-footer { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-top:12px; }
+.factory-batch-footer .is-error { color:var(--danger, #c13644); }
+#factoryDispatchDetails .form-actions { display:flex; justify-content:flex-end; gap:10px; padding:16px 18px; flex-wrap:wrap; }

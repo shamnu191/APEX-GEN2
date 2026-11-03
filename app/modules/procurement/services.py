@@ -2165,17 +2165,19 @@ def create_dispatch(
         line_map = {line.id: line for line in locked_lines}
         if len(line_map) != len(selected_ids):
             raise ProcurementValidationError("One or more selected Products do not belong to this Purchase Order.")
-        if any(line.procurement_route == "LOCAL_FACTORY" for line in locked_lines):
+        if is_sierra_supplier(po.supplier):
             raise ProcurementValidationError("Use Factory → Confirmed Orders to dispatch Sierra local goods. An international Shipment cannot be created for these lines.")
 
         progress_map = {row["line_id"]: row for row in po_line_progress(po.id)}
+        from .ready_queries import raw_ready_by_po_line
+        reserved = {int(row.line_id):int(row.raw_ready_qty) for row in db.session.execute(select(raw_ready_by_po_line(selected_ids)))}
         validated: list[tuple[PurchaseOrderLine, int, dict, list[dict]]] = []
         for line_id, qty, batches in normalized:
             line = line_map[line_id]
             progress = progress_map.get(line_id)
             if progress is None:
                 raise ProcurementValidationError(f"Dispatch Product {line.item.item_code} could not be resolved.")
-            remaining = int(progress["remaining_dispatch"])
+            remaining = max(0, int(progress["remaining_dispatch"]) - reserved.get(line_id, 0))
             if remaining <= 0:
                 raise ProcurementValidationError(f"There is no remaining confirmed quantity available to dispatch for {line.item.item_code}.")
             if qty > remaining:
@@ -2288,6 +2290,7 @@ def create_dispatch(
 def create_multi_po_dispatch(
     *, actor_id: int, supplier_id, lines, supplier_name=None, supplier_email=None,
     transport_mode, dispatch_date, expected_arrival_date, bl_number=None, container_number=None,
+    _commit=True, _ready_allowance=None,
 ) -> tuple[PurchaseOrderDispatch, Shipment]:
     """Create one physical DSP + one SHP across multiple Open POs of one Supplier.
 
@@ -2424,13 +2427,15 @@ def create_multi_po_dispatch(
         from .receiving_balance import commitment_totals_by_po_line
         commitments=commitment_totals_by_po_line(selected_ids,po_ids)
         committed_map={int(row.line_id):int(row.committed or 0) for row in db.session.execute(select(commitments))}
+        from .ready_queries import raw_ready_by_po_line
+        ready_map={int(row.line_id):int(row.raw_ready_qty) for row in db.session.execute(select(raw_ready_by_po_line(selected_ids)))}
 
         input_map = {line_id: (qty, batches) for line_id, qty, batches in normalized}
         validated: list[tuple[PurchaseOrderLine, PurchaseOrder, int, dict, list[dict]]] = []
         po_map = {po.id: po for po in pos}
         for line_id in selected_ids:
             line = line_map[line_id]
-            if line.procurement_route == "LOCAL_FACTORY":
+            if is_sierra_supplier(supplier):
                 raise ProcurementValidationError("Use Factory → Confirmed Orders for local Dispatch, then Warehouse Receiving. International Dispatch is not available for these lines.")
             po = po_map[line.purchase_order_id]
             approved = approved_map.get(line.id)
@@ -2443,7 +2448,12 @@ def create_multi_po_dispatch(
             dispatched = dispatched_map.get(line.id, 0)
             effective = min(approved, max(0,int(line.ordered_qty)-cancelled))
             committed=committed_map.get(line.id,0)
-            remaining = max(0, effective - committed)
+            capacity = max(0, effective - committed)
+            reserved = ready_map.get(line_id, 0)
+            allowance = int((_ready_allowance or {}).get(line_id, 0))
+            if allowance < 0 or allowance > reserved:
+                raise ProcurementValidationError('Invalid reviewed Ready reservation allowance.')
+            remaining = min(capacity, max(0, capacity - min(capacity, reserved) + allowance))
             progress = {
                 "approved": approved, "cancelled": cancelled, "effective": effective,
                 "dispatched": dispatched, "remaining_dispatch": remaining,
@@ -2569,7 +2579,7 @@ def create_multi_po_dispatch(
                 exclude_user_ids=requester_ids, message=event_message, source_type="SHIPMENT", source_id=shipment.id,
                 target_action="SHIPMENT_STATUS", event_key=event_key, reference=dispatch.dispatch_ref,
             )
-        db.session.commit()
+        if _commit: db.session.commit()
         return dispatch, shipment
     except IntegrityError:
         db.session.rollback()
@@ -2746,98 +2756,8 @@ def revise_po_line_quantity(*, po_id: int, line_id: int, new_qty, new_confirmed_
 
 
 def confirm_product_ready(*, po_id: int, line_id: int, new_ready_balance_qty, remarks, actor_id: int, request_key: str):
-    """Set current UNDISPATCHED ready balance using signed, auditable adjustments.
-
-    Both this function and dispatch creation lock the same canonical PO line.
-    The initial event captures the original historical-dispatch cutover; no
-    existing Shipment or Warehouse Receipt rows are ever rewritten.
-    """
-    from app.modules.procurement.readiness import ready_states
-    try:
-        value = str(new_ready_balance_qty if new_ready_balance_qty is not None else "").strip()
-        if not value or not value.isascii() or not value.isdigit():
-            raise ProcurementValidationError("Ready balance must be a nonnegative whole number.")
-        if len(value) > 19:
-            raise ProcurementValidationError("Ready quantity is too large.")
-        target_balance = int(value)
-        if target_balance > 9_223_372_036_854_775_807:
-            raise ProcurementValidationError("Ready quantity is too large.")
-        reason = _reason(remarks)
-        key = str(request_key or "").strip()
-        if len(key) < 12 or len(key) > 64 or not all(ch.isalnum() or ch in "-_" for ch in key):
-            raise ProcurementValidationError("Invalid Ready for Dispatch request token. Reopen the form and retry.")
-        po = db.session.execute(select(PurchaseOrder).where(PurchaseOrder.id == po_id).with_for_update()).scalar_one_or_none()
-        if po is None or po.status == PO_STATUS_CANCELLED:
-            raise ProcurementValidationError("Purchase Order is missing or cancelled.")
-        if not is_placed(po):
-            raise ProcurementValidationError("Place the Purchase Order before recording Ready for Dispatch.")
-        line = db.session.execute(select(PurchaseOrderLine).where(
-            PurchaseOrderLine.id == line_id, PurchaseOrderLine.purchase_order_id == po_id
-        ).with_for_update()).scalar_one_or_none()
-        if line is None:
-            raise ProcurementValidationError("Purchase Order Product not found.")
-        prior = db.session.execute(select(PurchaseOrderReadyEvent).where(
-            PurchaseOrderReadyEvent.request_key == key)).scalar_one_or_none()
-        if prior is not None:
-            # Request tokens are immutable: compare the original target stored in
-            # this event's canonical Audit metadata, not today's changing balance.
-            previous_intent = db.session.execute(select(AuditEvent.event_metadata).where(
-                AuditEvent.module == "procurement",
-                AuditEvent.action == "po_product_ready_updated",
-                AuditEvent.entity_type == "purchase_order_line",
-                AuditEvent.entity_id == line_id,
-                AuditEvent.event_metadata["ready_event_id"].as_integer() == prior.id,
-            ).order_by(AuditEvent.id.desc()).limit(1)).scalar_one_or_none()
-            if (prior.purchase_order_line_id != line_id or prior.remarks != reason
-                or previous_intent is None
-                or int(previous_intent.get("new_ready_balance", -1)) != target_balance):
-                raise ProcurementValidationError("This Ready for Dispatch request token was already used for another change.")
-            existing_state = ready_states([line_id])[line_id]
-            db.session.rollback()
-            return {"ready_qty": existing_state["ready_qty"],
-                    "ready_for_dispatch": existing_state["ready_for_dispatch"], "event_id": prior.id}
-        line_progress = next((r for r in po_line_progress(po.id) if r["line_id"] == line_id), None)
-        if line_progress is None:
-            raise ProcurementValidationError("Unable to validate Supplier confirmation.")
-        effective_approved = int(line_progress["effective"])
-        if effective_approved <= 0:
-            raise ProcurementValidationError("This Product has no effective Supplier-confirmed quantity.")
-        state = ready_states([line_id])[line_id]
-        # Prior active dispatch is an immutable first-write cutover baseline.
-        baseline = state["legacy_dispatched_baseline"] if state["has_ready_record"] else int(line_progress["dispatched"])
-        # Cumulative ledger remains immutable. The UI edits ONLY unconsumed
-        # readiness; a previously dispatched ready unit never becomes editable.
-        next_ready = target_balance + state["ready_consumed_qty"]
-        delta = next_ready - state["ready_qty"]
-        if delta == 0:
-            raise ProcurementValidationError("Ready balance is unchanged. No revision was saved.")
-        max_ready = max(0, effective_approved - baseline)
-        if next_ready < state["ready_consumed_qty"] or next_ready > max_ready:
-            raise ProcurementValidationError(
-                f"Ready balance must be between 0 and "
-                f"{max(0, max_ready - state['ready_consumed_qty']):,} Supplier-confirmed unconsumed units."
-            )
-        row = PurchaseOrderReadyEvent(purchase_order_line_id=line_id, ready_qty_delta=delta, request_key=key,
-            legacy_dispatched_baseline=baseline if not state["has_ready_record"] else None,
-            remarks=reason, created_by_user_id=actor_id)
-        db.session.add(row)
-        db.session.flush()
-        add_audit_event(module="procurement", action="po_product_ready_updated",
-            summary=f"Ready for Dispatch revised for {po.po_ref} (line {line_id}).",
-            entity_type="purchase_order_line", entity_id=line_id, reference=po.po_ref, actor_id=actor_id,
-            metadata={"ready_event_id": row.id, "previous_ready_qty": state["ready_qty"],
-                "new_ready_qty": next_ready, "ready_qty_delta": delta,
-                "previous_ready_balance": state["ready_for_dispatch"],
-                "new_ready_balance": target_balance,
-                "historical_dispatch_baseline": baseline, "remarks": reason})
-        db.session.commit()
-        return {"ready_qty": next_ready, "ready_for_dispatch": next_ready - state["ready_consumed_qty"], "event_id": row.id}
-    except IntegrityError:
-        db.session.rollback()
-        raise ProcurementValidationError("Ready for Dispatch update failed database validation. Nothing changed.") from None
-    except Exception:
-        db.session.rollback()
-        raise
+    """Legacy readiness is retained as history; new changes use reviewed Ready records."""
+    raise ProcurementValidationError("Use Procurement → Ready to Ship to stage or release quantities. The historical Ready balance cannot be overwritten.")
 
 
 def update_purchase_order(*, po_id: int, actor_id: int, ordered_qty, supplier_email, edit_reason) -> PurchaseOrder:
@@ -2966,7 +2886,15 @@ def dispatch_delete_eligibility(
     reuses the exact same rule after locking the Dispatch and Shipment rows.
     """
     if shipment is None:
-        return False, "Dispatch or its Shipment was not found."
+        if dispatch.transport_mode != 'LOCAL':
+            return False, "Dispatch or its Shipment was not found."
+        if not dispatch.is_active:
+            return False, "This Dispatch has already been deleted/voided."
+        if has_downstream:
+            return False, DISPATCH_DELETE_DOWNSTREAM_MESSAGE
+        if has_later_progression:
+            return False, DISPATCH_DELETE_PROGRESSED_MESSAGE
+        return True, None
     if not dispatch.is_active or not shipment.is_active:
         return False, "This Dispatch has already been deleted/voided."
     if (
@@ -3000,15 +2928,17 @@ def void_dispatch(
         raise ProcurementValidationError("Current Password is required.")
 
     try:
-        locked = db.session.execute(
-            select(PurchaseOrderDispatch, Shipment)
-            .join(Shipment, Shipment.dispatch_id == PurchaseOrderDispatch.id)
-            .where(PurchaseOrderDispatch.id == dispatch_id)
-            .with_for_update()
-        ).one_or_none()
-        if locked is None:
+        # The service, not just its HTTP route, owns the protected action gate.
+        # International progression/receiving lock Shipment first; keep the same
+        # order here so a concurrent milestone cannot race a stale cancellation.
+        from app.modules.procurement.dispatch_cancellation import fresh_dispatch_actor
+        actor = fresh_dispatch_actor(actor, local=False)
+        shipment = db.session.scalar(select(Shipment).where(Shipment.dispatch_id == dispatch_id)
+            .with_for_update().execution_options(populate_existing=True))
+        dispatch = db.session.scalar(select(PurchaseOrderDispatch).where(PurchaseOrderDispatch.id == dispatch_id)
+            .with_for_update().execution_options(populate_existing=True))
+        if shipment is None or dispatch is None or dispatch.transport_mode == 'LOCAL':
             raise ProcurementValidationError("Dispatch or its Shipment was not found.")
-        dispatch, shipment = locked
         later_statuses = {
             SHIPMENT_IN_TRANSIT, SHIPMENT_ARRIVED, SHIPMENT_CLEARED_PORT,
             SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_RECEIVED_WAREHOUSE,
@@ -3068,6 +2998,8 @@ def void_dispatch(
         if len(pos) != len(po_ids):
             raise DispatchVoidBlockedError("Dispatch Purchase Order linkage is invalid; deletion was blocked.")
 
+        from app.modules.procurement.dispatch_cancellation import ready_restoration_payload
+        restored_sources = ready_restoration_payload([row.id for row in line_rows])
         now = utcnow()
         dispatch.is_active = False
         dispatch.void_reason = reason_text
@@ -3111,6 +3043,7 @@ def void_dispatch(
                 "purchase_order_refs": po_refs,
                 "affected_qty": total_qty,
                 "voided": True,
+                "restored_ready_sources": restored_sources,
             },
         ))
 
@@ -3132,6 +3065,8 @@ def void_dispatch(
                 "affected_qty": total_qty,
                 "reason": reason_text,
                 "lines": line_meta,
+                "restored_ready_sources": restored_sources,
+                "inventory_changed": False,
             },
             actor_id=actor.id,
         )
@@ -3203,12 +3138,22 @@ def update_dispatch(
         # read-only in this generic Dispatch edit surface.
         if len(lines) == 1:
             qty = _qty(dispatched_qty, "Dispatched Quantity")
+            from .ready_models import ReadyDispatchAllocation
+            linked_ready = db.session.scalar(select(ReadyDispatchAllocation.id).where(
+                ReadyDispatchAllocation.dispatch_line_id == lines[0].id).limit(1))
+            if linked_ready is not None and qty != int(lines[0].dispatched_qty):
+                raise ProcurementValidationError('A Ready-linked Dispatch quantity cannot be rewritten. Use the authorized void workflow when eligible, then review the restored Ready quantity.')
             line_po = po_map.get(int(lines[0].purchase_order_id))
             progress = next((row for row in po_line_progress(line_po.id) if row["line_id"] == lines[0].purchase_order_line_id), None) if line_po else None
             if progress is None:
                 raise ProcurementValidationError("Dispatch Product line could not be resolved.")
             others = int(progress["dispatched"]) - int(lines[0].dispatched_qty)
             maximum = max(0, int(progress["effective"]) - others)
+            if qty > int(lines[0].dispatched_qty):
+                from .ready_queries import raw_ready_by_po_line
+                staged = db.session.scalar(select(raw_ready_by_po_line((lines[0].purchase_order_line_id,)).c.raw_ready_qty)) or 0
+                other_commitments = max(0, int(progress.get('committed', progress['dispatched'])) - int(lines[0].dispatched_qty))
+                maximum = min(maximum, max(0, int(progress['effective']) - other_commitments - int(staged)))
             if qty > maximum:
                 raise ProcurementValidationError(f"Maximum quantity for this Dispatch / Product line is {maximum:,}.")
             if qty != int(lines[0].dispatched_qty):

@@ -106,7 +106,7 @@ def save(po_id):
                 if resubmitted else "Draft corrections saved. The order remains Returned for Edit."
                 if state_value else "This draft was saved previously. Open the current PO to review its latest state."),
             state=state_value, view_url=_back(po_id),
-            pdf_url=url_for("factory_documents.current_document", po_id=po_id) if resubmitted else None)
+            pdf_url=url_for("factory_documents.healthcare_document", po_id=po_id) if resubmitted else None)
         response.headers["Cache-Control"] = "private, no-store"
         return response
     except (PermissionError, LookupError, ReturnedOrderError, ValueError) as exc:

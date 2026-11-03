@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Iterable
 
 from flask import g, has_app_context, has_request_context, request
@@ -49,6 +49,9 @@ class ModuleDefinition:
     links: tuple[NavigationLink, ...]
     active_prefixes: tuple[str, ...] = ()
     active_endpoints: tuple[str, ...] = ()
+    # Immutable code-level ownership; presentation overrides cannot move a
+    # business module across an authorized workspace boundary.
+    workspaces: tuple[str, ...] = ("healthcare",)
 
 
 def _link(label: str, icon: str, permission_key: str | None, endpoint: str, **kwargs) -> NavigationLink:
@@ -64,18 +67,21 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
             _link("Confirmed Orders", "procurement", "factory_confirmed_orders", "factory.confirmed_orders", active_endpoints=("factory.confirmed_orders", "factory.confirmed_order_details"), active_prefixes=("factory_dispatch.",)),
         ),
         active_prefixes=("factory.", "factory_dispatch.", "factory_documents."),
+        workspaces=("life",),
     ),
     ModuleDefinition(
         key="tasks", name="Tasks", icon="tasks", description="Tasks, assignments and team work", group="MANAGEMENT",
         launcher_order=90, sidebar_section="Work", sidebar_section_icon="tasks", sidebar_order=10,
         links=(NavigationLink("Tasks", "tasks", ((None, "tasks.list_tasks"),), active_prefixes=("tasks.",), self_service=True),),
         active_prefixes=("tasks.",),
+        workspaces=("healthcare", "life"),
     ),
     ModuleDefinition(
         key="notifications", name="Notifications", icon="bell", description="Alerts and recent ERP activity", group="MANAGEMENT",
         launcher_order=100, sidebar_section="Work", sidebar_section_icon="tasks", sidebar_order=20,
         links=(NavigationLink("Notifications", "bell", ((None, "notifications.list_notifications"),), active_prefixes=("notifications.",), self_service=True),),
         active_prefixes=("notifications.",),
+        workspaces=("healthcare", "life"),
     ),
     ModuleDefinition(
         key="admin", name="Admin Control", icon="users", description="Users, audit and stock activity", group="ADMINISTRATION",
@@ -86,6 +92,7 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
             NavigationLink("Stock Activity", "movement", (("admin_stock_activity", "admin.stock_activity"),), active_prefixes=("admin.stock_activity",)),
         ),
         active_prefixes=("admin.",),
+        workspaces=("healthcare", "life"),
     ),
     ModuleDefinition(
         key="master_data", name="Master Data", icon="package", description="Items, suppliers, warehouses and locations", group="ADMINISTRATION",
@@ -136,12 +143,13 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
             _link("Order Request", "order-request", "procurement_my_orders", "procurement.my_orders", active_prefixes=("procurement.my_orders",), active_endpoints=("procurement.request_cancellation_page",)),
             _link("Create PO", "file-plus", "procurement_create_po", "procurement.new_order_request", active_endpoints=("procurement.new_order_request", "procurement.prepare_order_preview")),
             _link("Pending Orders", "clock-file", "procurement_pending_orders", "procurement.pending_orders", active_endpoints=("procurement.pending_orders", "procurement.po_email", "procurement.email_preview")),
-            _link("Open Orders", "open-file", "procurement_open_orders", "procurement.open_orders", active_endpoints=("procurement.open_orders", "procurement.multi_po_dispatch_page")),
+            _link("Open Orders", "open-file", "procurement_open_orders", "procurement.open_orders", active_endpoints=("procurement.open_orders",)),
+            _link("Ready to Ship", "shipment", "procurement_ready_to_ship", "ready_to_ship.list_ready", active_prefixes=("ready_to_ship.",), active_endpoints=("procurement.multi_po_dispatch_page",)),
             _link("Shortfall Orders", "shortage", "procurement_shortfall_orders", "procurement.shortfall_orders", active_endpoints=("procurement.shortfall_orders",)),
             _link("Shipments", "shipment", "procurement_upcoming_shipments", "shipments.upcoming_shipments", description="Track shipment progress", active_prefixes=("shipments.",)),
             _link("Purchase Orders", "purchase-order", "procurement_purchase_orders", "procurement.purchase_orders", active_endpoints=("procurement.purchase_orders",)),
         ),
-        active_prefixes=("procurement.", "shipments."),
+        active_prefixes=("procurement.", "shipments.", "ready_to_ship."),
     ),
     ModuleDefinition(
         key="operations", name="Operations", icon="workflow", description="Order tracking, bookings and delivery requests", group="OPERATIONS",
@@ -185,6 +193,13 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
 
 
 PAGE_TITLE_OVERRIDES: dict[str, str] = {
+    "workspaces.life_home": "Home",
+    "workspaces.healthcare_home": "Home",
+    "ready_to_ship.list_ready": "Ready to Ship",
+    "ready_to_ship.ready_details": "Ready to Ship Details",
+    "ready_to_ship.stage_page": "Add to Ready to Ship",
+    "ready_to_ship.dispatch_page": "Ready to Ship · Dispatch",
+    "table_layouts.personal_manager": "Table Customization",
     "historical_openings.workspace": "Sales Orders Import",
     "delivery_requests.celiac_request_page": "Celiac Delivery Request",
     "delivery_requests.select_celiac_po": "Select Celiac Purchase Order",
@@ -240,7 +255,8 @@ def normalize_navigation_mode(value: str | None) -> str:
 
 def _candidate_endpoint(user, link: NavigationLink) -> str | None:
     if link.admin_only:
-        return link.candidates[0][1] if getattr(user, "is_admin", False) else None
+        from app.core.workspaces import access_state
+        return link.candidates[0][1] if access_state(user)["admin"] else None
     if link.self_service:
         return link.candidates[0][1] if getattr(user, "is_authenticated", False) and getattr(user, "is_active", False) else None
     for permission_key, endpoint in link.candidates:
@@ -278,32 +294,62 @@ def _nav_overrides():
     return mains, children
 
 
-def effective_module_catalog(user, current_endpoint: str | None = None) -> tuple[dict, ...]:
+def workspace_module_definitions(workspace: str | None = None) -> tuple[ModuleDefinition, ...]:
+    """Static, extensible registry for one workspace, never a permission grant."""
+    from app.core.workspaces import current_workspace, endpoint_workspace
+    key = workspace or current_workspace()
+    return tuple(replace(module, links=tuple(link for link in module.links
+        if any(endpoint_workspace(endpoint) in (None, key) for _, endpoint in link.candidates)))
+        for module in MODULE_REGISTRY if key in module.workspaces)
+
+
+def module_workspace_keys(destination_key: str) -> frozenset[str]:
+    """Locate a saved shortcut's original workspace without rewriting its key."""
+    from app.core.workspaces import endpoint_workspace
+    parts = str(destination_key or "").split("::", 1)
+    module = next((module for module in MODULE_REGISTRY if module.key == parts[0]), None)
+    if module is None:
+        return frozenset()
+    ownership = endpoint_workspace(parts[1]) if len(parts) == 2 else None
+    return frozenset(module.workspaces) if ownership is None else frozenset(module.workspaces).intersection((ownership,))
+
+
+def effective_module_catalog(user, current_endpoint: str | None = None, *, workspace: str | None = None) -> tuple[dict, ...]:
     """Resolve all seven consumers from the same immutable route/permission registry.
 
     An Admin moves only a view grouping, never any endpoint, permission, or
     saved submodule identity. No business tables are queried.
     """
+    from app.core.workspaces import access_state, current_workspace, endpoint_workspace, workspace_entitled
+    workspace_key = workspace or current_workspace()
+    if not workspace_entitled(user, workspace_key):
+        return tuple()
+    definitions = workspace_module_definitions(workspace_key)
+    definitions_by_key = {module.key: module for module in definitions}
     main_overrides, sub_overrides = _nav_overrides()
-    names = {m.key: ((main_overrides.get(m.key) or (None, None))[0] or m.name) for m in MODULE_REGISTRY}
+    names = {m.key: ((main_overrides.get(m.key) or (None, None))[0] or m.name) for m in definitions}
     modules = {m.key: {
-        "key": m.key, "name": names[m.key], "icon": m.icon, "description": m.description,
+        "key": m.key, "name": names[m.key], "icon": m.icon,
+        "description": "Users and workspace settings" if m.key == "admin" and workspace_key == "life" else m.description,
         "group": m.group, "launcher_order": int((main_overrides.get(m.key) or (None, None))[1]) if (main_overrides.get(m.key) or (None, None))[1] is not None else m.launcher_order,
         "sidebar_section": m.sidebar_section, "sidebar_section_icon": m.sidebar_section_icon,
         "sidebar_order": m.sidebar_order, "landing_endpoint": "auth.module_hub",
-        "landing_kwargs": {"module_key": m.key}, "fragment": "", "links": [], "active": False,
-    } for m in MODULE_REGISTRY}
+        "landing_kwargs": {"module_key": m.key, "workspace": workspace_key}, "fragment": "", "links": [], "active": False,
+        "workspace": workspace_key,
+    } for m in definitions}
     endpoint = str(current_endpoint or "")
-    for m in MODULE_REGISTRY:
+    for m in definitions:
         for link_index, link in enumerate(m.links):
             destination = _candidate_endpoint(user, link)
-            if not destination:
+            if not destination or endpoint_workspace(destination) not in (None, workspace_key):
                 continue
             key = _submodule_destination_key(m.key, link.candidates[0][1])
             display_override, parent_override, order_override = sub_overrides.get(key, (None, None, None))
             # Shipments is now a distinct hub without changing its legacy pinned key.
             default_parent = "shipments" if key == "procurement::shipments.upcoming_shipments" else m.key
-            effective_parent = parent_override if parent_override in modules else default_parent
+            valid_parent = (parent_override in modules and
+                            frozenset(definitions_by_key[parent_override].workspaces) == module_workspace_keys(key))
+            effective_parent = parent_override if valid_parent else default_parent
             modules[effective_parent]["links"].append({
                 "key": key, "label": display_override or link.label, "icon": link.icon,
                 "description": link.description or f"Open {link.label}",
@@ -313,18 +359,26 @@ def effective_module_catalog(user, current_endpoint: str | None = None) -> tuple
                 "sort_order": int(order_override) if order_override is not None else (link_index * 10 if effective_parent == default_parent else 10000 + m.launcher_order * 100 + link_index),
             })
     # Admin configuration is intentionally fixed under Admin so it is always recoverable.
-    if getattr(user, "is_admin", False) and "admin" in modules:
+    if access_state(user)["admin"] and "admin" in modules:
         modules["admin"]["links"].append({
             "key": "admin::admin.modify_modules", "label": "Modify Modules", "icon": "settings",
             "description": "Organize visible module names and groups", "endpoint": "admin.modify_modules",
             "fragment": "", "active": endpoint == "admin.modify_modules", "original_parent": "admin", "parent_key": "admin",
             "protected": True, "sort_order": 1000000,
         })
+        from app.modules.table_layouts.services import can_manage
+        if can_manage(user):
+            modules["admin"]["links"].append({
+                "key": "admin::table_layouts.manager", "label": "Table Layout Manager", "icon": "settings",
+                "description": "Manage global display defaults for this workspace", "endpoint": "table_layouts.manager",
+                "fragment": "", "active": endpoint == "table_layouts.manager", "original_parent": "admin", "parent_key": "admin",
+                "protected": True, "sort_order": 1000010,
+            })
     # One canonical order is shared by hubs, expandable sidebar, All Modules and Quick configuration.
     for configured in modules.values():
         configured["links"].sort(key=lambda row: (row["sort_order"], row["key"]))
     result = []
-    for m in MODULE_REGISTRY:
+    for m in definitions:
         row = modules[m.key]
         if not row["links"]:
             continue
@@ -349,7 +403,7 @@ def quick_destination_groups(user, current_endpoint: str | None = None) -> tuple
         destinations = [{
             "key": module["key"], "name": module["name"], "icon": module["icon"],
             "description": module["description"], "landing_endpoint": "auth.module_hub",
-            "landing_kwargs": {"module_key": module["key"]}, "fragment": "",
+            "landing_kwargs": dict(module["landing_kwargs"]), "fragment": "",
             "active": bool(module["active"]), "kind": "module",
             "parent_key": module["key"], "parent_name": module["name"],
         }]
@@ -357,7 +411,7 @@ def quick_destination_groups(user, current_endpoint: str | None = None) -> tuple
             destinations.append({
                 "key": link["key"], "name": link["label"], "icon": link["icon"],
                 "description": f"{module['name']} · direct page", "landing_endpoint": link["endpoint"],
-                "landing_kwargs": {}, "fragment": link.get("fragment", ""),
+                "landing_kwargs": {"workspace": module["workspace"]} if len(module_workspace_keys(link["key"])) > 1 else {}, "fragment": link.get("fragment", ""),
                 "active": bool(link.get("active")), "kind": "submodule",
                 "parent_key": module["key"], "parent_name": module["name"],
             })

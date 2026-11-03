@@ -5,14 +5,15 @@
 {% block content %}
 <div class="hero-strip notification-hero">
   <div><span class="status-dot"></span><strong>Notifications</strong><p>Important ERP activity and actions that require your attention.</p></div>
-  <div class="notification-hero-actions">{% if current_user.is_admin %}<a class="btn btn-ghost" href="{{ url_for('notifications.email_delivery_admin') }}">Email Delivery</a>{% endif %}<form method="post" action="{{ url_for('notifications.mark_all_read') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-secondary notification-mark-all" type="submit">Mark All as Read</button></form></div>
+  <div class="notification-hero-actions">{% if current_user.is_admin and workspace_key == 'healthcare' %}<a class="btn btn-ghost" href="{{ url_for('notifications.email_delivery_admin') }}">Email Delivery</a>{% endif %}<form method="post" action="{{ workspace_url_for('notifications.mark_all_read') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-secondary notification-mark-all" type="submit">Mark All as Read</button></form></div>
 </div>
 <section class="panel items-panel notification-page-panel">
   <form class="items-searchbar notification-filterbar apex-filterbar" method="get">
+    <input type="hidden" name="workspace" value="{{ workspace_key }}">
     <label class="notification-filter-field"><span>Status</span><select class="filter-select" name="state"><option value="ALL" {% if state=='ALL' %}selected{% endif %}>All</option><option value="UNREAD" {% if state=='UNREAD' %}selected{% endif %}>Unread</option><option value="READ" {% if state=='READ' %}selected{% endif %}>Read</option></select></label>
     <label class="notification-filter-field"><span>Category</span><select class="filter-select" name="category"><option value="">All</option>{% for key,label in category_labels.items() %}<option value="{{ key }}" {% if category==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
     <label class="notification-filter-field"><span>Type</span><select class="filter-select" name="type"><option value="">All</option>{% for key,label in presentation_labels.items() %}<option value="{{ key }}" {% if presentation_type==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-    <div class="notification-filter-actions apex-filter-actions"><button class="btn btn-primary" type="submit">Apply</button><a class="btn btn-ghost" href="{{ url_for('notifications.list_notifications') }}">Clear</a></div>
+    <div class="notification-filter-actions apex-filter-actions"><button class="btn btn-primary" type="submit">Apply</button><a class="btn btn-ghost" href="{{ workspace_url_for('notifications.list_notifications') }}">Clear</a></div>
   </form>
   <div class="table-wrap notification-table-wrap">
     <table data-layout-key="notifications.list" class="erp-table notification-table">
@@ -27,7 +28,7 @@
           <td><span class="notification-category-chip">{{ category_labels.get(row.category, row.category|replace('_',' ')|title) }}</span></td>
           <td>{% if row.reference %}<span class="notification-reference" title="{{ row.reference }}">{{ row.reference }}</span>{% else %}<span class="cell-secondary">—</span>{% endif %}</td>
           <td class="date-cell notification-date">{{ row.created_at|business_datetime }}</td>
-          <td class="action-cell"><a class="btn btn-row-action notification-view-button" href="{{ url_for('notifications.open_notification', notification_id=row.id) }}">View</a></td>
+          <td class="action-cell"><a class="btn btn-row-action notification-view-button" href="{{ workspace_url_for('notifications.open_notification', notification_id=row.id) }}">View</a></td>
         </tr>
       {% else %}
         <tr><td colspan="6"><div class="empty-state compact-empty-state"><strong>No Notifications found</strong><span>Important ERP events for your account will appear here.</span></div></td></tr>

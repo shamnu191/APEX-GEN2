@@ -306,6 +306,9 @@ def update_shipment(
             select(PurchaseOrderDispatchLine).where(PurchaseOrderDispatchLine.id.in_(dispatch_line_ids)).order_by(PurchaseOrderDispatchLine.id).with_for_update()
         ).scalars()) if dispatch_line_ids else []
         dispatch_line_map = {int(row.id): row for row in dispatch_lines}
+        from app.modules.procurement.ready_models import ReadyDispatchAllocation
+        ready_dispatch_lines = set(db.session.scalars(select(ReadyDispatchAllocation.dispatch_line_id)
+            .where(ReadyDispatchAllocation.dispatch_line_id.in_(dispatch_line_ids)).distinct())) if dispatch_line_ids else set()
         po_line_ids = sorted({int(row.purchase_order_line_id) for row in shipment_lines})
         if po_line_ids:
             list(db.session.execute(select(PurchaseOrderLine).where(PurchaseOrderLine.id.in_(po_line_ids)).order_by(PurchaseOrderLine.id).with_for_update()).scalars())
@@ -327,6 +330,8 @@ def update_shipment(
             if dline is None:
                 raise ShipmentValidationError("Shipment Dispatch Line linkage is invalid.")
             new_qty = _shipment_qty(raw.get("shipped_qty"), "Shipment Qty")
+            if int(dline.id) in ready_dispatch_lines and new_qty != int(dline.dispatched_qty):
+                raise ShipmentValidationError('A Ready-linked Dispatch quantity cannot be rewritten. Delete the eligible Dispatch and review its restored Ready quantities.')
             progress = progress_by_line.get(int(line.purchase_order_line_id))
             if progress is None:
                 raise ShipmentValidationError("Shipment PO Line progress could not be resolved.")
@@ -342,6 +347,8 @@ def update_shipment(
             ).scalars())
             old_batch_payload = [{"batch_number": b.batch_number, "qty": int(b.qty), "mfg_date": b.mfg_date.isoformat(), "exp_date": b.exp_date.isoformat()} for b in old_batches]
             new_batch_payload = [{"batch_number": b["batch_number"], "qty": b["qty"], "mfg_date": b["mfg_date"].isoformat(), "exp_date": b["exp_date"].isoformat()} for b in batches]
+            if any(batch.ready_dispatch_allocation_id is not None for batch in old_batches) and old_batch_payload != new_batch_payload:
+                raise ShipmentValidationError('These Batch Details preserve reviewed Ready sources. Delete the eligible Dispatch to correct them; later actual-lot corrections use the controlled Warehouse process.')
             if int(line.shipped_qty) != new_qty or old_batch_payload != new_batch_payload:
                 line_changes.append({
                     "shipment_line_id": int(line.id), "purchase_order_line_id": int(line.purchase_order_line_id),

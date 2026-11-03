@@ -2,13 +2,16 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  {% include 'workspaces/_switch_bootstrap.html' %}
   <title>Sign in · APEX Gen2</title>
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='brand/favicon.svg') }}">
   <link rel="apple-touch-icon" href="{{ url_for('static', filename='brand/apex-app-icon-192.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=20261002-surface-dispatch-batch-v1">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/aurora_auth.css') }}?v=0123>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/aurora_auth.css') }}?v=0123">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/workspace_switch.css') }}?v=0128">
 </head>
-<body class="login-page aurora-auth">
+<body class="login-page aurora-auth" data-workspace-user-id="" data-workspace="">
   <div class="login-backdrop"></div>
   <main class="login-shell">
     {% from 'components/aurora_icons.html' import aurora_icon %}
@@ -38,5 +41,7 @@
       <p class="login-security">Your workspace is protected. Contact your administrator if you need access.</p>
     </section>
   </main>
+  {% include 'workspaces/_switch.html' %}
+  <script src="{{ url_for('static',filename='js/workspace_switch.js') }}?v=0128" defer></script>
 </body>
 </html>

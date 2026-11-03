@@ -6,14 +6,17 @@ from sqlalchemy import select
 from app.extensions import db
 
 
-def notification_target_url(*, target_action: str, source_id: int | None, task_id: int | None = None, task_message_id: int | None = None, external: bool = False) -> str:
+def notification_target_url(*, target_action: str, source_id: int | None, task_id: int | None = None, task_message_id: int | None = None, external: bool = False, workspace: str | None = None) -> str:
     """Resolve a canonical authenticated APEX deep-link from controlled event metadata."""
     action = str(target_action or "").upper()
     source_id = int(source_id) if source_id is not None else None
     task_id = int(task_id) if task_id is not None else None
     kwargs = {"_external": external}
+    shared_kwargs = dict(kwargs)
+    if workspace in {"healthcare", "life"}:
+        shared_kwargs["workspace"] = workspace
     if action == "TASK_DETAIL" and task_id:
-        return url_for("tasks.task_details", task_id=task_id, _anchor=f"task-message-{int(task_message_id)}" if task_message_id else "conversation", **kwargs)
+        return url_for("tasks.task_details", task_id=task_id, _anchor=f"task-message-{int(task_message_id)}" if task_message_id else "conversation", **shared_kwargs)
     if action == "SALES_ORDER_APPROVAL" and source_id:
         return url_for('operations.approval_details', request_id=source_id, **kwargs)
     if action == "DELIVERY_WAREHOUSE_REVISION" and source_id:
@@ -46,7 +49,7 @@ def notification_target_url(*, target_action: str, source_id: int | None, task_i
     if action == "FACTORY_ORDER" and source_id:
         return url_for("factory.order_details", po_id=source_id, **kwargs)
     if action == "FACTORY_QUANTITY_PROPOSAL" and source_id:
-        return url_for("factory_proposals.proposal_details", proposal_id=source_id, **kwargs)
+        return url_for("factory_proposals.proposal_details", proposal_id=source_id, **shared_kwargs)
     if action == "PROCUREMENT_ORDER" and source_id:
         return url_for("procurement.purchase_orders", open=source_id, **kwargs)
     if action == "PROCUREMENT_OPEN_ORDER" and source_id:
@@ -59,4 +62,4 @@ def notification_target_url(*, target_action: str, source_id: int | None, task_i
         return url_for("procurement_returned.editor", po_id=source_id, **kwargs)
     if action == "PROCUREMENT_CANCELLATION_REVIEW" and source_id:
         return url_for("procurement.review_cancellation_page", request_id=source_id, **kwargs)
-    return url_for("notifications.list_notifications", **kwargs)
+    return url_for("notifications.list_notifications", **shared_kwargs)

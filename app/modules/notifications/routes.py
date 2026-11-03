@@ -18,6 +18,8 @@ from app.modules.notifications.email_service import (
 from app.modules.notifications.presentation import notification_presentation
 from app.modules.notifications.preferences import CATEGORY_LABELS
 from app.modules.notifications.targets import notification_target_url
+from app.modules.notifications.workspace_scope import notification_destination_workspace, notification_open_predicate, notification_workspace_predicate
+from app.core.workspaces import current_workspace, access_state
 from app.modules.tasks.presentation import task_status_class, task_status_from_event_key, task_status_label
 
 bp = Blueprint("notifications", __name__, url_prefix="/notifications", template_folder="templates")
@@ -43,7 +45,8 @@ _SOURCE_TO_CATEGORY = {
 
 def _open_target(row: Notification) -> str:
     return notification_target_url(
-        target_action=row.target_action, source_id=row.source_id, task_id=row.task_id, task_message_id=row.task_message_id, external=False
+        target_action=row.target_action, source_id=row.source_id, task_id=row.task_id, task_message_id=row.task_message_id,
+        external=False, workspace=notification_destination_workspace(row) or current_workspace()
     )
 
 
@@ -66,7 +69,8 @@ def list_notifications():
         presentation_type = ""
 
     page = max(1, request.args.get("page", 1, type=int) or 1)
-    stmt = select(Notification).where(Notification.recipient_user_id == int(current_user.id))
+    stmt = select(Notification).where(Notification.recipient_user_id == int(current_user.id),
+                                      notification_workspace_predicate(current_user))
     if state == "UNREAD":
         stmt = stmt.where(Notification.is_read.is_(False))
     elif state == "READ":
@@ -94,10 +98,11 @@ def list_notifications():
 def recent_api():
     uid = int(current_user.id)
     unread = db.session.execute(
-        select(func.count(Notification.id)).where(Notification.recipient_user_id == uid, Notification.is_read.is_(False))
+        select(func.count(Notification.id)).where(Notification.recipient_user_id == uid, Notification.is_read.is_(False),
+                                                  notification_workspace_predicate(current_user))
     ).scalar_one()
     rows = list(db.session.execute(
-        select(Notification).where(Notification.recipient_user_id == uid)
+        select(Notification).where(Notification.recipient_user_id == uid, notification_workspace_predicate(current_user))
         .order_by(Notification.created_at.desc(), Notification.id.desc()).limit(7)
     ).scalars())
     payload = []
@@ -119,9 +124,13 @@ def recent_api():
             "task_status_class": task_status_class(event_status) if event_status else None,
             "is_read": bool(row.is_read),
             "created_at": row.created_at.isoformat() if row.created_at else None,
-            "open_url": url_for("notifications.open_notification", notification_id=row.id),
+            "open_url": url_for("notifications.open_notification", notification_id=row.id, workspace=current_workspace()),
         })
-    return jsonify(ok=True, unread_count=int(unread or 0), notifications=payload, all_url=url_for("notifications.list_notifications"))
+    entitlements = access_state(current_user)
+    return jsonify(ok=True, user_id=str(uid), workspace=current_workspace(),
+                   workspace_permissions={key: bool(entitlements[key]) for key in ('healthcare', 'life')},
+                   unread_count=int(unread or 0), notifications=payload,
+                   all_url=url_for("notifications.list_notifications", workspace=current_workspace()))
 
 
 @bp.get("/<int:notification_id>/open")
@@ -129,7 +138,8 @@ def recent_api():
 def open_notification(notification_id: int):
     row = db.session.execute(
         select(Notification).where(
-            Notification.id == int(notification_id), Notification.recipient_user_id == int(current_user.id)
+            Notification.id == int(notification_id), Notification.recipient_user_id == int(current_user.id),
+            notification_open_predicate(current_user)
         ).with_for_update()
     ).scalar_one_or_none()
     if row is None:
@@ -147,7 +157,8 @@ def open_notification(notification_id: int):
 def mark_read(notification_id: int):
     row = db.session.execute(
         select(Notification).where(
-            Notification.id == int(notification_id), Notification.recipient_user_id == int(current_user.id)
+            Notification.id == int(notification_id), Notification.recipient_user_id == int(current_user.id),
+            notification_workspace_predicate(current_user)
         ).with_for_update()
     ).scalar_one_or_none()
     if row is None:
@@ -159,7 +170,7 @@ def mark_read(notification_id: int):
     if request.is_json or request.accept_mimetypes.best == "application/json":
         return jsonify(ok=True)
     flash("Notification marked as read.", "success")
-    return redirect(url_for("notifications.list_notifications"))
+    return redirect(url_for("notifications.list_notifications", workspace=current_workspace()))
 
 
 @bp.post("/mark-all-read")
@@ -168,14 +179,15 @@ def mark_all_read():
     now = utcnow()
     result = db.session.execute(
         update(Notification).where(
-            Notification.recipient_user_id == int(current_user.id), Notification.is_read.is_(False)
+            Notification.recipient_user_id == int(current_user.id), Notification.is_read.is_(False),
+            notification_workspace_predicate(current_user)
         ).values(is_read=True, read_at=now)
     )
     db.session.commit()
     if request.accept_mimetypes.best == "application/json" or request.is_json:
         return jsonify(ok=True, updated=int(result.rowcount or 0))
     flash("All your notifications were marked as read.", "success")
-    return redirect(url_for("notifications.list_notifications"))
+    return redirect(url_for("notifications.list_notifications", workspace=current_workspace()))
 
 
 @bp.get("/email-delivery")

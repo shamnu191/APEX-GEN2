@@ -64,7 +64,7 @@ def receipt_totals_by_po_line(line_ids=None, po_ids=None):
         .where(rows.c.line_id.is_not(None)).group_by(rows.c.line_id).subquery("po_receipt_totals"))
 
 
-def commitment_projection_by_po_line(line_ids, po_ids=None):
+def commitment_projection_by_po_line(line_ids, po_ids=None, *, cte_prefix=""):
     """Count physical receipts and outstanding Dispatch obligations once.
 
     An explicit Shipment receipt fulfils only its own canonical Dispatch/line.
@@ -79,13 +79,15 @@ def commitment_projection_by_po_line(line_ids, po_ids=None):
     grouped/window query handles every requested PO line without per-line reads.
     SQL-selectable IDs stay on PostgreSQL. The returned totals and per-Dispatch
     remaining capacities share one CTE graph for aggregate report projections.
+    A trusted caller can namespace that graph when composing independent
+    projections in one statement; the quantity rules remain identical.
     """
     ids=line_ids if isinstance(line_ids,SelectBase) else tuple(int(value) for value in line_ids)
     receipts=(receipt_lineage_statement(line_ids=ids,po_ids=po_ids)
         .add_columns(WarehouseReceipt.dispatch_id.label("dispatch_id"),
                      WarehouseReceipt.dispatch_line_id.label("dispatch_line_id"),
                      WarehouseReceipt.created_at.label("occurred_at"))
-        .cte("commitment_receipts"))
+        .cte(f"{cte_prefix}commitment_receipts"))
     normalized=(select(PurchaseOrderDispatchLine.dispatch_id.label("dispatch_id"),
         PurchaseOrderDispatchLine.purchase_order_line_id.label("line_id"),
         PurchaseOrderDispatchLine.dispatched_qty.label("quantity"),
@@ -103,40 +105,40 @@ def commitment_projection_by_po_line(line_ids, po_ids=None):
             PurchaseOrderDispatch.purchase_order_line_id.in_(ids),
             ~select(PurchaseOrderDispatchLine.id).where(
                 PurchaseOrderDispatchLine.dispatch_id==PurchaseOrderDispatch.id).exists()))
-    dispatches=union_all(normalized,legacy).cte("commitment_dispatches")
+    dispatches=union_all(normalized,legacy).cte(f"{cte_prefix}commitment_dispatches")
     linked=(select(receipts.c.line_id,receipts.c.dispatch_id,
         func.sum(receipts.c.received).label("received"))
         .where(or_(receipts.c.shipment_id.is_not(None),receipts.c.dispatch_line_id.is_not(None)),
                receipts.c.dispatch_id.is_not(None))
-        .group_by(receipts.c.line_id,receipts.c.dispatch_id).cte("commitment_linked_receipts"))
+        .group_by(receipts.c.line_id,receipts.c.dispatch_id).cte(f"{cte_prefix}commitment_linked_receipts"))
     capacity=(select(dispatches.c.line_id,dispatches.c.dispatch_id,dispatches.c.occurred_at,
         func.greatest(dispatches.c.quantity-func.coalesce(linked.c.received,0),0).label("quantity"))
         .outerjoin(linked,and_(linked.c.line_id==dispatches.c.line_id,
                               linked.c.dispatch_id==dispatches.c.dispatch_id))
-        .cte("commitment_remaining_dispatch"))
+        .cte(f"{cte_prefix}commitment_remaining_dispatch"))
     direct_local=and_(receipts.c.shipment_id.is_(None),receipts.c.dispatch_line_id.is_(None))
     physical=(select(receipts.c.line_id,
         func.sum(receipts.c.received).label("received"),
         func.sum(case((direct_local,receipts.c.received),else_=0)).label("local"))
-        .group_by(receipts.c.line_id).cte("commitment_physical"))
+        .group_by(receipts.c.line_id).cte(f"{cte_prefix}commitment_physical"))
     dispatch_totals=(select(capacity.c.line_id,func.sum(capacity.c.quantity).label("quantity"))
-        .group_by(capacity.c.line_id).cte("commitment_dispatch_totals"))
+        .group_by(capacity.c.line_id).cte(f"{cte_prefix}commitment_dispatch_totals"))
     events=union_all(
         select(capacity.c.line_id,capacity.c.occurred_at,literal(1).label("event_kind"),
             capacity.c.dispatch_id.label("event_id"),(-capacity.c.quantity).label("delta")),
         select(receipts.c.line_id,receipts.c.occurred_at,literal(0).label("event_kind"),
             receipts.c.receipt_id.label("event_id"),receipts.c.received.label("delta"))
             .where(direct_local),
-    ).cte("commitment_events")
+    ).cte(f"{cte_prefix}commitment_events")
     prefixes=(select(events.c.line_id,
         func.sum(events.c.delta).over(partition_by=events.c.line_id,
             order_by=(events.c.occurred_at,events.c.event_kind,events.c.event_id),
             rows=(None,0)).label("prefix"))
-        .cte("commitment_prefixes"))
+        .cte(f"{cte_prefix}commitment_prefixes"))
     unmatched=(select(prefixes.c.line_id,
         func.greatest(func.max(prefixes.c.prefix),0).label("quantity"))
-        .group_by(prefixes.c.line_id).cte("commitment_unpaired_local"))
-    keys=select(receipts.c.line_id).union(select(dispatches.c.line_id)).cte("commitment_line_ids")
+        .group_by(prefixes.c.line_id).cte(f"{cte_prefix}commitment_unpaired_local"))
+    keys=select(receipts.c.line_id).union(select(dispatches.c.line_id)).cte(f"{cte_prefix}commitment_line_ids")
     received=func.coalesce(physical.c.received,0)
     local=func.coalesce(physical.c.local,0)
     pending=func.coalesce(dispatch_totals.c.quantity,0)
@@ -151,9 +153,9 @@ def commitment_projection_by_po_line(line_ids, po_ids=None):
     return totals,capacity
 
 
-def commitment_totals_by_po_line(line_ids, po_ids=None):
+def commitment_totals_by_po_line(line_ids, po_ids=None, *, cte_prefix=""):
     """Compatibility entry point for authoritative per-line quantity gates."""
-    return commitment_projection_by_po_line(line_ids,po_ids)[0]
+    return commitment_projection_by_po_line(line_ids,po_ids,cte_prefix=cte_prefix)[0]
 
 
 def require_resolved_receipt_lineage(po_ids):

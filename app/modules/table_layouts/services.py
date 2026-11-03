@@ -6,20 +6,34 @@ from app.extensions import db
 from app.core.audit import add_audit_event
 from app.core.security import module_permissions
 from app.core.timezone import utcnow
+from app.core.workspaces import access_state, current_workspace, workspace_entitled
 from .models import TableLayout, TableLayoutColumn
 from .policy import LayoutError, LayoutConflict, validate_configuration
 from .registry import TABLE_REGISTRY
+from .workspace_scope import workspace_can_read_table
 
 
 def can_manage(user):
-    return bool(getattr(user,'is_authenticated',False) and getattr(user,'is_active',False)
-        and getattr(user,'is_admin',False) and module_permissions(user,'admin_table_layouts').edit)
+    return bool(workspace_entitled(user, current_workspace()) and access_state(user)['admin']
+        and module_permissions(user,'admin_table_layouts').edit)
 
 
 def can_read(user, definition):
-    if not getattr(user,'is_authenticated',False) or not getattr(user,'is_active',False): return False
-    if getattr(user,'is_admin',False): return True
+    # Admin authority applies within an entitled workspace, never before it.
+    if not workspace_can_read_table(user, definition.get('key')): return False
+    if access_state(user)['admin']: return True
     if definition.get('admin_only'):return False
+    if str(definition.get('key', '')).startswith('procurement.ready_'):
+        if not module_permissions(user, 'procurement_ready_to_ship').view:
+            return False
+        if definition['key'] == 'procurement.ready_stage' and not module_permissions(user, 'procurement_open_orders').edit:
+            return False
+        if definition['key'] == 'procurement.ready_dispatch' and not (
+                module_permissions(user, 'procurement_open_orders').edit or module_permissions(user, 'factory_confirmed_orders').edit):
+            return False
+    if definition.get('access_rules'):
+        return any(getattr(module_permissions(user, key), capability, False)
+                   for key, capability in definition['access_rules'])
     keys=definition.get('permissions') or []
     return not keys or any(module_permissions(user,key).view for key in keys)
 
@@ -35,11 +49,22 @@ def read_layouts(keys,user):
     rows=db.session.execute(select(TableLayout).options(selectinload(TableLayout.columns))
         .where(TableLayout.table_key.in_(authorized))).scalars() if authorized else []
     by_key={row.table_key:row for row in rows}
-    return {key:serialize(by_key.get(key),key) for key in authorized}
+    result = {key:serialize(by_key.get(key),key) for key in authorized}
+    # The legacy global-default read endpoint remains available, but it cannot
+    # disclose forbidden column settings when called directly by a Sales user.
+    if not can_manage(user):
+        from .personal_services import permitted_definition
+        for key, layout in result.items():
+            permitted = {column['key'] for column in permitted_definition(key, user)['columns']}
+            layout['columns'] = {column: values for column, values in layout['columns'].items() if column in permitted}
+    return result
 
 
 def save_layout(table_key,payload,actor):
     if not can_manage(actor):raise PermissionError('Admin table-customization permission required.')
+    definition = TABLE_REGISTRY.get(table_key)
+    if definition is None:raise LayoutError('Unknown table identity.')
+    if not can_read(actor, definition):raise PermissionError('This table is not available in the current workspace.')
     expected,columns=validate_configuration(table_key,payload)
     lock_key=int.from_bytes(hashlib.sha256(('apex.table-layout:'+table_key).encode()).digest()[:8],'big',signed=True)
     db.session.execute(text('SELECT pg_advisory_xact_lock(:key)'),{'key':lock_key})

@@ -14,7 +14,7 @@
       <div class="profile-info-row"><span>Role</span><strong>{{ role_label }}</strong></div>
       <div class="profile-info-row"><span>User Type</span><strong>{{ user_type }}</strong></div>
     </div>
-      <div class="profile-account-actions"><div><strong>Security · Change My Password</strong><span>Verify your current password and set a new password directly in APEX.</span></div><a class="btn btn-secondary" href="{{ url_for('auth.self_password') }}">Change Password</a></div>
+      <div class="profile-account-actions"><div><strong>Security · Change My Password</strong><span>Verify your current password and set a new password directly in APEX.</span></div><a class="btn btn-secondary" href="{{ workspace_url_for('auth.self_password') }}">Change Password</a></div>
   </section>
 
   <section class="panel profile-section-card" aria-labelledby="profileEmailHeading">
@@ -30,18 +30,18 @@
     <div class="profile-email-actions">
       {% if providers %}
         {% for provider in providers %}
-          {% if not connection or connection.provider == provider.provider %}<a class="btn {{ 'btn-secondary' if connection else 'btn-primary' }}" href="{{ url_for('email_connections.connect', provider=provider.provider|lower) }}">{{ 'Reconnect' if connection else 'Connect' }} {{ provider.label }}</a>{% endif %}
+          {% if not connection or connection.provider == provider.provider %}<a class="btn {{ 'btn-secondary' if connection else 'btn-primary' }}" href="{{ workspace_url_for('email_connections.connect', provider=provider.provider|lower) }}">{{ 'Reconnect' if connection else 'Connect' }} {{ provider.label }}</a>{% endif %}
         {% endfor %}
       {% else %}
         <span class="cell-secondary">No OAuth email provider is configured for this ERP deployment.</span>
       {% endif %}
-      {% if connection %}<form method="post" action="{{ url_for('email_connections.disconnect') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-danger" type="submit">Disconnect</button></form>{% endif %}
+      {% if connection %}<form method="post" action="{{ workspace_url_for('email_connections.disconnect') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-danger" type="submit">Disconnect</button></form>{% endif %}
     </div>
   </section>
 
   <section class="panel profile-section-card profile-navigation-card" aria-labelledby="profilePreferencesHeading">
     <div class="profile-section-head"><div><p class="eyebrow">PREFERENCES</p><h3 id="profilePreferencesHeading">Appearance & Navigation</h3><p>Personalize APEX Gen2 for your account. Preferences follow you across sign-in and navigation.</p></div></div>
-    <form class="profile-preferences-form" method="post" action="{{ url_for('auth.update_preferences') }}">
+    <form class="profile-preferences-form" method="post" action="{{ workspace_url_for('auth.update_preferences') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
       <div class="profile-preference-block" aria-labelledby="appearancePreferenceHeading">
@@ -60,7 +60,7 @@
         </div>
       </div>
 
-      {# Preserve saved legacy values; Aurora changes navigation presentation only. #}
+      {# Both workspaces reuse Aurora. Preserve legacy preference values in storage. #}
       <input type="hidden" name="navigation_mode" value="{{ profile_navigation_mode }}">
       <input type="hidden" name="sidebar_structure_mode" value="{{ profile_sidebar_structure }}">
       <div class="profile-preference-block" aria-labelledby="navigationPreferenceHeading">
@@ -75,15 +75,20 @@
         <div class="profile-preference-copy"><p class="eyebrow">QUICK MODULES</p><h4 id="quickModulesHeading">Home quick shortcuts</h4><p>Choose the authorized shortcuts available to your Home dashboard. The top launcher always shows all your main modules.</p></div>
         <span class="quick-module-count">{{ quick_module_selected_count }} selected · display up to {{ quick_module_display_count }}</span>
       </div>
-      <a class="btn btn-secondary" href="{{ url_for('auth.quick_modules_page') }}">Customize Quick Modules</a>
+      <a class="btn btn-secondary" href="{{ workspace_url_for('auth.quick_modules_page') }}">Customize Quick Modules</a>
     </div>
 
     <div class="profile-preference-block profile-notification-summary" aria-labelledby="notificationPreferencesHeading">
       <div class="profile-quick-summary-copy">
         <div class="profile-preference-copy"><p class="eyebrow">NOTIFICATIONS</p><h4 id="notificationPreferencesHeading">Workflow notifications</h4><p>Choose how APEX notifies you about requests, tasks and workflow events.</p></div>
       </div>
-      <a class="btn btn-secondary" href="{{ url_for('auth.notification_preferences_page') }}">Customize Notifications</a>
+      <a class="btn btn-secondary" href="{{ workspace_url_for('auth.notification_preferences_page') }}">Customize Notifications</a>
     </div>
+  </section>
+
+  <section class="panel profile-section-card profile-account-card" aria-labelledby="profileTableCustomizationHeading">
+    <div class="profile-section-head"><div><p class="eyebrow">PERSONAL PREFERENCES</p><h3 id="profileTableCustomizationHeading">Table Customization</h3><p>Choose an authorized ERP table and adjust its columns, alignment, borders and spacing. Saved layouts belong to your account and follow you across devices.</p></div></div>
+    <div class="profile-account-actions"><div><strong>Your table appearance</strong><span>Preview with example data, then save your personal layout.</span></div><a class="btn btn-secondary" href="{{ workspace_url_for('table_layouts.personal_manager') }}">Table Customization</a></div>
   </section>
 
   {% if current_user.is_admin %}
@@ -91,27 +96,29 @@
     <div class="profile-section-head"><div><p class="eyebrow">ADMIN PROFILE</p><h3 id="profileAdminHeading">Admin Profile</h3><p>Administrative configuration available for your account.</p></div></div>
     <div class="profile-account-actions">
       <div><strong>Navigation organization</strong><span>Rename and regroup visible APEX modules without changing permissions or routes.</span></div>
-      <a class="btn btn-primary" href="{{ url_for('admin.modify_modules') }}">Customize Modules</a>
+      <a class="btn btn-primary" href="{{ workspace_url_for('admin.modify_modules') }}">Customize Modules</a>
     </div>
-    {% if can_manage_table_layouts %}<div class="profile-account-actions"><div><strong>Table Layout Manager</strong><span>Global column widths, body alignment and header alignment. No business values are changed.</span></div><a class="btn btn-secondary" href="{{ url_for('table_layouts.manager') }}">Table Layout Manager</a></div>{% endif %}
-    <div class="profile-account-actions"><div><strong>Action History &amp; Revert</strong><span>Inspect audit history and preview supported, dependency-safe corrections.</span></div><a class="btn btn-secondary" href="{{ url_for('admin_reversals.history') }}">Action History &amp; Revert</a></div>
+    {% if can_manage_table_layouts %}<div class="profile-account-actions"><div><strong>Table Layout Manager</strong><span>Global column widths, body alignment and header alignment. No business values are changed.</span></div><a class="btn btn-secondary" href="{{ workspace_url_for('table_layouts.manager') }}">Table Layout Manager</a></div>{% endif %}
+    {% if workspace_key == 'healthcare' %}<div class="profile-account-actions"><div><strong>Action History &amp; Revert</strong><span>Inspect audit history and preview supported, dependency-safe corrections.</span></div><a class="btn btn-secondary" href="{{ workspace_url_for('admin_reversals.history') }}">Action History &amp; Revert</a></div>{% endif %}
 
   </section>
   {% endif %}
 
-  <section class="panel profile-section-card profile-home-dashboard-card" aria-labelledby="profileHomeDashboardHeading">
+  {% if workspace_key == 'healthcare' %}<section class="panel profile-section-card profile-home-dashboard-card" aria-labelledby="profileHomeDashboardHeading">
     <div class="profile-section-head"><div><p class="eyebrow">HOME DASHBOARD</p><h3 id="profileHomeDashboardHeading">Personal Home</h3><p>Customize the widgets, analytics and layout shown on your own APEX Gen2 Home.</p></div></div>
     <div class="profile-account-actions">
       <div><strong>My Smart Home</strong><span>Only modules and business data inside your current authorization scope are available.</span></div>
-      <div class="profile-email-actions"><a class="btn btn-primary" href="{{ url_for('home.dashboard', edit=1) }}">Customize Home</a><a class="btn btn-secondary" href="{{ url_for('home.dashboard', edit=1, reset=1) }}">Reset Home to Default</a></div>
+      <div class="profile-email-actions"><a class="btn btn-primary" href="{{ workspace_url_for('home.dashboard', edit=1) }}">Customize Home</a><a class="btn btn-secondary" href="{{ workspace_url_for('home.dashboard', edit=1, reset=1) }}">Reset Home to Default</a></div>
     </div>
-  </section>
+  </section>{% endif %}
+
+  {% include 'auth/browser_cache_preferences.html' %}
 
   <section class="panel profile-section-card profile-account-card" aria-labelledby="profileSessionHeading">
     <div class="profile-section-head"><div><p class="eyebrow">ACCOUNT</p><h3 id="profileSessionHeading">Session</h3><p>Sign out of APEX Gen2 on this device. Your Microsoft email connection and account settings remain unchanged.</p></div></div>
     <div class="profile-account-actions">
       <div><strong>APEX Gen2 Session</strong><span>Ends only the current ERP login session.</span></div>
-      <form method="post" action="{{ url_for('auth.logout') }}">
+      <form method="post" action="{{ workspace_url_for('auth.logout') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button class="btn btn-danger profile-signout-button" type="submit">Sign Out</button>
       </form>

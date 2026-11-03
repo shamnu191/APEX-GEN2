@@ -1,9 +1,11 @@
 """Canonical, line-scoped local Factory eligibility and authorization."""
 from __future__ import annotations
 
-from sqlalchemy import exists, false, select
+from sqlalchemy import and_, exists, false, or_, select
 
 from app.core.security import module_permissions
+from app.core.models import User, UserModulePermission
+from app.core.workspaces import LIFE, access_state, workspace_entitled
 from app.extensions import db
 from app.modules.items.models import Item
 from app.modules.procurement.models import PurchaseOrder, PurchaseOrderLine
@@ -20,21 +22,75 @@ LOCAL_FACTORY_ROUTE = "LOCAL_FACTORY"
 def require_factory_actor(actor, *, edit=False, permission_key=FACTORY_PERMISSION):
     if (not actor or not getattr(actor, "is_active", False)
             or getattr(actor, "access_status", "ACTIVE") != "ACTIVE"
+            or not workspace_entitled(actor, LIFE)
             or not getattr(module_permissions(actor, permission_key), "edit" if edit else "view")):
         raise PermissionError("Factory order access is not authorized.")
 
 
-def supplier_scope(actor, supplier_id=PurchaseOrder.supplier_id):
-    """Use a normalized supplier membership in every Factory query."""
-    if not actor or not getattr(actor, "is_active", False):
-        return false()
-    if getattr(actor, "is_admin", False):
-        return sierra_supplier_condition()
-    return exists(select(FactorySupplierAccess.id).where(
-        FactorySupplierAccess.user_id == int(actor.id),
+def _membership_scope(user_id, supplier_id):
+    """An explicit supplier configuration narrows the user's Factory role.
+
+    Factory module permission is the default Sierra role. Historically the
+    module could be granted without this optional second configuration, leaving
+    its lists empty. Once scope has been configured, even revoked rows retain
+    that explicit boundary; removing the final active grant must never broaden
+    the account back to every Sierra supplier.
+    """
+    configured = exists(select(FactorySupplierAccess.id).where(
+        FactorySupplierAccess.user_id == user_id,
+    ).correlate_except(FactorySupplierAccess))
+    assigned = exists(select(FactorySupplierAccess.id).where(
+        FactorySupplierAccess.user_id == user_id,
         FactorySupplierAccess.supplier_id == supplier_id,
         FactorySupplierAccess.is_active.is_(True),
-    ))
+    ).correlate_except(FactorySupplierAccess))
+    return or_(~configured, assigned)
+
+
+def _active_sierra_scope(supplier_id):
+    # A self-contained expression is safe when callers use another PO alias or
+    # a literal Supplier ID, without requiring an implicit Supplier table join.
+    return exists(select(Supplier.id).where(
+        Supplier.id == supplier_id, Supplier.is_active.is_(True),
+        sierra_supplier_condition(),
+    ).correlate_except(Supplier))
+
+
+def supplier_scope(actor, supplier_id=PurchaseOrder.supplier_id):
+    """Current Factory role plus optional explicit canonical Supplier scope."""
+    if (not actor or not getattr(actor, "is_active", False)
+            or getattr(actor, "access_status", "ACTIVE") != "ACTIVE"
+            or not workspace_entitled(actor, LIFE)):
+        return false()
+    eligible = _active_sierra_scope(supplier_id)
+    if access_state(actor)["admin"]:
+        return eligible
+    if not any(module_permissions(actor, key).view for key in (FACTORY_PERMISSION, CONFIRMED_PERMISSION)):
+        return false()
+    return and_(eligible, _membership_scope(int(actor.id), supplier_id))
+
+
+def factory_recipient_ids(supplier_id, *, permission_key=FACTORY_PERMISSION, permission_keys=None):
+    """One SQL query; notification recipients obey the same live record scope.
+
+    Callers requiring either Factory list permission can supply permission_keys;
+    otherwise the established event's single permission remains authoritative.
+    """
+    keys = tuple(permission_keys) if permission_keys is not None else (permission_key,)
+    if not keys or any(key not in (FACTORY_PERMISSION, CONFIRMED_PERMISSION) for key in keys):
+        return ()
+    permitted = exists(select(UserModulePermission.id).where(
+        UserModulePermission.user_id == User.id,
+        UserModulePermission.permission_key.in_(keys),
+        or_(UserModulePermission.can_view.is_(True), UserModulePermission.can_edit.is_(True)),
+    ).correlate_except(UserModulePermission))
+    statement = select(User.id).where(
+        User.is_active.is_(True), User.access_status == "ACTIVE",
+        User.is_factory_account.is_(True),
+        _active_sierra_scope(int(supplier_id)),
+        or_(User.is_admin.is_(True), and_(permitted, _membership_scope(User.id, int(supplier_id)))),
+    ).order_by(User.id)
+    return tuple(int(value) for value in db.session.scalars(statement))
 
 
 def factory_line_conditions(*, issued=True):

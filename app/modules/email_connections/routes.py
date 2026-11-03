@@ -5,6 +5,7 @@ import secrets
 from flask import Blueprint, flash, redirect, request, session, url_for
 from flask_login import current_user, login_required
 
+from app.core.workspaces import current_workspace, default_workspace, invalidate_access_state, workspace_entitled, workspace_url_for
 from app.extensions import db
 from app.modules.email_connections.models import EMAIL_PROVIDER_GOOGLE, EMAIL_PROVIDER_MICROSOFT
 from app.modules.email_connections.services import (
@@ -33,12 +34,28 @@ def _callbacks() -> dict[str, str]:
     }
 
 
+def _profile_redirect(workspace: str | None = None):
+    """Return to the initiating entitled shell without changing OAuth identity.
+
+    The OAuth destination is stored only in the existing signed, user-bound
+    state. Revalidate after the provider round trip; revocation cannot grant a
+    workspace through a previously saved return destination.
+    """
+    invalidate_access_state(current_user.id)
+    target = workspace or current_workspace()
+    if not workspace_entitled(current_user, target):
+        target = default_workspace(current_user)
+    if not workspace_entitled(current_user, target):
+        return redirect(url_for("workspaces.no_access"))
+    return redirect(workspace_url_for("auth.my_profile", workspace=target))
+
+
 @bp.get("/")
 @login_required
 def settings():
     # Backward-compatible entry point. OAuth callback URLs stay under
     # /email-settings; the normal user-facing settings surface is My Profile.
-    return redirect(url_for("auth.my_profile"))
+    return _profile_redirect()
 
 
 @bp.get("/connect/<provider>")
@@ -53,11 +70,12 @@ def connect(provider: str):
             raise EmailConnectionError("This email provider is not fully configured for this ERP deployment.")
         state = secrets.token_urlsafe(32)
         verifier, challenge = new_pkce_pair()
-        session["email_oauth_state"] = {"state": state, "provider": code, "user_id": int(current_user.id), "verifier": verifier}
+        session["email_oauth_state"] = {"state": state, "provider": code, "user_id": int(current_user.id),
+            "verifier": verifier, "workspace": current_workspace()}
         return redirect(authorization_url(cfg, state=state, code_challenge=challenge))
     except EmailConnectionError as exc:
         flash(str(exc), "error")
-        return redirect(url_for("auth.my_profile"))
+        return _profile_redirect()
 
 
 @bp.get("/callback/<provider>")
@@ -72,14 +90,14 @@ def oauth_callback(provider: str):
         or not secrets.compare_digest(str(saved.get("state") or ""), str(request.args.get("state") or ""))
     ):
         flash("Email authorization session is invalid or expired. Start the connection again.", "error")
-        return redirect(url_for("auth.my_profile"))
+        return _profile_redirect()
     if request.args.get("error"):
         flash("Email authorization was cancelled or denied.", "error")
-        return redirect(url_for("auth.my_profile"))
+        return _profile_redirect(saved.get("workspace"))
     auth_code = str(request.args.get("code") or "").strip()
     if not auth_code:
         flash("Email provider did not return an authorization code.", "error")
-        return redirect(url_for("auth.my_profile"))
+        return _profile_redirect(saved.get("workspace"))
     try:
         cfg = provider_config(code_name, callback_uri=_callback_uri(code_name))
         token = exchange_authorization_code(cfg, code=auth_code, code_verifier=str(saved.get("verifier") or ""))
@@ -92,7 +110,7 @@ def oauth_callback(provider: str):
     except Exception:
         db.session.rollback()
         flash("Unable to complete email connection. No mailbox credentials were saved.", "error")
-    return redirect(url_for("auth.my_profile"))
+    return _profile_redirect(saved.get("workspace"))
 
 
 @bp.post("/disconnect")
@@ -104,4 +122,4 @@ def disconnect():
     except Exception:
         db.session.rollback()
         flash("Unable to disconnect the email connection.", "error")
-    return redirect(url_for("auth.my_profile"))
+    return _profile_redirect()

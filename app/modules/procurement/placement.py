@@ -27,9 +27,11 @@ def _authorize_actor(actor_id):
 
 def can_place(actor, po):
     from app.core.security import module_permissions
+    from app.modules.procurement.local_routing import is_sierra_supplier
     return bool(actor and actor.is_active and actor.access_status == "ACTIVE"
         and any(module_permissions(actor,key).edit for key in
                 ("procurement_purchase_orders","procurement_pending_orders","procurement_open_orders"))
+        and is_sierra_supplier(po.supplier) and po.supplier.is_active
         and po.status != PO_STATUS_CANCELLED and int(po.issued_version or 0) == 0)
 
 
@@ -45,7 +47,7 @@ def placement_form_token(po, actor_id):
 
 
 def place_without_email(*, po_id, actor_id, state_token):
-    """An explicit Procurement action places the PO; it does not send email."""
+    """Explicit Sierra-only internal placement; other suppliers use email."""
     from app.modules.procurement.models import PurchaseOrder
     from app.modules.procurement.services import ProcurementValidationError, _pending_cancellation_count
     from app.modules.procurement.supplier_order import current_supplier_order_snapshot
@@ -55,6 +57,9 @@ def place_without_email(*, po_id, actor_id, state_token):
             .with_for_update().execution_options(populate_existing=True)).scalar_one_or_none()
         if po is None:
             raise ProcurementValidationError("Purchase Order was not found.")
+        from app.modules.procurement.local_routing import is_sierra_supplier
+        if not is_sierra_supplier(po.supplier):
+            raise ProcurementValidationError("Direct Place Order is available only for Sierra suppliers. Use Prepare Email, then Send via ERP or confirm the actual external send.")
         try:
             submitted = URLSafeTimedSerializer(current_app.config["SECRET_KEY"],salt="po-placement-0120").loads(state_token,max_age=3600)
         except (BadSignature,SignatureExpired,TypeError):
@@ -85,13 +90,19 @@ def issue_purchase_order(po, actor_id, method, expected_version, source_ref=None
     email_methods={"ERP", "ERP_SERVICE", "EXTERNAL", "EXTERNAL_CONFIRMED"}
     if method not in email_methods | {"DIRECT", "AMENDMENT_SAVE"}:
         raise ProcurementValidationError("An authorized order placement method is required.")
+    from app.modules.procurement.local_routing import is_sierra_supplier
+    if method == "DIRECT" and not is_sierra_supplier(po.supplier):
+        raise ProcurementValidationError("Non-Sierra orders must be placed through the authorized supplier email or confirmed external-send workflow.")
     version = int(po.document_version or 1)
     if int(expected_version) != version:
         raise ProcurementValidationError("This Purchase Order changed. Review the current document before issuing it.")
     if po.status == PO_STATUS_CANCELLED:
         raise ProcurementValidationError("A cancelled Purchase Order cannot be placed.")
     old_issued = int(po.issued_version or 0)
-    if method == "AMENDMENT_SAVE" and old_issued == 0:
+    if method == "AMENDMENT_SAVE" and (old_issued == 0 or not is_sierra_supplier(po.supplier)):
+        # Saving an international amendment prepares its next document version.
+        # Its new lines become issued only after actual ERP sending or an
+        # authorized confirmation that the external email was sent.
         return False
     if old_issued >= version:
         from app.modules.procurement.local_routing import is_sierra_supplier
@@ -161,7 +172,8 @@ def issue_purchase_order(po, actor_id, method, expected_version, source_ref=None
 def publish_saved_amendment(po, actor_id, expected_version, source_ref=None):
     """Append to an already placed PO within the caller's existing transaction.
 
-    Saving makes new lines available immediately. Email state/logs are untouched;
-    optional subsequent correspondence uses its own actual delivery attempts.
+    Sierra additions enter the internal Factory workflow immediately. For
+    other suppliers the saved version awaits its normal email/confirmation
+    issuance; already issued lines and their responses remain available.
     """
     return issue_purchase_order(po,actor_id,"AMENDMENT_SAVE",expected_version,source_ref)

@@ -841,8 +841,12 @@ def _build_po_payload(po: PurchaseOrder, *, can_edit: bool, allow_dispatch_delet
 
 def _po_payload(po: PurchaseOrder, *, can_edit: bool, allow_dispatch_delete: bool = False) -> dict:
     from .factory_status import enrich_internal_status
-    return enrich_internal_status(po, current_user, _build_po_payload(
+    from .ready_service import has_stage_eligible_lines
+    payload = enrich_internal_status(po, current_user, _build_po_payload(
         po, can_edit=can_edit, allow_dispatch_delete=allow_dispatch_delete))
+    payload['can_stage_ready'] = has_stage_eligible_lines(current_user, po.id)
+    payload['ready_stage_url'] = url_for('ready_to_ship.stage_page', po_id=po.id) if payload['can_stage_ready'] else None
+    return payload
 
 
 def _build_status_payload(po: PurchaseOrder, *, can_request: bool = True) -> dict:
@@ -1189,7 +1193,7 @@ def place_order(po_id: int):
     try:
         po, replayed = place_without_email(po_id=po_id, actor_id=current_user.id, state_token=data.get("state_token"))
         return jsonify(ok=True, replayed=replayed, po_id=str(po.id), po_ref=po.po_ref,
-            message="Purchase Order was already placed." if replayed else ("Purchase Order placed internally; its PDF is available to Factory." if is_sierra_supplier(po.supplier) else "Purchase Order placed. Email remains optional."))
+            message="Purchase Order was already placed." if replayed else "Purchase Order placed internally; its PDF is available to Factory.")
     except ProcurementValidationError as exc:
         return jsonify(ok=False, message=str(exc)), 400
 
@@ -1367,6 +1371,9 @@ def _po_list_aggregate_map(pos: list[PurchaseOrder]) -> dict[int, dict[str, int]
             "ordered_qty": int(row.ordered_qty or 0),
             "effective_order_qty": int(row.effective_order_qty or 0),
             "confirmed_qty": int(row.confirmed_qty or 0),
+            "display_confirmed_qty": int(row.display_confirmed_qty) if row.display_confirmed_qty is not None else None,
+            "display_confirmed_qty_exact": str(row.display_confirmed_qty) if row.display_confirmed_qty is not None else None,
+            "responded_lines": int(row.responded_lines or 0),
             "operational_qty": int(row.operational_qty or 0),
         }
         for row in db.session.execute(statement).all()
@@ -1455,11 +1462,14 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
                     "display_status":_open_order_status_label(po,confirmation_summaries.get(int(po.id))) if po.supplier_response is not None else po.status_label,
                     "cancellation_pending": any(req.status == CANCEL_REQUEST_PENDING for req in po.cancellation_requests),
                 }
+            state = lifecycle.get(int(po.id), {})
+            po_summaries[po.id].update(display_status=state.get("status_label", po.status_label),
+                open_status=state.get("status_label", po.status_label), status_code=state.get("status", po.status),
+                is_sierra_local=is_sierra_supplier(po.supplier),
+                display_confirmed_qty=aggregate.get("display_confirmed_qty"),
+                display_confirmed_qty_exact=aggregate.get("display_confirmed_qty_exact"))
             if is_sierra_supplier(po.supplier):
-                state = lifecycle.get(int(po.id), {})
-                po_summaries[po.id].update(display_status=state.get("status_label", po.status_label),
-                    open_status=state.get("status_label", po.status_label), status_code=state.get("status", po.status),
-                    ordered_qty=int(aggregate.get("effective_order_qty", 0)))
+                po_summaries[po.id]['ordered_qty'] = int(aggregate.get("effective_order_qty", 0))
 
     permission_key = {
         "pending": "procurement_pending_orders",
@@ -1476,7 +1486,8 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
         procurement_permissions=permissions,
         page_mode=page_mode, workspace_title=title, workspace_description=description,
         show_po_table=show_po_table, show_shortfalls=show_shortfalls,
-        multi_dispatch_enabled=multi_dispatch_enabled,
+        multi_dispatch_enabled=False,
+        ready_can_stage=bool(module_permissions(current_user, "procurement_open_orders").edit and module_permissions(current_user, "procurement_ready_to_ship").view and module_permissions(current_user, "procurement_ready_stage").edit),
         workspace_endpoint={"pending":"procurement.pending_orders","open":"procurement.open_orders","shortfall":"procurement.shortfall_orders","all":"procurement.purchase_orders"}.get(page_mode,"procurement.purchase_orders"),
     )
 
@@ -1571,7 +1582,7 @@ def open_orders():
     return _render_po_workspace(
         statement=open_purchase_orders_statement, page_mode="open", title="Open Orders",
         description="Purchase Orders with confirmed supply or quantities still waiting for supplier confirmation.",
-        multi_dispatch_enabled=True,
+        multi_dispatch_enabled=False,
     )
 
 
@@ -1655,26 +1666,16 @@ def purchase_orders():
 
 @bp.get("/open-orders/multi-dispatch")
 @login_required
-@procurement_edit_required
+@permission_required("procurement_ready_to_ship", "view")
 def multi_po_dispatch_page():
-    return render_template("procurement/multi_po_dispatch.html", procurement_permissions=module_permissions(current_user, "procurement_open_orders"))
+    return redirect(url_for("ready_to_ship.list_ready"), code=302)
 
 
 @bp.get("/open-orders/multi-dispatch/suppliers")
 @login_required
-@procurement_edit_required
+@permission_required("procurement_ready_to_ship", "view")
 def multi_po_dispatch_suppliers():
-    q = request.args.get("q", "").strip()
-    if not q:
-        return jsonify(ok=True, results=[])
-    rows = list(db.session.execute(open_order_suppliers_statement(q).limit(LOOKUP_LIMIT)).all())
-    return jsonify(ok=True, results=[{
-        "supplier_id": int(row.supplier_id),
-        "supplier_name": row.supplier_name,
-        "supplier_email": row.supplier_email,
-        "po_count": int(row.po_count),
-        "label": row.supplier_name,
-    } for row in rows])
+    return jsonify(ok=False, message="Dispatch selection has moved to Ready to Ship.", redirect_url=url_for("ready_to_ship.list_ready")), 410
 
 
 def _multi_po_dispatch_order_payloads(pos: list[PurchaseOrder]) -> list[dict]:
@@ -1758,70 +1759,23 @@ def _multi_po_dispatch_order_payloads(pos: list[PurchaseOrder]) -> list[dict]:
 
 @bp.get("/open-orders/multi-dispatch/orders")
 @login_required
-@procurement_edit_required
+@permission_required("procurement_ready_to_ship", "view")
 def multi_po_dispatch_orders():
-    supplier_id = request.args.get("supplier_id", type=int)
-    if not supplier_id:
-        return jsonify(ok=False, message="Select a Supplier first."), 400
-    supplier = db.session.get(Supplier, supplier_id)
-    if supplier is None or not supplier.is_active:
-        return jsonify(ok=False, message="Selected Supplier is no longer available."), 409
-    page = max(1, request.args.get("page", 1, type=int) or 1)
-    rows = list(db.session.execute(
-        supplier_open_purchase_orders_statement(supplier_id)
-        .limit(11).offset((page - 1) * 10)
-    ).unique().scalars())
-    has_next = len(rows) > 10
-    results = _multi_po_dispatch_order_payloads(rows[:10])
-    return jsonify(
-        ok=True,
-        supplier={"supplier_id": supplier.id, "supplier_name": supplier.name, "supplier_email": supplier.email},
-        orders=results, page=page, has_next=has_next, has_prev=page > 1,
-    )
+    return jsonify(ok=False, message="Select staged POs in Ready to Ship.", redirect_url=url_for("ready_to_ship.list_ready")), 410
 
 
 @bp.get("/open-orders/multi-dispatch/lines")
 @login_required
-@procurement_edit_required
+@permission_required("procurement_ready_to_ship", "view")
 def multi_po_dispatch_lines():
-    supplier_id = request.args.get("supplier_id", type=int)
-    raw_ids = request.args.get("po_ids", "").strip()
-    if not supplier_id:
-        return jsonify(ok=False, message="Select a Supplier first."), 400
-    try:
-        po_ids = sorted({int(value) for value in raw_ids.split(",") if value.strip()})
-    except ValueError:
-        return jsonify(ok=False, message="Selected Purchase Orders are invalid."), 400
-    if not po_ids:
-        return jsonify(ok=False, message="Select at least one Open Purchase Order."), 400
-    if len(po_ids) > 50:
-        return jsonify(ok=False, message="Select no more than 50 Purchase Orders in one physical Dispatch."), 400
-    pos = list(db.session.execute(
-        supplier_open_purchase_orders_statement(supplier_id).where(PurchaseOrder.id.in_(po_ids))
-    ).unique().scalars())
-    if len(pos) != len(po_ids):
-        return jsonify(ok=False, message="One or more selected Purchase Orders are no longer eligible Open Orders for this Supplier."), 409
-    results = _multi_po_dispatch_order_payloads(pos)
-    if len(results) != len(po_ids):
-        return jsonify(ok=False, message="One or more selected Purchase Orders no longer has quantity Remaining to Dispatch."), 409
-    return jsonify(ok=True, orders=results)
+    return jsonify(ok=False, message="Select staged lines in Ready to Ship.", redirect_url=url_for("ready_to_ship.list_ready")), 410
 
 
 @bp.post("/open-orders/multi-dispatch")
 @login_required
-@procurement_edit_required
+@permission_required("procurement_ready_multi_dispatch", "edit")
 def confirm_multi_po_dispatch():
-    payload = request.get_json(silent=True) or {}
-    try:
-        dispatch, shipment = create_multi_po_dispatch(
-            actor_id=current_user.id, supplier_id=payload.get("supplier_id"),
-            lines=payload.get("lines"), transport_mode=payload.get("transport_mode"),
-            dispatch_date=payload.get("dispatch_date"), expected_arrival_date=payload.get("expected_arrival_date"),
-            bl_number=payload.get("bl_number"), container_number=payload.get("container_number"),
-        )
-        return jsonify(ok=True, message=f"Multi PO Dispatch {dispatch.dispatch_ref} created with Shipment {shipment.shipment_ref}.", dispatch_ref=dispatch.dispatch_ref, shipment_ref=shipment.shipment_ref)
-    except ProcurementValidationError as exc:
-        return jsonify(ok=False, message=str(exc)), 400
+    return jsonify(ok=False, message="Review and confirm Dispatch from Ready to Ship. No Dispatch was created.", redirect_url=url_for("ready_to_ship.list_ready")), 410
 
 
 @bp.get("/purchase-orders/<int:po_id>/details")
@@ -1855,6 +1809,10 @@ def po_details(po_id: int):
         payload["can_cancel"] = False
         payload["dispatches"] = []
         payload["direct_cancel_url"] = None
+    # New Procurement dispatches originate in the staged Ready to Ship queue.
+    # Retain existing Dispatch history and correction/report access.
+    payload["can_dispatch"] = False
+    payload["ready_stage_url"] = url_for("ready_to_ship.stage_page", po_id=po.id) if context == "open" and permissions.edit and module_permissions(current_user, "procurement_ready_to_ship").view and module_permissions(current_user, "procurement_ready_stage").edit else None
     payload.update(_order_etd_context(po))
     response = jsonify(ok=True, po=payload)
     response.headers["Cache-Control"] = "no-store"
@@ -1950,7 +1908,7 @@ def revise_po_line(po_id: int, line_id: int):
 def mark_po_line_ready(po_id: int, line_id: int):
     # Dormant endpoint retained for backward-compatible route resolution only.
     # Existing readiness events/history are deliberately kept untouched.
-    return jsonify(ok=False, message="Ready for Dispatch is temporarily disabled."), 410
+    return jsonify(ok=False, message="Use Add to Ready to Ship in Open Orders to review and stage eligible quantities.", redirect_url=url_for("ready_to_ship.stage_page", po_id=po_id)), 410
 
 
 @bp.post("/shortfalls/reorder")
@@ -1972,22 +1930,7 @@ def reorder_shortfalls():
 @login_required
 @procurement_edit_required
 def add_dispatch(po_id: int):
-    payload = request.get_json(silent=True) or {}
-    try:
-        dispatch, shipment = create_dispatch(
-            po_id=po_id, actor_id=current_user.id,
-            lines=payload.get("lines"),
-            purchase_order_line_id=payload.get("purchase_order_line_id"),
-            dispatched_qty=payload.get("dispatched_qty"),
-            transport_mode=payload.get("transport_mode"),
-            dispatch_date=payload.get("dispatch_date"),
-            expected_arrival_date=payload.get("expected_arrival_date"),
-            bl_number=payload.get("bl_number"),
-            container_number=payload.get("container_number"),
-        )
-        return jsonify(ok=True, message=f"Dispatch {dispatch.dispatch_ref} created; Shipment {shipment.shipment_ref} is now in Shipments.")
-    except ProcurementValidationError as exc:
-        return jsonify(ok=False, message=str(exc)), 400
+    return jsonify(ok=False, message="Add eligible quantities to Ready to Ship, then review and confirm Dispatch there. No Dispatch was created.", redirect_url=url_for("ready_to_ship.stage_page", po_id=po_id)), 410
 
 
 
@@ -2089,6 +2032,8 @@ def delete_dispatch_from_open_orders(dispatch_id: int):
             dispatch_ref=dispatch.dispatch_ref,
             shipment_ref=shipment.shipment_ref,
         )
+    except PermissionError as exc:
+        return jsonify(ok=False, message=str(exc)), 403
     except DispatchVoidBlockedError as exc:
         return jsonify(ok=False, message=str(exc)), 409
     except ProcurementValidationError as exc:

@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from functools import wraps
 
-from flask import Blueprint, abort, current_app, jsonify, render_template, request, send_file
+from flask import Blueprint, abort, current_app, jsonify, render_template, request, send_file, url_for
 from flask_login import current_user, login_required
+from sqlalchemy import select
 
 from app.core.excel import excel_report_filename, xlsx_response_bytes, EXCEL_RECORD_COUNT, excel_total_metric
 from app.core.pagination import paginate
@@ -133,6 +134,16 @@ def _shipment_line_limits(shipment: Shipment) -> dict[int, dict]:
 def _payload(shipment: Shipment, *, can_edit: bool, line_limits: dict[int, dict] | None = None) -> dict:
     """Serialize one Shipment without assuming a single PO or populated legacy header fields."""
     line_rows = list(shipment.lines or [])
+    from app.modules.procurement.ready_models import ReadyDispatchAllocation, ReadyToShip, ReadyToShipLine
+    from app.modules.procurement.dispatch_cancellation import international_delete_state
+    allocation_ids = {int(batch.ready_dispatch_allocation_id) for line in line_rows for batch in (line.batches or [])
+        if batch.ready_dispatch_allocation_id is not None}
+    ready_sources = {int(row.id): row for row in db.session.execute(select(ReadyDispatchAllocation.id,
+        ReadyToShip.ready_ref, ReadyToShipLine.id.label('ready_line_id'))
+        .join(ReadyToShipLine, ReadyToShipLine.id == ReadyDispatchAllocation.ready_line_id)
+        .join(ReadyToShip, ReadyToShip.id == ReadyToShipLine.ready_id)
+        .where(ReadyDispatchAllocation.id.in_(tuple(allocation_ids))))} if allocation_ids else {}
+    can_delete, delete_reason = international_delete_state(shipment, current_user)
     lines = []
     for row in line_rows:
         item = row.item
@@ -155,6 +166,10 @@ def _payload(shipment: Shipment, *, can_edit: bool, line_limits: dict[int, dict]
                 "id": batch.id, "batch_number": batch.batch_number, "qty": int(batch.qty or 0),
                 "mfg_date": batch.mfg_date.isoformat() if batch.mfg_date else "",
                 "exp_date": batch.exp_date.isoformat() if batch.exp_date else "",
+                "ready_ref": (ready_sources[batch.ready_dispatch_allocation_id].ready_ref
+                    if batch.ready_dispatch_allocation_id in ready_sources else None),
+                "ready_line_id": (str(ready_sources[batch.ready_dispatch_allocation_id].ready_line_id)
+                    if batch.ready_dispatch_allocation_id in ready_sources else None),
             } for batch in (row.batches or [])],
         })
 
@@ -243,7 +258,11 @@ def _payload(shipment: Shipment, *, can_edit: bool, line_limits: dict[int, dict]
         "updated_at": format_business_date(shipment.updated_at) if shipment.updated_at else "",
         "can_edit": bool(can_edit and shipment.status not in {SHIPMENT_CLEARED_PORT, SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_RECEIVED_WAREHOUSE}),
         "can_edit_eta": bool(can_edit and shipment.status == "IN_TRANSIT"),
-        "can_edit_qty_batches": bool(can_edit and shipment.status in {"DISPATCHED", "IN_TRANSIT", "ARRIVED_AT_PORT"}),
+        "can_edit_qty_batches": bool(can_edit and not allocation_ids and shipment.status in {"DISPATCHED", "IN_TRANSIT", "ARRIVED_AT_PORT"}),
+        "ready_batches_locked": bool(allocation_ids),
+        "can_delete_dispatch": can_delete,
+        "delete_dispatch_reason": delete_reason,
+        "delete_dispatch_url": url_for('shipments.delete_dispatch_route', shipment_id=shipment.id) if can_delete else None,
         "comments_url": f"/shipments/{shipment.id}/comments",
         "can_comment": bool(can_edit),
         "status_url": f"/shipments/{shipment.id}/status",
@@ -300,6 +319,8 @@ def shipment_details(shipment_id: int):
             ok=False,
             message="Shipment Details could not be queried. The ERP server log contains the exact traceback.",
         ), 500
+
+
     if shipment is None:
         abort(404)
     permissions = shipment_workspace_permissions(current_user)
@@ -320,6 +341,36 @@ def shipment_details(shipment_id: int):
                 "The ERP server log contains the exact traceback."
             ),
         ), 500
+
+
+@bp.post('/<int:shipment_id>/delete-dispatch')
+@login_required
+@shipment_view_required
+def delete_dispatch_route(shipment_id):
+    """Same protected canonical cancellation available from Shipment View."""
+    from app.modules.procurement.services import void_dispatch, ProcurementValidationError, DispatchVoidBlockedError
+    values = request.get_json(silent=True)
+    if not isinstance(values, dict):
+        return jsonify(ok=False, message='Enter the Dispatch cancellation details.'), 400
+    try:
+        # Require the protected business permission before revealing a target.
+        from app.modules.procurement.dispatch_cancellation import fresh_dispatch_actor
+        actor = fresh_dispatch_actor(current_user, local=False)
+        dispatch_id = db.session.scalar(select(Shipment.dispatch_id).where(Shipment.id == shipment_id))
+        if dispatch_id is None:
+            return jsonify(ok=False, message='Shipment was not found.'), 404
+        dispatch, shipment = void_dispatch(dispatch_id=dispatch_id, actor=actor,
+            current_password=values.get('password'), reason=values.get('reason'))
+        return jsonify(ok=True, dispatch_ref=dispatch.dispatch_ref, shipment_ref=shipment.shipment_ref,
+            message=f'{dispatch.dispatch_ref} cancelled. Its original Ready balances are restored; historical batches are retained.',
+            redirect_url=url_for('shipments.upcoming_shipments'))
+    except PermissionError as exc:
+        db.session.rollback()
+        return jsonify(ok=False, message=str(exc)), 403
+    except DispatchVoidBlockedError as exc:
+        return jsonify(ok=False, message=str(exc)), 409
+    except ProcurementValidationError as exc:
+        return jsonify(ok=False, message=str(exc)), 400
 
 
 @bp.post("/<int:shipment_id>/update")

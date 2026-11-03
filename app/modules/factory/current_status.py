@@ -16,7 +16,7 @@ from app.modules.suppliers.models import Supplier
 from .lifecycle_models import FactoryOrderRequest
 from .proposal_models import FactoryQuantityProposal, FactoryQuantityProposalLine
 
-CURRENT_STATUS_LABELS = dict(PO_STATUS_LABELS, FULLY_DISPATCHED="Dispatched",
+CURRENT_STATUS_LABELS = dict(PO_STATUS_LABELS, FULLY_DISPATCHED="Dispatched", PARTIALLY_RECEIVED="Partially Received",
     AWAITING_FACTORY_REVIEW="Awaiting Factory Review", RETURNED_FOR_EDIT="Returned for Edit",
     AWAITING_REQUESTER_CONFIRMATION="Awaiting Requester Confirmation",
     FACTORY_RESPONSE_REJECTED="Factory Response Rejected",
@@ -27,6 +27,9 @@ CURRENT_STATUS_LABELS = dict(PO_STATUS_LABELS, FULLY_DISPATCHED="Dispatched",
 
 def current_status_statement(po_ids=None):
     ids = tuple(int(value) for value in po_ids) if po_ids is not None else None
+    from app.modules.procurement.operational_status import operational_progress_statement, fulfillment_status_expression
+    progress = operational_progress_statement(ids).subquery('current_po_fulfillment')
+    fulfillment = fulfillment_status_expression(progress)
     rows = confirmation_lines_statement(ids).subquery("current_status_line_quantities")
     quantities = select(rows.c.po_id,
         func.sum(case((rows.c.ordered > 0, 1), else_=0)).label("active_lines"),
@@ -65,12 +68,20 @@ def current_status_statement(po_ids=None):
         (func.coalesce(proposals.c.changes_requested, 0) > 0, "FACTORY_RESPONSE_CHANGES_REQUESTED"),
         (func.coalesce(proposals.c.rejected_proposals, 0) > 0, "FACTORY_RESPONSE_REJECTED"),
         (review.in_(("NEW", "RECONFIRMATION")), "AWAITING_FACTORY_REVIEW"),
-        (PurchaseOrder.status.in_(("PARTIALLY_DISPATCHED", "FULLY_DISPATCHED", "ARRIVED_AT_WAREHOUSE", "RECEIVED_IN_WAREHOUSE")), PurchaseOrder.status),
+        (fulfillment.is_not(None), fulfillment),
         (func.coalesce(quantities.c.answered_lines, 0) == 0, "WAITING_FACTORY_RESPONSE"),
         (func.coalesce(quantities.c.waiting_lines, 0) > 0, "SUPPLIER_PARTIALLY_CONFIRMED"),
-        (func.coalesce(quantities.c.shortfall_lines, 0) > 0, "SUPPLIER_SHORTFALL"),
         else_="SUPPLIER_CONFIRMED")
-    code = case((sierra_supplier_condition(Supplier.name), local), else_=PurchaseOrder.status)
+    international = case(
+        (PurchaseOrder.status == 'CANCELLED', 'CANCELLED'),
+        ((PurchaseOrder.issued_version > 0) & (active == 0), 'CANCELLED'),
+        (pending_cancellation | (PurchaseOrder.status == 'CANCELLATION_REQUESTED'), 'CANCELLATION_REQUESTED'),
+        (fulfillment.is_not(None), fulfillment),
+        (PurchaseOrder.status.in_(('DRAFT', 'EMAIL_FAILED')) & (PurchaseOrder.issued_version == 0), PurchaseOrder.status),
+        (func.coalesce(quantities.c.answered_lines, 0) == 0, 'WAITING_SUPPLIER_REVIEW'),
+        (func.coalesce(quantities.c.waiting_lines, 0) > 0, 'SUPPLIER_PARTIALLY_CONFIRMED'),
+        else_='SUPPLIER_CONFIRMED')
+    code = case((sierra_supplier_condition(Supplier.name), local), else_=international)
     label = case(CURRENT_STATUS_LABELS, value=code, else_=func.initcap(func.replace(code, "_", " ")))
     label = case((sierra_supplier_condition(Supplier.name) & (code == "SUPPLIER_CONFIRMED") &
         (func.coalesce(quantities.c.additional_confirmed_qty, 0) > 0), "Confirmed — Above Ordered Qty"), else_=label)
@@ -78,6 +89,7 @@ def current_status_statement(po_ids=None):
         review.label("review_status"), pending.label("pending_proposals"), active.label("active_lines"))
         .select_from(PurchaseOrder).join(Supplier, Supplier.id == PurchaseOrder.supplier_id)
         .outerjoin(FactoryOrderRequest, FactoryOrderRequest.purchase_order_id == PurchaseOrder.id)
+        .outerjoin(progress, progress.c.po_id == PurchaseOrder.id)
         .outerjoin(quantities, quantities.c.po_id == PurchaseOrder.id)
         .outerjoin(proposals, proposals.c.po_id == PurchaseOrder.id))
     if ids is not None: stmt = stmt.where(PurchaseOrder.id.in_(ids))

@@ -17,7 +17,7 @@ from app.core.security import module_permissions, permission_required
 from app.core.timezone import format_business_datetime
 from app.extensions import db
 from app.modules.invoices.models import INVOICE_STATUS_ACTIVE, Invoice, InvoiceLine
-from app.modules.invoices.queries import invoice_export_lines_statement, invoice_line_list_statement, visible_lines_statement
+from app.modules.invoices.queries import invoice_export_lines_statement, invoice_line_list_statement, invoice_quantity_filter, visible_lines_statement
 from app.modules.invoices.services import (
     InvoiceValidationError, MAX_BULK_ROWS, groups_from_bulk_rows, invoice_number_exists, order_line_states,
     resolve_bulk_po_lines, resolve_bulk_rows, save_invoice_groups, searchable_orders, serialize_line_state, update_invoice_header as update_invoice_header_service,
@@ -42,7 +42,7 @@ def _money_hidden() -> bool:
 def _filters() -> dict:
     return {
         key: request.args.get(key, "")
-        for key in ("q", "po", "line", "item", "receipt", "paid", "payment_date", "asn", "gr", "sus", "tender", "hospital", "sales_rep", "date_from", "date_to", "status", "po_type_id", "sort", "dir")
+        for key in ("q", "po", "line", "item", "receipt", "paid", "payment_date", "asn", "gr", "sus", "tender", "hospital", "sales_rep", "date_from", "date_to", "status", "po_type_id", "sort", "dir", "invoice_qty", "qty_op")
     }
 
 
@@ -116,6 +116,7 @@ def list_invoices():
     partial = request.headers.get("X-Invoice-Fragment") == "results"
     context = dict(page=page, rows=page.items, filters=filters, full_view=full_view,
                    view_endpoint="invoices.full_view" if full_view else "invoices.list_invoices",
+                   invoice_filter_error=invoice_quantity_filter(filters)[2],
                    invoice_permissions=module_permissions(current_user, PERMISSION_KEY), money_hidden=not include_money)
     if not partial:
         context["po_type_options"] = type_options(active_only=False)

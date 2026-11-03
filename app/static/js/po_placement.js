@@ -17,7 +17,7 @@
         : 'Review the current PO PDF or prepare an email now or later');
       const email = document.getElementById('sendPoButton');
       if (email && internal) email.hidden = true;
-      if (placeButton) placeButton.dataset.internalFactory = internal ? '1' : '0';
+      if (placeButton) { placeButton.dataset.internalFactory = internal ? '1' : '0'; placeButton.hidden = !(po.can_place && po.is_sierra_local); }
       const pdf = document.getElementById('issuedFactoryPdfButton');
       if (pdf) { pdf.hidden = !(internal && po.internal_pdf_url); pdf.href = po.internal_pdf_url || '#'; }
       if (resendButton) {

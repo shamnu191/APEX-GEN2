@@ -29,7 +29,7 @@ def web_spec(env=None):
     threads = bounded_int('APEX_WEB_THREADS', 2, 1, 4, env)
     pool = bounded_int('APEX_WEB_DB_POOL_SIZE', 3, 2, 8, env)
     command = [sys.executable, '-m', 'gunicorn', 'run:app', '--bind', f'0.0.0.0:{port}',
-        '--worker-tmp-dir', '/dev/shm', '--workers', '1', '--worker-class', 'gthread', '--threads', str(threads),
+        '--workers', '1', '--worker-class', 'gthread', '--threads', str(threads),
         '--timeout', '30', '--graceful-timeout', '30', '--access-logfile', '-',
         '--error-logfile', '-', '--capture-output']
     child_env = {**env, 'PYTHONUNBUFFERED': '1', 'DB_POOL_SIZE': str(pool),

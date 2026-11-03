@@ -10,6 +10,7 @@ from app.core.navigation import (
 )
 from app.core.preferences import APPEARANCE_THEMES, APPEARANCE_LIGHT, normalize_appearance_theme
 from app.core.security import default_landing_endpoint, password_strength_error
+from app.core.workspaces import current_workspace, workspace_url_for
 from app.core.timezone import utcnow
 from app.extensions import db
 from app.modules.email_connections.models import EMAIL_PROVIDER_GOOGLE, EMAIL_PROVIDER_MICROSOFT
@@ -57,7 +58,7 @@ def _email_callback_uris() -> dict[str, str]:
 @login_required
 def my_profile():
     if current_user.must_change_password:
-        return redirect(url_for("auth.change_password"))
+        return redirect(workspace_url_for("auth.change_password"))
     return render_template("auth/my_profile.html", **_profile_context())
 
 
@@ -74,7 +75,7 @@ def _profile_context(*, appearance_theme=None, navigation_mode=None, sidebar_str
         user_type = "Sales"
     else:
         role_label = "ERP User"
-        user_type = "Staff"
+        user_type = "Factory Account" if current_user.is_factory_account and not current_user.staff_access else "Staff"
     account_status = "Active" if current_user.is_active and current_user.access_status == "ACTIVE" else str(current_user.access_status or "Inactive").replace("_", " ").title()
 
     authorized_rows = list(authorized_quick_destinations(current_user))
@@ -141,7 +142,7 @@ def _preference_validation_error(message: str, *, requested_theme: str, requeste
 @login_required
 def update_preferences():
     if current_user.must_change_password:
-        return redirect(url_for("auth.change_password"))
+        return redirect(workspace_url_for("auth.change_password"))
 
     requested_theme = str(request.form.get("appearance_theme", "") or "").strip().upper()
     requested_navigation = str(request.form.get("navigation_mode", "") or "").strip().upper()
@@ -181,22 +182,22 @@ def update_preferences():
         return _preference_validation_error("Unable to save preferences. Your previous settings were kept.", requested_theme=requested_theme, requested_navigation=requested_navigation)
 
     flash("Preferences saved.", "success")
-    return redirect(url_for("auth.my_profile"))
+    return redirect(workspace_url_for("auth.my_profile"))
 
 
 @bp.post("/my-profile/navigation")
 @login_required
 def update_navigation_preference():
     if current_user.must_change_password:
-        return redirect(url_for("auth.change_password"))
+        return redirect(workspace_url_for("auth.change_password"))
     requested = str(request.form.get("navigation_mode", "") or "").strip().upper()
     if requested not in NAVIGATION_MODES:
         flash("Choose Sidebar or Module Launcher.", "error")
-        return redirect(url_for("auth.my_profile"))
+        return redirect(workspace_url_for("auth.my_profile"))
     old_value = normalize_navigation_mode(getattr(current_user, "navigation_mode", NAV_MODE_SIDEBAR))
     if requested == old_value:
         flash("Navigation preference is already up to date.", "success")
-        return redirect(url_for("auth.my_profile"))
+        return redirect(workspace_url_for("auth.my_profile"))
     try:
         current_user.navigation_mode = requested
         add_audit_event(
@@ -212,16 +213,16 @@ def update_navigation_preference():
     except Exception:
         db.session.rollback()
         flash("Unable to save navigation preference. Your current navigation was kept.", "error")
-        return redirect(url_for("auth.my_profile"))
+        return redirect(workspace_url_for("auth.my_profile"))
     flash("Navigation preference saved.", "success")
-    return redirect(url_for("auth.my_profile"))
+    return redirect(workspace_url_for("auth.my_profile"))
 
 
 @bp.get("/my-profile/notifications")
 @login_required
 def notification_preferences_page():
     if current_user.must_change_password:
-        return redirect(url_for("auth.change_password"))
+        return redirect(workspace_url_for("auth.change_password"))
     return render_template(
         "auth/notification_preferences.html",
         notification_preferences=preferences_for_page(current_user),
@@ -232,7 +233,7 @@ def notification_preferences_page():
 @login_required
 def update_notification_preferences():
     if current_user.must_change_password:
-        return redirect(url_for("auth.change_password"))
+        return redirect(workspace_url_for("auth.change_password"))
 
     displayed = tuple(configurable_categories_for_user(current_user))
     allowed = {row["key"] for row in displayed}
@@ -280,14 +281,14 @@ def update_notification_preferences():
         ), 500
 
     flash("Notification preferences saved.", "success")
-    return redirect(url_for("auth.notification_preferences_page"))
+    return redirect(workspace_url_for("auth.notification_preferences_page"))
 
 
 @bp.get("/my-profile/quick-modules")
 @login_required
 def quick_modules_page():
     if current_user.must_change_password:
-        return redirect(url_for("auth.change_password"))
+        return redirect(workspace_url_for("auth.change_password"))
     return render_template("auth/quick_modules.html", **_quick_modules_context())
 
 
@@ -295,7 +296,7 @@ def quick_modules_page():
 @login_required
 def update_quick_modules():
     if current_user.must_change_password:
-        return redirect(url_for("auth.change_password"))
+        return redirect(workspace_url_for("auth.change_password"))
     requested = [str(value or "").strip() for value in request.form.getlist("quick_module_key") if str(value or "").strip()]
     try:
         requested_limit = int(str(request.form.get("quick_module_limit", "") or "").strip())
@@ -327,11 +328,17 @@ def update_quick_modules():
 
     old_keys = [row.module_key for row in sorted(current_user.quick_modules, key=lambda row: (int(row.position), int(row.id or 0)))]
     old_limit = int(getattr(current_user, "quick_module_limit", 5) or 5)
+    from app.core.navigation import module_workspace_keys
+    other_keys = [key for key in old_keys if current_workspace() not in module_workspace_keys(key)]
+    combined_keys = requested + [key for key in other_keys if key not in requested]
+    if len(combined_keys) > 500:
+        flash("The combined workspace Quick Module selection is too large.", "error")
+        return render_template("auth/quick_modules.html", **context()), 400
     try:
         current_user.quick_module_limit = requested_limit
         current_user.quick_modules.clear()
         db.session.flush()
-        for position, module_key in enumerate(requested, start=1):
+        for position, module_key in enumerate(combined_keys, start=1):
             current_user.quick_modules.append(UserQuickModule(module_key=module_key, position=position))
         add_audit_event(
             module="auth",
@@ -340,7 +347,8 @@ def update_quick_modules():
             actor_id=current_user.id,
             entity_type="user",
             entity_id=current_user.id,
-            metadata={"old_keys": old_keys, "new_keys": requested, "old_limit": old_limit, "new_limit": requested_limit},
+            metadata={"workspace": current_workspace(), "old_keys": old_keys, "new_keys": combined_keys,
+                      "other_workspace_keys_preserved": other_keys, "old_limit": old_limit, "new_limit": requested_limit},
         )
         db.session.commit()
     except Exception:
@@ -348,7 +356,7 @@ def update_quick_modules():
         flash("Unable to save quick modules. Your current launcher was kept.", "error")
         return render_template("auth/quick_modules.html", **context()), 400
     flash("Quick modules saved.", "success")
-    return redirect(url_for("auth.quick_modules_page"))
+    return redirect(workspace_url_for("auth.quick_modules_page"))
 
 
 
@@ -359,7 +367,7 @@ def module_hub(module_key):
         from flask import abort
         abort(403)
     if current_user.must_change_password:
-        return redirect(url_for("auth.change_password"))
+        return redirect(workspace_url_for("auth.change_password"))
     from app.core.navigation import authorized_navigation
     modules = {row["key"]: row for row in authorized_navigation(current_user, request.endpoint)}
     module = modules.get(module_key)
@@ -373,7 +381,7 @@ def module_hub(module_key):
 @login_required
 def modules_page():
     if current_user.must_change_password:
-        return redirect(url_for("auth.change_password"))
+        return redirect(workspace_url_for("auth.change_password"))
     return render_template("auth/modules.html")
 
 
@@ -393,7 +401,7 @@ def forgot_password():
             # Public response stays deliberately neutral; no account existence or
             # internal database detail is exposed.
         flash("If this account is registered, the password-reset request will be available to the administrator.", "success")
-        return redirect(url_for("auth.forgot_password", requested="1"))
+        return redirect(workspace_url_for("auth.forgot_password", requested="1"))
     return render_template("auth/forgot_password.html", form=form, submitted=submitted or request.args.get("requested") == "1")
 
 
@@ -418,7 +426,7 @@ def _own_password_form(*, forced=False):
                 logout_user()
                 session.pop("auth_version", None)
                 flash("Your account session changed. Sign in again.", "error")
-                return redirect(url_for("auth.login"))
+                return redirect(workspace_url_for("auth.login"))
             if not verify_current_password(user, form.current_password.data):
                 form.current_password.errors.append("Current password is incorrect.")
             elif verify_current_password(user, form.new_password.data):
@@ -438,7 +446,7 @@ def _own_password_form(*, forced=False):
                     db.session.commit()
                     session["auth_version"] = new_version
                     flash("Password changed successfully.", "success")
-                    return redirect(url_for(default_landing_endpoint(user) if forced else "auth.my_profile"))
+                    return redirect(workspace_url_for(default_landing_endpoint(user) if forced else "auth.my_profile"))
             db.session.rollback()
         except Exception as exc:
             db.session.rollback()
@@ -461,7 +469,7 @@ def change_password():
 @login_required
 def self_password():
     if current_user.must_change_password:
-        return redirect(url_for("auth.change_password"))
+        return redirect(workspace_url_for("auth.change_password"))
     return _own_password_form()
 
 
@@ -490,7 +498,7 @@ def logout():
         db.session.commit()
     logout_user()
     session.pop("auth_version", None)
-    return redirect(url_for("auth.login"))
+    return redirect(workspace_url_for("auth.login"))
 
 
 @bp.post("/profile/sidebar-preference")

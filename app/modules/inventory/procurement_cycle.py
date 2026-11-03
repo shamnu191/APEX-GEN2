@@ -24,6 +24,7 @@ CYCLE_COLUMNS = (
     ("ORDERED", "Effective Ordered Qty", "ordered_qty"),
     ("SUPPLIER_CONFIRMED", "Supplier Confirmed Qty — Total", "supplier_confirmed_qty"),
     ("SUPPLIER_ADDITIONAL", "Additional Confirmed Qty", "additional_confirmed_qty"),
+    ("READY_TO_SHIP", "Ready to Ship Qty", "ready_to_ship_qty"),
     ("TOTAL_DISPATCHED", "Total Dispatched Qty — Cumulative", "total_dispatched_qty"),
     ("DISPATCHED", "Dispatched — Current Stage", "dispatched_qty"),
     ("IN_TRANSIT", "In Transit Qty", "in_transit_qty"),
@@ -45,6 +46,7 @@ CYCLE_SCOPE_NOTE = (
     "POs and shipments have no destination-warehouse FK. Warehouse and stock filters "
     "scope physical stock / matching Items, not the destination of a PO. Received "
     "means confirmed Good Qty; damage and missing quantities are separate. "
+    "Ready to Ship means valid staged units not yet dispatched; it is not warehouse stock or extra supply to add to ordered/confirmed totals. "
     "Cumulative dispatched overlaps current stages and is not an additional stage. "
     "Shortfall is shown after a supplier response. Ambiguous legacy receipts without a line/batch FK are not assigned to multi-line shipments."
 )
@@ -132,7 +134,7 @@ def _current_shipments():
         .where(Shipment.is_active.is_(True), PurchaseOrderDispatch.is_active.is_(True)).subquery("ia_current_shipments"))
 
 
-def procurement_cycle_by_item(*, supplier_id=None):
+def procurement_cycle_by_item(*, supplier_id=None, include_ready=True):
     """One row per Item; no screen/export calculation fork or stock writes."""
     po = _confirmed_po_lines(supplier_id=supplier_id)
     shipped = _current_shipments()
@@ -143,6 +145,11 @@ def procurement_cycle_by_item(*, supplier_id=None):
         shipped.c.shipped.label("shipped_qty"),shipped.c.inbound.label("inbound_qty"),shipped.c.stage)
         .subquery("ia_pipeline_shipments"))
     future=_pipeline_balance_by_po_line(po,pipeline_shipments)
+    ready = None
+    if include_ready:
+        from app.modules.procurement.ready_queries import active_ready_by_po_line
+        ready = active_ready_by_po_line(select(po.c.po_line_id))
+    ready_qty = func.coalesce(ready.c.active_ready_qty, 0) if ready is not None else literal(0)
     stage_keys = ("dispatched", "in_transit", "in_port", "cleared")
     shipments = (select(shipped.c.po_line_id,
                         func.sum(shipped.c.shipped).label("shipment_qty"),
@@ -170,6 +177,7 @@ def procurement_cycle_by_item(*, supplier_id=None):
     international = po.c.procurement_route == "INTERNATIONAL"
     lines = (select(po.c.item_id, po.c.ordered_qty, po.c.supplier_confirmed_qty, po.c.supplier_shortfall_qty,
                     po.c.additional_confirmed_qty,
+                    ready_qty.label("ready_to_ship_qty"),
                     po.c.legacy_confirmed_qty, cumulative.label("total_dispatched_qty"),
                     case((international,func.greatest(po.c.ordered_qty-cumulative-func.coalesce(future.c.unpaired_local,0),0)),else_=0).label("ordered_not_dispatched_qty"),
                     case((international,func.greatest(po.c.effective_confirmed_qty-cumulative-func.coalesce(future.c.unpaired_local,0),0)),else_=0).label("remaining_to_dispatch_qty"),
@@ -183,7 +191,10 @@ def procurement_cycle_by_item(*, supplier_id=None):
         .select_from(po).outerjoin(dispatches, dispatches.c.po_line_id == po.c.po_line_id)
         .outerjoin(local_receipts,local_receipts.c.po_line_id == po.c.po_line_id)
         .outerjoin(future,future.c.po_line_id == po.c.po_line_id)
-        .outerjoin(shipments, shipments.c.po_line_id == po.c.po_line_id).subquery("ia_po_line_progress"))
+        .outerjoin(shipments, shipments.c.po_line_id == po.c.po_line_id))
+    if ready is not None:
+        lines = lines.outerjoin(ready, ready.c.line_id == po.c.po_line_id)
+    lines = lines.subquery("ia_po_line_progress")
     totals = (select(lines.c.item_id, *[func.coalesce(func.sum(c), 0).label(c.key) for c in lines.c if c.key != "item_id"])
               .group_by(lines.c.item_id).subquery("ia_item_progress_totals"))
     return select(*totals.c).subquery("cycle_by_item")

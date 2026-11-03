@@ -53,6 +53,11 @@ class Config:
     }
     APP_TIMEZONE = os.getenv("APP_TIMEZONE", "Asia/Riyadh")
     APP_BASE_URL = os.getenv("APP_BASE_URL", "").strip().rstrip("/")
+    # Feature availability only; private lookup persistence is OFF until each
+    # user explicitly opts in on a trusted browser. PostgreSQL remains live.
+    BROWSER_CACHE_ENABLED = _bool("BROWSER_CACHE_ENABLED", True)
+    BROWSER_CACHE_DEPLOYMENT_ID = os.getenv("BROWSER_CACHE_DEPLOYMENT_ID", "").strip()
+    BROWSER_CACHE_SCHEMA_VERSION = "0125.1"
     # Optional local storage root for optimized Item Product Images.  PostgreSQL
     # stores only a relative storage reference so this can later be replaced by
     # an object-storage adapter without changing the Item schema.
@@ -106,7 +111,7 @@ class Config:
 
 class TestConfig(Config):
     TESTING = True
-    # Production imports must not require a test database; tests must NEVER fall back to production.
+    # Do not require a test database during production import, and never fall back to production.
     SQLALCHEMY_DATABASE_URI = (
         _validated_postgres_url("TEST_DATABASE_URL", os.getenv("TEST_DATABASE_URL"))
         if os.getenv("TEST_DATABASE_URL") else None

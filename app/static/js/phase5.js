@@ -93,7 +93,8 @@
           // Warehouse/Location Master lookup; never depends on Receipt confirmation,
           // Pending Allocation, or the creation of an Inventory stock position.
           const params=new URLSearchParams({warehouse_id:warehouseId,q,page:String(page)});
-          const data=await fetchJson(`/warehouse-receipts/lookup/locations?${params}`);
+          const live=()=>fetchJson(`/warehouse-receipts/lookup/locations?${params}`);
+          const data=window.ApexBrowserCache?await window.ApexBrowserCache.lookup('receipt_locations',{warehouse_id:warehouseId,q,page:String(page)},{fallback:live}):await live();
           if(serial!==requestId || !r.isConnected)return;
           const locations=Array.isArray(data.results)?data.results:[];
           results.replaceChildren();

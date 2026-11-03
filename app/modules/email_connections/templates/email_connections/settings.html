@@ -13,11 +13,11 @@
   {% if connection and connection.connection_status == 'NEEDS_RECONNECT' %}<div class="alert alert-warning">Email connection expired or was revoked. Please reconnect your mailbox.</div>{% endif %}
   <div class="form-actions">
     {% if providers %}
-      {% for provider in providers %}<a class="btn {{ 'btn-primary' if not connection else 'btn-secondary' }}" href="{{ url_for('email_connections.connect', provider=provider.provider|lower) }}">{{ 'Reconnect' if connection else 'Connect' }} {{ provider.label }}</a>{% endfor %}
+      {% for provider in providers %}<a class="btn {{ 'btn-primary' if not connection else 'btn-secondary' }}" href="{{ workspace_url_for('email_connections.connect', provider=provider.provider|lower) }}">{{ 'Reconnect' if connection else 'Connect' }} {{ provider.label }}</a>{% endfor %}
     {% else %}
       <span class="cell-secondary">No OAuth email provider is configured for this ERP deployment. Configure application OAuth credentials and the token encryption key.</span>
     {% endif %}
-    {% if connection %}<form method="post" action="{{ url_for('email_connections.disconnect') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-danger" type="submit">Disconnect</button></form>{% endif %}
+    {% if connection %}<form method="post" action="{{ workspace_url_for('email_connections.disconnect') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-danger" type="submit">Disconnect</button></form>{% endif %}
   </div>
 </section>
 {% endblock %}

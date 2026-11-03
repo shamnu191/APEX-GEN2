@@ -152,13 +152,13 @@ def line_payloads(actor, po, lines):
         proposal_value = None
         if pending and pending[1].status in {"PENDING", "REJECTED", "CHANGES_REQUESTED"}:
             from .proposals import PROPOSAL_LABELS
-            from flask import url_for
+            from app.core.workspaces import workspace_url_for
             proposed_line, proposal = pending
             decision = decisions.get(int(proposal.id))
             proposal_value = {"id": str(proposal.id), "status": proposal.status, "label": PROPOSAL_LABELS[proposal.status],
                 "quantity": str(proposed_line.proposed_qty), "eta": proposed_line.proposed_eta.isoformat() if proposed_line.proposed_eta else "",
                 "remarks": proposed_line.proposed_remarks or "", "decision_remarks": decision.remarks or "" if decision else "",
-                "url": url_for("factory_proposals.proposal_details", proposal_id=proposal.id)}
+                "url": workspace_url_for("factory_proposals.proposal_details", proposal_id=proposal.id)}
             state["status"] = "AWAITING_REQUESTER_CONFIRMATION" if proposal.status == "PENDING" else "CHANGES_REQUESTED"
             state["status_label"] = PROPOSAL_LABELS[proposal.status]
             if proposal.status == "PENDING": state["waiting"] = 0

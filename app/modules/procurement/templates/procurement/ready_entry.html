@@ -1,0 +1,34 @@
+{% extends 'procurement/ready_base.html' %}
+{% from 'components/pagination.html' import render_pagination %}
+{% block title %}{{ entry.ready_ref }} · Ready Item · {{ app_name }}{% endblock %}
+{% block content %}
+{% set deleting = entry.can_delete %}
+{% set actionable = ready_permissions.release and (entry.can_delete or entry.can_release) %}
+<section class="hero-strip"><div><span class="phase-tag">PROCUREMENT · READY TO SHIP</span><div><h2>{{ entry.ready_ref }}</h2><p><strong class="mono">{{ entry.po_ref }}</strong> · PO Line {{ entry.line_number }} · {{ entry.supplier_name }}</p></div></div><a class="btn btn-secondary" href="{{ url_for('ready_to_ship.list_ready') }}">Ready to Ship</a></section>
+<section class="panel ready-workspace" id="readyEditor" data-ready-mode="{{ 'delete' if deleting else 'release' }}" data-review-url="{{ url_for('ready_to_ship.review_delete_entry',ready_line_id=entry.ready_line_id) if deleting else url_for('ready_to_ship.review_release') }}" data-confirm-url="{{ url_for('ready_to_ship.confirm_delete_entry') if deleting else url_for('ready_to_ship.confirm_release') }}" data-request-key="{{ request_key }}">
+  <div class="panel-head"><div><h3>{{ entry.item_name }}</h3><p>{{ entry.item_code }}{% if entry.nupco_code %} · {{ entry.nupco_code }}{% endif %}</p></div><div class="toolbar-actions"><span class="status-badge">{{ entry.status }}</span>{% if ready_permissions.dispatch and entry.can_dispatch %}<a class="btn btn-primary" href="{{ url_for('ready_to_ship.dispatch_page',supplier_id=entry.supplier_id,ready_line_ids=entry.ready_line_id) }}">Dispatch</a>{% endif %}</div></div>
+  <div class="system-detail-grid ready-entry-summary">
+    <div class="system-detail"><span>Original Staged Qty</span><strong>{{ '{:,}'.format(entry.staged_qty|int) }} PCS</strong></div>
+    <div class="system-detail"><span>Active Ready Qty</span><strong>{{ '{:,}'.format(entry.active_ready_qty|int) }} PCS</strong></div>
+    <div class="system-detail"><span>Effective Dispatched Qty</span><strong>{{ '{:,}'.format(entry.dispatched_qty|int) }} PCS</strong></div>
+    <div class="system-detail"><span>Voided / Released Qty</span><strong>{{ '{:,}'.format(entry.released_qty|int) }} PCS</strong></div>
+    <div class="system-detail"><span>Ready Date</span><strong>{{ entry.ready_date|ready_business_date if entry.ready_date else 'Not recorded' }}</strong></div>
+    <div class="system-detail"><span>Created By</span><strong>{{ entry.created_by }}</strong></div>
+    <div class="system-detail"><span>Created</span><strong>{{ entry.created_at|ready_business_date }}</strong></div>
+  </div>
+  {% if entry.remarks %}<p class="ready-long-note">{{ entry.remarks }}</p>{% endif %}
+  {% if entry.raw_ready_qty|int > entry.active_ready_qty|int %}<p class="inline-message">{{ '{:,}'.format(entry.raw_ready_qty|int) }} PCS remain staged, but only {{ '{:,}'.format(entry.active_ready_qty|int) }} PCS are currently eligible for Dispatch. Review the current supplier confirmation and commitments.</p>{% endif %}
+  {% if actionable %}
+  <div class="inline-message is-error" id="readyMessage" role="alert" hidden></div>
+  <div data-ready-row data-line-id="{{ entry.ready_line_id }}" data-max-qty="{{ entry.raw_ready_qty }}" class="ready-entry-correction">
+    <input type="checkbox" data-ready-check checked hidden aria-label="Selected Ready entry">
+    {% if deleting %}<input data-ready-qty type="hidden" value="{{ entry.raw_ready_qty }}"><p>Delete Ready Item voids this undispatched entry and releases {{ '{:,}'.format(entry.raw_ready_qty|int) }} PCS for staging again. Its reference, date and history are retained.</p>
+    {% else %}<p>This entry has Dispatch history. Only the remaining undispatched balance can be released here.</p><label class="form-field"><span>Qty to Release</span><input class="ready-quantity" data-ready-qty type="text" inputmode="numeric" pattern="[0-9]*" maxlength="19" value="{{ entry.raw_ready_qty }}" aria-label="Qty to Release"></label>{% endif %}
+  </div>
+  <div class="ready-fields"><label class="form-field ready-remarks"><span>{{ 'Deletion' if deleting else 'Release' }} Reason *</span><textarea id="readyRemarks" rows="2" maxlength="2000" required></textarea></label></div>
+  <div class="form-actions"><span class="cell-secondary" id="readyDraftCount">1 line selected</span><button class="btn btn-secondary" id="readyReviewButton" type="button" disabled>{{ 'Delete Ready Item' if deleting else 'Release Remaining Qty' }}</button></div>
+  {% endif %}
+</section>
+{% if actionable %}{% set cancel_url=url_for('ready_to_ship.ready_entry',ready_line_id=entry.ready_line_id) %}{% set confirm_label='Confirm Delete Ready Item' if deleting else 'Confirm Release' %}{% include 'procurement/_ready_review.html' %}{% endif %}
+{% if data.can_view_history %}<section class="panel"><div class="panel-head"><div><h3>Dispatch and Release History</h3><p>History for this Ready entry only.</p></div></div><div class="table-wrap"><table class="erp-table compact-table ready-table" data-layout-key="procurement.ready_history"><thead><tr><th data-layout-column="reference">Reference</th><th data-layout-column="action">Action</th><th data-layout-column="line">PO Line / Item</th><th data-layout-column="quantity" class="number-cell">Quantity</th><th data-layout-column="date">Date</th><th data-layout-column="status">Status</th><th data-layout-column="remarks">Remarks</th></tr></thead><tbody>{% for event in data.history %}<tr><td class="mono">{{ event.reference }}{% if event.dispatch_ref %}<small class="cell-secondary">{{ event.dispatch_ref }}</small>{% endif %}</td><td>{{ event.action }}</td><td>{{ event.line_number }} · {{ event.item_name }}</td><td class="number-cell">{{ '{:,}'.format(event.quantity|int) }} PCS</td><td>{{ event.created_at|ready_business_date }}</td><td><span class="status-badge">{{ event.status }}</span></td><td class="ready-long-note">{{ event.remarks or '—' }}</td></tr>{% else %}<tr><td colspan="7" class="empty-cell">No Dispatch or release recorded.</td></tr>{% endfor %}</tbody></table></div>{{ render_pagination(history_page,'history entries','ready_to_ship.ready_entry','history_page',page_window=5,query_args={'ready_line_id':entry.ready_line_id}) }}</section>{% endif %}
+{% endblock %}

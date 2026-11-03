@@ -35,9 +35,6 @@ def _coerce_permissions(value) -> ModulePermissions:
 
 
 def _permission_map(user) -> dict[str, ModulePermissions]:
-    if getattr(user, "is_admin", False):
-        return {key: ModulePermissions(True, True) for key in PERMISSION_KEYS}
-
     cache_key = f"user_permission_map_{getattr(user, 'id', 'none')}"
     if has_request_context() and hasattr(g, cache_key):
         return getattr(g, cache_key)
@@ -71,13 +68,18 @@ def module_permissions(user, module_name: str) -> ModulePermissions:
     if not getattr(user, "is_authenticated", False) or not getattr(user, "is_active", False):
         return ModulePermissions()
 
+    from app.core.workspaces import access_state, permission_workspace, workspace_entitled
+    workspace = permission_workspace(module_name)
+    if workspace is not None and not workspace_entitled(user, workspace):
+        return ModulePermissions()
+
     resolver = current_app.config.get("PERMISSION_RESOLVER")
     if callable(resolver):
         resolved = resolver(user, module_name)
         if resolved is not None:
             return _coerce_permissions(resolved)
 
-    if getattr(user, "is_admin", False):
+    if access_state(user)["admin"]:
         return ModulePermissions(view=True, edit=True)
 
     permission_map = _permission_map(user)
@@ -107,8 +109,6 @@ def permission_required(module_name: str, capability: str):
 
 
 def has_any_permission(user, rules: tuple[tuple[str, str], ...]) -> bool:
-    if getattr(user, "is_admin", False) and getattr(user, "is_active", False):
-        return True
     for key, capability in rules:
         if key == AUTHENTICATED_SELF_SERVICE:
             if getattr(user, "is_authenticated", False) and getattr(user, "is_active", False):
@@ -125,7 +125,8 @@ def admin_required(view):
     def wrapped(*args, **kwargs):
         if not current_user.is_authenticated:
             abort(401)
-        if not current_user.is_admin or not current_user.is_active:
+        from app.core.workspaces import access_state
+        if not access_state(current_user)["admin"]:
             abort(403)
         return view(*args, **kwargs)
     return wrapped
@@ -170,5 +171,10 @@ def default_landing_endpoint(user) -> str:
     # The dashboard itself reveals only authorized/user-scoped summaries; existing
     # module routes remain protected by their original backend permission checks.
     if getattr(user, "is_authenticated", False) and getattr(user, "is_active", False):
-        return "home.dashboard"
+        from app.core.workspaces import HEALTHCARE, LIFE, workspace_entitled
+        if workspace_entitled(user, HEALTHCARE):
+            return "home.dashboard"
+        if workspace_entitled(user, LIFE):
+            return "workspaces.life_home"
+        return "workspaces.no_access"
     return "auth.login"

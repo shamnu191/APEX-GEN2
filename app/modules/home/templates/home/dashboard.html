@@ -4,7 +4,7 @@
 {% block page_heading %}Home{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}?v=20261022-saved-parameters-v2"><link rel="stylesheet" href="{{ url_for('static',filename='css/home_metric_parameters.css') }}?v=20261022-release-v1">{% endblock %}
 {% block content %}
-<div class="smart-home" id="smartHomeRoot" data-start-edit="{{ '1' if start_edit_mode else '0' }}" data-start-reset="{{ '1' if start_reset_prompt else '0' }}">
+<div class="smart-home" id="smartHomeRoot" data-workspace-home="healthcare" data-start-edit="{{ '1' if start_edit_mode else '0' }}" data-start-reset="{{ '1' if start_reset_prompt else '0' }}">
   <section class="smart-home-welcome" aria-labelledby="smartHomeWelcome">
     <div class="aurora-welcome-landscape" aria-hidden="true"><i></i><i></i><i></i></div>
     <div class="ref-welcome-copy">

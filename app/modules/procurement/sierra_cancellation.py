@@ -17,7 +17,6 @@ from app.core.models import User
 from app.core.security import module_permissions
 from app.extensions import db
 from app.modules.factory.lifecycle_models import FactoryOrderAction, FactoryOrderRequest
-from app.modules.factory.models import FactorySupplierAccess
 from app.modules.factory.proposal_models import FactoryQuantityProposal
 from app.modules.procurement.confirmation_rules import idempotency_key
 from app.modules.procurement.local_routing import is_placed, is_sierra_supplier
@@ -144,14 +143,11 @@ def finish_cancellation_document(po, actor_id, *, reason, cancellation_ref):
         raise ProcurementValidationError(str(exc)) from None
     from app.modules.factory.proposals import invalidate_factory_proposals
     invalidate_factory_proposals(po, actor_id, f"Approved cancellation {cancellation_ref}: {reason}")
-    membership = select(FactorySupplierAccess.user_id).where(
-        FactorySupplierAccess.supplier_id == po.supplier_id,
-        FactorySupplierAccess.is_active.is_(True))
-    recipients = tuple(db.session.execute(select(User.id).where(User.is_active.is_(True),
-        User.access_status == "ACTIVE", or_(User.id.in_(membership), User.is_admin.is_(True)))).scalars())
+    from app.modules.factory.routing import FACTORY_PERMISSION, CONFIRMED_PERMISSION, factory_recipient_ids
+    recipients = factory_recipient_ids(po.supplier_id, permission_keys=(FACTORY_PERMISSION,CONFIRMED_PERMISSION))
     active_qty = current_supplier_order_snapshot(po.id).active_qty
     emit_event(event_code="FACTORY_ORDER_CANCELLED", user_ids=recipients,
-        permission_key="factory_order_requests", message=(
+        message=(
             f"{po.po_ref}: Cancelled. No active supply remains." if active_qty == 0 else
             f"{po.po_ref}: cancellation approved; current active Ordered Qty is {active_qty:,}."),
         source_type="PURCHASE_ORDER", source_id=po.id, target_action="FACTORY_ORDER",

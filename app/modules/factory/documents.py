@@ -12,11 +12,12 @@ from types import SimpleNamespace
 
 from flask import current_app, url_for
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 
 from app.core.audit import add_audit_event
 from app.core.models import User
 from app.core.security import module_permissions
+from app.core.workspaces import LIFE, current_workspace
 from app.core.timezone import utcnow
 from app.extensions import db
 from app.modules.procurement.confirmation_rules import idempotency_key, exact_qty
@@ -25,6 +26,12 @@ from app.modules.procurement.models import PurchaseOrder
 from app.modules.procurement.pdf import build_purchase_order_pdf, load_purchase_order_document
 from app.modules.procurement.supplier_order import current_po_line_quantities
 from .document_models import FactoryInternalSend, FactoryPurchaseOrderDocument
+
+
+def document_url(po_id, **values):
+    endpoint = ('factory_documents.current_document' if current_workspace() == LIFE
+                else 'factory_documents.healthcare_document')
+    return url_for(endpoint, po_id=po_id, **values)
 
 
 class FactoryDocumentError(ValueError):
@@ -275,8 +282,10 @@ def _procurement_editor(actor):
         ("procurement_purchase_orders", "procurement_pending_orders", "procurement_open_orders")))
 
 
-def authorize_document_po(actor, po_id, *, lock=False):
-    """Either exact Factory supplier scope or established Procurement access."""
+def authorize_document_po(actor, po_id, *, lock=False, access_scope=None):
+    """Canonical document authority, optionally restricted to its route's scope."""
+    if access_scope not in (None, "factory", "procurement"):
+        raise ValueError("Unknown Purchase Order document access scope.")
     if not actor or not actor.is_active or actor.access_status != "ACTIVE":
         raise PermissionError("Purchase Order document access is not authorized.")
     try:
@@ -286,7 +295,7 @@ def authorize_document_po(actor, po_id, *, lock=False):
     from .routing import authorized_factory_po, FACTORY_PERMISSION, CONFIRMED_PERMISSION
     broad = any(module_permissions(actor, key).view for key in
         ("procurement_purchase_orders", "procurement_pending_orders", "procurement_open_orders", "procurement_shortfall_orders"))
-    if broad or module_permissions(actor, "procurement_my_orders").view:
+    if access_scope != "factory" and (broad or module_permissions(actor, "procurement_my_orders").view):
         from app.modules.delivery_requests.access import can_access_order_request, order_request_owner_ids
         statement = select(PurchaseOrder).where(PurchaseOrder.id == int(po_id))
         if not broad and not actor.is_admin:
@@ -303,9 +312,10 @@ def authorize_document_po(actor, po_id, *, lock=False):
             if not is_sierra_supplier(po.supplier) and historical is None:
                 raise LookupError("This Purchase Order does not use an internal Factory document.")
             return po
-    for key in (FACTORY_PERMISSION, CONFIRMED_PERMISSION):
-        if module_permissions(actor, key).view:
-            return authorized_factory_po(actor, po_id, permission_key=key, lock=lock)
+    if access_scope != "procurement":
+        for key in (FACTORY_PERMISSION, CONFIRMED_PERMISSION):
+            if module_permissions(actor, key).view:
+                return authorized_factory_po(actor, po_id, permission_key=key, lock=lock)
     raise PermissionError("Purchase Order document access is not authorized.")
 
 
@@ -324,13 +334,9 @@ def internal_send_token(po, actor_id):
 
 
 def _notify_internal_resend(po, actor_id, document):
-    from .models import FactorySupplierAccess
-    from .routing import FACTORY_PERMISSION
+    from .routing import FACTORY_PERMISSION, factory_recipient_ids
     from app.modules.notifications.services import emit_event
-    membership = select(FactorySupplierAccess.user_id).where(
-        FactorySupplierAccess.supplier_id == po.supplier_id, FactorySupplierAccess.is_active.is_(True))
-    recipients = tuple(db.session.scalars(select(User.id).where(User.is_active.is_(True), User.access_status == "ACTIVE",
-        or_(User.id.in_(membership), User.is_admin.is_(True)))))
+    recipients = factory_recipient_ids(po.supplier_id)
     emit_event(event_code="FACTORY_ORDER_RESUBMITTED", user_ids=recipients,
         permission_key=FACTORY_PERMISSION, message=f"{po.po_ref}: corrected version {document.document_version} and its current PO PDF are ready for Factory review.",
         source_type="PURCHASE_ORDER", source_id=po.id, target_action="FACTORY_ORDER",
@@ -422,7 +428,7 @@ def internal_factory_actions(po, actor):
     editable = (_procurement_editor(actor) and po.status != "CANCELLED" and po.supplier.is_active
         and review["review_status"] != "EDIT_REQUESTED")
     return {"internal_factory": True, "factory_review": review,
-        "internal_pdf_url": url_for("factory_documents.current_document", po_id=po.id) if issued else None,
+        "internal_pdf_url": document_url(po.id) if issued else None,
         "can_resend_internal": bool(issued and editable),
         "internal_resend_url": url_for("factory_documents.resend", po_id=po.id),
         "internal_resend_token": internal_send_token(po, actor.id) if issued and editable else None}

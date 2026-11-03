@@ -5,7 +5,10 @@
   const list = document.getElementById('notificationPanelList');
   const allLink = document.getElementById('notificationViewAll');
   if (!bell || !badge || !panel || !list) return;
-  let busy = false;
+  const workspace = document.documentElement.dataset.workspace || 'healthcare';
+  const userId = document.body.dataset.workspaceUserId || '';
+  let busy = false, transitionPending = false, contextEpoch = 0;
+  const clearPrivate = () => { list.replaceChildren(); badge.textContent='0'; badge.hidden=true; panel.hidden=true; bell.setAttribute('aria-expanded','false'); };
   const relative = (value) => {
     if (!value) return '';
     const seconds = Math.max(0, Math.round((Date.now() - new Date(value).getTime()) / 1000));
@@ -16,12 +19,38 @@
   };
   const escapeHtml = (value) => { const div=document.createElement('div'); div.textContent=String(value ?? ''); return div.innerHTML; };
   async function refresh() {
-    if (busy || document.hidden) return;
+    if (busy || document.hidden || transitionPending) return;
     busy = true;
+    const started = contextEpoch;
     try {
-      const response = await fetch('/notifications/api/recent', {credentials:'same-origin', headers:{'Accept':'application/json'}, erpSkipLoading:true});
-      if (!response.ok) return;
+      const response = await fetch('/notifications/api/recent', {credentials:'same-origin', cache:'no-store',
+        headers:{'Accept':'application/json','X-APEX-Workspace':workspace}, erpSkipLoading:true});
+      if (started!==contextEpoch || transitionPending) return;
+      if (response.redirected && !(response.headers.get('content-type') || '').includes('application/json')) {
+        clearPrivate();
+        window.dispatchEvent(new CustomEvent('apex:workspace-access-revoked',{detail:{workspace,status:401}}));
+        return;
+      }
+      if (!response.ok) {
+        if ([401,403].includes(response.status)) {
+          clearPrivate();
+          window.dispatchEvent(new CustomEvent('apex:workspace-access-revoked',{detail:{workspace,status:response.status}}));
+        }
+        return;
+      }
       const data = await response.json();
+      if (started!==contextEpoch || transitionPending || data.workspace!==workspace) {clearPrivate();return;}
+      if (userId && String(data.user_id || '')!==userId) {
+        clearPrivate();
+        window.dispatchEvent(new CustomEvent('apex:workspace-access-revoked',{detail:{workspace,status:401}}));
+        return;
+      }
+      document.querySelectorAll('[data-workspace-switch]').forEach(button => {
+        if (data.workspace_permissions && data.workspace_permissions[button.dataset.workspaceSwitch] !== true) {
+          button.hidden = true;
+          button.disabled = true;
+        }
+      });
       const count = Number(data.unread_count || 0);
       badge.textContent = count > 99 ? '99+' : String(count);
       badge.hidden = count < 1;
@@ -58,4 +87,6 @@
   refresh();
   window.setInterval(refresh, 45000);
   window.addEventListener('focus', refresh);
+  window.addEventListener('apex:workspace-transition-start',()=>{transitionPending=true;contextEpoch+=1;clearPrivate();});
+  window.addEventListener('apex:workspace-transition-return',()=>{transitionPending=false;contextEpoch+=1;void refresh();});
 })();

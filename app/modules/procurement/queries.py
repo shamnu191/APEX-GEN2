@@ -123,19 +123,14 @@ def _apply_cancellation_filter(stmt, cancellation: str):
 
 
 def _filter_latest_po_status(stmt, status):
-    """Filter Sierra by its current required action; retain international rules."""
+    """Use the same current operational status as lists, details and exports."""
     if not status:
         return stmt
     from app.modules.factory.current_status import current_status_statement
-    from app.modules.procurement.local_routing import sierra_supplier_condition
-    from .confirmation_queries import filter_response_status
-    local_supplier = PurchaseOrder.supplier.has(sierra_supplier_condition())
-    legacy = filter_response_status(select(PurchaseOrder.id).where(~local_supplier), status)
     current = current_status_statement().subquery('latest_po_filter')
-    local = (select(PurchaseOrder.id).join(current, current.c.po_id == PurchaseOrder.id)
-             .where(local_supplier))
-    local = filter_workflow_status(local, 'purchase_orders', current.c.status, status)
-    return stmt.where(or_(PurchaseOrder.id.in_(legacy), PurchaseOrder.id.in_(local)))
+    scoped = select(PurchaseOrder.id).join(current, current.c.po_id == PurchaseOrder.id)
+    scoped = filter_workflow_status(scoped, 'purchase_orders', current.c.status, status)
+    return stmt.where(PurchaseOrder.id.in_(scoped))
 
 
 def purchase_orders_statement(search: str = "", *, status: str = "", email_status: str = "", cancellation: str = "", supplier: str = ""):
@@ -279,16 +274,11 @@ def purchase_order_list_aggregates_statement(po_ids):
         .subquery()
     )
 
-    confirmed_agg = (
-        select(
-            PurchaseOrderLine.purchase_order_id.label("purchase_order_id"),
-            func.coalesce(func.sum(SupplierResponseLine.approved_qty), 0).label("confirmed_qty"),
-        )
-        .join(SupplierResponseLine, SupplierResponseLine.purchase_order_line_id == PurchaseOrderLine.id)
-        .where(PurchaseOrderLine.purchase_order_id.in_(ids))
-        .group_by(PurchaseOrderLine.purchase_order_id)
-        .subquery()
-    )
+    from .confirmation_queries import accepted_confirmed_summary_statement
+    accepted = accepted_confirmed_summary_statement(ids).subquery('po_list_accepted_answers')
+    confirmed_agg = select(accepted.c.po_id.label('purchase_order_id'),
+        accepted.c.confirmed_qty, accepted.c.responded_lines,
+        accepted.c.display_confirmed_qty).subquery('po_list_confirmed_quantities')
 
     cancelled_by_line = (
         select(
@@ -345,6 +335,8 @@ def purchase_order_list_aggregates_statement(po_ids):
             line_agg.c.ordered_qty,
             (line_agg.c.ordered_qty - func.coalesce(cancelled_by_po.c.cancelled_qty, 0)).label("effective_order_qty"),
             func.coalesce(confirmed_agg.c.confirmed_qty, 0).label("confirmed_qty"),
+            func.coalesce(confirmed_agg.c.responded_lines, 0).label("responded_lines"),
+            confirmed_agg.c.display_confirmed_qty,
             func.coalesce(operational_agg.c.operational_qty, 0).label("operational_qty"),
         )
         .outerjoin(confirmed_agg, confirmed_agg.c.purchase_order_id == line_agg.c.purchase_order_id)
@@ -605,22 +597,10 @@ def purchase_orders_export_statement(search: str = "", *, status: str = "", emai
     )
     current_ordered = func.greatest(0, PurchaseOrderLine.ordered_qty - func.coalesce(cancelled.c.cancelled_qty, 0))
     actual_confirmed = func.coalesce(SupplierResponseLine.approved_qty, 0)
-    from .confirmation_queries import confirmation_lines_statement
-    response_rows=confirmation_lines_statement().subquery("supplier_export_answers")
-    response_totals=select(response_rows.c.po_id,
-        func.sum(case(((response_rows.c.ordered>0)&response_rows.c.responded,1),else_=0)).label("answered"),
-        func.sum(case((response_rows.c.waiting>0,1),else_=0)).label("waiting"),
-        func.sum(case((response_rows.c.shortfall>0,1),else_=0)).label("shortfall")).group_by(response_rows.c.po_id).subquery("supplier_export_summary")
-    response_status=case((response_totals.c.answered==0,"WAITING_SUPPLIER_REVIEW"),
-        (response_totals.c.waiting>0,"SUPPLIER_PARTIALLY_CONFIRMED"),
-        (response_totals.c.shortfall>0,"SUPPLIER_SHORTFALL"),else_="SUPPLIER_CONFIRMED")
-    effective_status=case(((SupplierResponse.id.is_not(None)) & PurchaseOrder.status.in_(("OPEN","WAITING_SUPPLIER_REVIEW","SUPPLIER_CONFIRMED","SUPPLIER_PARTIALLY_CONFIRMED","SUPPLIER_NOT_CONFIRMED","SUPPLIER_SHORTFALL")),response_status),else_=PurchaseOrder.status)
     from app.modules.factory.current_status import current_status_statement
-    from app.modules.procurement.local_routing import sierra_supplier_condition
     lifecycle = current_status_statement().subquery("export_current_po_status")
-    local_supplier = PurchaseOrder.supplier.has(sierra_supplier_condition())
-    effective_status = case((local_supplier, lifecycle.c.status), else_=effective_status)
-    current_status_label = case((local_supplier, lifecycle.c.status_label), else_=None)
+    effective_status = lifecycle.c.status
+    current_status_label = lifecycle.c.status_label
     response_recorded = func.coalesce(SupplierResponseLine.response_recorded,False)
     waiting_confirmation = case((response_recorded,0),else_=current_ordered)
     supplier_shortfall = case((response_recorded,func.greatest(0,current_ordered-actual_confirmed)),else_=0)
@@ -671,7 +651,6 @@ def purchase_orders_export_statement(search: str = "", *, status: str = "", emai
         )
         .select_from(PurchaseOrder)
         .join(lifecycle, lifecycle.c.po_id == PurchaseOrder.id)
-        .outerjoin(response_totals,response_totals.c.po_id==PurchaseOrder.id)
         .join(PurchaseOrderLine, PurchaseOrderLine.purchase_order_id == PurchaseOrder.id)
         .join(Item, Item.id == PurchaseOrderLine.item_id)
         .outerjoin(User, User.id == PurchaseOrder.requester_id)

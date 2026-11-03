@@ -134,7 +134,8 @@ def item_analysis_statement(user, *, filters: dict, include_operations: bool = T
     if lifecycle_columns:
         from app.modules.inventory.procurement_cycle import procurement_cycle_by_item, COLUMN_BY_KEY, REVIEW_COLUMNS
         cycle_column_lookup = {key: COLUMN_BY_KEY[key][1] for key in lifecycle_columns}
-        cycle = procurement_cycle_by_item(supplier_id=filters.get("supplier_id"))
+        cycle = procurement_cycle_by_item(supplier_id=filters.get("supplier_id"),
+                                         include_ready="READY_TO_SHIP" in lifecycle_columns)
 
     stmt = (
         select(

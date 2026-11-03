@@ -225,6 +225,6 @@
 {% block extra_scripts %}
 {% if selected_warehouse.is_3d_enabled and selected_warehouse.is_rack_based %}
 <script src="{{ url_for('static', filename='js/warehouse_management_areas.js') }}?v=0097-20261023-existing-aisles-v1"></script>
-<script type="module" src="{{ url_for('static', filename='js/warehouse_3d.js') }}?v=20261023-partial-relocation-v1"></script>
+<script type="module" src="{{ url_for('static', filename='js/warehouse_3d.js') }}?v=0129-loading"></script>
 {% endif %}
 {% endblock %}

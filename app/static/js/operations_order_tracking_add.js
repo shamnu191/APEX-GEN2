@@ -129,7 +129,7 @@
     overlayAnchor?.setAttribute('aria-activedescendant', active.id);
     active.scrollIntoView({block:'nearest'});
   };
-  const renderItemOverlay = (row, input, results, {message = '', loading = false} = {}) => {
+  const renderItemOverlay = (row, input, results, {message = '', loading = false, refreshing = false} = {}) => {
     const overlay = ensureOverlay();
     overlay.replaceChildren();
     if (overlayAnchor && overlayAnchor !== input) {
@@ -144,6 +144,10 @@
     input.setAttribute('aria-expanded', 'true');
     input.setAttribute('aria-busy', loading ? 'true' : 'false');
     overlay.setAttribute('aria-busy', loading ? 'true' : 'false');
+    if (refreshing) {
+      const status = document.createElement('div'); status.className = 'lookup-empty';
+      status.setAttribute('role','status'); status.textContent = 'Refreshing saved lookup…'; overlay.append(status);
+    }
     if (message || !results.length) {
       const status = document.createElement('div'); status.className = 'lookup-empty';
       status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
@@ -152,6 +156,7 @@
     } else results.slice(0, 20).forEach((item, index) => {
       const button = document.createElement('button');
       button.type = 'button';
+      button.disabled = refreshing;
       button.tabIndex = -1;
       button.id = `opsEntryItemOption-${index}`;
       button.dataset.itemId = String(item.id);
@@ -209,7 +214,13 @@
       url.searchParams.set('q', q);
       // The existing name mode searches all three canonical identification fields.
       url.searchParams.set('mode', 'name');
-      const data = await api(url, {signal:itemSearchController.signal});
+      const signal = itemSearchController.signal;
+      const fallback = () => api(url, {signal});
+      const data = window.ApexBrowserCache
+        ? await window.ApexBrowserCache.lookup('sales_items',{q,mode:'name'},{signal,fallback,onCached:saved=>{
+          if (run === itemSearchSerial && overlayAnchor === input && row.isConnected && q === input.value.trim() && !input.readOnly)
+            renderItemOverlay(row,input,saved.results,{loading:true,refreshing:true});
+        }}) : await fallback();
       if (run !== itemSearchSerial || overlayAnchor !== input || !row.isConnected ||
           q !== input.value.trim() || input.readOnly) return;
       if (!Array.isArray(data.results)) throw new Error('The server returned an invalid item search response. Please try again.');
@@ -221,6 +232,22 @@
       if (run === itemSearchSerial) itemSearchController = null;
     }
   };
+
+  let refreshLookup = null;
+  window.addEventListener('apex:lookup-cache-revalidating', () => {
+    if (itemOverlay && !itemOverlay.hidden && overlayRow && overlayAnchor) {
+      refreshLookup = {row:overlayRow, mode:overlayAnchor.matches('[data-line-nupco]')?'nupco':'name'};
+      closeItemOverlay();
+    }
+  });
+  window.addEventListener('apex:lookup-cache-refresh', () => {
+    const saved = refreshLookup; refreshLookup = null;
+    if (saved?.row.isConnected) void runItemSearch(saved.row,saved.mode);
+  });
+  window.addEventListener('apex:lookup-cache-invalidated', event => {
+    if(event.detail?.datasets && !event.detail.datasets.includes('sales_items'))return;
+    refreshLookup=null;closeItemOverlay();
+  });
 
   const updatePrice = (row) => {
     if (salesRestricted) return;

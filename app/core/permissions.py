@@ -49,11 +49,17 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("procurement_create_po", "Create PO", "PROCUREMENT"),
     PermissionDefinition("procurement_pending_orders", "Pending Orders", "PROCUREMENT"),
     PermissionDefinition("procurement_open_orders", "Open Orders", "PROCUREMENT"),
+    PermissionDefinition("procurement_ready_to_ship", "Ready to Ship — View", "PROCUREMENT", "View authorized staged PO quantities; Factory users remain restricted to their Sierra scope."),
+    PermissionDefinition("procurement_ready_stage", "Ready to Ship — Add Quantities", "PROCUREMENT", "Stage accepted, undispatched PO quantities without changing Ordered Qty or Inventory."),
+    PermissionDefinition("procurement_ready_release", "Ready to Ship — Release Undispatched", "PROCUREMENT", "Release only undispatched staging; cannot reverse a Dispatch."),
+    PermissionDefinition("procurement_ready_dispatch", "Ready to Ship — Single-PO Dispatch", "PROCUREMENT", "Requires the existing Factory or international Dispatch permission as well."),
+    PermissionDefinition("procurement_ready_multi_dispatch", "Ready to Ship — Multi-PO Dispatch", "PROCUREMENT", "Dispatch compatible selected POs; existing Factory/Supplier authorization still applies."),
+    PermissionDefinition("procurement_ready_history", "Ready to Ship — Dispatch History", "PROCUREMENT", "View authorized staging, release and Dispatch lineage."),
     PermissionDefinition("procurement_shortfall_orders", "Shortfall Orders", "PROCUREMENT"),
     PermissionDefinition("procurement_upcoming_shipments", "Shipments", "PROCUREMENT"),
     PermissionDefinition("procurement_purchase_orders", "Purchase Orders", "PROCUREMENT"),
-    PermissionDefinition("factory_order_requests", "Order Request", "FACTORY", "View assigned Sierra POs; Edit permits acceptance, response, rejection and requests for correction."),
-    PermissionDefinition("factory_confirmed_orders", "Confirmed Orders", "FACTORY", "View assigned confirmed Sierra POs; Edit permits confirmation revisions and local Factory dispatch."),
+    PermissionDefinition("factory_order_requests", "Order Request", "FACTORY", "View eligible Sierra POs; explicit Supplier assignments narrow scope. Edit permits acceptance, response, rejection and requests for correction."),
+    PermissionDefinition("factory_confirmed_orders", "Confirmed Orders", "FACTORY", "View eligible confirmed Sierra POs; explicit Supplier assignments narrow scope. Edit permits confirmation revisions and local Factory dispatch."),
     PermissionDefinition("operations_order_tracking", "Sales Orders", "OPERATIONS"),
     PermissionDefinition("operations_booked_qty", "Delivery Schedule", "OPERATIONS"),
     PermissionDefinition("operations_delivery_request", "Request Details", "OPERATIONS"),
@@ -291,9 +297,26 @@ for ep in ("procurement.open_orders", "procurement.dispatch_details"):
 for ep in ("procurement.review_cancellation_page", "procurement.direct_cancellation_page"):
     _policy(ep, get_edit=("procurement_open_orders",))
 for ep in ("procurement.multi_po_dispatch_page", "procurement.multi_po_dispatch_suppliers", "procurement.multi_po_dispatch_orders", "procurement.multi_po_dispatch_lines"):
-    _policy(ep, get_edit=("procurement_open_orders",))
-for ep in ("procurement.confirm_multi_po_dispatch", "procurement.add_dispatch", "procurement.delete_dispatch_from_open_orders", "procurement.edit_dispatch", "procurement.review_cancellation", "procurement.direct_cancellation"):
+    _policy(ep, view=("procurement_ready_to_ship",))
+_policy("procurement.confirm_multi_po_dispatch", edit=("procurement_ready_multi_dispatch",))
+for ep in ("procurement.add_dispatch", "procurement.delete_dispatch_from_open_orders", "procurement.edit_dispatch", "procurement.review_cancellation", "procurement.direct_cancellation"):
     _policy(ep, edit=("procurement_open_orders",))
+
+# Ready to Ship has explicit permissions. Its services additionally enforce
+# canonical PO/Supplier scope and existing Factory/international Dispatch rights.
+for ep in ("ready_to_ship.list_ready", "ready_to_ship.ready_details", "ready_to_ship.ready_entry", "ready_to_ship.dispatch_page"):
+    _policy(ep, view=("procurement_ready_to_ship",))
+_policy("ready_to_ship.stage_page", get_edit=("procurement_ready_stage",))
+for ep in ("ready_to_ship.review_stage", "ready_to_ship.confirm_stage"):
+    _policy(ep, edit=("procurement_ready_stage",))
+for ep in ("ready_to_ship.review_release", "ready_to_ship.confirm_release", "ready_to_ship.review_delete_entry", "ready_to_ship.confirm_delete_entry"):
+    _policy(ep, edit=("procurement_ready_release",))
+for ep in ("ready_to_ship.review_dispatch", "ready_to_ship.confirm_dispatch"):
+    _policy(ep, edit=("procurement_ready_dispatch", "procurement_ready_multi_dispatch"))
+_policy("ready_to_ship.dispatch_history", view=("procurement_ready_history",))
+_policy("shipments.delete_dispatch_route", edit=("procurement_open_orders",))
+_policy("factory_dispatch.dispatch_details", view=("factory_confirmed_orders",))
+_policy("factory_dispatch.delete_dispatch_route", edit=("factory_confirmed_orders",))
 
 _policy("procurement.shortfall_orders", view=("procurement_shortfall_orders",))
 _policy("procurement.reorder_shortfalls", edit=("procurement_shortfall_orders",))
@@ -433,6 +456,12 @@ _policy("po_types.update_type", edit=("po_types_edit", "po_types_status"))
 _policy("table_layouts.manager", get_edit=("admin_table_layouts",))
 _policy("table_layouts.update", edit=("admin_table_layouts",))
 _ENDPOINT_POLICIES["table_layouts.configuration"]={"GET":((AUTHENTICATED_SELF_SERVICE,"view"),)}
+for _ep in ("personal_manager", "personal_catalog_api", "personal_configuration"):
+    _ENDPOINT_POLICIES["table_layouts." + _ep] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),)}
+for _ep in ("personal_update", "personal_reset"):
+    _ENDPOINT_POLICIES["table_layouts." + _ep] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
+for _ep in ("session_context", "lookup"):
+    _ENDPOINT_POLICIES["browser_cache." + _ep] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),)}
 _policy("invoices.excel_errors",edit=("invoices",))
 _policy("operations.upload_errors",edit=("operations_order_tracking",))
 

@@ -5,6 +5,7 @@
   'use strict';
   const root = document.getElementById('warehouseLayoutDesigner');
   if (!root) return;
+  const initialLoading=window.ApexModuleLoading?.begin({key:'warehouse-layout-designer',label:'Warehouse Layout Designer',essential:true,retry:()=>location.reload()});
 
   const canvasHost = document.getElementById('warehouseDesignerCanvas');
   const loading = document.getElementById('designerLoading');
@@ -111,7 +112,8 @@
     if ((options.method || 'GET').toUpperCase() !== 'GET' && csrfToken) headers['X-CSRFToken'] = csrfToken;
     const response = await fetch(url, {...options, credentials: 'same-origin', cache: 'no-store', headers});
     const data = await response.json().catch(() => ({}));
-    if (!response.ok || data.ok === false) throw new Error(data.message || 'Request failed.');
+    if(response.redirected && /\/login(?:\?|$)/.test(response.url))throw Object.assign(new Error('Your session expired. Sign in and reopen this page.'),{status:401});
+    if (!response.ok || data.ok === false) throw Object.assign(new Error(data.message || 'Request failed.'),{status:response.status});
     return data;
   };
 
@@ -168,11 +170,15 @@
   const snapLength = (value, event = null) => Math.max(.5, snapNumber(value, event));
 
   Promise.all([import('three'), import('three/addons/controls/OrbitControls.js')]).then(async ([Three, controls]) => {
+    if(initialLoading&&!initialLoading.active())return;
     THREE = Three;
     initThree(controls.OrbitControls);
     await loadState('working');
+    if(initialLoading&&!initialLoading.active())return;
     animate();
+    initialLoading?.done();
   }).catch(error => {
+    initialLoading?.fail(error);
     console.error(error);
     if (loading) loading.innerHTML = '<strong>Layout Designer could not load the 3D library.</strong>';
   });

@@ -132,10 +132,15 @@ class ShipmentLineBatch(db.Model):
         CheckConstraint("qty > 0", name="ck_shipment_line_batches_qty_positive"),
         CheckConstraint("exp_date > mfg_date", name="ck_shipment_line_batches_dates"),
         Index("ix_shipment_line_batches_line_id", "shipment_line_id", "id"),
+        Index("ix_shipment_line_batches_ready", "ready_dispatch_allocation_id", "id"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     shipment_line_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("shipment_lines.id", ondelete="CASCADE"), nullable=False)
+    # Exact source for new Ready-dispatched batches. Historical batch rows and
+    # direct international Dispatch remain valid without an invented source.
+    ready_dispatch_allocation_id: Mapped[int | None] = mapped_column(BigInteger,
+        ForeignKey("ready_dispatch_allocations.id", ondelete="RESTRICT"), nullable=True)
     batch_number: Mapped[str] = mapped_column(String(128), nullable=False)
     mfg_date: Mapped[object] = mapped_column(Date, nullable=False)
     exp_date: Mapped[object] = mapped_column(Date, nullable=False)
@@ -144,6 +149,7 @@ class ShipmentLineBatch(db.Model):
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
     shipment_line: Mapped[ShipmentLine] = relationship("ShipmentLine", back_populates="batches")
+    ready_dispatch_allocation = relationship("ReadyDispatchAllocation", foreign_keys=[ready_dispatch_allocation_id])
 
 
 class ShipmentActivity(db.Model):

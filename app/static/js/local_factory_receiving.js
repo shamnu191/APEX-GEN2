@@ -1,10 +1,41 @@
 (() => {
 'use strict';
 const host=document.getElementById('localFactoryReceiving');if(!host)return;
-const warehouse=document.getElementById('localWarehouse'),box=document.getElementById('localReceivingMessage'),rows=document.getElementById('localReceivingRows');let busy=false,warehousePage=1;
+const warehouse=document.getElementById('localWarehouse'),box=document.getElementById('localReceivingMessage'),rows=document.getElementById('localReceivingRows');let busy=false,warehousePage=1,warehouseRequest=0;
 const show=(text,error=false)=>{box.hidden=false;box.textContent=text;box.className=`inline-message ${error?'is-error':'is-success'}`;};
 const qty=value=>{const raw=String(value??'').trim()||'0';if(!/^\d+$/.test(raw)||BigInt(raw)>9223372036854775807n)throw Error('Quantities must be whole nonnegative numbers.');return BigInt(raw);};
-async function findWarehouse(page=1){if(!warehouse)return;const q=document.getElementById('localWarehouseSearch').value.trim(),url=new URL(host.dataset.warehouseUrl,location.origin);url.searchParams.set('q',q);url.searchParams.set('page',page);try{const response=await fetch(url,{credentials:'same-origin',cache:'no-store'}),data=await response.json();if(!response.ok||!data.ok)throw Error(data.message||'Warehouse search failed.');warehousePage=data.page;warehouse.replaceChildren(new Option('Select Warehouse',''));for(const row of data.results)warehouse.add(new Option(row.label,row.id));warehouse.dispatchEvent(new Event('change'));const pager=document.getElementById('localWarehousePages');pager.replaceChildren();for(const [label,target,disabled] of [['Previous',page-1,!data.has_prev],['Next',page+1,!data.has_next]]){const button=document.createElement('button');button.type='button';button.className='btn btn-ghost';button.textContent=label;button.disabled=disabled;button.onclick=()=>findWarehouse(target);pager.append(button);}const note=document.createElement('span');note.textContent=`${data.page} / ${data.pages} · ${data.total} Warehouses`;pager.append(note);}catch(error){show(error.message,true);}}
+async function findWarehouse(page=1){
+ if(!warehouse)return;
+ const q=document.getElementById('localWarehouseSearch').value.trim(),url=new URL(host.dataset.warehouseUrl,location.origin);
+ const token=++warehouseRequest;
+ url.searchParams.set('q',q);url.searchParams.set('page',page);
+ const before=warehouse.value;warehouse.disabled=true;
+ try{
+  const live=async()=>{const response=await fetch(url,{credentials:'same-origin',cache:'no-store'}),value=await response.json();if(!response.ok||!value.ok)throw Error(value.message||'Warehouse search failed.');return value;};
+  const data=window.ApexBrowserCache?await window.ApexBrowserCache.lookup('receipt_warehouses',{q,page:String(page)},{fallback:live,onCached:saved=>{
+   if(token!==warehouseRequest)return;
+   warehouse.replaceChildren(new Option('Refreshing saved lookup…',''));
+   for(const row of saved.results)warehouse.add(new Option(row.label,row.id));
+   warehouse.disabled=true;
+  }}):await live();
+  if(token!==warehouseRequest || q!==document.getElementById('localWarehouseSearch').value.trim())return;
+  warehousePage=data.page;warehouse.replaceChildren(new Option('Select Warehouse',''));
+  for(const row of data.results)warehouse.add(new Option(row.label,row.id));
+  if([...warehouse.options].some(option=>option.value===before))warehouse.value=before;
+  if(warehouse.value!==before)warehouse.dispatchEvent(new Event('change'));
+  const pager=document.getElementById('localWarehousePages');pager.replaceChildren();
+  for(const [label,target,disabled] of [['Previous',page-1,!data.has_prev],['Next',page+1,!data.has_next]]){
+   const button=document.createElement('button');button.type='button';button.className='btn btn-ghost';button.textContent=label;button.disabled=disabled;button.onclick=()=>findWarehouse(target);pager.append(button);
+  }
+  const note=document.createElement('span');note.textContent=`${data.page} / ${data.pages} · ${data.total} Warehouses`;pager.append(note);
+ }catch(error){if(token!==warehouseRequest)return;warehouse.replaceChildren(new Option('Search again online',''));if(before)warehouse.dispatchEvent(new Event('change'));show(error.message,true);}
+ finally{if(token===warehouseRequest)warehouse.disabled=false;}
+}
+window.addEventListener('apex:lookup-cache-invalidated',event=>{
+ if(!warehouse || event.detail?.reason==='changed' && !event.detail?.datasets?.includes('receipt_warehouses'))return;
+ warehouseRequest+=1;warehouse.disabled=false;
+ warehouse.replaceChildren(new Option('Find Warehouse',''));warehouse.dispatchEvent(new Event('change'));
+});
 document.getElementById('localFindWarehouse')?.addEventListener('click',()=>findWarehouse());document.getElementById('localWarehouseSearch')?.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();findWarehouse();}});
 function addLocation(row){const destination=document.createElement('div');destination.className='local-location-row';destination.innerHTML='<div class="remote-field"><input data-lr-location-id type="hidden"><input data-lr-location-search type="search" autocomplete="off"><button data-lr-location-find class="btn btn-secondary" type="button">Find</button><div data-lr-location-results class="lookup-results" hidden></div></div><input data-lr-location-qty type="text" inputmode="numeric" pattern="[0-9]*" maxlength="19" placeholder="Qty"><button data-lr-location-remove type="button" class="btn btn-ghost" aria-label="Remove Location">×</button>';row.querySelector('[data-lr-locations]').append(destination);destination._picker=window.ApexLocationPicker.attach({input:destination.querySelector('[data-lr-location-search]'),hidden:destination.querySelector('[data-lr-location-id]'),results:destination.querySelector('[data-lr-location-results]'),findButton:destination.querySelector('[data-lr-location-find]'),endpoint:host.dataset.locationUrl,warehouseId:()=>warehouse?.value,warehouseElement:warehouse});destination.querySelector('[data-lr-location-remove]').onclick=()=>{destination._picker.destroy();destination.remove();};}
 async function loadDispatches(row,page){

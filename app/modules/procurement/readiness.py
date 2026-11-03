@@ -1,9 +1,4 @@
-"""Centralized pre-dispatch readiness (never an Inventory/Shipment status).
-
-No retroactive ready rows. First explicit ready event records already-dispatched
-quantity as a fixed baseline. New dispatch consumption is active dispatch minus
-that baseline. The PO line row serializes all readiness/dispatch mutations.
-"""
+"""Compatibility reads for normalized Ready staging; historical events stay intact."""
 from __future__ import annotations
 from sqlalchemy import case, func, select
 from app.extensions import db
@@ -15,44 +10,35 @@ def available_ready_quantity(total_ready: int, post_cutover_dispatched: int, eff
                max(0, int(total_ready) - int(post_cutover_dispatched)))
 
 def ready_states(line_ids):
-    keys = sorted({int(k) for k in line_ids})
+    """Compatibility read projection of the normalized queue, never the old ledger.
+
+    Revision126 preserves original events and copies their outstanding balance
+    once. Counting those events again here would duplicate staging authority.
+    """
+    from .ready_queries import ready_line_balances, active_ready_by_po_line
+    keys=tuple(sorted({int(key) for key in line_ids}))
     if not keys: return {}
-    ready_rollup = (select(PurchaseOrderReadyEvent.purchase_order_line_id.label("line_id"),
-                          func.sum(PurchaseOrderReadyEvent.ready_qty_delta).label("total"),
-                          func.max(PurchaseOrderReadyEvent.legacy_dispatched_baseline).label("baseline"),
-                          func.min(PurchaseOrderReadyEvent.created_at).label("cutover_at"))
-                    .where(PurchaseOrderReadyEvent.purchase_order_line_id.in_(keys))
-                    .group_by(PurchaseOrderReadyEvent.purchase_order_line_id)).subquery()
-    totals = {int(k): (int(q or 0), int(b or 0)) for k, q, b in db.session.execute(
-        select(ready_rollup.c.line_id, ready_rollup.c.total, ready_rollup.c.baseline)).all()}
-    dispatch_rows = list(db.session.execute(
-        select(PurchaseOrderDispatchLine.purchase_order_line_id,
-               func.sum(PurchaseOrderDispatchLine.dispatched_qty),
-               func.sum(case((PurchaseOrderDispatchLine.created_at >= ready_rollup.c.cutover_at,
-                                   PurchaseOrderDispatchLine.dispatched_qty), else_=0)))
-        .join(PurchaseOrderDispatch, PurchaseOrderDispatch.id == PurchaseOrderDispatchLine.dispatch_id)
-        .outerjoin(ready_rollup, ready_rollup.c.line_id == PurchaseOrderDispatchLine.purchase_order_line_id)
-        .where(PurchaseOrderDispatchLine.purchase_order_line_id.in_(keys), PurchaseOrderDispatch.is_active.is_(True))
-        .group_by(PurchaseOrderDispatchLine.purchase_order_line_id)).all())
-    dispatched = {int(k): int(q or 0) for k, q, new in dispatch_rows}
-    post_ready = {int(k): int(new or 0) for k, q, new in dispatch_rows}
-    output = {}
-    for k in keys:
-        has_events = k in totals
-        total, baseline = totals.get(k, (0, 0))
-        dispatched_total = dispatched.get(k, 0)
-        post_ready_dispatched = post_ready.get(k, 0)
-        output[k] = {
-            "has_ready_record": has_events, "ready_qty": total,
-            "legacy_dispatched_baseline": baseline, "already_dispatched_qty": dispatched_total,
-            "ready_consumed_qty": post_ready_dispatched,
-            "ready_for_dispatch": max(0, total - post_ready_dispatched),
-        }
-    return output
+    rows=ready_line_balances(po_line_ids=keys).subquery('ready_compatibility_lines')
+    totals={int(row.line_id):row for row in db.session.execute(select(rows.c.line_id,
+        func.sum(rows.c.staged_qty).label('staged'),func.sum(rows.c.released_qty).label('released'),
+        func.sum(rows.c.dispatched_qty).label('consumed')).group_by(rows.c.line_id))}
+    active={int(row.line_id):int(row.active_ready_qty) for row in db.session.execute(select(active_ready_by_po_line(keys)))}
+    dispatched={int(line_id):int(qty) for line_id,qty in db.session.execute(select(
+        PurchaseOrderDispatchLine.purchase_order_line_id,func.sum(PurchaseOrderDispatchLine.dispatched_qty))
+        .join(PurchaseOrderDispatch,PurchaseOrderDispatch.id==PurchaseOrderDispatchLine.dispatch_id)
+        .where(PurchaseOrderDispatchLine.purchase_order_line_id.in_(keys),PurchaseOrderDispatch.is_active.is_(True))
+        .group_by(PurchaseOrderDispatchLine.purchase_order_line_id))}
+    result={}
+    for key in keys:
+        row=totals.get(key)
+        result[key]={'has_ready_record':row is not None,'ready_qty':int(row.staged-row.released) if row else 0,
+            'legacy_dispatched_baseline':0,'already_dispatched_qty':dispatched.get(key,0),
+            'ready_consumed_qty':int(row.consumed) if row else 0,'ready_for_dispatch':active.get(key,0)}
+    return result
 
 def dispatch_ready_limit(line_id, *, effective_remaining):
     state = ready_states([line_id])[int(line_id)]
-    return available_ready_quantity(state["ready_qty"], state["ready_consumed_qty"], effective_remaining)
+    return min(int(state["ready_for_dispatch"]), max(0,int(effective_remaining)))
 
 def validate_dispatch_readiness(line_id, requested_qty, *, effective_remaining):
     from app.modules.procurement.services import ProcurementValidationError

@@ -89,13 +89,20 @@ def enrich_internal_status(po, actor, payload):
         else url_for('procurement.po_details', po_id=po.id, context=request.args.get('context', ''))
     )
     payload['supplier_name'] = po.supplier.name if po.supplier else po.supplier_name_snapshot
+    current = current_po_status(po)
+    payload['current_status'] = current
+    payload['status_code'] = current['status']
+    payload['status_label'] = current['status_label']
+    payload['open_order_status_label'] = current['status_label']
+    payload['status'] = current['status_label'] if 'po_id' in payload else current['status']
+    from app.modules.procurement.local_routing import is_sierra_supplier
+    from app.modules.procurement.confirmation_queries import accepted_confirmed_summary_statement
+    payload['is_sierra_local'] = is_sierra_supplier(po.supplier)
+    accepted = db.session.execute(accepted_confirmed_summary_statement((po.id,))).first()
+    amount = accepted.display_confirmed_qty if accepted else None
+    payload['display_confirmed_qty'] = int(amount) if amount is not None else None
+    payload['display_confirmed_qty_exact'] = str(amount) if amount is not None else None
     if payload.get('internal_factory'):
-        current = current_po_status(po)
-        payload['current_status'] = current
-        payload['status_code'] = current['status']
-        payload['status_label'] = current['status_label']
-        payload['open_order_status_label'] = current['status_label']
-        payload['status'] = current['status_label'] if 'po_id' in payload else current['status']
         payload.update(returned_editor_actions(po, actor))
         if current['status'] == 'RETURNED_FOR_EDIT':
             payload['can_resend_internal'] = False
