@@ -1,0 +1,91 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Review Cancellation · {{ review.request_ref }} · {{ app_name }}{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0141" defer></script>
+<div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('procurement.pending_orders') }}">← Back to Pending Orders</a></nav>
+
+<section class="hero-strip phase4-hero"><div><span class="phase-tag">OPEN ORDERS</span><div><h2>Review Cancellation</h2><p>Review the Requester's submitted Products using current cancellation availability.</p></div></div></section>
+
+<section class="panel requester-cancel-panel procurement-cancel-review-page" id="procurementCancellationReviewPage" data-submit-url="{{ review_submit_url }}" data-return-url="{{ return_url }}">
+  <div class="panel-head">
+    <div><p class="eyebrow">{{ review.request_ref }}</p><h2>{{ po.supplier.name }}</h2><p>Requester values are read-only. Current Available is recalculated from the live Purchase Order state.</p></div>
+    <span class="status-badge">{{ review.status_label }}</span>
+  </div>
+
+  <div class="system-detail-grid compact-system-grid cancellation-review-page-meta">
+    <div class="system-detail"><span>Cancellation Request</span><strong class="mono">{{ review.request_ref }}</strong></div>
+    <div class="system-detail"><span>PO Number</span><strong class="mono">{{ po.po_ref }}</strong></div>
+    <div class="system-detail"><span>Requester</span><strong>{{ review.requested_by }}</strong></div>
+    <div class="system-detail"><span>Request Date</span><strong>{{ review.request_date or '—' }}</strong></div>
+    <div class="system-detail"><span>Current Status</span><strong>{{ review.status_label }}</strong></div>
+  </div>
+
+  <div class="modal-error" id="procurementCancellationReviewError" hidden></div>
+
+  <div class="table-wrap commercial-table-wrap procurement-review-table-wrap">
+    <table data-layout-key="procurement.review_cancellation.procurementcancellationreviewerror" class="erp-table cancellation-request-table procurement-review-request-table">
+      <thead><tr>
+        <th data-layout-column="requested">Requested</th>
+        <th data-layout-column="item">Item</th>
+        <th data-layout-column="order_qty" class="quantity-head">Order Qty</th>
+        <th data-layout-column="dispatched_qty" class="quantity-head">Dispatched Qty</th>
+        <th data-layout-column="already_cancelled" class="quantity-head">Already Cancelled</th>
+        <th data-layout-column="current_available" class="quantity-head">Current Available</th>
+        <th data-layout-column="requested_cancel" class="quantity-head">Requested Cancel</th>
+      </tr></thead>
+      <tbody>
+      {% for line in review.lines %}
+        <tr class="cancel-product-row procurement-review-product-row" data-review-line="{{ line.purchase_order_line_id }}">
+          <td><span class="procurement-requested-flag">✓ Requested</span></td>
+          <td><strong>{{ line.item_name }}</strong><small class="cell-secondary table-subline mono">{{ line.item_code }}</small></td>
+          <td class="quantity-cell">{{ '{:,}'.format(line.order_qty) }}</td>
+          <td class="quantity-cell">{{ '{:,}'.format(line.dispatched_qty) }}</td>
+          <td class="quantity-cell">{{ '{:,}'.format(line.cancelled_qty) }}</td>
+          <td class="quantity-cell"><strong>{{ '{:,}'.format(line.current_available_qty) }}</strong></td>
+          <td class="quantity-cell"><strong>{{ '{:,}'.format(line.requested_qty) }}</strong></td>
+        </tr>
+        <tr class="cancel-reason-row procurement-review-reason-row">
+          <td></td><td colspan="6">
+            <label class="form-field cancellation-reason-field procurement-requester-reason-field">
+              <span>Requester Reason for {{ line.item_name }}</span>
+              <textarea readonly class="cancel-product-reason procurement-requester-reason-text">{{ line.requester_reason or '—' }}</textarea>
+            </label>
+            {% if line.requested_qty > line.current_available_qty %}
+            <div class="procurement-availability-warning">Availability changed after this cancellation request. Requested: <strong>{{ '{:,}'.format(line.requested_qty) }}</strong> · Currently Available: <strong>{{ '{:,}'.format(line.current_available_qty) }}</strong></div>
+            {% endif %}
+          </td>
+        </tr>
+        <tr class="procurement-line-approval-row" data-approval-row="{{ line.purchase_order_line_id }}" hidden>
+          <td></td><td colspan="6">
+            <div class="procurement-line-approval-card">
+              <div><span>Approved Cancel Qty — {{ line.item_name }}</span><small>Maximum {{ '{:,}'.format([line.requested_qty, line.current_available_qty]|min) }}</small></div>
+              <input class="quantity-manual procurement-line-approved-qty" data-line-id="{{ line.purchase_order_line_id }}" data-requested="{{ line.requested_qty }}" data-available="{{ line.current_available_qty }}" value="{{ [line.requested_qty, line.current_available_qty]|min }}" inputmode="numeric" pattern="[0-9]+">
+            </div>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <section class="procurement-review-decision-section">
+    <div class="procurement-review-decision-head"><p class="eyebrow">Procurement Decision</p><h3>Review decision</h3><p>Final availability is recalculated again by the server when you confirm.</p></div>
+    <div class="po-form-grid compact procurement-review-decision-controls">
+      <label class="form-field"><span>Decision *</span><select id="procurementReviewDecision"><option value="APPROVE_FULL">Approve</option><option value="APPROVE_PARTIAL">Approve Partial</option><option value="CANNOT_CANCEL">Cannot Cancel</option></select></label>
+    </div>
+    <div class="stock-empty-note status-warning" id="procurementReviewDecisionWarning" hidden>One or more requested quantities exceed the current available quantity. Use Approve Partial or Cannot Cancel.</div>
+    <label class="form-field cancellation-reason-field procurement-remarks-field"><span>Procurement Remarks *</span><textarea id="procurementReviewRemarks" maxlength="1000" placeholder="Record the reason for the Procurement decision"></textarea></label>
+  </section>
+
+  <div class="transfer-step-actions requester-cancel-actions procurement-review-page-actions">
+    <a class="btn btn-ghost" href="{{ return_url }}">Back</a>
+    <button class="btn btn-secondary" id="submitProcurementCancellationReview" type="button">Confirm Decision</button>
+  </div>
+</section>
+
+</div>
+{% endblock %}
+{% block extra_scripts %}
+<script src="{{ url_for('static', filename='js/procurement_cancellation_review.js') }}?v=20260911-procurement-cancel-review-v2" defer></script>
+{% endblock %}

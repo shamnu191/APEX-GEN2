@@ -1,0 +1,3 @@
+{% extends 'layouts/base.html' %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static', filename='css/ready_to_ship.css') }}?v=0129">{% endblock %}
+{% block extra_scripts %}{{ super() }}<script src="{{ url_for('static', filename='js/ready_to_ship.js') }}?v=0129" defer></script>{% endblock %}

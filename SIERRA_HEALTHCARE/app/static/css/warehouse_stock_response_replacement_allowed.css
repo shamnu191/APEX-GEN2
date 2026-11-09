@@ -1,0 +1,64 @@
+/* Warehouse response only. Reuse the established ERP shell, table and card system. */
+.warehouse-response-flow{min-width:0}
+.warehouse-response-flow .group-step-nav{flex-wrap:wrap;gap:10px 24px}
+.warehouse-response-flow .stock-method-choice{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:10px 0}
+.warehouse-response-flow .stock-mode-label{font-size:13px;color:var(--apex-text-secondary)}
+.warehouse-response-flow .group-original-table{min-width:850px}
+.warehouse-response-flow .group-original-table [data-supply-original]{margin-bottom:7px}
+.warehouse-response-flow .group-original-table [data-draft-coverage]{white-space:normal;min-width:120px}
+.warehouse-response-flow .group-three-card{grid-template-columns:minmax(180px,.8fr) minmax(260px,1.2fr) minmax(260px,1.1fr)}
+.warehouse-response-flow .stock-batch-option{border-bottom:1px solid var(--apex-border);padding:7px 0;display:grid;grid-template-columns:minmax(0,1fr) 76px 32px;gap:7px;align-items:center}
+.warehouse-response-flow .stock-batch-option small{display:block;overflow-wrap:anywhere}
+.warehouse-response-flow .stock-batch-option input{width:76px!important;min-height:34px;height:34px;padding:6px!important}
+.warehouse-response-flow .stock-batch-option button{min-width:30px;min-height:32px;padding:3px 8px;font-size:18px;line-height:1}
+.warehouse-response-flow .stock-selected-table{width:100%;border-collapse:collapse;font-size:12px}
+.warehouse-response-flow .stock-selected-table th{text-align:left;font-size:11px;color:var(--apex-text-secondary);padding:4px 5px}
+.warehouse-response-flow .stock-selected-table td{padding:7px 5px;border-top:1px solid var(--apex-border);vertical-align:middle}
+.warehouse-response-flow .stock-selected-table td:first-child{overflow-wrap:anywhere}
+.warehouse-response-flow .stock-selected-table input{width:80px!important;min-height:34px;height:34px;padding:6px!important}
+.warehouse-response-flow .stock-selected-table th:last-child,.warehouse-response-flow .stock-selected-table td:last-child{width:38px;text-align:center}
+.warehouse-response-flow .stock-delete{min-width:30px;min-height:30px;padding:5px;display:inline-flex;align-items:center;justify-content:center}
+.warehouse-response-flow .stock-delete svg{width:16px;height:16px;flex:none}
+.warehouse-response-flow .stock-quantity-error{outline:1px solid var(--danger,#b54b47)}
+.warehouse-response-flow .stock-draft-section{border-top:1px solid var(--apex-border);margin-top:12px;padding-top:8px}
+.warehouse-response-flow .stock-draft-table{min-width:670px}
+.warehouse-response-flow .stock-draft-table td{vertical-align:top}
+.warehouse-response-flow .stock-draft-table small{display:block}
+.warehouse-response-flow .stock-group-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0 5px;font-size:12px;flex-wrap:wrap}
+.warehouse-response-flow .stock-group-heading>span{flex:1;min-width:200px}
+.warehouse-response-flow .stock-review-totals{display:flex;flex-wrap:wrap;gap:6px 20px;padding:9px 0 12px;font-size:12px}
+.warehouse-response-flow .stock-review-totals strong{font-variant-numeric:tabular-nums}
+.warehouse-response-flow .stock-review-table{min-width:800px}
+.warehouse-response-flow .stock-review-table td{vertical-align:top}
+.warehouse-response-flow .stock-review-line{padding:4px 0;overflow-wrap:anywhere}
+.warehouse-response-flow .stock-review-line small{display:block;color:var(--apex-text-secondary)}
+.warehouse-response-flow .stock-review-note{font-size:12px;padding:8px 0;color:var(--apex-text-secondary)}
+.warehouse-response-flow .stock-editor-actions{margin-top:10px}
+.warehouse-response-flow .stock-source-missing{border-left:2px solid var(--danger,#b54b47)}
+.warehouse-response-flow .stock-empty{font-size:13px;color:var(--apex-text-secondary);margin:8px 0}
+.warehouse-response-flow .stock-amount{font-variant-numeric:tabular-nums;white-space:nowrap}
+.warehouse-response-flow [hidden]{display:none!important}
+@media(max-width:1150px){.warehouse-response-flow .group-three-card{grid-template-columns:minmax(150px,.75fr) minmax(230px,1.1fr) minmax(245px,1.1fr)}}
+@media(max-width:950px){.warehouse-response-flow .group-three-card{grid-template-columns:1fr}.warehouse-response-flow .group-card-body{max-height:280px}.warehouse-response-flow .group-sticky-footer{flex-wrap:wrap}}
+.warehouse-response-flow .stock-selected-table td:first-child>strong,.warehouse-response-flow .stock-selected-table td:first-child>small{display:block;line-height:1.45}
+
+/* Only the four requested workflow fixes; global ERP styles remain untouched. */
+.warehouse-response-flow .stock-draft-table .stock-draft-action-cell{vertical-align:middle;width:108px;min-width:108px;white-space:nowrap}
+.warehouse-response-flow .stock-draft-actions{display:inline-flex;flex-wrap:nowrap;align-items:center;gap:7px;vertical-align:middle}
+.warehouse-response-flow .stock-draft-actions .btn{display:inline-flex;align-items:center;justify-content:center;height:32px;min-height:32px;margin:0;flex:none}
+.warehouse-response-flow .stock-draft-actions .stock-delete{width:32px;min-width:32px}
+.warehouse-response-flow .stock-original-progress{font-size:11px;padding:2px 6px;margin-top:4px}
+.warehouse-response-flow .stock-original-progress[data-status="In Progress"]{border-color:var(--apex-accent,var(--primary));font-weight:600}
+.warehouse-response-flow .stock-original-progress[data-status="Completed"]{font-weight:600}
+.warehouse-response-flow [data-edit-original-replacement]{margin:0 0 7px 4px}
+
+/* New suggestion-only dialog; existing three-card stock selector is unchanged. */
+#suggestionPicker > small{display:block;margin:0 0 10px;color:var(--text)}
+#suggestionPicker .form-field{display:flex;flex-direction:column;gap:5px;margin-bottom:10px}
+#suggestionPicker #suggestionSearch{margin-bottom:8px}
+
+/* Original alternative entry: same compact dialog and three-card stock picker. */
+.alternative-original-summary { display:grid;gap:4px;padding:10px 0;border-bottom:1px solid var(--border-color,rgba(128,128,128,.25));margin-bottom:8px; }
+.alternative-original-summary small,#alternativeAvailability {display:block;font-size:12px;line-height:1.5;}
+#suggestionPicker .controlled-actions {flex-wrap:wrap;gap:8px;}
+[data-original-stock-status] {display:block;font-weight:600;}

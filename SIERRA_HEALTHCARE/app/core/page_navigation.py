@@ -1,0 +1,69 @@
+"""Content-level back links. Authorization stays in the existing route policies."""
+from flask import request
+from werkzeug.routing import BuildError
+
+# Deep routes outside the registered list's active endpoint family.
+PARENTS = {
+    "procurement.my_order_details": "procurement.my_orders",
+    "procurement.order_details": "procurement.purchase_orders",
+    "operations.order_tracking_add_entry": "operations.order_tracking",
+    "operations.sales_approvals": "operations.order_tracking",
+    "operations.approval_details": "operations.order_tracking",
+    "operations.allocate_booking_page": "operations.booked_qty",
+    "operations.booking_delivery": "operations.booked_qty",
+    "invoices.bulk_entry": "invoices.list_invoices",
+    "invoices.add_invoice": "invoices.list_invoices",
+    "inventory.edit_receipt": "inventory.list_inventory",
+    "delivery_requests.request_page": "delivery_requests.operations_requests",
+    "delivery_requests.po_request_page": "delivery_requests.operations_requests",
+    "delivery_requests.private_request_page": "delivery_requests.operations_requests",
+    "delivery_requests.celiac_request_page": "delivery_requests.operations_requests",
+    "delivery_requests.request_from_sales_po": "operations.order_tracking",
+    "delivery_requests.select_celiac_po": "delivery_requests.list_requests",
+    "delivery_requests.prepare_offer": "delivery_requests.list_requests",
+    "delivery_requests.edit_stock_response": "delivery_requests.list_requests",
+    "delivery_requests.group_offer_page": "delivery_requests.list_requests",
+}
+LABELS = {"procurement.my_orders": "Order Requests",
+          "delivery_requests.operations_requests": "My Delivery Requests",
+          "delivery_requests.list_requests": "Warehouse Requests",
+          "warehouse_receipts.list_receipts": "Warehouse Receipts",
+          "inventory.list_inventory": "Active Inventory"}
+PREFIX_PARENTS = (("procurement_update.", "procurement.my_orders"),
+                  ("procurement_returned.", "procurement.my_orders"),
+                  ("procurement_amendments.", "procurement.purchase_orders"),
+                  ("factory_dispatch.", "factory.confirmed_orders"),
+                  ("factory_documents.", "factory.order_requests"),
+                  ("historical_openings.", "operations.order_tracking"),
+                  ("admin_reversals.", "admin.dashboard"))
+
+def page_navigation(modules):
+    from SIERRA_HEALTHCARE.app.core.workspaces import workspace_url_for, current_workspace
+    endpoint = request.endpoint or ""
+    if not endpoint or endpoint.startswith(("auth.", "home.", "workspaces.", "static")) or endpoint == "index":
+        return None
+    links = [(module, link) for module in modules for link in module.get("links", ())]
+    by_endpoint = {link["endpoint"]: (module, link) for module, link in links}
+    parent = PARENTS.get(endpoint)
+    if not parent:
+        parent = next((p for prefix, p in PREFIX_PARENTS if endpoint.startswith(prefix)), None)
+    choice = by_endpoint.get(parent) if parent else by_endpoint.get(endpoint)
+    is_main = endpoint in by_endpoint and not parent
+    if not choice:
+        choice = next(((m, l) for m, l in links if l.get("active")), None)
+    # Bounded fallback for details not explicitly listed in the catalog. Never
+    # invent an inaccessible list or a numeric business identifier.
+    if not choice:
+        blueprint = endpoint.split(".")[0]
+        choice = next(((m, l) for m, l in links if l["endpoint"].split(".")[0] == blueprint), None)
+    if not choice:
+        return None
+    module, link = choice
+    try:
+        list_url = workspace_url_for(link["endpoint"])
+        back_url = workspace_url_for("auth.module_hub", **module["landing_kwargs"]) if is_main else list_url
+    except BuildError:
+        return None
+    return {"kind": "main" if is_main else "detail", "list_url": list_url,
+            "back_url": back_url, "label": (module["name"] + " Modules") if is_main else LABELS.get(link["endpoint"], link["label"]),
+            "workspace": current_workspace(), "endpoint": endpoint}

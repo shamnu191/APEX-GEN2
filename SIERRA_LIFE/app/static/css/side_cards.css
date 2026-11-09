@@ -1,0 +1,19 @@
+/* UI-only shared record grid. Every row in one queue inherits identical tracks. */
+body.apex-ref-ui .sc-list>.sc-record{display:grid!important;grid-template-columns:var(--sc-columns);align-items:center;column-gap:7px;height:44px;min-height:44px;max-height:44px;padding:6px 9px;box-sizing:border-box;width:100%;max-width:100%;min-width:0;overflow:hidden;text-align:left}
+body.apex-ref-ui .sc-record>.sc-cell{display:block;position:relative;min-width:0;max-width:none!important;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:1.5;color:var(--apex-text);border:0;padding:0}
+body.apex-ref-ui .sc-record>.sc-cell+.sc-cell{border-left:1px solid var(--apex-border-strong);padding-left:7px}
+body.apex-ref-ui .sc-record>.sc-cell:before{content:none!important}
+body.apex-ref-ui .sc-record>.sc-identity{font-size:12px;font-weight:700}
+body.apex-ref-ui .sc-record>.sc-item-name{font-size:15px;font-weight:600}
+body.apex-ref-ui .sc-record>.sc-status{display:block!important;justify-self:end;width:auto;max-width:100%!important;min-width:0;overflow:hidden;white-space:nowrap!important;text-overflow:ellipsis;font-size:10px!important;line-height:1.5!important;margin:0;padding:4px 6px!important}
+body.apex-ref-ui .sc-list[data-has-status=false] .sc-status{display:none!important}
+@media(min-width:761px){body.apex-ref-ui .sc-personal-split{grid-template-columns:minmax(260px,var(--sc-left)) minmax(0,1fr)!important}}
+@media(max-width:760px){body.apex-ref-ui .sc-personal-split{grid-template-columns:minmax(0,1fr)!important}}
+.sc-controls{padding:20px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}.sc-controls>label{display:flex;flex-direction:column;gap:8px}.sc-field-picker{grid-column:1/-1}.sc-field-picker p,.sc-preview-heading p{font-size:12px;color:var(--apex-text-muted)}
+#scFields{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:8px}.sc-field-choice{display:flex;gap:5px;align-items:center;padding:8px;border:1px solid var(--apex-border);border-radius:9px}.sc-field-choice label{display:flex;flex:1;align-items:center;gap:8px;font-size:12px}.sc-field-choice input{width:16px;height:16px}.sc-field-choice .btn{padding:4px 8px;min-height:30px}
+.sc-preview-heading{margin:20px 0 12px}.sc-preview-heading h2{font-size:18px;margin:0}.sc-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px;align-items:center;margin:16px 0}.sc-actions [role=status]{margin-right:auto;font-size:13px}
+#scPreview .ar-split>.ar-queue,#scPreview .ar-split>.ar-detail{height:440px;min-height:0}#scPreview .ar-detail{overflow-y:auto}#scPreview .ar-detail>*{flex-shrink:0}#scPreview .ar-metadata{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+@media(max-width:760px){.sc-controls{grid-template-columns:1fr}.sc-controls>label{grid-column:1}.sc-field-picker{grid-column:1}#scPreview .ar-split>.ar-queue,#scPreview .ar-split>.ar-detail{height:auto;max-height:480px;overflow:auto}}
+
+#scPreview .aw-split>.aw-panel{height:440px;min-height:0}#scPreview .aw-index{display:flex;flex-direction:column}#scPreview .aw-card-list{flex:1;align-content:start}#scPreview .aw-split>.ar-detail{padding:20px}
+@media(max-width:850px){#scPreview .aw-split>.aw-panel{height:auto;max-height:480px;overflow:auto}}

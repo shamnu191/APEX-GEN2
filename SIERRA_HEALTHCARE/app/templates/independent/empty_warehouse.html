@@ -1,0 +1,4 @@
+{% extends 'layouts/base.html' %}
+{% block title %}3D Warehouse Map{% endblock %}
+{% block content %}<header class="page-header"><div><a class="btn btn-secondary" href="{{ url_for('workspaces.life_home') }}">← Back to Sierra Life Modules</a><h2>3D Warehouse Map</h2></div></header>
+<section class="panel" style="padding:24px"><h3>No Sierra Life warehouses yet</h3><p>Create a warehouse and its locations to view your stock map.</p>{% if warehouse_master_nav_permissions.view %}<a class="btn btn-primary" href="{{ url_for('warehouses.list_warehouses') }}">Warehouse Master</a>{% endif %}</section>{% endblock %}

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title desc">
+  <title id="title">APEX mark</title>
+  <desc id="desc">Geometric apex symbol formed from precise connected facets.</desc>
+  <defs>
+    <linearGradient id="apexFacet" x1="12" y1="54" x2="52" y2="10" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#335CFF"/>
+      <stop offset="1" stop-color="#6D4AFF"/>
+    </linearGradient>
+  </defs>
+  <path d="M31.98 5.5 58.5 55H46.1L39.6 42.8H24.25L17.85 55H5.5L31.98 5.5Zm0 20.45-5.18 9.72h10.43l-5.25-9.72Z" fill="url(#apexFacet)" fill-rule="evenodd"/>
+  <path d="M42.55 47.95 46.1 55H58.5L54.72 47.95H42.55Z" fill="#7A5CFF" opacity=".92"/>
+</svg>

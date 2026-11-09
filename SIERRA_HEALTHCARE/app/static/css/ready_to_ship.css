@@ -1,0 +1,48 @@
+.ready-workspace{min-width:0}.ready-table{width:100%;min-width:920px}.ready-table th{white-space:normal;vertical-align:middle}.ready-table td{vertical-align:middle}.ready-table .number-cell{text-align:right;font-variant-numeric:tabular-nums}.ready-table td:has([data-ready-check]),.ready-table th:first-child{min-width:64px}.ready-table [data-ready-select],.ready-table [data-ready-check]{width:17px;height:17px;vertical-align:middle}.ready-table .cell-secondary{display:block;line-height:1.45;white-space:normal}.ready-table .action-cell{min-width:156px;position:sticky;right:0;z-index:2;background:var(--apex-surface,var(--surface));border-inline-start:1px solid var(--apex-border-strong,var(--line))}.ready-table thead .action-cell{z-index:4}.ready-row-actions{display:flex;gap:6px;flex-wrap:wrap}.ready-table strong{overflow-wrap:anywhere}.ready-quantity{width:118px;max-width:100%;text-align:right;font-variant-numeric:tabular-nums}.ready-quantity[aria-invalid=true]{border-color:var(--danger,#c53d43)}.ready-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;margin:18px 0}.ready-fields .ready-remarks{grid-column:1/-1}.ready-workspace .form-actions{align-items:center;gap:10px;flex-wrap:wrap}.ready-workspace .form-actions .cell-secondary{margin-right:auto}.ready-review .system-detail-grid{margin-bottom:16px}.ready-review .form-actions{margin-top:18px;gap:10px;flex-wrap:wrap}.ready-long-note{min-width:200px;white-space:pre-wrap;overflow-wrap:anywhere}.ready-workspace .inline-message,.ready-review .inline-message{margin:12px 0}.ready-workspace[hidden],.ready-workspace [hidden],.ready-review[hidden]{display:none!important}@media(max-width:640px){.ready-fields{grid-template-columns:1fr}.ready-workspace .panel-head{align-items:flex-start;gap:12px}.ready-row-actions{min-width:145px}.ready-review .form-actions .btn{flex:1 1 auto}}
+/* These new operational tables must not inherit the old equal-percentage
+   mobile reset. Saved personal inline widths remain authoritative. */
+body.apex-ref-ui .panel table.ready-table{width:100%!important;min-width:1100px!important;max-width:none!important;table-layout:auto!important}
+body.apex-ref-ui .panel table.ready-table> :is(thead,tbody)>tr> :is(th,td){width:auto;min-width:100px!important;max-width:none;white-space:normal;word-break:normal}
+body.apex-ref-ui .panel table.ready-table [data-layout-column="select"]{min-width:64px!important;width:64px;text-align:center}
+body.apex-ref-ui .panel table.ready-table [data-layout-column="item"],body.apex-ref-ui .panel table.ready-table [data-layout-column="supplier"]{min-width:240px!important}
+body.apex-ref-ui .panel table.ready-table [data-layout-column="quantity"]{min-width:140px!important}
+body.apex-ref-ui .panel table.ready-table .action-cell{min-width:166px!important}
+
+/* Item-oriented Ready queue keeps one compact View action. */
+body.apex-ref-ui .panel table.ready-item-table .action-cell{min-width:110px!important}
+body.apex-ref-ui .panel table.ready-item-table [data-layout-column="po"]{min-width:290px!important}
+body.apex-ref-ui .panel table.ready-item-table [data-layout-column="ready_date"]{min-width:170px!important}
+body.apex-ref-ui .panel table.ready-dispatch-items{min-width:880px!important}
+.ready-date-breakdown summary{cursor:pointer;color:var(--text);white-space:nowrap}
+.ready-date-breakdown ul{padding-left:16px;margin:7px 0;line-height:1.6}
+.ready-supplier-panel{max-width:900px}.ready-supplier-form{max-width:700px}
+.ready-supplier-form .supplier-master-selector{width:100%}
+.ready-supplier-form .lookup-results{max-height:310px}
+.ready-supplier-form .supplier-option-card{color:var(--text);background:var(--surface)}
+.ready-supplier-form .supplier-option-card:focus-visible{outline:2px solid var(--primary,#386dde);outline-offset:-2px}
+.ready-supplier-form .form-actions{padding:8px;margin:0}
+
+/* 0129: keep date and quantity controls inside their own table cells. */
+body.apex-ref-ui .panel table.ready-table :is(th,td){padding:12px 14px;box-sizing:border-box;vertical-align:middle}
+body.apex-ref-ui .panel table.ready-table td.number-cell{white-space:nowrap}
+body.apex-ref-ui .panel table.ready-item-table [data-layout-column="po"]{min-width:170px!important}
+body.apex-ref-ui .panel table.ready-stage-items{min-width:1000px!important}
+body.apex-ref-ui .panel table.ready-stage-items [data-layout-column="ready_date"]{min-width:185px!important}
+body.apex-ref-ui .panel table.ready-dispatch-items{min-width:1640px!important}
+body.apex-ref-ui .panel table.ready-dispatch-items [data-layout-column="batches"]{min-width:680px!important}
+.ready-table input.ready-quantity,.ready-table input.ready-date-input,.ready-batch-row input{box-sizing:border-box;height:38px;min-height:38px;padding:7px 10px;line-height:1.2;margin:0;border:1px solid var(--line);border-radius:8px;color:var(--text);background:var(--surface);min-width:0}
+.ready-table input.ready-quantity{display:inline-block;width:124px;max-width:100%;text-align:right}
+.ready-table input.ready-date-input{display:block;width:158px;max-width:100%}
+.ready-batch-head,.ready-batch-row{display:grid;grid-template-columns:minmax(125px,1.2fr) 142px 142px 100px 92px;gap:8px;align-items:center}
+.ready-batch-head{font-size:11px;color:var(--text-muted,var(--muted));margin-bottom:7px}
+.ready-batch-row{margin-bottom:8px}
+.ready-batch-row input{width:100%;max-width:100%}
+.ready-batch-row input.ready-quantity{width:100%}
+.ready-batch-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:3px}
+.ready-batch-actions .btn,.ready-remove-batch{font-size:11px;padding:7px 9px;min-height:34px;white-space:normal}
+.ready-batch-actions small{font-size:11px;font-variant-numeric:tabular-nums}
+.ready-batch-actions .is-error{color:var(--danger,#c53d43)}
+.ready-review-batches{min-width:420px;white-space:normal;line-height:1.7}
+.ready-entry-summary{margin:12px 0 20px}
+.ready-entry-correction{margin-top:20px;padding-top:14px;border-top:1px solid var(--line)}
+.ready-entry-correction .form-field{max-width:220px}

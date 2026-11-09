@@ -1,0 +1,45 @@
+"""Submission eligibility; pending requests do not reserve or allocate stock."""
+from collections import defaultdict
+
+from sqlalchemy import select
+
+from SIERRA_LIFE.app.extensions import db
+from SIERRA_LIFE.app.modules.items.models import Item
+from SIERRA_LIFE.app.modules.inventory.availability import available_by_item_statement
+
+
+def require_original_stock(requested_items):
+    """Validate the complete request against one fresh shared-stock snapshot.
+
+    Rows are (canonical Item, requested quantity, line label). Repeated PO lines
+    for one Item consume the same shared pool. Lock Item IDs in the same order
+    used by stock transfers and Warehouse proposals, then recalculate. This is
+    an eligibility check, not a new reservation or a historical-request gate.
+    """
+    from .services import DeliveryRequestValidationError
+    quantities = defaultdict(int)
+    items = {}
+    labels = defaultdict(list)
+    for item, quantity, label in requested_items:
+        item_id = int(item.id)
+        items[item_id] = item
+        quantities[item_id] += int(quantity)
+        labels[item_id].append(str(label))
+    if not quantities:
+        return
+    db.session.execute(select(Item.id).where(Item.id.in_(sorted(quantities)))
+                       .order_by(Item.id).with_for_update()).all()
+    available = {int(row.item_id): int(row.available_qty or 0)
+                 for row in db.session.execute(available_by_item_statement(quantities))}
+    failures = []
+    for item_id, required in quantities.items():
+        eligible = max(available.get(item_id, 0), 0)
+        if required > eligible:
+            item = items[item_id]
+            failures.append(f"{item.item_code} · {item.item_name} ({', '.join(labels[item_id])}): "
+                            f"Requested Qty {required:,}; Eligible Available Qty {eligible:,}.")
+    if failures:
+        raise DeliveryRequestValidationError(
+            "Delivery Request cannot proceed. The requested item is unavailable or insufficient in stock "
+            "and replacement is not allowed. " + " ".join(failures) +
+            " Reduce the requested quantities to eligible amounts or allow replacement where applicable.")

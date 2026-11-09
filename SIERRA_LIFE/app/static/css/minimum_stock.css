@@ -1,0 +1,12 @@
+/* Existing table treatment; keep canonical identities readable in the viewport. */
+table.minimum-stock-table { min-width: 860px; table-layout: auto; }
+table.minimum-stock-preview-table { min-width: 1180px; table-layout: auto; }
+.minimum-stock-table th, .minimum-stock-preview-table th { white-space: nowrap; }
+.minimum-stock-table td:nth-child(1), .minimum-stock-table td:nth-child(2),
+.minimum-stock-preview-table td:nth-child(2), .minimum-stock-preview-table td:nth-child(3) {
+  white-space: nowrap; min-width: 150px;
+}
+.minimum-stock-table td:nth-child(3), .minimum-stock-preview-table td:nth-child(4) { min-width: 220px; }
+.minimum-stock-table td:nth-child(4), .minimum-stock-preview-table td:nth-child(5),
+.minimum-stock-preview-table td:nth-child(6) { white-space: nowrap; min-width: 125px; }
+.minimum-stock-preview-table td:last-child { min-width: 230px; }

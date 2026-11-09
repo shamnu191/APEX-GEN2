@@ -1,0 +1,9 @@
+{% extends 'procurement/ready_base.html' %}
+{% from 'components/pagination.html' import render_pagination %}
+{% block title %}Add Ready to Ship · {{ app_name }}{% endblock %}
+{% block content %}
+<section class="hero-strip"><div><span class="phase-tag">READY TO SHIP</span><h2>Select Purchase Order</h2><p>Select a confirmed international order. Sierra readiness is managed in Factory Confirmed Orders.</p></div><a class="btn btn-ghost" href="{{ url_for('ready_to_ship.list_ready') }}">Back</a></section>
+<section class="panel"><form method="get" class="items-searchbar"><input name="q" value="{{ q }}" placeholder="Search PO, supplier or item"><button class="btn btn-primary">Search</button><a class="btn btn-ghost" href="{{ url_for('ready_to_ship.select_stage_order') }}">Clear</a></form>
+<div class="table-wrap"><table class="erp-table"><thead><tr><th>Purchase Order</th><th>Supplier</th><th>Status</th><th>Action</th></tr></thead><tbody>{% for po in page.items %}<tr><td>{{ po.po_ref }}</td><td>{{ po.supplier.name }}</td><td>{{ po.status_label }}</td><td><a class="btn btn-row-action" href="{{ url_for('ready_to_ship.stage_page', po_id=po.id) }}">Select quantities</a></td></tr>{% else %}<tr><td colspan="4" class="empty-cell">No eligible international orders.</td></tr>{% endfor %}</tbody></table></div>
+{{ render_pagination(page, 'orders', 'ready_to_ship.select_stage_order') }}</section>
+{% endblock %}

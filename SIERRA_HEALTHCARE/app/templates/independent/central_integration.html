@@ -1,0 +1,6 @@
+{% extends 'layouts/base.html' %}
+{% block content %}<section class="hero-strip"><div><h1>Intercompany Delivery</h1><p>Healthcare and Sierra Life use separate applications and durable delivery queues.</p></div></section>
+{% if error %}<div class="alert alert-warning">{{ error }}</div>{% endif %}
+<section class="panel" style="padding:20px"><h2>Application connections</h2>{% for name,info in pair.items() %}<p><strong>{{ name|title }}</strong> · {{ info.database }} · {{ info.instance }}</p>{% endfor %}
+<form method="post" action="{{ url_for('independent.integration_retry') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-primary">Retry Pending Delivery</button></form></section>
+{% for title,events in [('Healthcare pending events',rows),('Sierra Life pending events',remote)] %}<section class="panel" style="padding:20px"><h2>{{ title }}</h2><div class="table-wrap"><table class="table erp-table"><thead><tr><th>Event</th><th>Attempts</th><th>Error / status</th></tr></thead><tbody>{% for row in events %}<tr><td>{{ row.event_id }}</td><td>{{ row.attempts }}</td><td>{{ row.last_error|default(row.error|default('Pending'),true) }}</td></tr>{% else %}<tr><td colspan="3">No pending events reported.</td></tr>{% endfor %}</tbody></table></div></section>{% endfor %}{% endblock %}

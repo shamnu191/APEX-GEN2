@@ -1,0 +1,45 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Direct Physical Receipt · {{ app_name }}{% endblock %}
+{% block page_heading %}Direct Physical Receipt{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0141" defer></script>
+<div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('inventory.list_inventory') }}">← Back to Active Inventory</a></nav>
+
+<div class="form-page-grid inventory-form-grid direct-physical-page">
+  <section class="panel form-panel">
+    <div class="panel-head"><div><p class="eyebrow">Direct Stock Entry · Physical Receipt</p><h2>Receive first, allocate later</h2><p>Record Expected/Received, Good, optional Damage and optional Missing quantities. Batch, MFG, EXP and Location are entered later from Pending Allocation.</p></div></div>
+    {% if not direct_stock_permissions.edit %}<div class="access-mode-note"><strong>View-only access</strong><span>You can review this page, but creating a Direct Stock Receipt requires Edit access.</span></div>{% endif %}
+    <form method="post" class="erp-form" id="directReceiptForm"
+      data-item-lookup-url="{{ url_for('inventory.lookup_picker_items') }}"
+      data-supplier-lookup-url="{{ url_for('inventory.lookup_item_suppliers') }}"
+      data-item-types='{{ item_types_payload|tojson if item_types_payload is defined else []|tojson }}'>
+      {{ form.csrf_token }}
+      <fieldset class="permission-fieldset"{% if not direct_stock_permissions.edit %} disabled{% endif %}>
+      {{ form.item_id(id='directItemId') }}
+      <div id="directItemPicker" class="direct-stock-item-picker" data-selected-item='{{ ({"id": selected_item.id, "item_code": selected_item.item_code, "item_name": selected_item.item_name, "nupco_code": selected_item.nupco_code, "supplier_name": selected_item.supplier.name if selected_item.supplier else "", "item_type": selected_item.item_type} if selected_item else {})|tojson }}'></div>
+      {% for e in form.item_id.errors %}<small class="field-error">{{ e }}</small>{% endfor %}
+      <div class="field-grid two-col direct-physical-fields">
+        <label class="field"><span>Expected / Received Qty <b>*</b></span>{{ form.received_qty(id='directReceivedQty', inputmode='numeric', pattern='[0-9]+', maxlength='19', placeholder='10000', data_no_wheel='1') }}{% for e in form.received_qty.errors %}<small class="field-error">{{ e }}</small>{% endfor %}</label>
+        <label class="field"><span>Good Qty <b>*</b></span>{{ form.good_qty(id='directGoodQty', inputmode='numeric', pattern='[0-9]+', maxlength='19', placeholder='9800', data_no_wheel='1') }}{% for e in form.good_qty.errors %}<small class="field-error">{{ e }}</small>{% endfor %}</label>
+        <label class="field"><span>Damage Qty</span>{{ form.damage_qty(id='directDamageQty', inputmode='numeric', pattern='[0-9]+', maxlength='19', placeholder='0', data_no_wheel='1') }}{% for e in form.damage_qty.errors %}<small class="field-error">{{ e }}</small>{% endfor %}</label>
+        <label class="field"><span>Missing Qty</span>{{ form.missing_qty(id='directMissingQty', inputmode='numeric', pattern='[0-9]+', maxlength='19', placeholder='0', data_no_wheel='1') }}{% for e in form.missing_qty.errors %}<small class="field-error">{{ e }}</small>{% endfor %}</label>
+        <label class="field direct-damage-reason" id="directDamageReasonWrap"><span>Damage Reason</span>{{ form.damage_remarks(id='directDamageRemarks', maxlength='2000', placeholder='Required when Damage Qty is greater than 0') }}{% for e in form.damage_remarks.errors %}<small class="field-error">{{ e }}</small>{% endfor %}</label>
+      </div>
+      <div class="allocation-summary direct-physical-summary">
+        <div class="readonly-value"><span>Received</span><strong id="directReceivedSummary">0</strong></div>
+        <div class="readonly-value"><span>Good</span><strong id="directGoodSummary">0</strong></div>
+        <div class="readonly-value"><span>Damage</span><strong id="directDamageSummary">0</strong></div>
+        <div class="readonly-value"><span>Missing</span><strong id="directMissingSummary">0</strong></div>
+        <div class="readonly-value" id="directRemainingCard"><span>Remaining</span><strong id="directRemainingSummary">0</strong></div>
+      </div>
+      <div class="allocation-message" id="directPhysicalMessage">Expected / Received Qty must equal Good Qty + Damage Qty + Missing Qty.</div>
+      <div class="form-actions"><a class="btn btn-ghost" href="{{ url_for('inventory.list_inventory') }}">Back</a>{% if direct_stock_permissions.edit %}{{ form.submit(class_='btn btn-primary', id='directReceiptSubmit') }}{% endif %}</div>
+      </fieldset>
+    </form>
+  </section>
+  <aside class="form-help-card"><span class="help-icon">DRC</span><h3>Two-stage Direct Entry</h3><p>This stage creates a Direct Receipt and records Good, optional Damage and optional Missing quantities only. Good stock remains unusable until Batch and Location allocation.</p><div class="reference-example mono">DRC-000001</div><ul><li>No fake PO, Dispatch or Shipment</li><li>No Batch/MFG/EXP during receipt</li><li>No Location during receipt</li><li>Good Qty moves to the shared Pending Allocation queue</li><li>Damage is recorded separately and never becomes usable Inventory</li><li>Missing Qty creates Shortage Report history and never becomes stock</li></ul></aside>
+</div>
+
+</div>
+{% endblock %}

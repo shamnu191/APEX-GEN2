@@ -1,0 +1,8 @@
+{% set offer=delivery_request.offer %}
+{% set approved=delivery_request.approval and delivery_request.approval.status == 'APPROVED' %}
+<section class="panel ar-request-progress" aria-label="Request progress"><div class="ar-timeline">
+<div class="ar-step done"><b>✓</b><strong>Request Submitted</strong><small>{{ delivery_request.created_at|business_date }}</small></div>
+<div class="ar-step {{ 'done' if approved else 'current' }}"><b>{{ '✓' if approved else '2' }}</b><strong>Request Review</strong><small>{{ delivery_request.approval.status_label if delivery_request.approval else delivery_request.status_label }}</small></div>
+<div class="ar-step {{ 'done' if offer else ('current' if approved else '') }}"><b>{{ '✓' if offer else '3' }}</b><strong>Warehouse Response</strong><small>{{ offer.status_label if offer else 'Not prepared' }}</small></div>
+<div class="ar-step {{ 'current' if offer else '' }}"><b>4</b><strong>Request Status</strong><small>{{ delivery_request.status_label }}</small></div>
+</div></section>

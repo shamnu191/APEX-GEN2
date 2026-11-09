@@ -1,0 +1,266 @@
+(()=>{
+  const cfg=window.DELIVERY_REQUEST_PO_FIRST_CONFIG||{};
+  const form=document.getElementById('deliveryRequestForm');
+  if(!form)return;
+
+  const errorBox=document.getElementById('deliveryRequestError');
+  const poSection=document.getElementById('deliveryRequestPoSection');
+  const poSearch=document.getElementById('deliveryRequestPoSearch');
+  const poSearchButton=document.getElementById('deliveryRequestPoSearchButton');
+  const poClearButton=document.getElementById('deliveryRequestPoClearButton');
+  const poBody=document.getElementById('deliveryRequestPoTableBody');
+  const poLoading=document.getElementById('deliveryRequestPoLoading');
+  const poEmpty=document.getElementById('deliveryRequestPoEmpty');
+  const poPagination=document.getElementById('deliveryRequestPoPagination');
+  const poResultCount=document.getElementById('deliveryRequestPoResultCount');
+  const poContinue=document.getElementById('deliveryRequestPoContinue');
+  const poSelectionText=document.getElementById('deliveryRequestPoSelectionText');
+  const poHidden=document.getElementById('deliveryRequestPoNumber');
+  const selectedPoCard=document.getElementById('deliveryRequestSelectedPo');
+  const linesSection=document.getElementById('deliveryRequestLinesSection');
+  const infoSection=document.getElementById('deliveryRequestInfoSection');
+  const submitActions=document.getElementById('deliveryRequestSubmitActions');
+  const lineBody=document.getElementById('deliveryRequestLineBody');
+  const emptyLines=document.getElementById('deliveryRequestLinesEmpty');
+  const selectAll=document.getElementById('deliveryRequestSelectAll');
+  const selectionSummary=document.getElementById('deliveryRequestSelectionSummary');
+  const submit=document.getElementById('submitDeliveryRequest');
+  const modeHidden=document.getElementById('deliveryRequestMode');
+  const modeButtons=[...document.querySelectorAll('[data-delivery-request-mode]')];
+  // This controller is new-request intake only; the saved-request editor owns its saved choice.
+  const resetNewChoice=()=>{ if(modeHidden)modeHidden.value=''; modeButtons.forEach(b=>{b.checked=false;b.classList.remove('is-active');b.setAttribute('aria-pressed','false');}); };
+  resetNewChoice();
+  window.addEventListener('pageshow',resetNewChoice);
+  form.addEventListener('reset',()=>queueMicrotask(resetNewChoice));
+  const remarks=document.getElementById('deliveryRequestRemarks');
+  const backToPoButtons=[document.getElementById('deliveryRequestBackToPos'),document.getElementById('deliveryRequestBackToPosBottom')].filter(Boolean);
+  const exitLinks=[...document.querySelectorAll('[data-delivery-exit]')];
+
+  let poState={q:'',page:1,pages:1,total:0};
+  let visiblePoRows=[];
+  let candidatePo=null;
+  let activePo=null;
+  let activePoSummary=null;
+  let submitting=false;
+  let poLoadSequence=0;
+
+  document.body.classList.add('operations-entry-page');
+
+  const esc=(value)=>String(value??'').replace(/[&<>"']/g,(ch)=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+  const fmt=value=>{const raw=String(value??'0');return /^-?\d+$/.test(raw)?BigInt(raw).toLocaleString('en-US'):'0';};
+  const showError=(message='')=>{if(!errorBox)return;errorBox.textContent=message;errorBox.hidden=!message;if(message)errorBox.scrollIntoView({block:'nearest'});};
+  const api=async(url)=>{const response=await fetch(url,{headers:{Accept:'application/json'},credentials:'same-origin'});const data=await response.json().catch(()=>({}));if(!response.ok||data.ok===false)throw new Error(data.error||data.message||`Request failed (HTTP ${response.status}).`);return data;};
+  const rows=()=>[...lineBody.querySelectorAll('[data-delivery-request-row]')];
+  const boxes=()=>[...lineBody.querySelectorAll('.delivery-request-line-checkbox:not(:disabled)')];
+  const selectedBoxes=()=>boxes().filter((box)=>box.checked);
+  const hasLineDraft=()=>selectedBoxes().length>0||rows().some(row=>String(row.querySelector('.delivery-required-qty')?.value||'').trim())||String(remarks?.value||'').trim().length>0||Boolean(modeHidden?.value);
+
+  const setPoLoading=(loading)=>{if(poLoading)poLoading.hidden=!loading;if(poSearchButton)poSearchButton.disabled=loading;if(poClearButton)poClearButton.disabled=loading;};
+  const setPoEmpty=(show)=>{if(poEmpty)poEmpty.hidden=!show;};
+  const rowError=(row,message='')=>{const node=row.querySelector('.delivery-required-error');const input=row.querySelector('.delivery-required-qty');if(node){node.textContent=message;node.hidden=!message;}input?.classList.toggle('is-invalid',!!message);};
+  const validateRow=(row,{show=true}={})=>{
+    const box=row.querySelector('.delivery-request-line-checkbox');
+    const input=row.querySelector('.delivery-required-qty');
+    if(!box?.checked)return true;
+    const raw=String(input?.value||'').trim();
+    const qty=/^\d+$/.test(raw)?BigInt(raw):0n,max=BigInt(row.dataset.requestable||'0');
+    let message='';
+    if(!raw)message='Required Qty is required for the selected Line.';
+    else if(!/^\d+$/.test(raw)||qty<=0n||qty>9223372036854775807n)message='Required Qty must be a positive whole number.';
+    else if(qty>max)message=`Maximum available to request: ${fmt(max)}`;
+    if(!message&&modeHidden?.value==='ORIGINAL_ONLY'){
+      const required=selectedBoxes().map(box=>box.closest('[data-delivery-request-row]')).filter(other=>other.dataset.itemId===row.dataset.itemId).reduce((sum,other)=>{const text=other.querySelector('.delivery-required-qty')?.value||'0';return sum+(/^\d+$/.test(text)?BigInt(text):0n);},0n);
+      const eligible=BigInt(row.dataset.available||'0');
+      if(required>eligible)message=`Replacement is not allowed. This item requires ${required.toLocaleString()} across selected lines; eligible stock is ${eligible.toLocaleString()}.`;
+    }
+    if(show)rowError(row,message);
+    return !message;
+  };
+  const refreshSelection=()=>{
+    rows().forEach((row)=>{
+      const box=row.querySelector('.delivery-request-line-checkbox');
+      const input=row.querySelector('.delivery-required-qty');
+      if(!box||!input)return;
+      input.disabled=box.disabled||!box.checked;
+      if(!box.checked){input.value='';rowError(row,'');}
+    });
+    const available=boxes(),selected=selectedBoxes();
+    if(selectionSummary)selectionSummary.textContent=`${selected.length} selected`;
+    if(selectAll){selectAll.checked=available.length>0&&selected.length===available.length;selectAll.indeterminate=selected.length>0&&selected.length<available.length;selectAll.disabled=available.length===0;}
+    if(submit)submit.disabled=selected.length===0&&cfg.initial?.request_type!=='CELIAC';
+  };
+
+  const findSummary=(poNumber)=>visiblePoRows.find(row=>String(row.po_number)===String(poNumber))||((activePoSummary&&String(activePoSummary.po_number)===String(poNumber))?activePoSummary:null);
+  const updatePoSelectionUi=()=>{
+    [...poBody.querySelectorAll('input[name="available_po"]')].forEach(radio=>{radio.checked=Boolean(candidatePo&&radio.value===candidatePo);});
+    if(poContinue)poContinue.disabled=!candidatePo;
+    if(poSelectionText)poSelectionText.textContent=candidatePo?`Selected PO ${candidatePo}. Continue to load available Lines.`:'Select one PO to continue.';
+    [...poBody.querySelectorAll('[data-po-row]')].forEach(row=>row.classList.toggle('is-selected',Boolean(candidatePo&&row.dataset.poNumber===candidatePo)));
+  };
+
+  const renderPagination=(pageInfo)=>{
+    if(!poPagination)return;
+    poPagination.replaceChildren();
+    const pages=Math.max(1,Number(pageInfo?.pages||1)),page=Math.max(1,Number(pageInfo?.page||1));
+    if(pages<=1){poPagination.hidden=true;return;}
+    const add=(label,target,disabled=false,active=false)=>{const button=document.createElement('button');button.type='button';button.className=`btn btn-small ${active?'btn-primary':'btn-ghost'}`;button.textContent=label;button.disabled=disabled;if(!disabled&&!active)button.addEventListener('click',()=>loadPos(target));poPagination.append(button);};
+    add('← Prev',Math.max(1,page-1),page<=1);
+    const start=Math.max(1,Math.min(page-4,pages-9));const end=Math.min(pages,start+9);
+    for(let n=start;n<=end;n++)add(String(n),n,false,n===page);
+    add('Next →',Math.min(pages,page+1),page>=pages);
+    poPagination.hidden=false;
+  };
+
+  const chooseCandidate=async(poNumber)=>{
+    const next=String(poNumber||'');
+    if(!next)return;
+    if(activePo&&next!==activePo&&hasLineDraft()){
+      const change=await window.erpConfirm({title:'Change PO?',message:'Changing the PO will clear the currently selected request Lines.',confirmText:'Change PO',cancelText:'Keep Current PO'});
+      if(!change){candidatePo=activePo;updatePoSelectionUi();return;}
+      clearLineDraft({hide:true});
+      activePo=null;activePoSummary=null;poHidden.value='';
+    }else if(activePo&&next!==activePo){
+      clearLineDraft({hide:true});activePo=null;activePoSummary=null;poHidden.value='';
+    }
+    candidatePo=next;
+    updatePoSelectionUi();
+  };
+
+  const renderPos=(data)=>{
+    visiblePoRows=Array.isArray(data.results)?data.results:[];
+    const pagination=data.pagination||{};
+    poState={q:String(data.search||''),page:Number(pagination.page||1),pages:Number(pagination.pages||1),total:Number(pagination.total||0)};
+    poBody.replaceChildren();
+    visiblePoRows.forEach((row)=>{
+      const tr=document.createElement('tr');tr.dataset.poRow='1';tr.dataset.poNumber=String(row.po_number||'');tr.tabIndex=0;
+      tr.innerHTML=`<td class="delivery-po-select-column"><input type="radio" name="available_po" value="${esc(row.po_number)}" aria-label="Select PO ${esc(row.po_number)}"></td><td><span class="cell-primary mono">${esc(row.po_number||'—')}</span></td><td><span class="table-clamp" title="${esc(row.area||'—')}">${esc(row.area||'—')}</span></td><td><span class="table-clamp" title="${esc(row.hospital||'—')}">${esc(row.hospital||'—')}</span></td><td><span class="table-clamp" title="${esc(row.type||'—')}">${esc(row.type||'—')}</span></td><td class="quantity-cell"><strong>${fmt(row.total_qty)}</strong></td><td class="quantity-cell"><strong>${fmt(row.remaining_qty)}</strong></td>`;
+      const radio=tr.querySelector('input[type="radio"]');radio.addEventListener('change',()=>chooseCandidate(row.po_number));
+      tr.addEventListener('click',(event)=>{if(event.target.closest('input,button,a'))return;chooseCandidate(row.po_number);});
+      tr.addEventListener('keydown',(event)=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();chooseCandidate(row.po_number);}});
+      poBody.append(tr);
+    });
+    if(poResultCount)poResultCount.textContent=poState.total?`${fmt(poState.total)} available PO${poState.total===1?'':'s'} · Page ${poState.page} of ${poState.pages}`:'No available POs';
+    renderPagination(pagination);updatePoSelectionUi();
+  };
+
+  async function loadPos(page=1){
+    const sequence=++poLoadSequence;
+    let completedSuccessfully=false;
+    showError('');
+    setPoEmpty(false);
+    setPoLoading(true);
+    try{
+      const url=new URL(cfg.poLookupUrl,location.origin);
+      const q=String(poSearch?.value||'').trim();
+      if(q)url.searchParams.set('q',q);
+      url.searchParams.set('page',String(page));
+      const data=await api(url);
+      if(sequence!==poLoadSequence)return;
+      renderPos(data);
+      completedSuccessfully=true;
+    }catch(error){
+      if(sequence!==poLoadSequence)return;
+      visiblePoRows=[];
+      showError(error.message);
+      poBody.replaceChildren();
+      setPoEmpty(false);
+      if(poResultCount)poResultCount.textContent='Unable to load POs';
+      if(poPagination)poPagination.hidden=true;
+    }finally{
+      if(sequence===poLoadSequence){
+        setPoLoading(false);
+        setPoEmpty(completedSuccessfully&&visiblePoRows.length===0);
+      }
+    }
+  }
+
+  const fillSelectedSummary=(summary)=>{
+    activePoSummary=summary||{po_number:activePo,area:'—',hospital:'—',type:'—',total_qty:0,remaining_qty:0};
+    const values={selectedPoNumber:activePoSummary.po_number,selectedPoArea:activePoSummary.area,selectedPoHospital:activePoSummary.hospital,selectedPoType:activePoSummary.type,selectedPoTotal:fmt(activePoSummary.total_qty),selectedPoRemaining:fmt(activePoSummary.remaining_qty)};
+    Object.entries(values).forEach(([id,value])=>{const node=document.getElementById(id);if(node)node.textContent=value??'—';});
+  };
+
+  const renderLines=(lines)=>{
+    lineBody.replaceChildren();
+    lines.forEach((line)=>{
+      const tr=document.createElement('tr');
+      tr.dataset.areaId=String(line.area_id||'');tr.dataset.itemId=String(line.item_id);tr.dataset.available=String(line.eligible_available_qty||'0');tr.dataset.deliveryRequestRow='1';tr.dataset.lineNumber=String(line.line_number||'');tr.dataset.productName=String(line.item_name||'Product');tr.dataset.requestable=String(line.requestable_qty||0);
+      tr.innerHTML=`<td class="delivery-select-column"><input class="delivery-request-line-checkbox" type="checkbox" name="line_ids" value="${esc(line.operations_entry_id)}" ${line.selectable===false?'disabled':''}></td><td><span class="cell-primary mono">${esc(line.line_number||'—')}</span></td><td><span class="cell-primary table-clamp" title="${esc(line.item_name||'—')}">${esc(line.item_name||'—')}</span></td><td class="quantity-cell"><strong>${fmt(line.remaining_qty)}</strong></td><td class="quantity-cell"><strong>${fmt(line.active_requested_qty)}</strong></td><td class="quantity-cell required-qty-cell"><input class="delivery-required-qty" type="number" name="required_qty_${esc(line.operations_entry_id)}" min="1" max="${esc(line.requestable_qty||0)}" step="1" inputmode="numeric" disabled placeholder="Qty"><small class="delivery-required-error" hidden></small></td>`;
+      const identity=document.createElement('small');identity.className='cell-secondary';identity.textContent=[line.item_code,line.nupco_code?`NUPCO ${line.nupco_code}`:''].filter(Boolean).join(' · ');if(identity.textContent)tr.cells[2].append(identity);
+      const stock=document.createElement('small');stock.className='cell-secondary';stock.textContent=`Eligible stock: ${fmt(line.eligible_available_qty)}`;tr.cells[2].append(stock);
+      if(line.selectable===false){const status=document.createElement('small');status.className='cell-secondary';status.textContent=line.request_state||'Not requestable';tr.cells[2].append(status);}
+      (line.active_requests||[]).forEach(request=>{const link=document.createElement('a');link.className='cell-secondary';link.href=request.url;link.textContent=request.reference;tr.cells[2].append(link);});
+      lineBody.append(tr);
+    });
+    if(emptyLines)emptyLines.hidden=lines.length>0;
+    refreshSelection();
+  };
+
+  const showLinesWorkspace=()=>{selectedPoCard.hidden=false;linesSection.hidden=false;infoSection.hidden=false;submitActions.hidden=false;if(!cfg.initial)selectedPoCard.scrollIntoView({block:'start',behavior:'smooth'});};
+  const clearLineDraft=({hide=false}={})=>{
+    lineBody.replaceChildren();if(selectAll){selectAll.checked=false;selectAll.indeterminate=false;}if(remarks)remarks.value='';if(modeHidden)modeHidden.value='';modeButtons.forEach(button=>{button.checked=false;button.classList.remove('is-active');});refreshSelection();
+    if(hide){selectedPoCard.hidden=true;linesSection.hidden=true;infoSection.hidden=true;submitActions.hidden=true;}
+  };
+
+  const showPoData=(data,summary=null)=>{
+    activePo=String(data.po_number||'').trim();candidatePo=activePo;poHidden.value=activePo;
+    fillSelectedSummary(summary);const host=document.getElementById('deliveryRequestCanonicalPoBody');host.replaceChildren();
+    (data.po_summary||[]).forEach(context=>{const tr=document.createElement('tr');['po_number','po_type','delivery_type','delivery_location','area','schedule_date'].forEach(key=>{const td=document.createElement('td');td.textContent=context[key]||'—';tr.append(td);});host.append(tr);});
+    document.getElementById('deliveryRequestCanonicalPo').hidden=false;clearLineDraft({hide:false});renderLines(data.results||[]);showLinesWorkspace();
+    if(cfg.initial)selectedPoCard.hidden=true;
+    updatePoSelectionUi();
+  };
+  const loadPoLines=async(poNumber)=>{
+    showError('');poContinue.disabled=true;
+    try{const url=new URL(cfg.lineLookupUrl,location.origin);url.searchParams.set('po_number',poNumber);showPoData(await api(url),findSummary(poNumber));}
+    catch(error){showError(error.message);}finally{poContinue.disabled=!candidatePo;}
+  };
+
+  const returnToPos=()=>{selectedPoCard.hidden=true;linesSection.hidden=true;infoSection.hidden=true;submitActions.hidden=true;poSection.scrollIntoView({block:'start',behavior:'smooth'});updatePoSelectionUi();};
+
+  poSearchButton?.addEventListener('click',()=>loadPos(1));
+  poSearch?.addEventListener('keydown',(event)=>{if(event.key==='Enter'){event.preventDefault();loadPos(1);}});
+  // Deliberately no input handler that calls the backend: search is commit-only.
+  poClearButton?.addEventListener('click',()=>{if(poSearch)poSearch.value='';loadPos(1);});
+  poContinue?.addEventListener('click',()=>{if(!candidatePo)return showError('Select one Available Purchase Order first.');if(activePo===candidatePo&&lineBody.children.length){showLinesWorkspace();return;}loadPoLines(candidatePo);});
+  backToPoButtons.forEach(button=>button.addEventListener('click',returnToPos));
+
+  modeButtons.forEach(button=>button.addEventListener('change',()=>{if(modeHidden)modeHidden.value=button.dataset.deliveryRequestMode;const inline=form.querySelector('[data-replacement-error]');if(inline)inline.hidden=true;}));
+  selectAll?.addEventListener('change',()=>{boxes().forEach((box)=>{box.checked=selectAll.checked;});refreshSelection();});
+  form.addEventListener('change',(event)=>{if(event.target.classList?.contains('delivery-request-line-checkbox'))refreshSelection();});
+  form.addEventListener('input',(event)=>{if(event.target.classList?.contains('delivery-required-qty')){const row=event.target.closest('[data-delivery-request-row]');if(row)validateRow(row);}});
+  let reviewed=false;
+  form.addEventListener('submit',(event)=>{
+    showError('');
+    if(!activePo||poHidden.value!==activePo){event.preventDefault();showError('Select one Available Purchase Order and load its Lines first.');return;}
+    if(!modeHidden.value){event.preventDefault();const inline=form.querySelector('[data-replacement-error]');if(inline)inline.hidden=false;showError('Replacement Allowed is required. Choose Yes or No.');modeButtons[0]?.focus();return;}
+    const chosen=rows().filter((row)=>row.querySelector('.delivery-request-line-checkbox')?.checked);
+    if(!chosen.length&&cfg.initial?.request_type!=='CELIAC'){event.preventDefault();showError('Select at least one item for delivery.');return;}
+    let firstInvalid=null;chosen.forEach((row)=>{if(!validateRow(row)&&!firstInvalid)firstInvalid=row.querySelector('.delivery-required-qty');});
+    if(firstInvalid){event.preventDefault();firstInvalid.focus();return;}
+    if(cfg.initial?.request_type==='CELIAC'){
+      const area=document.getElementById('directCeliacArea'),hospital=document.getElementById('directCeliacHospital'),meals=document.getElementById('directCeliacMeals');
+      if(!area.reportValidity()||!hospital.reportValidity()||!meals.reportValidity()){event.preventDefault();return;}
+      if(!/^[0-9]+$/.test(meals.value)||BigInt(meals.value)<=0n||BigInt(meals.value)>9223372036854775807n){event.preventDefault();showError('Number of Meals must be a positive whole number.');return;}
+      if(chosen.some(row=>row.dataset.areaId!==area.value)){event.preventDefault();showError('Select item lines belonging to the chosen Area.');return;}
+    }
+    if(cfg.initial&&!reviewed){
+      event.preventDefault();
+      document.getElementById('deliveryReviewContext').textContent=`PO ${activePo} · Replacement Allowed: ${modeHidden.value==='REPLACEMENT_ALLOWED'?'Yes':'No'}`;
+      document.getElementById('deliveryReviewItems').innerHTML='<table class="erp-table compact-table"><thead><tr><th>PO Line</th><th>Item</th><th class="quantity-head">Requested Qty</th></tr></thead><tbody>'+chosen.map(row=>`<tr><td>${esc(row.dataset.lineNumber)}</td><td>${esc(row.dataset.productName)}</td><td class="quantity-cell">${fmt(row.querySelector('.delivery-required-qty').value)}</td></tr>`).join('')+'</tbody></table>';
+      document.getElementById('deliveryReviewDetails').textContent=(cfg.initial.request_type==='CELIAC'?`Hospital: ${document.getElementById('directCeliacHospital').value} · Meals: ${document.getElementById('directCeliacMeals').value}\n`:'')+(remarks.value||'');
+      document.getElementById('deliveryRequestReview').showModal();return;
+    }
+    submitting=true;submit.disabled=true;submit.textContent='Submitting…';
+  });
+  document.getElementById('deliveryReviewBack')?.addEventListener('click',()=>document.getElementById('deliveryRequestReview').close());
+  document.getElementById('deliveryReviewConfirm')?.addEventListener('click',()=>{reviewed=true;document.getElementById('deliveryRequestReview').close();form.requestSubmit();reviewed=false;});
+  exitLinks.forEach((link)=>link.addEventListener('click',async(event)=>{if(submitting||!hasLineDraft())return;event.preventDefault();if(await window.erpConfirm({title:'Unsaved Delivery Request',message:'Leaving this page will discard the current Delivery Request draft.',confirmText:'Discard & Continue',cancelText:'Stay Here',danger:true}))location.assign(link.href);}));
+
+  // No native beforeunload warning is installed. Internal PO navigation stays on
+  // this page and only the explicit Change-PO action prompts when it would clear a draft.
+  refreshSelection();
+  const prefill=new URLSearchParams(location.search);
+  if(cfg.initial){showPoData(cfg.initial);}
+  else if(prefill.get('po_number')){loadPoLines(prefill.get('po_number')).then(()=>{const selected=boxes().find(box=>box.value===prefill.get('line_id'));if(selected){selected.checked=true;refreshSelection();selected.closest('tr')?.querySelector('.delivery-required-qty')?.focus();}});}else loadPos(1);
+})();

@@ -1,0 +1,23 @@
+/* Workspace switching only. Existing ERP pages and their business controls keep
+   their established Aurora layout and styles. */
+.workspace-switch-dialog{padding:0;width:min(440px,calc(100vw - 32px));max-height:calc(100dvh - 32px);border:1px solid var(--apex-border,#dbe4e9);border-radius:18px;background:var(--apex-surface,#fff);color:var(--apex-text,#18313e);box-shadow:0 22px 85px #071e3033;overflow:auto}
+.workspace-switch-dialog::backdrop{background:#07192679;backdrop-filter:blur(3px)}
+.workspace-switch-dialog-body{padding:24px 24px 18px}.workspace-switch-dialog-body .eyebrow{color:var(--apex-text-muted,#667d87);font-size:10px;letter-spacing:.14em;margin:0 0 8px}.workspace-switch-dialog h2{font-size:20px;line-height:1.35;margin:0 0 12px;font-weight:700}.workspace-switch-dialog p{font-size:13px;line-height:1.65;margin:0;color:var(--apex-text-secondary,#526b78)}
+.workspace-switch-dialog-actions{display:flex;justify-content:flex-end;gap:9px;padding:16px 24px;border-top:1px solid var(--apex-border,#e0e7eb);background:var(--apex-surface-soft,#f6f9fa)}
+.workspace-switch-dialog .btn{min-height:37px;white-space:normal}.workspace-switch-dialog .btn:focus-visible,.workspace-transition .btn:focus-visible{outline:3px solid #63b8b4;outline-offset:3px}
+.workspace-transition[hidden],.workspace-transition [hidden]{display:none!important}.workspace-transition{position:fixed;inset:0;z-index:12000;display:grid;place-items:center;padding:20px;background:color-mix(in srgb,var(--apex-bg,#f1f6f6) 92%,transparent);backdrop-filter:blur(9px);overscroll-behavior:contain;overflow:auto;color:var(--apex-text,#18313e)}
+.workspace-transition-card{width:min(430px,100%);padding:23px 26px 20px;border:1px solid var(--apex-border,#d7e4e5);border-radius:22px;background:var(--apex-surface,#fff);box-shadow:0 18px 70px #12372e1c;text-align:center}
+.workspace-transition-eyebrow{font-size:10px;font-weight:700;letter-spacing:.19em;color:var(--apex-text-muted,#5b7680)}
+.workspace-transition-art{width:min(350px,100%);margin:14px auto 8px;aspect-ratio:480/250;overflow:hidden;border-radius:20px;background:#eaf5f8}
+.workspace-transition-art img,.workspace-transition-art video{display:block;width:100%;height:100%;object-fit:contain}.workspace-transition-art [hidden]{display:none!important}.workspace-transition-art>div{height:100%;width:100%}
+.workspace-transition h2{font-size:21px;line-height:1.3;letter-spacing:-.025em;margin:12px 0 8px;color:var(--apex-text,#18313e)}
+.workspace-transition h2:focus{outline:none}.workspace-transition-card>p{font-size:13px;line-height:1.5;margin:0;color:var(--apex-text-secondary,#54707b)}
+.workspace-transition-progress{display:flex;align-items:center;justify-content:center;gap:8px;font-size:11px;line-height:1.55;color:var(--apex-text-muted,#657e87);min-height:38px;margin-top:9px}
+.workspace-transition-progress>span:first-child{height:7px;width:7px;flex:0 0 7px;border-radius:50%;background:#269f96;animation:workspace-status-breathe 1.4s ease-in-out infinite}
+.workspace-transition-actions{display:flex;justify-content:center;gap:9px;margin-top:13px;flex-wrap:wrap}.workspace-transition .btn{min-height:35px;padding:7px 15px;font-size:12px}
+.workspace-transition-error{margin:14px 0 2px;padding:12px 14px;border:1px solid #d9a591;border-radius:12px;background:var(--apex-surface-soft,#fff3ec);color:var(--apex-text,#70412e);font-size:13px;line-height:1.6;text-align:left}
+html[data-workspace-transition="pending"] .app-shell{visibility:hidden!important}body.workspace-transition-open{overflow:hidden!important}
+html[data-theme="dark"] .workspace-transition-art{filter:brightness(.88)}
+@keyframes workspace-status-breathe{50%{opacity:.4;scale:.8}}
+@media(prefers-reduced-motion:reduce){.workspace-transition-progress>span:first-child{animation:none}.workspace-transition{backdrop-filter:none}}
+@media(max-width:480px){.workspace-transition{padding:14px}.workspace-transition-card{padding:19px 18px 17px;border-radius:18px}.workspace-transition h2{font-size:19px}.workspace-transition-art{max-width:320px}.workspace-switch-dialog-body{padding:21px 19px 16px}.workspace-switch-dialog-actions{padding:14px 19px;flex-wrap:wrap}}

@@ -1,0 +1,50 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Edit {{ delivery_request.request_ref }} · Delivery Request · {{ app_name }}{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/delivery_request_approval.css') }}?v=0132">{% endblock %}
+{% block content %}
+{% include 'delivery_requests/_workspace_identity.html' %}
+{% include 'delivery_requests/_po_summary.html' %}
+<section class="hero-strip phase4-hero"><div><span class="phase-tag">{{ 'DELIVERY REQUEST APPROVAL' if editor_config.mode == 'approver' else 'RETURNED DELIVERY REQUEST' }}</span><div><h2>Edit Delivery Request</h2><p>{{ 'Save permitted corrections, then return to the approval review.' if editor_config.mode == 'approver' else 'Correct this request and resubmit it for original request approval.' }}</p></div></div></section>
+<section class="panel delivery-request-page delivery-approval-page" id="deliveryApprovalEditor" data-workspace-dirty="false">
+  <div class="panel-head delivery-request-page-head"><div><a class="btn btn-ghost" href="{{ editor_config.backUrl }}" data-drq-editor-exit>← Back</a></div><div><strong>Correct original request details</strong><p>The DRQ number and its history are retained.</p></div></div>
+  {% with requester_edit_url=none %}{% include 'delivery_requests/_approval_status.html' %}{% endwith %}
+  <div class="modal-error" id="deliveryEditorError" role="alert" hidden></div><div class="controlled-notice" id="deliveryEditorNotice" role="status" hidden></div>
+  <form id="deliveryApprovalEditorForm" novalidate>
+    {% if editor_config.requestType == 'PO_DELIVERY' %}
+    <section class="detail-section"><div class="detail-section-heading"><span>01</span><div><strong>Selected PO</strong><small>Choose only a PO and lines permitted for this request.</small></div></div><div class="drq-selected-po"><span>PO Number</span><strong class="mono" id="drqEditorPoNumber"></strong><button type="button" class="btn btn-ghost btn-small" id="drqChangePo">Change PO</button></div></section>
+    {% endif %}
+    <section class="detail-section drq-editor-candidates">
+      <div class="detail-section-heading"><span>{{ '02' if editor_config.requestType == 'PO_DELIVERY' else '01' }}</span><div><strong id="drqCandidateTitle">{{ 'Find Area' if editor_config.requestType == 'CELIAC' and not editor_config.boundPo else 'Find Request Items' }}</strong><small>Search the authorized records for this DRQ · 10 results per page.</small></div></div>
+      <div class="drq-candidate-toolbar"><label class="form-field"><span id="drqCandidateSearchLabel">{{ 'Area Search' if editor_config.requestType == 'CELIAC' and not editor_config.boundPo else 'Item Search' }}</span><input type="search" id="drqCandidateSearch" autocomplete="off" placeholder="{{ 'Search area' if editor_config.requestType == 'CELIAC' and not editor_config.boundPo else 'Search item code, NUPCO or name' }}"></label><button type="button" class="btn btn-secondary" id="drqCandidateSearchButton">Search</button><button type="button" class="btn btn-ghost" id="drqCandidateClear">Clear</button>{% if editor_config.requestType == 'PO_DELIVERY' %}<button type="button" class="btn btn-ghost" id="drqBackToLines" hidden>Back to PO Lines</button>{% endif %}</div>
+      <p class="cell-secondary" id="drqCandidateStatus" role="status">Search to find an authorized {{ 'area' if editor_config.requestType == 'CELIAC' and not editor_config.boundPo else 'item' }}.</p>
+      <div class="table-wrap drq-candidate-results" id="drqCandidateResults" hidden><table class="erp-table compact-table"><thead id="drqCandidateHead"></thead><tbody id="drqCandidateBody"></tbody></table></div>
+      <div class="drq-candidate-pagination" id="drqCandidatePagination" hidden><button type="button" class="btn btn-ghost btn-small" id="drqCandidatePrevious">Previous</button><span id="drqCandidatePage" role="status"></span><button type="button" class="btn btn-ghost btn-small" id="drqCandidateNext">Next</button></div>
+    </section>
+    {% if editor_config.requestType == 'CELIAC' %}
+    <section class="detail-section"><div class="detail-section-heading"><span>02</span><div><strong>Celiac Request Details</strong><small>{{ 'The selected PO and area remain attached to this request. Correct its item quantities below.' if editor_config.boundPo else 'Warehouse selects the Celiac PO and actual item quantities after this original request is approved.' }}</small></div></div>
+      <div class="drq-editor-fields">
+        <label class="form-field"><span>Area *</span><input id="drqEditorAreaName" type="text" readonly required aria-describedby="drqAreaHelp"><small id="drqAreaHelp">{{ 'Area of the selected PO lines.' if editor_config.boundPo else 'Use Area Search above to change the assigned area.' }}</small></label>
+        <label class="form-field"><span>Hospital Name *</span><input id="drqEditorHospital" type="text" maxlength="300" required></label>
+        <label class="form-field"><span>Number of Meals *</span><input id="drqEditorMeals" type="text" inputmode="numeric" pattern="[0-9]+" required><small>Meals remain separate from PO item quantities.</small></label>
+      </div>
+    </section>
+    {% endif %}
+    {% if editor_config.requestType != 'CELIAC' or editor_config.boundPo %}
+    <section class="detail-section"><div class="detail-section-heading"><span>{{ '03' if editor_config.requestType == 'PO_DELIVERY' else '02' }}</span><div><strong>Requested Items</strong><small>Update the requested quantity or add/remove permitted items.</small></div></div>
+      <div class="table-wrap drq-editor-lines-wrap"><table class="erp-table commercial-table drq-editor-lines"><thead><tr>{% if editor_config.requestType == 'PO_DELIVERY' or editor_config.boundPo %}<th>PO Line</th>{% endif %}<th>Item Code / NUPCO</th><th>Item Name</th><th class="quantity-head">Requested Qty</th><th class="action-head">Action</th></tr></thead><tbody id="drqEditorLines"></tbody></table></div>
+      <p class="cell-secondary" id="drqEditorLineCount"></p>
+    </section>
+    {% endif %}
+    <section class="detail-section">
+      <div class="drq-editor-fields">
+        <fieldset class="drq-replacement-choice"><legend>Replacement Allowed *</legend><input type="hidden" id="drqEditorReplacement"><div><label><input type="radio" name="replacement_allowed" value="yes" required autocomplete="off"> Yes</label><label><input type="radio" name="replacement_allowed" value="no" required autocomplete="off"> No</label></div><small class="drq-inline-error" data-replacement-error role="alert" hidden>Please choose Yes or No.</small></fieldset>
+        <label class="form-field drq-editor-full"><span>Request Remarks</span><textarea id="drqEditorRemarks" rows="3" maxlength="2000" placeholder="Relevant delivery information and instructions"></textarea></label>
+        <label class="form-field drq-editor-full"><span>{{ 'Reason for Edit *' if editor_config.mode == 'approver' else 'Correction Remarks' }}</span><textarea id="drqEditorReason" rows="2" maxlength="2000"{% if editor_config.mode == 'approver' %} required{% endif %} placeholder="Describe the correction for the request history"></textarea></label>
+      </div>
+    </section>
+    <div class="form-actions drq-editor-actions"><a class="btn btn-ghost" href="{{ editor_config.backUrl }}" data-drq-editor-exit>Cancel</a><button type="submit" class="btn {{ 'btn-primary' if editor_config.mode == 'approver' else 'btn-secondary' }}" id="drqEditorSave">Save Changes</button>{% if editor_config.mode == 'requester' %}<button type="button" class="btn btn-primary" id="drqEditorResubmit">Resubmit for Approval</button>{% endif %}</div>
+  </form>
+</section>
+<script type="application/json" id="deliveryApprovalEditorConfig">{{ editor_config|tojson }}</script>
+{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static', filename='js/delivery_request_approval.js') }}?v=0154" defer></script>{% endblock %}

@@ -1,0 +1,15 @@
+<section class="drq-response-approval" id="drqResponseApproval" aria-label="Warehouse response approval">
+  <div class="drq-approval-row">
+    <label class="drq-approval-choice" for="drqApprovalRequired"><input type="checkbox" id="drqApprovalRequired" disabled aria-describedby="drqApprovalReason"><strong>Approval Required</strong></label>
+    <div class="drq-approval-selected" id="drqApprovalSelected" hidden><span>Approver: Original Requester · <strong data-drq-selected-approver></strong></span><button type="button" class="btn btn-secondary btn-small" id="drqSelectApprover">Select Approver</button></div>
+  </div>
+  <p id="drqApprovalReason" role="status">Approval requirements are checked when reviewing the response.</p>
+  <button type="button" class="btn btn-ghost btn-small" id="drqRetryApproval" hidden>Check Again</button>
+</section>
+<dialog class="controlled-action-dialog drq-approver-dialog" id="drqApproverDialog" aria-labelledby="drqApproverTitle">
+  <h3 id="drqApproverTitle">Select Approver</h3>
+  <p class="drq-approver-caption">Selected</p>
+  <label class="drq-approver-option"><input type="radio" name="response_approver" id="drqOriginalRequesterOption" checked disabled><span><strong>Original Requester</strong><span data-drq-selected-approver></span></span></label>
+  <p class="drq-coverage-note">Only the original requester can approve this response.</p>
+  <div class="controlled-actions drq-approver-actions"><button type="button" class="btn btn-primary" id="drqConfirmApprover">Confirm</button><button type="button" class="btn btn-ghost" id="drqCancelApprover">Cancel</button></div>
+</dialog>

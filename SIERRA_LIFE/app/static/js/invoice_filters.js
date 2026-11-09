@@ -1,0 +1,134 @@
+/* Column filters are part of the original Invoice THEAD. Every request uses
+ * the existing authorized Flask query, ten-row pagination and Excel export.
+ * No browser-side row filtering or operational write is performed here. */
+(() => {
+  'use strict';
+  const root = document.getElementById('invoiceWorkspace');
+  const form = document.getElementById('invoiceFiltersForm');
+  if (!root || !form) return;
+  const defaults = {status: 'ACTIVE', sort: 'created', dir: 'desc', qty_op: 'eq'};
+  const error = document.getElementById('invoiceFilterError');
+  let busy = false, requestNumber = 0, controller = null;
+  const showError = message => {
+    if (error) { error.textContent = message || ''; error.hidden = !message; }
+  };
+  const fields = () => [...form.querySelectorAll('input[name],select[name]')];
+  const formatDate = value => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return '';
+    const [year,month,day] = value.split('-').map(Number);
+    return new Date(year,month-1,day,12).toLocaleDateString('en-GB', {day:'2-digit',month:'short',year:'numeric'});
+  };
+  const refreshRangeLabel = () => form.querySelectorAll('.apex-date-range').forEach(widget => {
+    const from = widget.querySelector('[data-range-bound="from"]')?.value || '';
+    const to = widget.querySelector('[data-range-bound="to"]')?.value || '';
+    const display = widget.querySelector('[data-range-display]');
+    if (display) display.textContent = from && to ? `${formatDate(from)} — ${formatDate(to)}` :
+      from ? `From ${formatDate(from)}` : to ? `Until ${formatDate(to)}` : 'Any date';
+  });
+  const updateFields = () => {
+    const params = new URL(location.href).searchParams;
+    fields().forEach(field => { field.value = params.get(field.name) || defaults[field.name] || ''; });
+    refreshRangeLabel();
+  };
+  const scopeText = () => {
+    const status = (new URL(location.href).searchParams.get('status') || 'ACTIVE').toUpperCase();
+    const label = document.getElementById('invoiceScopeLabel');
+    if (label) label.textContent = status === 'ALL' ? 'All invoice statuses' :
+      status === 'CANCELLED' ? 'Cancelled invoices' : 'Active invoices';
+  };
+  const sizeTable = () => {
+    const wrap = document.getElementById('invoiceTableScroll');
+    const pager = root.querySelector('.pagination-row');
+    if (wrap && !document.body.classList.contains('invoice-fullscreen-mode'))
+      wrap.style.maxHeight = `${Math.max(220, innerHeight - wrap.getBoundingClientRect().top - (pager?.offsetHeight || 50) - 22)}px`;
+    window.ApexTableViewport?.refresh();
+  };
+  const setBusy = value => {
+    busy = value;
+    root.setAttribute('aria-busy', String(value));
+    form.querySelectorAll('button[type="submit"]').forEach(el => { el.disabled = value; });
+    document.getElementById('invoiceListResults')?.setAttribute('aria-busy', String(value));
+  };
+  const updateExportURL = () => {
+    const link = root.querySelector('[data-excel-export-choice]');
+    if (!link) return;
+    const url = new URL(link.href, location.origin);
+    url.search = location.search; url.searchParams.delete('page');
+    link.href = url.toString();
+  };
+  async function refreshResults(url, {historyMode = 'push', syncFields = false} = {}) {
+    const ownRequest = ++requestNumber;
+    controller?.abort(); controller = new AbortController();
+    setBusy(true); showError('');
+    try {
+      const response = await fetch(url, {credentials:'same-origin', cache:'no-store',
+        headers:{'X-Invoice-Fragment':'results','X-Requested-With':'XMLHttpRequest',Accept:'text/html'},
+        signal:controller.signal});
+      if (!response.ok) throw new Error(`Invoice filters could not be applied (HTTP ${response.status}).`);
+      const result = new DOMParser().parseFromString(await response.text(), 'text/html');
+      const next = result.getElementById('invoiceListResults');
+      const current = document.getElementById('invoiceListResults');
+      if (!next || !current) throw new Error('The Invoice session or response changed. Reload the page before continuing.');
+      if (ownRequest !== requestNumber) return false;
+      const scrollLeft = document.getElementById('invoiceTableScroll')?.scrollLeft || 0;
+      const currentFilters = current.querySelector('.invoice-column-filter-row');
+      const nextFilters = next.querySelector('.invoice-column-filter-row');
+      const active = document.activeElement;
+      const restoreFocus = currentFilters?.contains(active);
+      // Keep the actual controls, their unsaved values and existing calendar
+      // bindings. This also retains the bounded PO Type options across the
+      // existing data-only fragment response without another master-data query.
+      if (currentFilters && nextFilters) nextFilters.replaceWith(currentFilters);
+      current.replaceWith(next);
+      if (historyMode === 'push') history.pushState(null, '', url);
+      else if (historyMode === 'replace') history.replaceState(null, '', url);
+      if (syncFields) updateFields();
+      const params = new URL(location.href).searchParams;
+      for (const key of ['sort','dir']) {
+        const field = form.querySelector(`input[name="${key}"]`);
+        if (field) field.value = params.get(key) || defaults[key];
+      }
+      updateExportURL(); scopeText(); showError(next.dataset.invoiceFilterError || '');
+      document.dispatchEvent(new CustomEvent('apex:invoice-results-updated'));
+      requestAnimationFrame(() => {
+        const scroll = document.getElementById('invoiceTableScroll');
+        if (scroll) scroll.scrollLeft = scrollLeft;
+        if (restoreFocus && active.isConnected) active.focus({preventScroll:true});
+        sizeTable();
+      });
+      return true;
+    } catch (exception) {
+      if (exception.name !== 'AbortError') showError(exception.message || 'Unable to refresh invoices. Your applied filters were not changed.');
+      return false;
+    } finally {
+      if (ownRequest === requestNumber) { controller = null; setBusy(false); }
+    }
+  }
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (busy || !form.reportValidity() || window.apexDateRanges?.validate(form) === false) return;
+    const url = new URL(form.action || location.pathname, location.origin);
+    for (const [key,value] of new FormData(form)) {
+      const clean = String(value).trim();
+      if (clean && clean !== (defaults[key] || '')) url.searchParams.set(key, clean);
+    }
+    if (!url.searchParams.has('invoice_qty')) url.searchParams.delete('qty_op');
+    await refreshResults(url);
+  });
+  root.addEventListener('click', async event => {
+    const link = event.target.closest('a[href]');
+    if (!link || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    if (link.id === 'invoiceFiltersClear') {
+      event.preventDefault(); if (busy) return;
+      await refreshResults(new URL(form.action || location.pathname, location.origin), {syncFields:true});
+    } else if (link.matches('[data-invoice-sort],#invoiceListResults .pagination-row a[href]')) {
+      event.preventDefault(); if (!busy) await refreshResults(new URL(link.href, location.origin));
+    }
+  });
+  window.addEventListener('popstate', async () => {
+    if (!await refreshResults(new URL(location.href), {historyMode:'none',syncFields:true})) location.reload();
+  });
+  window.addEventListener('resize', () => requestAnimationFrame(sizeTable));
+  document.addEventListener('apex:invoice-draft-restored', refreshRangeLabel);
+  scopeText(); updateExportURL(); requestAnimationFrame(sizeTable);
+})();

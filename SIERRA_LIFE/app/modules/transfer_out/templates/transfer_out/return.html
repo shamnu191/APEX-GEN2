@@ -1,0 +1,120 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Return {{ transfer.transfer_ref }} · {{ app_name }}{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0141" defer></script>
+<div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('transfer_out.list_transfers') }}">← Back to Transfer Out</a></nav>
+
+<section class="hero-strip phase4-hero transfer-out-module-header">
+  <div>
+    <span class="phase-tag">OUTBOUND STOCK · RETURN</span>
+    <div><h2>Cancel / Return Transfer</h2><p>Return full or partial stock from {{ transfer.transfer_ref }} into one or more active warehouse Locations without changing the original Transfer Out history.</p></div>
+  </div>
+  <a class="btn btn-secondary" href="{{ url_for('transfer_out.list_transfers', open_transfer=transfer.id) }}">← Transfer Details</a>
+</section>
+
+
+
+<form method="post" action="{{ url_for('transfer_out.return_transfer', transfer_id=transfer.id) }}" id="transferReturnForm"
+      class="transfer-out-workflow transfer-progressive-workflow transfer-return-workflow"
+      data-location-lookup-url="{{ url_for('transfer_out.lookup_return_locations') }}"
+      data-authorize-url="{{ url_for('transfer_out.authorize_transfer_return', transfer_id=transfer.id) }}"
+      data-request-storage-key="apex-return:{{ current_user.id }}:{{ transfer.id }}"
+      data-request-status-url="{{ url_for('transfer_out.return_request_status', transfer_id=transfer.id) }}">
+  <input type="hidden" name="idempotency_key" id="transferReturnRequestId" value="{{ initial_return_request_id }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="return_payload" id="transferReturnPayload" value="{{ initial_return_payload|e }}">
+  <script type="application/json" id="transferReturnGroups">{{ return_groups|tojson }}</script>
+
+  <nav class="transfer-progress-nav" id="transferReturnProgressNav" aria-label="Transfer Return progress">
+    <div class="transfer-progress-step active" data-return-indicator="1"><span>1</span><strong>Stock</strong></div>
+    <div class="transfer-progress-line"></div>
+    <div class="transfer-progress-step" data-return-indicator="2"><span>2</span><strong>Locations</strong></div>
+    <div class="transfer-progress-line"></div>
+    <div class="transfer-progress-step" data-return-indicator="3"><span>3</span><strong>Review</strong></div>
+    <div class="transfer-progress-line"></div>
+    <div class="transfer-progress-step" data-return-indicator="4"><span>4</span><strong>Confirm</strong></div>
+  </nav>
+
+  <section class="panel transfer-workflow-section transfer-progress-panel" id="transferReturnStep1" data-return-step="1">
+    <div class="transfer-section-heading">
+      <span class="transfer-section-number">01</span>
+      <div><p class="eyebrow">Select Return Stock</p><h2>What is coming back?</h2><p>Select only stock originally transferred under {{ transfer.transfer_ref }}. Item, Batch, MFG, EXP and Inventory lineage remain fixed.</p></div>
+    </div>
+    <div data-return-step-content="1">
+      <div class="return-root-summary">
+        <div><span>Transfer ID</span><strong class="mono">{{ transfer.transfer_ref }}</strong></div>
+        <div><span>Destination</span><strong>{{ transfer.destination_name }}</strong></div>
+        <div><span>Transfer Date</span><strong>{{ transfer.transfer_date|business_date }}</strong></div>
+        <div><span>Originally Transferred</span><strong>{{ '{:,}'.format(transfer.total_quantity) }} pcs</strong></div>
+        <div><span>Previously Returned</span><strong>{{ '{:,}'.format(transfer.returned_quantity) }} pcs</strong></div>
+        <div><span>Still Returnable</span><strong>{{ '{:,}'.format(transfer.still_out_quantity) }} pcs</strong></div>
+      </div>
+      <div class="return-stock-grid" id="transferReturnStockCards"></div>
+      <div class="allocation-message" id="transferReturnStockMessage" hidden></div>
+      <div class="transfer-step-actions"><a class="btn btn-ghost" href="{{ url_for('transfer_out.list_transfers', open_transfer=transfer.id) }}">Cancel</a><button class="btn btn-primary" type="button" id="transferReturnContinueLocations" disabled>Continue to Locations</button></div>
+    </div>
+    <div class="transfer-step-collapsed" data-return-step-summary="1" hidden>
+      <div class="transfer-step-summary-main"><span class="transfer-complete-mark">✓</span><div><strong>Return Stock</strong><small id="transferReturnStockSummary">—</small></div></div>
+      <button class="btn btn-ghost" type="button" data-edit-return-step="1">Edit</button>
+    </div>
+  </section>
+
+  <section class="panel transfer-workflow-section transfer-progress-panel" id="transferReturnStep2" data-return-step="2" hidden>
+    <div class="transfer-section-heading">
+      <span class="transfer-section-number">02</span>
+      <div><p class="eyebrow">Choose Return Locations</p><h2>Where should the returned stock be stored?</h2><p>Choose an active physical destination. Stock transferred from Holding must return within its original Warehouse; the old Holding is not recreated.</p></div>
+    </div>
+    <div data-return-step-content="2">
+      <div class="return-location-groups" id="transferReturnLocationGroups"></div>
+      <div class="allocation-message" id="transferReturnLocationMessage" hidden></div>
+      <div class="transfer-step-actions"><button class="btn btn-ghost" type="button" id="transferReturnLocationsBack">Back</button><button class="btn btn-primary" type="button" id="transferReturnContinueReview" disabled>Continue to Review</button></div>
+    </div>
+    <div class="transfer-step-collapsed" data-return-step-summary="2" hidden>
+      <div class="transfer-step-summary-main"><span class="transfer-complete-mark">✓</span><div><strong>Return Locations</strong><small id="transferReturnLocationSummary">—</small></div></div>
+      <button class="btn btn-ghost" type="button" data-edit-return-step="2">Edit</button>
+    </div>
+  </section>
+
+  <section class="panel transfer-workflow-section transfer-progress-panel" id="transferReturnStep3" data-return-step="3" hidden>
+    <div class="transfer-section-heading">
+      <span class="transfer-section-number">03</span>
+      <div><p class="eyebrow">Review Return</p><h2>Verify stock, locations and reason</h2><p>This is an auditable reversal movement. The original TRO remains unchanged.</p></div>
+    </div>
+    <div data-return-step-content="3">
+      <div class="return-review-list" id="transferReturnReview"></div>
+      <div class="return-security-grid">
+        <label class="form-field transfer-wide-field"><span>Reason for Return / Cancellation *</span><textarea name="reason" id="transferReturnReason" rows="3" maxlength="2000" required placeholder="Explain why this Transfer Out is being returned...">{{ initial_reason }}</textarea></label>
+        <label class="form-field"><span>Current Password *</span><input type="password" name="current_password" id="transferReturnPassword" autocomplete="current-password" required placeholder="Verify your current password" aria-describedby="transferReturnPasswordError" aria-invalid="false"><small class="field-error" id="transferReturnPasswordError" hidden></small></label>
+      </div>
+      <div class="allocation-message" id="transferReturnReviewMessage" hidden></div>
+      <div class="transfer-step-actions"><button class="btn btn-ghost" type="button" id="transferReturnReviewBack">Back</button><button class="btn btn-primary" type="button" id="transferReturnContinueConfirm">Continue to Confirmation</button></div>
+    </div>
+    <div class="transfer-step-collapsed" data-return-step-summary="3" hidden>
+      <div class="transfer-step-summary-main"><span class="transfer-complete-mark">✓</span><div><strong>Review Complete</strong><small id="transferReturnReviewSummary">—</small></div></div>
+      <button class="btn btn-ghost" type="button" data-edit-return-step="3">Edit</button>
+    </div>
+  </section>
+
+  <section class="panel transfer-workflow-section transfer-summary-section transfer-progress-panel" id="transferReturnStep4" data-return-step="4" hidden>
+    <div class="transfer-section-heading">
+      <span class="transfer-section-number">04</span>
+      <div><p class="eyebrow">Confirm Return</p><h2>Confirm Transfer Return</h2><p>Final confirmation re-locks the original TRO lines, rechecks returnable quantities and commits the entire TRR atomically.</p></div>
+    </div>
+    <div data-return-step-content="4">
+      <div class="transfer-summary-grid return-confirm-summary">
+        <div><span>Original Transfer</span><strong class="mono">{{ transfer.transfer_ref }}</strong></div>
+        <div><span>Return Qty</span><strong id="transferReturnConfirmQty">0 pcs</strong></div>
+        <div><span>Items</span><strong id="transferReturnConfirmItems">0</strong></div>
+        <div><span>Return Locations</span><strong id="transferReturnConfirmLocations">0</strong></div>
+        <div class="return-confirm-reason"><span>Reason</span><strong id="transferReturnConfirmReason">—</strong></div>
+      </div>
+      <p class="confirmation-copy">This will return the selected stock to usable Inventory in the chosen Locations. Received Qty and original Transfer Out history will not be changed.</p>
+      <div class="allocation-message" id="transferReturnFormMessage" hidden></div>
+      <div class="transfer-summary-actions"><button class="btn btn-ghost" type="button" id="transferReturnConfirmBack">Back</button><button class="btn btn-primary" type="button" id="submitTransferReturn">Confirm Return</button></div>
+    </div>
+  </section>
+</form>
+
+</div>
+{% endblock %}

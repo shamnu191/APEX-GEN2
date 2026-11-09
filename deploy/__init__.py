@@ -1,1 +1,1 @@
-"""DigitalOcean deployment support; no application import side effects."""
+"""One-application DigitalOcean deployment entry points."""

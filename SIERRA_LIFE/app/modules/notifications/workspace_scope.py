@@ -1,0 +1,48 @@
+"""Workspace projection of the existing central notification records.
+
+The controlled action identifies its destination; no duplicate notification or
+business entity is created. Personal Tasks/System messages remain shared where
+the canonical record has no workspace association.
+"""
+from sqlalchemy import and_, false, or_, select
+
+from SIERRA_LIFE.app.core.workspaces import HEALTHCARE, LIFE, current_workspace, workspace_entitled
+from .models import Notification
+
+LIFE_ACTIONS = frozenset({"FACTORY_ORDER"})
+
+
+def notification_destination_workspace(row):
+    # Delivery records and their IDs belong to this independent business DB.
+    if row.source_type == "DELIVERY_REQUEST" or str(row.target_action or "").startswith("DELIVERY_"):
+        return current_workspace()
+    if row.target_action in LIFE_ACTIONS:
+        return LIFE
+    if row.source_type in {"TASK", "SYSTEM"} or row.target_action == "TASK_DETAIL":
+        return None
+    return HEALTHCARE
+
+
+def notification_workspace_predicate(user, workspace=None):
+    workspace = workspace or current_workspace()
+    if not workspace_entitled(user, workspace):
+        return false()
+    factory = Notification.target_action.in_(tuple(sorted(LIFE_ACTIONS)))
+    if workspace == HEALTHCARE:
+        return ~factory
+    if workspace != LIFE:
+        return false()
+    from SIERRA_LIFE.app.modules.factory.routing import factory_lines_statement
+    from SIERRA_LIFE.app.modules.procurement.models import PurchaseOrderLine
+    eligible_orders = factory_lines_statement(user).with_only_columns(
+        PurchaseOrderLine.purchase_order_id).distinct()
+    shared = and_(~factory, or_(Notification.source_type.in_(("TASK", "SYSTEM")),
+                               Notification.target_action == "TASK_DETAIL"))
+    delivery = Notification.source_type == "DELIVERY_REQUEST" if workspace == current_workspace() else false()
+    return or_(shared, delivery, and_(factory, Notification.source_id.in_(eligible_orders)))
+
+
+def notification_open_predicate(user):
+    """Old exact-record links can open either currently authorized workspace."""
+    return or_(notification_workspace_predicate(user, HEALTHCARE),
+               notification_workspace_predicate(user, LIFE))

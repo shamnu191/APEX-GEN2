@@ -1,0 +1,230 @@
+{% extends 'layouts/base.html' %}
+{% block title %}3D Warehouse Map · {{ app_name }}{% endblock %}
+{% block page_heading %}3D Warehouse Map{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_3d.css') }}?v=20261012-smart-focus-fullview-v2">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_management_areas.css') }}?v=20261022-areas-v1">
+<script type="importmap">
+{
+  "imports": {
+    "three": {{ url_for('static', filename='vendor/three/0.185.1/build/three.module.js')|tojson }},
+    "three/addons/controls/OrbitControls.js": {{ url_for('static', filename='vendor/three/0.185.1/examples/jsm/controls/OrbitControls.js')|tojson }}
+  }
+}
+</script>
+{% endblock %}
+{% block content %}
+<!-- Existing 3D geometry/view controls are preserved; direct stock relocation reuses canonical Inventory/Location data. -->
+<section class="hero-strip warehouse-map-hero">
+  <div>
+    <span class="phase-tag">WAREHOUSE-SCOPED 3D · LIVE INVENTORY</span>
+    <div>
+      <h2>3D Warehouse Map</h2>
+      <p>Active {{ map_scope }} Location Master positions with live PostgreSQL Inventory. MW keeps its current traced geometry; each future 3D-enabled warehouse is isolated by Warehouse ID.</p>
+    </div>
+  </div>
+  <div class="warehouse-map-hero-actions">
+    {% if selected_warehouse.is_3d_enabled and selected_warehouse.is_rack_based and warehouse_map_permissions.edit %}<a class="btn btn-ghost" href="{{ designer_url }}">Layout Designer</a><a class="btn btn-ghost" href="{{ map_setup_url }}">Map Setup</a>{% endif %}
+    <div class="warehouse-map-status" aria-label="Map status"><span class="warehouse-map-status-dot is-live"></span>Live Inventory</div>
+  </div>
+</section>
+
+<section class="card warehouse-map-warehouse-selector" style="margin-bottom:1rem;padding:1rem 1.2rem;">
+  <form method="get" action="{{ url_for('warehouse_map.warehouse_map') }}" style="display:flex;gap:.75rem;align-items:end;flex-wrap:wrap;">
+    <label style="min-width:280px;">
+      <span class="field-label">WAREHOUSE</span>
+      <select class="form-select" name="warehouse_id" onchange="this.form.submit()">
+        {% for warehouse in warehouses %}
+          <option value="{{ warehouse.id }}" {% if warehouse.id == selected_warehouse.id %}selected{% endif %}>{{ warehouse.warehouse_code }} — {{ warehouse.warehouse_name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </form>
+</section>
+
+{% if selected_warehouse.is_3d_enabled and selected_warehouse.is_rack_based %}
+<section class="warehouse-map-panel"
+         id="warehouseMapApp"
+         data-layout-url="{{ layout_url }}"
+         data-areas-url="{{ areas_url }}"
+         data-areas-summary-url="{{ areas_summary_url }}"
+         data-search-url="{{ search_url }}"
+         data-stock-url-template="{{ stock_url_template }}"
+         data-relocate-url="{{ relocate_url }}"
+         data-relocation-destinations-url="{{ relocation_destinations_url }}"
+         data-relocation-location-lookup-url="{{ relocation_location_lookup_url }}"
+         data-can-relocate="{{ '1' if can_relocate else '0' }}"
+         data-map-scope="{{ map_scope }}">
+  <header class="warehouse-map-toolbar">
+    <div class="warehouse-map-toolbar-copy">
+      <p class="eyebrow">Camera views</p>
+      <strong>Navigate {{ map_scope }} warehouse</strong>
+      <span>Left-drag to pan · wheel to zoom · right-drag to rotate</span>
+    </div>
+    <form class="warehouse-fullview-warehouse-control" method="get" action="{{ url_for('warehouse_map.warehouse_map') }}">
+      <label>
+        <span>Warehouse</span>
+        <select class="form-select" name="warehouse_id" onchange="this.form.submit()" aria-label="Warehouse">
+          {% for warehouse in warehouses %}
+            <option value="{{ warehouse.id }}" {% if warehouse.id == selected_warehouse.id %}selected{% endif %}>{{ warehouse.warehouse_code }} — {{ warehouse.warehouse_name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </form>
+    <div class="warehouse-map-view-buttons" role="group" aria-label="Warehouse camera views">
+      <button class="warehouse-view-btn is-active" type="button" data-camera-view="overview">Overview</button>
+      <button class="warehouse-view-btn" type="button" data-camera-view="entrance">Entrance</button>
+      <button class="warehouse-view-btn" type="button" data-camera-view="back">Back</button>
+      <button class="warehouse-view-btn" type="button" data-camera-view="left">Left</button>
+      <button class="warehouse-view-btn" type="button" data-camera-view="right">Right</button>
+      <button class="warehouse-view-btn" type="button" data-camera-view="top">Top</button>
+      <button class="warehouse-view-btn warehouse-reset-btn" type="button" data-camera-reset>Reset</button>
+      <button class="warehouse-view-btn warehouse-full-view-btn" type="button" data-warehouse-full-view aria-pressed="false" title="Open focused 3D Full View"><span class="warehouse-full-view-icon" aria-hidden="true">{{ nav_icon('expand') }}</span><span data-full-view-label>Full View</span></button>
+      <button class="warehouse-view-btn warehouse-visual-toggle is-active" type="button" data-warehouse-lights-toggle aria-pressed="true" title="Toggle warehouse lighting">
+        <span class="warehouse-toggle-indicator warehouse-toggle-indicator-light" aria-hidden="true"></span><span data-toggle-label>Lights ON</span>
+      </button>
+      <button class="warehouse-view-btn warehouse-visual-toggle is-active" type="button" data-warehouse-people-toggle aria-pressed="true" title="Toggle decorative warehouse workers">
+        <span class="warehouse-toggle-indicator warehouse-toggle-indicator-person" aria-hidden="true"></span><span data-toggle-label>People ON</span>
+      </button>
+      <a data-excel-download class="warehouse-view-btn warehouse-fullview-hide" href="{{ location_report_url }}" title="Download current Location Master and Inventory occupancy as Excel">Download Location Report</a>
+      <button class="warehouse-view-btn warehouse-fullview-hide" type="button" data-map-refresh>Refresh Map</button>
+    </div>
+  </header>
+
+  {% include "warehouse_map/_management_areas.html" %}
+  <div class="warehouse-map-search" role="search">
+    <div class="warehouse-map-search-input-wrap">
+      <label for="warehouseStockSearch">Find current stock</label>
+      <input id="warehouseStockSearch" type="search" maxlength="120" autocomplete="off" placeholder="Search Item Code, NUPCO, Item Name or Batch...">
+    </div>
+    <button class="btn btn-primary" type="button" id="warehouseSearchButton">Search</button>
+    <button class="btn btn-ghost" type="button" id="warehouseSearchClear">Clear</button>
+    <div class="warehouse-search-state" id="warehouseSearchState" hidden>
+      <div>
+        <strong id="warehouseSearchCount"></strong>
+        <span id="warehouseSearchPosition"></span>
+      </div>
+      <div class="warehouse-search-nav">
+        <button class="warehouse-view-btn" type="button" id="warehouseSearchPrev">Previous</button>
+        <button class="warehouse-view-btn" type="button" id="warehouseSearchNext">Next</button>
+      </div>
+    </div>
+  </div>
+  <div class="warehouse-search-message" id="warehouseSearchMessage" hidden></div>
+
+  <div class="warehouse-map-body">
+    <div class="warehouse-map-stage" id="warehouse3dStage" aria-label="Interactive 3D warehouse model">
+      <div class="warehouse-map-loading" id="warehouseMapLoading">
+        <span class="warehouse-map-spinner" aria-hidden="true"></span>
+        <strong>Loading active warehouse locations…</strong>
+        <small>Only lightweight active Location Master and stock-state data loads initially.</small>
+      </div>
+      <div class="warehouse-map-fallback" id="warehouseMapFallback" hidden>
+        <strong>3D Warehouse Map could not be loaded.</strong>
+        <span id="warehouseMapFallbackText">WebGL or the 3D library is unavailable. The rest of the ERP is unaffected.</span>
+      </div>
+      <div class="warehouse-hover-chip" id="warehouseHoverChip" hidden></div>
+      {% if can_relocate %}
+      <div class="warehouse-relocation-mode" id="warehouseRelocationMode" hidden>
+        <div class="warehouse-relocation-mode-copy"><span>RELOCATION MODE</span><strong id="warehouseRelocationModeText">Select the destination shelf.</strong><small id="warehouseRelocationSelectedDestination" hidden></small></div>
+        <div class="warehouse-relocation-location-search">
+          <input id="warehouseRelocationLocationInput" type="search" maxlength="120" autocomplete="off" placeholder="Search Location Code">
+          <button class="warehouse-view-btn" type="button" id="warehouseRelocationLocationFind">Find</button>
+          <button class="warehouse-view-btn warehouse-relocation-continue" type="button" id="warehouseRelocationContinue" hidden>Confirm Destination</button>
+          <div class="warehouse-relocation-location-results" id="warehouseRelocationLocationResults" hidden></div>
+        </div>
+        <span class="warehouse-relocation-or">OR click a destination shelf</span>
+        <button class="warehouse-view-btn" type="button" id="warehouseCancelRelocation">Cancel Relocation</button>
+      </div>
+      {% endif %}
+      <div class="warehouse-orientation warehouse-orientation-front">ENTRANCE</div>
+      <div class="warehouse-orientation warehouse-orientation-back">BACK</div>
+    </div>
+
+    <aside class="warehouse-map-inspector" aria-live="polite">
+      <div class="warehouse-inspector-head">
+        <p class="eyebrow">Selected location</p>
+        <span class="warehouse-phase-pill is-empty" id="warehouseSelectedStatus">No selection</span>
+      </div>
+      <div class="warehouse-location-code" id="warehouseSelectedCode">—</div>
+      <div class="warehouse-selected-mapping" id="warehouseSelectedMapping">
+        <div><span>ERP Location</span><strong id="warehouseSelectedLocation">—</strong></div>
+        <div><span>Location Ref</span><strong id="warehouseSelectedRef">—</strong></div>
+        <div><span>Current Stock</span><strong id="warehouseSelectedQty">—</strong></div>
+      </div>
+
+      <div class="warehouse-stock-panel" id="warehouseStockPanel" hidden>
+        {% if can_relocate %}
+        <div class="warehouse-relocate-action" id="warehouseRelocateAction" hidden>
+          <div><span>Selected stock</span><strong id="warehouseRelocateSelectedText">—</strong><small id="warehouseRelocateEligibility"></small></div>
+          <button class="btn btn-primary btn-small" type="button" id="warehouseRelocateButton">Relocate</button>
+        </div>
+        {% endif %}
+        <div class="warehouse-stock-head"><strong>Live Inventory</strong><span id="warehouseStockSummary"></span></div>
+        <div class="warehouse-stock-table-wrap">
+          <table data-layout-key="warehouse_map.map.warehousestocksummary" class="warehouse-stock-table">
+            <thead><tr><th data-layout-column="item">ITEM</th><th data-layout-column="batch">BATCH</th><th data-layout-column="qty">QTY</th><th data-layout-column="mfg">MFG</th><th data-layout-column="exp">EXP</th></tr></thead>
+            <tbody id="warehouseStockRows"></tbody>
+          </table>
+        </div>
+        <div class="warehouse-stock-empty" id="warehouseStockEmpty" hidden>No current stock at this exact Location.</div>
+        <div class="warehouse-stock-pagination" id="warehouseStockPagination" hidden>
+          <button class="warehouse-view-btn" type="button" id="warehouseStockPrev">Previous</button>
+          <span id="warehouseStockPage"></span>
+          <button class="warehouse-view-btn" type="button" id="warehouseStockNext">Next</button>
+        </div>
+      </div>
+
+      <div class="warehouse-map-legend warehouse-status-legend">
+        <strong>Map states</strong>
+        <span><i class="warehouse-legend-carton"></i>Stock exists</span>
+        <span><i class="warehouse-legend-swatch is-empty"></i>Empty</span>
+        <span><i class="warehouse-legend-swatch is-selected"></i>Selected</span>
+      </div>
+      <div class="warehouse-phase-note">
+        <strong>{{ map_scope }} warehouse layout viewer</strong>
+        <span>{% if map_scope == "MW" %}The MW physical row/room/gate geometry follows the existing warehouse layout reference.{% else %}This warehouse uses its own scoped 3D layout and active rack structure.{% endif %} Active Location Master controls which Rack + Level positions exist; Inventory remains authoritative. Edit-authorized users can relocate free stock between active shelves without changing total On Hand.</span>
+      </div>
+    </aside>
+  </div>
+</section>
+{% if can_relocate %}
+<div class="erp-modal" id="warehouseRelocationModal" aria-hidden="true" role="dialog" aria-modal="true">
+  <div class="erp-modal-backdrop" data-relocation-modal-close></div>
+  <div class="erp-modal-card warehouse-relocation-modal-card">
+    <header class="erp-modal-header">
+      <div><p class="eyebrow">3D WAREHOUSE · LOCATION MOVE</p><h2>Relocate Stock</h2></div>
+      <button class="modal-close-button" type="button" data-relocation-modal-close>×</button>
+    </header>
+    <div class="erp-modal-body">
+      <div class="modal-error" id="warehouseRelocationError" hidden></div>
+      <div class="warehouse-relocation-summary">
+        <div><span>Item</span><strong id="warehouseRelocationItem">—</strong></div>
+        <div><span>Batch</span><strong id="warehouseRelocationBatch">—</strong></div>
+        <div><span>Current Physical Qty</span><strong id="warehouseRelocationPhysicalQty">—</strong></div>
+        <label class="detail-field"><span>Relocation Qty *</span><input id="warehouseRelocationQty" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" autocomplete="off" class="quantity-manual" data-no-wheel="1" aria-describedby="warehouseRelocationRemainingHelp" required></label>
+        <div id="warehouseRelocationRemainingHelp"><span>Remaining at Source</span><strong id="warehouseRelocationRemainingQty" aria-live="polite">—</strong></div>
+        <div><span>From</span><strong id="warehouseRelocationFrom">—</strong></div>
+        <div><span>To</span><strong id="warehouseRelocationTo">—</strong></div>
+      </div>
+      <p class="warehouse-relocation-note">Enter the partial or full quantity to move. Existing reservations follow the canonical stock split; Item, Batch, dates, PO lineage and total On Hand stay unchanged.</p>
+      <label class="detail-field detail-wide"><span>Relocation Reason *</span><textarea id="warehouseRelocationReason" rows="3" maxlength="1000" placeholder="Warehouse optimization, shelf maintenance, space consolidation..."></textarea></label>
+    </div>
+    <footer class="erp-modal-footer"><div></div><div class="modal-footer-actions"><button class="btn btn-ghost" type="button" data-relocation-modal-close>Cancel</button><button class="btn btn-primary" type="button" id="warehouseConfirmRelocation">Confirm Relocation</button></div></footer>
+  </div>
+</div>
+{% endif %}
+{% else %}
+<section class="card" style="padding:2.25rem;text-align:center;">
+  <h3 style="margin-top:0;">3D layout is not configured for this warehouse.</h3>
+  <p><strong>Warehouse:</strong> {{ selected_warehouse.warehouse_code }} — {{ selected_warehouse.warehouse_name }}</p>
+  <p class="muted">Inventory and allocations remain available through the normal ERP pages. No fake racks are rendered.</p>
+</section>
+{% endif %}
+{% endblock %}
+{% block extra_scripts %}
+{% if selected_warehouse.is_3d_enabled and selected_warehouse.is_rack_based %}
+<script src="{{ url_for('static', filename='js/warehouse_management_areas.js') }}?v=0097-20261023-existing-aisles-v1"></script>
+<script type="module" src="{{ url_for('static', filename='js/warehouse_3d.js') }}?v=0141-viewer-loading"></script>
+{% endif %}
+{% endblock %}

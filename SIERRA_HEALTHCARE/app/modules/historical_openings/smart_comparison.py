@@ -1,0 +1,677 @@
+"""Saved, normalized Sales PO comparisons on the existing import protocol.
+
+This module writes preview metadata only. Canonical Sales Orders are changed
+exclusively by smart_commit after an explicit, fresh confirmation.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import date, datetime
+from decimal import Decimal
+
+from openpyxl import load_workbook
+from sqlalchemy import select, func, text, insert, delete, tuple_
+
+from SIERRA_HEALTHCARE.app.extensions import db
+from SIERRA_HEALTHCARE.app.core.models import User
+from SIERRA_HEALTHCARE.app.core.security import module_permissions
+from SIERRA_HEALTHCARE.app.core.timezone import utcnow
+from SIERRA_HEALTHCARE.app.core.upload_contracts import MAX_XLSX_COLUMNS
+from SIERRA_HEALTHCARE.app.modules.operations import importing as legacy
+from SIERRA_HEALTHCARE.app.modules.operations.columns import OPERATIONS_COLUMNS, line_value
+from SIERRA_HEALTHCARE.app.modules.operations.entry_rules import validate_entry, line_type, money
+from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrder, OperationsOrderLine
+from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import scope_for_user
+from SIERRA_HEALTHCARE.app.modules.operations.upload_sales import resolve_sales_rows
+from SIERRA_HEALTHCARE.app.modules.po_types.models import POType
+from .models import (OpeningImportBatch as Batch, OpeningImportRow as Stage,
+                     SalesPOImportChange as Change)
+from .rules import OpeningValidationError, MAX_IMPORT_ROWS, quantity
+from .importing import (_existing_context, _clean_json, _fingerprint, _error,
+                        LINE_FIELDS, RELATION_FIELDS, chunks_iter)
+
+CLEAR_MARKER = '[CLEAR]'
+TEXT_FIELDS = frozenset({'area', 'hospital', 'delivery_location', 'moh_code', 'hospital_code',
+                        'hospital_internal_po', 'tender', 'remarks'})
+CLEAR_FIELDS = TEXT_FIELDS | {'schedule_date', 'po_type', 'supervisor', 'med_rep'}
+EDITABLE_FIELDS = TEXT_FIELDS | {'quantity', 'price_wo_vat', 'vat_rate', 'schedule_date',
+    'po_type_id', 'supervisor_user_id', 'salesman_user_id', 'supervisor', 'med_rep',
+    'adjustment_value', 'adjustment_description'}
+LABELS = {c.key: c.label for c in OPERATIONS_COLUMNS}
+LABELS.update(quantity='Quantity', price_wo_vat='Unit Price', po_type_id='PO Type',
+              supervisor_user_id='Supervisor', salesman_user_id='Sales Representative',
+              adjustment_value='Penalty Value', adjustment_description='Penalty Description',
+              entry_value='VALUE', vat_amount='VAT AMOUNT')
+REFERENCE_FIELDS = frozenset({'po_type_id', 'supervisor_user_id', 'salesman_user_id'})
+DECIMAL_FIELDS = frozenset({'price_wo_vat', 'price_w_vat', 'adjustment_value', 'entry_value', 'vat_amount'})
+INTEGER_FIELDS = frozenset({'quantity', 'vat_rate', 'invoiced_qty', 'booked', 'on_hold', 'delivered', 'remaining'})
+READ_ONLY_FIELDS = frozenset(legacy.DERIVED_INPUT_KEYS) | {'remaining', 'stock_availability_qty', 'line_type', 'update_date'}
+DERIVED_FIELDS = frozenset({'remaining', 'price_w_vat', 'vat_amount', 'stock_availability_qty', 'product_description', *legacy.TOTAL_KEYS})
+
+
+class StaleComparison(OpeningValidationError):
+    """The saved comparison is no longer an approvable description of the DB."""
+
+
+class PatchConflict(OpeningValidationError):
+    """Submitted patch columns cannot describe one consistent canonical edit."""
+
+
+def require_import_actor(actor):
+    if (scope_for_user(actor).restricted or not module_permissions(actor, 'operations_order_tracking').edit
+            or not getattr(actor, 'is_active', False) or getattr(actor, 'access_status', 'ACTIVE') != 'ACTIVE'):
+        raise OpeningValidationError('Authorized Staff/Admin Sales Orders Edit access is required for this import.')
+
+
+def display_value(value):
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        return format(value, 'f')
+    return str(value)
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, default=display_value, sort_keys=True,
+                                    separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()
+
+
+def parse_smart_cells(cells, mapping, excel_row, *, id_column=None, patch_version=1):
+    """Parse literals without interpreting blank optional cells as edits."""
+    source = {'excel_row': excel_row, 'provided_fields': [], 'clear_fields': [],
+              '_input_fields': sorted(mapping)}
+    if patch_version >= 2:
+        source.update(patch_version=patch_version, uploaded_fields=sorted(mapping))
+    errors = []
+    for key, index in mapping.items():
+        cell = cells[index] if index < len(cells) else None
+        raw = cell.value if cell is not None else None
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            source[key] = None
+            continue
+        source['provided_fields'].append(key)
+        label = LABELS.get(key, key.replace('_', ' ').title())
+        try:
+            if getattr(cell, 'data_type', '') == 'f':
+                raise OpeningValidationError(f'{label} must be a literal value, not an Excel formula.')
+            if isinstance(raw, str) and raw.strip() == CLEAR_MARKER:
+                if key not in CLEAR_FIELDS:
+                    raise OpeningValidationError(f'{label} cannot be cleared by Excel. Use its authorized business workflow.')
+                source['clear_fields'].append(key)
+                value = None
+            elif key == 'nupco_code':
+                value = legacy.nupco_identifier(cell)
+            elif key in legacy.CODE_KEYS:
+                value = legacy._text_with_limit(cell, label, legacy.TEXT_LENGTHS.get(key), identifier=True)
+            elif key in INTEGER_FIELDS and key != 'vat_rate':
+                value = quantity(raw, label, optional=True, signed=key == 'remaining')
+            elif key in DECIMAL_FIELDS or key in legacy.TOTAL_KEYS:
+                value = money(raw, label, signed=True)
+            elif key == 'vat_rate':
+                value = legacy._vat_from_cell(cell)
+            elif key in {'schedule_date', 'update_date'}:
+                value = legacy._date_from_cell(cell, label)
+            elif key == 'line_type':
+                value = line_type(raw)
+            else:
+                value = legacy._text_with_limit(cell, label, legacy.TEXT_LENGTHS.get(key, 4000))
+            source[key] = value
+        except (ValueError, TypeError) as exc:
+            source[key] = None
+            errors.append(_error(excel_row, label, raw, str(exc)))
+    required = ('po_number', 'line_number') if patch_version >= 2 else ('po_number', 'line_number', 'quantity')
+    for key in required:
+        if source.get(key) is None:
+            errors.append(_error(excel_row, LABELS[key], '', f'{LABELS[key]} is required.'))
+    if patch_version >= 2 and not source.get('nupco_code') and source.get('line_type') != 'PENALTY':
+        errors.append(_error(excel_row, 'NUPCO Code', '', 'NUPCO Code is required to verify the canonical Item for this PO/Line.'))
+    # Optional exported ID is evidence against an accidental rename, never a
+    # substitute matching key or a client-selected UPDATE target.
+    if id_column is not None and id_column < len(cells):
+        cell = cells[id_column]
+        if cell.value not in (None, ''):
+            try:
+                raw = legacy._identifier_from_cell(cell, 'Existing ID')
+                if not raw or not raw.isdigit() or not 0 < int(raw) <= 9223372036854775807:
+                    raise OpeningValidationError('Existing ID must be a positive canonical BIGINT.')
+                source['source_record_id'] = raw
+            except ValueError as exc:
+                errors.append(_error(excel_row, 'Existing ID', cell.value, str(exc)))
+    source['provided_fields'].sort()
+    source['clear_fields'].sort()
+    return source, errors
+
+
+def iter_smart_workbook(data, *, metadata=None):
+    from .xlsx_stream import checked_source
+    wb = load_workbook(checked_source(data), read_only=True, data_only=False, keep_links=False)
+    try:
+        ws = wb.active
+        if (ws.max_column or 0) > MAX_XLSX_COLUMNS or (ws.max_row or 0) > MAX_IMPORT_ROWS + 12:
+            raise OpeningValidationError('Sales Orders upload supports at most 100,000 rows and 64 columns.')
+        from .smart_columns import patch_header_mapping, PATCH_VERSION
+        header_row, mapping, detected, raw_headers = patch_header_mapping(ws)
+        if metadata is not None:
+            metadata.update(detected)
+        id_column = mapping.pop('id', None)
+        count = 0
+        for n, cells in enumerate(ws.iter_rows(min_row=header_row + 1, max_col=MAX_XLSX_COLUMNS), header_row + 1):
+            if all(cell.value is None or isinstance(cell.value, str) and not cell.value.strip() for cell in cells):
+                continue
+            if header_row > 1 and 'po_number' in mapping and 'line_number' in mapping and str(cells[mapping['po_number']].value or '').strip().upper() == 'TOTAL' and cells[mapping['line_number']].value in (None, ''):
+                continue
+            count += 1
+            if count > MAX_IMPORT_ROWS:
+                raise OpeningValidationError('Sales Orders upload supports at most 100,000 data rows.')
+            source, errors = parse_smart_cells(cells, mapping, n, id_column=id_column, patch_version=PATCH_VERSION)
+            if count == 1 and detected['header_errors']:
+                # Retain a downloadable invalid snapshot instead of discarding
+                # the unknown-heading evidence. One affected row fences the
+                # entire atomic import; the UI also shows the file-level errors.
+                source['header_errors'] = detected['header_errors']
+                errors = detected['header_errors'] + errors
+            unnamed = []
+            for index, cell in enumerate(cells):
+                if (index >= len(raw_headers) or not raw_headers[index]) and cell.value not in (None, ''):
+                    unnamed.append({'column': index + 1, 'value': display_value(cell.value)})
+                    errors.append(_error(n, f'Column {index + 1}', cell.value,
+                        'This populated column has no heading. Use an exact official heading or remove the column.'))
+            if unnamed:
+                source['unnamed_columns'] = unnamed
+            yield source, errors
+        if not count:
+            raise OpeningValidationError('No Sales Orders data rows were found.')
+    finally:
+        wb.close()
+
+
+def _record_hash(line, po_number, snap, opening, parent_id=None):
+    if line is None:
+        return digest({'exists': False, 'operations_order_id': parent_id, 'po_number': po_number})
+    values = {c.name: getattr(line, c.name) for c in OperationsOrderLine.__table__.columns}
+    values['po_number'] = po_number
+    values['commitments'] = [snap.invoiced_qty, snap.booked_qty, snap.on_hold_qty] if snap else None
+    values['opening'] = [opening.opening.id, opening.opening.version,
+                         opening.opening.original_po_qty, opening.opening.imported_remaining_qty] if opening else None
+    return digest(values)
+
+
+def _new_amounts(row):
+    amounts = validate_entry(kind=row.get('line_type'), qty=row.get('quantity'),
+        remaining=row.get('remaining'), unit_price=row.get('price_wo_vat'), vat_rate=row.get('vat_rate'),
+        value=row.get('entry_value'), vat_amount=row.get('vat_amount'), description=row.get('adjustment_description'))
+    row.update(line_type=amounts.line_type, quantity=amounts.quantity,
+        imported_remaining_qty=amounts.remaining_snapshot, historical_invoiced_qty=amounts.historical_invoiced,
+        vat_rate=amounts.vat_rate, price_wo_vat=amounts.unit_price, price_w_vat=amounts.unit_price_with_vat,
+        adjustment_value=amounts.adjustment_value, adjustment_description=amounts.adjustment_description,
+        entry_value=amounts.value, vat_amount=amounts.vat_amount, entry_indicator=amounts.indicator)
+    return amounts
+
+
+def _value_type(field):
+    if field in REFERENCE_FIELDS:
+        return 'reference'
+    if field in DECIMAL_FIELDS or field in legacy.TOTAL_KEYS:
+        return 'decimal'
+    if field in INTEGER_FIELDS:
+        return 'integer'
+    if field == 'schedule_date':
+        return 'date'
+    return 'text'
+
+
+def _change(field, old, new, *, old_label=None, new_label=None):
+    kind = 'NEW_REMARKS' if field == 'remarks' and not old and new else 'REMARKS_CHANGED' if field == 'remarks' else 'UPDATE_REQUIRED'
+    if new is None:
+        kind = 'CLEARED'
+    return dict(field_name=field, column_label=LABELS.get(field, field), value_type=_value_type(field),
+                change_type=kind, old_value=display_value(old if old_label is None else old_label),
+                new_value=display_value(new if new_label is None else new_label))
+
+
+def _apply_remaining_target(source, proposed, line, snap):
+    """Change the authorized ordered quantity, never the historical opening."""
+    if source.get('patch_version', 1) < 2 or source.get('remaining') is None:
+        return
+    target = source['remaining']
+    commitments = snap.invoiced_qty + snap.booked_qty + snap.on_hold_qty
+    if 'quantity' in source.get('provided_fields', []):
+        qty = proposed.get('quantity')
+        if qty is not None and qty - commitments != target:
+            raise PatchConflict(
+                f'QTY and REMAINING QTY conflict: QTY {qty} minus effective invoiced '
+                f'{snap.invoiced_qty}, active booked {snap.booked_qty} and active hold '
+                f'{snap.on_hold_qty} gives {qty - commitments}, not the requested {target}. '
+                'Correct the supplied values; neither column takes priority.')
+    elif target != snap.remaining_qty:
+        try:
+            proposed['quantity'] = quantity(target + commitments, 'Derived QTY')
+        except ValueError as exc:
+            raise PatchConflict(f'REMAINING QTY cannot be achieved through a safe QTY adjustment: {exc}') from None
+    if target != snap.remaining_qty and target < 0:
+        raise PatchConflict('A different negative REMAINING QTY target would put ordered quantity below current commitments. Existing historical balances are preserved; no invoice, booking, hold or opening is rewritten.')
+
+
+def _patch_physical_fields(source, line):
+    provided = set(source.get('provided_fields', []))
+    allowed = provided & EDITABLE_FIELDS
+    for entered, actual in (('po_type', 'po_type_id'), ('supervisor', 'supervisor_user_id'),
+                            ('med_rep', 'salesman_user_id')):
+        if entered in provided:
+            allowed.add(actual)
+    if 'remaining' in provided and source.get('remaining') is not None:
+        allowed.add('quantity')
+    if line.line_type == 'PENALTY' and 'entry_value' in provided:
+        allowed.add('adjustment_value')
+    allowed -= {'supervisor', 'med_rep'}
+    # Historical imports can retain a name without a canonical assignment.
+    # An explicit clear may remove that label; omitted/same-ID labels still
+    # remain immutable. Do not invent an account solely to clear legacy text.
+    for display, relation in (('supervisor', 'supervisor_user_id'), ('med_rep', 'salesman_user_id')):
+        if display in source.get('clear_fields', []) and getattr(line, relation) is None:
+            allowed.add(display)
+    return allowed
+
+
+def _patch_effects(source, proposed, line, snap):
+    """Report actual calculated consequences without making them SQL inputs."""
+    old_qty, new_qty = line.quantity, proposed.get('quantity')
+    old_price, new_price = line.price_w_vat, proposed.get('price_w_vat')
+    commitments = snap.invoiced_qty + snap.booked_qty + snap.on_hold_qty
+    old_values = {'remaining': snap.remaining_qty, 'price_w_vat': old_price}
+    new_values = {'remaining': int(new_qty or 0) - commitments, 'price_w_vat': new_price}
+    for field, old_count, new_count in (
+        ('total_price', old_qty, new_qty),
+        ('total_price_on_hold', snap.on_hold_qty, snap.on_hold_qty),
+        ('total_price_booked', snap.booked_qty, snap.booked_qty),
+        ('total_price_delivered', int(line.delivered or 0), int(line.delivered or 0)),
+        ('total_price_remaining', snap.remaining_qty, new_values['remaining']),
+    ):
+        old_values[field] = OperationsOrderLine._total(old_price, old_count)
+        new_values[field] = OperationsOrderLine._total(new_price, new_count)
+    if line.line_type == 'PENALTY':
+        old_values['total_price'] = line.total_price
+        new_values['total_price'] = Decimal(proposed.get('adjustment_value') or 0).quantize(Decimal('0.001'))
+        old_values['vat_amount'] = new_values['vat_amount'] = Decimal('0.000')
+        if line.item_id is None and line.adjustment_description != proposed.get('adjustment_description'):
+            old_values['product_description'] = line.product_description
+            new_values['product_description'] = proposed.get('adjustment_description')
+    else:
+        def tax(price, net, qty):
+            if price is None or net is None:
+                return Decimal('0.000') if qty == 0 else None
+            return ((price - net) * int(qty or 0)).quantize(Decimal('0.001'))
+        old_values['vat_amount'] = tax(old_price, line.price_wo_vat, old_qty)
+        new_values['vat_amount'] = tax(new_price, proposed.get('price_wo_vat'), new_qty)
+    if old_qty != new_qty:
+        from SIERRA_HEALTHCARE.app.modules.inventory.availability import stock_coverage
+        available = getattr(line, 'stock_availability_qty', None)
+        old_values['stock_availability_qty'] = stock_coverage(available, old_qty).label
+        new_values['stock_availability_qty'] = stock_coverage(available, new_qty).label
+    effects = []
+    for field in sorted(old_values):
+        old, new = old_values[field], new_values[field]
+        if old == new:
+            continue
+        change = _change(field, old, new)
+        change['change_type'] = 'DERIVED_EFFECT'
+        if field == 'remaining' and source.get('remaining') is not None:
+            change.update(column_label='Requested REMAINING QTY', change_type='REQUESTED_TARGET')
+        elif field == 'remaining':
+            change['column_label'] = 'REMAINING QTY (calculated)'
+        effects.append(change)
+    return effects
+
+
+def _compare_read_only(source, proposed, line, snap, opening, errors):
+    n = source['excel_row']
+    expected = {
+        'invoiced_qty': snap.invoiced_qty, 'booked': snap.booked_qty, 'on_hold': snap.on_hold_qty,
+        'delivered': int(line.delivered or 0), 'remaining': snap.remaining_qty,
+        'item_code': proposed.get('item_code'), 'product_description': proposed.get('product_description'),
+        'item_type': proposed.get('item_type'), 'price_w_vat': proposed.get('price_w_vat'),
+        'line_type': line.line_type or 'NORMAL', 'update_date': line_value(line, 'update_date'),
+    }
+    if 'stock_availability_qty' in source.get('provided_fields', []):
+        expected['stock_availability_qty'] = line_value(line, 'stock_availability_qty')
+    price = proposed.get('price_w_vat')
+    old_price = line.price_w_vat
+    quantities = {'total_price': proposed.get('quantity'), 'total_price_on_hold': snap.on_hold_qty,
+                  'total_price_booked': snap.booked_qty, 'total_price_delivered': int(line.delivered or 0),
+                  'total_price_remaining': int(proposed.get('quantity') or 0) - snap.invoiced_qty - snap.booked_qty - snap.on_hold_qty}
+    for field, qty in quantities.items():
+        expected[field] = (price * qty).quantize(Decimal('0.001')) if price is not None and qty is not None else None
+    if line.line_type == 'PENALTY':
+        expected['total_price'] = proposed.get('adjustment_value')
+    for field, wanted in expected.items():
+        if field == 'remaining' and source.get('patch_version', 1) >= 2:
+            continue  # v2 validates the intentional target through canonical QTY
+        actual = source.get(field)
+        if actual is None:
+            continue
+        acceptable = [wanted]
+        # An exported derived value left unchanged is not an attempted edit.
+        # A matching newly calculated value is also accepted as a check only.
+        if field == 'price_w_vat':
+            acceptable.append(old_price)
+        elif field == 'total_price':
+            acceptable.append(line.total_price)
+        elif field in quantities and old_price is not None:
+            old_qty = snap.remaining_qty if field == 'total_price_remaining' else quantities[field]
+            acceptable.append((old_price * int(old_qty or 0)).quantize(Decimal('0.001')))
+        elif field == 'remaining' and opening:
+            acceptable.append(opening.opening.imported_remaining_qty)
+        if field in {'item_type', 'stock_availability_qty'}:
+            match = str(actual).strip().casefold() in [str(v).strip().casefold() for v in acceptable]
+        else:
+            match = actual in acceptable
+        if not match:
+            errors.append(_error(n, LABELS.get(field, field), actual,
+                f'Read-only {LABELS.get(field, field)} does not match the canonical value. Clear this Excel cell; it cannot update the business record.'))
+
+
+def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=False, locked_line_ids=None):
+    """Resolve identities and commitments in batches; never one lookup per row."""
+    rows = [dict(source) for source, _ in rows_with_errors]
+    require_import_actor(actor)
+    po_numbers = sorted({s['po_number'] for s in rows if s.get('po_number')})
+    parents = dict(db.session.execute(select(OperationsOrder.external_po_number, OperationsOrder.id)
+        .where(OperationsOrder.external_po_number.in_(po_numbers))).all()) if po_numbers else {}
+    lines, snapshots, openings, _actual = _existing_context(rows, parent_ids=parents)
+    if lock and locked_line_ids is not None and any(int(line.id) not in locked_line_ids for line in lines.values()):
+        raise StaleComparison('A PO line was created after the locking snapshot. Compare the workbook again.')
+    type_ids = {line.po_type_id for line in lines.values() if line.po_type_id}
+    types = {p.id: p for p in db.session.execute(select(POType).where(POType.id.in_(type_ids))).scalars()} if type_ids else {}
+    from SIERRA_HEALTHCARE.app.modules.items.models import Item
+    existing_item_ids = {line.item_id for line in lines.values() if line.item_id is not None}
+    canonical_nupcos = dict(db.session.execute(select(Item.id, Item.nupco_code)
+        .where(Item.id.in_(existing_item_ids))).all()) if existing_item_ids else {}
+    old_users = {uid for line in lines.values() for uid in (line.supervisor_user_id, line.salesman_user_id) if uid}
+    usernames = dict(db.session.execute(select(User.id, User.username).where(User.id.in_(old_users))).all()) if old_users else {}
+    errors_by_row = {source['excel_row']: list(errors) for source, errors in rows_with_errors}
+    resolver_errors = {source['excel_row']: [] for source in rows}
+    item_rows, type_rows, sales_rows = [], [], []
+    proposed = {}
+    for source in rows:
+        n = source['excel_row']
+        line = lines.get((source.get('po_number'), source.get('line_number')))
+        provided = set(source.get('provided_fields', []))
+        if line:
+            row = {**source, **{field: getattr(line, field) for field in LINE_FIELDS}}
+            for field in TEXT_FIELDS | {'quantity', 'price_wo_vat', 'vat_rate', 'schedule_date', 'adjustment_description'}:
+                if field in provided:
+                    row[field] = source.get(field)
+            if 'entry_value' in provided and line.line_type == 'PENALTY':
+                row['adjustment_value'] = source.get('entry_value')
+            row.update(imported_remaining_qty=None, historical_invoiced_qty=None,
+                       po_type=types[line.po_type_id].name if line.po_type_id in types else None)
+        else:
+            row = dict(source)
+            row.setdefault('line_type', 'NORMAL')
+            row['line_type'] = row.get('line_type') or 'NORMAL'
+            row.update({field: None for field in RELATION_FIELDS})
+        # Item is always resolved by canonical NUPCO, not a free-text Item Code.
+        if row.get('line_type') != 'PENALTY' or source.get('nupco_code'):
+            row['nupco_code'] = source.get('nupco_code')
+            row['item_type'] = source.get('item_type')
+            item_rows.append(row)
+        elif not line:
+            row.update(item_id=None, item_code=None, item_type=None, product_description=row.get('adjustment_description'))
+        type_changed = 'po_type' in provided and (source.get('po_type') or '').strip().casefold() != (row.get('po_type') or '').strip().casefold()
+        if not line or type_changed:
+            row['po_type'] = source.get('po_type')
+            type_rows.append(row)
+        # Blank assignments retain canonical IDs. Supplied unchanged labels also
+        # retain historical inactive assignments, matching manual Edit rules.
+        sales_changed = not line or any(field in provided and source.get(field) != getattr(line, field)
+                                       for field in ('supervisor', 'med_rep'))
+        if sales_changed:
+            inputs = {}
+            for field, id_field in (('supervisor', 'supervisor_user_id'), ('med_rep', 'salesman_user_id')):
+                inputs[field] = source.get(field) if field in provided or not line else usernames.get(getattr(line, id_field)) or getattr(line, field)
+            if 'supervisor' in source.get('clear_fields', []) and inputs.get('med_rep'):
+                errors_by_row[n].append(_error(n, 'Supervisor', CLEAR_MARKER, 'Clear Med Rep too before clearing its required Supervisor.'))
+            row['_sales_inputs'] = inputs
+            if line and source.get('patch_version', 1) >= 2:
+                row['_sales_keep_ids'] = {field: getattr(line, id_field)
+                    for field, id_field in (('supervisor', 'supervisor_user_id'), ('med_rep', 'salesman_user_id'))
+                    if field not in provided}
+            for field in ('supervisor_user_id', 'salesman_user_id'):
+                row.pop(field, None)
+            sales_rows.append(row)
+        proposed[n] = row
+    legacy._resolve_items(item_rows, resolver_errors)
+    legacy._resolve_po_types(type_rows, resolver_errors)
+    resolve_sales_rows(sales_rows, resolver_errors, legacy.ImportError, lock=lock)
+    for source in rows:
+        line = lines.get((source.get('po_number'), source.get('line_number')))
+        if line and source.get('patch_version', 1) >= 2:
+            row = proposed[source['excel_row']]
+            # Names are historical display snapshots, not another implicit
+            # patch. Retain them when their canonical assignment did not change.
+            for field, id_field in (('supervisor', 'supervisor_user_id'), ('med_rep', 'salesman_user_id')):
+                if row.get(id_field) == getattr(line, id_field):
+                    row[field] = None if field in source.get('clear_fields', []) and getattr(line, id_field) is None else getattr(line, field)
+    if lock:
+        item_ids = sorted({r.get('item_id') for r in item_rows if r.get('item_id')} | existing_item_ids)
+        if item_ids:
+            db.session.execute(select(Item).where(Item.id.in_(item_ids)).order_by(Item.id)
+                .with_for_update(read=True).execution_options(populate_existing=True)).scalars().all()
+            legacy._resolve_items(item_rows, resolver_errors)
+            canonical_nupcos = dict(db.session.execute(select(Item.id, Item.nupco_code)
+                .where(Item.id.in_(existing_item_ids))).all()) if existing_item_ids else {}
+        _, locked_type_errors = legacy.resolve_upload_types(type_rows, lock=True)
+        for row in type_rows:
+            if (row.get('po_type') or '').casefold() in locked_type_errors:
+                errors_by_row[row['excel_row']].append(_error(row['excel_row'], 'PO Type', row.get('po_type'), 'PO Type changed or became inactive after comparison.'))
+    stock_lines = [lines[(s.get('po_number'), s.get('line_number'))] for s in rows
+                   if ('stock_availability_qty' in s.get('provided_fields', []) or
+                       s.get('patch_version', 1) >= 2 and {'quantity', 'remaining'} & set(s.get('provided_fields', [])))
+                   and (s.get('po_number'), s.get('line_number')) in lines]
+    if stock_lines:
+        from SIERRA_HEALTHCARE.app.modules.inventory.availability import attach_stock_availability
+        attach_stock_availability(stock_lines)
+    # Source identities from earlier committed imports fence renamed records.
+    pairs = [(s.get('po_number'), s.get('line_number')) for s in rows if s.get('po_number') and s.get('line_number')]
+    historical_ids = {}
+    if pairs:
+        for po, number, canonical_id in db.session.execute(select(Stage.po_number, Stage.line_number, Stage.operations_line_id).distinct()
+            .join(Batch, Batch.id == Stage.batch_id).where(Batch.state == 'COMMITTED', Stage.operations_line_id.is_not(None),
+                tuple_(Stage.po_number, Stage.line_number).in_(pairs))):
+            historical_ids.setdefault((po, number), set()).add(int(canonical_id))
+    evaluated = []
+    for source in rows:
+        n = source['excel_row']; row = proposed[n]
+        key = (source.get('po_number'), source.get('line_number'))
+        line = lines.get(key); snap = snapshots.get(int(line.id)) if line else None
+        opening = openings.get(int(line.id)) if line else None
+        errors = errors_by_row[n] + [e.as_dict() for e in resolver_errors[n]]
+        conflict = False
+        changes = []
+        physical_changes = []
+        partial = source.get('patch_version', 1) >= 2
+        if source.get('source_record_id') and (line is None or str(line.id) != source['source_record_id']):
+            errors.append(_error(n, 'PO / Line identity', source['source_record_id'], 'The optional exported ID belongs to a different or renamed PO Line. Resolve the identity explicitly.'))
+            conflict = True
+        if key in historical_ids and (line is None or historical_ids[key] != {int(line.id)}):
+            errors.append(_error(n, 'PO / Line identity', '', 'This source identity refers to a previously imported line that was renamed or reassigned. Resolve the identity explicitly.'))
+            conflict = True
+        if line and (not line.is_active or line.item_id != row.get('item_id') or (source.get('line_type') and source['line_type'] != line.line_type)):
+            errors.append(_error(n, 'PO / Line identity', '', 'Existing PO Line is inactive or its Item / Line Type conflicts with this workbook. An ordinary Excel update cannot reassign its identity.'))
+            conflict = True
+        if partial and line and line.item_id is not None and source.get('nupco_code') != canonical_nupcos.get(line.item_id):
+            errors.append(_error(n, 'NUPCO Code', source.get('nupco_code'),
+                'NUPCO CODE MISMATCH — REVIEW REQUIRED. The supplied NUPCO does not match the Item linked to this canonical PO/Line. Item identity cannot be changed by this import.'))
+            conflict = True
+        try:
+            if not line:
+                if partial:
+                    missing = []
+                    if source.get('quantity') is None:
+                        missing.append('QTY')
+                    if row.get('line_type') != 'PENALTY' and source.get('vat_rate') is None:
+                        missing.append('VAT %')
+                    if missing:
+                        raise OpeningValidationError('NEW LINE / NOT FOUND: this PO/Line does not exist. New-line creation requires ' + ', '.join(missing) + '; a partial update cannot guess these values.')
+                amounts = _new_amounts(row)
+                derived = {field: source.get(field) for field in legacy.DERIVED_INPUT_KEYS if field != 'remaining'}
+                validation = []
+                legacy._validate_derived_values(row, derived, n, validation)
+                errors.extend(e.as_dict() for e in validation)
+                row['product_description'] = amounts.adjustment_description if amounts.line_type == 'PENALTY' and not row.get('item_id') else row.get('product_description')
+                for field in ('item_code', 'product_description'):
+                    if source.get(field) is not None and source[field] != row.get(field):
+                        errors.append(_error(n, LABELS[field], source[field], 'Value conflicts with the canonical Item Master. Leave it blank to derive it.'))
+                if source.get('stock_availability_qty') is not None or source.get('update_date') is not None:
+                    errors.append(_error(n, 'System fields', '', 'Stock Availability and Update Date cannot be supplied for a new PO line.'))
+            else:
+                _apply_remaining_target(source, row, line, snap)
+                if row.get('quantity') != line.quantity:
+                    if row['quantity'] is None or row['quantity'] < snap.invoiced_qty + snap.booked_qty + snap.on_hold_qty:
+                        raise OpeningValidationError('PO Quantity cannot be less than effective invoiced + active booked + active on-hold quantities.')
+                    if row['quantity'] < int(line.booked or 0) + int(line.on_hold or 0):
+                        raise OpeningValidationError('PO Quantity conflicts with existing synchronized booking/hold commitments. Review those records before reducing it.')
+                provided = set(source.get('provided_fields', []))
+                pricing_changed = any(row.get(field) != getattr(line, field) for field in ('price_wo_vat', 'vat_rate'))
+                if pricing_changed or (row.get('quantity') != line.quantity and row.get('vat_rate') is not None) or line.line_type == 'PENALTY' or 'entry_value' in provided or 'vat_amount' in provided:
+                    amounts = validate_entry(kind=line.line_type, qty=row.get('quantity'), remaining=None,
+                        unit_price=row.get('price_wo_vat'), vat_rate=row.get('vat_rate'),
+                        value=row.get('adjustment_value') if line.line_type == 'PENALTY' else source.get('entry_value'),
+                        vat_amount=source.get('vat_amount'), description=row.get('adjustment_description'))
+                    if partial:
+                        if pricing_changed:
+                            row['price_w_vat'] = amounts.unit_price_with_vat
+                    else:
+                        row.update(price_wo_vat=amounts.unit_price, price_w_vat=amounts.unit_price_with_vat,
+                            vat_rate=amounts.vat_rate, adjustment_value=amounts.adjustment_value,
+                            adjustment_description=amounts.adjustment_description)
+                _compare_read_only(source, row, line, snap, opening, errors)
+                allowed_fields = _patch_physical_fields(source, line) if partial else EDITABLE_FIELDS - {'supervisor', 'med_rep'}
+                for field in sorted(allowed_fields):
+                    old, new = getattr(line, field), row.get(field)
+                    if old == new:
+                        continue
+                    if field == 'po_type_id':
+                        old_label = types[old].name if old in types else None
+                        changes.append(_change(field, old, new, old_label=old_label, new_label=row.get('po_type')))
+                    elif field in {'supervisor_user_id', 'salesman_user_id'}:
+                        display_field = 'supervisor' if field == 'supervisor_user_id' else 'med_rep'
+                        old_label, new_label = getattr(line, display_field), row.get(display_field)
+                        if partial and old != new and old_label is not None and old_label == new_label:
+                            # Two real accounts can share a display name. The
+                            # accepted unique username must not yield an opaque
+                            # same-text before/after authorization decision.
+                            old_label = f'{old_label} (User ID {old})'
+                            new_label = f'{new_label} (User ID {new})'
+                        changes.append(_change(field, old, new, old_label=old_label, new_label=new_label))
+                    else:
+                        changes.append(_change(field, old, new))
+                physical_changes = list(changes)
+                if partial and physical_changes:
+                    from .smart_columns import official_labels
+                    labels = official_labels()
+                    field_inputs = {'po_type_id': 'po_type', 'supervisor_user_id': 'supervisor',
+                                    'salesman_user_id': 'med_rep', 'adjustment_value': 'entry_value'}
+                    for change in changes:
+                        field = change['field_name']
+                        change['column_label'] = labels.get(field_inputs.get(field, field), change['column_label'])
+                        if field == 'quantity' and source.get('remaining') is not None and 'quantity' not in provided:
+                            change.update(column_label='QTY (derived adjustment)', change_type='DERIVED_ADJUSTMENT')
+                    changes.extend(_patch_effects(source, row, line, snap))
+        except (ValueError, TypeError, ArithmeticError) as exc:
+            errors.append(_error(n, 'Business validation', '', str(exc)))
+            if isinstance(exc, PatchConflict):
+                conflict = True
+        has_changes = bool(physical_changes if partial else changes)
+        expected_hash = _record_hash(line, source.get('po_number'), snap, opening, parents.get(source.get('po_number')))
+        proposal = {field: row.get(field) for field in LINE_FIELDS}
+        proposal.update(imported_remaining_qty=row.get('imported_remaining_qty'), historical_invoiced_qty=row.get('historical_invoiced_qty'), changes=changes)
+        proposal_hash = digest(proposal)
+        if expected is not None and lock:
+            old = expected[n]
+            if (old.expected_record_hash != expected_hash or old.proposal_hash != proposal_hash
+                    or old.operations_line_id != (line.id if line else None)):
+                raise StaleComparison(f'Excel row {n}: the PO line, commitments, or canonical master data changed after comparison. Compare again to review current old/new values.')
+        stage = dict(batch_id=batch.id, excel_row=n, po_number=source.get('po_number'), line_number=source.get('line_number'),
+            nupco_code=row.get('nupco_code'), item_name=row.get('product_description'),
+            operations_order_id=line.operations_order_id if line else parents.get(source.get('po_number')), operations_line_id=line.id if line else None,
+            po_qty=row.get('quantity'), imported_remaining_qty=row.get('imported_remaining_qty'),
+            historical_invoiced_qty=row.get('historical_invoiced_qty'), existing_effective_qty=snap.invoiced_qty if snap else 0,
+            current_remaining_qty=snap.remaining_qty if snap else row.get('quantity'),
+            projected_remaining_qty=(int(row.get('quantity') or 0) - snap.invoiced_qty - snap.booked_qty - snap.on_hold_qty) if snap else row.get('imported_remaining_qty') if row.get('imported_remaining_qty') is not None else row.get('quantity'),
+            projected_effective_qty=snap.invoiced_qty if snap else row.get('historical_invoiced_qty') or 0,
+            booked_qty=snap.booked_qty if snap else 0, on_hold_qty=snap.on_hold_qty if snap else 0,
+            status='CONFLICT' if conflict else 'INVALID' if errors else 'VALID' if not line or has_changes else 'UNCHANGED',
+            action='NEW_LINE' if not line else 'UPDATE_LINE' if has_changes else 'UNCHANGED',
+            fingerprint=source.get('_fingerprint') or _fingerprint(source), expected_record_hash=expected_hash, proposal_hash=proposal_hash,
+            payload=_clean_json({**{k: v for k, v in row.items() if k not in RELATION_FIELDS}, '_parse_errors': source.get('_parse_errors', [])}),
+            errors=errors, **{field: row.get(field) for field in RELATION_FIELDS})
+        stage['_changes'] = changes
+        evaluated.append(stage)
+    return evaluated
+
+
+def save_changes(records, stage_rows, *, batch):
+    ids = [row.id for row in stage_rows]
+    if ids:
+        db.session.execute(delete(Change).where(Change.stage_row_id.in_(ids), Change.applied_at.is_(None)))
+    changes = []
+    for record, original in zip(records, stage_rows):
+        for change in record.pop('_changes', []):
+            changes.append(dict(**change, batch_id=batch.id, stage_row_id=original.id,
+                operations_order_id=record['operations_order_id'], operations_line_id=record['operations_line_id']))
+    for group in chunks_iter(changes):
+        db.session.execute(insert(Change), group)
+
+
+def mark_duplicates(batch_id):
+    db.session.execute(text('''WITH duplicated AS (
+      SELECT po_number,line_number,array_to_string((array_agg(excel_row ORDER BY excel_row))[1:20], ', ') rows
+      FROM operations_opening_import_rows WHERE batch_id=:batch AND po_number IS NOT NULL AND line_number IS NOT NULL
+      GROUP BY po_number,line_number HAVING count(*)>1)
+      UPDATE operations_opening_import_rows s SET status='CONFLICT',
+        errors=coalesce(s.errors,'[]'::jsonb) || jsonb_build_array(jsonb_build_object(
+          'row',s.excel_row,'column','PO Number + PO Line','value',s.po_number || ' / ' || s.line_number,
+          'reason','Duplicate uploaded PO/Line identity at Excel rows ' || d.rows || '. Every duplicate must be corrected before confirmation.'))
+      FROM duplicated d WHERE s.batch_id=:batch AND s.po_number=d.po_number AND s.line_number=d.line_number'''), {'batch': batch_id})
+
+
+def smart_summary(batch_id):
+    s = Stage
+    row = db.session.execute(select(func.count(s.id).label('total_rows'),
+        func.count(s.id).filter(s.operations_line_id.is_not(None)).label('existing_lines'),
+        func.count(s.id).filter(s.action == 'UPDATE_LINE').label('changed_lines'),
+        func.count(s.id).filter(s.action == 'NEW_LINE').label('new_lines'),
+        func.count(s.id).filter(s.status == 'UNCHANGED').label('unchanged_lines'),
+        func.count(s.id).filter(s.status == 'INVALID').label('invalid_rows'),
+        func.count(s.id).filter(s.status == 'CONFLICT').label('conflict_rows'),
+        func.count(s.id).filter(s.status.in_(['VALID', 'UNCHANGED'])).label('valid_rows'))
+        .where(s.batch_id == batch_id)).mappings().one()
+    return {key: int(value or 0) for key, value in row.items()}
+
+
+def public_status(row):
+    return 'CHANGED' if row.status == 'VALID' and row.action == 'UPDATE_LINE' else 'NEW' if row.status == 'VALID' and row.action == 'NEW_LINE' else row.status
+
+
+def public_changes(change_rows):
+    return [dict(field=c.field_name, label=c.column_label, old_value=c.old_value,
+                 new_value=c.new_value, value_type=c.value_type, change_type=c.change_type) for c in change_rows]
+
+
+def new_line_values(row):
+    payload = row.payload or {}
+    fields = list(dict.fromkeys(['item_code', 'product_description'] +
+                               [c.key for c in legacy.operations_template_columns()]))
+    result = []
+    for field in fields:
+        value = row.po_qty if field == 'quantity' else row.imported_remaining_qty if field == 'remaining' else payload.get(field)
+        if value is not None:
+            result.append(dict(field=field, label=LABELS.get(field, field), old_value=None,
+                new_value=display_value(value), value_type=_value_type(field), change_type='NEW_LINE'))
+    return result

@@ -12,9 +12,7 @@ reportlab==4.4.9
 
 Pillow==12.3.0
 cryptography==46.0.4
+boto3==1.43.126
 
 # Linux production web process; Order Tracking import runs through bounded HTTP requests.
 gunicorn==26.0.0; platform_system != "Windows"
-
-# Optional DigitalOcean Spaces for persistent product images
-boto3==1.43.18

@@ -1,0 +1,83 @@
+{% extends 'layouts/base.html' %}
+{% from 'components/aurora_icons.html' import aurora_icon %}
+{% block title %}Home · {{ app_name }}{% endblock %}
+{% block page_heading %}Home{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}?v=20261022-saved-parameters-v2"><link rel="stylesheet" href="{{ url_for('static',filename='css/home_metric_parameters.css') }}?v=20261022-release-v1">{% endblock %}
+{% block content %}
+<div class="smart-home" id="smartHomeRoot" data-workspace-home="{{ workspace_key }}" data-start-edit="{{ '1' if start_edit_mode else '0' }}" data-start-reset="{{ '1' if start_reset_prompt else '0' }}">
+  <section class="smart-home-welcome" aria-labelledby="smartHomeWelcome">
+    <div class="aurora-welcome-landscape" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="ref-welcome-copy">
+      <p class="ref-workspace-eyebrow"><span class="aurora-workspace-dot" aria-hidden="true"></span> YOUR WORKSPACE</p>
+      <h2 id="smartHomeWelcome"><span>{{ greeting }},</span> <strong>{{ identity.display_name }}</strong></h2>
+      <p>Your operations, clearly connected. Explore your data and focus on what needs you today.</p>
+    </div>
+    <div class="smart-home-welcome-actions">
+      <div class="smart-home-date" aria-label="Current business date"><span>{{ business_now.strftime('%A') }}</span><strong>{{ business_now.strftime('%d %B %Y') }}</strong><small>{{ identity.role_label }}</small></div>
+      <div class="aurora-home-actions">
+        <a class="btn btn-secondary" id="downloadAnalyticsReport" href="{{ url_for('home.analytics_excel') }}"><span aria-hidden="true">{{ nav_icon('reports') }}</span> Download Analytics Report</a>
+        <button class="btn btn-secondary" id="customizeHomeButton" type="button"{% if not dashboard_storage_ready %} disabled title="Apply the latest database migration to enable dashboard customization"{% endif %}><span aria-hidden="true">{{ nav_icon('settings') }}</span> Customize Home</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="smart-edit-toolbar" id="smartEditToolbar" hidden aria-label="Dashboard edit mode">
+    <div><strong>Dashboard Edit Mode</strong><span>Move, resize or remove widgets, then Save Layout. Analytics configuration is saved immediately when you choose Apply.</span></div>
+    <div class="smart-edit-toolbar-actions"><button class="btn btn-secondary" type="button" id="addWidgetButton">+ Add Widget</button><button class="btn btn-primary" type="button" id="saveHomeButton">Save Layout</button><button class="btn btn-ghost" type="button" id="cancelHomeButton">Cancel</button><button class="btn btn-danger" type="button" id="resetHomeButton">Reset to Default</button></div>
+  </section>
+
+  {% if not dashboard_storage_ready %}<div class="smart-home-message is-warning" role="status"><strong>Home is available in default mode.</strong> {{ dashboard_storage_message }}</div>{% endif %}
+  <div class="smart-home-message" id="smartHomeMessage" hidden></div>
+  <section class="smart-dashboard-grid" id="smartDashboardGrid" aria-label="Personal dashboard widgets">
+    {% for widget in widgets %}{% include 'home/_widget.html' %}{% endfor %}
+    <button class="smart-add-slot" id="smartAddSlot" type="button" hidden>+ Add Widget</button>
+  </section>
+</div>
+
+<div class="erp-modal" id="widgetCatalogModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="widgetCatalogTitle">
+  <div class="erp-modal-backdrop" data-widget-catalog-close></div><div class="erp-modal-card smart-catalog-card">
+    <header class="erp-modal-header"><div><p class="eyebrow">CUSTOMIZE HOME</p><h2 id="widgetCatalogTitle">Add Widget</h2><p>Only widgets inside your current permission scope are shown.</p></div><button class="modal-close-button" type="button" data-widget-catalog-close aria-label="Close">×</button></header>
+    <div class="erp-modal-body smart-catalog-body"><label class="smart-catalog-search"><span>⌕</span><input id="widgetCatalogSearch" type="search" placeholder="Search widgets or modules" autocomplete="off"></label><div id="widgetCatalogGroups"></div></div>
+    <footer class="erp-modal-footer"><div class="smart-catalog-limit">Maximum {{ dashboard_max_widgets }} active data widgets.</div><button class="btn btn-secondary" type="button" data-widget-catalog-close>Close</button></footer>
+  </div>
+</div>
+
+<div class="erp-modal" id="widgetConfigModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="widgetConfigTitle">
+  <div class="erp-modal-backdrop" data-widget-config-close></div><div class="erp-modal-card smart-config-card">
+    <header class="erp-modal-header"><div><p class="eyebrow">WIDGET CONFIGURATION</p><h2 id="widgetConfigTitle">Configure Widget</h2><p id="widgetConfigSubtitle"></p></div><button class="modal-close-button" type="button" data-widget-config-close aria-label="Close">×</button></header>
+    <div class="erp-modal-body"><div class="modal-error" id="widgetConfigError" hidden></div><div class="smart-config-grid" id="widgetConfigFields"></div></div>
+    <footer class="erp-modal-footer"><div></div><div class="modal-footer-actions"><button class="btn btn-secondary" type="button" data-widget-config-close>Cancel</button><button class="btn btn-primary" type="button" id="applyWidgetConfig">Apply</button></div></footer>
+  </div>
+</div>
+
+
+<div class="erp-modal" id="widgetDetailModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="widgetDetailTitle">
+  <div class="erp-modal-backdrop" data-widget-detail-close></div><div class="erp-modal-card smart-detail-card">
+    <header class="erp-modal-header"><div><p class="eyebrow">ANALYTICS DRILL-DOWN</p><h2 id="widgetDetailTitle">View Details</h2><p id="widgetDetailSubtitle">Authorized contributing records only.</p></div><button class="modal-close-button" type="button" data-widget-detail-close aria-label="Close">×</button></header>
+    <div class="erp-modal-body"><div class="modal-error" id="widgetDetailError" hidden></div><div id="widgetDetailBody" class="smart-analytics-detail"></div></div>
+    <footer class="erp-modal-footer"><small>Displayed detail is capped for browser readability. Excel uses the report data service.</small><button class="btn btn-secondary" type="button" data-widget-detail-close>Close</button></footer>
+  </div>
+</div>
+
+<script>
+window.APEX_DASHBOARD_CONFIG={{ {
+  'specs': widget_specs,
+  'catalog': widget_catalog,
+  'options': dashboard_options,
+  'maxWidgets': dashboard_max_widgets,
+  'customized': dashboard_customized,
+  'storageReady': dashboard_storage_ready,
+  'saveUrl': url_for('home.save_layout'),
+  'resetUrl': url_for('home.reset_layout'),
+  'previewUrl': url_for('home.widget_preview'),
+  'configureUrl': url_for('home.widget_configure'),
+  'itemLookupUrl': url_for('home.item_lookup'),
+  'detailUrl': url_for('home.widget_details'),
+  'excelUrl': url_for('home.widget_excel'),
+  'analyticsExcelUrl': url_for('home.analytics_excel')
+}|tojson }};
+</script>
+<script src="{{ url_for('static',filename='js/attention_configure.js') }}?v=20261027" defer></script>
+<script src="{{ url_for('static', filename='js/dashboard_analytics.js') }}?v=20261022-saved-parameters-v2" defer></script>
+<script src="{{ url_for('static', filename='js/dashboard_customizer.js') }}?v=20261022-saved-parameters-v2" defer></script>
+{% endblock %}

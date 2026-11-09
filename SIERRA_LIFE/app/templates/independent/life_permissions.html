@@ -1,0 +1,71 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Sierra Life User Permissions · Admin Control{% endblock %}
+{% block extra_head %}<style>
+#lifePermissionsPage .life-user-toolbar{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:end}
+#lifePermissionsPage .life-user-toolbar form{display:flex;gap:10px;align-items:end;min-width:0}
+#lifePermissionsPage .life-user-toolbar label{flex:1;min-width:0}
+#lifePermissionsPage .life-user-toolbar button{flex-shrink:0}
+#lifePermissionsPage .life-user-toolbar select{width:100%;min-width:0}
+#lifePermissionsPage .life-permission-table{max-height:58vh;overflow:auto}
+#lifePermissionsPage .life-permission-table thead th{position:sticky;top:0;z-index:1;background:var(--table-header)}
+#lifePermissionsPage .life-role-form{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
+#lifePermissionsPage .life-role-form label{flex:1;min-width:min(240px,100%)}
+@media(max-width:800px){ #lifePermissionsPage .life-user-toolbar{grid-template-columns:minmax(0,1fr)}#lifePermissionsPage .hero-strip{flex-wrap:wrap}}
+</style>{% endblock %}
+{% block content %}
+<div id="lifePermissionsPage">
+<section class="hero-strip"><div><span class="phase-tag">ADMIN</span><div>
+  <h2>Sierra Life User Permissions</h2><p>Manage both applications from Healthcare Admin. Sierra Life has no administration screens.</p>
+</div></div><div class="toolbar-actions"><a class="btn btn-secondary" href="{{ url_for('independent.integration_status') }}">Intercompany Delivery</a><a class="btn btn-secondary" href="{{ url_for('admin.users', workspace='healthcare') }}">Shared Login Accounts</a></div></section>
+<section class="panel" style="padding:20px;margin-bottom:16px"><div class="toolbar-actions"><a class="btn btn-secondary" href="{{ url_for('independent.life_modules') }}">Life Module Control</a><a class="btn btn-secondary" href="{{ url_for('independent.life_tables') }}">Life Table Layout Manager</a></div>
+  <p><strong>Administrator business access requires Factory Account entitlement.</strong> Both applications include their own complete business modules. These settings affect Sierra Life only.</p>
+  <p>Enable Factory Account in Shared Login Accounts to make a non-Admin user eligible for Sierra Life.</p>
+  {% if not config.ready %}<p role="alert" class="form-error">{{ config.error }}</p>{% endif %}
+  <form method="get"><label>Manage Access For <select name="manage" onchange="this.form.submit()"><option value="life" selected>Sierra Life</option><option value="healthcare">Sierra Healthcare</option></select></label></form><div class="life-user-toolbar"><form method="get" action="{{ url_for('independent.life_permissions', workspace='healthcare') }}">
+    <input type="hidden" name="workspace" value="healthcare">
+    <label>Find a user<input name="actor_q" value="{{ actor_q }}" placeholder="Search username" maxlength="100"></label><button class="btn btn-secondary">Find User</button>
+  </form>
+  {% if actors %}<form method="get" action="{{ url_for('independent.life_permissions', workspace='healthcare') }}">
+    <input type="hidden" name="workspace" value="healthcare"><input type="hidden" name="actor_q" value="{{ actor_q }}">
+    <label>User<select name="identity_id" required>{% for actor in actors %}<option value="{{ actor.id }}"{% if selected_actor and actor.id == selected_actor.id %} selected{% endif %}>{{ actor.username }}{% if actor.is_admin %} · Shared Administrator{% endif %}</option>{% endfor %}</select></label>
+    <button class="btn btn-primary">Open User</button>
+  </form>{% else %}<p>No eligible accounts match this search.</p>{% endif %}</div><p><small>Up to 200 matching active accounts are shown.</small></p>
+</section>
+{% if config.ready and selected_actor %}
+<section class="panel" style="padding:20px" id="life-permissions">
+  <h3>{{ selected_actor.username }}</h3>
+  {% if selected_actor.is_admin %}
+    <p class="status-badge active">Shared Administrator · Full access to enabled modules</p>
+    <p>This account needs no separate View/Edit grants. Factory Account entitlement and normal workflow validation still apply.</p>
+  {% else %}
+  <p>View allows reading. Edit also allows viewing. All business modules are installed; access is enforced by these permissions.</p>
+  <form method="post" action="{{ url_for('independent.save_life_permissions', workspace='healthcare') }}" id="lifePermissionForm">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="permission_token" value="{{ permission_token }}">
+    <div class="table-wrap life-permission-table"><table class="table erp-table"><thead><tr><th>Module / Action</th><th style="width:100px;text-align:center">View</th><th style="width:100px;text-align:center">Edit</th></tr></thead><tbody>
+      {% for key in permission_keys %}{% set value=grants.get(key,[false,false]) %}<tr>
+        <td>{{ permission_labels.get(key,key|replace('_',' ')|title) }}</td>
+        <td style="text-align:center"><input style="width:18px;height:18px" type="checkbox" name="view" value="{{ key }}" aria-label="View {{ permission_labels.get(key,key|replace('_',' ')|title) }}"{% if value[0] or value[1] %} checked{% endif %}></td>
+        <td style="text-align:center"><input style="width:18px;height:18px" type="checkbox" name="edit" value="{{ key }}" aria-label="Edit {{ permission_labels.get(key,key|replace('_',' ')|title) }}"{% if value[1] %} checked{% endif %}></td>
+      </tr>{% endfor %}
+    </tbody></table></div>
+    <div class="form-actions"><button class="btn btn-primary" type="submit">Save Sierra Life Permissions</button></div>
+  </form>
+  {% endif %}
+</section>
+{% if not selected_actor.is_admin %}<section class="panel" id="life-roles" style="padding:20px;margin-top:20px"><h3>Sierra Life Business Role</h3>
+  <p>Business roles control record scope within Sierra Life. Module permissions are still required. This does not change the shared Administrator or Healthcare roles.</p>
+  <form method="post" action="{{ url_for('independent.life_roles', workspace='healthcare') }}" class="life-role-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="identity_id" value="{{ selected_actor.id }}">
+    <label>Life role<select name="role">{% for value,label in [('MODULE_ONLY','Module access only'),('STAFF','Staff'),('SUPERVISOR','Sales Supervisor'),('SALESMAN','Salesman'),('ADMIN','Life record administrator')] %}<option value="{{ value }}"{% if current_role == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <label>Supervisor (Salesman only)<select name="supervisor_identity"><option value="">Choose an assigned Life Supervisor</option>{% if supervisor_identity and supervisor_identity not in actors|map(attribute='id')|list %}<option value="{{ supervisor_identity }}" selected>Current assigned supervisor</option>{% endif %}{% for actor in actors %}<option value="{{ actor.id }}"{% if supervisor_identity == actor.id %} selected{% endif %}>{{ actor.username }}</option>{% endfor %}</select></label>
+    <button class="btn btn-secondary">Save Life Role</button>
+  </form>
+</section>{% endif %}
+{% if not selected_actor.is_admin %}<section class="panel" style="padding:20px;margin-top:20px"><h3>Sierra Life Factory Supplier Scope</h3><p>Existing scope is preserved until saved. Restricted with no selected suppliers denies all Factory orders.</p>
+<form method="get"><input type="hidden" name="identity_id" value="{{ selected_actor.id }}"><label>Find Life supplier<input name="supplier_q" value="{{ request.args.get('supplier_q','') }}" maxlength="100"></label><button class="btn btn-secondary">Find Suppliers</button></form>
+<form method="post" action="{{ url_for('independent.life_factory_scope') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="permission_token" value="{{ permission_token }}">
+<label>Scope<select name="scope_mode" required>{% if scopes.mode == 'LEGACY' %}<option value="" selected>Existing assignments — choose before changing</option>{% endif %}<option value="ALL" {% if scopes.mode == 'ALL' %}selected{% endif %}>All eligible Sierra suppliers</option><option value="RESTRICTED" {% if scopes.mode == 'RESTRICTED' %}selected{% endif %}>Selected suppliers only</option></select></label>
+<div class="table-wrap" style="max-height:280px;overflow:auto"><table class="table erp-table"><tbody>{% for supplier in scopes.suppliers %}<tr><td><label><input style="width:18px;height:18px" type="checkbox" name="supplier_ids" value="{{ supplier.id }}" {% if supplier.id in scopes.selected %}checked{% endif %}> {{ supplier.name }}</label></td></tr>{% else %}<tr><td>No matching Life suppliers.</td></tr>{% endfor %}</tbody></table></div><button class="btn btn-secondary">Save Factory Scope</button></form></section>{% endif %}
+{% endif %}
+</div>
+{% endblock %}

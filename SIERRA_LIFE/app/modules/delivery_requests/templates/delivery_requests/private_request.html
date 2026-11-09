@@ -1,0 +1,57 @@
+{% extends 'layouts/base.html' %}
+{% block title %}New Private / Cash Delivery Request · {{ app_name }}{% endblock %}
+{% block content %}
+{% include 'delivery_requests/_workspace_identity.html' %}
+<section class="hero-strip phase4-hero delivery-request-hero"><div><span class="phase-tag">OPERATIONS · PRIVATE / CASH</span><div><h2>New Private / Cash Delivery Request</h2><p>Add one or more Items and quantities to one Delivery Request. No PO, PO Line or sales-side fulfillment mode is required.</p></div></div></section>
+<section class="panel private-delivery-page" id="privateDeliveryPage">
+  <div class="panel-head delivery-request-page-head"><div><a class="btn btn-ghost" href="{{ return_url }}">← Back</a></div><div><p class="eyebrow">PRIVATE / CASH · NO PO</p><h2>Build Request Items</h2><p>Add the required items, then submit this DRQ for original request approval before Warehouse review.</p></div></div>
+  <div class="modal-error" id="privateDeliveryError" hidden></div>
+
+  <section class="detail-section">
+    <div class="detail-section-heading"><span>01</span><div><strong>Find Item</strong><small>Use Supplier, Item Type or Item Search, then press Search.</small></div></div>
+    <div class="private-item-toolbar">
+      <label class="form-field"><span>Supplier</span><select id="privateSupplier"><option value="">All Suppliers</option>{% for supplier in suppliers %}<option value="{{ supplier.id }}">{{ supplier.name }}</option>{% endfor %}</select></label>
+      <label class="form-field"><span>Item Type</span><select id="privateItemType"><option value="">All Types</option>{% for item_type in item_types %}<option value="{{ item_type.id }}">{{ item_type.name }}</option>{% endfor %}</select></label>
+      <label class="form-field private-item-search-field"><span>Item Search</span><input id="privateItemSearch" type="search" autocomplete="off" placeholder="Item Code, NUPCO or Item Name"></label>
+      <div class="private-item-search-actions"><button class="btn btn-secondary" type="button" id="privateItemSearchButton">Search</button><button class="btn btn-ghost" type="button" id="privateItemClearButton">Clear</button></div>
+    </div>
+    <div class="private-item-search-status" id="privateItemStatus">Choose a filter or enter Item Search, then press Search.</div>
+    <div class="table-wrap private-item-results-wrap" id="privateItemResultsWrap" hidden>
+      <table data-layout-key="delivery_requests.private_request.privateitemresultswrap" class="erp-table commercial-table private-item-results"><thead><tr><th data-layout-column="item_code">ITEM CODE</th><th data-layout-column="nupco">NUPCO</th><th data-layout-column="item_name">ITEM NAME</th><th data-layout-column="supplier">SUPPLIER</th><th data-layout-column="item_type">ITEM TYPE</th><th data-layout-column="action" class="action-head">ACTION</th></tr></thead><tbody id="privateItemResults"></tbody></table>
+    </div>
+    <div class="private-item-pagination" id="privateItemPagination" hidden></div>
+  </section>
+
+  <section class="detail-section" id="privateSelectedSection" hidden>
+    <div class="detail-section-heading"><span>02</span><div><strong>Add Selected Item</strong><small>Qty starts blank. Add the Item to the request draft before searching for the next Item.</small></div></div>
+    <div class="private-selected-item" id="privateSelectedItem"></div>
+    <div class="private-add-line-row">
+      <label class="form-field"><span>Qty *</span><input type="text" inputmode="numeric" pattern="[0-9]*" id="privateRequestedQty" placeholder="Enter qty" autocomplete="off"></label>
+      <button class="btn btn-primary" type="button" id="privateAddItem">Add Item</button>
+    </div>
+  </section>
+
+  <form method="post" action="{{ url_for('delivery_requests.create_private_request') }}" id="privateDeliveryForm" novalidate>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="request_items_json" id="privateRequestItemsJson" value="[]">
+    <section class="detail-section private-request-draft-section">
+      <div class="detail-section-heading"><span>03</span><div><strong>Request Items</strong><small>One DRQ header will contain all Items below. Duplicate Items are not allowed.</small></div></div>
+      <div class="private-draft-empty" id="privateDraftEmpty"><strong>No Items added yet.</strong><span>Search for an Item above, enter Qty and choose Add Item.</span></div>
+      <div class="table-wrap private-request-draft-wrap" id="privateDraftWrap" hidden>
+        <table data-layout-key="delivery_requests.private_request.privatedraftwrap" class="erp-table commercial-table private-request-draft-table">
+          <thead><tr><th data-layout-column="item_code">ITEM CODE</th><th data-layout-column="nupco">NUPCO</th><th data-layout-column="item_name">ITEM NAME</th><th data-layout-column="supplier">SUPPLIER</th><th data-layout-column="qty" class="quantity-head">QTY</th><th data-layout-column="action" class="action-head">ACTION</th></tr></thead>
+          <tbody id="privateDraftBody"></tbody>
+        </table>
+      </div>
+      <div class="private-draft-summary" id="privateDraftSummary" hidden><span><strong id="privateDraftItemCount">0</strong> Items</span><span><strong id="privateDraftQtyTotal">0</strong> Total Qty</span></div>
+      <fieldset class="drq-replacement-choice"><legend>Replacement Allowed *</legend><div><label><input type="radio" name="replacement_allowed" value="yes" required autocomplete="off"> Yes</label><label><input type="radio" name="replacement_allowed" value="no" required autocomplete="off"> No</label></div><small class="drq-inline-error" data-replacement-error role="alert" hidden>Please choose Yes or No.</small></fieldset>
+      <label class="form-field private-request-remarks"><span>Remarks</span><textarea name="remarks" rows="4" maxlength="2000" placeholder="Request instructions (optional)"></textarea></label>
+    </section>
+    <div class="form-actions" id="privateDeliveryActions"><a class="btn btn-ghost" href="{{ return_url }}">Cancel</a><button class="btn btn-primary" type="submit" id="privateSubmit" disabled>Submit for Approval</button></div>
+  </form>
+</section>
+{% endblock %}
+{% block extra_scripts %}
+<script>window.PRIVATE_DELIVERY_CONFIG={{ {'itemLookupUrl':url_for('delivery_requests.lookup_private_items')}|tojson }};</script>
+<script src="{{ url_for('static', filename='js/private_delivery_request.js') }}?v=0154" defer></script>
+{% endblock %}

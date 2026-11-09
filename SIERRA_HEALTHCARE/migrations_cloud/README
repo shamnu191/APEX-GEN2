@@ -1,0 +1,2 @@
+Single-database Alembic migration repository for Company ERP.
+Schema changes must be made here; application startup never calls db.create_all().

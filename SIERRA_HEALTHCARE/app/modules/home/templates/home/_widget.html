@@ -1,0 +1,84 @@
+{% from 'components/aurora_icons.html' import aurora_icon %}
+{% set definition = widget.definition %}
+{% set spec = widget.spec %}
+{% set data = widget.data %}
+{% set title = data.title_override or definition.title %}
+<article class="smart-widget smart-widget-{{ data.kind }}"
+         data-ref-chart="{{ data.chart_type|default('') }}" data-widget-key="{{ definition.key }}" data-widget-instance="{{ spec.instance_key }}"
+         data-widget-width-span="{{ spec.width_span }}" data-widget-height-span="{{ spec.height_span }}"
+         data-widget-min-width-span="{{ spec.min_width_span }}" data-widget-min-height-span="{{ spec.min_height_span }}"
+         style="--widget-col-span:{{ spec.width_span }};--widget-row-span:{{ spec.height_span }}">
+  <div class="smart-widget-edit-tools" aria-label="Widget editing controls">
+    <button type="button" class="smart-edit-button smart-drag-handle" data-widget-drag title="Drag to move" aria-label="Drag {{ title }} to move">⋮⋮</button>
+    <button type="button" class="smart-edit-button" data-widget-move-left title="Move left" aria-label="Move {{ title }} left">←</button>
+    <button type="button" class="smart-edit-button" data-widget-move-right title="Move right" aria-label="Move {{ title }} right">→</button>
+    {% if definition.filters or definition.chart_types or definition.date_ranges or definition.default_top_n %}<button type="button" class="smart-edit-button" data-widget-configure title="Configure" aria-label="Configure {{ title }}">Configure</button>{% endif %}
+    <button type="button" class="smart-edit-button danger" data-widget-remove title="Remove" aria-label="Remove {{ title }}">Remove</button>
+  </div>
+  <span class="smart-resize-handle smart-resize-right" data-widget-resize-edge="right" aria-hidden="true"></span>
+  <span class="smart-resize-handle smart-resize-bottom" data-widget-resize-edge="bottom" aria-hidden="true"></span>
+  <span class="smart-resize-handle smart-resize-corner" data-widget-resize-edge="corner" aria-hidden="true"></span>
+  <span class="smart-resize-dimensions" data-widget-resize-dimensions aria-hidden="true"></span>
+
+  {% if definition.chart_types %}<script type="application/json" data-widget-metric-options>{{ {'options': data.metric_options|default([]), 'selected': data.selected_metrics|default(none)}|tojson }}</script>{% endif %}
+  {% if data.kind == 'kpi' %}
+    {% if data.target_url %}<a class="smart-kpi smart-tone-{{ data.tone|default('blue') }}" href="{{ data.target_url }}">{% else %}<div class="smart-kpi smart-tone-{{ data.tone|default('blue') }}">{% endif %}
+      <span class="smart-kpi-icon" aria-hidden="true">{{ aurora_icon(definition.icon) }}</span>
+      <span class="smart-kpi-body"><span class="smart-kpi-label">{{ title }}</span><strong data-analytics-counter="{{ data.value|default(0) }}" data-counter-decimals="0">{{ data.display }}</strong><small>{{ data.caption or 'Live authorized ERP data' }}</small></span>
+      <span class="smart-kpi-accent" aria-hidden="true"></span>
+    {% if data.target_url %}</a>{% else %}</div>{% endif %}
+  {% elif data.kind == 'attention' %}
+    <header class="smart-widget-head"><div><p class="eyebrow">WORK QUEUE</p><h3>{{ title }}</h3></div><button type="button" class="smart-refresh-button" data-attention-configure>Configure</button><script type="application/json" data-attention-options>{{ {'categories':data.categories,'settings':data.settings}|tojson }}</script></header>
+    <div class="smart-attention-list">
+      {% for item in data['items'] %}
+      <a class="smart-attention-item smart-attention-{{ item.tone }}" {% if item.target_url %}href="{{ item.target_url }}"{% else %}aria-disabled="true"{% endif %}>
+        <span class="smart-attention-icon" aria-hidden="true">{{ aurora_icon(item.icon) }}</span>
+        <span class="smart-attention-copy"><strong>{{ item.count }} {{ item.label }}</strong><small>{{ item.detail }}</small></span><span class="smart-attention-arrow" aria-hidden="true">›</span>
+      </a>
+      {% else %}<div class="smart-empty-state compact"><span class="smart-empty-icon">{{ aurora_icon('tasks') }}</span><strong>Nothing requires attention</strong><small>Your authorized business queues are clear.</small></div>{% endfor %}
+    </div>
+  {% elif data.kind == 'tasks' %}
+    <header class="smart-widget-head"><div><p class="eyebrow">PERSONAL WORK</p><h3>{{ title }}</h3></div><a href="{{ data.target_url }}" class="smart-panel-link">View all</a></header>
+    <div class="smart-task-list">
+      {% for task in data['items'] %}
+      <a class="smart-task-row" href="{{ url_for('tasks.task_details', task_id=task.id) }}"><span class="smart-task-box" aria-hidden="true"></span><span class="smart-task-copy"><strong>{{ task.title }}</strong><small>{{ task.ref }}{% if task.due_date %} · Due {{ task.due_date|business_date }}{% endif %}</small></span><span class="smart-priority smart-priority-{{ task.priority|lower }}">{{ task.priority|title }}</span></a>
+      {% else %}<div class="smart-empty-state compact"><span class="smart-empty-icon">{{ aurora_icon('tasks') }}</span><strong>No active tasks</strong><small>Only Open and In Progress tasks appear here.</small></div>{% endfor %}
+    </div>
+  {% elif data.kind == 'links' %}
+    <header class="smart-widget-head"><div><p class="eyebrow">NAVIGATION</p><h3>{{ title }}</h3></div></header>
+    <div class="smart-quick-link-grid">
+      {% for item in data['items'] %}
+      <a class="smart-quick-link" href="{{ item.target_url }}"><span aria-hidden="true">{{ aurora_icon(item.icon) }}</span><span><strong>{{ item.label }}</strong><small>{{ item.description }}</small></span></a>
+      {% else %}<div class="smart-empty-state compact"><strong>No available links</strong><small>Your current permissions do not expose any module destinations.</small></div>{% endfor %}
+    </div>
+  {% elif data.kind == 'chart' %}
+    {% set chart_type = data.chart_type|default('BAR') %}
+    <header class="smart-widget-head smart-chart-head"><div><p class="eyebrow">ANALYTICS</p><h3>{{ title }}</h3>{% if data.subtitle %}<small>{{ data.subtitle }}</small>{% endif %}</div><div class="smart-chart-actions"><button type="button" class="smart-refresh-button" data-widget-configure aria-label="Configure {{ title }}">Configure</button>{% if data.detail_available %}<button type="button" class="smart-refresh-button" data-widget-details aria-label="View details for {{ title }}">View Details</button>{% endif %}<button type="button" class="smart-refresh-button" data-widget-excel aria-label="Download Excel for {{ title }}">Excel</button><button type="button" class="smart-refresh-button" data-widget-refresh aria-label="Refresh {{ title }}">Refresh</button></div></header>
+    {% if data.kpis %}<div class="smart-analytics-kpis" aria-label="Overall summary for the current scope">{% for kpi in data.kpis %}<div><span>{{ kpi.label }}</span><strong data-analytics-counter="{{ kpi.value }}">{{ '{:,.2f}'.format(kpi.value|float).rstrip('0').rstrip('.') }}</strong></div>{% endfor %}</div>{% endif %}
+    {% if data.footnote %}<p class="smart-chart-footnote">{{ data.footnote }}</p>{% endif %}
+    {% if data.points %}
+    <div class="smart-interactive-chart" data-analytics-chart>
+      <script type="application/json" data-analytics-data>{{ {
+        'title': title, 'type': chart_type, 'points': data.points,
+        'series': data.series_labels|default([]), 'series_keys': data.series_keys|default([]),
+        'series_colors': data.series_colors|default([]), 'unit': data.unit|default('')
+      }|tojson }}</script>
+      <div class="smart-chart-stage" data-chart-stage aria-label="{{ title }}">
+        <div class="smart-chart-loading" role="status">Loading analytics…</div>
+      </div>
+      <div class="smart-chart-selection-bar">
+        <span data-chart-selection-status role="status" aria-live="polite">Select parameters below</span>
+        <div><button type="button" data-chart-select-all>All</button><span aria-hidden="true">/</span><button type="button" data-chart-select-none>None</button></div>
+      </div>
+      <div class="smart-chart-controls" data-chart-controls role="group" aria-label="Visible parameters for {{ title }}"></div>
+      <noscript><p>Enable JavaScript for interactive charts. Excel and View Details remain available.</p></noscript>
+    </div>
+    {% else %}<div class="smart-empty-state"><span class="smart-empty-icon">{{ aurora_icon(definition.icon) }}</span><strong>No data in this scope</strong><small>{{ data.empty_state or 'No authorized ERP activity exists for the selected period and filters.' }}</small></div>{% endif %}
+  {% elif data.kind == 'error' %}
+    <header class="smart-widget-head"><div><p class="eyebrow">WIDGET</p><h3>{{ title }}</h3></div>{% if definition.chart_types %}<button type="button" class="smart-refresh-button" data-widget-configure aria-label="Configure {{ title }}">Configure</button>{% endif %}</header>
+    <div class="smart-empty-state"><span class="smart-empty-icon">{{ aurora_icon('warning') }}</span><strong>Unable to load widget</strong><small>{{ data.message }}</small></div>
+  {% else %}
+    <header class="smart-widget-head"><div><p class="eyebrow">WIDGET</p><h3>{{ title }}</h3></div>{% if definition.chart_types %}<button type="button" class="smart-refresh-button" data-widget-configure aria-label="Configure {{ title }}">Configure</button>{% endif %}</header>
+    <div class="smart-empty-state"><strong>No data</strong><small>{{ data.message or 'No canonical data is available.' }}</small></div>
+  {% endif %}
+</article>

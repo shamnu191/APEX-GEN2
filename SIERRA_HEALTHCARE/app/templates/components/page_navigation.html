@@ -1,0 +1,5 @@
+{% if page_navigation %}
+<nav class="page-return-nav" aria-label="Page navigation" data-page-navigation data-kind="{{ page_navigation.kind }}" data-list-url="{{ page_navigation.list_url }}" data-actor="{{ current_user.id }}" data-workspace="{{ page_navigation.workspace }}">
+<a class="btn btn-secondary page-return-link" href="{{ page_navigation.back_url }}">← Back to {{ page_navigation.label }}</a>
+</nav>
+{% endif %}

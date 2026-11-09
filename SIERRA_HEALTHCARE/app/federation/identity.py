@@ -1,0 +1,69 @@
+"""Live central identity validation over authenticated HTTP, local business actors."""
+from types import SimpleNamespace
+from flask import g, has_request_context, session as browser_session
+from sqlalchemy import select
+from SIERRA_HEALTHCARE.app.core.models import User
+from SIERRA_HEALTHCARE.app.extensions import db
+from SIERRA_HEALTHCARE.app.independent.database import target
+from SIERRA_HEALTHCARE.app.independent.models import LifeIdentity
+from .transport import remote_call, RemoteError
+
+
+def principal(value):
+    return SimpleNamespace(**value)
+
+
+def remote_identities(ids):
+    ids=sorted({int(value) for value in ids})
+    if len(ids)>1000: raise ValueError('Identity lookup is limited to 1000 records.')
+    result=remote_call('identity/users',{'ids':ids})
+    return {int(row['id']):principal(row) for row in result['users']}
+
+
+def state(value):
+    active=bool(value.is_active and value.access_status=='ACTIVE')
+    return {'active':active,'admin':bool(active and value.is_admin),
+            'healthcare':bool(active and value.healthcare_access),
+            'life':bool(active and value.is_factory_account)}
+
+
+def load_life_user(user_id):
+    token=browser_session.get('federation_token')
+    if not token: return None
+    result=remote_call('identity/session/introspect',{'token':token})
+    if not result.get('active'): return None
+    p=principal(result['user'])
+    if not state(p)['life'] or p.must_change_password: return None
+    from SIERRA_HEALTHCARE.app.independent.identity import local_actor
+    actor=local_actor(db.session,p)
+    if db.session.new or db.session.is_modified(actor,include_collections=False):db.session.commit()
+    if str(actor.id)!=str(user_id): return None
+    g.shared_identity=p;g.shared_identity_access=state(p);g.life_actor_id=actor.id
+    g.business_database='life'
+    # Preserve existing business Admin decisions without enabling administration UI.
+    if p.is_admin:
+        db.session.info['shared_administrator_id']=actor.id
+        from SIERRA_HEALTHCARE.app.independent.identity import project_shared_administrator
+        project_shared_administrator(actor)
+    return actor
+
+
+def canonical_access_state(actor):
+    if has_request_context() and getattr(g,'life_actor_id',None)==getattr(actor,'id',None):
+        return g.shared_identity_access
+    identity=db.session.scalar(select(LifeIdentity.healthcare_identity_id).where(LifeIdentity.user_id==actor.id))
+    if not identity:return {'active':False,'admin':False,'healthcare':False,'life':False}
+    key='remote_access_'+str(identity)
+    if has_request_context() and hasattr(g,key):return getattr(g,key)
+    p=remote_identities([identity]).get(identity)
+    value=state(p) if p else {'active':False,'admin':False,'healthcare':False,'life':False}
+    if has_request_context():setattr(g,key,value)
+    return value
+
+
+def administrator_ids():
+    key='remote_admin_ids'
+    if has_request_context() and hasattr(g,key):return getattr(g,key)
+    result=tuple(remote_call('identity/admins',{})['ids'])
+    if has_request_context():setattr(g,key,result)
+    return result

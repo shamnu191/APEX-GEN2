@@ -1,0 +1,10 @@
+(() => {
+  const form=document.getElementById('copyModuleForm'); if(!form)return;
+  const panel=document.getElementById('copyPreview'), content=document.getElementById('copyPreviewContent'), confirm=document.getElementById('copyConfirm'); let token=null;
+  const message=t=>{const p=document.createElement('p');p.textContent=t;content.append(p);};
+  const post=async(url,data)=>{const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':form.elements.csrf_token.value},body:JSON.stringify(data)});const b=await r.json();if(!r.ok)throw Error(b.message||'Request failed. Please retry.');return b;};
+  form.addEventListener('change',e=>{token=null;confirm.hidden=true;if(e.target.matches('[data-select-group]')) e.target.closest('details').querySelectorAll('[name=selected]').forEach(c=>c.checked=e.target.checked);});
+  form.addEventListener('submit',async e=>{e.preventDefault();panel.hidden=false;content.replaceChildren();confirm.hidden=true;try{const b=await post(form.dataset.preview,{selected:[...form.querySelectorAll('[name=selected]:checked')].map(c=>c.value)});(b.issues||[]).forEach(message);(b.modules||[]).forEach(m=>message(`${m.module} → ${m.label} — ${m.status}${m.dependency?' (required dependency)':''}`));[b.schema,b.navigation,b.permissions,b.business_data].filter(Boolean).forEach(message);token=b.token;confirm.hidden=!b.ok;}catch(err){message(err.message);} });
+  confirm.addEventListener('click',async()=>{confirm.disabled=true;try{const b=await post(form.dataset.copy,{token});content.replaceChildren();b.results.forEach(r=>message(`${r.module} → ${r.label}: ${r.status} — ${r.destination}`));message(b.message);confirm.hidden=true;}catch(err){message(err.message);}finally{confirm.disabled=false;}});
+  form.addEventListener('click',async e=>{const b=e.target.closest('[data-disable]');if(!b||b===form)return;e.preventDefault();try{const r=await post(form.dataset.disable,{key:b.dataset.disable});b.textContent='Disabled';b.disabled=true;panel.hidden=false;content.replaceChildren();message(r.message);}catch(err){panel.hidden=false;message(err.message);}});
+})();

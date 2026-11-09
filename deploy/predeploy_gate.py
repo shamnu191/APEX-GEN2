@@ -1,170 +1,162 @@
-"""Read-only database/lineage gate. Never stamps, resets, or repairs a database.
+"""Read-only deployment checks and explicitly enabled two-database upgrades.
 
-python -m deploy.predeploy_gate --check-source  # no dependencies/DB connection
-python -m deploy.predeploy_gate                 # read-only PostgreSQL check
+Normal web startup always invokes --check. Only a separately configured
+PRE_DEPLOY job may invoke --migrate with APEX_AUTO_MIGRATE=true. Each target is
+validated before either is changed; no reset, stamp, downgrade or Factory
+history transfer is performed here.
 """
 from __future__ import annotations
+
 import argparse
+import json
 import os
+from pathlib import Path
+import subprocess
 import sys
-from deploy.source_check import check_source, ROOT
+import tempfile
+
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKSPACES = ("healthcare", "life")
+EXPECTED_NAMES = {
+    "healthcare": "HEALTHCARE_EXPECTED_DATABASE",
+    "life": "LIFE_EXPECTED_DATABASE",
+}
 
 
-def database_engine():
-    from sqlalchemy import create_engine
-    from sqlalchemy.engine import make_url
-    from sqlalchemy.pool import NullPool
-    raw = os.environ.get("DATABASE_URL", "").strip()
-    if not raw or raw.startswith("${"):
-        raise RuntimeError("DATABASE_URL is missing/unresolved. Use the actual attached database component binding.")
+class GateError(RuntimeError):
+    """An actionable, credential-free deployment failure."""
+
+
+def _cli(workspace, command, *arguments, json_result=True):
+    # A separate process prevents frozen `app.*` migration aliases from ever
+    # leaking from one independent workspace into the other.
+    process = subprocess.run(
+        [sys.executable, str(ROOT / "tools" / "database.py"), workspace,
+         command, *arguments],
+        cwd=ROOT, capture_output=True, text=True, timeout=1800,
+        env={**os.environ, "INTERCOMPANY_AUTODELIVER": "false"},
+    )
+    if process.returncode:
+        # The database CLI deliberately sanitizes SQL/driver exceptions. Only
+        # its explicit STOP line is allowed into deployment logs.
+        safe = next((line for line in reversed(process.stderr.splitlines())
+                     if line.startswith("STOP:") and "://" not in line), "")
+        detail = f" {safe}" if safe else ""
+        raise GateError(
+            f"{workspace} {command} stopped (exit {process.returncode}).{detail} "
+            f"Run python tools/database.py {workspace} status for target details."
+        )
+    if not json_result:
+        return None
     try:
-        url = make_url(raw)
-    except Exception:
-        raise RuntimeError("DATABASE_URL is not a valid PostgreSQL URL (value hidden).") from None
-    if url.drivername not in {"postgresql", "postgresql+psycopg"}:
-        raise RuntimeError("Only the centralized PostgreSQL connection is supported.")
-    return create_engine(url.set(drivername="postgresql+psycopg"), poolclass=NullPool,
-                         connect_args={"connect_timeout": 15})
+        return json.loads(process.stdout)
+    except (ValueError, TypeError):
+        raise GateError(f"{workspace} returned an invalid database-check result.") from None
 
 
-def inspect_connection(connection, manifest: dict) -> str:
-    """SELECT/catalog inspection only; caller owns the transaction and its mode."""
-    from sqlalchemy import inspect, text
-    inspector = inspect(connection)
-    if connection.execute(text("SELECT current_schema()")).scalar_one() != "public":
-        raise RuntimeError("Expected canonical public schema. Do not change the schema/search_path to force an upgrade.")
-    tables = set(inspector.get_table_names(schema="public"))
-    if "alembic_version" not in tables:
-        raise RuntimeError("No alembic_version: this package upgrades the existing cloud DB; it does not reset/initialize it.")
-    rows = list(connection.execute(text("SELECT version_num FROM public.alembic_version")).scalars())
-    if len(rows) != 1:
-        raise RuntimeError("Expected one active Alembic revision, found " + str(len(rows)))
-    revision = rows[0]
-    chain = manifest["chain"]
-    if revision not in chain:
-        raise RuntimeError("Database revision " + str(revision) + " belongs to a different history. Stop; do not stamp/reset.")
-    position = chain.index(revision)
-    if position < chain.index(manifest["confirmed_production_base"]):
-        raise RuntimeError("Database predates the confirmed cloud 20261026_0099 baseline; review before upgrading.")
-    def since(rev): return position >= chain.index(rev)
-    def require_tables(names, label):
-        absent = sorted(set(names) - tables)
-        if absent:
-            raise RuntimeError(label + " fingerprint missing tables: " + ", ".join(absent))
-    def require_columns(table, names, label):
-        if table not in tables:
-            raise RuntimeError(label + " missing table: " + table)
-        present = {c["name"] for c in inspector.get_columns(table, schema="public")}
-        absent = sorted(set(names) - present)
-        if absent:
-            raise RuntimeError(label + " missing columns: " + table + "." + ", ".join(absent))
-    require_tables(("users", "items", "locations", "warehouses", "purchase_order_ready_events",
-        "hospitals", "hospital_item_codes", "warehouse_stock_holdings", "warehouse_stock_holding_lines",
-        "warehouse_stock_holding_positions", "warehouse_stock_holding_transfers",
-        "warehouse_holding_actions", "warehouse_holding_action_lines", "operations_opening_import_batches",
-        "operations_opening_import_rows", "operations_historical_openings", "operations_opening_invoice_matches",
-        "operations_opening_corrections", "operations_opening_import_invoice_selections"), "Cloud 0099")
-    if tables & {"warehouse_holdings", "warehouse_holding_lines", "warehouse_holding_transfer_lines"}:
-        raise RuntimeError("Alternate Warehouse Holdings Variant B detected; do not merge/stamp histories.")
-    require_columns("navigation_main_module_overrides", ("sort_order_override",), "Cloud 0089")
-    # Distinguish the confirmed cloud 0099 (Historical Openings) from the
-    # unrelated local revision that reused the same ID for Durable Import.
-    uniques = inspector.get_unique_constraints("inbound_receipt_batches", schema="public")
-    if not any(u.get("name") == "uq_inbound_receipt_batches_wr_lot_identity"
-               and u.get("column_names") == ["warehouse_receipt_id", "batch", "mfg_date", "exp_date"]
-               for u in uniques):
-        raise RuntimeError("Cloud multi-batch recovery constraint fingerprint missing; this may be the alternate local lineage.")
-    if since("20261029_0100_import"):
-        require_tables(("operations_import_file_chunks", "operations_import_workers"), "Durable Import")
-    elif tables & {"operations_import_file_chunks", "operations_import_workers"}:
-        raise RuntimeError("Revision 0099 has Durable Import tables: alternate or mixed history, not the confirmed production 0099 baseline.")
-    if since("20261029_0104_compat"):
-        require_tables(("sales_order_approvals", "sales_order_approval_lines", "delivery_offer_revisions",
-            "delivery_replacement_groups", "delivery_replacement_mappings"), "Controlled delivery")
-    if since("20261029_0108_response"):
-        require_columns("supplier_response_lines", ("response_recorded",), "Supplier response")
-        require_columns("supplier_confirmation_events", ("response_mode",), "Supplier confirmation")
-        require_columns("supplier_confirmation_event_lines", ("shortfall_qty",), "Supplier confirmation")
-    if since("20261030_0113_celiac"):
-        require_tables(("sales_areas",), "Celiac")
-        require_columns("operations_order_lines", ("area_id",), "Celiac")
-        require_columns("delivery_requests", ("celiac_area_id", "hospital_name", "number_of_meals",
-            "replacement_allowed", "celiac_submission_key"), "Celiac")
-    else:
-        if "sales_areas" in tables:
-            raise RuntimeError("Future Celiac tables already exist below their recorded revision; inspect partial/mixed history.")
-        count = connection.execute(text("SELECT count(*) FROM public.delivery_requests WHERE request_type='CELIAC'")).scalar_one()
-        if count:
-            raise RuntimeError(f"{count} pre-existing Celiac requests need reviewed area/hospital/meal mapping before the new constraint. No placeholder data will be invented.")
-    if since("20261030_0114_smart_import"):
-        require_tables(("operations_po_import_changes",), "Smart Sales PO import")
-        require_columns("operations_opening_import_batches", ("comparison_version", "compared_at"), "Smart import")
-        require_columns("operations_opening_import_rows", ("operations_order_id", "expected_record_hash", "proposal_hash"), "Smart import")
-    elif "operations_po_import_changes" in tables:
-        raise RuntimeError("Future smart-import schema exists below its recorded revision.")
-    if since("20261101_0117_task_assignees"):
-        require_tables(("task_assignments",), "Shared Tasks")
-        require_columns("tasks", ("assignment_version",), "Shared Tasks")
-        functions = set(connection.execute(text("SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public'")).scalars())
-        needed = {"apex_task_seed_assignment", "apex_task_project_assignee", "apex_task_guard_projection", "apex_task_require_assignment"}
-        if not needed <= functions:
-            raise RuntimeError("Shared Task relationship functions are incomplete.")
-    else:
-        if "task_assignments" in tables:
-            raise RuntimeError("Future task_assignments exists below its recorded revision.")
-        invalid = connection.execute(text("SELECT count(*) FROM public.tasks WHERE assigned_to_user_id IS NULL OR created_by_user_id IS NULL")).scalar_one()
-        if invalid:
-            raise RuntimeError("Legacy Tasks have missing assignee/creator identities; review before migration.")
-    if since("20261101_0118_delivery_location"):
-        # Reuse the supplied revision's explicit type/nullability/index contract.
-        import importlib.util
-        path = ROOT / "migrations/versions/20261101_0118_delivery_location.py"
-        spec = importlib.util.spec_from_file_location("apex_delivery_location_contract", path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        problems = module.precheck(connection, applied=True)
-        if problems:
-            raise RuntimeError("Delivery Location contract: " + "; ".join(problems))
-    else:
-        for table in ("operations_order_lines", "sales_order_approvals"):
-            if table in tables and "delivery_location" in {c["name"] for c in inspector.get_columns(table, schema="public")}:
-                raise RuntimeError("Future delivery_location column already exists below its revision: " + table)
-    return revision
+def _validate_pair(reports, *, require_expected_names, require_schema_contract=True):
+    identities = set()
+    targets = set()
+    for workspace in WORKSPACES:
+        report = reports[workspace]
+        if report.get("workspace") != workspace:
+            raise GateError("A database check returned the wrong workspace.")
+        expected = os.getenv(EXPECTED_NAMES[workspace], "").strip()
+        if require_expected_names and not expected:
+            raise GateError(f"Set {EXPECTED_NAMES[workspace]} to the independently verified database name.")
+        if expected and report.get("database") != expected:
+            raise GateError(f"{workspace} differs from {EXPECTED_NAMES[workspace]}.")
+        target = (report.get("server_address"), report.get("server_port"), report.get("database"))
+        if target in targets:
+            raise GateError("Both connections resolved to the same PostgreSQL database.")
+        targets.add(target)
+        identity = report.get("identity")
+        if identity:
+            if identity.get("workspace") != workspace:
+                raise GateError(f"{workspace} has an opposite-workspace identity.")
+            instance = identity.get("instance_id")
+            if not instance or instance in identities:
+                raise GateError("Workspace database instance identities must be present and distinct.")
+            identities.add(instance)
+        if require_schema_contract and (report.get("missing_columns") or report.get("schema_problems")):
+            raise GateError(f"{workspace} failed its required schema contract; inspect its read-only status and do not stamp its revision.")
 
 
-def check_database(manifest: dict) -> str:
-    from sqlalchemy import text
-    engine = database_engine()
-    try:
-        with engine.connect() as connection:
-            with connection.begin():
-                connection.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
-                connection.execute(text("SET LOCAL lock_timeout = '5s'"))
-                connection.execute(text("SET LOCAL statement_timeout = '30s'"))
-                revision = inspect_connection(connection, manifest)
-        print("READ-ONLY DATABASE CHECK PASSED: " + revision + " -> " + manifest["head"], flush=True)
-        return revision
-    finally:
-        engine.dispose()
+def _require_ready(reports):
+    for workspace, report in reports.items():
+        if not report.get("schema_ready"):
+            raise GateError(
+                f"{workspace} is not schema-ready. Review its status and complete the "
+                "authorized pre-deploy migrations before starting this build."
+            )
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check-source", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="read-only startup check (default)")
+    mode.add_argument("--audit", action="store_true", help="read-only status; permits pending migrations")
+    mode.add_argument("--source-only", action="store_true", help="verify packaged migration files without connecting")
+    mode.add_argument("--migrate", action="store_true", help="explicitly enabled forward migrations in a PRE_DEPLOY job")
     args = parser.parse_args(argv)
+    load_dotenv(ROOT / ".env", override=False)
     try:
-        manifest = check_source()
-        print(f"SOURCE CHECK PASSED: {len(manifest['chain'])} migrations; head={manifest['head']}", flush=True)
-        if not args.check_source:
-            check_database(manifest)
+        from apex_runtime.configuration import production, boolean_setting, validate_targets
+        from apex_runtime.database import digest, validate_source_integrity
+
+        sources = {workspace: validate_source_integrity(workspace) for workspace in WORKSPACES}
+        if args.source_only:
+            print(json.dumps({"build": "0155-digitalocean", "sources": sources}, indent=2))
+            return 0
+        validate_targets()
+        if args.migrate and not boolean_setting("APEX_AUTO_MIGRATE", False):
+            raise GateError("Forward migrations require APEX_AUTO_MIGRATE=true in the authorized PRE_DEPLOY job.")
+
+        # No writes occur until BOTH independent database reports pass.
+        reports = {workspace: _cli(workspace, "status") for workspace in WORKSPACES}
+        _validate_pair(reports, require_expected_names=args.migrate or (production() and not args.audit),
+                       require_schema_contract=not args.audit)
+        if args.migrate:
+            if production() and not reports['healthcare'].get('revisions'):
+                raise GateError(
+                    'The existing production Healthcare database has no applied revision. '
+                    'Refusing to initialize it automatically; verify the connection and '
+                    'preserve the existing production database. Fresh test databases use '
+                    'the separately reviewed tools/database.py initialization procedure.'
+                )
+            with tempfile.TemporaryDirectory(prefix="apex-reviewed-deploy-") as directory:
+                for workspace in WORKSPACES:
+                    report = reports[workspace]
+                    if not report.get("pending"):
+                        continue
+                    preview = {"review": report, "sha256": digest(report)}
+                    path = Path(directory) / f"{workspace}.json"
+                    path.write_text(json.dumps(preview, indent=2), encoding="utf-8")
+                    path.chmod(0o600)
+                    print(f"Applying {len(report['pending'])} reviewed forward migrations for {workspace}.", flush=True)
+                    _cli(workspace, "apply", "--file", str(path), "--confirm", preview["sha256"],
+                         "--expected-database", report["database"], "--allow-remote", json_result=False)
+            reports = {workspace: _cli(workspace, "status") for workspace in WORKSPACES}
+            _validate_pair(reports, require_expected_names=True)
+        if not args.audit:
+            _require_ready(reports)
+        result = {"build": "0155-digitalocean", "mode": "migrate" if args.migrate else "audit" if args.audit else "check",
+                  "sources": sources, "databases": reports}
+        print(json.dumps(result, indent=2))
+        if not reports["life"].get("factory_cutover_verified"):
+            print("Life Factory history transition is not verified. Its business pages remain blocked; "
+                  "follow the separately reviewed Factory transition procedure.", file=sys.stderr)
         return 0
+    except subprocess.TimeoutExpired:
+        print("STOP: A database operation exceeded its deployment time limit. Check both targets before retrying.", file=sys.stderr)
+        return 2
+    except (GateError, ValueError, RuntimeError) as exc:
+        print("STOP:", str(exc), file=sys.stderr)
+        return 2
     except Exception as exc:
-        # SQLAlchemy normally masks passwords; nevertheless keep connection URLs out of error output.
-        message = str(exc)
-        raw = os.environ.get("DATABASE_URL", "")
-        if raw: message = message.replace(raw, "[DATABASE_URL hidden]")
-        print("APEX PREDEPLOY BLOCKED: " + message, file=sys.stderr, flush=True)
-        print("Preflight made no database changes. Do not stamp/reset/bypass checks.", file=sys.stderr, flush=True)
+        print(f"STOP: Deployment check failed ({type(exc).__name__}); no connection credentials were printed.", file=sys.stderr)
         return 2
 
 

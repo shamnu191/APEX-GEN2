@@ -1,0 +1,41 @@
+{% extends 'layouts/base.html' %}
+{% from 'components/pagination.html' import render_pagination %}
+{% block title %}Order Request · {{ app_name }}{% endblock %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static', filename='css/local_factory_status.css') }}?v=0122"><script src="{{ url_for('static', filename='js/local_factory_status.js') }}?v=0122" defer></script>{% endblock %}
+{% block content %}
+<section class="hero-strip phase4-hero"><div><span class="phase-tag">PROCUREMENT</span><div><h2>Order Request</h2><p>Authorized Purchase Orders · review confirmations, delivery status, and receiving progress.</p></div></div></section>
+<section class="panel procurement-workspace-panel" id="myOrdersPanel" data-status-url-template="{{ url_for('procurement.order_status', po_id=0) }}">
+  <div class="panel-head"><div><p class="eyebrow">Requester Workspace</p><h2>Order Request</h2><p>Track your requests, supplier responses and delivery progress.</p></div></div>
+  <form class="items-searchbar phase4-filter-toolbar apex-filterbar" method="get">
+    <div class="search-field"><span>⌕</span><input type="search" name="q" value="{{ q }}" placeholder="Search PO, Supplier or Product"></div>
+    <select class="filter-select" name="status"><option value="">All Statuses</option><option value="ACTION_REQUIRED" {% if status_filter=="ACTION_REQUIRED" %}selected{% endif %}>Action Required</option>{% for code,label in status_options.items() %}<option value="{{ code }}" {% if status_filter==code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+    <select class="filter-select" name="cancellation"><option value="">All Cancellation States</option>{% for code,label in cancellation_options.items() %}<option value="{{ code }}" {% if cancellation_filter==code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+    <button class="btn btn-primary" type="submit">Search</button><a class="btn btn-ghost" href="{{ url_for('procurement.my_orders') }}">Clear</a>
+  </form>
+  <div class="table-wrap commercial-table-wrap erp-sticky-action-wrap my-orders-table-wrap"><table data-layout-key="procurement.my_orders.myorderspanel" class="erp-table commercial-table my-orders-table erp-sticky-action-table">
+    <thead><tr><th data-layout-column="po_id">PO ID</th><th data-layout-column="requested_by">Requested By</th><th data-layout-column="supplier">Supplier</th><th data-layout-column="products">Products</th><th data-layout-column="total_qty" class="quantity-head">Total Qty</th><th data-layout-column="current_status">Current Status</th><th data-layout-column="requested_date">Requested Date</th><th data-layout-column="planned_etd">Planned ETD</th><th data-layout-column="cancellation">Cancellation</th><th data-layout-column="action" class="action-head">Action</th></tr></thead>
+    <tbody>{% for po in po_page.items %}{% set s=summaries.get(po.id,{}) %}
+      <tr data-my-order-row="{{ po.id }}">
+        <td class="reference-cell"><span class="reference-chip table-reference mono">{{ po.po_ref }}</span></td>
+        <td><span class="cell-primary table-clamp" title="{{ po.requester.username if po.requester else 'System / former user' }}">{{ po.requester.username if po.requester else 'System / former user' }}</span></td>
+        <td><span class="cell-primary table-clamp" title="{{ po.supplier.name }}">{{ po.supplier.name }}</span></td>
+        {% set product_count=s.get('product_count',0) %}<td class="product-count-cell"><span class="cell-primary">{{ product_count }} Product{{ '' if product_count == 1 else 's' }}</span></td>
+        <td class="quantity-cell"><strong>{{ '{:,}'.format(s.get('qty',0)) }}</strong></td>
+        <td><span class="status-badge">{{ s.get('display_status', po.status_label) }}</span></td>
+        <td class="date-cell">{{ po.created_at|business_date }}</td><td class="date-cell" data-order-etd-cell="{{ po.id }}" title="{{ po.order_planned_etd_source|default('Order-level Planned ETD') }}">{{ po.order_planned_etd|default(po.planned_etd, true)|business_date }}</td>
+        <td>{% if s.get('cancellation_pending') %}<span class="muted-text">Review requested</span>{% else %}<span class="muted-text">—</span>{% endif %}</td>
+        <td class="action-cell"><a class="btn btn-row-action" href="{{ url_for('procurement.my_order_details', po_id=po.id) }}" data-details-url="{{ url_for('procurement.my_order_preview', po_id=po.id) }}">View Request</a></td>
+      </tr>
+    {% else %}<tr><td colspan="10"><div class="empty-state"><strong>No orders found</strong><span>No Purchase Orders are available inside your authorized Order Request scope.</span></div></td></tr>{% endfor %}</tbody>
+  </table></div>
+  {{ render_pagination(po_page, 'orders', 'procurement.my_orders', 'page') }}
+</section>
+
+{% include 'procurement/_order_request_view.html' %}
+{% include 'procurement/_order_etd_editor.html' %}
+
+<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
+<script type="application/json" data-ar-config>{"kind":"order_requests","title":"Order Request","queueTitle":"Order Requests","subtitle":"Review your requests, supplier responses and delivery progress.","table":"#myOrdersPanel table","queue":["po_id","supplier","products"],"status":"current_status","facts":["requested_by","requested_date","planned_etd","total_qty"],"sums":[["Requested Qty","total_qty"]],"primaryFilters":["status","cancellation"],"total":{{ po_page.total|tojson }},"backUrl":{{ workspace_url_for('auth.module_hub',module_key='procurement')|tojson }},"actor":{{ (current_user.id|string)|tojson }},"module":"Procurement","actionLabel":"View Request"}</script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0141" defer></script>
+{% endblock %}
+{% block extra_scripts %}{{ super() }}<script src="{{ url_for('static', filename='js/order_planned_etd.js') }}?v=20261022-etd-live-1" defer></script><script src="{{ url_for('static', filename='js/factory_proposal_review.js') }}?v=0122" defer></script>{% endblock %}

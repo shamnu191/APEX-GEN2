@@ -1,0 +1,77 @@
+/* Display only. Keep each table, filter and resize control in its original DOM. */
+@media screen {
+  /* A few legacy dedicated wrappers clip overflowing columns completely.
+     Enable their own scrollbar only after the controller detects actual overflow. */
+  body.apex-ref-ui :is(.table-wrap, .table-scroll, .commercial-table-wrap).apex-table-viewport-scroll {
+    overflow-x: auto !important;
+  }
+  /* This legacy ten-column report inherited seven-column percentage widths and
+     min-width:0, which crushed its remaining quantities even on desktop. Let
+     its existing visible columns size to their content inside the same scroller.
+     Explicit saved inline widths/alignment and responsive visibility still win. */
+  table.apex-table-viewport[data-layout-key="procurement.analytics"] {
+    table-layout: auto !important;
+    width: max-content !important;
+    min-width: 100% !important;
+  }
+  table.apex-table-viewport[data-layout-key="procurement.analytics"] > thead > tr > th {
+    width: auto !important;
+  }
+  table.apex-table-viewport > thead {
+    position: relative;
+    z-index: 30;
+    transform: translate3d(0, var(--apex-table-head-y, 0px), 0);
+    background: var(--apex-table-head-background, var(--surface, #fff));
+  }
+  /* Existing sticky-right/left columns keep their position and horizontal edge.
+     Move the whole original heading, including filter rows, as one unit. */
+  table.apex-table-viewport > thead > tr > :is(th, td) {
+    top: auto !important;
+    bottom: auto !important;
+    inset-block-start: auto !important;
+    inset-block-end: auto !important;
+  }
+  .apex-table-viewport-bar {
+    position: fixed !important;
+    inset: auto;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-sizing: border-box;
+    height: 16px;
+    min-height: 16px;
+    max-height: 16px;
+    border: 1px solid var(--border, #d5dde6);
+    border-radius: 3px;
+    overflow-x: scroll !important;
+    overflow-y: hidden !important;
+    background: var(--surface, #fff);
+    color: var(--text, #24364b);
+    scrollbar-width: thin;
+    scrollbar-color: var(--muted, #7d90a6) var(--surface, #fff);
+    overscroll-behavior: contain;
+    z-index: 90;
+    contain: layout paint;
+  }
+  .apex-table-viewport-bar[hidden] { display: none !important; }
+  .apex-table-viewport-bar:focus-visible {
+    outline: 2px solid var(--primary, #2463eb);
+    outline-offset: 1px;
+  }
+  .apex-table-viewport-bar::-webkit-scrollbar { height: 12px; }
+  .apex-table-viewport-bar::-webkit-scrollbar-track { background: var(--surface, #fff); }
+  .apex-table-viewport-bar::-webkit-scrollbar-thumb {
+    background: var(--muted, #7d90a6);
+    border: 2px solid var(--surface, #fff);
+    border-radius: 8px;
+  }
+  .apex-table-viewport-bar > span {
+    display: block;
+    height: 1px;
+    min-height: 1px;
+    pointer-events: none;
+  }
+}
+@media print {
+  .apex-table-viewport-bar { display: none !important; }
+  table.apex-table-viewport > thead { transform: none !important; }
+}

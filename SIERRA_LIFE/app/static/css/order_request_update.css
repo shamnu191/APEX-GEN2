@@ -1,0 +1,33 @@
+/* Scoped to the original-requester's existing editor. Creation/returned flows retain their steps. */
+#purchaseOrderCreatePanel[data-update-editor="1"]{padding:20px}
+#purchaseOrderCreatePanel[data-update-editor="1"]>.panel-head{padding:0 0 12px;min-height:0}
+#purchaseOrderCreatePanel[data-update-editor="1"]>.panel-head p{margin:4px 0}
+#purchaseOrderCreatePanel[data-update-editor="1"]>.panel-footnote{margin:4px 0 10px}
+#purchaseOrderCreatePanel[data-update-editor="1"] :is(#poCreateStepIndicator,#continuePoSupplier,#continuePoReview,#backPoSupplier,#backPoProducts,#cancelReturnedEditor,#purchaseOrderReview,#poCreateStep3>.detail-section-heading){display:none}
+#purchaseOrderCreatePanel[data-update-editor="1"] #poCreateStep1{display:grid;grid-template-columns:minmax(240px,1fr) minmax(180px,.6fr) minmax(240px,1.2fr);gap:16px;align-items:start}
+#purchaseOrderCreatePanel[data-update-editor="1"] #poCreateStep1>.detail-section-heading{display:none}
+#purchaseOrderCreatePanel[data-update-editor="1"] #purchaseOrderSelectedSupplier{display:none}
+#purchaseOrderCreatePanel[data-update-editor="1"] #poCreateStep1>.form-actions{display:none}
+#purchaseOrderCreatePanel[data-update-editor="1"] .returned-order-reason{padding:8px 12px;margin:0 0 8px}
+#purchaseOrderCreatePanel[data-update-editor="1"] .returned-order-reason p{margin:3px 0}
+#purchaseOrderCreatePanel[data-update-editor="1"] .po-product-two-panel{grid-template-columns:minmax(250px,.75fr) minmax(0,1.6fr)!important;gap:16px}
+#purchaseOrderCreatePanel[data-update-editor="1"] .po-product-panel-head{padding:8px 10px;margin-bottom:10px}
+#purchaseOrderCreatePanel[data-update-editor="1"] #poCreateStep2>.detail-section-heading{margin:0}
+#purchaseOrderCreatePanel[data-update-editor="1"] #poCreateStep2>.detail-section-heading>span{display:none}
+#purchaseOrderCreatePanel[data-update-editor="1"] .selected-order-items{max-height:480px;overflow:auto}
+#purchaseOrderCreatePanel[data-update-editor="1"] .selected-order-item{padding:12px;grid-template-columns:minmax(0,1fr) 120px 36px;min-height:76px}
+#purchaseOrderCreatePanel[data-update-editor="1"] .selected-order-item .minus{grid-column:3;grid-row:1}
+#purchaseOrderCreatePanel[data-update-editor="1"] .selected-order-copy{grid-column:1;grid-row:1;min-width:0}
+#purchaseOrderCreatePanel[data-update-editor="1"] .compact-qty-field{grid-column:2;grid-row:1}
+#purchaseOrderCreatePanel[data-update-editor="1"] .selected-order-copy strong{font-size:15px;line-height:1.4}
+#purchaseOrderCreatePanel[data-update-editor="1"] #poCreateStep3{padding-top:12px}
+#purchaseOrderCreatePanel[data-update-editor="1"] #poCreateStep3>.form-field{display:none}
+#purchaseOrderCreatePanel[data-update-editor="1"] #poCreateStep3>.form-actions{border-top:1px solid var(--border);padding-top:16px;display:flex;justify-content:flex-end}
+#purchaseOrderCreatePanel[data-update-editor="1"] #poCreateStep3>.form-actions>a{margin-right:auto}
+@media(max-width:900px){#purchaseOrderCreatePanel[data-update-editor="1"] :is(#poCreateStep1,.po-product-two-panel){grid-template-columns:minmax(0,1fr)!important}}
+@media(max-width:600px){
+ #purchaseOrderCreatePanel[data-update-editor="1"] .selected-order-item{grid-template-columns:minmax(0,1fr) 36px;gap:8px}
+ #purchaseOrderCreatePanel[data-update-editor="1"] .selected-order-copy{grid-column:1/-1;grid-row:1}
+ #purchaseOrderCreatePanel[data-update-editor="1"] .compact-qty-field{grid-column:1;grid-row:2}
+ #purchaseOrderCreatePanel[data-update-editor="1"] .selected-order-item .minus{grid-column:2;grid-row:2}
+}

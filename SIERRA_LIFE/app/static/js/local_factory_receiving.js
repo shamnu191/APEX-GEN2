@@ -1,0 +1,64 @@
+(() => {
+'use strict';
+const host=document.getElementById('localFactoryReceiving');if(!host)return;
+const warehouse=document.getElementById('localWarehouse'),box=document.getElementById('localReceivingMessage'),rows=document.getElementById('localReceivingRows');let busy=false,warehousePage=1,warehouseRequest=0;
+const show=(text,error=false)=>{box.hidden=false;box.textContent=text;box.className=`inline-message ${error?'is-error':'is-success'}`;};
+const qty=value=>{const raw=String(value??'').trim()||'0';if(!/^\d+$/.test(raw)||BigInt(raw)>9223372036854775807n)throw Error('Quantities must be whole nonnegative numbers.');return BigInt(raw);};
+async function findWarehouse(page=1){
+ if(!warehouse)return;
+ const q=document.getElementById('localWarehouseSearch').value.trim(),url=new URL(host.dataset.warehouseUrl,location.origin);
+ const token=++warehouseRequest;
+ url.searchParams.set('q',q);url.searchParams.set('page',page);
+ const before=warehouse.value;warehouse.disabled=true;
+ try{
+  const live=async()=>{const response=await fetch(url,{credentials:'same-origin',cache:'no-store'}),value=await response.json();if(!response.ok||!value.ok)throw Error(value.message||'Warehouse search failed.');return value;};
+  const data=window.ApexBrowserCache?await window.ApexBrowserCache.lookup('receipt_warehouses',{q,page:String(page)},{fallback:live,onCached:saved=>{
+   if(token!==warehouseRequest)return;
+   warehouse.replaceChildren(new Option('Refreshing saved lookup…',''));
+   for(const row of saved.results)warehouse.add(new Option(row.label,row.id));
+   warehouse.disabled=true;
+  }}):await live();
+  if(token!==warehouseRequest || q!==document.getElementById('localWarehouseSearch').value.trim())return;
+  warehousePage=data.page;warehouse.replaceChildren(new Option('Select Warehouse',''));
+  for(const row of data.results)warehouse.add(new Option(row.label,row.id));
+  if([...warehouse.options].some(option=>option.value===before))warehouse.value=before;
+  if(warehouse.value!==before)warehouse.dispatchEvent(new Event('change'));
+  const pager=document.getElementById('localWarehousePages');pager.replaceChildren();
+  for(const [label,target,disabled] of [['Previous',page-1,!data.has_prev],['Next',page+1,!data.has_next]]){
+   const button=document.createElement('button');button.type='button';button.className='btn btn-ghost';button.textContent=label;button.disabled=disabled;button.onclick=()=>findWarehouse(target);pager.append(button);
+  }
+  const note=document.createElement('span');note.textContent=`${data.page} / ${data.pages} · ${data.total} Warehouses`;pager.append(note);
+ }catch(error){if(token!==warehouseRequest)return;warehouse.replaceChildren(new Option('Search again online',''));if(before)warehouse.dispatchEvent(new Event('change'));show(error.message,true);}
+ finally{if(token===warehouseRequest)warehouse.disabled=false;}
+}
+window.addEventListener('apex:lookup-cache-invalidated',event=>{
+ if(!warehouse || event.detail?.reason==='changed' && !event.detail?.datasets?.includes('receipt_warehouses'))return;
+ warehouseRequest+=1;warehouse.disabled=false;
+ warehouse.replaceChildren(new Option('Find Warehouse',''));warehouse.dispatchEvent(new Event('change'));
+});
+document.getElementById('localFindWarehouse')?.addEventListener('click',()=>findWarehouse());document.getElementById('localWarehouseSearch')?.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();findWarehouse();}});
+function addLocation(row){const destination=document.createElement('div');destination.className='local-location-row';destination.innerHTML='<div class="remote-field"><input data-lr-location-id type="hidden"><input data-lr-location-search type="search" autocomplete="off"><button data-lr-location-find class="btn btn-secondary" type="button">Find</button><div data-lr-location-results class="lookup-results" hidden></div></div><input data-lr-location-qty type="text" inputmode="numeric" pattern="[0-9]*" maxlength="19" placeholder="Qty"><button data-lr-location-remove type="button" class="btn btn-ghost" aria-label="Remove Location">×</button>';row.querySelector('[data-lr-locations]').append(destination);destination._picker=window.ApexLocationPicker.attach({input:destination.querySelector('[data-lr-location-search]'),hidden:destination.querySelector('[data-lr-location-id]'),results:destination.querySelector('[data-lr-location-results]'),findButton:destination.querySelector('[data-lr-location-find]'),endpoint:host.dataset.locationUrl,warehouseId:()=>warehouse?.value,warehouseElement:warehouse});destination.querySelector('[data-lr-location-remove]').onclick=()=>{destination._picker.destroy();destination.remove();};}
+function updateAllocation(row){
+ const summary=row.querySelector('[data-lr-allocation-summary]');if(!summary)return;
+ try{const good=qty(row.querySelector('[data-lr-good]').value),allocated=[...row.querySelectorAll('[data-lr-location-qty]')].reduce((sum,input)=>sum+qty(input.value),0n);
+ summary.textContent=`${allocated.toLocaleString()} allocated · ${(good>=allocated?good-allocated:0n).toLocaleString()} pending${allocated>good?' · Exceeds Good Qty':''}`;
+ }catch(_){summary.textContent='Enter valid whole quantities.';}
+}
+rows?.addEventListener('input',event=>{const row=event.target.closest('[data-local-line]');if(row)updateAllocation(row);});
+rows?.addEventListener('click',event=>{
+ const row=event.target.closest('[data-local-line]');if(!row)return;
+ if(event.target.closest('[data-lr-allocate]')){
+  try{if(!warehouse.value)throw Error('Select a receiving Warehouse before allocating stock.');if(qty(row.querySelector('[data-lr-good]').value)<1n)throw Error('Enter a positive Good Qty before allocating stock.');
+   const panel=row.querySelector('.local-allocations');panel.open=true;if(!panel.querySelector('.local-location-row'))addLocation(row);
+   panel.scrollIntoView({block:'nearest',inline:'center'});panel.querySelector('[data-lr-location-search]')?.focus();
+  }catch(error){show(error.message,true);}
+ }
+ updateAllocation(row);
+});
+async function loadDispatches(row,page){
+ const url=new URL(host.dataset.dispatchUrl,location.origin);url.searchParams.set('po_id',host.dataset.poId);url.searchParams.set('line_id',row.dataset.localLine);url.searchParams.set('page',page);
+ try{const response=await fetch(url,{credentials:'same-origin',cache:'no-store'}),data=await response.json();if(!response.ok||!data.ok)throw Error(data.message||'Dispatch lookup failed.');const picker=row.querySelector('[data-lr-dispatch]');picker.replaceChildren(new Option('Select Dispatch',''));for(const value of data.results){const option=new Option(value.label,value.id);option.dataset.remaining=value.remaining_qty;picker.add(option);}if(data.results.length===1&&!data.has_prev&&!data.has_next)picker.value=data.results[0].id;const pager=row.querySelector('[data-lr-dispatch-pages]');pager.replaceChildren();for(const [label,target,disabled] of [['Previous',data.page-1,!data.has_prev],['Next',data.page+1,!data.has_next]]){const button=document.createElement('button');button.type='button';button.className='btn btn-ghost';button.textContent=label;button.disabled=disabled;button.dataset.lrDispatchPage=String(target);pager.append(button);}const note=document.createElement('span');note.textContent=`${data.page} / ${data.pages}`;pager.append(note);}catch(error){show(error.message,true);}
+}
+rows?.addEventListener('click',event=>{const row=event.target.closest('[data-local-line]');if(!row)return;const dispatchPage=event.target.closest('[data-lr-dispatch-page]');if(dispatchPage){loadDispatches(row,Number(dispatchPage.dataset.lrDispatchPage));return;}if(event.target.closest('[data-lr-add-location]'))addLocation(row);if(event.target.closest('[data-lr-add-batch]')){const clone=row.cloneNode(true);clone.querySelectorAll('input').forEach(input=>input.value='');clone.querySelector('[data-lr-locations]')?.replaceChildren();const button=clone.querySelector('[data-lr-add-batch]');button.removeAttribute('data-lr-add-batch');button.setAttribute('data-lr-remove-batch','');button.textContent='Remove Batch';row.insertAdjacentElement('afterend',clone);clone.querySelector('.local-allocations')?.removeAttribute('open');updateAllocation(clone);}if(event.target.closest('[data-lr-remove-batch]')){row.querySelectorAll('.local-location-row').forEach(node=>node._picker?.destroy());row.remove();}});
+document.getElementById('localConfirmReceipt')?.addEventListener('click',async()=>{if(busy)return;try{if(!warehouse.value)throw Error('Select a receiving Warehouse.');const sfda=document.getElementById('localSfda').value;if(!sfda)throw Error('Select SFDA Status.');const lines=[],totals=new Map(),dispatchTotals=new Map();for(const row of rows.querySelectorAll('[data-local-line]')){if(!row.querySelector('[data-lr-good]'))continue;const good=qty(row.querySelector('[data-lr-good]').value),damage=qty(row.querySelector('[data-lr-damage]').value);if(good+damage===0n)continue;const id=row.dataset.localLine,total=(totals.get(id)||0n)+good+damage;totals.set(id,total);if(total>BigInt(row.dataset.remaining))throw Error('Total received Batch quantities exceed the outstanding confirmed quantity.');const source=row.querySelector('[data-lr-dispatch]'),dispatchId=source?.value||null;if(row.dataset.dispatchRequired==='1'&&!dispatchId)throw Error('Select the actual Factory Dispatch for each received Batch.');if(dispatchId){const dispatchedTotal=(dispatchTotals.get(dispatchId)||0n)+good+damage;dispatchTotals.set(dispatchId,dispatchedTotal);if(dispatchedTotal>BigInt(source.selectedOptions[0].dataset.remaining))throw Error('Received Batch quantities exceed the selected Factory Dispatch balance.');}const batch=row.querySelector('[data-lr-batch]').value.trim(),mfg=row.querySelector('[data-lr-mfg]').value,exp=row.querySelector('[data-lr-exp]').value,reason=row.querySelector('[data-lr-damage-reason]').value.trim();if(!batch||!mfg||!exp)throw Error('Batch, MFG and EXP are required for every received Batch.');if(damage>0n&&!reason)throw Error('Enter a damage reason for Damaged Qty.');const allocations=[];let allocated=0n;for(const destination of row.querySelectorAll('.local-location-row')){const locationId=destination.querySelector('[data-lr-location-id]').value,q=qty(destination.querySelector('[data-lr-location-qty]').value);if(!locationId&&q===0n)continue;if(!locationId||q===0n)throw Error('Choose a Location and positive Allocation Qty.');allocated+=q;allocations.push({location_id:locationId,quantity:String(q)});}if(new Set(allocations.map(a=>a.location_id)).size!==allocations.length)throw Error('A Location cannot be entered twice for the same Batch.');if(allocated>good)throw Error('Allocated Qty cannot exceed Good Qty.');lines.push({purchase_order_line_id:id,dispatch_line_id:dispatchId,batch,mfg_date:mfg,exp_date:exp,good_qty:String(good),damage_qty:String(damage),damage_remarks:reason,allocations});}if(!lines.length)throw Error('Enter at least one positive Good or Damaged Qty.');const accepted=window.erpConfirm?await window.erpConfirm({title:'Confirm Local Receipt',message:`Receive ${lines.length} Batch row(s) for this PO? Good quantities enter Inventory and any unallocated balance remains in Pending Allocation.`,confirmText:'Confirm Receipt',cancelText:'Cancel'}):window.confirm('Confirm receipt of the entered actual goods?');if(!accepted)return;busy=true;document.getElementById('localConfirmReceipt').disabled=true;const response=await fetch(host.dataset.submitUrl,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRFToken':document.querySelector('meta[name="csrf-token"]')?.content??''},body:JSON.stringify({warehouse_id:warehouse.value,sfda_status:sfda,lines,request_key:host.dataset.requestKey})}),data=await response.json();if(!response.ok||!data.ok)throw Error(data.message||'Receipt was not saved.');show(data.message);location.reload();}catch(error){show(error.message,true);}finally{busy=false;document.getElementById('localConfirmReceipt').disabled=false;}});
+})();

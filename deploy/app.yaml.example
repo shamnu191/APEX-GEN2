@@ -1,0 +1,81 @@
+# REFERENCE ONLY. Merge the relevant settings into the downloaded EXISTING app
+# spec. Keep its component name, size, database attachments, domain, encrypted
+# values and region. Do not upload this as a replacement for the live spec.
+# No database resource is declared here; existing databases must be preserved.
+name: apex-gen2-sierra
+region: blr
+envs:
+  - key: APEX_ENV
+    scope: RUN_TIME
+    value: production
+  - key: HEALTHCARE_MIGRATION_PROFILE
+    scope: RUN_TIME
+    value: cloud
+  - key: APEX_TRUST_PROXY
+    scope: RUN_TIME
+    value: "true"
+  - key: APP_BASE_URL
+    scope: RUN_TIME
+    value: https://apex-gen2-sierra-c4rwu.ondigitalocean.app
+  - key: DB_POOL_SIZE
+    scope: RUN_TIME
+    value: "2"
+  - key: DB_MAX_OVERFLOW
+    scope: RUN_TIME
+    value: "1"
+  - key: GUNICORN_WORKERS
+    scope: RUN_TIME
+    value: "1"
+  - key: GUNICORN_THREADS
+    scope: RUN_TIME
+    value: "4"
+  - key: GUNICORN_TIMEOUT
+    scope: RUN_TIME
+    value: "600"
+# ALSO keep/set runtime encrypted DATABASE_URL, SIERRA_LIFE_DATABASE_URL,
+# SECRET_KEY, INTERCOMPANY_SIGNING_KEY, and the verified exact database names in
+# HEALTHCARE_EXPECTED_DATABASE / LIFE_EXPECTED_DATABASE. Keep existing mail,
+# OAuth, encryption and Spaces settings. They must reach BOTH service and job.
+services:
+  - name: web
+    github:
+      repo: shamnu191/APEX-GEN2
+      branch: apex-0153-review
+      deploy_on_push: false
+    source_dir: /
+    dockerfile_path: Dockerfile
+    run_command: gunicorn --config gunicorn.conf.py run:app
+    http_port: 8080
+    instance_count: 1
+    health_check:
+      http_path: /readyz
+      initial_delay_seconds: 20
+      period_seconds: 15
+      timeout_seconds: 15
+      failure_threshold: 3
+      success_threshold: 1
+    liveness_health_check:
+      http_path: /healthz
+      initial_delay_seconds: 30
+      period_seconds: 30
+      timeout_seconds: 5
+      failure_threshold: 3
+jobs:
+  - name: apex-database-check
+    kind: PRE_DEPLOY
+    github:
+      repo: shamnu191/APEX-GEN2
+      branch: apex-0153-review
+      deploy_on_push: false
+    source_dir: /
+    dockerfile_path: Dockerfile
+    run_command: python -m deploy.predeploy_gate --check
+    envs:
+      - key: APEX_AUTO_MIGRATE
+        scope: RUN_TIME
+        value: "false"
+# After backup, restored-production rehearsal and release authorization:
+# change the JOB run_command to python -m deploy.predeploy_gate --migrate
+# and set APEX_AUTO_MIGRATE=true on the JOB. Web startup remains read-only.
+# Use the same reviewed code revision for job and service. Publishing/merging
+# the production main branch is a separate explicit release action.

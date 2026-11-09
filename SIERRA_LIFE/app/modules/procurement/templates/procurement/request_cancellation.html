@@ -1,0 +1,27 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Request Cancellation · {{ po.po_ref }} · {{ app_name }}{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0141" defer></script>
+<div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('procurement.my_orders') }}">← Back to Order Request</a></nav>
+
+<section class="hero-strip phase4-hero"><div><span class="phase-tag">MY ORDERS</span><div><h2>Request Cancellation</h2><p>Select the Products and quantities to cancel. Sierra requests made before Factory acceptance are approved automatically.</p></div></div></section>
+<section class="panel requester-cancel-panel" id="requesterCancellationPanel" data-submit-url="{{ status.cancellation_request_url }}" data-return-url="{{ url_for('procurement.my_orders', open=po.id) }}" data-cancellation-token="{{ cancellation_token }}" data-request-key="{{ cancellation_request_key }}">
+  <div class="panel-head"><div><p class="eyebrow">{{ po.po_ref }}</p><h2>{{ po.supplier.name }}</h2><p>Active Ordered Qty reflects approved cancellations. Available to Cancel also protects accepted supply and existing commitments.</p></div><span class="status-badge">{{ status.status }}</span></div>
+  <div class="modal-error" id="requestCancelPageError" hidden></div>
+  <div class="table-wrap commercial-table-wrap"><table data-layout-key="procurement.request_cancellation.requestcancelpageerror" class="erp-table cancellation-request-table"><thead><tr><th data-layout-column="select">Select</th><th data-layout-column="item">Item</th><th data-layout-column="order_qty" class="quantity-head">Active Ordered Qty</th><th data-layout-column="dispatched_qty" class="quantity-head">Dispatched Qty</th><th data-layout-column="already_cancelled" class="quantity-head">Already Cancelled</th><th data-layout-column="available_to_cancel" class="quantity-head">Available to Cancel</th><th data-layout-column="cancel_qty" class="quantity-head">Cancel Qty</th></tr></thead><tbody>
+  {% for line in eligible_lines %}
+    <tr class="cancel-product-row" data-cancel-line="{{ line.id }}" data-available="{{ line.cancellable_qty }}">
+      <td><input class="cancel-product-check" type="checkbox" aria-label="Select {{ line.item_name }}"></td>
+      <td><strong>{{ line.item_name }}</strong><small class="cell-secondary table-subline mono">{{ line.item_code }}</small></td>
+      <td class="quantity-cell">{{ '{:,}'.format(line.remaining_ordered_qty) }}</td><td class="quantity-cell">{{ '{:,}'.format(line.dispatched_qty) }}</td><td class="quantity-cell">{{ '{:,}'.format(line.cancelled_qty) }}</td><td class="quantity-cell"><strong>{{ '{:,}'.format(line.cancellable_qty) }}</strong></td>
+      <td><input class="quantity-manual cancel-product-qty" inputmode="numeric" pattern="[0-9]+" disabled placeholder="0"><div class="quantity-inline-counter">Remaining After <strong class="cancel-remaining">{{ '{:,}'.format(line.cancellable_qty) }}</strong></div></td>
+    </tr>
+    <tr class="cancel-reason-row" data-cancel-reason-row="{{ line.id }}"><td></td><td colspan="6"><label class="form-field cancellation-reason-field"><span>Reason for {{ line.item_name }} *</span><textarea class="cancel-product-reason" maxlength="1000" disabled placeholder="Explain why this Product quantity should be cancelled"></textarea></label></td></tr>
+  {% endfor %}
+  </tbody></table></div>
+  <div class="transfer-step-actions requester-cancel-actions"><a class="btn btn-ghost" href="{{ url_for('procurement.my_orders', open=po.id) }}">Back</a><button class="btn btn-danger" type="button" id="submitRequesterCancellation" disabled>Request Cancellation</button></div>
+</section>
+
+</div>
+{% endblock %}

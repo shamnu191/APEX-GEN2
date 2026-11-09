@@ -1,0 +1,60 @@
+/* Only the original-request approval screens; existing Warehouse selectors are unchanged. */
+.delivery-approval-page{min-width:0;max-width:100%;box-sizing:border-box}
+.delivery-approval-page .table-wrap{max-width:100%;min-width:0;overflow-x:auto!important}
+.delivery-approval-page table.erp-table.delivery-approval-table{width:100%;min-width:930px!important}
+.delivery-approval-table>thead>tr>th{white-space:normal;vertical-align:middle}
+.delivery-approval-table>tbody>tr>td{vertical-align:middle}
+.delivery-approval-table>thead>tr>th:nth-child(1){min-width:150px}
+.delivery-approval-table>thead>tr>th:nth-child(2){min-width:150px}
+.delivery-approval-table>thead>tr>th:nth-child(3){min-width:135px}
+.delivery-approval-table>thead>tr>th:nth-child(4){min-width:140px}
+.delivery-approval-table>thead>tr>th:nth-child(5){min-width:120px}
+.delivery-approval-table>thead>tr>th:nth-child(6){min-width:180px}
+.delivery-approval-page .status-badge{white-space:normal}
+.drq-approval-notice{margin:0 0 18px}
+.drq-approval-notice p{margin:7px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.drq-approval-notice>small{display:block;color:var(--muted);margin:7px 0}
+.drq-approval-notice>.btn{margin-top:8px}
+.delivery-approval-page table.erp-table.drq-approval-items{min-width:980px!important}
+.drq-approval-items>thead>tr>th:nth-child(3){min-width:240px}
+.drq-approval-items>thead>tr>th:nth-child(5){min-width:200px}
+.delivery-approval-page .communication-remark{white-space:pre-wrap;overflow-wrap:anywhere}
+.drq-approval-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-top:12px}
+.drq-approval-decisions>.form-field{max-width:850px}
+.drq-approval-decisions .form-field>span>small{display:inline;font-weight:400;margin-inline-start:8px}
+.drq-approval-history .revision-entry>p{font-size:13px;line-height:1.6}
+.drq-history-changes table.erp-table{min-width:620px!important;width:100%}
+.drq-history-changes th{min-width:150px}
+.drq-history-changes td{white-space:pre-wrap;overflow-wrap:anywhere;vertical-align:top}
+.drq-selected-po{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.drq-selected-po>span{font-size:12px;color:var(--muted)}
+.drq-selected-po>strong{font-size:15px}
+.drq-candidate-toolbar{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:10px}
+.drq-candidate-toolbar>.form-field{flex:1 1 280px;max-width:640px;min-width:180px;margin:0}
+.drq-candidate-toolbar .btn{min-height:38px}
+.delivery-approval-page .drq-candidate-results table.erp-table{min-width:650px!important;width:100%}
+.drq-candidate-results .cell-secondary{display:block}
+.drq-candidate-pagination{display:flex;gap:12px;justify-content:flex-end;align-items:center;margin-top:12px;font-size:12px}
+.drq-candidate-pagination[hidden],.delivery-approval-page [hidden]{display:none!important}
+.delivery-approval-page table.erp-table.drq-editor-lines{min-width:780px!important;width:100%}
+.drq-editor-lines th{white-space:normal}
+.delivery-approval-page .drq-editor-lines th:nth-last-child(4){width:200px!important}
+.delivery-approval-page .drq-editor-lines .quantity-head{width:160px!important}
+.delivery-approval-page .drq-editor-lines :is(.action-head,.action-cell){width:110px!important;min-width:110px!important;max-width:110px!important}
+.drq-editor-lines th:nth-last-child(3){min-width:260px}
+.drq-editor-lines .drq-requested-qty{width:140px;max-width:100%;min-width:100px;text-align:right;font-variant-numeric:tabular-nums}
+.drq-editor-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:start}
+.drq-editor-fields>.form-field{margin:0;min-width:0}
+.drq-editor-fields .form-field input,.drq-editor-fields .form-field select,.drq-editor-fields .form-field textarea{min-width:0;width:100%;box-sizing:border-box}
+.drq-editor-fields>.drq-editor-full{grid-column:1/-1}
+.drq-editor-fields .form-field textarea{max-width:100%}
+.drq-editor-actions{flex-wrap:wrap}
+.delivery-approval-page[aria-busy="true"]{cursor:progress}
+.delivery-approval-page #deliveryEditorNotice{margin-bottom:14px}
+.delivery-approval-page .modal-error{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:800px){.drq-editor-fields{grid-template-columns:1fr 1fr}.drq-candidate-toolbar>.form-field{max-width:none}.drq-approval-notice .controlled-inline{flex-wrap:wrap}}
+@media(max-width:560px){.drq-editor-fields{grid-template-columns:1fr}.drq-approval-actions>.btn,.drq-editor-actions>.btn{flex:1 1 auto}.drq-candidate-toolbar>.form-field{flex-basis:100%}.drq-approval-decisions .form-field>span>small{display:block;margin:4px 0 0}}
+/* A brief first-stage rejection does not need the full record modal width. */
+body.apex-ref-ui .drq-preview-reject .erp-modal-card{width:min(560px,calc(100vw - 24px))!important;max-width:560px!important;min-width:0!important;max-height:calc(100dvh - 32px)}
+.drq-preview-reject textarea{width:100%;box-sizing:border-box;resize:vertical}
+.drq-preview-reject .erp-modal-footer{gap:10px;justify-content:flex-end}

@@ -1,0 +1,11 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Table Layout Manager · {{ app_name }}{% endblock %}
+{% block content %}
+<section class="hero-strip"><div><span class="phase-tag">ADMIN · PRESENTATION</span><div><h2>Table Layout Manager</h2><p>Global column widths and independent header/cell alignment for {{ settings_workspace|default(workspace_name) }} tables. Business data and permissions are unchanged.</p></div></div><a class="btn btn-secondary" href="{{ workspace_url_for('auth.my_profile') }}">My Profile</a></section>
+<section class="panel apex-layout-manager">
+  <div class="apex-layout-manager-selectors"><label><span>Module</span><select id="layoutModule" aria-label="Module"></select></label><label><span>Page / Table</span><select id="layoutTable" aria-label="Page / Table"></select></label></div>
+  <p class="apex-layout-message" id="tableLayoutManagerMessage" role="status">Choose a table, click Table Layout, then drag a header edge or enter widths and alignments. Preview data below is illustrative only. Save applies to all authorized users.</p>
+  <div class="table-wrap" id="layoutSample" aria-label="Table layout preview"></div>
+</section>
+<script id="tableLayoutCatalog" type="application/json">{{ catalog|tojson }}</script>
+{% endblock %}

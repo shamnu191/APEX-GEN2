@@ -1,0 +1,12 @@
+{% if approval is defined and approval %}
+<section class="controlled-notice drq-approval-notice" aria-labelledby="drqApprovalStageTitle">
+  <div class="controlled-inline"><strong id="drqApprovalStageTitle">Original Delivery Request Approval</strong><span class="status-badge {{ 'success' if approval.status == 'APPROVED' else 'danger' if approval.status == 'REJECTED' else 'warning' }}">{{ {'PENDING':'Pending Delivery Request Approval','RETURNED':'Returned for Edit','REJECTED':'Rejected','APPROVED':'Approved for Warehouse'}.get(approval.status, approval.status|replace('_',' ')|title) }}</span></div>
+  {% if approval.status == 'PENDING' %}<p>This original request is waiting for approval before Warehouse can prepare a stock response.</p>
+  {% elif approval.status == 'RETURNED' %}<p>Review the approver’s remarks, edit this Delivery Request and resubmit it for approval.</p>
+  {% elif approval.status == 'REJECTED' %}<p>The original request was rejected. This DRQ remains in history and is outside the active Warehouse queue.</p>
+  {% elif approval.status == 'APPROVED' %}<p>The original request has been approved for Warehouse. An exact original-item response is accepted automatically; any deviation requires the original requester’s decision.</p>{% endif %}
+  {% if approval.remarks %}<p class="communication-remark communication-action-required"><strong>Approver Remarks:</strong> {{ approval.remarks }}</p>{% endif %}
+  {% if approval.reviewed_by and approval.reviewed_at %}<small>{{ approval.reviewed_by.username }} · {{ approval.reviewed_at|business_datetime }}</small>{% endif %}
+  {% if requester_edit_url|default('') %}<a class="btn btn-primary btn-small" href="{{ requester_edit_url }}">Edit Request</a>{% endif %}
+</section>
+{% endif %}

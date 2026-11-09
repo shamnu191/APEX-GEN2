@@ -1,0 +1,15 @@
+{% if approval_history is defined %}
+<section class="delivery-communication drq-approval-history" id="original-request-history" aria-labelledby="originalRequestHistoryTitle">
+  <div class="communication-heading"><div><strong id="originalRequestHistoryTitle">Original Request Approval History</strong><small>Submissions, decisions and permitted edits to this DRQ</small></div></div>
+  <details class="revision-history drq-approval-events"><summary>View History · {{ approval_history|length }} events</summary>
+  {% for event in approval_history %}
+  <article class="revision-entry">
+    <div><strong>{{ event.action_label }}</strong><small> · {{ event.actor.username if event.actor else 'System' }} · {{ event.created_at|business_datetime }} · Version {{ event.version }}</small></div>
+    {% if event.summary %}<p>{{ event.summary }}</p>{% endif %}
+    {% if event.remarks %}<p class="communication-remark{% if event.action in ['REJECTED','RETURNED'] %} communication-action-required{% endif %}">{{ event.remarks }}</p>{% endif %}
+    {% if event.changes|default([]) %}<details class="revision-snapshot drq-history-changes"><summary>View Changes · {{ event.changes|length }}</summary><div class="table-wrap"><table class="erp-table compact-table"><thead><tr><th>Changed Field</th><th>Previous Value</th><th>New Value</th></tr></thead><tbody>{% for change in event.changes %}<tr><td>{{ change.field }}</td><td>{{ change.old_value if change.old_value is not none and change.old_value != '' else '—' }}</td><td>{{ change.new_value if change.new_value is not none and change.new_value != '' else '—' }}</td></tr>{% endfor %}</tbody></table></div></details>{% endif %}
+  </article>
+  {% else %}<p class="cell-secondary">No approval events are available in your authorized history scope.</p>{% endfor %}
+  </details>
+</section>
+{% endif %}

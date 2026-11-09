@@ -1,0 +1,19 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+.coverage
+htmlcov/
+instance/
+*.xlsx
+
+# Generated release evidence belongs outside the application package.
+/dist/
+/build/
+/verification_logs/
+**/browser_evidence/
+**/regression_browser_evidence/
+**/playwright-report/
+**/test-results/
+*.trace

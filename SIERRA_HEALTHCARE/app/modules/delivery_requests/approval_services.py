@@ -1,0 +1,653 @@
+"""Original-request approval; stock response approval remains a separate service.
+
+All mutations operate on the same locked Delivery Request. Callers own commit.
+No approval operation creates Inventory, holds, bookings, invoices or transfers.
+"""
+from hashlib import sha256
+import json
+import unicodedata
+
+from sqlalchemy import and_, exists, false, or_, select, literal, union_all
+from sqlalchemy.orm import joinedload, selectinload
+
+from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
+from SIERRA_HEALTHCARE.app.core.delivery_cost_access import delivery_cost_allowed, delivery_cost_item_predicate, delivery_cost_operations_line_predicate, item_cost_visibility_predicate
+from SIERRA_HEALTHCARE.app.core.models import User, SalesProfile
+from SIERRA_HEALTHCARE.app.core.security import module_permissions
+from SIERRA_HEALTHCARE.app.core.timezone import utcnow
+from SIERRA_HEALTHCARE.app.extensions import db
+from SIERRA_HEALTHCARE.app.modules.delivery_requests.approval_models import DeliveryRequestApproval, DeliveryRequestApprovalEvent, ACTION_LABELS
+from SIERRA_HEALTHCARE.app.modules.delivery_requests.group_rules import positive_int64
+from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import (
+    DeliveryRequest, DeliveryRequestLine, DELIVERY_REQUEST_PENDING_APPROVAL, DELIVERY_REQUEST_RETURNED,
+    DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_REJECTED,
+    REQUEST_TYPE_PO_DELIVERY, REQUEST_TYPE_PRIVATE, REQUEST_TYPE_CELIAC,
+    REQUEST_MODE_ORIGINAL_ONLY, REQUEST_MODE_REPLACEMENT_ALLOWED,
+)
+from SIERRA_HEALTHCARE.app.modules.delivery_requests.services import DeliveryRequestValidationError, _normalize_requested_lines
+from SIERRA_HEALTHCARE.app.modules.delivery_requests.workflow_notifications import emit_event, emit_permission_event
+from SIERRA_HEALTHCARE.app.modules.items.models import Item
+from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrderLine, SalesArea
+from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import SalesScope, scope_for_user, operations_line_scope_predicate
+from SIERRA_HEALTHCARE.app.modules.operations.sales_assignment_policy import assignment_ids_for_scope, scope_allows_operations_line
+from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
+
+
+class ApprovalPermissionError(DeliveryRequestValidationError):
+    pass
+
+
+class ApprovalConflict(DeliveryRequestValidationError):
+    pass
+
+
+class ApprovalNotFound(DeliveryRequestValidationError):
+    pass
+
+
+def approval_permissions(user):
+    view = module_permissions(user, 'delivery_request_approval').view
+    return {'view': view,
+            'approve': view and module_permissions(user, 'delivery_request_approval_approve').edit,
+            'reject': view and module_permissions(user, 'delivery_request_approval_reject').edit,
+            'return_for_edit': view and module_permissions(user, 'delivery_request_approval_return').edit,
+            'edit': view and module_permissions(user, 'delivery_request_approval_edit').edit,
+            'history': view and module_permissions(user, 'delivery_request_approval_history').view}
+
+
+def request_cost_visibility_predicate(user):
+    if delivery_cost_allowed(user):
+        from sqlalchemy import true
+        return true()
+    # Deny the whole request when protected data occurs anywhere in its current
+    # or append-only proposal history. A visible normal original must not expose
+    # a previously proposed Delivery Cost replacement through PDF/history.
+    from .models import DeliveryRequestOffer, DeliveryRequestOfferLine, DeliveryRequestOfferAllocationLine
+    from .revision_models import (DeliveryOfferRevision, DeliveryOfferRevisionLine,
+        DeliveryOfferRevisionAllocation, DeliveryReplacementGroup, DeliveryReplacementItem)
+    from .suggestion_models import DeliveryOfferSuggestion
+    from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt
+    protected_ids = select(Item.id).where(delivery_cost_item_predicate())
+    original = select(DeliveryRequestLine.id).outerjoin(OperationsOrderLine,
+        OperationsOrderLine.id == DeliveryRequestLine.operations_entry_id).where(
+        DeliveryRequestLine.delivery_request_id == DeliveryRequest.id,
+        or_(DeliveryRequestLine.item_id.in_(protected_ids), delivery_cost_operations_line_predicate()))
+    offered = select(DeliveryRequestOfferLine.id).join(DeliveryRequestOffer,
+        DeliveryRequestOffer.id == DeliveryRequestOfferLine.offer_id).where(
+        DeliveryRequestOffer.delivery_request_id == DeliveryRequest.id,
+        DeliveryRequestOfferLine.actual_item_id.in_(protected_ids))
+    allocated = select(DeliveryRequestOfferAllocationLine.id).join(DeliveryRequestOfferLine,
+        DeliveryRequestOfferLine.id == DeliveryRequestOfferAllocationLine.offer_line_id).join(
+        DeliveryRequestOffer, DeliveryRequestOffer.id == DeliveryRequestOfferLine.offer_id).join(
+        InventoryReceipt, InventoryReceipt.id == DeliveryRequestOfferAllocationLine.inventory_receipt_id).where(
+        DeliveryRequestOffer.delivery_request_id == DeliveryRequest.id, InventoryReceipt.item_id.in_(protected_ids))
+    historical = select(DeliveryOfferRevisionAllocation.id).join(DeliveryOfferRevisionLine,
+        DeliveryOfferRevisionLine.id == DeliveryOfferRevisionAllocation.revision_line_id).join(
+        DeliveryOfferRevision, DeliveryOfferRevision.id == DeliveryOfferRevisionLine.revision_id).join(
+        DeliveryRequestOffer, DeliveryRequestOffer.id == DeliveryOfferRevision.offer_id).join(
+        InventoryReceipt, InventoryReceipt.id == DeliveryOfferRevisionAllocation.inventory_receipt_id).where(
+        DeliveryRequestOffer.delivery_request_id == DeliveryRequest.id,
+        or_(DeliveryOfferRevisionAllocation.item_id.in_(protected_ids), InventoryReceipt.item_id.in_(protected_ids)))
+    grouped = select(DeliveryReplacementItem.id).join(DeliveryReplacementGroup,
+        DeliveryReplacementGroup.id == DeliveryReplacementItem.group_id).join(
+        DeliveryRequestOffer, DeliveryRequestOffer.id == DeliveryReplacementGroup.offer_id).where(
+        DeliveryRequestOffer.delivery_request_id == DeliveryRequest.id, DeliveryReplacementItem.item_id.in_(protected_ids))
+    suggested = select(DeliveryOfferSuggestion.id).join(DeliveryRequestOffer,
+        DeliveryRequestOffer.id == DeliveryOfferSuggestion.offer_id).where(
+        DeliveryRequestOffer.delivery_request_id == DeliveryRequest.id,
+        or_(DeliveryOfferSuggestion.original_item_id.in_(protected_ids), DeliveryOfferSuggestion.replacement_item_id.in_(protected_ids)))
+    return and_(*(~exists(stmt.correlate(DeliveryRequest)) for stmt in
+                  (original, offered, allocated, historical, grouped, suggested)))
+
+
+def full_request_scope_predicate(user):
+    """Whole-record approval scope, never an authorized subset of a mixed DRQ."""
+    return _full_request_scope_for_identity(user, scope_for_user(user))
+
+
+def _full_request_scope_for_identity(user, scope):
+    """Resolve the same canonical Sales identity once per scoped operation."""
+    if not scope.restricted:
+        return request_cost_visibility_predicate(user)
+    if scope.account_type == 'SALES_DISABLED':
+        return false()
+    from .celiac import celiac_line_predicate
+    from SIERRA_HEALTHCARE.app.core.delivery_cost_access import operations_cost_visibility_predicate
+    owner_ids = assignment_ids_for_scope(scope)
+    predicate = OperationsOrderLine.salesman_user_id == scope.user_id if scope.sales_role == 'SALESMAN' else or_(
+        OperationsOrderLine.salesman_user_id.in_(owner_ids), and_(OperationsOrderLine.salesman_user_id.is_(None),
+            OperationsOrderLine.supervisor_user_id == scope.user_id))
+    predicate = and_(predicate, operations_cost_visibility_predicate(user))
+    forbidden = select(DeliveryRequestLine.id).outerjoin(
+        OperationsOrderLine, OperationsOrderLine.id == DeliveryRequestLine.operations_entry_id
+    ).where(DeliveryRequestLine.delivery_request_id == DeliveryRequest.id,
+            or_(OperationsOrderLine.id.is_(None), predicate.is_not(True)))
+    ordinary = and_(DeliveryRequest.request_type == REQUEST_TYPE_PO_DELIVERY,
+                    DeliveryRequest.lines.any(), ~exists(forbidden.correlate(DeliveryRequest)))
+    private = and_(DeliveryRequest.request_type == REQUEST_TYPE_PRIVATE, DeliveryRequest.requested_by_user_id.in_(owner_ids))
+    celiac_area = select(OperationsOrderLine.id).where(OperationsOrderLine.area_id == DeliveryRequest.celiac_area_id,
+        OperationsOrderLine.is_active.is_(True), celiac_line_predicate(), predicate).correlate(DeliveryRequest)
+    celiac_forbidden = select(DeliveryRequestLine.id).outerjoin(OperationsOrderLine,
+        OperationsOrderLine.id == DeliveryRequestLine.operations_entry_id).where(
+        DeliveryRequestLine.delivery_request_id == DeliveryRequest.id,
+        or_(OperationsOrderLine.id.is_(None), predicate.is_not(True), OperationsOrderLine.is_active.is_(False)))
+    celiac = and_(DeliveryRequest.request_type == REQUEST_TYPE_CELIAC, DeliveryRequest.requested_by_user_id.in_(owner_ids),
+        exists(celiac_area), ~exists(celiac_forbidden.correlate(DeliveryRequest)))
+    return and_(request_cost_visibility_predicate(user), or_(ordinary, private, celiac))
+
+
+def _scoped_recipient_ids(candidate_ids, row):
+    """Batch recipient scope; no per-recipient request/profile/report lookup."""
+    candidate_ids = sorted({int(value) for value in candidate_ids})
+    if not candidate_ids:
+        return []
+    users = list(db.session.scalars(select(User).where(User.id.in_(candidate_ids), User.is_active.is_(True),
+        User.access_status == 'ACTIVE').options(selectinload(User.sales_profile)).order_by(User.id)))
+    recipients = [user.id for user in users if delivery_cost_allowed(user)]
+    sales = [user for user in users if not delivery_cost_allowed(user) and user.sales_profile is not None
+             and user.sales_profile.active and user.sales_profile.enabled]
+    supervisor_ids = [user.id for user in sales if user.sales_profile.sales_role == 'SUPERVISOR']
+    reports = {}
+    if supervisor_ids:
+        for user_id, supervisor_id in db.session.execute(select(SalesProfile.user_id, SalesProfile.supervisor_user_id).where(
+                SalesProfile.sales_role == 'SALESMAN', SalesProfile.supervisor_user_id.in_(supervisor_ids))):
+            reports.setdefault(supervisor_id, []).append(user_id)
+    for start in range(0, len(sales), 100):
+        checks = []
+        for user in sales[start:start + 100]:
+            scope = SalesScope('SALES', user.sales_profile.sales_role, user.id, tuple(reports.get(user.id, ())))
+            checks.append(select(literal(user.id)).where(exists(select(DeliveryRequest.id).where(
+                DeliveryRequest.id == row.id, _full_request_scope_for_identity(user, scope)))))
+        if checks:
+            recipients.extend(db.session.scalars(union_all(*checks)))
+    return sorted(recipients)
+
+
+def has_full_request_scope(user, request_row):
+    return db.session.scalar(select(DeliveryRequest.id).where(
+        DeliveryRequest.id == request_row.id, full_request_scope_predicate(user))) is not None
+
+
+def warehouse_approved_predicate():
+    return and_(DeliveryRequest.status.notin_((DELIVERY_REQUEST_PENDING_APPROVAL, DELIVERY_REQUEST_RETURNED)),
+        or_(DeliveryRequest.approval_required.is_(False), exists(select(DeliveryRequestApproval.id).where(
+            DeliveryRequestApproval.delivery_request_id == DeliveryRequest.id,
+            DeliveryRequestApproval.status == 'APPROVED')).correlate(DeliveryRequest)))
+
+
+def assert_warehouse_approved(request_row):
+    """Fail closed for new requests, including a missing approval row.
+
+    The migration alone marks pre-existing DRQs exempt; old active workflows and
+    their recorded approval/stock histories are never rewritten.
+    """
+    if request_row.status in (DELIVERY_REQUEST_PENDING_APPROVAL, DELIVERY_REQUEST_RETURNED):
+        raise DeliveryRequestValidationError('This Delivery Request must be approved before Warehouse processing.')
+    if request_row.approval_required is False:
+        return
+    approved = db.session.scalar(select(DeliveryRequestApproval.id).where(
+        DeliveryRequestApproval.delivery_request_id == request_row.id, DeliveryRequestApproval.status == 'APPROVED'))
+    if approved is None:
+        raise DeliveryRequestValidationError('Original Delivery Request approval is required before Warehouse processing.')
+
+
+def _positive(value, label):
+    try:
+        return positive_int64(value, label)
+    except ValueError as exc:
+        raise DeliveryRequestValidationError(str(exc)) from exc
+
+
+def _remarks(value, *, required=False, label='Remarks'):
+    text = str(value or '').strip()
+    if required and not text:
+        raise DeliveryRequestValidationError(label + ' are required.')
+    if len(text) > 2000:
+        raise DeliveryRequestValidationError(label + ' must be 2,000 characters or fewer.')
+    return text or None
+
+
+def request_snapshot(row):
+    """Exact canonical request values for freshness and existing central audit."""
+    return {'request_id': str(row.id), 'request_ref': row.request_ref,
+            'requester_id': str(row.requested_by_user_id), 'request_type': row.request_type,
+            'request_mode': row.request_mode, 'operations_order_id': str(row.operations_order_id) if row.operations_order_id else None,
+            'source_order_id': str(row.source_order_id) if row.source_order_id else None,
+            'area_id': str(row.celiac_area_id) if row.celiac_area_id else None,
+            'hospital_name': row.hospital_name, 'number_of_meals': str(row.number_of_meals) if row.number_of_meals else None,
+            'replacement_allowed': row.replacement_allowed, 'remarks': row.remarks,
+            'lines': [{'id': str(line.id), 'operations_entry_id': str(line.operations_entry_id) if line.operations_entry_id else None,
+                       'source_order_line_id': str(line.source_order_line_id) if line.source_order_line_id else None,
+                       'item_id': str(line.item_id), 'requested_qty': str(line.requested_qty)}
+                      for line in sorted(row.lines, key=lambda line: line.id)]}
+
+
+def request_fingerprint(row):
+    return sha256(json.dumps(request_snapshot(row), sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
+
+
+def _event(row, approval, *, action, actor, remarks=None, previous_status=None, before=None):
+    summary = f'{row.request_ref}: {ACTION_LABELS[action]}.'
+    audit = add_audit_event(module='delivery_request_approval', action='drq_approval_' + action.lower(),
+        summary=summary, entity_type='delivery_request', entity_id=row.id, reference=row.request_ref, actor_id=actor.id,
+        metadata={'approval_id': str(approval.id), 'approval_version': str(approval.version),
+                  'from_status': previous_status, 'to_status': approval.status, 'remarks': remarks,
+                  'before': before, 'after': request_snapshot(row), 'stock_committed': False})
+    db.session.flush()
+    db.session.add(DeliveryRequestApprovalEvent(approval_id=approval.id, version=approval.version, action=action,
+        from_status=previous_status, to_status=approval.status, actor_id=actor.id, audit_event_id=audit.id,
+        remarks=remarks, summary=summary))
+    db.session.flush()
+
+
+def _notify_approvers(row, approval):
+    # The central recipient resolver retains active-account/page permissions;
+    # whole-request scope is checked before any request reference is disclosed.
+    from SIERRA_HEALTHCARE.app.modules.notifications.services import eligible_user_ids_for_permission
+    viewers = set(eligible_user_ids_for_permission('delivery_request_approval', capability='view'))
+    actors = set()
+    for key in ('approve', 'reject', 'return', 'edit'):
+        actors.update(eligible_user_ids_for_permission('delivery_request_approval_' + key, capability='edit'))
+    recipients = _scoped_recipient_ids(viewers & actors, row)
+    emit_event(event_code='DELIVERY_REQUEST_FIRST_APPROVAL', user_ids=recipients,
+        permission_key='delivery_request_approval', capability='view', actor_user_id=row.requested_by_user_id,
+        message=f'{row.request_ref} requires original Delivery Request approval before Warehouse.',
+        source_type='DELIVERY_REQUEST', source_id=row.id, target_action='DELIVERY_FIRST_APPROVAL',
+        event_key=f'drq-first-approval:{row.id}:{approval.version}', reference=row.request_ref)
+
+
+def submit_new_request_for_approval(row, *, actor_user):
+    """Creation hook; all three intake services call this before their commit."""
+    if row.approval is not None:
+        raise ApprovalConflict('This Delivery Request already has an approval submission.')
+    row.approval_required = True
+    row.status = DELIVERY_REQUEST_PENDING_APPROVAL
+    for line in row.lines:
+        line.status = DELIVERY_REQUEST_PENDING_APPROVAL
+    db.session.flush()
+    approval = DeliveryRequestApproval(delivery_request=row, status='PENDING', version=1,
+        request_fingerprint=request_fingerprint(row), submitted_by_user_id=actor_user.id)
+    db.session.add(approval)
+    db.session.flush()
+    _event(row, approval, action='SUBMITTED', actor=actor_user)
+    _notify_approvers(row, approval)
+    return approval
+
+
+def approval_load_options():
+    return (selectinload(DeliveryRequest.approval).joinedload(DeliveryRequestApproval.reviewed_by),
+            selectinload(DeliveryRequest.approval).joinedload(DeliveryRequestApproval.submitted_by),
+            selectinload(DeliveryRequest.requested_by), selectinload(DeliveryRequest.celiac_area),
+            selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.item),
+            selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.operations_entry).joinedload(OperationsOrderLine.order),
+            selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.operations_entry).joinedload(OperationsOrderLine.po_type),
+            selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.operations_entry).joinedload(OperationsOrderLine.sales_area),
+            selectinload(DeliveryRequest.offer), selectinload(DeliveryRequest.booking_header))
+
+
+def get_approval_request(request_id, *, user, lock=False):
+    stmt = select(DeliveryRequest).where(DeliveryRequest.id == _positive(request_id, 'Delivery Request'),
+        DeliveryRequest.approval_required.is_(True), full_request_scope_predicate(user)).options(*approval_load_options())
+    if lock:
+        stmt = stmt.with_for_update(of=DeliveryRequest).execution_options(populate_existing=True)
+    row = db.session.scalar(stmt)
+    if row is None or row.approval is None:
+        raise ApprovalNotFound('Delivery Request approval was not found within your authorized scope.')
+    if lock:
+        approval = db.session.scalar(select(DeliveryRequestApproval).where(DeliveryRequestApproval.delivery_request_id == row.id)
+            .with_for_update().execution_options(populate_existing=True))
+        row.approval = approval
+    return row
+
+
+def _fresh(row, version):
+    expected = _positive(version, 'Approval Version')
+    if row.approval.version != expected:
+        raise ApprovalConflict('This request or decision changed after you opened it. Reload and review the latest version.')
+    if row.approval.request_fingerprint != request_fingerprint(row):
+        raise ApprovalConflict('The original request changed outside this approval version. Reload and have an authorized editor review it before approval.')
+    return expected
+
+
+def _require_uncommitted(row):
+    if row.offer is not None or row.booking_header is not None:
+        raise ApprovalConflict('The request already has Warehouse response or fulfillment history and cannot be edited in first approval.')
+
+
+def requester_edit_allowed(user, row):
+    if int(row.requested_by_user_id) != int(user.id) or row.approval is None:
+        return False
+    permitted = module_permissions(user, 'operations_order_tracking').view and (
+        module_permissions(user, 'operations_delivery_request').edit or module_permissions(user, 'operations_order_tracking').edit)
+    return bool(permitted and row.status == DELIVERY_REQUEST_RETURNED and row.approval.status == 'RETURNED'
+                and row.offer is None and row.booking_header is None and has_full_request_scope(user, row))
+
+
+def _validate_po_values(row, actor, *, selected_po, requested, mode):
+    if not selected_po or mode not in (REQUEST_MODE_ORIGINAL_ONLY, REQUEST_MODE_REPLACEMENT_ALLOWED):
+        raise DeliveryRequestValidationError('Select a valid PO Number and Original Only or Replacement Allowed mode.')
+    if len(requested) > 300:
+        raise DeliveryRequestValidationError('A request may contain at most 300 PO lines.')
+    lines = list(db.session.scalars(select(OperationsOrderLine).where(OperationsOrderLine.id.in_(sorted(requested)),
+        OperationsOrderLine.is_active.is_(True)).order_by(OperationsOrderLine.id).options(
+        selectinload(OperationsOrderLine.item), selectinload(OperationsOrderLine.order), selectinload(OperationsOrderLine.po_type))
+        .with_for_update(of=OperationsOrderLine).execution_options(populate_existing=True)))
+    if {line.id for line in lines} != set(requested):
+        raise DeliveryRequestValidationError('One or more selected Sales PO lines are missing or inactive.')
+    from .services import require_no_active_requests
+    from SIERRA_HEALTHCARE.app.modules.operations.closure import require_open_lines
+    require_open_lines(lines, DeliveryRequestValidationError)
+    require_no_active_requests(lines, exclude_request_id=row.id)
+    from .celiac import celiac_line_predicate
+    if db.session.scalar(select(OperationsOrderLine.id).where(
+        OperationsOrderLine.operations_order_id.in_({line.operations_order_id for line in lines}),
+        OperationsOrderLine.is_active.is_(True), celiac_line_predicate()).limit(1)) is not None:
+        raise DeliveryRequestValidationError('Celiac POs must use the Celiac request workflow.')
+    quantities = tracking_quantity_snapshots_by_line_ids(sorted(requested))
+    owner_scope, actor_scope = scope_for_user(row.requested_by), scope_for_user(actor)
+    for line in lines:
+        if not scope_allows_operations_line(owner_scope, line) or not scope_allows_operations_line(actor_scope, line):
+            raise ApprovalPermissionError('A selected PO line is outside the requester or approver scope.')
+        if line.order is None or str(line.order.external_po_number or '').strip() != selected_po:
+            raise DeliveryRequestValidationError('Every requested line must belong to the selected PO Number.')
+        if line.item is None or not line.item.is_active:
+            raise DeliveryRequestValidationError('Every requested line requires an active canonical Item.')
+        remaining = max(0, int(quantities[line.id].remaining_qty)) if line.id in quantities else 0
+        if requested[line.id] > remaining:
+            raise DeliveryRequestValidationError(f'PO Line {line.line_number}: Required Qty exceeds current Remaining Qty ({remaining:,}).')
+    return lines
+
+
+def _validate_private_values(row, actor, items):
+    if not isinstance(items, list) or not 1 <= len(items) <= 100:
+        raise DeliveryRequestValidationError('Select between 1 and 100 active Items.')
+    wanted = {}
+    for item in items:
+        if not isinstance(item, dict) or set(item) - {'item_id', 'requested_qty'}:
+            raise DeliveryRequestValidationError('Use only Item and Requested Qty for Private / Cash lines.')
+        item_id = _positive(item.get('item_id'), 'Item')
+        if item_id in wanted:
+            raise DeliveryRequestValidationError('Select each Item only once.')
+        wanted[item_id] = _positive(item.get('requested_qty'), 'Requested Qty')
+    selected = list(db.session.scalars(select(Item).where(Item.id.in_(sorted(wanted)), Item.is_active.is_(True),
+        item_cost_visibility_predicate(row.requested_by), item_cost_visibility_predicate(actor))
+        .order_by(Item.id).with_for_update(of=Item)))
+    if {item.id for item in selected} != set(wanted):
+        raise ApprovalPermissionError('One or more Items are inactive or outside the authorized Item scope.')
+    return wanted, selected
+
+
+def _validate_celiac_values(row, actor, values):
+    from .celiac import authorized_area_statement
+    area_id = _positive(values.get('area_id'), 'Area')
+    meals = _positive(values.get('number_of_meals'), 'Number of Meals')
+    hospital = unicodedata.normalize('NFC', str(values.get('hospital_name') or '').strip())
+    if not hospital or len(hospital) > 300 or any(unicodedata.category(c) in {'Cc', 'Cs'} for c in hospital):
+        raise DeliveryRequestValidationError('Hospital Name is required, up to 300 characters without control characters.')
+    allowed = values.get('replacement_allowed')
+    if allowed not in ('yes', 'no'):
+        raise DeliveryRequestValidationError('Choose Yes or No for Replacement Allowed.')
+    for user in (row.requested_by, actor):
+        if db.session.scalar(authorized_area_statement(user).where(SalesArea.id == area_id)) is None:
+            raise ApprovalPermissionError('This Celiac Area is outside the requester or approver scope.')
+    if row.lines or row.operations_order_id:
+        from .celiac import validate_celiac_po_lines
+        requested = values.get('lines') if 'lines' in values else {line.operations_entry_id:line.requested_qty for line in row.lines}
+        if 'lines' in values and requested == {}:
+            return area_id, meals, hospital, allowed == 'yes'
+        validate_celiac_po_lines(po_id=row.operations_order_id, area_id=area_id, requested_lines=requested,
+            owner=row.requested_by, actor=actor, exclude_request_id=row.id,
+            original_only=allowed == 'no' and 'lines' in values)
+    return area_id, meals, hospital, allowed == 'yes'
+
+
+def validate_original_request(row, actor):
+    if not row.requested_by or not row.requested_by.is_active or row.requested_by.access_status != 'ACTIVE':
+        raise DeliveryRequestValidationError('The original requester no longer has active ERP access.')
+    if row.is_celiac:
+        _validate_celiac_values(row, actor, {'area_id': row.celiac_area_id, 'number_of_meals': row.number_of_meals,
+            'hospital_name': row.hospital_name, 'replacement_allowed': 'yes' if row.replacement_allowed else 'no'})
+    elif row.is_private:
+        _validate_private_values(row, actor, [{'item_id': line.item_id, 'requested_qty': line.requested_qty} for line in row.lines])
+    else:
+        numbers = row.po_references
+        if len(numbers) != 1:
+            raise DeliveryRequestValidationError('The original request must identify one actual Sales PO.')
+        requested = {line.operations_entry_id: line.requested_qty for line in row.lines if line.operations_entry_id}
+        if not requested or len(requested) != len(row.lines):
+            raise DeliveryRequestValidationError('Every request line requires its canonical Sales PO lineage.')
+        entries = _validate_po_values(row, actor, selected_po=numbers[0], requested=requested, mode=row.request_mode)
+        identities = {line.id: line.item_id for line in entries}
+        if any(line.item_id != identities[line.operations_entry_id] for line in row.lines):
+            raise ApprovalConflict('An Item/PO-line identity changed; edit and review the original request before approval.')
+
+
+def decide_request_approval(*, request_id, actor_user, expected_version, action, remarks=None):
+    action = str(action or '').upper()
+    permission = {'APPROVE': 'approve', 'REJECT': 'reject', 'RETURN': 'return_for_edit'}.get(action)
+    if permission is None:
+        raise DeliveryRequestValidationError('Choose Approve, Reject or Send Back for Edit.')
+    if not approval_permissions(actor_user)[permission]:
+        raise ApprovalPermissionError('Your account is not authorized for this approval action.')
+    reason = _remarks(remarks, required=action in ('REJECT', 'RETURN'))
+    row = get_approval_request(request_id, user=actor_user, lock=True)
+    target = {'APPROVE': 'APPROVED', 'REJECT': 'REJECTED', 'RETURN': 'RETURNED'}[action]
+    expected = _positive(expected_version, 'Approval Version')
+    approval = row.approval
+    # A retry of the same committed decision is read-only, without another event.
+    if (approval.version == expected + 1 and approval.status == target and approval.reviewed_by_user_id == actor_user.id
+            and approval.remarks == reason and approval.request_fingerprint == request_fingerprint(row)):
+        return row
+    _fresh(row, expected)
+    _require_uncommitted(row)
+    if approval.status != 'PENDING' or row.status != DELIVERY_REQUEST_PENDING_APPROVAL:
+        raise ApprovalConflict('Only a currently pending original request can receive this decision.')
+    if action == 'APPROVE':
+        validate_original_request(row, actor_user)
+    before = request_snapshot(row)
+    approval.status = target
+    approval.version += 1
+    approval.reviewed_by_user_id = actor_user.id
+    approval.reviewed_at = utcnow()
+    approval.remarks = reason
+    row.status = {'APPROVE': DELIVERY_REQUEST_PENDING_WAREHOUSE, 'REJECT': DELIVERY_REQUEST_REJECTED,
+                  'RETURN': DELIVERY_REQUEST_RETURNED}[action]
+    for line in row.lines:
+        line.status = row.status
+    _event(row, approval, action=target, actor=actor_user, remarks=reason, previous_status='PENDING', before=before)
+    if action == 'APPROVE':
+        from SIERRA_HEALTHCARE.app.modules.notifications.services import eligible_user_ids_for_permission
+        # Notifications can render canonical request details; apply the same
+        # backend visibility as the Warehouse query before resolving recipients.
+        recipients = _scoped_recipient_ids(eligible_user_ids_for_permission('warehouse_delivery_requests', capability='edit'), row)
+        emit_event(event_code='DELIVERY_REQUEST_FIRST_APPROVED', user_ids=recipients, permission_key='warehouse_delivery_requests', capability='edit',
+            message=f'{row.request_ref} was approved for Warehouse review. An exact original-item response is accepted automatically; any deviation requires the original requester’s decision.',
+            source_type='DELIVERY_REQUEST', source_id=row.id, target_action='DELIVERY_WAREHOUSE_REVIEW',
+            event_key=f'drq-first-approved:{row.id}:{approval.version}', reference=row.request_ref, actor_user_id=actor_user.id)
+    else:
+        emit_event(event_code='DELIVERY_REQUEST_FIRST_' + target, user_ids=(row.requested_by_user_id,),
+            message=f'{row.request_ref}: {ACTION_LABELS[target]}. {reason}', source_type='DELIVERY_REQUEST', source_id=row.id,
+            target_action='DELIVERY_REQUESTER_EDIT' if action == 'RETURN' else 'DELIVERY_REQUESTER_REVIEW',
+            event_key=f'drq-first-{target.lower()}:{row.id}:{approval.version}', reference=row.request_ref, actor_user_id=actor_user.id)
+    return row
+
+
+def edit_original_request(*, request_id, actor_user, expected_version, payload, requester=False):
+    if not isinstance(payload, dict):
+        raise DeliveryRequestValidationError('Submit valid request fields.')
+    if not requester and not approval_permissions(actor_user)['edit']:
+        raise ApprovalPermissionError('Edit Request permission is required.')
+    row = get_approval_request(request_id, user=actor_user, lock=True)
+    if requester and not requester_edit_allowed(actor_user, row):
+        raise ApprovalPermissionError('Only the original requester may edit this returned request.')
+    _fresh(row, expected_version)
+    _require_uncommitted(row)
+    if row.approval.status not in ('PENDING', 'RETURNED') or row.status not in (DELIVERY_REQUEST_PENDING_APPROVAL, DELIVERY_REQUEST_RETURNED):
+        raise ApprovalConflict('Only a pending or returned original request can be edited.')
+    allowed = {'version', 'edit_reason', 'remarks'} | ({'po_number', 'request_mode', 'lines'} if row.is_po_delivery
+        else {'items', 'replacement_allowed'} if row.is_private else {'area_id', 'hospital_name', 'number_of_meals', 'replacement_allowed'} | ({'lines'} if row.operations_order_id else set()))
+    if set(payload) - allowed:
+        raise DeliveryRequestValidationError('Only permitted original-request fields may be edited.')
+    reason = _remarks(payload.get('edit_reason'), required=not requester, label='Edit remarks')
+    clean_remarks = _remarks(payload.get('remarks'))
+    before = request_snapshot(row)
+    if row.is_po_delivery:
+        wanted = _normalize_requested_lines(payload.get('lines'))
+        mode = str(payload.get('request_mode') or '').upper()
+        entries = _validate_po_values(row, actor_user, selected_po=str(payload.get('po_number') or '').strip(), requested=wanted, mode=mode)
+        existing = {line.operations_entry_id: line for line in row.lines}
+        selected = []
+        for entry in entries:
+            line = existing.get(entry.id) or DeliveryRequestLine(operations_entry_id=entry.id, item_id=entry.item_id)
+            line.item_id = entry.item_id
+            line.requested_qty = wanted[entry.id]
+            line.status = row.status
+            selected.append(line)
+        row.lines[:] = selected
+        row.request_mode = mode
+        row.replacement_allowed = mode == REQUEST_MODE_REPLACEMENT_ALLOWED
+    elif row.is_private:
+        if 'replacement_allowed' in payload:
+            from .services import explicit_replacement_choice
+            row.replacement_allowed = explicit_replacement_choice(payload.get('replacement_allowed'))
+        wanted, items = _validate_private_values(row, actor_user, payload.get('items'))
+        existing = {line.item_id: line for line in row.lines}
+        selected = []
+        for item in items:
+            line = existing.get(item.id) or DeliveryRequestLine(item_id=item.id)
+            line.requested_qty = wanted[item.id]
+            line.status = row.status
+            selected.append(line)
+        row.lines[:] = selected
+    else:
+        area, meals, hospital, replacement = _validate_celiac_values(row, actor_user, payload)
+        if row.operations_order_id and payload.get('lines') == {}:
+            row.lines[:] = []
+            row.operations_order_id = None
+        elif row.operations_order_id and 'lines' in payload:
+            from .celiac import validate_celiac_po_lines
+            entries, wanted = validate_celiac_po_lines(po_id=row.operations_order_id, area_id=area, requested_lines=payload['lines'],
+                owner=row.requested_by, actor=actor_user, exclude_request_id=row.id, original_only=not replacement)
+            existing = {line.operations_entry_id:line for line in row.lines}
+            selected = []
+            for entry in entries:
+                line = existing.get(entry.id) or DeliveryRequestLine(operations_entry_id=entry.id, item_id=entry.item_id)
+                line.item_id, line.requested_qty, line.status = entry.item_id, wanted[entry.id], row.status
+                selected.append(line)
+            row.lines[:] = selected
+        row.celiac_area_id, row.number_of_meals, row.hospital_name, row.replacement_allowed = area, meals, hospital, replacement
+        row.request_mode = REQUEST_MODE_REPLACEMENT_ALLOWED if replacement else REQUEST_MODE_ORIGINAL_ONLY
+    row.remarks = clean_remarks
+    db.session.flush()
+    if request_snapshot(row) == before:
+        return row
+    approval = row.approval
+    approval.version += 1
+    approval.request_fingerprint = request_fingerprint(row)
+    _event(row, approval, action='EDITED', actor=actor_user, remarks=reason, previous_status=approval.status, before=before)
+    if int(actor_user.id) != int(row.requested_by_user_id):
+        emit_event(event_code='DELIVERY_REQUEST_FIRST_EDITED', user_ids=(row.requested_by_user_id,),
+            message=f'{row.request_ref} original request was edited by an authorized approver. {reason or ""}',
+            source_type='DELIVERY_REQUEST', source_id=row.id, target_action='DELIVERY_REQUESTER_REVIEW',
+            event_key=f'drq-first-edited:{row.id}:{approval.version}', reference=row.request_ref, actor_user_id=actor_user.id)
+    return row
+
+
+def resubmit_original_request(*, request_id, actor_user, expected_version, remarks=None):
+    row = get_approval_request(request_id, user=actor_user, lock=True)
+    approval = row.approval
+    expected = _positive(expected_version, 'Approval Version')
+    if int(row.requested_by_user_id) != int(actor_user.id):
+        raise ApprovalPermissionError('Only the original requester can resubmit this request.')
+    if approval.version == expected + 1 and approval.status == 'PENDING' and row.status == DELIVERY_REQUEST_PENDING_APPROVAL:
+        event = db.session.scalar(select(DeliveryRequestApprovalEvent).where(
+            DeliveryRequestApprovalEvent.approval_id == approval.id, DeliveryRequestApprovalEvent.version == approval.version))
+        if event and event.action == 'RESUBMITTED' and event.actor_id == actor_user.id:
+            return row
+    if not requester_edit_allowed(actor_user, row):
+        raise ApprovalPermissionError('Only an authorized returned request may be resubmitted.')
+    _fresh(row, expected)
+    validate_original_request(row, actor_user)
+    before = request_snapshot(row)
+    row.status = DELIVERY_REQUEST_PENDING_APPROVAL
+    for line in row.lines:
+        line.status = row.status
+    approval.status = 'PENDING'
+    approval.version += 1
+    approval.submitted_by_user_id, approval.submitted_at = actor_user.id, utcnow()
+    approval.reviewed_by_user_id, approval.reviewed_at, approval.remarks = None, None, None
+    _event(row, approval, action='RESUBMITTED', actor=actor_user, remarks=_remarks(remarks), previous_status='RETURNED', before=before)
+    _notify_approvers(row, approval)
+    return row
+
+
+def approval_history_for_user(user, row):
+    own = int(user.id) == int(row.requested_by_user_id)
+    if row.approval is None or not has_full_request_scope(user, row) or not (own or approval_permissions(user)['history']):
+        return []
+    events = list(db.session.scalars(select(DeliveryRequestApprovalEvent).where(
+        DeliveryRequestApprovalEvent.approval_id == row.approval.id).options(
+            joinedload(DeliveryRequestApprovalEvent.actor), joinedload(DeliveryRequestApprovalEvent.audit_event))
+        .order_by(DeliveryRequestApprovalEvent.version.desc()).limit(100)))
+    snapshots = [(event.audit_event.event_metadata or {}) for event in events]
+    item_ids, entry_ids, area_ids = set(), set(), set()
+    for metadata in snapshots:
+        for snapshot in (metadata.get('before') or {}, metadata.get('after') or {}):
+            if snapshot.get('area_id'):
+                area_ids.add(int(snapshot['area_id']))
+            for line in snapshot.get('lines', []):
+                item_ids.add(int(line['item_id']))
+                if line.get('operations_entry_id'):
+                    entry_ids.add(int(line['operations_entry_id']))
+    items = {str(item.id): item for item in db.session.scalars(select(Item).where(
+        Item.id.in_(sorted(item_ids)), item_cost_visibility_predicate(user)))} if item_ids else {}
+    stmt = select(OperationsOrderLine).where(OperationsOrderLine.id.in_(sorted(entry_ids))).options(joinedload(OperationsOrderLine.order))
+    predicate = operations_line_scope_predicate(user)
+    if predicate is not None:
+        stmt = stmt.where(predicate)
+    entries = {str(entry.id): entry for entry in db.session.scalars(stmt)} if entry_ids else {}
+    areas = {str(area.id): area.name for area in db.session.scalars(select(SalesArea).where(SalesArea.id.in_(sorted(area_ids))))} if area_ids else {}
+    visible = []
+    for event, metadata in zip(events, snapshots):
+        before, after = metadata.get('before') or {}, metadata.get('after') or {}
+        # A historical removed line may now be outside the viewer's scope.
+        # Omit that whole event, including its free-text notes, rather than leak
+        # old protected Item/PO contents through an otherwise visible request.
+        old_new_lines = before.get('lines', []) + after.get('lines', [])
+        if any(str(line['item_id']) not in items or (line.get('operations_entry_id') and
+               str(line['operations_entry_id']) not in entries) for line in old_new_lines):
+            continue
+        changes = []
+        if before:
+            for key, label in (('remarks', 'Request Remarks'), ('request_mode', 'Request Mode'),
+                    ('area_id', 'Area'), ('hospital_name', 'Hospital'), ('number_of_meals', 'Number of Meals'),
+                    ('replacement_allowed', 'Replacement Allowed')):
+                old, new = before.get(key), after.get(key)
+                if old != new:
+                    def display(value):
+                        if key == 'area_id':
+                            return areas.get(str(value), '—')
+                        if isinstance(value, bool):
+                            return 'Yes' if value else 'No'
+                        return str(value) if value is not None and value != '' else '—'
+                    changes.append({'field': label, 'old_value': display(old), 'new_value': display(new)})
+            def line_key(line):
+                return ('po', str(line['operations_entry_id'])) if line.get('operations_entry_id') else ('item', str(line['item_id']))
+            old_lines = {line_key(line): line for line in before.get('lines', [])}
+            new_lines = {line_key(line): line for line in after.get('lines', [])}
+            for key in sorted(set(old_lines) | set(new_lines)):
+                old, new = old_lines.get(key), new_lines.get(key)
+                chosen = new or old
+                item = items[str(chosen['item_id'])]
+                entry = entries.get(str(chosen.get('operations_entry_id')))
+                identity = f'{entry.order.external_po_number} / {entry.line_number} · ' if entry else ''
+                identity += f'{item.item_code} · {item.item_name}'
+                old_qty, new_qty = old.get('requested_qty') if old else None, new.get('requested_qty') if new else None
+                if old_qty != new_qty:
+                    changes.append({'field': identity + ' — Requested Qty', 'old_value': old_qty or '—', 'new_value': new_qty or '—'})
+                if old and new and old['item_id'] != new['item_id']:
+                    changes.append({'field': identity + ' — Item', 'old_value': items[str(old['item_id'])].item_name,
+                        'new_value': items[str(new['item_id'])].item_name})
+        event.changes = changes
+        visible.append(event)
+    return visible

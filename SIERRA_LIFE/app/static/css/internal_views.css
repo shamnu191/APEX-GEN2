@@ -1,0 +1,136 @@
+/* 0140 internal record surfaces only. Aurora shell, navigation and tokens stay unchanged. */
+body.apex-ref-ui .erp-modal .erp-modal-card{width:min(1440px,calc(100vw - 48px));max-width:calc(100vw - 48px);max-height:calc(100dvh - 48px);min-width:0;display:flex;flex-direction:column;overflow:hidden}
+/* A secondary status confirmation is compact; record overlays keep their width. */
+body.apex-ref-ui #phase4ShipmentStatusConfirmModal>.erp-modal-card{width:min(660px,calc(100vw - 24px));max-width:660px}
+body.apex-ref-ui #phase4ShipmentStatusConfirmModal .status-confirm-inner{width:100%;padding:0;margin:0;border:0;background:none}
+body.apex-ref-ui #phase4ShipmentStatusConfirmModal .compact-system-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+body.apex-ref-ui #phase4ShipmentStatusConfirmModal .status-confirm-next{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding:12px 14px}
+body.apex-ref-ui #phase4ShipmentStatusConfirmModal .status-confirm-next>span{margin:0}
+body.apex-ref-ui #phase4ShipmentStatusConfirmModal .status-confirm-footer{padding:14px 22px;border-top:1px solid var(--apex-border)}
+body.apex-ref-ui #phase4ShipmentStatusConfirmModal .modal-footer-actions{width:auto;margin:0 0 0 auto;justify-content:flex-end}
+body.apex-ref-ui #phase4ShipmentStatusConfirmModal .workflow-confirm-text{font-size:12px;margin:16px 0}
+body.apex-ref-ui #phase4ShipmentStatusConfirmModal .status-confirm-subtitle{font-size:12px;color:var(--apex-text-muted);margin:6px 0 0}
+body.apex-ref-ui #phase4ShipmentStatusConfirmModal [hidden]{display:none!important}
+@media(max-width:480px){body.apex-ref-ui #phase4ShipmentStatusConfirmModal .compact-system-grid{gap:8px}body.apex-ref-ui #phase4ShipmentStatusConfirmModal .system-detail{padding:10px}}
+body.apex-ref-ui .erp-modal :is(.erp-modal-header,.erp-modal-footer){flex-shrink:0;gap:12px;padding:18px 22px;flex-wrap:wrap}
+body.apex-ref-ui .erp-modal .erp-modal-header>div{min-width:0;flex:1}
+body.apex-ref-ui .erp-modal .erp-modal-header h2{margin:0;font-size:21px}
+body.apex-ref-ui .erp-modal .modal-mode-bar>div>small{display:block;margin-top:4px;color:var(--apex-text-muted)}
+body.apex-ref-ui .erp-modal :is(.modal-title-line,.modal-footer-actions,.form-actions,.email-preview-toolbar){display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+body.apex-ref-ui .erp-modal .erp-modal-body{padding:20px 22px;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain}
+body.apex-ref-ui .erp-modal .detail-section{margin:0 0 18px;min-width:0}
+body.apex-ref-ui .erp-modal .detail-section-heading{margin-bottom:12px;gap:10px}
+body.apex-ref-ui .erp-modal :is(.system-detail-grid,.detail-grid){display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+body.apex-ref-ui .erp-modal :is(.system-detail,.detail-field,.form-field){min-width:0;max-width:100%}
+body.apex-ref-ui .erp-modal .detail-wide{grid-column:1/-1}
+body.apex-ref-ui .erp-modal :is(.system-detail,.detail-field) strong{overflow-wrap:break-word;word-break:normal}
+body.apex-ref-ui .erp-modal :is(input:not([type=checkbox]):not([type=radio]),select,textarea){min-width:0;max-width:100%;box-sizing:border-box}
+body.apex-ref-ui .erp-modal :is(input:not([type=checkbox]):not([type=radio]),select){min-height:36px}
+body.apex-ref-ui .erp-modal .table-wrap,.internal-table-scroll{overflow:auto;min-width:0;max-width:100%;overscroll-behavior:contain;scrollbar-gutter:stable}
+body.apex-ref-ui .erp-modal table:not(.apex-shared-layout):not([data-layout-key]){width:100%;min-width:600px;border-collapse:collapse;table-layout:auto}
+body.apex-ref-ui .erp-modal table:not(.apex-shared-layout):not([data-layout-key]) :is(th,td){padding:10px 12px;vertical-align:middle;line-height:1.5;border-bottom:1px solid var(--apex-border);height:auto}
+body.apex-ref-ui :is(.erp-modal,.internal-detail-page,.ar-detail-page) .internal-number{white-space:nowrap;word-break:normal;overflow-wrap:normal;font-variant-numeric:tabular-nums;text-align:right;min-width:100px}
+body.apex-ref-ui .erp-modal :is(.internal-number,.number-cell,.quantity-cell) :is(strong,span){white-space:nowrap;word-break:normal;overflow-wrap:normal}
+body.apex-ref-ui .erp-modal .status-badge{max-width:100%;line-height:1.4}
+.internal-secondary{border:1px solid var(--apex-border);border-radius:12px;background:var(--apex-surface);margin:14px 0;padding:0 16px}
+.internal-secondary>summary{padding:14px 0;font-size:12px;font-weight:650;cursor:pointer;color:var(--apex-text)}
+.internal-secondary>.detail-section{margin-top:12px!important}
+.internal-detail-page,.ar-detail-page{width:100%;max-width:none;min-width:0}
+.internal-detail-page>.form-panel,.internal-detail-page>.panel,.ar-detail-page>.panel{width:100%;max-width:none;box-sizing:border-box}
+.internal-detail-nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
+.internal-detail-page .hero-strip{margin-top:0}
+.internal-detail-page :is(.table-wrap,.commercial-table-wrap){max-width:100%;overflow:auto}
+.internal-detail-page .form-panel{max-width:none}
+.open-order-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;padding:18px;border:1px solid var(--apex-border);border-radius:12px;background:var(--apex-surface-soft);margin:12px 0 20px;overflow:auto}
+.open-order-metrics small{display:block;color:var(--apex-text-muted);font-size:11px;margin-bottom:6px;white-space:nowrap}
+.open-order-metrics strong{font-size:22px;white-space:nowrap;font-variant-numeric:tabular-nums}.open-order-metrics>div:last-child strong{color:var(--apex-primary)}
+.open-order-lines h3{font-size:14px;margin:0 0 12px}.open-order-lines .table-wrap{border:1px solid var(--apex-border);border-radius:12px;overflow:auto}
+body.apex-ref-ui .open-order-table{width:100%;min-width:560px;table-layout:auto!important;border-collapse:collapse}
+body.apex-ref-ui .open-order-table :is(th,td){padding:12px 14px;vertical-align:middle;border-bottom:1px solid var(--apex-border);height:auto}
+body.apex-ref-ui .open-order-table th{background:color-mix(in srgb,var(--apex-primary) 8%,var(--apex-surface));font-size:11px;text-align:left}
+body.apex-ref-ui .open-order-table .number-cell{text-align:right;white-space:nowrap;word-break:normal;overflow-wrap:normal;min-width:110px;font-variant-numeric:tabular-nums}
+body.apex-ref-ui .open-order-table td:first-child{min-width:200px;white-space:normal;overflow-wrap:break-word}
+body.apex-ref-ui .open-order-table .cell-secondary{display:block;font-size:10px;margin-top:4px}
+body.apex-ref-ui #poDetailsModal[data-page-mode=open] .open-order-meta{grid-template-columns:repeat(3,minmax(0,1fr))}
+body.apex-ref-ui #poDetailsModal[data-page-mode=open] .po-order-items{max-height:none}
+/* Dedicated requests show their complete content; no nested selection queue. */
+body.apex-ref-ui .ar-detail-page .ar-response-layout{display:block}body.apex-ref-ui .ar-detail-page .ar-response-layout>.aw-item-nav{position:static;display:flex;flex-direction:row;max-height:none;overflow:auto;padding:10px;gap:10px;margin-bottom:16px}
+body.apex-ref-ui .ar-detail-page .ar-response-layout>.aw-item-nav>button{width:auto;min-width:230px;flex:1 0 230px}
+body.apex-ref-ui .ar-detail-page .ar-response-main .aw-warehouse-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,28%);gap:16px}
+body.apex-ref-ui .ar-detail-page .ar-response-main .aw-response-plan{position:sticky;top:16px;align-self:start}
+body.apex-ref-ui .ar-detail-page .ar-response-main .group-sticky-footer{position:sticky;bottom:0;background:var(--apex-surface);z-index:5;border-top:1px solid var(--apex-border);padding:14px 0}
+.ar-detail-page .aw-request-split{display:flex;flex-direction:column;gap:16px}.ar-detail-page .aw-request-split>.aw-panel{width:100%;box-sizing:border-box;min-width:0}
+.ar-detail-page .aw-decision{display:grid;grid-template-columns:minmax(220px,1fr) minmax(220px,1fr);gap:12px 24px;position:static}
+.ar-detail-page .aw-decision>h3,.ar-detail-page .aw-decision>small,.ar-detail-page .aw-decision>.aw-coverage{grid-column:1/-1}
+.ar-detail-page .aw-decision .aw-totals{margin:0}.ar-detail-page .aw-decision-actions{align-self:end}
+body.apex-ref-ui .ar-detail-page .drq-context-grid{grid-template-columns:repeat(6,minmax(0,1fr))}
+.drq-record-header{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:18px}.drq-record-header h1{font-size:26px;margin:0 0 6px;letter-spacing:-.6px}.drq-record-header p{margin:0;color:var(--apex-text-muted);font-size:12px}.drq-record-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.drq-request-items{padding:20px}.drq-request-items .detail-section-heading{margin-bottom:15px}.drq-request-items .erp-table{min-width:850px}.drq-record-footer{display:flex;justify-content:space-between;gap:16px;align-items:center;flex-wrap:wrap;padding:18px 20px}.drq-record-footer p{margin:0;font-size:12px;color:var(--apex-text-muted)}
+.ar-detail-page .aw-proposal{padding:16px}.ar-detail-page .aw-batches{min-width:650px;table-layout:auto}.ar-detail-page .aw-batches :is(th,td):last-child{text-align:right;white-space:nowrap}
+/* Shared table preferences remain authoritative: no cell width/alignment overrides. */
+body.apex-ref-ui table.apex-shared-layout [data-layout-data-alignment] :is(strong,small){text-align:inherit}
+@media(max-width:1100px){body.apex-ref-ui .ar-detail-page .drq-context-grid{grid-template-columns:repeat(3,minmax(0,1fr))}body.apex-ref-ui .ar-detail-page .ar-response-main .aw-warehouse-grid{grid-template-columns:minmax(0,1fr)}body.apex-ref-ui .ar-detail-page .ar-response-main .aw-response-plan{position:static}}
+@media(max-width:760px){body.apex-ref-ui .erp-modal .erp-modal-card{width:calc(100vw - 20px);max-width:calc(100vw - 20px);max-height:calc(100dvh - 20px)}body.apex-ref-ui .erp-modal :is(.erp-modal-header,.erp-modal-footer,.erp-modal-body){padding:14px}body.apex-ref-ui .erp-modal :is(.system-detail-grid,.detail-grid){grid-template-columns:repeat(2,minmax(0,1fr))}.ar-detail-page .aw-decision{display:block}.ar-detail-page .aw-decision>*{margin-bottom:12px}body.apex-ref-ui .ar-detail-page .drq-context-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.open-order-metrics{gap:12px;padding:12px}.open-order-metrics strong{font-size:18px}.open-order-metrics small{font-size:10px}.drq-request-items{padding:14px}}
+/* 0141 content navigation, compact queues and full-width record presentation. */
+.page-return-nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 16px;min-width:0}.page-return-link{font-size:12px;min-height:38px;display:inline-flex;align-items:center;gap:8px}
+.content-wrap:has(.page-return-nav) .ar-heading>.ar-back,.content-wrap:has(.page-return-nav) .ar-detail-nav>a:first-child,.content-wrap:has(.page-return-nav) .internal-detail-nav>a:first-child{display:none!important}
+.content-wrap:has(.page-return-nav) :is(.ar-detail-nav,.internal-detail-nav):not(:has(>a:nth-child(2))){display:none}
+/* Keep the original panel proportions. No width change to .ar-split or .aw-split. */
+body.apex-ref-ui .ar-list{gap:5px}
+body.apex-ref-ui .ar-record{height:44px;min-height:44px;max-height:44px;padding:6px 9px;gap:7px;overflow:hidden}
+body.apex-ref-ui .ar-record-part{font-size:11px;line-height:1.4;flex:1 1 0}
+body.apex-ref-ui .ar-record-part:first-child{font-size:12px;flex:1.25 1 0}
+body.apex-ref-ui .ar-record-part+.ar-record-part{border-left:0;padding-left:0}
+body.apex-ref-ui .ar-record-part+.ar-record-part:before{content:'|';color:var(--apex-border-strong);margin-right:7px}
+body.apex-ref-ui .ar-record .ar-pill{display:block!important;white-space:nowrap!important;overflow:hidden;text-overflow:ellipsis;max-width:32%;min-width:0;line-height:1.5!important;padding:4px 6px!important;font-size:10px!important;margin-left:auto;flex:0 1 auto}
+body.apex-ref-ui .aw-index>.aw-card-list>.aw-record{display:flex;align-items:center;gap:7px;height:44px;min-height:44px;margin:0;padding:6px 10px;overflow:hidden;box-sizing:border-box}
+body.apex-ref-ui .aw-index>.aw-card-list{gap:5px;padding:0 12px 12px}
+body.apex-ref-ui .aw-index>.aw-card-list>.aw-record>:not(.aw-badge){display:block;flex:1 1 0;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:11px;line-height:1.5}
+body.apex-ref-ui .aw-index>.aw-card-list>.aw-record>strong{flex:1.25 1 0;font-size:12px}
+body.apex-ref-ui .aw-index>.aw-card-list>.aw-record>span:not(.aw-badge):before{content:'|';color:var(--apex-border-strong);margin-right:7px}
+body.apex-ref-ui .aw-index>.aw-card-list>.aw-record>.aw-badge{display:block;flex:0 1 auto;min-width:0;max-width:32%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0;font-size:10px;padding:4px 6px}
+body.apex-ref-ui .ar-workspace[data-module=Inventory] .ar-record .ar-item-name{font-size:15px;font-weight:600;flex:1.8 1 0;color:var(--apex-text)}
+body.apex-ref-ui .ar-workspace[data-module=Inventory] .ar-detail-head h2{font-size:25px;line-height:1.3;font-weight:700}
+body.apex-ref-ui.module-inventory .ar-source-table :is(.item-name,.cell-primary){font-size:15px;font-weight:600;line-height:1.45}
+.request-record-sections{display:flex;flex-direction:column;gap:18px;min-width:0}
+.request-record-sections>.aw-panel{width:100%;min-width:0;max-width:none;box-sizing:border-box}
+.request-record-sections>.aw-decision{position:static;display:block;min-height:0}
+.request-record-sections .aw-totals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.request-record-sections .aw-totals>div{display:block;padding:10px 0}.request-record-sections .aw-totals dd{margin:6px 0 0}
+.request-record-sections .aw-decision-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.request-record-sections .aw-decision-actions>.btn{width:auto;min-width:180px}
+.order-request-record{width:100%;max-width:none;overflow:hidden;margin-top:18px}.order-request-content{min-width:0;width:100%}.order-request-record .erp-modal-header{padding:18px 22px;border-bottom:1px solid var(--apex-border)}.order-request-body{padding:22px;min-width:0}
+.order-request-body .system-detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:20px}
+.order-request-body .table-wrap{overflow:auto;max-width:100%;border:1px solid var(--apex-border);border-radius:12px}
+.order-request-body .erp-table{min-width:1150px;width:100%;table-layout:auto}.order-request-body .erp-table :is(th,td){padding:12px;white-space:nowrap}.order-request-body .my-order-canonical-item{min-width:220px;max-width:360px;white-space:normal!important}.order-request-body .my-order-canonical-item strong{font-size:15px;line-height:1.5}.order-request-body .my-order-canonical-item small{display:block;font-size:11px;color:var(--apex-text-muted)}
+.order-request-body .detail-section{margin-bottom:22px}.order-request-body .my-order-cancel-bottom{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+/* Existing primary record overlays use the whole content width. Secondary
+   confirmations, batch selectors and edit dialogs retain their own sizing. */
+body.apex-ref-ui :is(#poDetailsModal,#shipmentDetailsModal,#warehouseReceiptModal,#inventoryDetailsModal,#transferDetailsModal,#invoiceQuickViewModal,#opsLineModal).erp-modal>.erp-modal-card{width:calc(100vw - 48px);max-width:none;max-height:calc(100dvh - 48px)}
+body.apex-ref-ui .ar-detail .aw-progress{display:flex;gap:10px;overflow:auto;border:0;padding:8px 0;background:transparent;box-shadow:none}
+body.apex-ref-ui .ar-detail .aw-progress>div{min-width:100px;flex:1;font-size:11px}.ar-detail .aw-progress small{font-size:10px}
+body.apex-ref-ui .ar-detail .ar-metadata{margin-bottom:18px}
+@media(max-width:760px){.request-record-sections .aw-totals{grid-template-columns:repeat(2,minmax(0,1fr))}.order-request-body{padding:14px}.page-return-nav{margin-bottom:12px}.page-return-link{font-size:11px}.request-record-sections .aw-decision-actions>.btn{min-width:0;flex:1}.ar-workspace[data-module=Inventory] .ar-record .ar-item-name{font-size:15px}}
+
+body.apex-ref-ui .ar-record-part:first-child{flex:0 0 auto;max-width:38%}body.apex-ref-ui .ar-workspace[data-module=Inventory] .ar-record-part:first-child{flex:1 1 0;max-width:32%}
+.internal-detail-page [hidden]{display:none!important}
+body.apex-ref-ui :is(#opsDetailModal,#opsBookingDetailModal,#transferOutViewModal).erp-modal>.erp-modal-card{width:calc(100vw - 48px);max-width:none}
+body.apex-ref-ui #invoiceQuickDrawer{inset:24px;width:calc(100vw - 48px);max-width:none;height:calc(100dvh - 48px);border-radius:16px;box-sizing:border-box}
+body.apex-ref-ui.module-inventory :is(.inventory-summary-item-name,.item-analysis-item-name){font-size:15px!important;line-height:1.5;font-weight:600}
+.order-request-record .system-detail strong{white-space:normal;overflow-wrap:break-word}.order-request-record .status-badge,.internal-detail-page>.aw-request-head>.status-badge{background:var(--apex-surface-soft);border:1px solid var(--apex-border);border-radius:20px;padding:6px 10px}
+
+.ar-heading>.page-return-nav{margin:0;flex:none}.ar-heading>.page-return-nav .btn{font-size:11px}body.apex-ref-ui .ar-fact:last-child strong{color:var(--apex-primary)}html[data-theme=dark] .ar-tabs button[aria-selected=true]{color:var(--apex-primary)}
+/* Opened forms use a single content column; explanatory notes follow the form. */
+body.apex-ref-ui :is(.internal-detail-page,.ar-detail-page) .form-page-grid{display:flex;flex-direction:column;gap:18px;min-width:0}
+body.apex-ref-ui :is(.internal-detail-page,.ar-detail-page) .form-page-grid>:is(.form-panel,.form-help-card){width:100%;max-width:none;min-width:0;box-sizing:border-box}
+
+/* Content navigation remains separate from the global ERP shell. */
+body.apex-ref-ui .page-heading-start{display:flex;align-items:center;justify-content:flex-start;gap:16px;min-width:0;flex:1}
+body.apex-ref-ui .page-heading-start>.page-return-nav{margin:0;flex:none}
+body.apex-ref-ui .page-heading-start>div{min-width:0}
+body.apex-ref-ui .ar-heading>.page-return-nav{order:-1}
+body.apex-ref-ui .hero-actions>[hidden],body.apex-ref-ui .ar-heading-actions>[hidden]{display:none!important}
+body.apex-ref-ui .ia-overview-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-top:0}
+body.apex-ref-ui .ia-overview-metrics .ar-fact{min-width:0}.ia-overview-metrics small{white-space:normal;line-height:1.5}.ia-overview-metrics strong{overflow-wrap:anywhere;line-height:1.5}
+@media(max-width:1100px){body.apex-ref-ui .ia-overview-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){body.apex-ref-ui .page-heading-start{align-items:flex-start;flex-wrap:wrap}body.apex-ref-ui .ia-overview-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}

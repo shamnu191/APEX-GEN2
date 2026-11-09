@@ -1,0 +1,43 @@
+{% macro render_pagination(page_obj, label='records', endpoint=None, page_param='page', fragment='', page_window=None, query_args=None, boundary_links=False) -%}
+<div class="pagination-row{% if boundary_links %} pagination-with-boundaries{% endif %}">
+  <span>Page {{ page_obj.page }} of {{ page_obj.pages }} · {{ page_obj.total }} {{ label }}</span>
+  <nav class="pagination-actions" aria-label="Pagination">
+    {% set route = endpoint or request.endpoint %}
+    {% if boundary_links %}
+      {% if page_obj.has_prev %}
+        {% set args = query_args.copy() if query_args is not none else request.args.to_dict() %}{% set _ = args.update({page_param: 1}) %}
+        <a class="btn btn-ghost pagination-nav" href="{{ url_for(route, **args) }}{{ fragment }}" aria-label="First page">First</a>
+      {% else %}
+        <span class="btn btn-ghost pagination-nav pagination-disabled" aria-disabled="true">First</span>
+      {% endif %}
+    {% endif %}
+    {% if page_obj.has_prev %}
+      {% set args = query_args.copy() if query_args is not none else request.args.to_dict() %}{% set _ = args.update({page_param: page_obj.page - 1}) %}
+      <a class="btn btn-ghost pagination-nav" href="{{ url_for(route, **args) }}{{ fragment }}">Previous</a>
+    {% else %}
+      <span class="btn btn-ghost pagination-nav pagination-disabled" aria-disabled="true">Previous</span>
+    {% endif %}
+    <span class="pagination-numbers">
+      {% set numbers = page_obj.windowed_page_numbers(page_window) if page_window and page_obj.windowed_page_numbers is defined else page_obj.page_numbers %}
+      {% for page_no in numbers %}
+        {% set args = query_args.copy() if query_args is not none else request.args.to_dict() %}{% set _ = args.update({page_param: page_no}) %}
+        <a class="pagination-page{% if page_no == page_obj.page %} is-active{% endif %}"{% if page_no == page_obj.page %} aria-current="page"{% endif %} href="{{ url_for(route, **args) }}{{ fragment }}">{{ page_no }}</a>
+      {% endfor %}
+    </span>
+    {% if page_obj.has_next %}
+      {% set args = query_args.copy() if query_args is not none else request.args.to_dict() %}{% set _ = args.update({page_param: page_obj.page + 1}) %}
+      <a class="btn btn-ghost pagination-nav" href="{{ url_for(route, **args) }}{{ fragment }}">Next</a>
+    {% else %}
+      <span class="btn btn-ghost pagination-nav pagination-disabled" aria-disabled="true">Next</span>
+    {% endif %}
+    {% if boundary_links %}
+      {% if page_obj.has_next %}
+        {% set args = query_args.copy() if query_args is not none else request.args.to_dict() %}{% set _ = args.update({page_param: page_obj.pages}) %}
+        <a class="btn btn-ghost pagination-nav" href="{{ url_for(route, **args) }}{{ fragment }}" aria-label="Last page">Last</a>
+      {% else %}
+        <span class="btn btn-ghost pagination-nav pagination-disabled" aria-disabled="true">Last</span>
+      {% endif %}
+    {% endif %}
+  </nav>
+</div>
+{%- endmacro %}

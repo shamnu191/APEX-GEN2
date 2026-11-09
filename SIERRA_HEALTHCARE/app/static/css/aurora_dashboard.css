@@ -1,0 +1,255 @@
+/* APEX GEN2 0123 — Aurora Home. Presentation only: saved widget spans,
+   analytics data/controls, permissions, and editing hooks remain unchanged. */
+body.aurora-ui .smart-home {
+  --aurora-home-text: #152d48;
+  --aurora-home-secondary: #465f77;
+  --aurora-home-muted: #6c8094;
+  --aurora-home-line: #e2eaf1;
+  --aurora-home-surface: #ffffff;
+  --aurora-home-soft: #f3f8fc;
+  --aurora-home-accent: #008c76;
+  --aurora-home-accent-soft: #e5f6ef;
+  --aurora-home-glass: rgba(255,255,255,.85);
+  max-width: 1760px;
+  gap: 22px;
+  padding: 0 0 24px;
+  background: transparent;
+}
+html[data-theme="dark"] body.aurora-ui .smart-home {
+  --aurora-home-text: #e9f2fa;
+  --aurora-home-secondary: #c5d4df;
+  --aurora-home-muted: #a0b3c3;
+  --aurora-home-line: #30445a;
+  --aurora-home-surface: #1b2c3d;
+  --aurora-home-soft: #203449;
+  --aurora-home-accent: #74ddbf;
+  --aurora-home-accent-soft: #1d473f;
+  --aurora-home-glass: rgba(27,44,61,.93);
+}
+/* A restrained landscape gives Home its identity without obstructing work. */
+body.aurora-ui .smart-home .smart-home-welcome {
+  position: relative;
+  isolation: isolate;
+  min-height: 174px;
+  overflow: hidden;
+  margin: 0;
+  padding: 28px 30px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  border: 1px solid rgba(255,255,255,.7);
+  border-radius: 22px;
+  background: linear-gradient(112deg,rgba(241,252,248,.95) 0%,rgba(246,252,253,.93) 48%,rgba(240,238,255,.8) 100%);
+  box-shadow: 0 6px 28px rgba(42,77,94,.035),inset 0 1px 0 rgba(255,255,255,.85);
+}
+body.aurora-ui .aurora-welcome-landscape {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  opacity: .75;
+  pointer-events: none;
+}
+body.aurora-ui .aurora-welcome-landscape:before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 86% 16%,#fff9e888,transparent 34%),radial-gradient(ellipse at 15% 80%,#a3dfd52b,transparent 40%);
+}
+body.aurora-ui .aurora-welcome-landscape i {
+  position: absolute;
+  right: -7%;
+  bottom: -25px;
+  width: 74%;
+  height: 105px;
+  background: linear-gradient(135deg,#a0d8d032,#afa5e338);
+  clip-path: polygon(0 100%,0 80%,8% 74%,16% 82%,25% 64%,30% 71%,41% 38%,47% 52%,58% 18%,64% 30%,67% 25%,75% 58%,85% 49%,94% 66%,100% 58%,100% 100%);
+}
+body.aurora-ui .aurora-welcome-landscape i:nth-child(2) { right: -9%; bottom: -42px; width: 112%; height: 105px; background: linear-gradient(115deg,#86cabb22,#c4c2f133); transform: scaleX(-1); }
+body.aurora-ui .aurora-welcome-landscape i:nth-child(3) { right: -3%; bottom: -58px; width: 110%; height: 100px; background: linear-gradient(100deg,#67bdb32a,#a6b9dc2d); }
+body.aurora-ui .smart-home .ref-welcome-copy { position: relative; min-width: 0; flex: 1 1 450px; }
+body.aurora-ui .smart-home .ref-workspace-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 13px;
+  color: var(--aurora-home-muted);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: .16em;
+}
+body.aurora-ui .aurora-workspace-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--aurora-home-accent); }
+body.aurora-ui .smart-home .smart-home-welcome h2 {
+  margin: 0;
+  font-size: clamp(24px,2.4vw,36px);
+  letter-spacing: -.045em;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--aurora-home-text);
+  overflow-wrap: anywhere;
+}
+body.aurora-ui .smart-home .smart-home-welcome h2 strong { color: var(--aurora-home-accent); font-weight: 650; }
+body.aurora-ui .smart-home .smart-home-welcome .ref-welcome-copy>p:last-child { max-width: 620px; margin: 10px 0 0; color: var(--aurora-home-secondary); font-size: 12px; line-height: 1.65; }
+body.aurora-ui .smart-home .smart-home-welcome-actions { position: relative; display: grid; justify-items: end; gap: 17px; flex: 0 1 auto; }
+body.aurora-ui .smart-home .smart-home-date { display: grid; justify-items: end; gap: 2px; padding: 0; border: 0; background: none; text-align: right; }
+body.aurora-ui .smart-home .smart-home-date strong { color: var(--aurora-home-text); font-size: 12px; font-weight: 650; }
+body.aurora-ui .smart-home .smart-home-date :is(span,small) { color: var(--aurora-home-muted); font-size: 10px; }
+body.aurora-ui .aurora-home-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+body.aurora-ui .aurora-home-actions .btn { gap: 7px; font-size: 11px; padding: 9px 12px; min-height: 36px; background: var(--aurora-home-glass); border-color: var(--aurora-home-line); box-shadow: 0 3px 12px #1b465008; white-space: normal; }
+body.aurora-ui .aurora-home-actions .btn svg { width: 15px; height: 15px; }
+body.aurora-ui .aurora-home-actions .btn:hover { background: var(--aurora-home-accent-soft); border-color: var(--aurora-home-accent); }
+/* Grid dimensions are the existing user configuration. */
+body.aurora-ui .smart-home .smart-dashboard-grid { gap: 16px; }
+body.aurora-ui .smart-home .smart-widget {
+  border: 1px solid var(--aurora-home-line);
+  border-radius: 18px;
+  padding: 20px;
+  background: var(--aurora-home-glass);
+  box-shadow: 0 5px 24px rgba(40,73,91,.035),inset 0 1px 0 rgba(255,255,255,.6);
+  color: var(--aurora-home-text);
+  transition: border-color .2s ease,box-shadow .2s ease;
+  animation: aurora-home-arrive .48s cubic-bezier(.2,.8,.2,1) both;
+}
+body.aurora-ui .smart-home .smart-widget:nth-child(2) { animation-delay: .035s; }
+body.aurora-ui .smart-home .smart-widget:nth-child(3) { animation-delay: .07s; }
+body.aurora-ui .smart-home .smart-widget:nth-child(4) { animation-delay: .105s; }
+body.aurora-ui .smart-home .smart-widget:nth-child(n+5) { animation-delay: .14s; }
+body.aurora-ui .smart-home .smart-widget:hover { border-color: color-mix(in srgb,var(--aurora-home-accent) 22%,var(--aurora-home-line)); }
+body.aurora-ui .smart-home .smart-widget-head { margin-bottom: 16px; gap: 12px; align-items: flex-start; }
+body.aurora-ui .smart-home .smart-widget-head h3 { font-size: 15px; font-weight: 650; line-height: 1.4; letter-spacing: -.02em; color: var(--aurora-home-text); }
+body.aurora-ui .smart-home .smart-widget-head .eyebrow { margin-bottom: 5px; color: var(--aurora-home-muted); font-size: 8px; letter-spacing: .15em; font-weight: 600; }
+body.aurora-ui .smart-home .smart-widget-head small { font-size: 11px; line-height: 1.5; color: var(--aurora-home-muted); }
+/* Glossy artwork only on large objects; chart and table controls stay quiet. */
+body.aurora-ui .smart-home .smart-widget-kpi { padding: 0; }
+body.aurora-ui .smart-home .smart-kpi { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px; border-radius: 17px; background: transparent; color: var(--aurora-home-text); transition: background .2s ease; }
+body.aurora-ui .smart-home .smart-kpi-body { order: 0; gap: 0; align-self: center; }
+body.aurora-ui .smart-home .smart-kpi-icon { order: 1; flex-shrink: 0; height: 42px; width: 42px; background: transparent; border: 0; box-shadow: none; border-radius: 0; }
+body.aurora-ui .smart-home .smart-kpi-icon img { display: block; width: 46px; height: 46px; max-width: none; object-fit: contain; filter: drop-shadow(0 3px 5px #1f547114); }
+body.aurora-ui .smart-home .smart-kpi-label { order: 0; font-size: 11px; line-height: 1.5; font-weight: 500; color: var(--aurora-home-secondary); }
+body.aurora-ui .smart-home .smart-kpi-body strong { order: 1; font-size: clamp(24px,2vw,31px); font-weight: 650; line-height: 1.15; letter-spacing: -.045em; margin-top: 10px; color: var(--aurora-home-text); }
+body.aurora-ui .smart-home .smart-kpi-body small { order: 2; margin-top: 9px; color: var(--aurora-home-muted); font-size: 10px; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }
+body.aurora-ui .smart-home .smart-kpi:hover { background: color-mix(in srgb,var(--aurora-home-accent-soft) 40%,transparent); transform: none; }
+body.aurora-ui .smart-home .smart-kpi-accent { display: none; }
+/* Reset the earlier dark-purple LINE variant to the shared Aurora surface. */
+body.aurora-ui .smart-home .smart-widget-chart[data-ref-chart="LINE"] {
+  --apex-text: var(--aurora-home-text);
+  --apex-text-secondary: var(--aurora-home-secondary);
+  --apex-text-muted: var(--aurora-home-muted);
+  --apex-text-soft: var(--aurora-home-muted);
+  --apex-border: var(--aurora-home-line);
+  --apex-surface: var(--aurora-home-surface);
+  --apex-surface-raised: var(--aurora-home-surface);
+  --apex-surface-soft: var(--aurora-home-soft);
+  --apex-surface-muted: var(--aurora-home-soft);
+  --apex-primary: var(--aurora-home-accent);
+  --apex-primary-soft: var(--aurora-home-accent-soft);
+  --text: var(--aurora-home-text);
+  --text-primary: var(--aurora-home-text);
+  --text-strong: var(--aurora-home-text);
+  --text-secondary: var(--aurora-home-secondary);
+  --text-muted: var(--aurora-home-muted);
+  --muted: var(--aurora-home-muted);
+  --surface: var(--aurora-home-surface);
+  --surface-soft: var(--aurora-home-soft);
+  --line: var(--aurora-home-line);
+  --border-soft: var(--aurora-home-line);
+  border-color: var(--aurora-home-line);
+  background: var(--aurora-home-glass);
+}
+body.aurora-ui .smart-home .smart-widget-chart[data-ref-chart="LINE"] :is(.smart-widget-head h3,.smart-widget-head small,.smart-chart-footnote) { color: var(--aurora-home-text); }
+body.aurora-ui .smart-home .smart-widget-chart[data-ref-chart="LINE"] svg text { fill: var(--aurora-home-muted); }
+body.aurora-ui .smart-home .smart-widget-chart[data-ref-chart="LINE"] svg .smart-chart-total { fill: var(--aurora-home-text); }
+body.aurora-ui .smart-home .smart-chart-actions { gap: 5px; }
+body.aurora-ui .smart-home :is(.smart-refresh-button,.smart-panel-link) { font-size: 10px; font-weight: 550; }
+body.aurora-ui .smart-home .smart-refresh-button,
+body.aurora-ui .smart-home .smart-widget-chart[data-ref-chart="LINE"] .smart-refresh-button { min-height: 30px; padding: 6px 9px; border: 1px solid var(--aurora-home-line); border-radius: 8px; background: var(--aurora-home-surface); color: var(--aurora-home-secondary); }
+body.aurora-ui .smart-home .smart-refresh-button:hover { color: var(--aurora-home-accent); background: var(--aurora-home-accent-soft); }
+body.aurora-ui .smart-home .smart-panel-link { color: var(--aurora-home-accent); }
+body.aurora-ui .smart-home .smart-analytics-kpis { gap: 8px; margin: 2px 0 13px; }
+body.aurora-ui .smart-home .smart-analytics-kpis>div,
+body.aurora-ui .smart-home .smart-widget-chart[data-ref-chart="LINE"] .smart-analytics-kpis>div { padding: 10px 12px; border: 1px solid var(--aurora-home-line); border-radius: 10px; background: var(--aurora-home-soft); }
+body.aurora-ui .smart-home .smart-analytics-kpis span { font-size: 10px; color: var(--aurora-home-muted); }
+body.aurora-ui .smart-home .smart-analytics-kpis strong { font-size: 21px; letter-spacing: -.03em; font-weight: 600; color: var(--aurora-home-text); }
+body.aurora-ui .smart-home .smart-chart-footnote { font-size: 10px; line-height: 1.65; color: var(--aurora-home-muted); }
+body.aurora-ui .smart-home .smart-chart-stage { border-radius: 12px; }
+body.aurora-ui .smart-home .smart-chart-gridline { stroke: var(--aurora-home-line); opacity: .75; }
+body.aurora-ui .smart-home .smart-chart-selection-bar { margin-top: 4px; padding: 7px 0 5px; border-top: 1px solid var(--aurora-home-line); font-size: 10px; color: var(--aurora-home-muted); }
+body.aurora-ui .smart-home .smart-chart-selection-bar button { color: var(--aurora-home-accent); font-size: 10px; }
+body.aurora-ui .smart-home .smart-chart-controls { justify-content: flex-start; gap: 6px; max-height: 112px; }
+body.aurora-ui .smart-home .smart-chart-parameter,
+body.aurora-ui .smart-home .smart-widget-chart[data-ref-chart="LINE"] .smart-chart-parameter { min-height: 29px; border: 1px solid var(--aurora-home-line); border-radius: 7px; background: var(--aurora-home-surface); color: var(--aurora-home-secondary); padding: 5px 8px; font-size: 10px; }
+body.aurora-ui .smart-home .smart-chart-parameter:hover { background: var(--aurora-home-accent-soft); border-color: color-mix(in srgb,var(--aurora-home-accent) 45%,var(--aurora-home-line)); }
+body.aurora-ui .smart-home .smart-chart-parameter[aria-pressed="false"],
+body.aurora-ui .smart-home .smart-widget-chart[data-ref-chart="LINE"] .smart-chart-parameter[aria-pressed="false"] { background: var(--aurora-home-soft); color: var(--aurora-home-muted); }
+body.aurora-ui .smart-home .smart-chart-tooltip { padding: 12px 14px; border-radius: 12px; background: var(--aurora-home-surface); border-color: var(--aurora-home-line); box-shadow: 0 10px 35px #20445a1c; color: var(--aurora-home-text); }
+/* Action queues: relevant information remains readable in saved small widgets. */
+body.aurora-ui .smart-home :is(.smart-attention-list,.smart-task-list) { gap: 8px; }
+body.aurora-ui .smart-home :is(.smart-attention-item,.smart-task-row) { min-height: 60px; padding: 11px 12px; border: 1px solid var(--aurora-home-line); border-radius: 11px; background: var(--aurora-home-surface); transition: background .18s ease,border-color .18s ease; }
+body.aurora-ui .smart-home :is(.smart-attention-item,.smart-task-row):hover { border-color: color-mix(in srgb,var(--aurora-home-accent) 30%,var(--aurora-home-line)); background: var(--aurora-home-accent-soft); }
+body.aurora-ui .smart-home .smart-attention-icon { height: 32px; width: 32px; background: transparent; border-radius: 0; }
+body.aurora-ui .smart-home .smart-attention-icon img { width: 34px; height: 34px; object-fit: contain; }
+body.aurora-ui .smart-home :is(.smart-task-copy,.smart-attention-copy) strong { font-size: 11px; font-weight: 600; color: var(--aurora-home-text); }
+body.aurora-ui .smart-home :is(.smart-task-copy,.smart-attention-copy) small { margin-top: 4px; font-size: 10px; line-height: 1.4; color: var(--aurora-home-muted); }
+body.aurora-ui .smart-home .smart-attention-arrow { color: var(--aurora-home-accent); }
+body.aurora-ui .smart-home .smart-task-box { border-color: var(--aurora-home-line); border-radius: 4px; }
+body.aurora-ui .smart-home .smart-priority { border-radius: 6px; padding: 4px 7px; font-size: 9px; }
+body.aurora-ui .smart-home .smart-quick-link-grid { gap: 10px; }
+body.aurora-ui .smart-home .smart-quick-link { grid-template-columns: 40px minmax(0,1fr); gap: 10px; padding: 13px; border-color: var(--aurora-home-line); border-radius: 12px; background: var(--aurora-home-surface); }
+body.aurora-ui .smart-home .smart-quick-link:hover { background: var(--aurora-home-accent-soft); border-color: color-mix(in srgb,var(--aurora-home-accent) 30%,var(--aurora-home-line)); }
+body.aurora-ui .smart-home .smart-quick-link>span:first-child { width: 38px; height: 38px; background: transparent; }
+body.aurora-ui .smart-home .smart-quick-link img { width: 40px; height: 40px; object-fit: contain; }
+body.aurora-ui .smart-home .smart-quick-link strong { font-size: 11px; color: var(--aurora-home-text); }
+body.aurora-ui .smart-home .smart-quick-link small { font-size: 9px; line-height: 1.5; color: var(--aurora-home-muted); }
+body.aurora-ui .smart-home .smart-empty-state { color: var(--aurora-home-muted); }
+body.aurora-ui .smart-home .smart-empty-icon { background: transparent; width: 44px; height: 44px; }
+body.aurora-ui .smart-home .smart-empty-icon img { display: block; width: 44px; height: 44px; object-fit: contain; }
+body.aurora-ui .smart-home .smart-empty-state strong { font-size: 12px; color: var(--aurora-home-text); }
+/* Editing and configuration remain explicit and separate from daily work. */
+body.aurora-ui .smart-home .smart-edit-toolbar { border-radius: 14px; background: var(--aurora-home-accent-soft); border-color: color-mix(in srgb,var(--aurora-home-accent) 25%,var(--aurora-home-line)); box-shadow: none; }
+body.aurora-ui .smart-home.is-editing .smart-widget { animation: none; }
+body.aurora-ui .smart-home .smart-widget-edit-tools { background: var(--aurora-home-surface); border-color: var(--aurora-home-line); border-radius: 10px 10px 0 0; }
+body.aurora-ui .smart-home .smart-edit-button { border-radius: 5px; }
+body.aurora-ui .smart-home .smart-add-slot { border-radius: 16px; color: var(--aurora-home-accent); border-color: var(--aurora-home-line); background: var(--aurora-home-accent-soft); }
+body.aurora-ui :is(.smart-catalog-card,.smart-config-card,.smart-detail-card) { border-radius: 20px; }
+body.aurora-ui .smart-catalog-search { border-radius: 10px; }
+body.aurora-ui .smart-catalog-item { border-radius: 12px; }
+html[data-theme="dark"] body.aurora-ui .smart-home .smart-home-welcome { background: linear-gradient(112deg,#183a3b,#1d3047 56%,#2c304c); border-color: #34475b; box-shadow: inset 0 1px 0 #ffffff05,0 6px 28px #0001; }
+html[data-theme="dark"] body.aurora-ui .aurora-welcome-landscape { opacity: .3; }
+html[data-theme="dark"] body.aurora-ui .smart-home .smart-widget { box-shadow: 0 5px 24px #0001,inset 0 1px 0 #ffffff04; }
+@keyframes aurora-home-arrive { from { opacity: 0; transform: translateY(9px); } to { opacity: 1; transform: none; } }
+@media(max-width:1120px) {
+  body.aurora-ui .smart-home .smart-home-welcome { padding: 24px; align-items: flex-start; gap: 20px; }
+  body.aurora-ui .smart-home .smart-home-welcome-actions { justify-items: start; }
+  body.aurora-ui .aurora-home-actions { justify-content: flex-start; }
+  body.aurora-ui .smart-home .smart-home-date { justify-items: start; text-align: left; }
+  body.aurora-ui .smart-home .smart-widget { padding: 17px; }
+  body.aurora-ui .smart-home .smart-widget-kpi { padding: 0; }
+}
+@media(min-width:621px) and (max-width:900px) {
+  body.aurora-ui .smart-home .smart-widget-attention,
+  body.aurora-ui .smart-home .smart-widget-tasks,
+  body.aurora-ui .smart-home .smart-widget-links { grid-column: span 6; }
+}
+@media(max-width:620px) {
+  body.aurora-ui .smart-home { gap: 16px; }
+  body.aurora-ui .smart-home .smart-home-welcome { padding: 22px 20px; gap: 20px; border-radius: 17px; }
+  body.aurora-ui .smart-home .ref-welcome-copy { flex-basis: 100%; }
+  body.aurora-ui .smart-home .smart-home-welcome h2 { font-size: 27px; }
+  body.aurora-ui .smart-home .smart-home-welcome h2 strong { display: block; margin-top: 2px; }
+  body.aurora-ui .smart-home .smart-home-welcome .ref-welcome-copy>p:last-child { font-size: 11px; }
+  body.aurora-ui .smart-home .smart-home-welcome-actions { display: grid; width: 100%; gap: 15px; }
+  body.aurora-ui .smart-home .smart-home-date { width: 100%; display: flex; flex-wrap: wrap; gap: 5px 8px; align-items: center; }
+  body.aurora-ui .aurora-home-actions { width: 100%; }
+  body.aurora-ui .aurora-home-actions .btn { font-size: 10px; min-height: 35px; }
+  body.aurora-ui .smart-home .smart-widget { padding: 17px; border-radius: 16px; }
+  body.aurora-ui .smart-home .smart-widget-kpi { padding: 0; }
+  body.aurora-ui .smart-home .smart-kpi { padding: 19px; }
+  body.aurora-ui .smart-home .smart-kpi-body strong { font-size: 29px; }
+  body.aurora-ui .smart-home .smart-chart-controls { max-height: 145px; }
+  body.aurora-ui .smart-home .smart-widget-chart { overflow: auto; }
+}
+@media(prefers-reduced-motion:reduce) {
+  body.aurora-ui .smart-home .smart-widget { animation: none; }
+  body.aurora-ui .smart-home :is(.smart-widget,.smart-kpi,.smart-attention-item,.smart-task-row,.smart-chart-parameter) { transition: none; }
+}

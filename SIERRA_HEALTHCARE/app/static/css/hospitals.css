@@ -1,0 +1,17 @@
+.hospital-actions {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.hospital-code-toolbar{display:flex;flex-wrap:wrap;align-items:end;gap:10px}
+.hospital-code-toolbar .search-field {flex:1 1 240px;min-width:180px}
+.hospital-code-toolbar .filter-select {max-width:220px;min-width:145px}
+.hospital-code-table{min-width:780px}
+.hospital-code-table .hospital-item-name {min-width:220px;max-width:420px;white-space:normal;overflow-wrap:anywhere}
+.hospital-code-table .action-cell {position:sticky;right:0;background:var(--surface,#fff);box-shadow:-5px 0 8px -8px #0005}
+.hospital-help {font-size:12px;color:var(--muted-text,#667085);margin:3px 14px 14px}
+.hospital-lookup-results {max-height:250px;overflow-y:auto;margin-top:6px;border:1px solid var(--border,#e2e8f0);border-radius:8px}
+.hospital-lookup-results:empty{border:0}
+.hospital-lookup-item{display:block;width:100%;padding:9px 12px;text-align:left;border:0;border-bottom:1px solid var(--border,#e2e8f0);background:var(--surface,#fff);color:inherit;cursor:pointer;font-size:13px}
+.hospital-lookup-item:hover{background:var(--surface-2,#eef2f7)}
+.hospital-lookup-nav{display:flex;justify-content:flex-end;gap:8px;padding:5px}
+.hospital-import-counts{padding:10px;margin-top:12px;border:1px solid var(--border,#d6dde6);border-radius:8px;font-size:13px;line-height:1.5}
+.hospital-import-errors{max-height:170px;overflow:auto;font-size:12px;color:#b54747}
+.hospital-code-table .mono{font-variant-numeric:tabular-nums}
+@media(max-width:640px){.hospital-actions{width:100%}.hospital-actions .btn{font-size:12px}.hospital-code-toolbar .filter-select{max-width:none;flex:1 1 145px}}

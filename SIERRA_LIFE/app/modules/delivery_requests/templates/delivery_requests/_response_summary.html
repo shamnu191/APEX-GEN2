@@ -1,0 +1,15 @@
+<section class="aw-panel response-context" aria-label="Request and PO summary">
+{% for context in delivery_po_context(delivery_request) %}
+  <dl class="response-context-grid">
+    <div><dt>Workspace</dt><dd>{{ drq_workspace_label }}</dd></div>
+    <div><dt>Requester</dt><dd>{{ original_requester.name if original_requester is defined and original_requester else (delivery_request.requested_by.username if delivery_request.requested_by else '—') }}</dd></div>
+    <div><dt>PO Number</dt><dd>{{ context.po_number or ('Pending Warehouse selection' if delivery_request.is_celiac else 'Not applicable') }}</dd></div>
+    <div><dt>PO / Delivery Type</dt><dd>{{ context.po_type or delivery_request.request_type_label }}{% if context.po_type and context.po_type != delivery_request.request_type_label %}<small>{{ delivery_request.request_type_label }}</small>{% endif %}</dd></div>
+    <div><dt>Area</dt><dd>{{ context.area or '—' }}</dd></div>
+    <div><dt>Delivery Location</dt><dd>{{ context.delivery_location or '—' }}</dd></div>
+    <div><dt>Destination / Hospital</dt><dd>{{ context.destination|default(none) or context.delivery_type or '—' }}</dd></div>
+    <div><dt>Replacement Allowed</dt><dd class="response-accent">{{ delivery_request.replacement_allowed_label }}</dd></div>
+  </dl>
+{% endfor %}
+{% if delivery_request.is_celiac %}<p class="response-context-note">{{ '{:,}'.format(delivery_request.number_of_meals or 0) }} meals requested</p>{% endif %}
+</section>

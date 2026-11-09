@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en" data-theme="{{ appearance_theme|lower }}" data-workspace="{{ workspace_key|default('healthcare') }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  {% include 'workspaces/_switch_bootstrap.html' %}
+  <title>{% block title %}{{ app_name }}{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='brand/favicon.svg') }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='brand/apex-app-icon-192.png') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=0132-delivery-approval">
+  {% block extra_head %}{% endblock %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/apex_design_system.css') }}?v=20261002-premium-ui-v1">
+  {% if request.blueprint in ['operations','invoices','po_types'] %}<link rel="stylesheet" href="{{ url_for('static', filename='css/po_types.css') }}?v=20261023-0094">{% endif %}
+  {% if request.endpoint in ['invoices.list_invoices','invoices.full_view'] %}<link rel="stylesheet" href="{{ url_for('static', filename='css/invoice_workspace.css') }}?v=0131">{% endif %}
+  {% if current_user.is_authenticated %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/apex_reference_ui.css') }}?v=20261024-reference-1">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/apex_ui_corrections.css') }}?v=20261024-ui-history-1">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/table_layouts.css') }}?v=0136">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/apex_filter_layout.css') }}?v=20261026-0100">
+  {% endif %}
+{% if current_user.is_authenticated %}<link rel="stylesheet" href="{{ url_for('static', filename='css/controlled_enhancements.css') }}?v=20261027-flow">{% endif %}
+  {% if request.blueprint in ('operations','procurement','ready_to_ship','delivery_requests','invoices') %}<link rel="stylesheet" href="{{ url_for('static',filename='css/operational_readable_tables.css') }}?v=0108-ui">{% endif %}
+  {% if request.blueprint == 'delivery_requests' %}<link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_request_tables.css') }}?v=0112">{% endif %}
+  {% if request.blueprint == 'transfer_out' %}<link rel="stylesheet" href="{{ url_for('static',filename='css/transfer_view_details.css') }}?v=0112">{% endif %}
+  {% if current_user.is_authenticated %}<link rel="stylesheet" href="{{ url_for('static', filename='css/table_viewport.css') }}?v=0122">{% endif %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/table_alignment.css') }}?v=0131">
+  {% if current_user.is_authenticated %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/aurora.css') }}?v=0123">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/aurora_navigation.css') }}?v=0123">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/aurora_dashboard.css') }}?v=0123">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/workspace_navigation.css') }}?v=0129">
+  {% endif %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/workspace_switch.css') }}?v=0128">
+  {% if current_user.is_authenticated %}<link rel="stylesheet" href="{{ url_for('static', filename='css/workspace_profile_dropdown.css') }}?v=0130">{% endif %}
+  {% if current_user.is_authenticated %}<link rel="stylesheet" href="{{ url_for('static', filename='css/personal_table_designer.css') }}?v=0131">{% endif %}
+  {% if current_user.is_authenticated %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/side_cards.css') }}">
+  <script src="{{ url_for('static', filename='js/side_cards.js') }}" defer></script>
+  {% endif %}
+  {% include 'components/module_loading_bootstrap.html' %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/internal_views.css') }}?v=0141">
+</head>
+<body data-workspace="{{ workspace_key|default('healthcare') }}" data-workspace-user-id="{{ shared_login_id if current_user.is_authenticated else '' }}" data-sidebar-user="{{ current_user.id if current_user.is_authenticated else '' }}" data-sidebar-version="{{ current_user.sidebar_preference_version if current_user.is_authenticated else 0 }}" data-sidebar-save-url="{{ workspace_url_for('auth.sidebar_preference') }}" class="{% if current_user.is_authenticated %}apex-ref-ui aurora-ui {% endif %}module-{{ request.blueprint or 'core' }}{% if request.endpoint in ['invoices.list_invoices','invoices.full_view'] %} invoice-workspace-mode{% endif %}{% if request.endpoint in ['operations.full_view','invoices.full_view'] %} operations-fullscreen-mode{% endif %}{% if request.endpoint == 'invoices.full_view' %} invoice-fullscreen-mode{% endif %}{% if current_user.is_authenticated %} navigation-mode-launcher{% endif %}">
+<script src="{{ url_for('static',filename='js/workspace_storage.js') }}"></script>
+{% if workspace_key == 'life' %}<script src="{{ url_for('static',filename='js/life_context.js') }}"></script>{% endif %}
+  {% if current_user.is_authenticated %}<a class="ref-skip-link" href="#apexMainContent">Skip to workspace</a>{% endif %}
+  <div class="app-shell">
+    <main class="main-area">
+      {% block application_header %}{% include 'components/topbar.html' %}{% endblock %}
+      {% if current_user.is_authenticated %}{% include 'components/module_loading.html' %}{% endif %}
+      <section class="content-wrap" id="apexMainContent" tabindex="-1">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}
+            <div class="alerts">
+              {% for category, message in messages %}<div class="alert alert-{{ category }}">{{ message }}</div>{% endfor %}
+            </div>
+          {% endif %}
+        {% endwith %}
+        {% include 'components/page_navigation.html' %}
+        {% if side_card_configuration %}<script type="application/json" id="sideCardConfiguration">{{ side_card_configuration|tojson }}</script>{% endif %}
+        {% block content %}{% endblock %}
+      </section>
+    </main>
+  </div>
+  {% include 'workspaces/_switch.html' %}
+  {% if current_user.is_authenticated %}
+  <script>window.APEX_BROWSER_CACHE_CONFIG={{ {'sessionUrl':workspace_url_for('browser_cache.session_context'),'lookupBase':url_for('browser_cache.lookup',dataset='__dataset__')|replace('__dataset__',''),'logoutPath':url_for('auth.logout'),'workspace':workspace_key}|tojson }};</script>
+  <script src="{{ url_for('static', filename='js/browser_cache.js') }}" defer></script>
+  {% endif %}
+  <script src="{{ url_for('static', filename='js/internal_views.js') }}?v=0141" defer></script>
+  <script src="{{ url_for('static', filename='js/modal_system.js') }}?v=20260921-apex-modal-system-v1" defer></script>
+  <script src="{{ url_for('static', filename='js/location_picker.js') }}?v=20261023-existing-aisles-v1"></script>
+  <script src="{{ url_for('static', filename='js/relocation_quantity.js') }}?v=20261023-partial-v1" defer></script>
+  <script src="{{ url_for('static', filename='js/sidebar_preferences.js') }}?v=20261025-0097" defer></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}?v=0129-module-loading" defer></script>
+  <script src="{{ url_for('static', filename='js/navigation.js') }}?v=20261015-nav-hub-v2" defer></script>
+  {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/aurora_navigation.js') }}?v=0123" defer></script>{% endif %}
+  <script src="{{ url_for('static', filename='js/workspace_switch.js') }}?v=0128" defer></script>
+  {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/workspace_profile_dropdown.js') }}?v=0130" defer></script>{% endif %}
+  <script src="{{ url_for('static', filename='js/notifications.js') }}?v=20260920-notifications-v1" defer></script>
+  <script src="{{ url_for('static', filename='js/phase4.js') }}?v=0140" defer></script>
+  {% if request.blueprint == 'warehouse_receipts' %}<script src="{{ url_for('static', filename='js/phase5.js') }}?v=20261023-existing-aisles-v1" defer></script>{% endif %}
+  <script src="{{ url_for('static', filename='js/replacement_selector_core.js') }}?v=20260929-transfer-search-v3" defer></script>
+  {% if request.endpoint == 'inventory.add_receipt' %}<script src="{{ url_for('static', filename='js/direct_receipts.js') }}?v=20261015-private-cash-multi-v1" defer></script>{% endif %}
+  {% if request.blueprint == 'inventory' %}<script src="{{ url_for('static', filename='js/pending_allocation.js') }}?v=20261023-existing-aisles-v1" defer></script>{% endif %}
+  {% if request.blueprint in ('procurement','ready_to_ship') %}<script src="{{ url_for('static', filename='js/multi_po_dispatch.js') }}?v=20261002-initial-dispatch-batch-v1" defer></script>{% endif %}
+  {% if request.blueprint == 'transfer_out' %}<script src="{{ url_for('static', filename='js/phase6.js') }}?v=0112-transfer-details" defer></script>{% endif %}
+  {% if request.endpoint in ('procurement.my_orders','procurement.my_order_details') %}<script src="{{ url_for('static', filename='js/my_orders.js') }}?v=0141" defer></script>{% endif %}
+  {% if request.endpoint == 'procurement.request_cancellation_page' %}<script src="{{ url_for('static', filename='js/request_cancellation.js') }}?v=0122" defer></script>{% endif %}
+  {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/apex_reference_ui.js') }}?v=20261024-reference-1" defer></script>{% endif %}
+  {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/workspace_overlays.js') }}?v=0116-item-lookup" defer></script>{% endif %}
+  {% if current_user.is_authenticated %}<span id="apexTableLayouts" hidden data-config-url="{{ central_table_config_url|default(workspace_url_for('table_layouts.configuration')) }}" data-personal-config-url="{{ workspace_url_for('table_layouts.personal_configuration') }}" data-save-base="{{ central_table_save_base|default(url_for('table_layouts.manager')) }}"></span><script src="{{ url_for('static', filename='js/table_layouts.js') }}?v=0136" defer></script>{% endif %}
+  {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/table_viewport.js') }}?v=0122" defer></script>{% endif %}
+  <script src="{{ url_for('static', filename='js/upload_error_downloads.js') }}?v=20261024" defer></script>
+{% if current_user.is_authenticated %}<span id="displayPreferences" hidden data-endpoint="{{ request.endpoint }}" data-url="{{ url_for('home.display_preferences') }}"></span><script src="{{ url_for('static',filename='js/controlled_display.js') }}?v=20261027-flow" defer></script>{% endif %}
+{% if request.blueprint in ('operations','invoices') %}<script src="{{ url_for('static',filename='js/business_date_ranges.js') }}?v=0108-ui" defer></script>{% endif %}
+{% block extra_scripts %}{% endblock %}
+{% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/faceted_filters.js') }}?v=0137" defer></script>{% endif %}
+{% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/keyboard_navigation.js') }}?v=0130" defer></script>{% endif %}
+</body>
+</html>

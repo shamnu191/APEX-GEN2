@@ -1,0 +1,226 @@
+/* Read-only record presentation. All mutations remain in the original workflow handlers. */
+(() => {
+  'use strict';
+  const esc = v => String(v ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const text = e => {if(!e)return '';const walker=e.ownerDocument.createTreeWalker(e,NodeFilter.SHOW_TEXT),parts=[];let node;while((node=walker.nextNode())){const part=node.textContent.replace(/\s+/g,' ').trim();if(part)parts.push(part);}return parts.join(' ');};
+  const fmt = v => v === null || v === undefined || v === '' ? '—' : /^-?\d+$/.test(String(v)) ? BigInt(v).toLocaleString() : String(v);
+  // Preserve PostgreSQL BIGINT values in read-only JSON previews before JS can round them.
+  const parseExactJSON = raw => JSON.parse(raw.replace(/"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,token=>/^-?\d{16,}$/.test(token)?JSON.stringify(token):token));
+  const safe = u => {try {const x=new URL(u,location.href);return x.origin===location.origin && /^https?:$/.test(x.protocol) ? x.href : null;} catch{return null;}};
+  // Identifiers (including NUPCO and zero-padded PO lines) are never numeric-formatted.
+  const display = v => v === null || v === undefined || v === '' ? '—' : String(v);
+  const fact = (label,value) => `<div class="ar-fact"><small>${esc(label)}</small><strong>${esc(/qty|quantity|received|^available$|^booked|^on hold|held|^released$|^transferred$|^returned$|^still out$/i.test(label)?fmt(value):display(value))}</strong></div>`;
+  const facts = rows => `<div class="ar-facts">${rows.map(r=>fact(...r)).join('')}</div>`;
+  const cell = (r,k) => typeof k === 'function' ? k(r) : r[k];
+  function table(title,rows,cols) {
+    if (!rows?.length) return `<section class="ar-section"><h3>${esc(title)}</h3><p class="ar-note">No records in this view.</p></section>`;
+    return `<section class="ar-section"><h3>${esc(title)}</h3><div class="ar-table-wrap"><table class="ar-table"><thead><tr>${cols.map(c=>`<th${c[2]?' class="ar-number"':''}>${esc(c[0])}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${cols.map(c=>`<td${c[2]?' class="ar-number"':''}>${esc((c[2]?fmt:display)(cell(r,c[1])))}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`;
+  }
+  function steps(rows) {
+    return `<div class="ar-timeline" aria-label="Recorded progress">${rows.map((s,i)=>`<div class="ar-step ${s.completed||s.done?'done':s.current||s.active?'current':''}"><b>${s.completed||s.done?'✓':i+1}</b><strong>${esc(s.label||s.title||s.name)}</strong><small>${esc(s.date_display||s.date||s.detail||'')}</small></div>`).join('')}</div>`;
+  }
+  const batchCols=[['Batch','batch'],['MFG','mfg_date'],['EXP','exp_date'],['Warehouse','warehouse'],['Location','location'],['On Hand',r=>r.on_hand_qty??r.qty,true],['Booked','booked_qty',true],['On Hold','on_hold_qty',true],['Available','available_qty',true]];
+  const product = r => [r.item_name,r.item_code,r.nupco_code].filter(Boolean).join(' · ');
+  function renderJSON(kind,data) {
+    let summary='',detail='';const d=data.shipment||data.transfer||data.holding||data.inventory||data.po||data.movement||data.status||data;
+    if (kind==='summary'||kind==='analysis') {
+      detail=table('Stock by batch and location',data.rows,kind==='analysis'?[...batchCols,['SFDA','sfda_status'],['Flag','flag_status']]:batchCols);
+      if(kind==='analysis'&&data.overview_metrics){summary=`<div class="ar-facts ia-overview-metrics">${data.overview_metrics.map(m=>`<div class="ar-fact" data-analysis-metric="${esc(m.key)}"><small>${esc(m.label)}</small><strong>${esc(m.value)}</strong></div>`).join('')}</div><p class="ar-note">${esc(data.scope_note)}</p>${data.cycle_scope_note?`<p class="ar-note">${esc(data.cycle_scope_note)}</p>`:''}`;}
+      if(data.metrics?.visible) summary+=facts([['Booked Qty',data.metrics.booked_qty],['On Hold Qty',data.metrics.on_hold_qty]]);
+      if(data.summary_rows?.length)detail+=table('Commitments outside these positions',data.summary_rows,[['Scope','label'],['Booked','booked_qty',true],['On Hold','on_hold_qty',true]]);
+      if(data.metrics?.reconciliation_issue)summary+='<p class="ar-error">Commitments require reconciliation. Review the full stock record.</p>';
+    } else if(kind==='inventory') {
+      summary=facts([['Batch',d.batch],['MFG',d.mfg_date],['EXP',d.exp_date],['SFDA',d.sfda_status_label]]);
+      detail=table('Exact warehouse positions',d.allocations,[['Location','location_label'],['On Hand','quantity',true],['Booked','booking_allocated_quantity',true],['On Hold','on_hold_quantity',true],['Warehouse Held','warehouse_held_quantity',true],['Available','available_quantity',true]]);
+      summary+=facts([['Received',d.received_qty],['Transferred Out',d.transferred_out_qty],['Returned',d.returned_qty],['Issue',d.stock_issue_label]]);
+    } else if(kind==='receipts') {
+      summary=steps(d.steps||[])+facts([['Shipment Qty',d.shipment_qty],['Good Received',d.good_received_qty],['Damage / Missing',`${fmt(d.damage_qty)} / ${fmt(d.missing_qty)}`],['Remaining',d.remaining_qty]]);
+      const batches=(d.lines||[]).flatMap(l=>(l.batches?.length?l.batches:[{}]).map(b=>({...b,item:product(l),batch:b.batch_number||'Not recorded',expected:b.qty??l.shipment_qty,good:l.good_received_qty,status:l.receiving_status_label})));
+      detail=table('Shipment items and recorded batches',batches,[['Item','item'],['Batch','batch'],['MFG','mfg_date'],['EXP','exp_date'],['Expected','expected',true],['Status','status']]);
+      summary+=facts([['Supplier',d.supplier],['Arrival',d.warehouse_arrival_date],['BL Number',d.bl_number],['SFDA',d.sfda_status_label]]);
+    } else if(kind==='transfer') {
+      summary=facts([['Transferred',d.total_quantity],['Returned',d.returned_quantity],['Still Out',d.still_out_quantity],['Date',d.transfer_date]]);
+      detail=table('Transferred stock and exact batches',(d.batches||[]).flatMap(b=>(b.sources?.length?b.sources:[{}]).map(s=>({...b,...s,item:product(b)}))),[['Item / NUPCO','item'],['Batch','batch'],['MFG','mfg_date'],['EXP','exp_date'],['Location','location'],['Qty','quantity',true],['Returned','returned_qty',true]]);
+      if(d.returns?.length)detail+=table('Recorded returns',d.returns,[['Reference','return_ref'],['Quantity','quantity',true],['Date','date'],['Reason','reason']]);
+      summary+=facts([['Destination',d.destination_display],['Confirmed By',d.confirmed_by],['Confirmed At',d.confirmed_at],['Remarks',d.remarks]]);
+    } else if(kind==='holdings') {
+      summary=facts([['Original Held',d.original],['Released',d.released],['Transferred',d.transferred],['Remaining Held',d.remaining]]);
+      detail=table('Held batches and current physical positions',(d.lines||[]).flatMap(l=>(l.positions?.length?l.positions:[{}]).map(p=>({...l,current_location:p.location||'—',position_qty:p.quantity,item:product(l)}))),[['Item','item'],['Batch','batch'],['MFG','mfg_date'],['EXP','exp_date'],['Current Location','current_location'],['Qty at Location','position_qty',true],['Line Remaining','remaining',true]]);
+      summary+=facts([['Warehouse',d.warehouse],['Held For',d.held_for],['Created',d.created_at],['Created By',d.created_by]]);
+    } else if(kind==='open_orders') {
+      summary=window.ApexOpenOrderView?.metrics(d.operational_view)||'';
+      detail=window.ApexOpenOrderView?.items(d.operational_view)||'';
+    } else if(kind==='order_requests') {
+      summary=steps([{label:'Requested',completed:true,date:d.request_date},{label:d.status,current:true,detail:d.order_etd_display?'ETD '+d.order_etd_display:''}]);
+      detail=table('Requested products and current response',d.lines,[['PO Line','po_line'],['Product / NUPCO',product],['Ordered',r=>r.ordered_qty_exact??r.ordered_qty,true],['Confirmed',r=>r.confirmed_qty_exact??r.confirmed_qty,true],['Waiting',r=>r.waiting_qty_exact??r.waiting_qty,true],['Status','confirmation_status_label']]);
+
+    } else if(kind==='shipments') {
+      summary=steps(d.steps||[])+facts([['BL Number',d.bl_number],['Transport',d.transport_mode||d.mode],['ETD',d.dispatch_date],['ETA',d.expected_arrival_date||d.eta]]);
+      detail=table('Shipment products',d.lines,[['PO','po_ref'],['Product / NUPCO',product],['Shipped Qty',r=>r.shipped_qty??r.quantity,true]]);
+    } else if(kind==='procurement') {
+      summary='';
+      const review=d.supplier_review||{};
+      summary+=steps([{label:'Created',completed:true,date:d.created_at},{label:'Supplier response',completed:!!review.has_response,current:false,detail:review.has_response?'Recorded':'Awaiting response'},{label:'Current order status',current:true,detail:d.status_label}]);
+      detail=table('Products and supplier confirmation',d.lines,[['Product / NUPCO',product],['Ordered',r=>r.ordered_qty_exact??r.ordered_qty??r.quantity,true],['Confirmed',r=>r.supplier_approved_qty_exact??r.supplier_approved_qty,true],['Remaining Dispatch','remaining_dispatch',true],['Local Receipt Remaining','remaining_receipt',true],['Route','procurement_route']]);
+      if(d.dispatches?.length) detail+=table('Recorded dispatches',d.dispatches,[['Reference','dispatch_ref'],['Quantity',r=>r.quantity??r.dispatched_qty,true],['Status',r=>r.status_label??r.status],['Date',r=>r.dispatch_date??r.etd]]);
+    } else if(kind==='movement') {
+      // Only actual movement fields returned by the canonical ledger endpoint.
+      const labels={inventory_ref:'Inventory',po:'PO',po_ref:'PO',item_code:'Item Code',nupco:'NUPCO',item_name:'Item',batch:'Batch',movement_type:'Movement Type',current_state:'Current State',date:'Event Date',from:'From',to:'To',move_qty:'Move Qty',qty_in:'Qty In',qty_out:'Qty Out',reference:'Reference',done_by:'Done By',remark:'Remark / Reason',related_tro:'Related Transfer'};
+      detail=table('Recorded movement',Object.entries(labels).filter(([k])=>d[k]!==undefined).map(([k,label])=>({label,value:d[k]})),[['Field','label'],['Value','value']]);
+    }
+    return {summary,detail};
+  }
+  function renderPage(html,kind) {
+    const doc=new DOMParser().parseFromString(html,'text/html');let summary='',detail='';
+    const scope=doc.querySelector('#apexMainContent')||doc;
+    const values=[...scope.querySelectorAll('.readonly-value,.system-detail,.drq-context-grid>div')].map(n=>[text(n.querySelector('span,dt')),text(n.querySelector('strong,dd'))]).filter(r=>r[0]&&r[1]).filter((r,i,a)=>a.findIndex(v=>v[0]===r[0]&&v[1]===r[1])===i);
+    const approval=scope.querySelector('#deliveryApprovalReview');
+    if(approval){
+      scope.querySelectorAll('.drq-context-meta>span').forEach(n=>{const copy=n.cloneNode(true);copy.querySelector('strong')?.remove();values.push([text(copy),text(n.querySelector('strong'))]);});
+      const remarks=approval.querySelector('.controlled-request-note');if(remarks){const copy=remarks.cloneNode(true);copy.querySelector('strong')?.remove();values.push(['Requester Remarks',text(copy)]);}
+    }
+    if(values.length)summary=`<div class="ar-metadata">${values.map(r=>fact(...r)).join('')}</div>`;
+    const progress=scope.querySelector('.aw-progress');if(progress)summary=steps([...progress.children].map(n=>({label:text(n.querySelector('strong')),detail:text(n.querySelector('small')),completed:n.classList.contains('done'),current:n.classList.contains('current')})))+summary;
+    [...scope.querySelectorAll(approval?'.drq-approval-items':'table')].filter(t=>!t.closest('.erp-modal,dialog')).forEach((t,i)=>{
+      const heads=[...t.querySelectorAll('thead tr:last-child th')].map(text);
+      const rows=[...t.querySelectorAll('tbody>tr')].map(tr=>[...tr.children].map(text));
+      if(heads.length&&rows.length)detail+=table(kind==='requests'?(i?'Warehouse proposal':'Original requested items'):'Record details',rows,heads.map((h,j)=>[h,r=>r[j]]));
+    });
+    const proposals=[...scope.querySelectorAll('.aw-proposal')];
+    if(proposals.length){
+      detail=proposals.map(article=>{
+        const originals=[...article.querySelectorAll('header.aw-item')].map(n=>({name:text(n.querySelector('.aw-item-name')),quantity:text(n.querySelector('.aw-quantities'))}));
+        return table('Requested items',originals,[['Item / PO','name'],['Quantities','quantity']])+[...article.querySelectorAll('.aw-section-title')].map(n=>{
+          const batch=n.nextElementSibling?.querySelector('table');const rows=batch?[...batch.querySelectorAll('tbody tr')].map(tr=>[...tr.cells].map(text)):[];
+          return table(text(n),rows,[['Batch / Item',r=>r[0]],['MFG',r=>r[1]],['EXP',r=>r[2]],['Selected Qty',r=>r[3]]]);
+        }).join('');
+      }).join('');
+    }
+    const batches=[...doc.querySelectorAll('.pending-batch-card')].map(b=>{const o={};b.querySelectorAll('.pending-batch-fields label').forEach(l=>o[text(l.querySelector('span'))]=l.querySelector('input')?.getAttribute('value')||'—');return o;});
+    if(batches.length)detail+=table('Batches awaiting physical placement',batches,Object.keys(batches[0]).map(k=>[k,k]));
+    if(!summary&&!detail)throw Error('The record summary is unavailable. Open the full record to continue.');
+    return {summary,detail,approval:approval?{url:approval.dataset.actionUrl,version:approval.dataset.version,
+      actions:[...approval.querySelectorAll('[data-drq-approval-action]')].map(n=>n.dataset.drqApprovalAction)}:null};
+  }
+  function contextToFacts(node){return `<div class="ar-metadata">${[...node.querySelectorAll('dl>div')].map(n=>fact(text(n.querySelector('dt')),text(n.querySelector('dd')))).join('')}</div>`;}
+  function setupFilters(form,config){
+    const host=document.createElement('section');host.className='ar-filter';form.before(host);host.append(form);
+    // Inventory retains its existing saved filter-picker behavior and field enablement.
+    if(config.module==='Inventory'){
+      const search=form.querySelector('[name=q],[name=item]');(search?.closest('label,.search-field')||search)?.classList.add('ar-search');
+      const extras=[...form.children].filter(e=>e.matches('.item-cycle-picker')||e.querySelector('[name=sort],[name=direction]'));
+      if(extras.length){const more=document.createElement('details');more.className='ar-filter-options';const summary=document.createElement('summary');summary.className='btn btn-secondary';summary.textContent='More Options';more.append(summary);const body=document.createElement('div');body.className='ar-options-body';extras.forEach(e=>body.append(e));more.append(body);form.append(more);}
+      return host;
+    }
+    // Preserve original controls and their listeners, names, values and form membership.
+    if(form.querySelector('.whh-filter-primary')){const p=form.querySelector('.whh-filter-primary');while(p.firstChild)form.insertBefore(p.firstChild,p);p.remove();const sec=form.querySelector('.whh-filter-secondary');sec.classList.add('ar-filter-more');}
+    const controls=[...form.children].filter(e=>!e.matches('input[type=hidden],script,.ar-filter-more')&&!e.matches('.apex-filter-actions')&&!e.matches('button,a'));
+    let first=true;const more=form.querySelector('.ar-filter-more')||document.createElement('div');more.classList.add('ar-filter-more');
+    for(const el of controls){const input=el.matches('input,select')?el:el.querySelector('input:not([type=hidden]),select');if(!input)continue;if(first&&input.type==='search'){el.classList.add('ar-search');first=false;continue;}if(!config.primaryFilters?.includes(input.name))more.append(el);}
+    if(more.children.length){more.id='arMoreFilters';more.hidden=true;const toggle=document.createElement('button');toggle.type='button';toggle.className='btn btn-secondary';toggle.textContent='All Filters';toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-controls',more.id);toggle.addEventListener('click',()=>{more.hidden=!more.hidden;toggle.setAttribute('aria-expanded',String(!more.hidden));});form.append(toggle,more);const params=new URLSearchParams(location.search);const active=[...more.querySelectorAll('input,select')].filter(i=>i.name&&params.has(i.name)&&params.get(i.name)&&i.type!=='hidden'&&!['sort','direction'].includes(i.name));if(active.length){toggle.textContent=`All Filters (${active.length})`;more.hidden=false;toggle.setAttribute('aria-expanded','true');}}
+    return host;
+  }
+  function setup(config){
+    const source=document.querySelector(config.table);if(!source)return;
+    const panel=source.closest('.panel'),wrap=source.closest('.table-wrap'),form=panel?.querySelector('form[method=get]');if(!panel||!wrap)return;
+    const personal=window.ApexSideCards.readConfig(document);
+    const cardConfig=personal||{reference:config.queue[0],fields:config.queue.slice(0,3),left_percent:null};
+    if(config.kind==='analysis')config.facts=[];
+    const workspace=document.createElement('div');workspace.className='ar-workspace';workspace.dataset.kind=config.kind;workspace.dataset.module=config.module;panel.before(workspace);config.queue=config.queue.slice(0,3);
+    const heading=document.createElement('header');heading.className='ar-heading';heading.innerHTML=`<a class="btn btn-secondary ar-back" href="${esc(config.backUrl)}">← Back to ${esc(config.module)} Modules</a><div class="ar-heading-copy"><h1>${esc(config.title)}</h1><p>${esc(config.subtitle)}</p></div><div class="ar-heading-actions"></div>`;workspace.append(heading);
+    const oldHero=[...document.querySelectorAll('.hero-strip')].find(h=>h.compareDocumentPosition(panel)&Node.DOCUMENT_POSITION_FOLLOWING);
+    if(oldHero){oldHero.style.display='none';oldHero.querySelectorAll('a.btn,button.btn').forEach(b=>heading.lastElementChild.append(b));oldHero.hidden=true;}
+    panel.querySelectorAll(':scope>.panel-head .toolbar-actions>*,:scope>.panel-head .modal-footer-actions>*').forEach(b=>heading.lastElementChild.append(b));
+    const oldhead=panel.querySelector(':scope>.panel-head');if(oldhead)oldhead.hidden=true;
+    workspace.append(panel);panel.classList.add('ar-source-panel');
+    const legacySummary=document.querySelector('#itemAnalysisSummary');if(legacySummary){legacySummary.classList.add('ar-legacy-summary');workspace.append(legacySummary);}
+    if(config.kind==='receipts'){
+      const factory=document.querySelector('[data-incoming-dispatch]')?.closest('.panel')||[...document.querySelectorAll('.panel')].find(e=>e.querySelector('h2')?.textContent==='Factory Dispatches Awaiting Receipt');
+      if(factory){const tray=document.createElement('details');tray.className='ar-local-receipts';const summary=document.createElement('summary');const count=factory.querySelectorAll('[data-incoming-dispatch]').length;summary.textContent=`Factory Dispatches Awaiting Receipt (${count} on this page)`;tray.append(summary,factory);workspace.append(tray);tray.open=count>0;}
+    }
+    if(form){const fhost=setupFilters(form,config);workspace.insertBefore(fhost,panel);}
+    const headers=[...source.querySelectorAll('thead tr:last-child th')].map((th,i)=>({key:th.dataset.layoutColumn||String(i),label:text(th)}));
+    const records=window.ApexSideCards.tableRecords(source,config).map(record=>{
+      const {row,fields,val}=record;
+      const action=row.querySelector('button[data-details-url],a[href],button[data-whh-view]');
+      let url=action?.dataset.detailsUrl;if(!url&&action?.dataset.whhView)url=document.querySelector('#whhPanel').dataset.baseUrl.replace(/\/$/,'')+'/'+encodeURIComponent(action.dataset.whhView)+'/details';
+      if(!url&&action?.tagName==='A')url=action.href;
+      const status=fields[config.status]?.node.querySelector('.status-badge,.whh-status,.movement-state-badge')||fields[config.status]?.node;
+      return {row,fields,val,action,url,status,statusText:text(status),statusClass:(status?.className||'').split(/\s+/).filter(c=>c==='status-badge'||c==='whh-status'||c.startsWith('status-')||['active','warning','inactive','success','danger','neutral','movement-state-badge'].includes(c)).join(' '),ref:val(config.queue[0])};
+    });
+    const kpis=document.createElement('section');kpis.className='ar-kpis';kpis.setAttribute('aria-label','Record totals');
+    if(config.kind==='procurement'&&config.sums.length)config.sums[0][0]=headers.find(h=>h.key==='total_qty')?.label||'Order Qty';
+    const metrics=config.metrics||[{label:'Matching records',value:config.total},...(config.kind==='open_orders'?[]:[{label:'Records on this page',value:records.length}]),...config.sums.map(s=>({label:s[0]+' · this page',value:records.reduce((n,r)=>{const v=r.val(s[1]).replace(/,/g,'');return /^-?\d+$/.test(v)?n+BigInt(v):n;},0n).toString()}))];
+    if(metrics.length<4)metrics.push({label:(config.kind==='procurement'?'Suppliers':config.kind==='receipts'?'PO groups':config.kind==='transfer'?'Destinations':config.kind==='damage'?'Affected Items':'Status groups')+' · this page',value:new Set(records.map(r=>r.val(config.kind==='procurement'?'supplier':config.kind==='receipts'?'po_dispatch':config.kind==='transfer'?'destination':config.kind==='damage'?'item':config.status)).filter(Boolean)).size});
+    kpis.innerHTML=metrics.slice(0,4).map((m,i)=>`<article class="ar-kpi"><div><small>${esc(m.label)}</small><strong>${esc(fmt(m.value))}</strong></div><span class="ar-kpi-icon" aria-hidden="true">${['▤','◷','✓','◇'][i]}</span></article>`).join('');workspace.insertBefore(kpis,workspace.children[1]);
+    const split=document.createElement('div');split.className='ar-split';split.innerHTML=`<section class="ar-queue" aria-label="${esc(config.title)} queue"><div class="ar-queue-head"><h2>${esc(config.queueTitle)}</h2><small>${esc(config.total)} records</small></div><div class="ar-list" role="group" aria-label="Select a record"></div></section><section class="ar-detail" aria-label="Selected record details"><div class="ar-empty">Select a record to view its details.</div></section>`;workspace.insertBefore(split,panel);
+    const queue=split.querySelector('.ar-queue'),list=split.querySelector('.ar-list'),detail=split.querySelector('.ar-detail');
+    const pager=panel.querySelector(':scope>.pagination-row');if(pager)queue.append(pager);
+    const toggle=document.createElement('button');toggle.type='button';toggle.className='btn btn-secondary ar-table-toggle';toggle.textContent='Table View';toggle.setAttribute('aria-expanded','false');heading.lastElementChild.append(toggle);
+    wrap.classList.add('ar-source-table');wrap.hidden=true;panel.hidden=true;toggle.addEventListener('click',()=>{wrap.hidden=!wrap.hidden;panel.hidden=wrap.hidden;toggle.setAttribute('aria-expanded',String(!wrap.hidden));toggle.textContent=wrap.hidden?'Table View':'Hide Table';});
+    const notes=[...panel.querySelectorAll(':scope>p')];notes.forEach(n=>{n.classList.add('ar-note');workspace.append(n);});
+    let current=-1,controller,revision=0;
+    function renderActions(rec){const footer=document.createElement('footer');footer.className='ar-detail-footer';
+      if(config.kind==='summary'||config.kind==='analysis'){
+        const button=document.createElement('button');button.type='button';button.className='btn btn-primary';button.textContent='Expand Stock Details';button.dataset.stockToggle='';button.disabled=true;
+        button.onclick=()=>{const section=detail.querySelector('.ar-stock-details');if(section){section.open=!section.open;section.querySelector('summary').focus({preventScroll:true});}};
+        footer.append(button);return footer;
+      }
+      const originals=[...rec.row.querySelectorAll('a.btn,button')];originals.forEach(original=>{if(original.disabled)return;const btn=document.createElement(original.tagName==='A'?'a':'button');btn.className='btn btn-primary';if(btn.tagName==='A'){btn.href=original.href;btn.addEventListener('click',()=>remember(rec));}else{btn.type='button';btn.addEventListener('click',()=>{if(config.kind==='summary'||config.kind==='analysis'){panel.hidden=false;wrap.hidden=false;toggle.textContent='Hide Table';toggle.setAttribute('aria-expanded','true');}original.click();if(config.kind==='summary'||config.kind==='analysis')wrap.scrollIntoView({block:'nearest'});});}btn.textContent=config.actionLabel||text(original)||'Open Full Details';footer.append(btn);});if(!originals.length)footer.innerHTML='<span class="ar-note">Read-only record</span>';return footer;}
+    function remember(rec){try{window.ApexWorkspaceStorage.session.setItem('apex139RecordNavigation',JSON.stringify({actor:config.actor,workspace:document.querySelector('[data-page-navigation]')?.dataset.workspace||'',time:Date.now(),list:location.pathname+location.search,label:config.title,urls:records.filter(r=>r.action?.tagName==='A').map(r=>({url:new URL(r.action.href).pathname+new URL(r.action.href).search})),current:rec.action?.href}));}catch{}}
+    async function select(index){
+      current=index;detail.scrollTop=0;controller?.abort();controller=new AbortController();const ticket=++revision,rec=records[index];Object.values(rec.fields).forEach(f=>f.value=text(f.node));rec.statusText=text(rec.fields[config.status]?.node.querySelector('.status-badge,.whh-status,.movement-state-badge')||rec.fields[config.status]?.node);
+      list.querySelectorAll('.ar-record').forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
+      detail.innerHTML=`<header class="ar-detail-head"><div><span class="ar-eyebrow">${esc(config.title)} · Record Details</span><h2>${esc(config.name?rec.val(config.name):rec.ref)}</h2><p class="ar-detail-subtitle">${esc(config.queue.map(rec.val).join(' · '))}</p></div><div class="ar-navigation"><button type="button" data-prev aria-label="Previous record" ${index===0?'disabled':''}>‹</button><button type="button" data-next aria-label="Next record" ${index===records.length-1?'disabled':''}>›</button></div></header>${rec.statusText?`<p><span class="ar-pill ${esc(rec.statusClass)}">${esc(rec.statusText)}</span></p>`:''}${config.facts.length?facts(config.facts.filter(k=>rec.fields[k]).map(k=>[rec.fields[k].label,rec.fields[k].value])):''}<div class="ar-tabs" role="tablist" aria-label="Record sections"><button type="button" role="tab" id="arOverviewTab" aria-selected="true" aria-controls="arOverview">Overview</button><button type="button" role="tab" id="arMetadataTab" aria-selected="false" aria-controls="arMetadata">All Record Fields</button></div><div class="ar-detail-body"><div role="tabpanel" id="arOverview" aria-labelledby="arOverviewTab"><div class="ar-loading" role="status">Loading record details…</div></div><div role="tabpanel" id="arMetadata" aria-labelledby="arMetadataTab" hidden><div class="ar-metadata">${Object.entries(rec.fields).filter(([k])=>k!=='action').map(([,f])=>fact(f.label,f.value)).join('')}</div></div></div>`;
+      detail.querySelector('[data-prev]').onclick=()=>select(index-1);detail.querySelector('[data-next]').onclick=()=>select(index+1);detail.append(renderActions(rec));
+      const tabs=[...detail.querySelectorAll('[role=tab]')];function show(tab){tabs.forEach(b=>{const on=b===tab;b.setAttribute('aria-selected',String(on));detail.querySelector('#'+b.getAttribute('aria-controls')).hidden=!on;});}tabs.forEach((b,i)=>{b.onclick=()=>show(b);b.onkeydown=e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();const n=e.key==='Home'?0:e.key==='End'?tabs.length-1:(i+(e.key==='ArrowRight'?1:tabs.length-1))%tabs.length;tabs[n].focus();show(tabs[n]);}};});
+      const host=detail.querySelector('#arOverview');const activeController=controller;let timedOut=false;const timeout=setTimeout(()=>{timedOut=true;activeController.abort();},30000);
+      try{
+        if(!rec.url){host.innerHTML='<p class="ar-note">Use the record fields above to review this entry.</p>';return;}
+        const url=new URL(safe(rec.url));if(config.kind==='summary'||config.kind==='analysis')new URLSearchParams(location.search).forEach((v,k)=>url.searchParams.set(k,v));
+        const response=await fetch(url,{credentials:'same-origin',cache:'no-store',signal:controller.signal,headers:{'X-Requested-With':'XMLHttpRequest'}});if(!response.ok)throw Error(`Record details could not be loaded (HTTP ${response.status}). Retry or open the full record.`);if(response.redirected&&new URL(response.url).pathname==='/login')throw Error('Your session has expired. Sign in again to view this record.');
+        let previewData;let rendered;if(response.headers.get('content-type')?.includes('application/json')){const data=parseExactJSON(await response.text());previewData=data;if(data.ok===false)throw Error(data.message||'Unable to load this record.');rendered=renderJSON(config.kind,data);}else{const html=await response.text();rendered=renderPage(html,config.kind);}
+        if(ticket!==revision)return;
+        if(config.kind==='summary'||config.kind==='analysis'){
+          const itemId=rec.action.dataset.itemId;
+          host.innerHTML=rendered.summary+`<details class="ar-stock-details" data-item-id="${esc(itemId)}"><summary>Stock details · ${esc(rec.val(config.name))}</summary><div>${rendered.detail}</div></details>`;
+          const section=host.querySelector('.ar-stock-details'),button=detail.querySelector('[data-stock-toggle]');
+          section.id='arStockDetails-'+itemId;button.disabled=false;button.setAttribute('aria-controls',section.id);button.setAttribute('aria-expanded','false');
+          section.addEventListener('toggle',()=>{button.textContent=section.open?'Collapse Stock Details':'Expand Stock Details';button.setAttribute('aria-expanded',String(section.open));});
+        }else host.innerHTML=rendered.summary+rendered.detail;
+        if(config.approvalPreview&&rendered.approval){
+          window.ApexDeliveryApprovalPreview?.mount(detail,rendered.approval,()=>ticket===revision);
+        }
+        if(config.kind==='open_orders'&&previewData?.po){
+          const po=previewData.po,footer=detail.querySelector('.ar-detail-footer');
+          const status=detail.querySelector(':scope>p>.ar-pill');if(status)status.textContent=po.operational_view?.status_label||po.open_order_status_label;
+          const subtitle=detail.querySelector('.ar-detail-subtitle');if(subtitle)subtitle.textContent=[po.supplier_name,po.order_etd_display||po.planned_etd_display].filter(Boolean).join(' · ');
+          for(const [label,url,primary] of [['View Full PO',po.full_po_url,false],['Add to Ready to Ship',po.can_stage_ready&&po.ready_stage_url,true]]){if(url&&safe(url)){const a=document.createElement('a');a.className='btn '+(primary?'btn-primary':'btn-secondary');a.href=url;a.textContent=label;footer.append(a);}}
+        }
+        if(!host.textContent.trim())host.innerHTML='<p class="ar-note">Open full details for this record.</p>';
+      }catch(e){if(ticket!==revision||(e.name==='AbortError'&&!timedOut))return;if(timedOut)e=new Error('This record took too long to load. Check the connection and retry.');host.innerHTML=`<div class="ar-error" role="alert">${esc(e.message)} <button type="button" class="btn btn-secondary" data-preview-retry>Retry</button></div>`;host.querySelector('[data-preview-retry]').onclick=()=>select(index);}finally{clearTimeout(timeout);}
+    }
+    window.ApexSideCards.apply(split,list,cardConfig,records.some(r=>r.statusText));
+    records.forEach((rec,i)=>{const button=window.ApexSideCards.render(rec,cardConfig);button.classList.add('ar-record');button.setAttribute('aria-pressed','false');button.onclick=()=>select(i);button.onkeydown=e=>{if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();const n=e.key==='Home'?0:e.key==='End'?records.length-1:Math.max(0,Math.min(records.length-1,i+(e.key==='ArrowDown'?1:-1)));list.children[n].focus();select(n);}};list.append(button);});
+    if(records.length)select(0);else{list.innerHTML='<p class="ar-empty">No matching records.</p>';detail.innerHTML='<div class="ar-empty">No records match the current filters.</div>';}
+    // Refresh read-only preview after the original modal saves/updates canonical data.
+    const sourceSignature=()=>JSON.stringify(records.map(rec=>Object.keys(rec.fields).filter(k=>k!=='action').sort().map(k=>text(rec.fields[k].node))));let timer,lastSource=sourceSignature();const observer=new MutationObserver(()=>{clearTimeout(timer);timer=setTimeout(()=>{const now=sourceSignature();if(now===lastSource)return;lastSource=now;if(current>=0)select(current);},180);});observer.observe(source.tBodies[0],{childList:true,subtree:true,characterData:true});
+    document.querySelectorAll('.erp-modal').forEach(modal=>{const header=modal.querySelector('.erp-modal-header'),close=header?.querySelector('.modal-close-button');if(!header||!close||header.querySelector('.ar-modal-back'))return;const b=document.createElement('button');b.type='button';b.className='btn btn-secondary ar-modal-back';b.textContent='← Back to '+config.title;b.addEventListener('click',()=>close.click());header.prepend(b);});
+    workspace.dataset.ready='true';
+  }
+  function detailNavigation(){
+    document.querySelectorAll('[data-ar-detail-back]').forEach(nav=>{
+      const container=nav.parentElement;container.classList.add('ar-detail-page');
+      try{const state=JSON.parse(window.ApexWorkspaceStorage.session.getItem('apex139RecordNavigation')||'null');if(!state||state.actor!==nav.dataset.arActor||state.workspace!==(document.querySelector('[data-page-navigation]')?.dataset.workspace||'')||Date.now()-state.time>1800000)return;const here=location.pathname;const index=state.urls.findIndex(r=>new URL(r.url,location.origin).pathname===here);if(index<0)return;const back=nav.querySelector('a');if(safe(state.list)){back.href=state.list;back.textContent='← Back to '+state.label;}
+        [[index-1,'← Previous'],[index+1,'Next →']].forEach(([n,label])=>{const r=state.urls[n];if(r&&safe(r.url)){const a=document.createElement('a');a.className='btn btn-secondary';a.href=r.url;a.textContent=label;nav.append(a);}});
+      }catch{}
+    });
+  }
+  function requestItems(){
+    const buttons=[...document.querySelectorAll('[data-ar-request-select]')],rows=[...document.querySelectorAll('[data-ar-request-row]')];
+    const select=id=>{buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.arRequestSelect===id)));rows.forEach(r=>r.hidden=!!id&&r.dataset.arRequestRow!==id);};
+    buttons.forEach(b=>b.addEventListener('click',()=>select(b.dataset.arRequestSelect)));document.querySelector('[data-ar-request-all]')?.addEventListener('click',()=>select(''));if(buttons.length)select(buttons[0].dataset.arRequestSelect);
+  }
+  function init(){requestItems();document.querySelectorAll('[data-ar-config]').forEach(node=>{try{setup(parseExactJSON(node.textContent));}catch(error){console.error('Record workspace:',error);}});detailNavigation();}
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+})();

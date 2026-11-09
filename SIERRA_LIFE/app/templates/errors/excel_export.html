@@ -1,0 +1,8 @@
+{% extends "layouts/base.html" %}
+{% block title %}Excel Export Error · {{ app_name }}{% endblock %}
+{% block content %}
+<section class="panel" style="max-width:720px;margin:32px auto;">
+  <div class="panel-head"><div><p class="eyebrow">Report export</p><h2>Unable to generate Excel report</h2><p>{{ message }}</p></div></div>
+  <div class="form-actions"><button class="btn btn-secondary" type="button" onclick="history.back()">Back</button></div>
+</section>
+{% endblock %}

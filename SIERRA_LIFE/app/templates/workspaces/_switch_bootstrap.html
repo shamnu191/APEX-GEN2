@@ -1,0 +1,24 @@
+{# A short-lived, per-tab presentation handoff. It never authorizes a workspace. #}
+<script>
+(() => {
+  'use strict';
+  try {
+    const key='apex-workspace-transition-v1';
+    const raw=sessionStorage.getItem(key);
+    if(!raw)return;
+    const item=JSON.parse(raw),now=Date.now();
+    const source=new URL(item.sourceUrl,location.origin),target=new URL(item.targetUrl,location.origin);
+    const route=new URL(location.href);
+    const valid=item.phase==='navigating'&&['life','healthcare'].includes(item.target)&&
+      typeof item.userId==='string'&&/^\d+$/.test(item.userId)&&
+      Number.isFinite(item.startedAt)&&Number.isFinite(item.createdAt)&&
+      now-item.createdAt>=0&&now-item.createdAt<90000&&
+      source.origin===location.origin&&target.origin===location.origin&&
+      (route.pathname===target.pathname||route.pathname==='/login');
+    if(!valid){sessionStorage.removeItem(key);return;}
+    window.__APEX_WORKSPACE_HANDOFF=item;
+    document.documentElement.dataset.workspaceTransition='pending';
+  }catch(_){try{sessionStorage.removeItem('apex-workspace-transition-v1');}catch(ignore){}}
+})();
+</script>
+<style>html[data-workspace-transition="pending"] :is(.app-shell,.login-shell){visibility:hidden!important}html[data-workspace-transition="pending"]{background:#f3f6f6}html[data-theme="dark"][data-workspace-transition="pending"]{background:#0d1924}</style>

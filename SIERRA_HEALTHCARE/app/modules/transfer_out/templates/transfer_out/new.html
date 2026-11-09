@@ -1,0 +1,293 @@
+{% extends 'layouts/base.html' %}
+{% block title %}{{ "Operations Delivery" if booking_delivery_mode|default(false) else "New Transfer Out" }} · {{ app_name }}{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0141" defer></script>
+<div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('transfer_out.list_transfers') }}">← Back to Transfer Out</a></nav>
+
+<section class="hero-strip phase4-hero transfer-out-module-header">
+  <div>
+    <span class="phase-tag">{{ 'OPERATIONS DELIVERY' if booking_delivery_mode|default(false) else 'OUTBOUND STOCK' }}</span>
+    <div><h2>{{ 'Confirm ASN Delivery' if booking_delivery_mode|default(false) else 'New Transfer Out' }}</h2><p>{% if booking_delivery_mode|default(false) %}Complete the existing Transfer Out delivery workflow. Pre-allocated stock is loaded automatically and cannot be changed.{% else %}Build one Transfer from multiple Items, Batches and exact warehouse Locations.{% endif %}</p></div>
+  </div>
+  <a class="btn btn-secondary" href="{{ booking_delivery_back_url if booking_delivery_mode|default(false) else url_for('transfer_out.list_transfers') }}">← {{ 'Delivery Schedule' if booking_delivery_mode|default(false) else 'Transfer History' }}</a>
+</section>
+{% if booking_delivery_mode|default(false) %}<section class="panel operations-delivery-context"><div><span>Booking Ref</span><strong class="mono">{{ booking_context.booking_ref }}</strong></div><div><span>Operations ID</span><strong>{{ booking_context.operations_id }}</strong></div><div><span>PO / Line</span><strong>{{ booking_context.po_number }} · {{ booking_context.line_number }}</strong></div><div><span>Ordered Item</span><strong>{{ booking_context.product_name }}</strong></div>{% if booking_context.fulfillment_mode == 'REPLACEMENT' %}<div><span>Replacement Item{% if booking_context.is_multi_item_fulfillment %}s{% endif %}</span><strong>{{ booking_context.actual_delivery_items_summary or booking_context.replacement_item_name }}</strong></div>{% endif %}<div><span>Booked Qty</span><strong>{{ '{:,}'.format(booking_context.booked_qty) }} pcs</strong></div>{% if booking_context.fulfillment_mode == 'REPLACEMENT' and booking_context.physical_delivery_qty != booking_context.booked_qty %}<div><span>Actual Delivery Qty</span><strong>{{ '{:,}'.format(booking_context.physical_delivery_qty) }} pcs</strong></div>{% endif %}<p>{% if booking_preallocated|default(false) %}Batch Allocation is active. Exact actual Item / Batch / Location / Qty lines are preloaded and locked; stock selection is skipped.{% else %}Final Transfer Out quantity must equal the Actual Delivery Qty exactly. Only the linked Item can be selected.{% endif %}</p></section>{% endif %}
+
+<form method="post" action="{{ booking_delivery_action if booking_delivery_mode|default(false) else url_for('transfer_out.new_transfer') }}" id="transferOutForm" class="transfer-out-workflow transfer-progressive-workflow transfer-out-three-column-workflow{% if booking_delivery_mode|default(false) %} booking-delivery-mode{% endif %}"
+      data-item-lookup-url="{{ booking_item_lookup_url if booking_delivery_mode|default(false) else url_for('transfer_out.lookup_items') }}"
+      data-replacement-item-lookup-url="{{ url_for('transfer_out.lookup_items') }}"
+      data-supplier-lookup-url="{{ booking_supplier_lookup_url if booking_delivery_mode|default(false) else url_for('transfer_out.lookup_suppliers') }}"
+      data-replacement-supplier-lookup-url="{{ url_for('transfer_out.lookup_suppliers') }}"
+      data-original-po-lookup-url="{{ url_for('transfer_out.lookup_replacement_original_lines') }}"
+      data-replacement-pair-stock-url="{{ url_for('transfer_out.lookup_replacement_pair_stock') }}"
+      data-batch-lookup-url="{{ booking_batch_lookup_url if booking_delivery_mode|default(false) else url_for('transfer_out.lookup_batches', item_id=0) }}"
+      data-location-lookup-url="{{ booking_location_lookup_url if booking_delivery_mode|default(false) else url_for('transfer_out.lookup_locations', inventory_id=0) }}"
+      data-batch-locations-url="{{ booking_batch_locations_url if booking_delivery_mode|default(false) else url_for('transfer_out.lookup_batch_locations') }}"
+      data-booking-delivery-qty="{{ booking.physical_delivery_qty if booking_delivery_mode|default(false) else '' }}"
+      data-booking-preallocated="{{ 'true' if booking_preallocated|default(false) else 'false' }}"
+      data-booking-item-id="{{ booking_context.actual_delivery_item_id if booking_delivery_mode|default(false) else '' }}"
+      data-booking-item-name="{{ booking_context.actual_delivery_item_name if booking_delivery_mode|default(false) else '' }}"
+      data-booking-item-code="{{ booking_context.replacement_item_code if booking_delivery_mode|default(false) and booking_context.fulfillment_mode == 'REPLACEMENT' else (booking_context.item_code if booking_delivery_mode|default(false) else '') }}"
+      data-booking-nupco-code="{{ booking_context.replacement_nupco_code if booking_delivery_mode|default(false) and booking_context.fulfillment_mode == 'REPLACEMENT' else (booking_context.nupco_code if booking_delivery_mode|default(false) else '') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% if booking_delivery_mode|default(false) %}<input type="hidden" name="operations_booking_id" value="{{ booking.id }}">{% endif %}
+  <script type="application/json" id="transferInitialLines">{{ line_rows|tojson }}</script>
+  <script type="application/json" id="transferInitialReplacementOriginals">{{ replacement_original_rows|tojson }}</script>
+  <script type="application/json" id="transferInitialReplacementPairs">{{ replacement_pair_rows|default([])|tojson }}</script>
+  <script type="application/json" id="apexItemTypeOptions">{{ item_type_options|default([])|tojson }}</script>
+  <input type="hidden" name="replacement_original_payload" id="transferReplacementOriginalPayload" value="">
+  <input type="hidden" name="replacement_pair_payload" id="transferReplacementPairPayload" value="">
+  <div id="transferSerializedLines" hidden></div>
+
+  <nav class="transfer-progress-nav" id="transferProgressNav" aria-label="Transfer Out progress">
+    <div class="transfer-progress-step active" data-workflow-indicator="1"><span>1</span><strong data-progress-label="1">Transfer Details</strong></div>
+    <div class="transfer-progress-line"></div>
+    <div class="transfer-progress-step" data-workflow-indicator="2"><span>2</span><strong data-progress-label="2">Search Inventory</strong></div>
+    <div class="transfer-progress-line"></div>
+    <div class="transfer-progress-step" data-workflow-indicator="3"><span>3</span><strong data-progress-label="3">Review</strong></div>
+    <div class="transfer-progress-line"></div>
+    <div class="transfer-progress-step" data-workflow-indicator="4"><span>4</span><strong data-progress-label="4">Confirm</strong></div>
+    <div class="transfer-progress-line replacement-progress-only" hidden></div>
+    <div class="transfer-progress-step replacement-progress-only" data-workflow-indicator="5" hidden><span>5</span><strong data-progress-label="5">Confirm</strong></div>
+  </nav>
+
+  <section class="panel transfer-workflow-section transfer-progress-panel" id="transferWorkflowStep1" data-workflow-step="1">
+    <div class="transfer-section-heading">
+      <span class="transfer-section-number">01</span>
+      <div><p class="eyebrow">Transfer Details</p><h2>Where is the stock going?</h2><p>Enter the destination and business reference. These values stay preserved when you move Back from later steps.</p></div>
+    </div>
+    <div data-step-content="1">
+      <div class="transfer-details-grid">
+        <label class="form-field"><span>Destination Type *</span><select name="destination_type" required><option value="">Select Destination Type</option>{% for option in destination_types %}<option value="{{ option }}" {% if values.destination_type == option %}selected{% endif %}>{{ option }}</option>{% endfor %}</select></label>
+        <label class="form-field" id="transferDestinationNameField"><span>Destination Name *</span><input name="destination_name" value="{{ values.destination_name }}" maxlength="255" required placeholder="e.g. King Fahad Hospital"></label>
+        <fieldset class="form-field transfer-replacement-choice" id="transferReplacementChoice">
+          <legend>TRANSFER TYPE *</legend>
+          <div class="transfer-type-segmented" role="radiogroup" aria-label="Transfer Type">
+            <label><input type="radio" name="replacement_mode" value="normal" {% if values.replacement_mode == 'normal' %}checked{% endif %} required><span>Normal</span></label>
+            <label><input type="radio" name="replacement_mode" value="replacement" {% if values.replacement_mode == 'replacement' %}checked{% endif %} required><span>Replacement</span></label>
+          </div>
+        </fieldset>
+        <label class="form-field"><span>External Reference</span><input name="external_reference" value="{{ values.external_reference }}" maxlength="255" placeholder="Optional customer / delivery reference"></label>
+        <label class="form-field"><span>Transfer Date *</span><input type="date" name="transfer_date" value="{{ values.transfer_date }}" required></label>
+        <label class="form-field transfer-wide-field"><span>Remarks</span><textarea name="remarks" rows="3" maxlength="2000" placeholder="Optional operational remarks">{{ values.remarks }}</textarea></label>
+      </div>
+      <div class="transfer-step-actions"><a class="btn btn-ghost" href="{{ url_for('transfer_out.list_transfers') }}">Cancel</a><button class="btn btn-primary" type="button" id="transferDetailsContinue">Continue</button></div>
+      <div class="allocation-message" id="transferDetailsMessage" hidden></div>
+    </div>
+    <div class="transfer-step-collapsed" data-step-summary="1" hidden>
+      <div class="transfer-step-summary-main"><span class="transfer-complete-mark">✓</span><div><strong>Transfer Details</strong><small id="transferDetailsSummaryText">—</small></div></div>
+      <button class="btn btn-ghost" type="button" data-edit-workflow-step="1">Edit</button>
+    </div>
+  </section>
+
+  {% if not booking_delivery_mode|default(false) %}
+  <section class="panel transfer-workflow-section transfer-progress-panel transfer-replacement-pair-panel" id="transferReplacementPairStep" hidden>
+    <div class="transfer-section-heading">
+      <span class="transfer-section-number">02</span>
+      <div><p class="eyebrow">Replacement Transfer</p><h2>Original Item → Replacement Items</h2><p>Add the Original Item first, then add only the Replacement Items actually being supplied. Each replacement keeps its own Qty and stock allocation.</p></div>
+    </div>
+    <div class="replacement-pair-toolbar">
+      <div><strong>Original Item Groups</strong><small>Simple vertical workflow: Original Item first, Replacement Items underneath.</small></div>
+      <button class="btn btn-secondary" type="button" id="transferAddReplacementPair">＋ Add Another Original Item</button>
+    </div>
+    <div class="replacement-pair-list" id="transferReplacementPairList"></div>
+    <div class="allocation-message" id="transferReplacementPairMessage" hidden></div>
+    <div class="transfer-step-actions">
+      <button class="btn btn-ghost" type="button" id="transferReplacementPairBack">Back</button>
+      <span class="transfer-step-action-spacer"></span>
+      <button class="btn btn-primary" type="button" id="transferReplacementPairConfirm" disabled>Confirm Replacement Transfer</button>
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="panel transfer-workflow-section transfer-progress-panel transfer-replacement-original-panel" id="transferReplacementOriginalStep" hidden>
+    <div class="transfer-section-heading">
+      <span class="transfer-section-number">02</span>
+      <div><p class="eyebrow">Original / Replaced-Against Items</p><h2>Select reference Items from Item Master</h2><p>These Items are reference-only. They do not require PO, Shipment, Inventory, Batch or Location availability.</p></div>
+    </div>
+    <div class="transfer-original-context"><span>Destination</span><strong id="transferOriginalDestination">—</strong><small>Select any active Item Master record as the replacement reference. Reference Qty is not limited by stock or Shipment history.</small></div>
+    <div class="transfer-original-selector">
+      <section class="transfer-original-column">
+        <div class="transfer-column-head"><div><span class="transfer-column-number">1</span><div><p class="eyebrow">Available Items</p><h3>Active Item Master</h3></div></div></div>
+        <div class="transfer-live-filter-block transfer-original-filter-block">
+          <div class="transfer-live-filters">
+            <label class="transfer-live-filter transfer-supplier-filter"><span>Supplier</span><div class="transfer-filter-combobox"><input type="search" id="transferOriginalSupplierFilter" autocomplete="off" placeholder="All Suppliers / Search Supplier"><div class="transfer-filter-options" id="transferOriginalSupplierResults" hidden></div></div></label>
+            <label class="transfer-live-filter"><span>Item Type</span><select id="transferOriginalItemTypeFilter"><option value="">All Types</option>{% for row in item_type_options|default([]) %}<option value="{{ row.id }}">{{ row.code }}{% if row.name and row.name != row.code %} — {{ row.name }}{% endif %}</option>{% endfor %}</select></label>
+          </div>
+          <div class="transfer-filter-toolbar"><button class="btn btn-ghost transfer-clear-filters" type="button" id="transferOriginalClearFilters">Clear Filters</button></div>
+        </div>
+        <div class="search-field transfer-original-search-field"><span>⌕</span><input type="search" id="transferOriginalSearch" autocomplete="off" placeholder="Search Item or Code"></div>
+        <div class="transfer-search-status" id="transferOriginalSearchStatus">Search by Supplier, Item Type or Item to view eligible stock.</div>
+        <div class="transfer-column-scroll transfer-original-results" id="transferOriginalResults"><div class="transfer-selector-empty compact apex-item-picker-initial"><strong>Search transferable inventory</strong><span>Use Supplier, Item Type or Item Search to find eligible stock.</span></div></div>
+        <div class="transfer-item-pager transfer-original-pager" id="transferOriginalPager" hidden><button class="btn btn-ghost" type="button" id="transferOriginalPrev" disabled>Previous</button><span id="transferOriginalPageLabel">Page 1</span><button class="btn btn-ghost" type="button" id="transferOriginalNext" disabled>Next</button></div>
+      </section>
+      <section class="transfer-original-column">
+        <div class="transfer-column-head"><div><span class="transfer-column-number">2</span><div><p class="eyebrow">Selected Original Items</p><h3>Reference Qty</h3></div></div><span class="transfer-column-count" id="transferOriginalSelectedCount">0 selected</span></div>
+        <div class="transfer-column-scroll transfer-original-selected" id="transferOriginalSelected"><div class="transfer-selector-empty compact"><strong>No Original Items selected.</strong><span>Use + on the left to add one or more Item Master records.</span></div></div>
+        <div class="transfer-original-summary"><span>Original Reference Qty</span><strong id="transferOriginalReferenceTotal">0</strong></div>
+      </section>
+    </div>
+    <div class="allocation-message" id="transferOriginalMessage" hidden></div>
+    <div class="transfer-step-actions"><button class="btn btn-ghost" type="button" id="transferOriginalBack">Back</button><span class="transfer-step-action-spacer"></span><button class="btn btn-primary" type="button" id="transferOriginalContinue" disabled>Continue to Replacement Items</button></div>
+  </section>
+
+  <section class="panel transfer-workflow-section transfer-stock-selector-panel transfer-progress-panel" id="transferWorkflowStep2" data-workflow-step="2" hidden>
+    <div class="transfer-section-heading">
+      <span class="transfer-section-number">02</span>
+      <div><p class="eyebrow" id="transferStockEyebrow">Search Transferable Inventory</p><h2 id="transferStockTitle">Build Transfer Items</h2><p id="transferStockDescription">Select an Item, choose one or more Batches, then enter quantities from the exact Locations. Add each completed Item to the same Transfer draft.</p></div>
+    </div>
+    <div data-step-content="2">
+      {% if booking_delivery_mode|default(false) %}
+      <div class="booking-delivery-live-counter" id="bookingDeliveryLiveCounter" aria-live="polite">
+        <article><span>DELIVERY QTY</span><strong id="bookingDeliveryBookedQty">{{ '{:,}'.format(booking.physical_delivery_qty) }}</strong></article>
+        <article><span>SELECTED QTY</span><strong id="bookingDeliverySelectedQty">0</strong></article>
+        <article><span>REMAINING TO SELECT</span><strong id="bookingDeliveryRemainingQty">{{ '{:,}'.format(booking.physical_delivery_qty) }}</strong></article>
+        <p id="bookingDeliveryCounterMessage">{{ '{:,}'.format(booking.physical_delivery_qty) }} pcs still required.</p>
+      </div>
+      {% endif %}
+      <div class="transfer-three-column-selector" id="transferThreeColumnSelector">
+        <section class="transfer-stock-column transfer-stock-column-items" id="transferItemStage" aria-labelledby="transferItemsColumnTitle">
+          <div class="transfer-column-head">
+            <div><span class="transfer-column-number">1</span><div><p class="eyebrow">Items</p><h3 id="transferItemsColumnTitle">Transferable Items</h3></div></div>
+          </div>
+          <div class="apex-item-picker transfer-item-picker-shared transfer-normal-item-picker" data-apex-item-picker>
+            <div class="apex-item-picker-row">
+              <label class="apex-item-picker-field apex-item-picker-supplier"><span>Supplier</span><div class="supplier-lookup-anchor transfer-filter-combobox"><input type="search" id="transferSupplierFilter" autocomplete="off" placeholder="All Suppliers / Search Supplier"><div class="transfer-filter-options apex-item-picker-supplier-results" id="transferSupplierResults" hidden></div></div></label>
+              <label class="apex-item-picker-field apex-item-picker-type"><span>Item Type</span><select id="transferItemTypeFilter"><option value="">All Types</option>{% for row in item_type_options|default([]) %}<option value="{{ row.id }}">{{ row.code }}{% if row.name and row.name != row.code %} — {{ row.name }}{% endif %}</option>{% endfor %}</select></label>
+              <label class="apex-item-picker-field apex-item-picker-search"><span>Item Search</span><input type="search" id="transferItemSearch" autocomplete="off" placeholder="Search Item or Code"></label>
+              <div class="apex-item-picker-actions"><button class="btn btn-secondary apex-item-picker-search-submit" type="button" id="transferItemSearchButton">Search</button><button class="btn btn-ghost apex-item-picker-clear" type="button" id="transferClearFilters">Clear Filters</button></div>
+            </div>
+            <div class="transfer-search-status" id="transferItemSearchStatus">Search by Supplier, Item Type or Item to view eligible stock.</div>
+            <div class="transfer-column-scroll transfer-item-results apex-item-picker-results" id="transferItemResults"><div class="transfer-selector-empty compact apex-item-picker-initial"><strong>Search transferable inventory</strong><span>Use Supplier, Item Type or Item Search to find eligible stock.</span></div></div>
+            <div class="transfer-item-pager apex-item-picker-pager" id="transferItemPager" hidden><button class="btn btn-ghost" type="button" id="transferItemPrev" disabled>Previous</button><span id="transferItemPageLabel">Page 1</span><button class="btn btn-ghost" type="button" id="transferItemNext" disabled>Next</button></div>
+          </div>
+        </section>
+
+        <section class="transfer-stock-column transfer-stock-column-batches" id="transferBatchStage" aria-labelledby="transferBatchesColumnTitle">
+          <div class="transfer-column-head">
+            <div><span class="transfer-column-number">{{ 1 if booking_delivery_mode|default(false) else 2 }}</span><div><p class="eyebrow">Available Batches</p><h3 id="transferBatchesColumnTitle">Select Batch(es)</h3></div></div>
+            <span class="transfer-column-count" id="transferSelectedBatchCount">0 selected</span>
+          </div>
+          <div class="transfer-column-context" id="transferSelectedItem"><span>No Item selected</span><strong>Select an Item from Column 1</strong></div>
+          <div class="transfer-column-scroll transfer-batch-grid transfer-batch-multiselect-grid" id="transferBatchResults">
+            <div class="transfer-selector-empty compact"><strong>Select an Item first.</strong><span>Its transferable Batches will appear here in FEFO order.</span></div>
+          </div>
+        </section>
+
+        <section class="transfer-stock-column transfer-stock-column-locations" id="transferLocationStage" aria-labelledby="transferLocationsColumnTitle">
+          <div class="transfer-column-head">
+            <div><span class="transfer-column-number">{{ 2 if booking_delivery_mode|default(false) else 3 }}</span><div><p class="eyebrow">Locations &amp; Qty</p><h3 id="transferLocationsColumnTitle">Selected Batches / Locations</h3></div></div>
+          </div>
+          <div class="transfer-column-scroll transfer-multi-batch-location-groups" id="transferLocationResults">
+            <div class="transfer-selector-empty compact"><strong>Select one or more Batches.</strong><span>Exact Locations and available quantities will appear here.</span></div>
+          </div>
+          <div class="transfer-item-summary-card" id="transferItemSummaryCard">
+            <div class="transfer-item-summary-title"><span>ITEM SUMMARY</span><strong id="transferItemSummaryName">No Item Selected</strong></div>
+            <div class="transfer-item-summary-metrics">
+              <div><span>Available</span><strong id="transferBatchAvailable">0</strong></div>
+              <div><span>Selected</span><strong id="transferLocationSelectedQty">0</strong></div>
+              <div data-item-remaining-card><span>Remaining</span><strong id="transferBatchRemainingQty">0</strong></div>
+              <div><span>Batches</span><strong id="transferLocationSelectedCount">0</strong></div>
+            </div>
+            <small class="quantity-overage-message" id="transferItemOverage" hidden></small>
+            <div class="transfer-column-actions">
+              <button class="btn btn-ghost" type="button" id="transferSelectorCancel" hidden>Cancel Current Item</button>
+              <button class="btn btn-primary transfer-add-to-draft-btn" type="button" id="transferAddSelection" disabled>Add to Transfer</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="allocation-message" id="transferStockMessage" hidden></div>
+
+      <section class="transfer-step2-selected" id="transferStep2Selected" hidden>
+        <div class="transfer-step2-selected-head">
+          <div><p class="eyebrow">Current Draft</p><h3>Transfer Items</h3><small>These Items are only in the draft. Inventory has not moved.</small></div>
+          <span id="transferStep2SelectedMeta">0 items</span>
+        </div>
+        <div class="transfer-draft-item-list" id="transferStep2Cart"></div>
+      </section>
+
+      <div class="transfer-step-actions transfer-step2-actions">
+        <button class="btn btn-ghost" type="button" id="transferItemsBack">Back</button>
+        <button class="btn btn-secondary" type="button" id="transferAddAnother" hidden>＋ Add Another Item</button>
+        <span class="transfer-step-action-spacer"></span>
+        <button class="btn btn-primary" type="button" id="transferContinueReview" disabled>Continue to Review</button>
+      </div>
+    </div>
+    <div class="transfer-step-collapsed" data-step-summary="2" hidden>
+      <div class="transfer-step-summary-main"><span class="transfer-complete-mark">✓</span><div><strong>Transfer Items</strong><small id="transferStockSummaryText">—</small></div></div>
+      <button class="btn btn-ghost" type="button" data-edit-workflow-step="2">Edit</button>
+    </div>
+  </section>
+
+  <section class="panel transfer-workflow-section transfer-progress-panel" id="transferWorkflowStep3" data-workflow-step="3" hidden>
+    <div class="transfer-section-heading">
+      <span class="transfer-section-number">03</span>
+      <div><p class="eyebrow">Review Transfer</p><h2>Review all Items together</h2><p>Select an Item on the left to inspect its compact Batch, Qty and Location details.</p></div>
+    </div>
+    <div data-step-content="3">
+      <section class="transfer-replacement-review-original" id="transferReplacementReviewOriginal" hidden>
+        <div class="transfer-review-column-head"><span>ORIGINAL ITEMS · REFERENCE ONLY</span><strong id="transferReplacementReviewOriginalTotal">0 pcs</strong></div>
+        <div id="transferReplacementReviewOriginalList" class="transfer-original-review-list"></div>
+      </section>
+      <div class="transfer-review-columns">
+        <section class="transfer-review-items-column">
+          <div class="transfer-review-column-head"><span>TRANSFER ITEMS</span><strong id="transferReviewItemCount">0 Items</strong></div>
+          <div class="transfer-review-item-list" id="transferReviewItemList"></div>
+        </section>
+        <section class="transfer-review-detail-column">
+          <div class="transfer-review-column-head"><span>BATCH / QTY / LOCATION DETAILS</span><strong id="transferReviewSelectedLabel">Select an Item</strong></div>
+          <div id="transferReviewDetail" class="transfer-review-detail"></div>
+        </section>
+      </div>
+      <div class="transfer-replacement-difference" id="transferReplacementDifference" hidden><div><span>Original Reference Qty</span><strong id="transferReplacementOriginalQtyReview">0</strong></div><div><span>Replacement Delivery Qty</span><strong id="transferReplacementDeliveryQtyReview">0</strong></div><div><span>Difference</span><strong id="transferReplacementDifferenceQty">0</strong><small>Information only — quantities do not need to match.</small></div></div>
+      <div class="transfer-review-totals">
+        <div><span>Items</span><strong id="transferReviewTotalItems">0</strong></div>
+        <div><span>Batches</span><strong id="transferReviewTotalBatches">0</strong></div>
+        <div><span>Locations</span><strong id="transferReviewTotalLocations">0</strong></div>
+        <div><span>Total Transfer Qty</span><strong id="transferReviewTotalQty">0</strong></div>
+      </div>
+      <div class="transfer-step-actions"><button class="btn btn-ghost" type="button" id="transferReviewBack">Back</button><button class="btn btn-primary" type="button" id="transferContinueConfirmation">Continue to Confirm</button></div>
+    </div>
+    <div class="transfer-step-collapsed" data-step-summary="3" hidden>
+      <div class="transfer-step-summary-main"><span class="transfer-complete-mark">✓</span><div><strong>Review Complete</strong><small id="transferReviewSummaryText">—</small></div></div>
+      <button class="btn btn-ghost" type="button" data-edit-workflow-step="3">Edit</button>
+    </div>
+  </section>
+
+  <section class="panel transfer-workflow-section transfer-summary-section transfer-progress-panel" id="transferWorkflowStep4" data-workflow-step="4" hidden>
+    <div class="transfer-section-heading">
+      <span class="transfer-section-number">04</span>
+      <div><p class="eyebrow">Confirm Transfer</p><h2>Final read-only summary</h2><p>Use Back to Review if anything needs changing. Inventory changes only after final confirmation.</p></div>
+    </div>
+    <div data-step-content="4">
+      <div class="transfer-final-business-summary">
+        <div class="readonly-value" id="transferSummaryTypeField"><span>Type</span><strong id="transferSummaryType">Normal</strong></div>
+        <div class="readonly-value"><span>Destination</span><strong id="transferSummaryDestination">—</strong></div>
+        <div class="readonly-value"><span>Transfer Date</span><strong id="transferSummaryDate">—</strong></div>
+        <div class="readonly-value"><span>External Reference</span><strong id="transferSummaryReference">—</strong></div>
+        <div class="readonly-value transfer-final-remarks"><span>Remarks</span><strong id="transferSummaryRemarks">—</strong></div>
+      </div>
+      <section class="transfer-final-original-section" id="transferReplacementFinalOriginalSection" hidden><div class="transfer-review-column-head"><span>ORIGINAL ITEMS · REFERENCE ONLY</span><strong id="transferReplacementFinalOriginalTotal">0 pcs</strong></div><div id="transferReplacementFinalOriginalList" class="transfer-original-review-list"></div></section>
+      <div class="transfer-final-stock-label" id="transferReplacementFinalStockLabel" hidden>REPLACEMENT ITEMS DELIVERED · INVENTORY MOVEMENT</div>
+      <div class="transfer-final-review" id="transferFinalReview"></div>
+      <div class="transfer-summary-grid transfer-final-totals">
+        <div><span>Items</span><strong id="transferSummaryItems">0</strong></div>
+        <div><span>Batches</span><strong id="transferSummaryBatches">0</strong></div>
+        <div><span>Locations</span><strong id="transferSummaryLocations">0</strong></div>
+        <div><span>Total Transfer Qty</span><strong id="transferSummaryUnits">0</strong></div>
+      </div>
+      <div class="transfer-summary-actions"><button class="btn btn-ghost" type="button" id="transferConfirmBack">Back</button><button class="btn btn-primary" id="prepareTransferConfirmation" type="button">{{ "Confirm Delivery / Transfer Out" if booking_delivery_mode|default(false) else "Confirm Transfer Out" }}</button></div>
+      <div class="allocation-message" id="transferFormMessage" hidden></div>
+    </div>
+  </section>
+</form>
+
+</div>
+{% endblock %}
+{% block extra_scripts %}
+  {{ super() }}
+  {% if not booking_delivery_mode|default(false) %}<script src="{{ url_for('static', filename='js/transfer_replacement_pairs.js') }}?v=20260929-transfer-search-v3" defer></script>{% endif %}
+{% endblock %}

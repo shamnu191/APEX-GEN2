@@ -1,0 +1,28 @@
+{% extends 'layouts/base.html' %}
+{% block title %}{{ shortage.shortage_ref }} · Shortage Report{% endblock %}
+{% block page_heading %}Shortage Report{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0141" defer></script>
+<div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('shortage_reports.list_reports') }}">← Back to Shortage Report</a></nav>
+
+<section class="panel form-panel shortage-report-detail">
+  <div class="panel-head"><div><p class="eyebrow">Warehouse · Read-only shortage history</p><h2>{{ shortage.shortage_ref }}</h2><p>Physical receiving shortage. No stock adjustment or Procurement reorder action is available from this page.</p></div><a class="btn btn-ghost" href="{{ url_for('shortage_reports.list_reports') }}">Back</a></div>
+  <div class="readonly-summary-grid">
+    <div class="readonly-value"><span>Shortage Reference</span><strong class="mono">{{ shortage.shortage_ref }}</strong></div>
+    <div class="readonly-value"><span>Source</span><strong>{{ 'Purchase' if shortage.source_type=='PURCHASE' else 'Direct' }}</strong></div>
+    <div class="readonly-value"><span>PO Number</span><strong class="mono">{{ shortage.purchase_order.po_ref if shortage.purchase_order else '—' }}</strong></div>
+    <div class="readonly-value"><span>Shipment</span><strong class="mono">{{ shortage.shipment.shipment_ref if shortage.shipment else '—' }}</strong></div>
+    <div class="readonly-value"><span>Warehouse / Direct Receipt</span><strong class="mono">{{ shortage.warehouse_receipt.receipt_ref if shortage.warehouse_receipt else shortage.inbound_receipt.receipt_ref }}</strong></div>
+    <div class="readonly-value"><span>Item</span><strong>{{ shortage.item.item_code }} — {{ shortage.item.item_name }}</strong></div>
+    <div class="readonly-value"><span>Expected Qty</span><strong>{{ '{:,}'.format(shortage.expected_qty) }}</strong></div>
+    <div class="readonly-value"><span>Good Qty</span><strong>{{ '{:,}'.format(shortage.good_qty) }}</strong></div>
+    <div class="readonly-value"><span>Damage Qty</span><strong>{{ '{:,}'.format(shortage.damage_qty) }}</strong></div>
+    <div class="readonly-value"><span>Missing Qty</span><strong>{{ '{:,}'.format(shortage.missing_qty) }}</strong></div>
+    <div class="readonly-value"><span>Receipt Date</span><strong>{{ shortage.recorded_at|business_date }}</strong></div>
+    <div class="readonly-value"><span>Recorded By</span><strong>{{ shortage.recorder.username if shortage.recorder else 'System / former user' }}</strong></div>
+  </div>
+</section>
+
+</div>
+{% endblock %}

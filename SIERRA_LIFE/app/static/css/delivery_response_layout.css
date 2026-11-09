@@ -1,0 +1,69 @@
+/* Internal response pages only; retain the shared Aurora shell and controls. */
+.response-review-page,.warehouse-response-page{--response-border:var(--apex-border);--response-muted:var(--apex-text-muted);min-width:0}
+.response-context{padding:16px 20px!important;margin-bottom:16px}
+.response-context-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:16px;margin:0}
+.response-context-grid+dl{border-top:1px solid var(--response-border);padding-top:14px;margin-top:14px}
+.response-context-grid>div{min-width:0;border-right:1px solid var(--response-border);padding-right:12px}
+.response-context-grid>div:last-child{border-right:0}.response-context-grid dt{font-size:11px;color:var(--response-muted);margin-bottom:6px}
+.response-context-grid dd{margin:0;font-weight:600;font-size:13px;overflow-wrap:anywhere}
+.response-context-grid small{display:block;font-size:11px;font-weight:400;margin-top:3px;color:var(--response-muted)}
+.response-context-note{margin:12px 0 0;font-size:12px}.response-accent{color:var(--aw-accent)}
+.response-review-page .aw-request-head h1,.warehouse-response-page .aw-request-head h1{font-size:25px}
+.response-review-page .aw-progress{padding:18px;margin-bottom:16px}
+.response-review-page .request-record-sections{gap:16px}
+.response-review-page .requester-comparison-panel .aw-panel-head{padding:0 0 14px;min-height:0}
+body.apex-ref-ui .response-review-page table.requester-comparison>tbody>tr>td{vertical-align:top;padding:12px}
+body.apex-ref-ui .warehouse-response-page .group-sticky-footer{position:static!important;margin-top:16px}
+html[data-theme="dark"] :is(.response-review-page,.warehouse-response-page) .status-tone-warning{color:var(--apex-warning)!important;background:var(--apex-warning-soft)!important}
+@media(min-width:1300px){
+  .response-review-page .request-record-sections{display:grid;grid-template-columns:minmax(0,2.6fr) minmax(300px,1fr);align-items:start}
+  .response-review-page .requester-comparison{min-width:760px}
+  .response-review-page .request-record-sections .aw-totals{display:block}
+  .response-review-page .request-record-sections .aw-totals>div{display:flex;justify-content:space-between;align-items:center;padding:10px 0!important;border:0;border-bottom:1px solid var(--response-border);border-radius:0;background:none}
+  .response-review-page .request-record-sections .aw-totals dd{margin:0;font-size:15px}
+  .response-review-page .request-record-sections .aw-decision-actions{display:grid;grid-template-columns:1fr;gap:8px}
+  .response-review-page .request-record-sections .aw-decision-actions>.btn{width:100%;min-width:0}
+}
+.response-review-page .requester-comparison-panel{padding:20px;min-width:0}
+.requester-comparison-panel .table-wrap{width:100%;max-height:65vh;overflow:auto;border:1px solid var(--response-border);border-radius:12px}
+.requester-comparison{width:100%;min-width:820px;table-layout:fixed;margin:0}
+.requester-comparison th{position:sticky;top:0;z-index:1;background:var(--apex-surface-soft);font-size:12px}
+.requester-comparison :is(td,th){padding:14px 16px;vertical-align:top;white-space:normal}
+.requester-comparison .quantity-cell,.requester-comparison .quantity-head{text-align:right;font-variant-numeric:tabular-nums}
+.response-item{padding:4px 0 12px;overflow-wrap:anywhere;line-height:1.45}.response-item>strong{font-size:15px;font-weight:650;display:block}
+.response-item>small{display:block;font-size:11px;color:var(--response-muted);margin-top:5px}
+.response-item .drq-item-identity{font-size:11px}.response-group-note{font-size:11px;color:var(--response-muted);line-height:1.5}
+.response-kind{display:inline-block;color:var(--aw-accent);background:var(--aw-tint);padding:3px 7px;border-radius:7px;font-size:10px;margin:0 6px 3px 0;vertical-align:middle}
+.response-kind.is-replacement{color:var(--apex-text);background:var(--apex-surface-muted)}
+.response-batches{margin-top:9px;border:1px solid var(--response-border);border-radius:8px;background:var(--apex-surface-soft);padding:8px 10px;min-width:340px}
+.response-batch,.response-batch-labels{display:grid;grid-template-columns:minmax(110px,1.5fr) 1fr 1fr 75px;gap:9px;align-items:start;font-size:11px;line-height:1.5}
+.response-batch-labels{color:var(--response-muted);font-size:10px;margin-bottom:4px}.response-batch+.response-batch{border-top:1px solid var(--response-border);margin-top:5px;padding-top:5px}
+.response-batch>:last-child,.response-batch-labels>:last-child{text-align:right;font-variant-numeric:tabular-nums}.response-batch strong{overflow-wrap:anywhere}
+.response-review-page .aw-decision{padding:18px 20px}.response-review-page .aw-decision>h3{margin:0 0 4px}
+.response-review-page .aw-decision>.aw-notice{padding:9px 12px;margin:10px 0}.response-review-page .aw-notice p{margin:4px 0;font-size:12px}
+.response-review-page .aw-totals{margin:10px 0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.response-review-page .aw-totals>div{padding:8px 12px!important;border:1px solid var(--response-border);border-radius:9px;background:var(--apex-surface-soft)}
+.response-review-page .aw-totals dt{font-size:11px}.response-review-page .aw-totals dd{font-size:18px;margin:5px 0 0}
+.response-review-page .aw-coverage{height:7px;margin-bottom:7px}.response-review-page .aw-decision-actions{justify-content:flex-end}
+body.apex-ref-ui .warehouse-response-page .ar-response-layout{display:block}
+body.apex-ref-ui .warehouse-response-page .ar-response-layout>.aw-item-nav{display:flex;flex-direction:row;position:static;gap:8px;padding:0 0 10px;margin-bottom:10px;border:0;border-radius:0;overflow:auto;max-height:none}
+body.apex-ref-ui .warehouse-response-page .ar-response-layout>.aw-item-nav>button{flex:0 0 260px;width:260px;min-width:220px;min-height:48px;padding:8px 10px}
+body.apex-ref-ui .warehouse-response-page .ar-response-layout .aw-item-nav strong{font-size:13px}.warehouse-response-page .aw-item-nav small{font-size:10px}
+.warehouse-response-page .group-step-nav span{padding:12px 16px;font-size:13px}
+.warehouse-response-page .group-original-table{min-width:950px;width:100%;table-layout:auto}
+.warehouse-response-page :is(.group-original-table,.stock-review-table) :is(th,td){padding:11px 12px;vertical-align:top}
+.warehouse-response-page :is(.group-original-table,.stock-review-table) td strong{font-size:14px}
+.warehouse-response-page .stock-review-table{min-width:1100px;table-layout:fixed;width:100%}
+.warehouse-response-page .stock-review-table th:nth-child(1){width:21%}.warehouse-response-page .stock-review-table th:nth-child(2){width:9%}.warehouse-response-page .stock-review-table th:nth-child(3){width:43%}.warehouse-response-page .stock-review-table th:nth-child(4){width:9%}.warehouse-response-page .stock-review-table th:nth-child(5){width:18%}
+.warehouse-response-page .stock-review-totals{background:var(--apex-surface-soft);border:1px solid var(--response-border);padding:12px;border-radius:10px;margin:12px 0;gap:10px 20px}
+.warehouse-response-page .stock-review-line{padding:8px 0}.warehouse-response-page .stock-review-line strong{font-size:14px}
+.warehouse-response-page .stock-review-table td:nth-child(2),.warehouse-response-page .stock-review-table td:nth-child(4){text-align:right}
+.warehouse-response-page .aw-live-plan{padding:14px}.warehouse-response-page .aw-live-total{font-size:24px;margin-top:8px}
+.warehouse-response-page .aw-live-plan .aw-totals{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.warehouse-response-page .aw-live-plan .aw-totals>div{display:block}.warehouse-response-page .aw-live-plan .aw-totals dd{margin:4px 0}
+.warehouse-response-page .aw-live-plan>small:last-child,.warehouse-response-page .aw-live-plan>p:last-child{display:none}
+.warehouse-response-page .group-sticky-footer .btn{font-size:12px}
+@media(max-width:1100px){.response-context-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.warehouse-response-page .aw-live-plan .aw-totals{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:650px){.response-context-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.response-review-page .aw-totals{grid-template-columns:repeat(2,minmax(0,1fr))}.response-review-page .requester-comparison-panel{padding:12px}.warehouse-response-page .aw-live-plan .aw-totals{grid-template-columns:repeat(2,minmax(0,1fr))}.warehouse-response-page .group-step-nav span{font-size:11px;padding:9px}.response-review-page .aw-request-head h1,.warehouse-response-page .aw-request-head h1{font-size:21px}}
+
+.response-requested-line{display:grid;grid-template-columns:minmax(0,2.5fr) minmax(55px,1fr);gap:12px;align-items:start}.response-requested-line>.quantity-cell{padding:4px 0;font-size:15px}

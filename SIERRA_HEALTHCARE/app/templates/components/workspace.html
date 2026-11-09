@@ -1,0 +1,5 @@
+{% macro pager(page, key, label) %}
+<nav class="aw-pager" aria-label="{{ label }} pagination"><small>{{ '{:,}'.format(page.total) }} {{ label }} · Page {{ page.page }} of {{ page.pages }}</small><div>{% if page.has_prev %}<a class="aw-page" href="{{ workspace_url(**{key:page.page-1}) }}" aria-label="Previous {{ label }}">‹</a>{% endif %}{% for n in page.windowed_page_numbers(3) %}<a class="aw-page {{ 'is-current' if n==page.page }}" href="{{ workspace_url(**{key:n}) }}" {% if n==page.page %}aria-current="page"{% endif %}>{{ n }}</a>{% endfor %}{% if page.has_next %}<a class="aw-page" href="{{ workspace_url(**{key:page.page+1}) }}" aria-label="Next {{ label }}">›</a>{% endif %}</div></nav>
+{% endmacro %}
+{% macro stat(label,value,icon) %}<article class="aw-stat"><div><span>{{ label }}</span><strong>{{ '{:,}'.format(value or 0) }}</strong></div><span class="aw-stat-icon" aria-hidden="true">{{ icon }}</span></article>{% endmacro %}
+{% macro fact(label,value) %}<div class="aw-fact"><small>{{ label }}</small><strong>{{ value or '—' }}</strong></div>{% endmacro %}

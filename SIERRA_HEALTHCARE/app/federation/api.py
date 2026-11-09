@@ -1,0 +1,268 @@
+"""Explicit intercompany and central administration protocol v1."""
+import hashlib
+import secrets
+from datetime import timedelta
+from flask import Blueprint, Response, current_app, request
+from sqlalchemy import select, text
+from sqlalchemy.orm import selectinload
+from SIERRA_HEALTHCARE.app.core.models import User, UserModulePermission, AuditEvent, SalesProfile
+from SIERRA_HEALTHCARE.app.core.timezone import utcnow
+from SIERRA_HEALTHCARE.app.extensions import csrf, db
+from SIERRA_HEALTHCARE.app.independent.database import target, local_status, new_session
+from .models import FederationAuthCode, FederationLoginSession
+from .transport import authenticate_request, response_mac, encoded, RemoteError
+
+bp=Blueprint('federation_api',__name__,url_prefix='/_integration/v1')
+
+def digest(value):return hashlib.sha256(value.encode()).hexdigest()
+
+def identity_data(user):
+    profile=user.sales_profile
+    return {'id':user.id,'username':user.username,'email':user.email,'is_active':bool(user.is_active),
+        'access_status':user.access_status,'is_admin':bool(user.is_admin),'staff_access':bool(user.staff_access),
+        'is_factory_account':bool(user.is_factory_account),'auth_version':int(user.auth_version or 1),
+        'must_change_password':bool(user.must_change_password),'appearance_theme':user.appearance_theme,
+        'healthcare_access':bool(user.is_admin or user.staff_access or (profile and profile.active and profile.enabled))}
+
+def require_central_admin(payload):
+    if target()!='life':raise RemoteError('Administrative target must be Sierra Life.',400)
+    from .identity import remote_identities
+    actors=remote_identities([int(payload.get('admin_id',0)),int(payload.get('identity_id',0))])
+    admin=actors.get(int(payload.get('admin_id',0)));user=actors.get(int(payload.get('identity_id',0)))
+    if not admin or not admin.is_active or admin.access_status!='ACTIVE' or not admin.is_admin:
+        raise RemoteError('Active Healthcare Administrator authorization is required.',403)
+    if not user:raise RemoteError('The selected central identity does not exist.',400)
+    return admin,user
+
+def grants_snapshot(identity):
+    from SIERRA_HEALTHCARE.app.independent.models import LifeIdentity
+    from SIERRA_HEALTHCARE.app.independent.registry import permission_keys
+    rows=db.session.execute(select(UserModulePermission.permission_key,UserModulePermission.can_view,UserModulePermission.can_edit)
+        .join(LifeIdentity,LifeIdentity.user_id==UserModulePermission.user_id)
+        .where(LifeIdentity.healthcare_identity_id==identity,UserModulePermission.permission_key.in_(permission_keys())))
+    return {r.permission_key:[bool(r.can_view),bool(r.can_edit)] for r in rows}
+
+def permissions_read(payload):
+    admin,user=require_central_admin(payload)
+    from SIERRA_HEALTHCARE.app.independent.identity import local_actor
+    from SIERRA_HEALTHCARE.app.independent.registry import permission_keys
+    from SIERRA_HEALTHCARE.app.core.permissions import PERMISSION_REGISTRY
+    from SIERRA_HEALTHCARE.app.independent.models import LifeIdentity
+    mapping=db.session.scalar(select(LifeIdentity).where(LifeIdentity.healthcare_identity_id==user.id))
+    actor=db.session.get(User,mapping.user_id) if mapping else None
+    profile=actor.sales_profile if actor else None
+    role='ADMIN' if actor and actor.is_admin else 'STAFF' if actor and actor.staff_access else profile.sales_role if profile and profile.enabled and profile.active else 'MODULE_ONLY'
+    supervisor=db.session.scalar(select(LifeIdentity.healthcare_identity_id).where(LifeIdentity.user_id==profile.supervisor_user_id)) if profile and profile.supervisor_user_id else None
+    return {'instance':local_status()['instance'],'keys':permission_keys(), 'grants':grants_snapshot(user.id),
+        'labels':{p.key:p.group.title()+' · '+p.label for p in PERMISSION_REGISTRY if p.key in permission_keys()},
+        'role':role,'supervisor_identity':supervisor,'shared_admin':bool(user.is_admin)}
+
+def permissions_write(payload):
+    admin,user=require_central_admin(payload)
+    from SIERRA_HEALTHCARE.app.independent.identity import local_actor,grant
+    from SIERRA_HEALTHCARE.app.independent.registry import permission_keys
+    if not user.is_active or user.access_status!='ACTIVE' or not user.is_factory_account or user.is_admin:
+        raise RemoteError('Select an active non-Administrator Factory Account.',400)
+    keys=permission_keys();values=payload.get('grants',{})
+    if not isinstance(values,dict) or set(values)-set(keys):raise RemoteError('Unknown Life permission.',400)
+    if any(not isinstance(v,list) or len(v)!=2 or any(type(x) is not bool for x in v) for v in values.values()):
+        raise RemoteError('Invalid permission capabilities.',400)
+    if payload.get('instance')!=local_status()['instance']:raise RemoteError('Destination database changed.',409)
+    db.session.execute(text('select pg_advisory_xact_lock(hashtext(:key))'),{'key':f'life-permissions:{user.id}'})
+    actor=local_actor(db.session,user);db.session.flush()
+    db.session.scalar(select(User).where(User.id==actor.id).with_for_update())
+    old=grants_snapshot(user.id)
+    if old!=payload.get('expected'):raise RemoteError('Permissions changed after review. Reload before saving.',409)
+    changes={}
+    for k in keys:
+        v=values.get(k,[False,False]);v=[v[0] or v[1],v[1]]
+        if old.get(k,[False,False])!=v:
+            grant(db.session,actor,k,*v);changes[k]={'before':old.get(k,[False,False]),'after':v}
+    audit_actor=local_actor(db.session,admin)
+    db.session.add(AuditEvent(module='admin',action='central_life_permissions',actor_id=audit_actor.id,
+        summary='Healthcare Admin updated independent Life permissions through authenticated API.',
+        event_metadata={'central_admin':admin.id,'identity_id':user.id,'changes':changes}))
+    db.session.commit();return {'ok':True}
+
+def roles_write(payload):
+    admin,user=require_central_admin(payload)
+    from SIERRA_HEALTHCARE.app.independent.identity import local_actor
+    from SIERRA_HEALTHCARE.app.independent.models import LifeIdentity
+    role=payload.get('role');sup=int(payload.get('supervisor_identity') or 0)
+    if role not in {'MODULE_ONLY','STAFF','ADMIN','SUPERVISOR','SALESMAN'}:raise RemoteError('Invalid Life business role.',400)
+    if user.is_admin or not user.is_factory_account or not user.is_active or user.access_status!='ACTIVE':raise RemoteError('Select an active non-Administrator Factory Account.',400)
+    actor=local_actor(db.session,user);db.session.flush()
+    db.session.scalar(select(User).where(User.id==actor.id).with_for_update())
+    profile=actor.sales_profile;supervisor_id=None
+    if role=='SALESMAN':
+        mapping=db.session.scalar(select(LifeIdentity).where(LifeIdentity.healthcare_identity_id==sup))
+        supervisor=db.session.scalar(select(SalesProfile).where(SalesProfile.user_id==getattr(mapping,'user_id',None),SalesProfile.sales_role=='SUPERVISOR',SalesProfile.active.is_(True),SalesProfile.enabled.is_(True)))
+        if not supervisor or supervisor.user_id==actor.id:raise RemoteError('Choose an active Life Supervisor first.',400)
+        supervisor_id=supervisor.user_id
+    if profile and profile.sales_role=='SUPERVISOR' and role!='SUPERVISOR':
+        if db.session.scalar(select(SalesProfile.id).where(SalesProfile.supervisor_user_id==actor.id,SalesProfile.active.is_(True),SalesProfile.enabled.is_(True)).limit(1)):
+            raise RemoteError('Reassign the Life Supervisor’s active sales users first.',409)
+    actor.is_admin=role=='ADMIN';actor.staff_access=role in {'ADMIN','STAFF'}
+    if role in {'SUPERVISOR','SALESMAN'}:
+        if not profile:profile=SalesProfile(user_id=actor.id,display_name=user.username,sales_role=role);db.session.add(profile)
+        profile.sales_role=role;profile.supervisor_user_id=supervisor_id;profile.enabled=profile.active=True
+    elif profile:profile.enabled=profile.active=False
+    audit=local_actor(db.session,admin)
+    db.session.add(AuditEvent(module='admin',action='central_life_role',actor_id=audit.id,
+        summary='Healthcare Admin changed a Life business role.',event_metadata={'identity_id':user.id,'role':role}))
+    db.session.commit();return {'ok':True}
+
+
+def scopes_read(payload):
+    admin,user=require_central_admin(payload)
+    from SIERRA_HEALTHCARE.app.independent.models import LifeIdentity,LifeFactoryScope,IntercompanyMapping
+    from SIERRA_HEALTHCARE.app.modules.factory.models import FactorySupplierAccess
+    from SIERRA_HEALTHCARE.app.modules.suppliers.models import Supplier
+    from .models import LifeFactoryAccessPolicy
+    mapping=db.session.scalar(select(LifeIdentity).where(LifeIdentity.healthcare_identity_id==user.id))
+    actor_id=mapping.user_id if mapping else None
+    policy=db.session.get(LifeFactoryAccessPolicy,actor_id) if actor_id else None
+    grants=list(db.session.scalars(select(FactorySupplierAccess.supplier_id).where(FactorySupplierAccess.user_id==actor_id,FactorySupplierAccess.is_active.is_(True))))
+    if not policy and actor_id:
+        grants+=list(db.session.scalars(select(IntercompanyMapping.local_id).join(LifeFactoryScope,(IntercompanyMapping.origin_instance==LifeFactoryScope.source_instance)&(IntercompanyMapping.external_id==LifeFactoryScope.external_supplier_id)&(IntercompanyMapping.table_name=='suppliers')).where(LifeFactoryScope.user_id==actor_id,LifeFactoryScope.active.is_(True))))
+    q=str(payload.get('q') or '').strip()[:100]
+    stmt=select(Supplier).where(Supplier.is_active.is_(True),Supplier.name.ilike('%sierra%'))
+    if q:stmt=stmt.where(Supplier.name.ilike('%'+q.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')+'%',escape='\\'))
+    options=list(db.session.scalars(stmt.order_by(Supplier.name).limit(200)))
+    unseen=set(grants)-{v.id for v in options}
+    if unseen:options+=list(db.session.scalars(select(Supplier).where(Supplier.id.in_(unseen)).limit(500)))
+    return {'mode':('RESTRICTED' if policy.restricted else 'ALL') if policy else 'LEGACY','selected':sorted(set(grants)),
+        'suppliers':[{'id':v.id,'name':v.name,'active':v.is_active} for v in options]}
+
+def scopes_write(payload):
+    admin,user=require_central_admin(payload)
+    from SIERRA_HEALTHCARE.app.independent.identity import local_actor
+    from SIERRA_HEALTHCARE.app.modules.factory.models import FactorySupplierAccess
+    from SIERRA_HEALTHCARE.app.modules.suppliers.models import Supplier
+    from .models import LifeFactoryAccessPolicy
+    if user.is_admin or not user.is_factory_account:raise RemoteError('Select a non-Administrator Factory Account.',400)
+    if payload.get('instance')!=local_status()['instance']:raise RemoteError('Destination changed. Reload the page.',409)
+    mode=payload.get('mode');ids=payload.get('supplier_ids',[])
+    if mode not in {'RESTRICTED','ALL'} or not isinstance(ids,list) or len(ids)>500 or any(type(x) is not int for x in ids):raise RemoteError('Invalid Factory scope.',400)
+    actor=local_actor(db.session,user);db.session.flush()
+    db.session.scalar(select(User).where(User.id==actor.id).with_for_update())
+    before=scopes_read(payload)
+    if {'mode':before['mode'],'selected':before['selected']}!=payload.get('expected'):raise RemoteError('Factory scope changed. Reload before saving.',409)
+    valid=set(db.session.scalars(select(Supplier.id).where(Supplier.id.in_(ids),Supplier.is_active.is_(True),Supplier.name.ilike('%sierra%'))))
+    if valid!=set(ids):raise RemoteError('Choose active Sierra suppliers from Life.',400)
+    audit=local_actor(db.session,admin)
+    policy=db.session.get(LifeFactoryAccessPolicy,actor.id)
+    if not policy:policy=LifeFactoryAccessPolicy(user_id=actor.id,restricted=mode=='RESTRICTED');db.session.add(policy)
+    else:policy.restricted=mode=='RESTRICTED'
+    rows={r.supplier_id:r for r in db.session.scalars(select(FactorySupplierAccess).where(FactorySupplierAccess.user_id==actor.id))}
+    for sid,row in rows.items():row.is_active=sid in valid
+    for sid in valid-set(rows):db.session.add(FactorySupplierAccess(user_id=actor.id,supplier_id=sid,is_active=True,created_by=audit.id))
+    db.session.add(AuditEvent(module='admin',action='central_factory_scope',actor_id=audit.id,summary='Healthcare Admin updated independent Life Factory scope.',event_metadata={'identity_id':user.id,'before':{'mode':before['mode'],'suppliers':before['selected']},'after':{'mode':mode,'suppliers':sorted(valid)}}))
+    db.session.commit();return {'ok':True}
+
+def operate(operation,payload):
+    here=target()
+    if operation=='status':
+        from SIERRA_HEALTHCARE.app.independent.models import IntercompanyPeer
+        result=local_status();result['peers']={r.workspace:r.instance_id for r in db.session.scalars(select(IntercompanyPeer))}
+        result['revision']=db.session.scalar(text('select version_num from '+('alembic_version' if here=='healthcare' else 'alembic_version_life')))
+        return result
+    if operation=='pair':
+        from SIERRA_HEALTHCARE.app.independent.models import IntercompanyPeer
+        peer='life' if here=='healthcare' else 'healthcare'
+        if payload.get('destination_instance')!=local_status()['instance']:raise RemoteError('Wrong pairing destination.',409)
+        row=db.session.get(IntercompanyPeer,peer)
+        if row and row.instance_id!=payload.get('source_instance'):raise RemoteError('Existing peer identity differs; reviewed reconciliation is required.',409)
+        if not row:db.session.add(IntercompanyPeer(workspace=peer,instance_id=payload['source_instance']));db.session.commit()
+        return {'ok':True}
+    if operation=='events':
+        from SIERRA_HEALTHCARE.app.independent.integration import _apply
+        result=_apply(payload['envelope'],payload['signature'])
+        return {'status':result,'event_id':payload['envelope']['event_id']}
+    if operation=='queue/status':
+        from SIERRA_HEALTHCARE.app.independent.models import IntercompanyOutbox
+        rows=db.session.scalars(select(IntercompanyOutbox).where(IntercompanyOutbox.acknowledged_at.is_(None)).order_by(IntercompanyOutbox.id).limit(100))
+        return {'events':[{'event_id':r.event_id,'attempts':r.attempts,'error':r.last_error,'destination':r.destination} for r in rows]}
+    if operation=='queue/retry':
+        from SIERRA_HEALTHCARE.app.independent.integration import dispatch_pending
+        return dispatch_pending(min(100,max(1,int(payload.get('limit',20)))))
+    if here=='healthcare':
+        if operation=='identity/users':
+            ids=payload.get('ids',[])
+            if not isinstance(ids,list) or len(ids)>1000 or any(type(x) is not int or x<=0 for x in ids):raise RemoteError('Invalid bounded identity lookup.',400)
+            return {'instance':local_status()['instance'],'users':[identity_data(u) for u in db.session.scalars(select(User).options(selectinload(User.sales_profile)).where(User.id.in_(ids)))]}
+        if operation=='identity/admins':
+            ids=list(db.session.scalars(select(User.id).where(User.is_admin.is_(True),User.is_active.is_(True),User.access_status=='ACTIVE',User.is_factory_account.is_(True)).order_by(User.id).limit(10001)))
+            if len(ids)>10000:raise RemoteError('Administrator lookup limit exceeded.',409)
+            return {'ids':ids}
+        if operation=='identity/session/exchange':
+            code=db.session.scalar(select(FederationAuthCode).where(FederationAuthCode.code_hash==digest(payload.get('code',''))).with_for_update())
+            if not code or code.consumed_at or code.expires_at<utcnow() or code.challenge!=digest(payload.get('verifier','')):
+                raise RemoteError('The login code is invalid or expired. Sign in again.',401)
+            user=db.session.get(User,code.user_id)
+            if not user or not user.is_active or user.access_status!='ACTIVE' or not user.is_factory_account or user.must_change_password:
+                raise RemoteError('Sierra Life access is unavailable.',403)
+            token=secrets.token_urlsafe(48);code.consumed_at=utcnow()
+            db.session.add(FederationLoginSession(token_hash=digest(token),user_id=user.id,auth_version=int(user.auth_version or 1),expires_at=utcnow()+timedelta(days=90)))
+            db.session.commit();return {'token':token,'user':identity_data(user)}
+        if operation=='identity/session/signout':
+            row=db.session.get(FederationLoginSession,digest(payload.get('token','')))
+            if not row:raise RemoteError('Session is unavailable.',401)
+            row.revoked_at=utcnow();code=secrets.token_urlsafe(48)
+            db.session.add(FederationAuthCode(code_hash=digest(code),user_id=row.user_id,challenge='logout',expires_at=utcnow()+timedelta(seconds=90)))
+            db.session.commit();return {'code':code}
+        if operation in {'identity/session/introspect','identity/session/revoke'}:
+            row=db.session.get(FederationLoginSession,digest(payload.get('token','')))
+            if operation.endswith('revoke'):
+                if row:row.revoked_at=utcnow();db.session.commit()
+                return {'ok':True}
+            user=db.session.get(User,row.user_id) if row else None
+            active=bool(row and not row.revoked_at and row.expires_at>utcnow() and user and user.is_active and user.access_status=='ACTIVE' and user.is_factory_account and not user.must_change_password and row.auth_version==int(user.auth_version or 1))
+            return {'active':active,'user':identity_data(user) if active else None}
+        if operation=='identity/password':
+            record=db.session.get(FederationLoginSession,digest(payload.get('token','')))
+            user=db.session.get(User,record.user_id) if record else None
+            valid=bool(record and not record.revoked_at and record.expires_at>utcnow() and user and user.is_active and user.access_status=='ACTIVE' and user.is_factory_account and not user.must_change_password and record.auth_version==int(user.auth_version or 1))
+            value=payload.get('password','')
+            return {'valid':bool(valid and isinstance(value,str) and 0<len(value)<=256 and user.check_password(value))}
+        if operation=='settings/sender':
+            from SIERRA_HEALTHCARE.app.modules.email_connections.erp_models import ERPEmailSender
+            row=db.session.get(ERPEmailSender,1)
+            return {'sender':{k:getattr(row,k) for k in ('enabled','provider','sender_email','display_name','verification_note')}|{'verified_at':row.verified_at.isoformat() if row.verified_at else None} if row else None}
+    if here=='life':
+        if operation in {'control/navigation/read','control/navigation/write','control/tables/catalog','control/tables/read','control/tables/write'}:
+            from .settings import operate_settings
+            return operate_settings(operation,payload)
+        if operation=='control/permissions/read':return permissions_read(payload)
+        if operation=='control/permissions/write':return permissions_write(payload)
+        if operation=='control/roles':return roles_write(payload)
+        if operation=='control/scopes/read':return scopes_read(payload)
+        if operation=='control/scopes/write':return scopes_write(payload)
+        if operation=='registry':
+            from SIERRA_HEALTHCARE.app.independent.registry import entries,permission_keys
+            return {'entries':list(entries()),'permission_keys':permission_keys()}
+        if operation=='mappings/resolve':
+            from SIERRA_HEALTHCARE.app.independent.models import IntercompanyMapping,IntercompanyPeer
+            if payload.get('table') not in {'purchase_orders','purchase_order_dispatches'}:raise RemoteError('Unsupported reference mapping.',400)
+            source=db.session.get(IntercompanyPeer,'healthcare')
+            local=db.session.scalar(select(IntercompanyMapping.local_id).where(IntercompanyMapping.origin_instance==getattr(source,'instance_id',None),IntercompanyMapping.table_name==payload['table'],IntercompanyMapping.external_id==int(payload['id'])))
+            if local is None:raise RemoteError('This historical Factory record has no verified Life mapping.',404)
+            return {'local_id':local}
+    raise RemoteError('Unsupported integration operation.',404)
+
+@bp.post('/<path:operation>')
+@csrf.exempt
+def service(operation):
+    nonce=request.headers.get('X-APEX-Nonce','');status=200
+    try:
+        nonce,payload=authenticate_request();result=operate(operation,payload)
+    except RemoteError as exc:
+        db.session.rollback();result={'error':str(exc)};status=exc.status
+    except (ValueError,KeyError,TypeError) as exc:
+        db.session.rollback();result={'error':str(exc)[:400]};status=400
+    except Exception:
+        db.session.rollback();current_app.logger.exception('Integration operation failed: %s',operation)
+        result={'error':'The integration operation failed; inspect the destination application log and retry.'};status=503
+    raw=encoded(result);response=Response(raw,status=status,mimetype='application/json')
+    response.headers['Cache-Control']='no-store';response.headers['X-APEX-Response']=response_mac(nonce,raw)
+    return response

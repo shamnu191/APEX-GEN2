@@ -1,0 +1,59 @@
+{% from 'components/aurora_icons.html' import aurora_icon %}
+{% set aurora_nav = namespace(active=none) %}
+{% for nav_module in navigation_modules %}{% if nav_module.active and aurora_nav.active is none %}{% set aurora_nav.active = nav_module %}{% endif %}{% endfor %}
+<header class="topbar aurora-topbar">
+  <div class="aurora-header-leading">
+    <a class="aurora-brand workspace-brand" href="{{ workspace_home_url }}" aria-label="{{ workspace_name }} Home">
+      <img src="{{ url_for('static', filename='brand/apex-mark.svg') }}" alt="" aria-hidden="true">
+      <span><strong>{{ workspace_name|upper }}</strong><em>APEX GEN2</em></span>
+    </a>
+    <nav class="aurora-breadcrumb" aria-label="Breadcrumb">
+      <a href="{{ workspace_home_url }}"{% if request.endpoint in ('home.dashboard','workspaces.life_home') %} aria-current="page"{% endif %}>Home</a>
+      {% if aurora_nav.active %}
+        <span aria-hidden="true">/</span>
+        {% if request.endpoint == 'auth.module_hub' %}<strong aria-current="page">{{ aurora_nav.active.name }}</strong>
+        {% else %}<a href="{{ workspace_url_for('auth.module_hub', module_key=aurora_nav.active.key) }}" title="Open {{ aurora_nav.active.name }} submodules">{{ aurora_nav.active.name }}</a><span aria-hidden="true">/</span><strong aria-current="page">{{ current_page_title }}</strong>{% endif %}
+      {% elif request.endpoint not in ('home.dashboard','workspaces.life_home') %}<span aria-hidden="true">/</span><strong aria-current="page">{{ current_page_title }}</strong>{% endif %}
+    </nav>
+  </div>
+  {% if current_user.is_authenticated %}
+  {% include 'components/reference_search.html' %}
+  <div class="topbar-actions">
+    <div class="workspace-profile-dropdown" id="workspaceProfileDropdown">
+      <button class="btn btn-secondary workspace-switch-button workspace-profile-button" id="workspaceProfileButton" type="button" aria-label="Current workspace: {{ workspace_name|title }}"{% if workspace_switch %} aria-haspopup="menu" aria-expanded="false" aria-controls="workspaceProfileMenu"{% else %} disabled{% endif %}>
+        {{ nav_icon('building' if workspace_key == 'life' else 'delivery') }}<span>{{ workspace_name|title }}</span><svg class="workspace-profile-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"{% if not workspace_switch %} hidden{% endif %}><path d="m4 6 4 4 4-4"/></svg>
+      </button>
+      <div class="workspace-profile-menu" id="workspaceProfileMenu" role="menu" aria-label="Switch workspace" hidden>
+        {% if workspace_switch %}<button class="workspace-profile-option" type="button" role="menuitem" tabindex="-1" data-workspace-switch="{{ workspace_switch.key }}">{{ nav_icon('building' if workspace_switch.key == 'life' else 'delivery') }}<span>{{ workspace_switch.label|title }}</span></button>{% endif %}
+      </div>
+    </div>
+    <div class="notification-bell-wrap">
+      <button class="btn btn-ghost notification-bell-button" id="notificationBell" type="button" aria-label="Notifications" aria-expanded="false">{{ nav_icon('bell') }}<span class="notification-bell-count" id="notificationBellCount" hidden>0</span></button>
+      <div class="notification-panel" id="notificationPanel" hidden>
+        <div class="notification-panel-head"><strong>Notifications</strong><span class="cell-secondary">{{ workspace_name }}</span></div>
+        <div class="notification-panel-list" id="notificationPanelList"><div class="notification-panel-empty">Loading…</div></div>
+        <div class="notification-panel-foot"><a class="btn btn-ghost" id="notificationViewAll" href="{{ workspace_url_for('notifications.list_notifications') }}">View All Notifications</a></div>
+      </div>
+    </div>
+    <a class="profile-chip profile-chip-link" href="{{ workspace_url_for('auth.my_profile') }}" aria-label="Open My Profile">
+      <div class="avatar">{{ shared_login_name[:1]|upper }}</div>
+      <div class="profile-copy"><strong>{{ shared_login_name }}</strong><span>{{ 'Administrator' if current_user.is_admin else 'My Profile' }}</span></div><span class="profile-chip-chevron" aria-hidden="true">⌄</span>
+    </a>
+  </div>
+  <button class="aurora-launcher-trigger" id="auroraLauncherTrigger" type="button" aria-label="Open main modules" aria-haspopup="dialog" aria-expanded="false" aria-controls="auroraLauncherDialog" title="Modules · Ctrl / ⌘ K"><span aria-hidden="true"></span></button>
+  <dialog class="aurora-launcher" id="auroraLauncherDialog" aria-modal="true" aria-labelledby="auroraLauncherHeading" aria-describedby="auroraLauncherDescription" hidden>
+    <div class="aurora-launcher-head"><div><p>{{ workspace_name|upper }}</p><h2 id="auroraLauncherHeading">Choose a module</h2><span id="auroraLauncherDescription">Open a module to see its pages.</span></div><button id="auroraLauncherClose" type="button" class="aurora-icon-button" aria-label="Close module launcher"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+    <label class="aurora-launcher-search" for="auroraLauncherSearch">{{ nav_icon('search') }}<input id="auroraLauncherSearch" type="search" aria-label="Find main modules" placeholder="Find a module…" autocomplete="off" spellcheck="false"></label>
+    <nav class="aurora-launcher-grid" aria-label="Main modules">
+      {% for nav_module in navigation_modules %}
+      <a class="aurora-launcher-item{% if nav_module.active %} current{% endif %}" href="{{ workspace_url_for('auth.module_hub', module_key=nav_module.key) }}" data-aurora-module data-search="{{ (nav_module.name ~ ' ' ~ nav_module.description)|lower }}"{% if nav_module.active %} aria-current="true"{% endif %}>
+        {{ aurora_icon(nav_module.key) }}<span>{{ nav_module.name }}</span>
+      </a>
+      {% endfor %}
+    </nav>
+    <p id="auroraLauncherEmpty" class="aurora-search-empty"{% if navigation_modules %} hidden{% endif %}>No matching modules are available.</p>
+    <div class="aurora-launcher-foot"><a href="{{ workspace_url_for('auth.modules_page') }}">All modules <span aria-hidden="true">↗</span></a><span id="auroraLauncherCount" role="status" aria-live="polite">{{ navigation_modules|length }} modules</span><span><kbd>Esc</kbd> to close</span></div>
+  </dialog>
+  <noscript><a class="aurora-noscript-modules" href="{{ workspace_url_for('auth.modules_page') }}">All modules</a></noscript>
+  {% endif %}
+</header>

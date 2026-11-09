@@ -1,0 +1,14 @@
+{% extends 'layouts/base.html' %}
+{% block title %}ERP Email {{ email.id }} · {{ app_name }}{% endblock %}
+{% block content %}
+<section class="hero-strip"><div><strong>ERP Email {{ email.id }}</strong><p>{{ email.subject }}</p></div><a class="btn btn-ghost" href="{{ url_for('notifications.email_delivery_admin') }}">← Back</a></section>
+<section class="panel"><div class="panel-heading"><h2>{{ email.status|title }}</h2></div>
+<p><strong>From:</strong> {{ email.sender_name or 'ERP sender not yet resolved' }} &lt;{{ email.sender_email or '—' }}&gt; · <strong>Initiated by:</strong> {{ email.initiator.username if email.initiator else 'System' }}</p>
+<p>{% for recipient in email.recipients %}<span>{{ recipient.recipient_type }}: {{ recipient.email }}{% if not loop.last %} · {% endif %}</span>{% endfor %}</p>
+{% if email.last_error %}<p class="controlled-notice">{{ email.last_error }}</p>{% endif %}
+<pre style="white-space:pre-wrap;overflow-wrap:anywhere;font:inherit">{{ email.text_body }}</pre>
+{% if email.attachments %}<h3>Saved attachments</h3>{% for file in email.attachments %}<p><a href="{{ url_for('notifications.erp_email_attachment',message_id=email.id,attachment_id=file.id) }}">{{ file.filename }}</a> · {{ file.byte_count }} bytes · attachment ID {{ file.id }}</p>{% endfor %}{% endif %}
+<div class="table-wrap"><table class="erp-table"><thead><tr><th>Attempt</th><th>Provider / Sender</th><th>Started</th><th>Completed</th><th>Status</th><th>Error</th></tr></thead><tbody>{% for attempt in email.attempts %}<tr><td>{{ attempt.attempt_number }}</td><td>{{ attempt.provider or 'Not configured' }}<small>{{ attempt.sender_email or '—' }}</small></td><td>{{ attempt.started_at|business_datetime }}</td><td>{{ attempt.completed_at|business_datetime if attempt.completed_at else '—' }}</td><td>{{ attempt.status|title }}</td><td>{{ attempt.error_summary or '—' }}</td></tr>{% endfor %}</tbody></table></div>
+{% if email.status=='FAILED' %}<form method="post" action="{{ url_for('notifications.retry_erp_email',message_id=email.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-primary" type="submit">Retry Saved Message</button></form>{% elif email.status in ['UNKNOWN','SENDING'] %}<p class="controlled-notice">Submission cannot be safely repeated. Check the ERP mailbox and provider trace before any new send. No personal fallback or automatic resend will occur.</p>{% endif %}
+<p class="cell-secondary">Provider acceptance is recorded separately from final recipient delivery. Credentials and tokens are never shown here.</p></section>
+{% endblock %}

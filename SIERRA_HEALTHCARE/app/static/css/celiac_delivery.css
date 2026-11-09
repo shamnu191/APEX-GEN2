@@ -1,0 +1,26 @@
+.celiac-delivery-page{padding:20px}
+body.apex-ref-ui .panel.celiac-delivery-page{overflow:visible}
+.celiac-entry-grid{display:grid;grid-template-columns:minmax(220px,1.2fr) minmax(200px,1.2fr) minmax(140px,.8fr) minmax(170px,.8fr);gap:16px;align-items:start}
+.celiac-entry-grid .form-field{margin:0;min-width:0}
+.celiac-search-row{display:flex;gap:6px;align-items:center;min-width:0}
+.celiac-search-row input{min-width:0;flex:1}
+.celiac-search-row .btn{flex:none}
+.celiac-replacement-field{border:0;padding:0;min-width:0}
+.celiac-replacement-field legend{font-size:inherit;font-weight:600;padding:0;margin-bottom:8px}
+.celiac-radio-row{display:flex;gap:20px;min-height:38px;align-items:center}
+.celiac-radio-row label{display:flex;gap:6px;align-items:center;cursor:pointer}
+.celiac-radio-row input{width:auto;margin:0}
+.celiac-remarks{margin-top:18px}
+.celiac-lookup .lookup-option{width:100%;text-align:start;display:flex;flex-direction:column;align-items:flex-start;white-space:normal}
+.celiac-lookup .lookup-option small{color:var(--muted)}
+.celiac-lookup .lookup-empty{padding:12px;color:var(--muted)}
+.celiac-po-lookup{max-width:620px}
+.celiac-lines-toolbar{display:flex;gap:12px;justify-content:space-between;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.celiac-po-lines-wrap{overflow-x:auto}
+.celiac-po-lines{min-width:1000px}
+.celiac-po-lines th,.celiac-po-lines td{vertical-align:top}
+.celiac-po-lines td:nth-child(5){min-width:220px;white-space:normal}
+.celiac-po-lines input[data-celiac-qty]{width:110px;min-width:100px}
+.celiac-request-summary{margin:12px 0}
+@media(max-width:1000px){.celiac-entry-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.celiac-entry-grid{grid-template-columns:1fr}.celiac-delivery-page{padding:14px}.celiac-lines-toolbar .celiac-search-row{width:100%}}

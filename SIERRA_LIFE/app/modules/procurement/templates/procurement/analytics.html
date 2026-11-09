@@ -1,0 +1,22 @@
+{% extends 'layouts/base.html' %}
+{% from 'components/pagination.html' import render_pagination %}
+{% block title %}Procurement Analytics · {{ app_name }}{% endblock %}
+{% block content %}
+<section class="hero-strip phase4-hero"><div><span class="phase-tag">PROCUREMENT • MANAGEMENT</span><div><h2>Procurement Analysis</h2><p>Current available stock, committed PO pipeline, waiting receipts and authorized open requirements. Projected quantities are not guaranteed arrivals.</p></div></div></section>
+<section class="panel procurement-workspace-panel">
+  <div class="panel-head"><div><p class="eyebrow">SUPPLY / DEMAND</p><h2>Item Pipeline &amp; Procurement Gaps</h2><p>Requirement = Ordered − Effective Invoiced − Active Booked − Active On Hold. Current and projected supply remain distinct.</p></div>
+  <a class="btn btn-primary" href="{{ url_for('procurement.procurement_analytics_excel', **request.args.to_dict()) }}">Download Management Excel</a></div>
+  <div class="summary-card-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:18px;">
+    {% for metric in pipeline_summary.get('kpis', []) %}
+    <div class="panel" style="padding:14px;"><span class="eyebrow">{{ metric.label }}</span><h3>{{ '{:,.0f}'.format(metric.value|float) }} pcs</h3></div>
+    {% endfor %}
+  </div>
+  <form method="get" class="items-searchbar phase4-filter-toolbar apex-filterbar"><input name="item_id" type="number" min="1" value="{{ request.args.get('item_id','') }}" placeholder="Item ID (optional)"><input name="supplier_id" type="number" min="1" value="{{ request.args.get('supplier_id','') }}" placeholder="Supplier ID (optional)"><input name="warehouse_id" type="number" min="1" value="{{ request.args.get('warehouse_id','') }}" placeholder="Warehouse ID (optional)"><button class="btn btn-primary" type="submit">Apply Filters</button><a class="btn btn-ghost" href="{{ url_for('procurement.procurement_analytics') }}">Clear</a></form>
+  <div class="table-wrap commercial-table-wrap"><table data-layout-key="procurement.analytics" class="erp-table procurement-compact-table commercial-table"><thead><tr><th data-layout-column="item_code">Item Code</th><th data-layout-column="item">Item</th><th data-layout-column="supplier">Supplier</th><th data-layout-column="open_requirement" class="quantity-head">Open Requirement</th><th data-layout-column="available_now" class="quantity-head">Available Now</th><th data-layout-column="not_dispatched" class="quantity-head">Not Dispatched</th><th data-layout-column="waiting_receipt" class="quantity-head">Waiting Receipt</th><th data-layout-column="projected_supply" class="quantity-head">Projected Supply</th><th data-layout-column="procurement_gap" class="quantity-head">Procurement Gap</th><th data-layout-column="projected_surplus" class="quantity-head">Projected Surplus</th></tr></thead><tbody>
+  {% for row in pipeline_page.items %}
+  <tr><td>{{ row.item_code }}</td><td>{{ row.item_name }}<small class="cell-secondary">{{ row.nupco_code or '' }}</small></td><td>{{ row.supplier }}</td><td class="quantity-cell">{{ '{:,.0f}'.format(row.open_requirement or 0) }}</td><td class="quantity-cell">{{ '{:,.0f}'.format(row.available or 0) }}</td><td class="quantity-cell">{{ '{:,.0f}'.format(row.ordered_not_dispatched or 0) }}</td><td class="quantity-cell">{{ '{:,.0f}'.format(row.waiting_receipt or 0) }}</td><td class="quantity-cell">{{ '{:,.0f}'.format(row.projected_supply or 0) }}</td><td class="quantity-cell"><strong>{{ '{:,.0f}'.format(row.procurement_gap or 0) }}</strong></td><td class="quantity-cell">{{ '{:,.0f}'.format(row.projected_surplus or 0) }}</td></tr>
+  {% else %}<tr><td colspan="10"><div class="empty-state">No authorized Procurement pipeline data matches these filters.</div></td></tr>{% endfor %}
+  </tbody></table></div>
+  {{ render_pagination(pipeline_page, 'Items', 'procurement.procurement_analytics') }}
+</section>
+{% endblock %}

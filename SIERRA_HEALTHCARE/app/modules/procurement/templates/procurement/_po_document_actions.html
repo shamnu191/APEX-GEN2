@@ -1,0 +1,16 @@
+<section class="detail-section" id="poSendSection">
+  <div class="detail-section-heading"><span>02</span><div><strong id="poDocumentHeading">PO Documents / Email</strong><small id="poDocumentHelp">Review the current PO PDF or prepare an email now or later</small></div></div>
+  <div class="email-preview-toolbar">
+    <a class="btn btn-primary" id="poReturnedEditButton" href="#" hidden>Edit Order</a>
+    <button class="btn btn-primary" type="button" id="placePoButton" hidden>Place Order</button>
+    <button class="btn btn-primary" type="button" id="resendFactoryButton" hidden>Resend to Factory</button>
+    {% if request.endpoint == "procurement.purchase_orders" %}<a class="btn btn-secondary" id="amendPoButton" href="#" hidden>Amend PO</a>{% endif %}
+    <a class="btn btn-secondary" id="downloadPoPdfButton" href="#" download>Download PDF</a>
+    <a class="btn btn-secondary" id="issuedFactoryPdfButton" href="#" target="_blank" rel="noopener" hidden>View Issued PO PDF</a>
+    {% if procurement_permissions.edit %}<button class="btn btn-primary" type="button" id="sendPoButton" hidden>Send Email</button>{% endif %}
+  </div>
+  <p class="muted small" id="factoryReviewNote" hidden></p>
+</section>
+
+<div id="poFactoryProposalReview" hidden></div>
+<div id="poLocalFactoryStatus" hidden></div>

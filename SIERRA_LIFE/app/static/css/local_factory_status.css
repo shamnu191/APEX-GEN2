@@ -1,0 +1,43 @@
+.apex-local-factory-status { display:grid; gap:14px; min-width:0; margin:14px 0; }
+.apex-local-factory-status[hidden] { display:none; }
+.apex-local-factory-status .detail-section { min-width:0; }
+.apex-local-factory-status .local-factory-review-grid { grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); }
+.apex-local-factory-status .system-detail strong { white-space:normal; overflow-wrap:anywhere; }
+.apex-local-factory-status .local-factory-remarks { margin-top:12px; padding:11px 12px; border:1px solid var(--line); border-radius:10px; background:var(--surface-soft); }
+.apex-local-factory-status .local-factory-remarks p,.apex-local-factory-status .local-factory-dispatch-remarks { white-space:pre-wrap; overflow-wrap:anywhere; margin:6px 0 0; }
+.apex-local-factory-status .local-factory-document-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+.apex-local-factory-status .local-factory-dispatch-list { display:grid; gap:10px; }
+.apex-local-factory-status .local-factory-dispatch-card { min-width:0; padding:12px; border:1px solid var(--line); border-radius:10px; background:var(--surface-soft); }
+.apex-local-factory-status .local-factory-dispatch-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px; }
+.apex-local-factory-status .local-factory-dispatch-heading>div { display:grid; gap:3px; }
+.apex-local-factory-status .local-factory-dispatch-heading small { color:var(--muted); }
+.apex-local-factory-status .local-factory-dispatch-metrics { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.apex-local-factory-status .local-factory-dispatch-lines { margin-top:10px; }
+.apex-local-factory-status .local-factory-dispatch-lines summary { cursor:pointer; color:var(--text); font-weight:600; padding:5px 0; }
+.apex-local-factory-status .local-factory-table-wrap { max-width:100%; overflow-x:auto; margin-top:8px; border:1px solid var(--line); border-radius:8px; }
+.apex-local-factory-status .local-factory-lines-table { min-width:780px; width:100%; table-layout:auto; }
+.apex-local-factory-status .local-factory-lines-table th:first-child { width:95px; }
+.apex-local-factory-status .local-factory-lines-table th:nth-child(2) { width:265px; }
+.apex-local-factory-status .local-factory-item strong,.apex-local-factory-status .local-factory-item small { display:block; overflow-wrap:anywhere; white-space:normal; }
+.apex-local-factory-status .local-factory-item small { margin-top:3px; color:var(--muted); }
+.apex-local-factory-status .local-factory-pagination { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:12px; }
+.apex-local-factory-status .local-factory-pagination-actions { display:flex; gap:7px; }
+.apex-local-factory-status [aria-busy="true"] .local-factory-dispatch-list { opacity:.6; }
+#myOrderStatusModal .my-order-canonical-lines-wrap { overflow-x:auto; max-width:100%; margin-top:14px; border:1px solid var(--line); border-radius:10px; }
+#myOrderStatusModal .my-order-canonical-lines { width:100%; min-width:1480px; table-layout:auto; }
+#myOrderStatusModal .my-order-canonical-lines th { position:sticky; top:0; z-index:1; background:var(--surface-soft); white-space:normal; }
+#myOrderStatusModal .my-order-canonical-lines th:first-child { width:85px; }
+#myOrderStatusModal .my-order-canonical-lines th:nth-child(2) { width:280px; }
+#myOrderStatusModal .my-order-canonical-lines th:nth-child(3),#myOrderStatusModal .my-order-canonical-lines th:nth-child(4) { width:120px; }
+#myOrderStatusModal .my-order-canonical-lines th:nth-child(7) { width:120px; }
+#myOrderStatusModal .my-order-canonical-lines th:nth-child(8) { width:175px; }
+#myOrderStatusModal .my-order-canonical-lines td { vertical-align:top; }
+#myOrderStatusModal .my-order-canonical-item strong,#myOrderStatusModal .my-order-canonical-item small { display:block; white-space:normal; overflow-wrap:anywhere; }
+#myOrderStatusModal .my-order-canonical-item small { margin-top:3px; color:var(--muted); }
+#myOrderStatusModal .my-order-canonical-lines .status-badge { white-space:normal; max-width:100%; }
+@media(max-width:700px) {
+  .apex-local-factory-status .local-factory-dispatch-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .apex-local-factory-status .detail-section { padding:12px; }
+  .apex-local-factory-status .local-factory-dispatch-card { padding:10px; }
+  .apex-local-factory-status .local-factory-document-actions .btn { white-space:normal; }
+}

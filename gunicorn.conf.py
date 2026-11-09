@@ -1,35 +1,47 @@
-"""DigitalOcean runtime; existing Gunicorn run commands remain supported."""
-from __future__ import annotations
+"""One combined process; read-only startup gate, never worker-start migrations."""
 import os
 from pathlib import Path
 import subprocess
 import sys
 
-_ROOT = Path(__file__).resolve().parent
-bind = "0.0.0.0:" + os.getenv("PORT", "8080")
-workers = int(os.getenv("GUNICORN_WORKERS", "1"))
-threads = int(os.getenv("GUNICORN_THREADS", "4"))
-worker_tmp_dir = "/dev/shm"
-timeout = int(os.getenv("GUNICORN_TIMEOUT", "600"))
-accesslog = "-"
-errorlog = "-"
-capture_output = True
+ROOT = Path(__file__).resolve().parent
+
+
+def _number(names, default, minimum, maximum):
+    name = next((name for name in names if os.getenv(name) is not None), names[0])
+    try:
+        value = int(os.getenv(name, str(default)))
+    except ValueError:
+        raise RuntimeError(f"{name} must be an integer.") from None
+    if not minimum <= value <= maximum:
+        raise RuntimeError(f"{name} must be between {minimum} and {maximum}.")
+    return value
+
+
+bind = f"0.0.0.0:{_number(('PORT',), 8080, 1, 65535)}"
+workers = _number(('GUNICORN_WORKERS', 'WEB_CONCURRENCY'), 1, 1, 8)
+worker_class = 'gthread'
+threads = _number(('GUNICORN_THREADS', 'WEB_THREADS'), 4, 1, 32)
+timeout = _number(('GUNICORN_TIMEOUT',), 600, 30, 1800)
+graceful_timeout = _number(('GUNICORN_GRACEFUL_TIMEOUT',), 30, 10, 300)
 preload_app = False
+accesslog = '-'
+errorlog = '-'
+capture_output = True
+# App Platform controls process lifecycle; no local management socket is needed.
+control_socket_disable = True
+worker_tmp_dir = '/dev/shm' if Path('/dev/shm').is_dir() else None
+# ProxyFix trusts exactly the configured App Platform hop; avoid a second
+# independent Gunicorn proxy trust decision.
+forwarded_allow_ips = ''
 
 
 def on_starting(server):
-    if os.getenv("APEX_MIGRATIONS_MANAGED_BY_JOB", "0").strip() == "1":
-        # The native PRE_DEPLOY job must complete before web traffic starts.
-        from deploy.source_check import check_source
-        from deploy.predeploy_gate import check_database
-        manifest = check_source()
-        revision = check_database(manifest)
-        if revision != manifest["head"]:
-            raise RuntimeError("The PRE_DEPLOY migration job has not reached this code's head.")
-        server.log.info("APEX: pre-deploy migration job verified; starting workers.")
-    else:
-        # Retains the user's existing automatic one-container workflow.
-        # The runner holds a PostgreSQL advisory lock and an explicit transaction.
-        server.log.info("APEX: source checks, read-only database preflight, then guarded migrations.")
-        subprocess.run([sys.executable, "-m", "deploy.migrate"], cwd=str(_ROOT), check=True)
-        server.log.info("APEX: migration/schema check passed; starting web workers.")
+    from dotenv import load_dotenv
+    load_dotenv(ROOT / '.env', override=False)
+    if os.getenv('APEX_ENV', '').strip().lower() != 'production':
+        return
+    server.log.info('Checking both workspace databases before starting web workers (read-only).')
+    result = subprocess.run([sys.executable, '-m', 'deploy.predeploy_gate', '--check'], cwd=ROOT)
+    if result.returncode:
+        raise RuntimeError('Both database schemas must pass the read-only deployment check before web startup.')

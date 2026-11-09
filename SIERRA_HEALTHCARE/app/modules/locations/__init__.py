@@ -1,0 +1,1 @@
+"""Location Master module."""

@@ -1,0 +1,234 @@
+from __future__ import annotations
+
+from flask import Blueprint, jsonify, render_template, request, send_file
+from flask_login import current_user, login_required
+
+from SIERRA_LIFE.app.extensions import db
+from SIERRA_LIFE.app.modules.home.customization import (
+    build_custom_dashboard_context,
+    configure_widget,
+    dashboard_specs,
+    dashboard_storage_ready,
+    item_lookup as dashboard_item_lookup,
+    reset_layout as reset_dashboard_layout,
+    save_layout as save_dashboard_layout,
+    validate_widget_spec,
+    widget_payload,
+)
+from SIERRA_LIFE.app.modules.home.services import _dashboard_permission_map
+
+bp = Blueprint("home", __name__, url_prefix="/home", template_folder="templates")
+
+
+@bp.get("/")
+@login_required
+def dashboard():
+    context = build_custom_dashboard_context(current_user)
+    storage_ready = bool(context.get("dashboard_storage_ready"))
+    context["start_edit_mode"] = storage_ready and request.args.get("edit", "").strip().lower() in {"1", "true", "yes"}
+    context["start_reset_prompt"] = storage_ready and request.args.get("reset", "").strip().lower() in {"1", "true", "yes"}
+    return render_template("home/dashboard.html", **context)
+
+
+@bp.post("/layout/save")
+@login_required
+def save_layout():
+    if not dashboard_storage_ready():
+        return jsonify({"ok": False, "error": "Dashboard customization requires the latest database migration. Run flask db upgrade, then refresh Home."}), 503
+    payload = request.get_json(silent=True) or {}
+    try:
+        widgets = save_dashboard_layout(current_user, payload.get("widgets"))
+        return jsonify({"ok": True, "message": "Home dashboard saved.", "widgets": widgets})
+    except PermissionError as exc:
+        db.session.rollback()
+        return jsonify({"ok": False, "error": str(exc)}), 403
+    except ValueError as exc:
+        db.session.rollback()
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception:
+        db.session.rollback()
+        return jsonify({"ok": False, "error": "Unable to save Home. Your previous layout was kept."}), 500
+
+
+@bp.post("/layout/reset")
+@login_required
+def reset_layout():
+    if not dashboard_storage_ready():
+        return jsonify({"ok": False, "error": "Dashboard customization requires the latest database migration. Run flask db upgrade, then refresh Home."}), 503
+    try:
+        reset_dashboard_layout(current_user)
+        return jsonify({"ok": True, "message": "Home dashboard reset to the permission-aware default."})
+    except Exception:
+        db.session.rollback()
+        return jsonify({"ok": False, "error": "Unable to reset Home. Your current layout was kept."}), 500
+
+
+@bp.post("/widget/preview")
+@login_required
+def widget_preview():
+    payload = request.get_json(silent=True) or {}
+    try:
+        spec = validate_widget_spec(current_user, payload, 1, _dashboard_permission_map(current_user))
+        widget = widget_payload(current_user, spec)
+        html = render_template("home/_widget.html", widget=widget, edit_markup=True)
+        return jsonify({"ok": True, "widget": widget, "html": html})
+    except PermissionError as exc:
+        db.session.rollback()
+        return jsonify({"ok": False, "error": str(exc)}), 403
+    except ValueError as exc:
+        db.session.rollback()
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception:
+        db.session.rollback()
+        return jsonify({"ok": False, "error": "Unable to refresh this widget with the selected filters."}), 500
+
+
+@bp.post("/widget/configure")
+@login_required
+def widget_configure():
+    if not dashboard_storage_ready():
+        return jsonify({"ok": False, "error": "Apply requires the latest dashboard migration. Run flask db upgrade, then refresh Home."}), 503
+    try:
+        widget, identity_map = configure_widget(current_user, request.get_json(silent=True) or {})
+        html = render_template("home/_widget.html", widget=widget, edit_markup=True)
+        return jsonify({"ok": True, "widget": widget, "html": html, "identity_map": identity_map,
+                        "message": "Analytics parameters saved."})
+    except PermissionError as exc:
+        db.session.rollback()
+        return jsonify({"ok": False, "error": str(exc)}), 403
+    except ValueError as exc:
+        db.session.rollback()
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception:
+        db.session.rollback()
+        return jsonify({"ok": False, "error": "Unable to save this configuration. Your previous settings were kept."}), 500
+
+
+@bp.get("/items/search")
+@login_required
+def item_lookup():
+    try:
+        return jsonify({"ok": True, **dashboard_item_lookup(current_user, request.args.get("q", ""), request.args.get("page", 1, type=int), request.args.get("widget_key", ""))})
+    except PermissionError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 403
+
+
+def _json_safe(value):
+    from datetime import date, datetime
+    from decimal import Decimal
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    return value
+
+
+@bp.post("/widget/details")
+@login_required
+def widget_details():
+    payload = request.get_json(silent=True) or {}
+    try:
+        perms = _dashboard_permission_map(current_user)
+        spec = validate_widget_spec(current_user, payload, 1, perms)
+        # Authorization is rechecked by widget_payload before any detail query.
+        widget = widget_payload(current_user, spec, perms=perms)
+        from SIERRA_LIFE.app.modules.home.metric_registry import DOMAINS
+        if spec["widget_key"] in DOMAINS:
+            from SIERRA_LIFE.app.modules.home.metric_selection import SERIES_FIELDS
+            data = widget["data"]
+            labels = data.get("series_labels") or []
+            return jsonify({"ok": True, "detail": {"title": data.get("title_override") or widget["definition"]["title"],
+                "columns": ["Parameter / Period", *labels],
+                "rows": [[point.get("label"), *[point.get(field, 0) for field in SERIES_FIELDS[:len(labels)]]] for point in data.get("points", [])],
+                "subtitle": data.get("subtitle", ""), "total_rows": len(data.get("points", []))}})
+        from SIERRA_LIFE.app.modules.home.mnc_analytics import analytics_detail_bundle
+        from SIERRA_LIFE.app.modules.home.planning_analytics import PLANNING_KEYS, planning_detail_bundle
+        if spec.get("widget_key") in PLANNING_KEYS:
+            bundle = planning_detail_bundle(current_user, spec, limit=500)
+        else:
+            bundle = analytics_detail_bundle(current_user, spec, perms, limit=500)
+        return jsonify({"ok": True, "detail": _json_safe(bundle)})
+    except PermissionError as exc:
+        db.session.rollback(); return jsonify({"ok": False, "error": str(exc)}), 403
+    except ValueError as exc:
+        db.session.rollback(); return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception:
+        db.session.rollback(); return jsonify({"ok": False, "error": "Unable to load authorized analytics detail."}), 500
+
+
+@bp.post("/widget/excel")
+@login_required
+def widget_excel():
+    payload = request.get_json(silent=True) or {}
+    try:
+        perms = _dashboard_permission_map(current_user)
+        spec = validate_widget_spec(current_user, payload, 1, perms)
+        widget = widget_payload(current_user, spec, perms=perms)
+        from SIERRA_LIFE.app.modules.home.analytics_excel import build_widget_workbook
+        stream, filename = build_widget_workbook(current_user, spec, widget)
+        return send_file(stream, as_attachment=True, download_name=filename, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    except PermissionError as exc:
+        db.session.rollback(); return jsonify({"ok": False, "error": str(exc)}), 403
+    except ValueError as exc:
+        db.session.rollback(); return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception:
+        db.session.rollback(); return jsonify({"ok": False, "error": "Unable to generate this Analytics Excel report."}), 500
+
+
+@bp.get("/analytics/excel")
+@login_required
+def analytics_excel():
+    try:
+        perms = _dashboard_permission_map(current_user)
+        specs, _customized = dashboard_specs(current_user, perms=perms)
+        widgets = []
+        for spec in specs:
+            widget = widget_payload(current_user, spec, perms=perms)
+            if widget.get("data", {}).get("kind") in {"chart", "kpi"}:
+                widgets.append(widget)
+        from SIERRA_LIFE.app.modules.home.analytics_excel import build_home_workbook
+        stream, filename = build_home_workbook(current_user, widgets)
+        return send_file(stream, as_attachment=True, download_name=filename, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    except PermissionError as exc:
+        db.session.rollback(); return jsonify({"ok": False, "error": str(exc)}), 403
+    except ValueError as exc:
+        db.session.rollback(); return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception:
+        db.session.rollback(); return jsonify({"ok": False, "error": "Unable to generate the Home Analytics report."}), 500
+
+
+@bp.route('/display-preferences', methods=['GET','POST'])
+@login_required
+def display_preferences():
+    from SIERRA_LIFE.app.modules.home.ui_preferences import read_preferences,save_preference
+    if request.method=='GET':return jsonify(ok=True,preferences=read_preferences(current_user))
+    data=request.get_json(silent=True) or {}
+    if not isinstance(data,dict):return jsonify(ok=False,error='Invalid preferences.'),400
+    try:
+        prefs=save_preference(current_user,str(data.get('key') or ''),data.get('value'))
+        db.session.commit();return jsonify(ok=True,preferences=prefs)
+    except ValueError as exc:
+        db.session.rollback();return jsonify(ok=False,error=str(exc)),400
+
+
+@bp.get('/attention')
+@login_required
+def attention_queue():
+    category=str(request.args.get("category") or "")
+    from flask import abort
+    from SIERRA_LIFE.app.core.pagination import Page
+    from SIERRA_LIFE.app.modules.home.attention import allowed_categories,queue_statement,record_url
+    definition=next((r for r in allowed_categories(current_user) if r['key']==category),None)
+    if definition is None:abort(403)
+    stmt=queue_statement(current_user,category).subquery()
+    from sqlalchemy import select,func
+    total=db.session.execute(select(func.count()).select_from(stmt)).scalar_one()
+    page_number=max(1,request.args.get('page',1,type=int) or 1)
+    if page_number > max(1,(total+9)//10):page_number=1
+    rows=list(db.session.execute(select(stmt).order_by(stmt.c.id.desc()).limit(10).offset((page_number-1)*10)).mappings())
+    page=Page(items=rows,page=page_number,per_page=10,total=total)
+    return render_template('home/attention_queue.html',definition=definition,queue_page=page,record_url=lambda row:record_url(current_user,category,row.id))

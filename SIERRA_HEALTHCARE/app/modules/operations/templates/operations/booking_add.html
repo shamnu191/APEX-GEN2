@@ -1,0 +1,48 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Book Quantity · Operations · {{ app_name }}{% endblock %}
+{% block page_heading %}Book Quantity{% endblock %}
+{% block content %}<div class="internal-detail-page"><nav class="internal-detail-nav" aria-label="Record navigation"><a class="btn btn-secondary" href="{{ url_for('operations.booked_qty') }}">← Back to Delivery Schedule</a></nav>
+<section class="ops-entry-page-head">
+  <div><a class="btn btn-secondary ops-entry-back-button" href="{{ url_for('operations.booked_qty') }}" data-booking-back>← Back</a><span class="phase-tag">OPERATIONS</span><div><h2>Book Quantity</h2><p>Select one Operations PO first, then choose any currently bookable Lines and enter their Booking Qty / Delivery Date.</p></div></div>
+</section>
+
+<div class="modal-error ops-entry-page-error" id="opsBookingMultiError" hidden></div>
+
+<section class="panel ops-entry-page-section" id="opsBookingStep1" data-booking-entry-step="1">
+  <div class="detail-section-heading"><span>01</span><div><strong>PO Information</strong><small>Type a PO Number and press Enter or Search. PostgreSQL is queried only on that committed action.</small></div></div>
+  <label class="form-field remote-field ops-booking-po-only"><span>PO Number *</span><div class="ops-committed-search"><input id="opsBookingMultiPoSearch" type="search" autocomplete="off" placeholder="Type PO Number"><button class="btn btn-secondary btn-small" type="button" id="opsBookingMultiPoSearchButton">Search</button><button class="btn btn-ghost btn-small" type="button" id="opsBookingMultiChangePo" hidden>Change</button></div><div class="lookup-results ops-booking-line-results" id="opsBookingMultiPoResults" hidden></div></label>
+  <div class="ops-entry-po-confirm" id="opsBookingPoLoaded" hidden></div>
+  <div class="ops-entry-po-change-confirm" id="opsBookingPoChangeConfirm" hidden>
+    <div><strong>Change PO Number?</strong><span>Changing the PO Number will clear the currently selected Booking Lines.</span></div>
+    <div class="ops-entry-page-actions"><button class="btn btn-ghost btn-small" type="button" id="opsBookingPoChangeCancel">Cancel</button><button class="btn btn-danger btn-small" type="button" id="opsBookingPoChangeConfirmButton">Change PO</button></div>
+  </div>
+  <div class="ops-entry-section-nav ops-entry-section-nav-end"><button class="btn btn-primary" type="button" data-booking-section-next="2">Continue</button></div>
+</section>
+
+<section class="panel ops-entry-page-section" id="opsBookingMultiLinesSection" data-booking-entry-step="2" hidden>
+  <div class="ops-entry-section-bar"><div class="detail-section-heading"><span>02</span><div><strong>Available Lines</strong><small>All currently bookable Lines for the selected PO are loaded automatically. Existing active Bookings are already reflected in Available to Book Qty.</small></div></div></div>
+  <div class="delivery-request-select-tools ops-booking-select-tools"><label class="delivery-select-all"><input type="checkbox" id="opsBookingSelectAll"> <span>Select all available Lines</span></label><span class="muted-text" id="opsBookingSelectionSummary">0 selected</span></div>
+  <div class="ops-entry-grid-wrap ops-booking-lines-scroll" data-booking-lines-scroll>
+    <table data-layout-key="operations.booking_add.opsbookingselectionsummary" class="ops-entry-grid ops-booking-entry-grid ops-booking-po-first-grid">
+      <colgroup><col class="ops-book-col-select"><col class="ops-book-col-line"><col class="ops-book-col-item"><col class="ops-book-col-remaining"><col class="ops-book-col-qty"><col class="ops-book-col-remarks"><col class="ops-book-col-allocate"><col class="ops-book-col-date"></colgroup>
+      <thead><tr><th data-layout-column="select">SELECT</th><th data-layout-column="po_line">PO LINE</th><th data-layout-column="item_name">ITEM NAME</th><th data-layout-column="remaining_qty">REMAINING QTY</th><th data-layout-column="qty_to_book">QTY TO BOOK</th><th data-layout-column="asn_remarks">ASN / REMARKS *</th><th data-layout-column="allocate_batch">ALLOCATE BATCH</th><th data-layout-column="delivery_date">DELIVERY DATE</th></tr></thead>
+      <tbody id="opsBookingMultiLineBody"></tbody>
+    </table>
+  </div>
+  <div class="empty-state ops-entry-lines-empty" id="opsBookingMultiLinesEmpty" hidden><strong>No bookable Lines</strong><span>This PO currently has no remaining Lines available for Booking.</span></div>
+  <div class="ops-entry-section-nav"><button class="btn btn-ghost" type="button" data-booking-section-back="1">Back</button><button class="btn btn-primary" type="button" data-booking-section-next="3">Continue</button></div>
+</section>
+
+<section class="panel ops-entry-page-section" id="opsBookingMultiInfoSection" data-booking-entry-step="3" hidden>
+  <div class="detail-section-heading"><span>03</span><div><strong>Booking Information</strong><small>One shared Booking Ref is generated only when the complete multi-line Booking is saved.</small></div></div>
+  <div class="ops-entry-common-grid ops-booking-info-grid">
+    <label class="form-field"><span>Booking Ref</span><input type="text" value="Generated on Save" readonly class="readonly-faded"></label>
+    <label class="form-field ops-entry-wide"><span>Booking Remarks</span><textarea id="opsBookingMultiRemarks" rows="5" maxlength="2000" placeholder="Optional common overall remarks for this multi-line Booking"></textarea></label>
+  </div>
+  <div class="ops-entry-section-nav"><button class="btn btn-ghost" type="button" data-booking-section-back="2">Back</button><div class="ops-entry-final-action"><span>Every selected Operations Line is locked and rechecked before this shared BK Booking is committed.</span><button class="btn btn-primary" type="button" data-booking-multi-save>Save Booking</button></div></div>
+</section>
+</div>{% endblock %}
+{% block extra_scripts %}
+<script>window.OPS_MULTI_BOOKING_CONFIG={{ {'poLookupUrl':url_for('operations.lookup_bookable_pos'),'poLinesUrl':url_for('operations.bookable_po_lines'),'createUrl':url_for('operations.create_bookings_bulk_route'),'backUrl':url_for('operations.booked_qty'),'allocateUrl':url_for('operations.booking_draft_allocate',operations_entry_id=0)}|tojson }};</script>
+<script src="{{ url_for('static', filename='js/operations_booking_add.js') }}?v=20260915-inline-allocation-ui-v2" defer></script>
+{% endblock %}

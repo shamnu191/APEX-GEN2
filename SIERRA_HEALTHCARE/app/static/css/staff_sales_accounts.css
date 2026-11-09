@@ -1,0 +1,9 @@
+/* Keep conditional account controls out of layout and tab order. */
+#userDetailPanel [hidden],
+#newStaffSalesFields[hidden],
+#newStaffSalesSupervisorField[hidden] { display: none !important; }
+
+.account-access-section { grid-column: 1 / -1; }
+.account-access-options { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 24px; margin: 8px 0 12px; }
+.account-access-options .permission-check { min-height: 32px; }
+.account-staff-access { max-width: 340px; margin-top: 10px; }

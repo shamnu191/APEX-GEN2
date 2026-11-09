@@ -1,0 +1,1 @@
+"""Central Item Type master."""

@@ -1,0 +1,20 @@
+# Import only when a separate deployment is explicitly authorized.
+name: apex-gen2-life
+services:
+- name: web
+  github:
+    repo: YOUR_ACCOUNT/YOUR_SIERRA_LIFE_REPOSITORY
+    branch: main
+    deploy_on_push: false
+  source_dir: /
+  environment_slug: python
+  build_command: pip install -r requirements.txt
+  run_command: python deploy/run_web.py
+  http_port: 8080
+  instance_count: 1
+  instance_size_slug: basic-s
+  envs:
+  - key: APPLICATION_NOTICE
+    value: Configure the secrets and origins documented in .env.example before deployment
+# Run this application's own migrations as a separately reviewed pre-deploy job.
+# No other application's source, credentials, or automatic deploy trigger belongs here.

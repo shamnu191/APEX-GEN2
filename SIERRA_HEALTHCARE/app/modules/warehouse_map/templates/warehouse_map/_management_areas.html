@@ -1,0 +1,16 @@
+<div class="warehouse-management-bar" aria-label="Warehouse management areas">
+  <button type="button" class="warehouse-view-btn area-damage" data-management-area="damage" {% if not can_view_damage_area %}disabled title="Damage Reports permission required"{% endif %}>Damage Area <span data-area-summary="damage">Recorded history</span></button>
+  <button type="button" class="warehouse-view-btn area-holding" data-management-area="holding" {% if not can_view_holding_area %}disabled title="Warehouse Holding permission required"{% endif %}>Holding Area <span data-area-summary="holding">Held stock</span></button>
+  <label class="warehouse-aisle-picker">Named aisle <select id="warehouseAisleSelect" aria-label="Select named aisle"><option value="">Select an aisle…</option></select></label>
+  <button type="button" class="warehouse-view-btn" id="warehouseAisleView">View Aisle</button>
+  <button type="button" class="warehouse-view-btn" id="warehouseAreasRefresh">Refresh Areas</button>
+  <small id="warehouseAreasNotice" role="status">Holding Area shows restricted warehouse stock; damaged quantities are recorded history, not current physical stock.</small>
+</div>
+<dialog class="warehouse-area-dialog" id="warehouseAreaDialog" aria-labelledby="warehouseAreaTitle">
+  <header><div><span class="eyebrow">{{ map_scope }} · MANAGEMENT AREA</span><h3 id="warehouseAreaTitle">Warehouse area</h3></div><button type="button" class="btn btn-ghost" id="warehouseAreaClose" aria-label="Close area details">Close</button></header>
+  <p id="warehouseAreaScope" class="warehouse-area-scope"></p>
+  <form id="warehouseAreaSearchForm" class="warehouse-area-search apex-filterbar"><input id="warehouseAreaSearch" type="search" maxlength="120" placeholder="Item, NUPCO, Batch, Reference…" aria-label="Search area details"><button class="btn btn-primary" type="submit">Search</button><button class="btn btn-ghost" type="button" id="warehouseAreaClear">Clear</button></form>
+  <div id="warehouseAreaState" role="status" aria-live="polite"></div>
+  <div class="warehouse-area-table-wrap"><table class="data-table"><thead id="warehouseAreaHead"></thead><tbody id="warehouseAreaBody"></tbody></table></div>
+  <footer id="warehouseAreaFooter"><span id="warehouseAreaTotals"></span><div><button type="button" class="btn btn-secondary" id="warehouseAisleOpenStock" hidden>Open stock selection</button><button class="btn btn-ghost" type="button" id="warehouseAreaPrev">Previous</button><span id="warehouseAreaPage"></span><button class="btn btn-ghost" type="button" id="warehouseAreaNext">Next</button></div></footer>
+</dialog>

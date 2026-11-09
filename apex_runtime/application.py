@@ -1,0 +1,92 @@
+"""One WSGI application; two immutable, independently scoped Flask/ORM components."""
+from pathlib import Path
+from types import MappingProxyType
+import importlib
+import os
+
+from dotenv import load_dotenv
+from werkzeug.middleware.dispatcher import DispatcherMiddleware
+from werkzeug.middleware.proxy_fix import ProxyFix
+from werkzeug.test import Client
+from werkzeug.wrappers import Response
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGES = MappingProxyType({'healthcare': 'SIERRA_HEALTHCARE.app', 'life': 'SIERRA_LIFE.app'})
+
+
+class LocalTransport:
+    """Retains signed, replay-checked API envelopes without loopback HTTP workers.
+
+    Invocations get a fresh destination request/app context and destination session.
+    No session, mapped entity, credentials or transaction crosses this boundary.
+    """
+    def __init__(self, applications):
+        self.applications = MappingProxyType(dict(applications))
+
+    def send(self, source, path, body, headers):
+        from flask import current_app
+        if source not in self.applications or current_app._get_current_object() is not self.applications[source]:
+            raise RuntimeError('Integration source is not the current server-owned workspace.')
+        if not path.startswith('/_integration/v1/'):
+            raise RuntimeError('Only registered integration API operations may cross workspaces.')
+        peer = 'life' if source == 'healthcare' else 'healthcare'
+        # Never forward the caller's browser cookie, Authorization or database session.
+        client = Client(self.applications[peer], Response, use_cookies=False)
+        response = client.post(path, data=body, headers=headers, buffered=True,
+                               environ_overrides={'apex.internal_transport': True})
+        return response
+
+
+class CombinedApplication:
+    def __init__(self, applications):
+        self.applications = MappingProxyType(dict(applications))
+        self.wsgi = DispatcherMiddleware(applications['healthcare'], {'/life': applications['life']})
+        from .configuration import boolean_setting
+        if boolean_setting('APEX_TRUST_PROXY', False):
+            # Enable only behind the single trusted App Platform ingress proxy.
+            self.wsgi = ProxyFix(self.wsgi, x_for=1, x_proto=1, x_host=1)
+
+    def __call__(self, environ, start_response):
+        if environ.get('PATH_INFO') == '/healthz':
+            return Response('APEX GEN2\n', content_type='text/plain')(environ, start_response)
+        if environ.get('PATH_INFO') == '/readyz':
+            from .readiness import databases_ready
+            ready = databases_ready(self.applications)
+            return Response('Ready\n' if ready else 'Not Ready\n', status=200 if ready else 503,
+                            content_type='text/plain', headers={'Cache-Control': 'no-store'})(environ, start_response)
+        # Public callers cannot access infrastructure administration/API methods.
+        # All legitimate calls use the authenticated in-process boundary above.
+        path = environ.get('PATH_INFO', '')
+        if path.startswith(('/_integration/', '/life/_integration/')):
+            return Response('Not Found', status=404)(environ, start_response)
+        return self.wsgi(environ, start_response)
+
+
+def create_application(overrides=None):
+    """Read deployment configuration once. Never mutate a global engine on switch."""
+    load_dotenv(ROOT / '.env', override=False)
+    # Fail before starting if both explicit business URLs name the same target.
+    from .configuration import validate_targets, validate_production_configuration, workspace_config
+    validate_targets()
+    validate_production_configuration()
+    applications = {}
+    for name, package in PACKAGES.items():
+        module = importlib.import_module(package)
+        config = workspace_config(name)
+        config.update((overrides or {}).get(name, {}))
+        class Settings(module.Config):
+            pass
+        for key, value in config.items():
+            setattr(Settings, key, value)
+        application = module.create_app(Settings)
+        application.config['APEX_COMBINED'] = True
+        application.config['APPLICATION_ROOT'] = '/life' if name == 'life' else '/'
+        application.config['SESSION_COOKIE_PATH'] = '/life' if name == 'life' else '/'
+        application.config['REMEMBER_COOKIE_PATH'] = application.config['SESSION_COOKIE_PATH']
+        from .readiness import install
+        install(application,name)
+        applications[name] = application
+    transport = LocalTransport(applications)
+    for application in applications.values():
+        application.extensions['apex_transport'] = transport
+    return CombinedApplication(applications)

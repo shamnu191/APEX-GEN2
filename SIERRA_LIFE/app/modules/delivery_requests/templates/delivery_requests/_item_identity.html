@@ -1,0 +1,6 @@
+{% macro po_number(line) -%}
+{{ line.operations_entry.order.external_po_number if line.operations_entry and line.operations_entry.order else (line.operations_entry.po_number if line.operations_entry and line.operations_entry.po_number else '—') }}
+{%- endmacro %}
+{% macro po_identity(line) -%}
+<span class="drq-po">PO: {{ po_number(line) }}</span><small class="drq-line">Line: {{ line.operations_entry.line_number if line.operations_entry else '—' }}</small>
+{%- endmacro %}

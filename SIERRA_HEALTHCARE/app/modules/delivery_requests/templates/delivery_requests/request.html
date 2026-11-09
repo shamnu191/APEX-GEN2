@@ -1,0 +1,123 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Request for Delivery · Operations · {{ app_name }}{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_request_approval.css') }}?v=0136"><link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}?v=0136">{% endblock %}
+{% block content %}
+{% include 'delivery_requests/_workspace_identity.html' %}
+{% set direct=direct_po|default(none) %}
+<section class="hero-strip phase4-hero delivery-request-hero">
+  <div><span class="phase-tag">OPERATIONS · SALES ORDERS</span><div><h2>Request for Delivery</h2><p>{{ 'Select items and quantities from PO ' ~ direct.po_number ~ '. Choose whether replacements are allowed.' if direct else 'Choose an authorized PO, then select its items and requested quantities.' }}</p></div></div>
+</section>
+
+<div class="modal-error ops-entry-page-error" id="deliveryRequestError" hidden></div>
+
+<section class="panel delivery-request-page delivery-request-po-selector-page" id="deliveryRequestPage">
+  <div class="panel-head delivery-request-page-head">
+    <div><a class="btn btn-ghost" href="{{ return_url }}" data-delivery-exit>← Back</a></div>
+    <div><p class="eyebrow">AUTHORIZED OPERATIONS · SINGLE PO REQUEST</p><h2>{{ 'Celiac Delivery Request' if direct and direct.request_type == 'CELIAC' else 'Request Delivery' }}</h2><p>{{ 'PO ' ~ direct.po_number ~ ' · ' ~ ('Celiac' if direct.request_type == 'CELIAC' else 'PO Delivery') if direct else 'Search for the purchase order you want to request.' }}</p></div>
+  </div>
+
+  <section class="detail-section delivery-request-po-section" id="deliveryRequestPoSection"{% if direct %} hidden{% endif %}>
+    <div class="detail-section-heading delivery-request-po-heading">
+      <span>01</span>
+      <div><strong>Available Purchase Orders</strong><small>One summarized row per PO · 10 rows per page · only POs with requestable quantity are listed.</small></div>
+    </div>
+
+    <div class="delivery-request-po-toolbar">
+      <div class="ops-committed-search delivery-request-po-table-search">
+        <input id="deliveryRequestPoSearch" type="search" autocomplete="off" placeholder="Search PO Number, Area, Hospital or Type" aria-label="Search available purchase orders">
+        <button class="btn btn-secondary btn-small" type="button" id="deliveryRequestPoSearchButton">Search</button>
+        <button class="btn btn-ghost btn-small" type="button" id="deliveryRequestPoClearButton">Clear</button>
+      </div>
+      <div class="delivery-request-po-result-count" id="deliveryRequestPoResultCount">Loading available POs…</div>
+    </div>
+
+    <div class="table-wrap delivery-request-available-po-wrap">
+      <table data-layout-key="delivery_requests.request.deliveryrequestporesultcount" class="erp-table commercial-table delivery-request-available-po-table">
+        <thead><tr>
+          <th data-layout-column="select" class="delivery-po-select-column">SELECT</th>
+          <th data-layout-column="po_number">PO NUMBER</th>
+          <th data-layout-column="area">AREA</th>
+          <th data-layout-column="hospital_name">HOSPITAL NAME</th>
+          <th data-layout-column="type">TYPE</th>
+          <th data-layout-column="total_qty" class="quantity-head">TOTAL QTY</th>
+          <th data-layout-column="remaining_qty" class="quantity-head">REMAINING QTY</th>
+        </tr></thead>
+        <tbody id="deliveryRequestPoTableBody"></tbody>
+      </table>
+    </div>
+    <div class="delivery-request-po-loading" id="deliveryRequestPoLoading" hidden><span class="loading-ring"></span><span>Loading available purchase orders…</span></div>
+    <div class="empty-state" id="deliveryRequestPoEmpty" hidden><strong>No available purchase orders</strong><span>Try another committed search or check your authorized Sales Orders scope.</span></div>
+    <div class="delivery-request-po-pagination" id="deliveryRequestPoPagination" hidden></div>
+
+    <div class="delivery-request-po-continue-row">
+      <span class="muted-text" id="deliveryRequestPoSelectionText">Select one PO to continue.</span>
+      <button class="btn btn-primary" type="button" id="deliveryRequestPoContinue" disabled>Continue</button>
+    </div>
+  </section>
+
+  <section class="panel drq-po-context" id="deliveryRequestCanonicalPo" aria-label="PO summary" hidden><div class="panel-head"><strong>PO Summary</strong></div><div class="table-wrap"><table class="erp-table compact-table"><thead><tr><th>PO Number</th><th>PO Type</th><th>Delivery Type</th><th>Delivery Location</th><th>Area</th><th>Schedule Date</th></tr></thead><tbody id="deliveryRequestCanonicalPoBody"></tbody></table></div></section>
+
+  <form method="post" action="{{ url_for('delivery_requests.request_from_sales_po',po_id=direct.po_id|int) if direct else url_for('delivery_requests.create_request') }}" id="deliveryRequestForm" novalidate>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="po_number" id="deliveryRequestPoNumber" value="">
+    <input type="hidden" name="request_mode" id="deliveryRequestMode" value="" autocomplete="off">
+
+    <section class="detail-section delivery-request-selected-po" id="deliveryRequestSelectedPo" hidden>
+      <div class="detail-section-heading"><span>02</span><div><strong>Selected PO</strong><small>The summary remains derived from your authorized Operations lines.</small></div><button class="btn btn-ghost btn-small" type="button" id="deliveryRequestBackToPos"{% if direct %} hidden{% endif %}>← Available POs</button></div>
+      <div class="delivery-request-selected-po-grid">
+        <div><span>PO Number</span><strong class="mono" id="selectedPoNumber">—</strong></div>
+        <div><span>Area</span><strong id="selectedPoArea">—</strong></div>
+        <div><span>Hospital</span><strong id="selectedPoHospital">—</strong></div>
+        <div><span>Type</span><strong id="selectedPoType">—</strong></div>
+        <div><span>Total Qty</span><strong id="selectedPoTotal">0</strong></div>
+        <div><span>Remaining Qty</span><strong id="selectedPoRemaining">0</strong></div>
+      </div>
+    </section>
+
+    <section class="detail-section delivery-request-lines-section" id="deliveryRequestLinesSection" hidden>
+      <div class="detail-section-heading delivery-request-mode-heading"><span>03</span><div><strong>Available Lines</strong><small>Lines with an active Delivery Request cannot be selected again until that request is processed or closed.</small></div><fieldset class="drq-replacement-choice"><legend>Replacement Allowed *</legend><div><label><input type="radio" name="replacement_allowed" value="yes" data-delivery-request-mode="REPLACEMENT_ALLOWED" required autocomplete="off"> Yes</label><label><input type="radio" name="replacement_allowed" value="no" data-delivery-request-mode="ORIGINAL_ONLY" required autocomplete="off"> No</label></div><small class="drq-inline-error" data-replacement-error role="alert" hidden>Please choose Yes or No.</small></fieldset></div>
+      <div class="delivery-request-select-tools">
+        <label class="delivery-select-all"><input type="checkbox" id="deliveryRequestSelectAll"> <span>Select all available Lines</span></label>
+        <span class="muted-text" id="deliveryRequestSelectionSummary">0 selected</span>
+      </div>
+      <div class="table-wrap delivery-request-lines-wrap delivery-request-po-lines-wrap">
+        <table data-layout-key="delivery_requests.request.deliveryrequestselectionsummary" class="erp-table commercial-table delivery-request-lines-table delivery-request-po-lines">
+          <thead><tr>
+            <th data-layout-column="select" class="delivery-select-column">SELECT</th>
+            <th data-layout-column="po_line">PO LINE</th>
+            <th data-layout-column="item_name">ITEM NAME</th>
+            <th data-layout-column="remaining_qty" class="quantity-head">REMAINING QTY</th>
+            <th data-layout-column="requested" class="quantity-head">REQUESTED</th>
+            <th data-layout-column="required_qty" class="quantity-head required-qty-head">REQUIRED QTY</th>
+          </tr></thead>
+          <tbody id="deliveryRequestLineBody"></tbody>
+        </table>
+      </div>
+      <div class="empty-state" id="deliveryRequestLinesEmpty" hidden><strong>No available Lines</strong><span>This PO no longer has requestable Sales Orders Lines in your authorized scope.</span></div>
+    </section>
+
+    <section class="detail-section" id="deliveryRequestInfoSection" hidden>
+      <div class="detail-section-heading"><span>04</span><div><strong>Request Information</strong><small>The original request is reviewed for approval before Warehouse receives it. Your remarks remain with the same DRQ.</small></div></div>
+      {% if direct and direct.request_type == 'CELIAC' %}
+      <input type="hidden" name="form_token" value="{{ form_token }}">
+      <div class="drq-editor-fields">
+        <label class="form-field"><span>Area *</span><select name="area_id" id="directCeliacArea" required><option value="">Select assigned area</option>{% for area in direct.areas %}<option value="{{ area.id }}"{% if direct.areas|length == 1 %} selected{% endif %}>{{ area.name }}</option>{% endfor %}</select></label>
+        <label class="form-field"><span>Hospital Name *</span><input name="hospital_name" id="directCeliacHospital" maxlength="300" value="{{ direct.hospital_name }}" required></label>
+        <label class="form-field"><span>Number of Meals *</span><input name="number_of_meals" id="directCeliacMeals" type="text" inputmode="numeric" pattern="[0-9]+" required></label>
+      </div>
+      {% endif %}
+      <label class="form-field delivery-request-remarks"><span>Request Remarks</span><textarea name="remarks" id="deliveryRequestRemarks" rows="4" maxlength="2000" placeholder="Request instructions (optional)"></textarea></label>
+    </section>
+
+    <div class="form-actions delivery-request-submit-actions" id="deliveryRequestSubmitActions" hidden>
+      <button class="btn btn-ghost" type="button" id="deliveryRequestBackToPosBottom"{% if direct %} hidden{% endif %}>← Available POs</button>
+      <button class="btn btn-primary" type="submit" id="submitDeliveryRequest" disabled>{{ 'Review Request' if direct else 'Submit for Approval' }}</button>
+    </div>
+  </form>
+</section>
+{% if direct %}<dialog id="deliveryRequestReview" class="group-picker-dialog"><div class="panel-head"><h3>Review Delivery Request</h3><button type="button" class="btn btn-ghost" id="deliveryReviewBack">Back to Edit</button></div><p id="deliveryReviewContext"></p><div id="deliveryReviewItems" class="table-wrap"></div><p id="deliveryReviewDetails" class="aw-preserve"></p><p>The request will go to first-stage approval before Warehouse processing.</p><button type="button" class="btn btn-primary" id="deliveryReviewConfirm">Submit for Approval</button></dialog>{% endif %}
+{% endblock %}
+{% block extra_scripts %}
+<script>window.DELIVERY_REQUEST_PO_FIRST_CONFIG={{ {'poLookupUrl':url_for('delivery_requests.lookup_operations_pos'),'lineLookupUrl':url_for('delivery_requests.lookup_operations_po_lines'),'initial':direct_po|default(none)}|tojson }};</script>
+<script src="{{ url_for('static', filename='js/delivery_requests.js') }}?v=0154" defer></script>
+{% endblock %}

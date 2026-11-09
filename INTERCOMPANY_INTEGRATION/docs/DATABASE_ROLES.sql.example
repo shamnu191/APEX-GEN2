@@ -1,0 +1,22 @@
+-- REVIEWED TEMPLATE ONLY. Run separately as your database owner/admin.
+-- Replace all names. Do not run against production as part of local setup.
+-- CREATE ROLE is done once. Enter passwords through pgAdmin's protected fields.
+-- CREATE ROLE healthcare_runtime LOGIN;
+-- CREATE ROLE life_runtime LOGIN;
+-- Review PUBLIC CONNECT and existing legitimate users before revoking it.
+-- REVOKE CONNECT ON DATABASE healthcare_database FROM PUBLIC;
+-- REVOKE CONNECT ON DATABASE life_database FROM PUBLIC;
+GRANT CONNECT ON DATABASE healthcare_database TO healthcare_runtime;
+GRANT CONNECT ON DATABASE life_database TO life_runtime;
+-- In healthcare_database ONLY:
+GRANT USAGE ON SCHEMA public TO healthcare_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO healthcare_runtime;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO healthcare_runtime;
+REVOKE INSERT, UPDATE, DELETE ON apex_database_identity, alembic_version FROM healthcare_runtime;
+-- In life_database ONLY:
+GRANT USAGE ON SCHEMA public TO life_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO life_runtime;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO life_runtime;
+REVOKE INSERT, UPDATE, DELETE ON apex_database_identity, alembic_version_life FROM life_runtime;
+-- Run DDL migrations with a separate authorized owner connection.
+-- Review grants for new tables after migrations; never grant the other database's role.

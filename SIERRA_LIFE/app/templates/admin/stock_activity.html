@@ -1,0 +1,72 @@
+{% extends 'layouts/base.html' %}
+{% from 'components/pagination.html' import render_pagination %}
+{% block title %}Stock Activity · {{ app_name }}{% endblock %}
+{% block page_heading %}Stock Activity{% endblock %}
+{% block content %}
+<section class="hero-strip phase4-hero stock-activity-module-header">
+  <div>
+    <span class="phase-tag">STOCK HISTORY</span>
+    <div><h2>Stock Activity</h2><p>Complete inventory movement and adjustment history with source traceability and audit context.</p></div>
+  </div>
+  <a data-excel-export-choice class="btn btn-secondary" href="{{ url_for('admin.export_stock_activity', q=q, activity=activity_filter) }}">Export Excel</a>
+</section>
+
+<section class="panel items-panel" id="stockActivityPanel">
+  <div class="panel-head items-panel-head">
+    <div><p class="eyebrow">Movement Log</p><h2>Latest Stock Activity</h2><p>What changed, who changed it, when it changed, and why.</p></div>
+  </div>
+
+  <form class="items-searchbar stock-activity-search apex-filterbar" method="get">
+    <div class="search-field"><span>⌕</span><input type="search" name="q" value="{{ q }}" placeholder="Search Activity, Inventory, PO, Dispatch, Shipment, Warehouse Receipt, Item, Batch or User"></div>
+    <select class="filter-select" name="activity" aria-label="Activity filter">
+      <option value="all" {% if activity_filter == 'all' %}selected{% endif %}>All Activity</option>
+      <option value="updated" {% if activity_filter == 'updated' %}selected{% endif %}>Updated</option>
+      <option value="removed" {% if activity_filter == 'removed' %}selected{% endif %}>Removed</option>
+    </select>
+    <button class="btn btn-primary" type="submit">Apply</button>
+    <a class="btn btn-ghost" href="{{ url_for('admin.stock_activity') }}">Clear</a>
+  </form>
+
+  <div class="table-wrap commercial-table-wrap stock-activity-table-wrap">
+    <table data-layout-key="admin.stock_activity.stockactivitypanel" class="erp-table stock-activity-table commercial-table">
+      <thead><tr><th data-layout-column="activity_id">Activity ID</th><th data-layout-column="inventory_po">Inventory / PO</th><th data-layout-column="item">Item</th><th data-layout-column="activity">Activity</th><th data-layout-column="quantity">Quantity</th><th data-layout-column="date_time">Date / Time</th><th data-layout-column="performed_by">Performed By</th><th data-layout-column="action">Action</th></tr></thead>
+      <tbody>
+      {% for activity in stock_activity_page.items %}
+        {% set meta = activity.activity_metadata or {} %}
+        <tr>
+          <td class="reference-cell"><span class="reference-chip table-reference mono">{{ activity.activity_ref }}</span></td>
+          <td class="reference-cell"><span class="reference-chip table-reference subtle mono">{{ activity.receipt.inventory_ref }}</span>{% if activity.purchase_order %}<span class="cell-secondary mono table-subline">{{ activity.purchase_order.po_ref }}</span>{% endif %}</td>
+          <td class="item-summary-cell"><span class="cell-primary table-clamp" title="{{ meta.get('item_name') or activity.receipt.item.item_name }}">{{ meta.get('item_name') or activity.receipt.item.item_name }}</span><span class="cell-secondary table-subline"><span class="mono">{{ meta.get('item_code') or activity.receipt.item.item_code }}</span> · Batch <span class="mono">{{ meta.get('batch') or activity.receipt.batch }}</span></span></td>
+          <td><span class="status-badge {{ 'inactive' if activity.activity_type == 'REMOVED' else 'active' }}">{{ 'Removed' if activity.activity_type == 'REMOVED' else ('Received' if activity.activity_type == 'RECEIVED' else ('Transfer Out' if activity.activity_type == 'TRANSFER_OUT' else 'Updated')) }}</span></td>
+          <td class="quantity-cell"><strong>{% if activity.old_quantity is not none %}{{ '{:,}'.format(activity.old_quantity) }} → {% endif %}{{ '{:,}'.format(activity.new_quantity) if activity.new_quantity is not none else '—' }}</strong></td>
+          <td class="date-cell timestamp-cell">{{ activity.created_at|business_datetime }}</td>
+          <td><span class="cell-secondary table-clamp" title="{{ activity.actor.username if activity.actor else 'System / former user' }}">{{ activity.actor.username if activity.actor else 'System / former user' }}</span></td>
+          <td class="action-cell"><button class="btn btn-row-action stock-activity-details-trigger" type="button" data-details-url="{{ url_for('admin.stock_activity_details', activity_id=activity.id) }}">View</button></td>
+        </tr>
+      {% else %}
+        <tr><td colspan="8"><div class="empty-state"><div class="empty-icon">↻</div><strong>No Stock Activity found</strong><span>Inventory updates and removals will appear here.</span></div></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ render_pagination(stock_activity_page, 'Activities', 'admin.stock_activity', 'page') }}
+</section>
+
+<div class="erp-modal" id="stockActivityModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="stockActivityModalTitle">
+  <div class="erp-modal-backdrop" data-stock-activity-close></div>
+  <div class="erp-modal-card stock-activity-modal" role="document">
+    <header class="erp-modal-header"><div><p class="eyebrow">Stock History</p><div class="modal-title-line"><h2 id="stockActivityModalTitle">Stock Activity Details</h2><span class="reference-chip mono" id="stockActivityRef">—</span></div></div><button class="modal-close-button" type="button" data-stock-activity-close aria-label="Close">×</button></header>
+    <div class="erp-modal-body item-modal-scroll">
+      <div class="modal-error" id="stockActivityModalError" hidden></div>
+      <div class="modal-loading" id="stockActivityModalLoading"><span class="loading-ring"></span><span>Loading Stock Activity…</span></div>
+      <div id="stockActivityModalContent" hidden>
+        <section class="detail-section"><div class="detail-section-heading"><span>01</span><div><strong>Inventory & Procurement Root</strong><small>Historical stock record with PO linkage where applicable</small></div></div><div class="system-detail-grid"><div class="system-detail"><span>Inventory ID</span><strong id="staInventoryRef">—</strong></div><div class="system-detail"><span>PO ID</span><strong class="mono" id="staPoRef">—</strong></div><div class="system-detail"><span>Dispatch ID</span><strong class="mono" id="staDispatchRef">—</strong></div><div class="system-detail"><span>Shipment ID</span><strong class="mono" id="staShipmentRef">—</strong></div><div class="system-detail"><span>Warehouse Receipt</span><strong class="mono" id="staWarehouseReceiptRef">—</strong></div><div class="system-detail"><span>Damage Report</span><strong class="mono" id="staDamageReportRef">—</strong></div><div class="system-detail"><span>Damage Qty</span><strong id="staDamageQty">0</strong></div><div class="system-detail"><span>Item Code</span><strong id="staItemCode">—</strong></div><div class="system-detail"><span>Item Name</span><strong id="staItemName">—</strong></div><div class="system-detail"><span>Batch</span><strong id="staBatch">—</strong></div></div></section>
+        <section class="detail-section"><div class="detail-section-heading"><span>02</span><div><strong>Activity</strong><small>Operational stock history</small></div></div><div class="system-detail-grid"><div class="system-detail"><span>Type</span><strong id="staType">—</strong></div><div class="system-detail"><span>Date / Time</span><strong id="staCreated">—</strong></div><div class="system-detail"><span>Previous Qty</span><strong id="staOldQty">—</strong></div><div class="system-detail"><span>New Qty</span><strong id="staNewQty">—</strong></div><div class="system-detail"><span>Performed By</span><strong id="staActor">—</strong></div></div><div class="removal-reason-display"><span>Reason</span><p id="staReason">—</p></div></section>
+        <section class="detail-section"><div class="detail-section-heading"><span>03</span><div><strong>Change Details</strong><small>Old and new values captured at the time of the action</small></div></div><div class="stock-change-list" id="staChanges"></div></section>
+        <section class="detail-section"><div class="detail-section-heading"><span>04</span><div><strong>Storage Locations</strong><small>Affected or preserved allocation details</small></div></div><div class="stock-allocation-history" id="staAllocations"></div></section>
+      </div>
+    </div>
+    <footer class="erp-modal-footer"><div></div><div class="modal-footer-actions"><button class="btn btn-ghost" type="button" data-stock-activity-close>Close</button></div></footer>
+  </div>
+</div>
+{% endblock %}
