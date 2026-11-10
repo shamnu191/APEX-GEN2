@@ -20,6 +20,8 @@
   function sync() {
     $('openingFindPrev').disabled = busy || searchPage <= 1; $('openingFindNext').disabled = busy || searchPage >= searchPages;
     $('openingInvoicePrev').disabled = busy || invoicePage <= 1; $('openingInvoiceNext').disabled = busy || invoicePage >= invoicePages;
+    window.ApexPagination.enhance($('openingFindPrev').parentElement,{page:searchPage,pages:searchPages,label:$('openingFindPage').textContent||undefined,disabled:busy,onPageChange:target=>task(async()=>{searchPage=target;await findOpenings();})});
+    window.ApexPagination.enhance($('openingInvoicePrev').parentElement,{page:invoicePage,pages:invoicePages,label:$('openingInvoicePage').textContent||undefined,disabled:busy,onPageChange:target=>task(async()=>{invoicePage=target;await loadInvoices();},true)});
     $('openingCorrect').disabled = busy || !review;
     root.querySelectorAll('button[data-reconcile], button[data-opening-review]').forEach(button => { button.disabled = busy || button.dataset.ineligible === '1'; });
     $('openingFind').querySelector('button').disabled = busy;
@@ -41,7 +43,7 @@
   }
   async function loadInvoices() {
     const data = await api(`/openings/${encodeURIComponent(review.id)}/invoices?page=${invoicePage}&per_page=50`);
-    invoicePages = data.pages || 1;
+    invoicePages = data.pages || 1; invoicePage = data.page || 1;
     $('openingInvoiceRows').innerHTML = (data.rows || []).map(row => {
       const disabled = row.status !== 'ACTIVE' || Number(row.matched_qty || 0) > 0;
       return `<tr><td>${esc(row.invoice_number)}</td><td>${esc(row.status)}</td><td>${esc(qty(row.invoice_qty))}</td><td>${esc(qty(row.matched_qty || 0))}</td><td><input data-match="${esc(row.id)}" aria-label="Quantity included in opening for invoice ${esc(row.invoice_number)}" inputmode="numeric" type="text" placeholder="Matched Qty" ${disabled ? 'disabled' : ''}></td><td><button data-reconcile="${esc(row.id)}" data-ineligible="${disabled ? '1' : '0'}" class="btn btn-row-action" type="button" ${disabled ? 'disabled' : ''}>Reconcile</button></td></tr>`;
@@ -58,7 +60,7 @@
   }
   async function findOpenings() {
     const params = new URLSearchParams({po: $('openingFindPo').value.trim(), line: $('openingFindLine').value.trim(), page: String(searchPage), per_page: '50'});
-    const data = await api('/openings?' + params); searchPages = data.pages || 1;
+    const data = await api('/openings?' + params); searchPages = data.pages || 1; searchPage = data.page || 1;
     $('openingExistingRows').replaceChildren();
     for (const row of data.rows || []) {
       const tr = document.createElement('tr');

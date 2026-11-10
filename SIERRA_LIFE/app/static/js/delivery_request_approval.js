@@ -159,6 +159,7 @@
       message($('drqCandidateStatus'),items.length?'Showing '+items.length+' of '+String(data.total??items.length)+' authorized results.':'No matching authorized records.');
       $('drqCandidatePage').textContent='Page '+searchPage+' of '+searchPages;$('drqCandidatePrevious').disabled=searchPage<=1;$('drqCandidateNext').disabled=searchPage>=searchPages||data.has_more===false;
       $('drqCandidatePagination').hidden=searchPages<=1;
+      window.ApexPagination.enhance($('drqCandidatePagination'),{page:searchPage,pages:searchPages,total:data.total,recordLabel:'authorized results',disabled:busy,onPageChange:loadCandidates});
     }catch(exc){
       if(exc.name!=='AbortError'&&serial===searchSerial){message(error,exc.message);message($('drqCandidateStatus'),'Search could not be completed.');$('drqCandidateResults').hidden=true;$('drqCandidatePagination').hidden=true;}
     }finally{if(serial===searchSerial)$('drqCandidateSearchButton').disabled=busy;}

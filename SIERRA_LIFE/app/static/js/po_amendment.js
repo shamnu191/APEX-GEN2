@@ -50,14 +50,10 @@
         $('amendResults').append(row);
       }
       if (!data.items.length) $('amendResults').textContent = 'No additional matching items.';
-      $('amendItemPages').innerHTML = `<button type="button" class="btn btn-ghost btn-small" data-page="${data.page - 1}" ${data.page <= 1 ? 'disabled' : ''}>Prev</button><span>Page ${data.page} of ${Math.max(1, data.pages)} · ${data.total} items</span><button type="button" class="btn btn-ghost btn-small" data-page="${data.page + 1}" ${data.page >= data.pages ? 'disabled' : ''}>Next</button>`;
+      page=Number(data.page||1);window.ApexPagination.mount($('amendItemPages'),{page,pages:data.pages,total:data.total,recordLabel:'items',disabled:busy,onPageChange:target=>{if(!busy){page=target;load();}}});
     } catch (exc) { if (current === sequence) error(exc.message); }
   }
 
-  $('amendItemPages').addEventListener('click', event => {
-    const button = event.target.closest('[data-page]');
-    if (button && !button.disabled && !busy) { page = Number(button.dataset.page); load(); }
-  });
   $('amendSelected').addEventListener('input', event => {
     if (event.target.dataset.qty && selected.has(event.target.dataset.qty)) selected.get(event.target.dataset.qty).ordered_qty = event.target.value;
   });

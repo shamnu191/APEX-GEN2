@@ -392,6 +392,11 @@ def lookup_private_items():
         stmt.order_by(Item.item_name.asc(), Item.item_code.asc(), Item.id.asc())
         .limit(per_page).offset((page - 1) * per_page)
     ).all()
+    if not rows and page > 1:
+        page = 1
+        rows = db.session.execute(
+            stmt.order_by(Item.item_name.asc(), Item.item_code.asc(), Item.id.asc()).limit(per_page)
+        ).all()
     total = int(rows[0].total_count or 0) if rows else 0
     pages = max(1, (total + per_page - 1) // per_page)
     return jsonify({
@@ -1040,13 +1045,16 @@ def lookup_offer_items(request_id: int):
             ):
                 return jsonify({'ok':False,'error':'The original Item has enough eligible stock or no outstanding requirement; a suggestion is not available.'}),403
         if len(q) < 2:
-            return jsonify({'ok':True,'results':[],'page':page,'has_next':False,'has_prev':page>1,'search_required':True})
+            return jsonify({'ok':True,'results':[],'page':1,'pages':1,'total':0,'per_page':10,'has_next':False,'has_prev':False,'search_required':True})
         pattern = '%' + q[:160].replace('\\','\\\\').replace('%','\\%').replace('_','\\_') + '%'
         query = select(Item.id,Item.item_code,Item.nupco_code,Item.item_name).where(
             Item.is_active.is_(True),Item.id != request_line.item_id,
             item_cost_visibility_predicate(current_user), item_cost_visibility_predicate(request_row.requested_by),
             or_(Item.item_name.ilike(pattern,escape='\\'),Item.item_code.ilike(pattern,escape='\\'),Item.nupco_code.ilike(pattern,escape='\\')))
-        rows = db.session.execute(query.order_by(Item.item_code,Item.id).offset((page-1)*10).limit(11)).all()
+        total=int(db.session.scalar(select(func.count()).select_from(query.order_by(None).subquery())) or 0)
+        pages=max(1,(total+9)//10)
+        if page>pages:page=1
+        rows = db.session.execute(query.order_by(Item.item_code,Item.id).offset((page-1)*10).limit(10)).all()
         from SIERRA_HEALTHCARE.app.modules.inventory.availability import available_by_item_statement
         visible = rows[:10]
         available = {int(stock.item_id): int(stock.available_qty or 0)
@@ -1054,7 +1062,7 @@ def lookup_offer_items(request_id: int):
         return jsonify({'ok':True,'results':[{'id':str(r.id),'item_id':str(r.id),'item_code':r.item_code,
             'nupco_code':r.nupco_code,'item_name':r.item_name,'suggestion_only':True,
             'available_qty':str(available.get(r.id,0))} for r in visible],
-            'page':page,'has_next':len(rows)>10,'has_prev':page>1})
+            'page':page,'pages':pages,'total':total,'per_page':10,'has_next':page<pages,'has_prev':page>1})
 
     if not request_row.effective_replacement_allowed:
         item = request_line.item
@@ -1082,8 +1090,8 @@ def lookup_offer_items(request_id: int):
         authorized_item_ids=select(Item.id).where(item_cost_visibility_predicate(current_user), item_cost_visibility_predicate(request_row.requested_by)),
     )
     rows = list(db.session.execute(active_item_lookup_statement(q, **kwargs)))
-    while not rows and page > 1:
-        page -= 1
+    if not rows and page > 1:
+        page = 1
         kwargs["page"] = page
         rows = list(db.session.execute(active_item_lookup_statement(q, **kwargs)))
     total = int(rows[0].total_count) if rows else 0

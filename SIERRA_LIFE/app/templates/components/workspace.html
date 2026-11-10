@@ -1,5 +1,12 @@
 {% macro pager(page, key, label) %}
-<nav class="aw-pager" aria-label="{{ label }} pagination"><small>{{ '{:,}'.format(page.total) }} {{ label }} · Page {{ page.page }} of {{ page.pages }}</small><div>{% if page.has_prev %}<a class="aw-page" href="{{ workspace_url(**{key:page.page-1}) }}" aria-label="Previous {{ label }}">‹</a>{% endif %}{% for n in page.windowed_page_numbers(3) %}<a class="aw-page {{ 'is-current' if n==page.page }}" href="{{ workspace_url(**{key:n}) }}" {% if n==page.page %}aria-current="page"{% endif %}>{{ n }}</a>{% endfor %}{% if page.has_next %}<a class="aw-page" href="{{ workspace_url(**{key:page.page+1}) }}" aria-label="Next {{ label }}">›</a>{% endif %}</div></nav>
+<nav class="aw-pager" data-apex-pagination data-page="{{ page.page }}" data-pages="{{ page.pages }}" aria-label="{{ label }} pagination">
+  <small>{{ '{:,}'.format(page.total) }} {{ label }} · Page {{ page.page }} of {{ page.pages }}</small>
+  <div data-pagination-controls>
+    {% if page.has_prev %}<a class="aw-page" data-page-boundary="first" data-target-page="1" href="{{ workspace_url(**{key:1}) }}" aria-label="First page" title="First page">{% else %}<span class="aw-page" data-page-boundary="first" data-target-page="1" aria-label="First page" aria-disabled="true" title="First page">{% endif %}<span class="pagination-edge-label">First</span><span class="pagination-edge-icon" aria-hidden="true">«</span>{% if page.has_prev %}</a>{% else %}</span>{% endif %}
+    {% for n in page.windowed_page_numbers(10) %}<a class="aw-page {{ 'is-current' if n==page.page }}" data-page-number="{{ n }}" href="{{ workspace_url(**{key:n}) }}" aria-label="Page {{ n }}" {% if n==page.page %}aria-current="page"{% endif %}>{{ n }}</a>{% endfor %}
+    {% if page.has_next %}<a class="aw-page" data-page-boundary="last" data-target-page="{{ page.pages }}" href="{{ workspace_url(**{key:page.pages}) }}" aria-label="Last page" title="Last page">{% else %}<span class="aw-page" data-page-boundary="last" data-target-page="{{ page.pages }}" aria-label="Last page" aria-disabled="true" title="Last page">{% endif %}<span class="pagination-edge-label">Last</span><span class="pagination-edge-icon" aria-hidden="true">»</span>{% if page.has_next %}</a>{% else %}</span>{% endif %}
+  </div>
+</nav>
 {% endmacro %}
 {% macro stat(label,value,icon) %}<article class="aw-stat"><div><span>{{ label }}</span><strong>{{ '{:,}'.format(value or 0) }}</strong></div><span class="aw-stat-icon" aria-hidden="true">{{ icon }}</span></article>{% endmacro %}
 {% macro fact(label,value) %}<div class="aw-fact"><small>{{ label }}</small><strong>{{ value or '—' }}</strong></div>{% endmacro %}

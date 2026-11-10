@@ -23,9 +23,14 @@
   document.getElementById('opsResetColumns')?.addEventListener('click',()=>document.querySelectorAll('#opsColumnList input').forEach(el=>el.checked=el.disabled||defaults.includes(el.value)));
   document.getElementById('opsApplyColumns')?.addEventListener('click',()=>{const keys=[...document.querySelectorAll('#opsColumnList input:checked')].map(el=>el.value);applyColumns(keys.length?keys:defaults,true);columnPanel.hidden=true;});
 
-  const exportPanel=document.getElementById('opsExportPanel');
-  document.getElementById('opsExportButton')?.addEventListener('click',(e)=>{e.stopPropagation();const next=exportPanel.hidden;closePopovers(exportPanel);exportPanel.hidden=!next;});
-  document.querySelectorAll('[data-ops-export]').forEach(button=>button.addEventListener('click',()=>{const target=new URL(window.OPS_EXPORT_URL,location.origin);if(button.dataset.opsExport==='filtered')new URLSearchParams(location.search).forEach((v,k)=>{if(!['page','columns','mode','scope'].includes(k))target.searchParams.set(k,v);});target.searchParams.set('scope',button.dataset.opsExport);exportPanel.hidden=true;location.assign(target.toString());}));
+  // Same existing export endpoint and query contract, presented by the ERP chooser.
+  document.getElementById('opsExportButton')?.addEventListener('click',event=>{
+    event.stopPropagation();closePopovers(null);
+    const filtered=new URL(window.OPS_EXPORT_URL,location.origin),full=new URL(window.OPS_EXPORT_URL,location.origin);
+    new URLSearchParams(location.search).forEach((value,key)=>{if(!['page','columns','mode','scope'].includes(key))filtered.searchParams.set(key,value);});
+    filtered.searchParams.set('scope','filtered');full.searchParams.set('scope','full');
+    window.erpExcelExport.choose({filtered:filtered.toString(),full:full.toString(),trigger:event.currentTarget});
+  });
   document.addEventListener('click',e=>{if(!e.target.closest('.ops-popover-wrap'))closePopovers(null);});
 
   // A stale UI trigger may still exist in cached navigation. Never send it to

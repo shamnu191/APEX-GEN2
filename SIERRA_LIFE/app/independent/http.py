@@ -80,5 +80,10 @@ def init_http(app):
             if destination!=WORKSPACE:return origin(destination)+('/auth/start' if destination=='life' else '/sierra-healthcare/')
         return original(endpoint,**values)
     app.url_for=application_url_for;app.jinja_env.globals['url_for']=application_url_for
-    app.context_processor(lambda:{'federation_healthcare_origin':origin('healthcare'),'federation_life_origin':origin('life'),'shared_login_id':str(getattr(getattr(g,'shared_identity',current_user),'id','')),
-        'shared_login_name':getattr(getattr(g,'shared_identity',current_user),'username','')})
+    @app.context_processor
+    def identity_context():
+        from SIERRA_LIFE.app.core.identity_presentation import login_presentation
+        # Resolve Flask-Login before reading request-bound shared identity metadata.
+        actor = current_user._get_current_object()
+        return {'federation_healthcare_origin': origin('healthcare'),
+                'federation_life_origin': origin('life'), **login_presentation(actor)}

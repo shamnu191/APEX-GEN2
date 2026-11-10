@@ -30,4 +30,4 @@
 </section>
 <script type="application/json" id="celiacConfig">{{ {'poUrl':url_for('delivery_requests.lookup_celiac_pos',request_id=delivery_request.id),'lineUrl':url_for('delivery_requests.lookup_celiac_po_lines',request_id=delivery_request.id),'selectedPo':selected_po|default(none),'selectedLines':selected_lines|default([]),'actorId':current_user.id|string,'requestId':delivery_request.id|string}|tojson }}</script>
 {% endblock %}
-{% block extra_scripts %}<script src="{{ url_for('static', filename='js/celiac_delivery.js') }}?v=0154" defer></script>{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static', filename='js/celiac_delivery.js') }}?v=0156" defer></script>{% endblock %}

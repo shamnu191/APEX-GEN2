@@ -5,7 +5,7 @@ from sqlalchemy import select
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.federation import WORKSPACE
 HEALTHCARE='healthcare';LIFE='life';WORKSPACES=(HEALTHCARE,LIFE)
-WORKSPACE_NAMES={HEALTHCARE:'SIERRA HEALTHCARE',LIFE:'SIERRA LIFE'}
+WORKSPACE_NAMES={HEALTHCARE:'Sierra Healthcare',LIFE:'Sierra Life'}
 FACTORY_PERMISSION_KEYS=frozenset(('factory_order_requests','factory_confirmed_orders'))
 SHARED_PERMISSION_KEYS=frozenset(('tasks_team','__authenticated_self_service__'))
 SHARED_ADMIN_ENDPOINTS=frozenset()

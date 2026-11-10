@@ -450,6 +450,7 @@ def _invoice_page(line_id, *, stage_row_id=None):
     stmt=stmt.join(Invoice, Invoice.id==InvoiceLine.invoice_id).outerjoin(OpeningInvoiceMatch, OpeningInvoiceMatch.invoice_line_id==InvoiceLine.id)
     stmt=stmt.where(InvoiceLine.operations_order_line_id==line_id)
     count=int(db.session.execute(select(func.count(InvoiceLine.id)).where(InvoiceLine.operations_order_line_id==line_id)).scalar_one()) if line_id else 0
+    if page>max(1,(count+size-1)//size):page=1
     entries=list(db.session.execute(stmt.order_by(InvoiceLine.id).offset((page-1)*size).limit(size)).mappings())
     choices={}
     if stage_row_id and entries:
@@ -544,6 +545,7 @@ def openings_search():
     if number: stmt=stmt.where(OperationsOrderLine.line_number==number)
     page,size=_page()
     total=int(db.session.execute(select(func.count()).select_from(stmt.subquery())).scalar_one())
+    if page>max(1,(total+size-1)//size):page=1
     found=db.session.execute(stmt.order_by(HistoricalOpening.id).offset((page-1)*size).limit(size)).all()
     states=opening_states([o.operations_line_id for o,_,_ in found])
     from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids

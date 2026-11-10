@@ -29,21 +29,16 @@ class Page:
 
     @property
     def page_numbers(self) -> list[int]:
-        """Centered numeric window: up to five previous + current + five next.
+        """Canonical desktop maximum; presentation may show fewer on narrow views."""
+        return self.windowed_page_numbers(10)
 
-        The normal target is eleven numeric buttons.  Near the beginning/end
-        the window shifts to stay inside valid page numbers while preserving
-        eleven buttons whenever enough pages exist.
-        """
-        return self.windowed_page_numbers(11)
-
-    def windowed_page_numbers(self, window: int = 5) -> list[int]:
-        """Sliding numeric window, optionally compact on a shared-table view."""
-        window = max(1, int(window))
+    def windowed_page_numbers(self, window: int = 10) -> list[int]:
+        """A contiguous, bounded window containing the selected server page."""
+        window = min(10, max(1, int(window)))
         if self.pages <= window:
             return list(range(1, self.pages + 1))
         current = min(max(1, int(self.page)), self.pages)
-        start = current - (window - 1) // 2
+        start = current - window // 2
         end = start + window - 1
         if start < 1:
             end += 1 - start

@@ -78,13 +78,7 @@
   }, {passive: false}));
   function qtyInput(value = '') { const i = node('input'); i.type = 'text'; i.inputMode = 'numeric'; i.pattern = '[0-9]*'; i.maxLength = 19; i.autocomplete = 'off'; i.value = value; i.dataset.whhQty = '1'; i.setAttribute('aria-label','Quantity'); return i; }
   function pager(id, data, load) {
-    const box = $(id); box.replaceChildren();
-    const add = (label, page, disabled, active = false) => { const b = node('button', label); b.type = 'button'; b.disabled = disabled;
-      if (active) b.setAttribute('aria-current','page'); b.onclick = () => load(page); box.append(b); };
-    add('‹', data.page - 1, !data.has_prev);
-    (data.page_numbers || [data.page]).forEach(p => add(String(p), p, p === data.page, p === data.page));
-    add('›', data.page + 1, !data.has_next);
-    box.append(node('span', `${data.total} records`));
+    window.ApexPagination.mount($(id),{page:data.page,pages:data.pages,total:data.total,onPageChange:load});
   }
   function placeholders() {
     $('whhBatches').replaceChildren(node('p','Select an Item.')); $('whhLocations').replaceChildren(node('p','Select a Batch.'));

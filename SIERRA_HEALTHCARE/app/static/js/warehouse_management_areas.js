@@ -23,6 +23,7 @@
   function renderRows(data){const head=byId('warehouseAreaHead'),body=byId('warehouseAreaBody');head.replaceChildren();body.replaceChildren();const tr=document.createElement('tr');fields[kind].forEach(([key,label])=>{const th=cell(label,'th');th.dataset.field=key;tr.append(th);});head.append(tr);
     data.rows.forEach(row=>{const tr=document.createElement('tr');fields[kind].forEach(([key])=>{const td=cell(numeric.has(key)?number(row[key]):key==='status'?String(row[key]||'').replace(/_/g,' '):row[key]);td.dataset.field=key;if(numeric.has(key))td.dataset.numeric='1';tr.append(td);});body.append(tr);});
     page=data.page;pages=data.pages;byId('warehouseAreaPage').textContent=`${page} / ${pages}`;byId('warehouseAreaPrev').disabled=page<=1;byId('warehouseAreaNext').disabled=page>=pages;
+    window.ApexPagination.enhance(byId('warehouseAreaPrev').parentElement,{page,pages,label:false,legacy:[byId('warehouseAreaPrev'),byId('warehouseAreaNext'),byId('warehouseAreaPage')],onPageChange:target=>{page=target;load();}});
     byId('warehouseAreaTotals').textContent=kind==='aisle'
       ? `${number(data.quantity)} physical pcs · ${number(data.total)} stock positions`
       : `${number(data.quantity)} ${kind==='holding'?'held (already in On Hand)':'recorded damage'} · ${number(data.items)} items · ${number(data.total)} records`;

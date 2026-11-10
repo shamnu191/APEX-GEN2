@@ -1,6 +1,6 @@
 {% extends 'layouts/base.html' %}
 {% block title %}{{ status.po_ref }} · Order Request · {{ app_name }}{% endblock %}
-{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}?v=0136"><link rel="stylesheet" href="{{ url_for('static',filename='css/local_factory_status.css') }}?v=0122"><script src="{{ url_for('static',filename='js/local_factory_status.js') }}?v=0122" defer></script>{% endblock %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}?v=0136"><link rel="stylesheet" href="{{ url_for('static',filename='css/local_factory_status.css') }}?v=0122"><script src="{{ url_for('static',filename='js/local_factory_status.js') }}?v=0156" defer></script>{% endblock %}
 {% block content %}
 <div class="internal-detail-page" id="myOrdersPanel" data-detail-id="{{ status.po_id }}" data-status-url-template="{{ url_for('procurement.order_status',po_id=0) }}">
 <header class="aw-request-head"><div><h1>{{ status.po_ref }}</h1><p>{{ status.supplier_name or status.manufacturer }} · Requested {{ status.request_date }}</p></div><span class="status-badge">{{ status.status }}</span></header>

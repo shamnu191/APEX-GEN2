@@ -55,9 +55,11 @@ def list_comments(*, shipment_id, viewer, can_edit, page=1, page_size=20):
     count = db.session.execute(select(func.count(ShipmentComment.id)).where(
         ShipmentComment.shipment_id == int(shipment_id), ShipmentComment.is_deleted.is_(False)
     )).scalar_one()
+    pages=max(1,(int(count)+page_size-1)//page_size)
+    if page>pages:page=1
     rows = db.session.execute(stmt.offset((page-1)*page_size).limit(page_size)).scalars().all()
     return {"comments": [_serialize(r, viewer=viewer, can_edit=can_edit) for r in rows],
-            "count": int(count), "page": page, "has_more": count > page*page_size}
+            "count": int(count), "page": page, "pages": pages, "per_page": page_size, "has_more": count > page*page_size}
 
 def add_comment(*, shipment_id, viewer, value):
     shipment = _shipment(shipment_id, locked=True)

@@ -121,14 +121,15 @@ def _permissions(user) -> dict[str, bool]:
 
 
 def dashboard_identity(user, perms: dict[str, bool]) -> DashboardIdentity:
+    from SIERRA_LIFE.app.core.identity_presentation import display_name as readable_name
     profile = sales_profile_for_user(user)
     if getattr(user, "is_admin", False):
-        display_name = str(getattr(user, "username", "Administrator"))
+        display_name = readable_name(user)
         role = "Administrator"
         access_type = "Full ERP access"
         intro = "Operational overview across procurement, warehouse, inventory and team activity."
     elif profile is not None:
-        display_name = str(profile.display_name or user.username)
+        display_name = readable_name(user, preferred=profile.display_name)
         role = profile.role_label
         access_type = "Sales workspace"
         intro = (
@@ -137,7 +138,7 @@ def dashboard_identity(user, perms: dict[str, bool]) -> DashboardIdentity:
             else "Your pending orders, delivery requests and scheduled work."
         )
     else:
-        display_name = str(user.username)
+        display_name = readable_name(user)
         if any(perms.get(key) for key in ("warehouse_receipt", "pending_allocation", "warehouse_delivery_requests", "transfer_out", "warehouse_3d")):
             role = "Warehouse"
             access_type = "Warehouse operations"

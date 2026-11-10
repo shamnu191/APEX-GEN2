@@ -852,6 +852,7 @@
           if (stockPage) stockPage.textContent = `Page ${data.page} of ${data.pages}`;
           if (stockPrev) stockPrev.disabled = data.page <= 1;
           if (stockNext) stockNext.disabled = data.page >= data.pages;
+          window.ApexPagination.enhance(stockPagination,{page:data.page,pages:data.pages,label:false,onPageChange:target=>renderStock(target,{previewQuery:activePreviewQuery})});
         }
         setStatusPill(data.status === 'STOCK_EXISTS' ? 'Stock Present' : 'Empty', data.status === 'STOCK_EXISTS' ? 'stock' : 'empty');
       } catch (error) {

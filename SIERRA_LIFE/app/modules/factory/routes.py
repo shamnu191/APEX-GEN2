@@ -305,7 +305,7 @@ def response_history(po_id):
             "old_remarks": row.previous_remarks or "", "new_remarks": row.current_remarks or ""})
     return jsonify(ok=True, events=[{"id": str(row.id), "timestamp": row.created_at.isoformat(),
         "response_mode": row.response_mode, "remarks": row.remarks or "", "lines": by_event.get(row.id, [])}
-        for row in page.items], page=page.page, has_next=page.has_next, has_prev=page.has_prev)
+        for row in page.items], page=page.page, pages=page.pages, total=page.total, has_next=page.has_next, has_prev=page.has_prev)
 
 
 @bp.get("/order-requests/<int:po_id>/decisions")
@@ -321,7 +321,7 @@ def decision_history(po_id):
     page = paginate(statement, request.args.get("page", 1), per_page=10)
     return jsonify(ok=True, actions=[{"id": str(row.id), "action": row.action, "document_version": int(row.document_version),
         "timestamp": row.created_at.isoformat(), "remarks": row.remarks or "", "previous_status": row.previous_status,
-        "review_status": row.current_status} for row in page.items], page=page.page, has_next=page.has_next, has_prev=page.has_prev)
+        "review_status": row.current_status} for row in page.items], page=page.page, pages=page.pages, total=page.total, has_next=page.has_next, has_prev=page.has_prev)
 
 
 @bp.get("/order-requests/export.xlsx")

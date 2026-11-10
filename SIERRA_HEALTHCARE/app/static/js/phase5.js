@@ -115,17 +115,7 @@
           pager.replaceChildren();
           const pages=Number(data.pages||1),currentPage=Number(data.page||1);
           if(pages>1){
-            const addPage=(text,pageNumber,disabled,active=false)=>{
-              const button=document.createElement('button');button.type='button';
-              button.className='wrp-page-button'+(active?' is-active':'');
-              button.textContent=text;button.disabled=disabled;
-              if(active)button.setAttribute('aria-current','page');
-              button.onclick=()=>loadLocations(pageNumber,q);
-              pager.append(button);
-            };
-            addPage('‹',currentPage-1,currentPage<=1);
-            (data.page_numbers||[currentPage]).forEach(n=>addPage(String(n),n,false,n===currentPage));
-            addPage('›',currentPage+1,currentPage>=pages);
+            window.ApexPagination.mount(pager,{page:currentPage,pages,label:false,onPageChange:target=>loadLocations(target,q)});
             pager.hidden=false;
           }else pager.hidden=true;
         }catch(e){

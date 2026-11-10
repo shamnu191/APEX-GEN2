@@ -77,6 +77,6 @@
 {% if can_reconcile %}{% include 'historical_openings/_business_opening_review.html' %}{% endif %}
 {% endblock %}
 {% block extra_scripts %}
-<script src="{{ url_for('static', filename='js/sales_po_smart_import.js') }}?v=0129-loading" defer></script>
-{% if can_reconcile %}<script src="{{ url_for('static', filename='js/historical_opening_review.js') }}?v=0114" defer></script>{% endif %}
+<script src="{{ url_for('static', filename='js/sales_po_smart_import.js') }}?v=0156" defer></script>
+{% if can_reconcile %}<script src="{{ url_for('static', filename='js/historical_opening_review.js') }}?v=0156" defer></script>{% endif %}
 {% endblock %}

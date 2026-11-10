@@ -314,7 +314,10 @@ def sales_assignment_options():
         supervisor_id = _optional_user_id(request.args.get("supervisor_user_id"), "Supervisor")
         stmt = assignment_candidates_statement(current_user, field=field,
             search=request.args.get("q", ""), supervisor_id=supervisor_id)
-        fetched = list(db.session.execute(stmt.offset((page - 1) * 10).limit(11)).scalars())
+        total=int(db.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
+        pages=max(1,(total+9)//10)
+        if page>pages:page=1
+        fetched = list(db.session.execute(stmt.offset((page - 1) * 10).limit(10)).scalars())
         rows = fetched[:10]
         parents = _active_profiles_by_ids({assignment_supervisor_id(p) for p in rows})
         results = []
@@ -327,7 +330,7 @@ def sales_assignment_options():
                 "assignment_supervisor_user_id": str(sid) if sid is not None else None,
                 "assignment_supervisor_name": parent.display_name if parent is not None else "",
             })
-        response = jsonify({"ok": True, "results": results, "page": page, "has_more": len(fetched) > 10})
+        response = jsonify({"ok": True, "results": results, "page": page, "pages": pages, "total": total, "per_page": 10, "has_more": page < pages})
         response.headers["Cache-Control"] = "no-store"
         return response
     except (ValueError, TypeError) as exc:

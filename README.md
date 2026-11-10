@@ -1,35 +1,28 @@
-# APEX GEN2 0155 — complete DigitalOcean application
+# APEX GEN2 0156 — Complete DigitalOcean Application
 
-Start with **DIGITALOCEAN_DEPLOY.md** for cloud setup, source-history selection,
-read-only production audit and the guarded two-database pre-deploy job.
+This is a **complete, production-oriented source package**, not a patch.
+It contains both Sierra Healthcare and Sierra Life, their independent business
+code and PostgreSQL histories, all necessary frontend assets, the combined
+Flask/Gunicorn runtime, and the guarded DigitalOcean PRE_DEPLOY migration job.
 
-This package contains the full supplied 0155 application, both independently
-scoped workspace packages, all required assets and all original migration files.
-The exact historical GitHub cloud migration chain is included separately.
+**First read `DIGITALOCEAN_UPDATE_0156.md`** for the update from the already-working
+0155 deployment; `DIGITALOCEAN_DEPLOY.md` documents the underlying setup.
 
-- One root application and Gunicorn process; existing login/workspace switcher.
-- Healthcare: `DATABASE_URL`; independent Life: `SIERRA_LIFE_DATABASE_URL`.
-- Existing Aurora shell, no sidebar, 0155 requester Review & Decide and Warehouse
-  approval-policy behavior preserved.
-- Forward migrations run only in an explicitly enabled pre-deploy job.
-- Production startup verifies both schemas without changing them.
-- Optional existing DigitalOcean Spaces image storage is retained with separate
-  Healthcare and Life object paths.
+0156 retains the 0155 approval and Factory functionality and adds readable
+identity labels, the standardized compact Filtered/Full Excel export chooser,
+and improved existing pagination in both workspaces. It does **not** create new
+database migrations. The migration manifests and the local/cloud histories
+are unchanged from the working 0155 DigitalOcean distribution.
 
-No production deployment, GitHub push/merge or production database mutation was
-performed. Live database compatibility requires a current read-only audit and
-rehearsal against independently restored copies of the actual databases.
+The existing App Platform web service, PRE_DEPLOY job, environment secrets,
+two PostgreSQL databases, verified Factory transition and DigitalOcean Spaces
+configuration (if configured) should be reused — do not recreate or reset them.
 
-## Local use
+The ZIP deliberately excludes synthetic tests, verification reports, release
+inventory artifacts, downloaded dependencies, caches, database contents, and
+real secrets. `START_HERE_0156.md` describes local use and the functional scope;
+its references to development test artifacts refer to the uploaded development
+archive, not this production-clean copy.
 
-Use the root `SETUP_APEX.bat`, `RUN_APEX.bat --check`, and `RUN_APEX.bat`.
-Keep the existing root `.env`; `.env.example` is a placeholder reference only.
-For the uploaded local Healthcare history keep `APEX_ENV=development` and
-`HEALTHCARE_MIGRATION_PROFILE=local`. A cloud database restored locally must use
-`HEALTHCARE_MIGRATION_PROFILE=cloud`, even though it is running on a local PC.
-
-`START_HERE_0153.md` retains the detailed reviewed schema and Factory transition
-procedures. `START_HERE_0154.md` and `START_HERE_0155.md` describe the supplied
-feature workflows. The DigitalOcean guide supersedes their older cloud setup
-sections. Tests, verification reports, secrets and database backups are excluded
-from this clean distribution.
+This package was generated and checked offline. It has **not** been pushed to
+GitHub, deployed to DigitalOcean, or tested against the live PostgreSQL pair.

@@ -133,16 +133,9 @@
     nav.append(node('span', 'muted-text', `Page ${page} of ${pages} · ${pagination.total ?? rows.length} Dispatches`));
     const controls = node('div', 'local-factory-pagination-actions');
     const url = localUrl(payload.local_dispatch_status_url);
-    [['Previous', page - 1, !pagination.has_prev], ['Next', page + 1, !pagination.has_next]].forEach(([label, next, disabled]) => {
-      const button = node('button', 'btn btn-ghost', label); button.type = 'button';
-      button.dataset.localDispatchPage = String(next); button.disabled = disabled || !url;
-      controls.append(button);
-    });
     nav.append(controls); section.append(nav); target.append(section);
-    target.onclick = async (event) => {
-      const button = event.target.closest('button[data-local-dispatch-page]');
-      if (!button || !target.contains(button) || button.disabled || !url) return;
-      const next = Number(button.dataset.localDispatchPage);
+    async function changePage(next) {
+      if(!url)return;
       if (!Number.isInteger(next) || next < 1 || next > pages) return;
       const requestUrl = new URL(url.href); requestUrl.searchParams.set('dispatch_page', String(next));
       const controller = new AbortController(); state.controller?.abort(); state.controller = controller;
@@ -157,11 +150,10 @@
       } catch (error) {
         if (error.name === 'AbortError' || states.get(target) !== state) return;
         issue.textContent = error.message; issue.hidden = false;
-        controls.querySelectorAll('button').forEach(control => {
-          control.disabled = Number(control.dataset.localDispatchPage) < 1 || Number(control.dataset.localDispatchPage) > pages;
-        });
+        window.ApexPagination.mount(controls,{page,pages,label:false,disabled:!url,onPageChange:changePage});
       } finally { section.removeAttribute('aria-busy'); }
-    };
+    }
+    window.ApexPagination.mount(controls,{page,pages,label:false,disabled:!url,onPageChange:changePage});
   };
   window.apexLocalFactoryStatus = {render, clear, formatQuantity: qty};
 })();

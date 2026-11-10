@@ -424,8 +424,8 @@ def lookup_replacement_original_lines():
     rows = list(db.session.execute(replacement_original_po_lines_statement(
         q, supplier=supplier, supplier_id=supplier_id, item_type=item_type, item_type_id=item_type_id, exclude_item_ids=excluded_item_ids, page=page, limit=per_page
     )))
-    while not rows and page > 1:
-        page -= 1
+    if not rows and page > 1:
+        page = 1
         rows = list(db.session.execute(replacement_original_po_lines_statement(
             q, supplier=supplier, supplier_id=supplier_id, item_type=item_type, item_type_id=item_type_id, exclude_item_ids=excluded_item_ids, page=page, limit=per_page
         )))
@@ -534,8 +534,8 @@ def lookup_items():
         q, today=business_today(), supplier=supplier, supplier_id=supplier_id, item_type=item_type, item_type_id=item_type_id,
         exclude_item_ids=excluded_item_ids, page=page, limit=10, allow_expired=allow_expired
     )))
-    while not rows and page > 1:
-        page -= 1
+    if not rows and page > 1:
+        page = 1
         rows = list(db.session.execute(active_item_lookup_statement(
             q, today=business_today(), supplier=supplier, supplier_id=supplier_id, item_type=item_type, item_type_id=item_type_id,
             exclude_item_ids=excluded_item_ids, page=page, limit=10, allow_expired=allow_expired

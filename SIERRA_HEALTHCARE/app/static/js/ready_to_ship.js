@@ -58,13 +58,9 @@
           const empty = document.createElement('p'); empty.className = 'stock-empty-note';
           empty.textContent = 'No authorized Suppliers with active Ready Items match this search.'; results.append(empty);
         }
-        const more = data.has_next || data.has_more || data.pagination?.more;
-        if (page > 1 || more) {
-          const navigation = document.createElement('div'); navigation.className = 'form-actions';
-          for (const [label, next, disabled] of [['Previous', page - 1, page <= 1], ['Next', page + 1, !more]]) {
-            const button = document.createElement('button'); button.type = 'button'; button.className = 'btn btn-ghost';
-            button.textContent = label; button.disabled = disabled; button.addEventListener('click', () => loadSuppliers(next)); navigation.append(button);
-          }
+        if (Number(data.pages||1)>1) {
+          const navigation=document.createElement('div');
+          window.ApexPagination.mount(navigation,{page:data.page,pages:data.pages,total:data.total,recordLabel:'Suppliers',onPageChange:loadSuppliers});
           results.append(navigation);
         }
       } catch (failure) {

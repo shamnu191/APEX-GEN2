@@ -203,12 +203,12 @@
   }
   function fallbackPager(data, label) {
     const current = number(data.page) || 1, pages = number(data.pages) || 1;
-    let start = Math.max(1, current - 2); start = Math.max(1, Math.min(start, pages - 4));
-    const link = (n, text, cls) => `<a href="?page=${n}" data-page="${n}" class="${cls}">${text}</a>`;
-    return `<div class="pagination-row"><span>Page ${current} of ${pages} · ${count(data.total)} ${esc(label)}</span><nav class="pagination-actions" aria-label="Pagination">` +
-      (current > 1 ? link(current - 1, 'Previous', 'btn btn-ghost pagination-nav') : '<span class="btn btn-ghost pagination-nav pagination-disabled" aria-disabled="true">Previous</span>') +
-      `<span class="pagination-numbers">${Array.from({length: Math.min(5, pages)}, (_, i) => start + i).map(n => link(n, n, `pagination-page${n === current ? ' is-active' : ''}`)).join('')}</span>` +
-      (current < pages ? link(current + 1, 'Next', 'btn btn-ghost pagination-nav') : '<span class="btn btn-ghost pagination-nav pagination-disabled" aria-disabled="true">Next</span>') + '</nav></div>';
+    const link = n => `<a href="?page=${n}" data-page="${n}" data-page-number="${n}" class="pagination-page${n===current?' is-active':''}" aria-label="Page ${n}"${n===current?' aria-current="page"':''}>${n}</a>`;
+    const edge = (text,target,disabled,kind) => {
+      const body=`<span class="pagination-edge-label">${text}</span><span class="pagination-edge-icon" aria-hidden="true">${kind==='first'?'«':'»'}</span>`;
+      return disabled?`<span class="btn btn-ghost pagination-nav" data-page-boundary="${kind}" aria-label="${text} page" aria-disabled="true">${body}</span>`:`<a href="?page=${target}" data-page="${target}" class="btn btn-ghost pagination-nav" data-page-boundary="${kind}" aria-label="${text} page" title="${text} page">${body}</a>`;
+    };
+    return `<div class="pagination-row" data-apex-pagination data-page="${current}" data-pages="${pages}"><span>Page ${current} of ${pages} · ${count(data.total)} ${esc(label)}</span><nav class="pagination-actions" data-pagination-controls aria-label="Pagination">${edge('First',1,current<=1,'first')}${window.ApexPagination.numbers(current,pages).map(link).join('')}${edge('Last',pages,current>=pages,'last')}</nav></div>`;
   }
   async function loadPreview() {
     if (!batch) return;

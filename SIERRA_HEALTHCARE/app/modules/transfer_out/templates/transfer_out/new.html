@@ -289,5 +289,5 @@
 {% endblock %}
 {% block extra_scripts %}
   {{ super() }}
-  {% if not booking_delivery_mode|default(false) %}<script src="{{ url_for('static', filename='js/transfer_replacement_pairs.js') }}?v=20260929-transfer-search-v3" defer></script>{% endif %}
+  {% if not booking_delivery_mode|default(false) %}<script src="{{ url_for('static', filename='js/transfer_replacement_pairs.js') }}?v=0156" defer></script>{% endif %}
 {% endblock %}

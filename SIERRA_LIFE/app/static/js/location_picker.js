@@ -20,16 +20,9 @@
     const page = Number(data.page || 1), total = Number(data.pages || 1);
     if (total <= 1) return;
     const bar = document.createElement('div'); bar.className = 'location-lookup-pager';
-    bar.style.cssText = 'display:flex;gap:6px;align-items:center;padding:5px;';
-    bar.setAttribute('aria-label', 'Location result pages');
-    const button = (text, target, disabled) => {
-      const b = document.createElement('button'); b.type = 'button';
-      b.className = 'btn btn-ghost'; b.textContent = text; b.disabled = disabled;
-      b.addEventListener('mousedown', e => e.preventDefault());
-      b.addEventListener('click', () => onPage(target)); return b;
-    };
-    const status = document.createElement('span'); status.textContent = `${page} / ${total} · ${data.total} Locations`;
-    bar.append(button('Previous', page - 1, page <= 1), status, button('Next', page + 1, page >= total)); box.append(bar);
+    bar.style.padding = '5px';
+    window.ApexPagination.mount(bar,{page,pages:total,total:data.total,recordLabel:'Locations',onPageChange:onPage});
+    bar.addEventListener('mousedown',event=>event.preventDefault());box.append(bar);
   }
   function render(box, data, select, onPage) {
     box.replaceChildren();

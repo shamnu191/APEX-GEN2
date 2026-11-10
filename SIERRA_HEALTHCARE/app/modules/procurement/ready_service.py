@@ -576,10 +576,13 @@ def supplier_lookup(actor, q='', page=1):
     if q: stmt = stmt.where(source.c.supplier_name.ilike('%' + str(q).strip()[:160] + '%'))
     try: number = max(1, int(page))
     except (TypeError, ValueError): number = 1
+    total=int(db.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
+    pages=max(1,(total+19)//20)
+    if number>pages:number=1
     values = list(db.session.execute(stmt.order_by(source.c.supplier_name, source.c.supplier_id)
-        .offset((number - 1) * 20).limit(21)).mappings())
+        .offset((number - 1) * 20).limit(20)).mappings())
     return {'items': [{'id': str(row['supplier_id']), 'text': row['supplier_name']} for row in values[:20]],
-        'page': number, 'has_more': len(values) > 20}
+        'page': number, 'pages': pages, 'total': total, 'per_page': 20, 'has_more': number < pages}
 
 
 def supplier_dispatch_payload(actor, supplier_id, po_line_ids=None, page=1, q='', ready_line_ids=None):

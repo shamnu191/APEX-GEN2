@@ -1291,7 +1291,11 @@ def confirm_supplier_quantities_action(po_id: int):
 def supplier_confirmation_history(po_id: int):
     from .confirmation_service import confirmation_history
     if db.session.get(PurchaseOrder,po_id) is None:abort(404)
+    from .confirmation_models import SupplierConfirmationEvent
+    total=int(db.session.scalar(select(func.count()).select_from(SupplierConfirmationEvent).where(SupplierConfirmationEvent.purchase_order_id==po_id)) or 0)
+    pages=max(1,(total+9)//10)
     page=max(1,request.args.get("page",1,type=int) or 1)
+    if page>pages:page=1
     rows=confirmation_history(po_id,page=page,per_page=10)
     data=[]
     for row in rows[:10]:
@@ -1303,7 +1307,7 @@ def supplier_confirmation_history(po_id: int):
                 "ordered_qty":str(line.ordered_qty),"waiting_qty":str(line.waiting_qty),"shortfall_qty":str(line.shortfall_qty),
                 "previous_eta":line.previous_eta.isoformat() if line.previous_eta else None,
                 "current_eta":line.current_eta.isoformat() if line.current_eta else None} for line in row.lines]})
-    response=jsonify(ok=True,events=data,page=page,has_next=len(rows)>10,has_prev=page>1)
+    response=jsonify(ok=True,events=data,page=page,pages=pages,total=total,has_next=page<pages,has_prev=page>1)
     response.headers["Cache-Control"]="no-store"
     return response
 

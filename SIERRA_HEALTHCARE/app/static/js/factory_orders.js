@@ -96,6 +96,7 @@
           if(row.remarks)entry.append(paragraph(row.remarks));content.append(entry);
         }
         page=data.page||target;loaded=true;section.querySelector('[data-history-page]').textContent=`Page ${page}`;prev.disabled=!data.has_prev;next.disabled=!data.has_next;
+        window.ApexPagination.enhance(section.querySelector('.factory-history-pagination'),{page,pages:data.pages,total:data.total,recordLabel:'history entries',onPageChange:load});
       }catch(error){content.replaceChildren(paragraph(error.message));}finally{loading=false;}
     }
     section.addEventListener('toggle',()=>{if(section.open&&!loaded)load(page);});prev.addEventListener('click',()=>load(page-1));next.addEventListener('click',()=>load(page+1));

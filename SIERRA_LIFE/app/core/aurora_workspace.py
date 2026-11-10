@@ -6,7 +6,7 @@ from SIERRA_LIFE.app.core.pagination import Page, paginate
 
 
 def workspace_url(**changes):
-    args = request.args.to_dict()
+    args = request.args.to_dict(flat=False)
     if "po_page" in changes:
         args.pop("po_id",None); args.pop("item_page",None)
     if "invoice_page" in changes:

@@ -36,8 +36,8 @@
       </div>
     </div>
     <a class="profile-chip profile-chip-link" href="{{ workspace_url_for('auth.my_profile') }}" aria-label="Open My Profile">
-      <div class="avatar">{{ shared_login_name[:1]|upper }}</div>
-      <div class="profile-copy"><strong>{{ shared_login_name }}</strong><span>{{ 'Administrator' if current_user.is_admin else 'My Profile' }}</span></div><span class="profile-chip-chevron" aria-hidden="true">⌄</span>
+      <div class="avatar">{{ shared_login_display_name[:1]|upper }}</div>
+      <div class="profile-copy"><strong>{{ shared_login_display_name }}</strong><span>{{ 'Administrator' if current_user.is_admin else 'My Profile' }}</span></div><span class="profile-chip-chevron" aria-hidden="true">⌄</span>
     </a>
   </div>
   <button class="aurora-launcher-trigger" id="auroraLauncherTrigger" type="button" aria-label="Open main modules" aria-haspopup="dialog" aria-expanded="false" aria-controls="auroraLauncherDialog" title="Modules · Ctrl / ⌘ K"><span aria-hidden="true"></span></button>

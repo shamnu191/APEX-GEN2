@@ -246,10 +246,7 @@
     if(!productPagination)return;
     productPagination.replaceChildren();
     const p=productPageData||{};const current=Number(p.page||1),pages=Math.max(1,Number(p.pages||1));
-    const makeButton=(label,page,{disabled=false,active=false}={})=>{const b=document.createElement('button');b.type='button';b.className=`pagination-page${active?' is-active':''}`;b.textContent=label;b.disabled=disabled;if(!disabled&&!active)b.addEventListener('click',()=>loadProducts(page));return b;};
-    {const b=makeButton('Previous',current-1,{disabled:!p.has_prev});b.classList.add('pagination-nav');productPagination.append(b);}
-    for(const page of p.page_numbers||[1])productPagination.append(makeButton(String(page),Number(page),{active:Number(page)===current}));
-    {const b=makeButton('Next',current+1,{disabled:!p.has_next});b.classList.add('pagination-nav');productPagination.append(b);}
+    window.ApexPagination.mount(productPagination,{page:current,pages,total:p.total,recordLabel:'Supplier Items',label:false,onPageChange:loadProducts});
     if(productPageStatus){const total=Number(p.total||0);const start=total?((current-1)*10)+1:0;const end=Math.min(current*10,total);productPageStatus.textContent=total?`Showing ${start.toLocaleString()}–${end.toLocaleString()} of ${total.toLocaleString()} Supplier Items · 10 per page`:'No matching Supplier Items.';}
   }
   async function loadProducts(page=1){
@@ -933,7 +930,8 @@
       if(!data.comments?.length){const blank=document.createElement('div');blank.className='stock-empty-note';blank.textContent='No comments for this Shipment.';list.append(blank)}
       document.getElementById('shipmentCommentsCount').textContent=`${data.count} comment${data.count===1?'':'s'}`;
       pager.hidden=!(page>1||data.has_more);prev.disabled=page<=1;next.disabled=!data.has_more;
-      document.getElementById('shipmentCommentsPage').textContent=`Page ${page}`;
+      page=Number(data.page||1);document.getElementById('shipmentCommentsPage').textContent=`Page ${page}`;
+      window.ApexPagination.enhance(pager,{page,pages:data.pages,total:data.count,recordLabel:'comments',onPageChange:target=>{if(!loading){page=target;refresh();}}});
     }catch(e){showError(e.message||'Unable to load comments.')}
     finally{loading=false;loader.hidden=true}
   }

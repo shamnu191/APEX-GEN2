@@ -217,7 +217,7 @@
       }
       if(!results.children.length)results.innerHTML='<div class="transfer-selector-empty compact"><strong>No eligible items found.</strong><span>Try changing Supplier, Item Type or search.</span></div>';
       if(pager)pager.hidden=Number(data.total||0)<=Number(data.per_page||10);
-      if(qtyCore?.applyPagination)qtyCore.applyPagination(data,{status,prev,next,pageLabel,noun:'Items',emptyText:'No eligible items found.'});
+      if(qtyCore?.applyPagination)qtyCore.applyPagination(data,{status,prev,next,pageLabel,pager,onPage:target=>searchItems(group,kind,child,target),noun:'Items',emptyText:'No eligible items found.'});
       else{
         if(prev)prev.disabled=!data.has_prev;if(next)next.disabled=!data.has_next;
         if(pageLabel)pageLabel.textContent=`Page ${state._pickerPage}`;

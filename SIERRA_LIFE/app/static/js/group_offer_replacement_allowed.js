@@ -550,7 +550,7 @@
     if (!active || active.kind !== 'replacement' || !canSwitch()) return;
     searchPage = 1; searchSerial++; $('groupItemResults').replaceChildren(); $('groupItemQuery').value = '';
     $('groupPickerStatus').textContent = 'Enter an item code or name, then Search.';
-    $('groupItemPrev').disabled = true; $('groupItemNext').disabled = true; if (!picker.open) picker.showModal(); $('groupItemQuery').focus();
+    $('groupItemPrev').disabled = true; $('groupItemNext').disabled = true; window.ApexPagination.enhance($('groupItemPrev').parentElement,{page:1,pages:1,label:false,disabled:true}); if (!picker.open) picker.showModal(); $('groupItemQuery').focus();
   }
   $('chooseStockItem').onclick = openItemSearch;
   $('closeGroupPicker').onclick = () => { searchSerial++; picker.close(); };
@@ -563,6 +563,7 @@
       const data = await api(url); if (serial !== searchSerial || active !== owner || !picker.open || findGroup(owner.groupUid) !== group) return;
       $('groupPickerStatus').textContent = `${data.start || 0}–${data.end || 0} of ${data.total || 0} eligible items`;
       $('groupItemPrev').disabled = !data.has_prev; $('groupItemNext').disabled = !data.has_next; $('groupItemResults').replaceChildren();
+      searchPage=Number(data.page||1);window.ApexPagination.enhance($('groupItemPrev').parentElement,{page:searchPage,pages:data.pages||Math.max(1,Math.ceil(Number(data.total||0)/Number(data.per_page||10))),total:data.total,recordLabel:'eligible items',onPageChange:target=>{searchPage=target;searchItems();}});
       (data.results || []).forEach(item => {
         const iid = String(item.item_id ?? item.id), originalOnly = group.originals.some(row=>iid === byId(row.request_line_id).item_id);
         const duplicate = group.items.some(row => row.item_id === iid);
@@ -779,7 +780,7 @@
     $('suggestionOriginal').innerHTML=`<strong>${esc(o.item.item_name)}</strong>${poIdentity(o.id)}<small>${esc(o.item.item_code)} · NUPCO ${esc(o.item.nupco_code || '—')}</small><span>Requested ${fmt(o.requested)} · Original stock selected ${fmt(qty(direct.get(rid)))} · Remaining uncovered ${fmt(o.eligible-qty(direct.get(rid))-replacementCoverage(rid))}</span>`;
     $('suggestionSelected').textContent=suggestionEdit.item?.item.item_name||'Choose an item';
     $('suggestionQty').value=draft?.quantity??existing?.quantity??'';$('suggestionRemarks').value=draft?.remarks??existing?.remarks??'';
-    $('suggestionQuery').value=draft?.query||'';$('suggestionResults').replaceChildren();$('suggestionPrev').disabled=true;$('suggestionNext').disabled=true;
+    $('suggestionQuery').value=draft?.query||'';$('suggestionResults').replaceChildren();$('suggestionPrev').disabled=true;$('suggestionNext').disabled=true;window.ApexPagination.enhance($('suggestionPrev').parentElement,{page:1,pages:1,label:false,disabled:true});
     $('addSuggestion').textContent=existing?'Update Response Item':'Add to Response';$('addSuggestion').hidden=cfg.requestType==='PRIVATE';updateAlternativeAvailability();suggestionError();
     $('suggestionPicker').showModal();$('suggestionQuery').focus();
   }
@@ -790,6 +791,7 @@
     url.searchParams.set('suggestion','1');url.searchParams.set('request_line_id',owner.rid);url.searchParams.set('q',query);url.searchParams.set('page',suggestionPage);
     try { const data=await api(url); if(serial!==suggestionSerial||owner!==suggestionEdit||!$('suggestionPicker').open)return;
       suggestionError();$('suggestionResults').replaceChildren();$('suggestionPrev').disabled=!data.has_prev;$('suggestionNext').disabled=!data.has_next;
+      suggestionPage=Number(data.page||1);window.ApexPagination.enhance($('suggestionPrev').parentElement,{page:suggestionPage,pages:data.pages,total:data.total,recordLabel:'eligible items',onPageChange:target=>{suggestionPage=target;searchSuggestions();}});
       (data.results||[]).forEach(item=>{const iid=String(item.item_id||item.id),duplicate=suggestions.some(s=>s!==owner.existing&&s.request_line_id===owner.rid&&s.item_id===iid);
         const button=document.createElement('button');button.type='button';button.className='group-picker-result';button.disabled=duplicate||iid===byId(owner.rid).item_id;
         button.innerHTML=`<span><strong>${esc(item.item_name)}</strong><small>${esc(item.item_code)} · ${esc(item.nupco_code||'')}</small></span><small>${duplicate?'Already suggested · use Edit':item.available_qty===undefined?'Availability rechecked on stock selection':`${fmt(item.available_qty)} eligible available`}</small>`;

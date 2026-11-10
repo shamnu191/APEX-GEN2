@@ -75,7 +75,7 @@
   <div class="ops-po-save-actions"><a class="btn btn-ghost" href="{{ url_for('operations.order_tracking') }}" data-ops-entry-back>Cancel / Back</a><button class="btn btn-primary" type="button" data-ops-multi-save disabled>{{ "Submit for Approval" if sales_restricted else "Save Changes" }}</button></div>
 </div>
 </div>{% endblock %}
-{% block extra_scripts %}<script src="{{ url_for('static', filename='js/sales_assignment_picker.js') }}?v=20261024-1" defer></script>
+{% block extra_scripts %}<script src="{{ url_for('static', filename='js/sales_assignment_picker.js') }}?v=0156" defer></script>
 <script>window.OPS_MULTI_ENTRY_CONFIG={{ {'poCheckUrl':url_for('operations.order_tracking_check_po'),'itemLookupUrl':url_for('operations.lookup_items'),'createUrl':url_for('operations.create_order_tracking_entry'),'backUrl':url_for('operations.order_tracking'),'salesRestricted':sales_restricted,'canCorrectOpening':current_user.is_admin,'canEditExisting':can_edit_existing,'initialPoId':selected_po.id|string if selected_po else ''}|tojson }};</script>
 <script src="{{ url_for('static', filename='js/operations_order_tracking_add.js') }}?v=0138" defer></script>
 {% endblock %}

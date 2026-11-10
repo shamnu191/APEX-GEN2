@@ -38,10 +38,10 @@
       status.textContent = `Selected: ${selectedText}`;
       close(); onSelect?.(row);
     }
-    async function load(nextPage = 1, append = false, allowAuto = false) {
+    async function load(nextPage = 1, append = false, allowAuto = false, preserveQuery = false) {
       controller?.abort(); controller = new AbortController();
       const localController = controller;
-      if (!append) committedQuery = input.value.trim();
+      if (!append && !preserveQuery) committedQuery = input.value.trim();
       const url = new URL(endpoint, document.baseURI);
       url.searchParams.set('q', committedQuery); url.searchParams.set('page', String(nextPage));
       button.disabled = true;
@@ -68,10 +68,10 @@
           const empty = document.createElement('div'); empty.className = 'lookup-empty';
           empty.textContent = emptyMessage; options.append(empty); status.textContent = emptyMessage;
         } else status.textContent = selectedId ? `Selected: ${selectedText}` : 'Choose a record from the results.';
-        if (hasMore(data)) {
-          const more = document.createElement('button'); more.type = 'button'; more.className = 'btn btn-ghost btn-small';
-          more.dataset.moreOptions = '1'; more.textContent = 'More results';
-          more.addEventListener('click', () => load(page + 1, true)); options.append(more);
+        if (Number(data.pages || 1) > 1) {
+          const navigation = document.createElement('div');
+          window.ApexPagination.mount(navigation,{page,pages:data.pages,total:data.total,recordLabel:'authorized records',label:false,onPageChange:target=>load(target,false,false,true)});
+          options.append(navigation);
         }
         if (allowAuto && autoSingle && !selectedId && rows.length === 1 && !hasMore(data)) choose(rows[0]);
         else { options.hidden = false; input.setAttribute('aria-expanded', 'true'); }
@@ -202,6 +202,7 @@
       byId('celiacLinePager').hidden = linePage === 1 && !lineHasMore;
       byId('celiacLinePageStatus').textContent = `Page ${linePage}${data.pages ? ` of ${data.pages}` : ''}`;
       byId('celiacLinePrev').disabled = linePage <= 1; byId('celiacLineNext').disabled = !lineHasMore;
+      window.ApexPagination.enhance(byId('celiacLinePager'),{page:linePage,pages:data.pages,total:data.total,recordLabel:'PO item lines',onPageChange:loadLines});
       syncSelection();
     } catch (exc) {
       if (exc.name === 'AbortError') return;

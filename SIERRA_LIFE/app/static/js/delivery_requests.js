@@ -100,15 +100,8 @@
 
   const renderPagination=(pageInfo)=>{
     if(!poPagination)return;
-    poPagination.replaceChildren();
-    const pages=Math.max(1,Number(pageInfo?.pages||1)),page=Math.max(1,Number(pageInfo?.page||1));
-    if(pages<=1){poPagination.hidden=true;return;}
-    const add=(label,target,disabled=false,active=false)=>{const button=document.createElement('button');button.type='button';button.className=`btn btn-small ${active?'btn-primary':'btn-ghost'}`;button.textContent=label;button.disabled=disabled;if(!disabled&&!active)button.addEventListener('click',()=>loadPos(target));poPagination.append(button);};
-    add('← Prev',Math.max(1,page-1),page<=1);
-    const start=Math.max(1,Math.min(page-4,pages-9));const end=Math.min(pages,start+9);
-    for(let n=start;n<=end;n++)add(String(n),n,false,n===page);
-    add('Next →',Math.min(pages,page+1),page>=pages);
-    poPagination.hidden=false;
+    const pages=Math.max(1,Number(pageInfo?.pages||1));poPagination.hidden=pages<=1;
+    window.ApexPagination.mount(poPagination,{page:pageInfo?.page,pages,label:false,onPageChange:loadPos});
   };
 
   const chooseCandidate=async(poNumber)=>{

@@ -57,11 +57,8 @@
   }
 
   const renderPager=data=>{
-    pager.replaceChildren();const pages=Number(data.pages||1),pageNo=Number(data.page||1);if(pages<=1){pager.hidden=true;return;}
-    const add=(label,target,disabled=false,active=false)=>{const b=document.createElement('button');b.type='button';b.className=`btn btn-ghost btn-small${active?' is-active':''}`;b.textContent=label;b.disabled=disabled;b.addEventListener('click',()=>load(target));pager.append(b);};
-    add('← Prev',Math.max(1,pageNo-1),pageNo<=1);
-    const start=Math.max(1,Math.min(pageNo-5,pages-10)),end=Math.min(pages,start+10);for(let n=start;n<=end;n++)add(String(n),n,false,n===pageNo);
-    add('Next →',Math.min(pages,pageNo+1),pageNo>=pages);pager.hidden=false;
+    const pages=Number(data.pages||1);pager.hidden=pages<=1;
+    window.ApexPagination.mount(pager,{page:data.page,pages,label:false,onPageChange:load});
   };
 
   async function load(pageNo=1){

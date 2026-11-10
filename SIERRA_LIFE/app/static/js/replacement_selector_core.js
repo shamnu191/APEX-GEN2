@@ -192,13 +192,14 @@
     return Math.max(1,Math.ceil(total/perPage));
   }
 
-  function applyPagination(data={}, {status,prev,next,pageLabel,noun='Items',emptyText='No eligible items found.'}={}){
+  function applyPagination(data={}, {status,prev,next,pageLabel,pager,onPage,noun='Items',emptyText='No eligible items found.'}={}){
     const page=Math.max(1,Number(data.page||1));
     const total=Math.max(0,Number(data.total||0));
     if(prev)prev.disabled=!data.has_prev;
     if(next)next.disabled=!data.has_next;
     if(pageLabel)pageLabel.textContent=`Page ${page} of ${pageCount(data)}`;
     if(status)status.textContent=total?`Showing ${Number(data.start||0).toLocaleString()}–${Number(data.end||0).toLocaleString()} of ${total.toLocaleString()} ${noun}`:emptyText;
+    if(pager&&onPage)window.ApexPagination.enhance(pager,{page,pages:pageCount(data),total,recordLabel:noun,label:false,onPageChange:onPage});
     return page;
   }
 

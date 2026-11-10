@@ -35,14 +35,15 @@
     const results = document.createElement('div'); results.className = 'sales-assignment-results';
     const pager = document.createElement('div'); pager.className = 'sales-assignment-pager';
     const previous = button('Previous'), next = button('Next'), close = button('Close', 'btn btn-ghost btn-small');
-    const pageText = document.createElement('span'); pager.append(previous, pageText, next, close);
-    panel.append(searchRow, status, results, pager); host.append(toggle, panel); select.after(host);
-    let page = 1, committed = '', requestId = 0, controller = null, busy = false, hasMore = false;
+    const pageText = document.createElement('span'); pager.append(previous, pageText, next);
+    panel.append(searchRow, status, results, pager, close); host.append(toggle, panel); select.after(host);
+    let page = 1, pages = 1, total = 0, committed = '', requestId = 0, controller = null, busy = false, hasMore = false;
     const peer = () => document.querySelector(select.dataset.salesPeer);
     const syncButtons = () => {
       toggle.disabled = select.disabled; find.disabled = select.disabled || busy;
       search.disabled = select.disabled; previous.disabled = select.disabled || busy || page <= 1;
       next.disabled = select.disabled || busy || !hasMore;
+      window.ApexPagination.enhance(pager,{page,pages,total,recordLabel:'accounts',disabled:select.disabled||busy,onPageChange:load});
     };
     const hide = (focus = false) => {
       controller?.abort(); requestId += 1; busy = false;
@@ -62,7 +63,7 @@
         const data = await response.json();
         if (ownId !== requestId || select.disabled || (kind === 'medrep' && (peer()?.value || '') !== parentAtSearch)) return;
         if (!response.ok || !data.ok) throw new Error(data.error || 'Unable to search Sales accounts.');
-        page = requestedPage; hasMore = Boolean(data.has_more); pageText.textContent = `Page ${page}`;
+        page = Number(data.page||1); pages = Number(data.pages||1); total=Number(data.total||0); hasMore = Boolean(data.has_more); pageText.textContent = `Page ${page}`;
         const rows = Array.isArray(data.results) ? data.results.slice(0, 10) : [];
         status.textContent = rows.length ? `${rows.length} matching account${rows.length === 1 ? '' : 's'}` : 'No eligible active Sales accounts found.';
         rows.forEach(row => {

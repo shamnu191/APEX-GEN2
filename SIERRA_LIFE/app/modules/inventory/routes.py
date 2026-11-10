@@ -1303,8 +1303,8 @@ def lookup_picker_items():
         ).limit(per_page).offset((page_number - 1) * per_page)
 
     rows = list(db.session.execute(_statement(page)))
-    while not rows and page > 1:
-        page -= 1
+    if not rows and page > 1:
+        page = 1
         rows = list(db.session.execute(_statement(page)))
     total = int(rows[0].total_count) if rows else 0
     results = [{

@@ -1398,50 +1398,93 @@
 // route's existing authorization/role scope continues to apply in PostgreSQL.
 (() => {
   'use strict';
-  let modal=null, resolver=null, filteredUrl='', fullUrl='';
+  let modal=null, resolver=null, filteredUrl='', fullUrl='', returnFocus=null, generation=0;
+  const isOpen=()=>Boolean(modal?.classList.contains('open'));
+  const isTopModal=()=>isOpen()&&![...document.querySelectorAll('.erp-modal.open')].some(other=>other!==modal&&Number(other.style.zIndex||0)>Number(modal.style.zIndex||0));
+  const initialFocus=()=>modal?.querySelector('input[name="erpExportScope"]:checked')||modal?.querySelector('.erp-export-choice-card');
+  const tabStops=()=>[...modal.querySelectorAll('button,input,[href],[tabindex]')].filter(el=>
+    !el.disabled&&el.tabIndex>=0&&el.getClientRects().length&&
+    (!el.matches('input[type="radio"]')||el.checked));
+  const close=(value)=>{
+    if(!modal)return;
+    generation+=1;
+    modal.classList.remove('open');modal.setAttribute('aria-hidden','true');
+    document.body.classList.toggle('modal-open',Boolean(document.querySelector('.erp-modal.open')));
+    window.apexModalSystem?.sync();
+    const target=returnFocus;returnFocus=null;
+    if(resolver){const resolve=resolver;resolver=null;resolve(value);}
+    if(target?.isConnected&&target.getClientRects().length)target.focus({preventScroll:true});
+  };
   const ensureModal=()=>{
     if(modal)return modal;
-    modal=document.createElement('div'); modal.className='erp-modal erp-export-choice-modal'; modal.setAttribute('aria-hidden','true');
-    modal.innerHTML=`<div class="erp-modal-backdrop" data-export-choice-close></div><div class="erp-modal-card erp-export-choice-card" role="dialog" aria-modal="true" aria-labelledby="erpExportChoiceTitle"><header class="erp-modal-header erp-export-choice-header"><div><p class="eyebrow">EXCEL EXPORT</p><h2 id="erpExportChoiceTitle">Export Excel</h2><p class="erp-export-choice-subtitle">Choose which records you want to export.</p></div><button class="modal-close-button" type="button" data-export-choice-close aria-label="Close Excel Export">×</button></header><div class="erp-modal-body erp-export-choice-body"><label class="export-choice-option selected"><input type="radio" name="erpExportScope" value="filtered" checked><span class="export-choice-copy"><strong>Filtered Data</strong><small>Export all records matching the current search and filters.</small></span></label><label class="export-choice-option"><input type="radio" name="erpExportScope" value="full"><span class="export-choice-copy"><strong>Full Data</strong><small>Export all records you are authorized to access.</small></span></label></div><footer class="erp-modal-footer erp-export-choice-footer"><button class="btn btn-ghost" type="button" data-export-choice-close>Cancel</button><button class="btn btn-primary" type="button" id="erpExportChoiceDownload">Export Excel</button></footer></div>`;
+    modal=document.createElement('div');modal.className='erp-modal erp-export-choice-modal';
+    modal.setAttribute('aria-hidden','true');modal.dataset.keyboardNavigation='native';
+    modal.innerHTML=`<div class="erp-modal-backdrop" data-export-choice-close></div>
+      <div class="erp-modal-card erp-export-choice-card" role="dialog" aria-modal="true" aria-labelledby="erpExportChoiceTitle" aria-describedby="erpExportChoiceSubtitle" tabindex="-1">
+        <header class="erp-modal-header erp-export-choice-header"><div><h2 id="erpExportChoiceTitle">Export Excel</h2><p class="erp-export-choice-subtitle" id="erpExportChoiceSubtitle">Choose which records you want to export.</p></div><button class="modal-close-button" type="button" data-export-choice-close aria-label="Close Excel Export">×</button></header>
+        <div class="erp-modal-body erp-export-choice-body" role="radiogroup" aria-label="Records to export">
+          <label class="export-choice-option selected"><input type="radio" name="erpExportScope" value="filtered" checked><span class="export-choice-copy"><strong>Filtered Data</strong><small>Export all authorized records matching the current search and filters.</small></span></label>
+          <label class="export-choice-option"><input type="radio" name="erpExportScope" value="full"><span class="export-choice-copy"><strong>Full Data</strong><small>Export all records you are authorized to access.</small></span></label>
+        </div>
+        <footer class="erp-modal-footer erp-export-choice-footer"><button class="btn btn-ghost" type="button" data-export-choice-close>Cancel</button><button class="btn btn-primary" type="button" id="erpExportChoiceDownload">Export Excel</button></footer>
+      </div>`;
     document.body.appendChild(modal);
-    modal.querySelectorAll('[data-export-choice-close]').forEach((el)=>el.addEventListener('click',()=>close(false)));
-    const syncSelection=()=>modal.querySelectorAll('.export-choice-option').forEach((option)=>option.classList.toggle('selected',Boolean(option.querySelector('input:checked'))));
-    modal.addEventListener('change',(event)=>{if(event.target.matches('input[name="erpExportScope"]'))syncSelection();});
-    modal.querySelector('#erpExportChoiceDownload').addEventListener('click',async(event)=>{
+    modal.querySelectorAll('[data-export-choice-close]').forEach(el=>el.addEventListener('click',()=>close(false)));
+    const syncSelection=()=>modal.querySelectorAll('.export-choice-option').forEach(option=>option.classList.toggle('selected',Boolean(option.querySelector('input:checked'))));
+    modal.addEventListener('change',event=>{if(event.target.matches('input[name="erpExportScope"]'))syncSelection();});
+    document.addEventListener('keydown',event=>{
+      if(!isTopModal())return;
+      if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();close(false);return;}
+      if(event.key!=='Tab'||event.ctrlKey||event.altKey||event.metaKey)return;
+      const stops=tabStops(),first=stops[0],last=stops.at(-1),active=document.activeElement;
+      if(!first){event.preventDefault();initialFocus()?.focus();return;}
+      if(!modal.contains(active)||(event.shiftKey&&active===first)||(!event.shiftKey&&active===last)){
+        event.preventDefault();event.stopPropagation();(event.shiftKey?last:first).focus({preventScroll:true});
+      }
+    },true);
+    document.addEventListener('focusin',event=>{
+      if(isTopModal()&&!modal.contains(event.target))initialFocus()?.focus({preventScroll:true});
+    },true);
+    modal.querySelector('#erpExportChoiceDownload').addEventListener('click',async event=>{
       const button=event.currentTarget;
       if(button.dataset.erpDownloadBusy==='1')return;
       const scope=modal.querySelector('input[name="erpExportScope"]:checked')?.value||'filtered';
-      const url=scope==='full'?fullUrl:filteredUrl;
+      const url=scope==='full'?fullUrl:filteredUrl,openedGeneration=generation;
       if(!url)return;
       if(window.erpFileDownload){
         const ok=await window.erpFileDownload.download(url,{trigger:button,label:'Exporting…',fallbackFilename:'ERP_Export.xlsx'});
-        if(ok)close(true);
+        // Cancel and reopen must not let an older download close the new chooser.
+        if(ok&&openedGeneration===generation&&isOpen())close(true);
       }else{close(true);window.location.assign(url);}
     });
     return modal;
   };
-  const close=(value)=>{if(!modal)return;modal.classList.remove('open');modal.setAttribute('aria-hidden','true');document.body.classList.toggle('modal-open',Boolean(document.querySelector('.erp-modal.open')));if(resolver){const r=resolver;resolver=null;r(value);}};
-  const stripFilters=(url)=>{try{const u=new URL(url,location.href);u.search='';return u.toString();}catch(_){return url;}};
-  const choose=({filtered,full,filteredDescription,fullDescription}={})=>{
-    const m=ensureModal(); filteredUrl=filtered||''; fullUrl=full||stripFilters(filteredUrl);
+  const stripFilters=url=>{try{const u=new URL(url,location.href);u.search='';return u.toString();}catch(_){return url;}};
+  const choose=({filtered,full,filteredDescription,fullDescription,trigger}={})=>{
+    const focusTarget=trigger instanceof HTMLElement?trigger:document.activeElement;
+    const m=ensureModal();if(isOpen())close(false);
+    generation+=1;returnFocus=focusTarget;filteredUrl=filtered||'';fullUrl=full||stripFilters(filteredUrl);
     const filteredText=m.querySelector('input[value="filtered"]')?.closest('.export-choice-option')?.querySelector('small');
     const fullText=m.querySelector('input[value="full"]')?.closest('.export-choice-option')?.querySelector('small');
-    if(filteredText)filteredText.textContent=filteredDescription||'Export all records matching the current search and filters.';
+    if(filteredText)filteredText.textContent=filteredDescription||'Export all authorized records matching the current search and filters.';
     if(fullText)fullText.textContent=fullDescription||'Export all records you are authorized to access.';
-    const radio=m.querySelector('input[value="filtered"]'); if(radio)radio.checked=true;
-    m.querySelectorAll('.export-choice-option').forEach((option)=>option.classList.toggle('selected',Boolean(option.querySelector('input:checked'))));
-    const button=m.querySelector('#erpExportChoiceDownload');if(button){button.disabled=false;button.removeAttribute('aria-disabled');button.textContent='Export Excel';}
+    const radio=m.querySelector('input[value="filtered"]');if(radio)radio.checked=true;
+    m.querySelectorAll('.export-choice-option').forEach(option=>option.classList.toggle('selected',Boolean(option.querySelector('input:checked'))));
+    const button=m.querySelector('#erpExportChoiceDownload');
+    if(button&&button.dataset.erpDownloadBusy!=='1'){button.disabled=false;button.removeAttribute('aria-disabled');button.textContent='Export Excel';}
     m.classList.add('open');m.setAttribute('aria-hidden','false');document.body.classList.add('modal-open');
-    return new Promise((resolve)=>{resolver=resolve;});
+    window.apexModalSystem?.discover(m);
+    requestAnimationFrame(()=>{if(isTopModal())initialFocus()?.focus({preventScroll:true});});
+    return new Promise(resolve=>{resolver=resolve;});
   };
   window.erpExcelExport=Object.freeze({choose,stripFilters});
-  document.addEventListener('click',(event)=>{
+  document.addEventListener('click',event=>{
     if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
     const link=event.target.closest('a[data-excel-export-choice], a[href*=".xlsx"]');
     if(!link||link.hasAttribute('download')||link.target==='_blank')return;
     const label=(link.textContent||'').trim().toLowerCase();
-    if(!link.hasAttribute('data-excel-export-choice') && !label.includes('export'))return;
-    event.preventDefault(); choose({filtered:link.href,full:link.dataset.fullExportUrl||stripFilters(link.href),filteredDescription:link.dataset.exportFilteredDescription,fullDescription:link.dataset.exportFullDescription});
+    if(!link.hasAttribute('data-excel-export-choice')&&!label.includes('export'))return;
+    event.preventDefault();choose({filtered:link.href,full:link.dataset.fullExportUrl||stripFilters(link.href),filteredDescription:link.dataset.exportFilteredDescription,fullDescription:link.dataset.exportFullDescription,trigger:link});
   });
 })();
 

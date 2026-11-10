@@ -1,0 +1,30 @@
+/* 0156: scoped pagination presentation; existing Aurora layouts are preserved. */
+body [data-apex-pagination]{min-width:0;max-width:100%;box-sizing:border-box;display:flex;align-items:flex-start;flex-direction:column;gap:8px;flex-wrap:nowrap}
+body [data-apex-pagination]>small,body [data-apex-pagination]>.apex-pagination-status,body [data-apex-pagination]>span:not([data-pagination-controls]){max-width:100%;font-size:10px;line-height:1.45;color:var(--apex-text-muted,var(--muted));overflow-wrap:anywhere}
+body [data-apex-pagination] [data-pagination-controls]{display:flex!important;align-items:center!important;justify-content:flex-end;flex-wrap:nowrap!important;gap:4px!important;width:100%;min-width:0;max-width:100%;margin:0!important;padding:0!important;overflow:visible!important;box-sizing:border-box}
+body [data-apex-pagination] .pagination-numbers{display:contents}
+body [data-apex-pagination] [data-page-number],body [data-apex-pagination] [data-page-boundary]{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;flex:0 0 auto;white-space:nowrap;min-width:32px!important;height:32px;padding:0 6px!important;line-height:1;border:1px solid var(--apex-border,var(--line));border-radius:8px;background:var(--apex-surface,var(--surface));color:var(--apex-text-secondary,var(--muted));font-size:11px!important;font-weight:650;text-decoration:none;cursor:pointer}
+body [data-apex-pagination] [data-page-boundary]{min-width:48px!important}
+body [data-apex-pagination] [data-page-number]:hover,body [data-apex-pagination] [data-page-boundary]:hover{border-color:var(--apex-primary,var(--brand));background:var(--apex-surface-soft,var(--surface-soft))}
+body [data-apex-pagination] [aria-current="page"]{background:var(--aw-accent,var(--apex-primary,var(--brand)))!important;border-color:var(--aw-accent,var(--apex-primary,var(--brand)))!important;color:#fff!important;box-shadow:none}
+body [data-apex-pagination] [aria-disabled="true"],body [data-apex-pagination] button:disabled{opacity:.42;cursor:default;pointer-events:none}
+body [data-apex-pagination] [data-page-number][hidden]{display:none!important}
+body [data-apex-pagination] :is(a,button):focus-visible{outline:2px solid var(--apex-primary,var(--brand));outline-offset:2px}
+body [data-apex-pagination] .pagination-edge-icon{display:none}
+body [data-apex-pagination].apex-pagination-compact [data-pagination-controls]{gap:2px!important}
+body [data-apex-pagination].apex-pagination-compact [data-page-number],body [data-apex-pagination].apex-pagination-compact [data-page-boundary]{min-width:28px!important;padding:0 5px!important;height:30px}
+body [data-apex-pagination].apex-pagination-compact .pagination-edge-label{display:none}
+body [data-apex-pagination].apex-pagination-compact .pagination-edge-icon{display:inline;font-size:17px;line-height:1}
+body .ar-queue [data-apex-pagination] [data-pagination-controls],body .aw-index [data-apex-pagination] [data-pagination-controls]{justify-content:center}
+body .apex-pagination{padding:10px 0;margin-top:6px}
+body [data-apex-pagination][hidden]{display:none!important}
+body [data-pagination-legacy]{display:none!important}
+body [data-pagination-replacement]{width:100%;flex:1 1 100%;margin:0;padding:0}
+@media(min-width:1200px){
+  body :is(.ar-queue,.aw-index) [data-apex-pagination].apex-pagination-compact [data-pagination-controls]{gap:1px!important}
+  body :is(.ar-queue,.aw-index) [data-apex-pagination].apex-pagination-compact [data-page-number],body :is(.ar-queue,.aw-index) [data-apex-pagination].apex-pagination-compact [data-page-boundary]{min-width:24px!important;padding:0 3px!important}
+}
+@media(max-width:600px){
+  body [data-apex-pagination] [data-page-number],body [data-apex-pagination] [data-page-boundary],body [data-apex-pagination].apex-pagination-compact [data-page-number],body [data-apex-pagination].apex-pagination-compact [data-page-boundary]{min-width:34px!important;height:36px;padding:0 6px!important;font-size:11px!important}
+  body [data-apex-pagination] [data-pagination-controls]{justify-content:center}
+}

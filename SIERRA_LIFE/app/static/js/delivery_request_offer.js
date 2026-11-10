@@ -243,7 +243,7 @@
       const data=await getJson(url);g._pickerPage=Math.max(1,Number(data.page||page));host.replaceChildren();host.hidden=false;if(pager)pager.hidden=Number(data.total||0)<=Number(data.per_page||10);
       (data.results||[]).forEach(item=>{const b=document.createElement('button');b.type='button';b.className='transfer-threecol-item apex-item-result';b.innerHTML=qtyCore?.itemResultHtml?qtyCore.itemResultHtml(item,{actionLabel:'+'}):`<span class="transfer-threecol-item-copy"><strong>${esc(item.item_name)} · <span class="mono">${esc(item.item_code||'')}</span></strong></span><span class="transfer-plus-action">+</span>`;b.addEventListener('click',()=>selectItem(g,item));host.append(b);});
       if(!host.children.length)host.innerHTML='<div class="transfer-selector-empty compact"><strong>No eligible items found.</strong><span>Try changing Supplier, Item Type or search.</span></div>';
-      if(qtyCore?.applyPagination)qtyCore.applyPagination(data,{status,prev,next,pageLabel,noun:'Items',emptyText:'No eligible items found.'});
+      if(qtyCore?.applyPagination)qtyCore.applyPagination(data,{status,prev,next,pageLabel,pager,onPage:target=>searchItems(g,target),noun:'Items',emptyText:'No eligible items found.'});
     }catch(e){host.hidden=false;host.innerHTML=`<div class="transfer-selector-empty compact"><strong>Item search failed.</strong><span>${esc(e.message)}</span></div>`;if(status)status.textContent='Item search failed.';if(prev)prev.disabled=true;if(next)next.disabled=true;}
   }
 

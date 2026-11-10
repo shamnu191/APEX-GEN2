@@ -18,7 +18,9 @@ def digest(value):return hashlib.sha256(value.encode()).hexdigest()
 
 def identity_data(user):
     profile=user.sales_profile
-    return {'id':user.id,'username':user.username,'email':user.email,'is_active':bool(user.is_active),
+    return {'id':user.id,'username':user.username,
+        'display_name':str(profile.display_name if profile and profile.display_name else user.username),
+        'email':user.email,'is_active':bool(user.is_active),
         'access_status':user.access_status,'is_admin':bool(user.is_admin),'staff_access':bool(user.staff_access),
         'is_factory_account':bool(user.is_factory_account),'auth_version':int(user.auth_version or 1),
         'must_change_password':bool(user.must_change_password),'appearance_theme':user.appearance_theme,

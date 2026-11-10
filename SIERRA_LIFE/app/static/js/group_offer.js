@@ -405,7 +405,7 @@
     }
     searchPage = 1; searchSerial++; $('groupItemResults').replaceChildren(); $('groupItemQuery').value = '';
     $('groupPickerStatus').textContent = 'Enter an item code or name, then Search.';
-    $('groupItemPrev').disabled = true; $('groupItemNext').disabled = true; if (!picker.open) picker.showModal(); $('groupItemQuery').focus();
+    $('groupItemPrev').disabled = true; $('groupItemNext').disabled = true; window.ApexPagination.enhance($('groupItemPrev').parentElement,{page:1,pages:1,label:false,disabled:true}); if (!picker.open) picker.showModal(); $('groupItemQuery').focus();
   }
   $('chooseStockItem').onclick = openItemSearch;
   $('closeGroupPicker').onclick = () => { searchSerial++; picker.close(); };
@@ -418,6 +418,7 @@
       const data = await api(url); if (serial !== searchSerial || active !== owner || !picker.open || findGroup(owner.groupUid) !== group) return;
       $('groupPickerStatus').textContent = `${data.start || 0}–${data.end || 0} of ${data.total || 0} eligible items`;
       $('groupItemPrev').disabled = !data.has_prev; $('groupItemNext').disabled = !data.has_next; $('groupItemResults').replaceChildren();
+      searchPage=Number(data.page||1);window.ApexPagination.enhance($('groupItemPrev').parentElement,{page:searchPage,pages:data.pages||Math.max(1,Math.ceil(Number(data.total||0)/Number(data.per_page||10))),total:data.total,recordLabel:'eligible items',onPageChange:target=>{searchPage=target;searchItems();}});
       (data.results || []).forEach(item => {
         const iid = String(item.item_id ?? item.id), originalOnly = group.originals.length === 1 && iid === byId(group.originals[0].request_line_id).item_id;
         const duplicate = group.items.some(row => row.item_id === iid);

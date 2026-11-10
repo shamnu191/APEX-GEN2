@@ -484,7 +484,7 @@
       if (originalPrev) originalPrev.disabled = !data.has_prev;
       if (originalNext) originalNext.disabled = !data.has_next;
       if (originalPageLabel) originalPageLabel.textContent = total ? `Page ${originalPage}` : 'Page 1';
-      if (originalPager) originalPager.hidden = total <= Number(data.per_page || 10);
+      if (originalPager) {originalPager.hidden = total <= Number(data.per_page || 10);window.ApexPagination.enhance(originalPager,{page:originalPage,pages:Math.max(1,Math.ceil(total/Number(data.per_page||10))),label:false,onPageChange:target=>searchOriginalPoItems({immediate:true,page:target})});}
       if (originalStatus) originalStatus.textContent = total
         ? `Showing ${data.start}–${data.end} of ${total} Items · Reference only`
         : 'No eligible items found.';
@@ -709,7 +709,7 @@
       if (itemPrev) itemPrev.disabled = !data.has_prev;
       if (itemNext) itemNext.disabled = !data.has_next;
       if (itemPageLabel) itemPageLabel.textContent = total ? `Page ${itemPage}` : 'Page 1';
-      if (itemPager) itemPager.hidden = total <= Number(data.per_page || 10);
+      if (itemPager) {itemPager.hidden = total <= Number(data.per_page || 10);window.ApexPagination.enhance(itemPager,{page:itemPage,pages:Math.max(1,Math.ceil(total/Number(data.per_page||10))),label:false,onPageChange:target=>searchItems({immediate:true,page:target})});}
       if (itemStatus) itemStatus.textContent = total ? `Showing ${data.start}–${data.end} of ${total} Items` : 'No eligible items found.';
     };
 

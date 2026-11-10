@@ -1,7 +1,7 @@
 {% extends 'layouts/base.html' %}
 {% from 'components/pagination.html' import render_pagination %}
 {% block title %}Order Request · {{ app_name }}{% endblock %}
-{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static', filename='css/local_factory_status.css') }}?v=0122"><script src="{{ url_for('static', filename='js/local_factory_status.js') }}?v=0122" defer></script>{% endblock %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static', filename='css/local_factory_status.css') }}?v=0122"><script src="{{ url_for('static', filename='js/local_factory_status.js') }}?v=0156" defer></script>{% endblock %}
 {% block content %}
 <section class="hero-strip phase4-hero"><div><span class="phase-tag">PROCUREMENT</span><div><h2>Order Request</h2><p>Authorized Purchase Orders · review confirmations, delivery status, and receiving progress.</p></div></div></section>
 <section class="panel procurement-workspace-panel" id="myOrdersPanel" data-status-url-template="{{ url_for('procurement.order_status', po_id=0) }}">

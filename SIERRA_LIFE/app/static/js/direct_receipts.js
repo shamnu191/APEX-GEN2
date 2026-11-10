@@ -116,7 +116,7 @@
           results.appendChild(button);
         }
         if(!results.children.length)results.innerHTML='<div class="transfer-selector-empty compact"><strong>No eligible items found.</strong><span>Try changing Supplier, Item Type or search.</span></div>';
-        core.applyPagination(data,{status,prev,next,pageLabel,noun:'Items',emptyText:'No eligible items found.'});
+        core.applyPagination(data,{status,prev,next,pageLabel,pager:document.getElementById('directPickerPager'),onPage:target=>runSearch(target),noun:'Items',emptyText:'No eligible items found.'});
       }catch(error){
         results.innerHTML='<div class="transfer-selector-empty compact"><strong>Item search failed.</strong><span>Try again.</span></div>';
         results.hidden=false;

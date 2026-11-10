@@ -119,5 +119,5 @@
 {% endblock %}
 {% block extra_scripts %}
 <script>window.DELIVERY_REQUEST_PO_FIRST_CONFIG={{ {'poLookupUrl':url_for('delivery_requests.lookup_operations_pos'),'lineLookupUrl':url_for('delivery_requests.lookup_operations_po_lines'),'initial':direct_po|default(none)}|tojson }};</script>
-<script src="{{ url_for('static', filename='js/delivery_requests.js') }}?v=0154" defer></script>
+<script src="{{ url_for('static', filename='js/delivery_requests.js') }}?v=0156" defer></script>
 {% endblock %}
