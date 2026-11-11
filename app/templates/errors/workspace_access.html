@@ -1,6 +1,0 @@
-{% extends 'layouts/base.html' %}
-{% block title %}Workspace Access · {{ app_name }}{% endblock %}
-{% block page_heading %}Workspace Access{% endblock %}
-{% block content %}
-<section class="panel"><div class="empty-state"><strong>Workspace access is unavailable</strong><p>Your account does not currently have access to Sierra Healthcare or Sierra Life. Ask an authorized Administrator to review your account access.</p><a class="btn btn-secondary" href="{{ url_for('auth.logout') }}">Sign out</a></div></section>
-{% endblock %}

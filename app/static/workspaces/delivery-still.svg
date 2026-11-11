@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 250" role="img" aria-label="An original healthcare delivery van approaching a receiving building">
-<style></style><rect x="10" y="18" width="460" height="218" rx="32" fill="#eaf5f8"/><circle cx="68" cy="63" r="21" fill="#f9d995"/>
-<path d="M111 64h65m-87 42h43" stroke="#fff" stroke-width="13" stroke-linecap="round"/>
-<path d="M321 92h106v114H321z" fill="#fff" stroke="#3c6775" stroke-width="3"/><path d="M314 91h120" stroke="#2b8498" stroke-width="10" stroke-linecap="round"/>
-<path d="M360 103h22v14h14v22h-14v14h-22v-14h-14v-22h14Z" fill="#3a9d9c"/><path d="M355 206v-38h41v38" fill="#a8d0d8"/>
-<rect x="27" y="208" width="426" height="18" rx="8" fill="#57767b"/><path d="M43 217h26m25 0h26m25 0h26m25 0h26m25 0h26m25 0h26m25 0h26m25 0h26" stroke="#e2edef" stroke-width="3"/>
-<path d="M291 210v-53" stroke="#926f4d" stroke-width="7"/><circle cx="291" cy="154" r="20" fill="#8abd9b"/><circle cx="281" cy="145" r="15" fill="#a5cdb1"/>
-<g class="delivery-van"><path d="M68 146h104v-10h44l31 35v35H68Z" fill="#fff" stroke="#315d6a" stroke-width="3" stroke-linejoin="round"/><path d="M176 142h35l23 28h-58Z" fill="#9dcbd8"/><path d="M68 181h178v16H68z" fill="#268d9b"/><path d="M108 151h13v9h9v13h-9v9h-13v-9h-9v-13h9z" fill="#49a9a2"/><rect x="233" y="179" width="11" height="8" rx="2" fill="#f6cf79"/><g class="wheel"><circle cx="98" cy="205" r="14" fill="#294d57"/><circle cx="98" cy="205" r="7" fill="#abc5c9"/><path d="m98 199 0 12m-6-6h12" stroke="#fff" stroke-width="2"/></g><g class="wheel"><circle cx="216" cy="205" r="14" fill="#294d57"/><circle cx="216" cy="205" r="7" fill="#abc5c9"/><path d="m216 199 0 12m-6-6h12" stroke="#fff" stroke-width="2"/></g><rect x="83" y="124" width="31" height="21" rx="3" fill="#e5b57b"/><path d="M98 124v10" stroke="#fff2d2" stroke-width="3"/></g>
-</svg>

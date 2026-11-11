@@ -1,1 +1,0 @@
-"""Warehouse damage reporting module."""

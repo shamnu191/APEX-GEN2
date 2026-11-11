@@ -1,1 +1,0 @@
-"""Inventory receipt module."""

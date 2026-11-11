@@ -1,6 +1,0 @@
-{% extends 'layouts/base.html' %}
-{% block title %}Access Denied · {{ app_name }}{% endblock %}
-{% block page_heading %}Access Denied{% endblock %}
-{% block content %}
-<section class="panel access-denied-panel"><p class="eyebrow">403 · ACCESS DENIED</p><h2>You do not have permission for this action.</h2><p>Your access is controlled by the current View/Edit permissions assigned to your account.</p><a class="btn btn-ghost" href="{{ url_for(default_landing_endpoint) if default_landing_endpoint else url_for('auth.no_access') }}">Back to ERP</a></section>
-{% endblock %}
