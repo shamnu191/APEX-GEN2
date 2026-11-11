@@ -1,0 +1,23 @@
+{% extends 'layouts/base.html' %}
+{% block title %}New Purchase Orders · {{ app_name }}{% endblock %}
+{% block page_heading %}New Purchase Orders{% endblock %}
+{% block content %}
+<div class="new-po-page" id="newPoPage" data-list-url="{{ url_for('notifications.new_purchase_orders') }}" data-page="{{ new_po_page.page }}">
+  {% if not page_navigation %}<a class="btn btn-ghost new-po-back" href="{{ url_for('notifications.list_notifications') }}">‹ Back to Notifications</a>{% endif %}
+  <header class="panel new-po-page-heading">
+    <div><span class="new-po-eyebrow">Attention Required</span><h1>New Purchase Orders Added</h1><p>Review the new purchase orders available to you.</p></div>
+    <span class="new-po-total"><strong data-new-po-count>{{ new_po_page.total }}</strong><span>New POs</span></span>
+  </header>
+  <section class="panel new-po-list-panel" id="newPoListPanel" aria-label="Your unviewed new purchase orders">
+    {% include 'notifications/_new_po_list.html' %}
+  </section>
+</div>
+<div class="erp-modal new-po-summary-modal" id="newPoSummaryModal" role="dialog" aria-modal="true" aria-labelledby="newPoSummaryTitle" aria-hidden="true">
+  <section class="erp-modal-card new-po-summary-card">
+    <header class="new-po-summary-header"><div><span class="new-po-eyebrow">Sales Purchase Order</span><h2 id="newPoSummaryTitle">Purchase Order Summary</h2></div><button class="modal-close-button" type="button" data-new-po-close aria-label="Close purchase order summary">×</button></header>
+    <div class="new-po-summary-body" id="newPoSummaryBody" aria-live="polite"></div>
+    <footer class="new-po-summary-footer"><span id="newPoViewStatus" role="status"></span><button class="btn btn-ghost" id="newPoRetryViewed" type="button" hidden>Retry update</button><button class="btn btn-secondary" type="button" data-new-po-close>Close</button></footer>
+  </section>
+</div>
+{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static',filename='js/new_po_notifications.js') }}?v=0157" defer></script>{% endblock %}

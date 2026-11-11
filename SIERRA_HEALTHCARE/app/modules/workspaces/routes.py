@@ -1,4 +1,4 @@
-from flask import Blueprint, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, jsonify, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required
 
 from SIERRA_HEALTHCARE.app.core.workspaces import HEALTHCARE, LIFE, WORKSPACES, WORKSPACE_NAMES, workspace_entitled, invalidate_access_state
@@ -52,6 +52,8 @@ def prepare_switch():
             remote_call('status', {})
         except RemoteError as exc:
             return jsonify(ok=False, message=str(exc)), 503
+    session['workspace_choice_pending'] = False
+    session['active_workspace'] = key
     response = jsonify(ok=True, workspace=key, workspace_name=WORKSPACE_NAMES[key], user_id=str(getattr(getattr(g, 'shared_identity', current_user), 'id')), ready=True,
         destination_url=url_for("workspaces.life_home" if key == LIFE else "workspaces.healthcare_home"))
     response.headers["Cache-Control"] = "no-store"

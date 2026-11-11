@@ -7,6 +7,10 @@
   <div><span class="status-dot"></span><strong>Notifications</strong><p>Important ERP activity and actions that require your attention.</p></div>
   <div class="notification-hero-actions">{% if current_user.is_admin and workspace_key == 'healthcare' %}<a class="btn btn-ghost" href="{{ url_for('notifications.email_delivery_admin') }}">Email Delivery</a>{% endif %}<form method="post" action="{{ workspace_url_for('notifications.mark_all_read') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-secondary notification-mark-all" type="submit">Mark All as Read</button></form></div>
 </div>
+<section class="panel new-po-attention" data-new-po-attention aria-labelledby="newPoAttentionTitle"{% if not new_po_group %} hidden{% endif %}>
+  <div><span class="new-po-eyebrow">Attention Required</span><h2 id="newPoAttentionTitle">New Purchase Orders Added <span class="status-badge status-tone-info"><span data-new-po-count>{{ new_po_group.count if new_po_group else 0 }}</span> New POs</span></h2><p data-new-po-message>{{ new_po_group.message if new_po_group else '' }}</p></div>
+  <a class="btn btn-primary" data-new-po-group-link href="{{ url_for('notifications.new_purchase_orders') }}">View New POs</a>
+</section>
 <section class="panel items-panel notification-page-panel">
   <form class="items-searchbar notification-filterbar apex-filterbar" method="get">
     <input type="hidden" name="workspace" value="{{ workspace_key }}">

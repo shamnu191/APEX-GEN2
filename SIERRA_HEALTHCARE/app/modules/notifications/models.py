@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Identity, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Identity, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from SIERRA_HEALTHCARE.app.core.timezone import utcnow
@@ -37,6 +37,8 @@ class Notification(db.Model):
         Index("ix_notifications_recipient_category_created", "recipient_user_id", "category", "created_at", "id"),
         Index("ix_notifications_recipient_presentation_created", "recipient_user_id", "presentation_type", "created_at", "id"),
         Index("ix_notifications_source", "source_type", "source_id", "created_at", "id"),
+        CheckConstraint("target_action <> 'SALES_PO_NEW' OR (source_type = 'OPERATIONS' AND operations_order_id IS NOT NULL AND source_id = operations_order_id AND expires_at IS NOT NULL)", name="ck_notifications_sales_po_reference"),
+        Index("ix_notifications_new_po_active", "recipient_user_id", "expires_at", "created_at", "id", postgresql_where=text("target_action = 'SALES_PO_NEW' AND is_read = false")),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
@@ -56,10 +58,33 @@ class Notification(db.Model):
     is_read: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     read_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    operations_order_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("operations_orders.id", name="fk_notifications_operations_order", ondelete="CASCADE"), nullable=True)
+    expires_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     recipient = relationship("User", foreign_keys=[recipient_user_id])
     task = relationship("Task", foreign_keys=[task_id])
     task_message = relationship("TaskMessage", foreign_keys=[task_message_id])
+    operations_order = relationship("OperationsOrder", foreign_keys=[operations_order_id])
+
+
+class NotificationSalesPOEvent(db.Model):
+    """Durable creation event, with no copied Sales PO business content.
+
+    Captured in the creating PO transaction. A separate committed-data reader
+    materializes the existing per-user Notification records after commit.
+    """
+    __tablename__ = "notification_sales_po_events"
+    __table_args__ = (
+        UniqueConstraint("operations_order_id", name="uq_notification_sales_po_events_order"),
+        CheckConstraint("expires_at > created_at", name="ck_notification_sales_po_events_expiry"),
+        Index("ix_notification_sales_po_events_pending", "created_at", "id", postgresql_where=text("delivered_at IS NULL")),
+    )
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    operations_order_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("operations_orders.id", ondelete="CASCADE"), nullable=False)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    expires_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+    delivered_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    order = relationship("OperationsOrder", foreign_keys=[operations_order_id])
 
 
 class UserNotificationPreference(db.Model):

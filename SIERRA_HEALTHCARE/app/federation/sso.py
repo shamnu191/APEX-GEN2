@@ -36,9 +36,11 @@ def authorize():
     if current_user.must_change_password:
         session['federation_after_login']=request.full_path
         return redirect(url_for('auth.change_password'))
+    if session.get('workspace_choice_pending'):
+        return redirect(url_for('auth.choose_workspace'))
     from SIERRA_HEALTHCARE.app.core.workspaces import access_state
     if not access_state(current_user)['life']:abort(403)
-    code=secrets.token_urlsafe(48)
+    code=str(int(current_user.auth_version or 1))+'.'+secrets.token_urlsafe(48)
     db.session.add(FederationAuthCode(code_hash=digest(code),user_id=current_user.id,challenge=challenge,expires_at=utcnow()+timedelta(seconds=90)))
     db.session.commit()
     response=redirect(origin('life')+'/auth/callback?'+urlencode({'code':code,'state':state_arg}))
@@ -50,12 +52,15 @@ def callback():
     if WORKSPACE!='life':abort(404)
     expected=session.pop('sso_state',None);verifier=session.pop('sso_verifier',None)
     if not expected or not verifier or not secrets.compare_digest(expected,request.args.get('state','')):abort(400)
-    value=remote_call('identity/session/exchange',{'code':request.args.get('code',''),'verifier':verifier})
+    value=remote_call('identity/session/exchange',{'code':request.args.get('code',''),
+        'verifier':verifier,'token':session.get('federation_token')})
     p=principal(value['user'])
     from SIERRA_HEALTHCARE.app.independent.identity import local_actor
     actor=local_actor(db.session,p);db.session.commit()
     destination=local_next(session.pop('sso_next',None));session.clear()
     login_user(actor,remember=False,fresh=True);session['auth_version']=p.auth_version;session['federation_token']=value['token']
+    from .sessions import persist_browser_session
+    persist_browser_session();session['active_workspace']='life'
     if current_app.config.get('APEX_COMBINED') and not (destination == '/life' or destination.startswith('/life/')):
         destination='/life'+destination
     response=redirect(destination);response.headers['Referrer-Policy']='no-referrer';response.headers['Cache-Control']='no-store'
@@ -67,8 +72,10 @@ def signout():
     row=db.session.scalar(db.select(FederationAuthCode).where(FederationAuthCode.code_hash==digest(request.args.get('code',''))).with_for_update())
     if not row or row.challenge!='logout' or row.consumed_at or row.expires_at<utcnow():abort(400)
     row.consumed_at=utcnow();identity=row.user_id;db.session.commit()
-    if current_user.is_authenticated and current_user.id==identity:logout_user();session.clear()
-    return redirect(url_for('auth.login'))
+    if current_user.is_authenticated and current_user.id!=identity:abort(403)
+    logout_user();session.clear()
+    from .sessions import clear_cookie_response
+    return clear_cookie_response(redirect(url_for('auth.login')))
 
 def init_sso(app):
     app.register_blueprint(bp)
@@ -78,14 +85,18 @@ def init_sso(app):
     def central_password():
         return redirect(origin('healthcare')+'/my-profile/change-password')
     def life_logout():
+        from .sessions import clear_cookie_response
         token=session.get('federation_token')
         code=None
         try:
             if token:code=remote_call('identity/session/signout',{'token':token})['code']
-        except RemoteError:
-            current_app.logger.warning('Central session revocation unavailable during local signout.')
+        except RemoteError as exc:
+            if exc.status not in {401,403}:
+                # Do not report a completed logout or discard its retry token
+                # while the central revocation transaction is unavailable.
+                raise RemoteError('Sign out could not be completed. Retry when the authentication service is available.',503) from exc
         logout_user();session.clear()
-        return redirect(origin('healthcare')+('/auth/signout?'+urlencode({'code':code}) if code else '/login'))
+        return clear_cookie_response(redirect(origin('healthcare')+('/auth/signout?'+urlencode({'code':code}) if code else '/login')))
     app.view_functions['auth.login']=life_login
     app.view_functions['auth.logout']=life_logout
     for endpoint in ('auth.change_password','auth.self_password','auth.forgot_password'):

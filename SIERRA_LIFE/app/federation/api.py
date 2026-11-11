@@ -198,33 +198,62 @@ def operate(operation,payload):
             if len(ids)>10000:raise RemoteError('Administrator lookup limit exceeded.',409)
             return {'ids':ids}
         if operation=='identity/session/exchange':
-            code=db.session.scalar(select(FederationAuthCode).where(FederationAuthCode.code_hash==digest(payload.get('code',''))).with_for_update())
-            if not code or code.consumed_at or code.expires_at<utcnow() or code.challenge!=digest(payload.get('verifier','')):
+            from .sessions import issue_credential, lock_identity
+            raw_code=payload.get('code','');verifier=payload.get('verifier','')
+            if (not isinstance(raw_code,str) or len(raw_code)>200 or '.' not in raw_code
+                    or not raw_code.split('.',1)[0].isdigit()
+                    or not isinstance(verifier,str) or not 32<=len(verifier)<=128):
                 raise RemoteError('The login code is invalid or expired. Sign in again.',401)
-            user=db.session.get(User,code.user_id)
-            if not user or not user.is_active or user.access_status!='ACTIVE' or not user.is_factory_account or user.must_change_password:
+            code=db.session.get(FederationAuthCode,digest(raw_code))
+            if not code:raise RemoteError('The login code is invalid or expired. Sign in again.',401)
+            # User-before-code locking matches global logout/password rotation.
+            user=lock_identity(db.session,code.user_id)
+            code=db.session.scalar(select(FederationAuthCode).where(
+                FederationAuthCode.code_hash==digest(raw_code)).with_for_update()
+                .execution_options(populate_existing=True))
+            if (not code or code.consumed_at or code.expires_at<=utcnow()
+                    or not secrets.compare_digest(code.challenge,digest(verifier))
+                    or not user or int(raw_code.split('.',1)[0])!=int(user.auth_version or 1)):
+                raise RemoteError('The login code is invalid or expired. Sign in again.',401)
+            if not user.is_active or user.access_status!='ACTIVE' or not user.is_factory_account or user.must_change_password:
                 raise RemoteError('Sierra Life access is unavailable.',403)
-            token=secrets.token_urlsafe(48);code.consumed_at=utcnow()
-            db.session.add(FederationLoginSession(token_hash=digest(token),user_id=user.id,auth_version=int(user.auth_version or 1),expires_at=utcnow()+timedelta(days=90)))
+            code.consumed_at=utcnow()
+            token=issue_credential(db.session,user,reuse_token=payload.get('token'))
             db.session.commit();return {'token':token,'user':identity_data(user)}
         if operation=='identity/session/signout':
-            row=db.session.get(FederationLoginSession,digest(payload.get('token','')))
-            if not row:raise RemoteError('Session is unavailable.',401)
-            row.revoked_at=utcnow();code=secrets.token_urlsafe(48)
-            db.session.add(FederationAuthCode(code_hash=digest(code),user_id=row.user_id,challenge='logout',expires_at=utcnow()+timedelta(seconds=90)))
+            from .sessions import credential_valid, lock_identity, revoke_user_credentials, token_digest
+            hashed=token_digest(payload.get('token'))
+            row=db.session.get(FederationLoginSession,hashed) if hashed else None
+            user=lock_identity(db.session,row.user_id) if row else None
+            if not credential_valid(row,user):raise RemoteError('Session is unavailable.',401)
+            revoke_user_credentials(db.session,user)
+            from SIERRA_LIFE.app.core.audit import add_audit_event
+            add_audit_event(module='auth',action='logout',actor_id=user.id,
+                summary=f'User {user.username} signed out of all ERP sessions.')
+            code=secrets.token_urlsafe(48)
+            db.session.add(FederationAuthCode(code_hash=digest(code),user_id=user.id,challenge='logout',expires_at=utcnow()+timedelta(seconds=90)))
             db.session.commit();return {'code':code}
         if operation in {'identity/session/introspect','identity/session/revoke'}:
-            row=db.session.get(FederationLoginSession,digest(payload.get('token','')))
-            if operation.endswith('revoke'):
-                if row:row.revoked_at=utcnow();db.session.commit()
-                return {'ok':True}
-            user=db.session.get(User,row.user_id) if row else None
-            active=bool(row and not row.revoked_at and row.expires_at>utcnow() and user and user.is_active and user.access_status=='ACTIVE' and user.is_factory_account and not user.must_change_password and row.auth_version==int(user.auth_version or 1))
-            return {'active':active,'user':identity_data(user) if active else None}
+            from .sessions import credential_valid, renew_credential, RENEW_BELOW, token_digest
+            token=payload.get('token');hashed=token_digest(token)
+            # This operation owns its short authentication transaction. Do not
+            # hold a business-session connection while borrowing another one.
+            with new_session('healthcare') as store:
+                row=store.get(FederationLoginSession,hashed) if hashed else None
+                if operation.endswith('revoke'):
+                    if row:row.revoked_at=utcnow();store.commit()
+                    return {'ok':True}
+                user=store.get(User,row.user_id) if row else None
+                active=bool(credential_valid(row,user) and user.is_factory_account and not user.must_change_password)
+                if active and row.expires_at<utcnow()+RENEW_BELOW:
+                    renew_credential(token,user,store=store)
+                return {'active':active,'user':identity_data(user) if active else None}
         if operation=='identity/password':
-            record=db.session.get(FederationLoginSession,digest(payload.get('token','')))
+            from .sessions import credential_valid, token_digest
+            hashed=token_digest(payload.get('token'))
+            record=db.session.get(FederationLoginSession,hashed) if hashed else None
             user=db.session.get(User,record.user_id) if record else None
-            valid=bool(record and not record.revoked_at and record.expires_at>utcnow() and user and user.is_active and user.access_status=='ACTIVE' and user.is_factory_account and not user.must_change_password and record.auth_version==int(user.auth_version or 1))
+            valid=bool(credential_valid(record,user) and user.is_factory_account and not user.must_change_password)
             value=payload.get('password','')
             return {'valid':bool(valid and isinstance(value,str) and 0<len(value)<=256 and user.check_password(value))}
         if operation=='settings/sender':

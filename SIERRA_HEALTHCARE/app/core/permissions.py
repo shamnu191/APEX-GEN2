@@ -140,6 +140,11 @@ for ep in ("tasks.list_tasks", "tasks.new_task", "tasks.user_lookup", "tasks.tas
            "notifications.list_notifications", "notifications.recent_api", "notifications.open_notification", "notifications.mark_read", "notifications.mark_all_read"):
     _ENDPOINT_POLICIES[ep] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),), "POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
 
+# Viewing a creation notice is a Sales View capability, never a business Edit.
+for ep in ('notifications.new_purchase_orders', 'notifications.new_purchase_order_summary'):
+    _ENDPOINT_POLICIES[ep] = {'GET': (('operations_order_tracking', 'view'),)}
+_ENDPOINT_POLICIES['notifications.new_purchase_order_viewed'] = {'POST': (('operations_order_tracking', 'view'),)}
+
 # Admin operational pages. User Management itself is deliberately super-admin only.
 # New User Access mutation routes remain super-admin-only at the route layer.
 # Register them here as well so the centralized request policy has an explicit

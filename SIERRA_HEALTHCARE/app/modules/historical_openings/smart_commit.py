@@ -39,13 +39,15 @@ def _create_smart_parents(batch_id, actor_id, budget):
     budget.check(database=True)
     # Deliberately no ON CONFLICT DO NOTHING: a parent created after the fresh
     # comparison is protected by its real unique constraint and rolls us back.
-    inserted = db.session.execute(text('''WITH candidates AS (''' + candidates + '''), numbered AS (
+    created_order_ids = list(db.session.execute(text('''WITH candidates AS (''' + candidates + '''), numbered AS (
       SELECT po_number,(:first+row_number() OVER (ORDER BY po_number)-1)::text n FROM candidates)
       INSERT INTO operations_orders (operations_ref,external_po_number,created_by,updated_by,created_at,updated_at)
       SELECT :prefix || lpad(n,greatest(:pad,length(n)),'0'),po_number,:actor,:actor,now(),now()
-      FROM numbered ORDER BY po_number'''), {'batch': batch_id, 'actor': actor_id, 'prefix': prefix, 'first': first, 'pad': pad})
-    if inserted.rowcount != count:
+      FROM numbered ORDER BY po_number RETURNING id'''), {'batch': batch_id, 'actor': actor_id, 'prefix': prefix, 'first': first, 'pad': pad}).scalars())
+    if len(created_order_ids) != count:
         raise StaleComparison('The new PO parent set changed during confirmation. Compare the workbook again.')
+    from SIERRA_HEALTHCARE.app.modules.notifications.new_pos import capture_bulk_created_po_ids
+    capture_bulk_created_po_ids(db.session, created_order_ids)
 
 
 def _update_existing(batch_id, actor_id, budget):

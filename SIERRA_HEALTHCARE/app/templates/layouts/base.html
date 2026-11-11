@@ -42,6 +42,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/internal_views.css') }}?v=0141">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/excel_export.css') }}?v=0156">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/pagination.css') }}?v=0156">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/new_po_notifications.css') }}?v=0157">
 </head>
 <body data-workspace="{{ workspace_key|default('healthcare') }}" data-workspace-user-id="{{ shared_login_id if current_user.is_authenticated else '' }}" data-sidebar-user="{{ current_user.id if current_user.is_authenticated else '' }}" data-sidebar-version="{{ current_user.sidebar_preference_version if current_user.is_authenticated else 0 }}" data-sidebar-save-url="{{ workspace_url_for('auth.sidebar_preference') }}" class="{% if current_user.is_authenticated %}apex-ref-ui aurora-ui {% endif %}module-{{ request.blueprint or 'core' }}{% if request.endpoint in ['invoices.list_invoices','invoices.full_view'] %} invoice-workspace-mode{% endif %}{% if request.endpoint in ['operations.full_view','invoices.full_view'] %} operations-fullscreen-mode{% endif %}{% if request.endpoint == 'invoices.full_view' %} invoice-fullscreen-mode{% endif %}{% if current_user.is_authenticated %} navigation-mode-launcher{% endif %}">
 <script src="{{ url_for('static',filename='js/workspace_storage.js') }}"></script>
@@ -79,9 +80,9 @@
   <script src="{{ url_for('static', filename='js/app.js') }}?v=0156" defer></script>
   <script src="{{ url_for('static', filename='js/navigation.js') }}?v=20261015-nav-hub-v2" defer></script>
   {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/aurora_navigation.js') }}?v=0123" defer></script>{% endif %}
-  <script src="{{ url_for('static', filename='js/workspace_switch.js') }}?v=0128" defer></script>
+  <script src="{{ url_for('static', filename='js/workspace_switch.js') }}?v=0157" defer></script>
   {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/workspace_profile_dropdown.js') }}?v=0130" defer></script>{% endif %}
-  <script src="{{ url_for('static', filename='js/notifications.js') }}?v=20260920-notifications-v1" defer></script>
+  <script src="{{ url_for('static', filename='js/notifications.js') }}?v=0157" defer></script>
   <script src="{{ url_for('static', filename='js/phase4.js') }}?v=0156" defer></script>
   {% if request.blueprint == 'warehouse_receipts' %}<script src="{{ url_for('static', filename='js/phase5.js') }}?v=0156" defer></script>{% endif %}
   <script src="{{ url_for('static', filename='js/replacement_selector_core.js') }}?v=0156" defer></script>

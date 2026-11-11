@@ -27,6 +27,7 @@ def _page(stmt, key, *, total=None, scalar=False, fallback=None):
 
 def sales_workspace(state, user, summary):
     from SIERRA_HEALTHCARE.app.modules.operations.queries import operations_line_statement, tracking_remaining_qty_expression
+    from SIERRA_HEALTHCARE.app.modules.operations.line_ordering import po_line_ordering
     from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrder, OperationsOrderLine as L
     from SIERRA_HEALTHCARE.app.modules.po_types.models import POType
     from SIERRA_HEALTHCARE.app.modules.inventory.availability import attach_stock_availability, available_by_item_statement
@@ -57,7 +58,9 @@ def sales_workspace(state, user, summary):
         selected['is_celiac'] = db.session.scalar(select(L.id).where(
             L.operations_order_id == selected['id'], L.is_active.is_(True),
             celiac_line_predicate()).limit(1)) is not None
-    lines=_page(base.where(L.operations_order_id==selected['id']),'item_page',total=selected['count'],scalar=True,fallback='page') if selected else Page([],1,10,0)
+    # The PO queue retains its existing filter/sort; lines within its selected
+    # preview always follow their canonical numeric PO Line Number.
+    lines=_page(base.where(L.operations_order_id==selected['id']).order_by(None).order_by(*po_line_ordering()),'item_page',total=selected['count'],scalar=True,fallback='page') if selected else Page([],1,10,0)
     attach_stock_availability(lines.items)
     stock=available_by_item_statement(item_id_query=select(source.c.item_id).distinct()).subquery()
     attention=db.session.scalar(select(func.count(func.distinct(source.c.order_id))).select_from(source).outerjoin(stock,stock.c.item_id==source.c.item_id).where(

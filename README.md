@@ -1,28 +1,32 @@
-# APEX GEN2 0156 — Complete DigitalOcean Application
+# APEX GEN2 0157 — Complete Application
 
-This is a **complete, production-oriented source package**, not a patch.
-It contains both Sierra Healthcare and Sierra Life, their independent business
-code and PostgreSQL histories, all necessary frontend assets, the combined
-Flask/Gunicorn runtime, and the guarded DigitalOcean PRE_DEPLOY migration job.
+This is one complete application containing Sierra Healthcare, Sierra Life,
+their separate business code and PostgreSQL migration histories, the shared
+login, all required frontend assets, and the existing DigitalOcean configuration.
 
-**First read `DIGITALOCEAN_UPDATE_0156.md`** for the update from the already-working
-0155 deployment; `DIGITALOCEAN_DEPLOY.md` documents the underlying setup.
+**Start with `START_HERE_0157.md`.** This release adds Healthcare New PO
+notifications and numeric PO-line ordering, plus workspace selection after
+login and durable, revocable sessions for both workspaces.
 
-0156 retains the 0155 approval and Factory functionality and adds readable
-identity labels, the standardized compact Filtered/Full Excel export chooser,
-and improved existing pagination in both workspaces. It does **not** create new
-database migrations. The migration manifests and the local/cloud histories
-are unchanged from the working 0155 DigitalOcean distribution.
+The database arrangement remains:
 
-The existing App Platform web service, PRE_DEPLOY job, environment secrets,
-two PostgreSQL databases, verified Factory transition and DigitalOcean Spaces
-configuration (if configured) should be reused — do not recreate or reset them.
+| Profile | Connection variable | Centralized business database |
+| --- | --- | --- |
+| Sierra Healthcare | `DATABASE_URL` | `defaultdb` |
+| Sierra Life (Factory) | `SIERRA_LIFE_DATABASE_URL` | `apex_sierra_life` |
 
-The ZIP deliberately excludes synthetic tests, verification reports, release
-inventory artifacts, downloaded dependencies, caches, database contents, and
-real secrets. `START_HERE_0156.md` describes local use and the functional scope;
-its references to development test artifacts refer to the uploaded development
-archive, not this production-clean copy.
+0157 adds one forward Healthcare migration to each preserved Healthcare history.
+The Life migration head is unchanged. Keep the existing database identities,
+selected migration profile, credentials, signing/encryption keys and storage
+configuration. Do not reset or recreate an existing database.
 
-This package was generated and checked offline. It has **not** been pushed to
-GitHub, deployed to DigitalOcean, or tested against the live PostgreSQL pair.
+`IMPLEMENTATION_REPORT_0157.md` explains the twelve requested implementation
+areas and the actual verification. `tests157/VERIFIED_RESULTS_0157.json` records
+the current release results. `RELEASE_MANIFEST_0157.json` identifies the source
+archive, retained files, changes and packaged file hashes. Older release guides
+and test-result files are retained as historical material; the 0157 report and
+start guide describe this release.
+
+Development and verification were local. No GitHub push, DigitalOcean deployment,
+or production database change was performed. The package excludes real secrets,
+virtual environments, caches, logs, screenshots, database dumps and old ZIPs.

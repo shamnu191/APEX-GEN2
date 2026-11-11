@@ -413,7 +413,8 @@ def bookable_operations_lines_statement(search: str, *, po_number: str | None = 
         if numeric_id is not None:
             predicates.append(OperationsOrderLine.id == numeric_id)
         stmt = stmt.where(or_(*predicates))
-    stmt = stmt.order_by(OperationsOrderLine.line_number.asc(), OperationsOrderLine.id.asc())
+    from SIERRA_HEALTHCARE.app.modules.operations.line_ordering import po_line_ordering
+    stmt = stmt.order_by(*po_line_ordering())
     if limit is not None:
         stmt = stmt.limit(max(1, min(int(limit), 20)))
     return stmt

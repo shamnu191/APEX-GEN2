@@ -21,6 +21,10 @@ from SIERRA_HEALTHCARE.app.modules.notifications.targets import notification_tar
 from SIERRA_HEALTHCARE.app.modules.notifications.workspace_scope import notification_destination_workspace, notification_open_predicate, notification_workspace_predicate
 from SIERRA_HEALTHCARE.app.core.workspaces import current_workspace, access_state
 from SIERRA_HEALTHCARE.app.modules.tasks.presentation import task_status_class, task_status_from_event_key, task_status_label
+from SIERRA_HEALTHCARE.app.modules.notifications.new_pos import (
+    NEW_PO_ACTION, acknowledge_new_po_view, load_new_po_summary, new_po_group,
+    new_po_list_page, new_po_view_receipt,
+)
 
 bp = Blueprint("notifications", __name__, url_prefix="/notifications", template_folder="templates")
 
@@ -71,6 +75,7 @@ def _filtered_list_notifications(args):
 
     page = max(1, args.get("page", 1, type=int) or 1)
     stmt = select(Notification).where(Notification.recipient_user_id == int(current_user.id),
+                                      Notification.target_action != NEW_PO_ACTION,
                                       notification_workspace_predicate(current_user))
     if state == "UNREAD":
         stmt = stmt.where(Notification.is_read.is_(False))
@@ -90,6 +95,7 @@ def list_notifications():
     if request.args.get("_facets") == "1":
         from SIERRA_HEALTHCARE.app.core.facets import Facet, enum, render_facets
         return render_facets(lambda a: _filtered_list_notifications(a)[0], {'state': enum('UNREAD','READ',clear_value='ALL'), 'category': Facet(Notification.category,aliases=('source',)), 'type': Facet(Notification.presentation_type)})
+    grouped_new_pos = new_po_group(current_user)
     stmt, state, category, presentation_type, page = _filtered_list_notifications(request.args)
     page_obj = paginate(stmt, page=page, per_page=10)
     return render_template(
@@ -101,6 +107,7 @@ def list_notifications():
         category_labels=CATEGORY_LABELS,
         presentation_labels=PRESENTATION_LABELS,
         notification_presentation=notification_presentation,
+        new_po_group=grouped_new_pos,
     )
 
 
@@ -108,12 +115,14 @@ def list_notifications():
 @login_required
 def recent_api():
     uid = int(current_user.id)
+    grouped_new_pos = new_po_group(current_user)
     unread = db.session.execute(
         select(func.count(Notification.id)).where(Notification.recipient_user_id == uid, Notification.is_read.is_(False),
                                                   notification_workspace_predicate(current_user))
     ).scalar_one()
     rows = list(db.session.execute(
-        select(Notification).where(Notification.recipient_user_id == uid, notification_workspace_predicate(current_user))
+        select(Notification).where(Notification.recipient_user_id == uid, Notification.target_action != NEW_PO_ACTION,
+                                   notification_workspace_predicate(current_user))
         .order_by(Notification.created_at.desc(), Notification.id.desc()).limit(7)
     ).scalars())
     payload = []
@@ -142,8 +151,40 @@ def recent_api():
     login_id = getattr(getattr(g, 'shared_identity', current_user), 'id', uid)
     return jsonify(ok=True, user_id=str(login_id), workspace=current_workspace(),
                    workspace_permissions={key: bool(entitlements[key]) for key in ('healthcare', 'life')},
-                   unread_count=int(unread or 0), notifications=payload,
+                   unread_count=int(unread or 0), notifications=payload, new_po_group=grouped_new_pos,
                    all_url=url_for("notifications.list_notifications", workspace=current_workspace()))
+
+
+@bp.get('/new-pos')
+@login_required
+def new_purchase_orders():
+    page = new_po_list_page(current_user, request.args.get('page', 1, type=int) or 1)
+    if request.args.get('_fragment') == '1':
+        html = render_template('notifications/_new_po_list.html', new_po_page=page)
+        return jsonify(ok=True, html=html, count=page.total, page=page.page)
+    return render_template('notifications/new_pos.html', new_po_page=page)
+
+
+@bp.get('/new-pos/<int:notification_id>/summary')
+@login_required
+def new_purchase_order_summary(notification_id):
+    notice, summary, lines = load_new_po_summary(
+        current_user, notification_id, request.args.get('line_page', 1, type=int) or 1)
+    # Generate a receipt only after the authorized summary rendered successfully.
+    # Rendering or network failures do not mutate any per-user read state.
+    html = render_template('notifications/_new_po_summary.html', summary=summary,
+                           line_page=lines, notification_id=notification_id)
+    return jsonify(ok=True, html=html,
+                   viewed_url=url_for('notifications.new_purchase_order_viewed', notification_id=notification_id),
+                   receipt_token=new_po_view_receipt(current_user, notice))
+
+
+@bp.post('/new-pos/<int:notification_id>/viewed')
+@login_required
+def new_purchase_order_viewed(notification_id):
+    payload = request.get_json(silent=True) or request.form
+    count = acknowledge_new_po_view(current_user, notification_id, payload.get('receipt_token'))
+    return jsonify(ok=True, new_po_count=count)
 
 
 @bp.get("/<int:notification_id>/open")
@@ -157,6 +198,8 @@ def open_notification(notification_id: int):
     ).scalar_one_or_none()
     if row is None:
         abort(404)
+    if row.target_action == NEW_PO_ACTION:
+        return redirect(url_for('notifications.new_purchase_orders', open_notification=row.id))
     target = _open_target(row)
     if not row.is_read:
         row.is_read = True
@@ -176,6 +219,8 @@ def mark_read(notification_id: int):
     ).scalar_one_or_none()
     if row is None:
         abort(404)
+    if row.target_action == NEW_PO_ACTION:
+        abort(400, description='Open the individual PO summary to mark this notification viewed.')
     if not row.is_read:
         row.is_read = True
         row.read_at = utcnow()
@@ -193,6 +238,7 @@ def mark_all_read():
     result = db.session.execute(
         update(Notification).where(
             Notification.recipient_user_id == int(current_user.id), Notification.is_read.is_(False),
+            Notification.target_action != NEW_PO_ACTION,
             notification_workspace_predicate(current_user)
         ).values(is_read=True, read_at=now)
     )

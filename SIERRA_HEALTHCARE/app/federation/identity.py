@@ -31,7 +31,12 @@ def load_life_user(user_id):
     token=browser_session.get('federation_token')
     if not token: return None
     result=remote_call('identity/session/introspect',{'token':token})
-    if not result.get('active'): return None
+    if not result.get('active'):
+        from .sessions import forget_authentication
+        forget_authentication()
+        return None
+    from .sessions import persist_browser_session
+    persist_browser_session()
     p=principal(result['user'])
     if not state(p)['life'] or p.must_change_password: return None
     from SIERRA_HEALTHCARE.app.independent.identity import local_actor

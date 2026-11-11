@@ -309,7 +309,10 @@ def operations_line_statement(args, *, user=None):
     sort_key = str(args.get("sort", "") or "").strip()
     sort_col = _stock_status_expression(stock_qty) if sort_key == "stock_availability_qty" else SORT_COLUMNS.get(sort_key)
     direction = str(args.get("dir", "desc") or "desc").lower()
-    if sort_col is not None:
+    if sort_key == "line_number":
+        from SIERRA_HEALTHCARE.app.modules.operations.line_ordering import po_line_ordering
+        stmt = stmt.order_by(*po_line_ordering(descending=direction != "asc"))
+    elif sort_col is not None:
         stmt = stmt.order_by(asc(sort_col) if direction == "asc" else desc(sort_col), OperationsOrderLine.id.desc())
     else:
         stmt = stmt.order_by(OperationsOrderLine.created_at.desc(), OperationsOrderLine.id.desc())

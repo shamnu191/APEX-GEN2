@@ -88,6 +88,8 @@ def create_app(config_class=Config):
     init_databases(app)
     from SIERRA_HEALTHCARE.app.independent.integration import register_capture
     register_capture()
+    from SIERRA_HEALTHCARE.app.modules.notifications.new_pos import init_new_po_notifications
+    init_new_po_notifications(app)
     from SIERRA_HEALTHCARE.app.independent.ownership import register_ownership
     register_ownership()
     from SIERRA_HEALTHCARE.app.federation import WORKSPACE
@@ -107,23 +109,8 @@ def create_app(config_class=Config):
         if WORKSPACE == "life":
             from SIERRA_HEALTHCARE.app.federation.identity import load_life_user
             return load_life_user(user_id)
-        try:
-            from SIERRA_HEALTHCARE.app.independent.database import identity_session, target
-            from sqlalchemy.orm import lazyload
-            # The request permission map performs its own current grouped read.
-            # Do not eagerly read the same permission collection during login hydration.
-            user = (identity_session() if target() == "life" else db.session).get(User, int(user_id), options=[lazyload(User.module_permissions)])
-        except (TypeError, ValueError):
-            return None
-        if user is None or not user.is_active:
-            return None
-        try:
-            session_version = int(session.get("auth_version", 0))
-        except (TypeError, ValueError):
-            return None
-        if session_version != int(user.auth_version or 1):
-            return None
-        return user
+        from SIERRA_HEALTHCARE.app.federation.sessions import load_healthcare_user
+        return load_healthcare_user(user_id)
 
     from SIERRA_HEALTHCARE.app.modules.auth.routes import bp as auth_bp
     from SIERRA_HEALTHCARE.app.modules.home.routes import bp as home_bp
@@ -270,7 +257,8 @@ def create_app(config_class=Config):
             return redirect(url_for("auth.login"))
         if current_user.must_change_password:
             return redirect(url_for("auth.change_password"))
-        return redirect(url_for(default_landing_endpoint(current_user)))
+        from SIERRA_HEALTHCARE.app.modules.auth.routes import authenticated_landing_url
+        return redirect(authenticated_landing_url(current_user))
 
 
     @app.errorhandler(403)

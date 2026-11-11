@@ -37,7 +37,7 @@ def _create_parents(batch_id, actor_id, budget):
         return
     prefix, first, pad = reserve_reference_span('OPS', count)
     budget.check(database=True)
-    db.session.execute(text("""WITH missing AS (""" + missing + """), numbered AS (
+    created_order_ids = list(db.session.execute(text("""WITH missing AS (""" + missing + """), numbered AS (
         SELECT po_number, (:first + row_number() OVER (ORDER BY po_number) - 1)::text n FROM missing
       )
       INSERT INTO operations_orders
@@ -45,7 +45,10 @@ def _create_parents(batch_id, actor_id, budget):
       SELECT :prefix || lpad(n, greatest(:pad, length(n)), '0'), po_number, :actor, :actor, now(), now()
       FROM numbered ORDER BY po_number
       ON CONFLICT (external_po_number) DO NOTHING
-      """), {'batch': batch_id, 'actor': actor_id, 'prefix': prefix, 'first': first, 'pad': pad})
+      RETURNING id
+      """), {'batch': batch_id, 'actor': actor_id, 'prefix': prefix, 'first': first, 'pad': pad}).scalars())
+    from SIERRA_HEALTHCARE.app.modules.notifications.new_pos import capture_bulk_created_po_ids
+    capture_bulk_created_po_ids(db.session, created_order_ids)
 
 
 def line_insert_sql():

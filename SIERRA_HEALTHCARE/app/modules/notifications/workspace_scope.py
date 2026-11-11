@@ -29,7 +29,9 @@ def notification_workspace_predicate(user, workspace=None):
         return false()
     factory = Notification.target_action.in_(tuple(sorted(LIFE_ACTIONS)))
     if workspace == HEALTHCARE:
-        return ~factory
+        from .new_pos import NEW_PO_ACTION, new_po_visible_predicate
+        return and_(~factory, or_(Notification.target_action != NEW_PO_ACTION,
+                                 new_po_visible_predicate(user)))
     if workspace != LIFE:
         return false()
     from SIERRA_HEALTHCARE.app.modules.factory.routing import factory_lines_statement

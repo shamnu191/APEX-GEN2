@@ -145,7 +145,7 @@
   }
   function paintLoading() {
     root.hidden = false; setBackgroundBlocked(true); root.dataset.phase = state.phase;
-    $('workspaceTransitionTitle').textContent = state.target === 'life' ? 'Entering Sierra Life' : 'Returning to Sierra Healthcare';
+    $('workspaceTransitionTitle').textContent = state.target === 'life' ? 'Entering Sierra Life' : state.entry ? 'Entering Sierra Healthcare' : 'Returning to Sierra Healthcare';
     $('workspaceTransitionSubtitle').textContent = state.target === 'life' ? 'Preparing Factory Workspace…' : 'Preparing Healthcare Workspace…';
     $('workspaceTransitionStatus').textContent = 'Checking access and preparing the workspace…';
     $('workspaceTransitionProgress').hidden = false; $('workspaceTransitionError').hidden = true;
@@ -311,7 +311,7 @@
     const assertCurrent = () => { if (ticket !== generation || controller?.signal.aborted || state.phase !== 'loading') throw new DOMException('Cancelled', 'AbortError'); };
     state = {phase: 'loading', target, userId: previous?.userId || userId(),
       sourceWorkspace: previous?.sourceWorkspace || here(), sourceUrl: previous?.sourceUrl || location.href,
-      sourceRevoked: Boolean(previous?.sourceRevoked),
+      sourceRevoked: Boolean(previous?.sourceRevoked), entry: Boolean(previous?.entry),
       startedAt: Date.now(), mediaReadyAt: 0};
     paintLoading(); emit('start', {from: state.sourceWorkspace, workspace: target}); watchdog();
     try {
@@ -390,6 +390,18 @@
       emit('complete', {workspace: target, elapsed});
     } catch (error) { if (error.name !== 'AbortError') showFailure(error); }
   }
+  function enterWorkspace(target, source) {
+    if (state.phase !== 'idle' || !names[target]) return;
+    trigger = source;
+    void performSwitch(target, {entry: true, sourceUrl: location.href,
+      sourceWorkspace: here(), userId: userId()});
+  }
+  document.addEventListener('submit', event => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || !form.dataset.entryWorkspace) return;
+    event.preventDefault();
+    enterWorkspace(form.dataset.entryWorkspace, form.querySelector('[data-workspace-entry]'));
+  });
   document.addEventListener('click', event => {
     const button = event.target.closest('[data-workspace-switch]'); if (!button) return;
     event.preventDefault(); showConfirmation(button.dataset.workspaceSwitch, button);
@@ -436,5 +448,9 @@
   window.ApexWorkspaceSwitch = Object.freeze({markClean: () => { changedInputs.clear(); rememberedChange = false; },
     getState: () => ({phase: state.phase, target: state.target || null, mediaMode: root.dataset.mediaMode || null})});
   if (window.__APEX_WORKSPACE_HANDOFF) void resume(window.__APEX_WORKSPACE_HANDOFF);
-  else delete document.documentElement.dataset.workspaceTransition;
+  else {
+    delete document.documentElement.dataset.workspaceTransition;
+    const automatic = document.body.dataset.workspaceAutoEntry;
+    if (names[automatic]) enterWorkspace(automatic, document.querySelector('[data-workspace-entry]'));
+  }
 })();

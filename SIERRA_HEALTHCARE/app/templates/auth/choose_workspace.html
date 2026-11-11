@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en" data-workspace="healthcare">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  {% include 'workspaces/_switch_bootstrap.html' %}
+  <title>Choose Your Workspace · APEX GEN2</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='brand/favicon.svg') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/aurora_auth.css') }}?v=0123">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/workspace_choice.css') }}?v=0157">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/workspace_switch.css') }}?v=0128">
+</head>
+<body class="login-page aurora-auth workspace-choice-page" data-workspace="healthcare" data-workspace-user-id="{{ shared_login_id }}"{% if auto_workspace %} data-workspace-auto-entry="{{ auto_workspace }}"{% endif %}>
+  {% from 'components/aurora_icons.html' import aurora_icon %}
+  <main class="login-shell workspace-choice-shell">
+    <section class="login-card workspace-choice-card" aria-labelledby="workspaceChoiceTitle">
+      <img class="workspace-choice-logo" src="{{ url_for('static', filename='brand/apex-gen2-logo.svg') }}" alt="APEX GEN2" width="158">
+      <div class="login-heading">
+        <p class="eyebrow">YOUR ERP WORKSPACE</p>
+        <h1 id="workspaceChoiceTitle">{% if auto_workspace %}Entering {{ 'Sierra Healthcare' if auto_workspace == 'healthcare' else 'Sierra Life' }}{% else %}Choose Your Workspace{% endif %}</h1>
+        <p>{% if auto_workspace %}Preparing your authorized workspace.{% else %}Select the ERP profile you want to open.{% endif %}</p>
+      </div>
+      <div class="workspace-choice-grid{% if workspace_choices|length == 1 %} is-single{% endif %}">
+        {% for key in workspace_choices %}
+        <form method="post" action="{{ url_for('auth.enter_workspace') }}" class="workspace-choice-option" data-entry-workspace="{{ key }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="workspace" value="{{ key }}">
+          <span class="workspace-choice-icon">{{ aurora_icon('delivery' if key == 'healthcare' else 'factory') }}</span>
+          <h2>{{ 'Sierra Healthcare' if key == 'healthcare' else 'Sierra Life' }}</h2>
+          <p>{{ 'Healthcare workspace' if key == 'healthcare' else 'Factory workspace' }}</p>
+          <button type="submit" class="btn btn-primary" data-workspace-entry="{{ key }}">Enter {{ 'Sierra Healthcare' if key == 'healthcare' else 'Sierra Life' }}</button>
+        </form>
+        {% endfor %}
+      </div>
+      <div class="workspace-choice-footer"><span>Signed in as <strong>{{ shared_login_display_name }}</strong></span><form method="post" action="{{ url_for('auth.logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit" class="workspace-choice-signout">Sign out</button></form></div>
+      <noscript><p class="login-security">Use the Enter button to open your authorized workspace.</p></noscript>
+    </section>
+  </main>
+  {% include 'workspaces/_switch.html' %}
+  <script src="{{ url_for('static', filename='js/workspace_storage.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/workspace_switch.js') }}?v=0157" defer></script>
+</body>
+</html>

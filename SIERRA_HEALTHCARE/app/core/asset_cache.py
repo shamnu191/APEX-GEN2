@@ -59,8 +59,8 @@ def install_asset_cache(app):
             response.headers["Expires"] = "0"
         elif response.status_code >= 400:
             response.headers["Cache-Control"] = "no-store"
-        if request.endpoint == "auth.logout":
-            # Backstop for disabled JS / a logout in another tab. Cookies retain
-            # Flask's normal logout handling; public HTTP assets remain reusable.
-            response.headers["Clear-Site-Data"] = '"storage"'
+        if request.endpoint in {"auth.logout", "federation.signout"} and 200 <= response.status_code < 400:
+            # Explicit signout clears both mounted profile cookies and private
+            # browser storage. Failed central revocation remains retryable.
+            response.headers["Clear-Site-Data"] = '"cache", "cookies", "storage"'
         return response

@@ -56,7 +56,24 @@
       badge.hidden = count < 1;
       list.innerHTML = '';
       const rows = data.notifications || [];
-      if (!rows.length) {
+      const newPOs = data.new_po_group;
+      document.querySelectorAll('[data-new-po-attention]').forEach(section => {
+        section.hidden = !(newPOs && Number(newPOs.count) > 0);
+        const number = section.querySelector('[data-new-po-count]');
+        const message = section.querySelector('[data-new-po-message]');
+        const target = section.querySelector('[data-new-po-group-link]');
+        if (number) number.textContent = String(Number(newPOs?.count) || 0);
+        if (message) message.textContent = newPOs?.message || '';
+        if (target && newPOs?.url) target.href = newPOs.url;
+      });
+      if (newPOs && Number(newPOs.count) > 0) {
+        const link = document.createElement('a');
+        link.className = 'notification-panel-item is-unread notification-panel-new-po-group';
+        link.href = newPOs.url;
+        link.innerHTML = `<span class="notification-state-dot" aria-hidden="true"></span><span class="notification-panel-copy"><span class="new-po-eyebrow">Attention Required</span><strong>${escapeHtml(newPOs.title)}</strong><span>${escapeHtml(newPOs.message)}</span><small>View New POs · ${Number(newPOs.count)} New POs</small></span>`;
+        list.appendChild(link);
+      }
+      if (!rows.length && !(newPOs && Number(newPOs.count) > 0)) {
         list.innerHTML = '<div class="notification-panel-empty">No notifications yet.</div>';
       } else {
         rows.forEach((row) => {
@@ -87,6 +104,7 @@
   refresh();
   window.setInterval(refresh, 45000);
   window.addEventListener('focus', refresh);
+  window.addEventListener('apex:notifications-refresh', refresh);
   window.addEventListener('apex:workspace-transition-start',()=>{transitionPending=true;contextEpoch+=1;clearPrivate();});
   window.addEventListener('apex:workspace-transition-return',()=>{transitionPending=false;contextEpoch+=1;void refresh();});
 })();

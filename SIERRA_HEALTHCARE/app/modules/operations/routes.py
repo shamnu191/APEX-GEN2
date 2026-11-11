@@ -24,6 +24,7 @@ from SIERRA_HEALTHCARE.app.modules.operations.columns import (
 from SIERRA_HEALTHCARE.app.modules.items.models import Item
 from SIERRA_HEALTHCARE.app.modules.locations.display import format_location_display
 from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBatchAllocation, OperationsBooking, OperationsOrder, OperationsOrderLine
+from SIERRA_HEALTHCARE.app.modules.operations.line_ordering import po_line_ordering
 from SIERRA_HEALTHCARE.app.modules.operations.booking_columns import BOOKING_CHOOSER_COLUMNS, BOOKING_DEFAULT_COLUMN_KEYS, BOOKING_TABLE_COLUMNS
 from SIERRA_HEALTHCARE.app.modules.operations.importing import (
     MAX_UPLOAD_BYTES, import_operations_rows, operations_template_bytes, validate_operations_workbook,
@@ -380,7 +381,7 @@ def order_tracking_check_po():
             operations_line_statement({}, user=current_user)
             .where(OperationsOrderLine.operations_order_id == int(order.id))
             .order_by(None)
-            .order_by(OperationsOrderLine.line_number.asc(), OperationsOrderLine.id.asc())
+            .order_by(*po_line_ordering())
         )
         lines = list(db.session.execute(scoped_stmt).scalars().unique().all())
         if _sales_order_view() and not lines:
@@ -390,7 +391,7 @@ def order_tracking_check_po():
             select(OperationsOrderLine)
             .where(OperationsOrderLine.operations_order_id == int(order.id), OperationsOrderLine.is_active.is_(True))
             .options(joinedload(OperationsOrderLine.item), joinedload(OperationsOrderLine.po_type))
-            .order_by(OperationsOrderLine.line_number.asc(), OperationsOrderLine.id.asc())
+            .order_by(*po_line_ordering())
         ).scalars().unique().all())
         # Batched lookup, never one historical-balance query per displayed line.
         if not _sales_order_view():

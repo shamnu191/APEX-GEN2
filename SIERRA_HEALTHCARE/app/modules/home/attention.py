@@ -26,6 +26,8 @@ def allowed_categories(user):
     if can('operations_delivery_request'):add('delivery_response','Warehouse replies awaiting your approval','delivery')
     if can('operations_order_tracking'):
         add('sales_approval','Pending Sales Order approvals' if user.is_admin else 'My pending Sales Order approvals','purchase-order')
+        from SIERRA_HEALTHCARE.app.modules.notifications.new_pos import eligible_sales_user
+        if eligible_sales_user(user):add('new_sales_pos','New Purchase Orders Added','purchase-order','info')
     if can('procurement_purchase_orders') or can('procurement_my_orders'):add('procurement','Procurement requests awaiting action','purchase-order')
     if can('procurement_upcoming_shipments'):add('shipments','Unfinished shipments','shipment','info')
     if can('procurement_upcoming_shipments'):add('shipment_late','Shipments past ETA','shipment','danger')
@@ -44,6 +46,11 @@ def allowed_categories(user):
 
 def queue_statement(user,key,*,inventory_receipts_with_stock=None):
     if key not in {c['key'] for c in allowed_categories(user)}:raise PermissionError('This attention category is not authorized.')
+    if key=='new_sales_pos':
+        from SIERRA_HEALTHCARE.app.modules.notifications.new_pos import new_po_visible_predicate, process_pending_new_pos
+        from SIERRA_HEALTHCARE.app.modules.notifications.models import Notification
+        process_pending_new_pos()
+        return select(Notification.id.label('id'),Notification.reference.label('reference'),Notification.title.label('description')).where(new_po_visible_predicate(user))
     if key=='tasks':return select(Task.id.label('id'),Task.task_ref.label('reference'),Task.title.label('description')).where(assigned_task_predicate(user.id),action_required_predicate('tasks',Task.status))
     if key.startswith('delivery_'):
         if key=='delivery_response':
@@ -98,6 +105,7 @@ def queue_statement(user,key,*,inventory_receipts_with_stock=None):
 
 
 def record_url(user,key,record_id):
+    if key=='new_sales_pos':return url_for('notifications.new_purchase_orders')
     if key=='factory_receiving':
         from SIERRA_HEALTHCARE.app.modules.procurement.models import PurchaseOrderDispatchLine
         row=db.session.get(PurchaseOrderDispatchLine,record_id)
@@ -133,7 +141,10 @@ def attention_payload(user):
     rows=[]
     for key in keys:
         count=int(counts[key].count);url=None
-        if count==1:url=record_url(user,key,counts[key].only_id)
+        if key=='new_sales_pos' and count:url=url_for('notifications.new_purchase_orders')
+        elif count==1:url=record_url(user,key,counts[key].only_id)
         elif count>1:url=url_for('home.attention_queue',category=key)
-        rows.append({**lookup[key],'count':count,'target_url':url,'detail':'No records require action.' if not count else 'Open the exact record.' if count==1 else 'Open matching records.'})
+        detail='No records require action.' if not count else 'Open the exact record.' if count==1 else 'Open matching records.'
+        if key=='new_sales_pos' and count:detail=f'{count} new PO' + (' is' if count==1 else 's are') + ' available for review.'
+        rows.append({**lookup[key],'count':count,'target_url':url,'detail':detail})
     return {'kind':'attention','items':rows,'categories':categories,'settings':settings}

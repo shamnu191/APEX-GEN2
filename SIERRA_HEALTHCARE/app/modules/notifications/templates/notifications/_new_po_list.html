@@ -1,0 +1,19 @@
+{% from 'components/pagination.html' import render_pagination %}
+<div class="new-po-list-caption"><strong>Your new POs</strong><span>Newest first · Opening this list keeps each PO unviewed.</span></div>
+{% if new_po_page.items %}
+<div class="table-wrap new-po-list-table-wrap">
+  <table class="erp-table new-po-list-table" id="newPoTable">
+    <thead><tr><th>PO Number</th><th>Area</th><th>Customer / Hospital</th><th>Added Date</th><th class="action-head">Action</th></tr></thead>
+    <tbody>{% for row in new_po_page.items %}
+      <tr data-new-po-notification="{{ row.notification_id }}">
+        <td><strong class="new-po-reference">{{ row.po_number }}</strong></td><td>{{ row.area or '—' }}</td><td>{{ row.hospital or '—' }}</td><td class="new-po-date">{{ row.created_at|business_datetime }}</td>
+        <td class="action-cell"><button class="btn btn-row-action" type="button" data-new-po-view data-summary-url="{{ row.summary_url }}" data-notification-id="{{ row.notification_id }}" aria-label="View purchase order {{ row.po_number }}">View</button></td>
+      </tr>
+    {% endfor %}</tbody>
+  </table>
+</div>
+{{ render_pagination(new_po_page,'new POs','notifications.new_purchase_orders','page',query_args={}) }}
+{% else %}
+<div class="empty-state compact-empty-state new-po-empty"><strong>You’re up to date</strong><span>No unviewed new purchase orders are waiting for you.</span><a class="btn btn-secondary" href="{{ url_for('operations.order_tracking') }}">Open Sales Orders</a></div>
+{% endif %}
+<p class="new-po-retention-note">New PO attention expires after seven days. Purchase orders remain available in Sales Orders.</p>

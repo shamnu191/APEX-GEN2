@@ -542,7 +542,11 @@ def _create_orders(records, *, actor_id):
                   for po, ref in zip(missing, references)]
         # Concurrent insertion of the same PO is safe; the canonical Line unique
         # constraint plus fresh line revalidation handles a conflicting child.
-        db.session.execute(pg_insert(OperationsOrder).values(values).on_conflict_do_nothing(index_elements=['external_po_number']))
+        created_order_ids = list(db.session.execute(pg_insert(OperationsOrder).values(values)
+            .on_conflict_do_nothing(index_elements=['external_po_number'])
+            .returning(OperationsOrder.id)).scalars())
+        from SIERRA_HEALTHCARE.app.modules.notifications.new_pos import capture_bulk_created_po_ids
+        capture_bulk_created_po_ids(db.session, created_order_ids)
         existing = dict(db.session.execute(select(OperationsOrder.external_po_number, OperationsOrder.id)
             .where(OperationsOrder.external_po_number.in_(pos))).all())
     return existing

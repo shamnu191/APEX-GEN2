@@ -1,4 +1,4 @@
-from flask import Blueprint, flash, redirect, render_template, request, session, url_for
+from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required, login_user, logout_user
 from sqlalchemy import func, select
 
@@ -22,32 +22,85 @@ from SIERRA_HEALTHCARE.app.modules.auth.identity import resolve_login_identifier
 bp = Blueprint("auth", __name__)
 
 
+def authenticated_landing_url(user):
+    from SIERRA_HEALTHCARE.app.core.workspaces import workspace_entitled
+    if user.must_change_password:
+        return url_for("auth.change_password")
+    if session.get("workspace_choice_pending"):
+        return url_for("auth.choose_workspace")
+    preferred = session.get("active_workspace")
+    if preferred in {"healthcare", "life"} and workspace_entitled(user, preferred):
+        return url_for("workspaces.life_home" if preferred == "life" else "workspaces.healthcare_home")
+    return url_for(default_landing_endpoint(user))
+
+
 @bp.route("/login", methods=["GET", "POST"])
 def login():
     if current_user.is_authenticated:
-        endpoint = "auth.change_password" if current_user.must_change_password else default_landing_endpoint(current_user)
-        return redirect(url_for(endpoint))
-
+        return redirect(authenticated_landing_url(current_user))
     form = LoginForm()
     if form.validate_on_submit():
+        from SIERRA_HEALTHCARE.app.federation.sessions import (
+            account_entitled, bind_central_credential, issue_credential, lock_identity)
         user = resolve_login_identifier(form.username.data)
+        if user:
+            # Password verification and issuance share the current account lock.
+            # An Admin password/access change cannot race a stale credential in.
+            user = lock_identity(db.session, user.id)
         if user and user.is_active and user.access_status == "ACTIVE" and user.check_password(form.password.data):
+            if not account_entitled(user):
+                db.session.rollback()
+                flash("Your account has no authorized ERP workspace. Ask your Administrator to review your profile access.", "error")
+                return render_template("auth/login.html", form=form), 403
+            token = issue_credential(db.session, user)
             user.last_login_at = utcnow()
             add_audit_event(module="auth", action="login", summary=f"User {user.username} signed in.", actor_id=user.id)
             db.session.commit()
+            session.clear()
             login_user(user, remember=False, fresh=True)
-            session["auth_version"] = int(user.auth_version or 1)
-            pending = session.pop("federation_after_login", None)
-            if pending and pending.startswith("/auth/authorize?"):
-                return redirect(pending)
-            endpoint = "auth.change_password" if user.must_change_password else default_landing_endpoint(user)
-            return redirect(url_for(endpoint))
-
+            bind_central_credential(user, token)
+            session["workspace_choice_pending"] = True
+            response = redirect(url_for("auth.change_password" if user.must_change_password else "auth.choose_workspace"))
+            # A new explicit login starts a clean browser workspace context.
+            # The shared identity is still established by the existing SSO flow.
+            response.delete_cookie("apex_life_session", path="/life")
+            response.delete_cookie("apex_life_remember", path="/life")
+            response.headers["Clear-Site-Data"] = '"storage"'
+            return response
         add_audit_event(module="auth", action="login_failed", summary="Invalid login attempt.")
         db.session.commit()
         flash("Invalid email/username or password.", "error")
-
     return render_template("auth/login.html", form=form)
+
+
+@bp.get("/choose-workspace")
+@login_required
+def choose_workspace():
+    if current_user.must_change_password:
+        return redirect(url_for("auth.change_password"))
+    from SIERRA_HEALTHCARE.app.core.workspaces import access_state, invalidate_access_state
+    invalidate_access_state(current_user.id)
+    allowed = access_state(current_user)
+    choices = [key for key in ("healthcare", "life") if allowed[key]]
+    if not choices:
+        return render_template("errors/workspace_access.html"), 403
+    return render_template("auth/choose_workspace.html", workspace_choices=choices,
+                           auto_workspace=choices[0] if len(choices) == 1 else None)
+
+
+@bp.post("/choose-workspace/enter")
+@login_required
+def enter_workspace():
+    if current_user.must_change_password:
+        return redirect(url_for("auth.change_password"))
+    from SIERRA_HEALTHCARE.app.core.workspaces import invalidate_access_state, workspace_entitled
+    target = request.form.get("workspace")
+    invalidate_access_state(current_user.id)
+    if target not in {"healthcare", "life"} or not workspace_entitled(current_user, target):
+        abort(403)
+    session["workspace_choice_pending"] = False
+    session["active_workspace"] = target
+    return redirect(url_for("workspaces.life_home" if target == "life" else "workspaces.healthcare_home"))
 
 
 def _email_callback_uris() -> dict[str, str]:
@@ -441,15 +494,23 @@ def _own_password_form(*, forced=False):
                 else:
                     user.set_password(form.new_password.data)
                     user.must_change_password = False
-                    user.auth_version = int(user.auth_version or 1) + 1
-                    new_version = int(user.auth_version)
+                    from SIERRA_HEALTHCARE.app.federation.sessions import revoke_user_credentials, issue_credential, bind_central_credential
+                    revoke_user_credentials(db.session, user)
+                    token = issue_credential(db.session, user)
                     add_audit_event(module="auth", action="password_changed",
                         summary="User changed their own password.", actor_id=user.id,
                         entity_type="user", entity_id=user.id)
                     db.session.commit()
-                    session["auth_version"] = new_version
+                    bind_central_credential(user, token)
                     flash("Password changed successfully.", "success")
-                    return redirect(workspace_url_for(default_landing_endpoint(user) if forced else "auth.my_profile"))
+                    if forced or session.get("workspace_choice_pending"):
+                        session["workspace_choice_pending"] = True
+                        return redirect(url_for("auth.choose_workspace"))
+                    from SIERRA_HEALTHCARE.app.core.workspaces import workspace_entitled
+                    if not workspace_entitled(user, "healthcare"):
+                        from SIERRA_HEALTHCARE.app.federation.transport import origin
+                        return redirect(origin("life") + "/auth/start?next=/my-profile")
+                    return redirect(workspace_url_for("auth.my_profile"))
             db.session.rollback()
         except Exception as exc:
             db.session.rollback()
@@ -494,18 +555,16 @@ def no_access():
 
 @bp.post("/logout")
 def logout():
+    from SIERRA_HEALTHCARE.app.federation.sessions import clear_cookie_response, lock_identity, revoke_user_credentials
     if current_user.is_authenticated:
-        user_id = current_user.id
-        username = current_user.username
-        from SIERRA_HEALTHCARE.app.federation.models import FederationLoginSession
-        from SIERRA_HEALTHCARE.app.core.timezone import utcnow
-        from sqlalchemy import update
-        db.session.execute(update(FederationLoginSession).where(FederationLoginSession.user_id==user_id,FederationLoginSession.revoked_at.is_(None)).values(revoked_at=utcnow()))
-        add_audit_event(module="auth", action="logout", summary=f"User {username} signed out.", actor_id=user_id)
-        db.session.commit()
+        user = lock_identity(db.session, current_user.id)
+        if user:
+            revoke_user_credentials(db.session, user)
+            add_audit_event(module="auth", action="logout", summary=f"User {user.username} signed out of all ERP sessions.", actor_id=user.id)
+            db.session.commit()
     logout_user()
-    session.pop("auth_version", None)
-    return redirect(workspace_url_for("auth.login"))
+    session.clear()
+    return clear_cookie_response(redirect(url_for("auth.login")))
 
 
 @bp.post("/profile/sidebar-preference")

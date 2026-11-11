@@ -191,7 +191,8 @@ def notification_summary(user) -> tuple[dict, ...]:
     uid = int(user.id)
     rows = list(db.session.execute(
         select(Notification)
-        .where(Notification.recipient_user_id == uid, notification_workspace_predicate(user))
+        .where(Notification.recipient_user_id == uid, notification_workspace_predicate(user),
+               Notification.target_action.is_distinct_from('SALES_PO_NEW'))
         .order_by(Notification.is_read.asc(), Notification.created_at.desc(), Notification.id.desc())
         .limit(6)
     ).scalars())
