@@ -42,5 +42,5 @@
 
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script type="application/json" data-ar-config>{"kind":"requests","title":"My Delivery Requests","queueTitle":"My Delivery Requests","subtitle":"Review requests, warehouse proposals and your pending decisions.","table":".operations-delivery-request-page table","queue":["request_ref","po_po_count","requested_by"],"status":"status","facts":["type","mode","total_requested_qty","requested_date"],"sums":[["Requested Qty","total_requested_qty"]],"primaryFilters":["request_type","status","requested_date"],"total":{{ request_page.total|tojson }},"backUrl":{{ workspace_url_for('auth.module_hub',module_key='operations')|tojson }},"actor":{{ (current_user.id|string)|tojson }},"module":"Operations","actionLabel":"View Request"}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0141" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0158" defer></script>
 {% endblock %}

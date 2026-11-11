@@ -42,6 +42,6 @@
 {% if request_page is defined %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script type="application/json" data-ar-config>{"kind": "requests", "title": "Delivery Requests", "queueTitle": "Delivery Request Queue", "subtitle": "Review delivery requests and prepare the warehouse stock response.", "table": "table[data-layout-key=\"delivery_requests.list\"]", "queue": ["request_ref", "po_s", "total_requested_qty"], "status": "action", "facts": ["type", "products", "mode", "total_requested_qty"], "name": null, "sums": [["Requested Units", "total_requested_qty"], ["Requested Products", "products"]], "primaryFilters": ["request_type", "status"], "actionLabel": "View Request Details", "total": {{ request_page.total|tojson }}, "backUrl": {{ workspace_url_for("auth.module_hub",module_key="warehouse")|tojson }}, "actor": {{ (current_user.id|string)|tojson }}, "module": "Warehouse"}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0141" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0158" defer></script>
 {% endif %}
 {% endblock %}

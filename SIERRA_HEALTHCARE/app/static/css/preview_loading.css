@@ -1,0 +1,13 @@
+/* 0158: scoped to main-page previews; no changes to shell or full-detail pages. */
+.apex-preview-skeleton{padding:20px;min-height:250px;display:flex;flex-direction:column;gap:14px;color:var(--apex-text-muted);font-size:12px}
+.apex-preview-label{display:block;margin-bottom:2px}
+.apex-preview-bar,.apex-preview-grid>i{display:block;min-height:14px;border-radius:7px;background:var(--apex-surface-muted,var(--apex-border));animation:apex-preview-pulse 1.2s ease-in-out infinite alternate}
+.apex-preview-bar.title{height:24px;width:58%}.apex-preview-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:8px 0}.apex-preview-grid>i{height:62px}
+.apex-preview-error{padding:24px;color:var(--apex-text);line-height:1.55}.apex-preview-error>p{margin:0 0 16px}
+[data-record-preview]>.aw-detail{max-height:clamp(550px,calc(100dvh - 300px),900px);overflow-y:auto;scrollbar-gutter:stable;overflow-anchor:none}
+[data-record-preview]>.aw-detail :is(.aw-panel-head,.aw-tabs){position:static}
+[data-record-preview]>.aw-detail :is(.aw-items,.aw-sales-item-wrap){max-height:none;overflow-x:auto}
+.ar-detail{overflow-anchor:none}.ar-detail :is(.ar-detail-head,.ar-tabs){position:static}
+@keyframes apex-preview-pulse{from{opacity:.45}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){.apex-preview-skeleton *{animation:none!important}}
+@media(max-width:760px){[data-record-preview]>.aw-detail{max-height:75dvh;min-height:300px}}

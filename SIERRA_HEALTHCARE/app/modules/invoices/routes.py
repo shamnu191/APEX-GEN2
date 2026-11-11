@@ -107,6 +107,13 @@ def list_invoices():
         return invoice_facets(current_user)
     full_view = getattr(request, "endpoint", None) == "invoices.full_view"
     filters = _filters()
+    if not full_view and request.headers.get("X-APEX-Preview") == "record":
+        from SIERRA_HEALTHCARE.app.core.aurora_workspace import invoice_workspace, workspace_url
+        workspace = invoice_workspace(filters, current_user, preview_only=True)
+        html = render_template("invoices/_preview.html", workspace=workspace,
+            workspace_url=workspace_url, filters=filters,
+            invoice_permissions=module_permissions(current_user, PERMISSION_KEY), money_hidden=_money_hidden())
+        return html, 200, {"Cache-Control":"no-store, private", "Vary":"X-APEX-Preview, Cookie", "X-APEX-Preview":"record"}
     # Operational Invoice List is intentionally line-level: one row per Invoice
     # Line while Header normalization remains one Invoice -> many Lines.
     page = paginate(

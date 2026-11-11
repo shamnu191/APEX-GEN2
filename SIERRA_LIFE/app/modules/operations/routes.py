@@ -170,6 +170,16 @@ def _render_tracking(*, full_view: bool):
     if expired:
         db.session.commit()
     state = _query_state()
+    if not full_view and request.headers.get("X-APEX-Preview") == "record":
+        from SIERRA_LIFE.app.core.aurora_workspace import sales_workspace, workspace_url
+        workspace = sales_workspace(state, current_user, preview_only=True)
+        workspace["quantities"] = tracking_quantity_snapshots_by_line_ids(line.id for line in workspace["lines"].items)
+        html = render_template("operations/_preview.html", workspace=workspace,
+            workspace_url=workspace_url, state=state,
+            operations_permissions=module_permissions(current_user, PERMISSION_KEY),
+            delivery_request_permissions=module_permissions(current_user, "operations_delivery_request"),
+            sales_restricted=_sales_order_view())
+        return html, 200, {"Cache-Control":"no-store, private", "Vary":"X-APEX-Preview, Cookie", "X-APEX-Preview":"record"}
     # Both presentations show ten rows. The first five pages cover the latest
     # fifty lines; the authoritative total keeps older matches accessible.
     per_page = 10

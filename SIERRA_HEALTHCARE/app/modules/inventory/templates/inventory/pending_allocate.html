@@ -1,10 +1,10 @@
-{% extends 'layouts/base.html' %}
+{% extends 'layouts/preview.html' if request.method == 'GET' and request.headers.get('X-APEX-Preview') == 'record' else 'layouts/base.html' %}
 {% block title %}Pending Allocation · {{ app_name }}{% endblock %}
 {% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/pending_allocation_layout.css') }}?v=0120">{% endblock %}
 {% block page_heading %}Pending Allocation{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0141" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0158" defer></script>
 <div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('inventory.pending_allocation') }}">← Back to Pending Allocation</a></nav>
 
 {% set shipment_line=line.shipment_line %}

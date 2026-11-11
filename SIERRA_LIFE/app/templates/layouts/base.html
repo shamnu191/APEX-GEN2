@@ -9,6 +9,7 @@
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='brand/favicon.svg') }}">
   <link rel="apple-touch-icon" href="{{ url_for('static', filename='brand/apex-app-icon-192.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=0132-delivery-approval">
+  <link rel="stylesheet" href="{{ url_for('static',filename='css/preview_loading.css') }}?v=0158">
   {% block extra_head %}{% endblock %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/apex_design_system.css') }}?v=20261002-premium-ui-v1">
   {% if request.blueprint in ['operations','invoices','po_types'] %}<link rel="stylesheet" href="{{ url_for('static', filename='css/po_types.css') }}?v=20261023-0094">{% endif %}
@@ -98,6 +99,7 @@
   <script src="{{ url_for('static', filename='js/upload_error_downloads.js') }}?v=20261024" defer></script>
 {% if current_user.is_authenticated %}<span id="displayPreferences" hidden data-endpoint="{{ request.endpoint }}" data-url="{{ url_for('home.display_preferences') }}"></span><script src="{{ url_for('static',filename='js/controlled_display.js') }}?v=20261027-flow" defer></script>{% endif %}
 {% if request.blueprint in ('operations','invoices') %}<script src="{{ url_for('static',filename='js/business_date_ranges.js') }}?v=0108-ui" defer></script>{% endif %}
+<script src="{{ url_for('static',filename='js/preview_loading.js') }}?v=0158"></script>
 {% block extra_scripts %}{% endblock %}
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/faceted_filters.js') }}?v=0137" defer></script>{% endif %}
 {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/keyboard_navigation.js') }}?v=0130" defer></script>{% endif %}

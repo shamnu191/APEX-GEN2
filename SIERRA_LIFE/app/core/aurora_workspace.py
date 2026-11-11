@@ -1,5 +1,5 @@
 """Read-only, scoped card projections; transaction and spreadsheet services are unchanged."""
-from flask import request, url_for
+from flask import abort, request, url_for
 from sqlalchemy import select, func, case
 from SIERRA_LIFE.app.extensions import db
 from SIERRA_LIFE.app.core.pagination import Page, paginate
@@ -25,13 +25,19 @@ def _page(stmt, key, *, total=None, scalar=False, fallback=None):
     return Page(list(result.scalars() if scalar else result.mappings()), page, 10, total)
 
 
-def sales_workspace(state, user, summary):
+def sales_workspace(state, user, summary=None, *, preview_only=False):
     from SIERRA_LIFE.app.modules.operations.queries import operations_line_statement, tracking_remaining_qty_expression
     from SIERRA_LIFE.app.modules.operations.models import OperationsOrder, OperationsOrderLine as L
     from SIERRA_LIFE.app.modules.po_types.models import POType
     from SIERRA_LIFE.app.modules.inventory.availability import attach_stock_availability, available_by_item_statement
     from SIERRA_LIFE.app.core.delivery_cost_access import delivery_cost_operations_line_predicate
     base=operations_line_statement(state, user=user)
+    if preview_only:
+        selected_id=request.args.get('po_id', type=int)
+        if selected_id is None or not 0 < selected_id <= 9223372036854775807:
+            abort(404)
+        # The existing permission/area/filter predicate stays in this statement.
+        base=base.where(L.operations_order_id==selected_id)
     # Rank each visible line using the existing committed sort, then group its PO.
     source=base.with_only_columns(L.id.label('line_id'),L.operations_order_id.label('order_id'),L.item_id,L.line_type,
         L.hospital,L.delivery_location,L.area,L.type,OperationsOrder.is_closed,POType.name.label("po_type"),
@@ -46,9 +52,10 @@ def sales_workspace(state, user, summary):
         func.max(case((source.c.remaining>0,1),else_=0)).label('has_open'),func.min(source.c.rank).label('rank')).group_by(source.c.order_id).subquery()
     stmt=select(OperationsOrder.id,OperationsOrder.external_po_number.label('number'),OperationsOrder.po_date,
         OperationsOrder.created_at,OperationsOrder.updated_at,OperationsOrder.is_closed,*[c for c in grouped.c if c.key!='order_id']).join(grouped,grouped.c.order_id==OperationsOrder.id).order_by(grouped.c.rank)
-    cards=_page(stmt,'po_page',total=summary['po_count'])
+    cards=Page([],1,10,0) if preview_only else _page(stmt,'po_page',total=summary['po_count'])
     selected_id=request.args.get('po_id',type=int)
     selected=db.session.execute(stmt.where(OperationsOrder.id==selected_id)).mappings().first() if selected_id else None
+    if preview_only and selected is None: abort(404)
     if selected is None and cards.items: selected=cards.items[0]
     if selected is not None:
         from SIERRA_LIFE.app.modules.delivery_requests.celiac import celiac_line_predicate
@@ -59,10 +66,12 @@ def sales_workspace(state, user, summary):
             celiac_line_predicate()).limit(1)) is not None
     lines=_page(base.where(L.operations_order_id==selected['id']),'item_page',total=selected['count'],scalar=True,fallback='page') if selected else Page([],1,10,0)
     attach_stock_availability(lines.items)
-    stock=available_by_item_statement(item_id_query=select(source.c.item_id).distinct()).subquery()
-    attention=db.session.scalar(select(func.count(func.distinct(source.c.order_id))).select_from(source).outerjoin(stock,stock.c.item_id==source.c.item_id).where(
-        source.c.is_closed.is_(False),source.c.remaining>0,source.c.line_type=='NORMAL',source.c.cost_only.is_(False),source.c.item_id.is_not(None),func.coalesce(stock.c.available_qty,0)<source.c.remaining))
-    opened=db.session.scalar(select(func.count()).select_from(grouped).join(OperationsOrder, OperationsOrder.id==grouped.c.order_id).where(grouped.c.has_open==1, OperationsOrder.is_closed.is_(False)))
+    attention=opened=0
+    if not preview_only:
+        stock=available_by_item_statement(item_id_query=select(source.c.item_id).distinct()).subquery()
+        attention=db.session.scalar(select(func.count(func.distinct(source.c.order_id))).select_from(source).outerjoin(stock,stock.c.item_id==source.c.item_id).where(
+            source.c.is_closed.is_(False),source.c.remaining>0,source.c.line_type=='NORMAL',source.c.cost_only.is_(False),source.c.item_id.is_not(None),func.coalesce(stock.c.available_qty,0)<source.c.remaining))
+        opened=db.session.scalar(select(func.count()).select_from(grouped).join(OperationsOrder, OperationsOrder.id==grouped.c.order_id).where(grouped.c.has_open==1, OperationsOrder.is_closed.is_(False)))
     related=[]
     from SIERRA_LIFE.app.core.security import module_permissions
     if selected and module_permissions(user,'operations_delivery_request').view:
@@ -77,20 +86,28 @@ def sales_workspace(state, user, summary):
         invoice_access=module_permissions(user,'invoices').view)
 
 
-def invoice_workspace(filters,user):
+def invoice_workspace(filters,user, *, preview_only=False):
     from SIERRA_LIFE.app.modules.invoices.queries import invoice_line_list_statement
     from SIERRA_LIFE.app.modules.invoices.models import Invoice,InvoiceLine as L
     from SIERRA_LIFE.app.modules.operations.models import OperationsOrder
     base=invoice_line_list_statement(user,filters)
+    if preview_only:
+        selected_id=request.args.get('selected_invoice',type=int)
+        if selected_id is None or not 0 < selected_id <= 9223372036854775807:
+            abort(404)
+        base=base.where(L.invoice_id==selected_id)
     source=base.with_only_columns(L.id,L.invoice_id,L.line_value,L.invoice_qty,OperationsOrder.external_po_number.label('po'),L.hospital_store_snapshot.label('hospital'),L.tender_snapshot.label('tender'),
         func.row_number().over(order_by=base._order_by_clauses).label('rank')).order_by(None).subquery()
     grouped=select(source.c.invoice_id,func.count().label('count'),func.sum(source.c.line_value).label('value'),func.sum(source.c.invoice_qty).label('quantity'),
         func.min(source.c.po).label('po'),func.count(func.distinct(source.c.po)).label('po_count'),func.min(source.c.hospital).label('hospital'),func.count(func.distinct(source.c.hospital)).label('destinations'),func.min(source.c.tender).label('tender'),func.count(func.distinct(source.c.tender)).label('tenders'),func.min(source.c.rank).label('rank')).group_by(source.c.invoice_id).subquery()
     stmt=select(Invoice.id,Invoice.invoice_number.label('number'),Invoice.receipt,Invoice.paid,Invoice.created_at,Invoice.updated_at,Invoice.payment_date,Invoice.asn_number,Invoice.gr_number,Invoice.sus_number,Invoice.remarks,Invoice.status,*[c for c in grouped.c if c.key!='invoice_id']).join(grouped,grouped.c.invoice_id==Invoice.id).order_by(grouped.c.rank)
-    cards=_page(stmt,'invoice_page')
+    cards=Page([],1,10,0) if preview_only else _page(stmt,'invoice_page')
     selected_id=request.args.get('selected_invoice',type=int)
     selected=db.session.execute(stmt.where(Invoice.id==selected_id)).mappings().first() if selected_id else None
+    if preview_only and selected is None: abort(404)
     if selected is None and cards.items: selected=cards.items[0]
     lines=_page(base.where(L.invoice_id==selected['id']),'invoice_item_page',total=selected['count'],scalar=True) if selected else Page([],1,10,0)
-    counts=db.session.execute(select(func.count().label('total'),func.count().filter(Invoice.receipt.is_(True)).label('gr'),func.count().filter(Invoice.paid.is_(True)).label('paid'),func.count().filter(Invoice.receipt.is_(False)).label('pending')).select_from(Invoice).join(grouped,grouped.c.invoice_id==Invoice.id)).mappings().one()
+    counts={}
+    if not preview_only:
+        counts=db.session.execute(select(func.count().label('total'),func.count().filter(Invoice.receipt.is_(True)).label('gr'),func.count().filter(Invoice.paid.is_(True)).label('paid'),func.count().filter(Invoice.receipt.is_(False)).label('pending')).select_from(Invoice).join(grouped,grouped.c.invoice_id==Invoice.id)).mappings().one()
     return dict(cards=cards,selected=selected,lines=lines,counts=counts)

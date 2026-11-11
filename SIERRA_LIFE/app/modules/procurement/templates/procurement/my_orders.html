@@ -36,6 +36,6 @@
 
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script type="application/json" data-ar-config>{"kind":"order_requests","title":"Order Request","queueTitle":"Order Requests","subtitle":"Review your requests, supplier responses and delivery progress.","table":"#myOrdersPanel table","queue":["po_id","supplier","products"],"status":"current_status","facts":["requested_by","requested_date","planned_etd","total_qty"],"sums":[["Requested Qty","total_qty"]],"primaryFilters":["status","cancellation"],"total":{{ po_page.total|tojson }},"backUrl":{{ workspace_url_for('auth.module_hub',module_key='procurement')|tojson }},"actor":{{ (current_user.id|string)|tojson }},"module":"Procurement","actionLabel":"View Request"}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0141" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0158" defer></script>
 {% endblock %}
 {% block extra_scripts %}{{ super() }}<script src="{{ url_for('static', filename='js/order_planned_etd.js') }}?v=20261022-etd-live-1" defer></script><script src="{{ url_for('static', filename='js/factory_proposal_review.js') }}?v=0122" defer></script>{% endblock %}

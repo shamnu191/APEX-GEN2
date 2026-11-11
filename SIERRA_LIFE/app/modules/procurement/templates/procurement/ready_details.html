@@ -3,7 +3,7 @@
 {% block title %}{{ ready.ready_ref }} · Ready to Ship · {{ app_name }}{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0141" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0158" defer></script>
 <div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('ready_to_ship.list_ready') }}">← Back to Ready to Ship</a></nav>
 
 <section class="hero-strip"><div><span class="phase-tag">PROCUREMENT · READY TO SHIP</span><div><h2>{{ ready.ready_ref }}</h2><p><strong class="mono">{{ ready.po_ref }}</strong> · {{ ready.supplier_name }}</p></div></div><a class="btn btn-secondary" href="{{ url_for('ready_to_ship.list_ready') }}">Ready to Ship</a></section>

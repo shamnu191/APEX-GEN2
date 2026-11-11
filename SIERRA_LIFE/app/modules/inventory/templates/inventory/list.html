@@ -163,6 +163,6 @@
 {% if inventory_page is defined %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script type="application/json" data-ar-config>{"kind": "inventory", "title": "Active Inventory", "queueTitle": "Active Inventory Queue", "subtitle": "Inspect active receipts, batch details and physical stock positions.", "table": "table[data-layout-key=\"inventory.active_inventory\"]", "queue": ["inventory_id", "item", "available"], "status": "sfda_status", "facts": ["on_hand", "booked", "on_hold", "available"], "name": "item", "sums": [["On Hand", "on_hand"], ["Available Units", "available"]], "primaryFilters": ["warehouse_id", "sfda_status", "flag_status"], "total": {{ inventory_page.total|tojson }}, "backUrl": {{ workspace_url_for("auth.module_hub",module_key="inventory")|tojson }}, "actor": {{ (current_user.id|string)|tojson }}, "module": "Inventory"}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0141" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0158" defer></script>
 {% endif %}
 {% endblock %}

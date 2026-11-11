@@ -1,9 +1,9 @@
-{% extends 'layouts/base.html' %}
+{% extends 'layouts/preview.html' if request.method == 'GET' and request.headers.get('X-APEX-Preview') == 'record' else 'layouts/base.html' %}
 {% block title %}{{ damage.damage_ref }} · Damage Report{% endblock %}
 {% block page_heading %}Damage Report{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0141" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0158" defer></script>
 <div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('damage_reports.list_reports') }}">← Back to Damage Reports</a></nav>
 
 <section class="panel form-panel shortage-report-detail damage-report-detail">

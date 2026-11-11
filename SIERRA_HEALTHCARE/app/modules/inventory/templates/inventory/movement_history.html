@@ -85,7 +85,7 @@
 {% if movement_page is defined %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script type="application/json" data-ar-config>{"kind": "movement", "title": "Movement History", "queueTitle": "Recent Movement Queue", "subtitle": "Trace recorded stock events, quantities, locations and source references.", "table": "table[data-layout-key=\"inventory.movement_history.inventorymovementpanel\"]", "queue": ["reference", "item", "movement_amount"], "status": "current_state", "facts": ["movement_type", "date", "from", "to"], "name": null, "sums": [["Qty In", "qty_in"], ["Qty Out", "qty_out"]], "primaryFilters": ["warehouse_id", "movement_type"], "total": {{ movement_page.total|tojson }}, "backUrl": {{ workspace_url_for("auth.module_hub",module_key="inventory")|tojson }}, "actor": {{ (current_user.id|string)|tojson }}, "module": "Inventory"}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0141" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0158" defer></script>
 {% endif %}
 {% endblock %}
 {% block extra_scripts %}

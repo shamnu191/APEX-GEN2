@@ -52,7 +52,7 @@
 {% if holdings_page is defined %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script type="application/json" data-ar-config>{"kind": "holdings", "title": "Holded Stock by Warehouse", "queueTitle": "Warehouse Holding Queue", "subtitle": "Review held stock, current locations and remaining quantities.", "table": "table[data-layout-key=\"warehouse.holdings\"]", "queue": ["holding_ref", "held_for", "remaining_held_qty"], "status": "status", "facts": ["warehouse", "original_hold_qty", "remaining_held_qty", "status"], "name": null, "sums": [["Original Held Qty", "original_hold_qty"], ["Remaining Held Qty", "remaining_held_qty"]], "primaryFilters": ["warehouse_id", "status"], "total": {{ holdings_page.total|tojson }}, "backUrl": {{ workspace_url_for("auth.module_hub",module_key="warehouse")|tojson }}, "actor": {{ (current_user.id|string)|tojson }}, "module": "Warehouse"}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0141" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0158" defer></script>
 {% endif %}
 {% endblock %}
 {% block extra_scripts %}<script src="{{ url_for('static', filename='js/warehouse_holdings.js') }}?v=0156" defer></script>{% endblock %}

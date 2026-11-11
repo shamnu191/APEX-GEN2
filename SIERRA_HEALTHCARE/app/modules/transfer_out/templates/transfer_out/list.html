@@ -81,6 +81,6 @@
 {% if transfer_page is defined %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script type="application/json" data-ar-config>{"kind": "transfer", "title": "Transfer Out", "queueTitle": "Transfer Out Register", "subtitle": "Review confirmed transfers, exact batches and recorded returns.", "table": "table[data-layout-key=\"transfer_out.list.transferoutlistpanel\"]", "queue": ["transfer_id", "destination", "total_qty"], "status": "status", "facts": ["type", "total_qty", "transfer_date", "status"], "name": null, "sums": [["Transferred Units", "total_qty"]], "primaryFilters": [], "total": {{ transfer_page.total|tojson }}, "backUrl": {{ workspace_url_for("auth.module_hub",module_key="warehouse")|tojson }}, "actor": {{ (current_user.id|string)|tojson }}, "module": "Warehouse"}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0141" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0158" defer></script>
 {% endif %}
 {% endblock %}

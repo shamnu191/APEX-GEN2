@@ -13,5 +13,5 @@
  document.addEventListener('change',e=>{const proxy=e.target.closest('[data-aw-invoice-filter]');if(!proxy)return;const field=document.querySelector('.invoice-column-filter-row [name="'+proxy.dataset.awInvoiceFilter+'"]');if(field){field.value=proxy.value;field.dispatchEvent(new Event('change',{bubbles:true}));document.getElementById('invoiceFiltersForm')?.requestSubmit();}});
  document.addEventListener('toggle',e=>{if(e.target.matches('.aw-all-fields'))window.ApexWorkspaceStorage.session.setItem('aw-details:'+location.pathname+':'+e.target.id,String(e.target.open));},true);
  const restore=()=>{document.querySelectorAll('.aw-all-fields').forEach(d=>{if(window.ApexWorkspaceStorage.session.getItem('aw-details:'+location.pathname+':'+d.id)==='true')d.open=true;});document.querySelectorAll('[data-aw-tab][aria-selected="false"]').forEach(t=>t.tabIndex=-1);};
- document.addEventListener('apex:invoice-results-updated',restore);restore();
+ document.addEventListener('apex:invoice-results-updated',restore);document.addEventListener('apex:preview-updated',restore);restore();
 })();

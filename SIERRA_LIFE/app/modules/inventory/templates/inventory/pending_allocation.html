@@ -30,6 +30,6 @@
 {% if allocation_page is defined %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script type="application/json" data-ar-config>{"kind": "allocation", "title": "Pending Allocation", "queueTitle": "Placement Queue", "subtitle": "Place the remaining stock into its warehouse, rack and level.", "table": "table[data-layout-key=\"inventory.pending_allocation\"]", "queue": ["receipt", "item", "good_qty"], "status": "status", "facts": ["source", "good_qty", "batch_progress", "status"], "name": null, "sums": [["Good Qty", "good_qty"]], "primaryFilters": ["source"], "actionLabel": "Select Location & Allocate", "total": {{ allocation_page.total|tojson }}, "backUrl": {{ workspace_url_for("auth.module_hub",module_key="inventory")|tojson }}, "actor": {{ (current_user.id|string)|tojson }}, "module": "Inventory"}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0141" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0158" defer></script>
 {% endif %}
 {% endblock %}

@@ -1,11 +1,11 @@
-{% extends 'layouts/base.html' %}
+{% extends 'layouts/preview.html' if request.method == 'GET' and request.headers.get('X-APEX-Preview') == 'record' else 'layouts/base.html' %}
 {% from 'delivery_requests/_item_identity.html' import po_identity %}
 {% block title %}{{ delivery_request.request_ref }} · Delivery Request Approval · {{ app_name }}{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/delivery_request_approval.css') }}?v=0132">{% endblock %}
 {% block content %}
 {% include 'delivery_requests/_workspace_identity.html' %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0141" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0158" defer></script>
 <div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('delivery_requests.approval_list') }}">← Back to Delivery Request Approval</a></nav>
 
 {% include 'delivery_requests/_po_summary.html' %}

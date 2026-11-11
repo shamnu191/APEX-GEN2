@@ -274,6 +274,16 @@ def create_app(config_class=Config):
         return response
 
     @app.after_request
+    def protect_record_preview_response(response):
+        if request.endpoint in {"operations.order_tracking", "invoices.list_invoices"}:
+            response.vary.add("X-APEX-Preview")
+        if request.headers.get("X-APEX-Preview") == "record":
+            response.headers["Cache-Control"] = "no-store, private"
+            response.vary.add("X-APEX-Preview")
+            response.vary.add("Cookie")
+        return response
+
+    @app.after_request
     def signal_native_file_download(response):
         """Signal native/iframe downloads without buffering the XLSX in browser JavaScript."""
         token = str(request.args.get("_erp_download_token", "") or "").strip()
@@ -349,6 +359,10 @@ def create_app(config_class=Config):
 
     @app.context_processor
     def inject_app_context():
+        # 0158: selected-record fragments receive their explicit permission and
+        # record contexts from the guarded route, not another global nav build.
+        if request.method == "GET" and request.headers.get("X-APEX-Preview") == "record" and request.endpoint in {"operations.order_tracking", "invoices.list_invoices"}:
+            return {}
         from SIERRA_HEALTHCARE.app.core.workspaces import current_workspace, workspace_context
         workspace = workspace_context(current_user)
         if current_user.is_authenticated:
