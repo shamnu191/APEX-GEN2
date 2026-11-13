@@ -272,7 +272,7 @@
     try { const data=await fetchJson(button.dataset.detailsUrl); fill(data.shipment); content.hidden=false; }
     catch(err) { showError(err.message||'Unable to load Shipment.'); } finally { loading.hidden=true; }
   }
-  document.querySelectorAll('.warehouse-receipt-trigger').forEach(button => button.addEventListener('click',()=>open(button)));
+  document.addEventListener('click',event=>{const button=event.target.closest('.warehouse-receipt-trigger');if(button){event.preventDefault();open(button);}});
   const autoOpenShipment = new URLSearchParams(window.location.search).get('open_shipment');
   if (autoOpenShipment) {
     const row = document.querySelector(`[data-warehouse-shipment-row="${CSS.escape(String(autoOpenShipment))}"]`);

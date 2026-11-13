@@ -29,6 +29,11 @@ class OperationsValidationError(ValueError):
     pass
 
 
+class OperationsEditConflict(OperationsValidationError):
+    """A reviewed PO/line changed; callers return HTTP 409, not generic failure."""
+    pass
+
+
 def clean_text(value, *, max_length: int | None = None) -> str | None:
     text = str(value or "").strip()
     if not text:
@@ -122,7 +127,7 @@ def resolve_active_item(value) -> Item:
 def _find_order(po_number: str, *, lock: bool = False) -> OperationsOrder | None:
     stmt = select(OperationsOrder).where(OperationsOrder.external_po_number == po_number)
     if lock:
-        stmt = stmt.with_for_update()
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     return db.session.execute(stmt).scalar_one_or_none()
 
 
@@ -463,8 +468,11 @@ def save_operations_order_add_or_edit(
     if proposed_po_date and order.po_date is None:
         order.po_date = proposed_po_date
 
+    type_change = payload.get("po_type_change")
+    if type_change is not None and not isinstance(type_change, dict):
+        raise OperationsValidationError("Invalid PO Type change.")
     closure_change = "po_closed" in payload and payload["po_closed"] != order.is_closed
-    if not raw_existing and not raw_new and not closure_change:
+    if not raw_existing and not raw_new and not closure_change and type_change is None:
         raise OperationsValidationError("No Sales Orders changes were submitted.")
 
     # Lock submitted stored lines before validating optimistic timestamps or edits.
@@ -480,22 +488,35 @@ def save_operations_order_add_or_edit(
             raise OperationsValidationError("The same existing Operations Line cannot be submitted twice.")
         submitted_ids.append(line_id)
 
-    locked_by_id: dict[int, OperationsOrderLine] = {}
-    if submitted_ids:
-        locked_rows = list(db.session.execute(
-            select(OperationsOrderLine)
-            .where(
-                OperationsOrderLine.id.in_(submitted_ids),
-                OperationsOrderLine.operations_order_id == order.id,
-                OperationsOrderLine.is_active.is_(True),
-            )
-            .order_by(OperationsOrderLine.id)
-            .execution_options(populate_existing=True)
-            .with_for_update()
-        ).scalars())
-        locked_by_id = {int(row.id): row for row in locked_rows}
-        if set(locked_by_id) != set(submitted_ids):
-            raise OperationsValidationError("One or more existing PO Lines changed or are no longer available. Refresh and try again.")
+    header_lines = []
+    if type_change is not None:
+        from .line_change_services import can_review
+        if actor_user is None or not can_review(actor_user):
+            raise OperationsValidationError("PO Type changes require authorized Staff access.")
+        header_lines = list(db.session.scalars(select(OperationsOrderLine).where(
+            OperationsOrderLine.operations_order_id == order.id,
+            OperationsOrderLine.is_active.is_(True))
+            .order_by(OperationsOrderLine.id).with_for_update()
+            .execution_options(populate_existing=True)))
+        versions = type_change.get("versions")
+        if not isinstance(versions, dict) or set(versions) != {str(line.id) for line in header_lines}:
+            raise OperationsEditConflict("PO Lines changed. Reload the PO before changing its PO Type.")
+        if any(not can_access_operations_line(actor_user, line) for line in header_lines):
+            raise OperationsValidationError("Changing PO Type requires access to every active PO Line.")
+        for line in header_lines:
+            if str(versions[str(line.id)]) != (line.updated_at.isoformat() if line.updated_at else ""):
+                raise OperationsEditConflict("Another user updated this PO. Reload before changing PO Type.")
+    locked_by_id: dict[int, OperationsOrderLine] = {int(line.id): line for line in header_lines}
+    if submitted_ids and not header_lines:
+        locked_rows = list(db.session.execute(select(OperationsOrderLine).where(
+            OperationsOrderLine.id.in_(submitted_ids),
+            OperationsOrderLine.operations_order_id == order.id,
+            OperationsOrderLine.is_active.is_(True))
+            .order_by(OperationsOrderLine.id).execution_options(populate_existing=True)
+            .with_for_update()).scalars())
+        locked_by_id = {int(line.id): line for line in locked_rows}
+    if not set(submitted_ids).issubset(locked_by_id):
+        raise OperationsEditConflict("One or more PO Lines changed or are unavailable. Reload before saving.")
 
     updated: list[OperationsOrderLine] = []
     for row in raw_existing:
@@ -504,25 +525,37 @@ def save_operations_order_add_or_edit(
             raise OperationsValidationError("PO not found or not available to your account.")
         expected_version = str(row.get("updated_at") or "").strip()
         current_version = line.updated_at.isoformat() if line.updated_at is not None else ""
-        if expected_version and expected_version != current_version:
-            raise OperationsValidationError(
+        if not expected_version or expected_version != current_version:
+            raise OperationsEditConflict(
                 f"Line {line.line_number} was updated by another user after you loaded it. Refresh the PO before saving."
             )
         edit_payload = dict(row.get("changes") or {})
         # This Add/Edit workflow never changes stored PO identity or historical Line Number.
         edit_payload.pop("po_number", None)
         edit_payload.pop("line_number", None)
+        if "po_type_id" in edit_payload:
+            submitted_type = str(edit_payload.pop("po_type_id") or "")
+            if submitted_type != str(line.po_type_id or ""):
+                raise OperationsValidationError("Change PO Type once using the PO-level control, not separately on a PO Line.")
         if not edit_payload:
             continue
         if expected_version:
             edit_payload["updated_at"] = expected_version
-        update_operations_line(
-            line,
-            edit_payload,
-            actor_id=actor_id,
-            reason=str(row.get("reason") or ""),
+        changes = update_operations_line(
+            line, edit_payload, actor_id=actor_id,
+            reason=str(row.get("reason") or ""), allow_unchanged=True,
         )
-        updated.append(line)
+        if changes:
+            updated.append(line)
+
+    if type_change is not None:
+        for line in header_lines:
+            changes = update_operations_line(line,
+                {"po_type_id": type_change.get("value"), "updated_at": line.updated_at.isoformat()},
+                actor_id=actor_id, reason=str(payload.get("remarks") or "PO-level type update"),
+                allow_unchanged=True)
+            if changes and line not in updated:
+                updated.append(line)
 
     created: list[OperationsOrderLine] = []
     if raw_new:
@@ -564,7 +597,7 @@ def save_operations_order_add_or_edit(
         closed_changed = set_po_closed(order, payload["po_closed"], actor=actor,
             expected_version=payload.get("closed_version"), reason=payload.get("closure_reason"))
     if not updated and not created and not closed_changed:
-        raise OperationsValidationError("No Sales Orders changes were detected.")
+        return {"mode":"unchanged", "created":[], "updated":[], "order":order, "closed_changed":False}
     order.updated_by = actor_id
     order.updated_at = utcnow()
     return {"mode": "updated", "created": created, "updated": updated, "order": order, "closed_changed": closed_changed}
@@ -683,12 +716,23 @@ def _audit_value(value):
     return value
 
 
-def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id: int, reason: str) -> list[dict]:
+def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id: int, reason: str, allow_unchanged: bool = False) -> list[dict]:
     reason = str(reason or "").strip()
     if len(reason) > 1000:
         raise OperationsValidationError("Remarks must be at most 1,000 characters.")
     if not line.is_active:
         raise OperationsValidationError("This Operations line has already been removed.")
+    if "quantity" in payload:
+        from .editor_validation import normalize_quantity
+        try:
+            payload = {**payload, "quantity": normalize_quantity(payload["quantity"])}
+        except ValueError as exc:
+            raise OperationsValidationError(str(exc)) from None
+        if payload["quantity"] != line.quantity:
+            if line.order.is_closed:
+                raise OperationsValidationError("This PO is closed. Reopen it through the PO Closed control before changing quantities.")
+            if line.is_cancelled and payload.get("line_cancelled") is not False:
+                raise OperationsValidationError("This PO Line is cancelled. Reactivate it before changing its quantity.")
     # New location edits must be based on the exact row that was reviewed.
     # Existing integrations that omit this new field retain their old contract.
     expected_version = str(payload.get("updated_at") or "").strip()
@@ -696,7 +740,7 @@ def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id
         clean_text(payload.get("delivery_location"), max_length=300) != line.delivery_location)
     current_version = line.updated_at.isoformat() if line.updated_at is not None else ""
     if (location_changed and not expected_version) or (expected_version and expected_version != current_version):
-        raise OperationsValidationError("This Sales Order line changed after it was loaded. Reload and review the current values before saving.")
+        raise OperationsEditConflict("Another user updated this PO Line. Refresh and review the current values before saving.")
     if "line_cancelled" in payload:
         if not expected_version:
             raise OperationsValidationError("Reload the PO before changing Line Cancelled.")
@@ -721,7 +765,7 @@ def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id
             new_qty = parse_quantity(payload.get('quantity'), 'Quantity', required=True, positive=False)
             snap = tracking_quantity_snapshots_by_line_ids([line.id])[int(line.id)]
             if new_qty != line.quantity and new_qty < snap.invoiced_qty + snap.booked_qty + snap.on_hold_qty:
-                raise OperationsValidationError('PO Quantity cannot be less than effective invoiced + active booked + Operations on-hold quantities.')
+                raise OperationsValidationError(f'Quantity cannot be less than protected commitments: effective invoiced {snap.invoiced_qty:,} + active booked {snap.booked_qty:,} + active on-hold {snap.on_hold_qty:,}.')
     po_number = required_text(payload.get("po_number", line.order.external_po_number), "PO Number", max_length=120)
     line_number = required_text(payload.get("line_number", line.line_number), "Line Number", max_length=80)
     order = db.session.execute(
@@ -832,7 +876,7 @@ def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id
             from SIERRA_HEALTHCARE.app.modules.delivery_requests.services import active_requested_qty_by_entry
             pending = active_requested_qty_by_entry([line.id]).get(line.id, 0)
             if new_value < max(snapshot.invoiced_qty, int(line.delivered or 0)) + snapshot.booked_qty + max(snapshot.on_hold_qty, pending):
-                raise OperationsValidationError('PO Quantity cannot be reduced below its effective invoices and active commitments.')
+                raise OperationsValidationError(f'Quantity cannot be less than the protected commitment of {max(snapshot.invoiced_qty, int(line.delivered or 0)) + snapshot.booked_qty + max(snapshot.on_hold_qty, pending):,}: effective invoiced {snapshot.invoiced_qty:,}, delivered {int(line.delivered or 0):,}, active booked {snapshot.booked_qty:,}, on-hold {snapshot.on_hold_qty:,}, pending delivery requests {pending:,}. Complete or adjust those commitments through their existing workflows first.')
             line.quantity = new_value
             try:
                 sync_operations_quantities(line)
@@ -865,6 +909,8 @@ def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id
         line.is_cancelled = payload["line_cancelled"]
 
     if not changes:
+        if allow_unchanged:
+            return []
         raise OperationsValidationError("No changes were detected.")
 
     # Update Date is system-controlled. Set updated_at only after a real change

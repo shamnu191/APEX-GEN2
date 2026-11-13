@@ -164,7 +164,7 @@
   function showRemoveConfirm(){clearMessages();if(!originalItem?.can_remove||!originalItem?.is_active)return showError('This Item cannot be removed.');setEditMode(false);if(removalConfirm)removalConfirm.hidden=false;removalReason?.focus();}
   async function confirmRemoval(){clearMessages();const reason=removalReason?.value.trim()||'',password=removalPassword?.value||'';if(!reason)return showError('Reason for removal is required.');if(!password)return showError('Current Password is required.');if(confirmRemove){confirmRemove.disabled=true;confirmRemove.textContent='Removing…';}removeController?.abort();removeController=new AbortController();const controller=removeController;const timeoutId=window.setTimeout(()=>controller.abort(),12000);try{const response=await fetch(currentRemoveUrl,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json','Content-Type':'application/json','X-CSRFToken':csrfToken},body:JSON.stringify({reason,password}),signal:controller.signal});const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.message||`Unable to remove Item (HTTP ${response.status}).`);if(!result?.ok||!result?.item)throw new Error(result?.message||'Unable to remove Item.');updateVisibleRow(result.item);void window.ApexBrowserCache?.invalidate(['sales_items','inventory_items']);forceClose();window.erpPhase4?.toast?.(result.message||'Item removed from future use.');}catch(error){if(error?.name==='AbortError')showError('Removal took too long. Please try again.');else showError(error?.message||'Unable to remove Item.');}finally{window.clearTimeout(timeoutId);if(removeController===controller)removeController=null;if(confirmRemove){confirmRemove.disabled=false;confirmRemove.textContent='Confirm Remove Item';}if(removalPassword)removalPassword.value='';}}
 
-  document.querySelectorAll('.item-details-trigger').forEach(button=>button.addEventListener('click',()=>openItem({itemId:Number(button.dataset.itemId),detailsUrl:button.dataset.detailsUrl,updateUrl:button.dataset.updateUrl,removeUrl:button.dataset.removeUrl})));
+  document.addEventListener('click',event=>{const button=event.target.closest('.item-details-trigger');if(!button)return;event.preventDefault();openItem({itemId:Number(button.dataset.itemId),detailsUrl:button.dataset.detailsUrl,updateUrl:button.dataset.updateUrl,removeUrl:button.dataset.removeUrl});});
   modal.querySelectorAll('[data-modal-close]').forEach(button=>button.addEventListener('click',requestClose));
   enableEdit?.addEventListener('change',()=>{clearMessages();if(enableEdit.checked)setEditMode(true);else{if(originalItem)fillItem(originalItem);setEditMode(false);dirty=false;}});
   editableInputs.forEach(el=>el.addEventListener('input',()=>{if(enableEdit?.checked)dirty=true;})); itemTypeSelect?.addEventListener('change',()=>dirty=true); activeInput?.addEventListener('change',()=>dirty=true); editReason?.addEventListener('input',()=>dirty=true);
@@ -206,7 +206,7 @@
   async function saveLocation(){clearError();if(!original?.can_edit||!enableEdit?.checked)return showError('Enable Edit before saving changes.');if(!form?.reportValidity())return;const payload={warehouse_id:warehouseSelect?.value,rack:rackInput?.value,level:levelInput?.value,is_active:activeInput?activeInput.checked:original.is_active,edit_reason:editReason?.value.trim()||'',edit_enabled:true};if(isAisle()){payload.storage_use=storageUse?.value;payload.storage_edit_version=original.storage_edit_version;delete payload.warehouse_id;delete payload.rack;delete payload.level;delete payload.is_active;}if(saveButton){saveButton.disabled=true;saveButton.textContent='Saving…';}try{const response=await fetch(updateUrl,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json','Content-Type':'application/json','X-CSRFToken':csrfToken},body:JSON.stringify(payload)});const data=await response.json().catch(()=>({}));if(!response.ok||!data?.ok||!data?.location)throw new Error(data.message||'Unable to save Location changes.');updateRow(data.location);void window.ApexBrowserCache?.invalidate(['receipt_locations']);locationDirty=false;forceClose();window.erpPhase4?.toast?.(data.message||'Location updated successfully.');}catch(error){showError(error?.message||'Unable to save Location changes.');}finally{if(saveButton){saveButton.disabled=false;saveButton.textContent='Save Changes';}}}
   function showRemoveConfirm(){clearError();if(!original?.can_remove||!original?.is_active)return showError('This Location cannot be removed.');setEditMode(false);if(removalConfirm)removalConfirm.hidden=false;removalReason?.focus();}
   async function confirmRemoval(){const reason=removalReason?.value.trim()||'',password=removalPassword?.value||'';if(!reason)return showError('Reason for removal is required.');if(!password)return showError('Current Password is required.');if(confirmRemove)confirmRemove.disabled=true;try{const response=await fetch(removeUrl,{method:'POST',credentials:'same-origin',headers:{Accept:'application/json','Content-Type':'application/json','X-CSRFToken':csrfToken},body:JSON.stringify({reason,password})});const data=await response.json().catch(()=>({}));if(!response.ok||!data?.ok)throw new Error(data.message||'Unable to remove Location.');updateRow(data.location);void window.ApexBrowserCache?.invalidate(['receipt_locations']);locationDirty=false;forceClose();window.erpPhase4?.toast?.(data.message||'Location removed.');}catch(error){showError(error?.message||'Unable to remove Location.');}finally{if(confirmRemove)confirmRemove.disabled=false;if(removalPassword)removalPassword.value='';}}
-  document.querySelectorAll('.location-details-trigger').forEach(button=>button.addEventListener('click',()=>openLocation(button)));
+  document.addEventListener('click',event=>{const button=event.target.closest('.location-details-trigger');if(button){event.preventDefault();openLocation(button);}});
   modal.querySelectorAll('[data-location-modal-close]').forEach(button=>button.addEventListener('click',closeModal));
   enableEdit?.addEventListener('change',()=>{clearError();if(enableEdit.checked)setEditMode(true);else{if(original)fill(original);setEditMode(false);locationDirty=false;}});
   [warehouseSelect,rackInput,levelInput,activeInput,editReason,storageUse].filter(Boolean).forEach(input=>input.addEventListener((input===warehouseSelect||input===storageUse)?'change':'input',()=>{if(enableEdit?.checked){locationDirty=true;if(input===warehouseSelect)syncWarehouseRules();}}));
@@ -288,14 +288,15 @@
       }
     };
     window.addEventListener('apex:lookup-cache-revalidating',()=>{refreshPending=!results.hidden && input.isConnected;hide();});
-    window.addEventListener('apex:lookup-cache-refresh',()=>{if(refreshPending){refreshPending=false;void search();}});
+    window.addEventListener('apex:lookup-cache-refresh',()=>{refreshPending=false;hide();});
     window.addEventListener('apex:lookup-cache-invalidated',event=>{if(event.detail?.datasets && !event.detail.datasets.includes('inventory_items'))return;refreshPending=false;hide();});
     input.addEventListener('input', () => {
       if (!enabled()) return;
       clearSelectionIfChanged(); onSelected(null);
-      window.clearTimeout(timer); timer = window.setTimeout(search, 180);
+      window.clearTimeout(timer);controller?.abort();serial++;hide();
     });
-    input.addEventListener('focus', () => { if (enabled() && input.value.trim() && !hidden.value) search(); });
+    input.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();void search();}});
+    window.ApexResults?.lookupButton(input,search);
     input.addEventListener('blur', () => window.setTimeout(hide, 120));
     return {
       hide,
@@ -1253,7 +1254,7 @@
     } finally { window.clearTimeout(timeout); if (controller === activeController) controller = null; if (loading) loading.hidden = true; }
   }
 
-  document.querySelectorAll('.stock-activity-details-trigger').forEach((button) => button.addEventListener('click', () => openActivity(button)));
+  document.addEventListener('click',event=>{const button=event.target.closest('.stock-activity-details-trigger');if(button){event.preventDefault();openActivity(button);}});
   modal.querySelectorAll('[data-stock-activity-close]').forEach((button) => button.addEventListener('click', closeModal));
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && modal.classList.contains('open')) closeModal(); });
 })();
@@ -1322,9 +1323,9 @@
     if(options&&Object.prototype.hasOwnProperty.call(options,'erpSkipLoading'))delete options.erpSkipLoading;
     if(skipLoading)return nativeFetch(input,options);
     const active=document.activeElement instanceof Element?document.activeElement:null;
-    const host=active?.closest('[data-erp-loading-host], .erp-modal-body, .table-wrap, .panel')||null;
-    const stop=begin(host, host?'Loading…':'Loading…');
-    return nativeFetch(input,options).finally(stop);
+    const host=active?.closest('[data-erp-loading-host], .erp-modal-body')||null;
+    if(!host)return nativeFetch(input,options);
+    const stop=begin(host,'Loading…');return nativeFetch(input,options).finally(stop);
   };
 })();
 

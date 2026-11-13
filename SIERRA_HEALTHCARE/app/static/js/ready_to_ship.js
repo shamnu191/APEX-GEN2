@@ -32,18 +32,18 @@
     const search = document.getElementById('readySupplierSearch');
     const results = document.getElementById('readySupplierResults');
     const error = document.getElementById('readySupplierMessage');
-    let serial = 0, controller = null, timer = null;
-    const loadSuppliers = async (page = 1) => {
+    let serial = 0, controller = null, timer = null, appliedSupplierQuery='';
+    const loadSuppliers = async (page = 1, query = appliedSupplierQuery) => {
       const ticket = ++serial; controller?.abort(); controller = new AbortController();
       const url = new URL(picker.dataset.lookupUrl, location.href);
-      url.searchParams.set('q', search.value.trim()); url.searchParams.set('page', String(page));
+      url.searchParams.set('q', query); url.searchParams.set('page', String(page));
       message(error, ''); results.hidden = false; search.setAttribute('aria-expanded', 'true');
       results.textContent = 'Loading Suppliers…';
       try {
         const response = await fetch(url, {credentials: 'same-origin', cache: 'no-store', signal: controller.signal});
         const data = await response.json(); if (ticket !== serial) return;
         if (!response.ok || data.ok === false) throw Error(data.message || 'Supplier access could not be checked.');
-        results.replaceChildren();
+        appliedSupplierQuery=query;results.replaceChildren();
         for (const supplier of data.items || []) {
           const button = document.createElement('button'); button.type = 'button';
           button.className = 'supplier-option-card'; button.setAttribute('role', 'option');
@@ -64,12 +64,12 @@
           results.append(navigation);
         }
       } catch (failure) {
-        if (failure.name !== 'AbortError') { results.replaceChildren(); results.hidden = true; search.setAttribute('aria-expanded', 'false'); message(error, failure.message); }
+        if (ticket === serial && failure.name !== 'AbortError') { results.replaceChildren(); results.hidden = true; search.setAttribute('aria-expanded', 'false'); message(error, failure.message); }
       }
     };
-    document.getElementById('readySupplierForm').addEventListener('submit', event => { event.preventDefault(); clearTimeout(timer); void loadSuppliers(); });
-    search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => loadSuppliers(), 250); });
-    search.addEventListener('focus', () => { if (results.hidden) void loadSuppliers(); });
+    document.getElementById('readySupplierForm').addEventListener('submit', event => { event.preventDefault(); clearTimeout(timer); void loadSuppliers(1,search.value.trim()); });
+    search.addEventListener('input', () => {clearTimeout(timer);serial++;controller?.abort();results.hidden=true;search.setAttribute('aria-expanded','false');});
+    
     search.addEventListener('keydown', event => {
       if (event.key === 'Escape') { results.hidden = true; search.setAttribute('aria-expanded', 'false'); }
       if (event.key === 'ArrowDown') { event.preventDefault(); results.querySelector('[role="option"]')?.focus(); }
@@ -79,7 +79,7 @@
     search.disabled = false;
     picker.querySelector('button[type="submit"]').disabled = false;
     picker.dataset.readyInitialized = 'true';
-    if (search.value.trim()) void loadSuppliers();
+    // Result lookup starts only with the explicit Search form.
   }
 
   const editor = document.getElementById('readyEditor');

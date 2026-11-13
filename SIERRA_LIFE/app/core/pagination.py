@@ -57,6 +57,8 @@ def paginate(statement: Select, page: int, per_page: int = PAGE_SIZE, *, max_per
         requested_page = max(1, int(page or 1))
     except (TypeError, ValueError):
         requested_page = 1
+    from .queue_sort import order_entity_queue
+    statement = order_entity_queue(statement)
     count_stmt = select(func.count()).select_from(statement.order_by(None).subquery())
     total = db.session.execute(count_stmt).scalar_one()
     pages = max(1, ceil(total / per_page)) if total else 1

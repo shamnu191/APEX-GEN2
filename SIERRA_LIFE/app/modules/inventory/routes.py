@@ -537,6 +537,8 @@ def inventory_summary():
     stmt = inventory_summary_statement(
         **filters, booked_user=current_user, include_booked=operations_metrics_visible,
     )
+    from SIERRA_LIFE.app.core.queue_sort import item_queue_order
+    stmt = item_queue_order(stmt)
     source = stmt.order_by(None).subquery("inventory_summary_filtered")
     totals = db.session.execute(select(
         func.count(source.c.item_id),
@@ -796,6 +798,8 @@ def item_analysis():
             filters["direction"] = "ASC"
     stmt = item_analysis_statement(current_user, filters=filters, include_operations=operations_metrics_visible,
                                    lifecycle_columns=filters["lifecycle_columns"])
+    from SIERRA_LIFE.app.core.queue_sort import item_queue_order
+    stmt = item_queue_order(stmt)
     source = stmt.order_by(None).subquery("item_analysis_filtered")
     totals = db.session.execute(
         select(

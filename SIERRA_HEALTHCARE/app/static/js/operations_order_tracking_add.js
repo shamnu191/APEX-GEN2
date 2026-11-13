@@ -18,12 +18,13 @@
   const saveButtons = [...document.querySelectorAll('[data-ops-multi-save]')];
   const backLinks = [...document.querySelectorAll('[data-ops-entry-back]')];
 
-  const submissionToken = typeof crypto.randomUUID === 'function' ? crypto.randomUUID()
+  let submissionToken = typeof crypto.randomUUID === 'function' ? crypto.randomUUID()
     : Array.from(crypto.getRandomValues(new Uint8Array(20)),n=>n.toString(16).padStart(2,'0')).join('');
   let poAccepted = false;
   let existingPo = false;
   let loadedPo = null;
   const closedInput = document.getElementById('opsPoClosed');
+  const headerTypeChanged = () => existingPo && !salesRestricted && field('opsMultiPOType')!==String(loadedPo?.common?.po_type_id||'');
   const closureChanged = () => existingPo && closedInput.checked !== Boolean(loadedPo?.po_closed);
   let rowSerial = 0;
   let dirty = false;
@@ -62,7 +63,7 @@
     try { data = JSON.parse(text); }
     catch (_) { throw new Error('The server returned an invalid response. Please try again.'); }
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('The server returned an invalid response. Please try again.');
-    if (!response.ok || data.ok === false) throw new Error(data.error || data.message || `Request failed (HTTP ${response.status}).`);
+    if (!response.ok || data.ok === false) { const error=new Error(data.error || data.message || `Request failed (HTTP ${response.status}).`);error.field=data.field;error.status=response.status;throw error; }
     return data;
   };
   const field = (id) => document.getElementById(id)?.value?.trim() || '';
@@ -315,10 +316,10 @@
   };
 
   const priceCells = (id, existing, data = {}) => salesRestricted ? '' : `
-      <td><input aria-label="Price without VAT" type="number" data-line-price step="0.001" inputmode="decimal" placeholder="0.000" value="${esc(data.price_wo_vat ?? '')}" ${existing ? 'readonly' : ''}></td>
-      <td><select aria-label="VAT" data-line-vat ${existing ? 'disabled' : ''}><option value="" ${existing && data.vat_rate == null ? 'selected' : ''}>—</option><option value="15" ${(data.vat_rate == null ? !existing : Number(data.vat_rate) === 15) ? 'selected' : ''}>15%</option><option value="0" ${data.vat_rate != null && Number(data.vat_rate) === 0 ? 'selected' : ''}>0%</option></select></td>`;
-  const priceWithVatCell = (existing, data = {}) => salesRestricted ? '' : `<td><input aria-label="Price with VAT" type="text" data-line-price-vat readonly class="readonly-faded" value="${esc(data.price_w_vat ?? '')}" placeholder="Calculated" tabindex="-1"></td>`;
-  const openingCell = (existing, data={}) => salesRestricted ? '' : `<td><input aria-label="Historical opening remaining" data-line-opening type="text" inputmode="numeric" placeholder="No opening" value="${esc(data.imported_remaining_qty ?? '')}" ${existing ? 'readonly' : ''}></td>`;
+      <label class="form-field"><span>Unit Price W/O VAT</span><input aria-label="Price without VAT" type="number" data-line-price step="0.001" inputmode="decimal" placeholder="0.000" value="${esc(data.price_wo_vat ?? '')}" ${existing ? 'readonly' : ''}></label>
+      <label class="form-field"><span>VAT</span><select aria-label="VAT" data-line-vat ${existing ? 'disabled' : ''}><option value="" ${existing && data.vat_rate == null ? 'selected' : ''}>—</option><option value="15" ${(data.vat_rate == null ? !existing : Number(data.vat_rate) === 15) ? 'selected' : ''}>15%</option><option value="0" ${data.vat_rate != null && Number(data.vat_rate) === 0 ? 'selected' : ''}>0%</option></select></label>`;
+  const priceWithVatCell = (existing, data = {}) => salesRestricted ? '' : `<label class="form-field"><span>Unit Price W/ VAT (calculated)</span><input aria-label="Price with VAT" type="text" data-line-price-vat readonly class="readonly-faded" value="${esc(data.price_w_vat ?? '')}" placeholder="Calculated" tabindex="-1"></label>`;
+  const openingCell = (existing, data={}) => salesRestricted ? '' : `<label class="form-field"><span>Historical Opening Remaining</span><input aria-label="Historical opening remaining" data-line-opening type="text" inputmode="numeric" placeholder="No opening" value="${esc(data.imported_remaining_qty ?? '')}" ${existing ? 'readonly' : ''}></label>`;
   const specialDetails = (existing, data={}) => salesRestricted ? '' : `
       <label class="form-field"><span>Line type</span><select data-line-type ${existing ? 'disabled' : ''}><option value="NORMAL" ${data.line_type !== 'PENALTY' ? 'selected' : ''}>Normal</option><option value="PENALTY" ${data.line_type === 'PENALTY' ? 'selected' : ''}>Penalty</option></select></label>
       <div data-penalty-fields ${data.line_type === 'PENALTY' ? '' : 'hidden'}><label class="form-field"><span>Penalty value</span><input data-line-penalty-value type="text" inputmode="decimal" placeholder="Negative value, e.g. -500" value="${esc(data.adjustment_value ?? '')}" ${existing ? 'readonly' : ''}></label>
@@ -334,12 +335,13 @@
         <div class="ops-entry-item-search"><input type="search" data-line-nupco autocomplete="off" ${existing ? 'readonly' : ''}><button class="btn btn-ghost btn-small" type="button" data-item-search-button="nupco" ${existing ? 'disabled' : ''}>Find code</button></div>
         <small class="ops-entry-cell-meta" data-line-item-meta></small>
       </div>
-      <details class="ops-po-details"><summary>More Details</summary><div class="ops-po-detail-grid">
+      <button type="button" class="btn btn-secondary btn-small ops-po-more" data-line-more-details>More Details</button><div data-line-secondary hidden><div class="ops-po-detail-grid">
+        ${priceCells(0,existing,data)}${openingCell(existing,data)}${priceWithVatCell(existing,data)}
         ${existing ? `<label class="form-field"><span>Delivery Type</span><input type="text" data-line-hospital maxlength="300" readonly></label><label class="form-field"><span>Delivery Location</span><input type="text" data-line-delivery-location maxlength="300" readonly></label>` : ''}
         ${existing ? (salesRestricted ? ['remarks','tender','hospital_internal_po','moh_code','hospital_code'] : ['area','type','remarks','tender','hospital_internal_po','moh_code','hospital_code']).map(key=>`<label class="form-field"><span>${esc(key.replaceAll('_',' '))}</span><input data-existing-extra="${key}" value="${esc(data[key]||'')}" readonly></label>`).join('') : ''}
         ${specialDetails(existing,data)}
         ${existing ? `<small class="ops-po-detail-note">Hold ${esc(data.on_hold||0)} · Booked ${esc(data.booked||0)} · Delivered ${esc(data.delivered||0)}</small>` : ''}
-      </div></details></td>`;
+      </div></div></td>`;
   const showLineState = (row) => {
     const cancelled=Boolean(row.querySelector('[data-line-cancelled]')?.checked);
     row.classList.toggle('is-cancelled',cancelled);
@@ -399,11 +401,12 @@
     tr.dataset.itemId = '';
     tr.innerHTML = `
       <td class="ops-entry-line-cell"><input class="mono" data-line-number value="${number}" maxlength="80" aria-label="PO Line Number" required><span class="ops-entry-row-badge is-new">New</span><button class="ops-entry-remove-link" type="button" data-line-remove>Remove</button></td>
-      ${productCell(false)}<td><input aria-label="Schedule date" type="date" data-line-schedule></td>${priceCells(id,false)}
-      <td><input aria-label="Quantity" type="text" data-line-quantity inputmode="numeric"></td>${openingCell(false)}${priceWithVatCell(false)}
+      ${productCell(false)}<td><input aria-label="Schedule date" type="date" data-line-schedule></td>
+      <td><input aria-label="Quantity" type="text" data-line-quantity inputmode="numeric"></td>
       <td class="ops-po-cancel-cell"><span class="muted">Save line first</span></td>`;
     lineBody.append(tr);
     bindRow(tr); bindSpecial(tr);
+    tr.querySelector('[data-line-more-details]').addEventListener('click', event => openLineModal(tr,event.currentTarget));
     tr.querySelector('[data-line-remove]').addEventListener('click', () => { if (overlayRow === tr) closeItemOverlay(); tr.remove(); syncEmpty(); markDirty(); });
     syncEmpty();
     markDirty();
@@ -435,6 +438,9 @@
     row.querySelector('[data-product-codes]').textContent=[data.item_code,data.nupco_code].filter(Boolean).join(' · ');
     const cancelled=row.querySelector('[data-line-cancelled]'); if(cancelled)cancelled.checked=Boolean(data.line_cancelled);
     showLineState(row);
+    row.querySelectorAll('[data-existing-extra]').forEach(el=>el.value=data[el.dataset.existingExtra] ?? '');
+    const kind=row.querySelector('[data-line-type]');if(kind)kind.value=data.line_type||'NORMAL';
+    const penalty=row.querySelector('[data-penalty-fields]');if(penalty)penalty.hidden=data.line_type!=='PENALTY';
     if (!salesRestricted) {
       const opening=row.querySelector('[data-line-opening]'); if(opening)opening.value=data.imported_remaining_qty ?? '';
       const pv=row.querySelector('[data-line-penalty-value]'); if(pv)pv.value=data.adjustment_value ?? '';
@@ -468,15 +474,16 @@
     tr._original = {...data};
     tr.innerHTML = `
       <td class="ops-entry-line-cell"><strong class="mono" data-line-number>${esc(data.line_number)}</strong><span class="ops-entry-row-badge" data-line-status>Existing</span><button class="btn btn-ghost btn-small" type="button" data-line-enable-edit>Edit</button></td>
-      ${productCell(true,data)}<td><input aria-label="Schedule date" type="date" data-line-schedule readonly></td>${priceCells(id,true,data)}
-      <td><input aria-label="Quantity" type="text" data-line-quantity inputmode="numeric" readonly></td>${openingCell(true,data)}${priceWithVatCell(true,data)}
+      ${productCell(true,data)}<td><input aria-label="Schedule date" type="date" data-line-schedule readonly></td>
+      <td><input aria-label="Quantity" type="text" data-line-quantity inputmode="numeric" readonly></td>
       <td class="ops-po-cancel-cell"><label><input type="checkbox" data-line-cancelled aria-label="Line ${esc(data.line_number)} cancelled" ${salesRestricted && !cfg.canEditExisting ? 'disabled' : ''}> Line Cancelled</label></td>`;
     lineBody.append(tr);
     bindRow(tr); bindSpecial(tr);
+    tr.querySelector('[data-line-more-details]').addEventListener('click', event => openLineModal(tr,event.currentTarget));
     applyExistingValues(tr, data);
     tr.querySelector('[data-line-cancelled]').addEventListener('change',()=>{showLineState(tr);markDirty();});
     tr.querySelector('[data-line-enable-edit]').hidden = salesRestricted && !cfg.canEditExisting;
-    tr.querySelector('[data-line-enable-edit]').addEventListener('click', () => { setExistingEditable(tr, tr.dataset.editing !== '1'); markDirty(); });
+    tr.querySelector('[data-line-enable-edit]').addEventListener('click', async () => {if(tr.dataset.editing==='1' && !(await window.erpConfirm({title:'Discard line edits?',message:'Discard unsaved quick edits on this line only?',confirmText:'Discard',cancelText:'Keep Editing'})))return;setExistingEditable(tr,tr.dataset.editing!=='1');markDirty();});
   };
 
   const clearRows = () => { closeItemOverlay(); lineBody.replaceChildren(); rowSerial = 0; nextNewLineNumber = 10; syncEmpty(); };
@@ -536,7 +543,7 @@
     if (poState) { poState.textContent = 'Checking PostgreSQL…'; poState.className = 'ops-entry-po-state'; }
     try {
       const url = new URL(cfg.poCheckUrl, location.origin);
-      url.searchParams.set('po_number', po);
+      url.searchParams.set('po_number', po);url.searchParams.set('compact','1');
       const data = await api(url);
       loadPoResult(data);
       return true;
@@ -548,10 +555,13 @@
     } finally { addPoButton.disabled = false; }
   };
 
-  function wholeQuantity(raw, label) {
-    const text = String(raw ?? '').trim();
-    if (!/^[0-9]+$/.test(text) || BigInt(text) <= 0n || BigInt(text) > 9223372036854775807n) throw new Error(`${label}: enter a positive whole quantity.`);
-    return text;
+  function wholeQuantity(raw, label='Quantity') {
+    const text=String(raw ?? '').trim();
+    if(!text)throw Object.assign(new Error(`${label} is required. Blank is not zero.`),{field:'quantity'});
+    if(text.length>40 || !/^(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.0{1,3})?$/.test(text))throw Object.assign(new Error(`${label}: enter a whole quantity, for example 1500 or 1,500. Fractional units are not supported.`),{field:'quantity'});
+    const number=BigInt(text.replaceAll(',','').split('.')[0]);
+    if(number>9223372036854775807n)throw Object.assign(new Error(`${label} exceeds the supported range.`),{field:'quantity'});
+    return String(number);
   }
   const collectNewLine = (row) => {
     const lineNo = row.dataset.lineNumber;
@@ -560,9 +570,7 @@
     if (!itemId && kind !== 'PENALTY') throw new Error(`Line ${lineNo}: select a Product using NUPCO Code or Product Name.`);
     const schedule = row.querySelector('[data-line-schedule]').value;
     if (!schedule && kind !== 'PENALTY') throw new Error(`Line ${lineNo}: Schedule Date is required.`);
-    const quantityText = row.querySelector('[data-line-quantity]').value.trim();
-    if (!/^\d+$/.test(quantityText) || Number(quantityText) < 0) throw new Error(`Line ${lineNo}: Quantity must be a whole number of zero or greater.`);
-    if (BigInt(quantityText) > 9223372036854775807n) throw new Error(`Line ${lineNo}: Quantity exceeds the supported range.`);
+    const quantityText = wholeQuantity(row.querySelector('[data-line-quantity]').value, `Line ${lineNo} Quantity`);
     if (salesRestricted && BigInt(quantityText) === 0n) throw new Error(`Line ${lineNo}: Quantity must be positive.`);
     const lineNumber=(row.querySelector('[data-line-number]')?.value || lineNo || '').trim();
     if (!lineNumber || lineNumber.length > 80) throw new Error('Enter a PO Line Number of at most 80 characters.');
@@ -590,7 +598,7 @@
     return changes;
   };
 
-  const collectExistingEdit = (row) => {
+  const collectExistingEdit = (row, options={}) => {
     const cancelled=Boolean(row.querySelector('[data-line-cancelled]')?.checked);
     if (row.dataset.editing !== '1' && cancelled===Boolean(row._original?.line_cancelled)) return null;
     if(salesRestricted && !cfg.canEditExisting) throw new Error('You may request new lines but cannot edit stored Sales Orders.');
@@ -609,27 +617,25 @@
       if (value.length > 300) throw new Error(`Line ${row.dataset.lineNumber}: Delivery fields must be at most 300 characters.`);
       if (value !== String(original[key] || '')) changes[key] = value || null;
     }
-    const quantityText = row.querySelector('[data-line-quantity]').value.trim();
-    if (!/^\d+$/.test(quantityText) || Number(quantityText) < 0) throw new Error(`Line ${row.dataset.lineNumber}: Quantity must be a whole number of zero or greater.`);
-    if (BigInt(quantityText) > 9223372036854775807n) throw new Error('Quantity exceeds the supported whole-number range.');
-    if (BigInt(quantityText) !== BigInt(original.quantity || 0)) changes.quantity = quantityText;
-    if (!salesRestricted) {
+    const rawQty=row.querySelector('[data-line-quantity]').value;
+    // A legacy NULL quantity left untouched is not a request to change it to zero.
+    const quantityText=(rawQty==='' && (original.quantity==='' || original.quantity==null)) ? '' : wholeQuantity(rawQty, `Line ${row.dataset.lineNumber} Quantity`);
+    if(quantityText!=='' && (original.quantity==='' || original.quantity==null || quantityText!==wholeQuantity(original.quantity)))changes.quantity=quantityText;
+    if (!salesRestricted && original.details_loaded !== false) {
       const price = row.querySelector('[data-line-price]').value.trim();
       const vat = row.querySelector('[data-line-vat]')?.value || '';
       Object.assign(changes,collectExistingPricing(price,vat,quantityText,original,row.dataset.lineNumber));
     }
     row.querySelectorAll('[data-existing-extra]').forEach(el=>{const key=el.dataset.existingExtra; if(el.value.trim()!==String(original[key]||''))changes[key]=el.value.trim()||null;});
-    if(row.dataset.editing==='1' && !salesRestricted && document.getElementById('opsApplyShared')?.checked){
+    if(options.includeShared!==false && row.dataset.editing==='1' && !salesRestricted && document.getElementById('opsApplyShared')?.checked){
       const common=loadedPo?.common||{};
-      const poType=document.getElementById('opsMultiPOType').value;
-      if(poType!==String(common.po_type_id||''))changes.po_type_id=poType||null;
       const supervisor=document.getElementById('opsMultiSupervisorUser').value;
       const salesman=document.getElementById('opsMultiSalesmanUser').value;
       if(supervisor!==String(common.supervisor_user_id||'')||salesman!==String(common.salesman_user_id||'')){
         changes.supervisor_user_id=supervisor||null;changes.salesman_user_id=salesman||null;
       }
     }
-    collectSpecial(row,changes,original);
+    if(original.details_loaded !== false)collectSpecial(row,changes,original);
     if (!Object.keys(changes).length) return null;
     const reason = field('opsPoUpdateRemarks');
     return {operations_entry_id:String(row.dataset.operationsEntryId),updated_at:row.dataset.updatedAt,changes,reason};
@@ -643,6 +649,152 @@
     showError('');
     return rows().length > 0;
   };
+
+  // One editable dialog, reused for the selected canonical line. No new page or inline expansion.
+  const lineDialog=document.getElementById('opsLineEditor');
+  const modalForm=document.getElementById('opsLineEditorForm');
+  const modalFields=document.getElementById('opsLineEditorFields');
+  const modalError=document.getElementById('opsLineEditorError');
+  const modalSave=document.getElementById('opsLineEditorSave');
+  const modalLoading=document.getElementById('opsLineEditorLoading');
+  const modalReload=document.getElementById('opsLineEditorReload');
+  let modalSession=null;
+  const showSuccess=message=>{showError('');const box=document.getElementById('opsEditorSuccess');if(box){box.textContent=message;box.hidden=false;}window.erpPhase4?.toast?.(message);};
+  const inputState=input=>({value:input.value,checked:input.checked});
+  const restoreInput=(input,state)=>{input.value=state.value;if(input.type==='checkbox')input.checked=state.checked;};
+  const acceptEditorRows=data=>{
+    for(const fresh of data.editor_lines||[]){
+      let row=existingRows().find(el=>el.dataset.operationsEntryId===String(fresh.operations_entry_id));
+      if(!row){addExistingLine(fresh);row=existingRows().at(-1);}
+      row._original={...fresh};row.dataset.updatedAt=String(fresh.updated_at||'');
+      applyExistingValues(row,fresh);setExistingEditable(row,false);
+      if(loadedPo){const index=(loadedPo.lines||[]).findIndex(line=>String(line.operations_entry_id)===String(fresh.operations_entry_id));if(index<0)(loadedPo.lines||=[]).push(fresh);else loadedPo.lines[index]=fresh;}
+    }
+  };
+  const confirmInLineModal=(session,message,acceptText)=>new Promise(resolve=>{
+    // Native dialog is the browser top layer; keep confirmations INSIDE it.
+    if(session.confirmResolve){resolve(false);return;}
+    const panel=document.createElement('div');panel.className='ops-inline-confirm';panel.setAttribute('role','alert');
+    const text=document.createElement('p');text.textContent=message;panel.append(text);
+    const keep=document.createElement('button');keep.type='button';keep.className='btn btn-ghost';keep.textContent='Keep Editing';
+    const yes=document.createElement('button');yes.type='button';yes.className='btn btn-secondary';yes.textContent=acceptText;
+    const done=value=>{panel.remove();session.confirmResolve=null;modalFields.inert=false;modalSave.disabled=false;resolve(value);};
+    session.confirmResolve=done;keep.addEventListener('click',()=>done(false));yes.addEventListener('click',()=>done(true));
+    panel.append(keep,yes);modalFields.inert=true;modalSave.disabled=true;modalError.after(panel);keep.focus();
+  });
+  const modalDirty=()=>modalSession?.pairs.some(({target,initial})=>JSON.stringify(inputState(target))!==JSON.stringify(initial));
+  const closeLineModal=async(force=false)=>{
+    if(!modalSession || modalSession.pending)return;
+    if(modalSession.confirmResolve)return;
+    if(!force && modalDirty() && !(await confirmInLineModal(modalSession,'Discard unsaved changes in this popup? Other PO line edits are kept.','Discard Changes')))return;
+    const previous=modalSession;previous.controller?.abort();modalSession=null;
+    lineDialog.close();modalFields.replaceChildren();previous.trigger?.focus({preventScroll:true});
+  };
+  const showModalError=error=>{
+    const message=error?.message||String(error);
+    modalError.textContent=message;modalError.hidden=false;
+    modalFields.querySelectorAll('.ops-field-error').forEach(el=>el.remove());
+    modalFields.querySelectorAll('[aria-invalid]').forEach(el=>el.removeAttribute('aria-invalid'));
+    const key=error?.field || (/quantity|commitment|invoic|on.hold|booked/i.test(message)?'quantity':null);
+    const input=key && modalFields.querySelector(`[data-po-modal-field="${key}"]`);
+    if(input){input.setAttribute('aria-invalid','true');const note=document.createElement('small');note.className='ops-field-error';note.textContent=message;input.closest('label')?.append(note);input.focus({preventScroll:true});}
+  };
+  const bindModalInput=(source,target,session)=>{
+    restoreInput(target,inputState(source));
+    target.removeAttribute('id');target.removeAttribute('name');
+    let key=source.dataset.existingExtra;
+    if(!key)for(const [attr,name] of [['data-line-quantity','quantity'],['data-line-schedule','schedule_date'],['data-line-price','price_wo_vat'],['data-line-vat','vat_rate'],['data-line-hospital','hospital'],['data-line-delivery-location','delivery_location']])if(source.hasAttribute(attr))key=name;
+    if(key)target.dataset.poModalField=key;
+    const existing=session.row.dataset.existing==='1';
+    const isComputed=source.hasAttribute('data-line-price-vat');
+    const restrictedOpening=existing && source.hasAttribute('data-line-opening') && session.row._original?.opening_version!=null && !cfg.canCorrectOpening;
+    const fixedType=existing && source.hasAttribute('data-line-type');
+    const readonly=isComputed||restrictedOpening||fixedType||source.dataset.existingExtra==='type'||(existing&&!cfg.canEditExisting);
+    target.readOnly=readonly;
+    target.disabled=fixedType || (source.hasAttribute('data-line-opening-ack')&&!cfg.canCorrectOpening) || (existing&&!cfg.canEditExisting);
+    session.pairs.push({source,target,initial:inputState(target)});
+  };
+  const buildLineModal=session=>{
+    const row=session.row,existing=row.dataset.existing==='1';modalFields.replaceChildren();session.pairs=[];
+    for(const [selector,label,key] of [['[data-line-quantity]','Ordered Qty','quantity'],['[data-line-schedule]','Schedule Date','schedule_date']]){
+      const source=row.querySelector(selector),wrapper=document.createElement('label');wrapper.className='form-field';const title=document.createElement('span');title.textContent=label;wrapper.append(title);const clone=source.cloneNode(true);wrapper.append(clone);modalFields.append(wrapper);bindModalInput(source,clone,session);clone.dataset.poModalField=key;
+    }
+    const secondary=row.querySelector('.ops-po-detail-grid');
+    if(secondary){const clone=secondary.cloneNode(true);const originalInputs=[...secondary.querySelectorAll('input,select,textarea')],newInputs=[...clone.querySelectorAll('input,select,textarea')];originalInputs.forEach((input,index)=>bindModalInput(input,newInputs[index],session));while(clone.firstChild)modalFields.append(clone.firstChild);}
+    modalFields.querySelectorAll('[data-existing-extra="type"]').forEach(input=>{const label=input.closest('label')?.querySelector('span');if(label)label.textContent='Legacy Type (read-only)';});
+    modalFields.querySelectorAll('[data-existing-extra="remarks"]').forEach(input=>{const textarea=document.createElement('textarea');for(const attr of input.attributes)textarea.setAttribute(attr.name,attr.value);textarea.value=input.value;textarea.readOnly=input.readOnly;textarea.rows=3;input.closest('label').classList.add('is-wide');input.replaceWith(textarea);session.pairs.find(pair=>pair.target===input).target=textarea;});
+    // New-line penalty fields keep their existing explicit meaning.
+    modalFields.querySelector('[data-line-type]')?.addEventListener('change',event=>{const penalty=event.target.value==='PENALTY';const fields=modalFields.querySelector('[data-penalty-fields]');if(fields)fields.hidden=!penalty;if(penalty)for(const attr of ['quantity','opening','price','vat','price-vat']){const input=modalFields.querySelector(`[data-line-${attr}]`);if(input)input.value='0';}});
+    modalFields.querySelector('[data-penalty-po-level]')?.addEventListener('click',event=>{session.penaltyPoLevel=true;event.currentTarget.textContent='PO-level penalty selected';});
+    const refreshPrice=()=>{const output=modalFields.querySelector('[data-line-price-vat]');if(output)output.value=decimalWithVat(modalFields.querySelector('[data-line-price]')?.value,modalFields.querySelector('[data-line-vat]')?.value);};
+    modalFields.querySelector('[data-line-price]')?.addEventListener('input',refreshPrice);modalFields.querySelector('[data-line-vat]')?.addEventListener('change',refreshPrice);
+    if(existing){
+      const source=document.getElementById('opsPoUpdateRemarks');
+      if(source){const label=document.createElement('label');label.className='form-field is-wide';const title=document.createElement('span');title.textContent=salesRestricted?'Change Reason (required)':'Change Reason (optional)';const input=document.createElement('textarea');input.rows=2;input.maxLength=1000;input.dataset.poModalField='reason';label.append(title,input);modalFields.append(label);bindModalInput(source,input,session);input.dataset.poModalField='reason';}
+    }
+    const data=row._original||{};
+    document.getElementById('opsLineEditorContext').textContent=`PO ${poInput.value} · Line ${row.dataset.lineNumber} · ${row.querySelector('[data-product-display]')?.textContent||''} · NUPCO ${row._selectedItem?.nupco_code||row.querySelector('[data-line-nupco]')?.value||'—'}`;
+    document.getElementById('opsLineEditorType').textContent=`PO Type: ${data.po_type || document.getElementById('opsMultiPOType')?.selectedOptions?.[0]?.textContent || 'Not assigned'} (PO-level)`;
+    document.getElementById('opsLineEditorCommitments').textContent=existing?`Invoiced: ${data.invoiced_qty??'—'} · Booked: ${data.booked??'—'} · On Hold: ${data.on_hold??'—'} · Remaining: ${data.remaining??'—'}${data.po_closed?' · PO closed':''}${data.line_cancelled?' · Line cancelled':''}`:'';
+    document.getElementById('opsLineEditorNote').textContent=existing?(salesRestricted?'Changes are submitted for Staff approval; effective quantities remain unchanged until approved.':'Save Changes saves this line only. Other unsaved line edits and PO-level settings are kept.'):'These values are staged on the new line. Use the page Save Changes to create the PO/line.';
+    modalSave.textContent=existing?(salesRestricted?'Submit for Approval':'Save Changes'):'Apply to New Line';
+    modalSave.disabled=existing&&!cfg.canEditExisting;modalLoading.hidden=true;session.ready=true;
+    modalFields.querySelector('input:not([readonly]):not([disabled]),select:not([disabled]),textarea:not([readonly])')?.focus({preventScroll:true});
+  };
+  const openLineModal=async(row,trigger)=>{
+    if(saving)return;
+    if(modalSession){await closeLineModal();if(modalSession)return;}
+    closeItemOverlay();const session={row,trigger,pairs:[],pending:false,ready:false,controller:new AbortController()};modalSession=session;
+    modalError.hidden=true;modalReload.hidden=true;modalFields.replaceChildren();modalSave.disabled=true;modalLoading.hidden=false;
+    document.getElementById('opsLineEditorContext').textContent=`PO ${poInput.value} · Line ${row.dataset.lineNumber}`;
+    document.getElementById('opsLineEditorType').textContent='';document.getElementById('opsLineEditorCommitments').textContent='';document.getElementById('opsLineEditorNote').textContent='';
+    lineDialog.showModal();
+    if(row.dataset.existing!=='1'){buildLineModal(session);return;}
+    try{
+      const url=new URL(cfg.editorLineUrl,location.origin);url.pathname=url.pathname.replace(/\/0\/?$/,`/${encodeURIComponent(row.dataset.operationsEntryId)}`);
+      const result=await api(url,{signal:session.controller.signal,cache:'no-store'});
+      if(modalSession!==session)return;const fresh=result.line;
+      if(!fresh || String(fresh.operations_entry_id)!==row.dataset.operationsEntryId)throw new Error('The returned line identity does not match. No edits were applied.');
+      const hydrate=()=>{
+        // Keep current quick edits, but refresh only secondary fields for the selected version.
+        const quick=[...row.querySelectorAll('input,select')].filter(el=>!el.closest('[data-line-secondary]')).map(el=>[el,inputState(el)]);
+        row._original={...fresh};row.dataset.updatedAt=String(fresh.updated_at||'');applyExistingValues(row,fresh);
+        quick.forEach(([el,state])=>restoreInput(el,state));buildLineModal(session);
+      };
+      if(String(fresh.updated_at||'')!==row.dataset.updatedAt){
+        showModalError(new Error('Another user updated this PO Line. Your unsaved values are kept. Reload this line and review the latest values before editing.'));
+        modalReload.hidden=false;modalReload.onclick=async()=>{if(!(await confirmInLineModal(session,'Reload this line and discard its unsaved changes? Other lines are not changed.','Reload Line')))return;row._original={...fresh};row.dataset.updatedAt=String(fresh.updated_at||'');applyExistingValues(row,fresh);modalError.hidden=true;modalReload.hidden=true;buildLineModal(session);};
+      }else hydrate();
+    }catch(error){if(modalSession===session && error.name!=='AbortError')showModalError(error);}
+    finally{if(modalSession===session)modalLoading.hidden=true;}
+  };
+  modalForm?.addEventListener('submit',async event=>{
+    event.preventDefault();const session=modalSession;if(!session || session.pending || !session.ready || saving)return;
+    const row=session.row,existing=row.dataset.existing==='1',saved=session.pairs.map(({source})=>[source,inputState(source)]),editing=row.dataset.editing;
+    let change;
+    try{
+      session.pairs.forEach(({source,target})=>restoreInput(source,inputState(target)));
+      if(existing){row.dataset.editing='1';change=collectExistingEdit(row,{includeShared:false});if(change&&salesRestricted&&!change.reason)throw Object.assign(new Error('Enter a change reason for Staff approval.'),{field:'reason'});}
+      else {collectNewLine(row);if(session.penaltyPoLevel)row.querySelector('[data-penalty-po-level]')?.click();markDirty();await closeLineModal(true);showSuccess('Line details applied. Use Save Changes to create the PO/line.');return;}
+    }catch(error){showModalError(error);return;}
+    finally{if(existing || modalSession===session){saved.forEach(([el,state])=>restoreInput(el,state));row.dataset.editing=editing;}}
+    if(!change){await closeLineModal(true);showSuccess('No changes to save.');return;}
+    session.pending=true;saving=true;modalSave.disabled=true;modalSave.textContent='Saving…';modalError.hidden=true;
+    lineDialog.querySelectorAll('[data-line-modal-cancel]').forEach(button=>button.disabled=true);
+    modalFields.inert=true;document.getElementById('opsMultiProductSection').inert=true;syncSave();
+    try{
+      const data=await api(cfg.createUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({po_number:poInput.value.trim(),existing_lines:[change],new_lines:[],submission_token:submissionToken,editor_response:true})});
+      if(data.mode==='pending_approval')setExistingEditable(row,false);
+      else if(!data.editor_lines?.some(line=>String(line.operations_entry_id)===row.dataset.operationsEntryId))throw new Error('Save response did not include the refreshed PO Line. Reload this line before retrying; the save may already have completed.');
+      else acceptEditorRows(data);
+      session.pending=false;await closeLineModal(true);showSuccess(data.mode==='pending_approval'?data.message:(data.mode==='unchanged'?data.message:'PO Line Updated Successfully'));
+      submissionToken=typeof crypto.randomUUID==='function'?crypto.randomUUID():`${Date.now()}-${Math.random()}`;
+      dirty=newRows().length>0 || existingRows().some(el=>el.dataset.editing==='1') || closureChanged() || headerTypeChanged();
+    }catch(error){showModalError(error);}
+    finally{session.pending=false;saving=false;modalFields.inert=false;document.getElementById('opsMultiProductSection').inert=false;lineDialog.querySelectorAll('[data-line-modal-cancel]').forEach(button=>button.disabled=false);modalSave.disabled=false;modalSave.textContent=salesRestricted?'Submit for Approval':'Save Changes';syncSave();}
+  });
+  lineDialog?.querySelectorAll('[data-line-modal-cancel]').forEach(button=>button.addEventListener('click',()=>closeLineModal()));
+  lineDialog?.addEventListener('cancel',event=>{event.preventDefault();void closeLineModal();});
 
   addPoButton?.addEventListener('click', validatePo);
   poInput?.addEventListener('input', () => { if (!poAccepted && poState) { poState.textContent=''; poState.className='ops-entry-po-state'; } });
@@ -681,7 +833,7 @@
       existing_lines = existingRows().map(collectExistingEdit).filter(Boolean);
       new_lines = newRows().map(collectNewLine);
     } catch (error) { return showError(error.message); }
-    if (existingPo && !existing_lines.length && !new_lines.length && !closureChanged()) return showError('No Sales Orders changes were detected. Enable Edit on a stored Line or add a new Line.');
+    if (existingPo && !existing_lines.length && !new_lines.length && !closureChanged() && !headerTypeChanged()) return showSuccess('No changes to save.');
     if (!existingPo && !new_lines.length) return showError('Add at least one Product line before saving.');
     const payload = {
       po_number:poInput.value.trim(), po_date:field('opsMultiPoDate')||null, area:field('opsMultiArea')||null, po_type_id:field('opsMultiPOType')||null,
@@ -689,17 +841,23 @@
       tender:field('opsMultiTender')||null, moh_code:field('opsMultiMohCode')||null, hospital_code:field('opsMultiHospitalCode')||null,
       supervisor_user_id:field('opsMultiSupervisorUser')||null, salesman_user_id:field('opsMultiSalesmanUser')||null,
       remarks:document.getElementById('opsMultiRemarks')?.value?.trim()||null,
-      existing_lines, new_lines, submission_token:submissionToken,
+      existing_lines, new_lines, submission_token:submissionToken, editor_response:true,
     };
+    if(headerTypeChanged())payload.po_type_change={value:field('opsMultiPOType')||null,versions:Object.fromEntries(existingRows().map(row=>[row.dataset.operationsEntryId,row.dataset.updatedAt]))};
     if(closureChanged()) Object.assign(payload,{po_closed:closedInput.checked,closed_version:loadedPo.closed_version,
       closure_reason:field('opsPoUpdateRemarks'),anchor_updated_at:loadedPo.lines?.[0]?.updated_at});
     if(salesRestricted){delete payload.salesman_user_id;delete payload.supervisor_user_id;}
     saving = true;
+    document.getElementById('opsMultiProductSection').inert=true;
     saveButtons.forEach((button)=>{button.disabled=true;button.dataset.originalText=button.textContent;button.textContent='Saving…';});
     try {
       const data=await api(cfg.createUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-      dirty=false; window.ApexWorkspaceStorage.session.setItem('erpOpsOrderEntrySuccess',data.message||'Operations entry saved successfully.'); location.assign(data.redirect_url || cfg.backUrl);
+      if(!existingPo){dirty=false;location.assign(data.redirect_url || cfg.backUrl);return;}
+      if(data.mode==='pending_approval'){existingRows().forEach(row=>setExistingEditable(row,false));showSuccess(data.message);}
+      else {newRows().forEach(row=>row.remove());acceptEditorRows(data);loadedPo.po_closed=data.po_closed;loadedPo.closed_version=data.closed_version;loadedPo.common.po_type_id=field('opsMultiPOType')||null;showSuccess(data.message||'PO updated successfully.');}
+      dirty=false;saving=false;syncSave();syncEmpty();
     } catch(error){saving=false;showError(error.message);syncSave();saveButtons.forEach((button)=>{button.textContent=button.dataset.originalText||'Save Entry';});}
+    finally{document.getElementById('opsMultiProductSection').inert=false;}
   };
 
   saveButtons.forEach((button)=>button.addEventListener('click',save));

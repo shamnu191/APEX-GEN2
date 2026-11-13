@@ -7,7 +7,7 @@
 {% block title %}Factory · {{ page_title }} · {{ app_name }}{% endblock %}
 {% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static', filename='css/factory_orders.css') }}?v=0122">{% endblock %}
 {% block content %}
-<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141"><script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0158" defer></script>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141"><script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0164" defer></script>
 
 <section class="hero-strip phase4-hero"><div><span class="phase-tag">FACTORY</span><div><h2>{{ page_title }}</h2><p>{{ 'Review submitted responses, revisions and local dispatch.' if is_confirmed else 'Review internal Sierra POs and answer the lines awaiting your response.' }}</p></div></div><div class="toolbar-actions">{% if is_confirmed and can_requests %}<a class="btn btn-secondary" href="{{ url_for('factory.order_requests') }}">Order Request</a>{% elif not is_confirmed and can_confirmed %}<a class="btn btn-secondary" href="{{ url_for('factory.confirmed_orders') }}">Confirmed Orders</a>{% endif %}</div></section>
 <section class="panel procurement-workspace-panel">

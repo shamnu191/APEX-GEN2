@@ -96,6 +96,8 @@ def create_app(config_class=Config):
     login_manager.init_app(app)
     csrf.init_app(app)
     from SIERRA_LIFE.app.federation.api import bp as federation_api_bp
+    from SIERRA_LIFE.app.core.queue_sort import install_queue_sort
+    install_queue_sort(app)
     app.register_blueprint(federation_api_bp)
 
     login_manager.login_view = "auth.login"
@@ -433,12 +435,15 @@ def create_app(config_class=Config):
         side_card_configuration = card_configuration(current_user,card_spec) if card_spec else None
         from SIERRA_LIFE.app.core.module_loading import loading_context
         module_loading = loading_context(nav_modules, page_title) if current_user.is_authenticated else None
+        from SIERRA_LIFE.app.core.launcher_preferences import settings as launcher_settings
+        launcher_preference = launcher_settings(current_user) if current_user.is_authenticated else {"position": "CENTER", "design": "MODERN", "version": 0}
         return {
             "app_name": workspace["workspace_name"] if current_user.is_authenticated else "APEX Gen2",
             "nav_icon": render_icon,
             "navigation_mode": nav_mode,
             "appearance_theme": appearance_theme,
             "navigation_launcher_mode": nav_mode == "MODULE_LAUNCHER",
+            "launcher_preference": launcher_preference,
             "navigation_modules": nav_modules,
             "quick_navigation_modules": quick_nav_modules,
             "sidebar_navigation_sections": sidebar_nav_sections,

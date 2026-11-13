@@ -140,7 +140,7 @@
     }
     if(form){const fhost=setupFilters(form,config);workspace.insertBefore(fhost,panel);}
     const headers=[...source.querySelectorAll('thead tr:last-child th')].map((th,i)=>({key:th.dataset.layoutColumn||String(i),label:text(th)}));
-    const records=window.ApexSideCards.tableRecords(source,config).map(record=>{
+    const readRecords=()=>window.ApexSideCards.tableRecords(source,config).map(record=>{
       const {row,fields,val}=record;
       const action=row.querySelector('button[data-details-url],a[href],button[data-whh-view]');
       let url=action?.dataset.detailsUrl;if(!url&&action?.dataset.whhView)url=document.querySelector('#whhPanel').dataset.baseUrl.replace(/\/$/,'')+'/'+encodeURIComponent(action.dataset.whhView)+'/details';
@@ -148,6 +148,7 @@
       const status=fields[config.status]?.node.querySelector('.status-badge,.whh-status,.movement-state-badge')||fields[config.status]?.node;
       return {row,fields,val,action,url,status,statusText:text(status),statusClass:(status?.className||'').split(/\s+/).filter(c=>c==='status-badge'||c==='whh-status'||c.startsWith('status-')||['active','warning','inactive','success','danger','neutral','movement-state-badge'].includes(c)).join(' '),ref:val(config.queue[0])};
     });
+    let records=readRecords();
     const kpis=document.createElement('section');kpis.className='ar-kpis';kpis.setAttribute('aria-label','Record totals');
     if(config.kind==='procurement'&&config.sums.length)config.sums[0][0]=headers.find(h=>h.key==='total_qty')?.label||'Order Qty';
     const metrics=config.metrics||[{label:'Matching records',value:config.total},...(config.kind==='open_orders'?[]:[{label:'Records on this page',value:records.length}]),...config.sums.map(s=>({label:s[0]+' · this page',value:records.reduce((n,r)=>{const v=r.val(s[1]).replace(/,/g,'');return /^-?\d+$/.test(v)?n+BigInt(v):n;},0n).toString()}))];
@@ -169,6 +170,9 @@
       const originals=[...rec.row.querySelectorAll('a.btn,button')];originals.forEach(original=>{if(original.disabled)return;const btn=document.createElement(original.tagName==='A'?'a':'button');btn.className='btn btn-primary';if(btn.tagName==='A'){btn.href=original.href;btn.addEventListener('click',()=>remember(rec));}else{btn.type='button';btn.addEventListener('click',()=>{if(config.kind==='summary'||config.kind==='analysis'){panel.hidden=false;wrap.hidden=false;toggle.textContent='Hide Table';toggle.setAttribute('aria-expanded','true');}original.click();if(config.kind==='summary'||config.kind==='analysis')wrap.scrollIntoView({block:'nearest'});});}btn.textContent=config.actionLabel||text(original)||'Open Full Details';footer.append(btn);});if(!originals.length)footer.innerHTML='<span class="ar-note">Read-only record</span>';return footer;}
     function remember(rec){try{window.ApexWorkspaceStorage.session.setItem('apex139RecordNavigation',JSON.stringify({actor:config.actor,workspace:document.querySelector('[data-page-navigation]')?.dataset.workspace||'',time:Date.now(),list:location.pathname+location.search,label:config.title,urls:records.filter(r=>r.action?.tagName==='A').map(r=>({url:new URL(r.action.href).pathname+new URL(r.action.href).search})),current:rec.action?.href}));}catch{}}
     async function select(index){
+      const selectedRecord=records[index];
+      if(selectedRecord?.url){const selectedURL=new URL(selectedRecord.url,location.href),pageURL=new URL(location.href);pageURL.searchParams.set('queue_selected',selectedURL.pathname+selectedURL.search);history.replaceState(history.state,'',pageURL.pathname+pageURL.search);
+        const nav=document.querySelector('[data-page-navigation]');if(nav){try{const key='apex141ListState:'+nav.dataset.actor+':'+nav.dataset.workspace;const saved=JSON.parse(window.ApexWorkspaceStorage.session.getItem(key)||'{}');saved[location.pathname]={url:location.pathname+location.search,time:Date.now()};window.ApexWorkspaceStorage.session.setItem(key,JSON.stringify(saved));}catch(_){}}}
       current=index;detail.setAttribute('aria-busy','true');detail.scrollTop=0;controller?.abort();controller=new AbortController();const ticket=++revision,rec=records[index];Object.values(rec.fields).forEach(f=>f.value=text(f.node));rec.statusText=text(rec.fields[config.status]?.node.querySelector('.status-badge,.whh-status,.movement-state-badge')||rec.fields[config.status]?.node);
       list.querySelectorAll('.ar-record').forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
       detail.innerHTML=`<header class="ar-detail-head"><div><span class="ar-eyebrow">${esc(config.title)} · Record Details</span><h2>${esc(config.name?rec.val(config.name):rec.ref)}</h2><p class="ar-detail-subtitle">${esc(config.queue.map(rec.val).join(' · '))}</p></div><div class="ar-navigation"><button type="button" data-prev aria-label="Previous record" ${index===0?'disabled':''}>‹</button><button type="button" data-next aria-label="Next record" ${index===records.length-1?'disabled':''}>›</button></div></header>${rec.statusText?`<p><span class="ar-pill ${esc(rec.statusClass)}">${esc(rec.statusText)}</span></p>`:''}${config.facts.length?facts(config.facts.filter(k=>rec.fields[k]).map(k=>[rec.fields[k].label,rec.fields[k].value])):''}<div class="ar-tabs" role="tablist" aria-label="Record sections"><button type="button" role="tab" id="arOverviewTab" aria-selected="true" aria-controls="arOverview">Overview</button><button type="button" role="tab" id="arMetadataTab" aria-selected="false" aria-controls="arMetadata">All Record Fields</button></div><div class="ar-detail-body"><div role="tabpanel" id="arOverview" aria-labelledby="arOverviewTab">${window.ApexPreview?.skeletonHTML()||'<div class="ar-loading" role="status">Loading record details…</div>'}</div><div role="tabpanel" id="arMetadata" aria-labelledby="arMetadataTab" hidden><div class="ar-metadata">${Object.entries(rec.fields).filter(([k])=>k!=='action').map(([,f])=>fact(f.label,f.value)).join('')}</div></div></div>`;
@@ -178,7 +182,7 @@
       try{
         if(!rec.url){detail.setAttribute('aria-busy','false');host.innerHTML='<p class="ar-note">Use the record fields above to review this entry.</p>';return;}
         const url=new URL(safe(rec.url));if(config.kind==='summary'||config.kind==='analysis')new URLSearchParams(location.search).forEach((v,k)=>url.searchParams.set(k,v));
-        const response=await fetch(url,{credentials:'same-origin',cache:'no-store',erpSkipLoading:true,signal:controller.signal,headers:{'X-Requested-With':'XMLHttpRequest','X-APEX-Preview':'record'}});if(!response.ok)throw Error(`Record details could not be loaded (HTTP ${response.status}). Retry or open the full record.`);if(response.redirected)throw Error('Your session has expired. Sign in again to view this record.');
+        const response=await fetch(url,{credentials:'same-origin',cache:'no-store',redirect:'error',erpSkipLoading:true,signal:controller.signal,headers:{'X-Requested-With':'XMLHttpRequest','X-APEX-Preview':'record'}});if(!response.ok)throw Error(`Record details could not be loaded (HTTP ${response.status}). Retry or open the full record.`);if(response.redirected)throw Error('Your session has expired. Sign in again to view this record.');
         let previewData;let rendered;if(response.headers.get('content-type')?.includes('application/json')){const data=parseExactJSON(await response.text());previewData=data;if(data.ok===false)throw Error(data.message||'Unable to load this record.');rendered=renderJSON(config.kind,data);}else{const html=await response.text();rendered=renderPage(html,config.kind);}
         if(ticket!==revision)return;
         if(config.kind==='summary'||config.kind==='analysis'){
@@ -205,11 +209,41 @@
     for(const name of ['apex:workspace-transition-return','apex:workspace-transition-complete'])window.addEventListener(name,()=>{if(current>=0&&detail.isConnected)select(current);});
     window.addEventListener('pageshow',event=>{if(event.persisted&&current>=0&&detail.isConnected)select(current);});
     window.ApexSideCards.apply(split,list,cardConfig,records.some(r=>r.statusText));
+    function drawRecords(){list.replaceChildren();
     records.forEach((rec,i)=>{const button=window.ApexSideCards.render(rec,cardConfig);button.classList.add('ar-record');button.setAttribute('aria-pressed','false');button.onclick=()=>select(i);button.onkeydown=e=>{if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();const n=e.key==='Home'?0:e.key==='End'?records.length-1:Math.max(0,Math.min(records.length-1,i+(e.key==='ArrowDown'?1:-1)));list.children[n].focus();select(n);}};list.append(button);});
-    if(records.length)select(0);else{list.innerHTML='<p class="ar-empty">No matching records.</p>';detail.innerHTML='<div class="ar-empty">No records match the current filters.</div>';}
+      if(!records.length)list.innerHTML='<p class="ar-empty">No matching records.</p>';
+    }
+    drawRecords();
+    // Ordinary visits intentionally stay empty. Only explicit deep links or
+    // a selected-record URL retained by Back navigation restore a preview.
+    const selectionParams=new URLSearchParams(location.search);
+    const selectedPath=selectionParams.get('queue_selected');
+    const selectedId=['open','open_inventory','open_activity','open_shipment','selected_request','request_id'].map(k=>selectionParams.get(k)).find(v=>/^[1-9]\d*$/.test(v||''));
+    const restoreIndex=records.findIndex(rec=>{if(!rec.url)return false;const u=new URL(rec.url,location.href);if(selectedPath)return u.pathname+u.search===selectedPath;if(!selectedId)return false;return [...u.pathname.matchAll(/(?:^|\/)([1-9]\d*)(?=\/|$)/g)].some(m=>m[1]===selectedId)||Object.values(rec.action?.dataset||{}).includes(selectedId);});
+    if(restoreIndex>=0)select(restoreIndex);
+    if(!records.length)list.innerHTML='<p class="ar-empty">No matching records.</p>';
+    document.dispatchEvent(new Event('apex:queue-ready'));
+    window.ApexEmptyPreviews?.scan();
     // Refresh read-only preview after the original modal saves/updates canonical data.
     const sourceSignature=()=>JSON.stringify(records.map(rec=>Object.keys(rec.fields).filter(k=>k!=='action').sort().map(k=>text(rec.fields[k].node))));let timer,lastSource=sourceSignature();const observer=new MutationObserver(()=>{clearTimeout(timer);timer=setTimeout(()=>{const now=sourceSignature();if(now===lastSource)return;lastSource=now;if(current>=0)select(current);},180);});observer.observe(source.tBodies[0],{childList:true,subtree:true,characterData:true});
     document.querySelectorAll('.erp-modal').forEach(modal=>{const header=modal.querySelector('.erp-modal-header'),close=header?.querySelector('.modal-close-button');if(!header||!close||header.querySelector('.ar-modal-back'))return;const b=document.createElement('button');b.type='button';b.className='btn btn-secondary ar-modal-back';b.textContent='← Back to '+config.title;b.addEventListener('click',()=>close.click());header.prepend(b);});
+    window.ApexResults?.register({active:()=>workspace.isConnected,host:queue,prepare(doc){
+      const next=doc.querySelector(config.table);
+      const data=[...doc.querySelectorAll('[data-ar-config]')].map(node=>{try{return parseExactJSON(node.textContent);}catch(_){return null;}}).find(value=>value?.table===config.table);
+      if(!next?.tBodies[0]||!data)throw Error('The returned queue does not match this module. Your results were not changed.');
+      return()=>{
+        invalidatePreview();current=-1;Object.assign(config,data);observer.disconnect();
+        source.tBodies[0].replaceChildren(...Array.from(next.tBodies[0].children));records=readRecords();drawRecords();
+        queue.querySelector('.ar-queue-head small').textContent=String(config.total)+' records';
+        const nextPager=next.closest('.panel')?.querySelector(':scope > .pagination-row'),oldPager=queue.querySelector('.pagination-row');
+        if(nextPager){if(oldPager)oldPager.replaceWith(nextPager);else queue.append(nextPager);}else oldPager?.remove();
+        const newMetrics=config.metrics||[{label:'Matching records',value:config.total},...(config.kind==='open_orders'?[]:[{label:'Records on this page',value:records.length}]),...config.sums.map(sum=>({label:sum[0]+' · this page',value:records.reduce((n,row)=>{const value=row.val(sum[1]).replace(/,/g,'');return /^-?\d+$/.test(value)?n+BigInt(value):n;},0n).toString()}))];
+        kpis.querySelectorAll('.ar-kpi').forEach((card,index)=>{const metric=newMetrics[index];if(metric){card.querySelector('small').textContent=metric.label;card.querySelector('strong').textContent=fmt(metric.value);}else card.querySelector('strong').textContent='—';});
+        detail.innerHTML='<div class="ar-empty">Select a record to view its details.</div>';list.scrollTop=0;
+        lastSource=sourceSignature();observer.observe(source.tBodies[0],{childList:true,subtree:true,characterData:true});
+        window.ApexSideCards.apply(split,list,cardConfig,records.some(row=>row.statusText));
+      };
+    }});
     workspace.dataset.ready='true';
   }
   function detailNavigation(){

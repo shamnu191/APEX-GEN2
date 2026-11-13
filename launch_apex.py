@@ -13,7 +13,7 @@ def main():
         if not py.exists():venv.create(ROOT/'.venv',with_pip=True)
         result=subprocess.run([str(py),'-m','pip','install','-r',str(ROOT/'requirements.txt')])
         if result.returncode:return result.returncode
-        print('Environment setup finished. Keep the existing root .env beside RUN_APEX.bat; follow START_HERE_0158.md.')
+        print('Environment setup finished. Keep the existing root .env beside RUN_APEX.bat; follow START_HERE_0161.md.')
         print('No database was created, migrated, copied or reset.')
         return 0
     if not py.exists():print('Run SETUP_APEX.bat first.');return 1
@@ -30,7 +30,7 @@ def main():
             result=status(workspace,app)
             print(f"[{workspace}] {result['database']} | database: {', '.join(result['revisions']) or 'empty'} | source: {', '.join(result['source_heads'])}")
             if not result['schema_ready']:
-                failures.append(workspace);print('Pending/incompatible schema. For a local update run APEX_UPDATE.bat (backup and confirmation required). See START_HERE_0158.md.')
+                failures.append(workspace);print('Pending/incompatible schema. For a local update run APEX_UPDATE.bat (backup and confirmation required). See START_HERE_0161.md.')
             elif workspace=='life' and not result['factory_cutover_verified']:
                 print('[life] Factory cutover is not verified. Life business pages stay blocked until the reviewed transition is completed.')
         except Exception as exc:

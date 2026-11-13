@@ -96,9 +96,14 @@
     if (!initialComplete) { initialComplete = true; emit('ready', {label: cfg.label, elapsed: performance.now() - (window.APEX_MODULE_LOADING_STARTED || performance.now())}); }
   }
   function hostFor(value) {
-    let host = value instanceof Element ? value : content;
-    if (host.matches('table,thead,tbody,tr')) host = host.closest('.table-wrap') || host.parentElement;
-    return host || content;
+    let host = value instanceof Element ? value : null;
+    const visible = node => node && node.getClientRects().length && !node.closest('[hidden]');
+    const areas='[data-results-region],#aaResults,#invoiceListResults,.aw-index,.ar-queue,.schedule-queue,.table-wrap';
+    if(!host || host===content || host.matches('body,.content-wrap,.aurora-workspace'))
+      host=[...content.querySelectorAll(areas)].find(visible)||content;
+    else if(host.matches('.panel'))host=[...host.querySelectorAll(areas)].find(visible)||host;
+    if(host.matches('table,thead,tbody,tr'))host=host.closest('.table-wrap')||host.parentElement;
+    return host||content;
   }
   function localGroup(host) {
     let group = groups.get(host);
@@ -111,7 +116,7 @@
     const table = host.matches('.table-wrap,[data-module-loading-table]');
     if (table) host.classList.add('apex-data-table-busy');
     const priorBusy = host.getAttribute('aria-busy');
-    host.prepend(node); group = {node, copy, button, host, table, priorBusy, tasks: new Set(), retry: null}; groups.set(host, group);
+    host.classList.add('apex-data-local-host');host.prepend(node); group = {node, copy, button, host, table, priorBusy, tasks: new Set(), retry: null}; groups.set(host, group);
     button.addEventListener('click', () => { if (group.retry) group.retry(); });
     return group;
   }
@@ -142,7 +147,7 @@
     const key = options.key ? String(options.key) : null;
     if (key && keys.has(key)) keys.get(key).cancel();
     const id = ++serial;
-    const task = {id, key, state: 'pending', label: label(options.label), essential: options.essential === true,
+    const task = {id, key, state: 'pending', label: label(options.label), essential: options.essential === true && !initialComplete,
       retry: options.retry, updating: Boolean(options.updating), started: performance.now(), group: null, error: null};
     let timer = null, visibleTimer = null;
     const finish = state => {

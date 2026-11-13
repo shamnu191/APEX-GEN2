@@ -80,7 +80,7 @@
     });
     if (changed) {
       url.searchParams.set('page', '1');
-      location.assign(url.toString());
+      window.ApexResults?.supports()?window.ApexResults.refresh(url):location.assign(url.toString());
       return true;
     }
     return false;
@@ -127,13 +127,13 @@
       if(control.dataset.queryParam)url.searchParams.delete(`cf_${key}`);
       if(value)url.searchParams.set(parameter,value);else url.searchParams.delete(parameter);
     });
-    url.searchParams.set('page', '1'); location.assign(url.toString());
+    url.searchParams.set('page', '1'); window.ApexResults?.supports()?window.ApexResults.refresh(url):location.assign(url.toString());
   };
   document.querySelectorAll('[data-booking-column-filter]').forEach((control) => {
-    if (control.tagName === 'SELECT') control.addEventListener('change', applyColumnFilters);
-    else control.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); applyColumnFilters(); } });
+    control.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); applyColumnFilters(); } });
   });
 
+  document.querySelectorAll('[data-apply-booking-filters]').forEach(button=>button.addEventListener('click',applyColumnFilters));
   document.querySelectorAll('[data-apply-date-range]').forEach(button=>button.addEventListener('click',applyColumnFilters));
 
   // Book Quantity popup: PO -> line. Server remains authoritative for quantities.
@@ -242,12 +242,18 @@
     detailLoading.hidden = true; detailContent.hidden = false;
   };
   const showDetail = async (url) => { if (!url) return; if (editModeBar) editModeBar.hidden = true; if (enableEdit) enableEdit.checked = false; if (editBadge) editBadge.hidden = true; open(detailModal); if (detailLoading) detailLoading.hidden = false; if (detailContent) detailContent.hidden = true; if (detailError) detailError.hidden = true; try { renderDetail(await api(url)); } catch (e) { detailLoading.hidden = true; detailError.textContent = e.message; detailError.hidden = false; } };
-  document.querySelectorAll('.ops-booking-row').forEach((row) => { const run = (event) => { if (event.target.closest('[data-no-row-open],button,a,input,select,textarea')) return; showDetail(row.dataset.bookingDetailsUrl); }; row.addEventListener('click', run); row.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && !e.target.closest('button,a,input,select,textarea')) { e.preventDefault(); showDetail(row.dataset.bookingDetailsUrl); } }); });
+  document.addEventListener('click', (event) => {
+    const action = event.target.closest('[data-schedule-booking-details]');
+    if (!action) return;
+    event.preventDefault(); showDetail(action.dataset.scheduleBookingDetails);
+  });
+  document.addEventListener('click',event=>{const row=event.target.closest('.ops-booking-row');if(row&&!event.target.closest('[data-no-row-open],button,a,input,select,textarea'))showDetail(row.dataset.bookingDetailsUrl);});
+  document.addEventListener('keydown',event=>{const row=event.target.closest('.ops-booking-row');if(row&&event.target===row&&['Enter',' '].includes(event.key)){event.preventDefault();showDetail(row.dataset.bookingDetailsUrl);}});
   document.querySelectorAll('[data-booking-detail-close]').forEach((el) => el.addEventListener('click', () => close(detailModal))); enableEdit?.addEventListener('change', () => setEditMode(enableEdit.checked)); cancelEdit?.addEventListener('click', () => setEditMode(false));
   saveEdit?.addEventListener('click', async () => {
     if (!activeBooking) return; const qty = Number.parseInt(detailQty?.value || '0', 10); const remarks = (detailRemarks?.value || '').trim(); const reason = (editReason?.value || '').trim();
     if (!Number.isInteger(qty) || qty <= 0) { editError.textContent = 'Booked Qty must be a positive whole number.'; editError.hidden = false; return; } if (!remarks) { editError.textContent = 'ASN / Remarks is required.'; editError.hidden = false; return; } if (!reason) { editError.textContent = 'Edit Reason is required.'; editError.hidden = false; return; }
-    saveEdit.disabled = true; try { const data = await api(templateUrl(cfg.updateTemplate, activeBooking.id), {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({booked_qty:qty,delivery_date:detailDeliveryDate?.value || null,remarks,edit_reason:reason})}); renderDetail({booking:data.booking,can_edit:true}); window.erpPhase4?.toast?.(data.message || 'Booking updated successfully.'); } catch (e) { editError.textContent = e.message; editError.hidden = false; } finally { saveEdit.disabled = false; }
+    saveEdit.disabled = true; try { const data = await api(templateUrl(cfg.updateTemplate, activeBooking.id), {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({booked_qty:qty,delivery_date:detailDeliveryDate?.value || null,remarks,edit_reason:reason})}); renderDetail({booking:data.booking,can_edit:true}); document.dispatchEvent(new CustomEvent('apex:booking-updated',{detail:{id:String(data.booking.id)}})); window.erpPhase4?.toast?.(data.message || 'Booking updated successfully.'); } catch (e) { editError.textContent = e.message; editError.hidden = false; } finally { saveEdit.disabled = false; }
   });
 
   // Batch Allocation modal. The browser selects sources; server locks and revalidates
@@ -303,7 +309,7 @@
   detailCancel?.addEventListener('click', () => { if (!activeBooking) return; cancelId = activeBooking.id; setText('opsBookingCancelRef', activeBooking.booking_ref || '—'); cancelReason.value = ''; cancelError.hidden = true; cancelConfirm.disabled = false; open(cancelModal); }); document.querySelectorAll('[data-booking-cancel-close]').forEach((el) => el.addEventListener('click', () => close(cancelModal)));
   cancelConfirm?.addEventListener('click', async () => { const reason = (cancelReason?.value || '').trim(); if (!reason) { cancelError.textContent = 'Cancellation Reason is required.'; cancelError.hidden = false; return; } cancelConfirm.disabled = true; try { const data = await api(templateUrl(cfg.cancelTemplate, cancelId), {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({reason})}); window.ApexWorkspaceStorage.session.setItem('erpOpsBookingSuccess', data.message || 'Booking cancelled. Quantity and allocation were released.'); window.location.reload(); } catch (e) { cancelError.textContent = e.message; cancelError.hidden = false; cancelConfirm.disabled = false; } });
 
-  const openBookingId = new URL(location.href).searchParams.get('open_booking'); if (openBookingId) { const row = document.querySelector(`.ops-booking-row[data-booking-details-url*="/${CSS.escape(openBookingId)}"]`); if (row) setTimeout(() => showDetail(row.dataset.bookingDetailsUrl), 60); }
+  const openBookingId = new URL(location.href).searchParams.get('open_booking'); if (openBookingId && !document.getElementById('deliverySchedule')) { const row = document.querySelector(`.ops-booking-row[data-booking-details-url*="/${CSS.escape(openBookingId)}"]`); if (row) setTimeout(() => showDetail(row.dataset.bookingDetailsUrl), 60); }
 
   // Excel upload validate -> confirm.
   const uploadModal = document.getElementById('opsBookingUploadModal'); const uploadBtn = document.getElementById('opsBookingUploadButton'); const file = document.getElementById('opsBookingUploadFile'); const validate = document.getElementById('opsBookingValidateUpload'); const confirm = document.getElementById('opsBookingConfirmUpload'); const status = document.getElementById('opsBookingUploadStatus'); const summary = document.getElementById('opsBookingUploadSummary'); const errorBox = document.getElementById('opsBookingUploadErrorBox'); const errorRows = document.getElementById('opsBookingUploadErrorRows');

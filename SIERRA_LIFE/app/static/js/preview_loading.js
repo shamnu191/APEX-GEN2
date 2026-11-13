@@ -2,13 +2,16 @@
  * no history-navigation override, and no interception of full-detail actions. */
 (() => {
   'use strict';
+  if (window.ApexPreview?.load) return;
   const states = new WeakMap(), active = new Set();
   const workspace = () => document.body.dataset.workspace || 'healthcare';
   const identity = () => `${workspace()}:${document.body.dataset.workspaceUserId || ''}`;
   const skeletonHTML = () => '<div class="apex-preview-skeleton" role="status" aria-live="polite"><span class="apex-preview-label">Loading selected record…</span><span class="apex-preview-bar title" aria-hidden="true"></span><span class="apex-preview-bar" aria-hidden="true"></span><span class="apex-preview-bar" aria-hidden="true"></span><span class="apex-preview-grid" aria-hidden="true"><i></i><i></i><i></i></span><span class="apex-preview-bar" aria-hidden="true"></span><span class="apex-preview-bar" aria-hidden="true"></span></div>';
   const ownURL = value => {
     const url = new URL(value, location.href);
-    if (url.origin !== location.origin || url.pathname !== location.pathname || !/^https?:$/.test(url.protocol)) throw Error('The selected preview is not in this workspace.');
+    if (url.origin !== location.origin || url.pathname.replace(/\/$/, '') !== location.pathname.replace(/\/$/, '') || !/^https?:$/.test(url.protocol)) throw Error('The selected preview URL does not match this module/workspace. Check the deployed source and proxy configuration.');
+    // Avoid a trailing-slash redirect without accepting a different module or workspace.
+    url.pathname = location.pathname;
     return url;
   };
   function cancelAll(clear = false) {
@@ -29,8 +32,17 @@
   async function load(root, value) {
     const panel = root.querySelector(':scope > .aw-detail');
     if (!panel) return;
-    const url = ownURL(value), key = root.dataset.recordPreview, id = url.searchParams.get(key);
-    if (!id || !/^[1-9]\d{0,18}$/.test(id)) return;
+    let url;
+    try { url = ownURL(value); } catch (error) {
+      const state = states.get(root); if (state) { state.serial++; state.controller?.abort(); }
+      delete panel.dataset.previewRecord; panel.setAttribute('aria-busy','false');
+      const box = document.createElement('p'); box.className='apex-preview-error';box.setAttribute('role','alert');box.textContent=error.message;panel.replaceChildren(box);return;
+    }
+    const key = root.dataset.recordPreview, id = url.searchParams.get(key);
+    if (!id || !/^[1-9]\d{0,18}$/.test(id)) {
+      const state = states.get(root); if (state) { state.serial++; state.controller?.abort(); }
+      delete panel.dataset.previewRecord;panel.setAttribute('aria-busy','false');panel.textContent='The selected record identifier is invalid. Reopen the module from its hub.';return;
+    }
     let state = states.get(root);
     if (!state) { state = {serial: 0, controller: null}; states.set(root, state); }
     state.controller?.abort();
@@ -53,7 +65,7 @@
     const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, 30000);
     try {
       const response = await fetch(url.href, {method: 'GET', credentials: 'same-origin', cache: 'no-store',
-        erpSkipLoading: true, signal: controller.signal,
+        erpSkipLoading: true, signal: controller.signal, redirect: 'error',
         headers: {'X-APEX-Preview': 'record', 'X-Requested-With': 'XMLHttpRequest', Accept: 'text/html'}});
       if (!response.ok) throw Error(message(response.status));
       if (response.redirected || response.headers.get('X-APEX-Preview') !== 'record') throw Error('The session or workspace changed. Reopen the module before continuing.');
@@ -91,11 +103,8 @@
     const selection = link.matches('.aw-card-list > a.aw-record') && link.closest('.aw-index');
     const paging = link.closest('.aw-detail .aw-pager');
     if (!selection && !paging) return;
-    let url;
-    try { url = ownURL(link.href); } catch (_) { return; }
-    if (!url.searchParams.has(root.dataset.recordPreview)) return;
     event.preventDefault();
-    load(root, url.href);
+    load(root, link.href);
   }, true);
   document.addEventListener('submit', () => cancelAll(), true);
   window.addEventListener('popstate', () => cancelAll());

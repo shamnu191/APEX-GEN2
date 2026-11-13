@@ -14,14 +14,14 @@
 
   const readColumns=()=>{try{const stored=JSON.parse(window.ApexWorkspaceStorage.local.getItem(storageKey)||'null');if(Array.isArray(stored)){const valid=stored.filter(k=>allKeys.includes(k));if(valid.length)return valid;}}catch(_){}return defaults.filter(k=>allKeys.includes(k));};
   const clearHiddenColumnFilters=(selected)=>{const url=new URL(location.href);let changed=false;document.querySelectorAll('[data-ops-column-filter]').forEach(control=>{const key=control.dataset.opsColumnFilter;const fixed=Boolean(document.querySelector(`[data-ops-column=\"${key}\"][data-ops-always-visible=\"true\"]`));if(fixed||selected.has(key)||!url.searchParams.has(control.dataset.queryParam||`cf_${key}`))return;url.searchParams.delete(control.dataset.queryParam||`cf_${key}`);changed=true;});if(changed){url.searchParams.set('page','1');location.replace(url.toString());return true;}return false;};
-  const applyColumns=(keys,persist=true,clearHidden=true)=>{const selected=new Set(keys.length?keys:defaults);document.querySelectorAll('[data-ops-column]').forEach(el=>{const fixed=el.dataset.opsAlwaysVisible==='true';el.classList.toggle('ops-column-hidden',!fixed&&!selected.has(el.dataset.opsColumn));});document.querySelectorAll('#opsColumnList input').forEach(el=>{el.checked=el.disabled||selected.has(el.value);});if(persist){try{window.ApexWorkspaceStorage.local.setItem(storageKey,JSON.stringify([...selected]));}catch(_){}}if(clearHidden)clearHiddenColumnFilters(selected);};
-  applyColumns(readColumns(),false,true);
+  const applyColumns=(keys,persist=true,clearHidden=false)=>{const selected=new Set(keys.length?keys:defaults);document.querySelectorAll('[data-ops-column]').forEach(el=>{const fixed=el.dataset.opsAlwaysVisible==='true';el.classList.toggle('ops-column-hidden',!fixed&&!selected.has(el.dataset.opsColumn));});document.querySelectorAll('#opsColumnList input').forEach(el=>{el.checked=el.disabled||selected.has(el.value);});if(persist){try{window.ApexWorkspaceStorage.local.setItem(storageKey,JSON.stringify([...selected]));}catch(_){}}if(clearHidden)clearHiddenColumnFilters(selected);};
+  applyColumns(readColumns(),false,false);
 
   const columnPanel=document.getElementById('opsColumnsPanel');
   document.getElementById('opsColumnsButton')?.addEventListener('click',(e)=>{e.stopPropagation();const next=columnPanel.hidden;closePopovers(columnPanel);columnPanel.hidden=!next;});
   document.getElementById('opsSelectAllColumns')?.addEventListener('click',()=>document.querySelectorAll('#opsColumnList input').forEach(el=>el.checked=true));
   document.getElementById('opsResetColumns')?.addEventListener('click',()=>document.querySelectorAll('#opsColumnList input').forEach(el=>el.checked=el.disabled||defaults.includes(el.value)));
-  document.getElementById('opsApplyColumns')?.addEventListener('click',()=>{const keys=[...document.querySelectorAll('#opsColumnList input:checked')].map(el=>el.value);applyColumns(keys.length?keys:defaults,true);columnPanel.hidden=true;});
+  document.getElementById('opsApplyColumns')?.addEventListener('click',()=>{const keys=[...document.querySelectorAll('#opsColumnList input:checked')].map(el=>el.value);applyColumns(keys.length?keys:defaults,true,false);columnPanel.hidden=true;});
 
   // Same existing export endpoint and query contract, presented by the ERP chooser.
   document.getElementById('opsExportButton')?.addEventListener('click',event=>{
@@ -53,12 +53,12 @@
       if(control.dataset.queryParam)url.searchParams.delete(`cf_${key}`);
       const value=String(control.value||'').trim();
       if(value)url.searchParams.set(parameter,value);else url.searchParams.delete(parameter);
-    });url.searchParams.set('page','1');location.assign(url.toString());
+    });url.searchParams.set('page','1');window.ApexResults?.supports()?window.ApexResults.refresh(url):location.assign(url.toString());
   };
   document.querySelectorAll('[data-ops-column-filter]').forEach(control=>{
-    if(control.tagName==='SELECT')control.addEventListener('change',applyColumnFilters);
-    else control.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();applyColumnFilters();}});
+    control.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();applyColumnFilters();}});
   });
+  document.querySelectorAll('[data-apply-ops-filters]').forEach(button=>button.addEventListener('click',applyColumnFilters));
   document.querySelectorAll('[data-apply-date-range]').forEach(button=>button.addEventListener('click',applyColumnFilters));
 
 
@@ -128,8 +128,13 @@
   const openDetails=async(source,{edit=false}={})=>{currentUrl=typeof source==='string'?source:source.dataset.url;currentLine=null;resetTransferForm();if(transferAction)transferAction.hidden=true;setModal(detailModal,true);detailLoading.hidden=false;detailForm.hidden=true;detailError.hidden=true;setEditing(false);try{const r=await fetch(currentUrl,{headers:{'Accept':'application/json'},credentials:'same-origin'});const data=await r.json();if(!r.ok||!data.ok)throw new Error(data.error||'Unable to load Operations record.');lineCapabilities=data;editableKeys.clear();(data.can_propose?data.proposal_fields:[...staffEditableKeys]).forEach(k=>editableKeys.add(k));proposalToken=crypto.randomUUID().replaceAll('-','');populate(data.line);renderLineWorkflow(data);if(transferAction)transferAction.hidden=!Boolean(data.can_transfer);detailForm.hidden=false;if(edit&&(data.can_edit||data.can_propose))setEditing(true);}catch(e){showError(detailError,e.message);}finally{detailLoading.hidden=true;}};
   document.addEventListener('click',e=>{const row=e.target.closest('[data-ops-row]');if(!row||e.defaultPrevented||e.target.closest('a,button,input,select,textarea,label,[data-ops-no-row-open]'))return;openDetails(row);});
   document.addEventListener('keydown',e=>{const row=e.target.closest('[data-ops-row]');if(!row||e.target!==row||!(e.key==='Enter'||e.key===' '))return;e.preventDefault();openDetails(row);});
-  document.querySelectorAll('[data-ops-edit-line]').forEach(button=>button.addEventListener('click',e=>{e.stopPropagation();openDetails(button);}));
-  if(new URLSearchParams(location.search).get('open_line')){const id=new URLSearchParams(location.search).get('open_line');const row=[...document.querySelectorAll('[data-ops-row]')].find(el=>el.dataset.url?.split('/').pop()===id);if(row)openDetails(row);}
+  document.addEventListener('click',e=>{const button=e.target.closest('[data-ops-edit-line]');if(button){e.stopPropagation();openDetails(button);}});
+  const linkedLine=new URLSearchParams(location.search).get('open_line');
+  if(linkedLine && /^[1-9][0-9]*$/.test(linkedLine)){
+    const row=[...document.querySelectorAll('[data-ops-row]')].find(el=>el.dataset.url?.split('/').pop()===linkedLine);
+    if(row)openDetails(row);
+    else if(window.OPS_LINE_DETAILS_URL_TEMPLATE){const url=new URL(window.OPS_LINE_DETAILS_URL_TEMPLATE,location.origin);url.pathname=url.pathname.replace(/\/0\/?$/,`/${encodeURIComponent(linkedLine)}`);openDetails(url.toString());}
+  }
   detailModal?.querySelectorAll('[data-ops-detail-close]').forEach(el=>el.addEventListener('click',()=>setModal(detailModal,false)));
   editToggle?.addEventListener('change',()=>setEditing(editToggle.checked));
   detailForm?.querySelectorAll('[data-ops-detail-field="price_wo_vat"],[data-ops-detail-field="vat_rate"],[data-ops-detail-field="quantity"],[data-ops-detail-field="adjustment_value"]').forEach(el=>el.addEventListener('input',recalcTotals));

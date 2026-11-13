@@ -2,7 +2,7 @@
 .operations-entry-page .ops-entry-page-section{padding:18px 20px;min-width:0}
 .operations-entry-page .ops-entry-section-nav{display:none}
 .operations-entry-page .ops-entry-grid-wrap{max-width:100%;max-height:64vh;overflow:auto;overscroll-behavior:contain;position:relative;scrollbar-gutter:stable;border-radius:12px}
-.operations-entry-page .ops-po-editor-grid{table-layout:fixed;width:100%;min-width:1550px;border-collapse:separate;border-spacing:0}
+.operations-entry-page .ops-po-editor-grid{table-layout:fixed;width:100%;min-width:760px;border-collapse:separate;border-spacing:0}
 .ops-po-editor-grid .col-line{width:108px}.ops-po-editor-grid .col-product{width:370px}.ops-po-editor-grid .col-date{width:165px}.ops-po-editor-grid .col-price{width:170px}.ops-po-editor-grid .col-vat{width:90px}.ops-po-editor-grid .col-qty{width:174px}.ops-po-editor-grid .col-opening{width:180px}.ops-po-editor-grid .col-cancel{width:156px}
 .operations-entry-page .ops-po-editor-grid th{position:sticky;top:0;z-index:3;background:var(--apex-surface-soft,#f5f8fc);padding:13px 12px;font-size:11px;white-space:normal;text-transform:none}
 .operations-entry-page .ops-po-editor-grid td{padding:14px 12px;vertical-align:top;white-space:normal;overflow-wrap:anywhere;border-bottom:1px solid var(--apex-border,#dce7ee)}
@@ -28,3 +28,33 @@
 
 .operations-entry-page .ops-po-save-bar{background:var(--apex-surface,#fff)}
 .operations-entry-page .ops-po-editor-grid th{color:var(--apex-text-secondary,#506985)}
+
+/* 0168: secondary line fields are in one selected-line dialog, never expanded rows. */
+.operations-entry-page .ops-po-editor-grid .col-product{width:auto}
+.operations-entry-page .ops-po-editor-grid .col-line{width:120px}
+.operations-entry-page .ops-po-editor-grid .col-date{width:155px}
+.operations-entry-page .ops-po-editor-grid .col-qty{width:150px}
+.operations-entry-page .ops-po-editor-grid .col-cancel{width:145px}
+.ops-po-more{margin-top:8px}
+.ops-line-editor{width:min(780px,calc(100vw - 28px));max-width:calc(100vw - 28px);padding:0;border:1px solid var(--apex-border,#dce7ee);border-radius:16px;background:var(--apex-surface,#fff);color:var(--apex-text,#172d45);box-shadow:0 18px 70px #122c4650;max-height:calc(100dvh - 32px);overflow:hidden}
+.ops-line-editor::backdrop{background:rgba(15,35,50,.42)}
+.ops-line-editor form{display:flex;flex-direction:column;max-height:calc(100dvh - 34px)}
+.ops-line-editor .erp-modal-header{padding:18px 22px;flex-shrink:0}
+.ops-line-editor h2{font-size:20px;margin:0}
+.ops-line-editor #opsLineEditorContext{margin:6px 0;line-height:1.45;overflow-wrap:anywhere}
+.ops-line-editor-body{padding:16px 22px;overflow:auto;overscroll-behavior:contain;min-height:0}
+.ops-line-editor-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px 18px}
+.ops-line-editor-fields .form-field{margin:0;min-width:0}
+.ops-line-editor-fields input:not([type=checkbox]),.ops-line-editor-fields select,.ops-line-editor-fields textarea{box-sizing:border-box;width:100%;min-width:0;min-height:38px;border:1px solid var(--apex-border,#dce7ee);border-radius:8px;background:var(--apex-surface,#fff);color:inherit;padding:8px 10px;font:inherit}
+.ops-line-editor-fields input[readonly]{background:var(--apex-surface-soft,#f5f8fc)}
+.ops-line-editor-fields .form-field>span{display:block;font-size:12px;margin-bottom:5px;text-transform:capitalize}
+.ops-line-editor-fields .is-wide,.ops-line-editor-fields [data-penalty-fields],.ops-line-editor-fields .ops-po-detail-note,.ops-line-editor-fields .ops-po-opening-ack{grid-column:1/-1}
+.ops-line-editor .erp-modal-footer{display:flex;justify-content:flex-end;gap:10px;padding:14px 22px;flex-shrink:0;border-top:1px solid var(--apex-border,#dce7ee)}
+.ops-line-editor [aria-invalid=true]{border-color:#c34242!important;outline:1px solid #c34242}
+.ops-line-editor .ops-field-error{display:block;color:#b33030;font-size:12px;margin-top:5px}
+.ops-line-editor [hidden]{display:none!important}
+.ops-line-editor-context{font-size:12px;line-height:1.6;color:var(--apex-text-muted,#647b96)}
+@media(max-width:600px){.ops-line-editor-fields{grid-template-columns:minmax(0,1fr)}.ops-line-editor-body,.ops-line-editor .erp-modal-header{padding:14px}.ops-line-editor .erp-modal-footer{padding:12px 14px}}
+
+.ops-line-editor .erp-modal-footer{flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:flex-end}
+.ops-line-editor .erp-modal-footer>button{width:auto;flex:0 0 auto}

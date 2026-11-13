@@ -116,21 +116,21 @@ def list_invoices():
         return html, 200, {"Cache-Control":"no-store, private", "Vary":"X-APEX-Preview, Cookie", "X-APEX-Preview":"record"}
     # Operational Invoice List is intentionally line-level: one row per Invoice
     # Line while Header normalization remains one Invoice -> many Lines.
-    page = paginate(
+    page = (paginate(
         invoice_line_list_statement(current_user, filters),
         request.args.get("page", 1),
         per_page=10,
         max_per_page=10,
-    )
+    ) if full_view else None)
     include_money = not _money_hidden()
     partial = request.headers.get("X-Invoice-Fragment") == "results"
-    context = dict(page=page, rows=page.items, filters=filters, full_view=full_view,
+    context = dict(page=page, rows=page.items if page else [], filters=filters, full_view=full_view,
                    view_endpoint="invoices.full_view" if full_view else "invoices.list_invoices",
                    invoice_filter_error=invoice_quantity_filter(filters)[2],
                    invoice_permissions=module_permissions(current_user, PERMISSION_KEY), money_hidden=not include_money)
     from SIERRA_HEALTHCARE.app.core.aurora_workspace import invoice_workspace, workspace_url
     context.update(workspace=None if full_view else invoice_workspace(filters,current_user), workspace_url=workspace_url)
-    if not partial:
+    if not partial or not full_view:
         context["po_type_options"] = type_options(active_only=False)
     # Same authorized query/sort/pagination for both full page and compact refresh.
     html = render_template("invoices/_list_results.html" if partial else "invoices/list.html", **context)

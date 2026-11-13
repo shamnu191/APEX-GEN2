@@ -21,11 +21,10 @@
   let controller,timer,serial=0,last='',lastFields='',pendingSignature='',lastControls=new Set();
   const overrides=new Map(),labels=new WeakMap();
   const status=document.createElement('p');status.className='facet-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');status.hidden=true;
-  const showStatus=message=>{if(!status.isConnected){const anchor=document.querySelector('#salesFilterToolbar,.aw-filterbar,form[method="get"]');anchor?.after(status);}status.textContent=message;status.hidden=!message;};
+  const showStatus=message=>{if(!status.isConnected){const anchor=[...document.querySelectorAll('.ar-queue,.aw-index,#invoiceListResults,.table-wrap')].find(node=>node.getClientRects().length&&!node.closest('[hidden]'));if(anchor){anchor.classList.add('apex-data-local-host');anchor.append(status);}}status.textContent=message;status.hidden=!message;};
   const parameters=()=>{
     const params=new URLSearchParams(location.search);
-    // Preserve unapplied toolbar edits while existing form/column handlers own submission.
-    for(const [key,value] of overrides){if(value)params.set(key,value);else params.delete(key);}
+    // Only the last applied URL is authoritative. Pending edits never fetch facets.
     params.set('_facets','1');params.set('_facet_fields',[...new Set(controls().map(keyFor))].sort().join(','));
     ['page','po_page','item_page','invoice_page','invoice_item_page','po_id','selected_invoice','format'].forEach(k=>params.delete(k));
     return params;
@@ -40,7 +39,7 @@
     last=signature;lastFields=params.get('_facet_fields');controller?.abort();controller=new AbortController();const turn=++serial;
     pendingSignature=signature;
     try{
-      const response=await fetch(location.pathname+'?'+signature,{credentials:'same-origin',headers:{Accept:'application/json'},signal:controller.signal});
+      const response=await fetch(location.pathname+'?'+signature,{credentials:'same-origin',headers:{Accept:'application/json'},signal:controller.signal,erpSkipLoading:true,cache:'no-store',redirect:'error'});
       const data=await response.json();if(!response.ok||!data.ok||!data.options)throw new Error(data.error||data.message||'Filter choices could not be refreshed.');
       if(turn!==serial)return;
       let conflicts=0;
@@ -67,20 +66,9 @@
     }catch(error){if(error.name!=='AbortError'){last='';showStatus('Filter choices could not be refreshed. Your selections are unchanged; try again.');}}
     finally{if(turn===serial)pendingSignature='';}
   };
-  const schedule=()=>{clearTimeout(timer);timer=setTimeout(()=>refresh(),220);};
-  document.addEventListener('change',event=>{
-    const el=event.target;if(!el.matches('input,select,textarea'))return;
-    if(el.closest('form[method="get"]')||el.matches('[data-ops-column-filter],[data-booking-column-filter],[data-aw-invoice-filter]')){
-      const key=keyFor(el);if(key){overrides.set(key,el.value);schedule();}
-    }
-  });
-  document.addEventListener('input',event=>{
-    const el=event.target;if(el.matches('input[type=search],input[type=text]')&&(el.closest('form[method="get"]')||el.dataset.awInvoiceFilter)){
-      const key=keyFor(el);if(key){overrides.set(key,el.value);schedule();}
-    }
-  });
-  new MutationObserver(()=>{const current=controls(),signature=[...new Set(current.map(keyFor))].sort().join(',');if(signature!==lastFields||current.length!==lastControls.size||current.some(el=>!lastControls.has(el)))schedule();})
-    .observe(document.querySelector('main')||document.body,{childList:true,subtree:true});
+  // One initial load supplies bounded authorized options. No input/change,
+  // focus, blur, debounce or DOM-observer request cascade. Page owners may
+  // explicitly refresh applied choices; opening a dropdown never calls refresh.
   window.ApexFacets={refresh:()=>refresh(true)};
   refresh();
 })();

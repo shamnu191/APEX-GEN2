@@ -389,7 +389,7 @@ for ep in ("operations.download_template", "operations.lookup_items"):
 # Operations Booked Qty. Viewing/search/export are View capabilities;
 # booking/cancellation/delivery/import and stock-selection proxies require Edit.
 for ep in (
-    "operations.booked_qty", "operations.booking_details", "operations.export_bookings",
+    "operations.booked_qty", "operations.delivery_schedule_preview", "operations.booking_details", "operations.export_bookings",
 ):
     _policy(ep, view=("operations_booked_qty",))
 for ep in (
@@ -401,6 +401,12 @@ for ep in (
 ):
     _policy(ep, get_edit=("operations_booked_qty",), edit=("operations_booked_qty",))
 _policy("operations.booking_download_template", get_edit=("operations_booked_qty",))
+
+# Healthcare-only Auto Allocation reuses existing Booking permissions, not a new grant.
+for ep in ("auto_allocation.hub", "auto_allocation.drafts", "auto_allocation.draft_view", "auto_allocation.draft_list", "auto_allocation.draft_details", "auto_allocation.export_committed", "auto_allocation.guarantee_committed"):
+    _policy(ep, view=("operations_booked_qty",))
+for ep in ("auto_allocation.create", "auto_allocation.review", "auto_allocation.draft_continue", "auto_allocation.lines", "auto_allocation.proposal", "auto_allocation.save_draft", "auto_allocation.confirm", "auto_allocation.delete_draft", "auto_allocation.export_proposal", "auto_allocation.guarantee_proposal"):
+    _policy(ep, get_edit=("operations_booked_qty",), edit=("operations_booked_qty",))
 
 # Invoices. List/details/export require View; creation, lookups and bulk workflows require Edit.
 for ep in ("invoices.list_invoices", "invoices.full_view", "invoices.invoice_details", "invoices.invoice_quick_view", "invoices.export_invoices"):

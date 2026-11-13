@@ -1,0 +1,535 @@
+"""Healthcare Auto Allocation. Callers own commit/rollback.
+
+Proposals and drafts do NOT invoke stock writers. Only confirm() calls the
+existing create_bookings_bulk()/allocate_booking_stock() transaction service.
+"""
+from __future__ import annotations
+from datetime import date
+from hashlib import sha256
+from uuid import uuid4
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from flask import current_app
+from sqlalchemy import exists, func, select, text
+from sqlalchemy.orm import joinedload, selectinload
+from SIERRA_HEALTHCARE.app.extensions import db
+from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
+from SIERRA_HEALTHCARE.app.core.references import next_reference
+from SIERRA_HEALTHCARE.app.core.models import User
+from SIERRA_HEALTHCARE.app.core.timezone import business_today, utcnow
+from SIERRA_HEALTHCARE.app.core.delivery_cost_access import is_delivery_cost_operations_line
+from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrderLine, OperationsBookingHeader, OperationsBooking
+from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
+from SIERRA_HEALTHCARE.app.modules.operations.booking_services import create_bookings_bulk
+from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt, InventoryReceiptLocation
+from .models import AutoAllocationDraft, AutoAllocationDraftLine, AutoAllocationDraftBatch
+from . import rules, queries, lifecycle, planning
+
+
+class ProposalChanged(rules.AllocationError):
+    pass
+
+
+def _signer():
+    return URLSafeTimedSerializer(current_app.config["SECRET_KEY"], salt="apex-healthcare-auto-allocation-0159")
+
+
+def session_token(user, key=None):
+    return _signer().dumps({"actor": str(user.id), "workspace": "healthcare", "key": key or str(uuid4()), "purpose": "selection"})
+
+
+def _token(value, user, purpose, max_age):
+    try:
+        data = _signer().loads(str(value), max_age=max_age)
+    except (BadSignature, SignatureExpired):
+        raise rules.AllocationError("This allocation review expired. Use Recheck & Recalculate Allocation." if purpose == "review" else "This allocation selection expired. Reopen its saved draft, or use Start New Allocation for an unsaved selection.") from None
+    if not isinstance(data, dict) or data.get("workspace") != "healthcare" or data.get("actor") != str(user.id) or data.get("purpose") != purpose:
+        raise rules.AllocationError("This allocation review does not belong to your current account/workspace.")
+    return data
+
+
+def selection_key(token, user):
+    return _token(token, user, "selection", 12 * 3600)["key"]
+
+
+def _iso(value):
+    return value.isoformat() if value is not None else None
+
+
+def line_payload(line, *, remaining, available):
+    item = line.item
+    if remaining is None or available is None:
+        raise rules.AllocationError("Stock quantities could not be calculated. Recheck; missing data is not zero stock.")
+    remaining, available = int(remaining), int(available)
+    reason = None
+    if not line.is_active:
+        reason = "Line Inactive"
+    elif line.is_cancelled:
+        reason = "Line Cancelled"
+    elif line.order.is_closed:
+        reason = "PO Closed"
+    elif not item or not item.is_active:
+        reason = "Item identity mismatch requiring administrative correction" if not item else "Item Inactive"
+    elif line.line_type != "NORMAL" or is_delivery_cost_operations_line(line):
+        reason = "Not Stock-Bookable"
+    elif not str(line.area or "").strip() or not str(line.type or "").strip():
+        reason = "Missing Area / Type"
+    return {"id": str(line.id), "order_id": str(line.operations_order_id),
+            "po_number": line.order.external_po_number, "po_date": _iso(line.order.po_date),
+            "line_number": line.line_number, "item_id": str(line.item_id) if line.item_id else None,
+            "item_name": item.item_name if item else "Item unavailable", "item_code": item.item_code if item else "",
+            "nupco": item.nupco_code if item else "", "schedule_date": _iso(line.schedule_date),
+            "remaining": str(remaining), "available": str(available),
+            "area": line.area or "", "hospital": line.hospital or "",
+            "assigned_user": line.med_rep or line.supervisor or "—",
+            "overdue": bool(line.schedule_date and line.schedule_date < business_today()),
+            "invalid_reason": reason}
+
+
+def _calculation_data(user, ids, *, lines=None, raw_sources=None):
+    lines = queries.authorized_lines(user, ids) if lines is None else lines
+    quantities = tracking_quantity_snapshots_by_line_ids([line.id for line in lines]) if lines else {}
+    # The established ordinary-PO predicate also excludes mixed POs containing
+    # ANY active Celiac line. Never bypass dedicated Celiac handling.
+    from SIERRA_HEALTHCARE.app.modules.delivery_requests.celiac import ordinary_po_predicate
+    ordinary_ids = set(db.session.scalars(select(OperationsOrderLine.id).where(
+        OperationsOrderLine.id.in_([line.id for line in lines]), ordinary_po_predicate()))) if lines else set()
+    assigned_ids = {line.salesman_user_id or line.supervisor_user_id for line in lines} - {None}
+    assigned_names = dict(db.session.execute(select(User.id, User.username).where(User.id.in_(assigned_ids))).all()) if assigned_ids else {}
+    raw_sources = queries.source_rows([line.item_id for line in lines if line.item_id is not None]) if raw_sources is None else raw_sources
+    totals = {}
+    for source in raw_sources:
+        item_id = int(source["item_id"])
+        totals[item_id] = totals.get(item_id, 0) + int(source["available_qty"])
+    payloads = []
+    for line in lines:
+        q = quantities.get(int(line.id))
+        row = line_payload(line, remaining=q.remaining_qty if q else None,
+                           available=totals.get(line.item_id, 0))
+        row["assigned_user"] = assigned_names.get(line.salesman_user_id or line.supervisor_user_id) or row["assigned_user"]
+        if line.id not in ordinary_ids:
+            row["invalid_reason"] = "Dedicated Celiac Workflow Required"
+        payloads.append(row)
+    available_ids = {int(row["id"]) for row in payloads}
+    for missing in sorted(set(ids) - available_ids):
+        payloads.append({"id": str(missing), "line_number": "", "po_number": "Unavailable",
+                         "remaining": "0", "invalid_reason": "Unavailable / No Longer Authorized"})
+    sources = []
+    for row in raw_sources:
+        sources.append({"allocation_id": str(row["allocation_id"]), "inventory_id": str(row["inventory_id"]),
+                        "item_id": str(row["item_id"]), "location_id": str(row["location_id"]),
+                        "warehouse_id": str(row["warehouse_id"]) if row.get("warehouse_id") is not None else None,
+                        "warehouse": row.get("warehouse_code") or "", "location": " / ".join(str(row.get(k) or "") for k in ("main_location", "rack", "level")).strip(" /"),
+                        "batch": row["batch"], "mfg_date": _iso(row["mfg_date"]), "exp_date": _iso(row["exp_date"]),
+                        "available_qty": str(int(row["available_qty"]))})
+    return payloads, sources
+
+
+def calculate(user, ids, *, minimum_coverage=rules.DEFAULT_MIN_COVERAGE, global_distribution=None):
+    payloads, sources = _calculation_data(user, ids)
+    return rules.proposal(payloads, sources, minimum_coverage, global_distribution=global_distribution)
+
+
+def global_plan(user, context, ids=(), *, strict_manual=False):
+    """Read-only global scope plus retained selections; one canonical stock read.
+
+    Retained selected lines outside a newly applied filter still compete for the
+    SAME budget, so filtering cannot double-count their provisional positions.
+    Only <=50 funded rows are sent as a results page, never the candidate set.
+    """
+    context = planning.context(context)
+    ids = rules.selected_ids(list(ids))
+    if set(context["manual_quantities"]) - {str(value) for value in ids}:
+        raise rules.AllocationError("Manual quantity overrides must belong to retained selected PO lines.")
+    records = queries.selection_candidates(user, context, limit=planning.MAX_CANDIDATES)
+    found = {record["line"].id for record in records}
+    missing = sorted(set(ids) - found)
+    extra = queries.authorized_lines(user, missing) if missing else []
+    item_ids = {record["line"].item_id for record in records} | {line.item_id for line in extra if line.item_id}
+    raw_sources = queries.source_rows(sorted(item_ids - {None}), maximum=planning.MAX_SOURCES) if item_ids else []
+    if len(raw_sources) > planning.MAX_SOURCES:
+        raise rules.AllocationError("Too many eligible stock positions for this scope. Narrow the filters; no partial allocation was used.")
+    # The ordinary candidate query already returns canonical Remaining, not
+    # mutable query_expression attributes. Read retained exceptions in one batch.
+    extra_rows, sources = _calculation_data(user, missing, lines=extra, raw_sources=raw_sources)
+    payloads = [line_payload(record["line"], remaining=record["remaining"], available=record["available"])
+                for record in records]
+    assigned_ids = {record["line"].salesman_user_id or record["line"].supervisor_user_id for record in records} - {None}
+    names = dict(db.session.execute(select(User.id, User.username).where(User.id.in_(assigned_ids))).all()) if assigned_ids else {}
+    for row, record in zip(payloads, records):
+        line = record["line"]
+        row["assigned_user"] = names.get(line.salesman_user_id or line.supervisor_user_id) or row["assigned_user"]
+        row["in_applied_scope"] = True
+    for row in extra_rows:
+        row["in_applied_scope"] = False
+    result = planning.plan(payloads + extra_rows, sources, context["minimum_coverage"],
+                           context["distribution_percent"], context["manual_quantities"],
+                           tolerate_invalid_manual=not strict_manual)
+    # Retained out-of-filter selections consume the global budget but live only
+    # in selected review, not in a search results page where they do not match.
+    result["funded"] = [row for row in result["funded"] if row.get("in_applied_scope")]
+    result["context"] = context
+    return result
+
+
+def selected_plan_rows(result, ids):
+    allowed = {str(value) for value in ids}
+    return [dict(row) for row in result["rows"] if row["id"] in allowed]
+
+
+def validate_review_context(review, context=None, entries=None, ids=None):
+    """Bind both eligibility and full planning scope, including manual caps."""
+    state = planning.context(context)
+    if review.get("planner_version") != planning.VERSION:
+        raise ProposalChanged("This review predates global shared-stock planning. Recheck & Recalculate Allocation before continuing.")
+    if review.get("context_digest") != rules.digest(state):
+        raise ProposalChanged("Applied filters, Distribution %, Minimum PO Coverage or manual quantities changed. Recalculate and review before continuing.")
+    if ids is not None and review.get("selection_ids") != sorted(str(value) for value in ids):
+        raise ProposalChanged("Selected PO lines changed. Recalculate and review before continuing.")
+    return state
+
+
+def preview(user, ids, token, *, previous=None, context=None, entries=None, global_result=None):
+    context = planning.context(context)
+    key = selection_key(token, user)
+    result = global_result if global_result is not None else global_plan(user, context, ids)
+    rows = selected_plan_rows(result, ids)
+    previous = previous or {}
+    for row in rows:
+        row["changes"] = rules.changed_labels(previous.get(str(row["id"])), row)
+    fingerprint = rules.proposal_digest(rows)
+    review = _signer().dumps({"actor": str(user.id), "workspace": "healthcare", "purpose": "review", "key": key,
+        "digest": fingerprint, "minimum_coverage": context["minimum_coverage"],
+        "global_distribution": context["distribution_percent"], "planner_version": planning.VERSION,
+        "context_digest": rules.digest(context), "selection_ids": sorted(str(value) for value in ids)})
+    return {"rows": rows, "review_token": review, "digest": fingerprint, "minimum_coverage": context["minimum_coverage"],
+            "global_distribution": context["distribution_percent"], "plan_digest": result["digest"],
+            "manual_quantities": context["manual_quantities"], "planner_version": planning.VERSION,
+            "summary": {"selected": len(rows), "full": sum(r["eligible"] and r["qty"] == r["remaining"] for r in rows),
+                        "partial": sum(r["eligible"] and r["qty"] != r["remaining"] for r in rows),
+                        "invalid": sum(not r["eligible"] for r in rows)}, "provisional": True}
+
+
+def workspace_result(user, ids, entries, context, token, *, page=1, initialize=False, strict_manual=False):
+    context = planning.context(context)
+    selection_key(token, user)  # Fail before database work for another user/tab.
+    result = global_plan(user, context, ids, strict_manual=strict_manual)
+    rows, pagination = planning.page(result, page)
+    if initialize and not ids and rules.no_filters(context) and rows:
+        ids = [rules.identity(rows[0]["id"], "PO line")]
+        entries = rules.references({}, ids)
+    proposal = preview(user, ids, token, context=context, entries=entries, global_result=result)
+    # Bounded per-item display; never add incompatible units into a single total.
+    visible_items = {row.get("item_id") for row in rows + proposal["rows"]}
+    pools = [pool for pool in result["pools"] if pool["item_id"] in visible_items]
+    labels = {row.get("item_id"): row for row in rows + proposal["rows"]}
+    pools = [{**pool, "item_name": labels[pool["item_id"]].get("item_name", ""),
+              "item_code": labels[pool["item_id"]].get("item_code", "")} for pool in pools]
+    return {"rows": rows, "pagination": pagination, "filters": context,
+            "unfiltered": rules.no_filters(context), "proposal": proposal,
+            "selected_ids": [str(value) for value in ids], "entries": entries,
+            "pools": pools[:50], "pool_count": len(pools), "plan_digest": result["digest"],
+            "manual_quantities": context["manual_quantities"]}
+
+
+def get_draft(user, draft_id, *, lock=False):
+    stmt = select(AutoAllocationDraft).where(AutoAllocationDraft.id == rules.identity(draft_id, "Draft"),
+                                            AutoAllocationDraft.created_by == user.id,
+                                            AutoAllocationDraft.status != "DELETED")
+    if lock:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    draft = db.session.scalar(stmt)
+    if draft is None:
+        raise rules.AllocationError("Draft not found or not available to your account.")
+    return draft
+
+
+def _lock_key(key):
+    # Transaction-scoped, deterministic, never process-local. Same browser retry
+    # and two worker processes serialize on the same key; rollback releases it.
+    number = int.from_bytes(sha256(("apex:auto-allocation:" + key).encode()).digest()[:8], "big", signed=True)
+    db.session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": number})
+
+
+def _find_or_new(user, key, version=None):
+    draft = db.session.scalar(select(AutoAllocationDraft).where(AutoAllocationDraft.submission_key == key)
+                              .with_for_update().execution_options(populate_existing=True))
+    if draft:
+        if draft.created_by != user.id or draft.status == "DELETED":
+            raise rules.AllocationError("This draft is no longer available.")
+        if draft.status != "BOOKED" and str(draft.version) != str(version):
+            raise ProposalChanged("This draft was changed in another tab. Reopen it before continuing.")
+        return draft
+    if version is not None:
+        raise ProposalChanged("The saved draft could not be matched. Reopen the draft.")
+    draft = AutoAllocationDraft(draft_ref=next_reference("AAD"), submission_key=key, created_by=user.id,
+                                status="DRAFT", version=1, filter_context={})
+    db.session.add(draft)
+    db.session.flush()
+    return draft
+
+
+def _replace_snapshot(draft, rows, entries, context, bookings=None):
+    if any(row.get("invalid_reason") == "Unavailable / No Longer Authorized" for row in rows):
+        raise rules.AllocationError("Remove unavailable or unauthorized lines before saving.")
+    draft.lines.clear()
+    db.session.flush()  # Release old draft uniqueness before inserting replacement snapshots.
+    for row in rows:
+        entry = entries[str(row["id"])]
+        line = AutoAllocationDraftLine(
+            operations_entry_id=int(row["id"]), proposed_qty=int(row["qty"]),
+            booking_reference=entry["reference"] or None,
+            delivery_date=date.fromisoformat(entry["delivery_date"]) if entry["delivery_date"] else None,
+            validation_state=row["validation"], snapshot=dict(row),
+            booking_id=bookings.get(int(row["id"])) if bookings else None)
+        for batch in row["batches"]:
+            line.batches.append(AutoAllocationDraftBatch(inventory_allocation_id=int(batch["allocation_id"]),
+                inventory_receipt_id=int(batch["inventory_id"]), proposed_qty=int(batch["qty"])))
+        draft.lines.append(line)
+    draft.filter_context = planning.context(context)
+    draft.updated_at = utcnow()
+    draft.version += 1
+    db.session.flush()
+
+
+def save(user, ids, entries, context, token, version=None):
+    context = planning.context(context or {})
+    if not ids:
+        raise rules.AllocationError("Select at least one PO line before saving a draft.")
+    key = selection_key(token, user)
+    _lock_key(key)
+    draft = _find_or_new(user, key, version)
+    if draft.status != "DRAFT":
+        raise rules.AllocationError("A committed allocation cannot be edited as a draft.")
+    if any(line.booking_id is not None for line in draft.lines):
+        raise rules.AllocationError("This draft has canonical booking links. Recheck its completion; linked history cannot be overwritten.")
+    before = lifecycle.saved_snapshot(draft)
+    rows = selected_plan_rows(global_plan(user, context, ids), ids)
+    _replace_snapshot(draft, rows, entries, context)
+    add_audit_event(module="operations", action="auto_allocation_draft_saved", entity_type="auto_allocation_draft",
+                    entity_id=draft.id, reference=draft.draft_ref, actor_id=user.id,
+                    summary=f"{draft.draft_ref}: saved {len(rows)} provisional lines; no stock reserved.",
+                    metadata={"version": draft.version, "selected_lines": len(rows), "stock_reserved": False, "previous_saved_proposal": before})
+    return draft
+
+
+def draft_context(user, draft):
+    ids = [line.operations_entry_id for line in draft.lines]
+    visible = {line.id for line in queries.authorized_lines(user, ids)}
+    entries = {str(line.operations_entry_id): {"reference": (line.booking_reference or "") if line.operations_entry_id in visible else "",
+               "delivery_date": _iso(line.delivery_date) if line.operations_entry_id in visible else None} for line in draft.lines}
+    # Older 0164 drafts stored per-line values. Preserve their snapshots for
+    # audit, but promote ONLY a uniform old value to today's global field.
+    # Mixed historical values are not silently flattened; users must review
+    # the new single value before booking the recalculated proposal.
+    stored_filters = dict(draft.filter_context or {})
+    legacy_warning = None
+    if "distribution_percent" not in stored_filters:
+        legacy = {rules.distribution_percent((line.snapshot or {}).get("distribution_percent")) for line in draft.lines}
+        if len(legacy) == 1:
+            stored_filters["distribution_percent"] = next(iter(legacy))
+        elif len(legacy) > 1:
+            legacy_warning = ("This older draft used different per-line Distribution % values. "
+                              "Choose one global Distribution (%) and recalculate before booking. "
+                              "Its original snapshots remain in history.")
+    result = {"id": str(draft.id), "draft_ref": draft.draft_ref, "status": draft.status,
+              "version": draft.version, "ids": [str(i) for i in ids], "entries": entries,
+              "filters": planning.context(stored_filters), "manual_quantities": planning.context(stored_filters)["manual_quantities"], "legacy_distribution_warning": legacy_warning,
+              "has_booking_links": any(line.booking_id is not None for line in draft.lines), "session_token": session_token(user, draft.submission_key)}
+    if draft.status == "BOOKED":
+        if len(visible) != len(ids):
+            raise rules.AllocationError("One or more committed PO lines are no longer within your access.")
+        result["rows"] = [dict(line.snapshot) for line in draft.lines]
+        result["booked_at"] = _iso(draft.booked_at)
+        result["booking_ids"] = [str(line.booking_id) for line in draft.lines if line.booking_id is not None]
+        result["provisional"] = False
+    return result
+
+
+def confirm(user, ids, entries, context, token, review_token, version=None):
+    if not ids:
+        raise rules.AllocationError("Select at least one PO line before booking.")
+    key = selection_key(token, user)
+    signed_review = _token(review_token, user, "review", 3600)
+    context = validate_review_context(signed_review, context, entries, ids)
+    if signed_review["key"] != key:
+        raise rules.AllocationError("The review does not match this allocation selection.")
+    submitted_digest = rules.digest({"review": signed_review["digest"], "ids": sorted(ids), "entries": entries})
+    _lock_key(key)
+    draft = _find_or_new(user, key, version)
+    if draft.status == "BOOKED":
+        if draft.submission_digest != submitted_digest:
+            raise ProposalChanged("This allocation is already booked. A changed submission cannot reuse its confirmation key.")
+        # Recheck live access even for a harmless retry.
+        draft_context(user, draft)
+        return draft, True
+    if any(line.booking_id is not None for line in draft.lines):
+        raise rules.AllocationError("This draft already has canonical booking links. Refresh Drafts to verify its completion; it cannot be booked again.")
+    before = lifecycle.saved_snapshot(draft)
+    visible = {int(line.id) for line in queries.authorized_lines(user, ids)}
+    if visible != set(ids):
+        raise rules.AllocationError("One or more selected PO lines are unavailable or outside your current access.")
+    # Bound locks to this selection. Use the canonical manual Booking source
+    # row lock, not an independent reservation table.
+    locked = list(db.session.scalars(select(OperationsOrderLine).where(OperationsOrderLine.id.in_(ids))
+                                    .order_by(OperationsOrderLine.id).with_for_update()
+                                    .execution_options(populate_existing=True)))
+    if len(locked) != len(ids):
+        raise ProposalChanged("A selected PO line is no longer available. Recheck the allocation.")
+    item_ids = sorted({line.item_id for line in locked if line.item_id is not None})
+    eligible_sources = queries.source_rows(item_ids)
+    candidate_source_ids = sorted({int(row["allocation_id"]) for row in eligible_sources})
+    receipt_ids = sorted({int(row["inventory_id"]) for row in eligible_sources})
+    # Lock current eligible sources, not every historical/removed receipt of an
+    # item. Canonical allocation rechecks each final source under its own lock.
+    if candidate_source_ids:
+        list(db.session.scalars(select(InventoryReceiptLocation.id)
+            .where(InventoryReceiptLocation.id.in_(candidate_source_ids)).order_by(InventoryReceiptLocation.id)
+            .with_for_update()))
+    # Metadata can change eligibility too. Re-read after these locks, not before.
+    if receipt_ids:
+        list(db.session.scalars(select(InventoryReceipt.id).where(InventoryReceipt.id.in_(receipt_ids))
+                                .order_by(InventoryReceipt.id).with_for_update()))
+    rows = selected_plan_rows(global_plan(user, context, ids), ids)
+    if rules.proposal_digest(rows) != signed_review["digest"]:
+        raise ProposalChanged("Stock, batches, Schedule Date, or Remaining Qty changed. Recheck & Recalculate Allocation, review the changes, then confirm again.")
+    groups = rules.booking_groups(rows, entries)
+    # Serialize reference checks between Auto Allocation sessions as well as the
+    # existing DB unique constraint (which protects every creation path).
+    for reference in sorted(groups):
+        _lock_key("reference:" + reference.casefold())
+    existing = db.session.scalar(select(OperationsBookingHeader.id).where(
+        func.lower(OperationsBookingHeader.booking_ref).in_([r.lower() for r in groups])).limit(1))
+    if existing:
+        raise rules.AllocationError("One of these Booking References already exists. Use a new reference; existing bookings are never appended silently.")
+    created = {}
+    for reference, group in sorted(groups.items()):
+        bookings = create_bookings_bulk(po_number=group[0]["po_number"], remarks="Healthcare Auto Allocation",
+            booking_ref=reference, actor_id=user.id,
+            lines=[{"operations_entry_id": int(row["id"]), "booked_qty": int(row["qty"]),
+                    "remarks": reference, "delivery_date": entries[row["id"]]["delivery_date"],
+                    "fulfillment_mode": "NORMAL",
+                    "allocation_lines": [{"allocation_id": int(b["allocation_id"]), "quantity": int(b["qty"])} for b in row["batches"]]}
+                   for row in group])
+        created.update({int(b.operations_entry_id): int(b.id) for b in bookings})
+    if set(created) != set(ids) or len(set(created.values())) != len(ids):
+        raise rules.AllocationError("The Booking service did not return every selected line. No allocation will be marked complete.")
+    _replace_snapshot(draft, rows, entries, context, created)
+    draft.status = "BOOKED"
+    draft.booked_at = utcnow()
+    draft.submission_digest = submitted_digest
+    add_audit_event(module="operations", action="auto_allocation_booked", entity_type="auto_allocation_draft",
+        entity_id=draft.id, reference=draft.draft_ref, actor_id=user.id,
+        summary=f"{draft.draft_ref}: committed {len(created)} lines into {len(groups)} canonical Booking header(s).",
+        metadata={"booking_ids": list(created.values()), "references": sorted(groups), "version": draft.version,
+                  "previous_saved_proposal": before, "booked_by": str(user.id), "booked_at": _iso(draft.booked_at)})
+    db.session.flush()
+    return draft, False
+
+
+def delete_draft(user, draft_id, version):
+    draft = get_draft(user, draft_id, lock=True)
+    if draft.status != "DRAFT":
+        raise rules.AllocationError("Only an unbooked draft can be deleted.")
+    if str(draft.version) != str(version):
+        raise ProposalChanged("The draft changed in another tab. Refresh before deleting it.")
+    if any(line.booking_id is not None for line in draft.lines):
+        raise rules.AllocationError("A draft with canonical booking links cannot be deleted. Recheck its completion history.")
+    # Keep an audit tombstone; no Inventory/Booking/Movement writes.
+    draft.status = "DELETED"
+    draft.updated_at = utcnow()
+    draft.version += 1
+    add_audit_event(module="operations", action="auto_allocation_draft_deleted", entity_type="auto_allocation_draft",
+        entity_id=draft.id, reference=draft.draft_ref, actor_id=user.id,
+        summary=f"{draft.draft_ref}: draft deleted; stock and bookings unchanged.", metadata={"stock_changed": False})
+    return draft
+
+
+def diagnostics(user, context, page=1, *, ids=(), diagnostic_query=None):
+    """Keep diagnostic search separate from the applied global funding scope."""
+    context = planning.context(context)
+    query_context = dict(context)
+    if diagnostic_query is not None:
+        query_context["q"] = str(diagnostic_query).strip()[:200]
+    lines, pagination = queries.diagnostic_lines(user, query_context, page)
+    result = global_plan(user, context, ids)
+    by_id = {row["id"]: row for row in result["rows"]}
+    payloads, sources = _calculation_data(user, [line.id for line in lines], lines=lines)
+    details = queries.stock_explanations([line.item_id for line in lines if line.item_id])
+    labels = {"expired": "Expired stock is excluded", "missing_expiry": "Stock without a valid expiry is excluded",
+              "sfda_pending": "SFDA-pending stock is excluded", "stock_issue": "Stock with an active issue is excluded",
+              "inactive_location": "Inactive warehouse/location stock is excluded",
+              "unplaced_receipt": "Some receipts have no physical stock position"}
+    rows = []
+    for payload in payloads:
+        row = dict(payload)
+        funded = by_id.get(row["id"])
+        remaining, available = int(row["remaining"]), int(row["available"])
+        if row.get("invalid_reason"):
+            reason = row["invalid_reason"]
+        elif remaining <= 0:
+            reason = "No remaining PO requirement"
+        elif available <= 0:
+            reason = "No eligible available stock"
+        elif funded is not None:
+            reason = ("Funded in the current global plan" if funded["eligible"] else
+                      funded["validation"] + ": stock may already be provisionally assigned to earlier-due or protected lines")
+        elif not rules.sufficient(min(available, remaining), remaining, context["minimum_coverage"]):
+            reason = "Available stock below selected Minimum PO Coverage"
+        else:
+            reason = "Outside the currently applied plan scope. Apply the desired filters before reviewing its allocation."
+        detail = details.get(int(row["item_id"])) if row.get("item_id") else None
+        row.update(diagnostic_reason=reason, eligible=False, bookable=False,
+                   planned_qty=funded["qty"] if funded else "0", batches=[])
+        row["stock_notes"] = [label for key, label in labels.items() if detail and detail.get(key)]
+        row["stock_comparison"] = ({key: str(int(detail[key] or 0)) for key in
+            ("physical_qty", "canonical_available_qty", "booked_qty", "on_hold_qty", "warehouse_held_qty")} if detail else None)
+        rows.append(row)
+    return {"rows": rows, "pagination": pagination, "read_only": True}
+
+
+def reconcile_linked_drafts(user, *, after_id=0):
+    """Bounded, authenticated maintenance; caller commits once after audit.
+
+    Only drafts carrying explicit canonical booking FKs are candidates. No
+    booking is created, altered or cancelled, and no stock calculation is changed.
+    Pure GET/list/export routes NEVER invoke this writer.
+    """
+    from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBatchAllocation
+    candidate = exists(select(AutoAllocationDraftLine.id).where(
+        AutoAllocationDraftLine.draft_id == AutoAllocationDraft.id,
+        AutoAllocationDraftLine.booking_id.is_not(None)))
+    statement = (select(AutoAllocationDraft).where(AutoAllocationDraft.created_by == user.id,
+        AutoAllocationDraft.status == "DRAFT", AutoAllocationDraft.id > after_id, candidate)
+        .order_by(AutoAllocationDraft.id).limit(rules.PAGE_SIZE)
+        .with_for_update(of=AutoAllocationDraft, skip_locked=True)
+        .execution_options(populate_existing=True))
+    drafts = list(db.session.scalars(statement))
+    booking_ids = {line.booking_id for draft in drafts for line in draft.lines if line.booking_id is not None}
+    bookings = {b.id: b for b in db.session.scalars(select(OperationsBooking)
+        .where(OperationsBooking.id.in_(sorted(booking_ids)))
+        .options(joinedload(OperationsBooking.booking_header),
+                 selectinload(OperationsBooking.batch_allocations).selectinload(OperationsBatchAllocation.lines))
+        .with_for_update(of=OperationsBooking).execution_options(populate_existing=True))} if booking_ids else {}
+    line_ids = {line.operations_entry_id for draft in drafts for line in draft.lines}
+    authorized = {line.id for line in queries.authorized_lines(user, sorted(line_ids))}
+    completed, unresolved = [], []
+    for draft in drafts:
+        if any(line.operations_entry_id not in authorized for line in draft.lines):
+            unresolved.append(str(draft.id)); continue
+        evidence = lifecycle.linked_completion(draft, bookings)
+        if evidence is None:
+            unresolved.append(str(draft.id)); continue
+        draft.status = "BOOKED"
+        draft.booked_at = evidence["booked_at"]
+        draft.submission_digest = draft.submission_digest or evidence["submission_digest"]
+        draft.version += 1
+        draft.updated_at = utcnow()
+        add_audit_event(module="operations", action="auto_allocation_completion_reconciled",
+            entity_type="auto_allocation_draft", entity_id=draft.id, reference=draft.draft_ref,
+            actor_id=user.id, summary=f"{draft.draft_ref}: completion verified from canonical booking and batch links; no stock changed.",
+            metadata={"booking_ids": evidence["booking_ids"], "references": evidence["references"],
+                      "stock_changed": False, "verified_booking_time": _iso(evidence["booked_at"])})
+        completed.append(str(draft.id))
+    db.session.flush()
+    return {"completed_ids": completed, "unresolved_ids": unresolved,
+            "next_after_id": str(drafts[-1].id) if len(drafts) == rules.PAGE_SIZE else None}

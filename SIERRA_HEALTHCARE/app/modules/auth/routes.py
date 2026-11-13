@@ -110,6 +110,43 @@ def _email_callback_uris() -> dict[str, str]:
     }
 
 
+@bp.post("/my-profile/launcher")
+@login_required
+def update_launcher_customization():
+    """Self-service setting; does not accept any supplied user or workspace ID."""
+    from flask import abort
+    from SIERRA_HEALTHCARE.app.core.launcher_preferences import (
+        DEFAULT_DESIGN, DEFAULT_POSITION, settings as launcher_settings,
+        write_settings,
+    )
+    from SIERRA_HEALTHCARE.app.core.presentation_preferences import PreferenceConflict
+    if current_user.must_change_password:
+        abort(403)
+    action = str(request.form.get("action") or "save")
+    if action not in ("save", "restore"):
+        abort(400)
+    existing = launcher_settings(current_user)
+    raw_version = str(request.form.get("expected_version", ""))
+    if not raw_version.isdecimal() or int(raw_version) != existing["version"]:
+        flash("Your launcher preferences changed. Reload My Profile before saving.", "error")
+        return redirect(workspace_url_for("auth.my_profile") + "#moduleLauncherCustomization"), 409
+    position = DEFAULT_POSITION if action == "restore" else str(request.form.get("launcher_position") or "").upper()
+    design = DEFAULT_DESIGN if action == "restore" else str(request.form.get("launcher_design") or "").upper()
+    try:
+        write_settings(current_user, position, design, int(raw_version))
+        db.session.commit()
+    except (PreferenceConflict, ValueError) as exc:
+        db.session.rollback()
+        flash(str(exc), "error")
+        return redirect(workspace_url_for("auth.my_profile") + "#moduleLauncherCustomization"), 409 if isinstance(exc, PreferenceConflict) else 400
+    except Exception:
+        db.session.rollback()
+        flash("Launcher settings could not be saved. Your previous settings were kept.", "error")
+        return redirect(workspace_url_for("auth.my_profile") + "#moduleLauncherCustomization"), 503
+    flash("Module Launcher restored to Center + Modern." if action == "restore" else "Module Launcher preferences saved.", "success")
+    return redirect(workspace_url_for("auth.my_profile") + "#moduleLauncherCustomization")
+
+
 @bp.get("/my-profile")
 @login_required
 def my_profile():

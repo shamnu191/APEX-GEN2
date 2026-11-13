@@ -31,7 +31,7 @@ from SIERRA_HEALTHCARE.app.modules.operations.importing import (
 )
 from SIERRA_HEALTHCARE.app.modules.operations.queries import filter_options, operations_export_statement, operations_line_statement, operations_summary
 from SIERRA_HEALTHCARE.app.modules.operations.services import (
-    OperationsValidationError, create_operations_line, create_operations_order_with_lines,
+    OperationsValidationError, OperationsEditConflict, create_operations_line, create_operations_order_with_lines,
     operations_po_exists, remove_operations_line, save_operations_order_add_or_edit, transfer_operations_sales_assignment, update_operations_line,
 )
 from SIERRA_HEALTHCARE.app.modules.operations.booking_queries import (
@@ -185,7 +185,11 @@ def _render_tracking(*, full_view: bool):
     # fifty lines; the authoritative total keeps older matches accessible.
     per_page = 10
     open_line = request.args.get("open_line", type=int)
-    if open_line:
+    if not full_view:
+        # The main page queries only its PO queue and selected preview.
+        # No hidden duplicate line table, pagination count, or stock lookup.
+        line_page = Page(items=[], page=1, per_page=per_page, total=0)
+    elif open_line:
         rows = list(db.session.execute(operations_line_statement({}, user=current_user).where(OperationsOrderLine.id == open_line)).scalars().unique().all())
         line_page = Page(items=rows, page=1, per_page=per_page, total=len(rows))
     else:
@@ -200,7 +204,8 @@ def _render_tracking(*, full_view: bool):
             max_per_page=per_page,
         )
     from SIERRA_HEALTHCARE.app.modules.inventory.availability import attach_stock_availability
-    attach_stock_availability(line_page.items)
+    if full_view:
+        attach_stock_availability(line_page.items)
     summary = None if full_view else operations_summary(state, user=current_user)
     # Only authorized visible IDs are passed to the shared grouped calculation.
     # Keep its immutable values outside the ORM's expirable query_expression state.
@@ -269,11 +274,12 @@ def full_view():
     return _render_tracking(full_view=True)
 
 
-def _entry_existing_line_payload(line: OperationsOrderLine) -> dict:
+def _entry_existing_line_payload(line: OperationsOrderLine, *, snapshot=None, compact=False) -> dict:
     item = line.item
     payload = {
         "operations_entry_id": str(line.id),
         "line_cancelled": bool(line.is_cancelled),
+        "line_type": line.line_type,
         "po_type_id": line.po_type_id,
         "po_type": line.po_type.name if line.po_type else None,
         "line_number": line.line_number,
@@ -285,13 +291,20 @@ def _entry_existing_line_payload(line: OperationsOrderLine) -> dict:
         "hospital": line.hospital,
         "delivery_location": line.delivery_location,
         "schedule_date": line.schedule_date.isoformat() if line.schedule_date else "",
-        "quantity": int(line.quantity or 0),
-        "on_hold": int(getattr(line, "tracking_on_hold_qty", None) if getattr(line, "tracking_on_hold_qty", None) is not None else (line.on_hold or 0)),
-        "booked": int(getattr(line, "tracking_booked_qty", None) if getattr(line, "tracking_booked_qty", None) is not None else (line.booked or 0)),
-        "delivered": int(line.delivered or 0),
-        "remaining": int(getattr(line, "tracking_remaining_qty", None) if getattr(line, "tracking_remaining_qty", None) is not None else canonical_quantities(line).remaining),
+        "quantity": str(line.quantity) if line.quantity is not None else "",
+        "on_hold": str(snapshot.on_hold_qty) if snapshot else str(line.on_hold or 0),
+        "booked": str(snapshot.booked_qty) if snapshot else str(line.booked or 0),
+        "delivered": str(line.delivered or 0),
+        "invoiced_qty": str(snapshot.invoiced_qty) if snapshot else None,
+        "remaining": str(snapshot.remaining_qty) if snapshot else None,
+        "po_closed": bool(line.order.is_closed),
+        "po_number": line.order.external_po_number,
         "updated_at": line.updated_at.isoformat() if line.updated_at else "",
     }
+    if compact:
+        payload["details_loaded"] = False
+        return payload
+    payload["details_loaded"] = True
     payload.update({key: getattr(line, key) for key in ("area", "type", "remarks", "tender", "hospital_internal_po", "moh_code", "hospital_code")})
     if not _sales_order_view():
         payload.update({
@@ -404,13 +417,15 @@ def order_tracking_check_po():
             .order_by(*po_line_ordering())
         ).scalars().unique().all())
         # Batched lookup, never one historical-balance query per displayed line.
-        if not _sales_order_view():
+        compact = request.args.get("compact") == "1"
+        if not _sales_order_view() and not compact:
             from SIERRA_HEALTHCARE.app.modules.historical_openings.services import opening_states
             states = opening_states([line.id for line in all_active])
             for line in all_active:
                 state = states.get(int(line.id))
                 line.manual_opening_remaining = state.opening.imported_remaining_qty if state else None
                 line.manual_opening_version = state.opening.version if state else None
+        quantities = tracking_quantity_snapshots_by_line_ids(line.id for line in all_active)
         common_fields = ("area", "type", "po_type_id", "hospital", "delivery_location", "moh_code", "hospital_code", "hospital_internal_po", "tender", "remarks", "supervisor_user_id", "salesman_user_id")
         common = {field: _consistent_line_value(all_active, field) if all_active else None for field in common_fields}
         for key in ("po_type_id", "supervisor_user_id", "salesman_user_id"):
@@ -427,10 +442,30 @@ def order_tracking_check_po():
             "message": "Existing PO Loaded",
             "po_closed": order.is_closed, "closed_version": str(order.closed_version),
             "common": common,
-            "lines": [_entry_existing_line_payload(line) for line in all_active],
+            "lines": [_entry_existing_line_payload(line, snapshot=quantities.get(int(line.id)), compact=compact) for line in all_active],
         })
     except OperationsValidationError as exc:
         return _error(str(exc), 400)
+
+
+@bp.get("/add-entry/lines/<int:line_id>")
+@login_required
+@order_entry_required
+def editor_line_details(line_id: int):
+    line = db.session.scalar(operations_line_statement({}, user=current_user)
+        .where(OperationsOrderLine.id == line_id).order_by(None).limit(1))
+    if line is None or not line.is_active:
+        return _error("PO Line not found or not available to your account.", 404)
+    require_operations_line_access(current_user, line)
+    if not _sales_order_view():
+        from SIERRA_HEALTHCARE.app.modules.historical_openings.services import opening_states
+        state = opening_states([line.id]).get(int(line.id))
+        line.manual_opening_remaining = state.opening.imported_remaining_qty if state else None
+        line.manual_opening_version = state.opening.version if state else None
+    snapshot = tracking_quantity_snapshots_by_line_ids([line.id]).get(int(line.id))
+    response = jsonify(ok=True, line=_entry_existing_line_payload(line, snapshot=snapshot))
+    response.headers["Cache-Control"] = "no-store, private"
+    return response
 
 
 @bp.post("/add-entry")
@@ -440,6 +475,8 @@ def create_order_tracking_entry():
     payload = request.get_json(silent=True) or {}
     try:
         po_number = str(payload.get("po_number") or "").strip()
+        if _sales_order_view() and "po_type_change" in payload:
+            return _error("PO Type changes require authorized Staff access.", 403)
         if _sales_order_view() and (payload.get('existing_lines') or 'po_closed' in payload):
             from .line_change_services import submit_change
             if payload.get('new_lines') or payload.get('lines'):
@@ -509,7 +546,7 @@ def create_order_tracking_entry():
         result = save_operations_order_add_or_edit(
             payload, actor_id=current_user.id, actor_user=current_user
         )
-        db.session.commit()
+        db.session.flush()
         created = result["created"]
         updated = result["updated"]
         mode = result["mode"]
@@ -521,18 +558,45 @@ def create_order_tracking_entry():
         )
         if result.get("closed_changed"):
             message = f"PO {po_number} {'closed' if result['order'].is_closed else 'reopened'} successfully."
-        return jsonify({
+        editor_lines = []
+        if payload.get("editor_response") is True:
+            ids = [line.id for line in (*updated, *created)]
+            if not ids:
+                ids = [int(row["operations_entry_id"]) for row in payload.get("existing_lines", [])]
+            if ids:
+                refreshed_lines = list(db.session.scalars(operations_line_statement({}, user=current_user)
+                    .where(OperationsOrderLine.id.in_(ids)).order_by(None).order_by(*po_line_ordering())).unique())
+                snapshots = tracking_quantity_snapshots_by_line_ids(ids)
+                from SIERRA_HEALTHCARE.app.modules.historical_openings.services import opening_states
+                openings = opening_states(ids)
+                for line in refreshed_lines:
+                    state = openings.get(int(line.id))
+                    line.manual_opening_remaining = state.opening.imported_remaining_qty if state else None
+                    line.manual_opening_version = state.opening.version if state else None
+                    editor_lines.append(_entry_existing_line_payload(line, snapshot=snapshots.get(int(line.id))))
+        if mode == "unchanged":
+            message = "No changes to save. The current PO Line values are unchanged."
+        response_payload = {
+            "editor_lines": editor_lines,
+            "po_closed": bool(result["order"].is_closed),
+            "closed_version": str(result["order"].closed_version),
             "ok": True, "message": message, "mode": mode,
             "created_line_ids": [int(line.id) for line in created],
             "updated_line_ids": [int(line.id) for line in updated],
             "line_numbers": [line.line_number for line in (*updated, *created)],
-        }), status
+        }
+        db.session.commit()
+        return jsonify(response_payload), status
+    except OperationsEditConflict as exc:
+        db.session.rollback()
+        return jsonify(ok=False, error=str(exc), field="updated_at", code="edit_conflict"), 409
     except PermissionError as exc:
         db.session.rollback()
         return _error(str(exc), 403)
     except ValueError as exc:
         db.session.rollback()
-        return _error(str(exc), 400)
+        from .editor_validation import error_field
+        return jsonify(ok=False, error=str(exc), field=error_field(exc)), 400
     except IntegrityError:
         db.session.rollback()
         return _error("Sales Orders changed while you were saving. Refresh the PO and try again.", 409)
@@ -906,7 +970,7 @@ def import_upload():
 
 def _booking_query_state() -> dict:
     keys = (
-        "home", "q", "status", "filter_po_number", "filter_line_number", "filter_item", "filter_area", "filter_type",
+        "queue_order", "home", "q", "status", "filter_po_number", "filter_line_number", "filter_item", "filter_area", "filter_type",
         "created_from", "created_to", "delivery_from", "delivery_to", "schedule_from", "schedule_to", "no_delivery_date",
         "cf_asn_ref", "cf_operations_id", "cf_po_number", "cf_line_number", "cf_nupco_code", "cf_item_code",
         "cf_product_name", "cf_item", "cf_area", "cf_type", "cf_booked_qty", "cf_batch", "cf_delivery_date", "cf_remarks",
@@ -915,6 +979,10 @@ def _booking_query_state() -> dict:
     state = {key: request.args.get(key, "").strip() for key in keys}
     state["status"] = state["status"].upper()
     state["cf_status"] = state["cf_status"].upper()
+    # Delivery Schedule only: migrate old bookmarked/persisted filter sentinels.
+    for key in ("status", "cf_status"):
+        if state[key] in {"ACTION_REQUIRED", "PENDING"}:
+            state[key] = "AWAITING_DELIVERY"
     state["cf_allocation_status"] = state["cf_allocation_status"].upper()
     from .date_ranges import normalize_ranges, DateRangeError
     try:return normalize_ranges(state,booking=True)
@@ -1160,18 +1228,19 @@ def booked_qty():
     open_id = request.args.get("open_booking", type=int)
     if open_id:
         stmt = stmt.where(OperationsBooking.id == open_id)
-    if state.get('home') == '1':
-        # A Home drilldown exposes every match through bounded server pages.
-        booking_page = paginate(stmt, page=request.args.get('page', 1, type=int), per_page=10)
-    else:
-        latest_stmt = stmt.order_by(None).order_by(OperationsBooking.created_at.desc(), OperationsBooking.id.desc()).limit(50)
-        latest_rows = list(db.session.execute(latest_stmt).scalars().unique().all())
-        latest_rows.reverse()
-        booking_page = Page(items=latest_rows, page=1, per_page=50, total=len(latest_rows))
+    from .schedule_presentation import queue_order, page_size
+    state["queue_order"] = queue_order(state.get("queue_order"))
+    ascending = state["queue_order"] == "oldest"
+    stmt = stmt.order_by(None).order_by(
+        OperationsBooking.created_at.asc() if ascending else OperationsBooking.created_at.desc(),
+        OperationsBooking.id.asc() if ascending else OperationsBooking.id.desc())
+    per_page = page_size(state)
+    booking_page = paginate(stmt, page=request.args.get("page", 1, type=int),
+                            per_page=per_page, max_per_page=per_page)
     for booking in booking_page.items:
         batch_summary = _booking_batch_summary(booking)
-        booking.report_batch_lines = batch_summary['rows']
-        booking.report_batch_summary = batch_summary['display']
+        booking.report_batch_lines = batch_summary["rows"]
+        booking.report_batch_summary = batch_summary["display"]
     permissions = module_permissions(current_user, BOOKING_PERMISSION_KEY)
     return render_template(
         "operations/booked_qty.html",
@@ -1181,6 +1250,9 @@ def booked_qty():
         booking_columns=BOOKING_TABLE_COLUMNS,
         booking_chooser_columns=BOOKING_CHOOSER_COLUMNS,
         booking_default_columns=BOOKING_DEFAULT_COLUMN_KEYS,
+        selected_booking=request.args.get("schedule_selected", "") or (str(open_id) if open_id else ""),
+        schedule_query_args={key: value for key, value in request.args.items()
+                             if key not in {"schedule_selected", "open_booking"}},
     )
 
 
@@ -1382,6 +1454,27 @@ def create_booking_route():
     except Exception:
         db.session.rollback()
         raise
+
+
+@bp.get("/booked-qty/bookings/<int:booking_id>/preview")
+@login_required
+@booking_view_required
+def delivery_schedule_preview(booking_id: int):
+    if not 0 < booking_id <= 9223372036854775807:
+        abort(404)
+    booking = db.session.execute(booking_by_id_statement(booking_id, user=current_user)).unique().scalar_one_or_none()
+    if booking is None:
+        abort(404)
+    # Use the same canonical booking serializer as the existing details modal.
+    data = _booking_payload(booking)
+    response = current_app.make_response(render_template(
+        "operations/_schedule_preview.html", booking=booking, detail=data,
+        booking_permissions=module_permissions(current_user, BOOKING_PERMISSION_KEY)))
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-APEX-Preview-Record"] = str(booking.id)
+    response.headers["X-APEX-Workspace"] = "healthcare"
+    response.vary.add("Cookie")
+    return response
 
 
 @bp.get("/booked-qty/bookings/<int:booking_id>")

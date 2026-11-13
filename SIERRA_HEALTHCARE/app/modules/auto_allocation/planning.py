@@ -1,0 +1,281 @@
+"""0169 shared-budget, funded-only planning. Pure; never reserves inventory.
+
+All amounts are whole units, matching the existing canonical BIGINT quantity
+columns. Callers provide authorized candidates and the canonical eligible stock
+picker output. This module neither invents stock nor relaxes picker restrictions.
+"""
+from __future__ import annotations
+from collections import defaultdict
+from decimal import Decimal
+import re
+from . import rules
+
+VERSION = 169
+MAX_CANDIDATES = 20000
+MAX_SOURCES = 50000
+
+
+def manual_quantities(value=None):
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or len(value) > rules.MAX_SELECTION:
+        raise rules.AllocationError(f"Manual quantities must contain at most {rules.MAX_SELECTION:,} PO lines.")
+    result = {}
+    for key, qty in value.items():
+        key = str(rules.identity(key, "Manual PO line"))
+        if isinstance(qty, bool) or not re.fullmatch(r"[0-9]{1,19}", str(qty).strip()):
+            raise rules.AllocationError("Auto Allocation Qty must be a whole number of units, zero or greater.")
+        number = int(str(qty).strip())
+        if number > rules.INT64_MAX:
+            raise rules.AllocationError("Auto Allocation Qty exceeds the supported quantity range.")
+        result[key] = str(number)
+    return dict(sorted(result.items(), key=lambda pair: int(pair[0])))
+
+
+def context(values=None, overrides=None):
+    values = values or {}
+    state = rules.filters(values)
+    state["manual_quantities"] = manual_quantities(values.get("manual_quantities") if overrides is None else overrides)
+    state["planner_version"] = VERSION
+    return state
+
+
+def fefo(source):
+    return (source.get("exp_date") or "9999-12-31", source.get("batch") or "",
+            int(source["inventory_id"]), int(source["allocation_id"]))
+
+
+def plan(lines, sources, threshold=rules.DEFAULT_MIN_COVERAGE, distribution=None,
+         overrides=None, *, tolerate_invalid_manual=False):
+    """Plan once across ALL competing lines, then let the caller paginate.
+
+    Start with the global distribution/earliest-due plan. Apply all manual
+    decreases first; fund increases from unused positions, then latest-due
+    unprotected donors. Sub-minimum automatic quantities are released and
+    consolidated by due priority. Valid manual targets are exact, never topped
+    up. Infeasible protected targets fail the entire recalculation (no writes).
+    Draft revalidation may retain impossible targets as explicit zero-funded
+    invalid rows instead of silently altering them.
+    """
+    if len(lines) > MAX_CANDIDATES or len(sources) > MAX_SOURCES:
+        raise rules.AllocationError("This allocation scope is too large. Narrow the applied filters and retry; no partial stock plan was used.")
+    percent = rules.minimum_coverage(threshold)
+    distribution = rules.distribution_percent(distribution)
+    controls = manual_quantities(overrides)
+    if len({str(row["id"]) for row in lines}) != len(lines):
+        raise rules.AllocationError("Duplicate PO line in the global allocation plan.")
+    unknown = set(controls) - {str(row["id"]) for row in lines}
+    if unknown:
+        raise rules.AllocationError("A manually adjusted PO line is unavailable. Remove it or Reset to Auto and recheck.")
+
+    by_item, positions, free = defaultdict(list), {}, {}
+    for original in sources:
+        row = dict(original)
+        sid = str(rules.identity(row["allocation_id"], "Stock position"))
+        if sid in positions:
+            raise rules.AllocationError("Duplicate canonical stock position in the global plan.")
+        raw = row.get("available_qty")
+        if isinstance(raw, bool) or not re.fullmatch(r"[0-9]+", str(raw)):
+            raise rules.AllocationError("Canonical stock availability is missing or invalid; it is not zero stock.")
+        row["available_qty"] = str(int(raw))
+        positions[sid] = row
+        free[sid] = int(raw)
+        by_item[str(row["item_id"])].append(sid)
+    for pool in by_item.values():
+        pool.sort(key=lambda sid: fefo(positions[sid]))
+
+    rows, pools, quantities, assigned, errors = [], {}, {}, {}, {}
+    pool_cache, total_cache, simple_item, cursors = {}, {}, {}, {}
+    free_by_item = {item: sum(free[sid] for sid in pool) for item, pool in by_item.items()}
+    position_index = {sid: i for pool in by_item.values() for i, sid in enumerate(pool)}
+    for source in sorted(lines, key=rules.due_key):
+        row = dict(source)
+        lid = str(row["id"])
+        allowed = row.get("eligible_allocation_ids")
+        allowed = {str(value) for value in allowed} if allowed is not None else None
+        scope = (str(row.get("item_id")), str(row.get("warehouse_id")) if row.get("warehouse_id") is not None else None,
+                 tuple(sorted(allowed)) if allowed is not None else None)
+        if scope not in pool_cache:
+            pool_cache[scope] = (by_item.get(scope[0], []) if scope[1] is None and allowed is None else
+                [sid for sid in by_item.get(scope[0], [])
+                 if (allowed is None or sid in allowed) and
+                 (scope[1] is None or str(positions[sid].get("warehouse_id")) == scope[1])])
+            total_cache[scope] = sum(free[sid] for sid in pool_cache[scope])
+        pool = pool_cache[scope]
+        if scope[1] is None and allowed is None:
+            simple_item[lid] = scope[0]
+            cursors.setdefault(scope[0], 0)
+        pools[lid] = pool
+        assigned[lid] = {}
+        quantities[lid] = 0
+        row.update(id=lid, batches=[], qty="0", coverage="0.00", eligible=False,
+                   available=str(total_cache[scope]),
+                   minimum_coverage=rules.coverage_text(percent), distribution_percent=distribution,
+                   initial_qty="0", additional_qty="0", manual_qty=controls.get(lid))
+        rows.append(row)
+        if row.get("invalid_reason") or int(row.get("remaining") or 0) <= 0:
+            errors[lid] = row.get("invalid_reason") or "Fulfilled / No Open Requirement"
+        if lid in controls:
+            target, remaining = int(controls[lid]), int(row.get("remaining") or 0)
+            error = errors.get(lid)
+            if not error and target > remaining:
+                error = "Manual quantity exceeds current Remaining Qty"
+            elif not error and target and not rules.sufficient(target, remaining, percent):
+                error = "Manual quantity is below selected Minimum PO Coverage"
+            if error:
+                if not tolerate_invalid_manual:
+                    raise rules.AllocationError(f"PO {row.get('po_number', '')} / {row.get('line_number', lid)}: {error}. Correct the quantity or Reset to Auto.")
+                errors[lid] = error
+
+    def available(lid):
+        return free_by_item.get(simple_item[lid], 0) if lid in simple_item else sum(free[sid] for sid in pools[lid])
+
+    def take(lid, amount):
+        used = 0
+        pool = pools[lid]
+        start = cursors.get(simple_item.get(lid), 0)
+        for index in range(start, len(pool)):
+            sid = pool[index]
+            qty = min(amount - used, free[sid])
+            if qty > 0:
+                assigned[lid][sid] = assigned[lid].get(sid, 0) + qty
+                free[sid] -= qty
+                free_by_item[str(positions[sid]["item_id"])] -= qty
+                quantities[lid] += qty
+                used += qty
+            if lid in simple_item and free[sid] == 0:
+                cursors[simple_item[lid]] = index + 1
+            if used == amount:
+                break
+        return used
+
+    def release(lid, amount, only=None):
+        used = 0
+        # Release the latest expiry first; the final full FEFO rebuild below
+        # assigns real batches afresh to the resulting due-priority quantities.
+        for sid in sorted(assigned[lid], key=lambda sid: fefo(positions[sid]), reverse=True):
+            if only is not None and sid not in only:
+                continue
+            qty = min(amount - used, assigned[lid].get(sid, 0))
+            if qty > 0:
+                assigned[lid][sid] -= qty
+                quantities[lid] -= qty
+                free[sid] += qty
+                item_id = str(positions[sid]["item_id"])
+                free_by_item[item_id] += qty
+                cursors[item_id] = min(cursors.get(item_id, 0), position_index[sid])
+                used += qty
+            if used == amount:
+                break
+        return used
+
+    # Baseline global plan (before manual edits), not independent page budgets.
+    if distribution is not None:
+        for row in rows:
+            lid = row["id"]
+            if lid not in errors:
+                target = int(Decimal(row["remaining"]) * Decimal(distribution) / 100)
+                row["initial_qty"] = str(take(lid, target))
+    for row in rows:
+        lid, remaining = row["id"], max(0, int(row.get("remaining") or 0))
+        if lid in errors:
+            continue
+        possible = min(remaining, quantities[lid] + available(lid))
+        if distribution is None and not rules.sufficient(possible, remaining, percent):
+            continue
+        take(lid, remaining - quantities[lid])
+    baseline = dict(quantities)
+
+    # Release every protected decrease before funding any protected increase.
+    for row in rows:
+        lid = row["id"]
+        if lid in controls and lid not in errors:
+            release(lid, max(0, quantities[lid] - int(controls[lid])))
+    for row in rows:
+        lid = row["id"]
+        if lid not in controls or lid in errors:
+            continue
+        target = int(controls[lid])
+        need = target - quantities[lid]
+        if need > 0:
+            need -= take(lid, need)
+        permitted = set(pools[lid])
+        for donor in reversed(rows):
+            if need <= 0:
+                break
+            did = donor["id"]
+            if did == lid or did in controls or did in errors:
+                continue
+            released = release(did, need, permitted)
+            need -= take(lid, released)
+        if need > 0:
+            if not tolerate_invalid_manual:
+                raise rules.AllocationError(f"PO {row.get('po_number', '')} / {row.get('line_number', lid)}: protected manual quantities exceed the eligible stock pool. Reduce a manual target or Reset to Auto; other manual quantities were not overwritten.")
+            release(lid, quantities[lid])
+            errors[lid] = "Manual quantity conflicts with current stock / protected quantities"
+
+    # Sub-threshold rows never keep a provisional share of stock. Consolidate
+    # only into qualifying automatic lines; do not refill an explicit manual cap.
+    for row in rows:
+        lid = row["id"]
+        if lid in errors or not rules.sufficient(quantities[lid], int(row.get("remaining") or 0), percent):
+            release(lid, quantities[lid])
+    for row in rows:
+        lid, remaining = row["id"], max(0, int(row.get("remaining") or 0))
+        if lid in errors or lid in controls:
+            continue
+        possible = min(remaining, quantities[lid] + available(lid))
+        if rules.sufficient(possible, remaining, percent):
+            take(lid, remaining - quantities[lid])
+
+    # Rebuild batches using final due-priority quantities. A receiver may use
+    # only its eligible canonical positions, never another item/location pool.
+    targets = dict(quantities)
+    free = {sid: int(source["available_qty"]) for sid, source in positions.items()}
+    free_by_item = {item: sum(free[sid] for sid in pool) for item, pool in by_item.items()}
+    cursors = {item: 0 for item in by_item}
+    assigned = {row["id"]: {} for row in rows}
+    quantities = {row["id"]: 0 for row in rows}
+    for row in rows:
+        lid = row["id"]
+        if take(lid, targets[lid]) != targets[lid]:
+            raise rules.AllocationError("The FEFO plan cannot reconcile overlapping stock restrictions. Review the selected warehouse/location scope; no booking was made.")
+        qty, remaining = quantities[lid], int(row.get("remaining") or 0)
+        row["qty"] = str(qty)
+        row["batches"] = [{**positions[sid], "qty": str(amount)} for sid, amount in assigned[lid].items() if amount]
+        row["coverage"] = str((Decimal(qty) * 100 / Decimal(remaining)).quantize(Decimal("0.01"))) if remaining > 0 else "0.00"
+        row["initial_qty"] = str(min(int(row["initial_qty"]), qty))
+        row["additional_qty"] = str(qty - int(row["initial_qty"]))
+        row["auto_qty_before_override"] = str(baseline[lid])
+        row["manual_adjustment_qty"] = str(qty - baseline[lid])
+        row["eligible"] = lid not in errors and rules.sufficient(qty, remaining, percent)
+        if lid in errors:
+            row["validation"] = errors[lid]
+        elif lid in controls and not qty:
+            row["validation"] = "Manually set to zero / Not funded"
+        elif not row["eligible"]:
+            row["validation"] = "No eligible stock" if not int(row["available"]) else "Unfunded / Below Minimum Coverage after shared-stock planning"
+        else:
+            row["validation"] = "Fully Covered" if qty == remaining else "Partially Covered"
+        if sum(int(batch["qty"]) for batch in row["batches"]) != qty or (not row["eligible"] and qty):
+            raise rules.AllocationError("The global stock plan did not reconcile.")
+
+    summary = []
+    for item_id, pool in by_item.items():
+        total = sum(int(positions[sid]["available_qty"]) for sid in pool)
+        left = sum(free[sid] for sid in pool)
+        if not 0 <= left <= total:
+            raise rules.AllocationError("The provisional stock balance is invalid.")
+        summary.append({"item_id": item_id, "eligible_stock": str(total), "proposed_qty": str(total - left), "unallocated_qty": str(left)})
+    return {"rows": rows, "funded": [row for row in rows if row["eligible"]],
+            "pools": summary, "digest": rules.proposal_digest(rows), "planner_version": VERSION}
+
+
+def page(result, number=1):
+    """Only the final funded set is paginated; never recalculate a page budget."""
+    total = len(result["funded"])
+    pages = max(1, (total + rules.PAGE_SIZE - 1) // rules.PAGE_SIZE)
+    number = min(max(1, int(number)), pages)
+    start = (number - 1) * rules.PAGE_SIZE
+    return result["funded"][start:start + rules.PAGE_SIZE], {
+        "page": number, "pages": pages, "total": total, "per_page": rules.PAGE_SIZE}

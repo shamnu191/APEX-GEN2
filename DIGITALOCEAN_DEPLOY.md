@@ -1,27 +1,30 @@
-# APEX GEN2 0155 — DigitalOcean deployment
+# APEX GEN2 0176 — DigitalOcean deployment (current full source)
 
 This is one complete application: the root `run:app` hosts Sierra Healthcare
 and Sierra Life. Healthcare uses `DATABASE_URL`; Life uses
 `SIERRA_LIFE_DATABASE_URL`. These must identify two separate PostgreSQL databases.
-All 0155 screens and business workflows remain in the two workspace packages.
+All 0176 screens and business workflows remain in the two workspace packages, including the ERP-sized Modern Modules ribbon.
 
 ## Read this before the first release
 
-The supplied local 0155 and the existing GitHub cloud 0131 have different
+The historical local 0155 and the existing GitHub cloud 0131 have different
 historical migration chains. Some revision labels are reused. This package
 retains BOTH histories, in separate directories, and never combines their
 conflicting historical scripts in one Alembic tree.
 
 | Target | Profile and directory | Current source head |
 | --- | --- | --- |
-| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261107_0151_federation` |
-| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261107_0151_federation` |
+| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261111_0159_auto_allocation` |
+| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261111_0159_auto_allocation` |
 | Independent Sierra Life | `SIERRA_LIFE/migrations_life`; separate `alembic_version_life` table | `life_0009_central_scope` |
 
 The cloud profile preserves all 122 historical cloud revision scripts exactly
 as retrieved from GitHub commit `a666f645db97682e88eff1b5b59fdc597a012d76`, then
-adds the nine unchanged post-0131 revisions. The original 130-revision local
-Healthcare history and nine-revision Life history are also retained intact.
+adds eleven forward revisions after 0131. The 132-revision local Healthcare
+history and nine-revision Life history are also retained intact.
+Version 0176 adds no ribbon-specific migration; the included `20261111_0159_auto_allocation`
+Healthcare migration was introduced after the 0158 package. If production is
+already on revision 0159, the guarded job should have nothing new to apply.
 Migration checks verify file hashes, dependency graphs, revision/ownership,
 schema contracts and review fingerprints. Do not stamp, reset, downgrade, or
 delete migration records to bypass a stop.
@@ -201,8 +204,8 @@ cutover; never manufacture a marker or reimport live Factory history.
 Before reopening normal writes, check existing Admin/non-Admin login, the
 workspace switcher, assigned permissions, both queues, an authorized factory
 dispatch/Healthcare receipt, correct stock ownership, exports/PDFs, notifications
-and requester-only Delivery Request decisions. The Aurora UI and 0155 approval
-logic are unchanged. Back up both databases going forward.
+and requester-only Delivery Request decisions. The Aurora UI and retained 0155 approval
+logic are preserved; 0176 adjusts only the Modules ribbon scale. Back up both databases going forward.
 
 ## Optional persistent product images
 

@@ -1,0 +1,47 @@
+/* 0162: read-only Healthcare selection; no queue/KPI refresh or navigation fallback. */
+(() => {
+  'use strict';
+  const root=document.getElementById('deliverySchedule');
+  if(!root || root.dataset.ready)return;
+  root.dataset.ready='true';
+  const panel=document.getElementById('schedulePreview'),queue=document.getElementById('scheduleRecords');
+  const empty=panel.innerHTML;let ticket=0,controller=null,selected='';
+  const valid=id=>/^[1-9][0-9]{0,18}$/.test(String(id))&&BigInt(id)<=9223372036854775807n;
+  const pause=()=>{root.dataset.paused=String(document.hidden||Boolean(selected)||!root.getClientRects().length);};
+  document.addEventListener('visibilitychange',pause);pause();
+  if(window.IntersectionObserver){new IntersectionObserver(entries=>{root.dataset.paused=String(document.hidden||Boolean(selected)||!entries[0].isIntersecting);}).observe(root);}
+  function clear(){++ticket;controller?.abort();selected='';panel.innerHTML=empty;panel.setAttribute('aria-busy','false');highlight();pause();}
+  function highlight(){for(const row of queue.querySelectorAll('[data-schedule-id]')){const active=row.dataset.scheduleId===selected;row.classList.toggle('is-selected',active);row.setAttribute('aria-pressed',String(active));}}
+  async function load(id,{history=false}={}){
+    if(!valid(id))return;
+    controller?.abort();controller=new AbortController();const now=++ticket;selected=String(id);highlight();pause();
+    if(history){const url=new URL(location.href);url.searchParams.delete('open_booking');url.searchParams.set('schedule_selected',selected);window.history.pushState(null,'',url);}
+    panel.setAttribute('aria-busy','true');panel.scrollTop=0;
+    panel.innerHTML='<div class="schedule-skeleton" role="status"><p>Loading delivery schedule…</p><span></span><span></span><span></span><span></span></div>';
+    try{
+      const url=new URL(root.dataset.previewTemplate.replace(/\/0(?=\/|$)/,'/'+selected),location.href);
+      if(url.origin!==location.origin)throw Error('Invalid preview address.');
+      const response=await fetch(url,{signal:controller.signal,credentials:'same-origin',cache:'no-store',redirect:'error',erpSkipLoading:true,headers:{Accept:'text/html','X-APEX-Preview':'record'}});
+      if(now!==ticket)return;
+      if(!response.ok)throw Error(response.status===401||response.status===403?'Session expired or access denied. Sign in again or contact Healthcare Admin.':'The delivery schedule could not be loaded ('+response.status+').');
+      if(!(response.headers.get('Content-Type')||'').includes('text/html') || response.headers.get('X-APEX-Preview-Record')!==selected || response.headers.get('X-APEX-Workspace')!=='healthcare')throw Error('Unexpected preview response. No navigation was performed.');
+      const html=await response.text();if(now!==ticket)return;
+      const fragment=document.createElement('template');fragment.innerHTML=html;
+      const article=fragment.content.querySelector('[data-schedule-record]');
+      if(!article||article.dataset.scheduleRecord!==selected||article.dataset.workspace!=='healthcare'||fragment.content.querySelector('script'))throw Error('The preview did not match the selected booking.');
+      panel.replaceChildren(fragment.content);panel.scrollTop=0;
+    }catch(error){
+      if(now!==ticket||error.name==='AbortError')return;
+      const box=document.createElement('div');box.className='schedule-error';box.setAttribute('role','alert');
+      const text=document.createElement('p');text.textContent=error.message||'Preview unavailable.';
+      const retry=document.createElement('button');retry.type='button';retry.className='btn btn-secondary';retry.textContent='Retry';retry.addEventListener('click',()=>load(selected));
+      box.append(text,retry);panel.replaceChildren(box);
+    }finally{if(now===ticket)panel.setAttribute('aria-busy','false');}
+  }
+  queue.addEventListener('click',event=>{const row=event.target.closest('[data-schedule-id]');if(row){event.preventDefault();load(row.dataset.scheduleId,{history:true});}});
+  document.getElementById('scheduleOrder').addEventListener('change',event=>{const url=new URL(location.href);url.searchParams.set('queue_order',event.target.value==='oldest'?'oldest':'newest');url.searchParams.set('page','1');url.searchParams.delete('open_booking');if(selected)url.searchParams.set('schedule_selected',selected);window.ApexResults?.supports()?window.ApexResults.refresh(url):location.assign(url);});
+  document.addEventListener('apex:schedule-results-updated',event=>{clear();const id=event.detail?.selected;if(valid(id))load(id);});
+  document.addEventListener('apex:booking-updated',event=>{if(String(event.detail?.id)===selected)load(selected);});
+  window.addEventListener('popstate',()=>{const params=new URL(location.href).searchParams;const id=params.get('schedule_selected')||params.get('open_booking');if(valid(id))load(id);else clear();});
+  if(valid(root.dataset.selected))load(root.dataset.selected);
+})();

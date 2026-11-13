@@ -88,6 +88,8 @@ def list_holdings():
     q, status, warehouse_id = filters["q"], filters["status"], filters["warehouse_id"]
     sort, direction = filters["sort"], filters["direction"]
     stmt = apply_holding_filters(stmt, totals, filters).order_by(*holding_order(totals, filters))
+    from SIERRA_HEALTHCARE.app.core.queue_sort import chronological
+    stmt = chronological(stmt, Holding.created_at, Holding.id)
     page = _page_rows(stmt)
     warehouses = list(db.session.scalars(select(Warehouse).order_by(Warehouse.warehouse_code)))
     suppliers = list(db.session.execute(select(Supplier.id, Supplier.name).where(Supplier.is_active.is_(True)).order_by(Supplier.name)))

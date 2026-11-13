@@ -167,6 +167,7 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         launcher_order=10, sidebar_section="Operations", sidebar_section_icon="workflow", sidebar_order=10,
         links=(
             _link("Sales Orders", "tracking", "operations_order_tracking", "operations.order_tracking", active_prefixes=("operations.order_tracking", "operations.full_view", "operations.line_details"), active_endpoints=("delivery_requests.request_page", "delivery_requests.create_request")),
+            _link("Auto Allocation", "booked", "operations_booked_qty", "auto_allocation.hub", active_prefixes=("auto_allocation.",), description="Propose FEFO stock and review bookings; drafts never reserve stock"),
             _link("Delivery Schedule", "booked", "operations_booked_qty", "operations.booked_qty", active_prefixes=("operations.booking_",), active_endpoints=("operations.booked_qty", "operations.lookup_bookable_lines", "operations.create_bookings_bulk_route", "operations.create_booking_route", "operations.cancel_booking_route", "operations.confirm_booking_delivery")),
             _link("My Delivery Requests", "delivery", "operations_delivery_request", "delivery_requests.operations_requests", active_endpoints=("delivery_requests.operations_requests", "delivery_requests.operations_request_details", "delivery_requests.requester_edit")),
         ),

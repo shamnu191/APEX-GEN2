@@ -302,7 +302,7 @@ def create_booking(*, operations_entry_id, booked_qty, remarks, delivery_date=No
         raise BookingValidationError("The booking could not be created because the Operations quantity changed. Refresh and try again.") from None
 
 
-def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id: int) -> list[OperationsBooking]:
+def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id: int, booking_ref: str | None = None) -> list[OperationsBooking]:
     """Create one Booking Header and several exact Booking line rows atomically.
 
     One user submission gets one human BK reference. Existing OperationsBooking
@@ -311,6 +311,13 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
     every requested quantity is validated before the header or line quantities
     are mutated.
     """
+    # 0159 optional caller-supplied reference for Healthcare Auto Allocation.
+    # Manual Booking keeps its established generated BK reference unchanged.
+    if booking_ref is not None:
+        import re
+        booking_ref = " ".join(str(booking_ref).split())
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._ /-]{0,31}", booking_ref):
+            raise BookingValidationError("Booking Reference must be 1–32 valid characters.")
     po_clean = " ".join(str(po_number or "").strip().split())
     if not po_clean:
         raise BookingValidationError("PO Number is required.")
@@ -441,7 +448,7 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
 
     first_line = by_id[parsed[0]["operations_entry_id"]]
     now = utcnow()
-    header = _create_booking_header(line=first_line, remarks=remarks_clean, actor_id=actor_id, now=now)
+    header = _create_booking_header(line=first_line, remarks=remarks_clean, actor_id=actor_id, now=now, booking_ref=booking_ref)
     created: list[OperationsBooking] = []
     for row in parsed:
         line = by_id[row["operations_entry_id"]]

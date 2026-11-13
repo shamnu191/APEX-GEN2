@@ -1,0 +1,18 @@
+{% from 'components/date_range.html' import date_range %}
+<div class="aw-filterbar" data-invoice-compact-filters>
+<input type="search" name="q" value="{{ filters.q }}" placeholder="Search invoice, PO, NUPCO, GR, ASN or SUS…" aria-label="Search invoices">
+<label class="form-field"><span>Receipt / GR</span><select name="receipt"><option value="">All</option><option value="yes" {{ 'selected' if filters.receipt=='yes' }}>GR Yes</option><option value="no" {{ 'selected' if filters.receipt=='no' }}>GR No</option></select></label>
+<label class="form-field"><span>Paid</span><select name="paid"><option value="">All</option><option value="yes" {{ 'selected' if filters.paid=='yes' }}>Paid</option><option value="no" {{ 'selected' if filters.paid=='no' }}>Unpaid</option></select></label>
+<button type="button" class="btn btn-secondary" data-invoice-more-filters aria-expanded="false" aria-controls="invoiceCompactFilters">All Filters</button>
+<button type="submit" class="btn btn-primary">Search</button><a class="btn btn-ghost" id="invoiceFiltersClear" href="{{ url_for(invoice_view_endpoint) }}">Clear</a>
+</div>
+<div id="invoiceCompactFilters" class="panel" hidden><div class="operations-filter-grid apex-filter-grid">
+{% for key,label in [('po','PO Number'),('line','PO Line'),('item','Item / NUPCO'),('asn','ASN'),('gr','GR'),('sus','SUS'),('tender','Tender'),('hospital','Hospital / NUPCO Store'),('sales_rep','Sales Representative')] %}<label class="form-field"><span>{{ label }}</span><input type="search" name="{{ key }}" value="{{ filters[key] }}"></label>{% endfor %}
+<label class="form-field"><span>PO Type</span><select name="po_type_id"><option value="">All PO Types</option><option value="none" {{ 'selected' if filters.po_type_id=='none' }}>Not Assigned</option>{% for pt in po_type_options|default([]) %}<option value="{{ pt.id }}" {{ 'selected' if filters.po_type_id==pt.id|string }}>{{ pt.name }}</option>{% endfor %}</select></label>
+<label class="form-field"><span>Invoice Qty comparison</span><select name="qty_op">{% for op,label in [('eq','='),('gte','≥'),('lte','≤')] %}<option value="{{ op }}" {{ 'selected' if (filters.qty_op or 'eq')==op }}>{{ label }}</option>{% endfor %}</select></label>
+<label class="form-field"><span>Invoice Qty</span><input type="number" name="invoice_qty" min="0" step="1" value="{{ filters.invoice_qty }}"></label>
+<label class="form-field"><span>Payment Date</span><input type="date" name="payment_date" value="{{ filters.payment_date }}"></label>
+<div class="form-field"><span>Created Date</span>{{ date_range('date', 'Created Date', filters) }}</div>
+<label class="form-field"><span>Status</span><select name="status">{% for code,label in [('ACTIVE','Active'),('CANCELLED','Cancelled'),('ALL','All Statuses')] %}<option value="{{ code }}" {{ 'selected' if (filters.status or 'ACTIVE')==code }}>{{ label }}</option>{% endfor %}</select></label>
+<label class="form-field"><span>Missing reference</span><select name="missing"><option value="">Any</option>{% for code in ['asn','gr','sus'] %}<option value="{{ code }}" {{ 'selected' if filters.missing==code }}>Missing {{ code|upper }}</option>{% endfor %}</select></label>
+</div><button type="submit" class="btn btn-primary">Apply Filters</button></div>

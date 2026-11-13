@@ -152,17 +152,17 @@
     const queueLookup = () => {
       close();clearError();
       if (!search.value.trim() && action() !== 'REMOVE') return;
-      timer = window.setTimeout(runLookup, 250);
+      // Edits are local. Enter/Search explicitly performs the authorized lookup.
     };
     search.addEventListener('input', queueLookup);
-    search.addEventListener('focus', () => {if (search.value.trim() || action() === 'REMOVE') queueLookup();});
+    window.ApexResults?.lookupButton(search,runLookup);
     search.addEventListener('keydown', event => {
       if (event.key === 'Escape') {event.preventDefault();close();}
       else if (event.key === 'Tab') close();
       else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
         if (!results.hidden && visibleRows.length) activate(activeIndex < 0 && event.key === 'ArrowUp' ? visibleRows.length - 1 : activeIndex + (event.key === 'ArrowDown' ? 1 : -1));
-        else runLookup();
+        // Opening the options with arrows does not query. Use Enter or Search.
       } else if (event.key === 'Enter') {
         event.preventDefault();
         if (!results.hidden && activeIndex >= 0) choose(visibleRows[activeIndex]);else runLookup();
@@ -253,7 +253,8 @@
     window.addEventListener('pageshow', resetReplyState);
   }
 
-  document.querySelectorAll('[data-task-status-select]').forEach((select) => {
+  const bindStatusClasses=()=>document.querySelectorAll('[data-task-status-select]').forEach((select) => {
+    if(select.dataset.statusClassBound)return;select.dataset.statusClassBound='1';
     const statusClasses = Array.from(select.options).map((option) => option.dataset.statusClass).filter(Boolean);
     const syncStatusClass = () => {
       statusClasses.forEach((name) => select.classList.remove(name));
@@ -263,4 +264,6 @@
     select.addEventListener('change', syncStatusClass);
     syncStatusClass();
   });
+  bindStatusClasses();
+  document.addEventListener('apex:results-updated',bindStatusClasses);
 })();

@@ -204,7 +204,7 @@
       const data=await api(`${id}/details`);state.holding=data.holding;renderHolding();open('whhView');loadHistory(1);
     }catch(e){notice(e.message);}
   }
-  root.querySelectorAll('[data-whh-view]').forEach(b=>b.onclick=()=>loadHolding(b.dataset.whhView));
+  root.addEventListener('click',event=>{const b=event.target.closest('[data-whh-view]');if(b&&root.contains(b)){event.preventDefault();loadHolding(b.dataset.whhView);}});
   function renderHolding(){
     const h=state.holding;$('whhViewTitle').textContent=h.holding_ref;
     $('whhViewMeta').replaceChildren(meta('Warehouse',h.warehouse),meta('Held For',h.held_for),meta('Created By',h.created_by),meta('Created',h.created_at),meta('Remarks',h.remarks,true));

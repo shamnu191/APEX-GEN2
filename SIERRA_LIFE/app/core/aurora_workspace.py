@@ -52,11 +52,13 @@ def sales_workspace(state, user, summary=None, *, preview_only=False):
         func.max(case((source.c.remaining>0,1),else_=0)).label('has_open'),func.min(source.c.rank).label('rank')).group_by(source.c.order_id).subquery()
     stmt=select(OperationsOrder.id,OperationsOrder.external_po_number.label('number'),OperationsOrder.po_date,
         OperationsOrder.created_at,OperationsOrder.updated_at,OperationsOrder.is_closed,*[c for c in grouped.c if c.key!='order_id']).join(grouped,grouped.c.order_id==OperationsOrder.id).order_by(grouped.c.rank)
+    if not preview_only:
+        from .queue_sort import chronological
+        stmt = chronological(stmt, OperationsOrder.created_at, OperationsOrder.id)
     cards=Page([],1,10,0) if preview_only else _page(stmt,'po_page',total=summary['po_count'])
     selected_id=request.args.get('po_id',type=int)
     selected=db.session.execute(stmt.where(OperationsOrder.id==selected_id)).mappings().first() if selected_id else None
     if preview_only and selected is None: abort(404)
-    if selected is None and cards.items: selected=cards.items[0]
     if selected is not None:
         from SIERRA_LIFE.app.modules.delivery_requests.celiac import celiac_line_predicate
         selected = dict(selected)
@@ -101,11 +103,13 @@ def invoice_workspace(filters,user, *, preview_only=False):
     grouped=select(source.c.invoice_id,func.count().label('count'),func.sum(source.c.line_value).label('value'),func.sum(source.c.invoice_qty).label('quantity'),
         func.min(source.c.po).label('po'),func.count(func.distinct(source.c.po)).label('po_count'),func.min(source.c.hospital).label('hospital'),func.count(func.distinct(source.c.hospital)).label('destinations'),func.min(source.c.tender).label('tender'),func.count(func.distinct(source.c.tender)).label('tenders'),func.min(source.c.rank).label('rank')).group_by(source.c.invoice_id).subquery()
     stmt=select(Invoice.id,Invoice.invoice_number.label('number'),Invoice.receipt,Invoice.paid,Invoice.created_at,Invoice.updated_at,Invoice.payment_date,Invoice.asn_number,Invoice.gr_number,Invoice.sus_number,Invoice.remarks,Invoice.status,*[c for c in grouped.c if c.key!='invoice_id']).join(grouped,grouped.c.invoice_id==Invoice.id).order_by(grouped.c.rank)
+    if not preview_only:
+        from .queue_sort import chronological
+        stmt = chronological(stmt, Invoice.created_at, Invoice.id)
     cards=Page([],1,10,0) if preview_only else _page(stmt,'invoice_page')
     selected_id=request.args.get('selected_invoice',type=int)
     selected=db.session.execute(stmt.where(Invoice.id==selected_id)).mappings().first() if selected_id else None
     if preview_only and selected is None: abort(404)
-    if selected is None and cards.items: selected=cards.items[0]
     lines=_page(base.where(L.invoice_id==selected['id']),'invoice_item_page',total=selected['count'],scalar=True) if selected else Page([],1,10,0)
     counts={}
     if not preview_only:

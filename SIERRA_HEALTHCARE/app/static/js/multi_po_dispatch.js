@@ -42,7 +42,9 @@
     if (q) u.searchParams.set('q', q);
     return u;
   }
+  let supplierSerial=0;
   async function loadSuppliers() {
+    const serial=++supplierSerial;
     const term = supplierSearch.value.trim();
     supplierResults.innerHTML = '';
     if (!term) { supplierResults.hidden = true; return; }
@@ -50,6 +52,8 @@
     supplierResults.hidden = false;
     try {
       const data = await fetchJson(supplierUrl(term));
+      if(serial!==supplierSerial||supplierSearch.value.trim()!==term)return;
+      supplierResults.replaceChildren();
       (data.results || []).forEach(row => {
         const button = document.createElement('button');
         button.type = 'button';
@@ -62,8 +66,9 @@
       supplierResults.hidden = false;
     } catch (e) { showError(e.message || 'Unable to load eligible Suppliers.'); }
   }
-  let supplierTimer;
-  supplierSearch.addEventListener('input', () => { clearTimeout(supplierTimer); if (!supplierSearch.value.trim()) { supplierResults.innerHTML = ''; supplierResults.hidden = true; return; } supplierTimer = setTimeout(loadSuppliers, 180); });
+  supplierSearch.addEventListener('input',()=>{supplierSerial++;supplierResults.replaceChildren();supplierResults.hidden=true;});
+  supplierSearch.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();void loadSuppliers();}});
+  window.ApexResults?.lookupButton(supplierSearch,loadSuppliers);
   supplierSearch.addEventListener('focus', () => { if (!supplierSearch.value.trim()) { supplierResults.innerHTML = ''; supplierResults.hidden = true; } });
   document.addEventListener('click', e => { if (!root.contains(e.target)) supplierResults.hidden = true; });
 

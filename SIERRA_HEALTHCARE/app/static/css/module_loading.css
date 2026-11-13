@@ -35,3 +35,17 @@ html[data-module-loading="loading"][data-module-loading-local="true"] #apexMainC
 @media(prefers-reduced-motion:reduce){.apex-data-packet,.apex-data-row,.apex-data-progress>span,.apex-module-loader.is-navigating,.apex-data-reveal{animation:none!important;transform:none!important;opacity:1}.apex-data-progress>span{width:100%}}
 @media(max-width:650px){.apex-module-loader{inset:var(--apex-module-header-height,122px) 0 0;padding:14px}.apex-data-card{padding:18px}.apex-data-card h2{font-size:15px}.apex-module-error-header{padding:16px}.apex-module-error-body{margin:10vh 16px}}
 @media print{#apexModuleLoading,.apex-data-local{display:none!important}#apexMainContent{visibility:visible!important}}
+
+/* 0164: indicators never occupy document flow, even for non-table hosts. */
+.apex-data-local-host{position:relative}
+.apex-data-local-host>.apex-data-local,.apex-data-table-busy>.apex-data-local{position:absolute;inset:8px 8px auto auto;width:fit-content;max-width:min(440px,calc(100% - 16px));margin:0;z-index:8;box-shadow:var(--apex-shadow-sm);pointer-events:none}
+.apex-data-local-host>.apex-data-local button{pointer-events:auto}
+.erp-page-request-loader,.erp-inline-loader[data-erp-local-loader]{position:absolute;inset:8px 8px auto auto;margin:0;z-index:8;max-width:calc(100% - 16px)}
+.facet-status{position:absolute;right:12px;bottom:6px;max-width:min(420px,80%);margin:0;font-size:11px;background:var(--apex-surface,#fff);z-index:4}
+@media(prefers-reduced-motion:reduce){.apex-data-local *{animation:none!important}}
+
+.apex-results-error{position:absolute;inset:8px 8px auto 8px;z-index:12;display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--apex-warning,#8c641c);border-radius:9px;background:var(--apex-surface,#fff);font-size:12px;box-shadow:var(--apex-shadow-sm)}
+.apex-results-error button{flex:none}
+
+.apex-lookup-controls{display:flex;align-items:center;gap:6px;width:100%;min-width:0}.apex-lookup-controls>input{min-width:0;flex:1}.apex-lookup-controls>button{flex:none;font-size:11px;padding:5px 9px}
+#invoiceWorkspace{position:relative}#invoiceFilterError{position:absolute;inset:auto 12px 8px;z-index:10;margin:0;max-width:540px;background:var(--apex-surface,#fff)}

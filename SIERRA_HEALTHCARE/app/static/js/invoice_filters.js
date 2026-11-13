@@ -9,8 +9,10 @@
   const defaults = {status: 'ACTIVE', sort: 'created', dir: 'desc', qty_op: 'eq'};
   const error = document.getElementById('invoiceFilterError');
   let busy = false, requestNumber = 0, controller = null;
-  const showError = message => {
-    if (error) { error.textContent = message || ''; error.hidden = !message; }
+  const showError = (message,retry=null) => {
+    if (!error) return;error.replaceChildren();error.hidden=!message;
+    if(message){const text=document.createElement('span');text.textContent=message;error.append(text);}
+    if(retry){const button=document.createElement('button');button.type='button';button.className='btn btn-secondary btn-small';button.textContent='Retry';button.addEventListener('click',retry);error.append(button);}
   };
   const fields = () => [...form.querySelectorAll('input[name],select[name]')];
   const formatDate = value => {
@@ -58,19 +60,27 @@
   };
   async function refreshResults(url, {historyMode = 'push', syncFields = false} = {}) {
     const ownRequest = ++requestNumber;
+    const actor=document.body.dataset.workspaceUserId||'',workspace=document.body.dataset.workspace||'healthcare';
     controller?.abort(); controller = new AbortController();
+    const loading=window.ApexModuleLoading?.begin({host:document.getElementById('invoiceListResults'),key:'invoice-results',updating:true,label:'Invoice',retry:()=>refreshResults(url)});
     setBusy(true); showError('');
     try {
       const response = await fetch(url, {credentials:'same-origin', cache:'no-store',
         headers:{'X-Invoice-Fragment':'results','X-Requested-With':'XMLHttpRequest',Accept:'text/html'},
-        signal:controller.signal});
+        signal:controller.signal,erpSkipLoading:true,redirect:'error'});
       if (!response.ok) throw new Error(`Invoice filters could not be applied (HTTP ${response.status}).`);
       const result = new DOMParser().parseFromString(await response.text(), 'text/html');
       const next = result.getElementById('invoiceListResults');
       const current = document.getElementById('invoiceListResults');
       if (!next || !current) throw new Error('The Invoice session or response changed. Reload the page before continuing.');
       if (ownRequest !== requestNumber) return false;
+      if ((document.body.dataset.workspaceUserId||'')!==actor || (document.body.dataset.workspace||'healthcare')!==workspace) throw new Error('The authenticated workspace changed. No invoice results were replaced.');
       const scrollLeft = document.getElementById('invoiceTableScroll')?.scrollLeft || 0;
+      // Preserve unsent compact filters during pagination just as Full View does.
+      for (const selector of ['[data-invoice-compact-filters]', '#invoiceCompactFilters']) {
+        const before=current.querySelector(selector), after=next.querySelector(selector);
+        if(before && after) after.replaceWith(before);
+      }
       const currentFilters = current.querySelector('.invoice-column-filter-row');
       const nextFilters = next.querySelector('.invoice-column-filter-row');
       const active = document.activeElement;
@@ -91,6 +101,7 @@
       updateExportURL(); scopeText(); showError(next.dataset.invoiceFilterError || '');
       document.dispatchEvent(new CustomEvent('apex:invoice-results-updated'));
       requestAnimationFrame(() => {
+        if(ownRequest!==requestNumber)return;
         const scroll = document.getElementById('invoiceTableScroll');
         if (scroll) scroll.scrollLeft = scrollLeft;
         if (restoreFocus && active.isConnected) active.focus({preventScroll:true});
@@ -98,10 +109,10 @@
       });
       return true;
     } catch (exception) {
-      if (exception.name !== 'AbortError') showError(exception.message || 'Unable to refresh invoices. Your applied filters were not changed.');
+      if (ownRequest === requestNumber && exception.name !== 'AbortError') showError(exception.message || 'Unable to refresh invoices. Your applied filters were not changed.',()=>refreshResults(url));
       return false;
     } finally {
-      if (ownRequest === requestNumber) { controller = null; setBusy(false); }
+      loading?.done();if (ownRequest === requestNumber) { controller = null; setBusy(false); }
     }
   }
   form.addEventListener('submit', async event => {
@@ -116,17 +127,19 @@
     await refreshResults(url);
   });
   root.addEventListener('click', async event => {
+    const more=event.target.closest('[data-invoice-more-filters]');
+    if(more){const panel=document.getElementById('invoiceCompactFilters');if(panel){panel.hidden=!panel.hidden;more.setAttribute('aria-expanded',String(!panel.hidden));}return;}
     const link = event.target.closest('a[href]');
     if (!link || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
     if (link.id === 'invoiceFiltersClear') {
       event.preventDefault(); if (busy) return;
-      await refreshResults(new URL(form.action || location.pathname, location.origin), {syncFields:true});
+      window.ApexResults?.clear(form);showError('Filters cleared locally. Press Apply Filters to update results.');
     } else if (link.matches('[data-invoice-sort],#invoiceListResults .pagination-row a[href]')) {
       event.preventDefault(); if (!busy) await refreshResults(new URL(link.href, location.origin));
     }
   });
   window.addEventListener('popstate', async () => {
-    if (!await refreshResults(new URL(location.href), {historyMode:'none',syncFields:true})) location.reload();
+    await refreshResults(new URL(location.href), {historyMode:'none',syncFields:true});
   });
   window.addEventListener('resize', () => requestAnimationFrame(sizeTable));
   document.addEventListener('apex:invoice-draft-restored', refreshRangeLabel);

@@ -51,6 +51,18 @@ class Config:
         "pool_recycle": _int("DB_POOL_RECYCLE", 1800, 1),
         "pool_pre_ping": _bool("DB_POOL_PRE_PING", True),
     }
+    # 0163 Guarantee Letter: original official PDF supplies artwork and its seal.
+    # Never derive legal identity from the workspace title or invent a company seal.
+    GUARANTEE_COMPANY_NAME = os.getenv("GUARANTEE_COMPANY_NAME", "Alasgmary Trading Company").strip()
+    GUARANTEE_WORDING = os.getenv("GUARANTEE_WORDING", "We ({company_name}) would like to confirm that we guarantee to replace any expired and slow-moving item as per below details.").strip()
+    GUARANTEE_CONTACT = os.getenv("GUARANTEE_CONTACT", "").strip()
+    GUARANTEE_SIGNATORY = os.getenv("GUARANTEE_SIGNATORY", "").strip()
+    GUARANTEE_DESIGNATION = os.getenv("GUARANTEE_DESIGNATION", "").strip()
+    GUARANTEE_LOGO_PATH = os.getenv("GUARANTEE_LOGO_PATH", "").strip()
+    GUARANTEE_STAMP_PATH = os.getenv("GUARANTEE_STAMP_PATH", "").strip()
+    GUARANTEE_SIGNATURE_PATH = os.getenv("GUARANTEE_SIGNATURE_PATH", "").strip()
+    GUARANTEE_FONT_PATH = os.getenv("GUARANTEE_FONT_PATH", "").strip()
+    GUARANTEE_BOLD_FONT_PATH = os.getenv("GUARANTEE_BOLD_FONT_PATH", "").strip()
     APP_TIMEZONE = os.getenv("APP_TIMEZONE", "Asia/Riyadh")
     APP_BASE_URL = os.getenv("APP_BASE_URL", "").strip().rstrip("/")
     # Feature availability only; private lookup persistence is OFF until each

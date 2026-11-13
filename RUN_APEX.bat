@@ -14,7 +14,7 @@ python launch_apex.py %*
 :finished
 set "APEX_EXIT=%ERRORLEVEL%"
 if not "%APEX_EXIT%"=="0" (
-  echo Read the message above. For a local schema update, run APEX_UPDATE.bat. See START_HERE_0158.md.
+  echo Read the message above. For a local schema update, run APEX_UPDATE.bat. See START_HERE_0162.md.
   pause
 )
 exit /b %APEX_EXIT%

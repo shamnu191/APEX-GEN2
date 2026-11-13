@@ -71,6 +71,8 @@ def _error(exc):
 
 
 def _paged_mappings(stmt):
+    from SIERRA_LIFE.app.core.queue_sort import chronological
+    stmt = chronological(stmt, DeliveryRequest.created_at, DeliveryRequest.id)
     total = db.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery()))
     pages = max(1, (total + 9) // 10)
     page = max(1, request.args.get('page', 1, type=int) or 1)

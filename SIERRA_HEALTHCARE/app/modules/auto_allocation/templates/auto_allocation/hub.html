@@ -1,0 +1,24 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Auto Allocation | APEX GEN2{% endblock %}
+{% block content %}
+<section class="aa-workspace aa-hub internal-detail-page" aria-labelledby="aaHubTitle">
+  <div class="aa-topline"><a class="btn btn-secondary" href="{{ url_for('auth.module_hub', module_key='operations') }}">← Back to Operations Modules</a></div>
+  <header class="aa-hub-heading"><p class="aa-eyebrow">Sierra Healthcare · Operations</p><h1 id="aaHubTitle">Auto Allocation</h1><p>Automatically allocate available stock to eligible open Sales PO lines.</p></header>
+  <div class="aa-hub-grid">
+    <article class="aa-hub-card" aria-labelledby="aaCreateCardTitle">
+      <div class="aa-hub-card-head"><span class="aa-hub-icon" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l11-6 11 6v14l-11 6-11-6zM5 9l11 6 11-6M16 15v14M10 6l11 6"/><path d="M20 22l3 3 6-7"/></svg></span><span class="aa-tag">01 · Prepare &amp; book</span></div>
+      <h2 id="aaCreateCardTitle">Create Auto Allocation</h2><p>Identify eligible PO lines and prepare FEFO stock allocations for review.</p>
+      <div class="aa-hub-features"><span>Earliest due first</span><span>Eligible stock only</span><span>Review before booking</span></div>
+      <div class="aa-hub-card-footer">{% if can_edit %}<a class="btn btn-primary" href="{{ url_for('auto_allocation.create') }}">Create Auto Allocation <span aria-hidden="true">→</span></a>{% else %}<p class="aa-notice">Booking edit permission is required.</p>{% endif %}</div>
+    </article>
+    <article class="aa-hub-card" aria-labelledby="aaDraftCardTitle">
+      <div class="aa-hub-card-head"><span class="aa-hub-icon aa-hub-icon-draft" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4h13l6 6v18H7zM20 4v7h6M12 15h9M12 20h6M12 25h4"/><path d="M3 9v19a3 3 0 003 3h15"/></svg></span><span class="aa-tag">02 · Recheck &amp; continue</span></div>
+      <h2 id="aaDraftCardTitle">Auto Allocation Drafts</h2><p>Continue saved allocations and recheck current stock before confirming.</p>
+      <div class="aa-hub-features"><span>Active work only</span><span>No stock reserved</span><span>Booking history retained</span></div>
+      <div class="aa-hub-card-footer"><a class="btn btn-secondary" href="{{ url_for('auto_allocation.drafts') }}">View Drafts <span aria-hidden="true">→</span></a></div>
+    </article>
+  </div>
+  <p class="aa-hub-note">Drafts and previews never reserve stock. Quantities and batch eligibility are revalidated when you confirm a booking.</p>
+</section>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/auto_allocation.css') }}?v=0164">
+{% endblock %}

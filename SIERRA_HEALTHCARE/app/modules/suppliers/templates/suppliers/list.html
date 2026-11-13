@@ -27,4 +27,4 @@
   </form></div><footer class="erp-modal-footer"><div class="modal-footer-actions">{% if supplier_permissions.edit %}<button class="btn btn-primary" type="button" id="saveSupplierButton" hidden>Save Changes</button>{% endif %}<button class="btn btn-ghost" type="button" data-supplier-modal-close>Close</button></div></footer></div>
 </div>
 {% endblock %}
-{% block extra_scripts %}<script src="{{ url_for('static', filename='js/master_data.js') }}?v=0119" defer></script>{% if current_user.is_admin %}<script src="{{ url_for('static',filename='js/factory_access.js') }}?v=0120" defer></script>{% endif %}{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static', filename='js/master_data.js') }}?v=0164" defer></script>{% if current_user.is_admin %}<script src="{{ url_for('static',filename='js/factory_access.js') }}?v=0120" defer></script>{% endif %}{% endblock %}
