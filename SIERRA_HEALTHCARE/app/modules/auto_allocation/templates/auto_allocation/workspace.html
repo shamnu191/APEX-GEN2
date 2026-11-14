@@ -14,24 +14,26 @@
       <label class="form-field">Schedule Date<select name="date_mode"><option value="all">All</option><option value="before">Before</option><option value="after">After</option><option value="between">Between</option></select></label>
       <label class="form-field" id="aaFromWrap" hidden><span id="aaFromLabel">Schedule Date</span><input name="date_from" type="date"></label>
       <label class="form-field" id="aaToWrap" hidden>To Date<input name="date_to" type="date"></label>
-      <label class="form-field aa-coverage-filter"><span>Minimum PO Coverage (%)</span><input id="aaMinimumCoverage" name="minimum_coverage" type="number" min="0.01" max="100" step="0.01" value="25" required aria-describedby="aaCoverageError"><small id="aaCoverageError" class="aa-invalid" role="alert" hidden></small></label>
+      <label class="form-field aa-coverage-filter"><span>Minimum PO Coverage (%)</span><input id="aaMinimumCoverage" name="minimum_coverage" type="number" min="0.01" max="100" step="0.01" value="" placeholder="Optional" aria-describedby="aaCoverageError aaStrategyError"><small id="aaCoverageError" class="aa-invalid" role="alert" hidden></small></label>
       <label class="form-field aa-global-distribution"><span>Distribution (%)</span><input id="aaGlobalDistribution" name="distribution_percent" type="text" inputmode="decimal" maxlength="6" placeholder="Blank = default" autocomplete="off" aria-describedby="aaGlobalDistributionError"><small id="aaGlobalDistributionError" class="aa-invalid" data-distribution-error role="alert" hidden></small></label>
       <label class="form-field">Area (exact match)<input name="area" maxlength="200" autocomplete="off"></label>
-      <div class="aa-actions"><button class="btn btn-primary" type="submit">Apply Filters</button><button class="btn btn-secondary" type="button" id="aaClearFilters">Clear Filters</button><button class="btn btn-secondary" type="button" id="aaClearSelection">Clear Selection</button><button class="btn btn-secondary" type="button" id="aaStartNew">Start New Allocation</button></div>
+      <div class="aa-actions"><button class="btn btn-primary" type="submit" id="aaAutoAllocate">Auto Allocate</button><button class="btn btn-secondary" type="button" id="aaClearFilters">Clear Filters</button><button class="btn btn-secondary" type="button" id="aaClearSelection">Clear Selection</button><button class="btn btn-secondary" type="button" id="aaStartNew">Start New Allocation</button></div>
+    <p id="aaStrategyError" class="aa-invalid aa-strategy-error" role="alert" hidden></p>
     </form>
-    <div class="aa-results-heading"><div><h2>Eligible PO Lines</h2><p class="text-muted">Funded lines only · Shared stock budget · Earliest Schedule Date first · Minimum coverage: <span id="aaAppliedCoverage">25</span>%</p></div><span class="aa-tag">Up to 50 lines per page</span></div>
+    <div class="aa-results-heading"><div><h2>Eligible PO Lines</h2><p class="text-muted">Funded lines only · Shared stock budget · Earliest Schedule Date first · Minimum coverage: <span id="aaAppliedCoverage">Not entered</span></p></div><div class="aa-table-actions"><button type="button" id="aaExportPage" class="btn btn-secondary" disabled aria-describedby="aaPageExportNote">Download Allocation Excel</button><span class="aa-tag">Up to 50 lines per page</span></div></div>
+    <p id="aaPageExportNote" class="aa-notice">Exports this visible page, selected or not, into PO Line Allocation and Batch Allocation worksheets. Proposed / Not Yet Booked.</p>
     <div class="aa-diagnostic-toolbar"><span>Can’t find a PO line?</span><button type="button" id="aaDiagnose" class="btn btn-secondary">Explain searched line eligibility</button></div>
     <div id="aaDiagnostics" class="aa-diagnostics" role="region" aria-label="Read-only stock eligibility" hidden></div>
-    <div id="aaStockPools" class="aa-stock-pools"></div>
-    <p id="aaPlanStatus" class="aa-plan-status" role="status" aria-live="polite">One global stock plan is calculated before pagination. No stock is reserved.</p>
-    <p class="aa-notice">Edit Auto Allocation Qty, then press Enter or leave the field to redistribute. Typing alone sends no request.</p>
-    <div id="aaResults" class="aa-scroll" aria-busy="false"><table class="table aa-table"><thead><tr><th>Select</th><th>PO Number</th><th>PO Line</th><th>Item / NUPCO</th><th>Schedule Date</th><th class="num">Remaining</th><th class="num">Available Qty</th><th class="num">Auto Allocation Qty</th><th class="num">Coverage</th></tr></thead><tbody id="aaLines"><tr><td colspan="9">Loading eligible PO lines…</td></tr></tbody></table></div>
+    <p id="aaPlanStatus" class="aa-plan-status" role="status" aria-live="polite">Empty Search plans all authorized matching open PO lines across eligible item pools before pagination. No stock is reserved.</p>
+    <p id="aaRowHelp" class="aa-notice">Use each checkbox to select a line for Review &amp; Book. The Select heading checkbox selects/deselects this page only. Space or Enter toggles a focused checkbox. Quantity and batch controls do not change selection.</p>
+    <div id="aaResults" class="aa-scroll" aria-busy="false"><table class="table aa-table" aria-label="Funded eligible PO lines"><thead><tr><th scope="col" class="aa-select-column"><label class="aa-select-heading"><input type="checkbox" id="aaSelectPage" disabled aria-label="Select all funded eligible lines on this page" aria-describedby="aaRowHelp"><span>Select</span></label></th><th>PO / Line</th><th>Item / NUPCO</th><th>Schedule Date</th><th class="num">Remaining</th><th class="num">Available Qty</th><th class="num">Auto Allocation Qty</th><th class="num">Coverage</th></tr></thead><tbody id="aaLines"><tr><td colspan="8">Enter Minimum PO Coverage or Distribution, then Auto Allocate. Search and ordinary filters are optional.</td></tr></tbody></table></div>
     <p id="aaRecordCount" class="text-muted" role="status"></p><nav id="aaPager" class="aa-pager" aria-label="Eligible PO line pages"></nav>
+    <div id="aaStockPools" class="aa-stock-pools" aria-live="polite" aria-label="Provisional stock balances"></div>
   </section>
   <section class="panel aa-selection-summary" id="aaSummarySection" aria-busy="false">
     <div class="aa-summary-head"><h2 id="aaSummaryTitle">Selected lines</h2><span id="aaDraftRef" class="badge"></span></div>
     <div id="aaMetrics" class="aa-metrics" role="status"></div>
-    <p class="text-muted" id="aaThresholdNote">Applied minimum PO coverage: <strong id="aaSelectionCoverage">25</strong>% · Global Distribution: <strong id="aaAppliedDistribution">Default Allocation</strong></p>
+    <p class="text-muted" id="aaThresholdNote">Applied minimum PO coverage: <strong id="aaSelectionCoverage">Not entered</strong> · Global Distribution: <strong id="aaAppliedDistribution">Default Allocation</strong></p>
     <p class="text-muted" id="aaProvisionalNote">Retained selections compete in the same shared stock plan even when hidden by filters. Unfunded or invalid selections remain here until resolved. Drafts never reserve stock.</p>
     <div class="aa-actions" id="aaBulkActions" {% if aa.mode == 'create' or aa.mode == 'view' %}hidden{% endif %}>
       <label class="form-field">Reference for selected lines<input id="aaBulkRef" maxlength="32" placeholder="ASN / Booking Reference"></label>
@@ -41,7 +43,7 @@
     <p class="text-muted" id="aaGroupingNote" {% if aa.mode == 'create' %}hidden{% endif %}>Existing Booking headers belong to one PO. Use a different reference for each PO. Delivery Date remains optional per line.</p>
     {% if aa.mode != 'view' %}<div class="aa-distribution-toolbar">
       <button type="button" class="btn btn-secondary" id="aaRecalculate">Recalculate Allocation</button><button type="button" class="btn btn-secondary" id="aaResetAuto">Reset to Auto</button>
-      <p class="text-muted" id="aaDistributionNote" role="status">Apply Filters updates the global planning scope and Distribution (%). Recalculate Allocation uses the last applied filters. Reset to Auto removes only manual quantity overrides.</p>
+      <p class="text-muted" id="aaDistributionNote" role="status">Auto Allocate updates the global planning scope and Distribution (%). Recalculate Allocation uses the last applied filters. Reset to Auto removes only manual quantity overrides.</p>
     </div>{% endif %}
     <div class="aa-scroll" id="aaReview"><p>Select an eligible PO line to calculate its allocation.</p></div>
     <div class="aa-actions aa-footer" id="aaCreateActions" {% if aa.mode != 'create' %}hidden{% endif %}><button class="btn btn-primary" id="aaContinue" type="button" disabled>Continue to Allocation Summary</button></div>
@@ -55,6 +57,6 @@
 {% include 'auto_allocation/_dialog.html' %}
 {% include 'auto_allocation/_batch_dialog.html' %}
 <script id="aaConfig" type="application/json">{{ aa|tojson }}</script>
-<link rel="stylesheet" href="{{ url_for('static',filename='css/auto_allocation.css') }}?v=0169">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/auto_allocation.css') }}?v=0179">
 {% endblock %}
-{% block extra_scripts %}<script src="{{ url_for('static',filename='js/auto_allocation.js') }}?v=0169" defer></script>{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static',filename='js/auto_allocation.js') }}?v=0179" defer></script>{% endblock %}

@@ -6,11 +6,11 @@ picker output. This module neither invents stock nor relaxes picker restrictions
 """
 from __future__ import annotations
 from collections import defaultdict
-from decimal import Decimal
+from decimal import Decimal, ROUND_CEILING
 import re
 from . import rules
 
-VERSION = 169
+VERSION = 177
 MAX_CANDIDATES = 20000
 MAX_SOURCES = 50000
 
@@ -35,6 +35,8 @@ def manual_quantities(value=None):
 def context(values=None, overrides=None):
     values = values or {}
     state = rules.filters(values)
+    if state["minimum_coverage"] is None and state["distribution_percent"] is None:
+        raise rules.AllocationError("Enter Minimum PO Coverage (%) or Distribution (%), or both, then Auto Allocate.")
     state["manual_quantities"] = manual_quantities(values.get("manual_quantities") if overrides is None else overrides)
     state["planner_version"] = VERSION
     return state
@@ -61,6 +63,9 @@ def plan(lines, sources, threshold=rules.DEFAULT_MIN_COVERAGE, distribution=None
         raise rules.AllocationError("This allocation scope is too large. Narrow the applied filters and retry; no partial stock plan was used.")
     percent = rules.minimum_coverage(threshold)
     distribution = rules.distribution_percent(distribution)
+    rules.validate_percentage_pair(percent, distribution)
+    if percent is None and distribution is None:
+        raise rules.AllocationError("Enter Minimum PO Coverage (%) or Distribution (%), or both.")
     controls = manual_quantities(overrides)
     if len({str(row["id"]) for row in lines}) != len(lines):
         raise rules.AllocationError("Duplicate PO line in the global allocation plan.")
@@ -214,6 +219,62 @@ def plan(lines, sources, threshold=rules.DEFAULT_MIN_COVERAGE, distribution=None
             release(lid, quantities[lid])
             errors[lid] = "Manual quantity conflicts with current stock / protected quantities"
 
+    # Top up positive first-pass shares to the FINAL minimum, oldest due first.
+    # Use free stock and then later non-protected shares, without consuming an
+    # earlier qualified line or another manual target. If a line cannot qualify,
+    # release its share and continue scanning (a smaller later line may qualify).
+    if percent is not None:
+        # Disjoint due-ordered donor stacks avoid an O(candidate_count squared)
+        # scan for the ordinary all-eligible-positions-per-item case.
+        donor_stacks, future_totals = defaultdict(list), defaultdict(int)
+        for index, row in enumerate(rows):
+            lid, item = row["id"], str(row.get("item_id"))
+            if lid not in controls and lid not in errors:
+                donor_stacks[item].append(index)
+                future_totals[item] += quantities[lid]
+        for index, row in enumerate(rows):
+            lid, item, remaining = row["id"], str(row.get("item_id")), max(0, int(row.get("remaining") or 0))
+            if lid not in controls and lid not in errors:
+                future_totals[item] -= quantities[lid]
+            if lid in errors or lid in controls or not quantities[lid] or rules.sufficient(quantities[lid], remaining, percent):
+                continue
+            minimum = int((Decimal(remaining) * percent / 100).to_integral_value(rounding=ROUND_CEILING))
+            need = minimum - quantities[lid]
+            permitted = set(pools[lid])
+            if lid in simple_item:
+                usable = available(lid) + future_totals[item]
+            else:
+                usable = available(lid)
+                for donor_index in reversed(donor_stacks[item]):
+                    if donor_index <= index or usable >= need:
+                        break
+                    did = rows[donor_index]["id"]
+                    usable += sum(amount for sid, amount in assigned[did].items() if sid in permitted)
+            if usable < need:
+                release(lid, quantities[lid])
+                continue
+            need -= take(lid, need)
+            stack = donor_stacks[item]
+            if lid in simple_item:
+                while need > 0 and stack and stack[-1] > index:
+                    did = rows[stack[-1]]["id"]
+                    if not quantities[did]:
+                        stack.pop()
+                        continue
+                    freed = release(did, need, permitted)
+                    future_totals[item] -= freed
+                    need -= take(lid, freed)
+                    if not quantities[did]:
+                        stack.pop()
+            else:
+                for donor_index in reversed(stack):
+                    if donor_index <= index or need <= 0:
+                        break
+                    did = rows[donor_index]["id"]
+                    freed = release(did, need, permitted)
+                    future_totals[item] -= freed
+                    need -= take(lid, freed)
+
     # Sub-threshold rows never keep a provisional share of stock. Consolidate
     # only into qualifying automatic lines; do not refill an explicit manual cap.
     for row in rows:
@@ -225,8 +286,12 @@ def plan(lines, sources, threshold=rules.DEFAULT_MIN_COVERAGE, distribution=None
         if lid in errors or lid in controls:
             continue
         possible = min(remaining, quantities[lid] + available(lid))
-        if rules.sufficient(possible, remaining, percent):
-            take(lid, remaining - quantities[lid])
+        # 0177: a failed candidate never terminates the scan or consumes stock.
+        # Check each later due line against its own final minimum. A smaller
+        # requirement may qualify with the same released balance.
+        if not rules.sufficient(possible, remaining, percent):
+            continue
+        take(lid, remaining - quantities[lid])
 
     # Rebuild batches using final due-priority quantities. A receiver may use
     # only its eligible canonical positions, never another item/location pool.
@@ -260,13 +325,21 @@ def plan(lines, sources, threshold=rules.DEFAULT_MIN_COVERAGE, distribution=None
         if sum(int(batch["qty"]) for batch in row["batches"]) != qty or (not row["eligible"] and qty):
             raise rules.AllocationError("The global stock plan did not reconcile.")
 
+    # Disjoint physical item/warehouse counters. Never combine unrelated items
+    # or locations from different warehouses into a misleading generic total.
+    counter_pools = defaultdict(list)
+    for sid, source in positions.items():
+        counter_pools[(str(source["item_id"]), str(source.get("warehouse_id") or ""))].append(sid)
     summary = []
-    for item_id, pool in by_item.items():
+    for (item_id, warehouse_id), pool in counter_pools.items():
         total = sum(int(positions[sid]["available_qty"]) for sid in pool)
         left = sum(free[sid] for sid in pool)
         if not 0 <= left <= total:
             raise rules.AllocationError("The provisional stock balance is invalid.")
-        summary.append({"item_id": item_id, "eligible_stock": str(total), "proposed_qty": str(total - left), "unallocated_qty": str(left)})
+        summary.append({"item_id": item_id, "warehouse_id": warehouse_id or None,
+                        "warehouse": positions[pool[0]].get("warehouse", ""),
+                        "pool_id": item_id + ":" + warehouse_id,
+                        "eligible_stock": str(total), "proposed_qty": str(total - left), "unallocated_qty": str(left)})
     return {"rows": rows, "funded": [row for row in rows if row["eligible"]],
             "pools": summary, "digest": rules.proposal_digest(rows), "planner_version": VERSION}
 

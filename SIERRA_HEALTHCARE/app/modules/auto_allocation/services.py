@@ -41,7 +41,10 @@ def _token(value, user, purpose, max_age):
     try:
         data = _signer().loads(str(value), max_age=max_age)
     except (BadSignature, SignatureExpired):
-        raise rules.AllocationError("This allocation review expired. Use Recheck & Recalculate Allocation." if purpose == "review" else "This allocation selection expired. Reopen its saved draft, or use Start New Allocation for an unsaved selection.") from None
+        message = ("The displayed allocation page expired. Apply or Recalculate Allocation before downloading." if purpose == "allocation_page" else
+                   "This allocation review expired. Use Recheck & Recalculate Allocation." if purpose == "review" else
+                   "This allocation selection expired. Reopen its saved draft, or use Start New Allocation for an unsaved selection.")
+        raise rules.AllocationError(message) from None
     if not isinstance(data, dict) or data.get("workspace") != "healthcare" or data.get("actor") != str(user.id) or data.get("purpose") != purpose:
         raise rules.AllocationError("This allocation review does not belong to your current account/workspace.")
     return data
@@ -138,11 +141,12 @@ def global_plan(user, context, ids=(), *, strict_manual=False):
     """
     context = planning.context(context)
     ids = rules.selected_ids(list(ids))
-    if set(context["manual_quantities"]) - {str(value) for value in ids}:
-        raise rules.AllocationError("Manual quantity overrides must belong to retained selected PO lines.")
+    # Editing a funded quantity does not implicitly select it for Booking.
+    # Retained manual targets are resolved through the SAME authorization query.
+    retained_ids = set(ids) | {int(value) for value in context["manual_quantities"]}
     records = queries.selection_candidates(user, context, limit=planning.MAX_CANDIDATES)
     found = {record["line"].id for record in records}
-    missing = sorted(set(ids) - found)
+    missing = sorted(retained_ids - found)
     extra = queries.authorized_lines(user, missing) if missing else []
     item_ids = {record["line"].item_id for record in records} | {line.item_id for line in extra if line.item_id}
     raw_sources = queries.source_rows(sorted(item_ids - {None}), maximum=planning.MAX_SOURCES) if item_ids else []
@@ -214,21 +218,56 @@ def workspace_result(user, ids, entries, context, token, *, page=1, initialize=F
     selection_key(token, user)  # Fail before database work for another user/tab.
     result = global_plan(user, context, ids, strict_manual=strict_manual)
     rows, pagination = planning.page(result, page)
-    if initialize and not ids and rules.no_filters(context) and rows:
-        ids = [rules.identity(rows[0]["id"], "PO line")]
-        entries = rules.references({}, ids)
+    # Funded planning is independent of explicit Review & Book selection.
+    # Even a fresh first-due plan starts with no automatically selected row.
     proposal = preview(user, ids, token, context=context, entries=entries, global_result=result)
     # Bounded per-item display; never add incompatible units into a single total.
     visible_items = {row.get("item_id") for row in rows + proposal["rows"]}
-    pools = [pool for pool in result["pools"] if pool["item_id"] in visible_items]
-    labels = {row.get("item_id"): row for row in rows + proposal["rows"]}
-    pools = [{**pool, "item_name": labels[pool["item_id"]].get("item_name", ""),
-              "item_code": labels[pool["item_id"]].get("item_code", "")} for pool in pools]
+    # Include a bounded list of all planned item pools, including completely
+    # unallocated pools that have no funded row on this page.
+    labels = {row.get("item_id"): row for row in result["rows"]}
+    pools = [{**pool, "item_name": labels.get(pool["item_id"], {}).get("item_name", ""),
+              "item_code": labels.get(pool["item_id"], {}).get("item_code", "")}
+             for pool in result["pools"]]
+    pools.sort(key=lambda pool: (pool["item_id"] not in visible_items, int(pool["item_id"])))
+    page_token = _signer().dumps({"actor": str(user.id), "workspace": "healthcare",
+        "purpose": "allocation_page", "key": selection_key(token, user),
+        "planner_version": planning.VERSION, "context_digest": rules.digest(context),
+        "retained_ids": sorted(ids), "page": pagination["page"],
+        "page_ids": [row["id"] for row in rows], "page_digest": rules.digest(rows)})
     return {"rows": rows, "pagination": pagination, "filters": context,
             "unfiltered": rules.no_filters(context), "proposal": proposal,
             "selected_ids": [str(value) for value in ids], "entries": entries,
             "pools": pools[:50], "pool_count": len(pools), "plan_digest": result["digest"],
-            "manual_quantities": context["manual_quantities"]}
+            "manual_quantities": context["manual_quantities"], "page_token": page_token,
+            "plan_summary": {"funded_lines": len(result["funded"]),
+                "funded_items": len({row["item_id"] for row in result["funded"]}),
+                "candidate_lines": sum(bool(row.get("in_applied_scope")) for row in result["rows"]),
+                "stock_pools": len(result["pools"]), "status": "PROPOSED / NOT YET BOOKED"}}
+
+
+def page_export_rows(user, context, token, page_token):
+    """Rebuild and authorize the exact displayed page; selection is irrelevant.
+
+    No row data, stock numbers or page membership are trusted from the browser.
+    Changed stock, quantities, metadata, scope or permissions require a recheck.
+    Never silently export a different page or create any reservation/write.
+    """
+    context = planning.context(context)
+    key = selection_key(token, user)
+    signed = _token(page_token, user, "allocation_page", 3600)
+    if (signed.get("key") != key or signed.get("planner_version") != planning.VERSION
+            or signed.get("context_digest") != rules.digest(context)):
+        raise ProposalChanged("The displayed allocation page is out of date. Apply or Recalculate Allocation before downloading.")
+    result = global_plan(user, context, rules.selected_ids(signed.get("retained_ids", [])))
+    rows, pagination = planning.page(result, signed["page"])
+    if (pagination["page"] != signed["page"]
+            or [row["id"] for row in rows] != signed.get("page_ids")
+            or rules.digest(rows) != signed.get("page_digest")):
+        raise ProposalChanged("Stock, PO data or permissions changed since this page was displayed. Recalculate Allocation, then download the refreshed page.")
+    if not rows:
+        raise rules.AllocationError("This page has no funded eligible allocation to export.")
+    return rows, pagination
 
 
 def get_draft(user, draft_id, *, lock=False):
@@ -322,6 +361,10 @@ def draft_context(user, draft):
     # Mixed historical values are not silently flattened; users must review
     # the new single value before booking the recalculated proposal.
     stored_filters = dict(draft.filter_context or {})
+    # Before editable coverage existed, omitted coverage meant 25%. Preserve
+    # that historical meaning only for old persisted drafts, never new sessions.
+    if "minimum_coverage" not in stored_filters:
+        stored_filters["minimum_coverage"] = rules.LEGACY_MIN_COVERAGE
     legacy_warning = None
     if "distribution_percent" not in stored_filters:
         legacy = {rules.distribution_percent((line.snapshot or {}).get("distribution_percent")) for line in draft.lines}
@@ -331,9 +374,28 @@ def draft_context(user, draft):
             legacy_warning = ("This older draft used different per-line Distribution % values. "
                               "Choose one global Distribution (%) and recalculate before booking. "
                               "Its original snapshots remain in history.")
+    correction_required = False
+    try:
+        draft_filters = planning.context(stored_filters)
+    except rules.AllocationError as error:
+        if str(error) != rules.PERCENTAGE_ORDER_WARNING:
+            raise
+        # Historical snapshots using a formerly permitted combination must
+        # remain visible and intact. No unsafe combination is passed through
+        # the planner, saved, signed for review, or submitted to Booking.
+        draft_filters = dict(stored_filters)
+        draft_filters["minimum_coverage"] = rules.coverage_text(stored_filters.get("minimum_coverage"))
+        draft_filters["distribution_percent"] = rules.distribution_percent(stored_filters.get("distribution_percent"))
+        draft_filters["manual_quantities"] = planning.manual_quantities(stored_filters.get("manual_quantities"))
+        draft_filters["planner_version"] = planning.VERSION
+        correction_required = draft.status == "DRAFT"
+        legacy_warning = (rules.PERCENTAGE_ORDER_WARNING +
+                          (" Correct the percentages on Create Auto Allocation and recalculate before continuing."
+                           if correction_required else " This is an immutable historical booking."))
     result = {"id": str(draft.id), "draft_ref": draft.draft_ref, "status": draft.status,
               "version": draft.version, "ids": [str(i) for i in ids], "entries": entries,
-              "filters": planning.context(stored_filters), "manual_quantities": planning.context(stored_filters)["manual_quantities"], "legacy_distribution_warning": legacy_warning,
+              "filters": draft_filters, "manual_quantities": draft_filters["manual_quantities"], "legacy_distribution_warning": legacy_warning,
+              "requires_percentage_correction": correction_required,
               "has_booking_links": any(line.booking_id is not None for line in draft.lines), "session_token": session_token(user, draft.submission_key)}
     if draft.status == "BOOKED":
         if len(visible) != len(ids):

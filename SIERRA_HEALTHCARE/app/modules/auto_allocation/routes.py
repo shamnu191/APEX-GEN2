@@ -11,7 +11,7 @@ from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.core.security import permission_required, module_permissions
 from SIERRA_HEALTHCARE.app.core.workspaces import current_workspace
 from SIERRA_HEALTHCARE.app.core.timezone import format_business_datetime
-from SIERRA_HEALTHCARE.app.core.excel import xlsx_response_bytes
+from SIERRA_HEALTHCARE.app.core.excel import xlsx_response_bytes, xlsx_multi_sheet_response_bytes
 from SIERRA_HEALTHCARE.app.modules.operations.booking_services import BookingValidationError
 from SIERRA_HEALTHCARE.app.modules.po_types.models import POType
 from SIERRA_HEALTHCARE.app.modules.item_types.models import ItemType
@@ -83,8 +83,6 @@ def _payload(value, *, required=False):
     ):
         raise rules.AllocationError("Distribution (%) is one global filter field; per-line percentages are not accepted.")
     context = planning.context(value.get("filters", {}), value.get("manual_quantities"))
-    if set(context["manual_quantities"]) - {str(line_id) for line_id in ids}:
-        raise rules.AllocationError("A manual quantity must belong to a selected PO line.")
     return ids, rules.references(submitted_entries, ids, required=required), context
 
 
@@ -337,8 +335,21 @@ def draft_details(draft_id):
     draft = services.get_draft(current_user, draft_id)
     result = services.draft_context(current_user, draft)
     if draft.status == "DRAFT":
-        result["proposal"] = services.preview(current_user, [line.operations_entry_id for line in draft.lines], result["session_token"],
-                                              previous={str(line.operations_entry_id): line.snapshot for line in draft.lines}, context=result["filters"], entries=result["entries"])
+        if result.get("requires_percentage_correction"):
+            # Historical, unbooked proposal remains inspectable but is NOT a
+            # live stock proposal or authorization to book. User corrects the
+            # existing draft filters before any new planning or confirmation.
+            snapshot_rows = [{**dict(line.snapshot or {}), "id": str(line.operations_entry_id),
+                              "eligible": False, "validation": rules.PERCENTAGE_ORDER_WARNING,
+                              "qty": "0", "coverage": "0.00", "batches": []}
+                             for line in draft.lines]
+            result["proposal"] = {"rows": snapshot_rows,
+                "summary": {"selected": len(snapshot_rows), "full": 0, "partial": 0,
+                            "invalid": len(snapshot_rows)}, "review_token": None,
+                "provisional": True}
+        else:
+            result["proposal"] = services.preview(current_user, [line.operations_entry_id for line in draft.lines], result["session_token"],
+                                                  previous={str(line.operations_entry_id): line.snapshot for line in draft.lines}, context=result["filters"], entries=result["entries"])
     return jsonify(ok=True, draft=result)
 
 
@@ -373,7 +384,7 @@ def _export(rows, entries, *, provisional, reference=""):
                          date.fromisoformat(batch["exp_date"]) if batch.get("exp_date") else None,
                          int(batch["qty"]), int(row["remaining"]), int(row["qty"]), _text(row.get("assigned_user")),
                          float(row["distribution_percent"]) if row.get("distribution_percent") is not None else None,
-                         float(row.get("minimum_coverage", rules.DEFAULT_MIN_COVERAGE)),
+                         float(row["minimum_coverage"]) if row.get("minimum_coverage") is not None else None,
                          int(row["manual_qty"]) if row.get("manual_qty") is not None else None,
                          _text(entry["reference"]), date.fromisoformat(entry["delivery_date"]) if entry["delivery_date"] else None])
     title = "PROVISIONAL — Auto Allocation (not reserved)" if provisional else "COMMITTED — Auto Allocation"
@@ -384,6 +395,34 @@ def _export(rows, entries, *, provisional, reference=""):
         summary_metrics=[("Selected PO Lines", len(rows)), ("Batch Rows", len(data))], total_columns=[])
     return send_file(stream, as_attachment=True, download_name="Auto_Allocation_" + ("Provisional" if provisional else "Committed") + ".xlsx",
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", max_age=0)
+
+
+@bp.post("/api/export-page")
+@login_required
+@edit
+def export_current_page():
+    value = body()
+    # This export deliberately ignores selected IDs and Booking Reference edits.
+    # Its membership comes only from the signed, authorized displayed-page token.
+    context = planning.context(value.get("filters", {}), value.get("manual_quantities"))
+    rows, pagination = services.page_export_rows(current_user, context,
+        value.get("session_token"), value.get("page_token"))
+    from .page_export import worksheet_specs, format_workbook
+    sheets = worksheet_specs(rows)
+    stream = xlsx_multi_sheet_response_bytes(sheets,
+        report_name="PROPOSED / NOT YET BOOKED — Current Page",
+        filters={"Status": "PROPOSED / NOT YET BOOKED — no stock reserved",
+                 "Scope": f"Visible result page {pagination['page']} of {pagination['pages']}; independent of selection",
+                 "Search": context["q"] or "All authorized matching open lines",
+                 "PO Type ID": context["po_type_id"] or "All", "Item Type ID": context["item_type_id"] or "All",
+                 "Area": context["area"] or "All",
+                 "Schedule": " / ".join(str(context.get(k) or "") for k in ("date_mode", "date_from", "date_to")),
+                 "Minimum Coverage (%)": context["minimum_coverage"] or "Not entered",
+                 "Distribution (%)": context["distribution_percent"] or "Default earliest-due",
+                 "Quantity note": "Summary: one row per PO line. Batch detail: line/available totals repeat; do not sum repeated totals or different items."})
+    return send_file(format_workbook(stream), as_attachment=True,
+        download_name=f"Allocation_Plan_Page_{pagination['page']}_PROPOSED.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", max_age=0)
 
 
 @bp.post("/api/export")

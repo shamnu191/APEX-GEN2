@@ -5,7 +5,7 @@
 .aa-filters{display:flex;align-items:flex-end;gap:.75rem;flex-wrap:wrap}.aa-filters .form-field{min-width:140px}.aa-filters .aa-search{flex:1;min-width:220px}
 .aa-workspace .form-field{display:flex;flex-direction:column;gap:.35rem;font-size:.86rem}.aa-workspace input,.aa-workspace select{border:1px solid var(--apex-border,#cbd5e1);background:var(--apex-surface,#fff);color:inherit;border-radius:8px;padding:.6rem .7rem;min-height:40px}
 .aa-more{font-size:.88rem;min-height:40px;padding:.5rem}.aa-more .form-field{margin-top:.5rem}
-.aa-scroll{max-width:100%;overflow-x:auto;overscroll-behavior-x:contain}.aa-table{width:100%;border-collapse:collapse;font-size:.87rem}.aa-table th,.aa-table td{padding:.7rem .75rem;border-bottom:1px solid var(--apex-border,#e2e8f0);vertical-align:top;text-align:left}.aa-table th{white-space:nowrap;font-size:.8rem;background:var(--apex-surface-soft,#f8fafc)}.aa-table .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.aa-table .aa-item{font-size:.97rem;font-weight:600;min-width:180px}.aa-table small{display:block;font-size:.76rem;font-weight:400;color:var(--apex-text-muted,#64748b);margin-top:.2rem}.aa-table input[type=checkbox]{width:19px;height:19px;min-height:19px;cursor:pointer}.aa-table tr.is-selected{background:color-mix(in srgb,var(--apex-primary,#315be8) 7%,transparent)}.aa-overdue{color:var(--apex-warning,#946200);font-weight:600}.aa-invalid{color:var(--apex-danger,#b42318)}.aa-changed{font-weight:600}.aa-row-action{margin-top:.4rem;font-size:.8rem}.aa-table .aa-ref{width:180px}.aa-table .aa-date{width:155px}
+.aa-scroll{max-width:100%;overflow-x:auto;overscroll-behavior-x:contain}.aa-table{width:100%;border-collapse:collapse;font-size:.87rem}.aa-table th,.aa-table td{padding:.7rem .75rem;border-bottom:1px solid var(--apex-border,#e2e8f0);vertical-align:top;text-align:left}.aa-table th{white-space:nowrap;font-size:.8rem;background:var(--apex-surface-soft,#f8fafc)}.aa-table .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.aa-table .aa-item{font-size:.97rem;font-weight:600;min-width:180px}.aa-table small{display:block;font-size:.76rem;font-weight:400;color:var(--apex-text-muted,#64748b);margin-top:.2rem}.aa-table tr.is-selected{background:color-mix(in srgb,var(--apex-primary,#315be8) 7%,transparent)}.aa-overdue{color:var(--apex-warning,#946200);font-weight:600}.aa-invalid{color:var(--apex-danger,#b42318)}.aa-changed{font-weight:600}.aa-row-action{margin-top:.4rem;font-size:.8rem}.aa-table .aa-ref{width:180px}.aa-table .aa-date{width:155px}
 .aa-message{padding:.85rem 1rem;border:1px solid var(--apex-border,#cbd5e1);border-radius:10px;background:var(--apex-surface,#fff);margin:.8rem 0}.aa-message[data-error=true]{border-color:var(--apex-danger,#b42318)}.aa-metrics{display:flex;gap:.7rem;flex-wrap:wrap;margin:.75rem 0}.aa-metric{padding:.65rem .9rem;background:var(--apex-surface-soft,#f8fafc);border:1px solid var(--apex-border,#e2e8f0);border-radius:9px}.aa-metric strong{font-size:1.2rem;margin-right:.4rem}.aa-footer{justify-content:flex-end;margin-top:1.1rem}.aa-pager{display:flex;gap:.25rem;align-items:center;flex-wrap:nowrap;overflow-x:auto;margin:.7rem 0}.aa-pager button{flex:0 0 auto;min-width:33px}.aa-pager button[aria-current=page]{font-weight:700;border:2px solid var(--apex-primary,#315be8)}.aa-workspace [aria-busy=true]{opacity:.7}.aa-hub-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}.aa-hub-grid h2{font-size:1.15rem}
 @media(max-width:600px){.aa-workspace .panel{padding:.7rem}.aa-actions .form-field{flex:1;min-width:140px}.aa-footer{justify-content:flex-start}.aa-pager .btn{padding:.45rem .5rem}.aa-hub-grid{grid-template-columns:1fr}}
 
@@ -56,7 +56,7 @@
 .aa-message[hidden]{display:block!important;visibility:hidden}
 #aaResults,#aaSummarySection{position:relative}
 #aaResults[aria-busy=true]::after,#aaSummarySection[aria-busy=true]::after{content:'Updating…';position:absolute;right:10px;top:8px;z-index:5;padding:5px 10px;border-radius:8px;background:var(--apex-surface,#fff);border:1px solid var(--apex-border,#dbe5e8);font-size:12px;pointer-events:none}
-#aaResults[aria-busy=true] [data-select]{pointer-events:none}
+#aaResults[aria-busy=true] tr[data-line-id]{pointer-events:none}
 @media(max-width:540px){.aa-distribution-toolbar>.btn{max-width:100%;white-space:normal}.aa-distribution-toolbar p{font-size:12px}}
 
 /* 0166 — one global distribution input beside minimum coverage. No per-line editors. */
@@ -85,3 +85,36 @@
 @media(prefers-reduced-motion:reduce){.aa-workspace .aa-plan-changed{animation:none;border-left:2px solid var(--apex-primary,#315be8)}}
 /* A fixed message slot prevents wrapping errors/success text from moving headers. */
 .aa-workspace .aa-message{height:62px;min-height:62px;max-height:62px;overflow:auto;box-sizing:border-box}
+
+/* 0179: page actions and native selection checkboxes; no global shell overrides. */
+.aa-table-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.aa-table-actions .btn{font-size:12px;min-height:34px;white-space:normal}
+.aa-strategy-error{flex-basis:100%;margin:0;font-size:12px}
+.aa-workspace .aa-table .aa-select-column{width:66px;min-width:66px;text-align:center;padding:8px}
+.aa-workspace .aa-select-heading{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;cursor:pointer}
+.aa-workspace :is(#aaSelectPage,[data-select-line]){width:16px;height:16px;margin:0;vertical-align:middle;cursor:pointer;accent-color:var(--apex-primary,#008f80)}
+.aa-workspace :is(#aaSelectPage,[data-select-line]):focus-visible{outline:2px solid var(--apex-primary,#008f80);outline-offset:3px}
+.aa-workspace :is(#aaSelectPage,[data-select-line]):disabled{cursor:default}
+#aaLines tr.is-selected>td:first-child{box-shadow:inset 3px 0 0 var(--apex-primary,#008f80)}
+#aaLines .aa-selection-state{font-size:11px;color:var(--apex-text-muted,#526b7c)}
+#aaLines tr.is-selected .aa-selection-state{color:var(--apex-primary,#008f80);font-weight:600}
+.aa-result-batches{display:block;margin-top:5px}.aa-result-batches .aa-single-batch{font-size:11px;min-width:150px}
+.aa-workspace .aa-results-heading{gap:12px;flex-wrap:wrap}
+@media(max-width:700px){.aa-table-actions{justify-content:flex-start}.aa-table-actions .btn{max-width:100%}}
+
+/* 0178: local, non-reflowing inline Distribution/Minimum warning. */
+.aa-workspace .aa-global-distribution{position:relative}
+.aa-workspace .aa-global-distribution [data-distribution-error]:not([hidden]){
+  position:absolute;z-index:8;top:calc(100% + 3px);left:0;
+  box-sizing:border-box;width:min(320px,calc(100vw - 38px));max-width:none;
+  padding:6px 9px;border-radius:7px;border:1px solid color-mix(in srgb,var(--apex-danger,#b42318) 25%,transparent);
+  background:var(--apex-surface,#fff);color:var(--apex-danger,#b42318);
+  font-size:11px;line-height:1.35;box-shadow:0 4px 12px rgb(0 0 0 / 8%);pointer-events:none;
+}
+.aa-workspace .aa-global-distribution [data-distribution-error][hidden]{display:none!important}
+/* Reserve a small fixed warning lane on wrapped toolbars. This prevents the
+   anchored inline warning from covering Apply/Clear on tablet and phone
+   widths; the spacing is stable before and after validation. */
+@media (max-width:1100px){
+  .aa-workspace .aa-filters .aa-actions{margin-top:48px}
+}

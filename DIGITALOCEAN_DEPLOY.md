@@ -1,9 +1,9 @@
-# APEX GEN2 0176 — DigitalOcean deployment (current full source)
+# APEX GEN2 0179 — DigitalOcean deployment (complete application)
 
 This is one complete application: the root `run:app` hosts Sierra Healthcare
 and Sierra Life. Healthcare uses `DATABASE_URL`; Life uses
 `SIERRA_LIFE_DATABASE_URL`. These must identify two separate PostgreSQL databases.
-All 0176 screens and business workflows remain in the two workspace packages, including the ERP-sized Modern Modules ribbon.
+All 0179 screens and workflows are retained in both workspace packages, including the ERP-sized Modules ribbon and Sierra Healthcare Auto Allocation enhancements.
 
 ## Read this before the first release
 
@@ -22,9 +22,10 @@ The cloud profile preserves all 122 historical cloud revision scripts exactly
 as retrieved from GitHub commit `a666f645db97682e88eff1b5b59fdc597a012d76`, then
 adds eleven forward revisions after 0131. The 132-revision local Healthcare
 history and nine-revision Life history are also retained intact.
-Version 0176 adds no ribbon-specific migration; the included `20261111_0159_auto_allocation`
-Healthcare migration was introduced after the 0158 package. If production is
-already on revision 0159, the guarded job should have nothing new to apply.
+Version 0179 adds no new migration. The latest included Healthcare revision,
+`20261111_0159_auto_allocation`, predates 0179. If production is already at
+that head and Life is at `life_0009_central_scope`, the existing guarded job
+should have no database changes to apply.
 Migration checks verify file hashes, dependency graphs, revision/ownership,
 schema contracts and review fingerprints. Do not stamp, reset, downgrade, or
 delete migration records to bypass a stop.
@@ -204,8 +205,8 @@ cutover; never manufacture a marker or reimport live Factory history.
 Before reopening normal writes, check existing Admin/non-Admin login, the
 workspace switcher, assigned permissions, both queues, an authorized factory
 dispatch/Healthcare receipt, correct stock ownership, exports/PDFs, notifications
-and requester-only Delivery Request decisions. The Aurora UI and retained 0155 approval
-logic are preserved; 0176 adjusts only the Modules ribbon scale. Back up both databases going forward.
+and requester-only Delivery Request decisions. The Aurora global design and retained approval logic are preserved;
+0179 changes only Healthcare Auto Allocation as documented in `DIGITALOCEAN_UPDATE_0179.md`. Back up both databases going forward.
 
 ## Optional persistent product images
 

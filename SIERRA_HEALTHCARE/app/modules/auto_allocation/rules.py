@@ -11,7 +11,8 @@ import re
 MAX_SELECTION = 1000
 INT64_MAX = 2**63 - 1
 PAGE_SIZE = 50
-DEFAULT_MIN_COVERAGE = "25"
+DEFAULT_MIN_COVERAGE = None
+LEGACY_MIN_COVERAGE = "25"
 REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ /-]{0,31}$")
 
 
@@ -46,8 +47,10 @@ def optional_date(value, label="Delivery Date") -> str | None:
         raise AllocationError(f"{label} must be a valid date (YYYY-MM-DD).") from None
 
 
-def minimum_coverage(value=DEFAULT_MIN_COVERAGE) -> Decimal:
-    """Validated percent, using exact decimal arithmetic and at most two decimals."""
+def minimum_coverage(value=DEFAULT_MIN_COVERAGE) -> Decimal | None:
+    """An explicit minimum, or None. Blank never implies a hidden 25%."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
     raw = str(value).strip()
     if isinstance(value, bool) or not re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,2})?", raw):
         raise AllocationError("Minimum PO Coverage (%) must be a number greater than 0 and up to 100, with at most two decimal places.")
@@ -57,8 +60,11 @@ def minimum_coverage(value=DEFAULT_MIN_COVERAGE) -> Decimal:
     return number
 
 
-def coverage_text(value=DEFAULT_MIN_COVERAGE) -> str:
-    raw = format(minimum_coverage(value), "f")
+def coverage_text(value=DEFAULT_MIN_COVERAGE) -> str | None:
+    number = minimum_coverage(value)
+    if number is None:
+        return None
+    raw = format(number, "f")
     return raw.rstrip("0").rstrip(".") if "." in raw else raw
 
 
@@ -77,6 +83,7 @@ def filters(values) -> dict:
     # One allocation-session option, not one per selected PO line. Existing
     # draft.filter_context JSON persists it without another migration.
     result["distribution_percent"] = distribution_percent(values.get("distribution_percent"))
+    validate_percentage_pair(result["minimum_coverage"], result["distribution_percent"])
     result["date_mode"] = mode
     result["date_from"] = optional_date(values.get("date_from"), "Schedule Date") if mode != "all" else None
     result["date_to"] = optional_date(values.get("date_to"), "Schedule To Date") if mode == "between" else None
@@ -105,7 +112,7 @@ def due_key(line):
 def sufficient(qty: int, remaining: int, threshold=DEFAULT_MIN_COVERAGE) -> bool:
     # Compare before display rounding; the threshold cannot bypass stock rules.
     percent = minimum_coverage(threshold)
-    return remaining > 0 and qty > 0 and Decimal(qty) * 100 >= Decimal(remaining) * percent
+    return remaining > 0 and qty > 0 and (percent is None or Decimal(qty) * 100 >= Decimal(remaining) * percent)
 
 
 def _priority_proposal(lines: list[dict], sources: list[dict], threshold=DEFAULT_MIN_COVERAGE) -> list[dict]:
@@ -176,6 +183,23 @@ def distribution_percent(value=None) -> str | None:
         raise AllocationError("Distribution % must be blank or greater than 0 and up to 100, with at most two decimal places.") from None
 
 
+PERCENTAGE_ORDER_WARNING = "Distribution (%) must be equal to or greater than Minimum PO Coverage (%)."
+
+
+def validate_percentage_pair(minimum=None, distribution=None):
+    """Central Healthcare-only rule for all plan, draft and booking paths.
+
+    Both values are optional independently. Decimal comparison avoids floating
+    point rounding and equality is permitted. No hidden default is introduced.
+    """
+    minimum_value = minimum_coverage(minimum)
+    distribution_value = distribution_percent(distribution)
+    if (minimum_value is not None and distribution_value is not None
+            and Decimal(distribution_value) < minimum_value):
+        raise AllocationError(PERCENTAGE_ORDER_WARNING)
+    return minimum_value, distribution_value
+
+
 def distribution_values(entries, ids) -> dict:
     """Only selected canonical line IDs participate; bind normalized inputs to review."""
     allowed = {str(value) for value in ids}
@@ -217,6 +241,8 @@ def proposal(lines: list[dict], sources: list[dict], threshold=DEFAULT_MIN_COVER
     if global_distribution is not None and distributions is not None:
         raise AllocationError("One global Distribution % must be used for the selection.")
     global_value = distribution_percent(global_distribution)
+    if global_value is not None:
+        validate_percentage_pair(percent, global_value)
     controls = ({key: global_value for key in allowed} if global_value is not None
                 else {key: distribution_percent((distributions or {}).get(key)) for key in allowed})
     if not any(value is not None for value in controls.values()):

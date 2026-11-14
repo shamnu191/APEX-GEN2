@@ -1,4 +1,4 @@
-/* 0169 Healthcare funded-only global Auto Allocation. No client stock authority or offline writes. */
+/* 0179 Healthcare funded-only global Auto Allocation. No client stock authority or offline writes. */
 (() => {
   'use strict';
   const root = document.getElementById('aaWorkspace');
@@ -10,13 +10,13 @@
   const $ = id => document.getElementById(id);
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
   const num = value => {if(value===null||value===undefined||value==='')return 'Unavailable';try{return BigInt(value).toLocaleString();}catch(_){return 'Invalid quantity';}};
-  const defaultFilters = () => ({q:'',po_type_id:'',item_type_id:'',date_mode:'all',date_from:null,date_to:null,minimum_coverage:'25',distribution_percent:'',area:''});
+  const defaultFilters = () => ({q:'',po_type_id:'',item_type_id:'',date_mode:'all',date_from:null,date_to:null,minimum_coverage:'',distribution_percent:'',area:''});
   const storage = window.ApexWorkspaceStorage?.session;
   const storageKey = `auto-allocation:0159:${config.actor}`;
   let state = {ids:[],entries:{},manual_quantities:{},pendingFilters:null,filters:defaultFilters(),session_token:config.session_token,version:null,draft_id:null,page:1,initialHandled:false};
   let plan = null, reviewToken = null, transactionBusy = false, committed = false, eligibleTotal = null;
   let selectionRevision=0, searchBusy=false, appliedDraftFilters=null;
-  let lastResultRows=[], lastPools=[], activeRequestKey=null, planTicket=0, planController=null;
+  let lastResultRows=[], lastPools=[], tablePageToken=null, activeRequestKey=null, planTicket=0, planController=null;
   const pendingQtyEdits=new Map();
   let diagnosticController, diagnosticTicket=0, draftController, draftTicket=0;
   const dialog=$('aaDialog');
@@ -67,7 +67,7 @@
   function closeBatches(){if(!batchDialog?.open)return;batchDialog.close();if(batchOrigin?.isConnected)batchOrigin.focus();batchOrigin=null;}
   function openBatches(id,origin){
     if(transactionBusy||!batchDialog||dialog?.open)return;
-    const row=plan?.rows.find(r=>String(r.id)===String(id));if(!row)return;
+    const row=lastResultRows.find(r=>String(r.id)===String(id)) || plan?.rows.find(r=>String(r.id)===String(id));if(!row)return;
     try{
       const batches=selectedBatches(row);batchOrigin=origin;
       $('aaBatchContext').textContent=`PO ${row.po_number} · Line ${row.line_number}`;
@@ -104,10 +104,10 @@
         const legacyWarning=(!restoredFilters.distribution_percent&&oldPercentages.size>1);
         if(!restoredFilters.distribution_percent&&oldPercentages.size===1)restoredFilters.distribution_percent=[...oldPercentages][0];
         const entries=Object.fromEntries(Object.entries(oldEntries).map(([id,e])=>[id,{reference:e?.reference||'',delivery_date:e?.delivery_date||null}]));
-        state={...state,...saved,filters:restoredFilters,pendingFilters:saved.pendingFilters?{...saved.pendingFilters,distribution_percent:restoredFilters.distribution_percent}:null,entries,legacyDistributionWarning:legacyWarning};
+        state={...state,...saved,filters:restoredFilters,pendingFilters:saved.pendingFilters?{...defaultFilters(),...saved.pendingFilters}:null,entries,legacyDistributionWarning:legacyWarning};
         delete state.distributions;
         state.manual_quantities=state.manual_quantities || restoredFilters.manual_quantities || {};
-        state.manual_quantities=Object.fromEntries(Object.entries(state.manual_quantities).filter(([id,qty])=>state.ids.includes(id)&&/^[0-9]{1,19}$/.test(String(qty))));
+        state.manual_quantities=Object.fromEntries(Object.entries(state.manual_quantities).filter(([id,qty])=>/^[1-9][0-9]{0,18}$/.test(id)&&/^[0-9]{1,19}$/.test(String(qty))));
       }
     } catch (_) { storage?.removeItem(storageKey); }
   }
@@ -153,19 +153,38 @@
     form.elements.date_from.required=mode!=='all';form.elements.date_to.required=mode==='between';
     form.elements.date_from.disabled=mode==='all';form.elements.date_to.disabled=mode!=='between';
   }
+  const percentageOrderWarning='Distribution (%) must be equal to or greater than Minimum PO Coverage (%).';
+  function typedPercent(value){
+    const raw=String(value??'').trim();
+    if(raw==='')return null;
+    if(!/^[0-9]{1,3}(?:\.[0-9]{1,2})?$/.test(raw))return NaN;
+    const n=Number(raw);return Number.isFinite(n)&&n>0&&n<=100?n:NaN;
+  }
+  function invalidPercentagePair(){
+    const minimum=typedPercent($('aaMinimumCoverage')?.value),distribution=typedPercent($('aaGlobalDistribution')?.value);
+    return minimum!==null&&distribution!==null&&!Number.isNaN(minimum)&&!Number.isNaN(distribution)&&distribution<minimum;
+  }
+  function percentageEditsPending(){
+    const minimum=typedPercent($('aaMinimumCoverage')?.value),distribution=typedPercent($('aaGlobalDistribution')?.value);
+    const appliedMin=typedPercent(state.filters.minimum_coverage),appliedDist=typedPercent(state.filters.distribution_percent);
+    return minimum!==appliedMin||distribution!==appliedDist;
+  }
   function validDistribution(input, report=false){
-    const raw=String(input.value).trim(),value=Number(raw);
-    const valid=raw===''||(/^[0-9]{1,3}(?:\.[0-9]{1,2})?$/.test(raw)&&Number.isFinite(value)&&value>0&&value<=100);
-    input.setCustomValidity(valid?'':'Use blank or a percentage greater than 0 and up to 100 (at most two decimals).');
-    input.setAttribute('aria-invalid',String(!valid));
-    const hint=input.parentElement.querySelector('[data-distribution-error]');if(hint){hint.textContent=input.validationMessage;hint.hidden=valid;}
-    if(report&&!valid)input.reportValidity();return valid;
+    if(!input)return true;
+    const distribution=typedPercent(input.value);
+    const validFormat=distribution===null||!Number.isNaN(distribution);
+    const mismatch=validFormat&&invalidPercentagePair();
+    const message=!validFormat?'Use blank or a percentage greater than 0 and up to 100 (at most two decimals).':mismatch?percentageOrderWarning:'';
+    // Do not invoke the browser's native validity bubble; the Aurora inline
+    // warning and the explicit submit guard are the user-facing validation.
+    input.setCustomValidity('');input.setAttribute('aria-invalid',String(Boolean(message)));
+    const hint=input.parentElement.querySelector('[data-distribution-error]');
+    if(hint){hint.textContent=message;hint.hidden=!message;}
+    // Inline validation only: no native reportValidity tooltip or browser alert.
+    return !message;
   }
   function distributionInputsValid(){
-    const input=$('aaGlobalDistribution');
-    if(input?.value !== undefined && !validDistribution(input,true))return false;
-    // Back-end validates state.filters too, including drafts opened directly.
-    return true;
+    return validDistribution($('aaGlobalDistribution'));
   }
   function invalidateAllocation(){
     selectionRevision++;proposalController?.abort();++proposalTicket;reviewToken=null;
@@ -186,19 +205,59 @@
     lastResultRows=rows;
     $('aaLines').innerHTML=rows.length?rows.map(row=>{
       const old=before?.get(String(row.id)),change=before?(old===undefined?'Newly funded':BigInt(row.qty)>BigInt(old)?'Increased':BigInt(row.qty)<BigInt(old)?'Reduced':''):'';
-      return `<tr data-line-id="${esc(row.id)}" class="${state.ids.includes(row.id)?'is-selected':''} ${change?'aa-plan-changed':''}">
-        <td><input type="checkbox" data-select="${esc(row.id)}" aria-label="Select PO ${esc(row.po_number)} line ${esc(row.line_number)}" ${state.ids.includes(row.id)?'checked':''}></td>
-        <td>${esc(row.po_number)}<small>${esc(row.hospital)}${row.area?' · '+esc(row.area):''}</small></td><td>${esc(row.line_number)}</td>
-        <td class="aa-item">${esc(row.item_name)}<small>${esc(row.item_code)} · ${esc(row.nupco)}</small></td>
+      const selected=state.ids.includes(String(row.id));
+      return `<tr data-line-id="${esc(row.id)}" class="${selected?'is-selected':''} ${change?'aa-plan-changed':''}">
+        <td class="aa-select-column"><input type="checkbox" data-select-line="${esc(row.id)}" aria-label="Select PO ${esc(row.po_number)} line ${esc(row.line_number)} for Review and Book" ${selected?'checked':''}></td>
+        <td><strong>${esc(row.po_number)}</strong><small>Line ${esc(row.line_number)}</small><small>${esc(row.hospital)}${row.area?' · '+esc(row.area):''}</small><small class="aa-selection-state">${selected?'Selected for review':'Not selected'}</small></td>
+        <td class="aa-item">${esc(row.item_name)}<small>${esc(row.item_code)} · ${esc(row.nupco)}</small><span class="aa-result-batches">${batchDetails(row)}</span></td>
         <td class="${row.overdue?'aa-overdue':''}">${esc(row.schedule_date||'No Schedule Date')}${row.overdue?'<small>Overdue</small>':''}</td>
         <td class="num">${num(row.remaining)}</td><td class="num">${num(row.available)}<small>Shared stock pool</small></td>
         <td class="num" data-result-qty>${qtyInput(row)}</td><td class="num" data-result-coverage>${coverage(row)}${change?`<small class="aa-change-label">${esc(change)}</small>`:''}</td></tr>`;
-    }).join(''):'<tr><td colspan="9">No funded PO lines meet the applied coverage and stock rules.</td></tr>';
+    }).join(''):'<tr><td colspan="8">No funded PO lines meet the applied coverage and stock rules.</td></tr>';
+    syncSelections();
+  }
+  function currentEligibleRows(){
+    return lastResultRows.filter(row=>row.eligible&&BigInt(row.qty)>0n);
+  }
+  function syncSelections(){
+    const locked=transactionBusy||searchBusy||committed||readOnly||pendingQtyEdits.size>0;
+    root.querySelectorAll('#aaLines tr[data-line-id]').forEach(row=>{
+      const selected=state.ids.includes(row.dataset.lineId);
+      row.classList.toggle('is-selected',selected);
+      const checkbox=row.querySelector('[data-select-line]');
+      if(checkbox){checkbox.checked=selected;checkbox.disabled=locked;}
+      const label=row.querySelector('.aa-selection-state');if(label)label.textContent=selected?'Selected for review':'Not selected';
+    });
+    const checkbox=$('aaSelectPage');if(checkbox){
+      const rows=currentEligibleRows(), count=rows.filter(row=>state.ids.includes(String(row.id))).length;
+      checkbox.checked=rows.length>0&&count===rows.length;
+      checkbox.indeterminate=count>0&&count<rows.length;
+      checkbox.disabled=locked||!rows.length;
+      checkbox.setAttribute('aria-checked',checkbox.indeterminate?'mixed':String(checkbox.checked));
+      checkbox.setAttribute('aria-label',checkbox.checked?'Deselect funded eligible lines on this page':'Select all funded eligible lines on this page');
+    }
+  }
+  function chooseLines(ids, select){
+    if(transactionBusy||searchBusy||committed||readOnly||pendingQtyEdits.size)return;
+    // Local selection only: use already-funded page rows, not another stock query.
+    const pageRows=new Map(lastResultRows.filter(row=>row.eligible&&BigInt(row.qty)>0n).map(row=>[String(row.id),row]));
+    const next=new Set(state.ids);
+    for(const id of ids){if(select&&pageRows.has(id))next.add(id);else if(!select)next.delete(id);}
+    if(next.size>config.max_selection){notify(`Select at most ${config.max_selection} lines per allocation.`,true);syncSelections();return;}
+    const known=new Map([...(plan?.rows||[]),...lastResultRows].map(row=>[String(row.id),row]));
+    invalidateAllocation();state.ids=[...next];
+    for(const id of state.ids)state.entries[id]||={reference:'',delivery_date:null};
+    for(const id of Object.keys(state.entries))if(!next.has(id))delete state.entries[id];
+    const rows=state.ids.map(id=>known.get(id)).filter(Boolean);
+    plan={rows,summary:{selected:rows.length,full:rows.filter(r=>r.eligible&&r.qty===r.remaining).length,
+      partial:rows.filter(r=>r.eligible&&r.qty!==r.remaining).length,invalid:rows.filter(r=>!r.eligible).length}};
+    state.initialHandled=true;persist();syncSelections();renderPlan();
+    if($('aaDistributionNote'))$('aaDistributionNote').textContent='Selection updated locally. Stock budgets are unchanged; Continue revalidates the selected lines before review.';
   }
   function renderPools(pools=[],count=pools.length){
     lastPools=pools;
     const node=$('aaStockPools');if(!node)return;
-    node.innerHTML=pools.length?`<details class="aa-pool-summary"><summary>Shared stock budgets · ${count} item${count===1?'':'s'}${count>pools.length?' (first '+pools.length+' shown)':''}</summary><div class="aa-scroll"><table class="table aa-table"><thead><tr><th>Item</th><th class="num">Eligible Stock Pool</th><th class="num">Proposed Allocation</th><th class="num">Unallocated Balance</th></tr></thead><tbody>${pools.map(pool=>`<tr><td>${esc(pool.item_name||pool.item_id)}<small>${esc(pool.item_code||'')}</small></td><td class="num">${num(pool.eligible_stock)}</td><td class="num">${num(pool.proposed_qty)}</td><td class="num">${num(pool.unallocated_qty)}</td></tr>`).join('')}</tbody></table></div><p class="aa-notice">Provisional planning across all competing lines, not just this page or selection. Inventory Available is unchanged. Different items are never summed together.</p></details>`:'';
+    node.innerHTML=pools.length?`<details class="aa-pool-summary" open><summary>Live stock balances · ${count} pool${count===1?'':'s'}${count>pools.length?' (first '+pools.length+' shown)':''}</summary><div class="aa-scroll"><table class="table aa-table"><thead><tr><th>Item</th><th class="num">Eligible Stock Pool</th><th class="num">Proposed Allocation</th><th class="num">Remaining Unallocated Stock</th></tr></thead><tbody>${pools.map(pool=>`<tr><td>${esc(pool.item_name||pool.item_id)}<small>${esc(pool.item_code||'')}${pool.warehouse?' · '+esc(pool.warehouse):''}</small></td><td class="num">${num(pool.eligible_stock)}</td><td class="num">${num(pool.proposed_qty)}</td><td class="num">${num(pool.unallocated_qty)}</td></tr>`).join('')}</tbody></table></div><p class="aa-notice">Provisional planning across all competing lines, not just this page or selection. Inventory Available is unchanged. Different items are never summed together.</p></details>`:'';
   }
   async function refreshWorkspace(context=state.filters,{page=state.page,initialize=false,strict=false,highlight=false}={}){
     if(transactionBusy||committed||readOnly)return;
@@ -207,7 +266,7 @@
     planController?.abort();planController=new AbortController();const ticket=++planTicket;
     proposalController?.abort();++proposalTicket;
     const before=highlight?new Map([...lastResultRows,...(plan?.rows||[])].map(row=>[String(row.id),row.qty])):null;
-    searchBusy=true;activeRequestKey=key;reviewToken=null;closeBatches();
+    searchBusy=true;activeRequestKey=key;reviewToken=null;tablePageToken=null;closeBatches();
     diagnosticController?.abort();++diagnosticTicket;if($('aaDiagnostics'))$('aaDiagnostics').hidden=true;
     $('aaResults')?.setAttribute('aria-busy','true');$('aaSummarySection')?.setAttribute('aria-busy','true');updateButtons();
     if($('aaPlanStatus'))$('aaPlanStatus').textContent='Recalculating the shared stock plan…';
@@ -217,14 +276,15 @@
       if(result.rows.some(row=>!row.eligible||!row.qty||BigInt(row.qty)<=0n))throw new Error('The server returned an unfunded result. Recheck the plan.');
       state.filters=result.filters;state.page=result.pagination.page;state.initialHandled=true;
       state.ids=result.selected_ids;state.entries=result.entries;state.manual_quantities=result.manual_quantities||{};
-      eligibleTotal=result.pagination.total;plan=result.proposal;reviewToken=plan.review_token;
+      eligibleTotal=result.pagination.total;plan=result.proposal;reviewToken=plan.review_token;tablePageToken=result.page_token;
       for(const [id,value] of pendingQtyEdits)if(String(state.manual_quantities[id])===String(value).replaceAll(',',''))pendingQtyEdits.delete(id);
       renderLines(result.rows,before);showPager(result.pagination,p=>loadLines(p));renderPlan();renderPools(result.pools,result.pool_count);persist();
       const invalid=plan.summary.invalid;
-      if($('aaPlanStatus'))$('aaPlanStatus').textContent=highlight?'Allocation updated. Extra stock comes from unused balance, then latest-due unprotected lines. Newly unfunded selections remain below for review.':`${result.pagination.total} funded eligible lines · One shared stock budget across all pages.`;
-      if($('aaDistributionNote'))$('aaDistributionNote').textContent='Applied plan uses one stock budget across the candidate scope and retained selections. Pending filter edits are not applied until Apply Filters.';
+      if($('aaPlanStatus'))$('aaPlanStatus').textContent=highlight?'Allocation updated. Extra stock comes from unused balance, then latest-due unprotected lines. Newly unfunded selections remain below for review.':`${result.pagination.total} funded eligible lines · ${result.plan_summary?.funded_items??'—'} funded items · One shared plan across all result pages.`;
+      if($('aaDistributionNote'))$('aaDistributionNote').textContent='Applied plan uses one stock budget across the candidate scope and retained selections. Pending filter edits are not applied until Auto Allocate.';
       if(invalid)notify('Selected lines that are no longer funded, below minimum or invalid remain in review. Correct or remove them before booking.',true);
       else notify('Shared allocation plan updated. No stock has been reserved.');
+      return true;
     }catch(error){
       if(error.name!=='AbortError'&&ticket===planTicket){
         reviewToken=null;notify(error.message,true);
@@ -236,6 +296,7 @@
           }
         }
       }
+      return false;
     }finally{if(ticket===planTicket){searchBusy=false;activeRequestKey=null;$('aaResults')?.setAttribute('aria-busy','false');$('aaSummarySection')?.setAttribute('aria-busy','false');updateButtons();}}
   }
   async function loadLines(page=1,initial=false){return refreshWorkspace(state.filters,{page,initialize:initial&&!state.initialHandled});}
@@ -257,22 +318,23 @@
     // immediately following Enter. Retry/Reset are explicit actions.
     if(/^(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)$/.test(raw)&&state.manual_quantities[id]===String(BigInt(raw.replaceAll(',',''))))return;
     const value=validateQty(input,true);if(value===null)return;
-    if(!state.ids.includes(id)){
-      if(state.ids.length>=config.max_selection){notify('Selection limit reached. Remove a selected line first.',true);return;}
-      state.ids.push(id);state.entries[id]||={reference:'',delivery_date:null};
-    }
+    if(!(id in state.manual_quantities)&&Object.keys(state.manual_quantities).length>=config.max_selection){notify('Manual quantity limit reached. Reset an existing override first.',true);return;}
     state.manual_quantities[id]=value;pendingQtyEdits.set(id,value);state.initialHandled=true;persist();
     refreshWorkspace(state.filters,{strict:true,highlight:true});
   }
   function updateButtons() {
-    const valid=Boolean(plan && plan.summary.invalid===0 && state.ids.length && reviewToken && !transactionBusy && !searchBusy && pendingQtyEdits.size===0);
-    if($('aaContinue')) $('aaContinue').disabled=!valid || searchBusy;
+    const pendingInvalid=invalidPercentagePair()||percentageEditsPending();
+    const valid=Boolean(plan && plan.summary.invalid===0 && state.ids.length && reviewToken && !transactionBusy && !searchBusy && pendingQtyEdits.size===0 && !pendingInvalid);
+    if($('aaContinue')) $('aaContinue').disabled=!(plan&&plan.summary.invalid===0&&state.ids.length&&!transactionBusy&&!searchBusy&&!pendingQtyEdits.size&&!pendingInvalid);
+    // Header and row checkbox state is synchronized together below.
+    if($('aaExportPage'))$('aaExportPage').disabled=!lastResultRows.length||!tablePageToken||transactionBusy||searchBusy||pendingQtyEdits.size>0;
+    syncSelections();
     if($('aaConfirm')) $('aaConfirm').disabled=!valid || committed;
     if($('aaExport')) $('aaExport').disabled=committed?transactionBusy:!valid;
-    if($('aaSave')) $('aaSave').disabled=!state.ids.length || transactionBusy || searchBusy || committed || pendingQtyEdits.size>0;
-    if($('aaRecheck')) $('aaRecheck').disabled=transactionBusy||committed;
+    if($('aaSave')) $('aaSave').disabled=!state.ids.length || transactionBusy || searchBusy || committed || pendingQtyEdits.size>0 || pendingInvalid;
+    if($('aaRecheck')) $('aaRecheck').disabled=transactionBusy||committed||invalidPercentagePair();
     if($('aaApplyReference')) $('aaApplyReference').disabled=transactionBusy||committed;
-    if($('aaRecalculate'))$('aaRecalculate').disabled=transactionBusy||committed||readOnly;
+    if($('aaRecalculate'))$('aaRecalculate').disabled=transactionBusy||committed||readOnly||invalidPercentagePair();
     if($('aaResetAuto'))$('aaResetAuto').disabled=transactionBusy||committed||readOnly;
     root.querySelectorAll('[data-guarantee]').forEach(button=>{
       const row=plan?.rows.find(row=>String(row.id)===button.dataset.guarantee);
@@ -285,7 +347,7 @@
     $('aaMetrics').innerHTML=values.map(([label,value])=>`<div class="aa-metric"><strong>${value===null?'—':num(value)}</strong>${esc(label)}</div>`).join('');
   }
   function renderPlan() {
-    for(const id of ['aaAppliedCoverage','aaSelectionCoverage'])if($(id))$(id).textContent=state.filters.minimum_coverage||'25';
+    for(const id of ['aaAppliedCoverage','aaSelectionCoverage'])if($(id))$(id).textContent=state.filters.minimum_coverage?`${state.filters.minimum_coverage}%`:'Not entered';
     if($('aaAppliedDistribution'))$('aaAppliedDistribution').textContent=state.filters.distribution_percent?`${state.filters.distribution_percent}%`:'Default Allocation';
     closeBatches();
     if(!plan) { $('aaReview').innerHTML='<p>Select an eligible PO line to calculate its allocation.</p>';metrics({selected:state.ids.length,full:0,partial:0,invalid:0});updateButtons();return; }
@@ -301,10 +363,12 @@
       }).join('');
       $('aaReview').innerHTML=header+(rows || '<tr><td colspan="9">No PO lines selected. Return to selection to choose eligible lines.</td></tr>')+'</tbody></table>';
     }
-    syncResultProposals();updateButtons();
+    syncResultProposals();syncSelections();updateButtons();
   }
   async function recalculate(){
     if(transactionBusy||committed||readOnly)return;
+    if(!distributionInputsValid()||percentageEditsPending())return;
+    if(!strategyValid(state.filters))return;
     if(config.mode==='create')return refreshWorkspace(state.filters,{highlight:true});
     proposalController?.abort();proposalController=new AbortController();const ticket=++proposalTicket;
     reviewToken=null;updateButtons();$('aaSummarySection').setAttribute('aria-busy','true');
@@ -317,12 +381,21 @@
     finally{if(ticket===proposalTicket){$('aaSummarySection').setAttribute('aria-busy','false');updateButtons();}}
   }
   function removeLine(id) {
-    if(readOnly || committed || transactionBusy) return;
-    invalidateAllocation();state.ids=state.ids.filter(value=>value!==id);delete state.entries[id];delete state.manual_quantities[id];pendingQtyEdits.delete(id);state.initialHandled=true;persist();
-    const checkbox=root.querySelector(`[data-select="${CSS.escape(id)}"]`);if(checkbox) {checkbox.checked=false;checkbox.closest('tr')?.classList.remove('is-selected');}
-    recalculate();
+    chooseLines([String(id)],false);
+  }
+  async function downloadPage(){
+    if(transactionBusy||searchBusy||pendingQtyEdits.size||!tablePageToken||!lastResultRows.length)return;
+    transactionBusy=true;updateButtons();
+    try{
+      const blob=await api('/api/export-page',{method:'POST',data:{...payload(),page:state.page,page_token:tablePageToken},blob:true});
+      const url=URL.createObjectURL(blob),link=document.createElement('a');
+      link.href=url;link.download=`Allocation_Plan_Page_${state.page}_PROPOSED.xlsx`;
+      document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      notify('Current-page proposed allocations exported. Selection and stock were not changed.');
+    }catch(error){notify(error.message,true);}finally{transactionBusy=false;updateButtons();}
   }
   async function write(path, callback) {
+    if(!distributionInputsValid()||percentageEditsPending())return;
     if(transactionBusy) return;
     transactionBusy=true;root.setAttribute('aria-busy','true');
     const inputs=[...root.querySelectorAll('input,select,button')];const previous=inputs.map(n=>n.disabled);inputs.forEach(n=>n.disabled=true);
@@ -360,8 +433,17 @@
   async function openDraft() {
     const result=await api(`/api/drafts/${config.draft_id}`);const d=result.draft;
     state={...state,ids:d.ids,entries:d.entries,manual_quantities:d.manual_quantities||d.filters?.manual_quantities||{},filters:{...defaultFilters(),...(d.filters||{})},pendingFilters:null,session_token:d.session_token,version:d.version,draft_id:d.id,initialHandled:true};
-    filtersToForm();
+    filtersToForm();validDistribution($('aaGlobalDistribution'));
     if(d.legacy_distribution_warning){notify(d.legacy_distribution_warning,true);state.legacyDistributionWarning=true;}
+    if(d.requires_percentage_correction && (!readOnly || config.can_edit)){
+      reviewToken=null;
+      const fix=document.createElement('a');fix.className='btn btn-secondary';
+      // A read-only View Draft goes through authorized Continue Draft first,
+      // so correction never loses the existing draft's selection context.
+      fix.href=readOnly?`${config.api}/drafts/${config.draft_id}/continue`:config.create_url;
+      fix.textContent='Correct Percentages';
+      root.querySelector('.aa-topline')?.append(fix);
+    }
     $('aaDraftRef').textContent=d.draft_ref;
     committed=d.status==='BOOKED';
     if(committed) {
@@ -412,16 +494,13 @@
   }
   root.addEventListener('change',event=>{
     const target=event.target;
-    if(target.matches('[data-auto-qty]')){commitQty(target);return;}
-    if(target.matches('[data-select]')) {
-      if(transactionBusy||searchBusy){target.checked=state.ids.includes(target.dataset.select);return;}
-      invalidateAllocation();const id=target.dataset.select;
-      if(target.checked) {
-        if(state.ids.length>=config.max_selection){target.checked=false;notify(`Select at most ${config.max_selection} lines per allocation.`,true);return;}
-        if(!state.ids.includes(id)) state.ids.push(id);state.entries[id] ||= {reference:'',delivery_date:null};
-      }else {state.ids=state.ids.filter(value=>value!==id);delete state.entries[id];delete state.manual_quantities[id];pendingQtyEdits.delete(id);}
-      target.closest('tr').classList.toggle('is-selected',target.checked);state.initialHandled=true;persist();recalculate();
+    if(target.matches('[data-select-line]')){
+      chooseLines([target.dataset.selectLine],target.checked);syncSelections();return;
     }
+    if(target.id==='aaSelectPage'){
+      chooseLines(currentEligibleRows().map(row=>String(row.id)),target.checked);syncSelections();return;
+    }
+    if(target.matches('[data-auto-qty]')){commitQty(target);return;}
     if(target.name==='date_mode') dateControls();
     if(target.form?.id==='aaFilters'){state.pendingFilters=Object.fromEntries(new FormData(target.form));persist();}
   });
@@ -430,16 +509,20 @@
     if(target.matches('[data-auto-qty]')){
       pendingQtyEdits.set(target.dataset.autoQty,target.value);validateQty(target);reviewToken=null;updateButtons();return;
     }
-    if(target.id==='aaGlobalDistribution'&&!transactionBusy&&!committed){
+    if((target.id==='aaGlobalDistribution'||target.id==='aaMinimumCoverage')&&!transactionBusy&&!committed){
       state.pendingFilters=Object.fromEntries(new FormData(target.form));
-      validDistribution(target);persist();return;
+      if(target.id==='aaMinimumCoverage'){$('aaCoverageError').hidden=true;target.setCustomValidity('');}
+      validDistribution($('aaGlobalDistribution'));updateButtons();persist();return;
     }
     if(target.form?.id==='aaFilters'){state.pendingFilters=Object.fromEntries(new FormData(target.form));persist();}
     const id=target.dataset.ref || target.dataset.date;
     if(id && !transactionBusy){state.entries[id] ||= {reference:'',delivery_date:null};state.entries[id][target.dataset.ref?'reference':'delivery_date']=target.value || null;persist();if(plan)metrics(plan.summary);}
   });
   root.addEventListener('keydown',event=>{
-    if(event.key==='Enter'&&event.target.matches('[data-auto-qty]')){event.preventDefault();commitQty(event.target);}
+    if(event.key==='Enter'&&event.target.matches('[data-auto-qty]')){event.preventDefault();commitQty(event.target);return;}
+    if(event.key==='Enter'&&event.target.matches('[data-select-line],#aaSelectPage')){
+      event.preventDefault();if(!event.target.disabled){event.target.checked=!event.target.checked;event.target.dispatchEvent(new Event('change',{bubbles:true}));}
+    }
   });
   root.addEventListener('click',async event=>{
     const reset=event.target.closest('[data-reset-qty]');
@@ -455,7 +538,7 @@
   });
   function validCoverage(form) {
     const input=form.elements.minimum_coverage, raw=String(input.value).trim(), percent=Number(raw);
-    const valid=/^[0-9]{1,3}(?:\.[0-9]{1,2})?$/.test(raw)&&Number.isFinite(percent)&&percent>0&&percent<=100;
+    const valid=raw===''||(/^[0-9]{1,3}(?:\.[0-9]{1,2})?$/.test(raw)&&Number.isFinite(percent)&&percent>0&&percent<=100);
     input.setCustomValidity(valid?'':'Enter a percentage greater than 0 and up to 100, with at most two decimal places.');
     input.setAttribute('aria-invalid',String(!valid));
     $('aaCoverageError').textContent=input.validationMessage;$('aaCoverageError').hidden=valid;
@@ -463,25 +546,37 @@
   }
   $('aaMinimumCoverage')?.addEventListener('input',()=>{const input=$('aaMinimumCoverage');input.setCustomValidity('');input.removeAttribute('aria-invalid');$('aaCoverageError').hidden=true;});
   $('aaMinimumCoverage')?.addEventListener('invalid',()=>{$('aaCoverageError').textContent='Enter a percentage greater than 0 and up to 100, with at most two decimal places.';$('aaCoverageError').hidden=false;});
+  function hasStrategy(filters){return String(filters.minimum_coverage??'').trim()!==''||String(filters.distribution_percent??'').trim()!=='';}
+  function strategyValid(filters){
+    const valid=hasStrategy(filters),hint=$('aaStrategyError');
+    if(hint){hint.hidden=valid;hint.textContent=valid?'':'Enter Minimum PO Coverage (%) or Distribution (%), or both.';}
+    if(!valid){notify('Enter Minimum PO Coverage (%) or Distribution (%), or both, then Auto Allocate.',true);$('aaMinimumCoverage')?.focus();}
+    return valid;
+  }
   async function applyFilterContext(context,initialize=false){
-    if(!distributionInputsValid())return;
+    if(!distributionInputsValid()||!strategyValid(context))return;
     return refreshWorkspace(context,{page:1,initialize});
   }
   $('aaFilters')?.addEventListener('submit',event=>{event.preventDefault();if(validCoverage(event.currentTarget)&&distributionInputsValid()){state.pendingFilters=Object.fromEntries(new FormData(event.currentTarget));applyFilterContext(state.pendingFilters);}});
-  $('aaClearFilters')?.addEventListener('click',()=>{if(transactionBusy)return;state.pendingFilters=defaultFilters();$('aaMinimumCoverage')?.setCustomValidity('');if($('aaCoverageError'))$('aaCoverageError').hidden=true;$('aaGlobalDistribution')?.setCustomValidity('');if($('aaGlobalDistributionError'))$('aaGlobalDistributionError').hidden=true;filtersToForm();persist();notify('Filters cleared locally: Minimum PO Coverage is 25%, Distribution is blank. Press Apply Filters to update results. Selected lines are unchanged.');});
+  $('aaClearFilters')?.addEventListener('click',()=>{if(transactionBusy)return;state.pendingFilters=defaultFilters();$('aaMinimumCoverage')?.setCustomValidity('');if($('aaCoverageError'))$('aaCoverageError').hidden=true;$('aaGlobalDistribution')?.setCustomValidity('');if($('aaGlobalDistributionError'))$('aaGlobalDistributionError').hidden=true;filtersToForm();persist();notify('Filters cleared locally: Minimum PO Coverage and Distribution are blank. Press Auto Allocate to update results. Selected lines are unchanged.');});
   $('aaRecalculate')?.addEventListener('click',()=>recalculate());
   $('aaResetAuto')?.addEventListener('click',()=>{
     if(transactionBusy||committed)return;
     state.manual_quantities={};state.filters.manual_quantities={};pendingQtyEdits.clear();persist();recalculate();
   });
-  $('aaClearSelection')?.addEventListener('click',()=>{if(transactionBusy||searchBusy)return;invalidateAllocation();state.ids=[];state.entries={};state.manual_quantities={};pendingQtyEdits.clear();state.initialHandled=true;persist();root.querySelectorAll('[data-select]').forEach(c=>{c.checked=false;c.closest('tr').classList.remove('is-selected');});recalculate();});
+  $('aaExportPage')?.addEventListener('click',downloadPage);
+  $('aaClearSelection')?.addEventListener('click',()=>chooseLines([...state.ids],false));
   $('aaStartNew')?.addEventListener('click',async()=>{if(transactionBusy)return;const yes=await modal({title:'Start a New Allocation?',text:'Unsaved selections and filters will be cleared. Saved drafts and completed bookings remain unchanged.',actions:[{label:'Cancel',value:false},{label:'Start New Allocation',value:true,primary:true}]});if(yes){storage?.removeItem(storageKey);location.assign(config.create_url);}});
-  $('aaContinue')?.addEventListener('click',()=>{if(state.ids.length){persist();location.assign(config.review_url);}});
+  $('aaContinue')?.addEventListener('click',async()=>{
+    if(!state.ids.length||transactionBusy||searchBusy||pendingQtyEdits.size||!distributionInputsValid()||percentageEditsPending())return;
+    const ready=await refreshWorkspace(state.filters);
+    if(ready&&reviewToken&&plan?.summary.invalid===0){persist();location.assign(config.review_url);}
+  });
   $('aaApplyReference')?.addEventListener('click',()=>{if(transactionBusy)return;for(const id of state.ids) state.entries[id]={...state.entries[id],reference:$('aaBulkRef').value,delivery_date:$('aaBulkDate').value || null};persist();renderPlan();});
   $('aaRecheck')?.addEventListener('click',()=>recalculate());
   $('aaSave')?.addEventListener('click',()=>write('/api/drafts',async result=>{state.draft_id=result.draft.id;state.version=result.draft.version;persist();$('aaDraftRef').textContent=result.draft.draft_ref;notify(result.message);await modal({title:'Draft Saved Successfully',text:'Your selections are saved. No stock has been reserved or booked.',details:[result.draft.draft_ref],kind:'success',actions:[{label:'View Drafts',url:config.drafts_url,primary:true},{label:'Continue Editing',value:'edit'},{label:'Close',value:'close'}]});}));
   $('aaConfirm')?.addEventListener('click',async()=>{
-    if(!reviewToken || transactionBusy || !state.ids.length)return;
+    if(!reviewToken || transactionBusy || !state.ids.length || !distributionInputsValid() || percentageEditsPending())return;
     if(state.ids.some(id=>!String(state.entries[id]?.reference || '').trim())){notify('Booking Reference is mandatory for every selected line.',true);await errorDialog('Booking Reference is mandatory for every selected line. Delivery Date is optional.');return;}
     const refs=[...new Set(state.ids.map(id=>String(state.entries[id].reference).trim()))];
     const yes=await modal({title:'Confirm Auto Allocation Booking',text:'Stock, batches, remaining quantities, and permissions will be revalidated before committing.',details:[`${state.ids.length} selected PO lines · ${refs.length} proposed booking groups`,...refs,plan?.summary.invalid?'Some lines require attention.':'Current proposal checks passed.'],actions:[{label:'Cancel',value:false},{label:'Confirm Booking',value:true,primary:true}]});
@@ -504,8 +599,12 @@
   (async()=>{
     if(config.mode==='drafts'){await loadDrafts();return;}
     if(config.draft_id){await openDraft();return;}
-    restore();filtersToForm();renderPlan();
+    restore();filtersToForm();validDistribution($('aaGlobalDistribution'));renderPlan();
     if(state.legacyDistributionWarning)notify('Old saved selection had different per-line percentages. Choose one global Distribution (%) and Recalculate Allocation.',true);
-    if(config.mode==='create') {if(state.initialHandled)await loadLines(state.page);else await applyFilterContext(state.filters,true);}else await recalculate();
+    if(config.mode==='create') {
+      if(hasStrategy(state.filters)){if(state.initialHandled)await loadLines(state.page);else await applyFilterContext(state.filters,true);}
+      else{notify('Enter Minimum PO Coverage (%) or Distribution (%), then Auto Allocate. No stock is reserved.');updateButtons();}
+    }else if(hasStrategy(state.filters))await recalculate();
+    else notify('Enter a percentage on Create Auto Allocation before reviewing or booking.',true);
   })().catch(error=>notify(error.message,true));
 })();

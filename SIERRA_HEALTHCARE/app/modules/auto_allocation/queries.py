@@ -66,7 +66,8 @@ def selection_statement(user, context):
         func.length(func.btrim(func.coalesce(OperationsOrderLine.area, ""))) > 0,
         func.length(func.btrim(func.coalesce(OperationsOrderLine.type, ""))) > 0,
         # Numeric multiplication avoids signed BIGINT overflow at high quantities.
-        cast(available.c.available_qty, Numeric) * 100 >= cast(_bookable_remaining_expression(), Numeric) * minimum_coverage(state["minimum_coverage"]),
+        (cast(available.c.available_qty, Numeric) * 100 >= cast(_bookable_remaining_expression(), Numeric) * minimum_coverage(state["minimum_coverage"]))
+        if state["minimum_coverage"] is not None else available.c.available_qty > 0,
     ).add_columns(
         _bookable_remaining_expression().label("aa_remaining_qty"),
         available.c.available_qty.label("aa_available_qty"),
