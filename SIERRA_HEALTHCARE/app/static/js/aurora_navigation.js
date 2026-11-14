@@ -20,6 +20,26 @@
       if (empty) empty.hidden = matches !== 0;
       if (count) count.textContent = `${matches} ${matches === 1 ? 'module' : 'modules'}`;
     };
+    // Position only the modern launcher: its panel meets the curved shoulders
+    // without moving the shared header, search, workspace switch, or profile.
+    const positionLauncher = () => {
+      if (!dialog.open || trigger.closest('[data-design="modern"]') === null) return;
+      const shape = trigger.querySelector('.aurora-launcher-modern-shape');
+      const header = trigger.closest('.topbar');
+      if (!shape || !header) return;
+      const buttonBounds = trigger.getBoundingClientRect();
+      const shapeBounds = shape.getBoundingClientRect();
+      const headerBounds = header.getBoundingClientRect();
+      const viewportWidth = document.documentElement.clientWidth;
+      const halfWidth = dialog.offsetWidth / 2;
+      const margin = viewportWidth <= 620 ? 9 : 23;
+      const center = Math.max(halfWidth + margin, Math.min(
+        viewportWidth - halfWidth - margin,
+        buttonBounds.left + buttonBounds.width / 2
+      ));
+      dialog.style.setProperty('--aurora-launcher-left', `${center}px`);
+      dialog.style.setProperty('--aurora-launcher-top', `${Math.ceil(Math.max(shapeBounds.bottom, headerBounds.bottom))}px`);
+    };
     const close = (restore = true) => {
       if (dialog.open) dialog.close();
       dialog.hidden = true;
@@ -46,6 +66,7 @@
       dialog.hidden = false;
       dialog.showModal();
       trigger.setAttribute('aria-expanded', 'true');
+      positionLauncher();
       search.focus({preventScroll: true});
     };
     trigger.addEventListener('click', () => dialog.open ? close() : open());
@@ -95,6 +116,7 @@
       }
     }, true);
     window.addEventListener('pageshow', () => close(false));
+    window.addEventListener('resize', positionLauncher);
   }
   const hubSearch = document.getElementById('auroraHubSearch');
   if (hubSearch) {

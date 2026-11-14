@@ -56,268 +56,217 @@ body.aurora-ui .apex-launcher-preview .aurora-launcher-trigger{pointer-events:no
 @media(max-width:750px){.apex-launcher-settings-grid{grid-template-columns:1fr}.apex-launcher-settings-actions{justify-content:flex-start}}
 @media(prefers-reduced-motion:reduce){body.aurora-ui .aurora-launcher-control[data-design="classic"] .aurora-launcher-trigger{transition:none}}
 
-/* 0171 Modern Modules Button: compact and INSIDE the existing topbar.
-   No connected rails, U-shaped cutout, new toolbar row or resized desktop header.
-   Classic Line above remains byte-identical to its 0167 implementation. */
+/* 0181: compact integrated cyan tab + smaller launcher, matching the supplied open-state reference.
+   Preserve Classic Line, existing navigation, per-user preferences, and header height. */
 body.apex-ref-ui.aurora-ui .topbar.aurora-topbar.apex-launcher-style-modern{
-  height:74px;min-height:74px;flex-wrap:nowrap;row-gap:0;
-  column-gap:clamp(8px,1vw,18px);
+ display:flex!important;height:74px;min-height:74px;flex-wrap:nowrap;column-gap:clamp(7px,1vw,17px);
 }
-body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-header-leading{
-  order:0;flex:0 1 clamp(235px,32vw,470px);min-width:0;
-}
-body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"]{
-  position:relative;top:auto;left:auto;right:auto;transform:none;order:1;
-  display:flex;align-items:center;justify-content:center;align-self:center;
-  flex:1 1 160px;min-width:143px;width:auto;max-width:none;
-  height:36px;min-height:36px;margin:0;padding:0;background:none;border:0;
-  z-index:110;overflow:visible;
-}
-body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .ref-search{
-  order:2;flex:0 1 225px;min-width:105px;max-width:225px;margin-left:0;
-}
+body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-header-leading{order:0;flex:0 1 clamp(230px,31vw,455px);min-width:0}
+body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .ref-search{order:2;flex:0 1 220px;min-width:95px;max-width:220px;margin-left:0}
 body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .topbar-actions{order:3;flex:none}
-body.apex-ref-ui.aurora-ui .topbar.aurora-topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"][data-position="left"]{justify-content:flex-start}
-body.apex-ref-ui.aurora-ui .topbar.aurora-topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"][data-position="center"]{justify-content:center}
-body.apex-ref-ui.aurora-ui .topbar.aurora-topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"][data-position="right"]{justify-content:flex-end}
-body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"]::before,
-body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"]::after{content:none!important;display:none!important}
-body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-scoop{display:none!important}
+body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"]{
+ order:1;position:relative;top:auto;left:auto;right:auto;transform:none;z-index:110;
+ display:flex;align-items:center;justify-content:center;align-self:center;
+ flex:1 1 200px;width:auto;min-width:165px;max-width:none;height:45px;min-height:45px;
+ padding:0;margin:0;overflow:visible;background:none;border:0;
+}
+body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"][data-position="left"]{justify-content:flex-start}
+body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"][data-position="center"]{justify-content:center}
+body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"][data-position="right"]{justify-content:flex-end}
 body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-trigger{
-  position:relative;isolation:auto;display:inline-flex;align-items:center;justify-content:center;
-  box-sizing:border-box;flex:0 0 145px;width:145px;max-width:145px;min-width:130px;
-  height:36px;min-height:36px;margin:0;padding:0 12px;gap:8px;
-  border:1px solid color-mix(in srgb,#93b5f8 64%,var(--apex-border));
-  border-radius:10px;
-  background:linear-gradient(180deg,color-mix(in srgb,#edf4ff 78%,var(--apex-surface)),color-mix(in srgb,#dceafc 66%,var(--apex-surface)));
-  box-shadow:0 2px 7px #4973b716;
-  color:var(--apex-text);font-family:inherit;font-size:13px;font-weight:700;letter-spacing:0;line-height:1;
-  white-space:nowrap;cursor:pointer;transition:background-color .13s,border-color .13s,box-shadow .13s;
+ position:relative;isolation:isolate;display:inline-flex;align-items:center;justify-content:center;
+ flex:0 0 202px;width:202px;max-width:202px;min-width:155px;height:45px;min-height:45px;
+ padding:0 12px;gap:9px;background:transparent!important;border:0!important;border-radius:15px;
+ box-shadow:none!important;cursor:pointer;color:#112c4c;font-family:inherit;font-size:16px;font-weight:700;line-height:1;white-space:nowrap;
+}
+body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-modern-shape{
+ display:block;position:absolute;z-index:-1;top:auto;bottom:-15px;left:50%;width:310px;height:61px;
+ max-width:none;overflow:visible;transform:translateX(-50%);pointer-events:none;
+ filter:drop-shadow(0 2px 5px #3c98c012);
 }
 body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-grid-icon{
-  display:block;flex:none;width:18px;height:18px;color:#286de8;
+ display:block;flex:none;width:18px;height:18px;color:#112d4e;
 }
 body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-trigger-label{
-  position:static;display:inline-block;line-height:1;white-space:nowrap;
+ position:static;display:inline-block;font-size:16px;font-weight:740;line-height:1;color:#112d4e;transform:none;text-shadow:none;
 }
-body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger:hover{
-  background:color-mix(in srgb,#d4e5ff 77%,var(--apex-surface));
-  border-color:color-mix(in srgb,#6096e9 70%,var(--apex-border));box-shadow:0 4px 12px #4973b728;
+body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-chevron{
+ display:block;flex:none;width:15px;height:15px;color:#193e64;transition:transform .14s ease;
 }
-body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger:focus-visible{
-  outline:2px solid var(--apex-primary);outline-offset:2px;
+body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger[aria-expanded="true"] .aurora-launcher-chevron{transform:rotate(180deg)}
+body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger:hover .aurora-launcher-modern-shape{filter:brightness(.99) drop-shadow(0 4px 8px #3c98c02a)}
+body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger:focus-visible{outline:2px solid #217fca;outline-offset:2px}
+body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-tooltip{top:calc(100% + 7px);left:50%;transform:translateX(-50%);font-size:11px;padding:7px 11px;background:#193550;white-space:nowrap}
+body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger[aria-expanded="true"] + .aurora-launcher-tooltip{display:none!important}
+body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"]::before,
+body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"]::after{content:none!important;display:none!important}
+body.aurora-ui .topbar .aurora-launcher-control[data-design="classic"] .aurora-launcher-modern-shape,
+body.aurora-ui .topbar .aurora-launcher-control[data-design="classic"] .aurora-launcher-chevron,
+body.aurora-ui .apex-launcher-preview[data-design="classic"] .aurora-launcher-modern-shape,
+body.aurora-ui .apex-launcher-preview[data-design="classic"] .aurora-launcher-chevron{display:none!important}
+/* This dialog is intentionally 22% narrower and its cards shorter than 0180. */
+body.aurora-ui .aurora-launcher{
+ position:fixed;inset:calc(var(--aurora-frame,12px) + 74px + 7px) auto auto 50%;transform:translateX(-50%);
+ box-sizing:border-box;width:min(825px,calc(100vw - 46px));max-width:calc(100vw - 46px);
+ max-height:min(515px,calc(100dvh - var(--aurora-frame,12px) - 104px));
+ padding:22px 23px 17px;margin:0;overflow-y:auto;overflow-x:hidden;
+ border:1px solid color-mix(in srgb,#a4c6dc 38%,var(--apex-border));border-radius:20px;
+ background:linear-gradient(140deg,color-mix(in srgb,#f8feff 93%,var(--apex-surface)),color-mix(in srgb,#eef4ff 52%,var(--apex-surface)));
+ box-shadow:0 18px 48px #28466a26,0 2px 7px #557ea20b;backdrop-filter:blur(20px);
+ animation:aurora-launcher-in .16s cubic-bezier(.16,1,.3,1);
 }
-/* Deliberately no tooltip transition: mouseleave hides the tooltip immediately. */
-body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-tooltip{
-  position:absolute;top:calc(100% + 9px);left:50%;transform:translateX(-50%);
-  font-size:12px;font-weight:650;padding:8px 12px;border-radius:8px;background:#193550;
-  color:#fff;box-shadow:0 6px 15px #0b315630;pointer-events:none;
+body.aurora-ui .aurora-launcher::backdrop{background:#0c294312;backdrop-filter:none}
+body.aurora-ui .aurora-launcher-toolbar{
+ display:grid;grid-template-columns:minmax(180px,1fr) minmax(185px,295px) 34px;
+ gap:14px;align-items:center;margin:0 0 15px;
 }
-body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-tooltip::before{border-bottom-color:#193550}
-body.apex-ref-ui.aurora-ui .topbar.aurora-topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"][data-position="left"] .aurora-launcher-tooltip{left:72.5px}
-body.apex-ref-ui.aurora-ui .topbar.aurora-topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"][data-position="right"] .aurora-launcher-tooltip{left:calc(100% - 72.5px)}
-/* Live preview uses exactly the same standalone Modern button, not a static picture. */
-body.aurora-ui .apex-launcher-preview[data-design="modern"]{
-  min-height:72px;padding:14px 18px;align-items:center;
-  background:var(--apex-surface-soft);
+body.aurora-ui .aurora-launcher-head{display:flex;align-items:flex-start;justify-content:flex-start;margin:0;min-width:0}
+body.aurora-ui .aurora-launcher-head h2{font-size:23px;font-weight:750;line-height:1.2;letter-spacing:-.03em;margin:0 0 4px;color:var(--apex-text)}
+body.aurora-ui .aurora-launcher-head .aurora-launcher-workspace{font-size:12px;font-weight:550;letter-spacing:0;color:var(--apex-text);margin:0}
+body.aurora-ui .aurora-launcher-head .aurora-launcher-description{position:absolute;width:1px;height:1px;clip:rect(0,0,0,0);white-space:nowrap;overflow:hidden}
+body.aurora-ui .aurora-launcher-toolbar .aurora-launcher-search{
+ margin:0;align-self:center;height:37px;border-radius:10px;box-shadow:0 1px 2px #2343620b;
 }
-body.aurora-ui .apex-launcher-preview[data-design="modern"] .aurora-launcher-trigger{
-  flex:0 0 145px;width:145px;height:36px;min-height:36px;font-size:13px;
+body.aurora-ui .aurora-launcher-toolbar .aurora-launcher-search>input{font-size:12px;min-height:35px;height:35px}
+body.aurora-ui .aurora-launcher-toolbar .aurora-icon-button{width:32px;height:32px;min-width:32px;margin:0;align-self:center}
+body.aurora-ui .aurora-launcher-toolbar .aurora-icon-button svg{width:19px;height:19px}
+body.aurora-ui .aurora-launcher-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:0;padding:0 0 2px}
+body.aurora-ui .aurora-launcher-item{
+ min-width:0;min-height:106px;align-items:flex-start;justify-content:flex-start;text-align:left;
+ padding:12px 13px 11px;gap:8px;border:1px solid color-mix(in srgb,var(--apex-border) 87%,transparent);
+ border-radius:14px;background:color-mix(in srgb,var(--apex-surface) 91%,transparent);
+ font-size:12px;font-weight:675;box-shadow:0 2px 7px #1b47610a;
 }
-body.aurora-ui .apex-launcher-preview[data-design="modern"][data-position="left"]{justify-content:flex-start}
-body.aurora-ui .apex-launcher-preview[data-design="modern"][data-position="center"]{justify-content:center}
-body.aurora-ui .apex-launcher-preview[data-design="modern"][data-position="right"]{justify-content:flex-end}
-@media(max-width:1100px){
-  body.apex-ref-ui.aurora-ui .topbar.aurora-topbar.apex-launcher-style-modern{column-gap:9px}
-  body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-header-leading{flex:0 1 clamp(225px,31vw,340px)}
-  body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .ref-search{flex:0 1 165px;max-width:165px;min-width:105px}
-  body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"]{flex:1 1 145px}
+body.aurora-ui .aurora-launcher-item>img{display:block;width:40px;height:40px;flex:none}
+body.aurora-ui .aurora-launcher-item.current{border-color:#43b894;background:color-mix(in srgb,#edfff8 60%,var(--apex-surface))}
+body.aurora-ui .aurora-launcher-item.current::after{
+ content:'✓';position:absolute;right:9px;top:9px;width:20px;height:20px;
+ display:grid;place-items:center;color:white;background:#149f7d;font-size:11px;
+ border-radius:50%;left:auto;bottom:auto;
 }
-@media(max-width:820px){
-  /* The existing responsive Search row is retained; the launcher stays in the upper row. */
-  body.apex-ref-ui.aurora-ui .topbar.aurora-topbar.apex-launcher-style-modern{
-    height:auto;min-height:70px;flex-wrap:wrap;row-gap:10px;
-  }
-  body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-header-leading{flex:0 1 clamp(200px,37vw,295px);max-width:clamp(200px,37vw,295px);min-width:0}
-  body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"]{flex:1 1 140px;min-width:130px}
-  body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .ref-search{order:4;flex:1 1 100%;max-width:none;width:100%;min-width:0}
+body.aurora-ui .aurora-launcher-item:hover{transform:translateY(-1px);border-color:#83bdd8;background:var(--apex-primary-soft)}
+body.aurora-ui .aurora-launcher-foot{font-size:10px;margin-top:12px;padding-top:10px}
+/* True live preview: same SVG + order as the header. */
+body.aurora-ui .apex-launcher-preview[data-design="modern"]{min-height:84px;padding:12px 16px;align-items:center;overflow:hidden;background:var(--apex-surface-soft)}
+body.aurora-ui .apex-launcher-preview[data-design="modern"] .aurora-launcher-trigger{pointer-events:none;flex:0 0 202px;width:202px;height:45px;min-height:45px}
+body.aurora-ui .apex-launcher-preview[data-design="modern"] .aurora-launcher-modern-shape{width:310px;height:61px;top:auto;bottom:-15px}
+@media(max-width:1240px){
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-header-leading{flex:0 1 clamp(190px,28vw,345px)}
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .ref-search{flex:0 1 160px;max-width:160px}
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"]{flex:1 1 185px;min-width:160px}
+ body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger{flex-basis:184px;width:184px;min-width:160px;padding:0 7px;gap:8px}
+ body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-modern-shape{width:288px}
 }
-@media(max-width:650px){
-  body.apex-ref-ui.aurora-ui .topbar.aurora-topbar.apex-launcher-style-modern{column-gap:8px;row-gap:8px}
-  body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-header-leading{order:0;flex:1 1 150px;max-width:none;min-width:0}
-  body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .topbar-actions{order:1;width:auto;flex:0 0 auto;justify-content:flex-end}
-  body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"]{order:2;flex:0 0 137px;min-width:137px;width:137px}
-  body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .ref-search{order:3;flex:1 1 125px;min-width:80px;width:auto;max-width:none}
-  body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger{flex-basis:137px;width:137px;min-width:137px;padding-inline:8px}
-  body.apex-ref-ui.aurora-ui .topbar.aurora-topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"][data-position="left"] .aurora-launcher-tooltip{left:68.5px}
-  body.apex-ref-ui.aurora-ui .topbar.aurora-topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"][data-position="right"] .aurora-launcher-tooltip{left:calc(100% - 68.5px)}
+@media(max-width:920px){
+ body.apex-ref-ui.aurora-ui .topbar.aurora-topbar.apex-launcher-style-modern{height:auto;min-height:70px;flex-wrap:wrap;row-gap:9px}
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-header-leading{order:0;flex:1 1 200px;max-width:none}
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .topbar-actions{order:1}
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"]{order:2;flex:1 1 165px;min-width:152px}
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .ref-search{order:3;flex:1 1 160px;max-width:none;min-width:85px}
+ body.aurora-ui .aurora-launcher{inset-block-start:calc(var(--aurora-frame,7px) + 116px);max-height:calc(100dvh - 134px)}
+ body.aurora-ui .aurora-launcher-toolbar{grid-template-columns:minmax(0,1fr) 34px;gap:10px}
+ body.aurora-ui .aurora-launcher-toolbar .aurora-launcher-search{grid-column:1 / -1;grid-row:2;margin:0}
+ body.aurora-ui .aurora-launcher-toolbar .aurora-icon-button{grid-column:2;grid-row:1}
+ body.aurora-ui .aurora-launcher-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+ body.aurora-ui .aurora-launcher-head h2{font-size:21px}
 }
-@media(max-width:480px){
-  body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-header-leading .aurora-breadcrumb{display:none}
-  body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-brand>span{font-size:12px}
-  body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-brand strong{letter-spacing:0}
-  body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .workspace-profile-button{width:38px;max-width:38px;min-width:38px;padding:6px;justify-content:center}
-  body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .workspace-profile-button span{display:none}
-  body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .workspace-profile-chevron{display:none}
+@media(max-width:620px){
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"]{flex:0 0 148px;width:148px;min-width:148px}
+ body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger{flex:0 0 148px;width:148px;min-width:148px;gap:5px;padding:0 4px;height:41px;min-height:41px}
+ body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger-label{font-size:13px}
+ body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-modern-shape{width:222px;height:61px;top:auto;bottom:-15px}
+ body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-grid-icon{width:16px;height:16px}
+ body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-chevron{width:13px;height:13px}
+ body.aurora-ui .aurora-launcher{width:calc(100vw - 18px);max-width:calc(100vw - 18px);padding:16px 13px;border-radius:15px;inset-block-start:calc(var(--aurora-frame,7px) + 153px);max-height:min(490px,calc(100dvh - 172px))}
+ body.aurora-ui .aurora-launcher-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ body.aurora-ui .aurora-launcher-item{min-height:96px;padding:10px;gap:6px;font-size:11px}
+ body.aurora-ui .aurora-launcher-item>img{width:36px;height:36px}
+ body.aurora-ui .aurora-launcher-head h2{font-size:19px}
+ body.aurora-ui .aurora-launcher-head .aurora-launcher-workspace{font-size:12px}
+ body.aurora-ui .aurora-launcher-toolbar{margin-bottom:12px}
+ body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-tooltip{left:0;transform:none}
 }
-html[data-theme="dark"] body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-trigger{
-  background:linear-gradient(180deg,color-mix(in srgb,#1b3b62 82%,var(--apex-surface)),color-mix(in srgb,#234b78 75%,var(--apex-surface)));
-  border-color:#567daf;color:#eaf3ff;
-}
-html[data-theme="dark"] body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger:hover{background:#2d547f}
-@media(prefers-reduced-motion:reduce){body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger{transition:none}}
+html[data-theme="dark"] body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-trigger-label,
+html[data-theme="dark"] body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-grid-icon,
+html[data-theme="dark"] body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-chevron{color:#163a63}
+html[data-theme="dark"] body.aurora-ui .aurora-launcher{background:linear-gradient(140deg,#18314b,#17283f);border-color:#3d5578}
+html[data-theme="dark"] body.aurora-ui .aurora-launcher-item.current{background:#173f38;border-color:#3ca18a}
+@media(prefers-reduced-motion:reduce){body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-chevron,body.aurora-ui .aurora-launcher-item{transition:none!important}body.aurora-ui .aurora-launcher{animation:none}}
 @media print{body.aurora-ui .apex-launcher-preview[data-design="modern"]{display:none!important}}
 
-
-/* 0173 — soft blue ribbon Modules tab, based on the supplied reference.
-   Modern ONLY: the header, trigger hit area (145 x 36 px) and positions remain
-   exactly as 0172. Decorative wings do not create full-width rails, new rows,
-   click targets, sidebars, or external assets. Classic Line is untouched. */
-body.apex-ref-ui.aurora-ui .topbar.aurora-topbar.apex-launcher-style-modern{
-  --apex-modules-attach:19px;
+/* 0184: compact reference-shaped launcher only. The cyan tab has rounded shoulders,
+   a hairline contour, and a flush join to its existing module panel. */
+body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"]{align-self:stretch;height:100%;min-height:0}
+body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger{
+ align-self:center;flex:0 0 168px;width:168px;max-width:168px;min-width:168px;height:42px;min-height:42px;padding:0 12px;gap:8px;
 }
-/* Remove the long bright-blue rule from 0172; ribbons are local to the tab. */
-body.apex-ref-ui.aurora-ui .topbar.aurora-topbar.apex-launcher-style-modern::before{
-  content:none!important;display:none!important;
+body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-modern-shape{
+ width:275px;height:53.5px;top:auto;bottom:-12px;filter:none;transform:translateX(-50%);aspect-ratio:360/70;
+}
+body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-trigger-label{font-size:15px;font-weight:700}
+body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-grid-icon{width:18px;height:18px}
+body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-chevron{width:15px;height:15px}
+body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger:hover .aurora-launcher-modern-shape{filter:brightness(.99)}
+body.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher{
+ left:var(--aurora-launcher-left,50%);top:var(--aurora-launcher-top,calc(var(--aurora-frame,12px) + 81px));
+ width:min(1070px,calc(100vw - 46px));padding:28px 24px 20px;border-radius:28px;
+ border:1px solid #e5f0f7;background:linear-gradient(110deg,#f3fbfd,#f6f6ff);
+ max-height:calc(100dvh - var(--aurora-launcher-top,100px) - 20px);
+}
+body.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-toolbar{grid-template-columns:minmax(240px,1fr) minmax(260px,424px) 34px;gap:22px;margin-bottom:24px}
+body.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-head h2{font-size:32px;letter-spacing:-.035em;margin-bottom:4px}
+body.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-head .aurora-launcher-workspace{font-size:17px;font-weight:500}
+body.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-search{height:41px;border-radius:14px;border-color:#d5dce6;background:#fbfcff}
+body.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-search>input{height:39px;min-height:39px;font-size:15px}
+body.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-search:focus-within{outline:1px solid #9bcbd9;outline-offset:0}
+body.aurora-ui .apex-launcher-preview[data-design="modern"] .aurora-launcher-trigger{flex:0 0 168px;width:168px;max-width:168px;height:42px;min-height:42px;gap:8px}
+@media(max-width:1240px){
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger{flex-basis:154px;width:154px;max-width:154px;min-width:154px;height:38px;min-height:38px;gap:7px;padding:0 9px}
+ body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-modern-shape{width:252px;height:49px;bottom:-11px}
+ body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger-label{font-size:14px}
+ body.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-toolbar{grid-template-columns:minmax(220px,1fr) minmax(240px,40%) 32px;gap:16px}
+}
+@media(max-width:920px){
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"]{align-self:center;height:38px}
+ body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-modern-shape{bottom:-11px}
+ body.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher{padding:22px 20px;border-radius:22px}
+ body.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-toolbar{grid-template-columns:minmax(0,1fr) 34px;gap:12px;margin-bottom:18px}
+ body.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-head h2{font-size:25px}
+ body.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-head .aurora-launcher-workspace{font-size:14px}
+}
+@media(max-width:620px){
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"]{height:33px}
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger{flex-basis:132px;width:132px;max-width:132px;min-width:132px;height:33px;min-height:33px;gap:6px;padding:0 5px}
+ body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-modern-shape{width:216px;height:42px;bottom:-9px}
+ body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger-label{font-size:13px}
+ body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-grid-icon{width:16px;height:16px}
+ body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-chevron{width:13px;height:13px}
+ body.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher{width:calc(100vw - 18px);max-width:calc(100vw - 18px);padding:17px 14px;border-radius:18px}
+ body.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-head h2{font-size:22px}
+ body.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-search>input{font-size:13px}
+}
+html[data-theme="dark"] body.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher{background:linear-gradient(140deg,#18314b,#17283f);border-color:#3d5578}
+html[data-theme="dark"] body.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-search{background:var(--apex-input-bg);border-color:var(--apex-border)}
+
+/* 0185: thinner modern header; retain the approved compact tab artwork and size. */
+body.apex-ref-ui.aurora-ui .topbar.aurora-topbar.apex-launcher-style-modern{
+ height:56px;min-height:56px;padding-block:0;align-items:center;
 }
 body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"]{
-  top:calc(-1 * var(--apex-modules-attach));
+ align-self:stretch;align-items:flex-start;height:auto;min-height:0;padding:2px 0 0;box-sizing:border-box;
 }
-body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-trigger{
-  isolation:isolate;background:transparent;border:0;border-radius:0;box-shadow:none;
-  padding:0 15px;gap:0;font-size:14px;font-weight:750;
+body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger{align-self:flex-start}
+body.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher{
+ top:var(--aurora-launcher-top,calc(var(--aurora-frame,12px) + 57px));
+ max-height:calc(100dvh - var(--aurora-launcher-top,69px) - 20px);
 }
-body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-modern-shape{
-  display:block;position:absolute;inset:auto;left:50%;top:0;z-index:-1;
-  width:290px;height:36px;max-width:none;overflow:visible;
-  transform:translateX(-50%);pointer-events:none;
-  filter:drop-shadow(0 2px 3px #4682cc22);
-}
-body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-ribbon-center,
-body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-ribbon-wing{
-  transition:opacity .14s ease;
-}
-body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-ribbon-glint{
-  fill:none;stroke:#9dccff;stroke-width:.7;stroke-linecap:round;opacity:.55;
-}
-body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-ribbon-shine{
-  fill:none;stroke:#9bcfff;stroke-width:1;stroke-linecap:round;opacity:.43;
-}
-/* The provided design labels the ribbon simply "Modules", without a grid. */
-body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-grid-icon{display:none}
-body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-trigger-label{
-  position:relative;z-index:1;line-height:1;transform:translateY(1px);color:#153c73;
-}
-body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger:hover,
-body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger:active{
-  background:transparent;border:0;box-shadow:none;
-}
-body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger:hover .aurora-launcher-ribbon-center{opacity:.82}
-body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger:focus-visible{
-  outline:2px solid var(--apex-primary);outline-offset:2px;border-radius:0 0 14px 14px;
-}
-/* Keep the My Profile sample true to the actual Modern header. */
-body.aurora-ui .apex-launcher-preview[data-design="modern"]{
-  position:relative;align-items:flex-start;padding-top:0;
-  border-top:1px solid color-mix(in srgb,#abd5ff 60%,var(--apex-border));
-}
-body.aurora-ui .apex-launcher-preview[data-design="modern"] .aurora-launcher-trigger{z-index:1}
-/* Decorative tails compress as space tightens; they never change the hit box. */
-@media(max-width:1280px){
-  body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-modern-shape{width:240px}
+@media(max-width:1240px){
+ body.apex-ref-ui.aurora-ui .topbar.aurora-topbar.apex-launcher-style-modern{height:52px;min-height:52px}
 }
 @media(max-width:920px){
-  body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-modern-shape{width:200px}
+ body.apex-ref-ui.aurora-ui .topbar.aurora-topbar.apex-launcher-style-modern{height:auto;min-height:0;padding-block:4px 0;row-gap:4px}
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"]{height:49px;padding:0;align-self:flex-start}
 }
-@media(max-width:820px){
-  body.apex-ref-ui.aurora-ui .topbar.aurora-topbar.apex-launcher-style-modern{--apex-modules-attach:0px}
-}
-@media(max-width:540px){
-  body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-modern-shape{width:168px}
-}
-html[data-theme="dark"] body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-trigger{
-  background:transparent;border:0;color:#edf5ff;
-}
-html[data-theme="dark"] body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-ribbon-center{fill:#294b79}
-html[data-theme="dark"] body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-trigger-label{color:#edf5ff}
-html[data-theme="dark"] body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger:hover .aurora-launcher-ribbon-center{fill:#355f92;opacity:1}
-@media(prefers-reduced-motion:reduce){
- body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] :is(.aurora-launcher-ribbon-center,.aurora-launcher-ribbon-wing){transition:none}
-}
-
-
-
-
-
-/* Never render decorative Modern SVG when the user's Classic Line style is selected. */
-body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="classic"] .aurora-launcher-modern-shape{display:none!important}
-
-/* 0176: scale the Modern ribbon to the REAL APEX GEN2 header typography.
-   The 0175 override enlarged the label to 26px and the art to 66px high;
-   both are deliberately restored to compact header proportions here.
-   The 145 x 36px hit target, saved placement and Classic Line stay unchanged. */
-body.apex-ref-ui.aurora-ui .topbar.aurora-topbar.apex-launcher-style-modern{isolation:isolate}
-body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-modern-shape{
-  display:block;top:0;left:50%;width:310px;height:38px;max-width:none;
-  transform:translateX(-50%);filter:drop-shadow(0 2px 3px #448be01d);
-  pointer-events:none;
-}
-body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-trigger{
-  font-size:13.5px;font-weight:700;letter-spacing:0;
-  overflow:visible;
-}
-body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-trigger-label{
-  transform:translateY(0);color:#173e72;text-shadow:none;
-}
-body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-ribbon-mist{opacity:.74}
-body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-ribbon-satin{opacity:.75}
-body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-ribbon-glint{
-  fill:none;stroke:#ffffff;stroke-width:.8;stroke-linecap:round;opacity:.55;
-}
-body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-ribbon-shine{
-  fill:none;stroke:#b7dbff;stroke-width:1.2;stroke-linecap:round;opacity:.24;
-}
-/* Keep the decorative ribbon beneath the existing search, branding and actions. */
-body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-header-leading,
-body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .ref-search,
-body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .topbar-actions{
-  position:relative;z-index:111;
-}
-/* One small tooltip, hidden except for the inherited hover/focus rule. */
-body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-tooltip{
-  top:calc(100% + 7px);left:50%;font-size:11px;font-weight:650;
-  padding:7px 11px;white-space:nowrap;background:#193550;
-  box-shadow:0 5px 12px #0e37642a;
-}
-body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-tooltip::before{border-bottom-color:#193550}
-/* My Profile live preview has the same compact SVG scale and type. */
-body.aurora-ui .apex-launcher-preview[data-design="modern"]{
-  min-height:74px;overflow:hidden;padding:0 16px 22px;align-items:flex-start;
-}
-body.aurora-ui .apex-launcher-preview[data-design="modern"] .aurora-launcher-modern-shape{
-  width:min(100%,310px);height:38px;
-}
-body.aurora-ui .apex-launcher-preview[data-design="modern"] .aurora-launcher-trigger-label{transform:none}
-@media(max-width:1280px){
-  body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-modern-shape{width:clamp(245px,28vw,300px);height:38px}
-}
-@media(max-width:920px){
-  body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-modern-shape{width:230px;height:36px}
-  body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger{font-size:13px}
-}
-@media(max-width:650px){
-  body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-modern-shape{width:205px;height:36px}
-  body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger{font-size:12.5px}
-  body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-tooltip{
-    top:calc(100% + 7px);left:0!important;transform:none!important;
-  }
-}
-@media(max-width:400px){
-  body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-modern-shape{width:185px;height:34px}
-}
-html[data-theme="dark"] body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-modern-shape{
-  filter:brightness(.69) saturate(.9) drop-shadow(0 2px 3px #031a3088);
-}
-html[data-theme="dark"] body.aurora-ui :is(.topbar .aurora-launcher-control,.apex-launcher-preview)[data-design="modern"] .aurora-launcher-trigger-label{
-  color:#f0f7ff;text-shadow:none;
+@media(max-width:620px){
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"]{height:42px}
 }

@@ -1,13 +1,13 @@
-# APEX GEN2 0179 — DigitalOcean deployment (complete application)
+# APEX GEN2 0185 — DigitalOcean deployment (complete application)
 
 This is one complete application: the root `run:app` hosts Sierra Healthcare
 and Sierra Life. Healthcare uses `DATABASE_URL`; Life uses
 `SIERRA_LIFE_DATABASE_URL`. These must identify two separate PostgreSQL databases.
-All 0179 screens and workflows are retained in both workspace packages, including the ERP-sized Modules ribbon and Sierra Healthcare Auto Allocation enhancements.
+All APEX GEN2 0185 Thin Top Bar changes in Sierra Healthcare and Sierra Life are included, along with the retained workflows and Aurora design system. This UI update introduces no new database migration.
 
 ## Read this before the first release
 
-The historical local 0155 and the existing GitHub cloud 0131 have different
+The historical local 0155 and the original GitHub cloud 0131 have different
 historical migration chains. Some revision labels are reused. This package
 retains BOTH histories, in separate directories, and never combines their
 conflicting historical scripts in one Alembic tree.
@@ -20,12 +20,10 @@ conflicting historical scripts in one Alembic tree.
 
 The cloud profile preserves all 122 historical cloud revision scripts exactly
 as retrieved from GitHub commit `a666f645db97682e88eff1b5b59fdc597a012d76`, then
-adds eleven forward revisions after 0131. The 132-revision local Healthcare
-history and nine-revision Life history are also retained intact.
-Version 0179 adds no new migration. The latest included Healthcare revision,
-`20261111_0159_auto_allocation`, predates 0179. If production is already at
-that head and Life is at `life_0009_central_scope`, the existing guarded job
-should have no database changes to apply.
+adds eleven forward revisions after 0131. The full 132-revision local Healthcare
+history and nine-revision independent Life history are retained intact.
+Version 0185 introduces no new migration beyond the prior 0179 package. If
+production is already at these heads, the existing authorized job is a no-op.
 Migration checks verify file hashes, dependency graphs, revision/ownership,
 schema contracts and review fingerprints. Do not stamp, reset, downgrade, or
 delete migration records to bypass a stop.
@@ -205,8 +203,10 @@ cutover; never manufacture a marker or reimport live Factory history.
 Before reopening normal writes, check existing Admin/non-Admin login, the
 workspace switcher, assigned permissions, both queues, an authorized factory
 dispatch/Healthcare receipt, correct stock ownership, exports/PDFs, notifications
-and requester-only Delivery Request decisions. The Aurora global design and retained approval logic are preserved;
-0179 changes only Healthcare Auto Allocation as documented in `DIGITALOCEAN_UPDATE_0179.md`. Back up both databases going forward.
+and requester-only Delivery Request decisions. The 0185 changes are limited
+to the existing thin-header Modules launcher and related presentation in both
+workspaces; business and database logic is unchanged. Back up both databases
+going forward. See `DIGITALOCEAN_UPDATE_0185.md`.
 
 ## Optional persistent product images
 
