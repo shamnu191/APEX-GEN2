@@ -494,6 +494,7 @@ def build_purchase_order_pdf(
     supplier_order: SupplierOrderSnapshot | None = None,
     factory_document: bool = False,
     document_version: int | None = None,
+    include_current_report_details: bool = True,
 ) -> PurchaseOrderPdf:
     """Render the official Sierra Healthcare PO from a persisted PO object."""
     lines = list(getattr(po, "lines", []) or [])
@@ -543,6 +544,9 @@ def build_purchase_order_pdf(
     if factory_document and getattr(po, "remarks", None):
         story.insert(3, Paragraph("PO remarks: " + _safe(po.remarks), styles["note"]))
 
+    if include_current_report_details:
+        from .reporting_pdf import procurement_report_flowables
+        story.extend(procurement_report_flowables(po.id, lines))
     chrome = _page_chrome(po.po_ref)
     doc.build(story, onFirstPage=chrome, onLaterPages=chrome)
     return PurchaseOrderPdf(filename=filename, content=buffer.getvalue())

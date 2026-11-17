@@ -22,7 +22,7 @@ from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import trackin
 from SIERRA_HEALTHCARE.app.modules.operations.booking_services import create_bookings_bulk
 from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt, InventoryReceiptLocation
 from .models import AutoAllocationDraft, AutoAllocationDraftLine, AutoAllocationDraftBatch
-from . import rules, queries, lifecycle, planning
+from . import rules, queries, lifecycle, planning, exclusions
 
 
 class ProposalChanged(rules.AllocationError):
@@ -155,6 +155,7 @@ def global_plan(user, context, ids=(), *, strict_manual=False):
     # The ordinary candidate query already returns canonical Remaining, not
     # mutable query_expression attributes. Read retained exceptions in one batch.
     extra_rows, sources = _calculation_data(user, missing, lines=extra, raw_sources=raw_sources)
+    excluded_ids = exclusions.blocked_line_ids(extra)
     payloads = [line_payload(record["line"], remaining=record["remaining"], available=record["available"])
                 for record in records]
     assigned_ids = {record["line"].salesman_user_id or record["line"].supervisor_user_id for record in records} - {None}
@@ -164,6 +165,8 @@ def global_plan(user, context, ids=(), *, strict_manual=False):
         row["assigned_user"] = names.get(line.salesman_user_id or line.supervisor_user_id) or row["assigned_user"]
         row["in_applied_scope"] = True
     for row in extra_rows:
+        if int(row["id"]) in excluded_ids:
+            row["invalid_reason"] = "Excluded from Auto Allocation"
         row["in_applied_scope"] = False
     result = planning.plan(payloads + extra_rows, sources, context["minimum_coverage"],
                            context["distribution_percent"], context["manual_quantities"],
@@ -430,6 +433,15 @@ def confirm(user, ids, entries, context, token, review_token, version=None):
     visible = {int(line.id) for line in queries.authorized_lines(user, ids)}
     if visible != set(ids):
         raise rules.AllocationError("One or more selected PO lines are unavailable or outside your current access.")
+    # Both the exclusion writer and Confirm & Book lock canonical Sales PO
+    # headers in ID order BEFORE line/stock locks. A concurrent exclusion thus
+    # either wins (booking fails) or waits for the committed booking; no stale
+    # reviewed allocation can silently book a newly excluded PO.
+    selected_order_lines = list(db.session.scalars(select(OperationsOrderLine)
+        .where(OperationsOrderLine.id.in_(ids)).order_by(OperationsOrderLine.id)))
+    if len(selected_order_lines) != len(ids):
+        raise ProposalChanged("A selected PO line no longer exists. Recheck the allocation.")
+    exclusions.lock_and_recheck_for_booking(user, selected_order_lines)
     # Bound locks to this selection. Use the canonical manual Booking source
     # row lock, not an independent reservation table.
     locked = list(db.session.scalars(select(OperationsOrderLine).where(OperationsOrderLine.id.in_(ids))
@@ -516,6 +528,10 @@ def diagnostics(user, context, page=1, *, ids=(), diagnostic_query=None):
     result = global_plan(user, context, ids)
     by_id = {row["id"]: row for row in result["rows"]}
     payloads, sources = _calculation_data(user, [line.id for line in lines], lines=lines)
+    blocked_lines = exclusions.blocked_line_ids(lines)
+    for payload in payloads:
+        if int(payload["id"]) in blocked_lines:
+            payload["invalid_reason"] = "Excluded from Auto Allocation"
     details = queries.stock_explanations([line.item_id for line in lines if line.item_id])
     labels = {"expired": "Expired stock is excluded", "missing_expiry": "Stock without a valid expiry is excluded",
               "sfda_pending": "SFDA-pending stock is excluded", "stock_issue": "Stock with an active issue is excluded",

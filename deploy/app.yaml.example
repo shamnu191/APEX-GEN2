@@ -61,7 +61,7 @@ services:
       timeout_seconds: 5
       failure_threshold: 3
 jobs:
-  - name: apex-database-check
+  - name: apex-db-migrations
     kind: PRE_DEPLOY
     github:
       repo: shamnu191/APEX-GEN2

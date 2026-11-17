@@ -157,6 +157,8 @@ def warehouse_receipt_export_statement(search: str = "", *, status: str = ""):
         select(
             WarehouseReceipt.receipt_ref,
             PurchaseOrder.po_ref,
+            PurchaseOrder.id.label('canonical_purchase_order_id'),
+            ShipmentLine.purchase_order_line_id.label('canonical_purchase_order_line_id'),
             PurchaseOrderDispatch.dispatch_ref,
             Shipment.shipment_ref,
             Shipment.bl_number,

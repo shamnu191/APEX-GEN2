@@ -46,6 +46,14 @@ def current_document(po_id):
         else:
             document = issued_factory_document(po, current_user.id)
         content, filename, checksum = document.pdf_content, document.filename, document.pdf_sha256
+        if not request.args.get("version"):
+            from hashlib import sha256
+            from SIERRA_HEALTHCARE.app.modules.procurement.pdf import load_purchase_order_document
+            from SIERRA_HEALTHCARE.app.modules.procurement.reporting_pdf import append_current_procurement_pdf
+            current_po = load_purchase_order_document(po.id)
+            content = append_current_procurement_pdf(content, current_po, version=document.document_version)
+            checksum = sha256(content).hexdigest()
+            filename = filename.removesuffix('.pdf') + '_Current_Report.pdf'
         db.session.commit()
     except PermissionError:
         db.session.rollback()

@@ -65,7 +65,8 @@ def shipment_export_statement(search: str = "", *, status: str = "", transport: 
                Shipment.bl_number, Shipment.container_number,
                Item.item_code, Item.item_name, ShipmentLine.shipped_qty, Shipment.transport_mode,
                Shipment.dispatch_date, Shipment.expected_arrival_date, Shipment.actual_port_arrival_date,
-               Shipment.actual_warehouse_arrival_date, Shipment.status, Supplier.name.label("supplier_name"))
+               Shipment.actual_warehouse_arrival_date, Shipment.status, Supplier.name.label("supplier_name"),
+               PurchaseOrder.id.label("purchase_order_id"), ShipmentLine.purchase_order_line_id.label("purchase_order_line_id"))
         .select_from(ShipmentLine)
         .join(Shipment, Shipment.id == ShipmentLine.shipment_id)
         .join(PurchaseOrder, PurchaseOrder.id == ShipmentLine.purchase_order_id)

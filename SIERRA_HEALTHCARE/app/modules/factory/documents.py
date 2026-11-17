@@ -160,7 +160,7 @@ def ensure_factory_document(po, actor_id=None, *, reason="INTERNAL_ISSUE", versi
     from .lifecycle import ensure_factory_request
     request_row = ensure_factory_request(po, actor_id=actor_id, document_version=version)
     rendered = _canonical_document_po(po.id, version=version)
-    pdf = build_purchase_order_pdf(rendered, factory_document=True, document_version=version)
+    pdf = build_purchase_order_pdf(rendered, factory_document=True, include_current_report_details=False, document_version=version)
     row = FactoryPurchaseOrderDocument(purchase_order_id=po.id, request_id=request_row.id,
         document_version=version, source_sha256=fingerprint, pdf_sha256=sha256(pdf.content).hexdigest(),
         filename=pdf.filename, pdf_content=pdf.content, generated_by=actor_id,

@@ -1,0 +1,48 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Excluded PO | APEX GEN2{% endblock %}
+{% block content %}
+<section class="aa-workspace internal-detail-page aa-excluded" id="aaExcludedWorkspace" data-can-edit="{{ '1' if may_edit else '0' }}" data-api="{{ url_for('auto_allocation_exclusions.listed') }}">
+  <div class="aa-topline"><a class="btn btn-secondary" href="{{ url_for('auto_allocation.hub') }}">← Back to Auto Allocation</a></div>
+  <div class="page-heading"><div><p class="text-muted">Sierra Healthcare · Operations</p><h1>Excluded PO</h1><p>Manage entire-PO and product-line exclusions from future Auto Allocation.</p></div></div>
+  <p class="aa-notice">Exclusions do not hold stock, cancel existing bookings or change Sales PO status.</p>
+  <section class="panel">
+    <div class="panel-head"><div><h2>Active Excluded POs</h2><p id="excludedCount" class="cell-secondary"></p></div>
+      {% if may_edit %}<button type="button" id="excludedAdd" class="btn btn-primary">Add PO to Excluded</button>{% endif %}
+    </div>
+    <form id="excludedSearch" class="aa-filters"><label class="form-field aa-search">Search PO<input id="excludedQ" type="search" maxlength="120" placeholder="PO number, customer or area" autocomplete="off"></label><button type="submit" class="btn btn-secondary">Search</button></form>
+    <div id="excludedFeedback" role="status" aria-live="polite" class="aa-message" hidden></div>
+    <div class="aa-scroll"><table class="table aa-table"><thead><tr><th>PO Number</th><th>Customer / Hospital</th><th>Area</th><th>PO Type</th><th>Status</th><th>Exclusion Scope</th><th>Excluded Lines / History</th><th>Action</th></tr></thead><tbody id="excludedRows"><tr><td colspan="8">Loading excluded POs…</td></tr></tbody></table></div>
+    <nav class="aa-pager" id="excludedPager" aria-label="Excluded PO pages"></nav>
+  </section>
+</section>
+<dialog class="aa-exclude-dialog aa-exclude-scope-dialog" id="excludedDialog" aria-labelledby="excludedDialogTitle">
+  <form class="aa-exclude-content" id="excludedDialogForm">
+    <header><h2 id="excludedDialogTitle">Add PO to Excluded</h2><button type="button" id="excludedClose" class="btn btn-ghost" aria-label="Close">×</button></header>
+    <div class="aa-exclusion-step" id="excludedStepOne">
+      <h3>1. Select an open Sales PO</h3>
+      <div class="aa-exclusion-search"><label class="form-field">Search PO<input type="search" maxlength="120" id="excludedCandidateQ" placeholder="PO number, customer or area" autocomplete="off"></label><button type="button" id="excludedCandidateSearch" class="btn btn-secondary">Search</button></div>
+      <div class="aa-scroll"><table class="table aa-table"><thead><tr><th>Sales PO</th><th>Action</th></tr></thead><tbody id="excludedCandidates"></tbody></table></div>
+      <nav class="aa-pager" id="excludedCandidatePager" aria-label="Sales PO search pages"></nav>
+    </div>
+    <section id="excludedStepTwo" class="aa-exclusion-step" hidden>
+      <div class="aa-exclusion-po-heading"><h3 id="excludedSelectedPO"></h3><button type="button" id="excludedChangePO" class="btn btn-secondary btn-small">Change PO</button></div>
+      <p id="excludedCurrentScope" class="cell-secondary"></p>
+      <fieldset class="aa-exclusion-scope"><legend>2. Choose the exclusion scope</legend>
+        <label><input type="radio" name="excludedScope" value="PO"> Exclude Entire PO</label>
+        <label><input type="radio" name="excludedScope" value="LINE"> Exclude Specific PO Lines</label>
+      </fieldset>
+      <p id="excludedScopeHint" class="cell-secondary">Choose a scope. The current open PO lines are shown below.</p>
+      <div class="aa-scroll"><table class="table aa-table"><thead><tr><th>Select</th><th>PO Line / Item</th><th>Item Code / NUPCO</th><th>Ordered Qty</th><th>Remaining Qty</th><th>Schedule Date</th><th>Exclusion</th></tr></thead><tbody id="excludedLineRows"></tbody></table></div>
+      <p id="excludedLineCount" class="cell-secondary" aria-live="polite"></p>
+      <label id="excludedConversionWrap" class="aa-notice" hidden><input type="checkbox" id="excludedConversion"> <span id="excludedConversionText"></span></label>
+      <label class="form-field">Reason (optional)<textarea id="excludedReason" maxlength="2000" rows="2" placeholder="Reason for temporary exclusion"></textarea></label>
+    </section>
+    <div id="excludedDialogError" class="aa-message" role="alert" hidden></div>
+    <footer><button type="button" class="btn btn-secondary" id="excludedCancel">Cancel</button><button class="btn btn-primary" id="excludedSave" type="submit" disabled>Confirm Exclusion</button></footer>
+  </form>
+</dialog>
+<dialog class="aa-exclude-dialog" id="excludedRemoveDialog" aria-labelledby="excludedRemoveTitle"><div class="aa-exclude-content"><header><h2 id="excludedRemoveTitle">Restore Auto Allocation eligibility?</h2></header><p id="excludedRemoveText"></p><div id="excludedRemoveError" role="alert" hidden></div><footer><button type="button" class="btn btn-secondary" id="excludedRemoveCancel">Cancel</button><button type="button" class="btn btn-primary" id="excludedRemoveConfirm">Confirm Restore</button></footer></div></dialog>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/auto_allocation.css') }}?v=0187">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/po_comments_exclusions.css') }}?v=0187">
+{% endblock %}
+{% block extra_scripts %}<script defer src="{{ url_for('static',filename='js/auto_exclusions.js') }}?v=0187"></script>{% endblock %}

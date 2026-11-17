@@ -131,11 +131,25 @@ def export_details():
     try:
         # Validate authorization and filter before starting the workbook stream.
         _services().list_statement(current_user, q=q, status=status, supplier_id=supplier_id)
-        output = xlsx_response_bytes(
-            ['Ready Reference','PO Number','PO Line','Supplier','Item Code','NUPCO','Item Name',
+        from itertools import islice
+        from SIERRA_HEALTHCARE.app.modules.procurement.reporting import ProcurementReportSupplement, SUMMARY_HEADERS, summary_values
+        supplement = ProcurementReportSupplement()
+        def report_rows():
+            source = iter(_services().export_detail_rows(current_user, q, supplier_id, status=status, include_identity=True))
+            while True:
+                batch = list(islice(source, 350))
+                if not batch:
+                    return
+                po_comments, line_comments, ready_map = supplement.collect(
+                    [identities[0] for identities, _ in batch],
+                    line_ids=[identities[1] for identities, _ in batch])
+                for (po_id, line_id), values in batch:
+                    yield [*values, po_comments.get(po_id, ''), line_comments.get(line_id, ''), *summary_values(ready_map, line_id)]
+        output = supplement.xlsx(
+            ['Ready Reference' ,'PO Number','PO Line','Supplier','Item Code','NUPCO','Item Name',
              'Original Ready Qty','Active Ready Qty','Ready Date','Effective Dispatched Qty',
-             'Remaining Undispatched Qty','Current Ready Status'],
-            _services().export_detail_rows(current_user, q, supplier_id, status=status),
+             'Remaining Undispatched Qty','Current Ready Status','PO Comments','Line Comments',*SUMMARY_HEADERS],
+            report_rows(),
             report_name='Ready to Ship Details', filters={'Search':q, 'Supplier ID':supplier_id or 'All active suppliers', 'Status':status})
         response = send_file(output, as_attachment=True, download_name=excel_report_filename('Ready to Ship Details'),
             mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')

@@ -16,6 +16,7 @@ from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt
 from SIERRA_HEALTHCARE.app.modules.transfer_out.queries import _active_source_statement
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.celiac import ordinary_po_predicate
 from .rules import PAGE_SIZE, filters, minimum_coverage
+from .exclusions import active_predicate
 
 
 def due_order():
@@ -54,14 +55,14 @@ def selection_statement(user, context):
         .join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
         .join(Item, Item.id == OperationsOrderLine.item_id)
         .where(OperationsOrderLine.is_active.is_(True), OperationsOrderLine.is_cancelled.is_(False),
-               OperationsOrder.is_closed.is_(False), Item.is_active.is_(True),
+               OperationsOrder.is_closed.is_(False), ~active_predicate(OperationsOrder.id, OperationsOrderLine.id), Item.is_active.is_(True),
                item_cost_visibility_predicate(user)), user)
     candidate_items = apply_filters(candidates, state).distinct()
     available = available_by_item_statement(item_id_query=candidate_items).subquery("auto_eligible_available")
     stmt = _bookable_line_base().join(available, available.c.item_id == OperationsOrderLine.item_id)
     stmt = apply_operations_scope(stmt, user).where(
         Item.is_active.is_(True), item_cost_visibility_predicate(user),
-        ~delivery_cost_operations_line_predicate(), ordinary_po_predicate(),
+        ~active_predicate(OperationsOrder.id, OperationsOrderLine.id), ~delivery_cost_operations_line_predicate(), ordinary_po_predicate(),
         OperationsOrderLine.line_type == "NORMAL",
         func.length(func.btrim(func.coalesce(OperationsOrderLine.area, ""))) > 0,
         func.length(func.btrim(func.coalesce(OperationsOrderLine.type, ""))) > 0,

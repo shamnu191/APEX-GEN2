@@ -7,6 +7,7 @@ from flask_login import current_user, login_required
 from sqlalchemy import select
 
 from SIERRA_HEALTHCARE.app.core.excel import xlsx_response_bytes
+from SIERRA_HEALTHCARE.app.modules.procurement.comments import comments_by_identity
 from SIERRA_HEALTHCARE.app.core.pagination import paginate
 from SIERRA_HEALTHCARE.app.core.security import module_permissions, permission_required
 from SIERRA_HEALTHCARE.app.extensions import db
@@ -328,6 +329,8 @@ def decision_history(po_id):
 @login_required
 @any_factory_view
 def export_orders():
+    from SIERRA_HEALTHCARE.app.modules.procurement.reporting import ProcurementReportSupplement, SUMMARY_HEADERS, summary_values
+    supplement = ProcurementReportSupplement()
     try:
         filters = _filters()
         queue = "confirmed" if request.args.get("queue") == "confirmed" else "requests"
@@ -339,7 +342,7 @@ def export_orders():
             eligible = factory_lines_statement(current_user).where(PurchaseOrder.id.in_(selected_pos)).with_only_columns(PurchaseOrderLine.id)
         quantities = confirmation_lines_statement().where(PurchaseOrderLine.id.in_(eligible)).subquery("export_factory_quantities")
         current_statuses = current_status_statement().subquery("export_current_factory_status")
-        statement = (select(PurchaseOrder.po_ref, PurchaseOrderLine.line_number, Item.item_code, Item.nupco_code, Item.item_name,
+        statement = (select(PurchaseOrder.id.label('canonical_po_id'), PurchaseOrderLine.id.label('canonical_line_id'), PurchaseOrder.po_ref, PurchaseOrderLine.line_number, Item.item_code, Item.nupco_code, Item.item_name,
             quantities.c.ordered.label("ordered_qty"), quantities.c.confirmed, quantities.c.responded, SupplierResponseLine.eta,
             quantities.c.shortfall, quantities.c.waiting, quantities.c.ordered.label("active_ordered"),
             quantities.c.additional, SupplierResponseLine.remarks, Supplier.name.label("supplier_name"),
@@ -365,8 +368,17 @@ def export_orders():
             number = int(value)
             return str(number) if abs(number) > 999999999999999 else number
         def values():
-            for row in db.session.execute(statement):
-                yield (row.po_ref, row.line_number, row.item_code, row.nupco_code, row.item_name, excel_quantity(row.ordered_qty),
+            from itertools import islice
+            cursor = iter(db.session.execute(statement))
+            while True:
+                batch = list(islice(cursor, 350))
+                if not batch:
+                    break
+                po_map, line_map, ready_map = supplement.collect(
+                    (row.canonical_po_id for row in batch),
+                    line_ids=(row.canonical_line_id for row in batch))
+                for row in batch:
+                    yield (row.po_ref, row.line_number, row.item_code, row.nupco_code, row.item_name, excel_quantity(row.ordered_qty),
                     excel_quantity(row.confirmed) if row.responded else "Not Yet Responded", row.eta,
                     PROPOSAL_LABELS[row.proposal_status] if row.proposal_status in {"PENDING", "REJECTED", "CHANGES_REQUESTED"}
                         else line_confirmation(int(row.active_ordered),int(row.confirmed),responded=bool(row.responded))["status_label"],
@@ -374,13 +386,16 @@ def export_orders():
                     0 if row.proposal_status == "PENDING" else excel_quantity(row.waiting), row.current_status_label,
                     excel_quantity(row.proposed_qty) if row.proposal_status in {"PENDING", "REJECTED", "CHANGES_REQUESTED"} else None,
                     row.proposed_eta if row.proposal_status in {"PENDING", "REJECTED", "CHANGES_REQUESTED"} else None,
-                    row.proposal_status or "")
-        output = xlsx_response_bytes(["PO Number", "PO Line", "Item Code", "NUPCO Code", "Item", "Ordered Qty",
+                    row.proposal_status or "", po_map.get(int(row.canonical_po_id),''),
+                    line_map.get(int(row.canonical_line_id),''), *summary_values(ready_map, row.canonical_line_id))
+        output = supplement.xlsx(["PO Number", "PO Line", "Item Code", "NUPCO Code", "Item", "Ordered Qty",
             "Accepted Confirmed Qty", "ETA", "Line Confirmation", "Remarks", "Supplier", "Additional Confirmed Qty", "Shortfall Qty",
-            "Waiting for Confirmation", "Current PO Status", "Factory Proposed Qty", "Proposed ETA", "Requester Decision"], values(), report_name="Factory Confirmed Orders" if queue == "confirmed" else "Factory Order Requests",
+            "Waiting for Confirmation", "Current PO Status", "Factory Proposed Qty", "Proposed ETA", "Requester Decision", "PO Comments", "Line Comments", *SUMMARY_HEADERS], values(), report_name="Factory Confirmed Orders" if queue == "confirmed" else "Factory Order Requests",
             filters={"Search": filters["search"], "Status": STATUS_LABELS.get(filters["status"], REVIEW_LABELS.get(filters["status"], "All"))})
-        return send_file(output, as_attachment=True, download_name="Factory_Confirmed_Orders.xlsx" if queue == "confirmed" else "Factory_Order_Requests.xlsx",
+        response = send_file(output, as_attachment=True, download_name="Factory_Confirmed_Orders.xlsx" if queue == "confirmed" else "Factory_Order_Requests.xlsx",
             mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
     except LookupError: abort(404)
     except PermissionError: abort(403)
     except (TypeError, ValueError): abort(400)

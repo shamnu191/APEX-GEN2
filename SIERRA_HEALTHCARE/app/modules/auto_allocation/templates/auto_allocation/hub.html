@@ -17,8 +17,14 @@
       <div class="aa-hub-features"><span>Active work only</span><span>No stock reserved</span><span>Booking history retained</span></div>
       <div class="aa-hub-card-footer"><a class="btn btn-secondary" href="{{ url_for('auto_allocation.drafts') }}">View Drafts <span aria-hidden="true">→</span></a></div>
     </article>
+    <article class="aa-hub-card" aria-labelledby="aaExcludedCardTitle">
+      <div class="aa-hub-card-head"><span class="aa-hub-icon" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4h13l6 6v18H7zM20 4v7h6M11 15h9M11 20h5"/><circle cx="23" cy="24" r="6"/><path d="M19 20l8 8"/></svg></span><span class="aa-tag">03 · Manage eligibility</span></div>
+      <h2 id="aaExcludedCardTitle">Excluded PO</h2><p>Temporarily exclude an entire Sales PO or specific lines from automatic allocation.</p>
+      <div class="aa-hub-features"><span>PO or selected lines</span><span>No stock holds</span><span>Restore when ready</span></div>
+      <div class="aa-hub-card-footer"><a class="btn btn-secondary" href="{{ url_for('auto_allocation_exclusions.index') }}">Manage Excluded PO <span aria-hidden="true">→</span></a></div>
+    </article>
   </div>
   <p class="aa-hub-note">Drafts and previews never reserve stock. Quantities and batch eligibility are revalidated when you confirm a booking.</p>
 </section>
-<link rel="stylesheet" href="{{ url_for('static',filename='css/auto_allocation.css') }}?v=0177">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/auto_allocation.css') }}?v=0187">
 {% endblock %}

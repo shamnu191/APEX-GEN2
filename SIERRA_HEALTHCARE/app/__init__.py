@@ -26,6 +26,8 @@ from SIERRA_HEALTHCARE.app.modules.hospitals.models import Hospital, HospitalIte
 from SIERRA_HEALTHCARE.app.modules.minimum_stock import models as minimum_stock_models
 from SIERRA_HEALTHCARE.app.modules.items.models import Item  # noqa: F401 - registers metadata
 from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse  # noqa: F401 - registers metadata
+from SIERRA_HEALTHCARE.app.modules.procurement import comments_models  # canonical PO/line history
+from SIERRA_HEALTHCARE.app.modules.auto_allocation import exclusion_models  # Healthcare Sales PO exclusions
 from SIERRA_HEALTHCARE.app.modules.procurement import confirmation_models  # normalized confirmation history
 from SIERRA_HEALTHCARE.app.modules.procurement import amendment_models  # normalized, same-PO amendments
 from SIERRA_HEALTHCARE.app.modules.procurement import ready_models  # normalized staging and canonical Dispatch allocations
@@ -159,6 +161,8 @@ def create_app(config_class=Config):
     app.register_blueprint(locations_bp)
     app.register_blueprint(inventory_bp)
     app.register_blueprint(procurement_bp)
+    from SIERRA_HEALTHCARE.app.modules.procurement.comments_routes import bp as po_comments_bp
+    app.register_blueprint(po_comments_bp)
     app.register_blueprint(ready_to_ship_bp)
     from SIERRA_HEALTHCARE.app.modules.procurement.amendment_routes import bp as amendments_bp
     from SIERRA_HEALTHCARE.app.modules.procurement.email_routes import bp as procurement_email_bp
@@ -192,6 +196,8 @@ def create_app(config_class=Config):
     app.register_blueprint(operations_bp)
     from SIERRA_HEALTHCARE.app.modules.auto_allocation.routes import bp as auto_allocation_bp
     app.register_blueprint(auto_allocation_bp)
+    from SIERRA_HEALTHCARE.app.modules.auto_allocation.exclusion_routes import bp as excluded_po_bp
+    app.register_blueprint(excluded_po_bp)
     from SIERRA_HEALTHCARE.app.modules.historical_openings.routes import bp as historical_openings_bp
     app.register_blueprint(historical_openings_bp)
     app.register_blueprint(tasks_bp)

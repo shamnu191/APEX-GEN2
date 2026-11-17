@@ -582,18 +582,31 @@ def export_shipments():
     status_filter = _filter_value("status", SHIPMENT_FILTER_STATUSES)
     transport_filter = _filter_value("transport", SHIPMENT_FILTER_TRANSPORT)
     rows = db.session.execute(shipment_export_statement(q, status=status_filter, transport=transport_filter).execution_options(stream_results=True, max_row_buffer=1000)).yield_per(1000)
-    output = xlsx_response_bytes(
+    from itertools import islice
+    from SIERRA_HEALTHCARE.app.modules.procurement.reporting import ProcurementReportSupplement, SUMMARY_HEADERS, summary_values
+    supplement = ProcurementReportSupplement()
+    def report_rows():
+        cursor = iter(rows)
+        while True:
+            batch = list(islice(cursor, 350))
+            if not batch:
+                return
+            po_map, line_map, ready_map = supplement.collect(
+                [r.purchase_order_id for r in batch],
+                line_ids=[r.purchase_order_line_id for r in batch])
+            for row in batch:
+                yield (row.po_ref, row.dispatch_ref, row.shipment_ref, row.bl_number or "", row.container_number or "",
+                       row.item_code, row.item_name, int(row.shipped_qty), row.transport_mode.title(),
+                       row.dispatch_date, row.expected_arrival_date, row.actual_port_arrival_date or "",
+                       row.actual_warehouse_arrival_date or "", SHIPMENT_STATUS_LABELS.get(row.status,row.status.replace("_"," ").title()),
+                       row.supplier_name, po_map.get(int(row.purchase_order_id),""), line_map.get(row.purchase_order_line_id,""), *summary_values(ready_map, row.purchase_order_line_id))
+    output = supplement.xlsx(
         [
             "PO ID", "Dispatch ID", "Shipment ID", "BL No", "Container Number", "Item Code", "Item Name", "Dispatch Qty",
             "Transport Mode", "Dispatch Date", "ETA", "Actual Port Arrival",
-            "Actual Warehouse Arrival", "Current Status", "Supplier",
+            "Actual Warehouse Arrival", "Current Status", "Supplier", "PO Comments", "Line Comments", *SUMMARY_HEADERS,
         ],
-        ((
-            row.po_ref, row.dispatch_ref, row.shipment_ref, row.bl_number or "", row.container_number or "", row.item_code, row.item_name,
-            int(row.shipped_qty), row.transport_mode.title(), row.dispatch_date,
-            row.expected_arrival_date, row.actual_port_arrival_date or "",
-            row.actual_warehouse_arrival_date or "", SHIPMENT_STATUS_LABELS.get(row.status, row.status.replace("_", " ").title()), row.supplier_name,
-        ) for row in rows),
+        report_rows(),
         report_name="Shipments Report",
         sheet_name="Shipments",
         filters={
@@ -607,9 +620,11 @@ def export_shipments():
         ],
         total_columns=["Dispatch Qty"],
     )
-    return send_file(
+    response = send_file(
         output,
         as_attachment=True,
         download_name=excel_report_filename("Upcoming_Shipments_Report"),
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
+    response.headers["Cache-Control"] = "private, no-store"
+    return response

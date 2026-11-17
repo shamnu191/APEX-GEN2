@@ -548,14 +548,15 @@ def active_supplier_statement(actor, q=''):
     return select(cast(source.c.supplier_id, String).label('value'), source.c.supplier_name.label('label')).distinct().order_by(source.c.supplier_name, cast(source.c.supplier_id, String))
 
 
-def export_detail_rows(actor, q='', supplier_id=None, *, status='ACTIVE'):
+def export_detail_rows(actor, q='', supplier_id=None, *, status='ACTIVE', include_identity=False):
     """Stream all matching entries, preserving Ready/line identities and scope."""
     statement = list_statement(actor, q=q, status=status, supplier_id=supplier_id)
     for row in db.session.execute(statement.execution_options(yield_per=500)).mappings():
         value = _item_summary(row)
-        yield [str(row[key] or '') for key in ('ready_ref','po_ref','line_number','supplier_name','item_code','nupco_code','item_name')] + [
+        values = [str(row[key] or '') for key in ('ready_ref','po_ref','line_number','supplier_name','item_code','nupco_code','item_name')] + [
             int(row['staged_qty']), int(row['active_ready_qty']), row['ready_date'],
             int(row['dispatched_qty']), int(row['raw_ready_qty']), value['status']]
+        yield ((int(row['po_id']), int(row['line_id'])), values) if include_identity else values
 
 
 def group_sources_payload(actor, po_line_id, page=1):

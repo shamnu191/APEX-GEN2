@@ -66,7 +66,7 @@ def open_order_detail(po, payload):
         if value is None:
             continue
         receipt_only = receipt_only or bool(value['receipt_only'])
-        rows.append({**{key: line.get(key) for key in ('item_name', 'item_code', 'nupco_code')},
+        rows.append({**{key: line.get(key) for key in ('item_name', 'item_code', 'nupco_code', 'comments_text')},
             'line_id': str(line['id']),
             **_quantities(value)})
     return {'lines': rows, 'totals': {key: (str(sum(int(row[key]) for row in rows if row[key] is not None))

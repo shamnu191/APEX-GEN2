@@ -1,32 +1,32 @@
-# APEX GEN2 0185 — DigitalOcean deployment (complete application)
+# APEX GEN2 0188 — DigitalOcean deployment
 
 This is one complete application: the root `run:app` hosts Sierra Healthcare
 and Sierra Life. Healthcare uses `DATABASE_URL`; Life uses
 `SIERRA_LIFE_DATABASE_URL`. These must identify two separate PostgreSQL databases.
-All APEX GEN2 0185 Thin Top Bar changes in Sierra Healthcare and Sierra Life are included, along with the retained workflows and Aurora design system. This UI update introduces no new database migration.
+All 0188 reporting/export changes and prior 0186–0187 Procurement comment and exclusion workflows remain in the two workspace packages.
 
-## Read this before the first release
+## Historical migration compatibility — retain both profiles
 
-The historical local 0155 and the original GitHub cloud 0131 have different
+The original local 0155 source and the historical GitHub cloud 0131 have different
 historical migration chains. Some revision labels are reused. This package
 retains BOTH histories, in separate directories, and never combines their
 conflicting historical scripts in one Alembic tree.
 
 | Target | Profile and directory | Current source head |
 | --- | --- | --- |
-| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261111_0159_auto_allocation` |
-| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261111_0159_auto_allocation` |
+| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261115_0187_exclusion_lines` |
+| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261115_0187_exclusion_lines` |
 | Independent Sierra Life | `SIERRA_LIFE/migrations_life`; separate `alembic_version_life` table | `life_0009_central_scope` |
 
 The cloud profile preserves all 122 historical cloud revision scripts exactly
 as retrieved from GitHub commit `a666f645db97682e88eff1b5b59fdc597a012d76`, then
-adds eleven forward revisions after 0131. The full 132-revision local Healthcare
-history and nine-revision independent Life history are retained intact.
-Version 0185 introduces no new migration beyond the prior 0179 package. If
-production is already at these heads, the existing authorized job is a no-op.
+retains all subsequent cloud revisions through 0187. The 134-revision local
+Healthcare history and nine-revision Life history are also retained intact.
 Migration checks verify file hashes, dependency graphs, revision/ownership,
 schema contracts and review fingerprints. Do not stamp, reset, downgrade, or
 delete migration records to bypass a stop.
+
+For the 0188 reporting update itself there are no new migrations beyond the 0187 head. Compared with a previously deployed 0185 package, Healthcare has two additional migrations: `20261115_0186_po_comments` and `20261115_0187_exclusion_lines`. Sierra Life has no additional migration.
 
 GitHub source is not proof of the live database's revision or schema. This
 package was not deployed, and no production database was modified. First audit
@@ -93,7 +93,7 @@ The web service AND pre-deploy job must receive the same database configuration.
 | `GUNICORN_WORKERS` / `GUNICORN_THREADS` | `1` / `4`, preserving the earlier baseline |
 | `GUNICORN_TIMEOUT` | `600`, configurable |
 | `INTERCOMPANY_AUTODELIVER` | Preserve existing setting; `false` during reviewed Factory transition, then `true` |
-| `APEX_AUTO_MIGRATE` | `false` until the migration job is explicitly authorized |
+| `APEX_AUTO_MIGRATE` | `true` **only on the already authorized PRE_DEPLOY job**; absent/false on the web service |
 
 Preserve `LIFE_SECRET_KEY`, `FEDERATION_SERVICE_KEY`, email/OAuth credentials,
 `EMAIL_TOKEN_ENCRYPTION_KEY`, and storage settings if already configured. Keep
@@ -203,10 +203,8 @@ cutover; never manufacture a marker or reimport live Factory history.
 Before reopening normal writes, check existing Admin/non-Admin login, the
 workspace switcher, assigned permissions, both queues, an authorized factory
 dispatch/Healthcare receipt, correct stock ownership, exports/PDFs, notifications
-and requester-only Delivery Request decisions. The 0185 changes are limited
-to the existing thin-header Modules launcher and related presentation in both
-workspaces; business and database logic is unchanged. Back up both databases
-going forward. See `DIGITALOCEAN_UPDATE_0185.md`.
+and requester-only Delivery Request decisions. The Aurora UI and existing approval
+logic are unchanged. Back up both databases going forward.
 
 ## Optional persistent product images
 

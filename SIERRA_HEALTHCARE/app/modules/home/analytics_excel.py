@@ -239,23 +239,72 @@ def _append_rows_sheet(wb: Workbook, name: str, rows: Iterable[Mapping], *, titl
     try: first=next(iterator)
     except StopIteration:
         _append_title(ws,title or name); ws.append(["No authorized data for the selected configuration."]); return ws
-    first=dict(first); headers=[str(k).replace('_',' ').title() for k in first.keys()]; keys=list(first.keys())
-    for idx,h in enumerate(headers,1): ws.column_dimensions[get_column_letter(idx)].width=min(34,max(12,len(h)+3))
+    first=dict(first)
+    procurement_rows = 'PO LINE ID' in first or 'SHIPMENT LINE ID' in first
+    if procurement_rows:
+        from itertools import chain
+        from SIERRA_HEALTHCARE.app.modules.procurement.reporting import ProcurementReportSupplement, enrich_analytics_rows
+        supplement = getattr(wb, '_procurement_supplement', None)
+        if supplement is None:
+            supplement = ProcurementReportSupplement()
+            wb._procurement_supplement = supplement
+        iterator = iter(enrich_analytics_rows(chain([first], iterator), supplement))
+        first = next(iterator)
+    keys=list(first.keys())
+    headers=[str(k).replace('_',' ').title() for k in keys]
+    if procurement_rows:
+        from itertools import chain
+        from SIERRA_HEALTHCARE.app.modules.procurement.reporting import (
+            unified_rows, REPORT_TEXT_COLUMNS, REPORT_WRAP_COLUMNS, REPORT_WIDTHS,
+        )
+        # Preserve each existing analytics dataset and its own columns. Only the
+        # canonical PO detail rows acquire the unified same-sheet report fields.
+        headers = [k if k in REPORT_TEXT_COLUMNS | REPORT_WRAP_COLUMNS else h for k,h in zip(keys,headers)]
+        source_rows = ([dict(row).get(k) for k in keys] for row in chain([first], iterator))
+        export_rows = unified_rows(keys, source_rows, list(range(len(keys))))
+        headers.append('Report Row')
+        row_keys = [*keys, 'Report Row']
+    else:
+        from itertools import chain
+        export_rows = ([dict(row).get(k) for k in keys] for row in chain([first], iterator))
+        row_keys = keys
+    for idx,h in enumerate(headers,1):
+        width = REPORT_WIDTHS.get(row_keys[idx-1], min(34,max(12,len(h)+3))) if procurement_rows else min(34,max(12,len(h)+3))
+        ws.column_dimensions[get_column_letter(idx)].width=width
     _append_title(ws,title or name)
     ws.append([])
     ws.append([_cell(ws,h,font=Font(bold=True,color=WHITE),fill=_BLUE_FILL,border=_CELL_BORDER,alignment=Alignment(horizontal="center",wrap_text=True)) for h in headers])
-    def emit(row):
-        d=dict(row); cells=[]
-        for k in keys:
-            v=d.get(k); fmt=None
+    count=0
+    for row in export_rows:
+        count+=1;cells=[]
+        for k,v in zip(row_keys,row):
+            fmt=None
+            if k in {'PO Line', 'PO', 'ITEM CODE', 'NUPCO'} or (procurement_rows and k in REPORT_TEXT_COLUMNS):
+                v = str(v) if v is not None else ''
+                fmt = '@'
+            if procurement_rows and (k in REPORT_WRAP_COLUMNS or k == 'Report Row'):
+                from SIERRA_HEALTHCARE.app.core.excel import _safe
+                v = _safe(v)
+                cells.append(_cell(ws,v,border=_CELL_BORDER,alignment=Alignment(wrap_text=True,vertical='top')))
+                continue
             if isinstance(v, date) and not isinstance(v, datetime): fmt="dd-mmm-yyyy"
             elif isinstance(v,(int,float,Decimal)): fmt='#,##0.00'
             cells.append(_cell(ws,v,border=_CELL_BORDER,number_format=fmt))
+        if procurement_rows:
+            ws.row_dimensions[5+count].height=getattr(row,'excel_row_height',30)
         ws.append(cells)
-    emit(first)
-    for row in iterator: emit(row)
-    ws.auto_filter.ref=f"A5:{get_column_letter(len(headers))}5"
+    ws.auto_filter.ref=f"A5:{get_column_letter(len(headers))}{5+count if procurement_rows else 5}"
     return ws
+
+
+def _finish_procurement_supplement(workbook):
+    supplement = getattr(workbook, '_procurement_supplement', None)
+    if supplement is not None:
+        try:
+            supplement.append_to(workbook)
+        finally:
+            supplement.close()
+        del workbook._procurement_supplement
 
 
 def _stream_mapping(stmt):
@@ -317,7 +366,7 @@ def build_widget_workbook(user, spec: dict, widget: dict):
         for point in points:
             rows.append({"Category":point.get("label"), **{label: point.get(field, 0) for label, field in zip(labels, fields)}})
         _append_rows_sheet(wb,"Supporting Data",rows,title="Supporting Aggregate Data")
-    out=SpooledTemporaryFile(max_size=2*1024*1024,mode="w+b"); wb.save(out); out.seek(0)
+    out=SpooledTemporaryFile(max_size=2*1024*1024,mode="w+b"); _finish_procurement_supplement(wb); wb.save(out); out.seek(0)
     return out, excel_report_filename(title)
 
 
@@ -397,7 +446,7 @@ def build_home_workbook(user, widgets: list[dict]):
         elif key in {"po_quantity_status","top_due_pos","due_by_supplier","due_by_item"}:
             _append_rows_sheet(wb,f"{short} Lines",_stream_mapping(requirement_detail_statement(user,spec)),title=f"{short} · Contributing Operations Lines")
 
-    out=SpooledTemporaryFile(max_size=2*1024*1024,mode="w+b"); wb.save(out); out.seek(0)
+    out=SpooledTemporaryFile(max_size=2*1024*1024,mode="w+b"); _finish_procurement_supplement(wb); wb.save(out); out.seek(0)
     return out, excel_report_filename("APEX_GEN2_Analytics_Workspace")
 
 
@@ -416,5 +465,5 @@ def build_procurement_workbook(user, spec: dict):
                        ("Waiting for WH Receipt",waiting_arrival_detail_statement(spec))):
         _append_rows_sheet(wb,title,_stream_mapping(stmt),title=title)
     out=SpooledTemporaryFile(max_size=2*1024*1024,mode="w+b")
-    wb.save(out);out.seek(0)
+    _finish_procurement_supplement(wb); wb.save(out);out.seek(0)
     return out, excel_report_filename("APEX_GEN2_Procurement_Pipeline")

@@ -421,10 +421,15 @@ def _build_xlsx_response_bytes(
     total_columns: Sequence[str] | None = None,
     generated_date: date | None = None,
     company_title: str = COMPANY_TITLE,
+    extra_sheets: Sequence[Mapping[str, object]] | None = None,
+    text_columns: Iterable[str] | None = None,
+    wrap_columns: Iterable[str] | None = None,
+    column_widths: Mapping[str, float] | None = None,
 ) -> BinaryIO:
     report_date = generated_date or _business_date()
     headers = [str(h) for h in headers]
     column_count = len(headers)
+    text_columns, wrap_columns = set(text_columns or ()), set(wrap_columns or ())
     if not column_count:
         raise ValueError("Excel report requires at least one column header.")
 
@@ -450,7 +455,7 @@ def _build_xlsx_response_bytes(
     ws.oddFooter.right.color = MUTED
 
     for idx, header in enumerate(headers, start=1):
-        ws.column_dimensions[_column_letter(idx)].width = _column_width(header)
+        ws.column_dimensions[_column_letter(idx)].width = (column_widths or {}).get(header, _column_width(header))
 
     _band_row(ws, column_count, company_title, fill=FILL_NAVY, font=FONT_TITLE, height=25, row_number=1)
     _band_row(ws, column_count, report_name.upper(), fill=FILL_BLUE_PALE, font=FONT_REPORT, height=22, row_number=2)
@@ -538,6 +543,7 @@ def _build_xlsx_response_bytes(
             totals_by_index[idx] = 0
 
     row_count = 0
+    record_count = 0
     max_data_rows = XLSX_MAX_ROWS - TABLE_HEADER_ROW - (1 if totals_by_index else 0)
     row_style_cache = {}
     row_iterator = iter(rows)
@@ -559,6 +565,8 @@ def _build_xlsx_response_bytes(
             values = values[:column_count]
 
         row_count += 1
+        if not getattr(raw_row, "excel_is_continuation", False):
+            record_count += 1
         base_fill = FILL_ALT if row_count % 2 == 0 else FILL_WHITE
         base_font = FONT_BODY
         row_color = getattr(raw_row, "excel_background", None)
@@ -580,7 +588,13 @@ def _build_xlsx_response_bytes(
             number_format = None
             alignment = ALIGN_LEFT
 
-            if _is_quantity_header(header):
+            if header in text_columns:
+                normalized = _safe(str(raw_value)) if raw_value is not None else ""
+                number_format = "@"
+            if header in wrap_columns:
+                alignment = ALIGN_LEFT_WRAP
+                row_needs_wrap = row_needs_wrap or bool(str(normalized))
+            elif _is_quantity_header(header):
                 alignment = ALIGN_RIGHT
                 if isinstance(normalized, Number):
                     number_format = "#,##0"
@@ -588,7 +602,7 @@ def _build_xlsx_response_bytes(
                 alignment = ALIGN_RIGHT
                 if isinstance(normalized, Number):
                     number_format = "#,##0.000"
-            elif _is_long_text_header(header):
+            elif _is_long_text_header(header) or header in {"PO Comments", "Line Comments"}:
                 alignment = ALIGN_LEFT_WRAP
                 row_needs_wrap = row_needs_wrap or bool(str(normalized))
             elif isinstance(normalized, (date, datetime)):
@@ -607,8 +621,13 @@ def _build_xlsx_response_bytes(
                 sums_by_index[idx] += normalized
 
             rendered.append(_styled_cell(ws, normalized, font=font, fill=fill, alignment=alignment, border=CELL_BORDER, number_format=number_format))
+        # Write-only worksheets serialize a row when it is appended. Set the
+        # opt-in Procurement height first so wrapped comments are not clipped.
+        explicit_height = getattr(raw_row, "excel_row_height", None)
+        if explicit_height is not None:
+            ws.row_dimensions[TABLE_HEADER_ROW + row_count].height = min(409, max(15, float(explicit_height)))
         ws.append(rendered)
-        if row_needs_wrap:
+        if explicit_height is None and row_needs_wrap:
             ws.row_dimensions[TABLE_HEADER_ROW + row_count].height = 30
 
     last_data_row = TABLE_HEADER_ROW + row_count
@@ -633,10 +652,70 @@ def _build_xlsx_response_bytes(
     ws.print_area = f"A1:{_column_letter(column_count)}{print_end}"
 
     final_replacements = {
-        sentinel: _resolved_metric(measure, row_count=row_count, headers=headers, sums=sums_by_index)
+        sentinel: _resolved_metric(measure, row_count=record_count, headers=headers, sums=sums_by_index)
         for sentinel, measure in substitutions.items()
     }
+    for spec in extra_sheets or ():
+        append_report_detail_sheet(wb, spec, company_title=company_title)
     return _finalize_report_workbook(wb, final_replacements)
+
+
+def append_report_detail_sheet(workbook, spec, *, company_title=COMPANY_TITLE):
+    """Append read-only detail history without rebuilding the main report or totals."""
+    headers = [str(value) for value in spec["headers"]]
+    ws = workbook.create_sheet(_clean_sheet_name(str(spec["name"])))
+    ws.sheet_view.showGridLines = False
+    ws.freeze_panes = "A5"
+    ws.print_title_rows = "4:4"
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_margins = PageMargins(left=.3, right=.3, top=.4, bottom=.4)
+    text_columns = set(spec.get("text_columns", ()))
+    wrap_columns = set(spec.get("wrap_columns", ()))
+    for index, header in enumerate(headers, 1):
+        ws.column_dimensions[_column_letter(index)].width = (spec.get("widths") or {}).get(header, _column_width(header))
+    # Merge the title/note across the report width, including write-only exports.
+    # A long explanatory note must not be clipped into the first identifier cell.
+    last_column = _column_letter(len(headers))
+    for row_number in (1, 2, 3):
+        ws.merged_cells.add(f"A{row_number}:{last_column}{row_number}")
+    ws.row_dimensions[1].height = 25
+    ws.row_dimensions[2].height = 23
+    ws.row_dimensions[3].height = 31
+    ws.row_dimensions[4].height = 32
+    ws.append([_styled_cell(ws, company_title if i == 0 else None, font=FONT_TITLE, fill=FILL_NAVY) for i in range(len(headers))])
+    ws.append([_styled_cell(ws, str(spec["name"]), font=FONT_REPORT)])
+    ws.append([_styled_cell(ws, spec.get("note", "Read-only detail records; summary totals are not additive across repeated report rows."), alignment=ALIGN_LEFT_WRAP)])
+    ws.append([_styled_cell(ws, h, font=FONT_HEADER, fill=FILL_NAVY, alignment=ALIGN_HEADER_LEFT) for h in headers])
+    count = 0
+    for row in spec["rows"]:
+        count += 1
+        if count > XLSX_MAX_ROWS - 4:
+            raise ExcelExportError("Report detail history exceeds the Excel sheet limit. Narrow the report filters.")
+        cells = []
+        for header, value in zip(headers, row):
+            value = _safe(value)
+            fmt = None
+            alignment = ALIGN_LEFT_WRAP if header in wrap_columns else ALIGN_LEFT
+            if header in text_columns:
+                value, fmt = str(value or ""), "@"
+            elif isinstance(value, datetime):
+                # All application timestamps are explicitly converted by the caller.
+                value = value.replace(tzinfo=None)
+                fmt = "dd mmm yyyy hh:mm"
+            elif isinstance(value, date):
+                fmt = "dd mmm yyyy"
+            elif isinstance(value, Number):
+                alignment, fmt = ALIGN_RIGHT, "#,##0" if value == int(value) else "#,##0.###"
+            cells.append(_styled_cell(ws, value, fill=FILL_ALT if count % 2 == 0 else FILL_WHITE,
+                                      alignment=alignment, number_format=fmt))
+        ws.append(cells)
+    end = count + 4
+    ws.auto_filter.ref = f"A4:{_column_letter(len(headers))}{end}"
+    ws.print_area = f"A1:{_column_letter(len(headers))}{end}"
+    return ws
 
 
 def xlsx_response_bytes(
@@ -650,6 +729,10 @@ def xlsx_response_bytes(
     total_columns: Sequence[str] | None = None,
     generated_date: date | None = None,
     company_title: str = COMPANY_TITLE,
+    extra_sheets: Sequence[Mapping[str, object]] | None = None,
+    text_columns: Iterable[str] | None = None,
+    wrap_columns: Iterable[str] | None = None,
+    column_widths: Mapping[str, float] | None = None,
 ) -> BinaryIO:
     try:
         return _build_xlsx_response_bytes(
@@ -662,6 +745,8 @@ def xlsx_response_bytes(
             total_columns=total_columns,
             generated_date=generated_date,
             company_title=company_title,
+            extra_sheets=extra_sheets,
+            text_columns=text_columns, wrap_columns=wrap_columns, column_widths=column_widths,
         )
     except ExcelExportError:
         raise

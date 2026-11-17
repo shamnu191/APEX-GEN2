@@ -530,8 +530,20 @@ def export_receipts():
     if status not in VALID_FILTERS and status != "ACTION_REQUIRED":
         status = ""
     result = db.session.execute(warehouse_receipt_export_statement(q, status=status).execution_options(stream_results=True, max_row_buffer=1000)).yield_per(1000)
-    rows = (
-        (
+    from itertools import islice
+    from SIERRA_HEALTHCARE.app.modules.procurement.reporting import ProcurementReportSupplement, SUMMARY_HEADERS, summary_values
+    supplement = ProcurementReportSupplement()
+    def report_rows():
+        cursor = iter(result)
+        while True:
+            batch = list(islice(cursor, 350))
+            if not batch:
+                break
+            po_map, line_map, ready_map = supplement.collect(
+                (r.canonical_purchase_order_id for r in batch),
+                line_ids=(r.canonical_purchase_order_line_id for r in batch))
+            for row in batch:
+                yield (
             row.receipt_ref or "",
             row.po_ref,
             row.dispatch_ref,
@@ -557,17 +569,18 @@ def export_receipts():
             format_business_datetime(row.created_at) if row.created_at else "",
             RECEIVING_STATUS_LABELS.get(row.receiving_status, row.receiving_status),
             RECEIVING_STATUS_LABELS.get(row.receipt_allocation_status, row.receipt_allocation_status),
+            po_map.get(int(row.canonical_purchase_order_id), '') if row.canonical_purchase_order_id else '',
+            line_map.get(int(row.canonical_purchase_order_line_id), '') if row.canonical_purchase_order_line_id else '',
+            *summary_values(ready_map, row.canonical_purchase_order_line_id),
         )
-        for row in result
-    )
-    output = xlsx_response_bytes(
+    output = supplement.xlsx(
         [
             "Warehouse Receipt ID", "PO Number", "Dispatch ID", "Shipment ID", "BL No", "Container Number", "Item Code", "NUPCO Code",
             "Item Name", "Shipment Qty", "Good Qty", "Damage Qty", "Missing Qty", "Accounted Qty", "Batch", "MFG Date", "EXP Date",
             "SFDA Status At Receipt", "Locations", "Damage Report ID", "Damage Remarks", "Received By", "Received Date", "Current Receiving Status",
-            "Receipt Allocation Status",
+            "Receipt Allocation Status", "PO Comments", "Line Comments", *SUMMARY_HEADERS,
         ],
-        rows,
+        report_rows(),
         report_name="Warehouse Receipt Report",
         sheet_name="Warehouse Receipt",
         filters={"Search": q or None, "Status": RECEIVING_STATUS_LABELS.get(status, status) if status else None},
@@ -587,9 +600,11 @@ def export_receipts():
         actor_id=current_user.id,
     )
     db.session.commit()
-    return send_file(
+    response = send_file(
         output,
         as_attachment=True,
         download_name=excel_report_filename("Warehouse_Receipt_Report"),
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
+    response.headers["Cache-Control"] = "private, no-store"
+    return response

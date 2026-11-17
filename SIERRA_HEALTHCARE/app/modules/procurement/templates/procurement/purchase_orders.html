@@ -1,7 +1,7 @@
 {% extends 'layouts/base.html' %}
 {% from 'components/pagination.html' import render_pagination %}
 {% block title %}{{ workspace_title|default("Purchase Orders") }} · {{ app_name }}{% endblock %}
-{% block extra_head %}{{ super() }}<script src="{{ url_for('static',filename='js/open_order_view.js') }}?v=0143" defer></script><script src="{{ url_for('static',filename='js/factory_proposal_review.js') }}?v=0122" defer></script><link rel="stylesheet" href="{{ url_for('static',filename='css/supplier_confirmation.css') }}?v=0107-response"><link rel="stylesheet" href="{{ url_for('static',filename='css/procurement_workflow_layout.css') }}?v=0120"><script src="{{ url_for('static',filename='js/supplier_confirmation.js') }}?v=0156" defer></script><link rel="stylesheet" href="{{ url_for('static',filename='css/local_factory_status.css') }}?v=0122"><script src="{{ url_for('static',filename='js/local_factory_status.js') }}?v=0156" defer></script>{% endblock %}
+{% block extra_head %}{{ super() }}<script src="{{ url_for('static',filename='js/open_order_view.js') }}?v=0187" defer></script><script src="{{ url_for('static',filename='js/factory_proposal_review.js') }}?v=0122" defer></script><link rel="stylesheet" href="{{ url_for('static',filename='css/supplier_confirmation.css') }}?v=0107-response"><link rel="stylesheet" href="{{ url_for('static',filename='css/procurement_workflow_layout.css') }}?v=0120"><script src="{{ url_for('static',filename='js/supplier_confirmation.js') }}?v=0156" defer></script><link rel="stylesheet" href="{{ url_for('static',filename='css/local_factory_status.css') }}?v=0122"><script src="{{ url_for('static',filename='js/local_factory_status.js') }}?v=0156" defer></script>{% endblock %}
 {% block content %}
 <section class="hero-strip phase4-hero">
   <div><span class="phase-tag">PROCUREMENT</span><div><h2>{{ workspace_title|default("Purchase Orders") }}</h2><p>{{ workspace_description|default("Authorized Procurement processing for Purchase Orders.") }}</p></div></div>
@@ -13,7 +13,7 @@
     <div><p class="eyebrow">{{ 'Complete History' if page_mode == 'all' else 'PO Register' }}</p><h2>{{ workspace_title|default("Purchase Orders") }}</h2><p>{{ workspace_description|default("Open a PO for details and operational actions.") }}</p></div>
     <div class="toolbar-actions">
       
-      <a data-excel-export-choice class="btn btn-secondary" href="{{ url_for('procurement.export_purchase_orders', q=q, status=status_filter, supplier=supplier_filter) }}">Export Excel</a>
+      <a data-excel-export-choice class="btn btn-secondary" data-full-export-url="{{ url_for('procurement.export_purchase_orders', view=page_mode) }}" href="{{ url_for('procurement.export_purchase_orders', view=page_mode, q=q, status=status_filter, supplier=supplier_filter) }}">Export Excel</a>
     </div>
   </div>
   <form class="items-searchbar phase4-filter-toolbar procurement-history-filters apex-filterbar" method="get">
@@ -83,7 +83,7 @@
 
 {% endif %}
 
-<div class="erp-modal" id="poDetailsModal" data-open-orders-mode="{{ '1' if page_mode == 'open' else '0' }}" data-page-mode="{{ page_mode }}" aria-hidden="true" role="dialog" aria-modal="true"><div class="erp-modal-backdrop" data-po-modal-close></div><div class="erp-modal-card phase4-wide-modal"><header class="erp-modal-header"><div><p class="eyebrow">Purchase Order</p><div class="modal-title-line"><h2>PO Details</h2><span class="reference-chip mono" id="modalPoRef">—</span></div></div><button class="modal-close-button" type="button" data-po-modal-close>×</button></header>
+<div class="erp-modal" id="poDetailsModal" data-open-orders-mode="{{ '1' if page_mode == 'open' else '0' }}" data-page-mode="{{ page_mode }}" aria-hidden="true" role="dialog" aria-modal="true"><div class="erp-modal-backdrop" data-po-modal-close></div><div class="erp-modal-card phase4-wide-modal"><header class="erp-modal-header"><div><p class="eyebrow">Purchase Order</p><div class="modal-title-line"><h2>PO Details</h2><span class="reference-chip mono" id="modalPoRef">—</span></div></div><div class="proc-po-comment-actions"><button class="btn btn-secondary btn-small" id="procPoCommentOpen" type="button">Add Comment</button></div><button class="modal-close-button" type="button" data-po-modal-close>×</button></header>
   {% if procurement_permissions.edit and page_mode not in ['open','pending'] %}<div class="modal-mode-bar" id="poEditControls"><label class="edit-enable-control"><input type="checkbox" id="enablePoEdit"><span class="edit-switch"></span><span><strong>Enable Edit</strong><small>Unlock safe PO fields</small></span></label><span class="edit-mode-badge" id="poEditBadge" hidden>Editing Enabled</span></div>{% endif %}
   <div class="erp-modal-body item-modal-scroll"><div class="modal-error" id="poModalError" hidden></div><div class="modal-loading" id="poModalLoading"><span class="loading-ring"></span><span>Loading PO details…</span></div><div id="poModalContent" hidden>
     {% if page_mode == 'open' %}
@@ -186,6 +186,7 @@
   </div></div><footer class="erp-modal-footer"><div class="modal-footer-actions">{% if procurement_permissions.edit %}<button class="btn btn-primary" id="saveDispatchChanges" type="button" hidden>Save Changes</button><button class="btn btn-secondary" id="cancelDispatchEdit" type="button" hidden>Cancel</button>{% endif %}<button class="btn btn-ghost" type="button" data-dispatch-modal-close>Close</button></div></footer>
 </div></div>
 {% endif %}
+{% include 'procurement/_po_comments_dialog.html' %}
 {% include 'procurement/_order_etd_editor.html' %}
 
 {% if po_page is defined and po_page and show_po_table|default(true) %}
@@ -194,5 +195,5 @@
 <script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0164" defer></script>
 {% endif %}
 {% endblock %}
-{% block extra_scripts %}{{ super() }}<script src="{{ url_for('static',filename='js/po_placement.js') }}?v=0127" defer></script><script src="{{ url_for('static', filename='js/order_planned_etd.js') }}?v=0122" defer></script><script src="{{ url_for('static',filename='js/po_email_dialog.js') }}?v=0119" defer></script>{% endblock %}
+{% block extra_scripts %}{{ super() }}<script src="{{ url_for('static',filename='js/po_placement.js') }}?v=0127" defer></script><script src="{{ url_for('static',filename='js/procurement_po_comments.js') }}?v=0187" defer></script><link rel="stylesheet" href="{{ url_for('static',filename='css/po_comments_exclusions.css') }}?v=0187"><script src="{{ url_for('static', filename='js/order_planned_etd.js') }}?v=0122" defer></script><script src="{{ url_for('static',filename='js/po_email_dialog.js') }}?v=0119" defer></script>{% endblock %}
 

@@ -56,6 +56,7 @@ class OperationsOrderLine(db.Model):
     __tablename__ = "operations_order_lines"
     __table_args__ = (
         UniqueConstraint("operations_order_id", "line_number", name="uq_operations_order_lines_order_line"),
+        UniqueConstraint("id", "operations_order_id", name="uq_operations_lines_id_order"),
         CheckConstraint("price_wo_vat IS NULL OR price_wo_vat BETWEEN -999999999999999.999 AND 999999999999999.999", name="ck_operations_lines_price_wo_finite"),
         CheckConstraint("price_w_vat IS NULL OR price_w_vat BETWEEN -999999999999999.999 AND 999999999999999.999", name="ck_operations_lines_price_w_finite"),
         CheckConstraint("quantity IS NULL OR quantity >= 0", name="ck_operations_lines_quantity_nonnegative"),

@@ -822,10 +822,12 @@ def _build_po_payload(po: PurchaseOrder, *, can_edit: bool, allow_dispatch_delet
             "warehouse_receiving":_warehouse_receiving_payload(shipment,warehouse_receipt_map.get(shipment.id,[]),purchase_order_id=po.id) if shipment and shipment.status in {SHIPMENT_CLEARED_PORT,SHIPMENT_ARRIVED_WAREHOUSE,SHIPMENT_RECEIVED_WAREHOUSE} else None,
         })
     cancellation_rows=_cancellation_rows(po);cancellation_conversations=_cancellation_conversations(po,list(line_progress.values()));pending=next((row for row in cancellation_conversations if row["pending"]),None)
+    from .comments import comments_by_identity
+    po_comment_text, line_comment_text = comments_by_identity([po.id], line_ids=[line.id for line in lines])
     line_payloads=[]
     for line in lines:
         lp=line_progress[line.id]
-        line_payloads.append({"id":line.id,"item_id":line.item_id,"item_code":line.item.item_code,"item_name":line.item.item_name,"nupco_code":line.item.nupco_code,"manufacturer":po.supplier.name,"ordered_qty":int(line.ordered_qty),"supplier_approved_qty":int(lp["approved"]),"supplier_shortfall_qty":int(lp["shortfall"]),"supplier_excess_confirmed_qty":int(lp.get("excess_confirmed",0)),"cancelled_qty":int(lp["cancelled"]),"remaining_ordered_qty":int(lp["remaining_ordered"]),"effective_qty":int(lp["effective"]),"dispatched_qty":int(lp["dispatched"]),"remaining_dispatch":int(lp["remaining_dispatch"]),"cancellable_qty":int(lp["cancellable"]),
+        line_payloads.append({"id":line.id,"id_exact":str(line.id),"comments_text":line_comment_text.get(line.id,""),"item_id":line.item_id,"item_code":line.item.item_code,"item_name":line.item.item_name,"nupco_code":line.item.nupco_code,"manufacturer":po.supplier.name,"ordered_qty":int(line.ordered_qty),"supplier_approved_qty":int(lp["approved"]),"supplier_shortfall_qty":int(lp["shortfall"]),"supplier_excess_confirmed_qty":int(lp.get("excess_confirmed",0)),"cancelled_qty":int(lp["cancelled"]),"remaining_ordered_qty":int(lp["remaining_ordered"]),"effective_qty":int(lp["effective"]),"dispatched_qty":int(lp["dispatched"]),"remaining_dispatch":int(lp["remaining_dispatch"]),"cancellable_qty":int(lp["cancellable"]),
             "eligible_outstanding_qty": int(lp["remaining_dispatch"]), "line_number":line.line_number,
             "ordered_qty_exact":str(line.ordered_qty),"supplier_approved_qty_exact":str(lp["approved"]),
             "cancelled_qty_exact":str(lp["cancelled"]),
@@ -837,7 +839,7 @@ def _build_po_payload(po: PurchaseOrder, *, can_edit: bool, allow_dispatch_delet
     from SIERRA_HEALTHCARE.app.modules.procurement.email_workflow import current_version_has_sent_email
     place_allowed = can_place(current_user, po)
     can_prepare = any(module_permissions(current_user,key).edit for key in ("procurement_pending_orders","procurement_purchase_orders"))
-    return {"can_place":place_allowed,"place_url":url_for("procurement.place_order",po_id=po.id),"place_token":placement_form_token(po,current_user.id) if place_allowed else None,"can_prepare_email":can_prepare,"can_amend":can_amend(current_user) and po.status != PO_STATUS_CANCELLED,"amend_url":url_for("procurement_amendments.amend_po",po_id=po.id),"document_version":int(po.document_version),"issued_version":int(po.issued_version),"id":po.id,"id_exact":str(po.id),"po_ref":po.po_ref,"planned_etd":po.planned_etd.isoformat() if po.planned_etd else None,"planned_etd_display":format_business_date(po.planned_etd),"status":po.status,"status_label":_open_order_status_label(po,supplier_review.get("confirmation_summary")) if supplier_review.get("has_response") else po.status_label,"open_order_status_label":_open_order_status_label(po,supplier_review.get("confirmation_summary")),"email_status":po.email_status,"email_status_label":po.email_status_label,"supplier_id":po.supplier_id,"supplier_name":current_supplier.name,"supplier_email":current_supplier.email,"supplier_name_snapshot":po.supplier_name_snapshot,"supplier_email_snapshot":po.supplier_email_snapshot,"requester":po.requester.username if po.requester else "System / former user","created_at":format_business_date(po.created_at),"updated_at":format_business_date(po.updated_at),"line":line_payloads[0],"lines":line_payloads,"line_count":len(line_payloads),"progress":progress,"supplier_review":supplier_review,"dispatches":dispatch_rows,"cancellations":cancellation_rows,"cancellation_conversations":cancellation_conversations,"cancellation_summary":_cancellation_summary(po,progress),"pending_cancellation":pending,"can_edit":bool(can_edit),"can_line_adjust":bool(can_edit),"can_qty_adjust":bool(can_edit and module_permissions(current_user, "procurement_purchase_orders").edit),"can_ready_adjust":False,"can_send":bool(can_prepare and not current_version_has_sent_email(po) and po.status!=PO_STATUS_CANCELLED),"show_downstream":bool(supplier_review["downstream_visible"] and any(row["procurement_route"]=="INTERNATIONAL" for row in line_payloads)),"can_dispatch":bool(can_edit and supplier_review["downstream_visible"] and any(row["remaining_dispatch"]>0 for row in line_payloads)),"can_cancel":bool(can_edit and supplier_review["downstream_visible"] and any(row["cancellable_qty"]>0 for row in line_payloads) and po.status!=PO_STATUS_CANCELLED),"send_url":url_for("procurement.send_po",po_id=po.id),"email_url":url_for("procurement.po_email",po_id=po.id),"pdf_url":url_for("procurement.download_po_pdf",po_id=po.id),"direct_cancel_url":url_for("procurement.direct_cancellation",po_id=po.id),"direct_cancel_page_url":url_for("procurement.direct_cancellation_page",po_id=po.id)}
+    return {"can_place":place_allowed,"place_url":url_for("procurement.place_order",po_id=po.id),"place_token":placement_form_token(po,current_user.id) if place_allowed else None,"can_prepare_email":can_prepare,"can_amend":can_amend(current_user) and po.status != PO_STATUS_CANCELLED,"amend_url":url_for("procurement_amendments.amend_po",po_id=po.id),"document_version":int(po.document_version),"issued_version":int(po.issued_version),"id":po.id,"id_exact":str(po.id),"po_ref":po.po_ref,"planned_etd":po.planned_etd.isoformat() if po.planned_etd else None,"planned_etd_display":format_business_date(po.planned_etd),"status":po.status,"status_label":_open_order_status_label(po,supplier_review.get("confirmation_summary")) if supplier_review.get("has_response") else po.status_label,"open_order_status_label":_open_order_status_label(po,supplier_review.get("confirmation_summary")),"email_status":po.email_status,"email_status_label":po.email_status_label,"supplier_id":po.supplier_id,"supplier_name":current_supplier.name,"supplier_email":current_supplier.email,"supplier_name_snapshot":po.supplier_name_snapshot,"supplier_email_snapshot":po.supplier_email_snapshot,"requester":po.requester.username if po.requester else "System / former user","created_at":format_business_date(po.created_at),"updated_at":format_business_date(po.updated_at),"line":line_payloads[0],"lines":line_payloads,"line_count":len(line_payloads),"progress":progress,"supplier_review":supplier_review,"dispatches":dispatch_rows,"cancellations":cancellation_rows,"cancellation_conversations":cancellation_conversations,"cancellation_summary":_cancellation_summary(po,progress),"pending_cancellation":pending,"can_edit":bool(can_edit),"can_line_adjust":bool(can_edit),"can_qty_adjust":bool(can_edit and module_permissions(current_user, "procurement_purchase_orders").edit),"can_ready_adjust":False,"can_send":bool(can_prepare and not current_version_has_sent_email(po) and po.status!=PO_STATUS_CANCELLED),"show_downstream":bool(supplier_review["downstream_visible"] and any(row["procurement_route"]=="INTERNATIONAL" for row in line_payloads)),"can_dispatch":bool(can_edit and supplier_review["downstream_visible"] and any(row["remaining_dispatch"]>0 for row in line_payloads)),"can_cancel":bool(can_edit and supplier_review["downstream_visible"] and any(row["cancellable_qty"]>0 for row in line_payloads) and po.status!=PO_STATUS_CANCELLED),"send_url":url_for("procurement.send_po",po_id=po.id),"email_url":url_for("procurement.po_email",po_id=po.id),"comments_url":url_for("procurement_comments.get_comments",po_id=po.id),"pdf_url":url_for("procurement.download_po_pdf",po_id=po.id),"direct_cancel_url":url_for("procurement.direct_cancellation",po_id=po.id),"direct_cancel_page_url":url_for("procurement.direct_cancellation_page",po_id=po.id)}
 
 def _po_payload(po: PurchaseOrder, *, can_edit: bool, allow_dispatch_delete: bool = False) -> dict:
     from .factory_status import enrich_internal_status
@@ -875,6 +877,8 @@ def _build_status_payload(po: PurchaseOrder, *, can_request: bool = True) -> dic
         dlines=_dispatch_line_payloads(shipment.dispatch,line_progress,purchase_order_id=po.id)
         first=dlines[0] if dlines else {"item_code":"","item_name":""}
         shipment_rows.append({"shipment_ref":shipment.shipment_ref,"dispatch_ref":shipment.dispatch.dispatch_ref,"bl_number":shipment.bl_number,"container_number":shipment.container_number,"purchase_order_line_id":shipment.dispatch.purchase_order_line_id,"item_code":first["item_code"],"item_name":first["item_name"],"quantity":sum(row["quantity"] for row in dlines),"product_count":len(dlines),"lines":dlines,"mode":shipment.transport_mode.title(),"status":shipment.status_label,"status_code":shipment.status,"dispatch_date":shipment.dispatch_date.isoformat() if shipment.dispatch_date else "","etd":shipment.dispatch_date.isoformat() if shipment.dispatch_date else "","etd_display":format_business_date(shipment.dispatch_date),"eta":shipment.expected_arrival_date.isoformat() if shipment.expected_arrival_date else "","actual_port_arrival_date":shipment.actual_port_arrival_date.isoformat() if shipment.actual_port_arrival_date else "","cleared_from_port_date":shipment.cleared_from_port_date.isoformat() if shipment.cleared_from_port_date else "","actual_warehouse_arrival_date":shipment.actual_warehouse_arrival_date.isoformat() if shipment.actual_warehouse_arrival_date else "","next_process":"Warehouse Receipt" if shipment.status in {SHIPMENT_CLEARED_PORT,SHIPMENT_ARRIVED_WAREHOUSE} else "","warehouse_receiving":_warehouse_receiving_payload(shipment,warehouse_receipt_map.get(shipment.id,[]),purchase_order_id=po.id) if shipment.status in {SHIPMENT_CLEARED_PORT,SHIPMENT_ARRIVED_WAREHOUSE,SHIPMENT_RECEIVED_WAREHOUSE} else None,"steps":_shipment_steps(shipment,shipment.activities)})
+    from .comments import comments_by_identity
+    po_comment_text, line_comment_text = comments_by_identity([po.id], line_ids=[line.id for line in lines])
     line_payloads=[]
     for line in lines:
         lp=line_progress[line.id];line_payloads.append({"id":line.id,"item_code":line.item.item_code,"item_name":line.item.item_name,"nupco_code":line.item.nupco_code,"ordered_qty":int(line.ordered_qty),"supplier_approved_qty":int(lp["approved"]),"supplier_shortfall_qty":int(lp["shortfall"]),"supplier_excess_confirmed_qty":int(lp.get("excess_confirmed",0)),"cancelled_qty":int(lp["cancelled"]),"remaining_ordered_qty":int(lp["remaining_ordered"]),"effective_qty":int(lp["effective"]),"dispatched_qty":int(lp["dispatched"]),"remaining_dispatch":int(lp["remaining_dispatch"]),"cancellable_qty":int(lp["cancellable"])})
@@ -1063,13 +1067,15 @@ def download_po_pdf(po_id: int):
             abort(404)
         flash(str(exc), "error")
         return redirect(url_for("procurement.purchase_orders"))
-    return send_file(
+    response = send_file(
         BytesIO(pdf.content),
         mimetype="application/pdf",
         as_attachment=True,
         download_name=pdf.filename,
         max_age=0,
     )
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 def _po_email_workspace_context(po_id: int, *, submitted: dict | None = None, error: str | None = None) -> dict:
@@ -1558,6 +1564,23 @@ def my_orders():
         cancellation_filter=cancellation_filter,
         cancellation_options=CANCEL_STATE_LABELS,
     )
+
+
+@bp.get("/my-orders/export.xlsx")
+@login_required
+def export_order_requests():
+    """Read-only export using the same hierarchy as Procurement Order Request."""
+    from .reporting_order_requests import order_request_workbook
+    if not current_user.is_active or current_user.access_status != "ACTIVE":
+        abort(403)
+    output = order_request_workbook(current_user, request.args.get("q", "").strip(),
+        status=_filter_value("status", PO_FILTER_STATUSES),
+        cancellation=_filter_value("cancellation", PO_CANCELLATION_FILTERS))
+    response = send_file(output, as_attachment=True,
+        download_name=excel_report_filename("Procurement_Order_Requests"),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @bp.get("/my-orders/<int:po_id>/view")
@@ -2374,13 +2397,36 @@ def export_purchase_orders():
     email_filter = _filter_value("email", PO_EMAIL_FILTERS)
     cancellation_filter = _filter_value("cancellation", PO_CANCELLATION_FILTERS)
     supplier_filter = request.args.get("supplier", "").strip()
+    view = request.args.get("view", "all")
+    if view not in {"all", "open", "pending"}:
+        abort(400, description="Choose a valid Procurement report scope.")
+    if view == "open":
+        visible = open_purchase_orders_statement(q)
+    elif view == "pending":
+        visible = pending_purchase_orders_statement(q)
+    else:
+        visible = purchase_orders_statement(q, status=status_filter, email_status=email_filter,
+            cancellation=cancellation_filter, supplier=supplier_filter)
+    visible_ids = visible.with_only_columns(PurchaseOrder.id).order_by(None)
     rows = db.session.execute(
-        purchase_orders_export_statement(q, status=status_filter, email_status=email_filter, cancellation=cancellation_filter, supplier=supplier_filter).execution_options(stream_results=True, max_row_buffer=1000)
+        purchase_orders_export_statement().where(PurchaseOrder.id.in_(visible_ids))
+        .execution_options(stream_results=True, max_row_buffer=1000)
     ).yield_per(1000)
 
+    from itertools import islice
+    from SIERRA_HEALTHCARE.app.modules.procurement.reporting import ProcurementReportSupplement, SUMMARY_HEADERS, summary_values
+    supplement = ProcurementReportSupplement()
     def export_rows():
-        for row in rows:
-            yield (
+        cursor = iter(rows)
+        while True:
+            batch = list(islice(cursor, 350))
+            if not batch:
+                break
+            po_map, line_map, ready_map = supplement.collect(
+                [r.purchase_order_id for r in batch],
+                line_ids=[r.purchase_order_line_id for r in batch])
+            for row in batch:
+                yield (
                 row.po_ref,
                 row.supplier_name or "—",
                 row.requester_username or "System / former user",
@@ -2414,9 +2460,11 @@ def export_purchase_orders():
                 row.line_number,row.eta,"Local Factory" if row.procurement_route=="LOCAL_FACTORY" else "International",
                 int(row.local_received_qty),int(row.document_version),int(row.issued_version),
                 max(int(row.supplier_confirmed_qty)-int(row.current_ordered_qty),0) if row.supplier_response_recorded else 0,
+                po_map.get(row.purchase_order_id, ""), line_map.get(row.purchase_order_line_id, ""),
+                *summary_values(ready_map, row.purchase_order_line_id),
             )
 
-    output = xlsx_response_bytes(
+    output = supplement.xlsx(
         [
             "PO ID", "Supplier Name", "Requested By", "Item Code", "NUPCO Code", "Item Name",
             "Original Ordered Qty", "Cancelled Qty", "Effective Qty", "Dispatched Qty", "Remaining Qty",
@@ -2424,12 +2472,13 @@ def export_purchase_orders():
             "Cancellation Source", "Requester Reason", "Procurement Remarks", "Processed By", "Created Date",
             "Effective Ordered Qty", "Supplier Responded Qty", "Shortfall Qty", "Waiting for Confirmation", "Confirmation Status",
             "PO Line", "ETA", "Procurement Workflow", "Local Received Qty", "Document Version", "Issued Version",
-            "Additional Confirmed Qty",
+            "Additional Confirmed Qty", "PO Comments", "Line Comments", *SUMMARY_HEADERS,
         ],
         export_rows(),
-        report_name="Purchase Orders Report",
-        sheet_name="Purchase Orders",
+        report_name={"all":"Purchase Orders Report", "open":"Open Orders Report", "pending":"Pending Orders Report"}[view],
+        sheet_name={"all":"Purchase Orders", "open":"Open Orders", "pending":"Pending Orders"}[view],
         filters={
+            "Queue": view.title(),
             "Search": q or None,
             "PO Status": canonical_po_status_label(status_filter) if status_filter else None,
             "Email Status": email_filter.replace("_", " ").title() if email_filter else None,
@@ -2443,9 +2492,11 @@ def export_purchase_orders():
         ],
         total_columns=["Original Ordered Qty", "Cancelled Qty", "Effective Qty", "Dispatched Qty", "Remaining Qty"],
     )
-    return send_file(
+    response = send_file(
         output,
         as_attachment=True,
-        download_name=excel_report_filename("Purchase_Orders_Report"),
+        download_name=excel_report_filename({"all":"Purchase_Orders_Report", "open":"Open_Orders_Report", "pending":"Pending_Orders_Report"}[view]),
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
+    response.headers["Cache-Control"] = "private, no-store"
+    return response

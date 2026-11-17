@@ -1,0 +1,21 @@
+<div class="erp-modal proc-po-comment-modal" id="procPoCommentsDialog" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="procPoCommentsTitle">
+  <div class="erp-modal-backdrop" data-po-comments-close></div>
+  <div class="erp-modal-card">
+    <header class="erp-modal-header"><div><p class="eyebrow">Procurement · Comment History</p><h2 id="procPoCommentsTitle">Purchase Order Comments</h2></div><button class="modal-close-button" type="button" data-po-comments-close aria-label="Close">×</button></header>
+    <div class="erp-modal-body">
+      <p id="procPoCommentIdentity" class="cell-secondary"></p>
+      <div class="proc-po-comment-line-context" id="procPoCommentLineWrap" hidden><strong id="procPoCommentLineTitle"></strong><p id="procPoCommentLineCodes" class="cell-secondary"></p><p id="procPoCommentLineQty" class="cell-secondary"></p></div>
+      <p id="procPoCommentsFeedback" class="modal-error" role="alert" hidden></p>
+      <div class="proc-po-comment-history" id="procPoCommentsHistory" aria-live="polite"></div>
+      <div class="proc-po-comment-pager"><button class="btn btn-secondary btn-small" type="button" id="procPoCommentsPrev" hidden>Earlier</button><button class="btn btn-secondary btn-small" type="button" id="procPoCommentsNext" hidden>Next</button></div>
+      {% if procurement_permissions.edit %}
+      <form id="procPoCommentsForm" autocomplete="off">
+        <label class="form-field">Comment *<textarea id="procPoCommentsText" maxlength="4000" required placeholder="Add a Purchase Order comment"></textarea></label>
+        <label class="form-field" id="procPoCommentsReasonWrap" hidden>Correction / removal reason *<textarea id="procPoCommentsReason" maxlength="1000"></textarea></label>
+        <label class="form-field" id="procPoCommentsPasswordWrap" hidden>Current password *<input type="password" id="procPoCommentsPassword" autocomplete="current-password"></label>
+      </form>
+      {% endif %}
+    </div>
+    <footer class="erp-modal-footer"><button class="btn btn-secondary" type="button" data-po-comments-close>Cancel</button>{% if procurement_permissions.edit %}<button class="btn btn-primary" type="submit" form="procPoCommentsForm" id="procPoCommentsSave">Save Comment</button>{% endif %}</footer>
+  </div>
+</div>
