@@ -84,14 +84,14 @@
     ref.append(node('strong', 'mono', row.dispatch_ref || 'Dispatch'), node('small', '', date(row.dispatch_date || row.date)));
     head.append(ref, node('span', 'status-badge', row.status_label || 'Dispatched'));
     const metrics = node('div', 'system-detail-grid local-factory-dispatch-metrics');
-    [['Dispatched Qty', row.quantity_exact ?? row.quantity], ['Received Qty', row.received_qty_exact ?? row.received_qty], ['Good Qty', row.good_qty_exact ?? row.good_qty], ['Remaining to Receive', row.remaining_qty_exact ?? row.remaining_qty]]
+    [['Dispatched Quantity', row.quantity_exact ?? row.quantity], ['Received Quantity', row.received_qty_exact ?? row.received_qty], ['Good Quantity', row.good_qty_exact ?? row.good_qty], ['Remaining to Receive', row.remaining_qty_exact ?? row.remaining_qty]]
       .forEach(([label, value]) => metrics.append(detail(label, qty(value))));
     card.append(head, metrics);
     const lines = row.lines || [];
     if (lines.length) {
       const details = node('details', 'local-factory-dispatch-lines');
       details.append(node('summary', '', `${row.line_count ?? lines.length} Item${Number(row.line_count ?? lines.length) === 1 ? '' : 's'} · View Lines`));
-      const lineTable = table(['PO Line', 'Item', 'Dispatched Qty', 'Received Qty', 'Remaining to Receive'], 'local-factory-lines-table');
+      const lineTable = table(['PO Line', 'Item', 'Dispatched Quantity', 'Received Quantity', 'Remaining to Receive'], 'local-factory-lines-table');
       lines.forEach(line => {
         const tr = node('tr'), product = node('td', 'local-factory-item');
         product.append(node('strong', '', line.item_name || '—'), node('small', 'mono', [line.item_code, line.nupco_code].filter(Boolean).join(' · ')));

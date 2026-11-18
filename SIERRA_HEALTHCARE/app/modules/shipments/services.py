@@ -88,7 +88,7 @@ def _add_activity(
     return activity
 
 
-def _shipment_qty(value, label: str = "Shipment Qty") -> int:
+def _shipment_qty(value, label: str = "Shipment Quantity") -> int:
     raw = str(value or "").strip()
     if not raw or not raw.isdigit() or int(raw) <= 0:
         raise ShipmentValidationError(f"{label} must be a whole positive number.")
@@ -103,7 +103,7 @@ def _normalized_batches(rows, *, shipment_qty: int) -> list[dict]:
             raise ShipmentValidationError(f"Batch {index}: Batch Number is required.")
         if len(batch_number) > 128:
             raise ShipmentValidationError(f"Batch {index}: Batch Number is too long.")
-        qty = _shipment_qty(raw.get("qty"), f"Batch {index} Qty")
+        qty = _shipment_qty(raw.get("qty"), f"Batch {index} Quantity")
         mfg = _parse_date(raw.get("mfg_date"), f"Batch {index} Mfg Date")
         exp = _parse_date(raw.get("exp_date"), f"Batch {index} Exp Date")
         today = business_today()
@@ -118,7 +118,7 @@ def _normalized_batches(rows, *, shipment_qty: int) -> list[dict]:
         total = sum(row["qty"] for row in normalized)
         if total != int(shipment_qty):
             raise ShipmentValidationError(
-                f"Batch quantities total {total:,} pcs. Update Batch quantities to match the Shipment Qty of {int(shipment_qty):,} pcs."
+                f"Batch quantities total {total:,} pcs. Update Batch quantities to match the Shipment Quantity of {int(shipment_qty):,} pcs."
             )
     return normalized
 
@@ -259,7 +259,7 @@ def update_shipment(
         if shipment is None:
             raise ShipmentValidationError("Shipment was not found.")
         if shipment.status in {SHIPMENT_CLEARED_PORT, SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_RECEIVED_WAREHOUSE}:
-            raise ShipmentValidationError("Shipment Qty and Batch Details are read-only after Cleared from Port.")
+            raise ShipmentValidationError("Shipment Quantity and Batch Details are read-only after Cleared from Port.")
         if expected_old_etd is not None and _parse_date(expected_old_etd, "Previous ETD") != shipment.dispatch_date:
             raise ShipmentValidationError("ETD has changed since opening Shipment View. Reload and try again.")
         if expected_old_eta is not None and _parse_date(expected_old_eta, "Previous ETA") != shipment.expected_arrival_date:
@@ -329,7 +329,7 @@ def update_shipment(
             dline = dispatch_line_map.get(int(line.dispatch_line_id))
             if dline is None:
                 raise ShipmentValidationError("Shipment Dispatch Line linkage is invalid.")
-            new_qty = _shipment_qty(raw.get("shipped_qty"), "Shipment Qty")
+            new_qty = _shipment_qty(raw.get("shipped_qty"), "Shipment Quantity")
             if int(dline.id) in ready_dispatch_lines and new_qty != int(dline.dispatched_qty):
                 raise ShipmentValidationError('A Ready-linked Dispatch quantity cannot be rewritten. Delete the eligible Dispatch and review its restored Ready quantities.')
             progress = progress_by_line.get(int(line.purchase_order_line_id))
@@ -576,7 +576,7 @@ def progress_shipment_status(
                 batch_total = sum(int(batch.qty or 0) for batch in batches)
                 if batch_total != int(shipment_line.shipped_qty or 0):
                     raise ShipmentValidationError(
-                        f"Batch quantities total {batch_total:,} pcs but Shipment Qty is {int(shipment_line.shipped_qty or 0):,} pcs. Correct Batch Details before clearance."
+                        f"Batch quantities total {batch_total:,} pcs but Shipment Quantity is {int(shipment_line.shipped_qty or 0):,} pcs. Correct Batch Details before clearance."
                     )
             if port_arrival is None:
                 raise ShipmentValidationError("Port Arrival Date must be confirmed before Clearance from Port.")

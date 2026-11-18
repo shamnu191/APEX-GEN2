@@ -65,8 +65,8 @@
     const raw=String(input?.value||'').trim();
     const qty=/^\d+$/.test(raw)?BigInt(raw):0n,max=BigInt(row.dataset.requestable||'0');
     let message='';
-    if(!raw)message='Required Qty is required for the selected Line.';
-    else if(!/^\d+$/.test(raw)||qty<=0n||qty>9223372036854775807n)message='Required Qty must be a positive whole number.';
+    if(!raw)message='Required Quantity is required for the selected Line.';
+    else if(!/^\d+$/.test(raw)||qty<=0n||qty>9223372036854775807n)message='Required Quantity must be a positive whole number.';
     else if(qty>max)message=`Maximum available to request: ${fmt(max)}`;
     if(!message&&modeHidden?.value==='ORIGINAL_ONLY'){
       const required=selectedBoxes().map(box=>box.closest('[data-delivery-request-row]')).filter(other=>other.dataset.itemId===row.dataset.itemId).reduce((sum,other)=>{const text=other.querySelector('.delivery-required-qty')?.value||'0';return sum+(/^\d+$/.test(text)?BigInt(text):0n);},0n);
@@ -178,7 +178,7 @@
     lines.forEach((line)=>{
       const tr=document.createElement('tr');
       tr.dataset.areaId=String(line.area_id||'');tr.dataset.itemId=String(line.item_id);tr.dataset.available=String(line.eligible_available_qty||'0');tr.dataset.deliveryRequestRow='1';tr.dataset.lineNumber=String(line.line_number||'');tr.dataset.productName=String(line.item_name||'Product');tr.dataset.requestable=String(line.requestable_qty||0);
-      tr.innerHTML=`<td class="delivery-select-column"><input class="delivery-request-line-checkbox" type="checkbox" name="line_ids" value="${esc(line.operations_entry_id)}" ${line.selectable===false?'disabled':''}></td><td><span class="cell-primary mono">${esc(line.line_number||'—')}</span></td><td><span class="cell-primary table-clamp" title="${esc(line.item_name||'—')}">${esc(line.item_name||'—')}</span></td><td class="quantity-cell"><strong>${fmt(line.remaining_qty)}</strong></td><td class="quantity-cell"><strong>${fmt(line.active_requested_qty)}</strong></td><td class="quantity-cell required-qty-cell"><input class="delivery-required-qty" type="number" name="required_qty_${esc(line.operations_entry_id)}" min="1" max="${esc(line.requestable_qty||0)}" step="1" inputmode="numeric" disabled placeholder="Qty"><small class="delivery-required-error" hidden></small></td>`;
+      tr.innerHTML=`<td class="delivery-select-column"><input class="delivery-request-line-checkbox" type="checkbox" name="line_ids" value="${esc(line.operations_entry_id)}" ${line.selectable===false?'disabled':''}></td><td><span class="cell-primary mono">${esc(line.line_number||'—')}</span></td><td><span class="cell-primary table-clamp" title="${esc(line.item_name||'—')}">${esc(line.item_name||'—')}</span></td><td class="quantity-cell"><strong>${fmt(line.remaining_qty)}</strong></td><td class="quantity-cell"><strong>${fmt(line.active_requested_qty)}</strong></td><td class="quantity-cell required-qty-cell"><input class="delivery-required-qty" type="number" name="required_qty_${esc(line.operations_entry_id)}" min="1" max="${esc(line.requestable_qty||0)}" step="1" inputmode="numeric" disabled placeholder="Quantity"><small class="delivery-required-error" hidden></small></td>`;
       const identity=document.createElement('small');identity.className='cell-secondary';identity.textContent=[line.item_code,line.nupco_code?`NUPCO ${line.nupco_code}`:''].filter(Boolean).join(' · ');if(identity.textContent)tr.cells[2].append(identity);
       const stock=document.createElement('small');stock.className='cell-secondary';stock.textContent=`Eligible stock: ${fmt(line.eligible_available_qty)}`;tr.cells[2].append(stock);
       if(line.selectable===false){const status=document.createElement('small');status.className='cell-secondary';status.textContent=line.request_state||'Not requestable';tr.cells[2].append(status);}
@@ -240,7 +240,7 @@
     if(cfg.initial&&!reviewed){
       event.preventDefault();
       document.getElementById('deliveryReviewContext').textContent=`PO ${activePo} · Replacement Allowed: ${modeHidden.value==='REPLACEMENT_ALLOWED'?'Yes':'No'}`;
-      document.getElementById('deliveryReviewItems').innerHTML='<table class="erp-table compact-table"><thead><tr><th>PO Line</th><th>Item</th><th class="quantity-head">Requested Qty</th></tr></thead><tbody>'+chosen.map(row=>`<tr><td>${esc(row.dataset.lineNumber)}</td><td>${esc(row.dataset.productName)}</td><td class="quantity-cell">${fmt(row.querySelector('.delivery-required-qty').value)}</td></tr>`).join('')+'</tbody></table>';
+      document.getElementById('deliveryReviewItems').innerHTML='<table class="erp-table compact-table"><thead><tr><th>PO Line</th><th>Item</th><th class="quantity-head">Requested Quantity</th></tr></thead><tbody>'+chosen.map(row=>`<tr><td>${esc(row.dataset.lineNumber)}</td><td>${esc(row.dataset.productName)}</td><td class="quantity-cell">${fmt(row.querySelector('.delivery-required-qty').value)}</td></tr>`).join('')+'</tbody></table>';
       document.getElementById('deliveryReviewDetails').textContent=(cfg.initial.request_type==='CELIAC'?`Hospital: ${document.getElementById('directCeliacHospital').value} · Meals: ${document.getElementById('directCeliacMeals').value}\n`:'')+(remarks.value||'');
       document.getElementById('deliveryRequestReview').showModal();return;
     }

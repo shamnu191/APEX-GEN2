@@ -481,7 +481,7 @@ def row_policy(batch_id,row_id):
             raise OpeningValidationError('Invalid Invoice Line selection.')
         try: invoice_id=int(item.get('invoice_line_id'))
         except (ValueError,TypeError): raise OpeningValidationError('Invalid Invoice Line identity.')
-        qty=quantity(item.get('matched_qty'),'Matched Qty',optional=False)
+        qty=quantity(item.get('matched_qty'),'Matched Quantity',optional=False)
         if invoice_id in desired: raise OpeningValidationError('Duplicate Invoice Line selection.')
         desired[invoice_id]=qty
     # Each request updates only selections on the current invoice page. Other

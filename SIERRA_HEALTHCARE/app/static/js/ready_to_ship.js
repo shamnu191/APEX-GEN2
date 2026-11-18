@@ -120,7 +120,7 @@
       const batch = document.createElement('div'); batch.className = 'ready-batch-row'; batch.dataset.batchRow = '';
       for (const [key, label, type, attr] of [
         ['batch_number', 'Batch Number', 'text', 'batchNumber'], ['mfg_date', 'MFG', 'date', 'batchMfg'],
-        ['exp_date', 'EXP', 'date', 'batchExp'], ['quantity', 'Batch Qty', 'text', 'batchQty']]) {
+        ['exp_date', 'EXP', 'date', 'batchExp'], ['quantity', 'Batch Quantity', 'text', 'batchQty']]) {
         const input = document.createElement('input'); input.type = type; input.dataset[attr] = '';
         input.setAttribute('aria-label', `${label} ${index + 1}`); input.value = value[key] || '';
         if (key === 'batch_number') input.maxLength = 128;
@@ -171,7 +171,7 @@
       if (number > BigInt(row.max || '0')) throw Error('A selected quantity exceeds its displayed available balance. Refresh the lines or reduce the quantity.');
       const selected = {[mode === 'stage' ? 'purchase_order_line_id' : 'ready_line_id']: row.id, quantity: number.toString()};
       if (mode === 'stage') {
-        if (!validDay(row.readyDate)) throw Error('Enter a valid Ready Date in the same row as every selected Qty to Add.');
+        if (!validDay(row.readyDate)) throw Error('Enter a valid Ready Date in the same row as every selected Quantity to Add.');
         selected.ready_date = row.readyDate;
       }
       if (mode === 'dispatch') {
@@ -184,7 +184,7 @@
           const count = quantity(batch.quantity); total += count;
           return {batch_number: batch.batch_number, mfg_date: batch.mfg_date, exp_date: batch.exp_date, quantity: count.toString()};
         });
-        if (total !== number) throw Error(`Batch total ${format(total)} must equal Qty to Dispatch ${format(number)}. Difference: ${format(total - number)}.`);
+        if (total !== number) throw Error(`Batch total ${format(total)} must equal Quantity to Dispatch ${format(number)}. Difference: ${format(total - number)}.`);
       }
       rows.push(selected);
     }
@@ -272,12 +272,12 @@
         tableCell(row, line.ready_ref || '—', 'ready_ref', 'mono');
         const cell = tableCell(row, '', 'batches', 'ready-review-batches');
         for (const batch of line.batches || []) {
-          const detail = document.createElement('div'); detail.textContent = `${batch.batch_number} · MFG ${batch.mfg_date} · EXP ${batch.exp_date} · Qty ${format(batch.qty ?? batch.quantity)}`; cell.append(detail);
+          const detail = document.createElement('div'); detail.textContent = `${batch.batch_number} · MFG ${batch.mfg_date} · EXP ${batch.exp_date} · Quantity ${format(batch.qty ?? batch.quantity)}`; cell.append(detail);
         }
       }
     }
     document.getElementById('readyReviewTitle').textContent = mode === 'dispatch' ? 'Review Dispatch' : mode === 'delete' ? 'Review Delete Ready Item' : mode === 'release' ? 'Review Undispatched Release' : 'Review Ready to Ship Quantities';
-    document.getElementById('readyReviewDescription').textContent = mode === 'dispatch' ? 'Confirm the actual quantities leaving the supplier. Inventory will change only through Warehouse Receiving.' : mode === 'delete' ? 'Confirm voiding this undispatched Ready entry. Its original record and history will be retained.' : mode === 'release' ? 'Only the reviewed undispatched staging is released. Existing Dispatches remain unchanged.' : 'Only these quantities will be staged. Ordered Qty and Inventory remain unchanged.';
+    document.getElementById('readyReviewDescription').textContent = mode === 'dispatch' ? 'Confirm the actual quantities leaving the supplier. Inventory will change only through Warehouse Receiving.' : mode === 'delete' ? 'Confirm voiding this undispatched Ready entry. Its original record and history will be retained.' : mode === 'release' ? 'Only the reviewed undispatched staging is released. Existing Dispatches remain unchanged.' : 'Only these quantities will be staged. Ordered Quantity and Inventory remain unchanged.';
     const metadata = document.getElementById('readyReviewMeta'); metadata.replaceChildren();
     const values = data.review;
     for (const [label, value] of [['Supplier', values.supplier_name], ['Dispatch Date', values.dispatch_date], ['ETA', values.expected_arrival_date], ['BL No', values.bl_number], ['Container', values.container_number], ['Remarks', values.remarks]]) {

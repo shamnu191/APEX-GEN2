@@ -14,7 +14,7 @@
     $('amendSelected').innerHTML = selected.size ? [...selected.values()].map(item => `
       <div class="selected-order-item">
         <div><strong>${esc(item.item_code)}</strong><small class="cell-secondary">${esc(item.item_name)}</small><small class="cell-secondary mono">${esc(item.nupco_code)}</small></div>
-        <label class="form-field"><span>Ordered Qty</span><input type="text" inputmode="numeric" pattern="[0-9]+" required maxlength="19" value="${esc(item.ordered_qty)}" data-qty="${esc(item.id)}" aria-label="Ordered Qty for ${esc(item.item_code)}"></label>
+        <label class="form-field"><span>Ordered Quantity</span><input type="text" inputmode="numeric" pattern="[0-9]+" required maxlength="19" value="${esc(item.ordered_qty)}" data-qty="${esc(item.id)}" aria-label="Ordered Quantity for ${esc(item.item_code)}"></label>
         <button class="btn btn-ghost btn-small" type="button" data-remove="${esc(item.id)}">Delete</button>
       </div>`).join('') : '<p class="lookup-empty">Choose an item using Add Item.</p>';
   }
@@ -72,7 +72,7 @@
     if (!selected.size) { error('Add at least one new item.'); return; }
     const lines = [...selected.values()].map(item => ({item_id: String(item.id), ordered_qty: item.ordered_qty.trim()}));
     if (lines.some(line => !/^[0-9]+$/.test(line.ordered_qty) || BigInt(line.ordered_qty) < 1n || BigInt(line.ordered_qty) > 9223372036854775807n)) {
-      error('Enter a positive whole-number Ordered Qty for each added item.'); return;
+      error('Enter a positive whole-number Ordered Quantity for each added item.'); return;
     }
     const serialized = JSON.stringify(lines);
     if (!requestKey || serialized !== lastPayload) { requestKey = crypto.randomUUID(); lastPayload = serialized; }

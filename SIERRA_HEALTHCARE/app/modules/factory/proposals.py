@@ -113,10 +113,12 @@ def stage_factory_proposal(*, po, actor_id, proposed, request_key, payload_sha25
     proposal = FactoryQuantityProposal(purchase_order_id=po.id, factory_order_request_id=request.id,
         document_version=int(po.issued_version), submitted_by=actor_id, request_key=request_key,
         payload_sha256=payload_sha256, remarks=remarks or None, status="PENDING", created_at=now, updated_at=now)
+    from .approval_policy import customer_proposal_change_type
     for line_id, value in proposed.items():
         old = state["by_line"].get(line_id)
         proposal.lines.append(FactoryQuantityProposalLine(purchase_order_id=po.id, purchase_order_line_id=line_id,
-            active_ordered_qty=state["quantities"][line_id], proposed_qty=value["quantity"], proposed_eta=value["eta"],
+            active_ordered_qty=state["quantities"][line_id], proposed_qty=value["quantity"],
+            proposal_change_type=customer_proposal_change_type(po, state, line_id, value), proposed_eta=value["eta"],
             proposed_remarks=value["remarks"], previous_confirmed_qty=int(old.approved_qty) if old else 0,
             previous_response_recorded=bool(old.response_recorded) if old else False,
             previous_response_updated_at=old.updated_at if old else None, is_current=True))
@@ -190,7 +192,7 @@ def proposal_document_version_is_current(po, proposal):
     Only a complete consecutive chain of explicitly identified legacy active-
     quantity PDF refreshes qualifies. Real amendments, cancellations, corrections,
     unissued drafts and missing document versions still require a new proposal.
-    The caller separately checks fresh tokens, active Qty and accepted responses.
+    The caller separately checks fresh tokens, active Quantity and accepted responses.
     """
     current = int(po.issued_version)
     previous = int(proposal.document_version)

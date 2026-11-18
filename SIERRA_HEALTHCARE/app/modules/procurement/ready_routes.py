@@ -147,8 +147,8 @@ def export_details():
                     yield [*values, po_comments.get(po_id, ''), line_comments.get(line_id, ''), *summary_values(ready_map, line_id)]
         output = supplement.xlsx(
             ['Ready Reference' ,'PO Number','PO Line','Supplier','Item Code','NUPCO','Item Name',
-             'Original Ready Qty','Active Ready Qty','Ready Date','Effective Dispatched Qty',
-             'Remaining Undispatched Qty','Current Ready Status','PO Comments','Line Comments',*SUMMARY_HEADERS],
+             'Original Ready Quantity','Active Ready Quantity','Ready Date','Effective Dispatched Quantity',
+             'Remaining Undispatched Quantity','Current Ready Status','PO Comments','Line Comments',*SUMMARY_HEADERS],
             report_rows(),
             report_name='Ready to Ship Details', filters={'Search':q, 'Supplier ID':supplier_id or 'All active suppliers', 'Status':status})
         response = send_file(output, as_attachment=True, download_name=excel_report_filename('Ready to Ship Details'),

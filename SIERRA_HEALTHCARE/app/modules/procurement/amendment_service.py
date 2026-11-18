@@ -82,7 +82,7 @@ def _normalize(lines, reason):
             raise AmendmentValidationError("Invalid amendment item.")
         try:
             item_id = exact_qty(row.get("item_id"), "Item ID", positive=True)
-            qty = exact_qty(row.get("ordered_qty"), "Ordered Qty", positive=True)
+            qty = exact_qty(row.get("ordered_qty"), "Ordered Quantity", positive=True)
         except ValueError as exc:
             raise AmendmentValidationError(str(exc)) from exc
         if item_id in seen:

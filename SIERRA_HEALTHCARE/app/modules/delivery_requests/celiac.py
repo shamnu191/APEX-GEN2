@@ -96,15 +96,23 @@ def can_access_celiac_request(user, request_row) -> bool:
 
 
 def eligible_celiac_lines_statement(request_row, *, po_id=None, search=""):
-    # The Warehouse acts on the requester's current authorized Sales scope.
-    stmt = bookable_operations_lines_statement(str(search or "")[:180], limit=None, user=request_row.requested_by).where(
+    """All authorized open Celiac lines, including zero remaining and no stock."""
+    from SIERRA_HEALTHCARE.app.modules.operations.line_ordering import po_line_ordering
+    stmt = select(OperationsOrderLine).join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id).outerjoin(
+        Item, Item.id == OperationsOrderLine.item_id).where(
         OperationsOrderLine.area_id == request_row.celiac_area_id,
-        OperationsOrderLine.line_type == "NORMAL", Item.is_active.is_(True),
-        celiac_line_predicate(),
-    )
+        OperationsOrderLine.line_type == "NORMAL", OperationsOrderLine.is_active.is_(True),
+        OperationsOrderLine.is_cancelled.is_(False), OperationsOrder.is_closed.is_(False),
+        celiac_line_predicate(), operations_cost_visibility_predicate(request_row.requested_by))
+    stmt = apply_operations_scope(stmt, request_row.requested_by).options(
+        joinedload(OperationsOrderLine.order), joinedload(OperationsOrderLine.item))
     if po_id is not None:
         stmt = stmt.where(OperationsOrderLine.operations_order_id == int(po_id))
-    return stmt
+    if str(search or "").strip():
+        pattern = f"%{str(search).strip()[:180]}%"
+        stmt = stmt.where(or_(OperationsOrderLine.line_number.ilike(pattern), Item.item_code.ilike(pattern),
+                             Item.nupco_code.ilike(pattern), Item.item_name.ilike(pattern)))
+    return stmt.order_by(*po_line_ordering())
 
 
 def eligible_celiac_pos_statement(request_row, *, search=""):
@@ -126,43 +134,36 @@ def _positive(value, label):
 
 
 def validate_celiac_po_lines(*, po_id, area_id, requested_lines, owner, actor,
-                             exclude_request_id=None, original_only=False):
-    from .services import _normalize_requested_lines, require_no_active_requests
-    wanted = _normalize_requested_lines(requested_lines)
-    stmt = apply_operations_scope(select(OperationsOrderLine).where(
-        OperationsOrderLine.id.in_(sorted(wanted)), OperationsOrderLine.operations_order_id == int(po_id),
-        OperationsOrderLine.area_id == int(area_id), OperationsOrderLine.is_active.is_(True),
-        OperationsOrderLine.line_type == 'NORMAL', celiac_line_predicate(),
-        operations_cost_visibility_predicate(owner), operations_cost_visibility_predicate(actor)), owner)
-    stmt = apply_operations_scope(stmt, actor).order_by(OperationsOrderLine.id).options(
-        selectinload(OperationsOrderLine.item), selectinload(OperationsOrderLine.order), selectinload(OperationsOrderLine.po_type))
-    entries = list(db.session.scalars(stmt.with_for_update(of=OperationsOrderLine).execution_options(populate_existing=True)))
-    if {line.id for line in entries} != set(wanted):
-        raise DeliveryRequestValidationError('Select authorized Celiac lines from this PO and the same assigned Area.')
-    from SIERRA_HEALTHCARE.app.modules.operations.closure import require_open_lines
-    require_open_lines(entries, DeliveryRequestValidationError)
+                             exclude_request_id=None, original_only=False, box_size=None, number_of_meals=None):
+    """Compatibility boundary for approved request editing: server-derived only.
+
+    ``original_only`` remains accepted for older callers, but physical shortage
+    is handled in Warehouse preparation and never blocks Celiac PO eligibility.
+    """
+    from types import SimpleNamespace
+    from .services import require_no_active_requests
+    plan = celiac_po_plan(SimpleNamespace(requested_by=owner, celiac_area_id=area_id,
+        box_size=box_size, number_of_meals=number_of_meals), po_id, actor, lock=True)
+    entries, wanted = _require_complete_celiac_plan(plan, requested_lines)
     require_no_active_requests(entries, exclude_request_id=exclude_request_id)
-    quantities = tracking_quantity_snapshots_by_line_ids(sorted(wanted))
-    for line in entries:
-        if line.item is None or not line.item.is_active:
-            raise DeliveryRequestValidationError('Every selected PO line requires an active Item Master link.')
-        remaining = max(0, quantities[line.id].remaining_qty) if line.id in quantities else 0
-        if wanted[line.id] > remaining:
-            raise DeliveryRequestValidationError(f'PO Line {line.line_number}: Required Qty exceeds current Remaining Qty ({remaining:,}).')
-    if original_only:
-        from .stock_validation import require_original_stock
-        require_original_stock((line.item, wanted[line.id], f'PO Line {line.line_number}') for line in entries)
     return entries, wanted
 
 
 def create_celiac_request(*, requested_by_user, area_id, hospital_name, number_of_meals,
-                          replacement_allowed, submission_key, remarks=None, po_id=None, requested_lines=None):
+                          replacement_allowed, submission_key, box_size=None, remarks=None, po_id=None, requested_lines=None):
     """Create intake once; caller commits its audit and central notifications."""
     order_perm = module_permissions(requested_by_user, "operations_order_tracking")
     req_perm = module_permissions(requested_by_user, "operations_delivery_request")
     if (not getattr(requested_by_user, "is_active", False) or requested_by_user.access_status != 'ACTIVE'
             or not order_perm.view or not (order_perm.edit or req_perm.edit)):
         raise DeliveryRequestValidationError("Your account is not authorized to create Delivery Requests.")
+    from SIERRA_HEALTHCARE.app.modules.celiac_denominations.rules import box_type
+    from SIERRA_HEALTHCARE.app.modules.celiac_denominations.services import require_healthcare
+    require_healthcare()
+    try:
+        box_size = box_type(box_size)
+    except ValueError as exc:
+        raise DeliveryRequestValidationError(str(exc)) from exc
     actor_id = int(requested_by_user.id)
     area_id = _positive(area_id, "Area")
     meals = _positive(number_of_meals, "Number of Meals")
@@ -189,37 +190,44 @@ def create_celiac_request(*, requested_by_user, area_id, hospital_name, number_o
         DeliveryRequest.requested_by_user_id == actor_id, DeliveryRequest.celiac_submission_key == key,
     ))
     if existing is not None:
-        if (existing.celiac_area_id, existing.hospital_name, existing.number_of_meals, existing.replacement_allowed, existing.remarks) != (area_id, hospital, meals, allowed, clean_remarks):
+        if (existing.celiac_area_id, existing.hospital_name, existing.number_of_meals, existing.box_size, existing.replacement_allowed, existing.remarks) != (area_id, hospital, meals, box_size, allowed, clean_remarks):
             raise DeliveryRequestValidationError("This form was already submitted with different values. Open a new Celiac request form.")
         if po_id is not None:
             from .services import _normalize_requested_lines
             if existing.operations_order_id != int(po_id) or {l.operations_entry_id:l.requested_qty for l in existing.lines} != _normalize_requested_lines(requested_lines):
                 raise DeliveryRequestValidationError('This form was already submitted with different PO lines or quantities.')
         return existing
-    entries, wanted = [], {}
+    entries, wanted, plan = [], {}, []
     if po_id is not None:
+        from types import SimpleNamespace
         po_id = _positive(po_id, 'Purchase Order')
-        entries, wanted = validate_celiac_po_lines(po_id=po_id, area_id=area_id, requested_lines=requested_lines,
-            owner=requested_by_user, actor=requested_by_user, original_only=not allowed)
+        intake = SimpleNamespace(requested_by=requested_by_user, celiac_area_id=area_id,
+                                 box_size=box_size, number_of_meals=meals)
+        plan = celiac_po_plan(intake, po_id, requested_by_user, lock=True)
+        entries, wanted = _require_complete_celiac_plan(plan, requested_lines)
+        from .services import require_no_active_requests
+        require_no_active_requests(entries)
     elif requested_lines is not None:
         raise DeliveryRequestValidationError('A canonical Purchase Order is required for selected lines.')
     row = DeliveryRequest(
         request_ref=next_reference("DRQ", date_format="%y%m%d"), request_type=REQUEST_TYPE_CELIAC,
         request_mode=REQUEST_MODE_REPLACEMENT_ALLOWED if allowed else REQUEST_MODE_ORIGINAL_ONLY,
         requested_by_user_id=actor_id, celiac_area_id=area_id, hospital_name=hospital,
-        number_of_meals=meals, replacement_allowed=allowed, celiac_submission_key=key,
+        number_of_meals=meals, box_size=box_size, replacement_allowed=allowed, celiac_submission_key=key,
         status=DELIVERY_REQUEST_PENDING_WAREHOUSE, remarks=clean_remarks,
         source_order_id=None, operations_order_id=po_id,
     )
     db.session.add(row)
     db.session.flush()
+    plan_by_id = {int(value["id"]): value for value in plan}
     row.lines.extend(DeliveryRequestLine(operations_entry_id=line.id, item_id=line.item_id,
-        requested_qty=wanted[line.id], status=DELIVERY_REQUEST_PENDING_WAREHOUSE) for line in entries)
+        requested_qty=wanted[line.id], status=DELIVERY_REQUEST_PENDING_WAREHOUSE,
+        **_denomination_snapshot(plan_by_id[line.id])) for line in entries)
     db.session.flush()
     add_audit_event(module="delivery_requests", action="celiac_delivery_request_created",
         summary=f"Celiac Delivery Request {row.request_ref} created for {area.name}.",
         entity_type="delivery_request", entity_id=row.id, reference=row.request_ref, actor_id=actor_id,
-        metadata={"area_id": area_id, "hospital_name": hospital, "number_of_meals": meals,
+        metadata={"area_id": area_id, "hospital_name": hospital, "number_of_meals": meals, "box_size": box_size,
                   "replacement_allowed": allowed, "requester_user_id": actor_id, "stock_committed": False,
                   "operations_order_id": str(po_id) if po_id else None,
                   "requested_lines": {str(k):str(v) for k,v in wanted.items()}})
@@ -230,21 +238,99 @@ def create_celiac_request(*, requested_by_user, area_id, hospital_name, number_o
 
 
 def requester_bound_celiac(row):
-    from .approval_services import request_fingerprint
-    return bool(row.request_type == REQUEST_TYPE_CELIAC and row.lines and row.approval is not None
-                and row.approval.request_fingerprint == request_fingerprint(row))
+    """Whether the approved original request already chose its PO lines.
+
+    Warehouse may refresh a denomination version without changing an approved
+    quantity. That refresh changes the current fingerprint, but cannot erase
+    the original approval's immutable PO-line selection.
+    """
+    if row.request_type != REQUEST_TYPE_CELIAC or row.approval is None:
+        return False
+    from SIERRA_HEALTHCARE.app.core.models import AuditEvent
+    from .approval_models import DeliveryRequestApprovalEvent
+    evidence = db.session.scalar(select(AuditEvent.event_metadata).join(
+        DeliveryRequestApprovalEvent, DeliveryRequestApprovalEvent.audit_event_id == AuditEvent.id
+    ).where(DeliveryRequestApprovalEvent.approval_id == row.approval.id,
+            DeliveryRequestApprovalEvent.action == "APPROVED")
+        .order_by(DeliveryRequestApprovalEvent.version.desc()).limit(1))
+    snapshot = evidence.get("after") if isinstance(evidence, dict) else None
+    if isinstance(snapshot, dict) and isinstance(snapshot.get("lines"), list):
+        return bool(snapshot["lines"])
+    # Missing historical evidence must not turn an existing bound request into
+    # an unrestricted Warehouse PO selection.
+    return bool(row.lines)
 
 
-def select_celiac_purchase_order(*, request_id, po_id, requested_lines, actor_user):
-    """Resolve one actual Sales PO and exact original lines before stock response."""
-    if not getattr(actor_user, "is_active", False) or not module_permissions(actor_user, "warehouse_delivery_requests").edit:
+class CeliacPlanningError(DeliveryRequestValidationError):
+    def __init__(self, message, line_errors):
+        super().__init__(message)
+        self.line_errors = line_errors
+
+
+def _require_complete_celiac_plan(plan, requested_lines=None):
+    errors = [{"po_line_id": row["id"], "error": row["error"], "requested_qty": row["requested_qty"],
+               "remaining_eligible_qty": row["remaining_eligible_qty"]} for row in plan if row["error"]]
+    if errors:
+        raise CeliacPlanningError(f"{len(errors)} requested item(s) need correction. " + " ".join(
+            f"PO Line {next(row['line_number'] for row in plan if row['id'] == error['po_line_id'])}: {error['error']}"
+            for error in errors), errors)
+    required = [row for row in plan if row["is_required"]]
+    if not required:
+        raise DeliveryRequestValidationError("This PO has no required Celiac items for the selected box.")
+    if len(required) > 2000:
+        raise DeliveryRequestValidationError(
+            f"This PO contains {len(required):,} required item lines. One stock response supports at most 2,000 required lines; "
+            "the complete PO remains visible, but this request cannot be created until the business scope is corrected.")
+    wanted = {int(row["id"]): int(row["requested_qty"]) for row in required}
+    if requested_lines is not None:
+        if not isinstance(requested_lines, dict):
+            raise DeliveryRequestValidationError("Refresh the complete Celiac PO selection.")
+        submitted = {_positive(k, "PO Line"): _positive(v, "Requested Quantity") for k, v in requested_lines.items()}
+        if len(submitted) != len(requested_lines) or submitted != wanted:
+            raise DeliveryRequestValidationError("Requested quantities or required PO lines changed. Reload every PO line; manually overridden or omitted quantities are not accepted.")
+    return [row["entry"] for row in required], wanted
+
+
+def _denomination_snapshot(plan_row):
+    from decimal import Decimal
+    return {"celiac_denomination_id": int(plan_row["denomination_id"]),
+            "celiac_denomination": Decimal(plan_row["denomination"]),
+            "celiac_denomination_version": plan_row["denomination_version"],
+            "celiac_uom": plan_row["unit_of_measure"]}
+
+
+def apply_celiac_plan(request_row, plan):
+    """Apply an already validated/locked plan to unsent canonical request lines.
+
+    Approval/selection callers own permissions, header locks and the transaction.
+    This helper never changes Box Size or meals and never touches stock.
+    """
+    entries, wanted = _require_complete_celiac_plan(plan)
+    previous = {int(line.operations_entry_id): line for line in request_row.lines if line.operations_entry_id}
+    plans = {int(row["id"]): row for row in plan}
+    selected = []
+    for entry in entries:
+        line = previous.get(entry.id)
+        if line is None:
+            line = DeliveryRequestLine(operations_entry_id=entry.id, item_id=entry.item_id, status=request_row.status)
+        elif line.item_id != entry.item_id:
+            raise DeliveryRequestValidationError("The canonical requested Item changed. Review the original request before proceeding.")
+        line.requested_qty = wanted[entry.id]
+        for field, value in _denomination_snapshot(plans[entry.id]).items():
+            setattr(line, field, value)
+        selected.append(line)
+    request_row.lines[:] = selected
+    return selected
+
+
+def select_celiac_purchase_order(*, request_id, po_id, requested_lines=None, actor_user):
+    """Resolve every required line from the saved box and meal count, atomically."""
+    from SIERRA_HEALTHCARE.app.modules.celiac_denominations.services import require_healthcare
+    require_healthcare()
+    if (not getattr(actor_user, "is_active", False) or actor_user.access_status != "ACTIVE"
+            or not module_permissions(actor_user, "warehouse_delivery_requests").edit):
         raise DeliveryRequestValidationError("Warehouse edit permission is required.")
     po_id = _positive(po_id, "Purchase Order")
-    if not isinstance(requested_lines, dict) or not requested_lines or len(requested_lines) > 300:
-        raise DeliveryRequestValidationError("Select between 1 and 300 actual PO lines and enter their required quantities.")
-    wanted = {_positive(k, "PO Line"): _positive(v, "Required Qty") for k, v in requested_lines.items()}
-    if len(wanted) != len(requested_lines):
-        raise DeliveryRequestValidationError("Select each PO Line only once.")
     row = db.session.scalar(select(DeliveryRequest).where(DeliveryRequest.id == int(request_id))
         .with_for_update().execution_options(populate_existing=True))
     if row is None or not row.is_celiac:
@@ -257,57 +343,52 @@ def select_celiac_purchase_order(*, request_id, po_id, requested_lines, actor_us
         raise DeliveryRequestValidationError("The PO cannot be changed after a Warehouse response is submitted.")
     if db.session.scalar(authorized_area_statement(row.requested_by).where(SalesArea.id == row.celiac_area_id)) is None:
         raise DeliveryRequestValidationError("The requester no longer has authorized Celiac access to this Area.")
-    stmt = apply_operations_scope(select(OperationsOrderLine).where(
-        OperationsOrderLine.id.in_(sorted(wanted)), OperationsOrderLine.operations_order_id == po_id,
-        OperationsOrderLine.area_id == row.celiac_area_id, OperationsOrderLine.is_active.is_(True),
-        OperationsOrderLine.line_type == "NORMAL", celiac_line_predicate(), operations_cost_visibility_predicate(actor_user),
-    ), row.requested_by).order_by(OperationsOrderLine.id).options(
-        selectinload(OperationsOrderLine.item), selectinload(OperationsOrderLine.order),
-    ).with_for_update(of=OperationsOrderLine).execution_options(populate_existing=True)
-    entries = list(db.session.scalars(stmt))
-    if {line.id for line in entries} != set(wanted):
-        raise DeliveryRequestValidationError("Select only authorized Celiac lines belonging to the chosen Area and Purchase Order.")
+    plan = celiac_po_plan(row, po_id, actor_user, lock=True)
+    entries, wanted = _require_complete_celiac_plan(plan, requested_lines)
     from .services import require_no_active_requests
-    from SIERRA_HEALTHCARE.app.modules.operations.closure import require_open_lines
-    require_open_lines(entries, DeliveryRequestValidationError)
     require_no_active_requests(entries, exclude_request_id=row.id)
-    quantities = tracking_quantity_snapshots_by_line_ids(wanted)
-    for line in entries:
-        if line.item is None or not line.item.is_active:
-            raise DeliveryRequestValidationError(f"PO Line {line.line_number} has no eligible active Item Master link.")
-        available = max(0, quantities[line.id].remaining_qty) if line.id in quantities else 0
-        if wanted[line.id] > available:
-            raise DeliveryRequestValidationError(f"PO Line {line.line_number}: Required Qty exceeds the current Remaining Qty ({available:,}).")
     before = {int(line.operations_entry_id): int(line.requested_qty) for line in row.lines if line.operations_entry_id}
-    if row.operations_order_id == po_id and before == wanted:
-        return row
-    if requester_bound_celiac(row):
-        raise DeliveryRequestValidationError('These PO lines were selected by the requester and approved. Prepare the stock response against those original lines.')
-    # Intake has no Item/Qty mapping. Enforce only when Warehouse first resolves
-    # actual Celiac quantities; an unchanged historical selection is not invalidated.
-    if not row.replacement_allowed:
-        from .stock_validation import require_original_stock
-        require_original_stock((line.item, wanted[line.id], f"PO Line {line.line_number}") for line in entries)
+    if requester_bound_celiac(row) and (row.operations_order_id != po_id or before != wanted):
+        raise DeliveryRequestValidationError('These original PO lines were approved. Requester correction and approval are required before changing them.')
     old_po = row.operations_order_id
-    # Delete only unsubmitted selections. Historical responses are protected by
-    # the header lock and offer-history guard above, and never reassigned.
-    row.lines.clear()
-    db.session.flush()
+    plan_by_id = {int(value["id"]): value for value in plan}
+    before_snapshots = {str(line.operations_entry_id): {"version": line.celiac_denomination_version,
+                        "denomination": str(line.celiac_denomination) if line.celiac_denomination is not None else None} for line in row.lines}
+    # Keep canonical DRQ Line IDs when the PO identity is unchanged so local
+    # per-line drafts are never reassigned to another item by a refresh.
+    previous_lines = {int(line.operations_entry_id): line for line in row.lines if line.operations_entry_id}
+    row.lines[:] = [line for line in row.lines if line.operations_entry_id in wanted]
     row.operations_order_id = po_id
-    row.lines.extend(DeliveryRequestLine(operations_entry_id=line.id, source_order_line_id=None,
-        item_id=line.item_id, requested_qty=wanted[line.id], status=DELIVERY_REQUEST_PENDING_WAREHOUSE)
-        for line in entries)
+    changed = before != wanted or old_po != po_id
+    for entry in entries:
+        line = previous_lines.get(entry.id)
+        if line is None:
+            line = DeliveryRequestLine(operations_entry_id=entry.id, source_order_line_id=None,
+                item_id=entry.item_id, requested_qty=wanted[entry.id], status=DELIVERY_REQUEST_PENDING_WAREHOUSE)
+            row.lines.append(line)
+            changed = True
+        if line.item_id != entry.item_id:
+            raise DeliveryRequestValidationError("The canonical PO Item changed. Requester correction is required.")
+        line.requested_qty = wanted[entry.id]
+        for field, value in _denomination_snapshot(plan_by_id[entry.id]).items():
+            changed = changed or getattr(line, field) != value
+            setattr(line, field, value)
     db.session.flush()
-    add_audit_event(module="delivery_requests", action="celiac_purchase_order_selected",
-        summary=f"{row.request_ref}: Warehouse selected PO {entries[0].order.external_po_number}.",
-        entity_type="delivery_request", entity_id=row.id, reference=row.request_ref, actor_id=actor_user.id,
-        metadata={"area_id": row.celiac_area_id, "previous_operations_order_id": old_po,
-                  "operations_order_id": po_id, "previous_lines": before, "requested_lines": wanted,
-                  "stock_committed": False})
+    if changed:
+        add_audit_event(module="delivery_requests", action="celiac_purchase_order_selected",
+            summary=f"{row.request_ref}: Warehouse selected PO {entries[0].order.external_po_number}.",
+            entity_type="delivery_request", entity_id=row.id, reference=row.request_ref, actor_id=actor_user.id,
+            metadata={"area_id": row.celiac_area_id, "previous_operations_order_id": old_po,
+                "operations_order_id": po_id, "box_size": row.box_size, "number_of_meals": row.number_of_meals,
+                "previous_lines": before, "requested_lines": wanted, "previous_denominations": before_snapshots,
+                "applied_denominations": [{"po_line_id": value["id"], "item_id": value["item_id"],
+                    "denomination": value["denomination"], "version": value["denomination_version"],
+                    "unit_of_measure": value["unit_of_measure"], "is_required": value["is_required"]} for value in plan],
+                "stock_committed": False})
     return row
 
 
-def validate_celiac_response_lineage(request_row, lines=None):
+def validate_celiac_response_lineage(request_row, lines=None, *, validate_quantities=True, actor_user=None):
     """Recheck canonical linkage and current requester scope under final locks."""
     if not request_row.is_celiac:
         return
@@ -325,3 +406,12 @@ def validate_celiac_response_lineage(request_row, lines=None):
                 or entry.po_type is None or str(entry.po_type.name).strip().lower() != "celiac"
                 or not scope_allows_operations_line(requester_scope, entry)):
             raise DeliveryRequestValidationError("Celiac PO, Area, item or requester scope changed. Recheck the authorized Purchase Order selection.")
+
+    if validate_quantities:
+        validation = celiac_request_validation(request_row, actor_user=actor_user, lock=True, lines=selected)
+        errors = [value for value in validation.values() if value["error"]]
+        if errors:
+            raise CeliacPlanningError(f"{len(errors)} requested item(s) need correction. " + " ".join(value["error"] for value in errors), errors)
+
+
+from .celiac_quantities import celiac_po_plan, celiac_request_validation, celiac_response_validation

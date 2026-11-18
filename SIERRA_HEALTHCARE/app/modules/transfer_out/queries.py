@@ -250,7 +250,7 @@ def active_item_lookup_statement(
     """Server-side paged Item-first lookup aggregated from transferable Inventory.
 
     Supplier and Item Type are query predicates over the existing Item Master
-    relationship. Available Qty remains the shared canonical Inventory balance.
+    relationship. Available Quantity remains the shared canonical Inventory balance.
     A window count returns the full filtered Item count without an N+1 count loop.
     """
     q = (search or "").strip()

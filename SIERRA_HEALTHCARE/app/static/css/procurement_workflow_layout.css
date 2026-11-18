@@ -102,3 +102,31 @@
   #purchaseOrderCreatePanel .phase2-wizard-actions > :is(a,button) { flex:1 1 108px; }
   #purchaseOrderCreatePanel .phase2-wizard-actions > :first-child { margin-inline-end:0; }
 }
+
+/* Final Create PO choice. Scoped to the existing Aurora wizard. */
+#purchaseOrderCreatePanel .po-numbering-section {
+  min-width:0; margin:22px 0 8px; padding:18px;
+  border:1px solid var(--border,#d9e5ef); border-radius:14px;
+  background:var(--surface,#fff);
+}
+#purchaseOrderCreatePanel .po-numbering-section legend { padding:0 6px; font-weight:700; color:var(--text,#193650); }
+#purchaseOrderCreatePanel .po-numbering-required { margin-left:8px; font-size:11px; font-weight:600; color:var(--muted,#667b90); }
+#purchaseOrderCreatePanel .po-numbering-section > p { margin:0 0 14px; color:var(--muted,#667b90); font-size:13px; }
+#purchaseOrderCreatePanel .po-numbering-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+#purchaseOrderCreatePanel .po-numbering-option {
+  display:flex; align-items:flex-start; gap:11px; padding:14px;
+  border:1px solid var(--border,#d9e5ef); border-radius:10px; cursor:pointer;
+  background:var(--surface,#fff); min-width:0;
+}
+#purchaseOrderCreatePanel .po-numbering-option:has(input:checked) { border-color:var(--accent,#008e83); background:var(--accent-soft,#edf9f6); }
+#purchaseOrderCreatePanel .po-numbering-option:focus-within { outline:2px solid var(--accent,#008e83); outline-offset:2px; }
+#purchaseOrderCreatePanel .po-numbering-option input[type=radio] { flex:0 0 auto; width:17px; height:17px; margin:2px 0 0; accent-color:var(--accent,#008e83); }
+#purchaseOrderCreatePanel .po-numbering-option > span { min-width:0; }
+#purchaseOrderCreatePanel .po-numbering-option strong { display:block; font-size:13px; line-height:1.5; }
+#purchaseOrderCreatePanel .po-numbering-option small { display:block; margin-top:5px; color:var(--muted,#667b90); font-size:12px; line-height:1.5; }
+#purchaseOrderCreatePanel .po-numbering-manual { margin-top:16px; max-width:540px; }
+#purchaseOrderCreatePanel .po-numbering-manual input { font-variant-numeric:tabular-nums; }
+#purchaseOrderCreatePanel .po-numbering-section [hidden] { display:none !important; }
+@media(max-width:650px) {
+  #purchaseOrderCreatePanel .po-numbering-options { grid-template-columns:minmax(0,1fr); }
+}

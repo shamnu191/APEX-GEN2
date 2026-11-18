@@ -1,0 +1,12 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Item Celiac Denomination · {{ app_name }}{% endblock %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static', filename='css/celiac_denominations.css') }}">{% endblock %}
+{% block content %}
+<nav class="ar-detail-nav" aria-label="Record navigation"><a class="btn btn-secondary" href="{{ url_for('auth.module_hub',module_key='master_data') }}">← Back to Master Data Modules</a></nav>
+<section class="panel celiac-denomination-master">
+  <div class="panel-head"><div><p class="eyebrow">Sierra Healthcare · Master Data</p><h1>Item Celiac Denomination</h1><p>Configure the quantity of each item needed for one meal. Big Box and Small Box values are independent.</p></div></div>
+  <div class="celiac-box-cards">
+    {% for key,label in box_types.items() %}<a class="panel celiac-box-card" href="{{ url_for('celiac_denominations.box',selected_box=key) }}"><h2>{{ label }}</h2><p>View Celiac PO items and edit their {{ label }} denomination.</p><span class="btn btn-secondary">Open {{ label }}</span></a>{% endfor %}
+  </div>
+</section>
+{% endblock %}

@@ -17,7 +17,7 @@ TERMINAL_STATUS_BY_WORKFLOW: dict[str, frozenset[str]] = {
     "shipments": frozenset({"RECEIVED_IN_WAREHOUSE"}),
     "warehouse_receiving": frozenset({"ALLOCATED"}),
     "pending_allocation": frozenset({"ALLOCATED"}),
-    "delivery_requests": frozenset({"COMPLETED", "REJECTED", "CANCELLED", "RELEASED", "CLOSED", "EXPIRED", "UNABLE_TO_SUPPLY"}),
+    "delivery_requests": frozenset({"COMPLETED", "REJECTED", "REJECTED_BY_WAREHOUSE", "CANCELLED", "RELEASED", "CLOSED", "EXPIRED", "UNABLE_TO_SUPPLY"}),
     "operations_bookings": frozenset({"DELIVERED", "CANCELLED"}),
     "purchase_order_shortfalls": frozenset({"REORDERED", "CLOSED"}),
 }

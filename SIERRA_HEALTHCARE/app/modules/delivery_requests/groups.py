@@ -19,7 +19,7 @@ def _qty(value, label):
 
 def _expand_explicit_group_payload(payload, request_lines):
     groups = payload.get('groups') or []
-    if not isinstance(groups, list) or len(groups) > 100:
+    if not isinstance(groups, list) or len(groups) > 2000:
         raise ValueError('Replacement groups are invalid.')
     if not isinstance(payload.get('lines') or [],list):raise ValueError('Response lines must be a list.')
     by_id = {int(row.id): row for row in request_lines}
@@ -32,7 +32,7 @@ def _expand_explicit_group_payload(payload, request_lines):
         if not remarks or len(remarks) > 2000:
             raise ValueError('Explain the substitution equivalence (up to 2,000 characters).')
         for field in ('originals','items'):
-            if not isinstance(group.get(field),list) or not 1 <= len(group[field]) <= 200:raise ValueError('Invalid group entries.')
+            if not isinstance(group.get(field),list) or not 1 <= len(group[field]) <= (2000 if field == 'originals' else 200):raise ValueError('Invalid group entries.')
             if any(not isinstance(entry,dict) for entry in group[field]):raise ValueError('Invalid group entry.')
         originals = {}
         for entry in group.get('originals') or []:
@@ -42,9 +42,9 @@ def _expand_explicit_group_payload(payload, request_lines):
             line = by_id[rid]
             if line.operations_entry is None:
                 raise ValueError('Group replacement requires original Sales Order lines.')
-            qty = _qty(entry.get('qty_to_satisfy'), 'Qty to Satisfy')
+            qty = _qty(entry.get('qty_to_satisfy'), 'Quantity to Satisfy')
             if qty > int(line.requested_qty):
-                raise ValueError('Qty to Satisfy cannot exceed the original requested quantity.')
+                raise ValueError('Quantity to Satisfy cannot exceed the original requested quantity.')
             originals[rid] = qty
         if not originals:
             raise ValueError('Select at least one original item.')
@@ -60,7 +60,7 @@ def _expand_explicit_group_payload(payload, request_lines):
             if iid in seen_items:
                 raise ValueError('Combine duplicate replacement items into one row.')
             seen_items.add(iid)
-            quantity = _qty(item.get('quantity'), 'Replacement Qty')
+            quantity = _qty(item.get('quantity'), 'Replacement Quantity')
             allocations, seen_sources = [], set()
             for allocation in item.get('allocations') or []:
                 aid = _qty(allocation.get('allocation_id'), 'Stock source')
@@ -69,7 +69,7 @@ def _expand_explicit_group_payload(payload, request_lines):
                 seen_sources.add(aid)
                 allocations.append([aid, _qty(allocation.get('quantity'), 'Stock quantity')])
             if sum(qty for _, qty in allocations) != quantity:
-                raise ValueError('Batch / Location quantities must equal Replacement Qty.')
+                raise ValueError('Batch / Location quantities must equal Replacement Quantity.')
             mappings, mapped_qty, seen_mappings = [], 0, set()
             for mapping in item.get('mappings') or []:
                 rid = _qty(mapping.get('request_line_id'), 'Mapped original')
@@ -98,7 +98,7 @@ def _expand_explicit_group_payload(payload, request_lines):
             raise ValueError('Add at least one replacement item.')
         for rid, qty in originals.items():
             if fulfilled[rid] != qty:
-                raise ValueError(f'Original line {rid}: mapped satisfaction must total Qty to Satisfy ({qty:,}).')
+                raise ValueError(f'Original line {rid}: mapped satisfaction must total Quantity to Satisfy ({qty:,}).')
             decisions.append({'request_line_id':rid,'original_qty_consumed':qty,'fulfillments':children[rid]})
         normalized_groups.append({'position':position,'order_id':next(iter(order_ids)),'originals':originals,'items':prepared_items,'remarks':remarks})
     return {**payload,'lines':decisions}, normalized_groups

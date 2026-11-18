@@ -66,4 +66,4 @@ Download a current PO PDF and confirm branding, comment wrapping, readiness/tran
 
 No deployment was performed or requested. Preserve the existing separate web service, pre-deploy migration job, Gunicorn startup, environment variables and database profile. Do not run the local updater against production or bypass the pre-deploy gate.
 
-For the production deployment process, consult `DIGITALOCEAN_UPDATE_0188.md`. Development implementation reports and the original upload manifest are excluded from this clean production distribution; all application and migration files are retained.
+Read `IMPLEMENTATION_REPORT_0188.md` for the exact report coverage, canonical quantity definitions, actual tests and remaining limits. `RELEASE_MANIFEST_0188.json` records package hashes and source preservation.

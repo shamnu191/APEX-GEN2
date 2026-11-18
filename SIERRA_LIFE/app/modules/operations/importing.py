@@ -18,6 +18,7 @@ from sqlalchemy import func, select
 
 from SIERRA_LIFE.app.core.audit import add_audit_event
 from SIERRA_LIFE.app.core.import_identifiers import nupco_identifier
+from SIERRA_LIFE.app.core.quantity_labels import quantity_header_key
 from SIERRA_LIFE.app.core.upload_contracts import (checked_xlsx, identifier, literal, excel_date, MAX_XLSX_ROWS, MAX_XLSX_COLUMNS)
 from SIERRA_LIFE.app.core.excel import configure_report_calculation
 from SIERRA_LIFE.app.modules.po_types.services import type_options, resolve_upload_types
@@ -51,7 +52,7 @@ TEXT_LENGTHS = {
 
 
 def _header_key(value) -> str:
-    return " ".join(str(value or "").replace("*", "").strip().split()).casefold()
+    return quantity_header_key(str(value or "").replace("*", ""))
 
 
 _HEADER_ALIASES: dict[str, str] = {_header_key(column.label): column.key for column in OPERATIONS_COLUMNS}
@@ -79,6 +80,8 @@ _HEADER_ALIASES.update({
     "vat amount": "vat_amount",
     "description": "adjustment_description", "penalty description": "adjustment_description",
 })
+# The old Qty spelling and the displayed Quantity spelling resolve identically.
+_HEADER_ALIASES = {_header_key(label): key for label, key in _HEADER_ALIASES.items()}
 
 
 @dataclass(frozen=True)
@@ -334,7 +337,7 @@ def _validate_derived_values(row, supplied, excel_row, errors):
             label = next((c.label for c in OPERATIONS_COLUMNS if c.key == key), key)
             errors.append(ImportError(excel_row, label, str(actual),
                 f"Read-only {label} conflicts with the calculated opening value ({value if value is not None else 'unit price missing'}). "
-                "Use QTY and REMAINING QTY for the historical snapshot; workflow counters cannot be imported."))
+                "Use QUANTITY and REMAINING QUANTITY for the historical snapshot; workflow counters cannot be imported."))
 
 
 def _resolve_po_types(rows: list[dict], row_errors: dict[int, list[ImportError]]) -> None:
@@ -614,9 +617,9 @@ def operations_template_bytes() -> BytesIO:
                        'Optional for existing-line updates; required for new NORMAL rows. ' if key in {'quantity','vat_rate'} else
                        'Optional. ')
         ws.cell(1,index).comment = Comment(requirement +
-            ('Existing line: requested live Remaining target. The preview shows any necessary QTY adjustment; both supplied QTY and Remaining must agree with current commitments. New line: historical opening snapshot; blank means no opening, zero is a value, negative records historical over-invoicing. Never a direct calculated-column overwrite.' if key == 'remaining' else
+            ('Existing line: requested live Remaining target. The preview shows any necessary QUANTITY adjustment; both supplied QUANTITY and Remaining must agree with current commitments. New line: historical opening snapshot; blank means no opening, zero is a value, negative records historical over-invoicing. Never a direct calculated-column overwrite.' if key == 'remaining' else
              'NORMAL by default. Select PENALTY explicitly for a negative financial adjustment with zero quantity and zero VAT.' if key == 'line_type' else
-             'For PENALTY: required negative signed adjustment, entered independently. For NORMAL: optional verification of QTY × Unit Price With VAT.' if key == 'entry_value' else
+             'For PENALTY: required negative signed adjustment, entered independently. For NORMAL: optional verification of QUANTITY × Unit Price With VAT.' if key == 'entry_value' else
              'PENALTY: blank means zero VAT. NORMAL: optional verification of calculated line VAT amount.' if key == 'vat_amount' else
              'Required for PENALTY, up to 500 characters. Leave blank for NORMAL.' if key == 'adjustment_description' else
              'Delivery Type preserves the former Hospital field. Older official Hospital headings remain accepted; include only one of Hospital or Delivery Type. Blank means no change for an existing line; [CLEAR] deliberately clears it.' if key == 'hospital' else
@@ -662,16 +665,16 @@ def operations_template_bytes() -> BytesIO:
     metadata = wb.create_sheet("_APEXTemplate")
     metadata.append(["Template", "APEX_OPERATIONS_PARTIAL_UPDATE_V8_0115"])
     metadata.append(["Price W VAT", "Calculated server-side as UNIT PRICE, using the explicitly supplied VAT % and existing Decimal rounding."])
-    metadata.append(["Remaining Qty", "Existing lines: a live Remaining target, achieved only by a previewed safe QTY adjustment. New lines: existing historical opening snapshot rules. Blank is not zero."])
+    metadata.append(["Remaining Quantity", "Existing lines: a live Remaining target, achieved only by a previewed safe QUANTITY adjustment. New lines: existing historical opening snapshot rules. Blank is not zero."])
     metadata.append(["Capacity", "100,000 rows / 50 MB via the paginated Sales Orders upload workspace."])
     metadata.append(["Legacy Type", "Historical database values are preserved; new inputs use PO Type Master."])
     metadata.append(["VAT policy", "Existing line: omit or leave blank to preserve VAT. New NORMAL: explicit 0 or 15 percent. Explicit PENALTY: zero VAT; blank defaults zero only for this type."])
-    metadata.append(["Required", "Existing-line updates require only PO Number, Line Number and NUPCO Code headers/identifiers; every other column is optional. New NORMAL lines also need QTY and explicit VAT %. Full-template PENALTY rules remain: QTY zero, VALUE, PENALTY DESCRIPTION, VAT blank/zero; canonical itemless penalties retain blank NUPCO."])
+    metadata.append(["Required", "Existing-line updates require only PO Number, Line Number and NUPCO Code headers/identifiers; every other column is optional. New NORMAL lines also need QUANTITY and explicit VAT %. Full-template PENALTY rules remain: QUANTITY zero, VALUE, PENALTY DESCRIPTION, VAT blank/zero; canonical itemless penalties retain blank NUPCO."])
     metadata.append(["Item identity", "NUPCO only. Item Code/Name come from Item Master; ambiguity is rejected."])
-    metadata.append(["Derived fields", "Price W VAT and workflow counters remain calculated. Existing-line Remaining targets preview the necessary QTY and calculated effects; no invoices/bookings/holds are rewritten. VALUE is independent only for PENALTY."])
+    metadata.append(["Derived fields", "Price W VAT and workflow counters remain calculated. Existing-line Remaining targets preview the necessary QUANTITY and calculated effects; no invoices/bookings/holds are rewritten. VALUE is independent only for PENALTY."])
     metadata.append(["Partial columns", "Keep the three identification headings plus any selected official optional headings, in any order. Absent columns and blank optional cells mean no change. Zero is an actual value. [CLEAR] deliberately clears supported nullable fields after preview and confirmation."])
     metadata.append(["Limits", "50 MB / 100,000 rows via the Sales Orders upload workspace. Final business import is all-or-nothing."])
-    metadata.append(['Negative/zero', 'QTY 1000 / Remaining -100 creates historical 1100. QTY 0 / Remaining 0 creates zero. Live Remaining uses invoices, bookings and Operations On Hold without clamping.'])
+    metadata.append(['Negative/zero', 'QUANTITY 1000 / Remaining -100 creates historical 1100. QUANTITY 0 / Remaining 0 creates zero. Live Remaining uses invoices, bookings and Operations On Hold without clamping.'])
     metadata.append(['Execution', 'Workbook is parsed once into PostgreSQL staging. The current browser interaction advances short validation requests. Explicit Confirm uses one atomic business transaction. No import worker or queue.'])
     metadata.append(['Signed prices', 'Signed NORMAL unit prices are allowed. VALUE and VAT AMOUNT must match the signed quantity/price/VAT calculation. Independent zero-quantity negative values require explicit PENALTY.'])
     metadata.sheet_state = "hidden"

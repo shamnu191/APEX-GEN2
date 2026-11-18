@@ -13,7 +13,7 @@ from .models import LifeCustomerOrder
 def factory_context():
     if not has_request_context():
         return True  # reviewed CLI/integration services use explicit record mappings
-    return (request.endpoint or '').startswith(('factory.', 'factory_dispatch.', 'factory_documents.', 'factory_proposals.'))
+    return (request.endpoint or '').startswith(('factory.', 'factory_dispatch.', 'factory_documents.', 'factory_proposals.', 'factory_departments.'))
 
 
 def customer_order_ids():

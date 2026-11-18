@@ -89,7 +89,7 @@ def proposal_details(proposal_id):
             "decision": {"action": decision.decision, "remarks": decision.remarks or "", "actor_id": str(decision.actor_id)} if decision else None},
             lines=[{"id": str(row.id), "purchase_order_line_id": str(row.purchase_order_line_id),
                 "line_number": row.purchase_order_line.line_number, "active_ordered_qty": str(row.active_ordered_qty),
-                "proposed_qty": str(row.proposed_qty), "eta": row.proposed_eta.isoformat() if row.proposed_eta else None,
+                "proposed_qty": str(row.proposed_qty), "proposal_change_type": row.proposal_change_type, "eta": row.proposed_eta.isoformat() if row.proposed_eta else None,
                 "previous_accepted_qty": str(row.previous_confirmed_qty) if row.previous_response_recorded else None,
                 "remarks": row.proposed_remarks or ""} for row in page.items],
             page=page.page, pages=page.pages, total=page.total, per_page=10, has_prev=page.has_prev, has_next=page.has_next)
@@ -109,10 +109,19 @@ def requester_decision(proposal_id):
             state_token=payload.get("state_token"))
         message = "This requester decision was already saved." if replayed else {
             "APPROVE": "Factory proposal approved. The accepted quantities and ETA are now recorded.",
-            "REJECT": "Factory proposal rejected. Factory has been notified; the proposed quantities were not accepted.",
+            "REJECT": "Factory proposal rejected. The proposed commitment was not accepted.",
             "REQUEST_CHANGES": "Changes requested. Factory can revise and resubmit its response."}[saved.decision]
+        from SIERRA_HEALTHCARE.app.independent.order_references import outgoing_synchronization_state
+        proposal = db.session.get(FactoryQuantityProposal, saved.proposal_id)
+        synchronization = outgoing_synchronization_state(proposal.purchase_order_id)
+        if synchronization["state"] == "pending":
+            message += " Decision saved — Sierra Life synchronization pending."
+        elif synchronization["state"] == "acknowledged":
+            message += " Sierra Life has acknowledged the saved decision."
         flash(message, "success")
         return jsonify(ok=True, message=message, replayed=replayed, decision_id=str(saved.id),
+            proposal_id=str(proposal.id), purchase_order_id=str(proposal.purchase_order_id),
+            decision=saved.decision, status=proposal.status, synchronization=synchronization,
             redirect_url=workspace_url_for("factory_proposals.proposal_details", proposal_id=proposal_id))
     except LookupError as exc: return jsonify(ok=False, message=str(exc)), 404
     except PermissionError as exc: return jsonify(ok=False, message=str(exc)), 403

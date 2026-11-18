@@ -26,6 +26,7 @@ from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import (
     DELIVERY_REQUEST_REVISION, OFFER_STATUS_CHANGES_REQUESTED,
     DELIVERY_REQUEST_AWAITING_RESPONSE, DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE,
     DELIVERY_REQUEST_CANCELLED, DELIVERY_REQUEST_PENDING_APPROVAL, DELIVERY_REQUEST_RETURNED,
+    DELIVERY_REQUEST_REJECTED_BY_WAREHOUSE,
     DELIVERY_REQUEST_STATUS_LABELS, OFFER_STATUS_AWAITING_RESPONSE, OFFER_STATUS_ACCEPTED, OFFER_STATUS_REJECTED,
     OFFER_STATUS_UNABLE_TO_SUPPLY, REQUEST_MODE_ORIGINAL_ONLY,
     REQUEST_MODE_REPLACEMENT_ALLOWED, REQUEST_TYPE_PO_DELIVERY, REQUEST_TYPE_PRIVATE, REQUEST_TYPE_CELIAC,
@@ -48,6 +49,7 @@ from SIERRA_HEALTHCARE.app.modules.locations.display import format_location_disp
 from SIERRA_HEALTHCARE.app.modules.item_types.models import ItemType
 from SIERRA_HEALTHCARE.app.modules.suppliers.models import Supplier
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.workflow_notifications import emit_event, emit_permission_event, warnings as communication_warnings
+from SIERRA_HEALTHCARE.app.modules.delivery_requests.warehouse_rejection import can_warehouse_reject
 from SIERRA_HEALTHCARE.app.modules.transfer_out.queries import (
     active_batches_for_item_statement,
     active_item_lookup_statement,
@@ -218,7 +220,7 @@ def create_celiac_request():
             raise DeliveryRequestValidationError("This request form expired or is invalid. Reload the Celiac form and try again.") from None
         row = create_intake(requested_by_user=current_user, area_id=payload.get("area_id"),
             hospital_name=payload.get("hospital_name"), number_of_meals=payload.get("number_of_meals"),
-            replacement_allowed=payload.get("replacement_allowed"), submission_key=token.get("key"),
+            replacement_allowed=payload.get("replacement_allowed"), box_size=payload.get("box_size"), submission_key=token.get("key"),
             remarks=payload.get("remarks"))
         db.session.commit()
     except DeliveryRequestValidationError as exc:
@@ -274,28 +276,21 @@ def lookup_celiac_pos(request_id):
 @login_required
 def lookup_celiac_po_lines(request_id):
     row = _celiac_warehouse_request(request_id)
-    from .celiac import eligible_celiac_lines_statement
+    from .celiac import celiac_po_plan
     from .group_rules import positive_int64
     try:
         po_id = positive_int64(request.args.get("po_id"), "Purchase Order")
-    except ValueError as exc:
+        plan = celiac_po_plan(row, po_id, actor_user=current_user)
+    except (ValueError, DeliveryRequestValidationError) as exc:
         return jsonify(ok=False, error=str(exc)), 400
-    page_obj = paginate(eligible_celiac_lines_statement(row, po_id=po_id, search=request.args.get("q", "")).where(operations_cost_visibility_predicate(current_user)),
-                        request.args.get("page", 1, type=int))
-    if not page_obj.total:
-        return jsonify(ok=False, error="No eligible Celiac PO lines found for this request's authorized Area and Purchase Order."), 404
-    availability = {r.operations_entry_id: r for r in delivery_line_availability(page_obj.items)}
-    from SIERRA_HEALTHCARE.app.modules.inventory.availability import available_by_item_statement
-    stock = {int(r.item_id): int(r.available_qty or 0) for r in db.session.execute(
-        available_by_item_statement({r.item_id for r in page_obj.items if r.item_id}))}
-    selected = {line.operations_entry_id: line.requested_qty for line in row.lines}
-    items = [{"id": str(line.id), "po_number": line.order.external_po_number,
-        "line_number": line.line_number, "item_id": str(line.item_id), "item_code": line.item.item_code,
-        "nupco_code": line.item.nupco_code or "", "item_name": line.item.item_name,
-        "po_qty": str(line.quantity or 0), "remaining_qty": str(availability[line.id].requestable_qty),
-        "available_qty": str(stock.get(line.item_id, 0)), "requested_qty": str(selected.get(line.id, ""))}
-        for line in page_obj.items if line.id in availability]
-    return jsonify(ok=True, items=items, page=page_obj.page, pages=page_obj.pages, total=page_obj.total, has_more=page_obj.has_next)
+    # A DRQ's requested lines are a single continuous collection. Search is a
+    # client-side find/highlight action and never excludes invalid or zero stock.
+    items = [{key: value for key, value in line.items() if key != "entry"} for line in plan]
+    response = jsonify(ok=True, items=items, page=1, pages=1, total=len(items), has_more=False,
+        invalid_count=sum(bool(line.get("error")) for line in items), box_size=row.box_size,
+        number_of_meals=str(row.number_of_meals or 0))
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @bp.route("/<int:request_id>/celiac/select-po", methods=["GET", "POST"])
@@ -328,7 +323,7 @@ def select_celiac_po(request_id):
                 return jsonify(ok=False, error="Unable to save PO selection. Refresh and try again."), 500
             flash("Unable to save PO selection. Refresh and try again.", "error")
             return redirect(url_for("delivery_requests.select_celiac_po", request_id=request_id))
-        target = url_for("delivery_requests.edit_stock_response", request_id=request_id)
+        target = url_for("delivery_requests.edit_stock_response", request_id=request_id, return_to=_warehouse_return_url())
         if request.is_json:
             return jsonify(ok=True, redirect=target)
         return redirect(target)
@@ -339,7 +334,7 @@ def select_celiac_po(request_id):
             "po_date": row.operations_order.po_date.isoformat() if row.operations_order.po_date else None,
             "status": "Selected", "area_name": row.celiac_area_name, "line_count": len(row.lines)}
     return render_template("delivery_requests/celiac_select_po.html", delivery_request=row,
-        return_to=url_for("delivery_requests.request_details", request_id=row.id), selected_po=selected_po,
+        return_to=url_for("delivery_requests.request_details", request_id=row.id, return_to=_warehouse_return_url()), selected_po=selected_po,
         selected_lines=[{"id": str(line.operations_entry_id), "requested_qty": str(line.requested_qty)} for line in row.lines])
 
 
@@ -747,7 +742,7 @@ def warehouse_draft_summary_pdf(request_id: int):
                 ):
                     raise ValueError('Replacement Allowed is No for this Private / Cash request.')
                 stock_items.extend(children)
-        if len(stock_items) > 300:
+        if len(stock_items) > 2000:
             raise ValueError('The draft contains too many stock items.')
         sources = set()
         items = set()
@@ -757,7 +752,7 @@ def warehouse_draft_summary_pdf(request_id: int):
                 sources.add(positive_int64(allocation.get('allocation_id'),'Selected stock source'))
         for suggestion in payload.get('suggestions') or []:
             items.add(positive_int64(suggestion.get('item_id'),'Suggested Item'))
-        if len(sources) > 3000:
+        if len(sources) > 20000:
             raise ValueError('Too many batch selections in this draft.')
         rows = {int(source.id):source for source in db.session.execute(
             select(InventoryReceiptLocation).where(InventoryReceiptLocation.id.in_(sources))
@@ -782,7 +777,7 @@ def warehouse_draft_summary_pdf(request_id: int):
                     raise ValueError('The selected draft batch is no longer eligible.')
                 ensure_receipt_eligible(receipt,source.location,error_type=ValueError)
                 if receipt.exp_date < business_today() or quantity > max(0,available.get(source_id,0)):
-                    raise ValueError('Selected draft stock is expired or exceeds current Available Qty.')
+                    raise ValueError('Selected draft stock is expired or exceeds current Available Quantity.')
         # A draft PDF is not proof of accepted substitution: the request mode and
         # one-original alternative rules are also checked on actual submission.
         if request_row.request_mode == REQUEST_MODE_ORIGINAL_ONLY and payload.get('groups'):
@@ -805,6 +800,7 @@ def warehouse_draft_summary_pdf(request_id: int):
                       if line.operations_entry is not None and getattr(line.operations_entry, 'delivery_location', None))) or None,
             celiac_area=request_row.celiac_area_name if request_row.is_celiac else None,
             number_of_meals=request_row.number_of_meals if request_row.is_celiac else None,
+            box_size=getattr(request_row, "box_size", None) if request_row.is_celiac else None,
             replacement_allowed=request_row.effective_replacement_allowed if not (request_row.is_private and request_row.replacement_allowed is None) else None)
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         abort(409, description=str(exc))
@@ -863,6 +859,7 @@ def list_requests():
         },
         status_options=WAREHOUSE_REQUEST_STATUS_LABELS,
         delivery_request_permissions=module_permissions(current_user, "warehouse_delivery_requests"),
+        can_warehouse_reject=can_warehouse_reject,
     )
 
 
@@ -879,7 +876,7 @@ def _remaining_for_request(row):
 def _warehouse_return_url():
     from urllib.parse import urlsplit
     fallback = url_for('delivery_requests.list_requests')
-    value = str(request.args.get('return_to') or '').strip()
+    value = str(request.args.get('return_to') or request.form.get('return_to') or ((request.get_json(silent=True) or {}).get('return_to') if request.is_json else '') or '').strip()
     try:
         parsed = urlsplit(value)
         if not parsed.scheme and not parsed.netloc and parsed.path == fallback and not any(c in value for c in ('\\','\r','\n')):
@@ -905,8 +902,79 @@ def request_details(request_id: int):
         comparison_groups=proposal_comparison(row.lines, _offer_line_map(row), current_suggestions(row.offer)),
         return_to=_warehouse_return_url(),
         delivery_request_permissions=module_permissions(current_user, "warehouse_delivery_requests"),
+        can_warehouse_reject=can_warehouse_reject(row, current_user),
         revisions=__import__("SIERRA_HEALTHCARE.app.modules.delivery_requests.revisions",fromlist=["revision_history"]).revision_history(row.offer),
     )
+
+
+@bp.post("/<int:request_id>/warehouse-reject")
+@login_required
+def reject_warehouse_request(request_id: int):
+    """Both Warehouse buttons use this one authenticated, CSRF-protected action."""
+    permissions = module_permissions(current_user, "warehouse_delivery_requests")
+    if not (permissions.view and permissions.edit):
+        return jsonify(ok=False, error="Warehouse rejection permission is required."), 403
+    if not request.is_json or not isinstance(request.get_json(silent=True), dict):
+        return jsonify(ok=False, error="A JSON Rejection Reason is required."), 400
+    from .warehouse_rejection import (
+        reject_warehouse_delivery_request, WarehouseRejectionError,
+        WarehouseRejectionConflict, WarehouseRejectionNotFound,
+    )
+    try:
+        row, changed = reject_warehouse_delivery_request(
+            request_id=request_id, actor_user=current_user,
+            reason=request.get_json().get("rejection_reason"),
+        )
+        db.session.commit()
+        return jsonify(ok=True, request_id=str(row.id), request_ref=row.request_ref,
+            request_type=row.request_type, status=row.status, status_label=row.status_label,
+            rejection_reason=row.warehouse_rejection_reason,
+            rejected_by=row.warehouse_rejected_by.username if row.warehouse_rejected_by else None,
+            rejected_at=row.warehouse_rejected_at.isoformat() if row.warehouse_rejected_at else None,
+            idempotent=not changed,
+            message=f"Delivery Request {row.request_ref} rejected by Warehouse."
+                if changed else f"Delivery Request {row.request_ref} was already rejected by Warehouse.",
+            warnings=communication_warnings())
+    except WarehouseRejectionNotFound as exc:
+        db.session.rollback()
+        return jsonify(ok=False, error=str(exc)), 404
+    except PermissionError as exc:
+        db.session.rollback()
+        return jsonify(ok=False, error=str(exc)), 403
+    except WarehouseRejectionConflict as exc:
+        db.session.rollback()
+        return jsonify(ok=False, error=str(exc)), 409
+    except WarehouseRejectionError as exc:
+        db.session.rollback()
+        return jsonify(ok=False, error=str(exc)), 400
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Warehouse Delivery Request rejection failed request_id=%s", request_id)
+        return jsonify(ok=False, error="Unable to reject the Delivery Request. Nothing was changed. Reload its current status."), 500
+
+
+@bp.get("/<int:request_id>/warehouse-rejection.pdf")
+@login_required
+def warehouse_rejection_pdf(request_id: int):
+    """Restricted historical summary for either authorized Workspace view."""
+    warehouse_access = module_permissions(current_user, "warehouse_delivery_requests").view
+    operations_access = module_permissions(current_user, "operations_delivery_request").view
+    if not warehouse_access and not operations_access:
+        abort(403)
+    if warehouse_access:
+        row = db.session.execute(delivery_request_by_id_statement(request_id, user=current_user)).scalar_one_or_none()
+        visible_lines = None
+    else:
+        row = db.session.execute(operations_delivery_request_by_id_statement(request_id, user=current_user)).scalar_one_or_none()
+        visible_lines = operations_delivery_request_view(current_user, row, scope=scope_for_user(current_user)).lines if row else None
+        if row is not None and not visible_lines and not (row.is_celiac and not row.lines):
+            abort(404)
+    if row is None or row.status != DELIVERY_REQUEST_REJECTED_BY_WAREHOUSE:
+        abort(404)
+    from .pdf import render_warehouse_rejection_pdf
+    content = render_warehouse_rejection_pdf(row, visible_lines=visible_lines)
+    return send_file(BytesIO(content), mimetype="application/pdf", as_attachment=True,
+        download_name=f"{row.request_ref}_Warehouse_Rejection.pdf", max_age=0)
 
 
 @bp.get("/<int:request_id>/prepare-stock-response")
@@ -931,13 +999,11 @@ def edit_stock_response(request_id: int):
     if row.is_celiac:
         if row.operations_order_id is None or not row.lines:
             return redirect(url_for("delivery_requests.select_celiac_po", request_id=request_id))
-        from .celiac import validate_celiac_response_lineage
-        try:
-            validate_celiac_response_lineage(row)
-        except DeliveryRequestValidationError as exc:
-            flash(str(exc), "error")
-            return redirect(url_for("delivery_requests.request_details", request_id=request_id))
+        # Invalid/missing denominations and stale remaining values belong on
+        # this full request page, alongside every other requested line.
     remaining_by_line = _remaining_for_request(row)
+    from .celiac import celiac_request_validation
+    celiac_validation = celiac_request_validation(row, actor_user=current_user) if row.is_celiac else {}
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.revisions import editor_payload
     try:
         editor_data = editor_payload(row)
@@ -967,9 +1033,40 @@ def edit_stock_response(request_id: int):
         delivery_request=row,
         remaining_by_line=remaining_by_line,
         original_availability=original_availability,
+        celiac_validation=celiac_validation,
         editor_data=editor_data,
         return_to=_warehouse_return_url(),
     )
+
+
+def _stock_response_context(row):
+    """Fresh read-only validation for every row; no inventory reservation."""
+    from .celiac import celiac_request_validation
+    from SIERRA_HEALTHCARE.app.modules.inventory.availability import available_by_item_statement
+    remaining = _remaining_for_request(row)
+    items = {line.item_id for line in row.lines if line.item_id}
+    stock = {int(value.item_id): int(value.available_qty or 0)
+             for value in db.session.execute(available_by_item_statement(items))} if items else {}
+    validations = celiac_request_validation(row, actor_user=current_user) if row.is_celiac else {}
+    errors = [{"request_line_id": str(key), **value} for key, value in validations.items() if value.get("error")]
+    return {"celiac_validation": validations, "line_errors": errors,
+        "remaining_by_line": {str(key): str(value) for key, value in remaining.items()},
+        "original_availability": {str(line.id): str(stock.get(line.item_id, 0)) for line in row.lines}}
+
+
+@bp.get("/<int:request_id>/stock-response-context")
+@login_required
+def validate_stock_response_context(request_id):
+    _warehouse_edit_required()
+    row = db.session.execute(delivery_request_by_id_statement(request_id, user=current_user)).scalar_one_or_none()
+    if row is None:
+        return jsonify(ok=False, error="Delivery Request not found."), 404
+    if row.status not in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_REVISION}:
+        return jsonify(ok=False, error="This request no longer accepts a Warehouse stock response."), 409
+    result = _stock_response_context(row)
+    response = jsonify(ok=not result["line_errors"], **result)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @bp.get("/<int:request_id>/offer-suppliers")
@@ -1183,7 +1280,7 @@ def preview_approval_policy(request_id: int):
         response.headers['Cache-Control'] = 'no-store'
         return response
     except (ValueError, TypeError, KeyError) as exc:
-        return jsonify(ok=False, error=str(exc)), 409
+        return jsonify(ok=False, error=str(exc), line_errors=getattr(exc, "line_errors", [])), 409
 
 
 @bp.post("/<int:request_id>/offer")
@@ -1217,8 +1314,17 @@ def send_offer(request_id: int):
         return jsonify(response)
     except DeliveryRequestOfferError as exc:
         db.session.rollback()
-        conflict = any(text in str(exc) for text in ("another session", "already has Warehouse response", "Only a Delivery Request pending"))
-        return jsonify({"ok": False, "error": str(exc)}), 409 if conflict else 400
+        conflict = any(text in str(exc) for text in ("another session", "already has Warehouse response", "Only a Delivery Request pending", "changed", "denomination", "Remaining Eligible"))
+        details = {}
+        # Return row-specific current errors without discarding browser drafts.
+        # Re-read only after rollback, through the same whole-request scope.
+        row = db.session.execute(delivery_request_by_id_statement(request_id, user=current_user)).scalar_one_or_none()
+        if row is not None and row.is_celiac:
+            details = _stock_response_context(row)
+        extra_errors = getattr(exc, "line_errors", [])
+        if extra_errors:
+            details["line_errors"] = details.get("line_errors", []) + extra_errors
+        return jsonify({"ok": False, "error": str(exc), **details}), 409 if conflict else 400
     except IntegrityError:
         db.session.rollback()
         current_app.logger.exception("Warehouse response integrity failure request_id=%s", request_id)

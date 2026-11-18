@@ -52,7 +52,7 @@
       <div class="inventory-summary-detail-title"><strong>Batch / Location Detail</strong><small>Current linked reservations by stock position</small></div>
       <div class="table-wrap"><table data-layout-key="inventory.summary_positions" class="erp-table inventory-summary-detail-table">
         <colgroup><col class="detail-batch"><col class="detail-qty"><col class="detail-qty"><col class="detail-qty"><col class="detail-qty"><col class="detail-date"><col class="detail-date"><col class="detail-warehouse"><col class="detail-location"></colgroup>
-        <thead><tr><th data-layout-column="batch">Batch</th><th class="quantity-cell" data-layout-column="qty">Qty</th><th class="quantity-cell" data-layout-column="booked_qty">Booked Qty</th><th class="quantity-cell" data-layout-column="on_hold_qty">On Hold Qty</th><th class="quantity-cell" data-layout-column="available_qty">Available Qty</th><th data-layout-column="mfg">MFG</th><th data-layout-column="exp">EXP</th><th data-layout-column="warehouse">Warehouse</th><th data-layout-column="location">Location</th></tr></thead>
+        <thead><tr><th data-layout-column="batch">Batch</th><th class="quantity-cell" data-layout-column="qty">Quantity</th><th class="quantity-cell" data-layout-column="booked_qty">Booked Quantity</th><th class="quantity-cell" data-layout-column="on_hold_qty">On Hold Quantity</th><th class="quantity-cell" data-layout-column="available_qty">Available Quantity</th><th data-layout-column="mfg">MFG</th><th data-layout-column="exp">EXP</th><th data-layout-column="warehouse">Warehouse</th><th data-layout-column="location">Location</th></tr></thead>
         <tbody>${stockRows}${informationalRows}${empty}</tbody>
       </table></div>${warning}</div>`;
   };

@@ -131,7 +131,7 @@
       if (state.pendingCreate || state.busy) return;
       try {
         const n = digits(input.value), existing = BigInt(state.draft.get(row.allocation_id)?.quantity || '0');
-        if (existing + n > BigInt(row.available_qty)) throw new Error('Draft Qty exceeds this position’s displayed Available Qty.');
+        if (existing + n > BigInt(row.available_qty)) throw new Error('Draft Quantity exceeds this position’s displayed Available Quantity.');
         state.draft.set(row.allocation_id, {...row, quantity:String(existing+n)}); input.value=''; label(); renderDraft(); error('whhCreateError');
       } catch(e) { error('whhCreateError',e.message); }
     };
@@ -149,7 +149,7 @@
     state.draft.forEach((row,id)=>{
       const tr=node('tr'), item=node('td',`${row.item_code} · ${row.item_name}`); item.append(node('small',`NUPCO ${row.nupco_code}`));
       const batch=node('td',row.batch);batch.append(node('small',`${row.mfg_date} / ${row.exp_date}`));
-      const amount=node('td'), input=qtyInput(row.quantity); input.setAttribute('aria-label',`Hold Qty ${row.item_code} ${row.location}`);
+      const amount=node('td'), input=qtyInput(row.quantity); input.setAttribute('aria-label',`Hold Quantity ${row.item_code} ${row.location}`);
       input.addEventListener('input',()=>{row.quantity=input.value;let invalid=false;try{invalid=digits(input.value)>BigInt(row.available_qty);}catch(_){invalid=true;}input.setAttribute('aria-invalid',String(invalid));draftTotal();});
       amount.append(input);const action=node('td'),remove=node('button','Remove','btn btn-ghost');remove.type='button';remove.onclick=()=>{if(state.pendingCreate||state.busy)return;state.draft.delete(id);renderDraft();};action.append(remove);
       tr.append(item,batch,node('td',row.location),amount,action);body.append(tr);
@@ -273,14 +273,14 @@
       const kind=state.kind,isCancel=kind==='cancel',isTransfer=kind==='transfer';
       error('whhActionError');$('whhActionTitle').textContent=isCancel?'Cancel Holding':isTransfer?'Transfer Out':'Release to Inventory';
       $('whhActionExplanation').textContent=isCancel?'Move all remaining held stock back to the selected physical destinations. Previous releases and Transfers are not reversed.':isTransfer?'Transfer the selected quantity from Holding Area through the canonical Transfer Out service. The original shelf is not deducted again. Blank or zero skips a position.':'Move the selected held stock back to its original shelf or an authorized same-Warehouse destination. Warehouse total is unchanged. Blank or zero skips a position.';
-      $('whhActionQtyLabel').textContent=isTransfer?'Transfer Qty':'Release Qty';$('whhActionTableWrap').hidden=false;$('whhSplitNote').hidden=false;
+      $('whhActionQtyLabel').textContent=isTransfer?'Transfer Quantity':'Release Quantity';$('whhActionTableWrap').hidden=false;$('whhSplitNote').hidden=false;
       $('whhTransferDateLabel').hidden=!isTransfer;$('whhTransferDate').required=isTransfer;$('whhTransferDate').value=root.dataset.today;
       $('whhActionReason').value='';const body=$('whhActionLines');body.replaceChildren();
       h.lines.forEach(line=>line.positions.forEach(pos=>{
-        const tr=node('tr'),input=qtyInput(),cell=node('td'),after=node('td',qty(pos.quantity));input.dataset.whhQty="1";input.dataset.lineId=line.id;input.dataset.positionId=pos.id;input.dataset.remaining=pos.quantity;input.setAttribute('aria-label',`${isTransfer?'Transfer':'Release'} Qty ${line.item_code} ${pos.location}`);
+        const tr=node('tr'),input=qtyInput(),cell=node('td'),after=node('td',qty(pos.quantity));input.dataset.whhQty="1";input.dataset.lineId=line.id;input.dataset.positionId=pos.id;input.dataset.remaining=pos.quantity;input.setAttribute('aria-label',`${isTransfer?'Transfer':'Release'} Quantity ${line.item_code} ${pos.location}`);
         const saved=state.pendingAction?.body.lines?.find(l=>l.position_id===pos.id);if(saved)input.value=saved.quantity;
         if(isCancel){input.value=pos.quantity;input.readOnly=true;after.textContent="0";}
-        input.addEventListener('input',()=>{try{const n=digits(input.value,true);if(n>BigInt(pos.quantity))throw new Error();after.textContent=qty(BigInt(pos.quantity)-n);input.setAttribute('aria-invalid','false');}catch(_){after.textContent='Invalid Qty';input.setAttribute('aria-invalid','true');}actionTotal();});
+        input.addEventListener('input',()=>{try{const n=digits(input.value,true);if(n>BigInt(pos.quantity))throw new Error();after.textContent=qty(BigInt(pos.quantity)-n);input.setAttribute('aria-invalid','false');}catch(_){after.textContent='Invalid Quantity';input.setAttribute('aria-invalid','true');}actionTotal();});
         cell.append(input);const locationCell=node('td',pos.location);
         if(!isTransfer)locationCell.append(returnDestination(h,line,pos));
         tr.append(node('td',`${line.item_code} / ${line.batch}`),locationCell,node('td',qty(line.original)),node('td',qty(line.released)),node('td',qty(line.transferred)),node('td',qty(pos.quantity)),cell,after);body.append(tr);
@@ -305,7 +305,7 @@
       error('whhActionError');
       if(!state.pendingAction){
         if(!$('whhActionForm').reportValidity())return;
-        const lines=[];if(state.kind!=='cancel')$('whhActionLines').querySelectorAll('input[data-whh-qty]').forEach(i=>{const n=digits(i.value,true);if(n>BigInt(i.dataset.remaining))throw new Error('Qty exceeds currently Held at that Location.');if(n)lines.push({holding_line_id:i.dataset.lineId,position_id:i.dataset.positionId,quantity:String(n)});});
+        const lines=[];if(state.kind!=='cancel')$('whhActionLines').querySelectorAll('input[data-whh-qty]').forEach(i=>{const n=digits(i.value,true);if(n>BigInt(i.dataset.remaining))throw new Error('Quantity exceeds currently Held at that Location.');if(n)lines.push({holding_line_id:i.dataset.lineId,position_id:i.dataset.positionId,quantity:String(n)});});
         if(state.kind!=='cancel'&&!lines.length)throw new Error('Enter at least one positive quantity.');
         state.pendingAction={kind:state.kind,body:{idempotency_key:token(),reason:$('whhActionReason').value,lines,
           return_locations:Object.fromEntries([...$('whhActionLines').querySelectorAll('select[data-return-position]')]

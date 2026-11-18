@@ -127,7 +127,7 @@ def _parse_allocation_lines(lines: Iterable[dict]) -> list[tuple[int, int]]:
             source_id = int(row.get("allocation_id"))
         except (TypeError, ValueError):
             raise BookingValidationError(f"Allocation line {index}: select a valid Batch / Location.") from None
-        qty = _positive_int(row.get("quantity"), f"Allocation line {index} Qty")
+        qty = _positive_int(row.get("quantity"), f"Allocation line {index} Quantity")
         if source_id <= 0 or source_id in seen:
             raise BookingValidationError("The same Batch / Location cannot be allocated twice.")
         seen.add(source_id)
@@ -240,9 +240,9 @@ def create_booking(*, operations_entry_id, booked_qty, remarks, delivery_date=No
     """Create one Booking Header with one exact line transaction.
 
     This preserves the legacy single-line API while using the same normalized
-    header/line architecture as the multi-line Book Qty page.
+    header/line architecture as the multi-line Book Quantity page.
     """
-    qty = _positive_int(booked_qty, "Book Qty")
+    qty = _positive_int(booked_qty, "Book Quantity")
     remarks_clean = _remarks(remarks)
     delivery_date_value = _optional_date(delivery_date)
     try:
@@ -253,7 +253,7 @@ def create_booking(*, operations_entry_id, booked_qty, remarks, delivery_date=No
         tracking = tracking_quantity_snapshots_by_line_ids([line.id]).get(int(line.id))
         available = int(tracking.remaining_qty if tracking is not None else 0)
         if qty > available:
-            raise BookingValidationError(f"Book Qty cannot exceed the current Available to Book Qty of {available:,}.")
+            raise BookingValidationError(f"Book Quantity cannot exceed the current Available to Book Quantity of {available:,}.")
         now = utcnow()
         header = _create_booking_header(line=line, remarks=remarks_clean, actor_id=actor_id, now=now)
         preserved_update = line.updated_at
@@ -282,7 +282,7 @@ def create_booking(*, operations_entry_id, booked_qty, remarks, delivery_date=No
         add_audit_event(
             module="operations",
             action="operations_qty_booked",
-            summary=f"{booking.booking_ref} booked {qty:,} qty against Operations ID {line.id}.",
+            summary=f"{booking.booking_ref} booked {qty:,} quantity against Operations ID {line.id}.",
             entity_type="operations_booking",
             entity_id=booking.id,
             reference=booking.booking_ref,
@@ -343,10 +343,10 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
             raise BookingValidationError("This line has already been added.")
         seen.add(entry_id)
         mode, replacement_item_id, allocation_lines = _fulfillment_identity(row, index=index)
-        booked_qty = _positive_int(row.get("booked_qty"), f"Booking line {index} Qty To Book")
+        booked_qty = _positive_int(row.get("booked_qty"), f"Booking line {index} Quantity To Book")
         if allocation_lines and sum(qty for _source_id, qty in allocation_lines) != booked_qty:
             raise BookingValidationError(
-                f"Booking line {index}: Allocation total must equal Qty To Book exactly ({booked_qty:,})."
+                f"Booking line {index}: Allocation total must equal Quantity To Book exactly ({booked_qty:,})."
             )
         parsed.append({
             "operations_entry_id": entry_id,
@@ -407,7 +407,7 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
         available = int(tracking.remaining_qty if tracking is not None else 0)
         if row["booked_qty"] > available:
             raise BookingValidationError(
-                f"PO {po_clean} / Line {line.line_number}: requested Qty {row['booked_qty']:,} exceeds current Available to Book Qty {available:,}."
+                f"PO {po_clean} / Line {line.line_number}: requested Quantity {row['booked_qty']:,} exceeds current Available to Book Quantity {available:,}."
             )
 
     replacement_ids = sorted({int(row["replacement_item_id"]) for row in parsed if row["replacement_item_id"]})
@@ -487,7 +487,7 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
         add_audit_event(
             module="operations",
             action="operations_qty_booked",
-            summary=f"{booking.booking_ref} booked {row['booked_qty']:,} qty against Operations ID {line.id}.",
+            summary=f"{booking.booking_ref} booked {row['booked_qty']:,} quantity against Operations ID {line.id}.",
             entity_type="operations_booking",
             entity_id=booking.id,
             reference=booking.booking_ref,
@@ -531,7 +531,7 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
 
 def update_booking(*, booking_id: int, booked_qty, remarks, delivery_date=None, edit_reason=None, actor_id: int) -> OperationsBooking:
     """Correct an active booking while preserving any exact stock hold."""
-    qty = _positive_int(booked_qty, "Booked Qty")
+    qty = _positive_int(booked_qty, "Booked Quantity")
     remarks_clean = _remarks(remarks, label="ASN / Remarks")
     delivery_date_value = _optional_date(delivery_date)
 
@@ -557,7 +557,7 @@ def update_booking(*, booking_id: int, booked_qty, remarks, delivery_date=None, 
 
     active_allocation = _active_batch_allocation(booking.id, lock=True)
     if active_allocation is not None and qty_changed:
-        raise BookingValidationError("Booked Qty cannot change while an active Batch Allocation exists. Delivery Date and Booking Remarks may still be edited.")
+        raise BookingValidationError("Booked Quantity cannot change while an active Batch Allocation exists. Delivery Date and Booking Remarks may still be edited.")
 
     reason_clean = _remarks(edit_reason, label="Edit Reason")
     quantity_snapshot = canonical_quantities(line)
@@ -570,7 +570,7 @@ def update_booking(*, booking_id: int, booked_qty, remarks, delivery_date=None, 
         available_for_this_booking = int(tracking.remaining_qty if tracking is not None else 0) + current_qty
         if qty > available_for_this_booking:
             raise BookingValidationError(
-                f"Booked Qty cannot exceed the current available quantity of {available_for_this_booking:,} for this booking."
+                f"Booked Quantity cannot exceed the current available quantity of {available_for_this_booking:,} for this booking."
             )
         preserved_update = line.updated_at
         line.booked = max(0, snap.booked - current_qty) + qty
@@ -684,7 +684,7 @@ def allocate_booking_stock(
     physical_qty = int(booking.physical_delivery_qty)
     parsed = _parse_allocation_lines(lines)
     if sum(qty for _source_id, qty in parsed) != physical_qty:
-        raise BookingValidationError(f"Allocation total must equal Actual Delivery Qty exactly ({physical_qty:,}).")
+        raise BookingValidationError(f"Allocation total must equal Actual Delivery Quantity exactly ({physical_qty:,}).")
 
     source_ids = sorted(source_id for source_id, _qty in parsed)
     locked_ids = list(db.session.execute(
@@ -773,7 +773,7 @@ def allocate_booking_stock(
     add_audit_event(
         module="operations",
         action="operations_batch_allocated",
-        summary=f"{allocation.allocation_ref} allocated {allocation.allocated_qty:,} qty for {booking.booking_ref}.",
+        summary=f"{allocation.allocation_ref} allocated {allocation.allocated_qty:,} quantity for {booking.booking_ref}.",
         entity_type="operations_batch_allocation",
         entity_id=allocation.id,
         reference=allocation.allocation_ref,
@@ -856,7 +856,7 @@ def _cancel_single_booking(*, booking_id: int, reason, actor_id: int) -> Operati
     add_audit_event(
         module="operations",
         action="operations_booking_cancelled",
-        summary=f"{booking.booking_ref} was cancelled; {booking.booked_qty:,} qty released.",
+        summary=f"{booking.booking_ref} was cancelled; {booking.booked_qty:,} quantity released.",
         entity_type="operations_booking",
         entity_id=booking.id,
         reference=booking.booking_ref,
@@ -953,7 +953,7 @@ def _deliver_single_booking_with_transfer_out(
             if group_qty <= 0 or not allocation_lines:
                 raise BookingValidationError("Active Batch Allocation is incomplete.")
             if sum(int(row.allocated_qty or 0) for row in allocation_lines) != group_qty:
-                raise BookingValidationError("Active Batch Allocation lines no longer total that fulfillment Item Qty.")
+                raise BookingValidationError("Active Batch Allocation lines no longer total that fulfillment Item Quantity.")
             group_transfer_lines: list[dict] = []
             for row in allocation_lines:
                 source_id = int(row.inventory_allocation_id)
@@ -988,7 +988,7 @@ def _deliver_single_booking_with_transfer_out(
 
         if physical_total != physical_qty:
             raise BookingValidationError(
-                f"Active physical fulfillment groups must total Actual Delivery Qty exactly ({physical_qty:,}); currently {physical_total:,}."
+                f"Active physical fulfillment groups must total Actual Delivery Quantity exactly ({physical_qty:,}); currently {physical_total:,}."
             )
 
         original_item_id = int(booking.item_id)
@@ -998,7 +998,7 @@ def _deliver_single_booking_with_transfer_out(
         actual_replacement = any(int(group["item_id"]) != original_item_id for group in fulfillment_groups)
         if not actual_replacement and not collective_bookings:
             if len(fulfillment_groups) != 1 or int(fulfillment_groups[0]["quantity"]) != int(booking.booked_qty):
-                raise BookingValidationError("Normal fulfillment must use the original Item and equal the original booked business Qty.")
+                raise BookingValidationError("Normal fulfillment must use the original Item and equal the original booked business Quantity.")
         elif (actual_replacement or collective_bookings) and booking.fulfillment_mode != "REPLACEMENT":
             raise BookingValidationError("Replacement physical fulfillment is not marked as Replacement on this Booking.")
 
@@ -1075,7 +1075,7 @@ def _deliver_single_booking_with_transfer_out(
 
     if int(transfer.total_quantity) != physical_qty:
         raise BookingValidationError(
-            f"Transfer Out quantity must equal the Actual Delivery Qty exactly ({physical_qty:,})."
+            f"Transfer Out quantity must equal the Actual Delivery Quantity exactly ({physical_qty:,})."
         )
     expected_item_qty: dict[int, int] = {}
     for group in fulfillment_groups:
@@ -1124,7 +1124,7 @@ def _deliver_single_booking_with_transfer_out(
     add_audit_event(
         module="operations",
         action="operations_booking_delivered",
-        summary=f"{booking.booking_ref} delivered through {transfer.transfer_ref}; {physical_qty:,} physical qty transferred out and {booking.booked_qty:,} original PO qty delivered.",
+        summary=f"{booking.booking_ref} delivered through {transfer.transfer_ref}; {physical_qty:,} physical quantity transferred out and {booking.booked_qty:,} original PO quantity delivered.",
         entity_type="operations_booking",
         entity_id=booking.id,
         reference=booking.booking_ref,
@@ -1255,7 +1255,7 @@ def deliver_booking_with_transfer_out(*, booking_id: int, actor_id: int, destina
         # transfer_out_id stays unique on the physical owner. The indexed owner
         # FK is the exact relationship to that same Transfer Out / Return.
         add_audit_event(module='operations', action='collective_booking_coverage_delivered',
-            summary=f'{member.booking_ref}: original Qty {member.booked_qty:,} fulfilled through the shared proposal.',
+            summary=f'{member.booking_ref}: original Quantity {member.booked_qty:,} fulfilled through the shared proposal.',
             entity_type='operations_booking', entity_id=member.id, actor_id=actor_id,
             reference=member.booking_ref, metadata={'fulfillment_owner_booking_id':owner.id,
                 'transfer_out_id':transfer.id,'original_qty':member.booked_qty,'physical_qty':0})

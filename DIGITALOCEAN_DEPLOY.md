@@ -1,32 +1,33 @@
-# APEX GEN2 0188 — DigitalOcean deployment
+# APEX GEN2 0193 — DigitalOcean deployment
 
 This is one complete application: the root `run:app` hosts Sierra Healthcare
 and Sierra Life. Healthcare uses `DATABASE_URL`; Life uses
 `SIERRA_LIFE_DATABASE_URL`. These must identify two separate PostgreSQL databases.
-All 0188 reporting/export changes and prior 0186–0187 Procurement comment and exclusion workflows remain in the two workspace packages.
+All APEX GEN2 0193 screens and business workflows remain in the two workspace packages.
 
-## Historical migration compatibility — retain both profiles
+## Read this before the first release
 
-The original local 0155 source and the historical GitHub cloud 0131 have different
+The original 0155 local source and the earlier GitHub cloud 0131 had different
 historical migration chains. Some revision labels are reused. This package
 retains BOTH histories, in separate directories, and never combines their
 conflicting historical scripts in one Alembic tree.
 
 | Target | Profile and directory | Current source head |
 | --- | --- | --- |
-| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261115_0187_exclusion_lines` |
-| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261115_0187_exclusion_lines` |
-| Independent Sierra Life | `SIERRA_LIFE/migrations_life`; separate `alembic_version_life` table | `life_0009_central_scope` |
+| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261118_0192_warehouse_rejection` |
+| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261118_0192_warehouse_rejection` |
+| Independent Sierra Life | `SIERRA_LIFE/migrations_life`; separate `alembic_version_life` table | `life_0011_proposal_terms` |
 
 The cloud profile preserves all 122 historical cloud revision scripts exactly
 as retrieved from GitHub commit `a666f645db97682e88eff1b5b59fdc597a012d76`, then
-retains all subsequent cloud revisions through 0187. The 134-revision local
-Healthcare history and nine-revision Life history are also retained intact.
+adds the later authorized revisions through the current 0192 head. The
+138-revision local Healthcare history, 139-revision cloud Healthcare history,
+and 11-revision Life history are retained intact. The still-pending 0192
+Healthcare migration was corrected in release 0193 to widen Alembic
+`version_num` for the 33-character head. Its revision ID was not changed.
 Migration checks verify file hashes, dependency graphs, revision/ownership,
 schema contracts and review fingerprints. Do not stamp, reset, downgrade, or
 delete migration records to bypass a stop.
-
-For the 0188 reporting update itself there are no new migrations beyond the 0187 head. Compared with a previously deployed 0185 package, Healthcare has two additional migrations: `20261115_0186_po_comments` and `20261115_0187_exclusion_lines`. Sierra Life has no additional migration.
 
 GitHub source is not proof of the live database's revision or schema. This
 package was not deployed, and no production database was modified. First audit
@@ -70,7 +71,7 @@ Do not mix individual old migration files into this package.
 
 The existing `main` branch triggers production deployment. Do not push or merge
 to it until the source, database rehearsal and release settings are approved.
-No push, merge, app-setting change or deployment was performed for this package.
+Preparing this ZIP does not push, merge, alter App Platform settings, or deploy.
 
 ## 3. Runtime variables
 
@@ -93,7 +94,7 @@ The web service AND pre-deploy job must receive the same database configuration.
 | `GUNICORN_WORKERS` / `GUNICORN_THREADS` | `1` / `4`, preserving the earlier baseline |
 | `GUNICORN_TIMEOUT` | `600`, configurable |
 | `INTERCOMPANY_AUTODELIVER` | Preserve existing setting; `false` during reviewed Factory transition, then `true` |
-| `APEX_AUTO_MIGRATE` | `true` **only on the already authorized PRE_DEPLOY job**; absent/false on the web service |
+| `APEX_AUTO_MIGRATE` | `false` until the migration job is explicitly authorized |
 
 Preserve `LIFE_SECRET_KEY`, `FEDERATION_SERVICE_KEY`, email/OAuth credentials,
 `EMAIL_TOKEN_ENCRYPTION_KEY`, and storage settings if already configured. Keep
@@ -143,9 +144,10 @@ blind replacement for the existing app specification.
 
 ## 5. Automatic upgrades after the first release is approved
 
-Create one App Platform job using the SAME source revision and root Dockerfile
-as the web service, triggered **Before every deploy** (`PRE_DEPLOY`). Start with
-this read-only command while inspecting configuration:
+Use your existing `apex-db-migrations` App Platform job with the SAME source
+revision and root Dockerfile as the web service, triggered **Before every deploy**
+(`PRE_DEPLOY`). For a configuration audit (before authorizing migration), its
+read-only command is:
 
 ```bash
 python -m deploy.predeploy_gate --check
@@ -158,9 +160,9 @@ requiring the schema to be current:
 python -m deploy.predeploy_gate --audit
 ```
 
-After the production audit, separate backups, successful restored-database
-rehearsal and explicit release approval, set `APEX_AUTO_MIGRATE=true` on the JOB
-and change its run command to:
+After the production audit, separate backups, any restored-database rehearsal
+and explicit release approval, keep `APEX_AUTO_MIGRATE=true` **only on the
+authorized job** and set its run command to:
 
 ```bash
 python -m deploy.predeploy_gate --migrate
@@ -183,11 +185,11 @@ The job stops; it does not downgrade either database. Review both statuses befor
 retrying. App Platform keeping an older web version does not roll back databases.
 The final schema validation also runs after a successful migration transaction
 commits; a final validation failure must be investigated from the resulting state.
-For the first 0131-to-two-database transition, quiesce business writes during
+For a first-time or higher-risk migration, quiesce business writes during
 the authorized maintenance window and retain the backups and old code.
 
 For an explicitly reviewed manual upgrade, the retained `tools/database.py`
-preview/apply procedure is described in `START_HERE_0153.md`. The cloud profile
+preview/apply procedure is described in `START_HERE_0193.md` and `START_HERE_0153.md`. The cloud profile
 must remain selected. No Factory cutover or historical stock repair is performed
 by the migration job.
 
@@ -203,7 +205,7 @@ cutover; never manufacture a marker or reimport live Factory history.
 Before reopening normal writes, check existing Admin/non-Admin login, the
 workspace switcher, assigned permissions, both queues, an authorized factory
 dispatch/Healthcare receipt, correct stock ownership, exports/PDFs, notifications
-and requester-only Delivery Request decisions. The Aurora UI and existing approval
+and requester-only Delivery Request decisions. The Aurora UI and retained approval
 logic are unchanged. Back up both databases going forward.
 
 ## Optional persistent product images

@@ -29,7 +29,7 @@ class TrackingQuantitySnapshot:
 
 
 def active_booked_qty_subquery(name: str = "active_booked_qty", *, line_ids=None):
-    """One row per Operations line with effective ACTIVE Booking Qty."""
+    """One row per Operations line with effective ACTIVE Booking Quantity."""
     stmt = (
         select(
             OperationsBooking.operations_entry_id.label("operations_order_line_id"),
@@ -44,7 +44,7 @@ def active_booked_qty_subquery(name: str = "active_booked_qty", *, line_ids=None
 
 
 def active_on_hold_qty_subquery(name: str = "active_on_hold_qty", *, line_ids=None):
-    """One row per Operations line with genuine current Delivery-Request hold Qty.
+    """One row per Operations line with genuine current Delivery-Request hold Quantity.
 
     A hold exists only while the Warehouse Offer is in the canonical active hold
     status and the Offer Line is a positive stock proposal. Accepted/auto-approved,

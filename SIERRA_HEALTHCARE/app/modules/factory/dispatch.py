@@ -243,7 +243,7 @@ def _normalize_dispatch_rows(rows):
             raise FactoryDispatchValidationError("Invalid Dispatch line.")
         try:
             line_id = exact_qty(row.get("purchase_order_line_id"), "PO Line", positive=True)
-            quantity = exact_qty(row.get("dispatched_qty"), "Dispatch Qty", positive=True)
+            quantity = exact_qty(row.get("dispatched_qty"), "Dispatch Quantity", positive=True)
         except ValueError as exc:
             raise FactoryDispatchValidationError(str(exc)) from exc
         if line_id in values:

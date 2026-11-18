@@ -235,7 +235,7 @@
       if (messageNode) {
         if (remaining > 0) messageNode.textContent = `${formatQty(remaining)} pcs still required.`;
         else if (remaining === 0) messageNode.textContent = 'Booked quantity fully selected.';
-        else messageNode.textContent = `Selection exceeds Booking Qty by ${formatQty(Math.abs(remaining))} pcs.`;
+        else messageNode.textContent = `Selection exceeds Booking Quantity by ${formatQty(Math.abs(remaining))} pcs.`;
       }
       if (prepare) prepare.disabled = selected !== bookingDeliveryQty;
     };
@@ -305,11 +305,11 @@
       const stockTitle = document.getElementById('transferStockTitle');
       const stockDescription = document.getElementById('transferStockDescription');
       if (stockEyebrow) stockEyebrow.textContent = bookingDeliveryMode ? 'Booked Item Stock' : (replacement ? 'Replacement Delivery Items' : 'Search Transferable Inventory');
-      if (stockTitle) stockTitle.textContent = bookingDeliveryMode ? 'Select Batch(es), Location(s) & Qty' : (replacement ? 'Select Actual Replacement Stock' : 'Build Transfer Items');
+      if (stockTitle) stockTitle.textContent = bookingDeliveryMode ? 'Select Batch(es), Location(s) & Quantity' : (replacement ? 'Select Actual Replacement Stock' : 'Build Transfer Items');
       if (stockDescription) stockDescription.textContent = bookingDeliveryMode
-        ? 'The booked Product is locked. Select the exact Batch(es), Location(s) and Qty until Selected Qty matches Booked Qty.'
+        ? 'The booked Product is locked. Select the exact Batch(es), Location(s) and Quantity until Selected Quantity matches Booked Quantity.'
         : (replacement
-          ? 'These are the Items physically delivered and deducted from Inventory. Select Item, Batch(es), Location(s) and Qty.'
+          ? 'These are the Items physically delivered and deducted from Inventory. Select Item, Batch(es), Location(s) and Quantity.'
           : 'Select an Item, choose one or more Batches, then enter quantities from the exact Locations. Add each completed Item to the same Transfer draft.');
     };
 
@@ -450,7 +450,7 @@
           const qty = intValue(row.reference_qty);
           return `<article class="transfer-original-selected-row" data-original-item="${escapeHtml(row.item_id)}">
             <div class="transfer-original-selected-head"><div><strong>${escapeHtml(row.item_name || 'Item')} <span class="transfer-item-separator">·</span> <span class="mono">${escapeHtml(row.item_code || '')}</span></strong><small>Reference only · ${escapeHtml(row.item_type || 'NA')}</small></div><button type="button" class="btn btn-ghost transfer-original-remove" data-remove-original="${escapeHtml(row.item_id)}">−</button></div>
-            <div class="transfer-original-reference-entry"><div class="readonly-value"><span>Reference Source</span><strong>Item Master</strong></div><label><span>Reference Qty</span><input type="text" inputmode="numeric" pattern="[0-9]*" data-original-qty="${escapeHtml(row.item_id)}" value="${qty || ''}" placeholder="0"></label></div>
+            <div class="transfer-original-reference-entry"><div class="readonly-value"><span>Reference Source</span><strong>Item Master</strong></div><label><span>Reference Quantity</span><input type="text" inputmode="numeric" pattern="[0-9]*" data-original-qty="${escapeHtml(row.item_id)}" value="${qty || ''}" placeholder="0"></label></div>
             <small class="transfer-reference-note">Any positive whole-number quantity is valid. Inventory, Shipment and Batch availability do not limit this reference.</small>
           </article>`;
         }).join('');
@@ -584,7 +584,7 @@
       const originalQty = originalReferenceTotal();
       const deliveryQty = totals().total;
       const difference = deliveryQty - originalQty;
-      const html = originalRows.map((row) => `<article class="transfer-original-review-card"><div><b class="mono">${escapeHtml(row.po_ref || row.item_ref || 'ITEM MASTER')}</b><strong>${escapeHtml(row.item_name || 'Item')}</strong><small>${escapeHtml(row.item_code || '')}</small></div><span>Reference Qty <strong>${formatQty(row.reference_qty)} pcs</strong></span></article>`).join('');
+      const html = originalRows.map((row) => `<article class="transfer-original-review-card"><div><b class="mono">${escapeHtml(row.po_ref || row.item_ref || 'ITEM MASTER')}</b><strong>${escapeHtml(row.item_name || 'Item')}</strong><small>${escapeHtml(row.item_code || '')}</small></div><span>Reference Quantity <strong>${formatQty(row.reference_qty)} pcs</strong></span></article>`).join('');
       const reviewSection = document.getElementById('transferReplacementReviewOriginal');
       const finalSection = document.getElementById('transferReplacementFinalOriginalSection');
       const diffSection = document.getElementById('transferReplacementDifference');
@@ -624,7 +624,7 @@
         const total = item.batches.reduce((sum, batch) => sum + intValue(batch.quantity), 0);
         const batchSummary = item.batches.map((batch) => `<span><b class="mono">${escapeHtml(batch.batch)}</b> ${formatQty(batch.quantity)}</span>`).join('');
         return `<article class="transfer-draft-item-card" data-draft-item="${escapeHtml(item.item_id)}">
-          <div class="transfer-draft-item-main"><div><span class="transfer-cart-label">ITEM</span><strong>${escapeHtml(item.item_name)}</strong><small>${escapeHtml(item.item_code)} · ${item.batches.length} Batch${item.batches.length === 1 ? '' : 'es'}</small></div><div class="transfer-cart-qty"><span>Total Qty</span><strong>${formatQty(total)} pcs</strong></div></div>
+          <div class="transfer-draft-item-main"><div><span class="transfer-cart-label">ITEM</span><strong>${escapeHtml(item.item_name)}</strong><small>${escapeHtml(item.item_code)} · ${item.batches.length} Batch${item.batches.length === 1 ? '' : 'es'}</small></div><div class="transfer-cart-qty"><span>Total Quantity</span><strong>${formatQty(total)} pcs</strong></div></div>
           <div class="transfer-draft-batch-chips">${batchSummary}</div>
           <div class="transfer-cart-actions"><button class="btn btn-ghost" type="button" data-edit-transfer-item="${escapeHtml(item.item_id)}">Edit</button><button class="btn btn-ghost" type="button" data-remove-transfer-item="${escapeHtml(item.item_id)}">Remove</button></div>
         </article>`;
@@ -990,7 +990,7 @@
           const qty = temp?.has(String(source.allocation_id)) ? temp.get(String(source.allocation_id)) : (existingBySource.get(String(source.allocation_id)) || 0);
           return `<div class="transfer-threecol-location-row${qty ? ' selected' : ''}">
             <div class="transfer-threecol-location-name"><strong>${escapeHtml(locationDisplay(source))}</strong><small>Available ${formatQty(source.available_qty)}</small></div>
-            <label class="transfer-threecol-location-input"><span>Qty</span><input class="quantity-manual" type="text" inputmode="numeric" pattern="[0-9]*" data-no-wheel="1" data-location-qty data-allocation-id="${escapeHtml(source.allocation_id)}" data-available="${escapeHtml(source.available_qty)}" value="${qty || ''}" placeholder="0"></label>
+            <label class="transfer-threecol-location-input"><span>Quantity</span><input class="quantity-manual" type="text" inputmode="numeric" pattern="[0-9]*" data-no-wheel="1" data-location-qty data-allocation-id="${escapeHtml(source.allocation_id)}" data-available="${escapeHtml(source.available_qty)}" value="${qty || ''}" placeholder="0"></label>
             <div class="transfer-threecol-location-remaining"><span>Remaining</span><strong data-location-remaining>${formatQty(intValue(source.available_qty) - qty)}</strong></div>
             <small class="quantity-overage-message" data-location-overage hidden></small>
           </div>`;
@@ -1101,7 +1101,7 @@
           const source = sourceByAllocation.get(String(allocationId)) || (locationRowsByBatch.get(String(inventoryId)) || []).find((row) => String(row.allocation_id) === String(allocationId));
           if (source && intValue(qty) > 0) sources.push({ ...source, quantity: intValue(qty) });
         });
-        if (!sources.length) return message(`Batch ${batch?.batch || 'selected'}: enter Qty for at least one Location.`, true);
+        if (!sources.length) return message(`Batch ${batch?.batch || 'selected'}: enter Quantity for at least one Location.`, true);
         const quantity = sources.reduce((sum, source) => sum + intValue(source.quantity), 0);
         if (quantity > intValue(batch?.available_qty)) return message(`Batch ${batch?.batch || ''} exceeds its available quantity.`, true);
         newGroups.push({
@@ -1272,7 +1272,7 @@
     originalBack?.addEventListener('click', () => goToWorkflowStep(1));
     originalContinue?.addEventListener('click', () => {
       if (!originalSelectionValid()) {
-        if (originalMessage) { originalMessage.textContent = 'Select at least one Original Item and enter a positive whole-number Reference Qty for every selected Item.'; originalMessage.hidden = false; originalMessage.classList.add('error'); }
+        if (originalMessage) { originalMessage.textContent = 'Select at least one Original Item and enter a positive whole-number Reference Quantity for every selected Item.'; originalMessage.hidden = false; originalMessage.classList.add('error'); }
         return;
       }
       if (originalMessage) { originalMessage.hidden = true; originalMessage.textContent = ''; originalMessage.classList.remove('error'); }
@@ -1403,7 +1403,7 @@
       const t = totals();
       if (t.total <= 0) return pageMessage('Transfer quantity must be greater than zero.', true);
       if (bookingDeliveryQty > 0 && t.total !== bookingDeliveryQty) {
-        return pageMessage(`Transfer quantity must equal the required Delivery Qty exactly (${formatQty(bookingDeliveryQty)} pcs).`, true);
+        return pageMessage(`Transfer quantity must equal the required Delivery Quantity exactly (${formatQty(bookingDeliveryQty)} pcs).`, true);
       }
       submitting = true;
       prepare.disabled = true;
@@ -1693,14 +1693,14 @@
       wrapper.innerHTML = `
         <div class="return-location-group-head">
           <div><span class="transfer-cart-label">RETURN LOCATION ALLOCATION</span><strong>${escapeHtml(group.item_name)} — ${escapeHtml(group.item_code)}</strong><small>Batch <span class="mono">${escapeHtml(group.batch)}</span></small></div>
-          <div class="transfer-cart-qty"><span>Return Qty</span><strong>${formatQty(group.return_qty)} pcs</strong></div>
+          <div class="transfer-cart-qty"><span>Return Quantity</span><strong>${formatQty(group.return_qty)} pcs</strong></div>
         </div>
         <div class="return-location-rows"></div>
         <div class="return-location-add">
           <div class="return-location-search-shell"><input class="form-control return-location-search" type="search" autocomplete="off" placeholder="Search Main Location or Rack"><div class="return-location-results" hidden></div></div>
           <button class="btn btn-secondary return-location-browse" type="button">+ Add Location</button>
         </div>
-        <div class="return-allocation-totalbar"><div><span>Return Qty</span><strong>${formatQty(group.return_qty)}</strong></div><div><span>Allocated</span><strong data-allocated>0</strong></div><div data-return-remaining-card><span>Remaining to Allocate</span><strong data-remaining>${formatQty(group.return_qty)}</strong></div></div>
+        <div class="return-allocation-totalbar"><div><span>Return Quantity</span><strong>${formatQty(group.return_qty)}</strong></div><div><span>Allocated</span><strong data-allocated>0</strong></div><div data-return-remaining-card><span>Remaining to Allocate</span><strong data-remaining>${formatQty(group.return_qty)}</strong></div></div>
         <small class="quantity-overage-message" data-return-allocation-overage hidden></small>`;
       const rowsBox = wrapper.querySelector('.return-location-rows');
       const search = wrapper.querySelector('.return-location-search');
@@ -1720,7 +1720,7 @@
           container: wrapper.querySelector('[data-return-remaining-card]'),
           inputs: [...wrapper.querySelectorAll('.return-location-qty input')],
           message: wrapper.querySelector('[data-return-allocation-overage]'),
-          overageLabel: 'Return location allocation exceeds Return Qty by',
+          overageLabel: 'Return location allocation exceeds Return Quantity by',
         });
         if (!quantityCounter) remainingNode.textContent = formatQty(remaining);
         wrapper.classList.toggle('allocation-complete', remaining === 0 && allocated > 0);
@@ -1735,7 +1735,7 @@
           rowEl.className = 'return-location-row';
           rowEl.innerHTML = `
             <div class="return-location-name"><strong>${escapeHtml(locationDisplay(row))}</strong><span>${escapeHtml(row.location_ref || '')}</span></div>
-            <label class="return-location-qty"><span>Qty</span><input class="form-control" type="number" min="1" step="1" inputmode="numeric" value="${intValue(row.quantity) || ''}" placeholder="0"></label>
+            <label class="return-location-qty"><span>Quantity</span><input class="form-control" type="number" min="1" step="1" inputmode="numeric" value="${intValue(row.quantity) || ''}" placeholder="0"></label>
             <button class="btn btn-ghost return-location-remove" type="button">Remove</button>`;
           const qtyInput = rowEl.querySelector('input');
           qtyInput.addEventListener('wheel', (event) => event.currentTarget.blur(), { passive: true });
@@ -1809,7 +1809,7 @@
         const locations = (group.locations || []).filter((row) => intValue(row.quantity) > 0).map((row) => `
           <div class="transfer-cart-source-row"><span><strong>${escapeHtml(locationDisplay(row))}</strong>${row.location_ref ? `<small>${escapeHtml(row.location_ref)}</small>` : ''}</span><strong>${formatQty(row.quantity)} pcs</strong></div>`).join('');
         card.innerHTML = `
-          <div class="transfer-cart-card-head"><div class="transfer-cart-item"><span class="transfer-cart-label">ITEM</span><strong>${escapeHtml(group.item_name)} — ${escapeHtml(group.item_code)}</strong><small>Batch ${escapeHtml(group.batch)} · ${escapeHtml(group.inventory_ref || '')}</small></div><div class="transfer-cart-qty"><span>Return Qty</span><strong>${formatQty(group.return_qty)} pcs</strong></div></div>
+          <div class="transfer-cart-card-head"><div class="transfer-cart-item"><span class="transfer-cart-label">ITEM</span><strong>${escapeHtml(group.item_name)} — ${escapeHtml(group.item_code)}</strong><small>Batch ${escapeHtml(group.batch)} · ${escapeHtml(group.inventory_ref || '')}</small></div><div class="transfer-cart-qty"><span>Return Quantity</span><strong>${formatQty(group.return_qty)} pcs</strong></div></div>
           <div class="transfer-cart-lot-grid"><div><span>MFG</span><strong>${escapeHtml(group.mfg_date || '—')}</strong></div><div><span>EXP</span><strong>${escapeHtml(group.exp_date || '—')}</strong></div><div><span>Still Out After</span><strong>${formatQty(Math.max(0, intValue(group.returnable_qty) - intValue(group.return_qty)))} pcs</strong></div></div>
           <div class="transfer-cart-sources"><span class="transfer-cart-label">RETURN TO</span>${locations}</div>`;
         reviewList.appendChild(card);
@@ -2118,7 +2118,7 @@
         const originalRows = t.replacement_original_lines || [];
         if (originalSection) originalSection.hidden = !t.replacement_mode;
         if (originalList) {
-          originalList.innerHTML = t.replacement_mode ? originalRows.map((row) => `<article class="transfer-original-review-card"><div><b class="mono">${escapeHtml(row.po_ref || 'ITEM MASTER')}</b><strong>${escapeHtml(row.item_name || 'Item')}</strong><small>${escapeHtml(row.item_code || '')}${row.nupco_code ? ` · NUPCO ${escapeHtml(row.nupco_code)}` : ''}</small></div><span>Original Qty <strong>${formatQty(row.reference_qty)} pcs</strong></span>${row.replacement_item_id ? `<span class="transfer-pair-history-arrow">→</span><div><strong>${escapeHtml(row.replacement_item_name || 'Replacement Item')}</strong><small>${escapeHtml(row.replacement_item_code || '')}</small></div><span>Replacement Qty <strong>${formatQty(row.replacement_qty)} pcs</strong></span>` : ''}</article>`).join('') : '';
+          originalList.innerHTML = t.replacement_mode ? originalRows.map((row) => `<article class="transfer-original-review-card"><div><b class="mono">${escapeHtml(row.po_ref || 'ITEM MASTER')}</b><strong>${escapeHtml(row.item_name || 'Item')}</strong><small>${escapeHtml(row.item_code || '')}${row.nupco_code ? ` · NUPCO ${escapeHtml(row.nupco_code)}` : ''}</small></div><span>Original Quantity <strong>${formatQty(row.reference_qty)} pcs</strong></span>${row.replacement_item_id ? `<span class="transfer-pair-history-arrow">→</span><div><strong>${escapeHtml(row.replacement_item_name || 'Replacement Item')}</strong><small>${escapeHtml(row.replacement_item_code || '')}</small></div><span>Replacement Quantity <strong>${formatQty(row.replacement_qty)} pcs</strong></span>` : ''}</article>`).join('') : '';
         }
         setText('troTransferredStockSectionNo', t.replacement_mode ? '03' : '02');
         setText('troTransferredStockTitle', t.replacement_mode ? 'Replacement Items Delivered' : 'Transferred Stock');

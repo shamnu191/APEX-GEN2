@@ -212,7 +212,7 @@ def _append_summary_sheet(wb: Workbook, *, title: str, spec: dict, payload: dict
     elif points:
         priority = max(points, key=lambda item: float(item.get("unfulfilled", item.get("primary", 0)) or 0))
         ws.append(["Priority Item / Category", str(priority.get("label") or "—")])
-        ws.append(["Unfulfilled Qty" if "unfulfilled" in priority else series_labels[0], float(priority.get("unfulfilled", priority.get("primary", 0)) or 0)])
+        ws.append(["Unfulfilled Quantity" if "unfulfilled" in priority else series_labels[0], float(priority.get("unfulfilled", priority.get("primary", 0)) or 0)])
     else:
         ws.append(["Business Status", "No authorized data for these filters."])
     ws.append(["Interpretation", "Based on the selected authorized records; planning outputs do not create stock transactions."])

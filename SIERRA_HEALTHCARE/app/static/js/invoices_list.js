@@ -1,7 +1,7 @@
 (()=>{
   // Column preferences remain available on the split page and apply in Full View.
   if(!document.getElementById('invoiceWorkspace'))return;
-  const labels={po:'PO',line:'Line',po_type:'PO Type',invoice_number:'Invoice Number',item:'Item',invoice_qty:'Invoice Qty',receipt:'Receipt',asn:'ASN',gr:'GR',sus:'SUS',value:'Value',paid:'Paid',payment_date:'Payment Date',tender:'Tender',hospital:'Hospital / NUPCO Store',sales_rep:'Sales Rep',created:'Created',remarks:'Remarks',status:'Status'};
+  const labels={po:'PO',line:'Line',po_type:'PO Type',invoice_number:'Invoice Number',item:'Item',invoice_qty:'Invoice Quantity',receipt:'Receipt',asn:'ASN',gr:'GR',sus:'SUS',value:'Value',paid:'Paid',payment_date:'Payment Date',tender:'Tender',hospital:'Hospital / NUPCO Store',sales_rep:'Sales Rep',created:'Created',remarks:'Remarks',status:'Status'};
   const keys=Object.keys(labels),storageKey='apex.invoice.visibleColumns.v1';
   const panel=document.getElementById('invoiceColumnsPanel'),list=document.getElementById('invoiceColumnList'),button=document.getElementById('invoiceColumnsButton');
   const read=()=>{try{const v=JSON.parse(window.ApexWorkspaceStorage.local.getItem(storageKey)||'null');if(Array.isArray(v))return v.filter(k=>keys.includes(k));}catch(_){}return [...keys];};

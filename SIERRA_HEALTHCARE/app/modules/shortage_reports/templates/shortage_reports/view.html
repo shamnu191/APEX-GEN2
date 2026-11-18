@@ -15,10 +15,10 @@
     <div class="readonly-value"><span>Shipment</span><strong class="mono">{{ shortage.shipment.shipment_ref if shortage.shipment else '—' }}</strong></div>
     <div class="readonly-value"><span>Warehouse / Direct Receipt</span><strong class="mono">{{ shortage.warehouse_receipt.receipt_ref if shortage.warehouse_receipt else shortage.inbound_receipt.receipt_ref }}</strong></div>
     <div class="readonly-value"><span>Item</span><strong>{{ shortage.item.item_code }} — {{ shortage.item.item_name }}</strong></div>
-    <div class="readonly-value"><span>Expected Qty</span><strong>{{ '{:,}'.format(shortage.expected_qty) }}</strong></div>
-    <div class="readonly-value"><span>Good Qty</span><strong>{{ '{:,}'.format(shortage.good_qty) }}</strong></div>
-    <div class="readonly-value"><span>Damage Qty</span><strong>{{ '{:,}'.format(shortage.damage_qty) }}</strong></div>
-    <div class="readonly-value"><span>Missing Qty</span><strong>{{ '{:,}'.format(shortage.missing_qty) }}</strong></div>
+    <div class="readonly-value"><span>Expected Quantity</span><strong>{{ '{:,}'.format(shortage.expected_qty) }}</strong></div>
+    <div class="readonly-value"><span>Good Quantity</span><strong>{{ '{:,}'.format(shortage.good_qty) }}</strong></div>
+    <div class="readonly-value"><span>Damage Quantity</span><strong>{{ '{:,}'.format(shortage.damage_qty) }}</strong></div>
+    <div class="readonly-value"><span>Missing Quantity</span><strong>{{ '{:,}'.format(shortage.missing_qty) }}</strong></div>
     <div class="readonly-value"><span>Receipt Date</span><strong>{{ shortage.recorded_at|business_date }}</strong></div>
     <div class="readonly-value"><span>Recorded By</span><strong>{{ shortage.recorder.username if shortage.recorder else 'System / former user' }}</strong></div>
   </div>

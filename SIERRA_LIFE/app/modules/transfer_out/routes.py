@@ -1054,7 +1054,7 @@ def export_transfers():
     output = xlsx_response_bytes(
         [
             "Transfer Out ID", "Destination Type", "Destination Name", "External Reference", "Transfer Date",
-            "Item Code", "NUPCO Code", "Item Name", "Batch", "Location", "Rack", "Transfer Out Qty", "Returned Qty", "Current Net Out",
+            "Item Code", "NUPCO Code", "Item Name", "Batch", "Location", "Rack", "Transfer Out Quantity", "Returned Quantity", "Current Net Out",
             "Status", "Created By", "Created Date",
         ],
         rows,
@@ -1063,10 +1063,10 @@ def export_transfers():
         filters={"Search": q or None},
         summary_metrics=[
             ("TRANSFER LINES", EXCEL_RECORD_COUNT),
-            ("TOTAL TRANSFER QTY", '=SUM(L9:L1048576)/2'),
-            ("TOTAL RETURNED QTY", '=SUM(M9:M1048576)/2'),
+            ("TOTAL TRANSFER QUANTITY", '=SUM(L9:L1048576)/2'),
+            ("TOTAL RETURNED QUANTITY", '=SUM(M9:M1048576)/2'),
         ],
-        total_columns=["Transfer Out Qty", "Returned Qty", "Current Net Out"],
+        total_columns=["Transfer Out Quantity", "Returned Quantity", "Current Net Out"],
     )
     add_audit_event(
         module="transfer_out",

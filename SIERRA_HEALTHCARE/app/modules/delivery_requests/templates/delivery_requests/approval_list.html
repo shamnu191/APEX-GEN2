@@ -23,7 +23,7 @@
         <tr>
           <td data-layout-column="drq_number" class="reference-cell"><span class="reference-chip table-reference mono">{{ drq.request_ref }}</span></td>
           <td data-layout-column="requester"><span class="cell-primary">{{ drq.requested_by.username if drq.requested_by else '—' }}</span></td>
-          <td data-layout-column="request_type"><span class="status-badge">{{ drq.request_type_label }}</span></td>
+          <td data-layout-column="request_type"><span class="status-badge">{{ drq.request_type_label }}</span>{% if drq.is_celiac %}<span class="cell-secondary">{{ drq.box_size_label }} · {{ '{:,}'.format(drq.number_of_meals or 0) }} meals</span>{% endif %}</td>
           <td data-layout-column="po_number"><span class="cell-primary mono">{{ drq.order_reference }}</span></td>
           <td data-layout-column="request_date" class="date-cell">{{ drq.created_at|business_date }}</td>
           <td data-layout-column="status"><span class="status-badge {{ 'success' if drq.approval.status == 'APPROVED' else 'danger' if drq.approval.status == 'REJECTED' else 'warning' }}">{{ drq.approval.status_label }}</span></td>

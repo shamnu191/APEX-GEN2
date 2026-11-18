@@ -8,6 +8,7 @@ recalculates and locks the actual local inventory in offer_services.
 from __future__ import annotations
 
 from collections import defaultdict
+from .validation_errors import line_validation_error, source_request_lines
 from decimal import Decimal, ROUND_HALF_UP
 
 from flask import g, has_request_context
@@ -232,7 +233,7 @@ def preview_response_policy(request_row, payload, actor):
                 snapshot = tracking.get(int(entry.id))
                 remaining = int(snapshot.remaining_qty) if snapshot is not None else int(entry.quantity or 0)
                 if int(row['original_qty_consumed']) > remaining:
-                    raise ValueError('Current Operations Remaining Qty no longer covers the proposed response.')
+                    raise ValueError('Current Operations Remaining Quantity no longer covers the proposed response.')
             actual_items = {int(child['item_id']) for child in row['fulfillments']}
             has_replacement = any(item_id != int(original.item_id) for item_id in actual_items)
             has_original = int(original.item_id) in actual_items
@@ -258,7 +259,7 @@ def preview_response_policy(request_row, payload, actor):
             raise ValueError('The suggested alternative has no remaining original requirement.')
     sources = {int(source) for child in physical for source, _qty in child['allocations']}
     item_ids = {int(child['item_id']) for child in physical} | {int(s['item_id']) for s in suggestions}
-    if len(sources) > 3000 or len(physical) > 300:
+    if len(sources) > 20000 or len(physical) > 2000:
         raise ValueError('The response contains too many selected stock items or batches.')
     item_rows = {int(item.id): item for item in db.session.scalars(select(Item).where(
         Item.id.in_(item_ids), Item.is_active.is_(True), item_cost_visibility_predicate(actor),
@@ -271,7 +272,7 @@ def preview_response_policy(request_row, payload, actor):
             joinedload(InventoryReceiptLocation.receipt).joinedload(InventoryReceipt.item),
             joinedload(InventoryReceiptLocation.location).joinedload(Location.warehouse))).unique()} if sources else {}
     if set(source_rows) != sources:
-        raise ValueError('A selected stock source does not belong to this workspace.')
+        raise line_validation_error('A selected stock source does not belong to this workspace.', source_request_lines(sources - set(source_rows), normalized))
     selected = defaultdict(int)
     for child in physical:
         for source_id, amount in child['allocations']:
@@ -287,10 +288,13 @@ def preview_response_policy(request_row, payload, actor):
             source = source_rows[source_id]
             receipt = source.receipt
             if receipt.stock_removal is not None or getattr(receipt, 'stock_issue_status', None) == STOCK_ISSUE_ACTIVE:
-                raise ValueError('A selected batch is no longer eligible.')
-            ensure_receipt_eligible(receipt, source.location, error_type=ValueError)
+                raise line_validation_error('A selected batch is no longer eligible.', source_request_lines([source_id], normalized))
+            try:
+                ensure_receipt_eligible(receipt, source.location, error_type=ValueError)
+            except ValueError as exc:
+                raise line_validation_error(str(exc), source_request_lines([source_id], normalized)) from exc
             if receipt.exp_date < business_today() or amount > max(0, available.get(source_id, 0)):
-                raise ValueError('Selected stock is expired or exceeds current Available Qty.')
+                raise line_validation_error('Selected stock is expired or exceeds current Available Quantity.', source_request_lines([source_id], normalized))
     if original_only_alternatives:
         from .suggestion_policy import original_only_suggestion_eligible
         from SIERRA_HEALTHCARE.app.modules.inventory.availability import available_by_item_statement

@@ -1,0 +1,12 @@
+{% if delivery_request.status == 'REJECTED_BY_WAREHOUSE' %}
+<section id="warehouse-response" class="drq-warehouse-rejection request-rejection-note" aria-label="Warehouse rejection information">
+  <h3>Rejected by Warehouse</h3>
+  <p>The request was rejected before Warehouse stock preparation. No Warehouse stock response was submitted as part of this rejection.</p>
+  <div class="system-detail-grid compact-system-grid">
+    <div class="system-detail"><span>Rejection Reason</span><strong class="drq-rejection-reason">{{ delivery_request.warehouse_rejection_reason }}</strong></div>
+    <div class="system-detail"><span>Rejected By</span><strong>{{ delivery_request.warehouse_rejected_by.username if delivery_request.warehouse_rejected_by else '—' }}</strong></div>
+    <div class="system-detail"><span>Rejected At</span><strong>{{ delivery_request.warehouse_rejected_at|business_datetime if delivery_request.warehouse_rejected_at else '—' }}</strong></div>
+  </div>
+  {% if warehouse_rejection_pdf_url is defined and warehouse_rejection_pdf_url %}<a class="btn btn-secondary btn-small" href="{{ warehouse_rejection_pdf_url }}">Download Rejection Summary PDF</a>{% endif %}
+</section>
+{% endif %}

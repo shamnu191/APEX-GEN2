@@ -395,7 +395,7 @@ def build_transfer_out_pdf(transfer, *, celiac_contexts=()) -> BytesIO:
                 f"Meals: {_qty(context['number_of_meals'])}\nReplacement Allowed: {'Yes' if context['replacement_allowed'] else 'No'}",
             ]], [55 * mm, 65 * mm, 48 * mm], styles),
             Paragraph('Original PO lines covered by this transfer', styles['section']),
-            _items_table(['PO / Line', 'Original Item', 'Original Qty Covered'], [[
+            _items_table(['PO / Line', 'Original Item', 'Original Quantity Covered'], [[
                 f"{line['po_number']} / {line['line_number']}",
                 f"{line['item_code']}\n{line['item_name']}",
                 _qty(line['covered_qty']),
@@ -430,31 +430,31 @@ def build_transfer_out_pdf(transfer, *, celiac_contexts=()) -> BytesIO:
         story.extend([
             Paragraph("ORIGINAL -> REPLACEMENT PAIRS", styles["section"]),
             _items_table(
-                ["Original Item", "Original Qty", "Replacement Item", "Replacement Qty"],
+                ["Original Item", "Original Quantity", "Replacement Item", "Replacement Quantity"],
                 [[row["item_name"], _qty(row["reference_qty"]), row["replacement_item_name"] if row["replacement_qty"] is not None else "Group Replacement" if row["collective"] else "Legacy / Unpaired", _qty(row["replacement_qty"]) if row["replacement_qty"] is not None else "-"] for row in originals],
                 [55 * mm, 28 * mm, 57 * mm, 28 * mm],
                 styles,
                 right_columns={1,3},
             ),
             Spacer(1, 2 * mm),
-            _total_block("Original Reference Qty", original_total, styles),
+            _total_block("Original Reference Quantity", original_total, styles),
             Spacer(1, 5 * mm),
             Paragraph("REPLACEMENT ITEMS DELIVERED", styles["section"]),
             _items_table(
-                ["Item Code", "Item Name", "Transferred Qty", "Returned Qty", "Current Net Out"],
+                ["Item Code", "Item Name", "Transferred Quantity", "Returned Quantity", "Current Net Out"],
                 [[row["item_code"], row["item_name"], _qty(row["quantity"]), _qty(row["returned_qty"]), _qty(row["net_qty"])] for row in delivered],
                 [31 * mm, 61 * mm, 25 * mm, 25 * mm, 26 * mm],
                 styles,
                 right_columns={2,3,4},
             ),
             Spacer(1, 2 * mm),
-            _total_block("Current Net Replacement Qty", sum(int(row["net_qty"]) for row in delivered), styles),
+            _total_block("Current Net Replacement Quantity", sum(int(row["net_qty"]) for row in delivered), styles),
         ])
     else:
         story.extend([
             Paragraph("DELIVERED ITEMS", styles["section"]),
             _items_table(
-                ["Item Code", "Item Name", "Transferred Qty", "Returned Qty", "Current Net Out"],
+                ["Item Code", "Item Name", "Transferred Quantity", "Returned Quantity", "Current Net Out"],
                 [[row["item_code"], row["item_name"], _qty(row["quantity"]), _qty(row["returned_qty"]), _qty(row["net_qty"])] for row in delivered],
                 [31 * mm, 61 * mm, 25 * mm, 25 * mm, 26 * mm],
                 styles,
@@ -474,7 +474,7 @@ def build_transfer_out_pdf(transfer, *, celiac_contexts=()) -> BytesIO:
         Spacer(1, 5 * mm),
         Paragraph("ACTUAL TRANSFERRED BATCHES & LOCATIONS", styles["section"]),
         _items_table(
-            ["Item / NUPCO", "Batch", "MFG", "EXP", "Location", "Transferred Qty"],
+            ["Item / NUPCO", "Batch", "MFG", "EXP", "Location", "Transferred Quantity"],
             [[f"{row['item_code']} / {row['nupco']}\n{row['item_name']}",row['batch'],row['mfg_date'],row['exp_date'],row['location'],_qty(row['quantity'])] for row in batch_rows],
             [39 * mm, 27 * mm, 22 * mm, 22 * mm, 34 * mm, 24 * mm],
             styles,
@@ -493,7 +493,7 @@ def build_transfer_out_pdf(transfer, *, celiac_contexts=()) -> BytesIO:
             Spacer(1, 5 * mm),
             Paragraph("RETURNED ITEMS", styles["section"]),
             _items_table(
-                ["Return Ref", "Item Name", "Item Code", "Batch", "Returned Qty"],
+                ["Return Ref", "Item Name", "Item Code", "Batch", "Returned Quantity"],
                 [[row["return_ref"], row["item_name"], row["item_code"], row["batch"], _qty(row["quantity"])] for row in returns],
                 [30 * mm, 60 * mm, 28 * mm, 28 * mm, 22 * mm],
                 styles,

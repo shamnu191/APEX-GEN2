@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from decimal import Decimal
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Identity, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Identity, Index, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from SIERRA_HEALTHCARE.app.core.timezone import utcnow
@@ -24,6 +25,7 @@ DELIVERY_REQUEST_PENDING_WAREHOUSE = "PENDING_WAREHOUSE_REVIEW"
 DELIVERY_REQUEST_AWAITING_RESPONSE = "AWAITING_REQUESTER_RESPONSE"
 DELIVERY_REQUEST_ACCEPTED = "ACCEPTED"
 DELIVERY_REQUEST_REJECTED = "REJECTED"
+DELIVERY_REQUEST_REJECTED_BY_WAREHOUSE = "REJECTED_BY_WAREHOUSE"
 DELIVERY_REQUEST_EXPIRED = "EXPIRED"
 DELIVERY_REQUEST_CANCELLED = "CANCELLED"
 DELIVERY_REQUEST_UNABLE_TO_SUPPLY = "UNABLE_TO_SUPPLY"
@@ -45,7 +47,8 @@ REQUEST_TYPE_LABELS = {
 }
 
 DELIVERY_REQUEST_TERMINAL_STATUSES = frozenset({
-    "COMPLETED", DELIVERY_REQUEST_REJECTED, "CANCELLED", "RELEASED", "CLOSED", DELIVERY_REQUEST_EXPIRED, DELIVERY_REQUEST_UNABLE_TO_SUPPLY
+    "COMPLETED", DELIVERY_REQUEST_REJECTED, DELIVERY_REQUEST_REJECTED_BY_WAREHOUSE,
+    "CANCELLED", "RELEASED", "CLOSED", DELIVERY_REQUEST_EXPIRED, DELIVERY_REQUEST_UNABLE_TO_SUPPLY
 })
 DELIVERY_REQUEST_STATUS_LABELS = {
     DELIVERY_REQUEST_PENDING_APPROVAL: "Pending Delivery Request Approval",
@@ -56,6 +59,7 @@ DELIVERY_REQUEST_STATUS_LABELS = {
     DELIVERY_REQUEST_AWAITING_RESPONSE: "Awaiting Sales Approval",
     DELIVERY_REQUEST_ACCEPTED: "Accepted",
     DELIVERY_REQUEST_REJECTED: "Rejected",
+    DELIVERY_REQUEST_REJECTED_BY_WAREHOUSE: "Rejected by Warehouse",
     DELIVERY_REQUEST_EXPIRED: "Expired",
     DELIVERY_REQUEST_CANCELLED: "Cancelled",
     DELIVERY_REQUEST_UNABLE_TO_SUPPLY: "Unable to Supply",
@@ -106,6 +110,15 @@ class DeliveryRequest(db.Model):
             "request_type <> 'PRIVATE' OR (source_order_id IS NULL AND operations_order_id IS NULL)",
             name="ck_delivery_requests_private_no_order_root",
         ),
+        CheckConstraint("box_size IS NULL OR (request_type = 'CELIAC' AND box_size IN ('BIG_BOX','SMALL_BOX'))", name="ck_delivery_requests_box_size"),
+        CheckConstraint(
+            "(status = 'REJECTED_BY_WAREHOUSE' AND warehouse_rejected_by_user_id IS NOT NULL "
+            "AND warehouse_rejected_at IS NOT NULL AND warehouse_rejection_reason IS NOT NULL "
+            "AND length(btrim(warehouse_rejection_reason)) > 0) "
+            "OR (status <> 'REJECTED_BY_WAREHOUSE' AND warehouse_rejected_by_user_id IS NULL "
+            "AND warehouse_rejected_at IS NULL AND warehouse_rejection_reason IS NULL)",
+            name="ck_delivery_requests_warehouse_rejection",
+        ),
         Index("ix_delivery_requests_type_created", "request_type", "created_at", "id"),
         Index("ix_delivery_requests_source_order_created", "source_order_id", "created_at", "id"),
         Index("ix_delivery_requests_operations_order_created", "operations_order_id", "created_at", "id"),
@@ -150,6 +163,7 @@ class DeliveryRequest(db.Model):
     )
     hospital_name: Mapped[str | None] = mapped_column(String(300), nullable=True)
     number_of_meals: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    box_size: Mapped[str | None] = mapped_column(String(16), nullable=True)
     replacement_allowed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     celiac_submission_key: Mapped[str | None] = mapped_column(String(36), nullable=True)
     celiac_area = relationship("SalesArea")
@@ -159,6 +173,13 @@ class DeliveryRequest(db.Model):
     )
     cancelled_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
     cancellation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Direct Warehouse rejection is separate from first-stage rejection,
+    # requester rejection of an offer, and the Unable to Supply response.
+    warehouse_rejected_by_user_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
+    )
+    warehouse_rejected_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    warehouse_rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
@@ -167,6 +188,7 @@ class DeliveryRequest(db.Model):
     operations_order: Mapped["OperationsOrder"] = relationship("OperationsOrder")
     requested_by: Mapped["User"] = relationship("User", foreign_keys=[requested_by_user_id])
     cancelled_by: Mapped["User"] = relationship("User", foreign_keys=[cancelled_by_user_id])
+    warehouse_rejected_by: Mapped["User"] = relationship("User", foreign_keys=[warehouse_rejected_by_user_id])
     booking_header: Mapped["OperationsBookingHeader"] = relationship(
         "OperationsBookingHeader", back_populates="source_delivery_request", uselist=False, passive_deletes=True
     )
@@ -226,6 +248,10 @@ class DeliveryRequest(db.Model):
     @property
     def is_celiac(self) -> bool:
         return self.request_type == REQUEST_TYPE_CELIAC
+
+    @property
+    def box_size_label(self) -> str:
+        return {"BIG_BOX": "Big Box", "SMALL_BOX": "Small Box"}.get(self.box_size, "Not recorded — requester correction required")
 
     @property
     def celiac_area_name(self) -> str:
@@ -320,6 +346,10 @@ class DeliveryRequestLine(db.Model):
     )
     item_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=False)
     requested_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    celiac_denomination_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("celiac_item_denominations.id", ondelete="RESTRICT"), nullable=True)
+    celiac_denomination: Mapped[Decimal | None] = mapped_column(Numeric(25, 6), nullable=True)
+    celiac_denomination_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    celiac_uom: Mapped[str | None] = mapped_column(String(24), nullable=True)
     status: Mapped[str] = mapped_column(
         String(32), nullable=False, default=DELIVERY_REQUEST_PENDING, server_default=DELIVERY_REQUEST_PENDING
     )

@@ -4,7 +4,10 @@
   <div class="system-detail"><span>Celiac Area</span><strong>{{ celiac_row.celiac_area_name }}</strong></div>
   <div class="system-detail"><span>Hospital Name</span><strong>{{ celiac_row.hospital_name }}</strong></div>
   <div class="system-detail"><span>Number of Meals</span><strong>{{ '{:,}'.format(celiac_row.number_of_meals or 0) }}</strong></div>
+  <div class="system-detail"><span>Box Size</span><strong>{{ celiac_row.box_size_label }}</strong></div>
   <div class="system-detail"><span>Replacement Allowed</span><strong>{{ 'Yes' if celiac_row.replacement_allowed else 'No' }}</strong></div>
   <div class="system-detail"><span>Selected Celiac PO</span><strong class="mono">{{ celiac_row.order_reference if celiac_row.operations_order_id else 'Pending Warehouse selection' }}</strong></div>
 </div>
 {% endif %}
+
+{% if celiac_row.request_type == 'CELIAC' and not celiac_row.box_size %}<p class="controlled-notice">This legacy request has no Box Size. The original requester must choose Big Box or Small Box through the existing approval correction workflow before preparation. For an already approved legacy request, cancel and create a new request with an explicit box choice.</p>{% endif %}

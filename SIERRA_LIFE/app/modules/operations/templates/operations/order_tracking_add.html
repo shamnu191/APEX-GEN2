@@ -45,7 +45,7 @@
   <div class="ops-entry-grid-wrap">
     <table class="ops-entry-grid ops-order-entry-grid ops-po-editor-grid" aria-label="Editable PO lines">
       <colgroup><col class="col-line"><col class="col-product"><col class="col-date">{% if not sales_restricted %}<col class="col-price"><col class="col-vat">{% endif %}<col class="col-qty">{% if not sales_restricted %}<col class="col-opening"><col class="col-price">{% endif %}<col class="col-cancel"></colgroup>
-      <thead><tr><th>PO Line</th><th>Product / NUPCO</th><th>Schedule Date</th>{% if not sales_restricted %}<th>Price W/O VAT</th><th>VAT</th>{% endif %}<th>Qty</th>{% if not sales_restricted %}<th>Historical Opening</th><th>Price W/ VAT</th>{% endif %}<th>Line Cancelled</th></tr></thead>
+      <thead><tr><th>PO Line</th><th>Product / NUPCO</th><th>Schedule Date</th>{% if not sales_restricted %}<th>Price W/O VAT</th><th>VAT</th>{% endif %}<th class="quantity-head">Quantity</th>{% if not sales_restricted %}<th>Historical Opening</th><th>Price W/ VAT</th>{% endif %}<th>Line Cancelled</th></tr></thead>
       <tbody id="opsMultiLineBody"></tbody>
     </table>
   </div>

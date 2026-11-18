@@ -9,13 +9,13 @@ import re
 from . import rules
 
 LINE_HEADERS = ["PO Number", "PO Line Number", "Item Name", "Item Code", "NUPCO Code", "Area",
-                "Schedule Date", "PO Line Remaining Qty", "Eligible Available Qty",
-                "Proposed Auto Allocation Qty", "Coverage (%)", "Minimum PO Coverage (%)",
+                "Schedule Date", "PO Line Remaining Quantity", "Eligible Available Quantity",
+                "Proposed Auto Allocation Quantity", "Coverage (%)", "Minimum PO Coverage (%)",
                 "Distribution (%)", "Provisional Allocation Status"]
 BATCH_HEADERS = ["PO Number", "PO Line Number", "Item Name", "Item Code", "NUPCO Code", "Area",
-                 "Schedule Date", "PO Line Remaining Qty", "Total Auto Allocation Qty",
+                 "Schedule Date", "PO Line Remaining Quantity", "Total Auto Allocation Quantity",
                  "Batch Number", "MFG Date", "EXP Date", "Warehouse", "Storage Location",
-                 "Batch Eligible Available Qty", "Proposed Allocated Qty From This Batch", "Line Coverage (%)"]
+                 "Batch Eligible Available Quantity", "Proposed Allocated Quantity From This Batch", "Line Coverage (%)"]
 STATUS = "PROPOSED / NOT YET BOOKED"
 
 
@@ -63,9 +63,9 @@ def worksheet_specs(rows):
         if lid in seen_lines:
             raise rules.AllocationError("A duplicate PO line cannot be exported.")
         seen_lines.add(lid)
-        qty = units(row.get("qty"), "Proposed Auto Allocation Qty", positive=True)
-        remaining = units(row.get("remaining"), "PO Line Remaining Qty", positive=True)
-        available = units(row.get("available"), "Eligible Available Qty")
+        qty = units(row.get("qty"), "Proposed Auto Allocation Quantity", positive=True)
+        remaining = units(row.get("remaining"), "PO Line Remaining Quantity", positive=True)
+        available = units(row.get("available"), "Eligible Available Quantity")
         minimum = rules.minimum_coverage(row.get("minimum_coverage"))
         distribution = rules.distribution_percent(row.get("distribution_percent"))
         rules.validate_percentage_pair(minimum, distribution)
@@ -115,11 +115,11 @@ def worksheet_specs(rows):
             raise rules.AllocationError("The exported FEFO batches do not match the proposed PO line quantity.")
 
     widths = {"PO Number": 20, "PO Line Number": 16, "Item Name": 36, "Item Code": 20, "NUPCO Code": 23,
-              "Area": 20, "Schedule Date": 18, "PO Line Remaining Qty": 20, "Eligible Available Qty": 20,
-              "Proposed Auto Allocation Qty": 22, "Coverage (%)": 16, "Minimum PO Coverage (%)": 21,
-              "Distribution (%)": 18, "Provisional Allocation Status": 31, "Total Auto Allocation Qty": 22,
+              "Area": 20, "Schedule Date": 18, "PO Line Remaining Quantity": 20, "Eligible Available Quantity": 20,
+              "Proposed Auto Allocation Quantity": 22, "Coverage (%)": 16, "Minimum PO Coverage (%)": 21,
+              "Distribution (%)": 18, "Provisional Allocation Status": 31, "Total Auto Allocation Quantity": 22,
               "Batch Number": 22, "MFG Date": 18, "EXP Date": 18, "Warehouse": 17, "Storage Location": 27,
-              "Batch Eligible Available Qty": 23, "Proposed Allocated Qty From This Batch": 25, "Line Coverage (%)": 18}
+              "Batch Eligible Available Quantity": 23, "Proposed Allocated Quantity From This Batch": 25, "Line Coverage (%)": 18}
     identifiers = ["PO Number", "PO Line Number", "Item Code", "NUPCO Code", "Batch Number"]
     return [{"name": name, "headers": list(headers), "rows": data,
              "report_name": STATUS + " — " + name, "typed_value_formats": True,

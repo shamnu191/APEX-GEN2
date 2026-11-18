@@ -151,7 +151,7 @@ def finish_cancellation_document(po, actor_id, *, reason, cancellation_ref):
     emit_event(event_code="FACTORY_ORDER_CANCELLED", user_ids=recipients,
         message=(
             f"{po.po_ref}: Cancelled. No active supply remains." if active_qty == 0 else
-            f"{po.po_ref}: cancellation approved; current active Ordered Qty is {active_qty:,}."),
+            f"{po.po_ref}: cancellation approved; current active Ordered Quantity is {active_qty:,}."),
         source_type="PURCHASE_ORDER", source_id=po.id, target_action="FACTORY_ORDER",
         event_key=f"factory-cancellation:{cancellation_ref}", reference=po.po_ref,
         actor_user_id=actor_id)

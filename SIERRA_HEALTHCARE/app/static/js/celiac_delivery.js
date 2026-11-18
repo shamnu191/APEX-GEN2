@@ -111,8 +111,22 @@
   }
 
   const requestForm = byId('celiacRequestForm');
-  if(requestForm){requestForm.querySelectorAll('[name="replacement_allowed"]').forEach(el=>{el.checked=false;el.addEventListener('change',()=>{const inline=requestForm.querySelector('[data-replacement-error]');if(inline)inline.hidden=true;});});requestForm.addEventListener('invalid',event=>{if(event.target.name==='replacement_allowed'){const inline=requestForm.querySelector('[data-replacement-error]');if(inline)inline.hidden=false;}},true);}
   if (requestForm) {
+    // New requests always require fresh, explicit choices, including browser restore.
+    const choices = ['replacement_allowed', 'box_size'];
+    const resetChoices = () => choices.forEach(name => requestForm.querySelectorAll(`[name="${name}"]`).forEach(input => { input.checked = false; }));
+    resetChoices();
+    window.addEventListener('pageshow', event => { if (event.persisted) resetChoices(); });
+    choices.forEach(name => requestForm.querySelectorAll(`[name="${name}"]`).forEach(input => {
+      input.addEventListener('change', () => {
+        const inline = requestForm.querySelector(name === 'box_size' ? '[data-box-error]' : '[data-replacement-error]');
+        if (inline) inline.hidden = true;
+      });
+    }));
+    requestForm.addEventListener('invalid', event => {
+      const selector = event.target.name === 'box_size' ? '[data-box-error]' : event.target.name === 'replacement_allowed' ? '[data-replacement-error]' : null;
+      if (selector) requestForm.querySelector(selector).hidden = false;
+    }, true);
     lookup({prefix: 'celiacArea', endpoint: cfg.areaUrl, initial: cfg.initialArea,
       emptyMessage: 'No authorized Celiac areas found. Your assigned Celiac Sales Orders must be available before submitting a request.'});
     let submitting = false;
@@ -122,6 +136,7 @@
       if (!positiveWhole(byId('celiacAreaId').value)) message = 'Choose an authorized Area from the search results.';
       else if (!byId('celiacHospital').value.trim()) message = 'Hospital Name is required.';
       else if (!positiveWhole(byId('celiacMeals').value)) message = 'Number of Meals must be a positive whole number.';
+      else if (!requestForm.querySelector('input[name="box_size"]:checked')) message = 'Please select Big Box or Small Box.';
       else if (!requestForm.querySelector('input[name="replacement_allowed"]:checked')) message = 'Replacement Allowed is required. Choose Yes or No.';
       if (message || submitting) { event.preventDefault(); if (message) showError(message); return; }
       byId('celiacHospital').value = byId('celiacHospital').value.trim();
@@ -132,18 +147,33 @@
 
   const poForm = byId('celiacPoForm');
   if (!poForm) return;
-  const selected = new Map((cfg.selectedLines || []).map(row => [String(row.id), String(row.requested_qty || '')]));
-  let poId = '', lineController = null, linePage = 1, lineQuery = '', lineHasMore = false, submitting = false;
+  let poId = '', lineController = null, submitting = false, loading = false, allLines = [];
   const summary = byId('celiacSelectedPo'), linesSection = byId('celiacPoLinesSection'), body = byId('celiacPoLineBody');
-  const continueButton = byId('celiacContinue');
+  const continueButton = byId('celiacContinue'), validation = byId('celiacValidationSummary');
+  const requiredLines = () => allLines.filter(line => line.is_required !== false);
+  const invalidLines = () => allLines.filter(line => line.error || (line.is_required !== false && !positiveWhole(line.requested_qty)));
   function syncSelection() {
-    const count = selected.size;
-    byId('celiacSelectionStatus').textContent = count ? `${count} PO item${count === 1 ? '' : 's'} selected. Enter a positive quantity for each selected item.` : 'No PO items selected.';
-    continueButton.disabled = !poId || !count || [...selected.values()].some(value => !positiveWhole(value)) || submitting;
+    const invalid = invalidLines(), required = requiredLines();
+    continueButton.disabled = submitting || loading || !poId || !required.length || invalid.length > 0;
+    byId('celiacSelectionStatus').textContent = `${required.length} required item${required.length === 1 ? '' : 's'} · ${allLines.length} PO lines displayed together.`;
+    validation.replaceChildren(); validation.hidden = invalid.length === 0;
+    if (invalid.length) {
+      const title = document.createElement('strong');
+      const exceeds = invalid.filter(line => positiveWhole(line.requested_qty) && BigInt(line.requested_qty) > BigInt(line.remaining_eligible_qty || line.remaining_qty || '0')).length;
+      title.textContent = exceeds === invalid.length ? `${exceeds} requested item${exceeds === 1 ? '' : 's'} exceed${exceeds === 1 ? 's' : ''} their Remaining Eligible Quantity.` : `${invalid.length} requested item${invalid.length === 1 ? '' : 's'} require${invalid.length === 1 ? 's' : ''} correction before continuing.`;
+      validation.append(title);
+      const list = document.createElement('ul');
+      invalid.forEach(line => {
+        const item = document.createElement('li'), link = document.createElement('a');
+        link.href = `#celiac-line-${line.id}`; link.textContent = `${line.item_name}: ${line.error || 'A valid denomination is required.'}`;
+        link.addEventListener('click', event => { event.preventDefault(); const row = byId(`celiac-line-${line.id}`); row?.scrollIntoView({block: 'center'}); row?.focus({preventScroll: true}); });
+        item.append(link); list.append(item);
+      }); validation.append(list);
+    }
   }
   function resetPo() {
-    lineController?.abort(); poId = ''; selected.clear(); body.replaceChildren();
-    summary.hidden = true; linesSection.hidden = true; byId('celiacLineSearch').value = ''; lineQuery = ''; syncSelection();
+    poId = ''; lineController?.abort(); allLines = []; body.replaceChildren(); summary.replaceChildren();
+    summary.hidden = true; linesSection.hidden = true; showError(''); syncSelection();
   }
   function addMeta(label, value) {
     const cell = document.createElement('div'); cell.className = 'system-detail';
@@ -151,92 +181,82 @@
     const text = document.createElement('strong'); text.textContent = value || '—';
     cell.append(caption, text); summary.append(cell);
   }
-  async function loadLines(page = 1) {
+  function renderLines() {
+    body.replaceChildren();
+    allLines.forEach(line => {
+      const tr = document.createElement('tr'); tr.dataset.poLineId = String(line.id); tr.id = `celiac-line-${line.id}`; tr.tabIndex = -1;
+      const invalid = Boolean(line.error || (line.is_required !== false && !positiveWhole(line.requested_qty)));
+      tr.classList.toggle('celiac-line-invalid', invalid); tr.setAttribute('aria-invalid', String(invalid));
+      const cell = (value, className = '') => { const td = document.createElement('td'); td.textContent = value == null || value === '' ? '—' : value; if (className) td.className = className; tr.append(td); return td; };
+      const selectCell = cell('', 'celiac-select-cell'); selectCell.textContent = '';
+      const check = document.createElement('input'); check.type = 'checkbox'; check.checked = line.is_required !== false; check.disabled = true;
+      check.setAttribute('aria-label', `${line.item_name}: ${check.checked ? 'required by the selected box' : 'explicitly configured as not required'}`); selectCell.append(check);
+      cell(line.po_number, 'mono'); cell(line.line_number, 'mono');
+      const code = cell(line.item_code); const nupco = document.createElement('div'); nupco.className = 'cell-secondary'; nupco.textContent = line.nupco_code || ''; code.append(nupco);
+      const name = cell('', 'celiac-item-name'); name.textContent = ''; const title = document.createElement('strong'); title.textContent = line.item_name; name.append(title);
+      const rule = document.createElement('small'); rule.className = 'cell-secondary'; rule.textContent = line.is_required === false ? 'Not required — configured in the selected box master' : `${line.denomination == null ? 'Not configured' : line.denomination} ${line.unit_of_measure || 'PCS'} per meal`; name.append(rule);
+      cell(displayQty(line.remaining_eligible_qty ?? line.remaining_qty), 'quantity-cell');
+      cell(displayQty(line.available_qty), 'quantity-cell');
+      const requested = cell(line.requested_qty == null ? 'Not configured' : displayQty(line.requested_qty), 'quantity-cell celiac-requested-cell');
+      if (invalid) { const issue = document.createElement('small'); issue.className = 'celiac-line-error'; issue.textContent = line.error || 'A valid denomination is required.'; requested.append(issue); }
+      const prepare = cell(line.is_required === false ? 'Not required' : 'Select batches next', 'quantity-cell celiac-prepare-cell');
+      prepare.title = 'Actual Quantity to Prepare is derived from stock selections on the full request preparation page.';
+      body.append(tr);
+    });
+    if (!allLines.length) { const tr = document.createElement('tr'), td = document.createElement('td'); td.colSpan = 9; td.textContent = 'No open Celiac PO lines found for this Area and Purchase Order.'; tr.append(td); body.append(tr); }
+    byId('celiacLineStatus').textContent = `${allLines.length} PO item lines · all displayed`;
+    syncSelection();
+  }
+  async function loadLines() {
     if (!poId) return;
     lineController?.abort(); lineController = new AbortController();
     const expectedPo = poId, activeController = lineController;
-    const url = new URL(cfg.lineUrl, document.baseURI);
-    url.searchParams.set('po_id', poId); url.searchParams.set('page', String(page)); url.searchParams.set('q', lineQuery);
-    byId('celiacLineStatus').textContent = 'Loading PO items…';
+    const url = new URL(cfg.lineUrl, document.baseURI); url.searchParams.set('po_id', poId);
+    loading = true; syncSelection(); byId('celiacLineStatus').textContent = 'Calculating all PO items…';
     try {
-      const data = await getData(url, lineController.signal);
+      const data = await getData(url, activeController.signal);
       if (poId !== expectedPo || lineController !== activeController) return;
-      body.replaceChildren(); linePage = Number(data.page || page); lineHasMore = hasMore(data);
-      const rows = resultRows(data);
-      rows.forEach(line => {
-        const id = String(line.id), tr = document.createElement('tr'); tr.dataset.poLineId = id;
-        const selectCell = document.createElement('td'), check = document.createElement('input');
-        check.type = 'checkbox'; check.checked = selected.has(id); check.setAttribute('aria-label', `Select ${line.item_name}`);
-        check.disabled = !positiveWhole(line.remaining_qty);
-        selectCell.append(check); tr.append(selectCell);
-        const cell = (value, className = '') => { const td = document.createElement('td'); td.textContent = value == null || value === '' ? '—' : value; if (className) td.className = className; tr.append(td); return td; };
-        cell(line.po_number, 'mono'); cell(line.line_number, 'mono');
-        const itemCell = cell(line.item_code); const nupco = document.createElement('div'); nupco.className = 'cell-secondary'; nupco.textContent = line.nupco_code || ''; itemCell.append(nupco);
-        cell(line.item_name); cell(displayQty(line.po_qty), 'quantity-cell'); cell(displayQty(line.remaining_qty), 'quantity-cell');
-        cell(line.available_qty == null ? '—' : displayQty(line.available_qty), 'quantity-cell');
-        const quantityCell = document.createElement('td'), quantity = document.createElement('input');
-        quantity.type = 'text'; quantity.inputMode = 'numeric'; quantity.pattern = '[0-9]*'; quantity.dataset.celiacQty = '1';
-        quantity.placeholder = 'Qty'; quantity.setAttribute('aria-label', `Qty to Prepare for ${line.item_name}`);
-        quantity.value = selected.get(id) || ''; quantity.disabled = !check.checked;
-        function validateQuantity() {
-          quantity.setCustomValidity('');
-          if (check.checked) {
-            selected.set(id, quantity.value.trim());
-            if (!positiveWhole(quantity.value)) quantity.setCustomValidity('Enter a positive whole quantity.');
-            else if (BigInt(quantity.value) > BigInt(String(line.remaining_qty))) quantity.setCustomValidity('Quantity exceeds the remaining eligible PO quantity.');
-          }
-          syncSelection();
-        }
-        check.addEventListener('change', () => {
-          quantity.disabled = !check.checked; quantity.required = check.checked;
-          if (check.checked) { selected.set(id, quantity.value.trim()); quantity.focus(); }
-          else { selected.delete(id); quantity.value = ''; quantity.setCustomValidity(''); }
-          validateQuantity();
-        });
-        quantity.required = check.checked; quantity.addEventListener('input', validateQuantity);
-        quantityCell.append(quantity); tr.append(quantityCell); body.append(tr);
-        if (check.checked) validateQuantity();
-      });
-      if (!rows.length) { const tr = document.createElement('tr'), td = document.createElement('td'); td.colSpan = 9; td.textContent = 'No eligible item lines found for the selected Celiac PO.'; tr.append(td); body.append(tr); }
-      byId('celiacLineStatus').textContent = data.total == null ? `${rows.length} item lines on this page` : `${displayQty(data.total)} matching PO item lines`;
-      byId('celiacLinePager').hidden = linePage === 1 && !lineHasMore;
-      byId('celiacLinePageStatus').textContent = `Page ${linePage}${data.pages ? ` of ${data.pages}` : ''}`;
-      byId('celiacLinePrev').disabled = linePage <= 1; byId('celiacLineNext').disabled = !lineHasMore;
-      window.ApexPagination.enhance(byId('celiacLinePager'),{page:linePage,pages:data.pages,total:data.total,recordLabel:'PO item lines',onPageChange:loadLines});
-      syncSelection();
+      allLines = resultRows(data); renderLines();
     } catch (exc) {
       if (exc.name === 'AbortError') return;
-      body.replaceChildren(); byId('celiacLineStatus').textContent = 'Unable to load PO items.'; showError(exc.message);
-    }
+      byId('celiacLineStatus').textContent = 'Unable to validate PO items.'; showError(exc.message);
+      allLines = [];
+    } finally { if (lineController === activeController) { loading = false; syncSelection(); } }
   }
   lookup({prefix: 'celiacPo', endpoint: cfg.poUrl, initial: cfg.selectedPo, autoSingle: true,
     emptyMessage: 'No eligible Celiac Purchase Order found for this Area.', onClear: resetPo,
     onSelect(row) {
-      const nextId = String(row.id);
-      if (poId && poId !== nextId) selected.clear();
-      poId = nextId; summary.replaceChildren(); summary.hidden = false; linesSection.hidden = false;
+      poId = String(row.id); allLines = []; body.replaceChildren(); summary.replaceChildren(); summary.hidden = false; linesSection.hidden = false;
       addMeta('PO Number', row.po_number || row.text); addMeta('PO Date', row.po_date); addMeta('Status', row.status); addMeta('Area', row.area_name);
-      lineQuery = ''; byId('celiacLineSearch').value = ''; showError(''); loadLines(1); syncSelection();
+      byId('celiacLineSearch').value = ''; showError(''); loadLines();
     }});
-  const searchLines = () => { lineQuery = byId('celiacLineSearch').value.trim(); loadLines(1); };
-  byId('celiacLineSearchButton').addEventListener('click', searchLines);
-  byId('celiacLineSearch').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); searchLines(); } });
-  byId('celiacLineClearButton').addEventListener('click', () => { byId('celiacLineSearch').value = ''; lineQuery = ''; loadLines(1); });
-  byId('celiacLinePrev').addEventListener('click', () => loadLines(Math.max(1, linePage - 1)));
-  byId('celiacLineNext').addEventListener('click', () => { if (lineHasMore) loadLines(linePage + 1); });
-  poForm.addEventListener('submit', event => {
-    showError('');
-    if (submitting || !poId || !selected.size || [...selected.values()].some(value => !positiveWhole(value))) {
-      event.preventDefault(); if (!submitting) showError('Select a Celiac PO and enter positive quantities for its selected items.'); return;
-    }
-    const inputs = byId('celiacSelectedInputs'); inputs.replaceChildren();
-    selected.forEach((value, id) => {
-      const input = document.createElement('input'); input.type = 'hidden'; input.name = `requested_qty[${id}]`; input.value = value; inputs.append(input);
+  const findLines = () => {
+    const query = byId('celiacLineSearch').value.trim().toLocaleLowerCase(); let matches = 0, first = null;
+    body.querySelectorAll('tr[data-po-line-id]').forEach(row => {
+      const matched = Boolean(query && row.textContent.toLocaleLowerCase().includes(query));
+      row.classList.toggle('celiac-line-match', matched); if (matched) { matches++; first ||= row; }
     });
-    // Selecting a different unsubmitted PO/item set invalidates any tab draft.
-    // The server independently rejects stale line IDs and submitted PO changes.
-    try { window.ApexWorkspaceStorage.session.removeItem(`apexWarehouseDraft:${cfg.actorId}:${cfg.requestId}:0`); } catch (_) {}
-    submitting = true; continueButton.disabled = true; continueButton.textContent = 'Preparing Stock Response…';
+    byId('celiacLineStatus').textContent = query ? `${matches} matches · all ${allLines.length} PO lines remain displayed` : `${allLines.length} PO item lines · all displayed`;
+    first?.scrollIntoView({block: 'nearest'});
+  };
+  byId('celiacLineSearchButton').addEventListener('click', findLines);
+  byId('celiacLineSearch').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); findLines(); } });
+  byId('celiacLineClearButton').addEventListener('click', () => { byId('celiacLineSearch').value = ''; findLines(); });
+  poForm.addEventListener('submit', async event => {
+    event.preventDefault(); showError('');
+    if (submitting || loading || !poId || !requiredLines().length || invalidLines().length) { if (!submitting) showError('Correct every requested item before preparing the stock response.'); return; }
+    submitting = true; syncSelection(); continueButton.textContent = 'Preparing Stock Response…';
+    const csrf = poForm.querySelector('[name="csrf_token"]')?.value || document.querySelector('meta[name="csrf-token"]')?.content || '';
+    try {
+      const response = await fetch(poForm.action, {method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: {'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRFToken': csrf},
+        body: JSON.stringify({operations_order_id: poId, lines: Object.fromEntries(requiredLines().map(line => [String(line.id), String(line.requested_qty)])), return_to: poForm.querySelector('[name="return_to"]')?.value || ''})});
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) { await loadLines(); throw new Error(data.error || 'The quantities changed. Review the updated lines before continuing.'); }
+      if (!data.redirect) throw new Error('The selection was saved, but no preparation link was returned. Open View Request.');
+      window.location.assign(data.redirect);
+    } catch (exc) { showError(exc.message); }
+    finally { submitting = false; continueButton.textContent = 'Prepare All Requested Items →'; syncSelection(); }
   });
   syncSelection();
 })();

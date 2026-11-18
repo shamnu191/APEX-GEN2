@@ -15,7 +15,7 @@
   {% include 'delivery_requests/_approval_status.html' %}
   <section class="detail-section">
     <div class="detail-section-heading"><span>01</span><div><strong>Requested Items</strong><small>Review PO identity, item and requested quantity within the permitted request scope.</small></div></div>
-    <div class="table-wrap"><table class="erp-table compact-table drq-approval-items"><thead><tr><th>PO / Line</th><th>Item Code / NUPCO</th><th>Requested Item</th><th>Area</th><th>Hospital / Delivery Information</th><th class="quantity-head">Requested Qty</th></tr></thead>
+    <div class="table-wrap"><table class="erp-table compact-table drq-approval-items"><thead><tr><th>PO / Line</th><th>Item Code / NUPCO</th><th>Requested Item</th><th>Area</th><th>Hospital / Delivery Information</th><th class="quantity-head">Requested Quantity</th></tr></thead>
       <tbody>{% for line in delivery_request.lines %}<tr>
         <td>{{ po_identity(line) }}</td><td><strong class="mono">{{ line.item.item_code }}</strong><span class="cell-secondary mono">{{ line.item.nupco_code or '—' }}</span></td><td><span class="cell-primary">{{ line.item.item_name }}</span></td>
         <td>{{ delivery_request.celiac_area_name if delivery_request.is_celiac else (line.operations_entry.area if line.operations_entry and line.operations_entry.area else '—') }}</td>

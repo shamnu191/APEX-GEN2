@@ -31,7 +31,7 @@
     {% endif %}
     {% if editor_config.requestType != 'CELIAC' or editor_config.boundPo %}
     <section class="detail-section"><div class="detail-section-heading"><span>{{ '03' if editor_config.requestType == 'PO_DELIVERY' else '02' }}</span><div><strong>Requested Items</strong><small>Update the requested quantity or add/remove permitted items.</small></div></div>
-      <div class="table-wrap drq-editor-lines-wrap"><table class="erp-table commercial-table drq-editor-lines"><thead><tr>{% if editor_config.requestType == 'PO_DELIVERY' or editor_config.boundPo %}<th>PO Line</th>{% endif %}<th>Item Code / NUPCO</th><th>Item Name</th><th class="quantity-head">Requested Qty</th><th class="action-head">Action</th></tr></thead><tbody id="drqEditorLines"></tbody></table></div>
+      <div class="table-wrap drq-editor-lines-wrap"><table class="erp-table commercial-table drq-editor-lines"><thead><tr>{% if editor_config.requestType == 'PO_DELIVERY' or editor_config.boundPo %}<th>PO Line</th>{% endif %}<th>Item Code / NUPCO</th><th>Item Name</th><th class="quantity-head">Requested Quantity</th><th class="action-head">Action</th></tr></thead><tbody id="drqEditorLines"></tbody></table></div>
       <p class="cell-secondary" id="drqEditorLineCount"></p>
     </section>
     {% endif %}

@@ -4,7 +4,7 @@
   const root=document.getElementById('warehouseMapApp');if(!root)return;
   const byId=id=>document.getElementById(id), dialog=byId('warehouseAreaDialog');if(!dialog)return;
   const fields={holding:[['reference','Holding'],['held_for','Held For'],['item_code','Item Code'],['nupco','NUPCO'],['item_name','Item'],['batch','Batch'],['location','Current Location'],['original','Original'],['released','Released'],['transferred','Transferred'],['cancelled','Cancelled'],['remaining','Remaining Held'],['status','Status'],['date','Created'],['remarks','Remarks']],
-    damage:[['reference','Damage Ref'],['item_code','Item Code'],['nupco','NUPCO'],['item_name','Item'],['batch','Receipt Batch(es)'],['quantity','Recorded Damage Qty'],['reason','Reason'],['receipt','Receipt'],['date','Date'],['recorded_by','Recorded By'],['location','Damage Location']]};
+    damage:[['reference','Damage Ref'],['item_code','Item Code'],['nupco','NUPCO'],['item_name','Item'],['batch','Receipt Batch(es)'],['quantity','Recorded Damage Quantity'],['reason','Reason'],['receipt','Receipt'],['date','Date'],['recorded_by','Recorded By'],['location','Damage Location']]};
   fields.aisle=[['item_code','Item Code'],['nupco','NUPCO'],['item_name','Item'],['batch','Batch'],['mfg','MFG'],['exp','EXP'],['quantity','Physical On Hand'],['booked','Booked'],['on_hold','Operations On Hold'],['warehouse_held','Warehouse Held'],['available','Available']];
   const numeric=new Set(['original','released','transferred','cancelled','remaining','quantity','booked','on_hold','warehouse_held','available']);
   const number=v=>{try{return BigInt(String(v||0)).toLocaleString('en-US');}catch(_){return String(v??'—');}};

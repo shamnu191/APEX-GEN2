@@ -54,7 +54,10 @@
           });
           if (!(response.headers.get('content-type') || '').includes('application/json')) throw new Error('Your session may have expired. Sign in again and retry.');
           const data = await response.json();
-          if (!response.ok || data.ok === false) throw new Error(data.error || data.message || 'The response approval requirements could not be checked.');
+          if (!response.ok || data.ok === false) {
+            if (data.line_errors?.length) document.dispatchEvent(new CustomEvent('apex:warehouse-context-error', {detail:data}));
+            throw new Error(data.error || data.message || 'The response approval requirements could not be checked.');
+          }
           if (token !== sequence) return false;
           const required = data.approval_required === true;
           if (typeof data.approval_required !== 'boolean' || !['REQUESTER','EXACT_ORIGINAL','UNABLE_ONLY'].includes(data.mode)) throw new Error('The response approval result is incomplete. Check again.');

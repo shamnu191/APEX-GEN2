@@ -141,6 +141,13 @@ def validate_workflow_token(po, actor_id, token):
 
 
 def _notify_procurement(po, action, actor_id):
+    # A received Healthcare order is owned here, but its requester notifications
+    # belong in Healthcare. The signed transactional outbox/inbox already creates
+    # them there. A synchronous identity/admins lookup here used to roll back
+    # otherwise valid Accept and Reject decisions when Healthcare was unavailable.
+    from .synchronization import intercompany_customer_order
+    if intercompany_customer_order(po.id) is not None:
+        return
     from SIERRA_LIFE.app.modules.notifications.services import emit_event, emit_permission_event
     code = {"ACCEPT": "FACTORY_ORDER_ACCEPTED", "REJECT": "FACTORY_ORDER_REJECTED",
             "SEND_FOR_EDIT": "FACTORY_ORDER_EDIT_REQUESTED"}[action.action]
@@ -177,6 +184,10 @@ def apply_factory_decision(*, po_id, actor_id, action, remarks, request_key, wor
     try:
         actor = db.session.get(User, int(actor_id))
         po = authorized_factory_po(actor, po_id, edit=True, lock=True)
+        from .departments import require_parent_decision_scope
+        from .synchronization import require_customer_identity
+        require_parent_decision_scope(actor, po, action)
+        require_customer_identity(po)
         row = request_record(po.id, lock=True)
         previous = db.session.execute(select(FactoryOrderAction).where(
             FactoryOrderAction.factory_order_request_id == row.id,
@@ -190,7 +201,10 @@ def apply_factory_decision(*, po_id, actor_id, action, remarks, request_key, wor
         require_current_factory_review(po, actor, accepted=False)
         if row and row.review_status == "ACCEPTED" and action == "ACCEPT":
             raise ConfirmationConflictError("This version is already accepted. Continue with its current response form.")
-        if canonical_response_counts(po.id)["fully_responded"] and not (row and row.review_status == "RECONFIRMATION"):
+        response_counts = canonical_response_counts(po.id)
+        if action == "REJECT" and response_counts["answered"]:
+            raise ConfirmationConflictError("This order already has departmental commitments. Review or revise the affected PO lines; a parent rejection cannot reject other departments' saved responses.")
+        if response_counts["fully_responded"] and not (row and row.review_status == "RECONFIRMATION"):
             raise ConfirmationConflictError("This order already has submitted responses. Open Confirmed Orders and use Edit Confirmation for an authorized revision.")
         if action in {"REJECT", "SEND_FOR_EDIT"}:
             from .proposals import invalidate_factory_proposals
@@ -205,10 +219,11 @@ def apply_factory_decision(*, po_id, actor_id, action, remarks, request_key, wor
             actor_id=actor_id, request_key=key, payload_sha256=digest)
         db.session.add(saved)
         db.session.flush()
+        from .references import factory_order_references
         add_audit_event(module="factory", action="factory_" + action.lower(),
             summary=f"{po.po_ref}: {REVIEW_LABELS[row.review_status]} (version {po.issued_version}).",
             entity_type="factory_order_request", entity_id=row.id, reference=po.po_ref, actor_id=actor_id,
-            metadata={"purchase_order_id": int(po.id), "document_version": int(po.issued_version),
+            metadata={**factory_order_references(po), "purchase_order_id": int(po.id), "document_version": int(po.issued_version),
                       "action_id": int(saved.id), "previous_review_status": before,
                       "review_status": row.review_status, "remarks": reason or None})
         _notify_procurement(po, saved, actor_id)

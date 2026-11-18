@@ -887,7 +887,7 @@ def define_shipment_batches_for_warehouse(*, shipment_id: int, shipment_line_id:
             normalized.append({"batch_number":batch,"qty":qty,"mfg_date":mfg,"exp_date":exp})
         total=sum(row["qty"] for row in normalized)
         if total != int(line.shipped_qty or 0):
-            raise WarehouseReceiptValidationError(f"Batch quantities total {total:,} pcs. They must equal Shipment Qty {int(line.shipped_qty or 0):,} pcs.")
+            raise WarehouseReceiptValidationError(f"Batch quantities total {total:,} pcs. They must equal Shipment Quantity {int(line.shipped_qty or 0):,} pcs.")
         created=[]
         for row in normalized:
             obj=ShipmentLineBatch(shipment_line_id=line.id, created_at=utcnow(), updated_at=utcnow(), **row)
@@ -976,7 +976,7 @@ def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iter
             qty=_whole(destination.get("quantity"),"Physical Allocation Quantity")
             total+=qty
             clean.append({"location_id":location_id,"quantity":qty})
-        if total>good: raise WarehouseReceiptValidationError(f"Batch line {index}: Allocated Qty exceeds Good Qty. Please update the allocation.")
+        if total>good: raise WarehouseReceiptValidationError(f"Batch line {index}: Allocated Quantity exceeds Good Quantity. Please update the allocation.")
         normalized.append({"shipment_line_batch_id":batch_id,"good_qty":good,"damage_qty":damage,"missing_qty":missing,"damage_remarks":reason,"allocations":clean})
     try:
         shipment=db.session.execute(select(Shipment).where(Shipment.id==int(shipment_id)).with_for_update()).scalar_one_or_none()
@@ -994,7 +994,7 @@ def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iter
             rows=batches_by_line.get(int(line.id),[])
             if not rows: raise WarehouseReceiptValidationError(f"Add Batch Details for {line.item.item_name if line.item else 'Shipment Product'} before confirming Warehouse Receipt.")
             total=sum(int(b.qty or 0) for b in rows)
-            if total != int(line.shipped_qty or 0): raise WarehouseReceiptValidationError(f"Batch quantities total {total:,} pcs but Shipment Qty is {int(line.shipped_qty or 0):,} pcs for one Product. Correct Batch Details first.")
+            if total != int(line.shipped_qty or 0): raise WarehouseReceiptValidationError(f"Batch quantities total {total:,} pcs but Shipment Quantity is {int(line.shipped_qty or 0):,} pcs for one Product. Correct Batch Details first.")
         batch_map={int(b.id):b for b in batch_rows}
         existing=list(db.session.execute(select(WarehouseReceipt).where(WarehouseReceipt.shipment_id==shipment.id).order_by(WarehouseReceipt.id).with_for_update()).scalars())
         legacy=[r for r in existing if r.shipment_line_batch_id is None]
@@ -1008,7 +1008,7 @@ def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iter
         norm_by={int(r["shipment_line_batch_id"]):r for r in normalized}
         for b in pending:
             row=norm_by[int(b.id)]; accounted=int(row["good_qty"])+int(row["damage_qty"])+int(row["missing_qty"]); expected=int(b.qty or 0); row["expected_qty"]=expected
-            if accounted != expected: raise WarehouseReceiptValidationError(f"Batch {b.batch_number}: Good + Damage + Missing must equal Expected Qty {expected:,}.")
+            if accounted != expected: raise WarehouseReceiptValidationError(f"Batch {b.batch_number}: Good + Damage + Missing must equal Expected Quantity {expected:,}.")
         po_ids=sorted({int(line.purchase_order_id) for line in shipment_lines}); locked_pos=list(db.session.execute(select(PurchaseOrder).where(PurchaseOrder.id.in_(po_ids)).order_by(PurchaseOrder.id).with_for_update()).scalars())
         if len(locked_pos)!=len(po_ids): raise WarehouseReceiptValidationError("Shipment Purchase Order linkage is invalid.")
         requested_by_line={}

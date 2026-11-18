@@ -1372,7 +1372,7 @@ def retry_po_email(po_id: int):
 
 
 def _po_list_aggregate_map(pos: list[PurchaseOrder]) -> dict[int, dict[str, int]]:
-    """One page-scoped PostgreSQL aggregate for Product Count and list Total Qty."""
+    """One page-scoped PostgreSQL aggregate for Product Count and list Total Quantity."""
     statement = purchase_order_list_aggregates_statement([po.id for po in pos])
     if statement is None:
         return {}
@@ -1940,8 +1940,8 @@ def update_order_etd(po_id: int):
 @login_required
 @procurement_edit_required
 def update_po(po_id: int):
-    """Deprecated header adjustment. All PO Qty changes use audited line edits."""
-    return jsonify(ok=False, message="Open Purchase Orders → View → Edit Qty to revise a Product quantity."), 400
+    """Deprecated header adjustment. All PO Quantity changes use audited line edits."""
+    return jsonify(ok=False, message="Open Purchase Orders → View → Edit Quantity to revise a Product quantity."), 400
 
 @bp.post("/purchase-orders/<int:po_id>/lines/<int:line_id>/quantity")
 @login_required
@@ -2419,12 +2419,12 @@ def export_purchase_orders():
     output = xlsx_response_bytes(
         [
             "PO ID", "Supplier Name", "Requested By", "Item Code", "NUPCO Code", "Item Name",
-            "Original Ordered Qty", "Cancelled Qty", "Effective Qty", "Dispatched Qty", "Remaining Qty",
+            "Original Ordered Quantity", "Cancelled Quantity", "Effective Quantity", "Dispatched Quantity", "Remaining Quantity",
             "PO Status", "Email Status", "Cancellation Status", "Cancellation Request ID", "Cancellation Action ID",
             "Cancellation Source", "Requester Reason", "Procurement Remarks", "Processed By", "Created Date",
-            "Effective Ordered Qty", "Supplier Responded Qty", "Shortfall Qty", "Waiting for Confirmation", "Confirmation Status",
-            "PO Line", "ETA", "Procurement Workflow", "Local Received Qty", "Document Version", "Issued Version",
-            "Additional Confirmed Qty",
+            "Effective Ordered Quantity", "Supplier Responded Quantity", "Shortfall Quantity", "Waiting for Confirmation", "Confirmation Status",
+            "PO Line", "ETA", "Procurement Workflow", "Local Received Quantity", "Document Version", "Issued Version",
+            "Additional Confirmed Quantity",
         ],
         export_rows(),
         report_name="Purchase Orders Report",
@@ -2438,10 +2438,10 @@ def export_purchase_orders():
         },
         summary_metrics=[
             ("PO PRODUCT LINES", EXCEL_RECORD_COUNT),
-            ("TOTAL ORDERED QTY", '=SUM(G9:G1048576)/2'),
-            ("TOTAL REMAINING QTY", '=SUM(K9:K1048576)/2'),
+            ("TOTAL ORDERED QUANTITY", '=SUM(G9:G1048576)/2'),
+            ("TOTAL REMAINING QUANTITY", '=SUM(K9:K1048576)/2'),
         ],
-        total_columns=["Original Ordered Qty", "Cancelled Qty", "Effective Qty", "Dispatched Qty", "Remaining Qty"],
+        total_columns=["Original Ordered Quantity", "Cancelled Quantity", "Effective Quantity", "Dispatched Quantity", "Remaining Quantity"],
     )
     return send_file(
         output,

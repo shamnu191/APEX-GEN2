@@ -65,7 +65,7 @@
   const keyOf=row=>String(poLines?row.operations_entry_id:row.item_id);
   const value=id=>String($(id)?.value||'');
   const current=()=>({po_number:poNumber,area_id:areaId,hospital_name:value('drqEditorHospital'),number_of_meals:value('drqEditorMeals'),
-    replacement_allowed:value('drqEditorReplacement'),remarks:value('drqEditorRemarks'),edit_reason:value('drqEditorReason'),
+    replacement_allowed:value('drqEditorReplacement'),box_size:value('drqEditorBox'),remarks:value('drqEditorRemarks'),edit_reason:value('drqEditorReason'),
     lines:lines.map(row=>({key:keyOf(row),requested_qty:String(row.requested_qty)}))});
   const dirty=()=>JSON.stringify(current())!==baseline;
   const mark=()=>{
@@ -75,6 +75,8 @@
   const fieldValue=(id,text)=>{if($(id))$(id).value=String(text??'');};
   fieldValue('drqEditorRemarks',initial.remarks);fieldValue('drqEditorAreaName',initial.area_name);
   fieldValue('drqEditorHospital',initial.hospital_name);fieldValue('drqEditorMeals',initial.number_of_meals);
+  fieldValue('drqEditorBox',initial.box_size);
+  form.querySelectorAll('[name="box_size"]').forEach(input=>{input.checked=input.value===value('drqEditorBox');input.addEventListener('change',()=>{fieldValue('drqEditorBox',input.value);form.querySelector('[data-box-error]').hidden=true;mark();});});
   fieldValue('drqEditorReplacement',requestType==='PO_DELIVERY'?(initial.request_mode==='REPLACEMENT_ALLOWED'?'yes':'no'):initial.replacement_allowed);
   form.querySelectorAll('[name="replacement_allowed"]').forEach(input=>{input.checked=input.value===value('drqEditorReplacement');input.addEventListener('change',()=>{fieldValue('drqEditorReplacement',input.value);form.querySelector('[data-replacement-error]').hidden=true;mark();});});
   if($('drqEditorPoNumber'))$('drqEditorPoNumber').textContent=poNumber||'Select PO';
@@ -87,7 +89,7 @@
       tr.append(el('td','',row.item_name||'—'));
       const qty=el('td','quantity-cell'),input=el('input','drq-requested-qty');
       input.type='text';input.inputMode='numeric';input.pattern='[0-9]+';input.required=true;input.autocomplete='off';
-      input.value=String(row.requested_qty);input.dataset.drqQuantity=keyOf(row);input.setAttribute('aria-label','Requested Qty for '+String(row.item_name||row.item_code||'item'));
+      input.value=String(row.requested_qty);input.dataset.drqQuantity=keyOf(row);input.setAttribute('aria-label','Requested Quantity for '+String(row.item_name||row.item_code||'item'));
       input.addEventListener('input',()=>{row.requested_qty=input.value;mark();});qty.append(input);tr.append(qty);
       const action=el('td','action-cell'),remove=el('button','btn btn-ghost btn-small','Remove');
       remove.type='button';remove.setAttribute('aria-label','Remove '+String(row.item_name||row.item_code||'item'));
@@ -119,7 +121,7 @@
   };
   const renderCandidates=items=>{
     const head=$('drqCandidateHead'),body=$('drqCandidateBody');head.replaceChildren();body.replaceChildren();
-    const labels=kind==='pos'?['PO Number','Area','Hospital','Action']:kind==='areas'?['Area','Action']:kind==='lines'?['PO Line','Item Code / NUPCO','Item Name','Requestable Qty','Action']:['Item Code / NUPCO','Item Name','Action'];
+    const labels=kind==='pos'?['PO Number','Area','Hospital','Action']:kind==='areas'?['Area','Action']:kind==='lines'?['PO Line','Item Code / NUPCO','Item Name','Requestable Quantity','Action']:['Item Code / NUPCO','Item Name','Action'];
     const hr=el('tr');for(const label of labels)hr.append(el('th',label==='Action'?'action-head':'',label));head.append(hr);
     for(const row of items){
       const tr=el('tr'),action=el('td','action-cell'),button=el('button','btn btn-row-action');
@@ -173,7 +175,7 @@
   $('drqChangePo')?.addEventListener('click',()=>{kind='pos';fieldValue('drqCandidateSearch','');committedSearch='';searchLabels();loadCandidates(1);$('drqCandidateSearch').focus();});
   $('drqBackToLines')?.addEventListener('click',()=>{kind='lines';fieldValue('drqCandidateSearch','');committedSearch='';searchLabels();loadCandidates(1);});
   const collect=()=>{
-    message(error);if(!form.querySelector('[name="replacement_allowed"]:checked')){form.querySelector('[data-replacement-error]').hidden=false;message(error,'Replacement Allowed is required. Choose Yes or No.');return null;}if(!form.checkValidity()){form.reportValidity();return null;}
+    message(error);if(requestType==='CELIAC'&&!form.querySelector('[name="box_size"]:checked')){form.querySelector('[data-box-error]').hidden=false;message(error,'Please select Big Box or Small Box.');return null;}if(!form.querySelector('[name="replacement_allowed"]:checked')){form.querySelector('[data-replacement-error]').hidden=false;message(error,'Replacement Allowed is required. Choose Yes or No.');return null;}if(!form.checkValidity()){form.reportValidity();return null;}
     const state=current(),reason=state.edit_reason.trim();
     if(config.mode==='approver'&&!reason){message(error,'A reason for the edit is required.');$('drqEditorReason').focus();return null;}
     const payload={version,edit_reason:reason,remarks:state.remarks};
@@ -182,13 +184,13 @@
       if(!state.hospital_name.trim()||!positiveInteger(state.number_of_meals)){
         message(error,'Enter a hospital name and a positive whole number of meals.');return null;
       }
-      Object.assign(payload,{area_id:areaId,hospital_name:state.hospital_name,number_of_meals:state.number_of_meals,replacement_allowed:state.replacement_allowed});
+      Object.assign(payload,{area_id:areaId,hospital_name:state.hospital_name,number_of_meals:state.number_of_meals,box_size:state.box_size,replacement_allowed:state.replacement_allowed});
     }
     if(requestType!=='CELIAC'||config.boundPo){
       if(!lines.length&&requestType!=='CELIAC'){message(error,'Add at least one requested item.');$('drqCandidateSearch').focus();return null;}
       for(const row of lines){
         if(!positiveInteger(keyOf(row))||!positiveInteger(row.requested_qty)){
-          message(error,'Enter a positive whole Requested Qty for each item.');return null;
+          message(error,'Enter a positive whole Requested Quantity for each item.');return null;
         }
       }
       if(poLines){

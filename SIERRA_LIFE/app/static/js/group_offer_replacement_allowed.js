@@ -264,8 +264,8 @@
         if(selected.length>1)throw new Error('Select one requested line for Item-by-Item processing.');
         const o=selected[0], choice=supplyChoice(o);
         if(!choice&&!groupForLine(o.id)&&!direct.has(o.id))throw new Error('Choose Original Item or Replacement Item. Neither option is selected automatically.');
-        const amount=num(satisfyValue(o),`${o.item.item_name}: Qty to Satisfy`);
-        if(amount>o.eligible)throw new Error('Qty to Satisfy exceeds the eligible requested quantity.');
+        const amount=num(satisfyValue(o),`${o.item.item_name}: Quantity to Satisfy`);
+        if(amount>o.eligible)throw new Error('Quantity to Satisfy exceeds the eligible requested quantity.');
         if(choice==='original'){openOriginal(o.id);return;}
         method='item';
       }
@@ -283,8 +283,8 @@
       const selected = originals.filter(o => o.el.querySelector('[data-original-check]').checked);
       if (!selected.length || (method === 'item' && selected.length !== 1)) throw new Error(method === 'item' ? 'Select one original item.' : 'Select at least one original item.');
       const entries = selected.map(o => {
-        const amount = num(o.el.querySelector('[data-satisfy]').value, `${o.item.item_name}: Qty to Satisfy`);
-        if (amount + qty(direct.get(o.id)) + replacementCoverage(o.id, selectionGroup) > o.eligible) throw new Error(`${o.item.item_name}: Qty to Satisfy exceeds the uncovered eligible requirement.`);
+        const amount = num(o.el.querySelector('[data-satisfy]').value, `${o.item.item_name}: Quantity to Satisfy`);
+        if (amount + qty(direct.get(o.id)) + replacementCoverage(o.id, selectionGroup) > o.eligible) throw new Error(`${o.item.item_name}: Quantity to Satisfy exceeds the uncovered eligible requirement.`);
         return {request_line_id:o.id, qty_to_satisfy:String(amount)};
       });
       let group = findGroup(selectionGroup);
@@ -312,8 +312,8 @@
     if (!canSwitch()) return;
     const o = byId(rid), existing = direct.get(rid);
     if(!o)return;
-    const amount=num(satisfyValue(o)||String(qty(existing)),`${o.item.item_name}: Qty to Satisfy`);
-    if(amount>o.eligible)return fail('Qty to Satisfy exceeds the eligible requested quantity.');
+    const amount=num(satisfyValue(o)||String(qty(existing)),`${o.item.item_name}: Quantity to Satisfy`);
+    if(amount>o.eligible)return fail('Quantity to Satisfy exceeds the eligible requested quantity.');
     o.el.querySelector('[data-supply-method][value="original"]').checked=true;
     o.el.querySelector('[data-original-check]').checked=true;
     o.el.querySelector('[data-satisfy]').value=String(amount);lineState.get(o.id).satisfy=String(amount);
@@ -442,13 +442,13 @@
     const group = active.kind === 'replacement' ? findGroup(active.groupUid) : null;
     $('stockMode').textContent = active.kind === 'original' ? 'Supply Original Item' : 'Propose Delivery Plan';
     $('originalChips').innerHTML = active.kind === 'original' ? `<span><strong>${esc(byId(active.rid).item.item_name)}</strong>${poIdentity(active.rid)}Requested ${fmt(byId(active.rid).requested)} · Eligible ${fmt(byId(active.rid).eligible)}</span>` :
-      (group?.originals || []).map(row => `<span><strong>${esc(byId(row.request_line_id).item.item_name)}</strong>${poIdentity(row.request_line_id)}Qty to Satisfy: <b>${fmt(row.qty_to_satisfy)}</b></span>`).join('');
+      (group?.originals || []).map(row => `<span><strong>${esc(byId(row.request_line_id).item.item_name)}</strong>${poIdentity(row.request_line_id)}Quantity to Satisfy: <b>${fmt(row.qty_to_satisfy)}</b></span>`).join('');
     if (!active.draft) { host.innerHTML = '<p class="stock-empty">Choose one replacement item, select its batches, then Add to Response.</p>'; return; }
     const item = active.draft;
     host.innerHTML = `<div class="transfer-three-column-selector delivery-offer-three-card-selector group-three-card">
       <section class="transfer-stock-column"><div class="transfer-column-head"><h3><span class="transfer-column-number">1</span> Item</h3></div><div class="group-card-body"><strong>${esc(item.item.item_name)}</strong><span class="mono">${esc(item.item.item_code)}</span><small>NUPCO ${esc(item.item.nupco_code || '—')}</small><p>Eligible available <strong data-available>${item.stock ? fmt(item.stock.reduce((sum,row) => sum + safe(row.available_qty),0n)) : '—'}</strong></p><button type="button" class="btn btn-ghost btn-small" data-refresh-stock ${active.loading ? 'disabled' : ''}>Refresh Stock</button><small data-stock-status role="status">${esc(active.loading ? 'Loading eligible stock…' : active.loadError || '')}</small></div></section>
       <section class="transfer-stock-column"><div class="transfer-column-head"><h3><span class="transfer-column-number">2</span> Available Batches</h3></div><div class="group-card-body" data-batches></div></section>
-      <section class="transfer-stock-column"><div class="transfer-column-head"><h3><span class="transfer-column-number">3</span> Locations &amp; Quantity</h3></div><div class="group-card-body" data-locations></div><div class="group-quantity-total"><span>${active.kind === 'original' ? 'Original Stock Covered' : 'Replacement Qty'}</span><strong data-replacement-total>${fmt(qty(item))}</strong></div></section>
+      <section class="transfer-stock-column"><div class="transfer-column-head"><h3><span class="transfer-column-number">3</span> Locations &amp; Quantity</h3></div><div class="group-card-body" data-locations></div><div class="group-quantity-total"><span>${active.kind === 'original' ? 'Original Stock Covered' : 'Replacement Quantity'}</span><strong data-replacement-total>${fmt(qty(item))}</strong></div></section>
      </div>`;
     host.querySelector('[data-refresh-stock]').onclick = loadStock;
     if(active.kind==='original' && item.stock && !active.loading && !active.loadError) {
@@ -468,7 +468,7 @@
       const chosen = item.allocations.some(row => row.allocation_id === source.allocation_id);
       const available = safe(source.available_qty) - reservedExcept(source.allocation_id, item);
       const row = document.createElement('div'); row.className = 'stock-batch-option';
-      row.innerHTML = `<span><strong>${esc(source.batch || 'Batch')}</strong><small>MFG ${esc(source.mfg_date || source.manufacture_date || '—')}</small><small>EXP ${esc(source.expiry || source.exp_date || '—')}</small><small>${esc(source.location || source.location_name || '')}</small><small>${fmt(available > 0n ? available : 0n)} available for this item</small></span><input type="text" inputmode="numeric" pattern="[0-9]*" placeholder="Qty" value="${esc(active.inputs[source.allocation_id] || '')}" aria-label="Quantity to select ${esc(sourceText(source))}" ${chosen || available <= 0n || active.loading ? 'disabled' : ''}><button type="button" class="btn btn-secondary" data-add-batch="${esc(source.allocation_id)}" aria-label="Add batch ${esc(sourceText(source))}" ${chosen || available <= 0n || active.loading ? 'disabled' : ''}>+</button>`;
+      row.innerHTML = `<span><strong>${esc(source.batch || 'Batch')}</strong><small>MFG ${esc(source.mfg_date || source.manufacture_date || '—')}</small><small>EXP ${esc(source.expiry || source.exp_date || '—')}</small><small>${esc(source.location || source.location_name || '')}</small><small>${fmt(available > 0n ? available : 0n)} available for this item</small></span><input type="text" inputmode="numeric" pattern="[0-9]*" placeholder="Quantity" value="${esc(active.inputs[source.allocation_id] || '')}" aria-label="Quantity to select ${esc(sourceText(source))}" ${chosen || available <= 0n || active.loading ? 'disabled' : ''}><button type="button" class="btn btn-secondary" data-add-batch="${esc(source.allocation_id)}" aria-label="Add batch ${esc(sourceText(source))}" ${chosen || available <= 0n || active.loading ? 'disabled' : ''}>+</button>`;
       row.querySelector('input').oninput = event => { active.inputs[source.allocation_id] = event.target.value; active.dirty = true; };
       row.querySelector('button').onclick = () => {
         try {
@@ -483,7 +483,7 @@
     });
     if (!item.stock?.length) batchHost.innerHTML = `<p class="stock-empty">${active.loading ? 'Loading…' : item.stock ? 'No eligible stock is available. Choose another item or record Unable to Supply.' : 'Refresh Stock to load eligible batches.'}</p>`;
     const selectedHost = host.querySelector('[data-locations]');
-    selectedHost.innerHTML = '<table class="stock-selected-table"><thead><tr><th>Batch / Location</th><th>MFG</th><th>EXP</th><th>Selected Qty</th><th>Action</th></tr></thead><tbody></tbody></table>';
+    selectedHost.innerHTML = '<table class="stock-selected-table"><thead><tr><th>Batch / Location</th><th>MFG</th><th>EXP</th><th>Selected Quantity</th><th>Action</th></tr></thead><tbody></tbody></table>';
     const tbody = selectedHost.querySelector('tbody');
     item.allocations.forEach(source => {
       const missing = item.stock && !item.stock.some(row => row.allocation_id === source.allocation_id);
@@ -526,7 +526,7 @@
       if (active.kind === 'original') {
         const o = byId(active.rid);
         if (amount + replacementCoverage(o.id) > o.eligible) throw new Error('Original stock plus proposed replacement coverage exceeds the eligible request quantity.');
-        if(amount!==num(satisfyValue(o),'Qty to Satisfy'))throw new Error('Original selected batch quantities must equal Qty to Satisfy. Adjust the quantity or the selected batches.');
+        if(amount!==num(satisfyValue(o),'Quantity to Satisfy'))throw new Error('Original selected batch quantities must equal Quantity to Satisfy. Adjust the quantity or the selected batches.');
         direct.set(o.id,active.draft); activateEditor(null);
       } else {
         const group = findGroup(active.groupUid);
@@ -584,12 +584,12 @@
 
   function makeDraftTable(rows) {
     const wrap = document.createElement('div'); wrap.className = 'table-wrap';
-    wrap.innerHTML = '<table class="erp-table compact-table stock-draft-table"><thead><tr><th>Stock Item</th><th>Related Original / Group</th><th>Total Selected Qty</th><th>Batches / Locations</th><th>Action</th></tr></thead><tbody></tbody></table>';
+    wrap.innerHTML = '<table class="erp-table compact-table stock-draft-table"><thead><tr><th>Stock Item</th><th>Related Original / Group</th><th>Total Selected Quantity</th><th>Batches / Locations</th><th>Action</th></tr></thead><tbody></tbody></table>';
     const body = wrap.querySelector('tbody');
     rows.forEach(entry => {
       const {item} = entry, row = document.createElement('tr');
       const batches = new Set(item.allocations.map(a => String(a.inventory_id || a.batch || a.allocation_id))).size;
-      row.innerHTML = `<td><strong>${esc(item.item.item_name)}</strong><small>${esc(item.item.item_code)} · ${esc(item.item.nupco_code || '')}</small></td><td>${esc(entry.label)}</td><td class="stock-amount">${fmt(qty(item))}</td><td><details><summary>${batches} batch${batches === 1 ? '' : 'es'} · ${item.allocations.length} location${item.allocations.length === 1 ? '' : 's'}</summary>${item.allocations.map(a => `<small>${esc(sourceText(a))} · MFG ${esc(a.mfg_date||a.manufacture_date||'—')} · EXP ${esc(a.expiry||a.exp_date||'—')} · Qty ${fmt(a.quantity)}</small>`).join('')}</details></td><td class="stock-draft-action-cell"><div class="stock-draft-actions"><button type="button" class="btn btn-ghost btn-small" data-edit-draft>Edit</button><button type="button" class="btn btn-ghost stock-delete" data-delete-draft aria-label="Delete ${esc(item.item.item_name)} from response">${trash}</button></div></td>`;
+      row.innerHTML = `<td><strong>${esc(item.item.item_name)}</strong><small>${esc(item.item.item_code)} · ${esc(item.item.nupco_code || '')}</small></td><td>${esc(entry.label)}</td><td class="stock-amount">${fmt(qty(item))}</td><td><details><summary>${batches} batch${batches === 1 ? '' : 'es'} · ${item.allocations.length} location${item.allocations.length === 1 ? '' : 's'}</summary>${item.allocations.map(a => `<small>${esc(sourceText(a))} · MFG ${esc(a.mfg_date||a.manufacture_date||'—')} · EXP ${esc(a.expiry||a.exp_date||'—')} · Quantity ${fmt(a.quantity)}</small>`).join('')}</details></td><td class="stock-draft-action-cell"><div class="stock-draft-actions"><button type="button" class="btn btn-ghost btn-small" data-edit-draft>Edit</button><button type="button" class="btn btn-ghost stock-delete" data-delete-draft aria-label="Delete ${esc(item.item.item_name)} from response">${trash}</button></div></td>`;
       row.querySelector('[data-edit-draft]').onclick = entry.edit;
       row.querySelector('[data-delete-draft]').onclick = () => {
         if (!canSwitch()) return;
@@ -642,13 +642,13 @@
         if(group.originals.some(row=>direct.has(row.request_line_id)))throw new Error('Private / Cash original and replacement stock cannot be combined on one line. Clear this item selection and choose one supply method.');
         if(group.originals.length!==1)throw new Error('Private / Cash replacements must be prepared item by item.');
         const physical=group.items.reduce((sum,item)=>sum+qty(item),0n);
-        if(physical!==safe(group.originals[0].qty_to_satisfy))throw new Error('Private / Cash replacement stock quantity must equal Qty to Satisfy.');
+        if(physical!==safe(group.originals[0].qty_to_satisfy))throw new Error('Private / Cash replacement stock quantity must equal Quantity to Satisfy.');
       }
       const itemIds = new Set();
       group.items.forEach(item => { if (itemIds.has(item.item_id)) throw new Error('Combine duplicate replacement items.'); itemIds.add(item.item_id); validateItem(item); });
       group.originals.forEach(row => {
         if (!byId(row.request_line_id) || grouped.has(row.request_line_id)) throw new Error('An original line is duplicated across replacement groups.');
-        grouped.add(row.request_line_id); num(row.qty_to_satisfy,'Qty to Satisfy');
+        grouped.add(row.request_line_id); num(row.qty_to_satisfy,'Quantity to Satisfy');
       });
     });
     if(suggestions.length>200)throw new Error('Maximum 200 suggested alternatives per response.');
@@ -665,7 +665,7 @@
     });
   }
   function reviewItemLines(items) {
-    return items.map(row => `<div class="stock-review-line"><strong>${esc(row.item.item.item_name)}</strong><small>${esc(row.item.item.item_code)} · ${esc(row.kind)}</small><div class="response-batches"><div class="response-batch-labels"><span>Batch / Location</span><span>MFG</span><span>EXP</span><span>Selected Qty</span></div>${row.item.allocations.map(a=>`<div class="response-batch"><span><strong>${esc(a.batch||'Batch')}</strong><small>${esc(a.location||a.location_name||'')}</small></span><span>${esc(a.mfg_date||'—')}</span><span>${esc(a.expiry||a.exp_date||'—')}</span><strong>${fmt(a.quantity)}</strong></div>`).join('')}</div></div>`).join('');
+    return items.map(row => `<div class="stock-review-line"><strong>${esc(row.item.item.item_name)}</strong><small>${esc(row.item.item.item_code)} · ${esc(row.kind)}</small><div class="response-batches"><div class="response-batch-labels"><span>Batch / Location</span><span>MFG</span><span>EXP</span><span>Selected Quantity</span></div>${row.item.allocations.map(a=>`<div class="response-batch"><span><strong>${esc(a.batch||'Batch')}</strong><small>${esc(a.location||a.location_name||'')}</small></span><span>${esc(a.mfg_date||'—')}</span><span>${esc(a.expiry||a.exp_date||'—')}</span><strong>${fmt(a.quantity)}</strong></div>`).join('')}</div></div>`).join('');
   }
   function renderReview() {
     const bundles = [], grouped = new Set(groups.flatMap(g => g.originals.map(o => o.request_line_id)));
@@ -684,7 +684,7 @@
       const status=`<span class="status-badge">${esc(bundle.status)}</span>${bundle.originals.map(row=>`<div class="stock-review-line"><small>${esc(row.o.item.item_code)} · Original covered ${fmt(row.exact)}${row.substitute?` · Replacement coverage proposed ${fmt(row.substitute)}`:''} · Uncovered ${fmt(row.o.requested-row.exact-row.substitute)}</small></div>`).join('')}${bundle.remark?`<p class="proposal-important-note">${esc(bundle.remark)}</p>`:''}`;
       return rows.map((entry,index)=>`<tr>${index===0?`<td colspan="2" rowspan="${span}">${requested}</td>`:''}<td>${entry?reviewItemLines([entry]):'No stock proposed'}</td><td class="quantity-cell"><div class="stock-review-line stock-amount">${entry?fmt(qty(entry.item)):'0'}${entry?`<small>${esc(entry.item.item.item_code)}</small>`:''}</div></td>${index===0?`<td rowspan="${span}">${status}</td>`:''}</tr>`).join('');
     }).join('');
-    $('reviewTable').innerHTML=`<table class="erp-table compact-table stock-review-table"><colgroup><col style="width:21%"><col style="width:9%"><col style="width:43%"><col style="width:9%"><col style="width:18%"></colgroup><thead><tr><th>Requested Item</th><th class="quantity-head">Requested Qty</th><th>Proposed Supply / Selected Batches</th><th class="quantity-head">Proposed Qty</th><th>Coverage / Status</th></tr></thead><tbody>${reviewRows}</tbody></table>`;
+    $('reviewTable').innerHTML=`<table class="erp-table compact-table stock-review-table"><colgroup><col style="width:21%"><col style="width:9%"><col style="width:43%"><col style="width:9%"><col style="width:18%"></colgroup><thead><tr><th>Requested Item</th><th class="quantity-head">Requested Quantity</th><th>Proposed Supply / Selected Batches</th><th class="quantity-head">Proposed Quantity</th><th>Coverage / Status</th></tr></thead><tbody>${reviewRows}</tbody></table>`;
     const tbody=$('reviewTable').querySelector('tbody');
     suggestions.forEach(s=>{const row=document.createElement('tr');row.innerHTML=`<td>${esc(byId(s.request_line_id).item.item_name)}<small>${esc(originalLabel(s.request_line_id))}</small></td><td>—<small>Requirement shown above</small></td><td>${esc(s.item.item_name)}<small>${esc(s.item.item_code)} · Suggested alternative</small></td><td>${fmt(s.quantity)}<small>Suggested quantity, not allocated</small></td><td><span class="status-badge">Alternative Proposed — No Stock Allocated</span><small>No batches / hold / booking; original uncovered quantity is unchanged.</small>${s.remarks?`<p>${esc(s.remarks)}</p>`:''}</td>`;tbody.append(row);});
     const totalsByItem = items => {
@@ -854,7 +854,7 @@
   function renderSuggestions(host) {
     const rids=[...new Set(suggestions.map(s=>s.request_line_id))];
     rids.forEach(rid=>{
-      const wrap=document.createElement('div');wrap.className='table-wrap';wrap.innerHTML=`<h4>Suggested Alternatives · ${esc(originalLabel(rid))}</h4><table class="erp-table compact-table stock-draft-table"><thead><tr><th>Suggested Item</th><th>Suggested Qty</th><th>Status / Remarks</th><th>Action</th></tr></thead><tbody></tbody></table>`;
+      const wrap=document.createElement('div');wrap.className='table-wrap';wrap.innerHTML=`<h4>Suggested Alternatives · ${esc(originalLabel(rid))}</h4><table class="erp-table compact-table stock-draft-table"><thead><tr><th>Suggested Item</th><th>Suggested Quantity</th><th>Status / Remarks</th><th>Action</th></tr></thead><tbody></tbody></table>`;
       suggestions.filter(s=>s.request_line_id===rid).forEach(s=>{const row=document.createElement('tr');row.dataset.suggestedOriginal=rid;row.innerHTML=`<td>${esc(s.item.item_name)}<small>${esc(s.item.item_code)}</small></td><td>${fmt(s.quantity)}</td><td><span class="status-badge">Alternative Proposed — Stock Not Allocated</span><small>${esc(s.remarks)}</small></td><td class="stock-draft-action-cell"><div class="stock-draft-actions"><button type="button" class="btn btn-ghost btn-small" data-edit-suggestion>Edit</button><button type="button" class="btn btn-ghost stock-delete" data-delete-suggestion aria-label="Delete suggested ${esc(s.item.item_name)}">${trash}</button></div></td>`;
         row.querySelector('[data-edit-suggestion]').onclick=()=>openSuggestion(rid,s);row.querySelector('[data-delete-suggestion]').onclick=()=>{suggestions=suggestions.filter(x=>x!==s);renderDraft();refreshOriginals();updateSummary();saveDraft();};wrap.querySelector('tbody').append(row);
       });host.append(wrap);

@@ -13,23 +13,23 @@ from .comments import comment_report_records
 from .ready_queries import ready_details_statement
 
 SUMMARY_HEADERS = [
-    'PO Number', 'PO Line', 'Supplier', 'Item Code', 'NUPCO Code', 'Item Name', 'Ordered Qty',
-    'Ready Status', 'Ready Qty', 'Total Ready Qty', 'Ready to Dispatch Qty',
-    'Dispatched Qty', 'In Transit Qty', 'Already Received Qty', 'Remaining PO Qty',
-    'Quantity Reconciliation', 'Remaining PO Qty Basis',
+    'PO Number', 'PO Line', 'Supplier', 'Item Code', 'NUPCO Code', 'Item Name', 'Ordered Quantity',
+    'Ready Status', 'Ready Quantity', 'Total Ready Quantity', 'Ready to Dispatch Quantity',
+    'Dispatched Quantity', 'In Transit Quantity', 'Already Received Quantity', 'Remaining PO Quantity',
+    'Quantity Reconciliation', 'Remaining PO Quantity Basis',
 ]
 REPORT_TEXT_COLUMNS = {
     'PO ID', 'PO Number', 'PO Line', 'Item Code', 'NUPCO', 'NUPCO Code',
     'Ready Reference', 'Order Request Number', 'Related PO Number', 'Related PO Line',
 }
 REPORT_WRAP_COLUMNS = {
-    'General PO Comments', 'PO Line Comments', 'Ready Qty', 'Quantity Reconciliation',
-    'Remaining PO Qty Basis', 'Item Name', 'Item', 'Request Remarks', 'Remarks', 'Supplier Remarks',
+    'General PO Comments', 'PO Line Comments', 'Ready Quantity', 'Quantity Reconciliation',
+    'Remaining PO Quantity Basis', 'Item Name', 'Item', 'Request Remarks', 'Remarks', 'Supplier Remarks',
 }
 REPORT_WIDTHS = {
     'PO Number': 23, 'PO Line': 12, 'NUPCO Code': 23, 'Item Name': 40,
-    'General PO Comments': 48, 'PO Line Comments': 48, 'Ready Qty': 46,
-    'Quantity Reconciliation': 46, 'Remaining PO Qty Basis': 40,
+    'General PO Comments': 48, 'PO Line Comments': 48, 'Ready Quantity': 46,
+    'Quantity Reconciliation': 46, 'Remaining PO Quantity Basis': 40,
 }
 
 
@@ -228,7 +228,7 @@ class ProcurementReportSupplement:
         indexes = [len(normalized) - 1 - normalized[::-1].index(h) for h in unique]
         filters = dict(kwargs.pop('filters', {}) or {})
         filters['Quantity basis'] = 'Cumulative per PO line; not additive across repeated Ready/Shipment/Receipt rows.'
-        filters['Remaining PO Qty'] = 'Canonical ordered less effective cancellations; separate from dispatch/receipt balances.'
+        filters['Remaining PO Quantity'] = 'Canonical ordered less effective cancellations; separate from dispatch/receipt balances.'
         kwargs.pop('extra_sheets', None)
         return xlsx_response_bytes(
             [*unique, 'Report Row'], unified_rows(unique, rows, indexes), filters=filters,

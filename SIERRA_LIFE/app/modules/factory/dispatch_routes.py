@@ -21,6 +21,7 @@ from .dispatch_models import FactoryDispatchSubmission
 from .queries import line_payloads, line_statement
 from .routing import factory_lines_statement
 from .current_status import current_po_status
+from .references import factory_order_references
 
 bp = Blueprint("factory_dispatch", __name__, url_prefix="/factory", template_folder="templates")
 view_required = permission_required(CONFIRMED_PERMISSION, "view")
@@ -70,7 +71,7 @@ def dispatch_form(po_id):
     notes = {int(row.dispatch_id): row.remarks or "" for row in db.session.scalars(select(FactoryDispatchSubmission)
         .where(FactoryDispatchSubmission.dispatch_id.in_(history_ids)))} if history_ids else {}
     if request.args.get("format") == "json":
-        return jsonify(ok=True, order={"id": str(po.id), "po_ref": po.po_ref,
+        return jsonify(ok=True, order={"id": str(po.id), "po_ref": po.po_ref, **factory_order_references(po),
             "can_dispatch": can_dispatch, "reason": reason, "current_status": current_po_status(po)}, lines=lines, state_token=token,
             request_key=uuid4().hex, page=page.page, pages=page.pages, total=page.total, per_page=10)
     return render_template("factory/dispatch.html", po=po, lines=lines, line_page=page,
@@ -132,7 +133,7 @@ def dispatch_history(po_id):
         .where(values.c.dispatch_line_id.in_(ids)))} if ids else {}
     from SIERRA_LIFE.app.modules.procurement.dispatch_batches import local_batch_payloads
     batches = local_batch_payloads(ids)
-    return jsonify(ok=True, page=page.page, pages=page.pages, per_page=10, total=page.total,
+    return jsonify(ok=True, order=factory_order_references(po), page=page.page, pages=page.pages, per_page=10, total=page.total,
         has_next=page.has_next, has_prev=page.has_prev,
         lines=[{"dispatch_line_id": str(row.id), "dispatch_id": str(row.dispatch_id),
             "dispatch_ref": row.dispatch.dispatch_ref, "dispatch_date": row.dispatch.dispatch_date.isoformat(),
@@ -173,7 +174,7 @@ def dispatch_details(dispatch_id):
     can_delete = can_delete and module_permissions(current_user, CONFIRMED_PERMISSION).edit
     if request.args.get('format') == 'json':
         return jsonify(ok=True, dispatch={'id': str(dispatch.id), 'dispatch_ref': dispatch.dispatch_ref,
-            'purchase_order_id': str(po.id), 'po_ref': po.po_ref, 'is_active': dispatch.is_active,
+            'purchase_order_id': str(po.id), 'po_ref': po.po_ref, **factory_order_references(po), 'is_active': dispatch.is_active,
             'can_delete': can_delete, 'reason': reason, 'void_reason': dispatch.void_reason},
             lines=[{'id': str(row.id), 'purchase_order_line_id': str(row.purchase_order_line_id),
                 'item_id': str(row.item_id), 'quantity': str(row.dispatched_qty), 'batches': batches.get(int(row.id), [])}
@@ -282,10 +283,11 @@ def ready_dispatch_form(po_id):
             stmt = stmt.where(or_(source.c.ready_ref.ilike('%' + q + '%'), source.c.item_name.ilike('%' + q + '%')))
         data = ready._page(stmt.order_by(source.c.ready_line_id), request.args.get('page', 1))
         data['lines'] = [ready._serial_line(row) for row in data['rows']]
-        data.update(workflow='LOCAL', supplier_id=str(po.supplier_id), supplier_name=po.supplier.name)
+        data.update(workflow='LOCAL', supplier_id=str(po.supplier_id), supplier_name=po.supplier.name,
+            po={'id': str(po.id), 'po_ref': po.po_ref, **factory_order_references(po)})
         if request.args.get('format') == 'json':
             return jsonify(ok=True, **data)
-        return render_template('procurement/ready_dispatch.html', factory_ready=True, ready_mode='dispatch', data=data, lines=data['lines'], page=_page(data),
+        return render_template('procurement/ready_dispatch.html', factory_ready=True, po=data['po'], ready_mode='dispatch', data=data, lines=data['lines'], page=_page(data),
             q=q, request_key=uuid4().hex, supplier_id=str(po.supplier_id), po_line_ids='', ready_line_ids='',
             dispatch_date=business_today().isoformat(), dispatch_endpoint='factory_dispatch.ready_dispatch_form',
             dispatch_query_args={'po_id': po.id, 'q': q},

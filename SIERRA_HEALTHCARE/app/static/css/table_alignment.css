@@ -177,3 +177,32 @@
     letter-spacing: normal;
   }
 }
+
+/* 0189: explicit numeric/selection cells also align before the layout service
+   loads, including unregistered read-only receiving tables. Saved inline
+   per-column alignment remains authoritative. No column-order inference. */
+body.apex-ref-ui :is(.erp-table,.ops-entry-grid) > :is(thead,tbody,tfoot) > tr > :is(.quantity-head,.quantity-cell,.number-cell,.numeric-cell) {
+  text-align:right; font-variant-numeric:tabular-nums;
+}
+body.apex-ref-ui :is(.erp-table,.ops-entry-grid) > :is(thead,tbody,tfoot) > tr > :is(.selection-head,.selection-cell) {
+  text-align:center;
+}
+body.apex-ref-ui :is(.erp-table,.ops-entry-grid) :is(.quantity-cell,.number-cell,.numeric-cell) input:is([type=number],[inputmode=numeric],[inputmode=decimal]) {
+  box-sizing:border-box; min-width:0; max-width:100%; text-align:right; font-variant-numeric:tabular-nums;
+}
+/* Factory dispatch receipt preview previously inherited equal fixed columns.
+   A single colgroup gives headers/data the same readable widths and uses the
+   existing table wrapper for horizontal overflow. */
+body.apex-ref-ui .panel table.warehouse-incoming-dispatch-table {
+  width:100%; min-width:1560px; max-width:none; table-layout:fixed;
+}
+.warehouse-incoming-dispatch-table .incoming-po {width:170px}
+.warehouse-incoming-dispatch-table .incoming-supplier {width:180px}
+.warehouse-incoming-dispatch-table .incoming-item {width:300px}
+.warehouse-incoming-dispatch-table .incoming-reference {width:170px}
+.warehouse-incoming-dispatch-table .incoming-quantity {width:160px}
+.warehouse-incoming-dispatch-table .incoming-batches {width:240px}
+.warehouse-incoming-dispatch-table .incoming-action {width:180px}
+body.apex-ref-ui .warehouse-incoming-dispatch-table :is(th,td) {box-sizing:border-box}
+body.apex-ref-ui .warehouse-incoming-dispatch-table th {white-space:normal}
+body.apex-ref-ui .warehouse-incoming-dispatch-table .cell-primary {font-size:15px;white-space:normal;overflow-wrap:break-word}

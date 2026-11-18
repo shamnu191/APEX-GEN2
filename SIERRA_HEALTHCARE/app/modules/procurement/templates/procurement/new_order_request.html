@@ -1,6 +1,6 @@
 {% extends 'layouts/base.html' %}
 {% block title %}{{ 'Update Order Request' if update_editor else 'Edit Order' if returned_editor else 'Create PO' }} · {{ app_name }}{% endblock %}
-{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/procurement_workflow_layout.css') }}?v=0122">{% if update_editor %}<link rel="stylesheet" href="{{ url_for('static',filename='css/order_request_update.css') }}?v=0143">{% endif %}{% endblock %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/procurement_workflow_layout.css') }}?v=0190">{% if update_editor %}<link rel="stylesheet" href="{{ url_for('static',filename='css/order_request_update.css') }}?v=0143">{% endif %}{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0164" defer></script>
@@ -50,7 +50,7 @@
     </section>
 
     <section class="po-create-step" id="poCreateStep2" hidden>
-      <div class="detail-section-heading"><span>02</span><div><strong>Products &amp; Quantities</strong><small>Add only Products belonging to the selected Supplier and enter whole-unit Qty beside each selected Product.</small></div></div>
+      <div class="detail-section-heading"><span>02</span><div><strong>Products &amp; Quantities</strong><small>Add only Products belonging to the selected Supplier and enter whole-unit Quantity beside each selected Product.</small></div></div>
       <div class="po-product-two-panel">
         <section class="po-product-panel po-available-panel">
           <div class="po-product-panel-head"><div><p class="eyebrow">Available Products</p><h3>For Selected Supplier</h3></div></div>
@@ -73,6 +73,27 @@
     <section class="po-create-step" id="poCreateStep3" hidden>
       <div class="detail-section-heading"><span>03</span><div><strong>Review</strong><small>{{ 'Review the corrected active order. Existing PO identity and Factory responses are preserved.' if returned_editor else 'Confirm the Supplier and Product quantities before creating the PO.' }}</small></div></div>
       <div class="po-review-card" id="purchaseOrderReview"></div>
+      {% if not returned_editor and not update_editor %}
+      <fieldset class="po-numbering-section" id="purchaseOrderNumbering" aria-describedby="purchaseOrderNumberingHelp purchaseOrderNumberingError">
+        <legend>Purchase Order Number <span class="po-numbering-required">Required</span></legend>
+        <p id="purchaseOrderNumberingHelp">Choose how this Purchase Order Number should be assigned.</p>
+        <div class="po-numbering-options">
+          <label class="po-numbering-option" for="purchaseOrderNumberManual">
+            <input type="radio" name="po_numbering_mode" id="purchaseOrderNumberManual" value="MANUAL" required autocomplete="off">
+            <span><strong>Enter PO Number Manually</strong><small>Use an existing historical or authorized Purchase Order number.</small></span>
+          </label>
+          <label class="po-numbering-option" for="purchaseOrderNumberAutomatic">
+            <input type="radio" name="po_numbering_mode" id="purchaseOrderNumberAutomatic" value="AUTOMATIC" required autocomplete="off">
+            <span><strong>Generate PO Number Automatically</strong><small>Assign the next available official number when this PO is saved.</small></span>
+          </label>
+        </div>
+        <label class="form-field po-numbering-manual" id="purchaseOrderManualNumberField" hidden>
+          <span>PO Number *</span><input type="text" id="purchaseOrderManualNumber" name="manual_po_number" maxlength="32" autocomplete="off" spellcheck="false" aria-describedby="purchaseOrderManualNumberHelp" disabled>
+          <small id="purchaseOrderManualNumberHelp">Up to 32 characters. Letters, numbers, spaces, hyphens, slashes, periods and underscores are supported. Your number and leading zeros are preserved.</small>
+        </label>
+        <div class="modal-error phase2-inline-error" id="purchaseOrderNumberingError" role="alert" hidden></div>
+      </fieldset>
+      {% endif %}
       {% if returned_editor %}<label class="form-field"><span>{{ 'Update remarks (optional)' if update_editor else 'Correction Reason *' }}</span><textarea id="returnedOrderReason" rows="2" maxlength="2000" placeholder="Optional update note"{% if not update_editor %} required{% endif %}></textarea></label>{% endif %}
       <div class="form-actions phase2-wizard-actions"><button class="btn btn-ghost" type="button" id="backPoProducts">Back</button>{% if returned_editor %}<a class="btn btn-ghost" href="{{ return_url }}">{{ 'Back' if update_editor else 'Cancel' }}</a><button class="btn btn-secondary" type="button" id="saveReturnedDraft">Save Draft</button>{% endif %}<button class="btn btn-primary" type="submit" id="createPurchaseOrderButton">{{ 'Save Updates' if update_editor else 'Resubmit to Factory' if returned_editor else 'Create PO' }}</button></div>
     </section>

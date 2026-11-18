@@ -84,7 +84,7 @@ def current_status_statement(po_ids=None):
     code = case((sierra_supplier_condition(Supplier.name), local), else_=international)
     label = case(CURRENT_STATUS_LABELS, value=code, else_=func.initcap(func.replace(code, "_", " ")))
     label = case((sierra_supplier_condition(Supplier.name) & (code == "SUPPLIER_CONFIRMED") &
-        (func.coalesce(quantities.c.additional_confirmed_qty, 0) > 0), "Confirmed — Above Ordered Qty"), else_=label)
+        (func.coalesce(quantities.c.additional_confirmed_qty, 0) > 0), "Confirmed — Above Ordered Quantity"), else_=label)
     stmt = (select(PurchaseOrder.id.label("po_id"), code.label("status"), label.label("status_label"),
         review.label("review_status"), pending.label("pending_proposals"), active.label("active_lines"))
         .select_from(PurchaseOrder).join(Supplier, Supplier.id == PurchaseOrder.supplier_id)

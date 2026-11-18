@@ -147,7 +147,7 @@ def confirm_supplier_quantities(*, po_id:int, actor_id:int, confirmations, reque
             progress = commitment_rows[answer.line_id]
             minimum = int(progress.get("committed", max(int(progress["dispatched"]), int(progress.get("physical_received",0)))))
             if answer.after < minimum:
-                raise ConfirmationConflictError("Supplier Responded Qty cannot be below already dispatched or physically received quantity.")
+                raise ConfirmationConflictError("Supplier Responded Quantity cannot be below already dispatched or physically received quantity.")
         line_eta = {}
         selected_by_id = {int(line.id): line for line in selected_lines}
         for answer in increments:

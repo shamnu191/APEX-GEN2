@@ -15,13 +15,13 @@ MAX_BIGINT = (1 << 63) - 1
 def positive_quantity(value) -> int:
     """Reject floats, booleans, signs, decimals and oversized strings."""
     if isinstance(value, bool) or not isinstance(value, (int, str)):
-        raise ValueError("Relocation Qty must be a positive whole number.")
+        raise ValueError("Relocation Quantity must be a positive whole number.")
     text = str(value).strip()
     if len(text) > 19 or not re.fullmatch(r"[0-9]+", text):
-        raise ValueError("Relocation Qty must be a positive whole number.")
+        raise ValueError("Relocation Quantity must be a positive whole number.")
     qty = int(text)
     if not 0 < qty <= MAX_BIGINT:
-        raise ValueError("Relocation Qty must be a positive whole number within the supported range.")
+        raise ValueError("Relocation Quantity must be a positive whole number within the supported range.")
     return qty
 
 

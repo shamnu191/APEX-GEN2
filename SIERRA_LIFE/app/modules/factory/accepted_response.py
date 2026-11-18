@@ -48,7 +48,7 @@ def validate_factory_candidates(po, state, proposed):
         current_progress = progress[line_id]
         minimum = int(current_progress.get("committed", max(int(current_progress["dispatched"]), int(current_progress.get("physical_received", 0)))))
         if value["quantity"] < minimum:
-            raise ConfirmationConflictError("Confirmed Qty cannot be reduced below already dispatched or physically received quantity.")
+            raise ConfirmationConflictError("Confirmed Quantity cannot be reduced below already dispatched or physically received quantity.")
         sf = state["shortfalls"].get(line_id)
         if sf and sf.status == "REORDERED" and (not old or value["quantity"] != int(old.approved_qty)):
             raise ConfirmationConflictError("This Shortfall was already reordered. Use the reviewed Procurement correction process.")
@@ -63,7 +63,7 @@ def validate_factory_candidates(po, state, proposed):
 
 def persist_accepted_factory_response(*, po, actor_id, proposed, request_key, payload_sha256,
                                      remarks, state, proposal_id=None):
-    """Write accepted quantities only; no PO Qty, Inventory or Shipment mutation."""
+    """Write accepted quantities only; no PO Quantity, Inventory or Shipment mutation."""
     from SIERRA_LIFE.app.modules.procurement.services import refresh_po_status
     lines = state["lines"]; by_id = state["by_id"]; by_line = state["by_line"]
     quantities = state["quantities"]; sf_map = state["shortfalls"]; response = state["response"]
@@ -92,6 +92,9 @@ def persist_accepted_factory_response(*, po, actor_id, proposed, request_key, pa
         request_key=request_key, payload_sha256=payload_sha256, supplier_reference=response.supplier_reference,
         etd=None, remarks=remarks or None, status=summary["status"],
         response_mode="FACTORY_REVISION" if revision else "FACTORY_RESPONSE", created_at=now)
+    from .department_models import FactoryLineDepartment
+    assignments = {row.purchase_order_line_id: row.department_code for row in db.session.scalars(
+        select(FactoryLineDepartment).where(FactoryLineDepartment.purchase_order_line_id.in_(tuple(proposed))))}
     changes = []
     for line_id, value in proposed.items():
         old = by_line.get(line_id); before = int(old.approved_qty) if old else 0
@@ -112,7 +115,8 @@ def persist_accepted_factory_response(*, po, actor_id, proposed, request_key, pa
                 old.ordered_qty = ordered
             old.approved_qty = current; old.response_recorded = True; old.updated_at = now
         old.eta = value["eta"]; old.remarks = value["remarks"]
-        changes.append({"purchase_order_line_id": line_id, "old_confirmed_qty": before,
+        changes.append({"purchase_order_line_id": line_id, "department_code": assignments.get(line_id),
+            "old_confirmed_qty": before,
             "new_confirmed_qty": current, "old_eta": str(old_eta) if old_eta else None,
             "new_eta": str(value["eta"]) if value["eta"] else None, "old_remarks": old_remarks,
             "new_remarks": value["remarks"], "shortfall_qty": shortfall, "waiting_qty": 0,
@@ -122,11 +126,12 @@ def persist_accepted_factory_response(*, po, actor_id, proposed, request_key, pa
     db.session.add(event); db.session.flush()
     po.updated_by = actor_id
     refresh_po_status(po)
+    from .references import factory_order_references
     add_audit_event(module="procurement", action="factory_quantity_proposal_accepted" if proposal_id else
         "factory_response_revised" if revision else "factory_response_submitted",
         summary=f"{po.po_ref}: accepted Factory response recorded for {len(proposed)} line(s).",
         entity_type="supplier_confirmation_event", entity_id=event.id, reference=po.po_ref, actor_id=actor_id,
-        metadata={"purchase_order_id": po.id, "supplier_response_id": response.id, "event_id": event.id,
+        metadata={**factory_order_references(po), "purchase_order_id": po.id, "supplier_response_id": response.id, "event_id": event.id,
             "proposal_id": proposal_id, "status": summary["status"], "reason": remarks or None, "lines": changes})
     return event
 

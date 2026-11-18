@@ -1,0 +1,32 @@
+{% extends 'layouts/base.html' %}
+{% from 'components/pagination.html' import render_pagination %}
+{% block title %}{{ box_label }} · Item Celiac Denomination · {{ app_name }}{% endblock %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static', filename='css/celiac_denominations.css') }}">{% endblock %}
+{% block content %}
+<nav class="ar-detail-nav" aria-label="Record navigation"><a class="btn btn-secondary" href="{{ url_for('celiac_denominations.index') }}">← Back to Item Celiac Denomination</a></nav>
+<section class="panel celiac-denomination-master">
+  <div class="panel-head"><div><p class="eyebrow">Sierra Healthcare · Master Data</p><h1>{{ box_label }}</h1><p>Denomination is the item quantity required for one {{ box_label }} meal. Empty means not configured.</p></div></div>
+  <form class="items-searchbar apex-filterbar" method="get"><input type="search" name="q" value="{{ q }}" placeholder="Item Code, NUPCO or Item Name" aria-label="Search Celiac items"><button class="btn btn-secondary">Search</button><a class="btn btn-ghost" href="{{ url_for('celiac_denominations.box',selected_box=selected_box) }}">Clear</a></form>
+  <p class="muted-text">All distinct Celiac Sales PO items are included, even when stock is zero. Quantities use whole PCS. Mark an item Not Required only when its denomination is explicitly zero.</p>
+  <form method="post" id="celiacDenominationForm">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="table-wrap celiac-denomination-wrap" tabindex="0" role="region" aria-label="{{ box_label }} item denominations">
+      <table class="erp-table compact-table celiac-denomination-table" data-layout-key="celiac_denominations.{{ selected_box }}">
+        <colgroup><col class="denom-code"><col class="denom-nupco"><col class="denom-name"><col class="denom-uom"><col class="denom-updated"><col class="denom-value"></colgroup>
+        <thead><tr><th scope="col" data-layout-column="item_code">Item Code</th><th scope="col" data-layout-column="nupco">NUPCO Code</th><th scope="col" data-layout-column="name">Item Name</th><th scope="col" data-layout-column="uom">Unit of Measure</th><th scope="col" data-layout-column="updated">Last Updated</th><th scope="col" class="quantity-head" data-layout-column="denomination">Denomination</th></tr></thead>
+        <tbody>{% for item in page.items %}{% set denomination=values.get(item.id) %}<tr>
+          <td class="mono">{{ item.item_code }}</td><td class="mono">{{ item.nupco_code }}</td><td><strong class="celiac-item-name">{{ item.item_name }}</strong></td><td>PCS</td>
+          <td>{{ denomination.updated_at|business_datetime if denomination else 'Not configured' }}{% if denomination and denomination.updated_by %}<small class="celiac-denom-author">{{ denomination.updated_by.username }}</small>{% endif %}</td>
+          <td class="quantity-cell">
+            <input type="hidden" name="item_id" value="{{ item.id }}"><input type="hidden" name="version_{{ item.id }}" value="{{ denomination.version if denomination else 0 }}">
+            <input class="celiac-denomination-input" name="denomination_{{ item.id }}" type="number" step="1" min="0" max="9223372036854775807" value="{{ denomination.denomination|int if denomination and denomination.denomination is not none else '' }}" placeholder="Not configured" aria-label="{{ box_label }} denomination for {{ item.item_name }}" {{ 'readonly' if not can_edit }}>
+            <label class="celiac-not-required"><input type="checkbox" name="not_required_{{ item.id }}" value="1" {{ 'checked' if denomination and not denomination.is_required }} {{ 'disabled' if not can_edit }}>Not Required (zero)</label>
+          </td>
+        </tr>{% else %}<tr><td colspan="6">No matching Celiac Sales PO items.</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    {% if can_edit and page.items %}<div class="form-actions"><button class="btn btn-primary" type="submit">Save Changes</button><span class="muted-text">Save this page before moving to another page.</span></div>{% endif %}
+  </form>
+  {{ render_pagination(page, 'Celiac Items', 'celiac_denominations.box', 'page', query_args={'selected_box':selected_box,'q':q}) }}
+</section>
+{% endblock %}

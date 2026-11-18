@@ -614,7 +614,7 @@ def export_inventory_summary():
 
     output = xlsx_response_bytes(
         ["ITEM CODE", "NUPCO", "ITEM NAME", "SUPPLIER", "ITEM TYPE",
-         "ON HAND QTY", "BOOKED QTY", "ON HOLD QTY", "AVAILABLE QTY"],
+         "ON HAND QUANTITY", "BOOKED QUANTITY", "ON HOLD QUANTITY", "AVAILABLE QUANTITY"],
         export_rows(),
         report_name="Inventory Summary",
         filters={
@@ -631,7 +631,7 @@ def export_inventory_summary():
             "Expiry To": filters["expiry_to"] or "",
             "Booked/Hold Scope": "Authorized Operations lines, item-level (not Warehouse/Batch/Location/SFDA/Expiry)" if can_view_booked else "Not authorized",
         },
-        total_columns=["ON HAND QTY", "AVAILABLE QTY"] + (["BOOKED QTY", "ON HOLD QTY"] if can_view_booked else []),
+        total_columns=["ON HAND QUANTITY", "AVAILABLE QUANTITY"] + (["BOOKED QUANTITY", "ON HOLD QUANTITY"] if can_view_booked else []),
     )
     return send_file(
         output, as_attachment=True,
@@ -969,9 +969,9 @@ def export_item_analysis():
     sheets = [
         {
             "name": "Item Analysis",
-            "headers": ["ITEM CODE", "NUPCO", "ITEM NAME", "SUPPLIER", "ITEM TYPE", "STATUS", "ON HAND QTY"]
-                       + (["BOOKED QTY", "ON HOLD QTY"] if operations_metrics_visible else [])
-                       + ["AVAILABLE QTY"]
+            "headers": ["ITEM CODE", "NUPCO", "ITEM NAME", "SUPPLIER", "ITEM TYPE", "STATUS", "ON HAND QUANTITY"]
+                       + (["BOOKED QUANTITY", "ON HOLD QUANTITY"] if operations_metrics_visible else [])
+                       + ["AVAILABLE QUANTITY"]
                        + (["REMAINING REQUIREMENT", "SHORTFALL", "SURPLUS", "COVERAGE %"] if operations_metrics_visible else [])
                        + [COLUMN_BY_KEY[key][0].upper() for key in filters["lifecycle_columns"]],
             "report_metadata": report_metadata,
@@ -1027,11 +1027,11 @@ def add_receipt():
             )
             message = f"Direct physical receipt {inbound.receipt_ref} saved."
             if int(form.good_qty.data or 0) > 0:
-                message += " Good Qty is awaiting Batch and Location allocation."
+                message += " Good Quantity is awaiting Batch and Location allocation."
             if damage_report is not None:
                 message += f" Damage Report {damage_report.damage_ref} was created."
             if int(form.missing_qty.data or 0) > 0:
-                message += " Missing Qty was recorded in Warehouse Shortage Report."
+                message += " Missing Quantity was recorded in Warehouse Shortage Report."
             flash(message, "success")
             return redirect(url_for("inventory.pending_allocation"))
         except InventoryValidationError as exc:
@@ -1505,12 +1505,12 @@ def export_movement_history():
             )
 
     output = xlsx_response_bytes(
-        ["DATE", "PO", "ITEM CODE", "NUPCO", "ITEM NAME", "BATCH", "FROM", "TO", "MOVEMENT TYPE", "CURRENT STATE", "MOVE QTY", "QTY IN", "QTY OUT", "REFERENCE", "DONE BY", "REMARK / REASON"],
+        ["DATE", "PO", "ITEM CODE", "NUPCO", "ITEM NAME", "BATCH", "FROM", "TO", "MOVEMENT TYPE", "CURRENT STATE", "MOVE QUANTITY", "QUANTITY IN", "QUANTITY OUT", "REFERENCE", "DONE BY", "REMARK / REASON"],
         rows(),
         report_name="Inventory Movement History",
         sheet_name="Inventory Movements",
         filters={key.replace("_", " ").title(): value for key, value in filters.items() if value},
-        total_columns=["QTY IN", "QTY OUT"],
+        total_columns=["QUANTITY IN", "QUANTITY OUT"],
     )
     return send_file(
         output,
@@ -1891,8 +1891,8 @@ def export_inventory():
             "name": "Inventory Summary",
             "headers": [
                 "Item Code", "NUPCO Code", "Item Name", "Item Type", "Supplier", "Batch",
-                "MFG Date", "EXP Date", "PO", "On Hand Qty", "Booked Qty", "On Hold Qty",
-                "Available Qty", "SFDA Status", "Flag Status", "Flag Reason",
+                "MFG Date", "EXP Date", "PO", "On Hand Quantity", "Booked Quantity", "On Hold Quantity",
+                "Available Quantity", "SFDA Status", "Flag Status", "Flag Reason",
             ],
             "rows": summary_rows(),
         },
@@ -1901,7 +1901,7 @@ def export_inventory():
             "headers": [
                 "Item Code", "NUPCO Code", "Item Name", "Item Type", "Supplier", "Batch",
                 "MFG Date", "EXP Date", "PO", "Warehouse", "Rack", "Level", "Full Location",
-                "Location Qty", "Booked Qty", "On Hold Qty", "Available Qty",
+                "Location Quantity", "Booked Quantity", "On Hold Quantity", "Available Quantity",
                 "SFDA Status", "Flag Status", "Flag Reason",
             ],
             "rows": location_rows(),

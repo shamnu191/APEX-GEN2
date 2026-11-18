@@ -17,9 +17,9 @@
     <div class="readonly-value"><span>Supplier Name</span><strong>{{ damage.supplier_name or '—' }}</strong></div>
     <div class="readonly-value"><span>Dispatch</span><strong class="mono">{{ damage.dispatch_ref or '—' }}</strong></div>
     <div class="readonly-value"><span>Item</span><strong>{{ damage.item_code or '—' }}{% if damage.item_name %} — {{ damage.item_name }}{% endif %}</strong></div>
-    <div class="readonly-value"><span>Shipment / Source Qty</span><strong>{{ '{:,}'.format(damage.source_qty or 0) }}</strong></div>
-    <div class="readonly-value"><span>Good Qty</span><strong>{{ '{:,}'.format(damage.good_qty or 0) }}</strong></div>
-    <div class="readonly-value"><span>Damage Qty</span><strong>{{ '{:,}'.format(damage.damage_qty or 0) }}</strong></div>
+    <div class="readonly-value"><span>Shipment / Source Quantity</span><strong>{{ '{:,}'.format(damage.source_qty or 0) }}</strong></div>
+    <div class="readonly-value"><span>Good Quantity</span><strong>{{ '{:,}'.format(damage.good_qty or 0) }}</strong></div>
+    <div class="readonly-value"><span>Damage Quantity</span><strong>{{ '{:,}'.format(damage.damage_qty or 0) }}</strong></div>
     <div class="readonly-value"><span>Receipt Date</span><strong>{{ damage.received_date or '—' }}</strong></div>
     <div class="readonly-value"><span>Reported Date</span><strong>{{ damage.reported_at or '—' }}</strong></div>
     <div class="readonly-value"><span>Reported By</span><strong>{{ damage.reported_by or 'System / former user' }}</strong></div>

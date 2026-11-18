@@ -1,6 +1,8 @@
 """Exact official header detection and immutable partial-upload intent."""
 from __future__ import annotations
 
+from SIERRA_HEALTHCARE.app.core.quantity_labels import quantity_header_key
+
 from SIERRA_HEALTHCARE.app.modules.operations.columns import OPERATIONS_COLUMNS
 from SIERRA_HEALTHCARE.app.modules.operations.importing import operations_template_columns
 
@@ -17,9 +19,9 @@ METADATA_KEYS = ('patch_version', 'uploaded_fields', 'update_columns',
 
 
 def header_key(value):
-    # Case and surrounding/duplicated whitespace are presentation only. Do not
-    # guess aliases, spelling corrections or another field from a near match.
-    return ' '.join(str(value if value is not None else '').strip().split()).casefold()
+    # Preserve the former official Qty headings as an exact compatibility alias.
+    # Other spellings still require an exact current template heading.
+    return quantity_header_key(value)
 
 
 def official_labels():

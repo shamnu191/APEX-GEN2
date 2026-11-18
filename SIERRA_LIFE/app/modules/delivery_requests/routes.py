@@ -782,7 +782,7 @@ def warehouse_draft_summary_pdf(request_id: int):
                     raise ValueError('The selected draft batch is no longer eligible.')
                 ensure_receipt_eligible(receipt,source.location,error_type=ValueError)
                 if receipt.exp_date < business_today() or quantity > max(0,available.get(source_id,0)):
-                    raise ValueError('Selected draft stock is expired or exceeds current Available Qty.')
+                    raise ValueError('Selected draft stock is expired or exceeds current Available Quantity.')
         # A draft PDF is not proof of accepted substitution: the request mode and
         # one-original alternative rules are also checked on actual submission.
         if request_row.request_mode == REQUEST_MODE_ORIGINAL_ONLY and payload.get('groups'):

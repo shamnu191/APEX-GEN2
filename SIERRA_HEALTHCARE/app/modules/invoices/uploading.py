@@ -23,7 +23,7 @@ COLUMNS = (
     ('line_number', 'PO LINE NUMBER', True, 'text'),
     ('invoice_number', 'INVOICE NUMBER', True, 'text'),
     ('nupco_code', 'NUPCO CODE', True, 'text'),
-    ('invoice_qty', 'INVOICE QTY', True, 'quantity'),
+    ('invoice_qty', 'INVOICE QUANTITY', True, 'quantity'),
     ('invoice_mode', 'INVOICE MODE', False, 'text'),
     ('reconciliation_reason', 'RECONCILIATION REASON', False, 'note'),
     ('receipt', 'RECEIPT', False, 'bool'),
@@ -45,6 +45,8 @@ ALIASES.update({'po':'po_number','po line':'line_number','line':'line_number','l
                 'asn':'asn_number','gr':'gr_number','sus':'sus_number','invoice value':'value',
                 'hospital':'hospital_store','hospital / store':'hospital_store',
                 'sales rep':'sales_rep','med rep':'sales_rep'})
+# Explicit compatibility for previous Qty headers; canonical JSON keys are unchanged.
+ALIASES = {normalized_header(label): key for label, key in ALIASES.items()}
 LEGACY_IGNORED = {'item code', 'item name', 'product name', 'product description'}
 REQUIRED = {key for key, _, required, _ in COLUMNS if required}
 KIND = {key: kind for key, _, _, kind in COLUMNS}
@@ -94,7 +96,7 @@ def parse_invoice_workbook(data):
                 header_row, mapped, errors = row_no, candidate, header_errors
                 break
         if header_row is None:
-            raise InvoiceValidationError('Required headers: PO NUMBER, PO LINE NUMBER, INVOICE NUMBER, NUPCO CODE and INVOICE QTY. Other fields are optional.')
+            raise InvoiceValidationError('Required headers: PO NUMBER, PO LINE NUMBER, INVOICE NUMBER, NUPCO CODE and INVOICE QUANTITY. Other fields are optional.')
         if errors:
             raise InvoiceValidationError('Invalid workbook headers.', errors=errors)
         rows = []
@@ -160,7 +162,7 @@ def invoice_template_bytes():
         cell.font = Font(name='Aptos', size=11, bold=True, color='FFFFFF')
         cell.alignment = Alignment(wrap_text=True, vertical='center')
         comment = 'Required. ' if required else 'Optional; may be left blank. '
-        if key == 'invoice_mode': comment += 'NEW increases effective invoiced Qty; HISTORICAL replaces unmatched opening Qty. Required explicitly for opening-balance lines. Historical mode requires an active Admin.'
+        if key == 'invoice_mode': comment += 'NEW increases effective invoiced Quantity; HISTORICAL replaces unmatched opening Quantity. Required explicitly for opening-balance lines. Historical mode requires an active Admin.'
         elif key == 'reconciliation_reason': comment += 'Required (5–2000 characters) for HISTORICAL mode. Never inferred from a date.'
         elif key == 'value': comment += 'Line value, not entire invoice total. Blank is calculated; supplied value must equal the current PO line price including VAT × invoice quantity, at 3 decimals.'
         elif key in {'tender', 'hospital_store', 'sales_rep'}: comment += 'Blank uses the matched Sales Orders line. A supplied value is validated against that same line, never used to change it.'
@@ -188,7 +190,7 @@ def invoice_template_bytes():
     info=wb.create_sheet('Instructions')
     instructions=[
         ('APEX Invoice Upload — NUPCO only', 'Version 3; existing business columns plus explicit Invoice Mode and Reconciliation Reason.'),
-        ('Required', 'PO Number, PO Line Number, Invoice Number, NUPCO Code, Invoice Qty.'),
+        ('Required', 'PO Number, PO Line Number, Invoice Number, NUPCO Code, Invoice Quantity.'),
         ('Item Code / Item Name', 'Not upload columns, not hidden inputs; read from the matched canonical Item Master.'),
         ('Opening balances', 'For a PO Line with an opening, explicitly enter NEW or HISTORICAL. HISTORICAL requires Admin and an audit reason; it must fit unmatched historical quantity. No invoice date is guessed.'),
         ('Grouping', 'Same Invoice Number produces one Header and multiple Lines. Conflicting explicit Header values reject the file.'),

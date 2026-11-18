@@ -28,7 +28,7 @@ def context_errors(values, line, quantity):
             actual=money(values['value'], 'Value')
             target=calculate_line_value(quantity, canonical_unit_price(line))
             if actual != target:
-                errors.append(('Value','Value does not match canonical line pricing × Invoice Qty. Leave it blank to calculate.'))
+                errors.append(('Value','Value does not match canonical line pricing × Invoice Quantity. Leave it blank to calculate.'))
         except ValueError as exc:
             errors.append(('Value',str(exc)))
     return errors

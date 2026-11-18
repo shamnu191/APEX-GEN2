@@ -27,12 +27,12 @@ def invoice_quantity_filter(filters: dict):
     if not raw:
         return None, "eq", None
     if operator not in {"eq", "gte", "lte"}:
-        return None, None, "Choose =, ≥ or ≤ for the Invoice Qty filter."
+        return None, None, "Choose =, ≥ or ≤ for the Invoice Quantity filter."
     if not raw.isascii() or not raw.isdigit() or len(raw) > 19:
-        return None, None, "Invoice Qty must be a whole number from 0 to 9,223,372,036,854,775,807."
+        return None, None, "Invoice Quantity must be a whole number from 0 to 9,223,372,036,854,775,807."
     quantity = int(raw)
     if quantity > 9223372036854775807:
-        return None, None, "Invoice Qty must be a whole number from 0 to 9,223,372,036,854,775,807."
+        return None, None, "Invoice Quantity must be a whole number from 0 to 9,223,372,036,854,775,807."
     return quantity, operator, None
 
 

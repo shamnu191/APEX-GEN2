@@ -633,7 +633,7 @@ def _invoice_home_metrics(user, *, allow_money: bool) -> list[dict]:
         ))
     else:
         cards.append(_home_metric(
-            "invoice_qty", "Invoice Qty", row.total_qty, icon="bulk", tone="indigo", endpoint="invoices.list_invoices",
+            "invoice_qty", "Invoice Quantity", row.total_qty, icon="bulk", tone="indigo", endpoint="invoices.list_invoices",
             caption="Authorized invoice quantity",
         ))
     return cards
@@ -680,7 +680,7 @@ def _operations_home_metrics(user, perms: dict[str, bool]) -> list[dict]:
                          endpoint="operations.order_tracking", caption="Scheduled within one week"),
         ))
     if perms.get("operations_booked_qty"):
-        cards.append(_home_metric("ops_booked", "Booked Qty", row.booked_qty, icon="booked", tone="success",
+        cards.append(_home_metric("ops_booked", "Booked Quantity", row.booked_qty, icon="booked", tone="success",
                                   endpoint="operations.booked_qty", caption="Current authorized bookings"))
     if perms.get("operations_delivery_request"):
         dr_stmt = (
@@ -1040,7 +1040,7 @@ def smart_home_trend(user, perms: dict[str, bool], identity: DashboardIdentity, 
             stmt = stmt.where(predicate)
         stmt = stmt.group_by(month).order_by(month)
         data = {(r.month.year, r.month.month): (r.primary, r.secondary) for r in db.session.execute(stmt)}
-        return _trend_payload("Order & Booking Trend", "Order Lines", "Booked Qty", data, starts)
+        return _trend_payload("Order & Booking Trend", "Order Lines", "Booked Quantity", data, starts)
 
     if perms.get("invoices"):
         from SIERRA_LIFE.app.modules.invoices.models import INVOICE_STATUS_ACTIVE, Invoice, InvoiceLine
@@ -1063,7 +1063,7 @@ def smart_home_trend(user, perms: dict[str, bool], identity: DashboardIdentity, 
             stmt = stmt.where(predicate)
         stmt = stmt.group_by(month).order_by(month)
         data = {(r.month.year, r.month.month): (r.primary, r.secondary) for r in db.session.execute(stmt)}
-        return _trend_payload("Invoice Qty Trend", "Invoices", "Value" if money_allowed else "Invoice Qty", data, starts, money=money_allowed)
+        return _trend_payload("Invoice Quantity Trend", "Invoices", "Value" if money_allowed else "Invoice Quantity", data, starts, money=money_allowed)
 
     if identity.role_label == "Warehouse" and perms.get("warehouse_receipt"):
         month = func.date_trunc("month", WarehouseReceipt.created_at).label("month")
@@ -1073,7 +1073,7 @@ def smart_home_trend(user, perms: dict[str, bool], identity: DashboardIdentity, 
             func.coalesce(func.sum(WarehouseReceipt.accepted_qty), 0).label("secondary"),
         ).where(WarehouseReceipt.created_at >= start_at).group_by(month).order_by(month)
         data = {(r.month.year, r.month.month): (r.primary, r.secondary) for r in db.session.execute(stmt)}
-        return _trend_payload("Warehouse Receipt Trend", "Receipts", "Good Qty", data, starts)
+        return _trend_payload("Warehouse Receipt Trend", "Receipts", "Good Quantity", data, starts)
 
     if identity.role_label == "Procurement" and (perms.get("procurement_purchase_orders") or perms.get("procurement_open_orders")):
         from SIERRA_LIFE.app.modules.procurement.models import PurchaseOrderLine
@@ -1085,7 +1085,7 @@ def smart_home_trend(user, perms: dict[str, bool], identity: DashboardIdentity, 
             .group_by(month).order_by(month)
         )
         data = {(r.month.year, r.month.month): (r.primary, r.secondary) for r in db.session.execute(stmt)}
-        return _trend_payload("Purchase Order Trend", "POs", "Ordered Qty", data, starts)
+        return _trend_payload("Purchase Order Trend", "POs", "Ordered Quantity", data, starts)
 
     if perms.get("operations_order_tracking"):
         month = func.date_trunc("month", OperationsOrderLine.created_at).label("month")
@@ -1099,7 +1099,7 @@ def smart_home_trend(user, perms: dict[str, bool], identity: DashboardIdentity, 
             stmt = stmt.where(predicate)
         stmt = stmt.group_by(month).order_by(month)
         data = {(r.month.year, r.month.month): (r.primary, r.secondary) for r in db.session.execute(stmt)}
-        return _trend_payload("Operations Trend", "Order Lines", "Booked Qty", data, starts)
+        return _trend_payload("Operations Trend", "Order Lines", "Booked Quantity", data, starts)
 
     return _trend_payload("Business Trend", "Activity", "Quantity", {}, starts)
 

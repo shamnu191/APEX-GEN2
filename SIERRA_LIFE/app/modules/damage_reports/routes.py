@@ -135,7 +135,7 @@ def export_reports():
     output = xlsx_response_bytes(
         [
             "Damage Report ID", "PO Number", "Dispatch ID", "Shipment ID", "Receipt ID", "Supplier Name",
-            "Item Code", "NUPCO Code", "Item Name", "Damage Qty", "Remarks", "Reported By", "Reported Date",
+            "Item Code", "NUPCO Code", "Item Name", "Damage Quantity", "Remarks", "Reported By", "Reported Date",
         ],
         rows,
         report_name="Damage Report",
@@ -143,9 +143,9 @@ def export_reports():
         filters={"Search": q or None},
         summary_metrics=[
             ("DAMAGE REPORTS", EXCEL_RECORD_COUNT),
-            ("TOTAL DAMAGE QTY", '=SUM(J9:J1048576)/2'),
+            ("TOTAL DAMAGE QUANTITY", '=SUM(J9:J1048576)/2'),
         ],
-        total_columns=["Damage Qty"],
+        total_columns=["Damage Quantity"],
     )
     add_audit_event(
         module="damage_reports",

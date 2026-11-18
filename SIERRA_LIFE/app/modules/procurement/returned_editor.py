@@ -195,11 +195,11 @@ def _normalize(payload, *, require_reason=True, allow_empty=False):
     lines, seen_lines, seen_items = [], set(), set()
     for value in values:
         if not isinstance(value, dict) or set(value) - {"line_id", "item_id", "ordered_qty"}:
-            raise ReturnedOrderError("Only item selection and active Ordered Qty may be submitted for a PO line.")
+            raise ReturnedOrderError("Only item selection and active Ordered Quantity may be submitted for a PO line.")
         try:
             line_id = exact_qty(value["line_id"], "PO Line", positive=True) if value.get("line_id") not in (None, "") else None
             item_id = exact_qty(value.get("item_id"), "Item", positive=True)
-            qty = exact_qty(value.get("ordered_qty"), "Ordered Qty", positive=True)
+            qty = exact_qty(value.get("ordered_qty"), "Ordered Quantity", positive=True)
         except ValueError as exc:
             raise ReturnedOrderError(str(exc)) from exc
         if item_id in seen_items or (line_id is not None and line_id in seen_lines):
@@ -260,8 +260,8 @@ def save_returned_order(*, po_id, actor_id, payload):
                 raise ReturnedOrderError("Remove an eligible uncommitted line and add its replacement item. Existing line identity cannot be reassigned.")
             if value["ordered_qty"] != original["active_qty"]:
                 if original["protected"]:
-                    raise ReturnedOrderError(f"PO line {original['line'].line_number} has an accepted Factory response or downstream commitment. Its Ordered Qty cannot be changed in this editor.")
-                exact_qty(value["ordered_qty"] + original["cancelled_qty"], "Total Ordered Qty", positive=True)
+                    raise ReturnedOrderError(f"PO line {original['line'].line_number} has an accepted Factory response or downstream commitment. Its Ordered Quantity cannot be changed in this editor.")
+                exact_qty(value["ordered_qty"] + original["cancelled_qty"], "Total Ordered Quantity", positive=True)
                 changes.append(("UPDATE", value, original))
         for line_id in sorted(active_ids - kept_ids):
             original = by_line[line_id]

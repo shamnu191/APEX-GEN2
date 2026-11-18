@@ -434,7 +434,7 @@ def export_invoices():
     include_money = not _money_hidden()
     lines = db.session.execute(invoice_export_lines_statement(current_user, filters)).unique().scalars()
     headers = [
-        "PO", "LINE", "PO TYPE", "INVOICE NUMBER", "ITEM CODE", "NUPCO", "ITEM NAME", "INVOICE QTY",
+        "PO", "LINE", "PO TYPE", "INVOICE NUMBER", "ITEM CODE", "NUPCO", "ITEM NAME", "INVOICE QUANTITY",
         "RECEIPT", "ASN", "GR", "SUS", "VALUE", "PAID", "PAYMENT DATE", "TENDER",
         "HOSPITAL / NUPCO STORE", "SALES REP", "CREATED", "REMARKS", "STATUS",
     ]
@@ -459,7 +459,7 @@ def export_invoices():
 
     output = xlsx_response_bytes(
         headers, rows(), report_name="Invoice Detail Report", sheet_name="Invoices", filters={k: v for k, v in filters.items() if v},
-        total_columns=["INVOICE QTY"] + (["VALUE"] if include_money else []),
+        total_columns=["INVOICE QUANTITY"] + (["VALUE"] if include_money else []),
     )
     return send_file(output, as_attachment=True, download_name=excel_report_filename("Invoice_Detail_Report"), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", max_age=0)
 

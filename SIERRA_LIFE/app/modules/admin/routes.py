@@ -774,7 +774,7 @@ def _activity_change_summary(activity: StockActivity) -> str:
     labels = {
         "item": "Item",
         "batch": "Batch",
-        "received_qty": "Received Qty",
+        "received_qty": "Received Quantity",
         "mfg_date": "MFG",
         "exp_date": "EXP",
         "allocations": "Locations",
@@ -792,7 +792,7 @@ def _activity_change_summary(activity: StockActivity) -> str:
             parts.append(f"{labels.get(key, key.replace('_', ' ').title())}: {old} → {new}")
     if activity.activity_type == "REMOVED" and not parts:
         qty = activity.old_quantity or (activity.activity_metadata or {}).get("quantity_removed")
-        parts.append(f"Removed Qty: {qty or 0}")
+        parts.append(f"Removed Quantity: {qty or 0}")
     if activity.activity_type == "TRANSFER_OUT" and not parts:
         qty = metadata.get("quantity") or 0
         destination = metadata.get("destination_name") or "destination"
@@ -927,8 +927,8 @@ def export_stock_activity():
     )
     output = xlsx_response_bytes(
         [
-            "Activity ID", "Date & Time (Asia/Riyadh)", "Inventory ID", "PO ID", "Shipment ID", "Dispatch ID", "Warehouse Receipt ID", "Damage Report ID", "Damage Qty", "Item Code", "Item Name",
-            "Batch", "Activity Type", "Old Qty", "New Qty", "Reason", "Performed By", "Change Details",
+            "Activity ID", "Date & Time (Asia/Riyadh)", "Inventory ID", "PO ID", "Shipment ID", "Dispatch ID", "Warehouse Receipt ID", "Damage Report ID", "Damage Quantity", "Item Code", "Item Name",
+            "Batch", "Activity Type", "Old Quantity", "New Quantity", "Reason", "Performed By", "Change Details",
         ],
         rows,
         report_name="Stock Activity Report",
@@ -937,7 +937,7 @@ def export_stock_activity():
             "Search": request.args.get("q", "").strip() or None,
             "Activity": request.args.get("activity", "all").strip().replace("_", " ").title() if request.args.get("activity", "all").strip().lower() != "all" else None,
         },
-        total_columns=["Damage Qty"],
+        total_columns=["Damage Quantity"],
     )
     return send_file(
         output,

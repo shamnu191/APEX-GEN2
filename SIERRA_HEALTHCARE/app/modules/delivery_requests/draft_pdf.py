@@ -74,7 +74,7 @@ def draft_pdf_comparisons(request_lines, payload, allocations_by_id, items_by_id
         shown = set()
         for row in raw['allocations']:
             source_id = positive_int64(row.get('allocation_id'), 'Stock source')
-            amount = positive_int64(row.get('quantity'), 'Selected Batch Qty')
+            amount = positive_int64(row.get('quantity'), 'Selected Batch Quantity')
             source = allocations_by_id.get(source_id)
             if source is None or int(source.receipt.item_id) != iid:
                 raise ValueError('A stock source does not belong to its proposed Item.')
@@ -88,7 +88,7 @@ def draft_pdf_comparisons(request_lines, payload, allocations_by_id, items_by_id
             records.extend(selected_batch_details([allocation]))
             allocated += amount
         if allocated != int(raw['physical_qty']):
-            raise ValueError('Selected draft Batch Qty does not match the proposed Item total.')
+            raise ValueError('Selected draft Batch Quantity does not match the proposed Item total.')
         return {'item':items_by_id[iid],'item_id':iid,'quantity':allocated,'kind':kind,
                 'batch_details':records,'allocations':[], 'suggestion_only':False}
 

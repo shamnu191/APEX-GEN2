@@ -716,7 +716,7 @@
   };
   const buildLineModal=session=>{
     const row=session.row,existing=row.dataset.existing==='1';modalFields.replaceChildren();session.pairs=[];
-    for(const [selector,label,key] of [['[data-line-quantity]','Ordered Qty','quantity'],['[data-line-schedule]','Schedule Date','schedule_date']]){
+    for(const [selector,label,key] of [['[data-line-quantity]','Ordered Quantity','quantity'],['[data-line-schedule]','Schedule Date','schedule_date']]){
       const source=row.querySelector(selector),wrapper=document.createElement('label');wrapper.className='form-field';const title=document.createElement('span');title.textContent=label;wrapper.append(title);const clone=source.cloneNode(true);wrapper.append(clone);modalFields.append(wrapper);bindModalInput(source,clone,session);clone.dataset.poModalField=key;
     }
     const secondary=row.querySelector('.ops-po-detail-grid');

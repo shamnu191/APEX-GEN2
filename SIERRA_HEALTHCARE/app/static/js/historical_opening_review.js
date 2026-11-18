@@ -46,7 +46,7 @@
     invoicePages = data.pages || 1; invoicePage = data.page || 1;
     $('openingInvoiceRows').innerHTML = (data.rows || []).map(row => {
       const disabled = row.status !== 'ACTIVE' || Number(row.matched_qty || 0) > 0;
-      return `<tr><td>${esc(row.invoice_number)}</td><td>${esc(row.status)}</td><td>${esc(qty(row.invoice_qty))}</td><td>${esc(qty(row.matched_qty || 0))}</td><td><input data-match="${esc(row.id)}" aria-label="Quantity included in opening for invoice ${esc(row.invoice_number)}" inputmode="numeric" type="text" placeholder="Matched Qty" ${disabled ? 'disabled' : ''}></td><td><button data-reconcile="${esc(row.id)}" data-ineligible="${disabled ? '1' : '0'}" class="btn btn-row-action" type="button" ${disabled ? 'disabled' : ''}>Reconcile</button></td></tr>`;
+      return `<tr><td>${esc(row.invoice_number)}</td><td>${esc(row.status)}</td><td>${esc(qty(row.invoice_qty))}</td><td>${esc(qty(row.matched_qty || 0))}</td><td><input data-match="${esc(row.id)}" aria-label="Quantity included in opening for invoice ${esc(row.invoice_number)}" inputmode="numeric" type="text" placeholder="Matched Quantity" ${disabled ? 'disabled' : ''}></td><td><button data-reconcile="${esc(row.id)}" data-ineligible="${disabled ? '1' : '0'}" class="btn btn-row-action" type="button" ${disabled ? 'disabled' : ''}>Reconcile</button></td></tr>`;
     }).join('') || '<tr><td colspan="6">No real Invoice Lines for this PO Line.</td></tr>';
     $('openingInvoicePage').textContent = `Invoice page ${invoicePage} of ${invoicePages} · ${qty(data.total)} real lines`;
     sync();

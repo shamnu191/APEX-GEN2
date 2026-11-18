@@ -63,7 +63,7 @@ def _body_rows(ws, start_row: int, headers: list[str], rows: list[dict]):
             c.fill = fill
             c.font = Font(name="Aptos", size=10, color=TEXT)
             c.border = Border(bottom=thin)
-            c.alignment = Alignment(horizontal="right" if "Qty" in header or "Locations" in header or "Levels" in header else "left", vertical="center", wrap_text=True)
+            c.alignment = Alignment(horizontal="right" if "Quantity" in header or "Locations" in header or "Levels" in header else "left", vertical="center", wrap_text=True)
             if isinstance(value, (int, float)):
                 c.number_format = '#,##0'
             if header in {"Rack Status", "Location Status"}:
@@ -97,7 +97,7 @@ def warehouse_location_report_bytes(*, warehouse: str, generated_date: date, sum
         ("Completely Free Rack Groups", summary["free_racks"]),
         ("Partially Occupied Rack Groups", summary["partial_racks"]),
         ("Fully Occupied Rack Groups", summary["full_racks"]),
-        ("Total Current Stock Qty", summary["total_current_qty"]),
+        ("Total Current Stock Quantity", summary["total_current_qty"]),
     ]
     for idx, (label, value) in enumerate(metrics):
         r = 4 + idx // 3 * 2
@@ -117,7 +117,7 @@ def warehouse_location_report_bytes(*, warehouse: str, generated_date: date, sum
     ws.sheet_view.showGridLines = False
 
     detail = wb.create_sheet("Location Stock Details")
-    detail_headers = ["Main Location", "Rack", "Level", "Combined Location", "Location Status", "Item Code", "Item Name", "Batch", "Current Qty", "MFG", "EXP"]
+    detail_headers = ["Main Location", "Rack", "Level", "Combined Location", "Location Status", "Item Code", "Item Name", "Batch", "Current Quantity", "MFG", "EXP"]
     _title(detail, "LOCATION STOCK DETAILS", f"Current active Location Master + canonical Inventory balance   |   {warehouse}", len(detail_headers))
     detail_header_row = 4
     _headers(detail, detail_header_row, detail_headers)

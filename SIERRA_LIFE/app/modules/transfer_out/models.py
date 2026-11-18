@@ -125,7 +125,7 @@ class TransferOut(db.Model):
 class TransferOutReplacementOriginalLine(db.Model):
     """One normalized Original -> Replacement child inside a Replacement TRO.
 
-    Multiple rows may intentionally share the same Original Item/business Qty;
+    Multiple rows may intentionally share the same Original Item/business Quantity;
     each row is one Replacement child. ``item_id/reference_qty`` preserve the
     original business identity, while ``replacement_item_id/replacement_qty``
     and linked TransferOutLine rows preserve the actual physical fulfillment.

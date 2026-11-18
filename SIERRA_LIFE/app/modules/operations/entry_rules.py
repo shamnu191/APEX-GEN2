@@ -68,14 +68,14 @@ def validate_entry(*, kind=None, qty=None, remaining=None, unit_price=None,
     from SIERRA_LIFE.app.modules.historical_openings.rules import quantity, historical_quantity
     kind = line_type(kind)
     qty = quantity(qty, 'PO Quantity')
-    remaining = quantity(remaining, 'Remaining Qty', optional=True, signed=True)
+    remaining = quantity(remaining, 'Remaining Quantity', optional=True, signed=True)
     historical = historical_quantity(qty, remaining)
     supplied_value = money(value, 'Value', signed=True)
     supplied_vat = money(vat_amount, 'VAT Amount', signed=True)
     price = money(unit_price, 'Unit Price', signed=True)
     if kind == 'PENALTY':
         if qty != 0 or remaining not in (None, 0):
-            raise EntryValidationError('A PENALTY must have QTY 0 and REMAINING QTY 0 or blank; quantity and stock impact must be zero.')
+            raise EntryValidationError('A PENALTY must have QUANTITY 0 and REMAINING QUANTITY 0 or blank; quantity and stock impact must be zero.')
         if supplied_value is None or supplied_value >= 0:
             raise EntryValidationError('An explicit PENALTY requires a negative VALUE.')
         if not blank(vat_rate) and str(vat_rate).strip().replace('%', '') not in ('0', '0.0', '0.00', '0.000'):
@@ -110,7 +110,7 @@ def validate_entry(*, kind=None, qty=None, remaining=None, unit_price=None,
     if gross is not None and (abs(gross) > MAX_MONEY or abs(total) > MAX_MONEY):
         raise EntryValidationError('Calculated value exceeds the supported monetary precision.')
     if supplied_value is not None and supplied_value != total:
-        raise EntryValidationError('VALUE on a NORMAL line must equal QTY × calculated Unit Price With VAT; it is not an independent adjustment.')
+        raise EntryValidationError('VALUE on a NORMAL line must equal QUANTITY × calculated Unit Price With VAT; it is not an independent adjustment.')
     if supplied_vat is not None and supplied_vat != tax:
         raise EntryValidationError('VAT AMOUNT does not match the canonical quantity/unit-price/VAT calculation.')
     indicator = 'OVER-INVOICED HISTORICAL LINE' if remaining is not None and remaining < 0 else 'ZERO-QUANTITY LINE' if qty == 0 else 'NORMAL'

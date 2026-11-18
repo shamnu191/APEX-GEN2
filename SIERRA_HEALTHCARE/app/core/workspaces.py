@@ -48,7 +48,7 @@ def endpoint_workspace(endpoint,values=None):
     if endpoint.startswith(('federation.','federation_api.')):return None
     if endpoint in {'workspaces.life_home','workspaces.healthcare_home'}:return LIFE if endpoint.endswith('life_home') else HEALTHCARE
     if WORKSPACE==LIFE:return LIFE
-    if endpoint.startswith(('factory.','factory_dispatch.')) or endpoint in {'factory_documents.current_document','factory_documents.document_history'}:return LIFE
+    if endpoint.startswith(('factory.','factory_dispatch.')) or endpoint in {'factory_documents.current_document','factory_documents.document_history','factory_documents.factory_reference_document'}:return LIFE
     if endpoint=='auth.module_hub' and (values or (request.view_args or {} if has_request_context() else {})).get('module_key')=='factory':return LIFE
     return HEALTHCARE
 

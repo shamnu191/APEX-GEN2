@@ -103,7 +103,7 @@ def order_summaries(actor, po_ids):
         value["pending_proposals"] = int(current.get("pending_proposals", 0))
         value["confirmed_queue"] = bool(not value["pending_proposals"] and value["fully_responded"] and not value["needs_internal_resend"]
             and value["review_status"] not in {"REJECTED", "EDIT_REQUESTED", "RECONFIRMATION"})
-        value["confirmation_label"] = ("Confirmed — Above Ordered Qty" if value["confirmation_status"] == "CONFIRMED"
+        value["confirmation_label"] = ("Confirmed — Above Ordered Quantity" if value["confirmation_status"] == "CONFIRMED"
             and int(value["additional_confirmed_qty"]) > 0 else None)
         result[int(row["po_id"])] = value
     return result

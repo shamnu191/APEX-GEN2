@@ -136,13 +136,13 @@ def _normalize_rows(rows):
                 exact_qty(row.get("dispatch_line_id"), "Dispatch Line ID", positive=True))
             good_raw = row.get("good_qty")
             damage_raw = row.get("damage_qty")
-            good = exact_qty("0" if good_raw in (None, "") and not isinstance(good_raw, bool) else good_raw, "Good Qty")
-            damage = exact_qty("0" if damage_raw in (None, "") and not isinstance(damage_raw, bool) else damage_raw, "Damaged Qty")
+            good = exact_qty("0" if good_raw in (None, "") and not isinstance(good_raw, bool) else good_raw, "Good Quantity")
+            damage = exact_qty("0" if damage_raw in (None, "") and not isinstance(damage_raw, bool) else damage_raw, "Damaged Quantity")
         except ValueError as exc: raise WarehouseReceiptValidationError(str(exc)) from exc
-        if not good + damage: raise WarehouseReceiptValidationError("Each Batch must contain a positive Good or Damaged Qty.")
-        if good + damage > 9223372036854775807: raise WarehouseReceiptValidationError("Received Qty exceeds the supported range.")
+        if not good + damage: raise WarehouseReceiptValidationError("Each Batch must contain a positive Good or Damaged Quantity.")
+        if good + damage > 9223372036854775807: raise WarehouseReceiptValidationError("Received Quantity exceeds the supported range.")
         reason = str(row.get("damage_remarks") or "").strip()
-        if damage and not reason: raise WarehouseReceiptValidationError("A damage reason is required for Damaged Qty.")
+        if damage and not reason: raise WarehouseReceiptValidationError("A damage reason is required for Damaged Quantity.")
         if len(reason) > 2000: raise WarehouseReceiptValidationError("Damage reason must be at most 2,000 characters.")
         try:
             lot = normalize_receipt_values(batch=row.get("batch"), received_qty=good + damage,
@@ -158,12 +158,12 @@ def _normalize_rows(rows):
             if not isinstance(value, dict): raise WarehouseReceiptValidationError("Invalid Location allocation.")
             try:
                 location_id = exact_qty(value.get("location_id"), "Location ID", positive=True)
-                qty = exact_qty(value.get("quantity"), "Allocation Qty", positive=True)
+                qty = exact_qty(value.get("quantity"), "Allocation Quantity", positive=True)
             except ValueError as exc: raise WarehouseReceiptValidationError(str(exc)) from exc
             if location_id in destinations: raise WarehouseReceiptValidationError("Each Batch destination Location must be unique.")
             destinations.add(location_id); total += qty
             clean.append({"location_id": location_id, "quantity": qty})
-        if total > good: raise WarehouseReceiptValidationError("Allocated Qty cannot exceed Good Qty.")
+        if total > good: raise WarehouseReceiptValidationError("Allocated Quantity cannot exceed Good Quantity.")
         normalized.append({"purchase_order_line_id": line_id, "dispatch_line_id": dispatch_line_id,
             "good_qty": good, "damage_qty": damage,
             "batch": lot["batch"], "mfg_date": lot["mfg_date"], "exp_date": lot["exp_date"],
@@ -242,7 +242,7 @@ def receive_local_factory_lines(*, po_id, actor_id, warehouse_id, sfda_status, l
         for source_id, quantity in dispatch_requested.items():
             source = dispatch_values.get(source_id)
             if source is None or quantity > int(source.remaining):
-                raise WarehouseReceiptValidationError("Received Qty exceeds the actual outstanding Factory Dispatch quantity.")
+                raise WarehouseReceiptValidationError("Received Quantity exceeds the actual outstanding Factory Dispatch quantity.")
         for line_id, qty in requested.items():
             answer = responses.get(line_id)
             if answer is None or not answer.response_recorded or answer.approved_qty <= 0:
@@ -252,7 +252,7 @@ def receive_local_factory_lines(*, po_id, actor_id, warehouse_id, sfda_status, l
                 else min(int(answer.approved_qty), active_qty[line_id]))
             remaining = authority - received.get(line_id, 0) if active_qty[line_id] > 0 else 0
             if qty > remaining:
-                raise WarehouseReceiptValidationError(f"Received Qty exceeds the current outstanding confirmed quantity ({max(remaining,0):,}).")
+                raise WarehouseReceiptValidationError(f"Received Quantity exceeds the current outstanding confirmed quantity ({max(remaining,0):,}).")
         warehouse = db.session.execute(select(Warehouse).where(Warehouse.id == warehouse_pk, Warehouse.is_active.is_(True))
             .with_for_update()).scalar_one_or_none()
         if warehouse is None: raise WarehouseReceiptValidationError("Select an active receiving Warehouse.")

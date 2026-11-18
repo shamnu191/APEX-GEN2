@@ -16,7 +16,7 @@ from reportlab.lib.enums import TA_RIGHT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
-from reportlab.platypus import Image, LongTable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import CondPageBreak, Image, LongTable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from SIERRA_HEALTHCARE.app.core.timezone import format_business_date
 from SIERRA_HEALTHCARE.app.core.delivery_workspace import WORKSPACE_LABEL
@@ -58,16 +58,24 @@ def _styles():
     normal = getSampleStyleSheet()
     return {
         'title': ParagraphStyle('DRQTitle', parent=normal['Heading1'], fontName='Helvetica-Bold', fontSize=15, leading=19, textColor=GREEN, spaceAfter=6),
-        'section': ParagraphStyle('DRQSection', parent=normal['Heading2'], fontName='Helvetica-Bold', fontSize=10, leading=13, textColor=GREEN, spaceBefore=10, spaceAfter=5, keepWithNext=True),
+        'section': ParagraphStyle('DRQSection', parent=normal['Heading2'], fontName='Helvetica-Bold', fontSize=10, leading=13, textColor=GREEN, spaceBefore=10, spaceAfter=5, keepWithNext=False),
         'head': ParagraphStyle('DRQHead', parent=normal['Normal'], fontName='Helvetica-Bold', fontSize=7.2, leading=9, textColor=colors.white),
+        'head_num': ParagraphStyle('DRQHeadNum', parent=normal['Normal'], fontName='Helvetica-Bold', fontSize=7.2, leading=9, alignment=TA_RIGHT, textColor=colors.white),
         'body': ParagraphStyle('DRQBody', parent=normal['Normal'], fontSize=7.7, leading=10, textColor=TEXT),
         'small': ParagraphStyle('DRQSmall', parent=normal['Normal'], fontSize=7, leading=9, textColor=MUTED),
         'num': ParagraphStyle('DRQNum', parent=normal['Normal'], fontSize=7.7, leading=10, alignment=TA_RIGHT, textColor=TEXT),
     }
 
 
+def _add_section(story, title, styles, *, min_height=75):
+    # Reserve room for the heading, table header and first row. keepWithNext
+    # would keep the entire following LongTable together when it fits a fresh
+    # page, leaving most of the previous page empty instead of splitting rows.
+    story.extend([CondPageBreak(min_height), Paragraph(_html(title), styles['section'])])
+
+
 def _table(headers, rows, widths, styles, *, num_cols=()):
-    cell = lambda value, col, heading=False: Paragraph(_html(value), styles['head' if heading else ('num' if col in num_cols else 'body')])
+    cell = lambda value, col, heading=False: Paragraph(_html(value), styles[('head_num' if col in num_cols else 'head') if heading else ('num' if col in num_cols else 'body')])
     data = [[cell(value, col, True) for col, value in enumerate(headers)]]
     data.extend([[cell(value, col) for col, value in enumerate(row)] for row in rows])
     if len(data) == 1:
@@ -98,12 +106,12 @@ def _footer(c, doc):
 def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date,
                                   request_type, status, response_ref, response_date,
                                   remarks, comparisons, draft=False, revision=None, requester_remarks=None, hospital=None, include_internal_details=False,
-                                  celiac_area=None, number_of_meals=None, replacement_allowed=None, delivery_location=None,
+                                  celiac_area=None, number_of_meals=None, replacement_allowed=None, delivery_location=None, box_size=None,
                                   request_type_code=None, po_context_rows=None):
     """Render group-aware original requirements and exact selected batches.
 
     Every physical item is listed once, and its selected batch quantities must
-    reconcile with its physical quantity. Original Qty-to-Satisfy never implies
+    reconcile with its physical quantity. Original Quantity-to-Satisfy never implies
     one-to-one equivalence between unlike products.
     """
     if any(group.get('partial_scope') for group in comparisons):
@@ -152,26 +160,27 @@ def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date
         if is_celiac:
             meta_rows.append(['Celiac Area', celiac_area or '—', '', ''])
     if is_celiac:
-        meta_rows.append(['Number of Meals', _qty(number_of_meals), '', ''])
+        meta_rows.append(['Number of Meals', _qty(number_of_meals), 'Box Size', {'BIG_BOX': 'Big Box', 'SMALL_BOX': 'Small Box'}.get(box_size, 'Not selected (legacy request)')])
     if replacement_allowed is not None:
         meta_rows.append(['Replacement Allowed', 'Yes' if replacement_allowed else 'No', '', ''])
     meta = Table([[Paragraph(_html(v), styles['body']) for v in row] for row in meta_rows], colWidths=[92,168,92,167])
     meta.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,-1),PANEL),('BOX',(0,0),(-1,-1),.45,LINE),('INNERGRID',(0,0),(-1,-1),.3,LINE),('VALIGN',(0,0),(-1,-1),'TOP'),('LEFTPADDING',(0,0),(-1,-1),6),('TOPPADDING',(0,0),(-1,-1),5),('BOTTOMPADDING',(0,0),(-1,-1),5)]))
-    story.extend([meta, Paragraph('Requested items and proposed coverage', styles['section'])])
+    story.append(meta)
+    _add_section(story, 'Requested items and proposed coverage', styles, min_height=125)
     original_rows = []
     for idx, group in enumerate(comparisons,1):
         for original in group['originals']:
             line = original['line']
             original_rows.append([
-                f"PO: {_clean(getattr(getattr(getattr(line, 'operations_entry', None), 'order', None), 'external_po_number', None))}\nLine: {_clean(getattr(getattr(line, 'operations_entry', None), 'line_number', None))}\n{line.item.item_code}", line.item.item_name,
+                f"PO: {_clean(getattr(getattr(getattr(line, 'operations_entry', None), 'order', None), 'external_po_number', None))}\nLine: {_clean(getattr(getattr(line, 'operations_entry', None), 'line_number', None))}\n{line.item.item_code}\nNUPCO: {_clean(getattr(line.item, 'nupco_code', None))}", (line.item.item_name + (f"\nApplied denomination: {getattr(line, 'celiac_denomination', None)} {getattr(line, 'celiac_uom', None) or 'PCS'} per meal × {_qty(number_of_meals)} meals" if is_celiac and getattr(line, "celiac_denomination", None) is not None else "")),
                 _qty(line.requested_qty),
                 _qty(original.get('original_stock_covered')),
                 _qty(original.get('substitution_proposed')),
                 _qty(original.get('unsatisfied')) if original.get('unsatisfied') is not None else '—',
             ])
-    story.append(_table(['PO / Line / Item','Requested Item','Requested','Original Stock','Proposed Coverage','Uncovered'],original_rows,
+    story.append(_table(['PO / Line / Item / NUPCO','Requested Item','Requested','Original Stock','Proposed Coverage','Uncovered'],original_rows,
                         [79,167,58,69,74,72],styles,num_cols={2,3,4,5}))
-    story.append(Paragraph('Warehouse proposal and selected batch details', styles['section']))
+    _add_section(story, 'Warehouse proposal and selected batch details', styles, min_height=100)
     proposal_rows, batch_rows, public_batches = [], [], []
     for index, group in enumerate(comparisons,1):
         for item in group['items']:
@@ -183,7 +192,7 @@ def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date
             if details and sum(int(row['selected_qty']) for row in details) != proposed:
                 raise ValueError('Selected stock batch quantities do not match the proposed Item quantity.')
             kind = 'Suggestion only · Not Allocated' if item.get('suggestion_only') else _clean(item.get('kind'))
-            proposal_rows.append([str(index),code,name,_qty(proposed),kind])
+            proposal_rows.append([str(index),code + '\nNUPCO: ' + _clean(getattr(item_row, 'nupco_code', None)),name,_qty(proposed),kind])
             if details:
                 public_batches.append((f'{index} · {code} — {name}', details))
                 for batch in details:
@@ -193,34 +202,34 @@ def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date
                 batch_rows.append([f'{index} · {code}','Not Allocated','—','—','No Batch Selected','—'])
             elif proposed:
                 raise ValueError('A stock-backed proposal has no selected batch records.')
-    story.append(_table(['Group','Item Code','Physical/Suggested Item','Qty','Type'],proposal_rows,[40,85,181,57,156],styles,num_cols={3}))
+    story.append(_table(['Group','Item Code / NUPCO','Physical/Suggested Item','Quantity','Type'],proposal_rows,[40,85,181,57,156],styles,num_cols={3}))
     story.append(Spacer(1,7))
     if include_internal_details:
-        story.append(_table(['Item/Group','Selected Batch','MFG Date','EXP Date','Warehouse/Location','Selected Qty'],batch_rows,
+        story.append(_table(['Item/Group','Selected Batch','MFG Date','EXP Date','Warehouse/Location','Selected Quantity'],batch_rows,
                             [83,97,67,67,130,75],styles,num_cols={5}))
     else:
         for label, details in public_batches:
-            story.append(Paragraph(_html(label), styles['section']))
+            _add_section(story, label, styles, min_height=90)
             rows = [[_clean(b.get('batch')), _date(b.get('mfg_date')),
                      _date(b.get('exp_date')), _qty(b.get('selected_qty'))] for b in details]
-            rows.append(['Total Selected Qty', '', '', _qty(sum(int(b['selected_qty']) for b in details))])
-            story.append(_table(['Batch Number', 'MFG', 'EXP', 'Qty'], rows,
+            rows.append(['Total Selected Quantity', '', '', _qty(sum(int(b['selected_qty']) for b in details))])
+            story.append(_table(['Batch Number', 'MFG', 'EXP', 'Quantity'], rows,
                                 [208,104,104,103], styles, num_cols={3}))
     decisions = [(index, group.get('status') or '—', group.get('remarks') or '') for index, group in enumerate(comparisons, 1)]
     if decisions:
-        story.append(Paragraph('Response decisions and remarks', styles['section']))
+        _add_section(story, 'Response decisions and remarks', styles, min_height=90)
         story.append(_table(['Original / Group', 'Response Status', 'Relevant Remarks'],
                             [[str(n), status, note or '—'] for n, status, note in decisions],
                             [82, 154, 283], styles))
     if requester_remarks:
-        story.append(Paragraph('Requester remarks', styles['section']))
+        _add_section(story, 'Requester remarks', styles)
         story.append(Paragraph(_html(requester_remarks), styles['body']))
     if remarks:
-        story.append(Paragraph('Warehouse remarks', styles['section']))
+        _add_section(story, 'Warehouse remarks', styles)
         story.append(Paragraph(_html(remarks), styles['body']))
     notes = sorted(set(str(g.get('warning','')).strip() for g in comparisons if str(g.get('warning','')).strip()))
     if notes:
-        story.append(Paragraph('Substitution / availability information', styles['section']))
+        _add_section(story, 'Substitution / availability information', styles)
         for note in notes:
             story.append(Paragraph(_html(note), styles['small']))
     story.append(Spacer(1,8))
@@ -265,5 +274,80 @@ def build_delivery_request_summary_pdf(view, suggestions=()):
                       if line.operations_entry is not None and getattr(line.operations_entry, 'delivery_location', None))) or None),
         celiac_area=getattr(request_row, 'celiac_area_name', None) if is_celiac else None,
         number_of_meals=getattr(request_row, 'number_of_meals', None),
+        box_size=getattr(request_row, 'box_size', None) if is_celiac else None,
         replacement_allowed=request_row.effective_replacement_allowed if not (request_row.is_private and request_row.replacement_allowed is None) else None,
     )
+
+
+def render_warehouse_rejection_pdf(row, *, visible_lines=None):
+    """History-only PDF for direct Warehouse rejection (no stock response exists).
+
+    Never manufacture an offer, batch reservation or Unable to Supply record.
+    """
+    from .models import DELIVERY_REQUEST_REJECTED_BY_WAREHOUSE
+    if row.status != DELIVERY_REQUEST_REJECTED_BY_WAREHOUSE or not row.warehouse_rejection_reason:
+        raise ValueError("No Warehouse rejection decision is recorded for this request.")
+    styles = _styles()
+    buf = BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=38, rightMargin=38,
+        topMargin=38, bottomMargin=48,
+        title=f"{WORKSPACE_LABEL} · {row.request_ref} · Warehouse Rejection",
+        author="APEX GEN2")
+    story = []
+    if LOGO_PATH.is_file():
+        try:
+            story.append(Image(str(LOGO_PATH), width=99, height=43, kind='proportional'))
+            story.append(Spacer(1, 6))
+        except Exception:
+            pass
+    story.append(Paragraph('DELIVERY REQUEST · REJECTED BY WAREHOUSE', styles['title']))
+    reviewer = row.warehouse_rejected_by.username if row.warehouse_rejected_by else '—'
+    # Operations-only scoped PDFs must not disclose references from lines the
+    # requester cannot view; Warehouse's full-scope page retains the full PO list.
+    if visible_lines is None:
+        visible_po_ref = row.order_reference
+    else:
+        visible_po_ref = ', '.join(dict.fromkeys(
+            str(line.operations_entry.order.external_po_number)
+            for line in visible_lines
+            if line.operations_entry is not None and line.operations_entry.order is not None
+        )) or ('Private / Cash' if row.is_private else '—')
+    from SIERRA_HEALTHCARE.app.core.timezone import format_business_datetime
+    info = [
+        ['Delivery Request', row.request_ref, 'Type', row.request_type_label],
+        ['Status', row.status_label, 'PO Reference', visible_po_ref],
+        ['Requester', row.requested_by.username if row.requested_by else '—', 'Request Date', _date(row.created_at)],
+        ['Rejected By', reviewer, 'Rejected At', format_business_datetime(row.warehouse_rejected_at)],
+    ]
+    if row.is_celiac:
+        info.append(['Box Size', row.box_size_label, 'Number of Meals', _qty(row.number_of_meals)])
+        info.append(['Area', row.celiac_area_name, 'Hospital', row.hospital_name or '—'])
+    table = Table([[Paragraph(_html(value), styles['body']) for value in cells] for cells in info],
+                  colWidths=[92, 168, 92, 167])
+    table.setStyle(TableStyle([('BACKGROUND', (0,0),(-1,-1),PANEL),
+        ('INNERGRID',(0,0),(-1,-1),.35,LINE),('BOX',(0,0),(-1,-1),.5,LINE),
+        ('VALIGN',(0,0),(-1,-1),'TOP'),('LEFTPADDING',(0,0),(-1,-1),6),
+        ('TOPPADDING',(0,0),(-1,-1),5),('BOTTOMPADDING',(0,0),(-1,-1),5)]))
+    story.append(table)
+    _add_section(story,'Warehouse rejection decision',styles,min_height=80)
+    story.append(Paragraph(_html(row.warehouse_rejection_reason),styles['body']))
+    _add_section(story,'Original requested items (unchanged)',styles,min_height=100)
+    items = []
+    for line in (visible_lines if visible_lines is not None else row.lines):
+        op = line.operations_entry
+        po = op.order.external_po_number if op is not None and op.order is not None else None
+        po_line = op.line_number if op is not None else None
+        item = line.item
+        items.append([
+            f"{_clean(po)} / {_clean(po_line)}" if po else 'Private / Cash' if row.is_private else '—',
+            f"{_clean(item.item_code)}\nNUPCO: {_clean(item.nupco_code)}",
+            item.item_name,
+            _qty(line.requested_qty),
+        ])
+    story.append(_table(['PO / Line','Item Code / NUPCO','Requested Item','Requested Quantity'],
+        items,[105,121,228,65],styles,num_cols=(3,)))
+    story.append(Spacer(1,10))
+    story.append(Paragraph('This request was rejected before Warehouse stock preparation. No stock response, '
+        'booking, batch reservation or Inventory movement is represented by this document.',styles['small']))
+    doc.build(story,onFirstPage=_footer,onLaterPages=_footer)
+    return buf.getvalue()

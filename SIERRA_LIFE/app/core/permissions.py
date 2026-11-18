@@ -51,7 +51,7 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("procurement_pending_orders", "Pending Orders", "PROCUREMENT"),
     PermissionDefinition("procurement_open_orders", "Open Orders", "PROCUREMENT"),
     PermissionDefinition("procurement_ready_to_ship", "Ready to Ship — View", "PROCUREMENT", "View authorized staged PO quantities; Factory users remain restricted to their Sierra scope."),
-    PermissionDefinition("procurement_ready_stage", "Ready to Ship — Add Quantities", "PROCUREMENT", "Stage accepted, undispatched PO quantities without changing Ordered Qty or Inventory."),
+    PermissionDefinition("procurement_ready_stage", "Ready to Ship — Add Quantities", "PROCUREMENT", "Stage accepted, undispatched PO quantities without changing Ordered Quantity or Inventory."),
     PermissionDefinition("procurement_ready_release", "Ready to Ship — Release Undispatched", "PROCUREMENT", "Release only undispatched staging; cannot reverse a Dispatch."),
     PermissionDefinition("procurement_ready_dispatch", "Ready to Ship — Single-PO Dispatch", "PROCUREMENT", "Requires the existing Factory or international Dispatch permission as well."),
     PermissionDefinition("procurement_ready_multi_dispatch", "Ready to Ship — Multi-PO Dispatch", "PROCUREMENT", "Dispatch compatible selected POs; existing Factory/Supplier authorization still applies."),
@@ -514,11 +514,14 @@ for ep in ("factory.confirmed_orders", "factory.confirmed_order_details", "facto
 for ep in ("factory.save_draft", "factory.submit_response"):
     _policy(ep, edit=("factory_order_requests",))
 _policy("factory.decide_order", edit=("factory_order_requests",))
+_policy("factory_departments.setup", get_edit=("factory_order_requests",), edit=("factory_order_requests",))
+_policy("factory_departments.route_order", edit=("factory_order_requests",))
 for ep in ("factory.revise_confirmation", "factory.save_confirmed_draft", "factory_dispatch.dispatch_order"):
     _policy(ep, edit=("factory_confirmed_orders",))
 _policy("factory_dispatch.dispatch_form", get_edit=("factory_confirmed_orders",))
 _amend_keys = ("procurement_purchase_orders", "procurement_pending_orders", "procurement_open_orders")
 _policy("factory_documents.resend", edit=_amend_keys)
+_policy("factory_documents.factory_reference_document", view=("factory_order_requests", "factory_confirmed_orders"))
 for ep in ("factory_documents.current_document", "factory_documents.document_history"):
     _policy(ep, view=("factory_order_requests", "factory_confirmed_orders", *_amend_keys, "procurement_my_orders", "procurement_shortfall_orders"))
 for ep in ("procurement_amendments.amend_po", "procurement_amendments.lookup_items"):

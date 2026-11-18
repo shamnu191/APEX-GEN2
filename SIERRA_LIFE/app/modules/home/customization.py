@@ -169,7 +169,7 @@ WIDGET_REGISTRY: dict[str, WidgetDefinition] = {row.key: row for row in (
     _w("invoice_missing_sus", "Missing SUS", "KPI", "INVOICES", "warning", required_any=("invoices",), sizes=("SMALL",), default_size="SMALL", target_endpoint="invoices.list_invoices"),
     _w("invoice_receipt_pending", "Receipt Pending", "KPI", "INVOICES", "clock-file", required_any=("invoices",), sizes=("SMALL",), default_size="SMALL", target_endpoint="invoices.list_invoices"),
     _w("ops_open", "Open Order Lines", "KPI", "OPERATIONS", "tracking", required_any=("operations_order_tracking",), sizes=("SMALL",), default_size="SMALL", target_endpoint="operations.order_tracking"),
-    _w("ops_booked", "Booked Qty", "KPI", "OPERATIONS", "booked", required_any=("operations_booked_qty",), sizes=("SMALL",), default_size="SMALL", target_endpoint="operations.booked_qty"),
+    _w("ops_booked", "Booked Quantity", "KPI", "OPERATIONS", "booked", required_any=("operations_booked_qty",), sizes=("SMALL",), default_size="SMALL", target_endpoint="operations.booked_qty"),
     _w("ops_requests", "Pending Delivery Requests", "KPI", "OPERATIONS", "delivery", required_any=("operations_delivery_request",), sizes=("SMALL",), default_size="SMALL", target_endpoint="delivery_requests.operations_requests"),
     _w("ops_due", "Deliveries Next 7 Days", "KPI", "OPERATIONS", "booked", required_any=("operations_order_tracking",), sizes=("SMALL",), default_size="SMALL", target_endpoint="operations.order_tracking"),
 
@@ -182,35 +182,35 @@ WIDGET_REGISTRY: dict[str, WidgetDefinition] = {row.key: row for row in (
     _w("movement_trend", "Stock Movement Trend", "TREND", "INVENTORY", "reports", required_any=("inventory", "admin_stock_activity"), chart_types=("MULTI_LINE", "STACKED_BAR", "BAR"), default_chart="MULTI_LINE", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("warehouse", "supplier", "item_type", "item", "grouping"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
     _w("transfer_activity_trend", "Transfer Activity", "TREND", "INVENTORY", "transfer", required_any=("transfer_out", "transfer_return", "admin_stock_activity"), chart_types=("MULTI_LINE", "STACKED_BAR", "BAR"), default_chart="STACKED_BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("warehouse", "supplier", "item_type", "item", "grouping"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
 
-    _w("po_trend", "PO Ordered Qty Trend", "TREND", "ORDERS / PO", "reports", required_any=("procurement_open_orders", "procurement_purchase_orders"), chart_types=("LINE", "BAR"), default_chart="BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("supplier", "item_type", "item", "grouping"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
+    _w("po_trend", "PO Ordered Quantity Trend", "TREND", "ORDERS / PO", "reports", required_any=("procurement_open_orders", "procurement_purchase_orders"), chart_types=("LINE", "BAR"), default_chart="BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("supplier", "item_type", "item", "grouping"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
     _w("po_status_distribution", "Purchase Orders by Status", "DISTRIBUTION", "ORDERS / PO", "reports", required_any=("procurement_open_orders", "procurement_purchase_orders"), chart_types=("DONUT", "BAR", "RANKING"), default_chart="DONUT", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("supplier",), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
     _w("top_ordered_items", "Top Ordered Items", "RANKING", "ORDERS / PO", "reports", required_any=("procurement_open_orders", "procurement_purchase_orders"), chart_types=("HORIZONTAL_BAR", "RANKING", "BAR"), default_chart="HORIZONTAL_BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_3_MONTHS", filters=("supplier", "item_type", "item"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
 
     _w("shipment_status_distribution", "Shipment Status Distribution", "DISTRIBUTION", "SHIPMENTS", "shipment", required_any=("procurement_upcoming_shipments", "warehouse_receipt"), chart_types=("DONUT", "BAR", "RANKING"), default_chart="DONUT", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("supplier",), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
-    _w("shipment_qty_trend", "Shipment Qty Trend", "TREND", "SHIPMENTS", "shipment", required_any=("procurement_upcoming_shipments", "warehouse_receipt"), chart_types=("LINE", "BAR"), default_chart="LINE", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("supplier", "item_type", "item", "grouping"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
-    _w("shipment_qty_by_item", "Shipment Qty by Item", "RANKING", "SHIPMENTS", "shipment", required_any=("procurement_upcoming_shipments", "warehouse_receipt"), chart_types=("HORIZONTAL_BAR", "RANKING", "BAR"), default_chart="HORIZONTAL_BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_3_MONTHS", filters=("supplier", "item_type", "item"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
+    _w("shipment_qty_trend", "Shipment Quantity Trend", "TREND", "SHIPMENTS", "shipment", required_any=("procurement_upcoming_shipments", "warehouse_receipt"), chart_types=("LINE", "BAR"), default_chart="LINE", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("supplier", "item_type", "item", "grouping"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
+    _w("shipment_qty_by_item", "Shipment Quantity by Item", "RANKING", "SHIPMENTS", "shipment", required_any=("procurement_upcoming_shipments", "warehouse_receipt"), chart_types=("HORIZONTAL_BAR", "RANKING", "BAR"), default_chart="HORIZONTAL_BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_3_MONTHS", filters=("supplier", "item_type", "item"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
 
-    _w("receipt_qty_trend", "Warehouse Receipt Qty Trend", "TREND", "WAREHOUSE", "receiving", required_any=("warehouse_receipt",), chart_types=("LINE", "BAR"), default_chart="BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("supplier", "item_type", "item", "grouping"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
+    _w("receipt_qty_trend", "Warehouse Receipt Quantity Trend", "TREND", "WAREHOUSE", "receiving", required_any=("warehouse_receipt",), chart_types=("LINE", "BAR"), default_chart="BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("supplier", "item_type", "item", "grouping"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
     _w("receipt_quality_distribution", "Good vs Damage vs Missing", "COMPARISON", "WAREHOUSE", "receiving", required_any=("warehouse_receipt",), chart_types=("DONUT", "BAR", "COMPARISON"), default_chart="DONUT", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("supplier", "item_type", "item"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
-    _w("received_qty_by_item", "Received Qty by Item", "RANKING", "WAREHOUSE", "receiving", required_any=("warehouse_receipt",), chart_types=("HORIZONTAL_BAR", "RANKING", "BAR"), default_chart="HORIZONTAL_BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_3_MONTHS", filters=("supplier", "item_type", "item"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
+    _w("received_qty_by_item", "Received Quantity by Item", "RANKING", "WAREHOUSE", "receiving", required_any=("warehouse_receipt",), chart_types=("HORIZONTAL_BAR", "RANKING", "BAR"), default_chart="HORIZONTAL_BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_3_MONTHS", filters=("supplier", "item_type", "item"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
 
-    _w("ops_ordered_trend", "Ordered Qty Trend", "TREND", "SALES / OPERATIONS", "reports", required_any=("operations_order_tracking",), chart_types=("LINE", "BAR"), default_chart="LINE", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("item_type", "item", "sales_rep", "grouping"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
-    _w("ops_booked_trend", "Booked Qty Trend", "TREND", "SALES / OPERATIONS", "reports", required_any=("operations_booked_qty", "operations_order_tracking"), chart_types=("LINE", "BAR"), default_chart="LINE", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("item_type", "item", "sales_rep", "grouping"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
-    _w("ops_delivered_trend", "Delivered Qty Trend", "TREND", "SALES / OPERATIONS", "reports", required_any=("operations_order_tracking",), chart_types=("LINE", "BAR"), default_chart="LINE", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("item_type", "item", "sales_rep", "grouping"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
+    _w("ops_ordered_trend", "Ordered Quantity Trend", "TREND", "SALES / OPERATIONS", "reports", required_any=("operations_order_tracking",), chart_types=("LINE", "BAR"), default_chart="LINE", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("item_type", "item", "sales_rep", "grouping"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
+    _w("ops_booked_trend", "Booked Quantity Trend", "TREND", "SALES / OPERATIONS", "reports", required_any=("operations_booked_qty", "operations_order_tracking"), chart_types=("LINE", "BAR"), default_chart="LINE", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("item_type", "item", "sales_rep", "grouping"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
+    _w("ops_delivered_trend", "Delivered Quantity Trend", "TREND", "SALES / OPERATIONS", "reports", required_any=("operations_order_tracking",), chart_types=("LINE", "BAR"), default_chart="LINE", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("item_type", "item", "sales_rep", "grouping"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
     _w("item_demand", "Item Demand", "RANKING", "SALES / OPERATIONS", "reports", required_any=("operations_order_tracking", "invoices", "operations_booked_qty", "operations_delivery_request", "warehouse_delivery_requests", "transfer_out"), chart_types=("HORIZONTAL_BAR", "RANKING", "BAR"), default_chart="HORIZONTAL_BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_30_DAYS", filters=("supplier", "item_type", "item", "sales_rep", "demand_basis"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
-    _w("operations_multi_series", "Ordered vs Invoiced vs Booked Qty", "MULTI", "SALES / OPERATIONS", "reports", required_all=("operations_order_tracking", "invoices", "operations_booked_qty"), chart_types=("MULTI_LINE", "BAR", "STACKED_BAR"), default_chart="MULTI_LINE", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("item_type", "item", "sales_rep", "grouping"), sizes=("LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
+    _w("operations_multi_series", "Ordered vs Invoiced vs Booked Quantity", "MULTI", "SALES / OPERATIONS", "reports", required_all=("operations_order_tracking", "invoices", "operations_booked_qty"), chart_types=("MULTI_LINE", "BAR", "STACKED_BAR"), default_chart="MULTI_LINE", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("item_type", "item", "sales_rep", "grouping"), sizes=("LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
 
     # Keep the historic key so existing customized Homes migrate logically instead of breaking.
-    _w("invoice_trend", "Invoice Qty Trend", "TREND", "INVOICES", "invoice", required_any=("invoices",), chart_types=("LINE", "BAR"), default_chart="LINE", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("item_type", "item", "sales_rep", "grouping"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
+    _w("invoice_trend", "Invoice Quantity Trend", "TREND", "INVOICES", "invoice", required_any=("invoices",), chart_types=("LINE", "BAR"), default_chart="LINE", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("item_type", "item", "sales_rep", "grouping"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
     _w("invoice_value_trend", "Invoice Value Trend", "TREND", "INVOICES", "reports", required_any=("invoices",), chart_types=("LINE", "BAR"), default_chart="LINE", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("item_type", "item", "sales_rep", "grouping"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", financial=True, allow_multiple=True),
     _w("invoice_paid_distribution", "Paid vs Unpaid", "DISTRIBUTION", "INVOICES", "invoice", required_any=("invoices",), chart_types=("DONUT", "BAR", "COMPARISON"), default_chart="DONUT", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("item_type", "item", "sales_rep"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
     _w("top_invoiced_items", "Top Invoiced Items", "RANKING", "INVOICES", "invoice", required_any=("invoices",), chart_types=("HORIZONTAL_BAR", "RANKING", "BAR"), default_chart="HORIZONTAL_BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_3_MONTHS", filters=("item_type", "item", "sales_rep"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
 
     # MNC BUSINESS-FIRST MANAGEMENT ANALYTICS
     _w("po_quantity_status", "PO / Order Quantity Status", "SUMMARY_CHART", "MANAGEMENT", "reports", required_any=("operations_order_tracking",), chart_types=("STACKED_BAR", "GROUPED_BAR", "DONUT", "BAR"), default_chart="STACKED_BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_12_MONTHS", filters=("supplier", "item_type", "item", "sales_rep"), sizes=("LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
-    _w("top_due_pos", "Top POs by Due Qty", "RANKING", "ORDERS / PO", "reports", required_any=("operations_order_tracking",), chart_types=("HORIZONTAL_BAR", "RANKING", "BAR"), default_chart="HORIZONTAL_BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_12_MONTHS", filters=("supplier", "item_type", "item", "sales_rep"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
-    _w("due_by_supplier", "Due Qty by Supplier", "RANKING", "ORDERS / PO", "reports", required_any=("operations_order_tracking",), chart_types=("HORIZONTAL_BAR", "RANKING", "BAR"), default_chart="HORIZONTAL_BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_12_MONTHS", filters=("supplier", "item_type", "item", "sales_rep"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
-    _w("due_by_item", "Due Qty by Item", "RANKING", "ITEM & DEMAND", "reports", required_any=("operations_order_tracking",), chart_types=("HORIZONTAL_BAR", "RANKING", "BAR"), default_chart="HORIZONTAL_BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_12_MONTHS", filters=("supplier", "item_type", "item", "sales_rep"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
+    _w("top_due_pos", "Top POs by Due Quantity", "RANKING", "ORDERS / PO", "reports", required_any=("operations_order_tracking",), chart_types=("HORIZONTAL_BAR", "RANKING", "BAR"), default_chart="HORIZONTAL_BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_12_MONTHS", filters=("supplier", "item_type", "item", "sales_rep"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
+    _w("due_by_supplier", "Due Quantity by Supplier", "RANKING", "ORDERS / PO", "reports", required_any=("operations_order_tracking",), chart_types=("HORIZONTAL_BAR", "RANKING", "BAR"), default_chart="HORIZONTAL_BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_12_MONTHS", filters=("supplier", "item_type", "item", "sales_rep"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
+    _w("due_by_item", "Due Quantity by Item", "RANKING", "ITEM & DEMAND", "reports", required_any=("operations_order_tracking",), chart_types=("HORIZONTAL_BAR", "RANKING", "BAR"), default_chart="HORIZONTAL_BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_12_MONTHS", filters=("supplier", "item_type", "item", "sales_rep"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
     _w("invoice_business_summary", "Invoice Business Summary", "SUMMARY_CHART", "INVOICES", "invoice", required_any=("invoices",), chart_types=("BAR", "DONUT", "GROUPED_BAR"), default_chart="BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_12_MONTHS", filters=("supplier", "item_type", "item", "sales_rep"), sizes=("LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
     _w("item_requirement_vs_available", "Item Requirement vs Available", "COMPARISON", "ITEM & DEMAND", "reports", required_all=("operations_order_tracking", "inventory"), chart_types=("GROUPED_BAR", "BAR", "HORIZONTAL_BAR", "COMPARISON"), default_chart="GROUPED_BAR", filters=("warehouse", "supplier", "item_type", "item", "sales_rep", "schedule_range"), sizes=("LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
     _w("high_requirement_low_stock", "High Requirement / Low Available", "RANKING", "ITEM & DEMAND", "warning", required_all=("operations_order_tracking", "inventory"), chart_types=("GROUPED_BAR", "HORIZONTAL_BAR", "RANKING"), default_chart="GROUPED_BAR", filters=("warehouse", "supplier", "item_type", "item", "sales_rep"), sizes=("LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
@@ -234,7 +234,7 @@ WIDGET_REGISTRY: dict[str, WidgetDefinition] = {row.key: row for row in (
     _w("expiry_watch_summary", "Expiry Watch", "SUMMARY_CHART", "EXPIRY WATCH", "warning", required_all=("inventory", "operations_order_tracking"), chart_types=("DONUT", "BAR", "GROUPED_BAR"), default_chart="DONUT", filters=("expiry_range", "warehouse", "supplier", "item_type", "item", "stock_basis", "sfda_status", "flag_status"), sizes=("LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
     _w("expiry_exposure_items", "Top Expiry Exposure Items", "RANKING", "EXPIRY WATCH", "warning", required_all=("inventory", "operations_order_tracking"), chart_types=("HORIZONTAL_BAR", "RANKING", "BAR"), default_chart="HORIZONTAL_BAR", filters=("expiry_range", "warehouse", "supplier", "item_type", "item", "stock_basis", "sfda_status", "flag_status"), sizes=("LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
     _w("expiry_earliest_batches", "Earliest Expiring Stock", "RANKING", "EXPIRY WATCH", "clock-file", required_all=("inventory", "operations_order_tracking"), chart_types=("HORIZONTAL_BAR", "RANKING", "BAR"), default_chart="RANKING", filters=("expiry_range", "warehouse", "supplier", "item_type", "item", "stock_basis"), sizes=("LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
-    _w("expiry_by_month", "Expiry Qty by Month", "TREND", "EXPIRY WATCH", "clock-file", required_any=("inventory",), chart_types=("LINE", "BAR"), default_chart="BAR", filters=("expiry_range", "warehouse", "supplier", "item_type", "item", "stock_basis"), sizes=("LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
+    _w("expiry_by_month", "Expiry Quantity by Month", "TREND", "EXPIRY WATCH", "clock-file", required_any=("inventory",), chart_types=("LINE", "BAR"), default_chart="BAR", filters=("expiry_range", "warehouse", "supplier", "item_type", "item", "stock_basis"), sizes=("LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
     _w("expiry_vs_requirement", "Expiry vs Open Requirement", "COMPARISON", "EXPIRY WATCH", "reports", required_all=("inventory", "operations_order_tracking"), chart_types=("GROUPED_BAR", "BAR", "HORIZONTAL_BAR", "COMPARISON"), default_chart="GROUPED_BAR", filters=("expiry_range", "warehouse", "supplier", "item_type", "item", "stock_basis", "sales_rep"), sizes=("LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
     _w("expiry_utilization_risk", "Potential Utilization vs Expiry Risk", "DISTRIBUTION", "EXPIRY WATCH", "reports", required_all=("inventory", "operations_order_tracking"), chart_types=("DONUT", "BAR"), default_chart="DONUT", filters=("expiry_range", "warehouse", "supplier", "item_type", "item", "stock_basis", "sales_rep"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
     _w("expiry_no_requirement", "Expiring Stock With No Requirement", "RANKING", "EXPIRY WATCH", "warning", required_all=("inventory", "operations_order_tracking"), chart_types=("HORIZONTAL_BAR", "RANKING", "BAR"), default_chart="HORIZONTAL_BAR", filters=("expiry_range", "warehouse", "supplier", "item_type", "item", "stock_basis", "sales_rep"), sizes=("LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
@@ -266,15 +266,15 @@ def widget_authorized(user, definition: WidgetDefinition, perms: dict[str, bool]
 def _allowed_demand_bases(perms: dict[str, bool]) -> tuple[tuple[str, str], ...]:
     rows: list[tuple[str, str]] = []
     if perms.get("operations_order_tracking"):
-        rows.extend((("OPERATIONS_ORDERED_QTY", "Operations Ordered Qty"), ("DELIVERED_QTY", "Delivered Qty")))
+        rows.extend((("OPERATIONS_ORDERED_QTY", "Operations Ordered Quantity"), ("DELIVERED_QTY", "Delivered Quantity")))
     if perms.get("invoices"):
-        rows.append(("INVOICED_QTY", "Invoiced Qty"))
+        rows.append(("INVOICED_QTY", "Invoiced Quantity"))
     if perms.get("operations_booked_qty") or perms.get("operations_order_tracking"):
-        rows.append(("BOOKED_QTY", "Booked Qty"))
+        rows.append(("BOOKED_QTY", "Booked Quantity"))
     if perms.get("operations_delivery_request") or perms.get("warehouse_delivery_requests"):
-        rows.append(("DELIVERY_REQUESTED_QTY", "Delivery Requested Qty"))
+        rows.append(("DELIVERY_REQUESTED_QTY", "Delivery Requested Quantity"))
     if perms.get("transfer_out"):
-        rows.append(("TRANSFER_OUT_QTY", "Transfer Out Qty"))
+        rows.append(("TRANSFER_OUT_QTY", "Transfer Out Quantity"))
     # Stable order, no duplicates if a future permission mapping overlaps.
     seen: set[str] = set()
     return tuple((key, label) for key, label in rows if not (key in seen or seen.add(key)))
@@ -710,7 +710,7 @@ def _top_moving(spec: dict):
         location_ids = select(Location.id).where(Location.warehouse_id == int(spec["warehouse_id"]))
         stmt = stmt.where(or_(StockActivity.from_location_id.in_(location_ids), StockActivity.to_location_id.in_(location_ids)))
     stmt = _apply_item_filters(stmt, spec, item_col=StockActivity.item_id).group_by(Item.id, Item.item_code).order_by(metric.desc()).limit(top_n)
-    label = {"QTY_OUT": "Qty Out", "QTY_IN": "Qty In", "TOTAL_MOVEMENT": "Total Movement"}[basis]
+    label = {"QTY_OUT": "Quantity Out", "QTY_IN": "Quantity In", "TOTAL_MOVEMENT": "Total Movement"}[basis]
     return {"kind": "chart", "series_labels": [label], "points": _chart_points(list(db.session.execute(stmt))), "subtitle": f"{label} · {_period_label(spec)} · Top {top_n}", "title_override": f"Top {top_n} Moving Items"}
 
 
@@ -721,7 +721,7 @@ def _stock_rank(spec: dict, *, descending: bool):
     stmt = _apply_item_filters(stmt, spec, item_col=InventoryReceipt.item_id).group_by(Item.id, Item.item_code)
     stmt = stmt.order_by(qty.desc() if descending else qty.asc(), Item.item_code).limit(top_n)
     title = f"Highest {top_n} Available Items" if descending else f"Lowest {top_n} Available Items"
-    return {"kind": "chart", "series_labels": ["Available Qty"], "points": _chart_points(list(db.session.execute(stmt))), "subtitle": "Canonical Available Qty", "title_override": title}
+    return {"kind": "chart", "series_labels": ["Available Quantity"], "points": _chart_points(list(db.session.execute(stmt))), "subtitle": "Canonical Available Quantity", "title_override": title}
 
 
 def _lowest_stock(spec: dict):
@@ -736,7 +736,7 @@ def _stock_by_warehouse(spec: dict):
     bal = inventory_location_balance_subquery("dashboard_stock_warehouse"); qty = func.coalesce(func.sum(bal.c.available_qty), 0)
     stmt = select(Warehouse.warehouse_code.label("label"), qty.label("primary")).select_from(bal).join(InventoryReceipt, InventoryReceipt.id == bal.c.receipt_id).join(Item, Item.id == InventoryReceipt.item_id).join(Location, Location.id == bal.c.location_id).join(Warehouse, Warehouse.id == Location.warehouse_id)
     stmt = _apply_item_filters(stmt, spec, item_col=InventoryReceipt.item_id).group_by(Warehouse.id, Warehouse.warehouse_code).order_by(qty.desc())
-    return {"kind": "chart", "series_labels": ["Available Qty"], "points": _chart_points(list(db.session.execute(stmt))), "subtitle": "Canonical Available Qty", "title_override": "Available Stock by Warehouse"}
+    return {"kind": "chart", "series_labels": ["Available Quantity"], "points": _chart_points(list(db.session.execute(stmt))), "subtitle": "Canonical Available Quantity", "title_override": "Available Stock by Warehouse"}
 
 
 def _stock_by_item_type(spec: dict):
@@ -745,7 +745,7 @@ def _stock_by_item_type(spec: dict):
     if spec.get("warehouse_id"): stmt = stmt.where(Location.warehouse_id == int(spec["warehouse_id"]))
     if spec.get("supplier_id"): stmt = stmt.where(Item.supplier_id == int(spec["supplier_id"]))
     stmt = stmt.group_by(ItemType.id, ItemType.code).order_by(qty.desc())
-    return {"kind": "chart", "series_labels": ["Available Qty"], "points": _chart_points(list(db.session.execute(stmt))), "subtitle": "Canonical Available Qty", "title_override": "Available Stock by Item Type"}
+    return {"kind": "chart", "series_labels": ["Available Quantity"], "points": _chart_points(list(db.session.execute(stmt))), "subtitle": "Canonical Available Quantity", "title_override": "Available Stock by Item Type"}
 
 
 def _movement_trend(spec: dict):
@@ -756,7 +756,7 @@ def _movement_trend(spec: dict):
         location_ids = select(Location.id).where(Location.warehouse_id == int(spec["warehouse_id"]))
         stmt = stmt.where(or_(StockActivity.from_location_id.in_(location_ids), StockActivity.to_location_id.in_(location_ids)))
     stmt = _apply_item_filters(stmt, spec, item_col=StockActivity.item_id).group_by(period).order_by(period)
-    return {"kind": "chart", "series_labels": ["Qty In", "Qty Out"], "points": _period_series(stmt, value_col="qin", second_col="qout", unit=unit), "subtitle": f"{_period_label(spec)} · grouped by {unit}", "title_override": "Stock Movement Trend"}
+    return {"kind": "chart", "series_labels": ["Quantity In", "Quantity Out"], "points": _period_series(stmt, value_col="qin", second_col="qout", unit=unit), "subtitle": f"{_period_label(spec)} · grouped by {unit}", "title_override": "Stock Movement Trend"}
 
 
 def _transfer_activity_trend(spec: dict):
@@ -769,7 +769,7 @@ def _transfer_activity_trend(spec: dict):
         location_ids = select(Location.id).where(Location.warehouse_id == int(spec["warehouse_id"]))
         stmt = stmt.where(or_(StockActivity.from_location_id.in_(location_ids), StockActivity.to_location_id.in_(location_ids)))
     stmt = _apply_item_filters(stmt, spec, item_col=StockActivity.item_id).where(or_(StockActivity.transfer_out_id.is_not(None), StockActivity.transfer_return_id.is_not(None))).group_by(period).order_by(period)
-    return {"kind": "chart", "series_labels": ["Transfer Out Qty", "Transfer Return Qty"], "points": _period_series(stmt, value_col="tout", second_col="tret", unit=unit), "subtitle": f"{_period_label(spec)} · grouped by {unit}", "title_override": "Transfer Activity"}
+    return {"kind": "chart", "series_labels": ["Transfer Out Quantity", "Transfer Return Quantity"], "points": _period_series(stmt, value_col="tout", second_col="tret", unit=unit), "subtitle": f"{_period_label(spec)} · grouped by {unit}", "title_override": "Transfer Activity"}
 
 
 def _po_trend(spec: dict):
@@ -778,7 +778,7 @@ def _po_trend(spec: dict):
     stmt = _apply_date_range(stmt, PurchaseOrder.created_at, spec)
     if spec.get("supplier_id"): stmt = stmt.where(PurchaseOrder.supplier_id == int(spec["supplier_id"]))
     stmt = _apply_item_filters(stmt, spec, item_col=PurchaseOrderLine.item_id).group_by(period).order_by(period)
-    return {"kind": "chart", "series_labels": ["Ordered Qty"], "points": _period_series(stmt, value_col="qty", unit=unit), "subtitle": f"{_period_label(spec)} · grouped by {unit}", "title_override": "PO Ordered Qty Trend"}
+    return {"kind": "chart", "series_labels": ["Ordered Quantity"], "points": _period_series(stmt, value_col="qty", unit=unit), "subtitle": f"{_period_label(spec)} · grouped by {unit}", "title_override": "PO Ordered Quantity Trend"}
 
 
 def _po_status_distribution(spec: dict):
@@ -796,7 +796,7 @@ def _top_ordered_items(spec: dict):
     stmt = _apply_date_range(stmt, PurchaseOrder.created_at, spec)
     if spec.get("supplier_id"): stmt = stmt.where(PurchaseOrder.supplier_id == int(spec["supplier_id"]))
     stmt = _apply_item_filters(stmt, spec, item_col=PurchaseOrderLine.item_id).group_by(Item.id, Item.item_code).order_by(metric.desc()).limit(top_n)
-    return {"kind": "chart", "series_labels": ["Ordered Qty"], "points": _chart_points(list(db.session.execute(stmt))), "subtitle": f"{_period_label(spec)} · Top {top_n}", "title_override": f"Top {top_n} Ordered Items"}
+    return {"kind": "chart", "series_labels": ["Ordered Quantity"], "points": _chart_points(list(db.session.execute(stmt))), "subtitle": f"{_period_label(spec)} · Top {top_n}", "title_override": f"Top {top_n} Ordered Items"}
 
 
 def _shipment_status_distribution(spec: dict):
@@ -814,7 +814,7 @@ def _shipment_qty_trend(spec: dict):
     stmt = _apply_date_range(stmt, Shipment.created_at, spec)
     if spec.get("supplier_id"): stmt = stmt.where(PurchaseOrder.supplier_id == int(spec["supplier_id"]))
     stmt = _apply_item_filters(stmt, spec, item_col=ShipmentLine.item_id).group_by(period).order_by(period)
-    return {"kind": "chart", "series_labels": ["Shipment Qty"], "points": _period_series(stmt, value_col="qty", unit=unit), "subtitle": f"{_period_label(spec)} · grouped by {unit}", "title_override": "Shipment Qty Trend"}
+    return {"kind": "chart", "series_labels": ["Shipment Quantity"], "points": _period_series(stmt, value_col="qty", unit=unit), "subtitle": f"{_period_label(spec)} · grouped by {unit}", "title_override": "Shipment Quantity Trend"}
 
 
 def _shipment_qty_by_item(spec: dict):
@@ -823,7 +823,7 @@ def _shipment_qty_by_item(spec: dict):
     stmt = _apply_date_range(stmt, Shipment.created_at, spec)
     if spec.get("supplier_id"): stmt = stmt.where(PurchaseOrder.supplier_id == int(spec["supplier_id"]))
     stmt = _apply_item_filters(stmt, spec, item_col=ShipmentLine.item_id).group_by(Item.id, Item.item_code).order_by(metric.desc()).limit(top_n)
-    return {"kind": "chart", "series_labels": ["Shipment Qty"], "points": _chart_points(list(db.session.execute(stmt))), "subtitle": f"{_period_label(spec)} · Top {top_n}", "title_override": "Shipment Qty by Item"}
+    return {"kind": "chart", "series_labels": ["Shipment Quantity"], "points": _chart_points(list(db.session.execute(stmt))), "subtitle": f"{_period_label(spec)} · Top {top_n}", "title_override": "Shipment Quantity by Item"}
 
 
 def _warehouse_receipt_base(spec: dict):
@@ -841,7 +841,7 @@ def _receipt_qty_trend(spec: dict):
     stmt = _apply_date_range(stmt, WarehouseReceipt.created_at, spec)
     if spec.get("supplier_id"): stmt = stmt.where(PurchaseOrder.supplier_id == int(spec["supplier_id"]))
     stmt = _apply_item_filters(stmt, spec, item_col=item_id_expr).group_by(period).order_by(period)
-    return {"kind": "chart", "series_labels": ["Good Received Qty"], "points": _period_series(stmt, value_col="qty", unit=unit), "subtitle": f"{_period_label(spec)} · grouped by {unit}", "title_override": "Warehouse Receipt Qty Trend"}
+    return {"kind": "chart", "series_labels": ["Good Received Quantity"], "points": _period_series(stmt, value_col="qty", unit=unit), "subtitle": f"{_period_label(spec)} · grouped by {unit}", "title_override": "Warehouse Receipt Quantity Trend"}
 
 
 def _receipt_quality_distribution(spec: dict):
@@ -855,7 +855,7 @@ def _receipt_quality_distribution(spec: dict):
     stmt = _apply_item_filters(stmt, spec, item_col=item_id_expr)
     row = db.session.execute(stmt).one()
     points = _pairs_points([("Good", float(row.good or 0)), ("Damage", float(row.damage or 0)), ("Missing", float(row.missing or 0))])
-    return {"kind": "chart", "series_labels": ["Qty"], "points": points, "subtitle": _period_label(spec), "title_override": "Good vs Damage vs Missing"}
+    return {"kind": "chart", "series_labels": ["Quantity"], "points": points, "subtitle": _period_label(spec), "title_override": "Good vs Damage vs Missing"}
 
 
 def _received_qty_by_item(spec: dict):
@@ -864,7 +864,7 @@ def _received_qty_by_item(spec: dict):
     stmt = _apply_date_range(stmt, WarehouseReceipt.created_at, spec)
     if spec.get("supplier_id"): stmt = stmt.where(PurchaseOrder.supplier_id == int(spec["supplier_id"]))
     stmt = _apply_item_filters(stmt, spec, item_col=item_id_expr).group_by(Item.id, Item.item_code).order_by(metric.desc()).limit(top_n)
-    return {"kind": "chart", "series_labels": ["Good Received Qty"], "points": _chart_points(list(db.session.execute(stmt))), "subtitle": f"{_period_label(spec)} · Top {top_n}", "title_override": "Received Qty by Item"}
+    return {"kind": "chart", "series_labels": ["Good Received Quantity"], "points": _chart_points(list(db.session.execute(stmt))), "subtitle": f"{_period_label(spec)} · Top {top_n}", "title_override": "Received Quantity by Item"}
 
 
 def _operations_metric_trend(user, spec: dict, metric_key: str):
@@ -872,15 +872,15 @@ def _operations_metric_trend(user, spec: dict, metric_key: str):
     if metric_key == "BOOKED":
         period, unit = _trend_period(spec, OperationsBooking.created_at); value = func.coalesce(func.sum(OperationsBooking.booked_qty), 0).label("qty")
         stmt = select(period, value).select_from(OperationsBooking).join(OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id).join(Item, Item.id == OperationsBooking.item_id).where(OperationsBooking.status != "CANCELLED")
-        date_col = OperationsBooking.created_at; label = "Booked Qty"
+        date_col = OperationsBooking.created_at; label = "Booked Quantity"
     elif metric_key == "DELIVERED":
         period, unit = _trend_period(spec, OperationsBooking.delivered_at); value = func.coalesce(func.sum(OperationsBooking.actual_fulfillment_qty), 0).label("qty")
         stmt = select(period, value).select_from(OperationsBooking).join(OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id).join(Item, Item.id == OperationsBooking.item_id).where(OperationsBooking.status == "DELIVERED", OperationsBooking.delivered_at.is_not(None))
-        date_col = OperationsBooking.delivered_at; label = "Delivered Qty"
+        date_col = OperationsBooking.delivered_at; label = "Delivered Quantity"
     else:
         period, unit = _trend_period(spec, OperationsOrderLine.created_at); value = func.coalesce(func.sum(OperationsOrderLine.quantity), 0).label("qty")
         stmt = select(period, value).select_from(OperationsOrderLine).join(Item, Item.id == OperationsOrderLine.item_id).where(OperationsOrderLine.is_active.is_(True))
-        date_col = OperationsOrderLine.created_at; label = "Ordered Qty"
+        date_col = OperationsOrderLine.created_at; label = "Ordered Quantity"
     if pred is not None: stmt = stmt.where(pred)
     stmt = _apply_date_range(stmt, date_col, spec)
     if spec.get("sales_rep_user_id"): stmt = stmt.where(OperationsOrderLine.salesman_user_id == int(spec["sales_rep_user_id"]))
@@ -897,7 +897,7 @@ def _invoice_trend(user, spec):
     stmt = _apply_date_range(stmt, Invoice.created_at, spec)
     if spec.get("sales_rep_user_id"): stmt = stmt.where(InvoiceLine.sales_rep_user_id == int(spec["sales_rep_user_id"]))
     stmt = _apply_item_filters(stmt, spec, item_col=InvoiceLine.item_id).group_by(period).order_by(period)
-    return {"kind": "chart", "series_labels": ["Invoice Qty"], "points": _period_series(stmt, value_col="qty", unit=unit), "subtitle": f"{_period_label(spec)} · grouped by {unit} · actual registered invoices only; opening-only quantity has no invoice date", "title_override": "Invoice Qty Trend"}
+    return {"kind": "chart", "series_labels": ["Invoice Quantity"], "points": _period_series(stmt, value_col="qty", unit=unit), "subtitle": f"{_period_label(spec)} · grouped by {unit} · actual registered invoices only; opening-only quantity has no invoice date", "title_override": "Invoice Quantity Trend"}
 
 
 def _invoice_value_trend(user, spec):
@@ -947,7 +947,7 @@ def _top_invoiced_items(user, spec):
     top_n = int(spec.get("top_n") or 10)
     stmt, metric = _effective_invoice_item_query(user, spec)
     stmt = stmt.group_by(Item.id, Item.item_code).order_by(metric.desc(), Item.item_code).limit(top_n)
-    return {"kind": "chart", "series_labels": ["Invoice Qty"],
+    return {"kind": "chart", "series_labels": ["Invoice Quantity"],
             "points": _chart_points(list(db.session.execute(stmt))),
             "subtitle": f"{_period_label(spec)} · PO-line creation cohort · current effective invoiced · Top {top_n}",
             "title_override": f"Top {top_n} Effectively Invoiced Items"}
@@ -1031,7 +1031,7 @@ def _operations_multi(user, spec):
         label = period.strftime("%d %b") if unit == "day" else (f"Wk {period.strftime('%d %b')}" if unit == "week" else period.strftime("%b %y"))
         a, b, c = ordered.get(period, 0), invoiced.get(period, 0), booked.get(period, 0)
         points.append({"label": label, "primary": a, "secondary": b, "tertiary": c, "height": 0 if maxv <= 0 else max(5, round(a / maxv * 100)), "secondary_height": 0 if maxv <= 0 else max(5, round(b / maxv * 100)), "tertiary_height": 0 if maxv <= 0 else max(5, round(c / maxv * 100))})
-    return {"kind": "chart", "series_labels": ["Ordered Qty", "Invoiced Qty", "Booked Qty"], "points": points, "subtitle": f"{_period_label(spec)} · {unit} · Invoiced: current effective qty by PO-line creation; Booked: booking creation", "title_override": "Ordered vs Invoiced vs Booked Qty"}
+    return {"kind": "chart", "series_labels": ["Ordered Quantity", "Invoiced Quantity", "Booked Quantity"], "points": points, "subtitle": f"{_period_label(spec)} · {unit} · Invoiced: current effective quantity by PO-line creation; Booked: booking creation", "title_override": "Ordered vs Invoiced vs Booked Quantity"}
 
 
 def _prepare_chart_style(data: dict, spec: dict) -> dict:
@@ -1274,7 +1274,7 @@ def validate_widget_spec(user, raw: dict, position: int, perms=None) -> dict:
         if candidate not in allowed: raise PermissionError("Selected Sales Rep is outside your authorized scope.")
         sales_rep_user_id=candidate
     if definition.key == "item_demand" and clean_cfg.get("demand_basis") == "TRANSFER_OUT_QTY" and sales_rep_user_id:
-        raise ValueError("Sales Rep is not applicable to Transfer Out Qty demand.")
+        raise ValueError("Sales Rep is not applicable to Transfer Out Quantity demand.")
     raw_instance = str(raw.get("instance_key") or f"draft-{position}-{key}").strip()[:120]
     instance_key = "".join(ch for ch in raw_instance if ch.isalnum() or ch in "-_:.") or f"draft-{position}-{key}"
     return {"instance_key":instance_key,"widget_key":key,"position":position,"size_key":size,"width_span":width_span,"height_span":height_span,"min_width_span":layout_metrics["min_width_span"],"min_height_span":layout_metrics["min_height_span"],"chart_type":chart,"date_range_key":dr,"top_n":top,"warehouse_id":warehouse_id,"supplier_id":supplier_id,"item_type_id":item_type_id,"item_id":item_id,"sales_rep_user_id":sales_rep_user_id,"status_key":None,"config":clean_cfg,"is_active":True}

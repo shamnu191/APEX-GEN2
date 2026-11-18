@@ -128,7 +128,7 @@ def _signed_dispatch_batches(intent, amounts):
     from .dispatch_batches import normalize_dispatch_batches
     saved = intent.get('source_batches')
     if not isinstance(saved, list) or len(saved) != len(amounts):
-        raise ReadyConflictError('This Dispatch review predates required batch details. Review again with Batch Number, MFG, EXP and Batch Qty.')
+        raise ReadyConflictError('This Dispatch review predates required batch details. Review again with Batch Number, MFG, EXP and Batch Quantity.')
     batches = {}
     for row in saved:
         if not isinstance(row, dict) or set(row) != {'ready_line_id', 'batches'}:
@@ -755,7 +755,7 @@ def _validate_entry_deletion(values, amounts):
         raise ReadyValidationError('Delete one Ready entry at a time from its View page.')
     row = values[0]
     if int(row['dispatched_qty']) > 0:
-        raise ReadyValidationError('This entry has already been dispatched. Use the authorized Release Remaining Qty action for its undispatched balance.')
+        raise ReadyValidationError('This entry has already been dispatched. Use the authorized Release Remaining Quantity action for its undispatched balance.')
     if amounts[int(row['ready_line_id'])] != int(row['raw_ready_qty']):
         raise ReadyValidationError('Delete Ready Item must void the full current undispatched entry. Review its current balance again.')
 

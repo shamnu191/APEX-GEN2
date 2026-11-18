@@ -602,7 +602,7 @@ def export_shipments():
                        row.supplier_name, po_map.get(int(row.purchase_order_id),""), line_map.get(row.purchase_order_line_id,""), *summary_values(ready_map, row.purchase_order_line_id))
     output = supplement.xlsx(
         [
-            "PO ID", "Dispatch ID", "Shipment ID", "BL No", "Container Number", "Item Code", "Item Name", "Dispatch Qty",
+            "PO ID", "Dispatch ID", "Shipment ID", "BL No", "Container Number", "Item Code", "Item Name", "Dispatch Quantity",
             "Transport Mode", "Dispatch Date", "ETA", "Actual Port Arrival",
             "Actual Warehouse Arrival", "Current Status", "Supplier", "PO Comments", "Line Comments", *SUMMARY_HEADERS,
         ],
@@ -616,9 +616,9 @@ def export_shipments():
         },
         summary_metrics=[
             ("SHIPMENT LINES", EXCEL_RECORD_COUNT),
-            ("TOTAL DISPATCH QTY", '=SUM(H9:H1048576)/2'),
+            ("TOTAL DISPATCH QUANTITY", '=SUM(H9:H1048576)/2'),
         ],
-        total_columns=["Dispatch Qty"],
+        total_columns=["Dispatch Quantity"],
     )
     response = send_file(
         output,

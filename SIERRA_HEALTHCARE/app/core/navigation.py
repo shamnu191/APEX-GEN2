@@ -108,6 +108,7 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         key="master_data", name="Master Data", icon="package", description="Items, suppliers, warehouses and locations", group="ADMINISTRATION",
         launcher_order=110, sidebar_section="Master Data", sidebar_section_icon="package", sidebar_order=10,
         links=(
+            _link("Item Celiac Denomination", "package", "celiac_denominations", "celiac_denominations.index", active_prefixes=("celiac_denominations.",)),
             _link("Minimum Stock Levels", "package", "minimum_stock", "minimum_stock.list_levels", active_prefixes=("minimum_stock.",)),
             _link("Item Master", "package", "items", "items.list_items", active_prefixes=("items.",)),
             _link("Supplier Master", "building", "suppliers", "suppliers.list_suppliers", active_prefixes=("suppliers.",)),
@@ -118,7 +119,7 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
             _link("Warehouse Master", "warehouse", "warehouses", "warehouses.list_warehouses", active_prefixes=("warehouses.",)),
             _link("Location Master", "pin", "locations", "locations.list_locations", active_prefixes=("locations.",)),
         ),
-        active_prefixes=("minimum_stock.", "items.", "suppliers.", "item_types.", "po_types.", "hospitals.", "hospital_codes.", "warehouses.", "locations."),
+        active_prefixes=("celiac_denominations.", "minimum_stock.", "items.", "suppliers.", "item_types.", "po_types.", "hospitals.", "hospital_codes.", "warehouses.", "locations."),
     ),
     ModuleDefinition(
         key="inventory", name="Inventory", icon="inventory", description="Stock, batches, locations and movement history", group="OPERATIONS",

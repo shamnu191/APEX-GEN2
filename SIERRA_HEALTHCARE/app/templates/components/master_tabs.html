@@ -7,4 +7,5 @@
   {% if hospital_list_nav_permissions.view %}<a class="master-tab {% if request.endpoint and request.endpoint.startswith('hospitals.') %}active{% endif %}" href="{{ url_for('hospitals.list_hospitals') }}"><span class="master-tab-icon">▦</span><span>Hospitals</span></a>{% endif %}
   {% if hospital_codes_nav_permissions.view %}<a class="master-tab {% if request.endpoint and request.endpoint.startswith('hospital_codes.') %}active{% endif %}" href="{{ url_for('hospital_codes.list_codes') }}"><span class="master-tab-icon">#</span><span>Hospital Codes</span></a>{% endif %}
   {% if minimum_stock_nav_permissions.view %}<a class="master-tab {{ 'active' if request.endpoint.startswith('minimum_stock.') }}" href="{{ url_for('minimum_stock.list_levels') }}">Minimum Stock Levels</a>{% endif %}
+  {% if celiac_denomination_nav_permissions is defined and celiac_denomination_nav_permissions.view %}<a class="master-tab {{ 'active' if request.endpoint.startswith('celiac_denominations.') }}" href="{{ url_for('celiac_denominations.index') }}">Item Celiac Denomination</a>{% endif %}
 </nav>

@@ -4,6 +4,7 @@ from sqlalchemy import and_, case, exists, false, func, literal, or_, select, tr
 from SIERRA_LIFE.app.core.security import module_permissions
 from SIERRA_LIFE.app.modules.items.models import Item
 from SIERRA_LIFE.app.modules.suppliers.models import Supplier
+from SIERRA_LIFE.app.modules.factory.references import customer_reference_expression
 from .models import PurchaseOrder, PurchaseOrderLine, PurchaseOrderDispatch, PurchaseOrderDispatchLine, SupplierResponseLine, PurchaseOrderCancellationRequest
 from .ready_models import ReadyToShip, ReadyToShipLine, ReadyToShipRelease, ReadyDispatchAllocation
 from .local_routing import sierra_supplier_condition
@@ -89,7 +90,8 @@ def authoritative_line_values(line_ids=None, po_ids=None):
         else_=func.greatest(func.least(qty.c.confirmed, qty.c.ordered), 0))
     committed = func.coalesce(commitments.c.committed, 0)
     capacity = case((valid, func.greatest(authority - committed, 0)), else_=0)
-    return (select(qty.c.line_id, qty.c.po_id, PurchaseOrder.po_ref, PurchaseOrderLine.line_number,
+    return (select(qty.c.line_id, qty.c.po_id, PurchaseOrder.po_ref,
+        customer_reference_expression(PurchaseOrder.id).label('customer_po_reference'), PurchaseOrderLine.line_number,
         PurchaseOrderLine.item_id, Item.item_code, Item.item_name, Item.nupco_code,
         PurchaseOrder.supplier_id, Supplier.name.label('supplier_name'),
         case((local, literal('LOCAL')), else_=literal('INTERNATIONAL')).label('workflow'),
@@ -129,7 +131,8 @@ def ready_details_statement(*, ready_ids=None, ready_line_ids=None, po_line_ids=
     active = case((and_(ReadyToShip.supplier_id == authority.c.supplier_id,
         ReadyToShip.purchase_order_id == authority.c.po_id, ordered.c.item_id == authority.c.item_id),
         func.least(ordered.c.raw_ready_qty, func.greatest(authority.c.remaining_capacity - ordered.c.prior_ready_qty, 0))), else_=0)
-    stmt = (select(ordered, authority.c.po_id, authority.c.po_ref, authority.c.line_number, authority.c.item_code,
+    stmt = (select(ordered, authority.c.po_id, authority.c.po_ref, authority.c.customer_po_reference,
+        authority.c.line_number, authority.c.item_code,
         authority.c.item_name, authority.c.nupco_code, authority.c.supplier_id, authority.c.supplier_name,
         authority.c.workflow, authority.c.confirmed_qty, authority.c.accepted_confirmed_qty,
         authority.c.active_ordered_qty, authority.c.committed_qty, authority.c.remaining_capacity,

@@ -191,6 +191,8 @@ def enqueue_order(session, po_id, changed=None, *, transition=False):
         'destination': 'life' if target() == 'healthcare' else 'healthcare', 'event_id': str(uuid4()),
         'stream': stream, 'revision': int(revision), 'order': list(order_origin),
         'document_version': int(po['issued_version']), 'transition': bool(transition), 'records': rows}
+    from .order_references import build_order_references
+    envelope['order_references'] = build_order_references(conn, graph, origins, instance, order_origin)
     if target() == 'healthcare':
         from .receipts import source_acknowledgements
         envelope['receipt_acknowledgements'] = [{k:_encode(v) for k,v in row.items()} for row in source_acknowledgements(conn, po_id)]
@@ -276,6 +278,17 @@ def _apply(envelope, signature):
     peer = conn.scalar(select(IntercompanyPeer.instance_id).where(IntercompanyPeer.workspace == envelope['source']))
     if envelope.get('destination_instance') != local_instance or peer != envelope['source_instance']:
         raise ValueError('Delivery does not match the reviewed database pairing. No data were applied.')
+    order_identity = envelope.get('order')
+    if (not isinstance(order_identity, (list, tuple)) or len(order_identity) != 2
+            or not isinstance(order_identity[0], str) or type(order_identity[1]) is not int
+            or order_identity[1] <= 0):
+        raise ValueError('Invalid canonical customer PO identity.')
+    customer_instance = envelope['source_instance'] if target() == 'life' else local_instance
+    if (order_identity[0] != customer_instance
+            or envelope.get('stream') != f'{order_identity[0]}:po:{order_identity[1]}'):
+        raise ValueError('The event stream does not match its canonical customer PO identity.')
+    if type(envelope.get('revision')) is not int or envelope['revision'] < 1:
+        raise ValueError('Invalid integration event revision.')
     conn.execute(text('select pg_advisory_xact_lock(hashtext(:stream))'), {'stream': envelope['stream']})
     digest = hashlib.sha256(canonical(envelope)).hexdigest()
     previous = session.scalar(select(IntercompanyInbox).where(IntercompanyInbox.event_id == envelope['event_id']))
@@ -359,7 +372,11 @@ def _apply(envelope, signature):
             # A target sequence allocates its own reference; the external reference stays in the message/mapping.
             for col in table.c:
                 if col.name.endswith('_ref') and fields.get(col.name):
-                    fields[col.name] = _next_reference(conn, {'supplier_ref':'SUP','item_ref':'ITM','po_ref':'PO','response_ref':'SPR','dispatch_ref':'DSP','ready_ref':'RTS','batch_ref':'RTD'}.get(col.name, fields[col.name]))
+                    if name == 'purchase_orders' and col.name == 'po_ref':
+                        from SIERRA_LIFE.app.modules.factory.numbering import allocate_factory_po_reference
+                        fields[col.name] = allocate_factory_po_reference(conn)
+                    else:
+                        fields[col.name] = _next_reference(conn, {'supplier_ref':'SUP','item_ref':'ITM','response_ref':'SPR','dispatch_ref':'DSP','ready_ref':'RTS','batch_ref':'RTD'}.get(col.name, fields[col.name]))
             historical_allocation_dispatch = None
             if envelope.get('transition') and name == 'purchase_order_dispatches' and fields.get('is_active') is False:
                 fields['is_active'] = True
@@ -409,19 +426,18 @@ def _apply(envelope, signature):
         from .receipts import apply_acknowledgements
         source_origins={(r['table'],int(r['source_local_id'])):(r['origin'],int(r['external_id'])) for r in envelope['records']}
         apply_acknowledgements(session,po_id,envelope.get('receipt_acknowledgements',[]),resolve,envelope['source_instance'],source_origins)
-        customer = session.scalar(select(LifeCustomer).where(LifeCustomer.customer_code == 'SIERRA-HEALTHCARE'))
-        if not customer:
-            customer = LifeCustomer(customer_code='SIERRA-HEALTHCARE', name='Sierra Healthcare', intercompany=True)
-            session.add(customer); session.flush()
-        if not session.scalar(select(LifeCustomerOrder.id).where(LifeCustomerOrder.purchase_order_id == po_id)):
-            external_ref = by_key[order_key]['fields']['po_ref']
-            session.add(LifeCustomerOrder(customer_id=customer.id, purchase_order_id=po_id,
-                customer_order_reference=external_ref, source_instance=envelope['order'][0]))
+        from SIERRA_LIFE.app.modules.factory.numbering import ensure_customer_order_identity
+        from SIERRA_LIFE.app.modules.factory.departments import route_order_lines
+        ensure_customer_order_identity(session, po_id, envelope['order'][0],
+            int(envelope['order'][1]), by_key[order_key]['fields']['po_ref'])
+        route_order_lines(po_id)
     # Recompute display status through the existing canonical calculation, never stock.
     session.expire_all()
     from SIERRA_LIFE.app.modules.procurement.models import PurchaseOrder
     from SIERRA_LIFE.app.modules.procurement.services import refresh_po_status
     po = session.get(PurchaseOrder, po_id)
+    from .order_references import validate_order_references
+    order_references = validate_order_references(envelope, by_key, po)
     refresh_po_status(po)
     if target() == 'healthcare':
         from .validation import validate_received_commitments, synchronize_healthcare_shortfalls
@@ -432,7 +448,8 @@ def _apply(envelope, signature):
     session.add(AuditEvent(module='intercompany', action='event_received', reference=po.po_ref,
         entity_type='purchase_order', entity_id=po_id, summary='Intercompany order revision applied; inventory unchanged.',
         event_metadata={'event_id': envelope['event_id'], 'source_instance': envelope['source_instance'],
-            'revision': envelope['revision'], 'stream': envelope['stream'], 'transition': envelope['transition']}))
+            'revision': envelope['revision'], 'stream': envelope['stream'], 'transition': envelope['transition'],
+            'order_references': order_references}))
     session.add(IntercompanyInbox(source_instance=envelope['source_instance'], event_id=envelope['event_id'],
         stream=envelope['stream'], revision=envelope['revision'], payload_sha256=digest))
     session.commit()

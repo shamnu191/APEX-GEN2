@@ -148,7 +148,7 @@ def validate_celiac_po_lines(*, po_id, area_id, requested_lines, owner, actor,
             raise DeliveryRequestValidationError('Every selected PO line requires an active Item Master link.')
         remaining = max(0, quantities[line.id].remaining_qty) if line.id in quantities else 0
         if wanted[line.id] > remaining:
-            raise DeliveryRequestValidationError(f'PO Line {line.line_number}: Required Qty exceeds current Remaining Qty ({remaining:,}).')
+            raise DeliveryRequestValidationError(f'PO Line {line.line_number}: Required Quantity exceeds current Remaining Quantity ({remaining:,}).')
     if original_only:
         from .stock_validation import require_original_stock
         require_original_stock((line.item, wanted[line.id], f'PO Line {line.line_number}') for line in entries)
@@ -242,7 +242,7 @@ def select_celiac_purchase_order(*, request_id, po_id, requested_lines, actor_us
     po_id = _positive(po_id, "Purchase Order")
     if not isinstance(requested_lines, dict) or not requested_lines or len(requested_lines) > 300:
         raise DeliveryRequestValidationError("Select between 1 and 300 actual PO lines and enter their required quantities.")
-    wanted = {_positive(k, "PO Line"): _positive(v, "Required Qty") for k, v in requested_lines.items()}
+    wanted = {_positive(k, "PO Line"): _positive(v, "Required Quantity") for k, v in requested_lines.items()}
     if len(wanted) != len(requested_lines):
         raise DeliveryRequestValidationError("Select each PO Line only once.")
     row = db.session.scalar(select(DeliveryRequest).where(DeliveryRequest.id == int(request_id))
@@ -277,7 +277,7 @@ def select_celiac_purchase_order(*, request_id, po_id, requested_lines, actor_us
             raise DeliveryRequestValidationError(f"PO Line {line.line_number} has no eligible active Item Master link.")
         available = max(0, quantities[line.id].remaining_qty) if line.id in quantities else 0
         if wanted[line.id] > available:
-            raise DeliveryRequestValidationError(f"PO Line {line.line_number}: Required Qty exceeds the current Remaining Qty ({available:,}).")
+            raise DeliveryRequestValidationError(f"PO Line {line.line_number}: Required Quantity exceeds the current Remaining Quantity ({available:,}).")
     before = {int(line.operations_entry_id): int(line.requested_qty) for line in row.lines if line.operations_entry_id}
     if row.operations_order_id == po_id and before == wanted:
         return row

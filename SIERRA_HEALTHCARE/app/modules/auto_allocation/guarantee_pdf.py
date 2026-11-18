@@ -271,12 +271,12 @@ def render(data: LetterData, config: dict) -> bytes:
         ("TOPPADDING",(0,0),(-1,-1),1.5),("BOTTOMPADDING",(0,0),(-1,-1),2.5)]))
     story += [metadata, Spacer(1,4*mm), para("Dear Sir,"), Spacer(1,2*mm), para(wording), Spacer(1,4*mm)]
     columns = [17*mm, width-17*mm-19*mm-38*mm-27*mm, 19*mm, 38*mm, 27*mm]
-    rows = [[para(v, "th") for v in ("PO Item", "Item", "Qty", "Batch", "Expiry")]]
+    rows = [[para(v, "th") for v in ("PO Item", "Item", "Quantity", "Batch", "Expiry")]]
     for batch in data.batches:
         rows.append([para(data.line_number,"cell"), para(data.item_name,"cell"),
             para(f"{batch.quantity:,}","qty"), para(batch.batch,"cell"),
             para(batch.expiry.strftime("%d-%m-%Y"),"cell")])
-    total = Table([[para("Total Qty", "label"),para(f"{data.quantity:,}", "qty")]],colWidths=[width-35*mm,35*mm])
+    total = Table([[para("Total Quantity", "label"),para(f"{data.quantity:,}", "qty")]],colWidths=[width-35*mm,35*mm])
     total.setStyle(TableStyle([("LINEBELOW",(0,0),(-1,-1),.5,border),
         ("LEFTPADDING",(0,0),(-1,-1),6),("RIGHTPADDING",(0,0),(-1,-1),6),
         ("TOPPADDING",(0,0),(-1,-1),7),("BOTTOMPADDING",(0,0),(-1,-1),7)]))

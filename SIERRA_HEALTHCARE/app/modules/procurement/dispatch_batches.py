@@ -25,7 +25,7 @@ class DispatchBatchValidationError(ValueError):
 def normalize_dispatch_batches(rows, *, dispatch_qty, required=True):
     """Return a bounded JSON-safe, exact-integer lot breakdown for review/signing."""
     try:
-        expected = exact_qty(dispatch_qty, "Dispatch Qty", positive=True)
+        expected = exact_qty(dispatch_qty, "Dispatch Quantity", positive=True)
     except ValueError as exc:
         raise DispatchBatchValidationError(str(exc)) from exc
     if rows is None and not required:
@@ -43,7 +43,7 @@ def normalize_dispatch_batches(rows, *, dispatch_qty, required=True):
             raise DispatchBatchValidationError(f"Batch {index}: enter a Batch Number of at most 128 characters.")
         try:
             quantity = exact_qty(raw.get("qty") if "qty" in raw else raw.get("quantity"),
-                f"Batch {index} Qty", positive=True)
+                f"Batch {index} Quantity", positive=True)
         except ValueError as exc:
             raise DispatchBatchValidationError(str(exc)) from exc
         days = {}
@@ -67,7 +67,7 @@ def normalize_dispatch_batches(rows, *, dispatch_qty, required=True):
     if clean and sum(int(row["qty"]) for row in clean) != expected:
         total = sum(int(row["qty"]) for row in clean)
         raise DispatchBatchValidationError(
-            f"Batch total is {total:,}; Qty to Dispatch is {expected:,}. Difference: {total - expected:+,}. Batch quantities must match exactly.")
+            f"Batch total is {total:,}; Quantity to Dispatch is {expected:,}. Difference: {total - expected:+,}. Batch quantities must match exactly.")
     return clean
 
 
@@ -143,7 +143,7 @@ def persist_dispatch_batch_groups(groups):
         used_sources.add(key)
         totals[int(line.id)] = totals.get(int(line.id), 0) + expected
         if totals[int(line.id)] > int(line.dispatched_qty):
-            raise DispatchBatchValidationError("Batch Details exceed the canonical Dispatch Qty.")
+            raise DispatchBatchValidationError("Batch Details exceed the canonical Dispatch Quantity.")
         if dispatch.transport_mode == "LOCAL":
             model = FactoryDispatchLineBatch
             parents = {"dispatch_line_id": line.id}
@@ -161,7 +161,7 @@ def persist_dispatch_batch_groups(groups):
     for group in groups:
         line = group["dispatch_line"]
         if totals.get(int(line.id), 0) != int(line.dispatched_qty):
-            raise DispatchBatchValidationError("Batch total must equal the complete canonical Dispatch Line Qty.")
+            raise DispatchBatchValidationError("Batch total must equal the complete canonical Dispatch Line Quantity.")
     db.session.flush()
     return result
 

@@ -74,7 +74,7 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
             _link("Order Request", "procurement", "factory_order_requests", "factory.order_requests", active_endpoints=("factory.order_requests", "factory.order_details")),
             _link("Confirmed Orders", "procurement", "factory_confirmed_orders", "factory.confirmed_orders", active_endpoints=("factory.confirmed_orders", "factory.confirmed_order_details"), active_prefixes=("factory_dispatch.",)),
         ),
-        active_prefixes=("factory.", "factory_dispatch.", "factory_documents."),
+        active_prefixes=("factory.", "factory_dispatch.", "factory_documents.", "factory_departments."),
         workspaces=("life",),
     ),
     ModuleDefinition(

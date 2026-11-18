@@ -144,7 +144,7 @@ def _sales_filter(stmt, spec: dict):
 def operations_requirement_subquery(user, spec: dict, name: str = "mnc_requirement"):
     """Canonical open requirement by Item.
 
-    Requirement = Operations Qty - effective Invoice - active Booking - active Hold.
+    Requirement = Operations Quantity - effective Invoice - active Booking - active Hold.
     The exact same normalized sources used by Sales Orders are reused here.
     """
     invoiced = effective_invoiced_qty_subquery(f"{name}_invoice")
@@ -326,21 +326,21 @@ def top_due_pos_payload(user, spec: dict):
     rows = list(db.session.execute(stmt.group_by(OperationsOrder.id, OperationsOrder.external_po_number).where(open_po_predicate()).order_by(func.sum(remaining).desc()).limit(int(spec.get("top_n") or 10))))
     maxv = max((float(r.value or 0) for r in rows), default=0)
     points = [{"label": r.label, "primary": float(r.value or 0), "height": 0 if maxv <= 0 else max(2, round(float(r.value or 0)/maxv*100,2))} for r in rows]
-    return {"kind":"chart","title_override":"Top POs by Due Qty","series_labels":["Due Qty"],"points":points,"unit":"pcs","detail_available":True}
+    return {"kind":"chart","title_override":"Top POs by Due Quantity","series_labels":["Due Quantity"],"points":points,"unit":"pcs","detail_available":True}
 
 
 def due_dimension_payload(user, spec: dict, dimension: str):
     req = operations_requirement_subquery(user, spec, f"mnc_due_{dimension}")
     if dimension == "supplier":
         stmt = select(Supplier.name.label("label"), func.sum(req.c.remaining_qty).label("value")).select_from(req).join(Item, Item.id==req.c.item_id).join(Supplier, Supplier.id==Item.supplier_id).group_by(Supplier.id,Supplier.name)
-        title = "Due Qty by Supplier"
+        title = "Due Quantity by Supplier"
     else:
         stmt = select((Item.item_code + literal(" · ") + Item.item_name).label("label"), req.c.remaining_qty.label("value")).select_from(req).join(Item, Item.id==req.c.item_id)
-        title = "Due Qty by Item"
+        title = "Due Quantity by Item"
     rows = list(db.session.execute(stmt.order_by(desc("value")).limit(int(spec.get("top_n") or 10))))
     maxv=max((float(r.value or 0) for r in rows),default=0)
     points=[{"label":r.label,"primary":float(r.value or 0),"height":0 if maxv<=0 else max(2,round(float(r.value or 0)/maxv*100,2))} for r in rows]
-    return {"kind":"chart","title_override":title,"series_labels":["Due Qty"],"points":points,"unit":"pcs","detail_available":True}
+    return {"kind":"chart","title_override":title,"series_labels":["Due Quantity"],"points":points,"unit":"pcs","detail_available":True}
 
 
 def invoice_business_summary_payload(user, spec: dict):
@@ -442,7 +442,7 @@ def _date_bounds(spec: dict):
 def _ranking_payload(title, rows):
     maxv=max((float(r.value or 0) for r in rows),default=0)
     points=[{"label":f"{r.item_code} · {r.item_name}","primary":float(r.value or 0),"height":0 if maxv<=0 else max(2,round(float(r.value or 0)/maxv*100,2))} for r in rows]
-    return {"kind":"chart","title_override":title,"series_labels":["Qty"],"points":points,"unit":"pcs","detail_available":True}
+    return {"kind":"chart","title_override":title,"series_labels":["Quantity"],"points":points,"unit":"pcs","detail_available":True}
 
 
 def movement_speed_payload(spec: dict, mode: str):
@@ -535,7 +535,7 @@ def expiry_summary_payload(user,spec:dict):
     points=[{"label":"Potential Utilization","primary":float(row[4] or 0)},{"label":"Expiry Risk","primary":float(row[5] or 0)}]
     maxv=max((p["primary"] for p in points),default=0)
     for p in points:p["height"]=0 if maxv<=0 else max(2,round(p["primary"]/maxv*100,2))
-    return {"kind":"chart","title_override":"Expiry Watch","subtitle":window,"series_labels":["Qty"],"points":points,"unit":"pcs","kpis":[{"label":"Near-Expiry Items","value":row[0] or 0},{"label":"Near-Expiry On Hand","value":row[1] or 0},{"label":"Near-Expiry Available","value":row[2] or 0},{"label":"Open Requirement","value":row[3] or 0},{"label":"Potential Utilization","value":row[4] or 0},{"label":"Expiry Risk","value":row[5] or 0}],"detail_available":True}
+    return {"kind":"chart","title_override":"Expiry Watch","subtitle":window,"series_labels":["Quantity"],"points":points,"unit":"pcs","kpis":[{"label":"Near-Expiry Items","value":row[0] or 0},{"label":"Near-Expiry On Hand","value":row[1] or 0},{"label":"Near-Expiry Available","value":row[2] or 0},{"label":"Open Requirement","value":row[3] or 0},{"label":"Potential Utilization","value":row[4] or 0},{"label":"Expiry Risk","value":row[5] or 0}],"detail_available":True}
 
 
 def expiry_ranking_payload(user,spec:dict,mode:str):
@@ -549,7 +549,7 @@ def expiry_ranking_payload(user,spec:dict,mode:str):
         v=float(getattr(r,value_key) or 0); days=(r.nearest_expiry-business_today()).days if r.nearest_expiry else None
         points.append({"label":f"{r.item_code} · {r.item_name}","primary":v,"secondary":float(r.requirement or 0),"height":0 if maxv<=0 else max(2,round(v/maxv*100,2)),"expiry":r.nearest_expiry.isoformat() if r.nearest_expiry else None,"days_to_expiry":days,"requirement":float(r.requirement or 0),"potential":float(r.potential or 0),"risk":float(r.risk or 0)})
     _,_,window=expiry_bounds(spec)
-    return {"kind":"chart","title_override":title,"subtitle":window,"series_labels":["Expiry Qty","Requirement"],"points":points,"unit":"pcs","detail_available":True}
+    return {"kind":"chart","title_override":title,"subtitle":window,"series_labels":["Expiry Quantity","Requirement"],"points":points,"unit":"pcs","detail_available":True}
 
 
 def expiry_vs_requirement_payload(user,spec:dict):
@@ -566,7 +566,7 @@ def expiry_utilization_payload(user,spec:dict):
     row=db.session.execute(select(func.coalesce(func.sum(potential),0),func.coalesce(func.sum(risk),0)).select_from(expiry).outerjoin(req,req.c.item_id==expiry.c.item_id)).one()
     points=[{"label":"Potentially Utilizable","primary":float(row[0] or 0)},{"label":"At Risk / Excess","primary":float(row[1] or 0)}]
     _,_,window=expiry_bounds(spec)
-    return {"kind":"chart","title_override":"Potential Utilization vs Expiry Risk","subtitle":window,"series_labels":["Qty"],"points":points,"unit":"pcs","detail_available":True}
+    return {"kind":"chart","title_override":"Potential Utilization vs Expiry Risk","subtitle":window,"series_labels":["Quantity"],"points":points,"unit":"pcs","detail_available":True}
 
 
 def expiry_by_month_payload(spec:dict):
@@ -579,7 +579,7 @@ def expiry_by_month_payload(spec:dict):
     stmt=_apply_item_filters(stmt,spec,item_col=InventoryReceipt.item_id)
     rows=list(db.session.execute(stmt.group_by(period).order_by(period)))
     maxv=max((float(r.value or 0) for r in rows),default=0); points=[{"label":r.period.strftime("%b %Y") if r.period else "","primary":float(r.value or 0),"height":0 if maxv<=0 else max(2,round(float(r.value or 0)/maxv*100,2))} for r in rows]
-    return {"kind":"chart","title_override":"Expiry Qty by Month","subtitle":window,"series_labels":[f"{basis.replace('_',' ').title()} Qty"],"points":points,"unit":"pcs","detail_available":True}
+    return {"kind":"chart","title_override":"Expiry Quantity by Month","subtitle":window,"series_labels":[f"{basis.replace('_',' ').title()} Quantity"],"points":points,"unit":"pcs","detail_available":True}
 
 
 def expiry_dimension_payload(spec:dict,dimension:str):
@@ -598,7 +598,7 @@ def expiry_dimension_payload(spec:dict,dimension:str):
     stmt=_apply_item_filters(stmt,spec,item_col=InventoryReceipt.item_id)
     rows=list(db.session.execute(stmt.group_by(*groups).order_by(func.sum(qty).desc()).limit(int(spec.get("top_n") or 10))))
     maxv=max((float(r.value or 0) for r in rows),default=0); points=[{"label":r.label,"primary":float(r.value or 0),"height":0 if maxv<=0 else max(2,round(float(r.value or 0)/maxv*100,2))} for r in rows]
-    return {"kind":"chart","title_override":title,"subtitle":window,"series_labels":["Qty"],"points":points,"unit":"pcs","detail_available":True}
+    return {"kind":"chart","title_override":title,"subtitle":window,"series_labels":["Quantity"],"points":points,"unit":"pcs","detail_available":True}
 
 
 def expiry_batch_detail_statement(spec:dict):
@@ -671,7 +671,7 @@ def invoice_detail_statement(user, spec: dict):
         Invoice.invoice_number.label("INVOICE"),Invoice.status.label("STATUS"),Invoice.paid.label("PAID"),Invoice.receipt.label("RECEIPT"),
         Invoice.asn_number.label("ASN"),Invoice.gr_number.label("GR"),Invoice.sus_number.label("SUS"),Invoice.created_at.label("CREATED AT"),
         OperationsOrder.external_po_number.label("PO"),OperationsOrderLine.line_number.label("LINE"),Item.item_code.label("ITEM CODE"),Item.nupco_code.label("NUPCO"),Item.item_name.label("ITEM"),
-        InvoiceLine.invoice_qty.label("INVOICE QTY"),InvoiceLine.sales_rep_name_snapshot.label("SALES REP"),InvoiceLine.tender_snapshot.label("TENDER"),InvoiceLine.hospital_store_snapshot.label("HOSPITAL / STORE")
+        InvoiceLine.invoice_qty.label("INVOICE QUANTITY"),InvoiceLine.sales_rep_name_snapshot.label("SALES REP"),InvoiceLine.tender_snapshot.label("TENDER"),InvoiceLine.hospital_store_snapshot.label("HOSPITAL / STORE")
     ).select_from(InvoiceLine).join(Invoice,Invoice.id==InvoiceLine.invoice_id).join(OperationsOrderLine,OperationsOrderLine.id==InvoiceLine.operations_order_line_id).join(OperationsOrder,OperationsOrder.id==OperationsOrderLine.operations_order_id).join(Item,Item.id==InvoiceLine.item_id))
     pred=operations_line_scope_predicate(user)
     if pred is not None: stmt=stmt.where(pred)
@@ -687,7 +687,7 @@ def delivered_detail_statement(user, spec: dict):
     item_identity=func.coalesce(OperationsBooking.replacement_item_id,OperationsBooking.item_id)
     stmt=(select(
         OperationsBooking.booking_ref.label("BOOKING"),OperationsOrder.external_po_number.label("PO"),OperationsOrderLine.line_number.label("LINE"),
-        Item.item_code.label("ITEM CODE"),Item.nupco_code.label("NUPCO"),Item.item_name.label("ITEM"),OperationsBooking.actual_fulfillment_qty.label("DELIVERED QTY"),
+        Item.item_code.label("ITEM CODE"),Item.nupco_code.label("NUPCO"),Item.item_name.label("ITEM"),OperationsBooking.actual_fulfillment_qty.label("DELIVERED QUANTITY"),
         OperationsBooking.delivered_at.label("DELIVERED AT"),OperationsOrderLine.med_rep.label("SALES REP"),OperationsOrderLine.tender.label("TENDER"),OperationsOrderLine.hospital.label("DELIVERY TYPE"),OperationsOrderLine.delivery_location.label("DELIVERY LOCATION")
     ).select_from(OperationsBooking).join(OperationsOrderLine,OperationsOrderLine.id==OperationsBooking.operations_entry_id).join(OperationsOrder,OperationsOrder.id==OperationsOrderLine.operations_order_id).join(Item,Item.id==item_identity).where(OperationsBooking.status=="DELIVERED"))
     pred=operations_line_scope_predicate(user)
@@ -707,7 +707,7 @@ def shipment_eta_detail_statement(spec: dict):
     days=(today-Shipment.expected_arrival_date)
     stmt=select(
         Shipment.shipment_ref.label("SHIPMENT"),Shipment.status.label("STATUS"),Shipment.expected_arrival_date.label("ETA"),days.label("DAYS PAST ETA"),
-        Shipment.shipped_qty.label("SHIPMENT QTY"),Shipment.bl_number.label("BL NO"),Shipment.container_number.label("CONTAINER"),Shipment.transport_mode.label("MODE")
+        Shipment.shipped_qty.label("SHIPMENT QUANTITY"),Shipment.bl_number.label("BL NO"),Shipment.container_number.label("CONTAINER"),Shipment.transport_mode.label("MODE")
     ).where(Shipment.is_active.is_(True),Shipment.status.in_(active_statuses),Shipment.expected_arrival_date<today)
     return stmt.order_by(Shipment.expected_arrival_date.asc(),Shipment.id.asc())
 
@@ -719,7 +719,7 @@ def expired_stock_payload(spec: dict):
     stmt=select(Item.item_code,Item.item_name,value.label("value"),expiry.c.nearest_expiry).select_from(expiry).join(Item,Item.id==expiry.c.item_id).order_by(value.desc(),expiry.c.nearest_expiry.asc()).limit(int(copied.get("top_n") or 10))
     rows=list(db.session.execute(stmt)); maxv=max((float(r.value or 0) for r in rows),default=0)
     points=[{"label":f"{r.item_code} · {r.item_name}","primary":float(r.value or 0),"height":0 if maxv<=0 else max(2,round(float(r.value or 0)/maxv*100,2)),"expiry":r.nearest_expiry.isoformat() if r.nearest_expiry else None} for r in rows]
-    return {"kind":"chart","title_override":"Expired Stock","subtitle":f"{basis.replace('_',' ').title()} Qty","series_labels":["Expired Qty"],"points":points,"unit":"pcs","detail_available":True}
+    return {"kind":"chart","title_override":"Expired Stock","subtitle":f"{basis.replace('_',' ').title()} Quantity","series_labels":["Expired Quantity"],"points":points,"unit":"pcs","detail_available":True}
 
 def analytics_detail_bundle(user,spec:dict,perms:dict|None=None,*,limit:int|None=500):
     key=str(spec.get("widget_key") or "")

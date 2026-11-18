@@ -21,7 +21,7 @@ def effective_invoiced_qty_subquery(name: str = 'effective_invoice_qty', *, line
     """Canonical quantity = opening + ACTIVE actual - ACTIVE explicit matches.
 
     UNION ALL aggregates independent legs; no multiplicative invoice/match joins.
-    Cancellation restores unmatched historical Qty rather than silently erasing
+    Cancellation restores unmatched historical Quantity rather than silently erasing
     the original opening. There is no invented Invoice, date, count or value.
     Optional line_ids bounds write-validation/import aggregates to their chunk.
     """

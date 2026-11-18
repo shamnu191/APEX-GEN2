@@ -38,6 +38,11 @@ def _authorize(actor, *, already_confirmed=False):
 
 def _queue_notifications(po, event, actor_id):
     """Business flush is outside the optional-communication savepoint."""
+    from SIERRA_LIFE.app.modules.factory.synchronization import intercompany_customer_order
+    if intercompany_customer_order(po.id) is not None:
+        # Healthcare's inbox owns customer notifications. The Life transaction
+        # commits the response and its durable event without a remote lookup.
+        return ()
     from SIERRA_LIFE.app.modules.notifications import services as central
     db.session.flush()
     message = f"{po.po_ref}: {event.status.replace('_',' ').title()}. Supplier responses were recorded; review Shortfall and unanswered lines."
@@ -147,7 +152,7 @@ def confirm_supplier_quantities(*, po_id:int, actor_id:int, confirmations, reque
             progress = commitment_rows[answer.line_id]
             minimum = int(progress.get("committed", max(int(progress["dispatched"]), int(progress.get("physical_received",0)))))
             if answer.after < minimum:
-                raise ConfirmationConflictError("Supplier Responded Qty cannot be below already dispatched or physically received quantity.")
+                raise ConfirmationConflictError("Supplier Responded Quantity cannot be below already dispatched or physically received quantity.")
         line_eta = {}
         selected_by_id = {int(line.id): line for line in selected_lines}
         for answer in increments:
@@ -281,6 +286,10 @@ def submit_factory_response(*, po_id: int, actor_id: int, confirmations, request
             PurchaseOrderLine.id.in_(tuple(proposed))).with_only_columns(PurchaseOrderLine.id)))
         if eligible != set(proposed):
             raise PermissionError("A selected PO line is outside your issued Factory scope.")
+        from SIERRA_LIFE.app.modules.factory.departments import require_department_lines
+        from SIERRA_LIFE.app.modules.factory.synchronization import require_customer_identity
+        require_department_lines(actor, po.id, proposed)
+        require_customer_identity(po, proposed)
         previous = db.session.scalar(select(SupplierConfirmationEvent).where(
             SupplierConfirmationEvent.purchase_order_id == po.id, SupplierConfirmationEvent.request_key == token))
         previous_proposal = db.session.scalar(select(FactoryQuantityProposal).where(
@@ -311,8 +320,14 @@ def submit_factory_response(*, po_id: int, actor_id: int, confirmations, request
                 raise ConfirmationValidationError("Use the initial response form to answer an unanswered line.")
         if revision and not comment:
             raise ConfirmationValidationError("Enter a reason when revising an existing Factory response or ETA.")
+        for value in proposed.values():
+            if value["quantity"] == 0 and not (str(value.get("remarks") or "").strip() or comment):
+                raise ConfirmationValidationError("Enter a rejection reason for every line marked unable to supply.")
+            if value["quantity"] == 0 and not value.get("remarks"):
+                value["remarks"] = comment
+        from SIERRA_LIFE.app.modules.factory.approval_policy import requires_customer_approval
         differences = {line_id: value for line_id, value in proposed.items()
-            if value["quantity"] != state["quantities"][line_id]}
+            if requires_customer_approval(po, state, line_id, value)}
         equal = {line_id: value for line_id, value in proposed.items() if line_id not in differences}
         proposal = stage_factory_proposal(po=po, actor_id=actor_id, proposed=differences, request_key=token,
             payload_sha256=digest, remarks=comment, state=state) if differences else None

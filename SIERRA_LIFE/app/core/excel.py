@@ -13,6 +13,8 @@ import re
 from typing import BinaryIO, Iterable, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
+from SIERRA_LIFE.app.core.quantity_labels import quantity_label
+
 from flask import current_app, has_app_context
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
@@ -527,7 +529,7 @@ def _build_xlsx_response_bytes(
     header_row = []
     for header in headers:
         alignment = ALIGN_HEADER_RIGHT if _is_quantity_header(header) else ALIGN_HEADER_LEFT
-        header_row.append(_styled_cell(ws, header, font=FONT_HEADER, fill=FILL_NAVY, alignment=alignment, border=HEADER_BORDER))
+        header_row.append(_styled_cell(ws, quantity_label(header), font=FONT_HEADER, fill=FILL_NAVY, alignment=alignment, border=HEADER_BORDER))
     ws.append(header_row)
     ws.row_dimensions[TABLE_HEADER_ROW].height = 30
 
@@ -839,7 +841,7 @@ def xlsx_multi_sheet_response_bytes(
             header_row = []
             for header in headers:
                 alignment = ALIGN_HEADER_RIGHT if _is_quantity_header(header) else ALIGN_HEADER_LEFT
-                header_row.append(_styled_cell(ws, header, font=FONT_HEADER, fill=FILL_NAVY, alignment=alignment, border=HEADER_BORDER))
+                header_row.append(_styled_cell(ws, quantity_label(header), font=FONT_HEADER, fill=FILL_NAVY, alignment=alignment, border=HEADER_BORDER))
             ws.append(header_row)
             ws.row_dimensions[TABLE_HEADER_ROW].height = 30
 
@@ -1075,7 +1077,7 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
     ws.title = "Inventory Upload"
     headers = [
         "Select Item By", "Select Item", "Item Code", "NUPCO Code", "Item Name",
-        "Batch", "MFG Date", "EXP Date", "Location", "Location Qty",
+        "Batch", "MFG Date", "EXP Date", "Location", "Location Quantity",
     ]
     _template_header(ws, headers)
 
@@ -1138,7 +1140,7 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
     )
     _positive_integer_validation(
         ws, f"J2:J{TEMPLATE_INPUT_ROWS + 1}",
-        title="Location Qty", message="Enter a whole number greater than zero.",
+        title="Location Quantity", message="Enter a whole number greater than zero.",
     )
 
     last_item_row = max(2, len(item_rows) + 1)

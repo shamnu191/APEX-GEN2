@@ -13,6 +13,8 @@ import re
 from typing import BinaryIO, Iterable, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
+from SIERRA_HEALTHCARE.app.core.quantity_labels import quantity_label
+
 from flask import current_app, has_app_context
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
@@ -532,7 +534,7 @@ def _build_xlsx_response_bytes(
     header_row = []
     for header in headers:
         alignment = ALIGN_HEADER_RIGHT if _is_quantity_header(header) else ALIGN_HEADER_LEFT
-        header_row.append(_styled_cell(ws, header, font=FONT_HEADER, fill=FILL_NAVY, alignment=alignment, border=HEADER_BORDER))
+        header_row.append(_styled_cell(ws, quantity_label(header), font=FONT_HEADER, fill=FILL_NAVY, alignment=alignment, border=HEADER_BORDER))
     ws.append(header_row)
     ws.row_dimensions[TABLE_HEADER_ROW].height = 30
 
@@ -688,7 +690,7 @@ def append_report_detail_sheet(workbook, spec, *, company_title=COMPANY_TITLE):
     ws.append([_styled_cell(ws, company_title if i == 0 else None, font=FONT_TITLE, fill=FILL_NAVY) for i in range(len(headers))])
     ws.append([_styled_cell(ws, str(spec["name"]), font=FONT_REPORT)])
     ws.append([_styled_cell(ws, spec.get("note", "Read-only detail records; summary totals are not additive across repeated report rows."), alignment=ALIGN_LEFT_WRAP)])
-    ws.append([_styled_cell(ws, h, font=FONT_HEADER, fill=FILL_NAVY, alignment=ALIGN_HEADER_LEFT) for h in headers])
+    ws.append([_styled_cell(ws, quantity_label(h), font=FONT_HEADER, fill=FILL_NAVY, alignment=ALIGN_HEADER_RIGHT if _is_quantity_header(h) else ALIGN_HEADER_LEFT) for h in headers])
     count = 0
     for row in spec["rows"]:
         count += 1
@@ -924,7 +926,7 @@ def xlsx_multi_sheet_response_bytes(
             header_row = []
             for header in headers:
                 alignment = ALIGN_HEADER_RIGHT if _is_quantity_header(header) else ALIGN_HEADER_LEFT
-                header_row.append(_styled_cell(ws, header, font=FONT_HEADER, fill=FILL_NAVY, alignment=alignment, border=HEADER_BORDER))
+                header_row.append(_styled_cell(ws, quantity_label(header), font=FONT_HEADER, fill=FILL_NAVY, alignment=alignment, border=HEADER_BORDER))
             ws.append(header_row)
             ws.row_dimensions[TABLE_HEADER_ROW].height = 30
 
@@ -1160,7 +1162,7 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
     ws.title = "Inventory Upload"
     headers = [
         "Select Item By", "Select Item", "Item Code", "NUPCO Code", "Item Name",
-        "Batch", "MFG Date", "EXP Date", "Location", "Location Qty",
+        "Batch", "MFG Date", "EXP Date", "Location", "Location Quantity",
     ]
     _template_header(ws, headers)
 
@@ -1223,7 +1225,7 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
     )
     _positive_integer_validation(
         ws, f"J2:J{TEMPLATE_INPUT_ROWS + 1}",
-        title="Location Qty", message="Enter a whole number greater than zero.",
+        title="Location Quantity", message="Enter a whole number greater than zero.",
     )
 
     last_item_row = max(2, len(item_rows) + 1)

@@ -354,7 +354,7 @@ def _validate_po_values(row, actor, *, selected_po, requested, mode):
             raise DeliveryRequestValidationError('Every requested line requires an active canonical Item.')
         remaining = max(0, int(quantities[line.id].remaining_qty)) if line.id in quantities else 0
         if requested[line.id] > remaining:
-            raise DeliveryRequestValidationError(f'PO Line {line.line_number}: Required Qty exceeds current Remaining Qty ({remaining:,}).')
+            raise DeliveryRequestValidationError(f'PO Line {line.line_number}: Required Quantity exceeds current Remaining Quantity ({remaining:,}).')
     return lines
 
 
@@ -364,11 +364,11 @@ def _validate_private_values(row, actor, items):
     wanted = {}
     for item in items:
         if not isinstance(item, dict) or set(item) - {'item_id', 'requested_qty'}:
-            raise DeliveryRequestValidationError('Use only Item and Requested Qty for Private / Cash lines.')
+            raise DeliveryRequestValidationError('Use only Item and Requested Quantity for Private / Cash lines.')
         item_id = _positive(item.get('item_id'), 'Item')
         if item_id in wanted:
             raise DeliveryRequestValidationError('Select each Item only once.')
-        wanted[item_id] = _positive(item.get('requested_qty'), 'Requested Qty')
+        wanted[item_id] = _positive(item.get('requested_qty'), 'Requested Quantity')
     selected = list(db.session.scalars(select(Item).where(Item.id.in_(sorted(wanted)), Item.is_active.is_(True),
         item_cost_visibility_predicate(row.requested_by), item_cost_visibility_predicate(actor))
         .order_by(Item.id).with_for_update(of=Item)))
@@ -644,7 +644,7 @@ def approval_history_for_user(user, row):
                 identity += f'{item.item_code} · {item.item_name}'
                 old_qty, new_qty = old.get('requested_qty') if old else None, new.get('requested_qty') if new else None
                 if old_qty != new_qty:
-                    changes.append({'field': identity + ' — Requested Qty', 'old_value': old_qty or '—', 'new_value': new_qty or '—'})
+                    changes.append({'field': identity + ' — Requested Quantity', 'old_value': old_qty or '—', 'new_value': new_qty or '—'})
                 if old and new and old['item_id'] != new['item_id']:
                     changes.append({'field': identity + ' — Item', 'old_value': items[str(old['item_id'])].item_name,
                         'new_value': items[str(new['item_id'])].item_name})

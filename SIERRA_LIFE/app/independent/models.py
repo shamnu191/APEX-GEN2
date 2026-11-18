@@ -87,6 +87,8 @@ class LifeCustomerOrder(db.Model):
     customer_order_reference = db.Column(String(120), nullable=False)
     source_instance = db.Column(String(36), nullable=False)
     __table_args__ = (UniqueConstraint('customer_id', 'source_instance', 'customer_order_reference'),)
+    customer = db.relationship('LifeCustomer', lazy='selectin')
+    purchase_order = db.relationship('PurchaseOrder', back_populates='life_customer_order')
 
 
 class LifeFactoryCutover(db.Model):

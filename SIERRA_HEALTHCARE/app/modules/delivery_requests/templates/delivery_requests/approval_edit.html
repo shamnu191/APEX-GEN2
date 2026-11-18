@@ -21,17 +21,18 @@
       <div class="drq-candidate-pagination" id="drqCandidatePagination" hidden><button type="button" class="btn btn-ghost btn-small" id="drqCandidatePrevious">Previous</button><span id="drqCandidatePage" role="status"></span><button type="button" class="btn btn-ghost btn-small" id="drqCandidateNext">Next</button></div>
     </section>
     {% if editor_config.requestType == 'CELIAC' %}
-    <section class="detail-section"><div class="detail-section-heading"><span>02</span><div><strong>Celiac Request Details</strong><small>{{ 'The selected PO and area remain attached to this request. Correct its item quantities below.' if editor_config.boundPo else 'Warehouse selects the Celiac PO and actual item quantities after this original request is approved.' }}</small></div></div>
+    <section class="detail-section"><div class="detail-section-heading"><span>02</span><div><strong>Celiac Request Details</strong><small>{{ 'The selected PO and area remain attached to this request. Correct its item quantities below.' if editor_config.boundPo else 'Warehouse selects the Celiac PO after approval; item quantities are calculated automatically from box denominations.' }}</small></div></div>
       <div class="drq-editor-fields">
         <label class="form-field"><span>Area *</span><input id="drqEditorAreaName" type="text" readonly required aria-describedby="drqAreaHelp"><small id="drqAreaHelp">{{ 'Area of the selected PO lines.' if editor_config.boundPo else 'Use Area Search above to change the assigned area.' }}</small></label>
         <label class="form-field"><span>Hospital Name *</span><input id="drqEditorHospital" type="text" maxlength="300" required></label>
-        <label class="form-field"><span>Number of Meals *</span><input id="drqEditorMeals" type="text" inputmode="numeric" pattern="[0-9]+" required><small>Meals remain separate from PO item quantities.</small></label>
+        <label class="form-field"><span>Number of Meals *</span><input id="drqEditorMeals" type="text" inputmode="numeric" pattern="[0-9]+" required><small>Requested Quantity = box denomination × Number of Meals.</small></label>
+        <fieldset class="drq-replacement-choice"><legend>Box Size *</legend><input type="hidden" id="drqEditorBox"><div><label><input type="radio" name="box_size" value="BIG_BOX" required> Big Box</label><label><input type="radio" name="box_size" value="SMALL_BOX" required> Small Box</label></div><small class="drq-inline-error" data-box-error role="alert" hidden>Please select Big Box or Small Box.</small></fieldset>
       </div>
     </section>
     {% endif %}
     {% if editor_config.requestType != 'CELIAC' or editor_config.boundPo %}
     <section class="detail-section"><div class="detail-section-heading"><span>{{ '03' if editor_config.requestType == 'PO_DELIVERY' else '02' }}</span><div><strong>Requested Items</strong><small>Update the requested quantity or add/remove permitted items.</small></div></div>
-      <div class="table-wrap drq-editor-lines-wrap"><table class="erp-table commercial-table drq-editor-lines"><thead><tr>{% if editor_config.requestType == 'PO_DELIVERY' or editor_config.boundPo %}<th>PO Line</th>{% endif %}<th>Item Code / NUPCO</th><th>Item Name</th><th class="quantity-head">Requested Qty</th><th class="action-head">Action</th></tr></thead><tbody id="drqEditorLines"></tbody></table></div>
+      <div class="table-wrap drq-editor-lines-wrap"><table class="erp-table commercial-table drq-editor-lines"><thead><tr>{% if editor_config.requestType == 'PO_DELIVERY' or editor_config.boundPo %}<th>PO Line</th>{% endif %}<th>Item Code / NUPCO</th><th>Item Name</th><th class="quantity-head">Requested Quantity</th><th class="action-head">Action</th></tr></thead><tbody id="drqEditorLines"></tbody></table></div>
       <p class="cell-secondary" id="drqEditorLineCount"></p>
     </section>
     {% endif %}
@@ -47,4 +48,4 @@
 </section>
 <script type="application/json" id="deliveryApprovalEditorConfig">{{ editor_config|tojson }}</script>
 {% endblock %}
-{% block extra_scripts %}<script src="{{ url_for('static', filename='js/delivery_request_approval.js') }}?v=0156" defer></script>{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static', filename='js/delivery_request_approval.js') }}?v=0189" defer></script>{% endblock %}

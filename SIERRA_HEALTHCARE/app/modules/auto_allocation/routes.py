@@ -373,7 +373,7 @@ def _text(value):
 
 def _export(rows, entries, *, provisional, reference=""):
     headers = ["PO Number", "PO Line Number", "NUPCO", "Item Code", "Item Name", "Batch Number", "MFG", "EXP",
-               "Batch Allocated Qty", "Remaining Qty", "Total Qty to Book", "Assigned User", "Distribution %", "Minimum Coverage %", "Manual Auto Qty", "Booking Reference", "Delivery Date"]
+               "Batch Allocated Quantity", "Remaining Quantity", "Total Quantity to Book", "Assigned User", "Distribution %", "Minimum Coverage %", "Manual Auto Quantity", "Booking Reference", "Delivery Date"]
     data = []
     for row in rows:
         entry = entries[str(row["id"])]

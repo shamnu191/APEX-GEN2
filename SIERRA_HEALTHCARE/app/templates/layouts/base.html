@@ -27,7 +27,7 @@
   {% if request.blueprint == 'delivery_requests' %}<link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_request_tables.css') }}?v=0112">{% endif %}
   {% if request.blueprint == 'transfer_out' %}<link rel="stylesheet" href="{{ url_for('static',filename='css/transfer_view_details.css') }}?v=0112">{% endif %}
   {% if current_user.is_authenticated %}<link rel="stylesheet" href="{{ url_for('static', filename='css/table_viewport.css') }}?v=0122">{% endif %}
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/table_alignment.css') }}?v=0131">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/table_alignment.css') }}?v=0189">
   {% if current_user.is_authenticated %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/aurora.css') }}?v=0123">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/aurora_navigation.css') }}?v=0165-launcher">
@@ -92,7 +92,7 @@
   <script src="{{ url_for('static', filename='js/workspace_switch.js') }}?v=0157" defer></script>
   {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/workspace_profile_dropdown.js') }}?v=0130" defer></script>{% endif %}
   <script src="{{ url_for('static', filename='js/notifications.js') }}?v=0157" defer></script>
-  <script src="{{ url_for('static', filename='js/phase4.js') }}?v=0187" defer></script>
+  <script src="{{ url_for('static', filename='js/phase4.js') }}?v=0190" defer></script>
   {% if request.blueprint == 'warehouse_receipts' %}<script src="{{ url_for('static', filename='js/phase5.js') }}?v=0164" defer></script>{% endif %}
   <script src="{{ url_for('static', filename='js/replacement_selector_core.js') }}?v=0156" defer></script>
   {% if request.endpoint == 'inventory.add_receipt' %}<script src="{{ url_for('static', filename='js/direct_receipts.js') }}?v=0156" defer></script>{% endif %}

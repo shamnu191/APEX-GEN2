@@ -88,11 +88,11 @@ def _normalize_requested_lines(values: dict | None) -> dict[int, int]:
         if not line_text.isdigit():
             raise DeliveryRequestValidationError("Select valid Sales Orders Lines for delivery.")
         if not qty_text.isdigit():
-            raise DeliveryRequestValidationError(f"Line {line_text}: Required Qty must be a positive whole number.")
+            raise DeliveryRequestValidationError(f"Line {line_text}: Required Quantity must be a positive whole number.")
         line_id = int(line_text)
         qty = int(qty_text)
         if line_id <= 0 or qty <= 0 or line_id > 9223372036854775807 or qty > 9223372036854775807:
-            raise DeliveryRequestValidationError(f"Line {line_text}: Required Qty must be greater than zero.")
+            raise DeliveryRequestValidationError(f"Line {line_text}: Required Quantity must be greater than zero.")
         if line_id in normalized:
             raise DeliveryRequestValidationError("Select each Sales Orders Line only once.")
         normalized[line_id] = qty
@@ -210,7 +210,7 @@ def create_delivery_request(
     only ``operations_order_lines``; Item/Order relationships are loaded with
     select-in queries so PostgreSQL never receives ``FOR UPDATE`` against the
     nullable side of an outer join. Requestable quantity is then recomputed as
-    final Operations Remaining (Qty - Invoice - Active Booking - Active On Hold). Pending Delivery Request Qty is not subtracted again.
+    final Operations Remaining (Quantity - Invoice - Active Booking - Active On Hold). Pending Delivery Request Quantity is not subtracted again.
     """
     try:
         actor_id = int(requested_by_user.id)
@@ -291,10 +291,10 @@ def create_delivery_request(
         required = int(requested[int(line.id)])
         product_name = str(line.item.item_name or line.product_description or "Product")
         if required <= 0:
-            failures.append(f"Line {line.line_number} ({product_name}): Required Qty must be greater than zero.")
+            failures.append(f"Line {line.line_number} ({product_name}): Required Quantity must be greater than zero.")
         elif required > requestable:
             failures.append(
-                f"Line {line.line_number} ({product_name}): Required Qty {required:,} exceeds current Requestable Qty {requestable:,}."
+                f"Line {line.line_number} ({product_name}): Required Quantity {required:,} exceeds current Requestable Quantity {requestable:,}."
             )
         else:
             payloads.append((line, required))
@@ -414,7 +414,7 @@ def create_private_delivery_request(
             raise DeliveryRequestValidationError("The same Item cannot be added twice to one Private / Cash request.")
         seen_item_ids.add(item_id)
         if not qty_text.isdigit() or not 0 < int(qty_text) <= 9223372036854775807:
-            raise DeliveryRequestValidationError(f"Request Item {index}: Qty must be a positive whole number.")
+            raise DeliveryRequestValidationError(f"Request Item {index}: Quantity must be a positive whole number.")
         normalized.append((item_id, int(qty_text)))
 
     item_ids = sorted(seen_item_ids)

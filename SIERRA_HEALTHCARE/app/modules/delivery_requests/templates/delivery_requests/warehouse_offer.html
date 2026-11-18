@@ -8,7 +8,7 @@
 
 {% include 'delivery_requests/_po_summary.html' %}
 <section class="hero-strip phase4-hero delivery-offer-hero">
-  <div><span class="phase-tag">WAREHOUSE · DELIVERY REQUESTS</span><div><h2>Prepare Stock Response</h2><p>Complete each requested Item line using the same Item → Batch → Location/Qty stock workflow used by Transfer Out.</p></div></div>
+  <div><span class="phase-tag">WAREHOUSE · DELIVERY REQUESTS</span><div><h2>Prepare Stock Response</h2><p>Complete each requested Item line using the same Item → Batch → Location/Quantity stock workflow used by Transfer Out.</p></div></div>
 </section>
 
 <section class="panel delivery-offer-page delivery-offer-three-card-page" id="deliveryOfferPage" data-request-id="{{ delivery_request.id }}" data-request-mode="{{ delivery_request.request_mode or '' }}" data-request-type="{{ delivery_request.request_type }}">
@@ -72,13 +72,13 @@
           </div>
           <div class="delivery-offer-requested-metrics">
             {% if not delivery_request.is_private %}<div><span>PO Line</span><strong>{{ op.line_number if op else '—' }}</strong></div>{% endif %}
-            <div><span>Requested Qty</span><strong>{{ '{:,}'.format(line.requested_qty) }}</strong></div>
-            <div><span>{{ 'Requested Qty Available' if delivery_request.is_private else 'Current Remaining' }}</span><strong>{{ '{:,}'.format(current_remaining) }}</strong></div>
+            <div><span>Requested Quantity</span><strong>{{ '{:,}'.format(line.requested_qty) }}</strong></div>
+            <div><span>{{ 'Requested Quantity Available' if delivery_request.is_private else 'Current Remaining' }}</span><strong>{{ '{:,}'.format(current_remaining) }}</strong></div>
           </div>
           {% if delivery_request.is_private %}
           <input type="hidden" data-offer-original-qty value="0">
           {% elif delivery_request.request_mode == 'REPLACEMENT_ALLOWED' %}
-          <label class="form-field delivery-offer-cover-qty"><span>PO Qty to Satisfy *</span><input type="number" min="1" max="{{ [line.requested_qty, current_remaining]|min }}" step="1" inputmode="numeric" data-offer-original-qty value="{{ [line.requested_qty, current_remaining]|min }}"></label>
+          <label class="form-field delivery-offer-cover-qty"><span>PO Quantity to Satisfy *</span><input type="number" min="1" max="{{ [line.requested_qty, current_remaining]|min }}" step="1" inputmode="numeric" data-offer-original-qty value="{{ [line.requested_qty, current_remaining]|min }}"></label>
           {% else %}
           <input type="hidden" data-offer-original-qty value="0">
           {% endif %}

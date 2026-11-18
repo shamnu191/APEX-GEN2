@@ -302,7 +302,7 @@ def _operations_values(user, spec, selected):
     values = dict(db.session.execute(stmt).mappings().one())
     if "fulfilled" in selected:
         values["fulfilled"] = _operation_event(user, spec, "fulfilled")
-    return values, ("Current commitments for active Operations lines created in the selected period. Remaining = Operations Qty "
+    return values, ("Current commitments for active Operations lines created in the selected period. Remaining = Operations Quantity "
                     "− effective invoiced − active booked − active Operations hold; negative discrepancies are preserved. "
                     "Fulfilled is a separate physical delivery-event volume, by actual delivered date and actual fulfilled Item.")
 
@@ -372,7 +372,7 @@ def _trend(user, spec, key, selected):
         label = period.strftime("%b %Y" if unit == "month" else "%d %b %Y")
         points.append({"label": label, "period": period.isoformat(),
                        **{_slot(i): row.get(metric, 0) for i, metric in enumerate(selected)}})
-    note = ("Grouped in Asia/Riyadh. Effective Invoiced Qty is the current canonical quantity (unmatched historical opening plus active real invoices), "
+    note = ("Grouped in Asia/Riyadh. Effective Invoiced Quantity is the current canonical quantity (unmatched historical opening plus active real invoices), "
             "grouped by actual PO-line creation cohort; it is NOT historical invoicing activity. Other series are recorded events: orders use creation date; "
             "cancellations use cancellation date; payments use payment date; fulfilments use actual delivery date. Opening quantities have no invented invoice dates.")
     if key == "warehouse_analytics":
@@ -398,7 +398,7 @@ def build_advanced_payload(user, spec, perms):
     event_volume = chart in {"LINE", "MULTI_LINE"} or (key == "warehouse_analytics" and not current_snapshot)
     payload = {"kind": "chart", "title_override": TITLES[key], "chart_type": chart,
                "selected_metrics": selected, "metric_options": options(user, key, perms),
-               "unit": METRICS[selected[0]].unit if selected else "Qty", "detail_available": False,
+               "unit": METRICS[selected[0]].unit if selected else "Quantity", "detail_available": False,
                "snapshot": bool(current_snapshot),
                "measure_basis": "current_snapshot" if current_snapshot else ("event_volume" if event_volume else "current_cohort")}
     if not selected:
@@ -432,7 +432,7 @@ def build_advanced_payload(user, spec, perms):
         values = {metric: _invoice_metric(user, spec, metric) for metric in selected}
         note = ("Current invoice states for invoices created in the selected period. Issued means ACTIVE, excluding cancellations. "
                 "Counts use distinct invoices with authorized matching lines; quantity and SAR values sum only those lines. "
-                "Paid/unpaid totals exclude cancelled invoices. Effective Invoiced Qty uses the shared Sales Orders calculation, "
+                "Paid/unpaid totals exclude cancelled invoices. Effective Invoiced Quantity uses the shared Sales Orders calculation, "
                 "including unmatched openings, for active PO lines created in the selected period. This quantity-only cohort "
                 "does not create invoice dates, counts, payment statuses or financial values.")
     points = [{"label": METRICS[k].label, "primary": float(values.get(k, 0) or 0),

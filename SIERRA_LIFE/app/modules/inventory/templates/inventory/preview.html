@@ -12,7 +12,7 @@
     <div>
       <p class="eyebrow">{{ 'Import complete' if import_complete else 'Validation result' }}</p>
       <h2>{{ 'Inventory imported successfully' if import_complete else 'Review Item / Batch summary' }}</h2>
-      <p>Location Qty is the only uploaded stock quantity. Exact physical Location rows remain separate in PostgreSQL and can be reviewed from each summary.</p>
+      <p>Location Quantity is the only uploaded stock quantity. Exact physical Location rows remain separate in PostgreSQL and can be reviewed from each summary.</p>
     </div>
     <div class="toolbar-actions">
       {% if import_complete %}
@@ -41,7 +41,7 @@
             <small>Batch {{ group.batch or '—' }} · MFG {{ group.mfg_date or '—' }} · EXP {{ group.exp_date or '—' }}</small>
           </div>
           <div class="inventory-import-group-stats">
-            <span><small>Total Qty</small><strong>{{ '{:,}'.format(group.total_qty) }} pcs</strong></span>
+            <span><small>Total Quantity</small><strong>{{ '{:,}'.format(group.total_qty) }} pcs</strong></span>
             <span><small>Locations</small><strong>{{ group.location_count }}</strong></span>
           </div>
           <button class="btn btn-ghost btn-small" type="button" data-preview-locations="preview-locations-{{ loop.index }}">View Locations</button>
@@ -62,7 +62,7 @@
   <div class="erp-modal-card inventory-preview-location-modal">
     <header class="erp-modal-header"><div><p class="eyebrow">Inventory Upload</p><h2 id="previewLocationTitle">Physical Locations</h2></div><button class="modal-close-button" type="button" data-preview-location-close>×</button></header>
     <div class="erp-modal-body">
-      <div class="table-wrap"><table data-layout-key="inventory.preview.previewlocationtitle" class="erp-table"><thead><tr><th data-layout-column="location">Location</th><th data-layout-column="location_qty" class="quantity-cell">Location Qty</th><th data-layout-column="validation">Validation</th></tr></thead><tbody id="previewLocationRows"></tbody></table></div>
+      <div class="table-wrap"><table data-layout-key="inventory.preview.previewlocationtitle" class="erp-table"><thead><tr><th data-layout-column="location">Location</th><th data-layout-column="location_qty" class="quantity-cell">Location Quantity</th><th data-layout-column="validation">Validation</th></tr></thead><tbody id="previewLocationRows"></tbody></table></div>
     </div>
     <footer class="erp-modal-footer"><div></div><button class="btn btn-primary" type="button" data-preview-location-close>Close</button></footer>
   </div>

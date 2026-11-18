@@ -25,7 +25,7 @@ class WarehouseShortageReport(db.Model):
 
     Shortage is intentionally separate from Procurement supplier Shortfall.  A
     record is created only when Warehouse/Direct physical receiving explicitly
-    accounts a positive Missing Qty.  It never represents usable stock.
+    accounts a positive Missing Quantity.  It never represents usable stock.
     """
 
     __tablename__ = "warehouse_shortage_reports"

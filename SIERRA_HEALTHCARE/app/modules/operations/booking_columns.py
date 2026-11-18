@@ -24,7 +24,7 @@ BOOKING_TABLE_COLUMNS: tuple[BookingColumn, ...] = (
     BookingColumn("product_name", "Product Name", True, width_px=290),
     BookingColumn("area", "Area", True, width_px=140),
     BookingColumn("type", "Type", True, width_px=125),
-    BookingColumn("booked_qty", "Booked Qty", True, numeric=True, filter_type="number", width_px=120),
+    BookingColumn("booked_qty", "Booked Quantity", True, numeric=True, filter_type="number", width_px=120),
     BookingColumn("batch", "Batch", True, width_px=240),
     BookingColumn("delivery_date", "Delivery Date", True, filter_type="date", width_px=150),
     BookingColumn("remarks", "Remarks", True, width_px=260),

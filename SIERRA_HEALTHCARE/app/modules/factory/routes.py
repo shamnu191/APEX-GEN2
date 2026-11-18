@@ -388,9 +388,9 @@ def export_orders():
                     row.proposed_eta if row.proposal_status in {"PENDING", "REJECTED", "CHANGES_REQUESTED"} else None,
                     row.proposal_status or "", po_map.get(int(row.canonical_po_id),''),
                     line_map.get(int(row.canonical_line_id),''), *summary_values(ready_map, row.canonical_line_id))
-        output = supplement.xlsx(["PO Number", "PO Line", "Item Code", "NUPCO Code", "Item", "Ordered Qty",
-            "Accepted Confirmed Qty", "ETA", "Line Confirmation", "Remarks", "Supplier", "Additional Confirmed Qty", "Shortfall Qty",
-            "Waiting for Confirmation", "Current PO Status", "Factory Proposed Qty", "Proposed ETA", "Requester Decision", "PO Comments", "Line Comments", *SUMMARY_HEADERS], values(), report_name="Factory Confirmed Orders" if queue == "confirmed" else "Factory Order Requests",
+        output = supplement.xlsx(["PO Number", "PO Line", "Item Code", "NUPCO Code", "Item", "Ordered Quantity",
+            "Accepted Confirmed Quantity", "ETA", "Line Confirmation", "Remarks", "Supplier", "Additional Confirmed Quantity", "Shortfall Quantity",
+            "Waiting for Confirmation", "Current PO Status", "Factory Proposed Quantity", "Proposed ETA", "Requester Decision", "PO Comments", "Line Comments", *SUMMARY_HEADERS], values(), report_name="Factory Confirmed Orders" if queue == "confirmed" else "Factory Order Requests",
             filters={"Search": filters["search"], "Status": STATUS_LABELS.get(filters["status"], REVIEW_LABELS.get(filters["status"], "All"))})
         response = send_file(output, as_attachment=True, download_name="Factory_Confirmed_Orders.xlsx" if queue == "confirmed" else "Factory_Order_Requests.xlsx",
             mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")

@@ -30,9 +30,10 @@ body.apex-ref-ui .factory-order-list :is(th, td):nth-child(5) { min-width: 210px
 body.apex-ref-ui .factory-order-list :is(th, td):nth-child(6) { min-width: 160px; }
 body.apex-ref-ui .factory-order-list :is(th, td):nth-child(7) { min-width: 125px; }
 /* Count from the end so the same widths work when View-only hides Select. */
-body.apex-ref-ui #factoryOrder .factory-order-lines tr > :nth-last-child(8) { min-width: 64px; }
-body.apex-ref-ui #factoryOrder .factory-order-lines tr > :nth-last-child(7) { min-width: 100px; }
-body.apex-ref-ui #factoryOrder .factory-order-lines tr > :nth-last-child(6) { min-width: 260px; max-width: 320px; overflow-wrap: anywhere; }
+body.apex-ref-ui #factoryOrder .factory-order-lines tr > :nth-last-child(6) { min-width: 110px; max-width: 150px; }
+body.apex-ref-ui #factoryOrder .factory-order-lines tr > :nth-last-child(9) { min-width: 64px; }
+body.apex-ref-ui #factoryOrder .factory-order-lines tr > :nth-last-child(8) { min-width: 100px; }
+body.apex-ref-ui #factoryOrder .factory-order-lines tr > :nth-last-child(7) { min-width: 260px; max-width: 320px; overflow-wrap: anywhere; }
 body.apex-ref-ui #factoryOrder .factory-order-lines tr > :nth-last-child(5) { min-width: 120px; }
 body.apex-ref-ui #factoryOrder .factory-order-lines tr > :nth-last-child(4) { min-width: 174px; }
 body.apex-ref-ui #factoryOrder .factory-order-lines tr > :nth-last-child(3) { min-width: 180px; }
@@ -118,9 +119,10 @@ body.apex-ref-ui #factoryOrder .factory-order-lines :is(input[type="text"],input
 .factory-decision-dialog .form-actions { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px; margin-top:16px; }
 .factory-decision-dialog .inline-message { margin-top:12px; }
 body.apex-ref-ui #factoryOrder table.factory-confirmed-lines { width:max(100%,1560px) !important; min-width:1560px !important; }
-body.apex-ref-ui #factoryOrder .factory-confirmed-lines tr > :nth-last-child(9) { min-width:64px; }
-body.apex-ref-ui #factoryOrder .factory-confirmed-lines tr > :nth-last-child(8) { min-width:100px; }
-body.apex-ref-ui #factoryOrder .factory-confirmed-lines tr > :nth-last-child(7) { min-width:260px; max-width:320px; }
+body.apex-ref-ui #factoryOrder .factory-confirmed-lines tr > :nth-last-child(10) { min-width:64px; }
+body.apex-ref-ui #factoryOrder .factory-confirmed-lines tr > :nth-last-child(9) { min-width:100px; }
+body.apex-ref-ui #factoryOrder .factory-confirmed-lines tr > :nth-last-child(8) { min-width:260px; max-width:320px; }
+body.apex-ref-ui #factoryOrder .factory-confirmed-lines tr > :nth-last-child(7) { min-width:110px; max-width:150px; }
 body.apex-ref-ui #factoryOrder .factory-confirmed-lines tr > :nth-last-child(6) { min-width:120px; }
 body.apex-ref-ui #factoryOrder .factory-confirmed-lines tr > :nth-last-child(5) { min-width:174px; }
 body.apex-ref-ui #factoryOrder .factory-confirmed-lines tr > :nth-last-child(4) { min-width:180px; }
@@ -152,7 +154,7 @@ body.apex-ref-ui #factoryOrder .factory-order-lines tr > :nth-last-child(4) {
   font-variant-numeric:tabular-nums;
 }
 body.apex-ref-ui #factoryOrder .factory-order-lines td:has([data-factory-select]),
-body.apex-ref-ui #factoryOrder .factory-order-lines th:first-child:has(+th:nth-last-child(7)) {
+body.apex-ref-ui #factoryOrder .factory-order-lines th[data-layout-column="select"] {
   text-align:center;
 }
 #factoryOrder .factory-confirmed-lines .cell-secondary { margin-bottom:2px; }
@@ -164,7 +166,7 @@ body.apex-ref-ui #factoryOrder .factory-order-lines td:has(:is([data-factory-qty
 #factoryOrder .factory-order-lines [data-factory-remarks] { resize:vertical; min-height:38px; }
 body.apex-ref-ui #factoryOrder .factory-order-lines:not(.factory-confirmed-lines) tr > :is(:nth-last-child(5),:nth-last-child(4)),
 body.apex-ref-ui #factoryOrder .factory-confirmed-lines tr > :is(:nth-last-child(6),:nth-last-child(5)),
-body.apex-ref-ui .factory-order-list[data-layout-key="factory.confirmed_orders"] tr > :is(:nth-child(3),:nth-child(4)) {
+body.apex-ref-ui .factory-order-list[data-layout-key="factory.confirmed_orders"] tr > :is(:nth-child(5),:nth-child(6)) {
   text-align:right;
   font-variant-numeric:tabular-nums;
 }

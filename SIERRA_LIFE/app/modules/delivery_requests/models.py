@@ -423,7 +423,7 @@ class DeliveryRequestOffer(db.Model):
         """Deterministic persisted exact-match test for requester/history UI.
 
         Exact match means every request line received stock, actual Item identity
-        equals the requested Item, and original/business Qty equals requested Qty.
+        equals the requested Item, and original/business Quantity equals requested Quantity.
         """
         rows = list(self.lines)
         if not rows or self.delivery_request is None:

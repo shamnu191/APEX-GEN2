@@ -40,11 +40,11 @@ def quantity(value, label, *, optional=False, positive=False, signed=False):
 
 def historical_quantity(po_qty, imported_remaining):
     qty = quantity(po_qty, 'PO Quantity')
-    remaining = quantity(imported_remaining, 'Remaining Qty', optional=True, signed=True)
+    remaining = quantity(imported_remaining, 'Remaining Quantity', optional=True, signed=True)
     if remaining is None:
         return None
     if remaining > qty:
-        raise OpeningValidationError('Remaining Qty cannot exceed PO Quantity.')
+        raise OpeningValidationError('Remaining Quantity cannot exceed PO Quantity.')
     return qty - remaining
 
 
@@ -88,7 +88,7 @@ def project_opening(*, po_qty, imported_remaining, actual=0, effective=0,
     if hist is None:
         return Projection(None, effective, qty-effective-booked-held, 0, 'NO_OPENING')
     if existing_opening is not None:
-        if tuple(existing_opening) == (qty, quantity(imported_remaining, 'Remaining Qty', signed=True)):
+        if tuple(existing_opening) == (qty, quantity(imported_remaining, 'Remaining Quantity', signed=True)):
             return Projection(hist, effective, qty-effective-booked-held, 0, 'UNCHANGED')
         return Projection(hist, effective, qty-effective-booked-held, 0, 'RECONCILIATION',
             ('A different historical opening already exists. Use Admin opening correction with a reason; reupload cannot overwrite it.',))
@@ -100,7 +100,7 @@ def project_opening(*, po_qty, imported_remaining, actual=0, effective=0,
         elif existing_mode == 'ALL_INCLUDED':
             matched = actual
             if actual > hist:
-                issues.append('Existing active Invoice Qty exceeds historical opening Qty; it cannot all be included.')
+                issues.append('Existing active Invoice Quantity exceeds historical opening Quantity; it cannot all be included.')
         elif existing_mode == 'SELECTED':
             matched = int(selected_match_qty)
             if matched < 0 or matched > min(actual, hist):
@@ -111,7 +111,7 @@ def project_opening(*, po_qty, imported_remaining, actual=0, effective=0,
     live_remaining = qty - result - booked - held
     if booked or held:
         if not commitments_acknowledged:
-            issues.append(f'Active Booked Qty {booked} / Operations On Hold Qty {held}: imported Remaining {imported_remaining}, projected live Remaining {live_remaining}. Admin reconciliation acknowledgement is required.')
+            issues.append(f'Active Booked Quantity {booked} / Operations On Hold Quantity {held}: imported Remaining {imported_remaining}, projected live Remaining {live_remaining}. Admin reconciliation acknowledgement is required.')
     # Signed historical remaining is intentional. Existing invoice classification
     # and commitment acknowledgement still apply; NEW invoice capacity does not change.
     return Projection(hist, result, live_remaining, matched,

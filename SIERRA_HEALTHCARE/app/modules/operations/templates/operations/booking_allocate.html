@@ -1,11 +1,11 @@
 {% extends 'layouts/base.html' %}
-{% block title %}Allocate Batch · Book Qty · {{ app_name }}{% endblock %}
+{% block title %}Allocate Batch · Book Quantity · {{ app_name }}{% endblock %}
 {% block page_heading %}Allocate Batch{% endblock %}
 {% block content %}<div class="internal-detail-page"><nav class="internal-detail-nav" aria-label="Record navigation"><a class="btn btn-secondary" href="{{ url_for('operations.booked_qty') }}">← Back to Delivery Schedule</a></nav>
 <div class="ops-allocation-page-shell">
   <section class="hero-strip phase4-hero transfer-out-module-header ops-allocation-page-hero">
     <div>
-      <span class="phase-tag">BOOK QTY ALLOCATION</span>
+      <span class="phase-tag">BOOK QUANTITY ALLOCATION</span>
       <div>
         <h2>Allocate Batch</h2>
         <p>Select the exact available Batch / Location for this Booking line. Allocation changes Available stock only; physical On Hand stays unchanged until Delivery Confirmed.</p>
@@ -18,7 +18,7 @@
     <div><span>PO / Line</span><strong>{{ line.po_number }} · {{ line.line_number }}</strong></div>
     <div><span>Ordered Item</span><strong>{{ line.product_name }}</strong></div>
     <div><span>Item Code</span><strong>{{ line.item_code or '—' }}</strong></div>
-    <div><span>Booking Qty</span><strong>{{ '{:,}'.format(target_qty) }} pcs</strong></div>
+    <div><span>Booking Quantity</span><strong>{{ '{:,}'.format(target_qty) }} pcs</strong></div>
     <p>Normal uses the ordered Item stock. Replacement keeps the ordered Item unchanged and allocates the actual replacement Item stock.</p>
   </section>
 
@@ -79,8 +79,8 @@
       </div>
 
       <div class="booking-delivery-live-counter ops-allocation-counter" aria-live="polite">
-        <article><span>BOOKING QTY</span><strong>{{ '{:,}'.format(target_qty) }}</strong></article>
-        <article><span>BATCH ASSIGNED QTY</span><strong id="opsDraftAllocatedQty">0</strong></article>
+        <article><span>BOOKING QUANTITY</span><strong>{{ '{:,}'.format(target_qty) }}</strong></article>
+        <article><span>BATCH ASSIGNED QUANTITY</span><strong id="opsDraftAllocatedQty">0</strong></article>
         <article><span>REMAINING TO ALLOCATE</span><strong id="opsDraftRemainingQty">{{ '{:,}'.format(target_qty) }}</strong></article>
         <p id="opsDraftCounterMessage">{{ '{:,}'.format(target_qty) }} pcs still required.</p>
       </div>
@@ -89,7 +89,7 @@
       <div class="ops-allocation-source-scroll" role="region" aria-label="Available stock sources" tabindex="0">
         <table data-layout-key="operations.booking_allocate.opsdraftstockstatus" class="ops-allocation-source-table">
           <thead>
-            <tr><th data-layout-column="select">SELECT</th><th data-layout-column="item">ITEM</th><th data-layout-column="batch">BATCH</th><th data-layout-column="location">LOCATION</th><th data-layout-column="expiry">EXPIRY</th><th data-layout-column="available">AVAILABLE</th><th data-layout-column="qty">QTY</th></tr>
+            <tr><th data-layout-column="select" class="selection-head">SELECT</th><th data-layout-column="item">ITEM</th><th data-layout-column="batch">BATCH</th><th data-layout-column="location">LOCATION</th><th data-layout-column="expiry">EXPIRY</th><th data-layout-column="available">AVAILABLE</th><th data-layout-column="qty" class="quantity-head">QUANTITY</th></tr>
           </thead>
           <tbody id="opsDraftStockBody"></tbody>
         </table>
@@ -98,7 +98,7 @@
 
     <div class="ops-allocation-actions">
       <a class="btn btn-ghost" href="{% if allocation_context|default('draft') == 'saved' %}{{ return_url }}{% else %}{{ return_url }}?restore=1&line={{ line.operations_id }}{% endif %}">Back to {{ return_label|default('Booking Draft') }}</a>
-      <div class="ops-allocation-actions-copy">Confirm only when the Batch Assigned Qty equals the Booking Qty.</div>
+      <div class="ops-allocation-actions-copy">Confirm only when the Batch Assigned Quantity equals the Booking Quantity.</div>
       <button class="btn btn-primary" type="button" id="opsDraftConfirm" disabled>Confirm Allocation Selection</button>
     </div>
   </section>

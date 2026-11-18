@@ -132,9 +132,9 @@ def export_details():
         # Validate authorization and filter before starting the workbook stream.
         _services().list_statement(current_user, q=q, status=status, supplier_id=supplier_id)
         output = xlsx_response_bytes(
-            ['Ready Reference','PO Number','PO Line','Supplier','Item Code','NUPCO','Item Name',
-             'Original Ready Qty','Active Ready Qty','Ready Date','Effective Dispatched Qty',
-             'Remaining Undispatched Qty','Current Ready Status'],
+            ['Ready Reference','Sierra Life PO Number','Customer PO Reference','PO Line','Supplier','Item Code','NUPCO','Item Name',
+             'Original Ready Quantity','Active Ready Quantity','Ready Date','Effective Dispatched Quantity',
+             'Remaining Undispatched Quantity','Current Ready Status'],
             _services().export_detail_rows(current_user, q, supplier_id, status=status),
             report_name='Ready to Ship Details', filters={'Search':q, 'Supplier ID':supplier_id or 'All active suppliers', 'Status':status})
         response = send_file(output, as_attachment=True, download_name=excel_report_filename('Ready to Ship Details'),

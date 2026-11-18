@@ -48,7 +48,7 @@ def validate_factory_candidates(po, state, proposed):
         current_progress = progress[line_id]
         minimum = int(current_progress.get("committed", max(int(current_progress["dispatched"]), int(current_progress.get("physical_received", 0)))))
         if value["quantity"] < minimum:
-            raise ConfirmationConflictError("Confirmed Qty cannot be reduced below already dispatched or physically received quantity.")
+            raise ConfirmationConflictError("Confirmed Quantity cannot be reduced below already dispatched or physically received quantity.")
         sf = state["shortfalls"].get(line_id)
         if sf and sf.status == "REORDERED" and (not old or value["quantity"] != int(old.approved_qty)):
             raise ConfirmationConflictError("This Shortfall was already reordered. Use the reviewed Procurement correction process.")
@@ -63,7 +63,7 @@ def validate_factory_candidates(po, state, proposed):
 
 def persist_accepted_factory_response(*, po, actor_id, proposed, request_key, payload_sha256,
                                      remarks, state, proposal_id=None):
-    """Write accepted quantities only; no PO Qty, Inventory or Shipment mutation."""
+    """Write accepted quantities only; no PO Quantity, Inventory or Shipment mutation."""
     from SIERRA_HEALTHCARE.app.modules.procurement.services import refresh_po_status
     lines = state["lines"]; by_id = state["by_id"]; by_line = state["by_line"]
     quantities = state["quantities"]; sf_map = state["shortfalls"]; response = state["response"]

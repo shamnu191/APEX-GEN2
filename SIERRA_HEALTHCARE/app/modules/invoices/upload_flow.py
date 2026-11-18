@@ -61,9 +61,9 @@ def public_preview(result, raw_rows, *, error_limit=200):
         raw=raw_rows[idx] if 0 <= idx < len(raw_rows) else {}
         message=str(err.get('message') or err.get('reason') or '')
         field=err.get('column') or ('NUPCO Code' if 'NUPCO' in message or 'Item Master' in message else
-              'Invoice Qty' if 'Qty' in message else 'Value' if 'Value' in message else
+              'Invoice Quantity' if 'Quantity' in message else 'Value' if 'Value' in message else
               'Payment' if 'Payment' in message else 'PO / Line / Header')
-        value=raw.get('nupco_code') if field=='NUPCO Code' else raw.get('invoice_qty') if field=='Invoice Qty' else ''
+        value=raw.get('nupco_code') if field=='NUPCO Code' else raw.get('invoice_qty') if field=='Invoice Quantity' else ''
         errors.append(error_record(raw.get('excel_row',idx+2),field,value,message))
     rows=[]
     for result_row,raw in zip(result.get('rows') or [],raw_rows):

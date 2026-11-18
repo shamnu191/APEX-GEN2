@@ -64,8 +64,8 @@ def export_reports():
     output = xlsx_response_bytes(
         [
             "Shortage Report ID", "Source", "PO Number", "Dispatch ID", "Shipment ID", "Receipt ID",
-            "Supplier Name", "Item Code", "NUPCO Code", "Item Name", "Expected Qty", "Good Qty",
-            "Damage Qty", "Missing Qty", "Reported By", "Reported Date",
+            "Supplier Name", "Item Code", "NUPCO Code", "Item Name", "Expected Quantity", "Good Quantity",
+            "Damage Quantity", "Missing Quantity", "Reported By", "Reported Date",
         ],
         rows,
         report_name="Shortage Report",
@@ -73,9 +73,9 @@ def export_reports():
         filters={"Search": q or None, "Source": source or None},
         summary_metrics=[
             ("SHORTAGE REPORTS", EXCEL_RECORD_COUNT),
-            ("TOTAL MISSING QTY", '=SUM(N9:N1048576)/2'),
+            ("TOTAL MISSING QUANTITY", '=SUM(N9:N1048576)/2'),
         ],
-        total_columns=["Missing Qty"],
+        total_columns=["Missing Quantity"],
     )
     add_audit_event(
         module="shortage_reports",

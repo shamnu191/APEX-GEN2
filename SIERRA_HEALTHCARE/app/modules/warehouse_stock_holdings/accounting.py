@@ -110,7 +110,7 @@ def plan_consumption(raw_lines, positions, *, cancel_all=False):
     for (lid, pid), qty in sorted(requested.items(), key=lambda kv: (kv[0][0], kv[0][1] or 0)):
         selected = [pid] if pid is not None else sorted(k for k, p in by_id.items() if int(p.holding_line_id) == lid)
         if qty > sum(available[k] for k in selected):
-            raise HoldingError("Requested Qty exceeds the current remaining Held Qty. Refresh and try again.")
+            raise HoldingError("Requested Quantity exceeds the current remaining Held Quantity. Refresh and try again.")
         left = qty
         for key in selected:
             take = min(left, available[key])

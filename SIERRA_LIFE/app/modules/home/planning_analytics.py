@@ -184,14 +184,14 @@ def allocation_simulation(user, spec: dict, *, expiry_only=False):
                     "ITEM NAME": stock.item_name, "SUPPLIER": stock.supplier,
                     "SOURCE WAREHOUSE": stock.warehouse_code,
                     "SOURCE LOCATION": location, "BATCH": stock.batch,
-                    "EXP DATE": stock.exp_date, "SOURCE AVAILABLE QTY": int(stock.available_qty),
+                    "EXP DATE": stock.exp_date, "SOURCE AVAILABLE QUANTITY": int(stock.available_qty),
                     "INVENTORY ID": int(stock.inventory_id), "LOCATION ID": int(stock.location_id),
                     "PO": demand.po, "PO LINE": demand.line_number,
                     "OPERATIONS LINE ID": int(demand.line_id),
                     "DELIVERY TYPE": demand.delivery_type, "DELIVERY LOCATION": demand.delivery_location, "SALES REP": demand.sales_rep,
                     "DUE DATE": demand.due_date,
                     "OPEN REQUIREMENT BEFORE": before,
-                    "SUGGESTED ALLOCATED QTY": take,
+                    "SUGGESTED ALLOCATED QUANTITY": take,
                     "OPEN REQUIREMENT AFTER": pending - take,
                     "BASIS": "FEFO Stock · Earliest Due Order · Planning Only",
                 })
@@ -210,7 +210,7 @@ def allocation_simulation(user, spec: dict, *, expiry_only=False):
                     "UNFULFILLED": pending, "SALES REP": demand.sales_rep,
                     "DELIVERY TYPE": demand.delivery_type, "DELIVERY LOCATION": demand.delivery_location, "TENDER": demand.tender,
                 })
-        suggested = sum(int(r["SUGGESTED ALLOCATED QTY"]) for r in allocations)
+        suggested = sum(int(r["SUGGESTED ALLOCATED QUANTITY"]) for r in allocations)
         shortage = required - suggested
         surplus = available - suggested
         status = "NO CURRENT REQUIREMENT" if required == 0 else (
@@ -244,7 +244,7 @@ def _payload_from_points(title: str, metrics: list[dict], points: list[dict], *,
             if key in p:
                 value = float(p[key] or 0)
                 p[size_key] = 0 if max_value <= 0 else max(2, round(value / max_value * 100, 2))
-    return {"kind":"chart", "title_override":title, "series_labels":labels or ["Qty"],
+    return {"kind":"chart", "title_override":title, "series_labels":labels or ["Quantity"],
             "points":points, "unit":"pcs", "kpis":metrics, "detail_available":True}
 
 
@@ -449,10 +449,10 @@ def ordered_not_dispatched_detail_statement(spec: dict):
         select(PurchaseOrder.po_ref.label("PO"), PurchaseOrderLine.id.label("PO LINE ID"),
                Item.item_code.label("ITEM CODE"), Item.nupco_code.label("NUPCO"),
                Item.item_name.label("ITEM NAME"), Supplier.name.label("SUPPLIER"),
-               PurchaseOrderLine.ordered_qty.label("ORDERED QTY"),
-               quantities.c.cancelled_qty.label("CANCELLED QTY"),
-               quantities.c.dispatched_qty.label("DISPATCHED QTY"),
-               remaining.label("NOT DISPATCHED QTY"))
+               PurchaseOrderLine.ordered_qty.label("ORDERED QUANTITY"),
+               quantities.c.cancelled_qty.label("CANCELLED QUANTITY"),
+               quantities.c.dispatched_qty.label("DISPATCHED QUANTITY"),
+               remaining.label("NOT DISPATCHED QUANTITY"))
         .select_from(PurchaseOrderLine).join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderLine.purchase_order_id)
         .join(Item, Item.id == PurchaseOrderLine.item_id).join(Supplier, Supplier.id == Item.supplier_id)
         .join(quantities,quantities.c.po_line_id==PurchaseOrderLine.id)
@@ -470,9 +470,9 @@ def waiting_arrival_detail_statement(spec: dict):
         select(Shipment.shipment_ref.label("SHIPMENT"), PurchaseOrder.po_ref.label("PO"),
                ShipmentLine.id.label("SHIPMENT LINE ID"), Item.item_code.label("ITEM CODE"),
                Item.nupco_code.label("NUPCO"), Item.item_name.label("ITEM NAME"),
-               Supplier.name.label("SUPPLIER"), ShipmentLine.shipped_qty.label("SHIPPED QTY"),
-               quantities.c.processed_qty.label("RECEIPT PROCESSED QTY"),
-               waiting.label("WAITING FOR RECEIPT QTY"))
+               Supplier.name.label("SUPPLIER"), ShipmentLine.shipped_qty.label("SHIPPED QUANTITY"),
+               quantities.c.processed_qty.label("RECEIPT PROCESSED QUANTITY"),
+               waiting.label("WAITING FOR RECEIPT QUANTITY"))
         .select_from(ShipmentLine).join(Shipment, Shipment.id == ShipmentLine.shipment_id)
         .join(PurchaseOrderDispatch, PurchaseOrderDispatch.id == Shipment.dispatch_id)
         .join(PurchaseOrder, PurchaseOrder.id == ShipmentLine.purchase_order_id)

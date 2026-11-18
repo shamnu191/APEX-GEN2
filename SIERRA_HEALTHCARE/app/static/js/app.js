@@ -665,7 +665,7 @@
 
   const modalItemLookup = attachLookup({ input: itemCode, hidden: itemId, results: itemResults, endpoint: modal.dataset.itemLookupUrl, type: 'item', companion: itemName, enabled: () => false });
   const modalRepaint = () => {
-    if (allocationQtyHeader) allocationQtyHeader.textContent = 'On Hand Qty';
+    if (allocationQtyHeader) allocationQtyHeader.textContent = 'On Hand Quantity';
     if (allocationSecondLabel) allocationSecondLabel.textContent = 'Transfer Out';
     if (allocationThirdLabel) allocationThirdLabel.textContent = 'Location Total';
     const fourthLabel = document.getElementById('modalAllocationFourthLabel');
@@ -972,7 +972,7 @@
     const editing = Boolean(original?.can_edit && enabled);
     if (enableEdit) enableEdit.checked = editing;
     editableTop.forEach((input) => { input.readOnly = !editing; input.classList.toggle('is-editable', editing); });
-    // Item, Received Qty, Location and allocation quantities always remain read-only.
+    // Item, Received Quantity, Location and allocation quantities always remain read-only.
     if (itemCode) itemCode.readOnly = true;
     if (qty) qty.readOnly = true;
     allocationContainer.querySelectorAll('[data-allocation-row]').forEach((row) => {

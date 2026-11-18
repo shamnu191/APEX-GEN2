@@ -1,0 +1,45 @@
+/* Only the opened Warehouse response. Global Aurora shell is untouched. */
+.warehouse-response-page,.warehouse-response-flow,.warehouse-response-flow .ar-response-main{min-width:0;max-width:100%}
+.warehouse-response-flow .stock-all-lines-wrap{width:100%;max-width:100%;max-height:none;overflow-x:auto;overflow-y:visible;border:1px solid var(--apex-border);border-radius:10px}
+body.apex-ref-ui .warehouse-response-flow #originalStep .stock-all-lines-table{table-layout:fixed;width:100%;min-width:1455px;margin:0}
+.stock-all-lines-table col.col-select{width:58px}.stock-all-lines-table col.col-po{width:138px}.stock-all-lines-table col.col-line{width:88px}
+.stock-all-lines-table col.col-code{width:150px}.stock-all-lines-table col.col-name{width:230px}.stock-all-lines-table col.col-quantity{width:105px}
+.stock-all-lines-table col.col-remaining{width:140px}.stock-all-lines-table col.col-requested{width:132px}.stock-all-lines-table col.col-prepare{width:132px}.stock-all-lines-table col.col-response{width:230px}
+body.apex-ref-ui .warehouse-response-flow #originalStep .stock-all-lines-table>thead>tr>th,
+body.apex-ref-ui .warehouse-response-flow #originalStep .stock-all-lines-table>tbody>tr[data-original]>td{padding:9px 10px;vertical-align:top;white-space:normal;overflow-wrap:anywhere}
+.stock-all-lines-table>thead>tr>th{position:sticky;top:0;background:var(--apex-surface-soft);z-index:2}
+body.apex-ref-ui .warehouse-response-flow .stock-all-lines-table .quantity-head,
+body.apex-ref-ui .warehouse-response-flow .stock-all-lines-table .quantity-cell{text-align:right;font-variant-numeric:tabular-nums}
+body.apex-ref-ui .warehouse-response-flow .stock-all-lines-table .select-cell{text-align:center;vertical-align:middle}
+.stock-all-lines-table .select-cell input{display:inline-block;margin:0;width:16px;height:16px}
+.stock-all-lines-table .requested-item-name>strong{font-size:15px;line-height:1.4;display:block}
+.stock-all-lines-table td>small{display:block;font-size:11px;line-height:1.4;margin-top:5px}
+.stock-all-lines-table input[data-satisfy],.stock-all-lines-table input[data-prepare]{width:100%!important;max-width:112px;min-width:0;box-sizing:border-box;height:34px;text-align:right;padding:6px 8px!important}
+.stock-all-lines-table input[readonly]{background:var(--apex-surface-soft);color:var(--apex-text)}
+.stock-all-lines-table input[data-unable-reason]{width:100%;min-width:0;box-sizing:border-box;height:34px;margin-top:5px}
+.stock-all-lines-table .stock-response-cell{min-width:0}.stock-all-lines-table .group-unable{margin:7px 0 0;white-space:normal;display:flex;align-items:center;gap:6px}
+.stock-all-lines-table .drq-supply-choice{margin:0 0 7px;padding:0;border:0;display:flex;flex-wrap:wrap;gap:5px 10px}.stock-all-lines-table .drq-supply-choice legend{font-size:11px;padding:0;margin-bottom:4px}
+.stock-all-lines-table .drq-supply-choice label{font-size:11px;display:flex;gap:4px;align-items:center}.stock-all-lines-table .drq-supply-choice input{margin:0}
+.stock-inline-editor-row>td{padding:14px!important;background:var(--apex-surface-soft)}
+.stock-inline-editor{padding:12px;border:1px solid var(--apex-border);border-radius:10px;background:var(--apex-surface);min-width:0}
+.warehouse-response-flow .stock-inline-editor .aw-warehouse-grid{display:block}.stock-inline-editor .aw-live-plan{margin-top:12px}
+.warehouse-response-flow .stock-inline-editor .group-three-card{grid-template-columns:minmax(210px,.8fr) minmax(310px,1.15fr) minmax(430px,1.45fr)}
+.stock-request-totals{display:flex;flex-wrap:wrap;gap:8px 18px;padding:10px 0 14px;font-size:12px}.stock-request-totals strong{font-variant-numeric:tabular-nums}
+.stock-line-error-summary{border:1px solid var(--apex-danger,#b54b47);border-radius:8px;padding:10px 12px;margin:0 0 12px;font-size:12px;color:var(--apex-danger,#a72f2f)}
+.stock-line-error-summary ul{margin:7px 0 0;padding-left:20px}.stock-line-error-summary li+li{margin-top:5px}.stock-line-error-summary a{color:inherit}
+.stock-all-lines-table .stock-inline-error{color:var(--apex-danger,#a72f2f);font-weight:600;line-height:1.45}
+.stock-all-lines-table .stock-requested-invalid{color:var(--apex-danger,#a72f2f);background:var(--apex-danger-soft,#fff0ee)}
+.stock-all-lines-table .stock-line-invalid>td:first-child{box-shadow:inset 3px 0 var(--apex-danger,#b54b47)}
+.stock-all-lines-table [data-original-stock-status]{font-weight:400}
+.warehouse-response-page .stock-review-table .quantity-head,.warehouse-response-page .stock-review-table .quantity-cell{text-align:right;font-variant-numeric:tabular-nums}
+.warehouse-response-flow .stock-selected-table th:nth-child(4),.warehouse-response-flow .stock-selected-table td:nth-child(4){text-align:right;font-variant-numeric:tabular-nums}
+.warehouse-response-flow .stock-selected-table input{text-align:right}
+@media(max-width:850px){.warehouse-response-flow .stock-inline-editor .group-three-card{grid-template-columns:1fr}.stock-request-totals{gap:8px 12px}}
+
+/* The established quantity styles use important colors: override only errors. */
+body.apex-ref-ui .warehouse-response-flow .stock-all-lines-table>tbody>tr>td.stock-requested-invalid,
+body.apex-ref-ui .warehouse-response-flow .stock-all-lines-table>tbody>tr>td.stock-requested-invalid :is(strong,small){color:var(--apex-danger,#a72f2f)!important;background:var(--apex-danger-soft,#fff0ee)!important}
+body.apex-ref-ui .warehouse-response-flow .stock-all-lines-table>tbody>tr>td.requested-item-name>strong{font-size:15px!important}
+body.apex-ref-ui .warehouse-response-flow #originalStep .stock-inline-editor .stock-selected-table{width:100%;min-width:490px;table-layout:fixed}
+body.apex-ref-ui .warehouse-response-flow #originalStep .stock-inline-editor .stock-selected-table :is(th,td){width:auto!important;min-width:0!important;white-space:normal;overflow-wrap:anywhere;padding:7px 8px}
+body.apex-ref-ui .warehouse-response-flow #originalStep .stock-inline-editor .stock-selected-table input{width:100%!important;max-width:110px;box-sizing:border-box;text-align:right}

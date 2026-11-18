@@ -3,17 +3,17 @@
   <header class="drq-decision-heading"><h3 id="reviewDecisionTitle">Review &amp; Decide</h3><small>Warehouse response</small></header>
   <div class="drq-decision-state" data-review-status>
     <span class="status-badge {{ delivery_request.status|delivery_status_class }}">{{ 'Automatically Approved' if auto else 'Unable to Deliver' if unable_outcome else 'Awaiting Your Decision' if can_respond else 'Awaiting Original Requester' if delivery_request.status=='AWAITING_REQUESTER_RESPONSE' else delivery_request.status_label }}</span>
-    <p>{{ 'Exact original items and quantities. No further decision is required.' if auto else 'No alternative supply was proposed. No acceptance is required.' if unable_outcome else 'Only the original requester can accept or reject this proposal.' if delivery_request.status=='AWAITING_REQUESTER_RESPONSE' else 'Waiting for the Warehouse response.' if not offer else 'The current response outcome is recorded below.' }}</p>
+    <p>{{ 'The original Delivery Request was rejected by Warehouse before stock preparation; see the saved reason and decision history above.' if delivery_request.status == 'REJECTED_BY_WAREHOUSE' else 'Exact original items and quantities. No further decision is required.' if auto else 'No alternative supply was proposed. No acceptance is required.' if unable_outcome else 'Only the original requester can accept or reject this proposal.' if delivery_request.status=='AWAITING_REQUESTER_RESPONSE' else 'Waiting for the Warehouse response.' if not offer else 'The current response outcome is recorded below.' }}</p>
   </div>
   <div class="drq-coverage-items" aria-label="Coverage by requested item">
   {% for line in review.lines %}
     <section class="drq-coverage-item" data-coverage-line="{{ line.request_line_id }}" aria-label="Coverage for {{ line.item_name }}">
       <h4>{{ line.item_name }}</h4><small class="drq-coverage-code">{{ line.item_code }}{% if line.nupco_code %} · {{ line.nupco_code }}{% endif %}</small>
       <dl class="drq-decision-quantities">
-        <div><dt>Requested Qty</dt><dd data-review-qty="requested">{{ '{:,}'.format(line.requested_qty|int) }}</dd></div>
-        <div><dt>Original Qty</dt><dd data-review-qty="original">{{ '{:,}'.format(line.original_qty|int) }}</dd></div>
-        <div><dt>Replacement Qty <small>(coverage)</small></dt><dd data-review-qty="replacement">{{ '{:,}'.format(line.replacement_qty|int) }}</dd></div>
-        <div class="drq-proposed-total"><dt>Proposed Qty <small>(coverage)</small></dt><dd data-review-qty="proposed">{{ '{:,}'.format(line.proposed_qty|int) }}</dd></div>
+        <div><dt>Requested Quantity</dt><dd data-review-qty="requested">{{ '{:,}'.format(line.requested_qty|int) }}</dd></div>
+        <div><dt>Original Quantity</dt><dd data-review-qty="original">{{ '{:,}'.format(line.original_qty|int) }}</dd></div>
+        <div><dt>Replacement Quantity <small>(coverage)</small></dt><dd data-review-qty="replacement">{{ '{:,}'.format(line.replacement_qty|int) }}</dd></div>
+        <div class="drq-proposed-total"><dt>Proposed Quantity <small>(coverage)</small></dt><dd data-review-qty="proposed">{{ '{:,}'.format(line.proposed_qty|int) }}</dd></div>
         {% if line.unable_qty|int > 0 %}<div><dt>Unable to Deliver</dt><dd data-review-qty="unable">{{ '{:,}'.format(line.unable_qty|int) }}</dd></div>{% endif %}
       </dl>
       {% if line.has_response %}

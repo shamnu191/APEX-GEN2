@@ -28,8 +28,8 @@
       <thead><tr>
         <th data-layout-column="requested">Requested</th>
         <th data-layout-column="item">Item</th>
-        <th data-layout-column="order_qty" class="quantity-head">Order Qty</th>
-        <th data-layout-column="dispatched_qty" class="quantity-head">Dispatched Qty</th>
+        <th data-layout-column="order_qty" class="quantity-head">Order Quantity</th>
+        <th data-layout-column="dispatched_qty" class="quantity-head">Dispatched Quantity</th>
         <th data-layout-column="already_cancelled" class="quantity-head">Already Cancelled</th>
         <th data-layout-column="current_available" class="quantity-head">Current Available</th>
         <th data-layout-column="requested_cancel" class="quantity-head">Requested Cancel</th>
@@ -59,7 +59,7 @@
         <tr class="procurement-line-approval-row" data-approval-row="{{ line.purchase_order_line_id }}" hidden>
           <td></td><td colspan="6">
             <div class="procurement-line-approval-card">
-              <div><span>Approved Cancel Qty — {{ line.item_name }}</span><small>Maximum {{ '{:,}'.format([line.requested_qty, line.current_available_qty]|min) }}</small></div>
+              <div><span>Approved Cancel Quantity — {{ line.item_name }}</span><small>Maximum {{ '{:,}'.format([line.requested_qty, line.current_available_qty]|min) }}</small></div>
               <input class="quantity-manual procurement-line-approved-qty" data-line-id="{{ line.purchase_order_line_id }}" data-requested="{{ line.requested_qty }}" data-available="{{ line.current_available_qty }}" value="{{ [line.requested_qty, line.current_available_qty]|min }}" inputmode="numeric" pattern="[0-9]+">
             </div>
           </td>

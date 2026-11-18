@@ -12,6 +12,7 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
+from SIERRA_HEALTHCARE.app.core.quantity_labels import quantity_header_key
 from SIERRA_HEALTHCARE.app.core.change_control import ChangeReasonError, normalize_reason
 from SIERRA_HEALTHCARE.app.core.references import next_serial_reference, reserve_serial_references
 from SIERRA_HEALTHCARE.app.core.timezone import business_today, utcnow
@@ -45,14 +46,14 @@ REQUIRED_HEADERS = [
     "MFG Date",
     "EXP Date",
     "Location",
-    "Location Qty",
+    "Location Quantity",
 ]
 # Backward compatibility for the immediately previous dynamic Inventory template.
 # The old QTY value is never trusted independently: it must reconcile exactly to
 # the sum of Location Qty rows for the derived receipt group or the upload is rejected.
 PREVIOUS_DYNAMIC_HEADERS = [
     "Select Item By", "Select Item", "Item Code", "NUPCO Code", "Item Name",
-    "Batch", "QTY", "MFG Date", "EXP Date", "Location", "Location Quantity",
+    "Batch", "QUANTITY", "MFG Date", "EXP Date", "Location", "Location Quantity",
 ]
 # Compatibility only: an older dynamic template exposed Inventory Group before the
 # previous duplicate-QTY format. It remains accepted with the same reconciliation rule.
@@ -144,7 +145,7 @@ class ImportPreview:
             valid_qty = 0
             for row in rows:
                 try:
-                    valid_qty += _parse_integer_quantity(row.location_qty, "Location Qty")
+                    valid_qty += _parse_integer_quantity(row.location_qty, "Location Quantity")
                 except InventoryValidationError:
                     pass
             mfg_values = {row.mfg_date for row in rows if row.mfg_date}
@@ -597,7 +598,7 @@ def relocate_inventory_location(
     Full moves retain the existing allocation identity where possible. Partial
     moves split only the exact receipt/location position and reuse the existing
     reservation split service. No receipt, receiving or pending-allocation
-    workflow is called. The caller must supply an explicit Qty and retry UUID;
+    workflow is called. The caller must supply an explicit Quantity and retry UUID;
     old browser code cannot silently request a full-stock movement.
     """
     try:
@@ -733,7 +734,7 @@ def relocate_inventory_location(
         source_on_hand = int(balance.remaining_qty or 0)
         if moved_qty > source_on_hand:
             raise InventoryValidationError(
-                f"Relocation Qty exceeds the current physical source quantity ({source_on_hand:,}). Refresh and try again."
+                f"Relocation Quantity exceeds the current physical source quantity ({source_on_hand:,}). Refresh and try again."
             )
         allocated_qty = int(balance.booking_allocated_qty or 0)
         on_hold_qty = int(balance.on_hold_qty or 0)
@@ -1065,7 +1066,7 @@ def create_direct_physical_receipt(
 ) -> tuple[InboundReceipt, WarehouseDamageReport | None]:
     """Stage 1 Direct receipt: physical quantities only, no Batch/MFG/EXP/Location.
 
-    Good Qty is represented by the normalized InboundReceiptLine and becomes
+    Good Quantity is represented by the normalized InboundReceiptLine and becomes
     eligible for the shared Pending Allocation workflow. Damage is recorded in
     the existing Damage Reports table and never enters Inventory.
     """
@@ -1203,7 +1204,7 @@ def create_direct_physical_receipt(
             action="direct_physical_receipt_created",
             summary=(
                 f"Direct receipt {inbound.receipt_ref} physically accounted {total:,} units of Item {item.item_code}: "
-                f"{good:,} Good, {damage:,} damaged and {missing:,} missing. Batch and Location allocation remain pending for Good Qty."
+                f"{good:,} Good, {damage:,} damaged and {missing:,} missing. Batch and Location allocation remain pending for Good Quantity."
             ),
             entity_type="inbound_receipt",
             entity_id=inbound.id,
@@ -1371,8 +1372,8 @@ def _place_purchase_batches_from_unallocated(*, inbound: InboundReceipt, line: I
             raise InventoryValidationError("No physical stock remains at the Warehouse Unallocated location.")
         allocation_rows=submitted[bid]
         if not allocation_rows:
-            raise InventoryValidationError("Choose at least one physical Location and a positive Placement Qty.")
-        requested_total=sum(_parse_integer_quantity(r.get("quantity"),"Placement Qty") for r in allocation_rows)
+            raise InventoryValidationError("Choose at least one physical Location and a positive Placement Quantity.")
+        requested_total=sum(_parse_integer_quantity(r.get("quantity"),"Placement Quantity") for r in allocation_rows)
         if requested_total>placeable:
             raise InventoryValidationError(f"Only {placeable:,} physical units remain at the Warehouse Unallocated location.")
         normalized=normalize_allocations(allocation_rows,received_qty=requested_total)
@@ -1528,7 +1529,7 @@ def allocate_inbound_line(
                 ).scalar_one_or_none()
                 if purchase_shipment is None or purchase_shipment.status != SHIPMENT_RECEIVED_WAREHOUSE:
                     raise InventoryValidationError(
-                        "Purchase Good Qty can be allocated only after all Shipment lines are physically received in Warehouse."
+                        "Purchase Good Quantity can be allocated only after all Shipment lines are physically received in Warehouse."
                     )
 
         existing_batches = list(db.session.execute(
@@ -1580,11 +1581,11 @@ def allocate_inbound_line(
                         for destination in (row.get("allocations") or []):
                             try:
                                 submitted.append((submitted_batch_id, int(destination["location_id"]),
-                                                  _parse_integer_quantity(destination["quantity"], "Placement Qty")))
+                                                  _parse_integer_quantity(destination["quantity"], "Placement Quantity")))
                             except (KeyError, ValueError, TypeError):
                                 raise InventoryValidationError("Placement retry destination is invalid.") from None
                     if sorted(submitted) != saved:
-                        raise InventoryValidationError("This allocation request was already committed with different Location/Qty values. Refresh the Pending Allocation page before submitting a new movement.")
+                        raise InventoryValidationError("This allocation request was already committed with different Location/Quantity values. Refresh the Pending Allocation page before submitting a new movement.")
                     setattr(line, "_placement_already_processed", True)
                     return line, []
             else:
@@ -2256,9 +2257,9 @@ def update_receipt(
         try:
             submitted_qty = _parse_integer_quantity(received_qty, "Received Quantity")
         except InventoryValidationError:
-            raise InventoryValidationError("Received Qty is read-only and cannot be changed from Inventory Edit.") from None
+            raise InventoryValidationError("Received Quantity is read-only and cannot be changed from Inventory Edit.") from None
         if submitted_qty != int(receipt.received_qty):
-            raise InventoryValidationError("Received Qty is read-only and cannot be changed from Inventory Edit.")
+            raise InventoryValidationError("Received Quantity is read-only and cannot be changed from Inventory Edit.")
 
     if allocations is not None:
         # Accept an unchanged legacy payload only; reject any attempt to mutate source
@@ -2534,10 +2535,10 @@ def validate_import_file(path: Path) -> ImportPreview:
         rows_iter = ws.iter_rows(values_only=True)
         first = next(rows_iter, None)
         headers = [_text(v) for v in (first or [])]
-        new_format = headers[:len(REQUIRED_HEADERS)] == REQUIRED_HEADERS
-        previous_dynamic_format = headers[:len(PREVIOUS_DYNAMIC_HEADERS)] == PREVIOUS_DYNAMIC_HEADERS
-        legacy_dynamic_format = headers[:len(LEGACY_DYNAMIC_HEADERS)] == LEGACY_DYNAMIC_HEADERS
-        legacy_format = headers[:len(LEGACY_REQUIRED_HEADERS)] == LEGACY_REQUIRED_HEADERS
+        new_format = [quantity_header_key(h) for h in headers[:len(REQUIRED_HEADERS)]] == [quantity_header_key(h) for h in REQUIRED_HEADERS]
+        previous_dynamic_format = [quantity_header_key(h) for h in headers[:len(PREVIOUS_DYNAMIC_HEADERS)]] == [quantity_header_key(h) for h in PREVIOUS_DYNAMIC_HEADERS]
+        legacy_dynamic_format = [quantity_header_key(h) for h in headers[:len(LEGACY_DYNAMIC_HEADERS)]] == [quantity_header_key(h) for h in LEGACY_DYNAMIC_HEADERS]
+        legacy_format = [quantity_header_key(h) for h in headers[:len(LEGACY_REQUIRED_HEADERS)]] == [quantity_header_key(h) for h in LEGACY_REQUIRED_HEADERS]
         if not new_format and not previous_dynamic_format and not legacy_dynamic_format and not legacy_format:
             raise InventoryValidationError(
                 "Excel headers do not match the current Inventory template. Please download the latest Inventory template. "
@@ -2695,7 +2696,7 @@ def validate_import_file(path: Path) -> ImportPreview:
             try:
                 legacy_qty_text = str(_parse_qty(entry.get("legacy_received_qty_raw")))
             except InventoryValidationError as exc:
-                errors.append(f"Legacy QTY: {exc}")
+                errors.append(f"Legacy QUANTITY: {exc}")
                 legacy_qty_text = _text(entry.get("legacy_received_qty_raw"))
         try:
             mfg = _parse_date(entry["mfg_date_raw"], "MFG Date")
@@ -2756,7 +2757,7 @@ def validate_import_file(path: Path) -> ImportPreview:
             rack = entry["rack"]
 
         try:
-            location_qty = _parse_integer_quantity(entry["location_qty_raw"], "Location Qty")
+            location_qty = _parse_integer_quantity(entry["location_qty_raw"], "Location Quantity")
             location_qty_text = str(location_qty)
         except InventoryValidationError as exc:
             errors.append(str(exc)); location_qty_text = _text(entry["location_qty_raw"]); location_qty = None
@@ -2806,7 +2807,7 @@ def validate_import_file(path: Path) -> ImportPreview:
         location_qty_valid = True
         for row in group_rows:
             try:
-                derived_total += _parse_integer_quantity(row.location_qty, "Location Qty")
+                derived_total += _parse_integer_quantity(row.location_qty, "Location Quantity")
             except InventoryValidationError:
                 location_qty_valid = False
         derived_total_text = str(derived_total) if location_qty_valid and derived_total > 0 else ""
@@ -2814,13 +2815,13 @@ def validate_import_file(path: Path) -> ImportPreview:
         legacy_values = {row.legacy_received_qty for row in group_rows if str(row.legacy_received_qty or "").strip()}
         if legacy_values:
             if len(legacy_values) != 1:
-                group_errors.append("Old template QTY values conflict within this Item/Batch. Please download the latest Inventory template.")
+                group_errors.append("Old template QUANTITY values conflict within this Item/Batch. Please download the latest Inventory template.")
             elif location_qty_valid:
                 try:
                     legacy_total = _parse_qty(next(iter(legacy_values)))
                     if legacy_total != derived_total:
                         group_errors.append(
-                            f"Old template QTY ({legacy_total:,}) does not equal Location Qty total ({derived_total:,}). "
+                            f"Old template QUANTITY ({legacy_total:,}) does not equal Location Quantity total ({derived_total:,}). "
                             "Please download the latest Inventory template."
                         )
                 except InventoryValidationError:

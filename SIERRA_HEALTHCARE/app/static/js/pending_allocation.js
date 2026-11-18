@@ -29,7 +29,7 @@
   function locationRow(card) {
     const row = document.createElement('div');
     row.className = 'pending-location-row';
-    row.innerHTML = `<div class="remote-field"><input class="pending-location-id" type="hidden"><input class="pending-location-search" type="search" autocomplete="off" placeholder="Search Location"><button class="btn btn-secondary pending-location-find" type="button">Search</button><div class="lookup-results pending-location-results" hidden></div></div><input class="pending-location-qty" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" data-no-wheel="1" placeholder="Qty"><button class="btn btn-icon-danger pending-remove-location" type="button" aria-label="Remove location">×</button>`;
+    row.innerHTML = `<div class="remote-field"><input class="pending-location-id" type="hidden"><input class="pending-location-search" type="search" autocomplete="off" placeholder="Search Location"><button class="btn btn-secondary pending-location-find" type="button">Search</button><div class="lookup-results pending-location-results" hidden></div></div><input class="pending-location-qty" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" data-no-wheel="1" placeholder="Quantity"><button class="btn btn-icon-danger pending-remove-location" type="button" aria-label="Remove location">×</button>`;
     card.querySelector('.pending-location-rows').append(row);
     const search = row.querySelector('.pending-location-search');
     const hidden = row.querySelector('.pending-location-id');
@@ -47,7 +47,7 @@
     const card = document.createElement('article');
     card.className = 'pending-batch-card';
     card.dataset.fixed = '0'; card.dataset.allocated = '0';
-    card.innerHTML = `<div class="pending-batch-head"><strong>New Batch</strong><button class="btn btn-ghost pending-remove-batch" type="button">Remove</button></div><div class="pending-batch-fields"><label><span>Batch Number *</span><input class="batch-code" type="text" maxlength="128"></label><label><span>Batch Qty *</span><input class="batch-qty" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" data-no-wheel="1"></label><label><span>MFG *</span><input class="batch-mfg" type="date" max="${escapeHtml(page.dataset.mfgMax || '')}"></label><label><span>EXP *</span><input class="batch-exp" type="date" min="${escapeHtml(page.dataset.expMin || '')}"></label></div><div class="pending-location-area"><div class="pending-location-title"><span>Location Allocation</span><button class="btn btn-ghost add-batch-location" type="button">＋ Add Location</button></div><div class="pending-location-columns" aria-hidden="true"><span>Location *</span><span>Qty *</span><span></span></div><div class="pending-location-rows"></div><div class="batch-location-counter"><span>Batch Remaining</span><strong class="batch-location-remaining">0</strong></div></div>`;
+    card.innerHTML = `<div class="pending-batch-head"><strong>New Batch</strong><button class="btn btn-ghost pending-remove-batch" type="button">Remove</button></div><div class="pending-batch-fields"><label><span>Batch Number *</span><input class="batch-code" type="text" maxlength="128"></label><label><span>Batch Quantity *</span><input class="batch-qty" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" data-no-wheel="1"></label><label><span>MFG *</span><input class="batch-mfg" type="date" max="${escapeHtml(page.dataset.mfgMax || '')}"></label><label><span>EXP *</span><input class="batch-exp" type="date" min="${escapeHtml(page.dataset.expMin || '')}"></label></div><div class="pending-location-area"><div class="pending-location-title"><span>Location Allocation</span><button class="btn btn-ghost add-batch-location" type="button">＋ Add Location</button></div><div class="pending-location-columns" aria-hidden="true"><span>Location *</span><span>Quantity *</span><span></span></div><div class="pending-location-rows"></div><div class="batch-location-counter"><span>Batch Remaining</span><strong class="batch-location-remaining">0</strong></div></div>`;
     batchBox.append(card);
     card.querySelectorAll('.batch-code,.batch-qty,.batch-mfg,.batch-exp').forEach(input => input.addEventListener('input', refresh));
     card.querySelector('.pending-remove-batch').addEventListener('click', () => { card.remove(); refresh(); });
@@ -106,7 +106,7 @@
     const batchTotal = placementMode ? cards.reduce((sum, card) => sum + locationTotal(card), 0)
       : cards.reduce((sum, card) => sum + batchQty(card), 0);
     if (placementMode && (batchTotal <= 0 || batchTotal > goodQty)) return `Place a positive quantity not exceeding ${money(goodQty)} available units.`;
-    if (!placementMode && batchTotal !== goodQty) return `Batch total must equal Good Qty ${money(goodQty)}. Remaining is ${money(goodQty - batchTotal)}.`;
+    if (!placementMode && batchTotal !== goodQty) return `Batch total must equal Good Quantity ${money(goodQty)}. Remaining is ${money(goodQty - batchTotal)}.`;
     for (const [index, card] of cards.entries()) {
       if (placementMode && (card.dataset.allocated === '1' || locationTotal(card) === 0)) {
         const incomplete = [...card.querySelectorAll('.pending-location-row')].some(row =>
@@ -116,7 +116,7 @@
         continue;
       }
       const qty = batchQty(card);
-      if (qty <= 0) return `Batch ${index + 1}: enter a valid positive Batch Qty.`;
+      if (qty <= 0) return `Batch ${index + 1}: enter a valid positive Batch Quantity.`;
       if (card.dataset.fixed !== '1') {
         const code = card.querySelector('.batch-code').value.trim();
         const mfg = card.querySelector('.batch-mfg').value;
@@ -131,12 +131,12 @@
       for (const row of rows) {
         const id = row.querySelector('.pending-location-id').value;
         const q = intValue(row.querySelector('.pending-location-qty').value);
-        if (!id || !Number.isFinite(q) || q <= 0) return `Batch ${index + 1}: every Location needs a valid positive Qty.`;
+        if (!id || !Number.isFinite(q) || q <= 0) return `Batch ${index + 1}: every Location needs a valid positive Quantity.`;
         ids.push(id);
       }
       if (new Set(ids).size !== ids.length) return `Batch ${index + 1}: the same Location cannot be selected twice.`;
       const locTotal = locationTotal(card);
-      if (placementMode ? locTotal > qty : locTotal !== qty) return `Batch ${index + 1}: Location total ${money(locTotal)} exceeds or does not match allowed Batch Qty ${money(qty)}.`;
+      if (placementMode ? locTotal > qty : locTotal !== qty) return `Batch ${index + 1}: Location total ${money(locTotal)} exceeds or does not match allowed Batch Quantity ${money(qty)}.`;
     }
     return '';
   }

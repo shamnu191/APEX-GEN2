@@ -166,7 +166,7 @@ def _delivery_request_details(notification: EventEmailSnapshot | Notification) -
         ("Request Type", request_row.request_type_label),
         ("PO", ", ".join(request_row.po_references) or ("No PO / Not Applicable" if request_row.is_private else "—")),
         ("Items", str(len(request_row.lines))),
-        ("Requested Qty", _qty(request_row.total_requested_qty)),
+        ("Requested Quantity", _qty(request_row.total_requested_qty)),
         ("Status", request_row.status_label),
         ("Hospital / Store", ", ".join(hospitals) or "—"),
         ("Tender", ", ".join(tenders) or "—"),
@@ -271,7 +271,7 @@ def _shipment_details(notification: EventEmailSnapshot | Notification) -> tuple[
         ("Shipment", shipment.shipment_ref),
         ("PO", getattr(po, "po_ref", None) or "—"),
         ("Supplier", getattr(po, "supplier_name_snapshot", None) or "—"),
-        ("Shipment Qty", _qty(shipment.shipped_qty)),
+        ("Shipment Quantity", _qty(shipment.shipped_qty)),
         ("Status", shipment.status_label),
         ("Dispatch Date", format_business_date(shipment.dispatch_date)),
         ("ETA", format_business_date(shipment.expected_arrival_date)),
@@ -285,10 +285,10 @@ def _shipment_details(notification: EventEmailSnapshot | Notification) -> tuple[
         damage = sum(int(row.damage_qty or 0) for row in receipts)
         missing = sum(int(row.missing_qty or 0) for row in receipts)
         details.extend([
-            ("Warehouse Accounted Qty", _qty(received)),
-            ("Good Qty", _qty(good)),
-            ("Damage Qty", _qty(damage)),
-            ("Missing Qty", _qty(missing)),
+            ("Warehouse Accounted Quantity", _qty(received)),
+            ("Good Quantity", _qty(good)),
+            ("Damage Quantity", _qty(damage)),
+            ("Missing Quantity", _qty(missing)),
             ("Stock Status", "Received — Available / Pending Physical Placement" if good > 0 else "Receipt Recorded"),
         ])
     rows = [[_value(line.item.item_code), _value(line.item.nupco_code), _value(line.item.item_name), _qty(line.shipped_qty)] for line in list(shipment.lines)[:12]]
@@ -373,7 +373,7 @@ def _transfer_details(notification: EventEmailSnapshot | Notification) -> tuple[
         return [], [], None
     details = [
         ("Transfer", row.transfer_ref), ("Type", row.type_label), ("Destination", row.destination_label),
-        ("Qty", _qty(row.total_quantity)), ("Status", row.status), ("Date", format_business_date(row.transfer_date)),
+        ("Quantity", _qty(row.total_quantity)), ("Status", row.status), ("Date", format_business_date(row.transfer_date)),
     ]
     rows = []
     for line in list(row.lines)[:12]:
@@ -399,14 +399,14 @@ def _booking_details(notification: EventEmailSnapshot | Notification) -> tuple[l
         ("Item", getattr(item, "item_name", None) or "—"),
         ("Item Code", getattr(item, "item_code", None) or "—"),
         ("NUPCO", getattr(item, "nupco_code", None) or "—"),
-        ("Booked Qty", _qty(booking.booked_qty)),
+        ("Booked Quantity", _qty(booking.booked_qty)),
         ("Fulfillment", str(booking.fulfillment_mode or "").replace("_", " ").title()),
         ("Status", str(booking.status or "").replace("_", " ").title()),
         ("Delivery Date", format_business_date(booking.delivery_date) if booking.delivery_date else "—"),
     ]
     if booking.replacement_item is not None:
         details.append(("Replacement Item", booking.replacement_item.item_name))
-        details.append(("Actual Fulfillment Qty", _qty(booking.actual_fulfillment_qty)))
+        details.append(("Actual Fulfillment Quantity", _qty(booking.actual_fulfillment_qty)))
     return details, [], booking.remarks
 
 
@@ -447,8 +447,8 @@ def _render_html(*, notification: EventEmailSnapshot | Notification, event_code:
     )
     rows_html = ""
     if item_rows:
-        header = (["Item Code", "NUPCO", "Item", "Qty"] if item_rows and len(item_rows[0]) == 4 else ["PO", "Line", "Item Code", "NUPCO", "Item", "Qty"]) if notification.source_type == "DELIVERY_REQUEST" else (
-            ["Item Code", "NUPCO", "Item", "Qty"] if notification.source_type in {"PURCHASE_ORDER", "SHIPMENT"} else ["Item Code", "Item", "Batch", "Location", "Qty"]
+        header = (["Item Code", "NUPCO", "Item", "Quantity"] if item_rows and len(item_rows[0]) == 4 else ["PO", "Line", "Item Code", "NUPCO", "Item", "Quantity"]) if notification.source_type == "DELIVERY_REQUEST" else (
+            ["Item Code", "NUPCO", "Item", "Quantity"] if notification.source_type in {"PURCHASE_ORDER", "SHIPMENT"} else ["Item Code", "Item", "Batch", "Location", "Quantity"]
         )
         head = "".join(f'<th style="text-align:left;padding:7px;border-bottom:1px solid #d0d5dd;color:#475467;font-size:12px">{escape(x)}</th>' for x in header)
         body = "".join("<tr>" + "".join(f'<td style="padding:7px;border-bottom:1px solid #eaecf0;font-size:12px;color:#344054">{escape(_value(cell))}</td>' for cell in row) + "</tr>" for row in item_rows)

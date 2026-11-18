@@ -24,10 +24,10 @@ def manual_quantities(value=None):
     for key, qty in value.items():
         key = str(rules.identity(key, "Manual PO line"))
         if isinstance(qty, bool) or not re.fullmatch(r"[0-9]{1,19}", str(qty).strip()):
-            raise rules.AllocationError("Auto Allocation Qty must be a whole number of units, zero or greater.")
+            raise rules.AllocationError("Auto Allocation Quantity must be a whole number of units, zero or greater.")
         number = int(str(qty).strip())
         if number > rules.INT64_MAX:
-            raise rules.AllocationError("Auto Allocation Qty exceeds the supported quantity range.")
+            raise rules.AllocationError("Auto Allocation Quantity exceeds the supported quantity range.")
         result[key] = str(number)
     return dict(sorted(result.items(), key=lambda pair: int(pair[0])))
 
@@ -124,7 +124,7 @@ def plan(lines, sources, threshold=rules.DEFAULT_MIN_COVERAGE, distribution=None
             target, remaining = int(controls[lid]), int(row.get("remaining") or 0)
             error = errors.get(lid)
             if not error and target > remaining:
-                error = "Manual quantity exceeds current Remaining Qty"
+                error = "Manual quantity exceeds current Remaining Quantity"
             elif not error and target and not rules.sufficient(target, remaining, percent):
                 error = "Manual quantity is below selected Minimum PO Coverage"
             if error:

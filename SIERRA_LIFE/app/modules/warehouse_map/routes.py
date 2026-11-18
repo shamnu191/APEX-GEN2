@@ -293,10 +293,10 @@ def location_report():
         )
         rows = stock_detail_by_location.get(loc_id, [])
         if not rows:
-            detail_rows.append({"Main Location": warehouse.warehouse_code, "Rack": loc["rack"], "Level": loc["level"], "Combined Location": combined, "Location Status": "Free", "Item Code": "", "Item Name": "", "Batch": "", "Current Qty": 0, "MFG": "", "EXP": ""})
+            detail_rows.append({"Main Location": warehouse.warehouse_code, "Rack": loc["rack"], "Level": loc["level"], "Combined Location": combined, "Location Status": "Free", "Item Code": "", "Item Name": "", "Batch": "", "Current Quantity": 0, "MFG": "", "EXP": ""})
             continue
         for row in rows:
-            detail_rows.append({"Main Location": warehouse.warehouse_code, "Rack": loc["rack"], "Level": loc["level"], "Combined Location": combined, "Location Status": "Occupied", "Item Code": row["item_code"], "Item Name": row["item_name"], "Batch": row["batch"], "Current Qty": int(row["current_qty"] or 0), "MFG": row["mfg_date"], "EXP": row["exp_date"]})
+            detail_rows.append({"Main Location": warehouse.warehouse_code, "Rack": loc["rack"], "Level": loc["level"], "Combined Location": combined, "Location Status": "Occupied", "Item Code": row["item_code"], "Item Name": row["item_name"], "Batch": row["batch"], "Current Quantity": int(row["current_qty"] or 0), "MFG": row["mfg_date"], "EXP": row["exp_date"]})
     occupied_locations = sum(1 for row in all_location_rows if stock_by_location.get(int(row["location_id"]), 0) > 0)
     summary = {"total_active_locations": len(all_location_rows), "free_locations": len(all_location_rows) - occupied_locations, "occupied_locations": occupied_locations, "free_racks": free_racks, "partial_racks": partial_racks, "full_racks": full_racks, "total_current_qty": sum(stock_by_location.values())}
     today = business_today()

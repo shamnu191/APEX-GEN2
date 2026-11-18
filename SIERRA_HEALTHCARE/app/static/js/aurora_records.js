@@ -26,7 +26,7 @@
     if (kind==='summary'||kind==='analysis') {
       detail=table('Stock by batch and location',data.rows,kind==='analysis'?[...batchCols,['SFDA','sfda_status'],['Flag','flag_status']]:batchCols);
       if(kind==='analysis'&&data.overview_metrics){summary=`<div class="ar-facts ia-overview-metrics">${data.overview_metrics.map(m=>`<div class="ar-fact" data-analysis-metric="${esc(m.key)}"><small>${esc(m.label)}</small><strong>${esc(m.value)}</strong></div>`).join('')}</div><p class="ar-note">${esc(data.scope_note)}</p>${data.cycle_scope_note?`<p class="ar-note">${esc(data.cycle_scope_note)}</p>`:''}`;}
-      if(data.metrics?.visible) summary+=facts([['Booked Qty',data.metrics.booked_qty],['On Hold Qty',data.metrics.on_hold_qty]]);
+      if(data.metrics?.visible) summary+=facts([['Booked Quantity',data.metrics.booked_qty],['On Hold Quantity',data.metrics.on_hold_qty]]);
       if(data.summary_rows?.length)detail+=table('Commitments outside these positions',data.summary_rows,[['Scope','label'],['Booked','booked_qty',true],['On Hold','on_hold_qty',true]]);
       if(data.metrics?.reconciliation_issue)summary+='<p class="ar-error">Commitments require reconciliation. Review the full stock record.</p>';
     } else if(kind==='inventory') {
@@ -34,18 +34,18 @@
       detail=table('Exact warehouse positions',d.allocations,[['Location','location_label'],['On Hand','quantity',true],['Booked','booking_allocated_quantity',true],['On Hold','on_hold_quantity',true],['Warehouse Held','warehouse_held_quantity',true],['Available','available_quantity',true]]);
       summary+=facts([['Received',d.received_qty],['Transferred Out',d.transferred_out_qty],['Returned',d.returned_qty],['Issue',d.stock_issue_label]]);
     } else if(kind==='receipts') {
-      summary=steps(d.steps||[])+facts([['Shipment Qty',d.shipment_qty],['Good Received',d.good_received_qty],['Damage / Missing',`${fmt(d.damage_qty)} / ${fmt(d.missing_qty)}`],['Remaining',d.remaining_qty]]);
+      summary=steps(d.steps||[])+facts([['Shipment Quantity',d.shipment_qty],['Good Received',d.good_received_qty],['Damage / Missing',`${fmt(d.damage_qty)} / ${fmt(d.missing_qty)}`],['Remaining',d.remaining_qty]]);
       const batches=(d.lines||[]).flatMap(l=>(l.batches?.length?l.batches:[{}]).map(b=>({...b,item:product(l),batch:b.batch_number||'Not recorded',expected:b.qty??l.shipment_qty,good:l.good_received_qty,status:l.receiving_status_label})));
       detail=table('Shipment items and recorded batches',batches,[['Item','item'],['Batch','batch'],['MFG','mfg_date'],['EXP','exp_date'],['Expected','expected',true],['Status','status']]);
       summary+=facts([['Supplier',d.supplier],['Arrival',d.warehouse_arrival_date],['BL Number',d.bl_number],['SFDA',d.sfda_status_label]]);
     } else if(kind==='transfer') {
       summary=facts([['Transferred',d.total_quantity],['Returned',d.returned_quantity],['Still Out',d.still_out_quantity],['Date',d.transfer_date]]);
-      detail=table('Transferred stock and exact batches',(d.batches||[]).flatMap(b=>(b.sources?.length?b.sources:[{}]).map(s=>({...b,...s,item:product(b)}))),[['Item / NUPCO','item'],['Batch','batch'],['MFG','mfg_date'],['EXP','exp_date'],['Location','location'],['Qty','quantity',true],['Returned','returned_qty',true]]);
+      detail=table('Transferred stock and exact batches',(d.batches||[]).flatMap(b=>(b.sources?.length?b.sources:[{}]).map(s=>({...b,...s,item:product(b)}))),[['Item / NUPCO','item'],['Batch','batch'],['MFG','mfg_date'],['EXP','exp_date'],['Location','location'],['Quantity','quantity',true],['Returned','returned_qty',true]]);
       if(d.returns?.length)detail+=table('Recorded returns',d.returns,[['Reference','return_ref'],['Quantity','quantity',true],['Date','date'],['Reason','reason']]);
       summary+=facts([['Destination',d.destination_display],['Confirmed By',d.confirmed_by],['Confirmed At',d.confirmed_at],['Remarks',d.remarks]]);
     } else if(kind==='holdings') {
       summary=facts([['Original Held',d.original],['Released',d.released],['Transferred',d.transferred],['Remaining Held',d.remaining]]);
-      detail=table('Held batches and current physical positions',(d.lines||[]).flatMap(l=>(l.positions?.length?l.positions:[{}]).map(p=>({...l,current_location:p.location||'—',position_qty:p.quantity,item:product(l)}))),[['Item','item'],['Batch','batch'],['MFG','mfg_date'],['EXP','exp_date'],['Current Location','current_location'],['Qty at Location','position_qty',true],['Line Remaining','remaining',true]]);
+      detail=table('Held batches and current physical positions',(d.lines||[]).flatMap(l=>(l.positions?.length?l.positions:[{}]).map(p=>({...l,current_location:p.location||'—',position_qty:p.quantity,item:product(l)}))),[['Item','item'],['Batch','batch'],['MFG','mfg_date'],['EXP','exp_date'],['Current Location','current_location'],['Quantity at Location','position_qty',true],['Line Remaining','remaining',true]]);
       summary+=facts([['Warehouse',d.warehouse],['Held For',d.held_for],['Created',d.created_at],['Created By',d.created_by]]);
     } else if(kind==='open_orders') {
       summary=window.ApexOpenOrderView?.metrics(d.operational_view)||'';
@@ -56,7 +56,7 @@
 
     } else if(kind==='shipments') {
       summary=steps(d.steps||[])+facts([['BL Number',d.bl_number],['Transport',d.transport_mode||d.mode],['ETD',d.dispatch_date],['ETA',d.expected_arrival_date||d.eta]]);
-      detail=table('Shipment products',d.lines,[['PO','po_ref'],['Product / NUPCO',product],['Shipped Qty',r=>r.shipped_qty??r.quantity,true]]);
+      detail=table('Shipment products',d.lines,[['PO','po_ref'],['Product / NUPCO',product],['Shipped Quantity',r=>r.shipped_qty??r.quantity,true]]);
     } else if(kind==='procurement') {
       summary='';
       const review=d.supplier_review||{};
@@ -65,7 +65,7 @@
       if(d.dispatches?.length) detail+=table('Recorded dispatches',d.dispatches,[['Reference','dispatch_ref'],['Quantity',r=>r.quantity??r.dispatched_qty,true],['Status',r=>r.status_label??r.status],['Date',r=>r.dispatch_date??r.etd]]);
     } else if(kind==='movement') {
       // Only actual movement fields returned by the canonical ledger endpoint.
-      const labels={inventory_ref:'Inventory',po:'PO',po_ref:'PO',item_code:'Item Code',nupco:'NUPCO',item_name:'Item',batch:'Batch',movement_type:'Movement Type',current_state:'Current State',date:'Event Date',from:'From',to:'To',move_qty:'Move Qty',qty_in:'Qty In',qty_out:'Qty Out',reference:'Reference',done_by:'Done By',remark:'Remark / Reason',related_tro:'Related Transfer'};
+      const labels={inventory_ref:'Inventory',po:'PO',po_ref:'PO',item_code:'Item Code',nupco:'NUPCO',item_name:'Item',batch:'Batch',movement_type:'Movement Type',current_state:'Current State',date:'Event Date',from:'From',to:'To',move_qty:'Move Quantity',qty_in:'Quantity In',qty_out:'Quantity Out',reference:'Reference',done_by:'Done By',remark:'Remark / Reason',related_tro:'Related Transfer'};
       detail=table('Recorded movement',Object.entries(labels).filter(([k])=>d[k]!==undefined).map(([k,label])=>({label,value:d[k]})),[['Field','label'],['Value','value']]);
     }
     return {summary,detail};
@@ -92,7 +92,7 @@
         const originals=[...article.querySelectorAll('header.aw-item')].map(n=>({name:text(n.querySelector('.aw-item-name')),quantity:text(n.querySelector('.aw-quantities'))}));
         return table('Requested items',originals,[['Item / PO','name'],['Quantities','quantity']])+[...article.querySelectorAll('.aw-section-title')].map(n=>{
           const batch=n.nextElementSibling?.querySelector('table');const rows=batch?[...batch.querySelectorAll('tbody tr')].map(tr=>[...tr.cells].map(text)):[];
-          return table(text(n),rows,[['Batch / Item',r=>r[0]],['MFG',r=>r[1]],['EXP',r=>r[2]],['Selected Qty',r=>r[3]]]);
+          return table(text(n),rows,[['Batch / Item',r=>r[0]],['MFG',r=>r[1]],['EXP',r=>r[2]],['Selected Quantity',r=>r[3]]]);
         }).join('');
       }).join('');
     }
@@ -150,7 +150,7 @@
     });
     let records=readRecords();
     const kpis=document.createElement('section');kpis.className='ar-kpis';kpis.setAttribute('aria-label','Record totals');
-    if(config.kind==='procurement'&&config.sums.length)config.sums[0][0]=headers.find(h=>h.key==='total_qty')?.label||'Order Qty';
+    if(config.kind==='procurement'&&config.sums.length)config.sums[0][0]=headers.find(h=>h.key==='total_qty')?.label||'Order Quantity';
     const metrics=config.metrics||[{label:'Matching records',value:config.total},...(config.kind==='open_orders'?[]:[{label:'Records on this page',value:records.length}]),...config.sums.map(s=>({label:s[0]+' · this page',value:records.reduce((n,r)=>{const v=r.val(s[1]).replace(/,/g,'');return /^-?\d+$/.test(v)?n+BigInt(v):n;},0n).toString()}))];
     if(metrics.length<4)metrics.push({label:(config.kind==='procurement'?'Suppliers':config.kind==='receipts'?'PO groups':config.kind==='transfer'?'Destinations':config.kind==='damage'?'Affected Items':'Status groups')+' · this page',value:new Set(records.map(r=>r.val(config.kind==='procurement'?'supplier':config.kind==='receipts'?'po_dispatch':config.kind==='transfer'?'destination':config.kind==='damage'?'item':config.status)).filter(Boolean)).size});
     kpis.innerHTML=metrics.slice(0,4).map((m,i)=>`<article class="ar-kpi"><div><small>${esc(m.label)}</small><strong>${esc(fmt(m.value))}</strong></div><span class="ar-kpi-icon" aria-hidden="true">${['▤','◷','✓','◇'][i]}</span></article>`).join('');workspace.insertBefore(kpis,workspace.children[1]);
@@ -167,7 +167,7 @@
         button.onclick=()=>{const section=detail.querySelector('.ar-stock-details');if(section){section.open=!section.open;section.querySelector('summary').focus({preventScroll:true});}};
         footer.append(button);return footer;
       }
-      const originals=[...rec.row.querySelectorAll('a.btn,button')];originals.forEach(original=>{if(original.disabled)return;const btn=document.createElement(original.tagName==='A'?'a':'button');btn.className='btn btn-primary';if(btn.tagName==='A'){btn.href=original.href;btn.addEventListener('click',()=>remember(rec));}else{btn.type='button';btn.addEventListener('click',()=>{if(config.kind==='summary'||config.kind==='analysis'){panel.hidden=false;wrap.hidden=false;toggle.textContent='Hide Table';toggle.setAttribute('aria-expanded','true');}original.click();if(config.kind==='summary'||config.kind==='analysis')wrap.scrollIntoView({block:'nearest'});});}btn.textContent=config.actionLabel||text(original)||'Open Full Details';footer.append(btn);});if(!originals.length)footer.innerHTML='<span class="ar-note">Read-only record</span>';return footer;}
+      const originals=[...rec.row.querySelectorAll('a.btn,button')];originals.forEach(original=>{if(original.disabled)return;const reject=config.kind==='requests'&&original.matches('[data-drq-reject-trigger]');const btn=document.createElement(original.tagName==='A'?'a':'button');btn.className=reject?'btn btn-danger drq-reject-outline':'btn btn-primary';if(btn.tagName==='A'){btn.href=original.href;btn.addEventListener('click',()=>remember(rec));}else{btn.type='button';btn.addEventListener('click',()=>{if(config.kind==='summary'||config.kind==='analysis'){panel.hidden=false;wrap.hidden=false;toggle.textContent='Hide Table';toggle.setAttribute('aria-expanded','true');}original.click();if(config.kind==='summary'||config.kind==='analysis')wrap.scrollIntoView({block:'nearest'});});}btn.textContent=reject?'Reject Request':config.actionLabel||text(original)||'Open Full Details';footer.append(btn);});if(!originals.length)footer.innerHTML='<span class="ar-note">Read-only record</span>';return footer;}
     function remember(rec){try{window.ApexWorkspaceStorage.session.setItem('apex139RecordNavigation',JSON.stringify({actor:config.actor,workspace:document.querySelector('[data-page-navigation]')?.dataset.workspace||'',time:Date.now(),list:location.pathname+location.search,label:config.title,urls:records.filter(r=>r.action?.tagName==='A').map(r=>({url:new URL(r.action.href).pathname+new URL(r.action.href).search})),current:rec.action?.href}));}catch{}}
     async function select(index){
       const selectedRecord=records[index];
@@ -214,6 +214,21 @@
       if(!records.length)list.innerHTML='<p class="ar-empty">No matching records.</p>';
     }
     drawRecords();
+    // Warehouse rejection changes the canonical source-row status in place;
+    // refresh just its queue badge without losing filters or scroll position.
+    document.addEventListener('apex:warehouse-request-rejected',event=>{
+      if(config.kind!=='requests'||config.module!=='Warehouse')return;
+      const i=records.findIndex(rec=>rec.row.dataset.drqRequestId===String(event.detail?.request_id));
+      if(i<0)return;
+      const rec=records[i],badge=list.children[i]?.querySelector('.sc-status');
+      rec.statusText=String(event.detail.status_label||'Rejected by Warehouse');
+      rec.statusClass='status-tone-danger';
+      if(badge){badge.textContent=rec.statusText;badge.title=rec.statusText;badge.className='ar-pill sc-status '+rec.statusClass;}
+      list.children[i]?.setAttribute('aria-label',config.queue.map(rec.val).join(', ')+', '+rec.statusText);
+      // The observer ignores Action cells to avoid rerendering during button
+      // changes. Explicitly refetch only the selected preview after commit.
+      if(current===i){const offset=detail.scrollTop;void select(i).then(()=>{detail.scrollTop=offset;});}
+    });
     // Ordinary visits intentionally stay empty. Only explicit deep links or
     // a selected-record URL retained by Back navigation restore a preview.
     const selectionParams=new URLSearchParams(location.search);

@@ -131,7 +131,7 @@ def _dispatch_batches(rows, *, dispatched_qty: int) -> list[dict]:
             raise ProcurementValidationError(f"Batch {index}: Batch Number is required.")
         if len(batch_number)>128:
             raise ProcurementValidationError(f"Batch {index}: Batch Number is too long.")
-        qty=_qty(raw.get("qty"), f"Batch {index} Qty")
+        qty=_qty(raw.get("qty"), f"Batch {index} Quantity")
         mfg=_parse_date(raw.get("mfg_date"), f"Batch {index} MFG Date")
         exp=_parse_date(raw.get("exp_date"), f"Batch {index} EXP Date")
         today=business_today()
@@ -146,7 +146,7 @@ def _dispatch_batches(rows, *, dispatched_qty: int) -> list[dict]:
         total=sum(row["qty"] for row in normalized)
         if total!=int(dispatched_qty):
             raise ProcurementValidationError(
-                f"Batch quantities total {total:,} pcs. Update Batch quantities to match the Dispatch Qty of {int(dispatched_qty):,} pcs."
+                f"Batch quantities total {total:,} pcs. Update Batch quantities to match the Dispatch Quantity of {int(dispatched_qty):,} pcs."
             )
     return normalized
 
@@ -494,7 +494,7 @@ def prepare_purchase_order(
             raise ProcurementValidationError(f"Item {item.item_code} is selected more than once.")
         if not _supplier_match(item, supplier.id):
             raise ProcurementValidationError(f"Item {item.item_code} does not belong to the selected Supplier.")
-        qty = _qty(row.get("ordered_qty"), f"Ordered Qty for {item.item_code}")
+        qty = _qty(row.get("ordered_qty"), f"Ordered Quantity for {item.item_code}")
         seen.add(item.id)
         normalized.append((item, qty))
     try:
@@ -593,7 +593,7 @@ def _supplier_po_items_table(supplier_order: SupplierOrderSnapshot) -> tuple[str
     exist in ``supplier_order.lines``. One table covers the entire PO.
     """
     rendered_rows = []
-    text_rows = ["ITEM | QTY"]
+    text_rows = ["ITEM | QUANTITY"]
     for line in supplier_order.lines:
         item = line.item
         name = str(item.item_name or item.item_code or "Item")
@@ -612,7 +612,7 @@ def _supplier_po_items_table(supplier_order: SupplierOrderSnapshot) -> tuple[str
     header = ('<table role="presentation" style="border-collapse:collapse;width:100%;max-width:650px;margin:15px 0">'
               '<thead><tr style="background:#edf3fa">'
               '<th style="border:1px solid #d9e2e6;padding:9px 12px;text-align:left">ITEM</th>'
-              '<th style="border:1px solid #d9e2e6;padding:9px 12px;text-align:right">QTY</th>'
+              '<th style="border:1px solid #d9e2e6;padding:9px 12px;text-align:right">QUANTITY</th>'
               '</tr></thead><tbody>')
     return header + ''.join(rendered_rows) + '</tbody></table>', '\n'.join(text_rows)
 
@@ -1102,7 +1102,7 @@ def record_supplier_response(
             .with_for_update(of=SupplierResponseLine)).scalars()}
         if approvals is None:
             if len(lines) != 1:
-                raise ProcurementValidationError("Supplier Confirmed Qty must be entered for every Product line.")
+                raise ProcurementValidationError("Supplier Confirmed Quantity must be entered for every Product line.")
             approvals = [{"purchase_order_line_id": lines[0].id, "approved_qty": approved_qty}]
         if not isinstance(approvals, list):
             raise ProcurementValidationError("Supplier line approvals are invalid.")
@@ -1115,11 +1115,11 @@ def record_supplier_response(
                 raise ProcurementValidationError("Supplier response contains an invalid Product line.") from None
             if line_id in supplied:
                 raise ProcurementValidationError("Each Product line may appear only once in Supplier Review.")
-            supplied[line_id] = _nonnegative_qty(row.get("approved_qty"), "Supplier Confirmed Qty")
+            supplied[line_id] = _nonnegative_qty(row.get("approved_qty"), "Supplier Confirmed Quantity")
             if "eta" in row:
                 eta_submissions[line_id] = row.get("eta")
         if set(supplied) != {line.id for line in lines}:
-            raise ProcurementValidationError("Enter Supplier Confirmed Qty for every Product line.")
+            raise ProcurementValidationError("Enter Supplier Confirmed Quantity for every Product line.")
         current_progress = {row["line_id"]: row for row in po_line_progress(po.id)}
         canonical_quantities = {
             row.purchase_order_line_id: row
@@ -1145,7 +1145,7 @@ def record_supplier_response(
             minimum = int(current_progress[line.id].get("committed", max(int(current_progress[line.id]["dispatched"]), int(current_progress[line.id].get("physical_received", 0)))))
             if approved < minimum:
                 raise ProcurementValidationError(
-                    f"Supplier Confirmed Qty for {line.item.item_code} cannot be below already dispatched/received quantity ({minimum:,})."
+                    f"Supplier Confirmed Quantity for {line.item.item_code} cannot be below already dispatched/received quantity ({minimum:,})."
                 )
             line_values.append((line, original_ordered, current_qty, approved))
         ordered_total = sum(row[2] for row in line_values)
@@ -1318,7 +1318,7 @@ def record_supplier_response(
         )
         if approved_total > 0:
             confirm_message = (
-                f"{po.po_ref} has been confirmed by the supplier. Confirmed Qty: {approved_total:,} pcs. "
+                f"{po.po_ref} has been confirmed by the supplier. Confirmed Quantity: {approved_total:,} pcs. "
                 + (f"Expected Dispatch: {format_business_date(etd_date)}." if etd_date else "Review the confirmed line ETAs.")
             )
             emit_event(
@@ -1708,7 +1708,7 @@ def create_multi_product_cancellation_request(
             available = int(state["cancellable"])
             if available <= 0:
                 raise ProcurementValidationError(f"There is no quantity available to cancel for {line.item.item_code}.")
-            qty = _qty(row.get("requested_qty"), f"Cancel Qty for {line.item.item_code}")
+            qty = _qty(row.get("requested_qty"), f"Cancel Quantity for {line.item.item_code}")
             if qty > available:
                 raise ProcurementValidationError(
                     f"Cancellation quantity for {line.item.item_code} exceeds current available quantity {available:,}."
@@ -1874,14 +1874,14 @@ def review_multi_product_cancellation_request(
                 approved = requested
             else:
                 raw = submitted.get(int(req_line.purchase_order_line_id), {}).get("approved_qty", 0)
-                approved = _nonnegative_qty(raw, f"Approved Qty for {state['line'].item.item_code}")
+                approved = _nonnegative_qty(raw, f"Approved Quantity for {state['line'].item.item_code}")
                 if approved > requested:
                     raise ProcurementValidationError(
-                        f"Approved Qty for {state['line'].item.item_code} cannot exceed requested Qty {requested:,}."
+                        f"Approved Quantity for {state['line'].item.item_code} cannot exceed requested Quantity {requested:,}."
                     )
                 if approved > current_available:
                     raise ProcurementValidationError(
-                        f"Approved Qty for {state['line'].item.item_code} exceeds current available Qty {current_available:,}."
+                        f"Approved Quantity for {state['line'].item.item_code} exceeds current available Quantity {current_available:,}."
                     )
             normalized.append((req_line, approved, current_available))
 
@@ -2632,7 +2632,7 @@ def revise_po_line_quantity(*, po_id: int, line_id: int, new_qty, new_confirmed_
             raise ProcurementValidationError("Purchase Order quantity status is unavailable.")
         previous_confirmed = int(response_line.approved_qty) if response_line is not None else 0
         confirmed = (previous_confirmed if new_confirmed_qty is None else
-                     _nonnegative_qty(new_confirmed_qty, "New Total Supplier Confirmed Qty"))
+                     _nonnegative_qty(new_confirmed_qty, "New Total Supplier Confirmed Quantity"))
         previous_eta = response_line.eta if response_line is not None else None
         from .confirmation_rules import response_eta, ConfirmationValidationError
         try:
@@ -2641,9 +2641,9 @@ def revise_po_line_quantity(*, po_id: int, line_id: int, new_qty, new_confirmed_
         except ConfirmationValidationError as exc:
             raise ProcurementValidationError(str(exc)) from exc
         if expected_po_qty is not None and int(expected_po_qty) != before:
-            raise ProcurementValidationError("PO Qty has changed since this popup opened. Refresh and retry.")
+            raise ProcurementValidationError("PO Quantity has changed since this popup opened. Refresh and retry.")
         if expected_confirmed_qty is not None and int(expected_confirmed_qty) != previous_confirmed:
-            raise ProcurementValidationError("Supplier Confirmed Qty changed since this popup opened. Refresh and retry.")
+            raise ProcurementValidationError("Supplier Confirmed Quantity changed since this popup opened. Refresh and retry.")
         if requested == before and confirmed == previous_confirmed and eta_value == previous_eta:
             raise ProcurementValidationError("No PO or Supplier Confirmation quantity change to save.")
         if confirmed != previous_confirmed or eta_value != previous_eta:
@@ -2657,11 +2657,11 @@ def revise_po_line_quantity(*, po_id: int, line_id: int, new_qty, new_confirmed_
         committed = int(progress.get("committed", max(dispatched,physical_received)))
         if requested != before and requested < cancelled + committed:
             raise ProcurementValidationError(
-                f"Revised PO Qty cannot be below cancelled plus dispatched/received stock ({cancelled + committed:,} pcs)."
+                f"Revised PO Quantity cannot be below cancelled plus dispatched/received stock ({cancelled + committed:,} pcs)."
             )
         available_order = requested - cancelled
         if response_line is not None and available_order <= 0:
-            raise ProcurementValidationError("A Supplier Response line must retain a positive uncancelled PO Qty. Use the protected cancellation workflow instead.")
+            raise ProcurementValidationError("A Supplier Response line must retain a positive uncancelled PO Quantity. Use the protected cancellation workflow instead.")
         if confirmed < committed:
             raise ProcurementValidationError(
                 f"Supplier Confirmed total cannot be less than already dispatched/received stock ({committed:,} pcs)."

@@ -181,6 +181,29 @@ class PurchaseOrder(db.Model):
     cancellation_actions: Mapped[list["PurchaseOrderCancellationAction"]] = relationship(
         "PurchaseOrderCancellationAction", back_populates="purchase_order", order_by="PurchaseOrderCancellationAction.created_at"
     )
+    # The canonical local PO already owns Life's independent number. Keep the
+    # customer's original reference in its existing identity record, not po_ref.
+    life_customer_order = relationship("LifeCustomerOrder", back_populates="purchase_order", uselist=False, lazy="selectin")
+
+    @property
+    def factory_po_number(self) -> str:
+        return self.po_ref
+
+    @property
+    def customer_po_reference(self):
+        return self.life_customer_order.customer_order_reference if self.life_customer_order else None
+
+    @property
+    def factory_customer_name(self):
+        link = self.life_customer_order
+        return link.customer.name if link and link.customer else None
+
+    @property
+    def factory_source_workspace(self):
+        link = self.life_customer_order
+        if not link or not link.customer:
+            return None
+        return "Sierra Healthcare" if link.customer.intercompany else "External Customer"
 
     @property
     def order_planned_etd(self):

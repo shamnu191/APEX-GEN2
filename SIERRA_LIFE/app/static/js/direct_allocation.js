@@ -29,7 +29,7 @@
     if (!warehouse?.value) setMessage('Select a Warehouse before choosing Locations.');
     else if (!rows.length) setMessage('Add at least one Location.');
     else if (rows.some(row=>!row.querySelector('.direct-location-id')?.value)) setMessage('Choose a valid Location for every row.');
-    else if (total !== required) setMessage(remaining > 0 ? `${fmt(remaining)} quantity is still unallocated.` : `Allocation exceeds the Batch Qty by ${fmt(-remaining)}.`);
+    else if (total !== required) setMessage(remaining > 0 ? `${fmt(remaining)} quantity is still unallocated.` : `Allocation exceeds the Batch Quantity by ${fmt(-remaining)}.`);
     else setMessage('Allocation complete — quantities match.', true);
     if (submit) submit.disabled = !warehouse?.value || !rows.length || rows.some(row=>!row.querySelector('.direct-location-id')?.value) || total !== required;
   }

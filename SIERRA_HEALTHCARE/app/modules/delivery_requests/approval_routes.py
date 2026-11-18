@@ -43,13 +43,13 @@ def _editable(row, *, requester):
 def editor_config(row, *, requester=False):
     initial = {'remarks': row.remarks or '', 'po_number': row.po_references[0] if len(row.po_references) == 1 else '',
         'request_mode': row.request_mode, 'area_id': str(row.celiac_area_id or ''), 'area_name': row.celiac_area_name,
-        'hospital_name': row.hospital_name or '', 'number_of_meals': str(row.number_of_meals or ''),
+        'hospital_name': row.hospital_name or '', 'number_of_meals': str(row.number_of_meals or ''), 'box_size': getattr(row, 'box_size', None) or '',
         'replacement_allowed': '' if row.is_private and row.replacement_allowed is None else 'yes' if row.effective_replacement_allowed else 'no',
         'lines': [{'id': str(line.id), 'operations_entry_id': str(line.operations_entry_id or ''),
             'item_id': str(line.item_id), 'item_code': line.item.item_code, 'nupco_code': line.item.nupco_code or '',
             'item_name': line.item.item_name, 'line_number': line.operations_entry.line_number if line.operations_entry else '',
             'requested_qty': str(line.requested_qty)} for line in row.lines]}
-    return {'requestId': str(row.id), 'requestType': row.request_type, 'boundPo': bool(row.is_celiac and row.operations_order_id), 'version': str(row.approval.version),
+    return {'requestId': str(row.id), 'requestType': row.request_type, 'boundPo': False, 'version': str(row.approval.version),
         'mode': 'requester' if requester else 'approver', 'initial': initial,
         'saveUrl': url_for('delivery_requests.requester_edit' if requester else 'delivery_requests.approval_edit', request_id=row.id),
         'resubmitUrl': url_for('delivery_requests.requester_resubmit', request_id=row.id) if requester else None,
@@ -216,7 +216,7 @@ def register_approval_routes(bp):
         _editable(row, requester=own_returned)
         kind = request.args.get('kind', '')
         q = str(request.args.get('q', '') or '').strip()[:180]
-        permitted_kinds = {'pos', 'lines'} if row.is_po_delivery else {'items'} if row.is_private else {'lines'} if row.operations_order_id else {'areas'}
+        permitted_kinds = {'pos', 'lines'} if row.is_po_delivery else {'items'} if row.is_private else {'areas'}
         if kind not in permitted_kinds:
             abort(400, description='Select the appropriate request candidate type.')
         if kind in ('pos', 'lines'):

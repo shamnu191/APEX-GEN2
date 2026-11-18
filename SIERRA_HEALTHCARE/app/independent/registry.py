@@ -177,7 +177,7 @@ def life_definitions(session=None):
 
 def route_allowed(endpoint):
     if endpoint.startswith(('factory.','factory_dispatch.')) or endpoint in {
-        'factory_documents.current_document','factory_documents.document_history',
+        'factory_documents.current_document','factory_documents.document_history','factory_documents.factory_reference_document',
         'factory_proposals.order_proposals','factory_proposals.proposal_details'}: return True
     if endpoint.startswith(('tasks.','table_layouts.')): return True
     if endpoint.startswith('notifications.'):

@@ -5,6 +5,7 @@ from sqlalchemy import and_, case, exists, func, or_, select
 from sqlalchemy.orm import joinedload
 
 from SIERRA_LIFE.app.extensions import db
+from SIERRA_LIFE.app.independent.models import LifeCustomer, LifeCustomerOrder
 from SIERRA_LIFE.app.modules.items.models import Item
 from SIERRA_LIFE.app.modules.procurement.confirmation_queries import confirmation_lines_statement
 from SIERRA_LIFE.app.modules.procurement.confirmation_rules import confirmation_summary, line_confirmation
@@ -65,6 +66,9 @@ def orders_statement(actor, *, search="", status="", sort="newest", queue="reque
             Item.item_code.ilike(needle, escape="\\"), Item.nupco_code.ilike(needle, escape="\\"),
             Item.item_name.ilike(needle, escape="\\"), PurchaseOrderLine.line_number.ilike(needle, escape="\\")))
         stmt = stmt.where(or_(PurchaseOrder.po_ref.ilike(needle, escape="\\"),
+            PurchaseOrder.life_customer_order.has(or_(
+                LifeCustomerOrder.customer_order_reference.ilike(needle, escape="\\"),
+                LifeCustomerOrder.customer.has(LifeCustomer.name.ilike(needle, escape="\\")))),
             PurchaseOrder.supplier.has(Supplier.name.ilike(needle, escape="\\")), PurchaseOrder.id.in_(matching)))
     if status == "AWAITING_REQUESTER_CONFIRMATION":
         stmt = stmt.where(pending_proposal_exists(PurchaseOrder.id))
@@ -103,7 +107,7 @@ def order_summaries(actor, po_ids):
         value["pending_proposals"] = int(current.get("pending_proposals", 0))
         value["confirmed_queue"] = bool(not value["pending_proposals"] and value["fully_responded"] and not value["needs_internal_resend"]
             and value["review_status"] not in {"REJECTED", "EDIT_REQUESTED", "RECONFIRMATION"})
-        value["confirmation_label"] = ("Confirmed — Above Ordered Qty" if value["confirmation_status"] == "CONFIRMED"
+        value["confirmation_label"] = ("Confirmed — Above Ordered Quantity" if value["confirmation_status"] == "CONFIRMED"
             and int(value["additional_confirmed_qty"]) > 0 else None)
         result[int(row["po_id"])] = value
     return result
@@ -142,6 +146,8 @@ def line_payloads(actor, po, lines):
     proposals = current_proposals_for_lines(ids)
     decisions = {int(row.proposal_id): row for row in db.session.scalars(select(FactoryQuantityDecision).where(
         FactoryQuantityDecision.proposal_id.in_([proposal.id for _, proposal in proposals.values()])))} if proposals else {}
+    from .departments import department_context
+    department_values = department_context(actor, ids)
     result = []
     for line in lines:
         value = quantities[int(line.id)]
@@ -156,7 +162,7 @@ def line_payloads(actor, po, lines):
             proposed_line, proposal = pending
             decision = decisions.get(int(proposal.id))
             proposal_value = {"id": str(proposal.id), "status": proposal.status, "label": PROPOSAL_LABELS[proposal.status],
-                "quantity": str(proposed_line.proposed_qty), "eta": proposed_line.proposed_eta.isoformat() if proposed_line.proposed_eta else "",
+                "quantity": str(proposed_line.proposed_qty), "proposal_change_type": proposed_line.proposal_change_type, "eta": proposed_line.proposed_eta.isoformat() if proposed_line.proposed_eta else "",
                 "remarks": proposed_line.proposed_remarks or "", "decision_remarks": decision.remarks or "" if decision else "",
                 "url": workspace_url_for("factory_proposals.proposal_details", proposal_id=proposal.id)}
             state["status"] = "AWAITING_REQUESTER_CONFIRMATION" if proposal.status == "PENDING" else "CHANGES_REQUESTED"
@@ -167,7 +173,7 @@ def line_payloads(actor, po, lines):
             or draft.expected_confirmed_qty != int(value.confirmed)
             or draft.expected_response_recorded != bool(value.responded)
             or draft.expected_response_updated_at != (response.updated_at if response else None)))
-        result.append({"purchase_order_line_id": str(line.id), "line_number": line.line_number,
+        result.append({**department_values.get(int(line.id), {}), "purchase_order_line_id": str(line.id), "line_number": line.line_number,
             "item_id": str(line.item_id), "item_code": line.item.item_code, "nupco_code": line.item.nupco_code,
             "item_name": line.item.item_name, "ordered_qty": str(value.ordered), "proposal": proposal_value,
             "effective_ordered_qty": str(value.ordered), "confirmed_qty": str(value.confirmed) if value.responded else None,

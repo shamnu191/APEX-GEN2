@@ -100,7 +100,7 @@ def parse_cells(cells, mapping, excel_row):
             elif key in legacy.CODE_KEYS:
                 value = legacy._text_with_limit(cell, label, legacy.TEXT_LENGTHS.get(key), identifier=True)
             elif key in legacy.QUANTITY_KEYS or key == 'invoiced_qty':
-                value = quantity(cell.value, 'Remaining Qty' if key == 'remaining' else label,
+                value = quantity(cell.value, 'Remaining Quantity' if key == 'remaining' else label,
                                  optional=True, signed=key == 'remaining')
             elif key in legacy.PRICE_KEYS or key in legacy.TOTAL_KEYS:
                 value = money(cell.value, label, signed=True)

@@ -7,13 +7,13 @@
 <script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0164" defer></script>
 <div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('procurement.purchase_orders') }}">← Back to Purchase Orders</a></nav>
 
-<section class="hero-strip phase4-hero"><div><span class="phase-tag">PROCUREMENT</span><div><h2>Amend PO · {{ po.po_ref }}</h2><p>Select additional items, enter Ordered Qty and save.</p></div></div></section>
+<section class="hero-strip phase4-hero"><div><span class="phase-tag">PROCUREMENT</span><div><h2>Amend PO · {{ po.po_ref }}</h2><p>Select additional items, enter Ordered Quantity and save.</p></div></div></section>
 <section class="panel" id="poAmendment" data-items-url="{{ url_for('procurement_amendments.lookup_items',po_id=po.id) }}" data-save-url="{{ url_for('procurement_amendments.save',po_id=po.id) }}" data-state-token="{{ state_token or '' }}">
 <div class="panel-head"><div><p class="eyebrow">{{ po.supplier.name }}</p><h2>{{ po.po_ref }}</h2></div></div>
 {% if blocked %}<div class="modal-error">{{ blocked }}</div><div class="form-actions"><a class="btn btn-ghost" href="{{ back_url }}">Cancel</a></div>{% else %}
 <details class="amend-existing" {% if lines_page.page > 1 %}open{% endif %}><summary>Existing PO items · {{ lines_page.total }}</summary>
-<div class="table-wrap"><table class="erp-table"><thead><tr><th>PO Line</th><th>Item</th><th>Ordered Qty</th><th>Confirmed Qty</th><th>ETA</th></tr></thead><tbody>
-{% for line,confirmed,responded,eta in existing_rows %}<tr><td class="mono">{{ line.line_number }}</td><td><strong>{{ line.item.item_code }}</strong><small class="cell-secondary">{{ line.item.item_name }}</small></td><td>{{ '{:,}'.format(line.ordered_qty) }}</td><td>{{ '{:,}'.format(confirmed) if responded else 'Awaiting Response' }}</td><td>{{ eta|business_date }}</td></tr>{% endfor %}
+<div class="table-wrap"><table class="erp-table"><thead><tr><th>PO Line</th><th>Item</th><th class="quantity-head">Ordered Quantity</th><th class="quantity-head">Confirmed Quantity</th><th>ETA</th></tr></thead><tbody>
+{% for line,confirmed,responded,eta in existing_rows %}<tr><td class="mono">{{ line.line_number }}</td><td><strong>{{ line.item.item_code }}</strong><small class="cell-secondary">{{ line.item.item_name }}</small></td><td class="quantity-cell">{{ '{:,}'.format(line.ordered_qty) }}</td><td>{{ '{:,}'.format(confirmed) if responded else 'Awaiting Response' }}</td><td>{{ eta|business_date }}</td></tr>{% endfor %}
 </tbody></table></div>{{ render_pagination(lines_page,'PO lines','procurement_amendments.amend_po','page',query_args={'po_id':po.id}) }}
 </details>
 <div class="modal-error" id="amendError" role="alert" hidden></div>

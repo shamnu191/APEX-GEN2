@@ -209,7 +209,7 @@ def _remarks(value, *, required=False, label='Remarks'):
 
 def request_snapshot(row):
     """Exact canonical request values for freshness and existing central audit."""
-    return {'request_id': str(row.id), 'request_ref': row.request_ref,
+    snapshot = {'request_id': str(row.id), 'request_ref': row.request_ref,
             'requester_id': str(row.requested_by_user_id), 'request_type': row.request_type,
             'request_mode': row.request_mode, 'operations_order_id': str(row.operations_order_id) if row.operations_order_id else None,
             'source_order_id': str(row.source_order_id) if row.source_order_id else None,
@@ -220,6 +220,17 @@ def request_snapshot(row):
                        'source_order_line_id': str(line.source_order_line_id) if line.source_order_line_id else None,
                        'item_id': str(line.item_id), 'requested_qty': str(line.requested_qty)}
                       for line in sorted(row.lines, key=lambda line: line.id)]}
+    # Preserve historical fingerprints for unrelated requests and unresolved
+    # legacy Celiac rows. Every new explicit box choice becomes audit evidence.
+    if row.is_celiac and getattr(row, 'box_size', None):
+        snapshot['box_size'] = row.box_size
+        for item, line in zip(snapshot['lines'], sorted(row.lines, key=lambda line: line.id)):
+            if getattr(line, 'celiac_denomination_id', None) is not None:
+                item.update(celiac_denomination_id=str(line.celiac_denomination_id),
+                    celiac_denomination=format(line.celiac_denomination, ".6f"),
+                    celiac_denomination_version=line.celiac_denomination_version,
+                    celiac_uom=line.celiac_uom)
+    return snapshot
 
 
 def request_fingerprint(row):
@@ -354,7 +365,7 @@ def _validate_po_values(row, actor, *, selected_po, requested, mode):
             raise DeliveryRequestValidationError('Every requested line requires an active canonical Item.')
         remaining = max(0, int(quantities[line.id].remaining_qty)) if line.id in quantities else 0
         if requested[line.id] > remaining:
-            raise DeliveryRequestValidationError(f'PO Line {line.line_number}: Required Qty exceeds current Remaining Qty ({remaining:,}).')
+            raise DeliveryRequestValidationError(f'PO Line {line.line_number}: Required Quantity exceeds current Remaining Quantity ({remaining:,}).')
     return lines
 
 
@@ -364,11 +375,11 @@ def _validate_private_values(row, actor, items):
     wanted = {}
     for item in items:
         if not isinstance(item, dict) or set(item) - {'item_id', 'requested_qty'}:
-            raise DeliveryRequestValidationError('Use only Item and Requested Qty for Private / Cash lines.')
+            raise DeliveryRequestValidationError('Use only Item and Requested Quantity for Private / Cash lines.')
         item_id = _positive(item.get('item_id'), 'Item')
         if item_id in wanted:
             raise DeliveryRequestValidationError('Select each Item only once.')
-        wanted[item_id] = _positive(item.get('requested_qty'), 'Requested Qty')
+        wanted[item_id] = _positive(item.get('requested_qty'), 'Requested Quantity')
     selected = list(db.session.scalars(select(Item).where(Item.id.in_(sorted(wanted)), Item.is_active.is_(True),
         item_cost_visibility_predicate(row.requested_by), item_cost_visibility_predicate(actor))
         .order_by(Item.id).with_for_update(of=Item)))
@@ -377,8 +388,13 @@ def _validate_private_values(row, actor, items):
     return wanted, selected
 
 
-def _validate_celiac_values(row, actor, values):
+def _validate_celiac_values(row, actor, values, *, validate_lines=True):
     from .celiac import authorized_area_statement
+    from SIERRA_HEALTHCARE.app.modules.celiac_denominations.rules import box_type
+    try:
+        selected_box = box_type(values.get('box_size'))
+    except ValueError as exc:
+        raise DeliveryRequestValidationError(str(exc)) from exc
     area_id = _positive(values.get('area_id'), 'Area')
     meals = _positive(values.get('number_of_meals'), 'Number of Meals')
     hospital = unicodedata.normalize('NFC', str(values.get('hospital_name') or '').strip())
@@ -390,15 +406,13 @@ def _validate_celiac_values(row, actor, values):
     for user in (row.requested_by, actor):
         if db.session.scalar(authorized_area_statement(user).where(SalesArea.id == area_id)) is None:
             raise ApprovalPermissionError('This Celiac Area is outside the requester or approver scope.')
-    if row.lines or row.operations_order_id:
+    if validate_lines and (row.lines or row.operations_order_id):
         from .celiac import validate_celiac_po_lines
-        requested = values.get('lines') if 'lines' in values else {line.operations_entry_id:line.requested_qty for line in row.lines}
-        if 'lines' in values and requested == {}:
-            return area_id, meals, hospital, allowed == 'yes'
+        requested = {line.operations_entry_id: line.requested_qty for line in row.lines}
         validate_celiac_po_lines(po_id=row.operations_order_id, area_id=area_id, requested_lines=requested,
             owner=row.requested_by, actor=actor, exclude_request_id=row.id,
-            original_only=allowed == 'no' and 'lines' in values)
-    return area_id, meals, hospital, allowed == 'yes'
+            box_size=selected_box, number_of_meals=meals)
+    return area_id, meals, hospital, allowed == 'yes', selected_box
 
 
 def validate_original_request(row, actor):
@@ -406,7 +420,7 @@ def validate_original_request(row, actor):
         raise DeliveryRequestValidationError('The original requester no longer has active ERP access.')
     if row.is_celiac:
         _validate_celiac_values(row, actor, {'area_id': row.celiac_area_id, 'number_of_meals': row.number_of_meals,
-            'hospital_name': row.hospital_name, 'replacement_allowed': 'yes' if row.replacement_allowed else 'no'})
+            'hospital_name': row.hospital_name, 'replacement_allowed': 'yes' if row.replacement_allowed else 'no', 'box_size': row.box_size})
     elif row.is_private:
         _validate_private_values(row, actor, [{'item_id': line.item_id, 'requested_qty': line.requested_qty} for line in row.lines])
     else:
@@ -485,7 +499,7 @@ def edit_original_request(*, request_id, actor_user, expected_version, payload, 
     if row.approval.status not in ('PENDING', 'RETURNED') or row.status not in (DELIVERY_REQUEST_PENDING_APPROVAL, DELIVERY_REQUEST_RETURNED):
         raise ApprovalConflict('Only a pending or returned original request can be edited.')
     allowed = {'version', 'edit_reason', 'remarks'} | ({'po_number', 'request_mode', 'lines'} if row.is_po_delivery
-        else {'items', 'replacement_allowed'} if row.is_private else {'area_id', 'hospital_name', 'number_of_meals', 'replacement_allowed'} | ({'lines'} if row.operations_order_id else set()))
+        else {'items', 'replacement_allowed'} if row.is_private else {'area_id', 'hospital_name', 'number_of_meals', 'replacement_allowed', 'box_size'})
     if set(payload) - allowed:
         raise DeliveryRequestValidationError('Only permitted original-request fields may be edited.')
     reason = _remarks(payload.get('edit_reason'), required=not requester, label='Edit remarks')
@@ -520,23 +534,22 @@ def edit_original_request(*, request_id, actor_user, expected_version, payload, 
             selected.append(line)
         row.lines[:] = selected
     else:
-        area, meals, hospital, replacement = _validate_celiac_values(row, actor_user, payload)
-        if row.operations_order_id and payload.get('lines') == {}:
+        area, meals, hospital, replacement, selected_box = _validate_celiac_values(row, actor_user, payload, validate_lines=False)
+        if row.operations_order_id and area != row.celiac_area_id:
+            # The edit is still inside the existing uncommitted first-approval
+            # workflow. A different Area needs Warehouse to choose its own PO.
             row.lines[:] = []
             row.operations_order_id = None
-        elif row.operations_order_id and 'lines' in payload:
-            from .celiac import validate_celiac_po_lines
-            entries, wanted = validate_celiac_po_lines(po_id=row.operations_order_id, area_id=area, requested_lines=payload['lines'],
-                owner=row.requested_by, actor=actor_user, exclude_request_id=row.id, original_only=not replacement)
-            existing = {line.operations_entry_id:line for line in row.lines}
-            selected = []
-            for entry in entries:
-                line = existing.get(entry.id) or DeliveryRequestLine(operations_entry_id=entry.id, item_id=entry.item_id)
-                line.item_id, line.requested_qty, line.status = entry.item_id, wanted[entry.id], row.status
-                selected.append(line)
-            row.lines[:] = selected
         row.celiac_area_id, row.number_of_meals, row.hospital_name, row.replacement_allowed = area, meals, hospital, replacement
+        row.box_size = selected_box
         row.request_mode = REQUEST_MODE_REPLACEMENT_ALLOWED if replacement else REQUEST_MODE_ORIGINAL_ONLY
+        if row.operations_order_id:
+            from .celiac import celiac_po_plan, apply_celiac_plan
+            from .services import require_no_active_requests
+            plan = celiac_po_plan(row, row.operations_order_id, actor_user, lock=True, include_stock=False)
+            apply_celiac_plan(row, plan)
+            require_no_active_requests([value['entry'] for value in plan if value['is_required']], exclude_request_id=row.id)
+
     row.remarks = clean_remarks
     db.session.flush()
     if request_snapshot(row) == before:
@@ -621,12 +634,14 @@ def approval_history_for_user(user, row):
         if before:
             for key, label in (('remarks', 'Request Remarks'), ('request_mode', 'Request Mode'),
                     ('area_id', 'Area'), ('hospital_name', 'Hospital'), ('number_of_meals', 'Number of Meals'),
-                    ('replacement_allowed', 'Replacement Allowed')):
+                    ('replacement_allowed', 'Replacement Allowed'), ('box_size', 'Box Size')):
                 old, new = before.get(key), after.get(key)
                 if old != new:
                     def display(value):
                         if key == 'area_id':
                             return areas.get(str(value), '—')
+                        if key == 'box_size':
+                            return {'BIG_BOX': 'Big Box', 'SMALL_BOX': 'Small Box'}.get(value, 'Not selected')
                         if isinstance(value, bool):
                             return 'Yes' if value else 'No'
                         return str(value) if value is not None and value != '' else '—'
@@ -644,7 +659,7 @@ def approval_history_for_user(user, row):
                 identity += f'{item.item_code} · {item.item_name}'
                 old_qty, new_qty = old.get('requested_qty') if old else None, new.get('requested_qty') if new else None
                 if old_qty != new_qty:
-                    changes.append({'field': identity + ' — Requested Qty', 'old_value': old_qty or '—', 'new_value': new_qty or '—'})
+                    changes.append({'field': identity + ' — Requested Quantity', 'old_value': old_qty or '—', 'new_value': new_qty or '—'})
                 if old and new and old['item_id'] != new['item_id']:
                     changes.append({'field': identity + ' — Item', 'old_value': items[str(old['item_id'])].item_name,
                         'new_value': items[str(new['item_id'])].item_name})

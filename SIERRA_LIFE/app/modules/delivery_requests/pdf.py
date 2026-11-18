@@ -103,7 +103,7 @@ def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date
     """Render group-aware original requirements and exact selected batches.
 
     Every physical item is listed once, and its selected batch quantities must
-    reconcile with its physical quantity. Original Qty-to-Satisfy never implies
+    reconcile with its physical quantity. Original Quantity-to-Satisfy never implies
     one-to-one equivalence between unlike products.
     """
     if any(group.get('partial_scope') for group in comparisons):
@@ -193,18 +193,18 @@ def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date
                 batch_rows.append([f'{index} · {code}','Not Allocated','—','—','No Batch Selected','—'])
             elif proposed:
                 raise ValueError('A stock-backed proposal has no selected batch records.')
-    story.append(_table(['Group','Item Code','Physical/Suggested Item','Qty','Type'],proposal_rows,[40,85,181,57,156],styles,num_cols={3}))
+    story.append(_table(['Group','Item Code','Physical/Suggested Item','Quantity','Type'],proposal_rows,[40,85,181,57,156],styles,num_cols={3}))
     story.append(Spacer(1,7))
     if include_internal_details:
-        story.append(_table(['Item/Group','Selected Batch','MFG Date','EXP Date','Warehouse/Location','Selected Qty'],batch_rows,
+        story.append(_table(['Item/Group','Selected Batch','MFG Date','EXP Date','Warehouse/Location','Selected Quantity'],batch_rows,
                             [83,97,67,67,130,75],styles,num_cols={5}))
     else:
         for label, details in public_batches:
             story.append(Paragraph(_html(label), styles['section']))
             rows = [[_clean(b.get('batch')), _date(b.get('mfg_date')),
                      _date(b.get('exp_date')), _qty(b.get('selected_qty'))] for b in details]
-            rows.append(['Total Selected Qty', '', '', _qty(sum(int(b['selected_qty']) for b in details))])
-            story.append(_table(['Batch Number', 'MFG', 'EXP', 'Qty'], rows,
+            rows.append(['Total Selected Quantity', '', '', _qty(sum(int(b['selected_qty']) for b in details))])
+            story.append(_table(['Batch Number', 'MFG', 'EXP', 'Quantity'], rows,
                                 [208,104,104,103], styles, num_cols={3}))
     decisions = [(index, group.get('status') or '—', group.get('remarks') or '') for index, group in enumerate(comparisons, 1)]
     if decisions:

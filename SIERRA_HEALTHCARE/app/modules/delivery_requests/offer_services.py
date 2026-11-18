@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from .validation_errors import line_validation_error, source_request_lines
 from datetime import timedelta
 
 from sqlalchemy import select
@@ -48,7 +49,7 @@ from SIERRA_HEALTHCARE.app.modules.operations.booking_quantities import Operatio
 from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
 from SIERRA_HEALTHCARE.app.modules.transfer_out.services import confirm_transfer_out
 from SIERRA_HEALTHCARE.app.modules.operations.models import (
-    OperationsBatchAllocation, OperationsBatchAllocationLine, OperationsBooking, OperationsBookingHeader, OperationsOrderLine,
+    OperationsBatchAllocation, OperationsBatchAllocationLine, OperationsBooking, OperationsBookingHeader, OperationsOrder, OperationsOrderLine,
 )
 
 
@@ -82,7 +83,7 @@ def _parse_allocation_lines(values) -> list[tuple[int, int]]:
         if not isinstance(row, dict):
             raise DeliveryRequestOfferError("Stock selection is invalid. Refresh and select the stock again.")
         source_id = _positive_int(row.get("allocation_id"), "Inventory source")
-        qty = _positive_int(row.get("quantity"), "Stock Qty")
+        qty = _positive_int(row.get("quantity"), "Stock Quantity")
         if source_id in parsed:
             raise DeliveryRequestOfferError("Select each exact Batch / Location source only once per request Line.")
         parsed[source_id] = qty
@@ -93,7 +94,7 @@ def _normalize_offer_payload(payload: dict, valid_request_line_ids: set[int], *,
     """Normalize one explicit Warehouse decision for every requested Line.
 
     A STOCK_PROPOSED row owns one original/business PO quantity and one or more
-    physical fulfillment groups. Each group has one Item, its own physical Qty,
+    physical fulfillment groups. Each group has one Item, its own physical Quantity,
     and exact Batch/Location allocations. Existing allocation child rows remain
     the persisted physical truth; no duplicate replacement table is introduced.
     """
@@ -145,7 +146,7 @@ def _normalize_offer_payload(payload: dict, valid_request_line_ids: set[int], *,
 
         original_qty_consumed = None if is_private else _positive_int(
             _first_present(row.get("original_qty_consumed"), row.get("proposed_qty")),
-            f"Response Line {index} Original PO Qty to Consume",
+            f"Response Line {index} Original PO Quantity to Consume",
         )
 
         owner_rid = collective_owners.get(request_line_id)
@@ -180,7 +181,7 @@ def _normalize_offer_payload(payload: dict, valid_request_line_ids: set[int], *,
                 seen_items.add(item_id)
                 physical_qty = _positive_int(
                     _first_present(child.get("physical_qty"), child.get("actual_fulfillment_qty"), child.get("replacement_qty")),
-                    f"Response Line {index}, Fulfillment {child_index} Qty",
+                    f"Response Line {index}, Fulfillment {child_index} Quantity",
                 )
                 allocations = _parse_allocation_lines(child.get("allocations"))
                 for source_id, _qty in allocations:
@@ -192,7 +193,7 @@ def _normalize_offer_payload(payload: dict, valid_request_line_ids: set[int], *,
                 allocated_qty = sum(qty for _source_id, qty in allocations)
                 if allocated_qty != physical_qty:
                     raise DeliveryRequestOfferError(
-                        f"Response Line {index}, Fulfillment {child_index}: selected Batch / Location Qty must total exactly {physical_qty:,}."
+                        f"Response Line {index}, Fulfillment {child_index}: selected Batch / Location Quantity must total exactly {physical_qty:,}."
                     )
                 fulfillments.append({
                     "item_id": item_id,
@@ -206,12 +207,12 @@ def _normalize_offer_payload(payload: dict, valid_request_line_ids: set[int], *,
             if physical_raw in (None, ""):
                 legacy_physical = row.get("replacement_delivery_qty")
                 physical_raw = legacy_physical if legacy_physical not in (None, "") else original_qty_consumed
-            actual_fulfillment_qty = _positive_int(physical_raw, f"Response Line {index} Actual Delivery Qty")
+            actual_fulfillment_qty = _positive_int(physical_raw, f"Response Line {index} Actual Delivery Quantity")
             allocations = _parse_allocation_lines(row.get("allocations"))
             allocated_qty = sum(qty for _source_id, qty in allocations)
             if allocated_qty != actual_fulfillment_qty:
                 raise DeliveryRequestOfferError(
-                    f"Response Line {index}: selected Batch / Location Qty must total Actual Delivery Qty {actual_fulfillment_qty:,}."
+                    f"Response Line {index}: selected Batch / Location Quantity must total Actual Delivery Quantity {actual_fulfillment_qty:,}."
                 )
             fulfillments.append({
                 "item_id": actual_item_id,
@@ -246,12 +247,24 @@ def _normalize_offer_payload(payload: dict, valid_request_line_ids: set[int], *,
     return normalized
 
 
-def _load_request_lines_locked(request_id: int) -> tuple[DeliveryRequest, list[DeliveryRequestLine]]:
+def _load_request_lines_locked(request_id: int, *, actor_user) -> tuple[DeliveryRequest, list[DeliveryRequestLine]]:
     request_row = db.session.execute(
         select(DeliveryRequest).where(DeliveryRequest.id == int(request_id)).with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if request_row is None:
         raise DeliveryRequestOfferError("Delivery Request not found.")
+    # Authorization precedes detailed item/denomination validation. An invalid
+    # request must not reveal its item names or quantities outside its scope.
+    from .approval_services import has_full_request_scope
+    if not has_full_request_scope(actor_user, request_row):
+        raise DeliveryRequestOfferError("This Delivery Request is outside your authorized Warehouse scope.")
+    if request_row.is_celiac and request_row.operations_order_id is not None:
+        # Match PO editing/closure's header -> source-line order. The complete
+        # Celiac calculation also takes this header lock, preventing its source
+        # population from changing between validation and response persistence.
+        db.session.execute(select(OperationsOrder).where(
+            OperationsOrder.id == request_row.operations_order_id
+        ).with_for_update().execution_options(populate_existing=True)).scalar_one_or_none()
     lines = list(db.session.execute(
         select(DeliveryRequestLine)
         .where(DeliveryRequestLine.delivery_request_id == request_row.id)
@@ -289,9 +302,11 @@ def _load_request_lines_locked(request_id: int) -> tuple[DeliveryRequest, list[D
         line.operations_entry = entries[int(line.operations_entry_id)]
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.celiac import validate_celiac_response_lineage
     try:
-        validate_celiac_response_lineage(request_row, lines)
+        validate_celiac_response_lineage(request_row, lines, actor_user=actor_user)
     except ValueError as exc:
-        raise DeliveryRequestOfferError(str(exc)) from exc
+        error = DeliveryRequestOfferError(str(exc))
+        error.line_errors = getattr(exc, "line_errors", [])
+        raise error from exc
     return request_row, lines
 
 
@@ -311,10 +326,7 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
     if (warehouse_actor is None or not warehouse_actor.is_active or warehouse_actor.access_status != "ACTIVE"
             or not module_permissions(warehouse_actor, "warehouse_delivery_requests").edit):
         raise DeliveryRequestOfferError("Your account is not authorized to submit Warehouse responses.")
-    request_row, request_lines = _load_request_lines_locked(request_id)
-    from .approval_services import has_full_request_scope
-    if not has_full_request_scope(warehouse_actor, request_row):
-        raise DeliveryRequestOfferError("This Delivery Request is outside your authorized Warehouse scope.")
+    request_row, request_lines = _load_request_lines_locked(request_id, actor_user=warehouse_actor)
     # Optional response-stage UI metadata cannot choose another approver or
     # override the server's exact/non-exact/inability classification below.
     from .response_policy import validate_response_approval_selection
@@ -464,7 +476,7 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
         .with_for_update().execution_options(populate_existing=True)
     ).scalars()) if requested_sources else []
     if set(locked_source_ids) != set(requested_sources):
-        raise DeliveryRequestOfferError("One or more selected Inventory sources no longer exist.")
+        raise line_validation_error("One or more selected Inventory sources no longer exist. Reopen the affected stock selections.", source_request_lines(set(requested_sources) - set(locked_source_ids), normalized, collective_owners), error_type=DeliveryRequestOfferError)
     sources = {
         int(row.id): row
         for row in db.session.execute(
@@ -520,17 +532,17 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
         if not is_private and request_row.request_mode not in {REQUEST_MODE_ORIGINAL_ONLY, REQUEST_MODE_REPLACEMENT_ALLOWED}:
             raise DeliveryRequestOfferError("Delivery Request Mode is invalid. Refresh and try again.")
         if business_qty <= 0 or business_qty > int(request_line.requested_qty):
-            label = "Requested Qty Fulfilled" if is_private else "Original PO Qty to Consume"
+            label = "Requested Quantity Fulfilled" if is_private else "Original PO Quantity to Consume"
             raise DeliveryRequestOfferError(
-                f"{line_label}: {label} must be greater than zero and cannot exceed Requested Qty {int(request_line.requested_qty):,}."
+                f"{line_label}: {label} must be greater than zero and cannot exceed Requested Quantity {int(request_line.requested_qty):,}."
             )
         if not is_private:
             tracking = tracking_map.get(int(op_line.id))
             remaining = int(tracking.remaining_qty if tracking is not None else int(op_line.quantity or 0))
             if business_qty > remaining:
-                raise DeliveryRequestOfferError(
-                    f"{line_label}: current Operations Remaining Qty no longer covers Original PO Qty to Consume {business_qty:,}."
-                )
+                raise line_validation_error(
+                    f"{line_label}: current Operations Remaining Quantity no longer covers Original PO Quantity to Consume {business_qty:,}.",
+                    [request_line.id], error_type=DeliveryRequestOfferError)
 
         original_item_id = int(request_line.item_id)
         fulfillment_item_ids = {int(child["item_id"]) for child in fulfillments}
@@ -556,13 +568,13 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
                 raise DeliveryRequestOfferError(f"{line_label}: Original fulfillment must use the requested Item only.")
             if int(fulfillments[0]["physical_qty"]) != business_qty:
                 raise DeliveryRequestOfferError(
-                    f"{line_label}: Original Item response quantity must equal Requested Qty covered {business_qty:,}."
+                    f"{line_label}: Original Item response quantity must equal Requested Quantity covered {business_qty:,}."
                 )
         elif (has_replacement and not is_private and request_row.request_mode != REQUEST_MODE_REPLACEMENT_ALLOWED
               and int(request_line.id) not in original_only_stock_group_ids):
             raise DeliveryRequestOfferError(f"{line_label}: Replacement Item is not authorized for this request.")
         if is_private and sum(int(child["physical_qty"]) for child in fulfillments) != business_qty:
-            raise DeliveryRequestOfferError(f"{line_label}: Private / Cash physical stock Qty must equal the fulfilled request Qty.")
+            raise DeliveryRequestOfferError(f"{line_label}: Private / Cash physical stock Quantity must equal the fulfilled request Quantity.")
 
         fulfillment_audit: list[dict] = []
         for child in fulfillments:
@@ -582,18 +594,21 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
                         f"{line_label}: every selected Batch must belong to its selected Actual Item."
                     )
                 if receipt.stock_removal is not None or not receipt.item.is_active or not source.location.is_active:
-                    raise DeliveryRequestOfferError("One or more selected Inventory Item/Location records are no longer active.")
+                    raise line_validation_error("One or more selected Inventory Item/Location records are no longer active.", source_request_lines([source_id], normalized, collective_owners), error_type=DeliveryRequestOfferError)
                 if getattr(receipt, "stock_issue_status", STOCK_ISSUE_CLEAR) == STOCK_ISSUE_ACTIVE:
-                    raise DeliveryRequestOfferError(f"Batch {receipt.batch} has an active stock issue.")
+                    raise line_validation_error(f"Batch {receipt.batch} has an active stock issue.", source_request_lines([source_id], normalized, collective_owners), error_type=DeliveryRequestOfferError)
                 from SIERRA_HEALTHCARE.app.modules.inventory.eligibility import ensure_receipt_eligible
-                ensure_receipt_eligible(receipt, source.location, error_type=DeliveryRequestOfferError)
+                try:
+                    ensure_receipt_eligible(receipt, source.location, error_type=DeliveryRequestOfferError)
+                except DeliveryRequestOfferError as exc:
+                    raise line_validation_error(str(exc), source_request_lines([source_id], normalized, collective_owners), error_type=DeliveryRequestOfferError) from exc
                 if receipt.exp_date < business_today():
-                    raise DeliveryRequestOfferError(f"Batch {receipt.batch} is expired and cannot be proposed.")
+                    raise line_validation_error(f"Batch {receipt.batch} is expired and cannot be proposed.", source_request_lines([source_id], normalized, collective_owners), error_type=DeliveryRequestOfferError)
                 source_use_totals[source_id] += int(qty)
                 if source_use_totals[source_id] > max(0, int(available.get(source_id, 0))):
-                    raise DeliveryRequestOfferError(
-                        f"{source.location.display_name} no longer has enough Available stock for Batch {receipt.batch}."
-                    )
+                    raise line_validation_error(
+                        f"{source.location.display_name} no longer has enough Available stock for Batch {receipt.batch}.",
+                        source_request_lines([source_id], normalized, collective_owners), error_type=DeliveryRequestOfferError)
                 child_allocations.append({"inventory_allocation_id": int(source_id), "qty": int(qty)})
             fulfillment_audit.append({
                 "actual_item_id": item_id,
@@ -1103,7 +1118,7 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
         for line in request_lines:
             line.operations_entry = entries.get(int(line.operations_entry_id or 0))
         try:
-            validate_celiac_response_lineage(request_row, request_lines)
+            validate_celiac_response_lineage(request_row, request_lines, validate_quantities=False)
         except ValueError as exc:
             raise DeliveryRequestOfferError(str(exc)) from exc
 
@@ -1166,7 +1181,7 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
         original_item_id = int(request_line.item_id)
 
         if business_qty <= 0 or business_qty > int(request_line.requested_qty or 0):
-            raise DeliveryRequestOfferError(f"Line {op_line.line_number}: Warehouse Original PO Qty to Consume is invalid.")
+            raise DeliveryRequestOfferError(f"Line {op_line.line_number}: Warehouse Original PO Quantity to Consume is invalid.")
         if (not follower and (not groups or physical_qty <= 0)) or (follower and (groups or physical_qty != 0)):
             raise DeliveryRequestOfferError(f"Line {op_line.line_number}: Warehouse physical fulfillment is missing.")
         if int(offer_line.actual_fulfillment_qty or 0) != physical_qty:
@@ -1194,7 +1209,7 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
         if group_item_ids == {original_item_id} and not collective:
             if len(groups) != 1 or physical_qty != business_qty:
                 raise DeliveryRequestOfferError(
-                    f"Line {op_line.line_number}: Original Item fulfillment must physically equal the Original PO Qty to Consume."
+                    f"Line {op_line.line_number}: Original Item fulfillment must physically equal the Original PO Quantity to Consume."
                 )
 
         seen_source_ids: set[int] = set()
@@ -1204,10 +1219,10 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
             group_qty = int(group["quantity"] or 0)
             group_allocations = list(group["allocations"] or [])
             if group_qty <= 0 or not group_allocations:
-                raise DeliveryRequestOfferError(f"Line {op_line.line_number}: every fulfillment Item needs positive Qty and stock allocation.")
+                raise DeliveryRequestOfferError(f"Line {op_line.line_number}: every fulfillment Item needs positive Quantity and stock allocation.")
             if sum(int(a.allocated_qty or 0) for a in group_allocations) != group_qty:
                 raise DeliveryRequestOfferError(
-                    f"Line {op_line.line_number}: each fulfillment Item's Batch allocation must exactly equal that Item Qty."
+                    f"Line {op_line.line_number}: each fulfillment Item's Batch allocation must exactly equal that Item Quantity."
                 )
             for allocation in group_allocations:
                 source_id = int(allocation.inventory_allocation_id)
@@ -1242,15 +1257,15 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
         if tracking is None:
             raise DeliveryRequestOfferError(f"Line {op_line.line_number}: current Operations quantities could not be resolved.")
         # The offer's own ACTIVE hold has already reduced Remaining. Acceptance is
-        # a conversion of that same business Qty from Hold -> Booking, so the Qty
+        # a conversion of that same business Quantity from Hold -> Booking, so the Quantity
         # must be covered by current Hold, not by Remaining a second time.
         if int(tracking.remaining_qty) < 0:
             raise DeliveryRequestOfferError(
-                f"Line {op_line.line_number}: Invoice + Booking + On Hold exceeds Order Qty; acceptance cannot continue."
+                f"Line {op_line.line_number}: Invoice + Booking + On Hold exceeds Order Quantity; acceptance cannot continue."
             )
         if business_qty > int(tracking.on_hold_qty):
             raise DeliveryRequestOfferError(
-                f"Line {op_line.line_number}: active Warehouse On Hold no longer covers Original PO Qty {business_qty:,}."
+                f"Line {op_line.line_number}: active Warehouse On Hold no longer covers Original PO Quantity {business_qty:,}."
             )
         snap = canonical_quantities(op_line)
         if business_qty > int(snap.on_hold):
@@ -1808,7 +1823,14 @@ def request_warehouse_changes(*, request_id, actor_user, remarks, expected_versi
     reason = str(remarks or '').strip()
     if not reason or len(reason) > 2000:
         raise DeliveryRequestOfferError("Explain the changes required (up to 2,000 characters).")
-    request_row, _lines = _load_request_lines_locked(request_id)
+    # Returning a persisted response releases its own holds. Recalculating a
+    # new response here would wrongly compare the request with remaining stock
+    # already reduced by those holds, or with a later denomination master.
+    request_row = db.session.execute(select(DeliveryRequest).where(
+        DeliveryRequest.id == int(request_id)
+    ).with_for_update().execution_options(populate_existing=True)).scalar_one_or_none()
+    if request_row is None:
+        raise DeliveryRequestOfferError("Delivery Request not found.")
     _require_full_request_scope(actor_user, request_row)
     if not can_respond_to_warehouse_request(actor_user, request_row):
         raise DeliveryRequestOfferError("Only the original authenticated requester may request changes.")

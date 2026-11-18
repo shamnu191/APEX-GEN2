@@ -34,6 +34,7 @@ from SIERRA_LIFE.app.modules.factory import lifecycle_models as factory_lifecycl
 from SIERRA_LIFE.app.modules.factory import document_models as factory_document_models  # immutable internal PO versions
 from SIERRA_LIFE.app.modules.factory import dispatch_models as factory_dispatch_models  # canonical Dispatch idempotency
 from SIERRA_LIFE.app.modules.factory import proposal_models as factory_proposal_models  # requester approval of quantity differences
+from SIERRA_LIFE.app.modules.factory import department_models as factory_department_models  # Life-owned line routing and team grants
 from SIERRA_LIFE.app.modules.procurement import update_models
 from SIERRA_LIFE.app.modules.procurement import correction_models  # same-PO returned editing history
 from SIERRA_LIFE.app.modules.delivery_requests import suggestion_models
@@ -179,12 +180,14 @@ def create_app(config_class=Config):
     from SIERRA_LIFE.app.modules.factory.access_admin import bp as factory_access_bp
     from SIERRA_LIFE.app.modules.factory.document_routes import bp as factory_documents_bp
     from SIERRA_LIFE.app.modules.factory.dispatch_routes import bp as factory_dispatch_bp
+    from SIERRA_LIFE.app.modules.factory.department_routes import bp as factory_departments_bp
     app.register_blueprint(amendments_bp)
     app.register_blueprint(procurement_email_bp)
     app.register_blueprint(factory_bp)
     app.register_blueprint(factory_access_bp)
     app.register_blueprint(factory_documents_bp)
     app.register_blueprint(factory_dispatch_bp)
+    app.register_blueprint(factory_departments_bp)
     from SIERRA_LIFE.app.modules.factory.proposal_routes import bp as factory_proposals_bp
     app.register_blueprint(factory_proposals_bp)
     from SIERRA_LIFE.app.modules.procurement.returned_routes import bp as returned_po_bp
@@ -499,6 +502,8 @@ def create_app(config_class=Config):
     register_cli(app)
     from SIERRA_LIFE.app.modules.warehouse_stock_holdings.reconciliation import register_reconciliation_cli
     register_reconciliation_cli(app)
+    from SIERRA_LIFE.app.modules.factory.http import install_factory_http
+    install_factory_http(app)
     return app
 
 

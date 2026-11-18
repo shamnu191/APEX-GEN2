@@ -32,7 +32,7 @@
         <label><input type="radio" name="excludedScope" value="LINE"> Exclude Specific PO Lines</label>
       </fieldset>
       <p id="excludedScopeHint" class="cell-secondary">Choose a scope. The current open PO lines are shown below.</p>
-      <div class="aa-scroll"><table class="table aa-table"><thead><tr><th>Select</th><th>PO Line / Item</th><th>Item Code / NUPCO</th><th>Ordered Qty</th><th>Remaining Qty</th><th>Schedule Date</th><th>Exclusion</th></tr></thead><tbody id="excludedLineRows"></tbody></table></div>
+      <div class="aa-scroll"><table class="table aa-table"><thead><tr><th>Select</th><th>PO Line / Item</th><th>Item Code / NUPCO</th><th class="num">Ordered Quantity</th><th class="num">Remaining Quantity</th><th>Schedule Date</th><th>Exclusion</th></tr></thead><tbody id="excludedLineRows"></tbody></table></div>
       <p id="excludedLineCount" class="cell-secondary" aria-live="polite"></p>
       <label id="excludedConversionWrap" class="aa-notice" hidden><input type="checkbox" id="excludedConversion"> <span id="excludedConversionText"></span></label>
       <label class="form-field">Reason (optional)<textarea id="excludedReason" maxlength="2000" rows="2" placeholder="Reason for temporary exclusion"></textarea></label>

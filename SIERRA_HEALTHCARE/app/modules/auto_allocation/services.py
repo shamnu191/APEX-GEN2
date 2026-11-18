@@ -465,7 +465,7 @@ def confirm(user, ids, entries, context, token, review_token, version=None):
                                 .order_by(InventoryReceipt.id).with_for_update()))
     rows = selected_plan_rows(global_plan(user, context, ids), ids)
     if rules.proposal_digest(rows) != signed_review["digest"]:
-        raise ProposalChanged("Stock, batches, Schedule Date, or Remaining Qty changed. Recheck & Recalculate Allocation, review the changes, then confirm again.")
+        raise ProposalChanged("Stock, batches, Schedule Date, or Remaining Quantity changed. Recheck & Recalculate Allocation, review the changes, then confirm again.")
     groups = rules.booking_groups(rows, entries)
     # Serialize reference checks between Auto Allocation sessions as well as the
     # existing DB unique constraint (which protects every creation path).

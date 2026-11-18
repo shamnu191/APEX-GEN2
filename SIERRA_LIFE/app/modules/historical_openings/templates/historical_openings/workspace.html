@@ -20,10 +20,10 @@
       <span class="cell-secondary">Up to 100,000 rows · 50 MB · official template headers detected automatically</span>
     </form>
     <p id="poImportRequiredHeaders" class="po-import-columns-rule"><strong>Required headers:</strong> <code>PO Number</code>, <code>Line Number</code>, <code>NUPCO Code</code>. Include any other official template columns you want to update.</p>
-    <details class="po-import-rules"><summary>Partial columns, blank cells, and Remaining Qty</summary>
+    <details class="po-import-rules"><summary>Partial columns, blank cells, and Remaining Quantity</summary>
       <p>On existing lines, omitted columns and blank optional cells preserve current values. <strong>Zero is an actual value.</strong> To intentionally clear a supported optional text, date, or assignment field, enter <code>[CLEAR]</code>. The comparison will show the current value and <strong>Blank</strong> before you confirm. Use the official template header spelling; duplicate or unrecognized headers require correction.</p>
-      <p><strong>REMAINING QTY is a requested target.</strong> The comparison shows that target and the QTY adjustment needed using current invoices, bookings, and active holds. If QTY and REMAINING QTY are both supplied, they must agree. Review the requested target, the underlying QTY change, and any calculated effects before confirming.</p>
-      <p>New lines must include the values required to create a valid Sales Order line. Their Remaining Qty retains its existing historical opening meaning; missing creation values appear as validation issues.</p>
+      <p><strong>REMAINING QUANTITY is a requested target.</strong> The comparison shows that target and the QUANTITY adjustment needed using current invoices, bookings, and active holds. If QUANTITY and REMAINING QUANTITY are both supplied, they must agree. Review the requested target, the underlying QUANTITY change, and any calculated effects before confirming.</p>
+      <p>New lines must include the values required to create a valid Sales Order line. Their Remaining Quantity retains its existing historical opening meaning; missing creation values appear as validation issues.</p>
     </details>
     <div class="opening-toolbar po-import-recovery"><button id="poImportCheck" class="btn btn-ghost" type="button" hidden>Check Current Import</button><span id="poImportRecoveryHelp" class="cell-secondary"></span></div>
   </section>
@@ -37,7 +37,7 @@
       <div><dt>Detected update columns</dt><dd id="poImportUpdateColumns"></dd></div>
       <div id="poImportReferenceColumnsRow" hidden><dt>Reference-only columns</dt><dd id="poImportReferenceColumns"></dd></div>
     </dl>
-    <p id="poImportRemainingHelp" class="po-import-target-help" hidden>For existing lines, a REMAINING QTY target is achieved through a validated QTY adjustment. Review both changes below. Existing invoices, bookings, and active holds are preserved.</p>
+    <p id="poImportRemainingHelp" class="po-import-target-help" hidden>For existing lines, a REMAINING QUANTITY target is achieved through a validated QUANTITY adjustment. Review both changes below. Existing invoices, bookings, and active holds are preserved.</p>
     <div id="poImportResult" class="po-import-result" role="status" hidden></div>
     <form id="poImportFilters" class="opening-toolbar apex-filterbar" hidden>
       <label class="form-field"><span>Search PO / exact line / NUPCO</span><input id="poImportSearch" name="q" type="search" maxlength="160"></label>
@@ -69,7 +69,7 @@
     <p id="poImportConfirmFile" class="cell-secondary"></p>
     <dl id="poImportConfirmSummary" class="po-import-confirm-summary"></dl>
     <p id="poImportConfirmText">Confirm applying these validated changes to the existing Sales Orders? <strong>Confirm Update changes the centralized database.</strong> Existing lines will receive the reviewed field changes, and valid new lines will be inserted.</p>
-    <p id="poImportConfirmRemaining" class="po-import-target-help" hidden>Any reviewed REMAINING QTY target on existing lines will be applied through its validated QTY adjustment. Existing invoices, bookings, and active holds are preserved.</p>
+    <p id="poImportConfirmRemaining" class="po-import-target-help" hidden>Any reviewed REMAINING QUANTITY target on existing lines will be applied through its validated QUANTITY adjustment. Existing invoices, bookings, and active holds are preserved.</p>
     <p class="cell-secondary">All rows must pass validation. The complete update is checked again and committed together.</p>
     <div class="form-actions"><button id="poImportConfirmBack" class="btn btn-ghost" type="button" autofocus>Cancel</button><button id="poImportConfirmApply" class="btn btn-primary" type="button">Confirm Update</button></div>
   </dialog>

@@ -25,12 +25,12 @@ CATALOG = {
  "inventory.pending_allocation": ("receipt", ["receipt","item","good_qty"], "source po_shipment batch_progress"),
  "inventory.movement_history": ("reference", ["reference","item","movement_amount"], "date po batch from to movement_type done_by"),
  "shipments.upcoming_shipments": ("shipment_id", ["shipment_id","supplier","products"], "bl_no po_id transport eta"),
- "factory.order_requests": ("po_number", ["po_number","supplier","item_count"], "po_date eta"),
- "factory.confirmed_orders": ("po_number", ["po_number","supplier","confirmed_qty"], "ordered_qty eta"),
+ "factory.order_requests": ("po_number", ["po_number","customer_po_reference","item_count"], "supplier po_date eta"),
+ "factory.confirmed_orders": ("po_number", ["po_number","customer_po_reference","item_count"], "supplier ordered_qty confirmed_qty eta"),
  "operations.order_tracking": ("reference", ["reference","hospital","item_count"], "po_date delivery_type location"),
  "invoices.list_invoices": ("reference", ["reference","po","item_count"], "created_date hospital gr_number asn_number sus_number"),
 }
-LABELS = {"reference":"Reference", "po_id":"PO Number", "po_number":"PO Number", "drq_number":"DRQ Number", "request_ref":"DRQ Number", "shipment":"Shipment", "shipment_id":"Shipment", "po_s":"PO(s)", "po_po_count":"PO(s)", "po":"PO Number", "products":"Products", "nupco":"NUPCO", "inventory_id":"Inventory Reference", "po_dispatch":"PO / Dispatch", "exp":"Expiry", "eta":"ETA", "hospital":"Destination / Hospital", "movement_amount":"Movement Quantity", "item_count":"Item Count"}
+LABELS = {"customer_po_reference":"Customer PO Reference", "reference":"Reference", "po_id":"PO Number", "po_number":"PO Number", "drq_number":"DRQ Number", "request_ref":"DRQ Number", "shipment":"Shipment", "shipment_id":"Shipment", "po_s":"PO(s)", "po_po_count":"PO(s)", "po":"PO Number", "products":"Products", "nupco":"NUPCO", "inventory_id":"Inventory Reference", "po_dispatch":"PO / Dispatch", "exp":"Expiry", "eta":"ETA", "hospital":"Destination / Hospital", "movement_amount":"Movement Quantity", "item_count":"Item Count"}
 OPS_FIELDS = {"booked_qty","on_hold_qty","remaining_requirement","shortfall","surplus","coverage"}
 
 def authorized_catalog(user, modules=None):
@@ -48,7 +48,7 @@ def authorized_catalog(user, modules=None):
                 fields = [f for f in fields if f not in OPS_FIELDS]
                 defaults = [ref,"item_name","available_qty"]
             result[key] = dict(key=key, module=group["name"], label=link["label"], reference=ref,
-                default_fields=defaults, fields=[dict(id=f,label=LABELS.get(f,f.replace("_"," ").title())) for f in fields],
+                default_fields=defaults, required_fields=[ref,"customer_po_reference"] if key.startswith("factory.") else [ref], fields=[dict(id=f,label=LABELS.get(f,f.replace("_"," ").title())) for f in fields],
                 url=workspace_url_for(key), workspace=current_workspace())
     return result
 
@@ -62,7 +62,7 @@ def configuration(user, spec):
     stored = read(user,"side_cards",spec["key"])
     allowed = {f["id"] for f in spec["fields"]}
     fields = stored.get("fields", spec["default_fields"])
-    if not isinstance(fields,list) or not 1 <= len(fields) <= 3 or len(set(fields)) != len(fields) or spec["reference"] not in fields or any(f not in allowed for f in fields):
+    if not isinstance(fields,list) or not 1 <= len(fields) <= 3 or len(set(fields)) != len(fields) or not set(spec.get("required_fields", [spec["reference"]])).issubset(fields) or any(f not in allowed for f in fields):
         fields = spec["default_fields"]
     size = stored.get("left_percent")
     if type(size) is not int or size not in (30,35,40):
@@ -78,8 +78,8 @@ def save_configuration(user, key, payload):
     else:
         fields = payload.get("fields")
         allowed = {f["id"] for f in spec["fields"]}
-        if not isinstance(fields,list) or not 1 <= len(fields) <= 3 or any(not isinstance(f,str) or f not in allowed for f in fields) or len(set(fields)) != len(fields) or spec["reference"] not in fields:
-            raise ValueError("Choose at most three permitted fields, including the record reference.")
+        if not isinstance(fields,list) or not 1 <= len(fields) <= 3 or any(not isinstance(f,str) or f not in allowed for f in fields) or len(set(fields)) != len(fields) or not set(spec.get("required_fields", [spec["reference"]])).issubset(fields):
+            raise ValueError("Choose at most three permitted fields, including all required order references.")
         size = payload.get("left_percent")
         if size is not None and (type(size) is not int or size not in (30,35,40)):
             raise ValueError("Choose Default, 30%, 35% or 40% for the left panel.")

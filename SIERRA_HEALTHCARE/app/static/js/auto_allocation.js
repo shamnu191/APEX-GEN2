@@ -53,7 +53,7 @@
     }
     const batches=[...grouped.values()].map(b=>({...b,qty:String(b.qty)}));
     const total=batches.reduce((sum,b)=>sum+BigInt(b.qty),0n);
-    if(total!==BigInt(row.qty||0))throw new Error('Selected batch quantities do not match Qty to Book. Recheck this allocation.');
+    if(total!==BigInt(row.qty||0))throw new Error('Selected batch quantities do not match Quantity to Book. Recheck this allocation.');
     return batches;
   }
   function batchDetails(row) {
@@ -61,7 +61,7 @@
     const batches=selectedBatches(row);
     if(batches.length>1)return `<button type="button" class="btn btn-secondary aa-batch-button" data-batches="${esc(row.id)}" aria-haspopup="dialog" aria-controls="aaBatchDialog">Multiple Batches (${batches.length})</button>`;
     const b=batches[0];
-    return `<span class="aa-single-batch"><strong>${esc(b.batch)}</strong><small>MFG ${esc(b.mfg_date||'—')} · EXP ${esc(b.exp_date||'—')}</small><small class="aa-single-qty">Qty ${num(b.qty)}</small></span>`;
+    return `<span class="aa-single-batch"><strong>${esc(b.batch)}</strong><small>MFG ${esc(b.mfg_date||'—')} · EXP ${esc(b.exp_date||'—')}</small><small class="aa-single-qty">Quantity ${num(b.qty)}</small></span>`;
   }
   const batchDialog=$('aaBatchDialog');let batchOrigin=null;
   function closeBatches(){if(!batchDialog?.open)return;batchDialog.close();if(batchOrigin?.isConnected)batchOrigin.focus();batchOrigin=null;}
@@ -192,14 +192,14 @@
     if($('aaDistributionNote'))$('aaDistributionNote').textContent='Inputs changed. Press Recalculate Allocation before reviewing or booking the new proposal.';
   }
   function distributionBreakdown(row){
-    const manual=row.manual_qty!=null?`<small class="aa-manual-tag">Manual Qty: ${num(row.manual_qty)} (protected)</small>`:'';
+    const manual=row.manual_qty!=null?`<small class="aa-manual-tag">Manual Quantity: ${num(row.manual_qty)} (protected)</small>`:'';
     if(row.distribution_percent==null)return manual+'<small>Default earliest-due allocation</small>';
     return manual+`<details class="aa-distribution-breakdown"><summary>Distribution ${esc(row.distribution_percent)}%</summary><small>Initial: ${num(row.initial_qty)} · Additional due-priority: ${num(row.additional_qty)}<br>Final: ${num(row.qty)} · Remaining: ${num(row.remaining)}</small></details>`;
   }
   function syncResultProposals(){ /* Results already come from the same global plan. */ }
   function qtyInput(row){
     const id=String(row.id),value=pendingQtyEdits.has(id)?pendingQtyEdits.get(id):row.qty;
-    return `<input class="aa-auto-qty" type="text" inputmode="numeric" autocomplete="off" value="${esc(value)}" data-auto-qty="${esc(id)}" data-remaining="${esc(row.remaining)}" aria-label="Auto Allocation Qty for PO ${esc(row.po_number)} line ${esc(row.line_number)}" aria-describedby="aaQtyError-${esc(id)}"><small class="aa-invalid aa-qty-error" id="aaQtyError-${esc(id)}" data-qty-error="${esc(id)}" role="alert"></small>${row.manual_qty!=null?'<small class="aa-manual-tag">Manual quantity protected</small>':''}`;
+    return `<input class="aa-auto-qty" type="text" inputmode="numeric" autocomplete="off" value="${esc(value)}" data-auto-qty="${esc(id)}" data-remaining="${esc(row.remaining)}" aria-label="Auto Allocation Quantity for PO ${esc(row.po_number)} line ${esc(row.line_number)}" aria-describedby="aaQtyError-${esc(id)}"><small class="aa-invalid aa-qty-error" id="aaQtyError-${esc(id)}" data-qty-error="${esc(id)}" role="alert"></small>${row.manual_qty!=null?'<small class="aa-manual-tag">Manual quantity protected</small>':''}`;
   }
   function renderLines(rows, before=null){
     lastResultRows=rows;
@@ -305,7 +305,7 @@
     if(!/^(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)$/.test(raw))message='Enter a whole number of units, zero or greater.';
     else{
       normalized=String(BigInt(raw.replaceAll(',','')));
-      if(BigInt(normalized)>BigInt(input.dataset.remaining))message='Quantity cannot exceed this line’s Remaining Qty.';
+      if(BigInt(normalized)>BigInt(input.dataset.remaining))message='Quantity cannot exceed this line’s Remaining Quantity.';
     }
     input.setCustomValidity(message);input.setAttribute('aria-invalid',String(Boolean(message)));
     const hint=$('aaQtyError-'+input.dataset.autoQty);if(hint)hint.textContent=message;
@@ -354,9 +354,9 @@
     metrics(plan.summary);
     const compact=config.mode==='create';
     if(compact) {
-      $('aaReview').innerHTML='<table class="table aa-table"><thead><tr><th>PO / Line</th><th>Item</th><th>Schedule Date</th><th class="num">Qty to Book</th><th>Coverage / Validation</th><th>FEFO proposal</th><th>Action</th></tr></thead><tbody>'+plan.rows.map(row=>`<tr><td>${esc(row.po_number)} / ${esc(row.line_number)}</td><td class="aa-item">${esc(row.item_name || 'Unavailable')}<small>${esc(row.nupco)}</small></td><td>${esc(row.schedule_date || '—')}</td><td class="num">${num(row.qty)}${distributionBreakdown(row)}</td><td class="${row.eligible?'':'aa-invalid'}">${esc(row.coverage)}% · ${esc(row.validation)}</td><td>${row.batches?.length?batchDetails(row):'No eligible proposal'}</td><td><button class="btn btn-secondary" data-remove="${esc(row.id)}" type="button">Remove</button>${row.manual_qty!=null?`<button class="btn btn-secondary aa-reset-line" data-reset-qty="${esc(row.id)}" type="button">Reset to Auto</button>`:''}</td></tr>`).join('')+'</tbody></table>';
+      $('aaReview').innerHTML='<table class="table aa-table"><thead><tr><th>PO / Line</th><th>Item</th><th>Schedule Date</th><th class="num">Quantity to Book</th><th>Coverage / Validation</th><th>FEFO proposal</th><th>Action</th></tr></thead><tbody>'+plan.rows.map(row=>`<tr><td>${esc(row.po_number)} / ${esc(row.line_number)}</td><td class="aa-item">${esc(row.item_name || 'Unavailable')}<small>${esc(row.nupco)}</small></td><td>${esc(row.schedule_date || '—')}</td><td class="num">${num(row.qty)}${distributionBreakdown(row)}</td><td class="${row.eligible?'':'aa-invalid'}">${esc(row.coverage)}% · ${esc(row.validation)}</td><td>${row.batches?.length?batchDetails(row):'No eligible proposal'}</td><td><button class="btn btn-secondary" data-remove="${esc(row.id)}" type="button">Remove</button>${row.manual_qty!=null?`<button class="btn btn-secondary aa-reset-line" data-reset-qty="${esc(row.id)}" type="button">Reset to Auto</button>`:''}</td></tr>`).join('')+'</tbody></table>';
     } else {
-      const header='<table class="table aa-table aa-review-table"><thead><tr><th>PO Number</th><th>PO Line</th><th>Item / NUPCO</th><th>Batch Details</th><th class="num">Remaining Qty</th><th class="num">Qty to Book</th><th>Assigned User</th><th>Booking Reference *</th><th>Delivery Date</th></tr></thead><tbody>';
+      const header='<table class="table aa-table aa-review-table"><thead><tr><th>PO Number</th><th>PO Line</th><th>Item / NUPCO</th><th>Batch Details</th><th class="num">Remaining Quantity</th><th class="num">Quantity to Book</th><th>Assigned User</th><th>Booking Reference *</th><th>Delivery Date</th></tr></thead><tbody>';
       const rows=plan.rows.map(row=>{
         const entry=state.entries[row.id] || {reference:'',delivery_date:null};
         return `<tr><td>${esc(row.po_number)}<small class="${row.overdue?'aa-overdue':''}">Schedule: ${esc(row.schedule_date || '—')}</small>${!readOnly&&!committed?`<button class="btn btn-secondary aa-row-action" data-remove="${esc(row.id)}" type="button">Remove</button>`:''}</td><td>${esc(row.line_number)}</td><td class="aa-item">${esc(row.item_name || 'Unavailable')}<small>${esc(row.nupco)}</small><small class="${row.eligible?'':'aa-invalid'}">${esc(row.validation)} · ${esc(row.coverage)}%</small><small class="aa-changed">${esc((row.changes || []).join(' · '))}</small><button type="button" class="btn btn-secondary aa-row-action aa-guarantee" data-guarantee="${esc(row.id)}" aria-label="Download Guarantee Letter for PO ${esc(row.po_number)} line ${esc(row.line_number)}" ${(!committed&&(!row.eligible||readOnly))?'disabled':''}>Download Guarantee Letter</button></td><td class="aa-batch-cell">${batchDetails(row)}</td><td class="num">${num(row.remaining)}</td><td class="num">${num(row.qty)}${distributionBreakdown(row)}</td><td>${esc(row.assigned_user || '—')}</td><td>${readOnly||committed?esc(entry.reference || '—'):`<input class="aa-ref" data-ref="${esc(row.id)}" maxlength="32" aria-label="Booking Reference for ${esc(row.po_number)} line ${esc(row.line_number)}" value="${esc(entry.reference)}" required>`}</td><td>${readOnly||committed?esc(entry.delivery_date || '—'):`<input class="aa-date" type="date" data-date="${esc(row.id)}" aria-label="Optional Delivery Date for ${esc(row.po_number)} line ${esc(row.line_number)}" value="${esc(entry.delivery_date || '')}">`}</td></tr>`;
@@ -449,7 +449,7 @@
     if(committed) {
       const rows=d.rows;plan={rows,summary:{selected:rows.length,full:rows.filter(r=>r.qty===r.remaining).length,partial:rows.filter(r=>r.qty!==r.remaining).length,invalid:0}};
       $('aaTitle').textContent='Auto Allocation — Committed';$('aaSubtitle').textContent='These are the actual allocations recorded when the canonical bookings were committed.';
-      $('aaProvisionalNote').textContent='Committed snapshot. Current stock and Remaining Qty may have changed since booking.';
+      $('aaProvisionalNote').textContent='Committed snapshot. Current stock and Remaining Quantity may have changed since booking.';
     }else {plan=d.proposal;reviewToken=d.legacy_distribution_warning?null:plan.review_token;}
     renderPlan();persist();
     if(readOnly && !committed) { $('aaExport').disabled=true;notify('Draft view is read-only and has been rechecked. Use Continue Draft to edit, export, recalculate, or book.');
@@ -489,7 +489,7 @@
     diagnosticController?.abort();diagnosticController=new AbortController();const ticket=++diagnosticTicket;
     const panel=$('aaDiagnostics');panel.hidden=false;panel.innerHTML='<p role="status">Checking authorized PO lines and canonical stock sources…</p>';
     try{const result=await api('/api/diagnostics',{method:'POST',data:{...payload(),diagnostic_query:filters.q},signal:diagnosticController.signal});if(ticket!==diagnosticTicket)return;
-      panel.innerHTML='<h3>Stock eligibility explanation</h3><p class="aa-notice">Read-only. No stock is reserved. Physical stock and canonical availability can differ from eligible booking stock because of expiry, SFDA, holds, and location restrictions.</p>'+ (result.rows.length?result.rows.map(row=>`<article class="aa-diagnostic-line"><strong>${esc(row.po_number)} / ${esc(row.line_number)} · ${esc(row.item_name)}</strong><p>${esc(row.diagnostic_reason)}</p><span class="aa-tag">Planned Qty: ${num(row.planned_qty||'0')}</span><span class="aa-tag">Remaining: ${num(row.remaining)}</span><span class="aa-tag">Eligible available: ${num(row.available)}</span>${row.stock_comparison?`<span class="aa-tag">Physical at positions: ${num(row.stock_comparison.physical_qty)}</span><span class="aa-tag">Canonical available before picker exclusions: ${num(row.stock_comparison.canonical_available_qty)}</span>`:''}<p>${(row.stock_notes||[]).map(esc).join(' · ')}</p></article>`).join(''):'<p>No authorized matching PO lines were found within these filters. Check Search, PO Type, Item Type, and Schedule Date.</p>')+(result.pagination.total>result.rows.length?`<p class="aa-notice">Showing ${result.rows.length} of ${result.pagination.total} matches. Narrow your search to inspect a particular PO line.</p>`:'');
+      panel.innerHTML='<h3>Stock eligibility explanation</h3><p class="aa-notice">Read-only. No stock is reserved. Physical stock and canonical availability can differ from eligible booking stock because of expiry, SFDA, holds, and location restrictions.</p>'+ (result.rows.length?result.rows.map(row=>`<article class="aa-diagnostic-line"><strong>${esc(row.po_number)} / ${esc(row.line_number)} · ${esc(row.item_name)}</strong><p>${esc(row.diagnostic_reason)}</p><span class="aa-tag">Planned Quantity: ${num(row.planned_qty||'0')}</span><span class="aa-tag">Remaining: ${num(row.remaining)}</span><span class="aa-tag">Eligible available: ${num(row.available)}</span>${row.stock_comparison?`<span class="aa-tag">Physical at positions: ${num(row.stock_comparison.physical_qty)}</span><span class="aa-tag">Canonical available before picker exclusions: ${num(row.stock_comparison.canonical_available_qty)}</span>`:''}<p>${(row.stock_notes||[]).map(esc).join(' · ')}</p></article>`).join(''):'<p>No authorized matching PO lines were found within these filters. Check Search, PO Type, Item Type, and Schedule Date.</p>')+(result.pagination.total>result.rows.length?`<p class="aa-notice">Showing ${result.rows.length} of ${result.pagination.total} matches. Narrow your search to inspect a particular PO line.</p>`:'');
     }catch(error){if(error.name!=='AbortError'&&ticket===diagnosticTicket){panel.textContent=error.message;notify(error.message,true);}}
   }
   root.addEventListener('change',event=>{

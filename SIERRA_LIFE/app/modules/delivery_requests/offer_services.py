@@ -82,7 +82,7 @@ def _parse_allocation_lines(values) -> list[tuple[int, int]]:
         if not isinstance(row, dict):
             raise DeliveryRequestOfferError("Stock selection is invalid. Refresh and select the stock again.")
         source_id = _positive_int(row.get("allocation_id"), "Inventory source")
-        qty = _positive_int(row.get("quantity"), "Stock Qty")
+        qty = _positive_int(row.get("quantity"), "Stock Quantity")
         if source_id in parsed:
             raise DeliveryRequestOfferError("Select each exact Batch / Location source only once per request Line.")
         parsed[source_id] = qty
@@ -93,7 +93,7 @@ def _normalize_offer_payload(payload: dict, valid_request_line_ids: set[int], *,
     """Normalize one explicit Warehouse decision for every requested Line.
 
     A STOCK_PROPOSED row owns one original/business PO quantity and one or more
-    physical fulfillment groups. Each group has one Item, its own physical Qty,
+    physical fulfillment groups. Each group has one Item, its own physical Quantity,
     and exact Batch/Location allocations. Existing allocation child rows remain
     the persisted physical truth; no duplicate replacement table is introduced.
     """
@@ -145,7 +145,7 @@ def _normalize_offer_payload(payload: dict, valid_request_line_ids: set[int], *,
 
         original_qty_consumed = None if is_private else _positive_int(
             _first_present(row.get("original_qty_consumed"), row.get("proposed_qty")),
-            f"Response Line {index} Original PO Qty to Consume",
+            f"Response Line {index} Original PO Quantity to Consume",
         )
 
         owner_rid = collective_owners.get(request_line_id)
@@ -180,7 +180,7 @@ def _normalize_offer_payload(payload: dict, valid_request_line_ids: set[int], *,
                 seen_items.add(item_id)
                 physical_qty = _positive_int(
                     _first_present(child.get("physical_qty"), child.get("actual_fulfillment_qty"), child.get("replacement_qty")),
-                    f"Response Line {index}, Fulfillment {child_index} Qty",
+                    f"Response Line {index}, Fulfillment {child_index} Quantity",
                 )
                 allocations = _parse_allocation_lines(child.get("allocations"))
                 for source_id, _qty in allocations:
@@ -192,7 +192,7 @@ def _normalize_offer_payload(payload: dict, valid_request_line_ids: set[int], *,
                 allocated_qty = sum(qty for _source_id, qty in allocations)
                 if allocated_qty != physical_qty:
                     raise DeliveryRequestOfferError(
-                        f"Response Line {index}, Fulfillment {child_index}: selected Batch / Location Qty must total exactly {physical_qty:,}."
+                        f"Response Line {index}, Fulfillment {child_index}: selected Batch / Location Quantity must total exactly {physical_qty:,}."
                     )
                 fulfillments.append({
                     "item_id": item_id,
@@ -206,12 +206,12 @@ def _normalize_offer_payload(payload: dict, valid_request_line_ids: set[int], *,
             if physical_raw in (None, ""):
                 legacy_physical = row.get("replacement_delivery_qty")
                 physical_raw = legacy_physical if legacy_physical not in (None, "") else original_qty_consumed
-            actual_fulfillment_qty = _positive_int(physical_raw, f"Response Line {index} Actual Delivery Qty")
+            actual_fulfillment_qty = _positive_int(physical_raw, f"Response Line {index} Actual Delivery Quantity")
             allocations = _parse_allocation_lines(row.get("allocations"))
             allocated_qty = sum(qty for _source_id, qty in allocations)
             if allocated_qty != actual_fulfillment_qty:
                 raise DeliveryRequestOfferError(
-                    f"Response Line {index}: selected Batch / Location Qty must total Actual Delivery Qty {actual_fulfillment_qty:,}."
+                    f"Response Line {index}: selected Batch / Location Quantity must total Actual Delivery Quantity {actual_fulfillment_qty:,}."
                 )
             fulfillments.append({
                 "item_id": actual_item_id,
@@ -520,16 +520,16 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
         if not is_private and request_row.request_mode not in {REQUEST_MODE_ORIGINAL_ONLY, REQUEST_MODE_REPLACEMENT_ALLOWED}:
             raise DeliveryRequestOfferError("Delivery Request Mode is invalid. Refresh and try again.")
         if business_qty <= 0 or business_qty > int(request_line.requested_qty):
-            label = "Requested Qty Fulfilled" if is_private else "Original PO Qty to Consume"
+            label = "Requested Quantity Fulfilled" if is_private else "Original PO Quantity to Consume"
             raise DeliveryRequestOfferError(
-                f"{line_label}: {label} must be greater than zero and cannot exceed Requested Qty {int(request_line.requested_qty):,}."
+                f"{line_label}: {label} must be greater than zero and cannot exceed Requested Quantity {int(request_line.requested_qty):,}."
             )
         if not is_private:
             tracking = tracking_map.get(int(op_line.id))
             remaining = int(tracking.remaining_qty if tracking is not None else int(op_line.quantity or 0))
             if business_qty > remaining:
                 raise DeliveryRequestOfferError(
-                    f"{line_label}: current Operations Remaining Qty no longer covers Original PO Qty to Consume {business_qty:,}."
+                    f"{line_label}: current Operations Remaining Quantity no longer covers Original PO Quantity to Consume {business_qty:,}."
                 )
 
         original_item_id = int(request_line.item_id)
@@ -556,13 +556,13 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
                 raise DeliveryRequestOfferError(f"{line_label}: Original fulfillment must use the requested Item only.")
             if int(fulfillments[0]["physical_qty"]) != business_qty:
                 raise DeliveryRequestOfferError(
-                    f"{line_label}: Original Item response quantity must equal Requested Qty covered {business_qty:,}."
+                    f"{line_label}: Original Item response quantity must equal Requested Quantity covered {business_qty:,}."
                 )
         elif (has_replacement and not is_private and request_row.request_mode != REQUEST_MODE_REPLACEMENT_ALLOWED
               and int(request_line.id) not in original_only_stock_group_ids):
             raise DeliveryRequestOfferError(f"{line_label}: Replacement Item is not authorized for this request.")
         if is_private and sum(int(child["physical_qty"]) for child in fulfillments) != business_qty:
-            raise DeliveryRequestOfferError(f"{line_label}: Private / Cash physical stock Qty must equal the fulfilled request Qty.")
+            raise DeliveryRequestOfferError(f"{line_label}: Private / Cash physical stock Quantity must equal the fulfilled request Quantity.")
 
         fulfillment_audit: list[dict] = []
         for child in fulfillments:
@@ -1166,7 +1166,7 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
         original_item_id = int(request_line.item_id)
 
         if business_qty <= 0 or business_qty > int(request_line.requested_qty or 0):
-            raise DeliveryRequestOfferError(f"Line {op_line.line_number}: Warehouse Original PO Qty to Consume is invalid.")
+            raise DeliveryRequestOfferError(f"Line {op_line.line_number}: Warehouse Original PO Quantity to Consume is invalid.")
         if (not follower and (not groups or physical_qty <= 0)) or (follower and (groups or physical_qty != 0)):
             raise DeliveryRequestOfferError(f"Line {op_line.line_number}: Warehouse physical fulfillment is missing.")
         if int(offer_line.actual_fulfillment_qty or 0) != physical_qty:
@@ -1194,7 +1194,7 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
         if group_item_ids == {original_item_id} and not collective:
             if len(groups) != 1 or physical_qty != business_qty:
                 raise DeliveryRequestOfferError(
-                    f"Line {op_line.line_number}: Original Item fulfillment must physically equal the Original PO Qty to Consume."
+                    f"Line {op_line.line_number}: Original Item fulfillment must physically equal the Original PO Quantity to Consume."
                 )
 
         seen_source_ids: set[int] = set()
@@ -1204,10 +1204,10 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
             group_qty = int(group["quantity"] or 0)
             group_allocations = list(group["allocations"] or [])
             if group_qty <= 0 or not group_allocations:
-                raise DeliveryRequestOfferError(f"Line {op_line.line_number}: every fulfillment Item needs positive Qty and stock allocation.")
+                raise DeliveryRequestOfferError(f"Line {op_line.line_number}: every fulfillment Item needs positive Quantity and stock allocation.")
             if sum(int(a.allocated_qty or 0) for a in group_allocations) != group_qty:
                 raise DeliveryRequestOfferError(
-                    f"Line {op_line.line_number}: each fulfillment Item's Batch allocation must exactly equal that Item Qty."
+                    f"Line {op_line.line_number}: each fulfillment Item's Batch allocation must exactly equal that Item Quantity."
                 )
             for allocation in group_allocations:
                 source_id = int(allocation.inventory_allocation_id)
@@ -1246,11 +1246,11 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
         # must be covered by current Hold, not by Remaining a second time.
         if int(tracking.remaining_qty) < 0:
             raise DeliveryRequestOfferError(
-                f"Line {op_line.line_number}: Invoice + Booking + On Hold exceeds Order Qty; acceptance cannot continue."
+                f"Line {op_line.line_number}: Invoice + Booking + On Hold exceeds Order Quantity; acceptance cannot continue."
             )
         if business_qty > int(tracking.on_hold_qty):
             raise DeliveryRequestOfferError(
-                f"Line {op_line.line_number}: active Warehouse On Hold no longer covers Original PO Qty {business_qty:,}."
+                f"Line {op_line.line_number}: active Warehouse On Hold no longer covers Original PO Quantity {business_qty:,}."
             )
         snap = canonical_quantities(op_line)
         if business_qty > int(snap.on_hold):

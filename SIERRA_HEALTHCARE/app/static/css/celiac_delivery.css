@@ -1,6 +1,6 @@
 .celiac-delivery-page{padding:20px}
 body.apex-ref-ui .panel.celiac-delivery-page{overflow:visible}
-.celiac-entry-grid{display:grid;grid-template-columns:minmax(220px,1.2fr) minmax(200px,1.2fr) minmax(140px,.8fr) minmax(170px,.8fr);gap:16px;align-items:start}
+.celiac-entry-grid{display:grid;grid-template-columns:repeat(3,minmax(180px,1fr));gap:16px;align-items:start}
 .celiac-entry-grid .form-field{margin:0;min-width:0}
 .celiac-search-row{display:flex;gap:6px;align-items:center;min-width:0}
 .celiac-search-row input{min-width:0;flex:1}
@@ -16,10 +16,22 @@ body.apex-ref-ui .panel.celiac-delivery-page{overflow:visible}
 .celiac-lookup .lookup-empty{padding:12px;color:var(--muted)}
 .celiac-po-lookup{max-width:620px}
 .celiac-lines-toolbar{display:flex;gap:12px;justify-content:space-between;align-items:center;flex-wrap:wrap;margin-bottom:10px}
-.celiac-po-lines-wrap{overflow-x:auto}
-.celiac-po-lines{min-width:1000px}
+.celiac-po-lines-wrap{width:100%;max-width:100%;overflow:auto;overscroll-behavior-inline:contain}
+.celiac-po-lines{width:100%;min-width:1288px;table-layout:fixed;border-collapse:collapse}
 .celiac-po-lines th,.celiac-po-lines td{vertical-align:top}
-.celiac-po-lines td:nth-child(5){min-width:220px;white-space:normal}
+.celiac-po-lines th,.celiac-po-lines td{box-sizing:border-box;padding:10px 12px;overflow-wrap:anywhere}
+.celiac-po-lines th{white-space:normal;position:sticky;top:0;z-index:1}
+.celiac-po-lines .quantity-head,.celiac-po-lines .quantity-cell{text-align:right;font-variant-numeric:tabular-nums}
+.celiac-po-lines .celiac-select-cell{text-align:center;vertical-align:middle}
+.celiac-po-lines input[type=checkbox]{width:16px;height:16px;margin:0;vertical-align:middle}
+.celiac-po-lines .celiac-item-name strong{font-size:15px;line-height:1.35;display:block}
+.celiac-po-lines .cell-secondary{display:block;margin-top:4px}
+.celiac-col-select{width:66px}.celiac-col-po{width:140px}.celiac-col-line{width:88px}.celiac-col-code{width:155px}.celiac-col-name{width:240px}.celiac-col-quantity{width:132px}.celiac-col-requested{width:195px}.celiac-col-prepare{width:140px}
+.celiac-line-invalid .celiac-requested-cell{color:#a02626;background:#fff1f1;font-weight:700}
+.celiac-line-error{display:block;white-space:normal;font-weight:500;font-size:12px;line-height:1.4;margin-top:5px}
+.celiac-validation-summary{border:1px solid #e5b3b3;border-radius:8px;padding:12px;color:#972b2b;background:#fff6f6}
+.celiac-validation-summary a{color:inherit}.celiac-line-match{outline:2px solid var(--primary,#187d83);outline-offset:-2px}
+.celiac-prepare-cell{font-size:12px;color:var(--muted,#64748b)}
 .celiac-po-lines input[data-celiac-qty]{width:110px;min-width:100px}
 .celiac-request-summary{margin:12px 0}
 @media(max-width:1000px){.celiac-entry-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}

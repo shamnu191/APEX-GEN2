@@ -191,7 +191,7 @@
       const data = await api(`${path}?page=${invoicePage}&per_page=50`); invoicePages=data.pages; invoiceDirty=false;
       $('openingInvoiceRows').innerHTML = data.rows.map(r => {
         const disabled = r.status !== 'ACTIVE' || Number(r.matched_qty || 0) > 0;
-        return `<tr><td>${esc(r.invoice_number)}</td><td>${esc(r.status)}</td><td>${qty(r.invoice_qty)}</td><td>${qty(r.matched_qty || 0)}</td><td><input data-match="${esc(r.id)}" inputmode="numeric" type="text" value="${esc(review.kind === 'row' ? r.selected_qty : '')}" placeholder="Matched Qty" ${disabled ? 'disabled' : ''}></td><td>${review.kind === 'opening' ? `<button data-reconcile="${esc(r.id)}" class="btn btn-row-action" type="button" ${disabled ? 'disabled' : ''}>Reconcile</button>` : ''}</td></tr>`;
+        return `<tr><td>${esc(r.invoice_number)}</td><td>${esc(r.status)}</td><td>${qty(r.invoice_qty)}</td><td>${qty(r.matched_qty || 0)}</td><td><input data-match="${esc(r.id)}" inputmode="numeric" type="text" value="${esc(review.kind === 'row' ? r.selected_qty : '')}" placeholder="Matched Quantity" ${disabled ? 'disabled' : ''}></td><td>${review.kind === 'opening' ? `<button data-reconcile="${esc(r.id)}" class="btn btn-row-action" type="button" ${disabled ? 'disabled' : ''}>Reconcile</button>` : ''}</td></tr>`;
       }).join('') || '<tr><td colspan="6">No real Invoice Lines for this PO Line.</td></tr>';
       $('openingInvoicePage').textContent=`Invoice page ${invoicePage} of ${invoicePages} · ${qty(data.total)} real lines`;
       syncControls();

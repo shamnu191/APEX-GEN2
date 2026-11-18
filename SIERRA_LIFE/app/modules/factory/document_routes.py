@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from io import BytesIO
+from hashlib import sha256
 from flask import Blueprint, abort, flash, jsonify, request, send_file, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import select
@@ -13,6 +14,37 @@ from .documents import (FactoryDocumentConflict, FactoryDocumentError, authorize
     issued_factory_document, resend_internal_order, document_url)
 
 bp = Blueprint("factory_documents", __name__)
+
+
+@bp.get("/factory/order-requests/<int:po_id>/factory-reference.pdf")
+@login_required
+def factory_reference_document(po_id):
+    """A separate Life report; never replace or mutate the customer's PDF."""
+    from .reference_pdf import build_factory_reference_pdf
+    try:
+        po = authorize_document_po(current_user, po_id, lock=True, access_scope="factory")
+        document = issued_factory_document(po, current_user.id)
+        content = build_factory_reference_pdf(po, document)
+        filename = f"Factory_{po.po_ref}_v{document.document_version}.pdf"
+        db.session.commit()
+    except PermissionError:
+        db.session.rollback()
+        abort(403)
+    except LookupError:
+        db.session.rollback()
+        abort(404)
+    except FactoryDocumentConflict as exc:
+        db.session.rollback()
+        return jsonify(ok=False, message=str(exc)), 409
+    except FactoryDocumentError as exc:
+        db.session.rollback()
+        return jsonify(ok=False, message=str(exc)), 400
+    response = send_file(BytesIO(content), mimetype="application/pdf",
+        as_attachment=request.args.get("download") == "1", download_name=filename,
+        etag=sha256(content).hexdigest(), max_age=0)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 def _document_access_scope():

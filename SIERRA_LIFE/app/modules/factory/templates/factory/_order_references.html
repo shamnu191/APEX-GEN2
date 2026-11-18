@@ -1,0 +1,8 @@
+<section class="panel factory-reference-panel" aria-label="Factory order references">
+  <div class="system-detail-grid">
+    <div class="system-detail"><span>Sierra Life PO Number</span><strong class="mono">{{ po.po_ref }}</strong></div>
+    <div class="system-detail"><span>Customer PO Reference</span><strong class="mono">{{ po.customer_po_reference or 'Not recorded' }}</strong></div>
+    <div class="system-detail"><span>Customer Name</span><strong>{{ po.factory_customer_name or po.customer_name or 'Not recorded' }}</strong></div>
+    <div class="system-detail"><span>Source Workspace</span><strong>{{ po.factory_source_workspace or po.source_workspace or 'Not recorded' }}</strong></div>
+  </div>
+</section>

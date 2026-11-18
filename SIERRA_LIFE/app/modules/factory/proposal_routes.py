@@ -81,7 +81,8 @@ def proposal_details(proposal_id):
     can_decide = current_workspace() == HEALTHCARE and can_decide_factory_proposal(current_user, po) and proposal.status == "PENDING"
     current = current_po_status(po)
     if request.args.get("format") == "json":
-        return jsonify(ok=True, proposal={"id": str(proposal.id), "po_id": str(po.id), "po_ref": po.po_ref,
+        from .references import factory_order_references
+        return jsonify(ok=True, proposal={**factory_order_references(po), "id": str(proposal.id), "po_id": str(po.id), "po_ref": po.po_ref,
             "status": proposal.status, "status_label": PROPOSAL_LABELS[proposal.status], "document_version": int(proposal.document_version),
             "current_status": current["status"], "current_status_label": current["status_label"], "can_decide": can_decide,
             "state_token": proposal_decision_token(po, proposal, current_user.id) if can_decide else None,
@@ -89,7 +90,7 @@ def proposal_details(proposal_id):
             "decision": {"action": decision.decision, "remarks": decision.remarks or "", "actor_id": str(decision.actor_id)} if decision else None},
             lines=[{"id": str(row.id), "purchase_order_line_id": str(row.purchase_order_line_id),
                 "line_number": row.purchase_order_line.line_number, "active_ordered_qty": str(row.active_ordered_qty),
-                "proposed_qty": str(row.proposed_qty), "eta": row.proposed_eta.isoformat() if row.proposed_eta else None,
+                "proposed_qty": str(row.proposed_qty), "proposal_change_type": row.proposal_change_type, "eta": row.proposed_eta.isoformat() if row.proposed_eta else None,
                 "previous_accepted_qty": str(row.previous_confirmed_qty) if row.previous_response_recorded else None,
                 "remarks": row.proposed_remarks or ""} for row in page.items],
             page=page.page, pages=page.pages, total=page.total, per_page=10, has_prev=page.has_prev, has_next=page.has_next)
@@ -102,8 +103,9 @@ def proposal_details(proposal_id):
 @bp.post("/<int:proposal_id>/decision")
 @login_required
 def requester_decision(proposal_id):
-    payload = request.get_json(silent=True) or {}
     try:
+        from .http import json_payload
+        payload = json_payload()
         saved, replayed = decide_factory_proposal(proposal_id=proposal_id, actor_id=current_user.id,
             decision=payload.get("decision"), remarks=payload.get("remarks"), request_key=payload.get("request_key"),
             state_token=payload.get("state_token"))

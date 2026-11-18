@@ -48,9 +48,9 @@ def normalize_collective_groups(raw_groups, request_lines) -> tuple[list[dict], 
             line = by_id[rid]
             if line.operations_entry is None:
                 raise ValueError('Collective PO replacements require canonical Sales Order line relationships.')
-            qty = positive_int64(original.get('qty_to_satisfy'), 'Qty to Satisfy')
+            qty = positive_int64(original.get('qty_to_satisfy'), 'Quantity to Satisfy')
             if qty > int(line.requested_qty):
-                raise ValueError(f'Original line {line.operations_entry.line_number}: Qty to Satisfy exceeds the request.')
+                raise ValueError(f'Original line {line.operations_entry.line_number}: Quantity to Satisfy exceeds the request.')
             originals[rid] = qty
             order_ids.add(int(line.operations_entry.operations_order_id))
         if len(order_ids) != 1:
@@ -63,7 +63,7 @@ def normalize_collective_groups(raw_groups, request_lines) -> tuple[list[dict], 
             if not isinstance(item_raw, dict):
                 raise ValueError('Invalid replacement item.')
             iid = positive_int64(item_raw.get('item_id'), 'Replacement Item')
-            qty = positive_int64(item_raw.get('quantity'), 'Replacement Qty')
+            qty = positive_int64(item_raw.get('quantity'), 'Replacement Quantity')
             if iid in seen_items:
                 raise ValueError('Combine repeated replacement items into one row.')
             seen_items.add(iid)
@@ -75,13 +75,13 @@ def normalize_collective_groups(raw_groups, request_lines) -> tuple[list[dict], 
                 if not isinstance(source, dict):
                     raise ValueError('Invalid stock selection.')
                 sid = positive_int64(source.get('allocation_id'), 'Inventory source')
-                amount = positive_int64(source.get('quantity'), 'Stock Qty')
+                amount = positive_int64(source.get('quantity'), 'Stock Quantity')
                 if sid in seen_sources:
                     raise ValueError('An exact stock source may appear only once within a replacement group.')
                 seen_sources.add(sid)
                 allocations.append({'allocation_id': sid, 'quantity': amount})
             if sum(a['quantity'] for a in allocations) != qty:
-                raise ValueError('Batch / Location quantities must equal Replacement Qty.')
+                raise ValueError('Batch / Location quantities must equal Replacement Quantity.')
             children.append({'item_id': iid, 'physical_qty': qty, 'allocations': allocations})
             items.append({'item_id': iid, 'quantity': qty, 'mappings': []})
         original_items = {int(by_id[rid].item_id) for rid in originals}
@@ -89,7 +89,7 @@ def normalize_collective_groups(raw_groups, request_lines) -> tuple[list[dict], 
             # Identical canonical products have known identical units, unlike
             # arbitrary substitutes. Do not overstate coverage even in a group.
             if sum(c['physical_qty'] for c in children) != sum(originals.values()):
-                raise ValueError('When supplying only the original item, physical Qty must equal Qty to Satisfy.')
+                raise ValueError('When supplying only the original item, physical Quantity must equal Quantity to Satisfy.')
         if sum(c['physical_qty'] for c in children) > MAX_BIGINT:
             raise ValueError('The group physical quantity exceeds the supported range.')
         for rid, qty in sorted(originals.items()):

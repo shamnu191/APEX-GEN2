@@ -1,18 +1,41 @@
-# APEX GEN2 0170 — Complete, clean application source
+# APEX GEN2 0190 — Complete standalone application update
 
-Start with **START_HERE_0170.md**. This is the full application built on the
-complete 0169 source. It updates only the existing Module Launcher trigger in
-Sierra Healthcare and Sierra Life to the requested blue curved, top-border-
-connected Modules tab. No new Module Launcher, sidebar, or database migration.
+Start with **START_HERE_0190.md** for the local update and separate reviewed
+Healthcare and Life migrations. This complete release continues from the
+complete APEX 0189 application delivered in this conversation.
 
-The saved **MODERN** design now renders the curved tab; **CLASSIC** retains its
-previous thin-line trigger. My Profile's Live Preview shows the same selected
-position/style as the header. Existing launcher search, module authorization,
-workspace switching and keyboard shortcuts remain unchanged.
+This update implements all three requested features together:
 
-Developer test suites, old test-result/verification reports, and historical
-release manifests are intentionally excluded from this distribution. The
-migrations, mandatory migration-integrity hash files, full application source,
-operational safety tools and `APEX_UPDATE.bat` are retained.
+- Mandatory Manual / Automatic numbering on Procurement's final Create PO page,
+  exact historical values and concurrency-safe automatic numbering.
+- Independent Sierra Life Factory PO numbers, with the original Healthcare
+  number retained and displayed as Customer PO Reference.
+- A reproduced Accept/Reject HTTP 503 defect fixed at its source, with durable
+  decision/outbox commits, department scope and customer approval for changed
+  quantities, dates and conditions.
 
-No deployment, GitHub push or business-database operation was performed.
+The existing Aurora header, workspace switcher, Modules launcher and no-sidebar
+layout remain. One application continues to use two separate PostgreSQL
+business databases: Healthcare through `DATABASE_URL`, and Life through
+`SIERRA_LIFE_DATABASE_URL`. No third business database or direct cross-database
+business write is introduced.
+
+- `IMPLEMENTATION_REPORT_0190.md`: implementation, investigation, actual
+  validation and explicit limits.
+- `docs/verification_0190/Factory_HTTP_Investigation.md`: original/fixed HTTP
+  evidence, sanitized tracebacks and local reproduction instructions.
+- `tests/README_0190.md`: PostgreSQL, signed integration, workbook/PDF and
+  browser tests, with disposable database restrictions.
+- `RELEASE_MANIFEST_0190.json`: source provenance and complete package hashes.
+- `MIGRATION_FILES_SHA256.json` and `MIGRATION_CLOUD_FILES_SHA256.json`:
+  authoritative migration integrity manifests.
+
+Configure product departments and team access in Life Factory → Order Request
+→ Department Routing before confirming previously unassigned lines. Existing
+numbers, decisions and line assignments remain intact. Department configuration
+never confirms quantities.
+
+Existing operational tools and all historical migration files are retained.
+Older release documents remain historical; use the 0190 guide for this update.
+This package was prepared and tested locally. No deployment or Git push was
+performed.

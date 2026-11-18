@@ -1,5 +1,7 @@
 """Shared bounded XLSX input rules. No database writes, formulas or new ledger."""
 from __future__ import annotations
+
+from SIERRA_LIFE.app.core.quantity_labels import quantity_header_key
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from io import BytesIO
@@ -123,7 +125,7 @@ def excel_date(value, label="Date"):
 
 
 def normalized_header(value):
-    return " ".join(str(value or "").replace("_", " ").replace("*", "").strip().casefold().split())
+    return quantity_header_key(str(value or "").replace("_", " ").replace("*", ""))
 
 
 def error_record(row, field, value, message, expected=""):

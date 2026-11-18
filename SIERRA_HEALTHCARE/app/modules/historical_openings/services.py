@@ -70,9 +70,9 @@ def add_invoice_matches(pairs, *, actor, reason, import_batch_id=None):
     for opening, line, matched_qty in pairs:
         if int(opening.operations_line_id) != int(line.operations_order_line_id):
             raise OpeningValidationError('Invoice Line and opening must refer to the same canonical PO Line.')
-        qty = quantity(matched_qty, 'Matched Qty', positive=True)
+        qty = quantity(matched_qty, 'Matched Quantity', positive=True)
         if qty > int(line.invoice_qty):
-            raise OpeningValidationError('Matched Qty cannot exceed the actual Invoice Line quantity.')
+            raise OpeningValidationError('Matched Quantity cannot exceed the actual Invoice Line quantity.')
         db.session.add(OpeningInvoiceMatch(opening_id=opening.id, invoice_line_id=line.id,
             matched_qty=qty, created_by=int(actor.id), reason=reason, import_batch_id=import_batch_id))
 
@@ -91,14 +91,14 @@ def reconcile_existing_invoice(*, invoice_line_id, matched_qty, actor, reason):
     status = db.session.execute(select(Invoice.status).where(Invoice.id == line.invoice_id)).scalar_one()
     if status != INVOICE_STATUS_ACTIVE:
         raise OpeningValidationError('Only an ACTIVE real Invoice Line can be reconciled.')
-    qty = quantity(matched_qty, 'Matched Qty', positive=True)
+    qty = quantity(matched_qty, 'Matched Quantity', positive=True)
     existing = db.session.execute(select(OpeningInvoiceMatch).where(OpeningInvoiceMatch.invoice_line_id == line.id)).scalar_one_or_none()
     if existing:
         if int(existing.opening_id) == int(state.opening.id) and int(existing.matched_qty) == qty:
             return {'unchanged': True, 'match_id': int(existing.id)}
         raise OpeningValidationError('This Invoice Line already has a different match; it cannot be silently overwritten.')
     if qty > state.unmatched_qty:
-        raise OpeningValidationError('Matched Qty exceeds the unmatched historical opening quantity.')
+        raise OpeningValidationError('Matched Quantity exceeds the unmatched historical opening quantity.')
     add_invoice_matches([(state.opening, line, qty)], actor=actor, reason=reason)
     add_audit_event(module='operations', action='historical_invoice_reconciled', entity_type='HistoricalOpening',
         entity_id=state.opening.id, summary='Real Invoice Line explicitly reconciled to an opening.',
@@ -119,12 +119,12 @@ def correct_opening(*, opening_id, imported_remaining_qty, expected_version, act
         raise OpeningValidationError('Opening was changed by another user. Reload before correcting it.')
     new_hist = historical_quantity(opening.original_po_qty, imported_remaining_qty)
     if new_hist is None:
-        raise OpeningValidationError('Correction requires an explicit Remaining Qty; zero is allowed.')
+        raise OpeningValidationError('Correction requires an explicit Remaining Quantity; zero is allowed.')
     # Keep inactive matches valid for any subsequent authorized reactivation.
     all_matches = int(db.session.execute(select(func.coalesce(func.sum(OpeningInvoiceMatch.matched_qty), 0))
         .where(OpeningInvoiceMatch.opening_id == opening.id)).scalar_one())
     if new_hist < all_matches:
-        raise OpeningValidationError('Corrected historical Qty cannot be less than existing reconciled Invoice Qty, including cancelled-invoice links.')
+        raise OpeningValidationError('Corrected historical Quantity cannot be less than existing reconciled Invoice Quantity, including cancelled-invoice links.')
     from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
     snap = tracking_quantity_snapshots_by_line_ids([line_id])[int(line_id)]
     resulting = snap.invoiced_qty - opening.historical_invoiced_qty + new_hist

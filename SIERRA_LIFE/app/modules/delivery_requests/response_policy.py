@@ -232,7 +232,7 @@ def preview_response_policy(request_row, payload, actor):
                 snapshot = tracking.get(int(entry.id))
                 remaining = int(snapshot.remaining_qty) if snapshot is not None else int(entry.quantity or 0)
                 if int(row['original_qty_consumed']) > remaining:
-                    raise ValueError('Current Operations Remaining Qty no longer covers the proposed response.')
+                    raise ValueError('Current Operations Remaining Quantity no longer covers the proposed response.')
             actual_items = {int(child['item_id']) for child in row['fulfillments']}
             has_replacement = any(item_id != int(original.item_id) for item_id in actual_items)
             has_original = int(original.item_id) in actual_items
@@ -290,7 +290,7 @@ def preview_response_policy(request_row, payload, actor):
                 raise ValueError('A selected batch is no longer eligible.')
             ensure_receipt_eligible(receipt, source.location, error_type=ValueError)
             if receipt.exp_date < business_today() or amount > max(0, available.get(source_id, 0)):
-                raise ValueError('Selected stock is expired or exceeds current Available Qty.')
+                raise ValueError('Selected stock is expired or exceeds current Available Quantity.')
     if original_only_alternatives:
         from .suggestion_policy import original_only_suggestion_eligible
         from SIERRA_LIFE.app.modules.inventory.availability import available_by_item_statement

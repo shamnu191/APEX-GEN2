@@ -1031,10 +1031,14 @@ def new_order_request():
 def prepare_order_preview():
     payload = request.get_json(silent=True) if request.is_json else request.form
     try:
+        if payload is None or not hasattr(payload, "get"):
+            raise ProcurementValidationError("Submit a valid Purchase Order request.")
         po = prepare_purchase_order(
             requester_id=current_user.id, actor_id=current_user.id,
             supplier_id=payload.get("supplier_id"), supplier_name=payload.get("supplier_name"), supplier_email=payload.get("supplier_email"),
             lines=payload.get("lines"), planned_etd=payload.get("planned_etd"),
+            po_numbering_mode=payload.get("po_numbering_mode"),
+            manual_po_number=payload.get("manual_po_number"), request_key=payload.get("request_key"),
         )
         if request.is_json or request.accept_mimetypes.best == "application/json":
             return jsonify(
@@ -1042,6 +1046,8 @@ def prepare_order_preview():
                 message=f"Purchase Order {po.po_ref} created as Draft / Not Sent.",
                 po_id=po.id,
                 po_ref=po.po_ref,
+                po_numbering_mode=po.po_numbering_mode,
+                replayed=bool(getattr(po, "_creation_replayed", False)),
                 supplier_name=po.supplier.name,
                 product_count=len(po.lines),
                 planned_etd=po.planned_etd.isoformat() if po.planned_etd else None,
@@ -1051,7 +1057,7 @@ def prepare_order_preview():
         return redirect(url_for("procurement.new_order_request"))
     except ProcurementValidationError as exc:
         if request.is_json or request.accept_mimetypes.best == "application/json":
-            return jsonify(ok=False, message=str(exc)), 400
+            return jsonify(ok=False, message=str(exc)), getattr(exc, "http_status", 400)
         flash(str(exc), "error")
         return redirect(url_for("procurement.new_order_request"))
 
@@ -1378,7 +1384,7 @@ def retry_po_email(po_id: int):
 
 
 def _po_list_aggregate_map(pos: list[PurchaseOrder]) -> dict[int, dict[str, int]]:
-    """One page-scoped PostgreSQL aggregate for Product Count and list Total Qty."""
+    """One page-scoped PostgreSQL aggregate for Product Count and list Total Quantity."""
     statement = purchase_order_list_aggregates_statement([po.id for po in pos])
     if statement is None:
         return {}
@@ -1963,8 +1969,8 @@ def update_order_etd(po_id: int):
 @login_required
 @procurement_edit_required
 def update_po(po_id: int):
-    """Deprecated header adjustment. All PO Qty changes use audited line edits."""
-    return jsonify(ok=False, message="Open Purchase Orders → View → Edit Qty to revise a Product quantity."), 400
+    """Deprecated header adjustment. All PO Quantity changes use audited line edits."""
+    return jsonify(ok=False, message="Open Purchase Orders → View → Edit Quantity to revise a Product quantity."), 400
 
 @bp.post("/purchase-orders/<int:po_id>/lines/<int:line_id>/quantity")
 @login_required
@@ -2467,12 +2473,12 @@ def export_purchase_orders():
     output = supplement.xlsx(
         [
             "PO ID", "Supplier Name", "Requested By", "Item Code", "NUPCO Code", "Item Name",
-            "Original Ordered Qty", "Cancelled Qty", "Effective Qty", "Dispatched Qty", "Remaining Qty",
+            "Original Ordered Quantity", "Cancelled Quantity", "Effective Quantity", "Dispatched Quantity", "Remaining Quantity",
             "PO Status", "Email Status", "Cancellation Status", "Cancellation Request ID", "Cancellation Action ID",
             "Cancellation Source", "Requester Reason", "Procurement Remarks", "Processed By", "Created Date",
-            "Effective Ordered Qty", "Supplier Responded Qty", "Shortfall Qty", "Waiting for Confirmation", "Confirmation Status",
-            "PO Line", "ETA", "Procurement Workflow", "Local Received Qty", "Document Version", "Issued Version",
-            "Additional Confirmed Qty", "PO Comments", "Line Comments", *SUMMARY_HEADERS,
+            "Effective Ordered Quantity", "Supplier Responded Quantity", "Shortfall Quantity", "Waiting for Confirmation", "Confirmation Status",
+            "PO Line", "ETA", "Procurement Workflow", "Local Received Quantity", "Document Version", "Issued Version",
+            "Additional Confirmed Quantity", "PO Comments", "Line Comments", *SUMMARY_HEADERS,
         ],
         export_rows(),
         report_name={"all":"Purchase Orders Report", "open":"Open Orders Report", "pending":"Pending Orders Report"}[view],
@@ -2487,10 +2493,10 @@ def export_purchase_orders():
         },
         summary_metrics=[
             ("PO PRODUCT LINES", EXCEL_RECORD_COUNT),
-            ("TOTAL ORDERED QTY", '=SUM(G9:G1048576)/2'),
-            ("TOTAL REMAINING QTY", '=SUM(K9:K1048576)/2'),
+            ("TOTAL ORDERED QUANTITY", '=SUM(G9:G1048576)/2'),
+            ("TOTAL REMAINING QUANTITY", '=SUM(K9:K1048576)/2'),
         ],
-        total_columns=["Original Ordered Qty", "Cancelled Qty", "Effective Qty", "Dispatched Qty", "Remaining Qty"],
+        total_columns=["Original Ordered Quantity", "Cancelled Quantity", "Effective Quantity", "Dispatched Quantity", "Remaining Quantity"],
     )
     response = send_file(
         output,

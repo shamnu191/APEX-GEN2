@@ -848,7 +848,7 @@ def export_excel():
         summary_metrics=[
             ("POs", summary["po_count"]),
             ("Lines", summary["line_count"]),
-            ("Remaining Qty", summary["remaining_qty"]),
+            ("Remaining Quantity", summary["remaining_qty"]),
         ],
         total_columns=[column.label for column in selected_columns if column.quantity],
     )
@@ -889,7 +889,7 @@ def validate_upload():
         return _error("Sales accounts cannot use bulk Sales Orders upload. Use the scoped Add/Edit workflow.", 403)
     # Old browser tabs must reload rather than silently entering an incompatible
     # synchronous validation/commit protocol. No workbook is parsed on this route.
-    return jsonify(ok=False, error="Sales Orders upload now uses request-driven validation. Reopen Upload Excel to select a fresh workbook; Remaining Qty is supported as a historical opening input.",
+    return jsonify(ok=False, error="Sales Orders upload now uses request-driven validation. Reopen Upload Excel to select a fresh workbook; Remaining Quantity is supported as a historical opening input.",
                    redirect=url_for('historical_openings.workspace')), 409
 
 
@@ -1215,7 +1215,7 @@ def booking_draft_allocate(operations_entry_id: int):
     tracking = tracking_quantity_snapshots_by_line_ids([line.id]).get(int(line.id))
     remaining = int(tracking.remaining_qty if tracking is not None else canonical_quantities(line).remaining)
     if qty <= 0 or qty > remaining:
-        return _error("Qty To Book is no longer valid for this Operations line.", 400)
+        return _error("Quantity To Book is no longer valid for this Operations line.", 400)
     return render_template(
         "operations/booking_allocate.html",
         line=booking_line_payload(line),
@@ -1575,7 +1575,7 @@ def _booking_excel_datetime(value):
     """Return an Excel-safe business-time datetime without timezone metadata.
 
     PostgreSQL DateTime(timezone=True) values are timezone-aware. openpyxl rejects
-    timezone-aware datetimes, so Booked Qty export converts them to the configured
+    timezone-aware datetimes, so Booked Quantity export converts them to the configured
     business timezone first and then strips tzinfo while preserving the local clock
     value. The workbook therefore receives a real Excel datetime, not a formatted
     text snapshot.
@@ -1605,8 +1605,8 @@ def export_bookings():
 
     headers = [
         "Booking Ref", "Operations ID", "PO Number", "Line Number", "NUPCO Code", "Item Code", "Product Name",
-        "Area", "Type", "Booked Qty", "Batch", "Delivery Date", "Remarks", "Stock Allocation Status", "Status", "Created Date", "Delivered Date", "Cancelled Date",
-        "Cancellation Reason", "Transfer Out Ref", "Returned Qty", "Return Status", "Return Ref(s)",
+        "Area", "Type", "Booked Quantity", "Batch", "Delivery Date", "Remarks", "Stock Allocation Status", "Status", "Created Date", "Delivered Date", "Cancelled Date",
+        "Cancellation Reason", "Transfer Out Ref", "Returned Quantity", "Return Status", "Return Ref(s)",
     ]
 
     def rows():
@@ -1640,7 +1640,7 @@ def export_bookings():
             "Delivery Date To": state["delivery_to"] or None,
             "No Delivery Date": "Yes" if state["no_delivery_date"] else None,
             "Booking Ref": state["cf_asn_ref"] or None,
-            "Booked Qty": state["cf_booked_qty"] or None,
+            "Booked Quantity": state["cf_booked_qty"] or None,
             "Batch": state["cf_batch"] or None,
             "Remarks": state["cf_remarks"] or None,
             "Created Date": state["cf_created_date"] or None,
@@ -1648,7 +1648,7 @@ def export_bookings():
             "Stock Allocation Status": state["cf_allocation_status"] or None,
             "Transfer Out Ref": state["cf_transfer_ref"] or None,
         },
-        total_columns=["Booked Qty"],
+        total_columns=["Booked Quantity"],
     )
     add_audit_event(
         module="operations",

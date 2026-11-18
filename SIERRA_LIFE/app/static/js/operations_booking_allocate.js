@@ -76,10 +76,10 @@
     allocatedNode.textContent = fmt(allocated);
     remainingNode.textContent = fmt(Math.max(0, remaining));
     counterMessage.textContent = remaining === 0
-      ? 'Exact Booking Qty allocated.'
+      ? 'Exact Booking Quantity allocated.'
       : remaining > 0
         ? `${fmt(remaining)} pcs still required.`
-        : `Allocation exceeds Booking Qty by ${fmt(Math.abs(remaining))} pcs.`;
+        : `Allocation exceeds Booking Quantity by ${fmt(Math.abs(remaining))} pcs.`;
     confirmButton.disabled = allocated !== targetQty || !selectedItem?.item_id ||
       (mode === 'REPLACEMENT' && Number(selectedItem.item_id) === originalItemId);
   };
@@ -139,7 +139,7 @@
       }
       renderSources();
       if ((restoreLines || []).length !== draftSelection.size) {
-        showError('Some previously selected stock is no longer Available. Review and allocate the exact Booking Qty again.');
+        showError('Some previously selected stock is no longer Available. Review and allocate the exact Booking Quantity again.');
       }
     } catch (error) {
       stockStatus.textContent = 'Unable to load stock.';
@@ -283,7 +283,7 @@
   confirmButton.addEventListener('click', async () => {
     const allocated = total();
     if (allocated !== targetQty) {
-      showError(`Allocation total must equal Qty To Book exactly (${fmt(targetQty)}).`);
+      showError(`Allocation total must equal Quantity To Book exactly (${fmt(targetQty)}).`);
       return;
     }
     if (mode === 'REPLACEMENT' && (!selectedItem?.item_id || Number(selectedItem.item_id) === originalItemId)) {
@@ -337,7 +337,7 @@
     const draft = readDraft();
     const state = draft?.rows?.[String(entryId)];
     if (!draft || !state || !state.selected || Number(state.qty) !== targetQty) {
-      showError('Booking draft changed or is unavailable. Return to Book Qty and allocate again.');
+      showError('Booking draft changed or is unavailable. Return to Book Quantity and allocate again.');
       return;
     }
     state.allocation = {

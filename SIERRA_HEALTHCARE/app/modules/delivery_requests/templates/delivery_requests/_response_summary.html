@@ -11,5 +11,5 @@
     <div><dt>Replacement Allowed</dt><dd class="response-accent">{{ delivery_request.replacement_allowed_label }}</dd></div>
   </dl>
 {% endfor %}
-{% if delivery_request.is_celiac %}<p class="response-context-note">{{ '{:,}'.format(delivery_request.number_of_meals or 0) }} meals requested</p>{% endif %}
+{% if delivery_request.is_celiac %}<p class="response-context-note">{{ '{:,}'.format(delivery_request.number_of_meals or 0) }} meals requested · {{ delivery_request.box_size_label }}</p>{% endif %}
 </section>

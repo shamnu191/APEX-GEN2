@@ -176,7 +176,7 @@
         cell(line.available_qty == null ? '—' : displayQty(line.available_qty), 'quantity-cell');
         const quantityCell = document.createElement('td'), quantity = document.createElement('input');
         quantity.type = 'text'; quantity.inputMode = 'numeric'; quantity.pattern = '[0-9]*'; quantity.dataset.celiacQty = '1';
-        quantity.placeholder = 'Qty'; quantity.setAttribute('aria-label', `Qty to Prepare for ${line.item_name}`);
+        quantity.placeholder = 'Quantity'; quantity.setAttribute('aria-label', `Quantity to Prepare for ${line.item_name}`);
         quantity.value = selected.get(id) || ''; quantity.disabled = !check.checked;
         function validateQuantity() {
           quantity.setCustomValidity('');

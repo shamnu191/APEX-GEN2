@@ -11,45 +11,45 @@ class Metric:
     key: str
     label: str
     color: str
-    unit: str = "Qty"
+    unit: str = "Quantity"
     family: str = "current"
     time_series: bool = False
     financial: bool = False
 
 
 METRICS = {m.key: m for m in (
-    Metric("on_hand", "On Hand Qty", "#64748b"),
-    Metric("available", "Available Qty", "#0d9488"),
-    Metric("booked", "Booked Qty", "#3b82f6"),
-    Metric("on_hold", "On Hold Qty", "#d99a13"),
-    Metric("warehouse_held", "Holded by Warehouse Qty", "#8b5cf6"),
-    Metric("near_expiry", "Near Expiry Qty", "#e5ad21"),
-    Metric("expired", "Expired Qty", "#e05261"),
-    Metric("sfda_pending", "SFDA Pending Qty", "#e87924"),
-    Metric("sfda_cleared", "SFDA Cleared Qty", "#22a06b"),
-    Metric("flagged", "Flagged Qty", "#c75183"),
-    Metric("effective_ordered", "Effective Ordered Qty", "#64748b"),
-    Metric("supplier_confirmed", "Supplier Confirmed Qty", "#22a06b"),
-    Metric("supplier_shortfall", "Supplier Shortfall Qty", "#e05261"),
-    Metric("ordered_not_dispatched", "Ordered Not Dispatched Qty", "#8b5cf6"),
-    Metric("dispatched_total", "Dispatched Qty", "#06a6c8"),
-    Metric("remaining_po", "Remaining PO Qty", "#d99a13"),
-    Metric("dispatched", "Dispatched Qty", "#06a6c8"),
-    Metric("in_transit", "In Transit Qty", "#3b82f6"),
-    Metric("in_port", "Arrived at Port Qty", "#e87924"),
-    Metric("cleared", "Cleared / Ready for Receiving Qty", "#22a06b"),
-    Metric("received_good_current", "Received Good Qty", "#0d9488"),
-    Metric("unallocated", "Unallocated Qty", "#e87924"),
-    Metric("physically_placed", "Physically Placed Qty", "#3b82f6"),
-    Metric("pending_allocation", "Pending Physical Allocation Qty", "#d99a13"),
-    Metric("received_good", "Received Good Qty", "#0d9488", family="movement", time_series=True),
-    Metric("damaged", "Damaged Qty", "#e05261", family="movement", time_series=True),
-    Metric("transfer_out", "Transfer Out Qty", "#06a6c8", family="movement", time_series=True),
-    Metric("transfer_return", "Transfer Return Qty", "#8b5cf6", family="movement", time_series=True),
-    Metric("operations_qty", "Operations Order Qty", "#64748b", time_series=True),
-    Metric("effective_invoiced", "Effective Invoiced Qty", "#06a6c8", time_series=True),
-    Metric("remaining_requirement", "Remaining Requirement Qty", "#e05261"),
-    Metric("fulfilled", "Fulfilled Qty", "#22a06b", family="movement", time_series=True),
+    Metric("on_hand", "On Hand Quantity", "#64748b"),
+    Metric("available", "Available Quantity", "#0d9488"),
+    Metric("booked", "Booked Quantity", "#3b82f6"),
+    Metric("on_hold", "On Hold Quantity", "#d99a13"),
+    Metric("warehouse_held", "Holded by Warehouse Quantity", "#8b5cf6"),
+    Metric("near_expiry", "Near Expiry Quantity", "#e5ad21"),
+    Metric("expired", "Expired Quantity", "#e05261"),
+    Metric("sfda_pending", "SFDA Pending Quantity", "#e87924"),
+    Metric("sfda_cleared", "SFDA Cleared Quantity", "#22a06b"),
+    Metric("flagged", "Flagged Quantity", "#c75183"),
+    Metric("effective_ordered", "Effective Ordered Quantity", "#64748b"),
+    Metric("supplier_confirmed", "Supplier Confirmed Quantity", "#22a06b"),
+    Metric("supplier_shortfall", "Supplier Shortfall Quantity", "#e05261"),
+    Metric("ordered_not_dispatched", "Ordered Not Dispatched Quantity", "#8b5cf6"),
+    Metric("dispatched_total", "Dispatched Quantity", "#06a6c8"),
+    Metric("remaining_po", "Remaining PO Quantity", "#d99a13"),
+    Metric("dispatched", "Dispatched Quantity", "#06a6c8"),
+    Metric("in_transit", "In Transit Quantity", "#3b82f6"),
+    Metric("in_port", "Arrived at Port Quantity", "#e87924"),
+    Metric("cleared", "Cleared / Ready for Receiving Quantity", "#22a06b"),
+    Metric("received_good_current", "Received Good Quantity", "#0d9488"),
+    Metric("unallocated", "Unallocated Quantity", "#e87924"),
+    Metric("physically_placed", "Physically Placed Quantity", "#3b82f6"),
+    Metric("pending_allocation", "Pending Physical Allocation Quantity", "#d99a13"),
+    Metric("received_good", "Received Good Quantity", "#0d9488", family="movement", time_series=True),
+    Metric("damaged", "Damaged Quantity", "#e05261", family="movement", time_series=True),
+    Metric("transfer_out", "Transfer Out Quantity", "#06a6c8", family="movement", time_series=True),
+    Metric("transfer_return", "Transfer Return Quantity", "#8b5cf6", family="movement", time_series=True),
+    Metric("operations_qty", "Operations Order Quantity", "#64748b", time_series=True),
+    Metric("effective_invoiced", "Effective Invoiced Quantity", "#06a6c8", time_series=True),
+    Metric("remaining_requirement", "Remaining Requirement Quantity", "#e05261"),
+    Metric("fulfilled", "Fulfilled Quantity", "#22a06b", family="movement", time_series=True),
     Metric("issued_count", "Issued Invoice Count (active)", "#3b82f6", unit="Invoices", time_series=True),
     Metric("cancelled_count", "Cancelled Invoice Count", "#b66b78", unit="Invoices", time_series=True),
     Metric("paid_count", "Paid Invoice Count", "#0d9488", unit="Invoices", time_series=True),
@@ -113,7 +113,7 @@ def validate_selection(user, key, raw, chart, perms=None):
         raise ValueError("Selected analytics parameters are invalid or outside your current permissions.")
     selected = [k for k in DOMAINS[key] if k in selected]
     if len({METRICS[k].unit for k in selected}) > 1:
-        raise ValueError("Invoice counts, physical Qty and SAR values use different units. Select one unit per chart.")
+        raise ValueError("Invoice counts, physical Quantity and SAR values use different units. Select one unit per chart.")
     if len({METRICS[k].family for k in selected}) > 1 and key == "warehouse_analytics":
         raise ValueError("Current physical balances and historical movement volumes are different measures. Select one group per chart.")
     if chart in {"DONUT", "PIE", "STACKED_BAR", "PERCENT_STACKED_BAR"} and len(selected) > 1:

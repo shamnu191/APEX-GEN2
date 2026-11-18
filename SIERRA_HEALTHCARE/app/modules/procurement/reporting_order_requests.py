@@ -70,7 +70,7 @@ def order_request_workbook(actor, search='', *, status='', cancellation=''):
     # There is no separate pre-PO request table to match by number or product.
     return supplement.xlsx([
         'Order Request Number', 'Request Date/Time', 'Requester', 'Supplier',
-        'Item Code', 'NUPCO Code', 'Item Name', 'Requested Qty', 'Confirmed/Approved Qty',
+        'Item Code', 'NUPCO Code', 'Item Name', 'Requested Quantity', 'Confirmed/Approved Quantity',
         'Request Status', 'Related PO Number', 'Related PO Line', 'Planned ETD', 'Supplier ETA',
         'Request Remarks', 'Supplier Remarks', 'General PO Comments', 'PO Line Comments', *SUMMARY_HEADERS,
     ], rows(), report_name='Procurement Order Request', sheet_name='Order Requests',

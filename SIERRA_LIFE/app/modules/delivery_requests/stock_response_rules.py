@@ -1,7 +1,7 @@
 """Compile the Warehouse stock-response editor into existing canonical records.
 
 No database/stock mutation occurs here. Exact original-stock coverage is derived
-from batch quantities, never trusted from a browser Qty-to-Satisfy input. A
+from batch quantities, never trusted from a browser Quantity-to-Satisfy input. A
 collective basket retains one physical owner. Existing relational group mappings
 record its exact-original contributions; the remaining coverage is explicitly a
 substitution proposal, not a conversion ratio. No additional schema is needed.
@@ -143,22 +143,22 @@ def validate_preparation(payload, request_lines, decisions, suggestions):
     planned = {}
     for row in _rows(payload["preparation"], "Requested-item preparation"):
         rid = positive_int64(row.get("request_line_id"), "Preparation original line")
-        amount = positive_int64(row.get("quantity"), "Qty to Prepare")
+        amount = positive_int64(row.get("quantity"), "Quantity to Prepare")
         if rid not in by_id or rid in planned:
             raise ValueError("Each preparation row must reference a unique original in this request.")
         if amount > int(by_id[rid].requested_qty):
-            raise ValueError("Qty to Prepare exceeds the requested quantity.")
+            raise ValueError("Quantity to Prepare exceeds the requested quantity.")
         planned[rid] = amount
     if not planned:
         if not suggestions and all(row.get("disposition") == "UNABLE_TO_SUPPLY" for row in decisions):
             return
-        raise ValueError("Select at least one requested item and Qty to Prepare.")
+        raise ValueError("Select at least one requested item and Quantity to Prepare.")
     for row in decisions:
         amount = int(row.get("original_qty_consumed", 0))
         if amount > planned.get(int(row["request_line_id"]), 0):
-            raise ValueError("Selected original/replacement coverage exceeds Qty to Prepare.")
+            raise ValueError("Selected original/replacement coverage exceeds Quantity to Prepare.")
     if any(int(row["request_line_id"]) not in planned for row in suggestions):
-        raise ValueError("Select the suggested original item and Qty to Prepare first.")
+        raise ValueError("Select the suggested original item and Quantity to Prepare first.")
 
 
 def compile_stock_response(payload, request_lines):
@@ -193,10 +193,10 @@ def compile_stock_response(payload, request_lines):
             rid = positive_int64(original.get("request_line_id"), "Original request line")
             if rid not in by_id:
                 raise ValueError("Replacement original does not belong to this Delivery Request.")
-            substitute = positive_int64(original.get("qty_to_satisfy"), "Qty to Satisfy")
+            substitute = positive_int64(original.get("qty_to_satisfy"), "Quantity to Satisfy")
             covered = direct.get(rid, {}).get("quantity", 0)
             if covered + substitute > int(by_id[rid].requested_qty):
-                raise ValueError("Replacement Qty to Satisfy exceeds the uncovered requirement after selected original stock.")
+                raise ValueError("Replacement Quantity to Satisfy exceeds the uncovered requirement after selected original stock.")
         if len(group.get("originals", [])) == 1:
             rid = int(group["originals"][0]["request_line_id"])
             if any(item["item_id"] == int(by_id[rid].item_id) for item in group["items"]):

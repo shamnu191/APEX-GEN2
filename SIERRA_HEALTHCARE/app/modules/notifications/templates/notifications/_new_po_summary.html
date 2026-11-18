@@ -11,7 +11,7 @@
   </dl>
   <div class="new-po-items-heading"><h4>Ordered Items</h4><span>{{ line_page.total }} authorized lines</span></div>
   <div class="table-wrap new-po-summary-table-wrap"><table class="erp-table new-po-summary-table">
-    <thead><tr><th>PO Line</th><th>NUPCO Code</th><th>Item Name</th><th class="quantity-head">Ordered Qty</th><th>Schedule Date</th></tr></thead>
+    <thead><tr><th>PO Line</th><th>NUPCO Code</th><th>Item Name</th><th class="quantity-head">Ordered Quantity</th><th>Schedule Date</th></tr></thead>
     <tbody>{% for line in line_page.items %}<tr><td class="new-po-line-number">{{ line.line_number }}</td><td class="new-po-nupco">{{ line.nupco_code or '—' }}</td><td class="new-po-item-name">{{ line.item_name or '—' }}</td><td class="quantity-cell"><strong>{{ '{:,}'.format(line.quantity) if line.quantity is not none else '—' }}</strong></td><td>{{ line.schedule_date|business_date if line.schedule_date else '—' }}</td></tr>{% endfor %}</tbody>
   </table></div>
   <div data-new-po-lines-pagination>{{ render_pagination(line_page,'PO lines','notifications.new_purchase_order_summary','line_page',query_args={'notification_id':notification_id}) }}</div>

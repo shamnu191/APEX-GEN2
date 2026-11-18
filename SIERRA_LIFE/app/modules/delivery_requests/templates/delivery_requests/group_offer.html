@@ -20,7 +20,7 @@
  <div class="modal-error" id="groupError" role="alert" hidden></div>
  <section id="originalStep">
   <div class="controlled-actions"><h3>Review Requested Items</h3><div class="controlled-inline"><button type="button" class="btn btn-ghost btn-small" id="selectOriginals">Select All Eligible</button><button type="button" class="btn btn-ghost btn-small" id="clearOriginals">Clear Selection</button></div></div>
-  <div class="table-wrap"><table class="erp-table compact-table group-original-table"><thead><tr><th>Select</th><th>PO / Line</th><th>Item Code</th><th>NUPCO</th><th>Item Name</th><th class="quantity-head">Requested Qty</th><th class="quantity-head">Remaining Eligible Request Qty</th><th>Stock Response</th></tr></thead><tbody>
+  <div class="table-wrap"><table class="erp-table compact-table group-original-table"><thead><tr><th>Select</th><th>PO / Line</th><th>Item Code</th><th>NUPCO</th><th>Item Name</th><th class="quantity-head">Requested Quantity</th><th class="quantity-head">Remaining Eligible Request Quantity</th><th>Stock Response</th></tr></thead><tbody>
   {% for line in delivery_request.lines %}{% set eligible=[line.requested_qty,remaining_by_line.get(line.id,0)]|min %}
    <tr data-original="{{ line.id }}" data-item-id="{{ line.item_id }}" data-code="{{ line.item.item_code }}" data-name="{{ line.item.item_name }}" data-nupco="{{ line.item.nupco_code or '' }}" data-eligible="{{ [eligible,0]|max }}" data-requested="{{ line.requested_qty }}" data-po="{{ po_number(line) }}" data-line="{{ line.operations_entry.line_number if line.operations_entry else loop.index }}">
     <td><input type="checkbox" data-original-check aria-label="Select {{ line.item.item_name }}"></td>

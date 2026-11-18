@@ -23,7 +23,7 @@ from .services import opening_states, correct_opening, require_reason
 def apply_manual_opening(line, payload, *, actor_id, reason=None):
     if 'imported_remaining_qty' not in payload:
         return None
-    remaining = quantity(payload.get('imported_remaining_qty'), 'Historical opening Remaining Qty', optional=True, signed=True)
+    remaining = quantity(payload.get('imported_remaining_qty'), 'Historical opening Remaining Quantity', optional=True, signed=True)
     if remaining is None:
         return None  # blank is not zero and never deletes an existing opening
     reason = require_reason(payload.get('opening_reason') or reason)

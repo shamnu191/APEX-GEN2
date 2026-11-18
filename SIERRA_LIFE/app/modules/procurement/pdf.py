@@ -304,8 +304,8 @@ def _party_cards(po: PurchaseOrder, styles, *, factory_document=False):
 
 
 def _items_table(po: PurchaseOrder, styles, supplier_order: SupplierOrderSnapshot | None = None, *, factory_document=False):
-    headers = (["PO LINE", "ITEM CODE", "NUPCO", "ITEM NAME", "UOM", "ORDERED QTY"] if factory_document
-               else ["PO LINE", "ITEM CODE", "DESCRIPTION", "UOM", "ORDER QTY"])
+    headers = (["PO LINE", "ITEM CODE", "NUPCO", "ITEM NAME", "UOM", "ORDERED QUANTITY"] if factory_document
+               else ["PO LINE", "ITEM CODE", "DESCRIPTION", "UOM", "ORDER QUANTITY"])
     data = [[Paragraph(label, styles["table_head"]) for label in headers]]
     active_map = {}
     if factory_document:

@@ -236,7 +236,7 @@ def _parse_replacement_original_inputs(lines: Iterable[dict] | None) -> list[tup
         if item_id <= 0 or item_id in seen:
             raise TransferOutValidationError("The same Original Item cannot be selected twice.")
         seen.add(item_id)
-        qty = _parse_positive_integer(row.get("reference_qty"), f"Original Item {index} Reference Qty")
+        qty = _parse_positive_integer(row.get("reference_qty"), f"Original Item {index} Reference Quantity")
         parsed.append((item_id, qty))
     return parsed
 
@@ -296,14 +296,14 @@ def _parse_replacement_pair_inputs(pairs: Iterable[dict] | None) -> list[dict]:
         if pair_key in seen_pairs:
             raise TransferOutValidationError("The same Replacement Item cannot be added twice under one Original Item.")
         seen_pairs.add(pair_key)
-        original_qty = _parse_positive_integer(row.get("original_business_qty"), f"Replacement Pair {index} Original Qty")
+        original_qty = _parse_positive_integer(row.get("original_business_qty"), f"Replacement Pair {index} Original Quantity")
         previous_original_qty = original_qty_by_item.get(original_item_id)
         if previous_original_qty is not None and previous_original_qty != original_qty:
             raise TransferOutValidationError(
-                f"Replacement Pair {index}: all Replacement Items under the same Original Item must use the same Original Business Qty."
+                f"Replacement Pair {index}: all Replacement Items under the same Original Item must use the same Original Business Quantity."
             )
         original_qty_by_item[original_item_id] = original_qty
-        replacement_qty = _parse_positive_integer(row.get("replacement_physical_qty"), f"Replacement Pair {index} Replacement Qty")
+        replacement_qty = _parse_positive_integer(row.get("replacement_physical_qty"), f"Replacement Pair {index} Replacement Quantity")
         raw_allocations = list(row.get("allocations") or [])
         if not raw_allocations:
             raise TransferOutValidationError(f"Replacement Pair {index}: select replacement Batch / Location stock.")
@@ -317,7 +317,7 @@ def _parse_replacement_pair_inputs(pairs: Iterable[dict] | None) -> list[dict]:
             if source_id <= 0 or source_id in seen_sources:
                 raise TransferOutValidationError("The same Inventory stock source cannot be used twice in one Transfer Out.")
             seen_sources.add(source_id)
-            qty = _parse_positive_integer(alloc.get("quantity"), f"Replacement Pair {index} Stock {alloc_index} Qty")
+            qty = _parse_positive_integer(alloc.get("quantity"), f"Replacement Pair {index} Stock {alloc_index} Quantity")
             allocations.append((source_id, qty))
             allocation_total += qty
         if allocation_total != replacement_qty:

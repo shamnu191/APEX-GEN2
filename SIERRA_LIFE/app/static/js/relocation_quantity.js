@@ -17,10 +17,10 @@
     let maximum = 0n, signature = null, token = null;
     const value = () => {
       const raw = String(input.value || '').trim();
-      if (!/^[0-9]{1,19}$/.test(raw)) throw new Error('Enter a positive whole Relocation Qty.');
+      if (!/^[0-9]{1,19}$/.test(raw)) throw new Error('Enter a positive whole Relocation Quantity.');
       const result = BigInt(raw);
-      if (result <= 0n || result > maxBigInt) throw new Error('Enter a positive whole Relocation Qty.');
-      if (result > maximum) throw new Error(`Relocation Qty cannot exceed the current physical source quantity (${maximum.toLocaleString()}).`);
+      if (result <= 0n || result > maxBigInt) throw new Error('Enter a positive whole Relocation Quantity.');
+      if (result > maximum) throw new Error(`Relocation Quantity cannot exceed the current physical source quantity (${maximum.toLocaleString()}).`);
       return result.toString();
     };
     const paint = () => {

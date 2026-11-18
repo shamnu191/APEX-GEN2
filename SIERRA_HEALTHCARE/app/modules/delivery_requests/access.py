@@ -113,6 +113,14 @@ class OperationsDeliveryRequestView:
         return self.request.number_of_meals
 
     @property
+    def box_size(self):
+        return self.request.box_size
+
+    @property
+    def box_size_label(self):
+        return self.request.box_size_label
+
+    @property
     def request_mode(self) -> str:
         return str(self.request.request_mode or "")
 
@@ -143,6 +151,18 @@ class OperationsDeliveryRequestView:
     @property
     def cancellation_reason(self) -> str:
         return str(self.request.cancellation_reason or "")
+
+    @property
+    def warehouse_rejection_reason(self) -> str | None:
+        return self.request.warehouse_rejection_reason
+
+    @property
+    def warehouse_rejected_at(self):
+        return self.request.warehouse_rejected_at
+
+    @property
+    def warehouse_rejected_by(self):
+        return self.request.warehouse_rejected_by
 
     @property
     def cancelled_at(self):

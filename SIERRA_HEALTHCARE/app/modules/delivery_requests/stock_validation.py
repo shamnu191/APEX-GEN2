@@ -37,7 +37,7 @@ def require_original_stock(requested_items):
         if required > eligible:
             item = items[item_id]
             failures.append(f"{item.item_code} · {item.item_name} ({', '.join(labels[item_id])}): "
-                            f"Requested Qty {required:,}; Eligible Available Qty {eligible:,}.")
+                            f"Requested Quantity {required:,}; Eligible Available Quantity {eligible:,}.")
     if failures:
         raise DeliveryRequestValidationError(
             "Delivery Request cannot proceed. The requested item is unavailable or insufficient in stock "

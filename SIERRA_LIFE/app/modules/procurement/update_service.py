@@ -63,7 +63,7 @@ def editor_state(po_id, actor_id, *, restore_draft=True):
     result = {'po_id':str(po.id),'po_ref':po.po_ref,'status':po.status_label,
         'supplier':{'id':str(po.supplier_id),'name':po.supplier.name,'email':po.supplier.email},
         'planned_etd':po.planned_etd.isoformat() if po.planned_etd else '', 'remarks':po.remarks or '',
-        'factory_remarks':'Supplier Confirmed Qty and ETA remain owned by Factory / Supplier response.',
+        'factory_remarks':'Supplier Confirmed Quantity and ETA remain owned by Factory / Supplier response.',
         'state_token':signed, 'lines':[]}
     for row in rows:
         if row['active_qty'] <= 0: continue
@@ -104,7 +104,7 @@ def save_update(po_id, actor_id, payload):
     try:
         if not isinstance(payload, dict): raise ValueError('Submit the current PO form.')
         if set(payload) - {'action','lines','planned_etd','remarks','reason','state_token','request_key','confirm_reduction'}:
-            raise ValueError('Only requester-owned Ordered Qty, items, Planned ETD and remarks may be changed.')
+            raise ValueError('Only requester-owned Ordered Quantity, items, Planned ETD and remarks may be changed.')
         action = str(payload.get('action') or '').upper()
         if action not in ('DRAFT','SAVE','CANCEL_ALL','CANCEL_REMAINING'):
             raise ValueError('Choose Save Draft, Save Updates or an explicit cancellation action.')
@@ -139,7 +139,7 @@ def save_update(po_id, actor_id, payload):
             for line_id, row in by_line.items():
                 qty = int(progress[line_id]['cancellable'])
                 if action == 'CANCEL_ALL' and qty < row['active_qty']:
-                    raise ValueError('The entire PO cannot be cancelled because quantities are committed or received. Use Cancel Eligible Remaining Qty.')
+                    raise ValueError('The entire PO cannot be cancelled because quantities are committed or received. Use Cancel Eligible Remaining Quantity.')
                 if qty > 0: reductions.append({'purchase_order_line_id':line_id,'requested_qty':qty,'remarks':reason})
             planned, remarks, submitted = po.planned_etd, po.remarks or '', []
         else:
@@ -162,8 +162,8 @@ def save_update(po_id, actor_id, payload):
                 difference = value['ordered_qty'] - original['active_qty']
                 if difference > 0:
                     if original['protected']:
-                        raise ValueError(f"Line {original['line'].line_number} has a confirmed response or fulfillment history. Use the existing Factory/Supplier correction workflow before increasing it. Confirmed Qty and ETA cannot be edited here.")
-                    exact_qty(original['line'].ordered_qty + difference, 'Ordered Qty', positive=True)
+                        raise ValueError(f"Line {original['line'].line_number} has a confirmed response or fulfillment history. Use the existing Factory/Supplier correction workflow before increasing it. Confirmed Quantity and ETA cannot be edited here.")
+                    exact_qty(original['line'].ordered_qty + difference, 'Ordered Quantity', positive=True)
                     increases.append((original, difference))
                 elif difference < 0:
                     reductions.append({'purchase_order_line_id':original['line'].id,'requested_qty':-difference,'remarks':reason})

@@ -34,6 +34,7 @@ PREFIX_PARENTS = (("procurement_update.", "procurement.my_orders"),
                   ("procurement_amendments.", "procurement.purchase_orders"),
                   ("factory_dispatch.", "factory.confirmed_orders"),
                   ("factory_documents.", "factory.order_requests"),
+                  ("factory_departments.", "factory.order_requests"),
                   ("historical_openings.", "operations.order_tracking"),
                   ("admin_reversals.", "admin.dashboard"))
 

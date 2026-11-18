@@ -222,7 +222,7 @@ def reconcile_fulfilment(identities, dispatch_rows, receipt_rows):
         if not headers:
             result[line_id]['direct_received_qty'] += physical
             if physical:
-                issue(line_id, 'Direct PO receipts are included in Already Received Qty, not deducted from unrelated dispatch transit.')
+                issue(line_id, 'Direct PO receipts are included in Already Received Quantity, not deducted from unrelated dispatch transit.')
             continue
         key = (next(iter(headers)), line_id)
         dispatch = dispatches.get(key)

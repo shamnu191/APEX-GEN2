@@ -24,6 +24,7 @@ from SIERRA_LIFE.app.core.models import User
 from SIERRA_LIFE.app.core.references import next_serial_reference
 from SIERRA_LIFE.app.core.security import module_permissions
 from SIERRA_LIFE.app.extensions import db
+from SIERRA_LIFE.app.modules.factory.references import customer_reference_expression
 from .confirmation_rules import exact_qty, idempotency_key, MAX_BIGINT
 from .local_routing import is_sierra_supplier, sierra_supplier_condition
 from .models import PurchaseOrder, PurchaseOrderLine, PurchaseOrderDispatch, PurchaseOrderDispatchLine
@@ -128,7 +129,7 @@ def _signed_dispatch_batches(intent, amounts):
     from .dispatch_batches import normalize_dispatch_batches
     saved = intent.get('source_batches')
     if not isinstance(saved, list) or len(saved) != len(amounts):
-        raise ReadyConflictError('This Dispatch review predates required batch details. Review again with Batch Number, MFG, EXP and Batch Qty.')
+        raise ReadyConflictError('This Dispatch review predates required batch details. Review again with Batch Number, MFG, EXP and Batch Quantity.')
     batches = {}
     for row in saved:
         if not isinstance(row, dict) or set(row) != {'ready_line_id', 'batches'}:
@@ -277,6 +278,7 @@ def has_stage_eligible_lines(actor, po_id):
 
 
 def staging_payload(actor, po_id, page=1, q=''):
+    from SIERRA_LIFE.app.modules.factory.references import factory_order_references
     try: identifier = exact_qty(po_id, 'PO', positive=True)
     except ValueError as exc: raise ReadyValidationError(str(exc)) from exc
     stmt = _stage_values(actor, identifier)
@@ -289,7 +291,8 @@ def staging_payload(actor, po_id, page=1, q=''):
     po = _po_scope(actor, (identifier,))[0]
     supplier = db.session.get(Supplier, po.supplier_id)
     result.update(po_id=str(po.id), po_ref=po.po_ref, po={'id': str(po.id), 'po_ref': po.po_ref,
-        'supplier_name': supplier.name, 'workflow': 'LOCAL' if is_sierra_supplier(supplier) else 'INTERNATIONAL'})
+        'supplier_name': supplier.name, 'workflow': 'LOCAL' if is_sierra_supplier(supplier) else 'INTERNATIONAL',
+        **factory_order_references(po)})
     result['lines'] = result['rows']
     return result
 
@@ -373,7 +376,7 @@ def _header_summary(row):
     dispatched = int(row.get('dispatched_qty', 0))
     status = ('REVIEW_REQUIRED' if raw > active else 'READY' if active > 0 and dispatched == 0
         else 'PARTIALLY_DISPATCHED' if active > 0 else 'DISPATCHED' if dispatched > 0 else 'RELEASED')
-    return {'id': str(row['id']), 'ready_ref': row['ready_ref'], 'po_id': str(row['po_id']), 'po_ref': row['po_ref'],
+    return {'id': str(row['id']), 'ready_ref': row['ready_ref'], 'po_id': str(row['po_id']), 'po_ref': row['po_ref'], 'customer_po_reference': row.get('customer_po_reference'),
         'supplier_id': str(row['supplier_id']), 'supplier_name': row['supplier_name'],
         'item_count': int(row['item_count']), 'status': status, 'status_label': status.replace('_', ' ').title(),
         'workflow': row['workflow'], 'created_at': row['created_at'].isoformat(),
@@ -388,7 +391,7 @@ def _header_list_statement(actor, q='', status='ACTIVE', supplier_id=None):
         func.sum(details.c.raw_ready_qty).label('raw_ready_qty'), func.sum(details.c.active_ready_qty).label('active_ready_qty'),
         func.sum(details.c.dispatched_qty).label('dispatched_qty')).group_by(details.c.ready_id).subquery('rts_list_totals'))
     stmt = (select(ReadyToShip.id, ReadyToShip.ready_ref, ReadyToShip.created_at, ReadyToShip.remarks,
-        PurchaseOrder.id.label('po_id'), PurchaseOrder.po_ref, PurchaseOrder.supplier_id, Supplier.name.label('supplier_name'),
+        PurchaseOrder.id.label('po_id'), PurchaseOrder.po_ref, customer_reference_expression(PurchaseOrder.id).label('customer_po_reference'), PurchaseOrder.supplier_id, Supplier.name.label('supplier_name'),
         case((Supplier.name.ilike('%sierra%'), 'LOCAL'), else_='INTERNATIONAL').label('workflow'), totals)
         .join(PurchaseOrder, PurchaseOrder.id == ReadyToShip.purchase_order_id).join(Supplier, Supplier.id == PurchaseOrder.supplier_id)
         .join(totals, totals.c.ready_id == ReadyToShip.id).where(ready_record_scope(actor)))
@@ -400,7 +403,7 @@ def _header_list_statement(actor, q='', status='ACTIVE', supplier_id=None):
     elif code != 'ALL': raise ReadyValidationError('Choose a valid Ready status.')
     if q:
         pattern = '%' + str(q).strip()[:160] + '%'
-        stmt = stmt.where(or_(ReadyToShip.ready_ref.ilike(pattern), PurchaseOrder.po_ref.ilike(pattern), Supplier.name.ilike(pattern)))
+        stmt = stmt.where(or_(ReadyToShip.ready_ref.ilike(pattern), PurchaseOrder.po_ref.ilike(pattern), customer_reference_expression(PurchaseOrder.id).ilike(pattern), Supplier.name.ilike(pattern)))
     if supplier_id:
         try: supplier = exact_qty(supplier_id, 'Supplier', positive=True)
         except ValueError as exc: raise ReadyValidationError(str(exc)) from exc
@@ -422,7 +425,7 @@ def _dispatch_scope(actor):
 def _item_group_statement(actor, po_line_ids=None):
     require_actor(actor)
     source = ready_details_statement(po_line_ids=po_line_ids).subquery('rts_item_sources')
-    identities = ('line_id', 'po_id', 'po_ref', 'line_number', 'item_code', 'item_name',
+    identities = ('line_id', 'po_id', 'po_ref', 'customer_po_reference', 'line_number', 'item_code', 'item_name',
         'nupco_code', 'supplier_id', 'supplier_name', 'workflow', 'confirmed_qty', 'accepted_confirmed_qty')
     group = (select(*(source.c[key] for key in identities),
         func.min(source.c.ready_id).label('ready_id'), func.min(source.c.ready_line_id).label('first_source_id'),
@@ -456,7 +459,7 @@ def _group_list_statement(actor, q='', status='ACTIVE', supplier_id=None, *, po_
         # Search source references too, including later staging for this group.
         source_match = select(ReadyToShipLine.purchase_order_line_id).join(ReadyToShip,
             ReadyToShip.id == ReadyToShipLine.ready_id).where(ReadyToShip.ready_ref.ilike(pattern))
-        stmt = stmt.where(or_(source.c.ready_ref.ilike(pattern), source.c.po_ref.ilike(pattern),
+        stmt = stmt.where(or_(source.c.ready_ref.ilike(pattern), source.c.po_ref.ilike(pattern), source.c.customer_po_reference.ilike(pattern),
             source.c.supplier_name.ilike(pattern), source.c.item_code.ilike(pattern), source.c.item_name.ilike(pattern),
             source.c.nupco_code.ilike(pattern), source.c.line_number.ilike(pattern), source.c.line_id.in_(source_match)))
     if supplier_id is not None:
@@ -495,7 +498,7 @@ def list_statement(actor, q='', status='ACTIVE', supplier_id=None, *, po_line_id
     if q:
         pattern = '%' + str(q).strip()[:160] + '%'
         stmt = stmt.where(or_(*(source.c[key].ilike(pattern) for key in
-            ('ready_ref', 'po_ref', 'supplier_name', 'item_code', 'item_name', 'nupco_code', 'line_number'))))
+            ('ready_ref', 'po_ref', 'customer_po_reference', 'supplier_name', 'item_code', 'item_name', 'nupco_code', 'line_number'))))
     if supplier_id is not None:
         try: supplier = exact_qty(supplier_id, 'Supplier', positive=True)
         except ValueError as exc: raise ReadyValidationError(str(exc)) from exc
@@ -553,7 +556,7 @@ def export_detail_rows(actor, q='', supplier_id=None, *, status='ACTIVE'):
     statement = list_statement(actor, q=q, status=status, supplier_id=supplier_id)
     for row in db.session.execute(statement.execution_options(yield_per=500)).mappings():
         value = _item_summary(row)
-        yield [str(row[key] or '') for key in ('ready_ref','po_ref','line_number','supplier_name','item_code','nupco_code','item_name')] + [
+        yield [str(row[key] or '') for key in ('ready_ref','po_ref','customer_po_reference','line_number','supplier_name','item_code','nupco_code','item_name')] + [
             int(row['staged_qty']), int(row['active_ready_qty']), row['ready_date'],
             int(row['dispatched_qty']), int(row['raw_ready_qty']), value['status']]
 
@@ -713,7 +716,7 @@ def dispatch_payload(actor, ready_ids, page=1, q=''):
     stmt = ready_details_statement(ready_ids=ids)
     if q:
         values = stmt.subquery('rts_dispatch_search'); pattern = '%' + str(q).strip()[:160] + '%'
-        stmt = select(values).where(or_(values.c.po_ref.ilike(pattern), values.c.item_code.ilike(pattern), values.c.item_name.ilike(pattern), values.c.line_number.ilike(pattern), values.c.nupco_code.ilike(pattern)))
+        stmt = select(values).where(or_(values.c.po_ref.ilike(pattern), values.c.customer_po_reference.ilike(pattern), values.c.item_code.ilike(pattern), values.c.item_name.ilike(pattern), values.c.line_number.ilike(pattern), values.c.nupco_code.ilike(pattern)))
     result = _page(stmt.order_by('po_id', 'line_id', 'ready_line_id'), page)
     result['rows'] = [_serial_line(row) for row in result['rows']]; result['lines'] = result['rows']
     result.update(workflow=workflow, supplier_id=str(supplier.id), supplier_name=supplier.name,
@@ -754,7 +757,7 @@ def _validate_entry_deletion(values, amounts):
         raise ReadyValidationError('Delete one Ready entry at a time from its View page.')
     row = values[0]
     if int(row['dispatched_qty']) > 0:
-        raise ReadyValidationError('This entry has already been dispatched. Use the authorized Release Remaining Qty action for its undispatched balance.')
+        raise ReadyValidationError('This entry has already been dispatched. Use the authorized Release Remaining Quantity action for its undispatched balance.')
     if amounts[int(row['ready_line_id'])] != int(row['raw_ready_qty']):
         raise ReadyValidationError('Delete Ready Item must void the full current undispatched entry. Review its current balance again.')
 

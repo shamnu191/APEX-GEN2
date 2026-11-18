@@ -127,7 +127,7 @@
       const label = document.createElement('label');
       label.className = 'mpd-order-option';
       const checked = selectedPoIds.has(Number(po.po_id));
-      label.innerHTML = `<input type="checkbox" ${checked?'checked':''}><span class="mpd-order-check">✓</span><span class="mpd-order-copy"><strong class="mono">${escapeHtml(po.po_ref)}</strong><small>${fmt(po.eligible_line_count)} dispatchable Product line${Number(po.eligible_line_count)===1?'':'s'}</small></span><span class="mpd-order-remaining"><small>Remaining Qty</small><strong>${fmt(po.remaining_qty)}</strong></span>`;
+      label.innerHTML = `<input type="checkbox" ${checked?'checked':''}><span class="mpd-order-check">✓</span><span class="mpd-order-copy"><strong class="mono">${escapeHtml(po.po_ref)}</strong><small>${fmt(po.eligible_line_count)} dispatchable Product line${Number(po.eligible_line_count)===1?'':'s'}</small></span><span class="mpd-order-remaining"><small>Remaining Quantity</small><strong>${fmt(po.remaining_qty)}</strong></span>`;
       label.querySelector('input').addEventListener('change', e => {
         const id = Number(po.po_id);
         if (e.target.checked) selectedPoIds.add(id); else selectedPoIds.delete(id);
@@ -203,9 +203,9 @@
     const lines = selectedLines();
     if (!lines.length) throw new Error('Enter a Dispatch Now quantity for at least one Product.');
     for (const line of lines) {
-      if (!Number.isInteger(Number(line.qty)) || Number(line.qty) <= 0) throw new Error('Dispatch Qty must be a whole number greater than zero.');
+      if (!Number.isInteger(Number(line.qty)) || Number(line.qty) <= 0) throw new Error('Dispatch Quantity must be a whole number greater than zero.');
       if (Number(line.qty) > Number(line.remaining_dispatch)) throw new Error(`${line.po_ref} / ${line.item_name} exceeds Remaining to Dispatch by ${fmt(Number(line.qty)-Number(line.remaining_dispatch))}.`);
-      if ((line.batches||[]).length) { const total=(line.batches||[]).reduce((sum,b)=>sum+Number(b.qty||0),0); if(total!==Number(line.qty)) throw new Error(`${line.po_ref} / ${line.item_name} Batch total ${fmt(total)} must match Dispatch Qty ${fmt(line.qty)}.`); }
+      if ((line.batches||[]).length) { const total=(line.batches||[]).reduce((sum,b)=>sum+Number(b.qty||0),0); if(total!==Number(line.qty)) throw new Error(`${line.po_ref} / ${line.item_name} Batch total ${fmt(total)} must match Dispatch Quantity ${fmt(line.qty)}.`); }
     }
     return lines;
   }

@@ -59,7 +59,7 @@ def accepted_confirmed_summary_statement(po_ids=None):
     """Actual accepted supplier answers; an unanswered PO is NULL, not zero.
 
     Factory proposals are stored separately until requester approval applies
-    them to these canonical response rows. No Ordered-Qty cap is applied to the
+    them to these canonical response rows. No Ordered-Quantity cap is applied to the
     displayed response, and this read never changes dispatch authority.
     """
     rows = confirmation_lines_statement(po_ids).subquery('accepted_confirmed_answers')

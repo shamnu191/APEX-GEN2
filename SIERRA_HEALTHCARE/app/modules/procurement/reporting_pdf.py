@@ -24,7 +24,7 @@ def _qty(value):
 
 def _table(headers, rows, widths, body):
     head = ParagraphStyle('Report detail header', parent=body, textColor=colors.white, fontName='Helvetica-Bold')
-    numeric = {i for i,h in enumerate(headers) if 'Qty' in h or h in ('Dispatched','Ready to Dispatch')}
+    numeric = {i for i,h in enumerate(headers) if 'Quantity' in h or h in ('Dispatched','Ready to Dispatch')}
     head_right = ParagraphStyle('Report numeric header',parent=head,alignment=2)
     body_right = ParagraphStyle('Report numeric detail',parent=body,alignment=2)
     data = [[Paragraph(_text(v), head_right if i in numeric else head) for i,v in enumerate(headers)]]
@@ -64,7 +64,7 @@ def procurement_report_flowables(po_id, lines, *, width=168*mm):
         rows.append([str(line.line_number or ''), line.item.item_name,
             _qty(value.get('ordered_qty')), _qty(value.get('already_received_qty')),
             _qty(value.get('remaining_po_qty'))])
-    flow.append(_table(['PO Line', 'Item', 'Ordered Qty', 'Already Received Qty', 'Remaining PO Qty'],
+    flow.append(_table(['PO Line', 'Item', 'Ordered Quantity', 'Already Received Quantity', 'Remaining PO Quantity'],
         rows, [width*f for f in (.1,.4,.15,.18,.17)], body))
     flow.append(Spacer(1, 3*mm))
     rows = []
@@ -74,8 +74,8 @@ def procurement_report_flowables(po_id, lines, *, width=168*mm):
         rows.append([str(line.line_number or ''), ready.get('status', 'Not Ready'),
             _qty(ready.get('total_ready_qty', 0)), _qty(ready.get('ready_to_dispatch_qty', 0)),
             _qty(value.get('dispatched_qty')), _qty(value.get('in_transit_qty'))])
-    flow.append(_table(['PO Line', 'Ready Status', 'Total Ready Qty', 'Ready to Dispatch Qty',
-        'Dispatched Qty', 'In Transit Qty'], rows, [width*f for f in (.1,.2,.17,.19,.17,.17)], body))
+    flow.append(_table(['PO Line', 'Ready Status', 'Total Ready Quantity', 'Ready to Dispatch Quantity',
+        'Dispatched Quantity', 'In Transit Quantity'], rows, [width*f for f in (.1,.2,.17,.19,.17,.17)], body))
     for line in lines:
         note = fulfilment.get(int(line.id), {}).get('reconciliation_notes', '')
         if note:
@@ -90,7 +90,7 @@ def procurement_report_flowables(po_id, lines, *, width=168*mm):
         flow.append(Paragraph('Ready to Ship Details — Line '+_text(line.line_number)+' · '+_text(line.item.item_name), heading))
         rows = [[r['ready_ref'], r['ready_date'].strftime('%d %b %Y') if r['ready_date'] else '—',
             _qty(r['ready_qty']), _qty(r['effective_dispatched_qty']), _qty(r['ready_to_dispatch_qty']), r['ready_status']] for r in entries]
-        flow.append(_table(['Ready Ref','Ready Date','Ready Qty','Dispatched','Ready to Dispatch','Status'],
+        flow.append(_table(['Ready Ref','Ready Date','Ready Quantity','Dispatched','Ready to Dispatch','Status'],
             rows, [width*f for f in (.22,.15,.13,.14,.17,.19)], body))
         value = summaries[int(line.id)]
         flow.append(Paragraph('Valid total ready: '+_qty(value['total_ready_qty'])+' · Linked dispatched: '+_qty(value['dispatched_qty'])+

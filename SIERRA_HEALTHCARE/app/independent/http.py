@@ -30,7 +30,7 @@ def healthcare_life_redirect():
     endpoint=request.endpoint or ''
     move=(request.environ.get('apex.life_mount') or request.args.get('workspace')=='life'
         or endpoint.startswith(('factory.','factory_dispatch.'))
-        or endpoint in {'factory_documents.current_document','factory_documents.document_history'})
+        or endpoint in {'factory_documents.current_document','factory_documents.document_history','factory_documents.factory_reference_document'})
     if not move:return
     from SIERRA_HEALTHCARE.app.core.workspaces import workspace_entitled
     if not workspace_entitled(current_user,'life'):abort(403)

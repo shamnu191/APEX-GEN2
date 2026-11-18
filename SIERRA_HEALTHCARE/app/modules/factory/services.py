@@ -47,7 +47,7 @@ def normalize_factory_rows(rows, *, draft=False):
         raw = row.get("responded_qty")
         blank = raw is None or isinstance(raw, str) and not raw.strip()
         if blank and not draft: continue
-        qty = None if blank else exact_qty(raw, "Confirmed Qty")
+        qty = None if blank else exact_qty(raw, "Confirmed Quantity")
         responded = row.get("expected_response_recorded")
         if not isinstance(responded, bool):
             raise ConfirmationValidationError("Reload the order to obtain its current response state.")
@@ -56,12 +56,12 @@ def normalize_factory_rows(rows, *, draft=False):
         result[line_id] = {"quantity": qty,
             "eta": parse_eta(row.get("eta"), required=not draft and qty is not None and qty > 0),
             "remarks": remarks or None,
-            "expected_ordered": exact_qty(row.get("expected_ordered_qty"), "Previously Ordered Qty"),
-            "expected_confirmed": exact_qty(row.get("expected_confirmed_qty"), "Previously Confirmed Qty"),
+            "expected_ordered": exact_qty(row.get("expected_ordered_qty"), "Previously Ordered Quantity"),
+            "expected_confirmed": exact_qty(row.get("expected_confirmed_qty"), "Previously Confirmed Quantity"),
             "expected_responded": responded,
             "expected_stamp": parse_response_stamp(row.get("expected_response_updated_at"))}
     if not result:
-        raise ConfirmationValidationError("Enter at least one Confirmed Qty. Blank leaves a line unanswered; zero records unable to supply.")
+        raise ConfirmationValidationError("Enter at least one Confirmed Quantity. Blank leaves a line unanswered; zero records unable to supply.")
     return result
 
 

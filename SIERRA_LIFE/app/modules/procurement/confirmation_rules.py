@@ -35,13 +35,13 @@ STATUS_LABELS = {"INACTIVE":"No Active Requirement", "WAITING":"Waiting for Conf
 
 def line_confirmation(ordered, confirmed, *, responded):
     """Classify one canonical line. Never infer an answer from a numeric zero."""
-    ordered = exact_qty(ordered, "Effective Ordered Qty")
-    confirmed = exact_qty(confirmed, "Supplier Responded Qty")
+    ordered = exact_qty(ordered, "Effective Ordered Quantity")
+    confirmed = exact_qty(confirmed, "Supplier Responded Quantity")
     if not isinstance(responded, bool):
         raise ConfirmationValidationError("Supplier response existence must be explicit.")
     code = "INACTIVE" if ordered == 0 else "WAITING" if not responded else "SHORTFALL" if confirmed < ordered else "CONFIRMED"
     additional = max(confirmed-ordered, 0) if responded else 0
-    return {"status":code, "status_label":"Confirmed — Above Ordered Qty" if code == "CONFIRMED" and additional else STATUS_LABELS[code], "ordered":ordered,
+    return {"status":code, "status_label":"Confirmed — Above Ordered Quantity" if code == "CONFIRMED" and additional else STATUS_LABELS[code], "ordered":ordered,
             "confirmed":confirmed, "responded":responded,
             "shortfall":max(ordered-confirmed,0) if responded else 0,
             "waiting":ordered if not responded else 0, "additional":additional}
@@ -80,9 +80,9 @@ def normalize_responses(rows):
             raise ConfirmationValidationError("This form uses the previous confirmation rules. Reload the page; no response was saved.")
         raw=row.get("responded_qty")
         if raw is None or (isinstance(raw,str) and not raw.strip()): continue
-        value=exact_qty(raw,"Supplier Responded Qty")
-        expected=exact_qty(row.get("expected_confirmed_qty"),"Previously Confirmed Qty")
-        ordered=exact_qty(row.get("expected_ordered_qty"),"Previously Ordered Qty")
+        value=exact_qty(raw,"Supplier Responded Quantity")
+        expected=exact_qty(row.get("expected_confirmed_qty"),"Previously Confirmed Quantity")
+        ordered=exact_qty(row.get("expected_ordered_qty"),"Previously Ordered Quantity")
         answered=row.get("expected_response_recorded")
         if not isinstance(answered,bool): raise ConfirmationValidationError("Reload the PO to obtain its response state.")
         result[line_id]={"quantity":value,"expected":expected,"expected_ordered":ordered,"expected_responded":answered}
@@ -96,7 +96,7 @@ def plan_responses(current, proposed):
     result=[]
     for line_id,row in proposed.items():
         ordered,before,answered=current[line_id]
-        ordered=exact_qty(ordered,"Effective Ordered Qty");before=exact_qty(before,"Previously Confirmed Qty")
+        ordered=exact_qty(ordered,"Effective Ordered Quantity");before=exact_qty(before,"Previously Confirmed Quantity")
         if row["expected"]!=before or row["expected_ordered"]!=ordered or row["expected_responded"]!=answered:
             raise ConfirmationConflictError("This PO line changed after the form opened. Reload and review the current supplier response.")
         if answered:raise ConfirmationConflictError("This PO line already has a supplier response. This action only records unanswered lines; earlier answers were retained.")
@@ -135,8 +135,8 @@ def normalize_increments(rows):
             raise ConfirmationValidationError("Each PO line may appear only once.")
         delta = exact_qty(row.get("confirm_now"), "Confirm Now", blank_zero=True)
         # A stale form must not add to a different cumulative balance silently.
-        expected = exact_qty(row.get("expected_confirmed_qty"), "Previously Confirmed Qty")
-        expected_ordered = exact_qty(row.get("expected_ordered_qty"), "Previously Ordered Qty")
+        expected = exact_qty(row.get("expected_confirmed_qty"), "Previously Confirmed Quantity")
+        expected_ordered = exact_qty(row.get("expected_ordered_qty"), "Previously Ordered Quantity")
         result[line_id] = {"added":delta,"expected":expected,"expected_ordered":expected_ordered}
     if not any(row["added"] > 0 for row in result.values()):
         raise ConfirmationValidationError("At least one positive Confirm Now quantity is required.")
@@ -152,13 +152,13 @@ def plan_increments(current, proposed):
         if delta == 0:
             continue
         ordered, before = current[line_id]
-        ordered = exact_qty(ordered, "Effective Ordered Qty")
-        before = exact_qty(before, "Cumulative Confirmed Qty")
+        ordered = exact_qty(ordered, "Effective Ordered Quantity")
+        before = exact_qty(before, "Cumulative Confirmed Quantity")
         if row["expected"] != before or row["expected_ordered"] != ordered:
             raise ConfirmationConflictError("This PO line changed after the form was opened. Reopen the PO and review the latest quantities; nothing was added.")
         if ordered <= 0:
             raise ConfirmationValidationError("An inactive PO line cannot receive a supplier response.")
-        after = exact_qty(before + delta, "Cumulative Confirmed Qty")
+        after = exact_qty(before + delta, "Cumulative Confirmed Quantity")
         result.append(ConfirmationIncrement(line_id,ordered,before,delta,after,max(ordered-after,0)))
     return tuple(result)
 

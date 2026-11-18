@@ -107,31 +107,45 @@ def retire_current_proposal_lines(line_ids):
 
 def stage_factory_proposal(*, po, actor_id, proposed, request_key, payload_sha256, remarks, state):
     from .lifecycle import ensure_factory_request
+    from .departments import require_department_lines
+    from .synchronization import require_customer_identity
+    actor = db.session.get(User, int(actor_id))
+    assignments = {row.purchase_order_line_id: row.department_code
+        for row in require_department_lines(actor, po.id, proposed)}
+    require_customer_identity(po, proposed)
     request = ensure_factory_request(po, actor_id)
     retire_current_proposal_lines(proposed)
     now = utcnow()
     proposal = FactoryQuantityProposal(purchase_order_id=po.id, factory_order_request_id=request.id,
         document_version=int(po.issued_version), submitted_by=actor_id, request_key=request_key,
         payload_sha256=payload_sha256, remarks=remarks or None, status="PENDING", created_at=now, updated_at=now)
+    from .approval_policy import customer_proposal_change_type
     for line_id, value in proposed.items():
         old = state["by_line"].get(line_id)
         proposal.lines.append(FactoryQuantityProposalLine(purchase_order_id=po.id, purchase_order_line_id=line_id,
-            active_ordered_qty=state["quantities"][line_id], proposed_qty=value["quantity"], proposed_eta=value["eta"],
+            active_ordered_qty=state["quantities"][line_id], proposed_qty=value["quantity"],
+            proposal_change_type=customer_proposal_change_type(po, state, line_id, value), proposed_eta=value["eta"],
             proposed_remarks=value["remarks"], previous_confirmed_qty=int(old.approved_qty) if old else 0,
             previous_response_recorded=bool(old.response_recorded) if old else False,
             previous_response_updated_at=old.updated_at if old else None, is_current=True))
     db.session.add(proposal); db.session.flush()
     request.updated_by = actor_id; request.updated_at = now
+    from .references import factory_order_references
     add_audit_event(module="factory", action="factory_quantity_proposed",
         summary=f"{po.po_ref}: {len(proposed)} quantity difference(s) awaiting requester confirmation.",
         entity_type="factory_quantity_proposal", entity_id=proposal.id, reference=po.po_ref, actor_id=actor_id,
-        metadata={"purchase_order_id": po.id, "proposal_id": proposal.id,
+        metadata={**factory_order_references(po), "purchase_order_id": po.id, "proposal_id": proposal.id,
             "previous_status": "FACTORY_RESPONSE", "current_status": "AWAITING_REQUESTER_CONFIRMATION",
             "document_version": int(po.issued_version), "remarks": remarks or None,
             "lines": [{"purchase_order_line_id": row.purchase_order_line_id,
+                "department_code": assignments.get(row.purchase_order_line_id),
                 "active_ordered_qty": int(row.active_ordered_qty), "proposed_qty": int(row.proposed_qty),
+                "proposal_change_type": row.proposal_change_type,
                 "previous_accepted_qty": int(row.previous_confirmed_qty) if row.previous_response_recorded else None,
                 "eta": row.proposed_eta.isoformat() if row.proposed_eta else None} for row in proposal.lines]})
+    from .synchronization import intercompany_customer_order
+    if intercompany_customer_order(po.id) is not None:
+        return proposal  # Healthcare inbox owns the customer approval notification.
     from SIERRA_LIFE.app.modules.notifications.services import emit_event
     emit_event(event_code="FACTORY_QUANTITY_APPROVAL_REQUIRED", user_ids=(po.requester_id,),
         message=f"{po.po_ref}: Awaiting Requester Confirmation — review {len(proposed)} Factory quantity difference(s).",
@@ -190,7 +204,7 @@ def proposal_document_version_is_current(po, proposal):
     Only a complete consecutive chain of explicitly identified legacy active-
     quantity PDF refreshes qualifies. Real amendments, cancellations, corrections,
     unissued drafts and missing document versions still require a new proposal.
-    The caller separately checks fresh tokens, active Qty and accepted responses.
+    The caller separately checks fresh tokens, active Quantity and accepted responses.
     """
     current = int(po.issued_version)
     previous = int(proposal.document_version)
@@ -216,6 +230,9 @@ def proposal_document_version_is_current(po, proposal):
 
 
 def decide_factory_proposal(*, proposal_id, actor_id, decision, remarks, request_key, state_token):
+    from SIERRA_LIFE.app.independent.database import target
+    if target() == "life":
+        raise PermissionError("Customer approval must be recorded by the authorized requester in Sierra Healthcare and received through the signed integration.")
     proposal_id = exact_qty(proposal_id, "Factory Proposal", positive=True)
     decision = str(decision or "").upper()
     if decision not in {"APPROVE", "REJECT", "REQUEST_CHANGES"}:

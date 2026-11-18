@@ -584,7 +584,7 @@ def export_shipments():
     rows = db.session.execute(shipment_export_statement(q, status=status_filter, transport=transport_filter).execution_options(stream_results=True, max_row_buffer=1000)).yield_per(1000)
     output = xlsx_response_bytes(
         [
-            "PO ID", "Dispatch ID", "Shipment ID", "BL No", "Container Number", "Item Code", "Item Name", "Dispatch Qty",
+            "PO ID", "Dispatch ID", "Shipment ID", "BL No", "Container Number", "Item Code", "Item Name", "Dispatch Quantity",
             "Transport Mode", "Dispatch Date", "ETA", "Actual Port Arrival",
             "Actual Warehouse Arrival", "Current Status", "Supplier",
         ],
@@ -603,9 +603,9 @@ def export_shipments():
         },
         summary_metrics=[
             ("SHIPMENT LINES", EXCEL_RECORD_COUNT),
-            ("TOTAL DISPATCH QTY", '=SUM(H9:H1048576)/2'),
+            ("TOTAL DISPATCH QUANTITY", '=SUM(H9:H1048576)/2'),
         ],
-        total_columns=["Dispatch Qty"],
+        total_columns=["Dispatch Quantity"],
     )
     return send_file(
         output,

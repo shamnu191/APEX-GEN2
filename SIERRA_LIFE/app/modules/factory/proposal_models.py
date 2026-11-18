@@ -54,7 +54,8 @@ class FactoryQuantityProposalLine(db.Model):
             name="fk_factory_quantity_line_canonical_po", ondelete="RESTRICT"),
         UniqueConstraint("proposal_id", "purchase_order_line_id", name="uq_factory_quantity_proposal_line"),
         CheckConstraint("active_ordered_qty > 0 AND proposed_qty >= 0 AND previous_confirmed_qty >= 0", name="ck_factory_quantity_proposal_line_qty"),
-        CheckConstraint("proposed_qty <> active_ordered_qty", name="ck_factory_quantity_proposal_line_deviation"),
+        CheckConstraint("proposed_qty <> active_ordered_qty OR (proposal_change_type IS NOT NULL AND proposal_change_type IN ('DATE','CONDITIONS'))", name="ck_factory_quantity_proposal_line_deviation"),
+        CheckConstraint("proposal_change_type IS NULL OR proposal_change_type IN ('QUANTITY','DATE','CONDITIONS')", name="ck_factory_proposal_change_type"),
         CheckConstraint("proposed_qty = 0 OR proposed_eta IS NOT NULL", name="ck_factory_quantity_proposal_line_eta"),
         Index("ix_factory_quantity_proposal_line_proposal", "proposal_id"),
         Index("ix_factory_quantity_proposal_line_po_line", "purchase_order_line_id", "id"),
@@ -66,6 +67,8 @@ class FactoryQuantityProposalLine(db.Model):
     purchase_order_line_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     active_ordered_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
     proposed_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # NULL preserves unclassified historical quantity proposals verbatim.
+    proposal_change_type: Mapped[str | None] = mapped_column(String(16), nullable=True)
     proposed_eta: Mapped[object | None] = mapped_column(Date, nullable=True)
     proposed_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
     previous_confirmed_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)

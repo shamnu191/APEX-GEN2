@@ -126,6 +126,9 @@ class PurchaseOrder(db.Model):
     __tablename__ = "purchase_orders"
     __table_args__ = (
         UniqueConstraint("po_ref", name="uq_purchase_orders_ref"),
+        UniqueConstraint("creation_request_key", name="uq_purchase_orders_creation_request_key"),
+        CheckConstraint("po_numbering_mode IS NULL OR po_numbering_mode IN ('MANUAL','AUTOMATIC')", name="ck_purchase_orders_numbering_mode"),
+        CheckConstraint("(creation_request_key IS NULL AND creation_payload_sha256 IS NULL) OR (creation_request_key IS NOT NULL AND creation_payload_sha256 IS NOT NULL)", name="ck_purchase_orders_creation_identity"),
         CheckConstraint(
             "status IN ('DRAFT','EMAIL_FAILED','OPEN','WAITING_SUPPLIER_REVIEW','SUPPLIER_CONFIRMED','SUPPLIER_PARTIALLY_CONFIRMED','SUPPLIER_NOT_CONFIRMED','SUPPLIER_SHORTFALL','CANCELLATION_REQUESTED','PARTIALLY_CANCELLED','CANCELLED','PARTIALLY_DISPATCHED','FULLY_DISPATCHED','IN_TRANSIT','PARTIALLY_ARRIVED','ARRIVED_AT_PORT','CLEARED_FROM_PORT','ARRIVED_AT_WAREHOUSE','RECEIVED_IN_WAREHOUSE')",
             name="ck_purchase_orders_status",
@@ -139,6 +142,10 @@ class PurchaseOrder(db.Model):
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     po_ref: Mapped[str] = mapped_column(String(32), nullable=False)
+    # Historical rows remain NULL: their assignment method is not inferred.
+    po_numbering_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    creation_request_key: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    creation_payload_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     requester_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     supplier_name_snapshot: Mapped[str] = mapped_column(String(255), nullable=False)
     supplier_email_snapshot: Mapped[str] = mapped_column(String(255), nullable=False)

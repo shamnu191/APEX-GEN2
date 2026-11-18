@@ -322,7 +322,7 @@
       },
       {
         "key": "damage_qty",
-        "label": "Damage Qty",
+        "label": "Damage Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 3,
@@ -423,7 +423,7 @@
       },
       {
         "key": "request_qty_fulfilled",
-        "label": "REQUEST QTY FULFILLED",
+        "label": "REQUEST QUANTITY FULFILLED",
         "min_width": 100,
         "default_width": 145,
         "position": 5,
@@ -434,7 +434,7 @@
       },
       {
         "key": "physical_qty",
-        "label": "PHYSICAL QTY",
+        "label": "PHYSICAL QUANTITY",
         "min_width": 100,
         "default_width": 145,
         "position": 6,
@@ -558,7 +558,7 @@
       },
       {
         "key": "total_requested_qty",
-        "label": "Total Requested Qty",
+        "label": "Total Requested Quantity",
         "min_width": 100,
         "default_width": 170,
         "position": 8,
@@ -692,7 +692,7 @@
       },
       {
         "key": "total_requested_qty",
-        "label": "Total Requested Qty",
+        "label": "Total Requested Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 8,
@@ -884,7 +884,7 @@
       },
       {
         "key": "qty",
-        "label": "QTY",
+        "label": "QUANTITY",
         "min_width": 100,
         "default_width": 145,
         "position": 4,
@@ -985,7 +985,7 @@
       },
       {
         "key": "total_qty",
-        "label": "TOTAL QTY",
+        "label": "TOTAL QUANTITY",
         "min_width": 100,
         "default_width": 145,
         "position": 5,
@@ -996,7 +996,7 @@
       },
       {
         "key": "remaining_qty",
-        "label": "REMAINING QTY",
+        "label": "REMAINING QUANTITY",
         "min_width": 100,
         "default_width": 145,
         "position": 6,
@@ -1064,7 +1064,7 @@
       },
       {
         "key": "remaining_qty",
-        "label": "REMAINING QTY",
+        "label": "REMAINING QUANTITY",
         "min_width": 100,
         "default_width": 145,
         "position": 3,
@@ -1086,7 +1086,7 @@
       },
       {
         "key": "required_qty",
-        "label": "REQUIRED QTY",
+        "label": "REQUIRED QUANTITY",
         "min_width": 100,
         "default_width": 145,
         "position": 5,
@@ -1323,7 +1323,7 @@
       },
       {
         "key": "on_hand_qty",
-        "label": "On Hand Qty",
+        "label": "On Hand Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 5,
@@ -1334,7 +1334,7 @@
       },
       {
         "key": "booked_qty",
-        "label": "Booked Qty",
+        "label": "Booked Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 6,
@@ -1345,7 +1345,7 @@
       },
       {
         "key": "on_hold_qty",
-        "label": "On Hold Qty",
+        "label": "On Hold Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 7,
@@ -1356,7 +1356,7 @@
       },
       {
         "key": "available_qty",
-        "label": "Available Qty",
+        "label": "Available Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 8,
@@ -1411,7 +1411,7 @@
       },
       {
         "key": "ORDERED",
-        "label": "Effective Ordered Qty",
+        "label": "Effective Ordered Quantity",
         "min_width": 72,
         "default_width": 170,
         "position": 13,
@@ -1422,7 +1422,7 @@
       },
       {
         "key": "SUPPLIER_CONFIRMED",
-        "label": "Supplier Confirmed Qty — Total",
+        "label": "Supplier Confirmed Quantity — Total",
         "min_width": 72,
         "default_width": 170,
         "position": 14,
@@ -1433,7 +1433,7 @@
       },
       {
         "key": "TOTAL_DISPATCHED",
-        "label": "Total Dispatched Qty — Cumulative",
+        "label": "Total Dispatched Quantity — Cumulative",
         "min_width": 72,
         "default_width": 170,
         "position": 15,
@@ -1455,7 +1455,7 @@
       },
       {
         "key": "IN_TRANSIT",
-        "label": "In Transit Qty",
+        "label": "In Transit Quantity",
         "min_width": 72,
         "default_width": 170,
         "position": 17,
@@ -1466,7 +1466,7 @@
       },
       {
         "key": "IN_PORT",
-        "label": "Arrived at Port Qty",
+        "label": "Arrived at Port Quantity",
         "min_width": 72,
         "default_width": 170,
         "position": 18,
@@ -1477,7 +1477,7 @@
       },
       {
         "key": "CLEARED",
-        "label": "Cleared / Ready for Receiving Qty",
+        "label": "Cleared / Ready for Receiving Quantity",
         "min_width": 72,
         "default_width": 170,
         "position": 19,
@@ -1488,7 +1488,7 @@
       },
       {
         "key": "RECEIVED",
-        "label": "Received Good Qty",
+        "label": "Received Good Quantity",
         "min_width": 72,
         "default_width": 170,
         "position": 20,
@@ -1499,7 +1499,7 @@
       },
       {
         "key": "REMAINING_TO_DISPATCH",
-        "label": "Remaining to Dispatch Qty",
+        "label": "Remaining to Dispatch Quantity",
         "min_width": 72,
         "default_width": 170,
         "position": 21,
@@ -1510,7 +1510,7 @@
       },
       {
         "key": "SUPPLIER_SHORTFALL",
-        "label": "Supplier Shortfall Qty",
+        "label": "Supplier Shortfall Quantity",
         "min_width": 72,
         "default_width": 170,
         "position": 22,
@@ -1532,7 +1532,7 @@
       },
       {
         "key": "RECEIVED_DAMAGE",
-        "label": "Received Damaged Qty",
+        "label": "Received Damaged Quantity",
         "min_width": 72,
         "default_width": 170,
         "position": 24,
@@ -1543,7 +1543,7 @@
       },
       {
         "key": "RECEIVED_MISSING",
-        "label": "Receipt Missing Qty",
+        "label": "Receipt Missing Quantity",
         "min_width": 72,
         "default_width": 170,
         "position": 25,
@@ -1554,7 +1554,7 @@
       },
       {
         "key": "READY_TO_SHIP",
-        "label": "Ready to Ship Qty",
+        "label": "Ready to Ship Quantity",
         "min_width": 72,
         "default_width": 170,
         "position": 26,
@@ -1801,7 +1801,7 @@
       },
       {
         "key": "qty",
-        "label": "Qty",
+        "label": "Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 4,
@@ -1935,7 +1935,7 @@
       },
       {
         "key": "move_qty",
-        "label": "Move Qty",
+        "label": "Move Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 8,
@@ -1946,7 +1946,7 @@
       },
       {
         "key": "qty_in",
-        "label": "Qty In",
+        "label": "Quantity In",
         "min_width": 72,
         "default_width": 145,
         "position": 9,
@@ -1957,7 +1957,7 @@
       },
       {
         "key": "qty_out",
-        "label": "Qty Out",
+        "label": "Quantity Out",
         "min_width": 72,
         "default_width": 145,
         "position": 10,
@@ -2069,7 +2069,7 @@
       },
       {
         "key": "good_qty",
-        "label": "Good Qty",
+        "label": "Good Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 4,
@@ -2137,7 +2137,7 @@
       },
       {
         "key": "location_qty",
-        "label": "Location Qty",
+        "label": "Location Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 1,
@@ -2233,7 +2233,7 @@
       },
       {
         "key": "on_hand_qty",
-        "label": "On Hand Qty",
+        "label": "On Hand Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 5,
@@ -2244,7 +2244,7 @@
       },
       {
         "key": "booked_qty",
-        "label": "Booked Qty",
+        "label": "Booked Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 6,
@@ -2255,7 +2255,7 @@
       },
       {
         "key": "on_hold_qty",
-        "label": "On Hold Qty",
+        "label": "On Hold Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 7,
@@ -2266,7 +2266,7 @@
       },
       {
         "key": "available_qty",
-        "label": "Available Qty",
+        "label": "Available Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 8,
@@ -2356,7 +2356,7 @@
       },
       {
         "key": "invoice_qty",
-        "label": "INVOICE QTY",
+        "label": "INVOICE QUANTITY",
         "min_width": 72,
         "default_width": 145,
         "position": 5,
@@ -2556,7 +2556,7 @@
       },
       {
         "key": "qty",
-        "label": "Qty",
+        "label": "Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 2,
@@ -2624,7 +2624,7 @@
       },
       {
         "key": "qty",
-        "label": "Qty",
+        "label": "Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 3,
@@ -2720,7 +2720,7 @@
       },
       {
         "key": "remaining_qty",
-        "label": "REMAINING QTY",
+        "label": "REMAINING QUANTITY",
         "min_width": 72,
         "default_width": 145,
         "position": 4,
@@ -2731,7 +2731,7 @@
       },
       {
         "key": "invoice_qty",
-        "label": "INVOICE QTY *",
+        "label": "INVOICE QUANTITY *",
         "min_width": 72,
         "default_width": 145,
         "position": 5,
@@ -2827,7 +2827,7 @@
       },
       {
         "key": "po_qty",
-        "label": "PO Qty",
+        "label": "PO Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 2,
@@ -2849,7 +2849,7 @@
       },
       {
         "key": "invoice_qty",
-        "label": "Invoice Qty",
+        "label": "Invoice Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 4,
@@ -2994,7 +2994,7 @@
       },
       {
         "key": "remaining_qty",
-        "label": "REMAINING QTY",
+        "label": "REMAINING QUANTITY",
         "min_width": 72,
         "default_width": 145,
         "position": 6,
@@ -3005,7 +3005,7 @@
       },
       {
         "key": "invoice_qty",
-        "label": "INVOICE QTY",
+        "label": "INVOICE QUANTITY",
         "min_width": 72,
         "default_width": 145,
         "position": 7,
@@ -3783,7 +3783,7 @@
       },
       {
         "key": "booked_qty",
-        "label": "Booked Qty",
+        "label": "Booked Quantity",
         "min_width": 100,
         "default_width": 120,
         "position": 9,
@@ -3959,13 +3959,14 @@
       {
         "key": "select",
         "label": "SELECT",
-        "min_width": 100,
-        "default_width": 145,
+        "min_width": 48,
+        "default_width": 64,
         "position": 0,
         "required": true,
         "fixed_position": true,
         "default_visible": true,
-        "wrap_allowed": false
+        "wrap_allowed": false,
+        "default_alignment": "center"
       },
       {
         "key": "po_line",
@@ -3991,7 +3992,7 @@
       },
       {
         "key": "remaining_qty",
-        "label": "REMAINING QTY",
+        "label": "REMAINING QUANTITY",
         "min_width": 100,
         "default_width": 145,
         "position": 3,
@@ -4002,7 +4003,7 @@
       },
       {
         "key": "qty_to_book",
-        "label": "QTY TO BOOK",
+        "label": "QUANTITY TO BOOK",
         "min_width": 100,
         "default_width": 145,
         "position": 4,
@@ -4066,13 +4067,14 @@
       {
         "key": "select",
         "label": "SELECT",
-        "min_width": 100,
-        "default_width": 145,
+        "min_width": 48,
+        "default_width": 64,
         "position": 0,
         "required": true,
         "fixed_position": true,
         "default_visible": true,
-        "wrap_allowed": false
+        "wrap_allowed": false,
+        "default_alignment": "center"
       },
       {
         "key": "item",
@@ -4131,7 +4133,7 @@
       },
       {
         "key": "qty",
-        "label": "QTY",
+        "label": "QUANTITY",
         "min_width": 100,
         "default_width": 145,
         "position": 6,
@@ -4337,7 +4339,7 @@
       },
       {
         "key": "quantity",
-        "label": "QTY",
+        "label": "QUANTITY",
         "min_width": 100,
         "default_width": 100,
         "position": 16,
@@ -4348,7 +4350,7 @@
       },
       {
         "key": "booked",
-        "label": "BOOKED QTY",
+        "label": "BOOKED QUANTITY",
         "min_width": 100,
         "default_width": 100,
         "position": 18,
@@ -4359,7 +4361,7 @@
       },
       {
         "key": "on_hold",
-        "label": "ON HOLD QTY",
+        "label": "ON HOLD QUANTITY",
         "min_width": 100,
         "default_width": 104,
         "position": 19,
@@ -4370,7 +4372,7 @@
       },
       {
         "key": "remaining",
-        "label": "REMAINING QTY",
+        "label": "REMAINING QUANTITY",
         "min_width": 100,
         "default_width": 112,
         "position": 20,
@@ -4381,7 +4383,7 @@
       },
       {
         "key": "invoiced_qty",
-        "label": "INVOICED QTY",
+        "label": "INVOICED QUANTITY",
         "min_width": 100,
         "default_width": 112,
         "position": 17,
@@ -5108,7 +5110,7 @@
       },
       {
         "key": "order_qty",
-        "label": "Order Qty",
+        "label": "Order Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 2,
@@ -5119,7 +5121,7 @@
       },
       {
         "key": "dispatched_qty",
-        "label": "Dispatched Qty",
+        "label": "Dispatched Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 3,
@@ -5152,7 +5154,7 @@
       },
       {
         "key": "cancel_qty",
-        "label": "Cancel Qty",
+        "label": "Cancel Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 6,
@@ -5226,7 +5228,7 @@
       },
       {
         "key": "total_qty",
-        "label": "Total Qty",
+        "label": "Total Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 4,
@@ -5338,7 +5340,7 @@
       },
       {
         "key": "total_qty",
-        "label": "Supplier Confirmed Qty",
+        "label": "Supplier Confirmed Quantity",
         "min_width": 100,
         "default_width": 170,
         "position": 3,
@@ -5484,7 +5486,7 @@
       },
       {
         "key": "shortfall_qty",
-        "label": "Shortfall Qty",
+        "label": "Shortfall Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 7,
@@ -5552,7 +5554,7 @@
       },
       {
         "key": "order_qty",
-        "label": "Order Qty",
+        "label": "Order Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 2,
@@ -5563,7 +5565,7 @@
       },
       {
         "key": "dispatched_qty",
-        "label": "Dispatched Qty",
+        "label": "Dispatched Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 3,
@@ -5596,7 +5598,7 @@
       },
       {
         "key": "cancel_qty",
-        "label": "Cancel Qty",
+        "label": "Cancel Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 6,
@@ -5648,7 +5650,7 @@
       },
       {
         "key": "order_qty",
-        "label": "Order Qty",
+        "label": "Order Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 2,
@@ -5659,7 +5661,7 @@
       },
       {
         "key": "dispatched_qty",
-        "label": "Dispatched Qty",
+        "label": "Dispatched Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 3,
@@ -5878,7 +5880,7 @@
       },
       {
         "key": "expected_qty",
-        "label": "Expected Qty",
+        "label": "Expected Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 4,
@@ -5889,7 +5891,7 @@
       },
       {
         "key": "good_qty",
-        "label": "Good Qty",
+        "label": "Good Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 5,
@@ -5900,7 +5902,7 @@
       },
       {
         "key": "damage_qty",
-        "label": "Damage Qty",
+        "label": "Damage Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 6,
@@ -5911,7 +5913,7 @@
       },
       {
         "key": "missing_qty",
-        "label": "Missing Qty",
+        "label": "Missing Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 7,
@@ -6190,7 +6192,7 @@
       },
       {
         "key": "total_qty",
-        "label": "Total Qty",
+        "label": "Total Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 4,
@@ -6270,7 +6272,7 @@
       },
       {
         "key": "qty",
-        "label": "QTY",
+        "label": "QUANTITY",
         "min_width": 72,
         "default_width": 145,
         "position": 2,
@@ -6428,7 +6430,7 @@
       },
       {
         "key": "shipment_qty",
-        "label": "Shipment Qty",
+        "label": "Shipment Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 4,
@@ -6518,7 +6520,7 @@
       },
       {
         "key": "shipment_qty",
-        "label": "Shipment Qty",
+        "label": "Shipment Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 3,
@@ -6597,7 +6599,7 @@
       },
       {
         "key": "expected_qty",
-        "label": "Expected Qty",
+        "label": "Expected Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 5,
@@ -6608,7 +6610,7 @@
       },
       {
         "key": "good_qty",
-        "label": "Good Qty",
+        "label": "Good Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 6,
@@ -6619,7 +6621,7 @@
       },
       {
         "key": "damage_qty",
-        "label": "Damage Qty",
+        "label": "Damage Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 7,
@@ -6630,7 +6632,7 @@
       },
       {
         "key": "missing_qty",
-        "label": "Missing Qty",
+        "label": "Missing Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 8,
@@ -6726,7 +6728,7 @@
       },
       {
         "key": "original_hold_qty",
-        "label": "Original Hold Qty",
+        "label": "Original Hold Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 5,
@@ -6737,7 +6739,7 @@
       },
       {
         "key": "remaining_held_qty",
-        "label": "Remaining Held Qty",
+        "label": "Remaining Held Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 6,
@@ -6827,7 +6829,7 @@
       },
       {
         "key": "hold_qty",
-        "label": "Hold Qty",
+        "label": "Hold Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 3,
@@ -7035,7 +7037,7 @@
       },
       {
         "key": "release_qty",
-        "label": "Release Qty",
+        "label": "Release Quantity",
         "min_width": 96,
         "default_width": 145,
         "position": 6,
@@ -7401,7 +7403,7 @@
       },
       {
         "key": "booked_qty",
-        "label": "Booked Qty",
+        "label": "Booked Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 5,
@@ -7697,7 +7699,7 @@
       },
       {
         "key": "on_hand_qty",
-        "label": "On Hand Qty",
+        "label": "On Hand Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 5,
@@ -7708,7 +7710,7 @@
       },
       {
         "key": "booked_qty",
-        "label": "Booked Qty",
+        "label": "Booked Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 6,
@@ -7719,7 +7721,7 @@
       },
       {
         "key": "on_hold_qty",
-        "label": "On Hold Qty",
+        "label": "On Hold Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 7,
@@ -7730,7 +7732,7 @@
       },
       {
         "key": "available_qty",
-        "label": "Available Qty",
+        "label": "Available Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 8,
@@ -7787,7 +7789,7 @@
       },
       {
         "key": "qty",
-        "label": "Qty",
+        "label": "Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 1,
@@ -7798,7 +7800,7 @@
       },
       {
         "key": "booked_qty",
-        "label": "Booked Qty",
+        "label": "Booked Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 2,
@@ -7809,7 +7811,7 @@
       },
       {
         "key": "on_hold_qty",
-        "label": "On Hold Qty",
+        "label": "On Hold Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 3,
@@ -7820,7 +7822,7 @@
       },
       {
         "key": "available_qty",
-        "label": "Available Qty",
+        "label": "Available Quantity",
         "min_width": 72,
         "default_width": 145,
         "position": 4,
@@ -7921,7 +7923,7 @@
       },
       {
         "key": "total_qty",
-        "label": "Total Qty",
+        "label": "Total Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 3,
@@ -8023,7 +8025,7 @@
       },
       {
         "key": "total_qty",
-        "label": "Ordered Qty",
+        "label": "Ordered Quantity",
         "min_width": 100,
         "default_width": 170,
         "position": 3,
@@ -8035,7 +8037,7 @@
       },
       {
         "key": "dispatched_qty",
-        "label": "Dispatched Qty",
+        "label": "Dispatched Quantity",
         "min_width": 100,
         "default_width": 170,
         "position": 4,
@@ -8047,7 +8049,7 @@
       },
       {
         "key": "remaining_qty",
-        "label": "Remaining Qty",
+        "label": "Remaining Quantity",
         "min_width": 100,
         "default_width": 170,
         "position": 5,
@@ -8118,26 +8120,37 @@
       "factory_order_requests"
     ],
     "admin_only": false,
-    "schema_version": 1,
+    "schema_version": 2,
     "source": "app/modules/factory/templates/factory/order_requests.html",
     "columns": [
       {
         "key": "po_number",
-        "label": "PO Number",
+        "label": "Sierra Life PO Number",
         "min_width": 100,
         "default_width": 145,
         "position": 0,
-        "required": false,
+        "required": true,
         "fixed_position": false,
         "default_visible": true,
         "wrap_allowed": false
       },
       {
+        "key": "customer_po_reference",
+        "label": "Customer PO Reference",
+        "min_width": 140,
+        "default_width": 180,
+        "position": 1,
+        "required": true,
+        "fixed_position": false,
+        "default_visible": true,
+        "wrap_allowed": true
+      },
+      {
         "key": "supplier",
-        "label": "Supplier",
+        "label": "Customer",
         "min_width": 100,
         "default_width": 145,
-        "position": 1,
+        "position": 2,
         "required": false,
         "fixed_position": false,
         "default_visible": true,
@@ -8148,7 +8161,7 @@
         "label": "PO Date",
         "min_width": 100,
         "default_width": 145,
-        "position": 2,
+        "position": 3,
         "required": false,
         "fixed_position": false,
         "default_visible": true,
@@ -8159,7 +8172,7 @@
         "label": "Item Count",
         "min_width": 100,
         "default_width": 145,
-        "position": 3,
+        "position": 4,
         "required": false,
         "fixed_position": false,
         "default_visible": true,
@@ -8170,7 +8183,7 @@
         "label": "Current Status",
         "min_width": 100,
         "default_width": 145,
-        "position": 4,
+        "position": 5,
         "required": false,
         "fixed_position": false,
         "default_visible": true,
@@ -8181,7 +8194,7 @@
         "label": "ETA",
         "min_width": 100,
         "default_width": 145,
-        "position": 5,
+        "position": 6,
         "required": false,
         "fixed_position": false,
         "default_visible": true,
@@ -8192,7 +8205,7 @@
         "label": "Action",
         "min_width": 100,
         "default_width": 145,
-        "position": 6,
+        "position": 7,
         "required": true,
         "fixed_position": true,
         "default_visible": true,
@@ -8208,34 +8221,34 @@
       "factory_confirmed_orders"
     ],
     "admin_only": false,
-    "schema_version": 1,
+    "schema_version": 2,
     "source": "app/modules/factory/templates/factory/order_requests.html",
     "columns": [
       {
         "key": "po_number",
-        "label": "PO Number",
+        "label": "Sierra Life PO Number",
         "min_width": 100,
         "default_width": 145,
         "position": 0,
-        "required": false,
+        "required": true,
         "fixed_position": false,
         "default_visible": true,
         "wrap_allowed": false
+      },
+      {
+        "key": "customer_po_reference",
+        "label": "Customer PO Reference",
+        "min_width": 140,
+        "default_width": 180,
+        "position": 1,
+        "required": true,
+        "fixed_position": false,
+        "default_visible": true,
+        "wrap_allowed": true
       },
       {
         "key": "supplier",
-        "label": "Supplier",
-        "min_width": 100,
-        "default_width": 145,
-        "position": 1,
-        "required": false,
-        "fixed_position": false,
-        "default_visible": true,
-        "wrap_allowed": false
-      },
-      {
-        "key": "ordered_qty",
-        "label": "Ordered Qty",
+        "label": "Customer",
         "min_width": 100,
         "default_width": 145,
         "position": 2,
@@ -8245,11 +8258,34 @@
         "wrap_allowed": false
       },
       {
-        "key": "confirmed_qty",
-        "label": "Confirmed Qty",
+        "key": "item_count",
+        "label": "Item Count",
+        "min_width": 80,
+        "default_width": 100,
+        "position": 3,
+        "required": false,
+        "fixed_position": false,
+        "default_visible": true,
+        "wrap_allowed": false,
+        "default_alignment": "right"
+      },
+      {
+        "key": "ordered_qty",
+        "label": "Ordered Quantity",
         "min_width": 100,
         "default_width": 145,
-        "position": 3,
+        "position": 4,
+        "required": false,
+        "fixed_position": false,
+        "default_visible": true,
+        "wrap_allowed": false
+      },
+      {
+        "key": "confirmed_qty",
+        "label": "Confirmed Quantity",
+        "min_width": 100,
+        "default_width": 145,
+        "position": 5,
         "required": false,
         "fixed_position": false,
         "default_visible": true,
@@ -8260,7 +8296,7 @@
         "label": "Current Status",
         "min_width": 100,
         "default_width": 145,
-        "position": 4,
+        "position": 6,
         "required": false,
         "fixed_position": false,
         "default_visible": true,
@@ -8271,7 +8307,7 @@
         "label": "ETA",
         "min_width": 100,
         "default_width": 145,
-        "position": 5,
+        "position": 7,
         "required": false,
         "fixed_position": false,
         "default_visible": true,
@@ -8282,7 +8318,7 @@
         "label": "Action",
         "min_width": 100,
         "default_width": 145,
-        "position": 6,
+        "position": 8,
         "required": true,
         "fixed_position": true,
         "default_visible": true,
@@ -8298,19 +8334,20 @@
       "factory_order_requests"
     ],
     "admin_only": false,
-    "schema_version": 1,
+    "schema_version": 2,
     "source": "app/modules/factory/templates/factory/order_details.html",
     "columns": [
       {
         "key": "select",
         "label": "Select",
-        "min_width": 100,
-        "default_width": 145,
+        "min_width": 48,
+        "default_width": 64,
         "position": 0,
         "required": true,
         "fixed_position": true,
         "default_visible": true,
-        "wrap_allowed": false
+        "wrap_allowed": false,
+        "default_alignment": "center"
       },
       {
         "key": "po_line",
@@ -8335,11 +8372,22 @@
         "wrap_allowed": true
       },
       {
+        "key": "department",
+        "label": "Department",
+        "min_width": 110,
+        "default_width": 150,
+        "position": 3,
+        "required": true,
+        "fixed_position": false,
+        "default_visible": true,
+        "wrap_allowed": true
+      },
+      {
         "key": "ordered_qty",
-        "label": "Ordered Qty",
+        "label": "Ordered Quantity",
         "min_width": 100,
         "default_width": 145,
-        "position": 3,
+        "position": 4,
         "required": false,
         "fixed_position": false,
         "default_visible": true,
@@ -8347,10 +8395,10 @@
       },
       {
         "key": "confirmed_qty",
-        "label": "Confirmed Qty",
+        "label": "Confirmed Quantity",
         "min_width": 100,
         "default_width": 145,
-        "position": 4,
+        "position": 5,
         "required": true,
         "fixed_position": false,
         "default_visible": true,
@@ -8361,7 +8409,7 @@
         "label": "ETA",
         "min_width": 100,
         "default_width": 145,
-        "position": 5,
+        "position": 6,
         "required": true,
         "fixed_position": false,
         "default_visible": true,
@@ -8372,7 +8420,7 @@
         "label": "Status",
         "min_width": 100,
         "default_width": 145,
-        "position": 6,
+        "position": 7,
         "required": false,
         "fixed_position": false,
         "default_visible": true,
@@ -8383,7 +8431,7 @@
         "label": "Remarks",
         "min_width": 100,
         "default_width": 260,
-        "position": 7,
+        "position": 8,
         "required": true,
         "fixed_position": false,
         "default_visible": true,
@@ -8399,19 +8447,20 @@
       "factory_confirmed_orders"
     ],
     "admin_only": false,
-    "schema_version": 1,
+    "schema_version": 2,
     "source": "app/modules/factory/templates/factory/order_details.html",
     "columns": [
       {
         "key": "select",
         "label": "Select",
-        "min_width": 100,
-        "default_width": 145,
+        "min_width": 48,
+        "default_width": 64,
         "position": 0,
         "required": true,
         "fixed_position": true,
         "default_visible": true,
-        "wrap_allowed": false
+        "wrap_allowed": false,
+        "default_alignment": "center"
       },
       {
         "key": "po_line",
@@ -8436,11 +8485,22 @@
         "wrap_allowed": true
       },
       {
+        "key": "department",
+        "label": "Department",
+        "min_width": 110,
+        "default_width": 150,
+        "position": 3,
+        "required": true,
+        "fixed_position": false,
+        "default_visible": true,
+        "wrap_allowed": true
+      },
+      {
         "key": "ordered_qty",
-        "label": "Ordered Qty",
+        "label": "Ordered Quantity",
         "min_width": 100,
         "default_width": 145,
-        "position": 3,
+        "position": 4,
         "required": false,
         "fixed_position": false,
         "default_visible": true,
@@ -8448,10 +8508,10 @@
       },
       {
         "key": "confirmed_qty",
-        "label": "Confirmed Qty",
+        "label": "Confirmed Quantity",
         "min_width": 100,
         "default_width": 145,
-        "position": 4,
+        "position": 5,
         "required": true,
         "fixed_position": false,
         "default_visible": true,
@@ -8462,7 +8522,7 @@
         "label": "ETA",
         "min_width": 100,
         "default_width": 145,
-        "position": 5,
+        "position": 6,
         "required": true,
         "fixed_position": false,
         "default_visible": true,
@@ -8473,7 +8533,7 @@
         "label": "Status",
         "min_width": 100,
         "default_width": 145,
-        "position": 6,
+        "position": 7,
         "required": false,
         "fixed_position": false,
         "default_visible": true,
@@ -8484,7 +8544,7 @@
         "label": "Remarks",
         "min_width": 100,
         "default_width": 260,
-        "position": 7,
+        "position": 8,
         "required": true,
         "fixed_position": false,
         "default_visible": true,
@@ -8495,7 +8555,7 @@
         "label": "Dispatch / Receipt",
         "min_width": 100,
         "default_width": 145,
-        "position": 8,
+        "position": 9,
         "required": false,
         "fixed_position": false,
         "default_visible": true,
@@ -8527,7 +8587,7 @@
       },
       {
         "key": "ordered_qty",
-        "label": "Ordered Qty",
+        "label": "Ordered Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 1,
@@ -8538,7 +8598,7 @@
       },
       {
         "key": "confirmed_qty",
-        "label": "Confirmed Qty",
+        "label": "Confirmed Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 2,
@@ -8582,7 +8642,7 @@
       },
       {
         "key": "dispatch_qty",
-        "label": "Dispatch Qty",
+        "label": "Dispatch Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 6,
@@ -8718,7 +8778,7 @@
       },
       {
         "key": "confirmed_qty",
-        "label": "Confirmed Qty",
+        "label": "Confirmed Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 3,
@@ -8729,7 +8789,7 @@
       },
       {
         "key": "received_qty",
-        "label": "Received Qty",
+        "label": "Received Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 4,
@@ -8797,7 +8857,7 @@
       },
       {
         "key": "confirmed_qty",
-        "label": "Confirmed Qty",
+        "label": "Confirmed Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 1,
@@ -8808,7 +8868,7 @@
       },
       {
         "key": "received_qty",
-        "label": "Received Qty",
+        "label": "Received Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 2,
@@ -8819,7 +8879,7 @@
       },
       {
         "key": "remaining_qty",
-        "label": "Remaining Qty",
+        "label": "Remaining Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 3,
@@ -8874,7 +8934,7 @@
       },
       {
         "key": "good_qty",
-        "label": "Good Qty",
+        "label": "Good Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 8,
@@ -8885,7 +8945,7 @@
       },
       {
         "key": "damage",
-        "label": "Damaged Qty / Reason",
+        "label": "Damaged Quantity / Reason",
         "min_width": 100,
         "default_width": 145,
         "position": 9,
@@ -8986,7 +9046,7 @@
       },
       {
         "key": "good_qty",
-        "label": "Good Qty",
+        "label": "Good Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 5,
@@ -8997,7 +9057,7 @@
       },
       {
         "key": "damage_qty",
-        "label": "Damaged Qty",
+        "label": "Damaged Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 6,
@@ -9056,7 +9116,7 @@
       },
       {
         "key": "ordered_qty",
-        "label": "Ordered Qty",
+        "label": "Ordered Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 2,
@@ -9067,7 +9127,7 @@
       },
       {
         "key": "responded_qty",
-        "label": "Supplier Responded Qty",
+        "label": "Supplier Responded Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 3,
@@ -9078,7 +9138,7 @@
       },
       {
         "key": "shortfall_qty",
-        "label": "Shortfall Qty",
+        "label": "Shortfall Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 4,
@@ -9122,7 +9182,7 @@
       },
       {
         "key": "movement_qty",
-        "label": "Received / Dispatched Qty",
+        "label": "Received / Dispatched Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 8,
@@ -9170,7 +9230,7 @@
       },
       {
         "key": "ordered_qty",
-        "label": "Ordered Qty",
+        "label": "Ordered Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 2,
@@ -9192,7 +9252,7 @@
       },
       {
         "key": "response_qty",
-        "label": "Supplier Responded Qty",
+        "label": "Supplier Responded Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 4,
@@ -9203,7 +9263,7 @@
       },
       {
         "key": "shortfall_qty",
-        "label": "Shortfall Qty",
+        "label": "Shortfall Quantity",
         "min_width": 100,
         "default_width": 145,
         "position": 5,
@@ -9322,7 +9382,7 @@
       },
       {
         "key": "ready_qty",
-        "label": "Qty",
+        "label": "Quantity",
         "min_width": 100,
         "default_width": 140,
         "position": 4,
@@ -9372,14 +9432,14 @@
       {
         "key": "select",
         "label": "Select",
-        "min_width": 100,
+        "min_width": 48,
         "default_width": 64,
         "position": 0,
         "required": true,
         "fixed_position": false,
         "default_visible": true,
         "wrap_allowed": true,
-        "default_alignment": "left"
+        "default_alignment": "center"
       },
       {
         "key": "item",
@@ -9395,7 +9455,7 @@
       },
       {
         "key": "confirmed_qty",
-        "label": "Confirmed Qty",
+        "label": "Confirmed Quantity",
         "min_width": 100,
         "default_width": 150,
         "position": 2,
@@ -9407,7 +9467,7 @@
       },
       {
         "key": "eligible_qty",
-        "label": "Eligible Qty",
+        "label": "Eligible Quantity",
         "min_width": 100,
         "default_width": 150,
         "position": 3,
@@ -9419,7 +9479,7 @@
       },
       {
         "key": "quantity",
-        "label": "Qty to Add",
+        "label": "Quantity to Add",
         "min_width": 100,
         "default_width": 150,
         "position": 4,
@@ -9463,14 +9523,14 @@
       {
         "key": "select",
         "label": "Select",
-        "min_width": 64,
-        "default_width": 70,
+        "min_width": 48,
+        "default_width": 64,
         "position": 0,
         "required": true,
         "fixed_position": true,
         "default_visible": true,
         "wrap_allowed": false,
-        "default_alignment": "left"
+        "default_alignment": "center"
       },
       {
         "key": "line",
@@ -9498,7 +9558,7 @@
       },
       {
         "key": "staged_qty",
-        "label": "Staged Qty",
+        "label": "Staged Quantity",
         "min_width": 100,
         "default_width": 170,
         "position": 3,
@@ -9522,7 +9582,7 @@
       },
       {
         "key": "released_qty",
-        "label": "Released Qty",
+        "label": "Released Quantity",
         "min_width": 100,
         "default_width": 170,
         "position": 5,
@@ -9558,7 +9618,7 @@
       },
       {
         "key": "quantity",
-        "label": "Qty to Release",
+        "label": "Quantity to Release",
         "min_width": 100,
         "default_width": 170,
         "position": 8,
@@ -9584,14 +9644,14 @@
       {
         "key": "select",
         "label": "Select",
-        "min_width": 100,
+        "min_width": 48,
         "default_width": 64,
         "position": 0,
         "required": true,
         "fixed_position": false,
         "default_visible": true,
         "wrap_allowed": true,
-        "default_alignment": "left"
+        "default_alignment": "center"
       },
       {
         "key": "ready_ref",
@@ -9631,7 +9691,7 @@
       },
       {
         "key": "ready_qty",
-        "label": "Qty Ready to Ship",
+        "label": "Quantity Ready to Ship",
         "min_width": 100,
         "default_width": 150,
         "position": 4,
@@ -9643,7 +9703,7 @@
       },
       {
         "key": "quantity",
-        "label": "Qty to Dispatch",
+        "label": "Quantity to Dispatch",
         "min_width": 100,
         "default_width": 160,
         "position": 5,
@@ -9940,7 +10000,7 @@
       },
       {
         "key": "staged_qty",
-        "label": "Staged Qty",
+        "label": "Staged Quantity",
         "min_width": 100,
         "default_width": 140,
         "position": 2,
@@ -9952,7 +10012,7 @@
       },
       {
         "key": "dispatched_qty",
-        "label": "Dispatched Qty",
+        "label": "Dispatched Quantity",
         "min_width": 100,
         "default_width": 150,
         "position": 3,
@@ -9964,7 +10024,7 @@
       },
       {
         "key": "released_qty",
-        "label": "Released Qty",
+        "label": "Released Quantity",
         "min_width": 100,
         "default_width": 140,
         "position": 4,
@@ -9976,7 +10036,7 @@
       },
       {
         "key": "ready_qty",
-        "label": "Active Ready Qty",
+        "label": "Active Ready Quantity",
         "min_width": 100,
         "default_width": 170,
         "position": 5,
@@ -10160,14 +10220,14 @@
       {
         "key": "select",
         "label": "Select",
-        "min_width": 100,
+        "min_width": 48,
         "default_width": 64,
         "position": 0,
         "required": true,
         "fixed_position": false,
         "default_visible": true,
         "wrap_allowed": true,
-        "default_alignment": "left"
+        "default_alignment": "center"
       },
       {
         "key": "item",
@@ -10183,7 +10243,7 @@
       },
       {
         "key": "confirmed_qty",
-        "label": "Confirmed Qty",
+        "label": "Confirmed Quantity",
         "min_width": 100,
         "default_width": 150,
         "position": 2,
@@ -10195,7 +10255,7 @@
       },
       {
         "key": "eligible_qty",
-        "label": "Eligible Qty",
+        "label": "Eligible Quantity",
         "min_width": 100,
         "default_width": 150,
         "position": 3,
@@ -10207,7 +10267,7 @@
       },
       {
         "key": "quantity",
-        "label": "Qty to Add",
+        "label": "Quantity to Add",
         "min_width": 100,
         "default_width": 150,
         "position": 4,
@@ -10251,14 +10311,14 @@
       {
         "key": "select",
         "label": "Select",
-        "min_width": 100,
+        "min_width": 48,
         "default_width": 64,
         "position": 0,
         "required": true,
         "fixed_position": false,
         "default_visible": true,
         "wrap_allowed": true,
-        "default_alignment": "left"
+        "default_alignment": "center"
       },
       {
         "key": "ready_ref",
@@ -10298,7 +10358,7 @@
       },
       {
         "key": "ready_qty",
-        "label": "Qty Ready to Ship",
+        "label": "Quantity Ready to Ship",
         "min_width": 100,
         "default_width": 150,
         "position": 4,
@@ -10310,7 +10370,7 @@
       },
       {
         "key": "quantity",
-        "label": "Qty to Dispatch",
+        "label": "Quantity to Dispatch",
         "min_width": 100,
         "default_width": 160,
         "position": 5,

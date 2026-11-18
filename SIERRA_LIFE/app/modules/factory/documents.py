@@ -121,7 +121,7 @@ def _legacy_cancellation_source_matches(po, document):
 
     Reconstruct the old source hash from the same canonical header/items/qty
     and only cancellations approved by its generation time. Any unrelated
-    header, item or Ordered Qty change fails the hash and cannot be relabelled
+    header, item or Ordered Quantity change fails the hash and cannot be relabelled
     as a presentation-only revision.
     """
     return document.source_sha256 in {

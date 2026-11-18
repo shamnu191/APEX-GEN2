@@ -12,14 +12,14 @@ function updateTotal(card,row){
  for(const input of card.querySelectorAll('[data-batch-qty]')){const value=input.value.trim();if(!validQty(value)){invalid=true;continue;}total+=BigInt(value);}
  const target=row.querySelector('[data-dispatch-qty]').value.trim();
  const summary=card.querySelector('[data-batch-total]');
- summary.textContent=`Batch total: ${total.toLocaleString()} · Qty to Dispatch: ${validQty(target)?BigInt(target).toLocaleString():'—'}`;
+ summary.textContent=`Batch total: ${total.toLocaleString()} · Quantity to Dispatch: ${validQty(target)?BigInt(target).toLocaleString():'—'}`;
  summary.classList.toggle('is-error',invalid||!validQty(target)||total!==BigInt(target));
 }
 function addBatch(card,row,quantity=''){
  const body=card.querySelector('tbody');
  if(body.children.length>=100){show('Use at most 100 batches per Dispatch item.',true);return;}
  const tr=document.createElement('tr');
- tr.innerHTML='<td><input data-batch-number type="text" maxlength="128" aria-label="Batch Number" placeholder="Batch Number"></td><td><input data-batch-mfg type="date" aria-label="MFG Date"></td><td><input data-batch-exp type="date" aria-label="EXP Date"></td><td class="numeric"><input data-batch-qty type="text" inputmode="numeric" maxlength="19" aria-label="Batch Qty" placeholder="Qty"></td><td><button type="button" class="btn btn-ghost btn-small" data-remove-batch>Remove Batch</button></td>';
+ tr.innerHTML='<td><input data-batch-number type="text" maxlength="128" aria-label="Batch Number" placeholder="Batch Number"></td><td><input data-batch-mfg type="date" aria-label="MFG Date"></td><td><input data-batch-exp type="date" aria-label="EXP Date"></td><td class="numeric"><input data-batch-qty type="text" inputmode="numeric" maxlength="19" aria-label="Batch Quantity" placeholder="Quantity"></td><td><button type="button" class="btn btn-ghost btn-small" data-remove-batch>Remove Batch</button></td>';
  tr.querySelector('[data-batch-qty]').value=quantity;
  tr.dataset.autoQty=quantity?'1':'0';
  tr.addEventListener('input',event=>{if(event.target.matches('[data-batch-qty]'))tr.dataset.autoQty='0';updateTotal(card,row);});
@@ -36,7 +36,7 @@ function syncBatchCard(row){
   const heading=document.createElement('h3');heading.textContent=row.querySelector('td strong')?.textContent||'Dispatch Item';
   card.append(heading);
   const wrapper=document.createElement('div');wrapper.className='table-wrap';
-  wrapper.innerHTML='<table class="erp-table compact-table factory-batch-table"><thead><tr><th>Batch Number</th><th>MFG</th><th>EXP</th><th class="numeric">Batch Qty</th><th>Action</th></tr></thead><tbody></tbody></table>';
+  wrapper.innerHTML='<table class="erp-table compact-table factory-batch-table"><thead><tr><th>Batch Number</th><th>MFG</th><th>EXP</th><th class="numeric">Batch Quantity</th><th>Action</th></tr></thead><tbody></tbody></table>';
   card.append(wrapper);
   const footer=document.createElement('div');footer.className='factory-batch-footer';
   footer.innerHTML='<span data-batch-total role="status" aria-live="polite"></span><button type="button" class="btn btn-secondary btn-small" data-add-batch>Add Another Batch</button>';
@@ -57,11 +57,11 @@ function collectBatches(row,quantity){
  let total=0n;
  for(const tr of card.querySelectorAll('tbody tr')){
   const number=tr.querySelector('[data-batch-number]').value.trim(),mfg=tr.querySelector('[data-batch-mfg]').value,exp=tr.querySelector('[data-batch-exp]').value,qty=tr.querySelector('[data-batch-qty]').value.trim();
-  if(!number||!mfg||!exp||!validQty(qty))throw Error('Every batch needs its Batch Number, MFG, EXP and a positive whole Batch Qty.');
+  if(!number||!mfg||!exp||!validQty(qty))throw Error('Every batch needs its Batch Number, MFG, EXP and a positive whole Batch Quantity.');
   if(exp<=mfg)throw Error('EXP Date must be after MFG Date.');
   total+=BigInt(qty);batches.push({batch_number:number,mfg_date:mfg,exp_date:exp,qty:String(BigInt(qty))});
  }
- if(!batches.length||total!==BigInt(quantity))throw Error(`Batch total ${total.toLocaleString()} must equal Qty to Dispatch ${BigInt(quantity).toLocaleString()}.`);
+ if(!batches.length||total!==BigInt(quantity))throw Error(`Batch total ${total.toLocaleString()} must equal Quantity to Dispatch ${BigInt(quantity).toLocaleString()}.`);
  return batches;
 }
 button.addEventListener('click',async()=>{
@@ -71,11 +71,11 @@ button.addEventListener('click',async()=>{
   for(const row of host.querySelectorAll('[data-dispatch-line]')){
    const input=row.querySelector('[data-dispatch-qty]');if(!input||!input.value.trim())continue;
    const raw=input.value.trim();
-   if(!validQty(raw))throw Error('Dispatch Qty must be a positive whole number.');
-   if(BigInt(raw)>BigInt(row.dataset.remaining))throw Error(BigInt(row.dataset.readyReserved||'0')>0n?'Dispatch Qty exceeds the quantity available here. Dispatch staged quantities from Ready to Ship.':'Dispatch Qty exceeds the remaining confirmed quantity.');
+   if(!validQty(raw))throw Error('Dispatch Quantity must be a positive whole number.');
+   if(BigInt(raw)>BigInt(row.dataset.remaining))throw Error(BigInt(row.dataset.readyReserved||'0')>0n?'Dispatch Quantity exceeds the quantity available here. Dispatch staged quantities from Ready to Ship.':'Dispatch Quantity exceeds the remaining confirmed quantity.');
    lines.push({purchase_order_line_id:row.dataset.dispatchLine,dispatched_qty:String(BigInt(raw)),batches:collectBatches(row,raw)});
   }
-  if(!lines.length)throw Error('Enter a positive Dispatch Qty for at least one line.');
+  if(!lines.length)throw Error('Enter a positive Dispatch Quantity for at least one line.');
   const dispatchDate=document.getElementById('factoryDispatchDate').value;
   if(!dispatchDate)throw Error('Enter the actual Dispatch Date.');
   const accepted=window.erpConfirm?await window.erpConfirm({title:'Confirm Factory Dispatch',message:`Record local dispatch and Batch Details for ${lines.length} PO line(s)? Warehouse will record the actual goods received separately.`,confirmText:'Confirm Dispatch',cancelText:'Cancel'}):window.confirm('Record this Factory dispatch and its Batch Details?');

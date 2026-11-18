@@ -21,22 +21,22 @@ from SIERRA_LIFE.app.modules.shipments.models import (
 )
 
 CYCLE_COLUMNS = (
-    ("ORDERED", "Effective Ordered Qty", "ordered_qty"),
-    ("SUPPLIER_CONFIRMED", "Supplier Confirmed Qty — Total", "supplier_confirmed_qty"),
-    ("SUPPLIER_ADDITIONAL", "Additional Confirmed Qty", "additional_confirmed_qty"),
-    ("READY_TO_SHIP", "Ready to Ship Qty", "ready_to_ship_qty"),
-    ("TOTAL_DISPATCHED", "Total Dispatched Qty — Cumulative", "total_dispatched_qty"),
+    ("ORDERED", "Effective Ordered Quantity", "ordered_qty"),
+    ("SUPPLIER_CONFIRMED", "Supplier Confirmed Quantity — Total", "supplier_confirmed_qty"),
+    ("SUPPLIER_ADDITIONAL", "Additional Confirmed Quantity", "additional_confirmed_qty"),
+    ("READY_TO_SHIP", "Ready to Ship Quantity", "ready_to_ship_qty"),
+    ("TOTAL_DISPATCHED", "Total Dispatched Quantity — Cumulative", "total_dispatched_qty"),
     ("DISPATCHED", "Dispatched — Current Stage", "dispatched_qty"),
-    ("IN_TRANSIT", "In Transit Qty", "in_transit_qty"),
-    ("IN_PORT", "Arrived at Port Qty", "in_port_qty"),
-    ("CLEARED", "Cleared / Ready for Receiving Qty", "cleared_qty"),
-    ("RECEIVED", "Received Good Qty", "received_qty"),
-    ("REMAINING_TO_DISPATCH", "Remaining to Dispatch Qty", "remaining_to_dispatch_qty"),
-    ("SUPPLIER_SHORTFALL", "Supplier Shortfall Qty", "supplier_shortfall_qty"),
+    ("IN_TRANSIT", "In Transit Quantity", "in_transit_qty"),
+    ("IN_PORT", "Arrived at Port Quantity", "in_port_qty"),
+    ("CLEARED", "Cleared / Ready for Receiving Quantity", "cleared_qty"),
+    ("RECEIVED", "Received Good Quantity", "received_qty"),
+    ("REMAINING_TO_DISPATCH", "Remaining to Dispatch Quantity", "remaining_to_dispatch_qty"),
+    ("SUPPLIER_SHORTFALL", "Supplier Shortfall Quantity", "supplier_shortfall_qty"),
     # Retain previously supported URLs without silently changing their meaning.
     ("ORDERED_NOT_DISPATCHED", "Ordered Not Dispatched (Order Basis)", "ordered_not_dispatched_qty"),
-    ("RECEIVED_DAMAGE", "Received Damaged Qty", "received_damage_qty"),
-    ("RECEIVED_MISSING", "Receipt Missing Qty", "received_missing_qty"),
+    ("RECEIVED_DAMAGE", "Received Damaged Quantity", "received_damage_qty"),
+    ("RECEIVED_MISSING", "Receipt Missing Quantity", "received_missing_qty"),
 )
 COLUMN_BY_KEY = {key: (label, column) for key, label, column in CYCLE_COLUMNS}
 CYCLE_SORT_KEYS = frozenset(COLUMN_BY_KEY)
@@ -45,7 +45,7 @@ CYCLE_SCOPE_NOTE = (
     "Procurement / shipment metrics cover matching PO lines across all warehouses: "
     "POs and shipments have no destination-warehouse FK. Warehouse and stock filters "
     "scope physical stock / matching Items, not the destination of a PO. Received "
-    "means confirmed Good Qty; damage and missing quantities are separate. "
+    "means confirmed Good Quantity; damage and missing quantities are separate. "
     "Ready to Ship means valid staged units not yet dispatched; it is not warehouse stock or extra supply to add to ordered/confirmed totals. "
     "Cumulative dispatched overlaps current stages and is not an additional stage. "
     "Shortfall is shown after a supplier response. Ambiguous legacy receipts without a line/batch FK are not assigned to multi-line shipments."

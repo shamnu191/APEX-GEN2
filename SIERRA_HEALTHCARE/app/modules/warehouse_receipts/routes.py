@@ -576,7 +576,7 @@ def export_receipts():
     output = supplement.xlsx(
         [
             "Warehouse Receipt ID", "PO Number", "Dispatch ID", "Shipment ID", "BL No", "Container Number", "Item Code", "NUPCO Code",
-            "Item Name", "Shipment Qty", "Good Qty", "Damage Qty", "Missing Qty", "Accounted Qty", "Batch", "MFG Date", "EXP Date",
+            "Item Name", "Shipment Quantity", "Good Quantity", "Damage Quantity", "Missing Quantity", "Accounted Quantity", "Batch", "MFG Date", "EXP Date",
             "SFDA Status At Receipt", "Locations", "Damage Report ID", "Damage Remarks", "Received By", "Received Date", "Current Receiving Status",
             "Receipt Allocation Status", "PO Comments", "Line Comments", *SUMMARY_HEADERS,
         ],
@@ -586,10 +586,10 @@ def export_receipts():
         filters={"Search": q or None, "Status": RECEIVING_STATUS_LABELS.get(status, status) if status else None},
         summary_metrics=[
             ("RECEIPT LINES", EXCEL_RECORD_COUNT),
-            ("TOTAL GOOD QTY", '=SUM(K9:K1048576)/2'),
-            ("TOTAL DAMAGE QTY", '=SUM(L9:L1048576)/2'),
+            ("TOTAL GOOD QUANTITY", '=SUM(K9:K1048576)/2'),
+            ("TOTAL DAMAGE QUANTITY", '=SUM(L9:L1048576)/2'),
         ],
-        total_columns=["Shipment Qty", "Good Qty", "Damage Qty", "Missing Qty", "Accounted Qty"],
+        total_columns=["Shipment Quantity", "Good Quantity", "Damage Quantity", "Missing Quantity", "Accounted Quantity"],
     )
     add_audit_event(
         module="warehouse_receipt",

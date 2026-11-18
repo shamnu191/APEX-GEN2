@@ -13,6 +13,7 @@ from openpyxl.styles import Font
 from sqlalchemy import select, tuple_
 
 from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
+from SIERRA_HEALTHCARE.app.core.quantity_labels import quantity_header_key
 from SIERRA_HEALTHCARE.app.core.references import reserve_references
 from SIERRA_HEALTHCARE.app.core.timezone import utcnow
 from SIERRA_HEALTHCARE.app.extensions import db
@@ -22,7 +23,7 @@ from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import trackin
 from SIERRA_HEALTHCARE.app.modules.items.models import Item
 
 MAX_BOOKING_UPLOAD_BYTES = 8 * 1024 * 1024
-BOOKING_TEMPLATE_HEADERS = ["PO Number", "Line Number", "NUPCO Code", "Area", "Type", "Booked Qty", "Delivery Date", "Remarks"]
+BOOKING_TEMPLATE_HEADERS = ["PO Number", "Line Number", "NUPCO Code", "Area", "Type", "Booked Quantity", "Delivery Date", "Remarks"]
 
 
 class BookingImportError(ValueError):
@@ -63,7 +64,7 @@ class BookingImportValidation:
 
 
 def _key(value) -> str:
-    return " ".join(str(value or "").strip().split()).casefold()
+    return quantity_header_key(value)
 
 
 def _text(cell) -> str:
@@ -144,6 +145,7 @@ def _read_workbook(file_bytes: bytes):
         "delivery date": "delivery_date",
         "remarks": "remarks",
     }
+    aliases = {_key(label): key for label, key in aliases.items()}
     for idx in range(1, min(ws.max_row, 15) + 1):
         row_map = {}
         for col in range(1, ws.max_column + 1):
@@ -216,7 +218,7 @@ def validate_booking_workbook(file_bytes: bytes) -> BookingImportValidation:
             if not val:
                 errors.append(RowError(r, col, "", f"{col} is required."))
         if qty is None:
-            errors.append(RowError(r, "Booked Qty", _text(vals["booked_qty"]), "Booked Qty must be a positive whole number."))
+            errors.append(RowError(r, "Booked Quantity", _text(vals["booked_qty"]), "Booked Quantity must be a positive whole number."))
         if delivery_date_error:
             errors.append(RowError(r, "Delivery Date", _text(vals["delivery_date"]), delivery_date_error))
         raw_rows.append({
@@ -252,7 +254,7 @@ def validate_booking_workbook(file_bytes: bytes) -> BookingImportValidation:
         available = int(tracking.remaining_qty if tracking is not None else 0)
         cumulative[int(op.id)] += int(row["booked_qty"])
         if cumulative[int(op.id)] > available:
-            errors.append(RowError(row["excel_row"], "Booked Qty", str(row["booked_qty"]), f"Cumulative workbook booking exceeds current Available to Book Qty ({available:,}).")); continue
+            errors.append(RowError(row["excel_row"], "Booked Quantity", str(row["booked_qty"]), f"Cumulative workbook booking exceeds current Available to Book Quantity ({available:,}).")); continue
         row["operations_entry_id"] = int(op.id)
         row["item_id"] = int(op.item_id)
         valid_rows.append(row)
@@ -297,7 +299,7 @@ def import_booking_rows(rows: list[dict], *, actor_id: int, filename: str) -> di
         tracking = tracking_map.get(entry_id)
         available = int(tracking.remaining_qty if tracking is not None else 0)
         if requested > available:
-            raise BookingImportError(f"Operations ID {entry_id} now has only {available:,} qty available to book.")
+            raise BookingImportError(f"Operations ID {entry_id} now has only {available:,} quantity available to book.")
 
     refs = reserve_references("BK", len(rows), date_format="%y%m%d")
     now = utcnow()
@@ -339,7 +341,7 @@ def import_booking_rows(rows: list[dict], *, actor_id: int, filename: str) -> di
         add_audit_event(
             module="operations",
             action="operations_qty_booked",
-            summary=f"{ref} booked {booking.booked_qty:,} qty against Operations ID {line.id} by Excel import.",
+            summary=f"{ref} booked {booking.booked_qty:,} quantity against Operations ID {line.id} by Excel import.",
             entity_type="operations_booking",
             entity_id=booking.id,
             reference=ref,

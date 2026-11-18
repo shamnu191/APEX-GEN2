@@ -87,7 +87,7 @@
       tr.append(el('td','',row.item_name||'—'));
       const qty=el('td','quantity-cell'),input=el('input','drq-requested-qty');
       input.type='text';input.inputMode='numeric';input.pattern='[0-9]+';input.required=true;input.autocomplete='off';
-      input.value=String(row.requested_qty);input.dataset.drqQuantity=keyOf(row);input.setAttribute('aria-label','Requested Qty for '+String(row.item_name||row.item_code||'item'));
+      input.value=String(row.requested_qty);input.dataset.drqQuantity=keyOf(row);input.setAttribute('aria-label','Requested Quantity for '+String(row.item_name||row.item_code||'item'));
       input.addEventListener('input',()=>{row.requested_qty=input.value;mark();});qty.append(input);tr.append(qty);
       const action=el('td','action-cell'),remove=el('button','btn btn-ghost btn-small','Remove');
       remove.type='button';remove.setAttribute('aria-label','Remove '+String(row.item_name||row.item_code||'item'));
@@ -119,7 +119,7 @@
   };
   const renderCandidates=items=>{
     const head=$('drqCandidateHead'),body=$('drqCandidateBody');head.replaceChildren();body.replaceChildren();
-    const labels=kind==='pos'?['PO Number','Area','Hospital','Action']:kind==='areas'?['Area','Action']:kind==='lines'?['PO Line','Item Code / NUPCO','Item Name','Requestable Qty','Action']:['Item Code / NUPCO','Item Name','Action'];
+    const labels=kind==='pos'?['PO Number','Area','Hospital','Action']:kind==='areas'?['Area','Action']:kind==='lines'?['PO Line','Item Code / NUPCO','Item Name','Requestable Quantity','Action']:['Item Code / NUPCO','Item Name','Action'];
     const hr=el('tr');for(const label of labels)hr.append(el('th',label==='Action'?'action-head':'',label));head.append(hr);
     for(const row of items){
       const tr=el('tr'),action=el('td','action-cell'),button=el('button','btn btn-row-action');
@@ -188,7 +188,7 @@
       if(!lines.length&&requestType!=='CELIAC'){message(error,'Add at least one requested item.');$('drqCandidateSearch').focus();return null;}
       for(const row of lines){
         if(!positiveInteger(keyOf(row))||!positiveInteger(row.requested_qty)){
-          message(error,'Enter a positive whole Requested Qty for each item.');return null;
+          message(error,'Enter a positive whole Requested Quantity for each item.');return null;
         }
       }
       if(poLines){

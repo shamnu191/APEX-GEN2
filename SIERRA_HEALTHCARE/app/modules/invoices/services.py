@@ -112,12 +112,12 @@ def parse_bool(value, *, default: bool = False) -> bool:
 def parse_positive_qty(value) -> int:
     raw = str(value or "").strip()
     if not raw:
-        raise InvoiceValidationError("Invoice Qty is required.")
+        raise InvoiceValidationError("Invoice Quantity is required.")
     if not raw.isdigit():
-        raise InvoiceValidationError("Invoice Qty must be a whole positive number.")
+        raise InvoiceValidationError("Invoice Quantity must be a whole positive number.")
     qty = int(raw)
     if qty <= 0:
-        raise InvoiceValidationError("Invoice Qty must be greater than zero.")
+        raise InvoiceValidationError("Invoice Quantity must be greater than zero.")
     return qty
 
 
@@ -429,7 +429,7 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
                 requested_by_line[line_id] += row['invoice_qty']
     for line_id, qty in historical_requested.items():
         if qty > opening_map[line_id].unmatched_qty:
-            raise InvoiceValidationError(f'Historical Invoice Qty {qty:,} exceeds unmatched opening Qty {opening_map[line_id].unmatched_qty:,} for PO Line {line_id}.')
+            raise InvoiceValidationError(f'Historical Invoice Quantity {qty:,} exceeds unmatched opening Quantity {opening_map[line_id].unmatched_qty:,} for PO Line {line_id}.')
     # Price validation also applies to fully historical invoices with zero NEW delta.
     for line in line_map.values():
         canonical_unit_price(line)
@@ -444,7 +444,7 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
         remaining = max(0, int(tracking.remaining_qty if tracking is not None else (effective - current)))
         if requested > remaining:
             raise InvoiceValidationError(
-                f"PO {line.order.external_po_number} / Line {line.line_number}: Remaining Qty is {remaining:,}; requested Invoice Qty is {requested:,}."
+                f"PO {line.order.external_po_number} / Line {line.line_number}: Remaining Quantity is {remaining:,}; requested Invoice Quantity is {requested:,}."
             )
         # Resolve/validate price before any Header is flushed.
         canonical_unit_price(line)
@@ -525,7 +525,7 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
         except OpeningValidationError as exc:
             raise InvoiceValidationError(str(exc)) from exc
         add_audit_event(module='INVOICES', action='HISTORICAL_INVOICES_RECONCILED', entity_type='InvoiceBatch',
-            summary='Real historical Invoice Lines reconciled without increasing effective invoiced Qty.',
+            summary='Real historical Invoice Lines reconciled without increasing effective invoiced Quantity.',
             actor_id=actor_user.id, metadata={'line_count':len(pending_matches), 'matched_qty':sum(r[2] for r in pending_matches)})
     return created
 
@@ -607,7 +607,7 @@ def resolve_bulk_po_lines(rows: list[dict], *, actor_user, include_money: bool =
     """Resolve only PO + Line in one batched committed lookup.
 
     This is the first phase of the high-speed bulk workflow. Invoice Number and
-    Qty are intentionally not required yet. No per-keystroke queries occur.
+    Quantity are intentionally not required yet. No per-keystroke queries occur.
     """
     if not isinstance(rows, list) or not rows:
         raise InvoiceValidationError("Paste or enter at least one PO / Line row.")
@@ -816,13 +816,13 @@ def resolve_bulk_rows(rows: list[dict], *, actor_user, include_money: bool = Tru
         remaining = max(0, int(tracking.remaining_qty if tracking is not None else (_effective_qty(line) - current)))
         if requested > remaining:
             aggregate_errors[line_id] = (
-                f"PO {line.order.external_po_number} / Line {line.line_number}: Remaining Qty {remaining:,}; "
-                f"Bulk Invoice Qty {requested:,}; exceeds by {requested - remaining:,}."
+                f"PO {line.order.external_po_number} / Line {line.line_number}: Remaining Quantity {remaining:,}; "
+                f"Bulk Invoice Quantity {requested:,}; exceeds by {requested - remaining:,}."
             )
     for line_id, requested in historical_requested.items():
         opening = opening_map[line_id]
         if requested > opening.unmatched_qty:
-            aggregate_errors[line_id] = f'Historical Invoice Qty {requested:,} exceeds unmatched opening Qty {opening.unmatched_qty:,}.'
+            aggregate_errors[line_id] = f'Historical Invoice Quantity {requested:,} exceeds unmatched opening Quantity {opening.unmatched_qty:,}.'
     if aggregate_errors:
         for result in result_by_row.values():
             line_id = result.get("operations_line_id")

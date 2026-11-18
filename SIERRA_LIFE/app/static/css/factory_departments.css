@@ -1,0 +1,45 @@
+.factory-department-panel { margin-bottom: 20px; }
+.factory-department-panel .panel-head p { max-width: 950px; }
+.factory-department-form { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.factory-department-form label { margin: 0; }
+.factory-department-form select,
+.factory-department-form input:not([type=checkbox]) {
+  min-height: 38px;
+  border: 1px solid var(--border, #dce5f0);
+  border-radius: 9px;
+  padding: 7px 10px;
+  background: var(--surface, #fff);
+  color: inherit;
+  font: inherit;
+}
+.factory-department-form input[name=reason] { min-width: 210px; max-width: 380px; flex: 1; }
+.factory-department-access fieldset { display: flex; gap: 16px; flex-wrap: wrap; border: 0; margin: 0; padding: 0; }
+.factory-department-access fieldset label { display: flex; gap: 7px; align-items: center; }
+.factory-department-form input[type=checkbox] { width: 17px; height: 17px; accent-color: #16867c; }
+.factory-department-panel .sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden;
+  clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+@media (max-width: 800px) {
+  .factory-department-panel .table-wrap { overflow: visible; }
+  .factory-department-panel .erp-table,
+  .factory-department-panel .erp-table tbody,
+  .factory-department-panel .erp-table tr { display: block; width: 100%; min-width: 0; }
+  .factory-department-panel .erp-table thead { display: none; }
+  .factory-department-panel .erp-table tr { padding: 12px 0; border-bottom: 1px solid var(--border, #dce5f0); }
+  body.apex-ref-ui .factory-department-panel .erp-table td {
+    display: block; width: 100%; max-width: none; box-sizing: border-box;
+    height: auto; min-height: 0; overflow: visible;
+    padding: 7px 16px; border: 0; white-space: normal; text-align: left; overflow-wrap: anywhere;
+  }
+  .factory-department-panel .erp-table td[data-label]::before {
+    content: attr(data-label); display: block; margin-bottom: 5px;
+    color: var(--muted, #637f9f); font-size: 11px; font-weight: 600; text-transform: uppercase;
+  }
+  .factory-department-form { min-width: 0; }
+  .factory-department-form > label { width: 100%; min-width: 0; }
+  .factory-department-form select,
+  .factory-department-form input[name=reason] { width: 100%; min-width: 0; max-width: none; box-sizing: border-box; }
+  .factory-department-access fieldset { width: 100%; gap: 10px 16px; }
+  .factory-department-form button { min-height: 40px; }
+}

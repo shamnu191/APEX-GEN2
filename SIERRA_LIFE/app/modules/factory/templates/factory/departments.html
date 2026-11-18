@@ -1,0 +1,30 @@
+{% extends 'layouts/base.html' %}
+{% from 'components/pagination.html' import render_pagination %}
+{% block title %}Factory · Department Routing · {{ app_name }}{% endblock %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static', filename='css/factory_departments.css') }}?v=0190">{% endblock %}
+{% block content %}
+<section class="hero-strip phase4-hero"><div><span class="phase-tag">FACTORY</span><div><h2>Department Routing</h2><p>Assign Factory products and authorize each team to respond to its own order lines.</p></div></div><div class="toolbar-actions"><a class="btn btn-secondary" href="{{ url_for('factory.order_requests') }}">Order Request</a></div></section>
+<section class="panel factory-department-panel">
+  <div class="panel-head"><div><p class="eyebrow">Product responsibility</p><h2>Product Departments</h2><p>New order lines use the configured department. Existing line assignments retain their original department. An unassigned line must be routed before a team can confirm it.</p></div></div>
+  <form method="get" class="items-searchbar phase4-filter-toolbar"><input type="hidden" name="user_q" value="{{ user_q }}"><div class="search-field"><span>⌕</span><input name="q" type="search" value="{{ q }}" placeholder="Search item code, NUPCO or product"></div><button class="btn btn-primary" type="submit">Search</button><a class="btn btn-ghost" href="{{ url_for('factory_departments.setup') }}">Clear</a></form>
+  <div class="table-wrap"><table class="erp-table compact-table"><thead><tr><th>Item / NUPCO</th><th>Product</th><th>Department Assignment</th></tr></thead><tbody>
+  {% for item in item_page.items %}{% set mapping=mappings.get(item.id) %}<tr><td data-label="Item / NUPCO"><strong>{{ item.item_code }}</strong><small class="cell-secondary">{{ item.nupco_code }}</small></td><td data-label="Product">{{ item.item_name }}</td><td data-label="Department Assignment">
+    <form method="post" class="factory-department-form" data-item-routing="{{ item.id }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="item"><input type="hidden" name="item_id" value="{{ item.id }}"><input type="hidden" name="expected_version" value="{{ mapping.version if mapping else 0 }}">
+      <label><span class="sr-only">Department for {{ item.item_code }}</span><select name="department_code" required aria-label="Department for {{ item.item_code }}"><option value="">Select department</option>{% for code,label in departments.items() %}<option value="{{ code }}"{% if mapping and mapping.department_code==code %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+      <label><span class="sr-only">Reason for assignment</span><input name="reason" maxlength="1000" required placeholder="Reason for assignment" aria-label="Reason for {{ item.item_code }} department assignment"></label><button type="submit" class="btn btn-secondary">Save</button>
+    </form></td></tr>{% else %}<tr><td colspan="3"><div class="empty-state"><strong>No active products found</strong><span>Products received with customer orders will appear here.</span></div></td></tr>{% endfor %}
+  </tbody></table></div>{{ render_pagination(item_page,'items','factory_departments.setup',page_window=5) }}
+</section>
+<section class="panel factory-department-panel">
+  <div class="panel-head"><div><p class="eyebrow">Team authorization</p><h2>Department Access</h2><p>Users also need centralized Sierra Life and Factory edit permission. A department grant does not expand their customer or supplier access. Factory Administrators can review all departments.</p></div></div>
+  <form method="get" class="items-searchbar phase4-filter-toolbar"><input type="hidden" name="q" value="{{ q }}"><div class="search-field"><span>⌕</span><input name="user_q" type="search" value="{{ user_q }}" placeholder="Search Factory username"></div><button class="btn btn-primary" type="submit">Find User</button></form>
+  <div class="table-wrap"><table class="erp-table compact-table"><thead><tr><th>Factory User</th><th>Authorized Departments</th></tr></thead><tbody>
+  {% for user in users %}<tr><td data-label="Factory User"><strong>{{ user.username }}</strong>{% if user.is_admin %}<small class="cell-secondary">Factory Administrator · all departments</small>{% endif %}</td><td data-label="Authorized Departments">
+    <form method="post" class="factory-department-form factory-department-access" data-user-routing="{{ user.id }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="access"><input type="hidden" name="user_id" value="{{ user.id }}"><input type="hidden" name="expected_version" value="{{ access_versions[user.id] }}">
+      <fieldset><legend class="sr-only">Departments for {{ user.username }}</legend>{% for code,label in departments.items() %}<label><input type="checkbox" name="department_codes" value="{{ code }}"{% if code in access[user.id] %} checked{% endif %}>{{ label }}</label>{% endfor %}</fieldset>
+      <input name="reason" maxlength="1000" required placeholder="Reason for access change" aria-label="Reason for {{ user.username }} access change"><button type="submit" class="btn btn-secondary">Save Access</button>
+    </form></td></tr>{% else %}<tr><td colspan="2"><div class="empty-state"><strong>No matching active Factory users</strong><span>Manage workspace and module access in centralized administration first.</span></div></td></tr>{% endfor %}
+  </tbody></table></div>{% if more_users %}<p class="muted">Showing the first 30 users. Refine the username search to find another user.</p>{% endif %}
+</section>
+{% endblock %}

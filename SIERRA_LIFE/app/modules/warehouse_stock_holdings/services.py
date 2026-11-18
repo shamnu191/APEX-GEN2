@@ -198,8 +198,8 @@ def create_holding(*, actor_id, warehouse_id, held_for, remarks, lines, idempote
             if not isinstance(row, dict):
                 raise HoldingError("Invalid Holding line.")
             aid = whole(row.get("allocation_id"), "Inventory position")
-            combined[aid] += whole(row.get("quantity"), "Hold Qty")
-            whole(combined[aid], "Combined Hold Qty")
+            combined[aid] += whole(row.get("quantity"), "Hold Quantity")
+            whole(combined[aid], "Combined Hold Quantity")
         token, digest, previous = _request(actor, idempotency_key, "CREATE", {
             "warehouse_id": wid, "held_for": recipient, "reason": reason, "lines": sorted(combined.items())})
         if previous:

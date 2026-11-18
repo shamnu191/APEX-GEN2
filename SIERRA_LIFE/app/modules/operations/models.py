@@ -225,7 +225,7 @@ class OperationsSalesTransfer(db.Model):
 
 
 class OperationsBookingHeader(db.Model):
-    """Human-facing Booking group for one multi-line Book Qty submission.
+    """Human-facing Booking group for one multi-line Book Quantity submission.
 
     Existing OperationsBooking rows remain the exact line transactions used by
     Batch Allocation / Transfer Out.  The header supplies one shared BK reference

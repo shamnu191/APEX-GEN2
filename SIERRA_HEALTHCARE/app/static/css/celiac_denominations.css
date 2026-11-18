@@ -1,0 +1,20 @@
+.celiac-denomination-master{min-width:0}
+.celiac-box-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.celiac-box-card{display:block;color:inherit;text-decoration:none;padding:22px}
+.celiac-box-card h2{margin-top:0}
+.celiac-denomination-wrap{max-width:100%;overflow-x:auto}
+.celiac-denomination-table{width:100%;min-width:980px;table-layout:fixed}
+.celiac-denomination-table .denom-code{width:14%}
+.celiac-denomination-table .denom-nupco{width:17%}
+.celiac-denomination-table .denom-name{width:27%}
+.celiac-denomination-table .denom-uom{width:10%}
+.celiac-denomination-table .denom-updated{width:15%}
+.celiac-denomination-table .denom-value{width:17%}
+.celiac-denomination-table th,.celiac-denomination-table td{vertical-align:middle;overflow-wrap:anywhere}
+.celiac-denomination-table thead th{position:sticky;top:0;z-index:1}
+.celiac-denomination-table .quantity-cell,.celiac-denomination-table .quantity-head{text-align:right}
+.celiac-denomination-input{width:100%;min-width:0;box-sizing:border-box;text-align:right;font-variant-numeric:tabular-nums}
+.celiac-item-name{font-size:15px;line-height:1.35}
+.celiac-denom-author{display:block}
+.celiac-not-required{display:flex;justify-content:flex-end;align-items:center;gap:6px;font-size:11px;margin-top:6px;white-space:normal}
+@media(max-width:650px){.celiac-box-cards{grid-template-columns:1fr}}

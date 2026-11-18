@@ -244,17 +244,17 @@ def _apply_remaining_target(source, proposed, line, snap):
         qty = proposed.get('quantity')
         if qty is not None and qty - commitments != target:
             raise PatchConflict(
-                f'QTY and REMAINING QTY conflict: QTY {qty} minus effective invoiced '
+                f'QUANTITY and REMAINING QUANTITY conflict: QUANTITY {qty} minus effective invoiced '
                 f'{snap.invoiced_qty}, active booked {snap.booked_qty} and active hold '
                 f'{snap.on_hold_qty} gives {qty - commitments}, not the requested {target}. '
                 'Correct the supplied values; neither column takes priority.')
     elif target != snap.remaining_qty:
         try:
-            proposed['quantity'] = quantity(target + commitments, 'Derived QTY')
+            proposed['quantity'] = quantity(target + commitments, 'Derived QUANTITY')
         except ValueError as exc:
-            raise PatchConflict(f'REMAINING QTY cannot be achieved through a safe QTY adjustment: {exc}') from None
+            raise PatchConflict(f'REMAINING QUANTITY cannot be achieved through a safe QUANTITY adjustment: {exc}') from None
     if target != snap.remaining_qty and target < 0:
-        raise PatchConflict('A different negative REMAINING QTY target would put ordered quantity below current commitments. Existing historical balances are preserved; no invoice, booking, hold or opening is rewritten.')
+        raise PatchConflict('A different negative REMAINING QUANTITY target would put ordered quantity below current commitments. Existing historical balances are preserved; no invoice, booking, hold or opening is rewritten.')
 
 
 def _patch_physical_fields(source, line):
@@ -321,9 +321,9 @@ def _patch_effects(source, proposed, line, snap):
         change = _change(field, old, new)
         change['change_type'] = 'DERIVED_EFFECT'
         if field == 'remaining' and source.get('remaining') is not None:
-            change.update(column_label='Requested REMAINING QTY', change_type='REQUESTED_TARGET')
+            change.update(column_label='Requested REMAINING QUANTITY', change_type='REQUESTED_TARGET')
         elif field == 'remaining':
-            change['column_label'] = 'REMAINING QTY (calculated)'
+            change['column_label'] = 'REMAINING QUANTITY (calculated)'
         effects.append(change)
     return effects
 
@@ -513,7 +513,7 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
                 if partial:
                     missing = []
                     if source.get('quantity') is None:
-                        missing.append('QTY')
+                        missing.append('QUANTITY')
                     if row.get('line_type') != 'PENALTY' and source.get('vat_rate') is None:
                         missing.append('VAT %')
                     if missing:
@@ -581,7 +581,7 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
                         field = change['field_name']
                         change['column_label'] = labels.get(field_inputs.get(field, field), change['column_label'])
                         if field == 'quantity' and source.get('remaining') is not None and 'quantity' not in provided:
-                            change.update(column_label='QTY (derived adjustment)', change_type='DERIVED_ADJUSTMENT')
+                            change.update(column_label='QUANTITY (derived adjustment)', change_type='DERIVED_ADJUSTMENT')
                     changes.extend(_patch_effects(source, row, line, snap))
         except (ValueError, TypeError, ArithmeticError) as exc:
             errors.append(_error(n, 'Business validation', '', str(exc)))

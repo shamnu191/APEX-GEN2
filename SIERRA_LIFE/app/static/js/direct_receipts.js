@@ -32,9 +32,9 @@
     const itemValid=Boolean(itemId.value);
     if(submit) submit.disabled=!(qtyValid&&reasonValid&&itemValid);
     if(!Number.isFinite(r)||!Number.isFinite(g)||!Number.isFinite(d)||!Number.isFinite(m)) message.textContent='Expected/Received, Good, Damage and Missing quantities must be whole numbers.';
-    else if(remaining!==0) message.textContent=`Expected / Received Qty must equal Good Qty + Damage Qty + Missing Qty. Remaining: ${fmt(remaining)}.`;
-    else if(damaged&&!reason.value.trim()) message.textContent='Damage Reason is required when Damage Qty is greater than 0.';
-    else message.textContent='Physical quantities balance. Good Qty moves to Pending Allocation; Damage and Missing remain separate history only.';
+    else if(remaining!==0) message.textContent=`Expected / Received Quantity must equal Good Quantity + Damage Quantity + Missing Quantity. Remaining: ${fmt(remaining)}.`;
+    else if(damaged&&!reason.value.trim()) message.textContent='Damage Reason is required when Damage Quantity is greater than 0.';
+    else message.textContent='Physical quantities balance. Good Quantity moves to Pending Allocation; Damage and Missing remain separate history only.';
   };
 
   if(pickerHost){

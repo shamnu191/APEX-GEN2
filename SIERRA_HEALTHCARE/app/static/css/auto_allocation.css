@@ -120,3 +120,6 @@
 }
 
 @media(min-width:1360px){.aa-hub-grid{grid-template-columns:repeat(3,minmax(0,400px));max-width:1236px}}
+
+/* 0189: the Excluded PO line table uses the existing numeric cell class. */
+.aa-table .numeric {text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}

@@ -3,7 +3,7 @@
   const host=document.getElementById('factoryOrder');if(!host)return;
   const output=document.getElementById('factoryMessage');let busy=false;
   const show=(message,error=false)=>{output.hidden=false;output.textContent=message;output.className=`inline-message ${error?'is-error':'is-success'}`;};
-  const quantity=value=>{const v=String(value??'').trim();if(!/^\d+$/.test(v)||BigInt(v)>9223372036854775807n)throw Error('Confirmed Qty must be a nonnegative whole number.');return v;};
+  const quantity=value=>{const v=String(value??'').trim();if(!/^\d+$/.test(v)||BigInt(v)>9223372036854775807n)throw Error('Confirmed Quantity must be a nonnegative whole number.');return v;};
   const setBusy=value=>{busy=value;host.querySelectorAll('[data-factory-action],[data-factory-decision]').forEach(b=>b.disabled=value);const b=document.getElementById('factoryDecisionConfirm');if(b)b.disabled=value;};
   async function post(url,payload){
     const response=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRFToken':document.querySelector('meta[name="csrf-token"]')?.content??''},body:JSON.stringify(payload)});
@@ -33,7 +33,7 @@
     try{
       const raw=row.querySelector('[data-factory-qty]')?.value.trim()??'';
       const extra=raw?BigInt(quantity(raw))-BigInt(row.dataset.expectedOrdered):0n;
-      note.hidden=!raw||extra===0n;note.textContent=raw&&extra!==0n?`${extra>0n?'Above':'Below'} Ordered Qty by ${(extra<0n?-extra:extra).toLocaleString()}. Requester approval is required; Ordered Qty stays unchanged.`:'';
+      note.hidden=!raw||extra===0n;note.textContent=raw&&extra!==0n?`${extra>0n?'Above':'Below'} Ordered Quantity by ${(extra<0n?-extra:extra).toLocaleString()}. Requester approval is required; Ordered Quantity stays unchanged.`:'';
     }catch(_){note.hidden=true;}
   }
   for(const row of host.querySelectorAll('[data-factory-line]')){

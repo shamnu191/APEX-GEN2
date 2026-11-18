@@ -1,4 +1,4 @@
-/* Warehouse stock response: original stock or authorized substitutions, one
+/* Warehouse stock response: original stock or authorized substitutions, one continuous request page, an inline
    item editor, explicit batch add/delete, and a final review. BIGINT IDs and
    quantities remain strings/BigInt. Draft assembly never commits inventory. */
 (() => {
@@ -68,7 +68,7 @@
     const response = await fetch(url, {credentials:'same-origin', ...options, headers:{Accept:'application/json','X-CSRFToken':csrf,...options.headers}});
     if (!(response.headers.get('content-type') || '').includes('application/json')) throw new Error('Your session may have expired. Keep your edits here, sign in in another tab, and retry.');
     const data = await response.json();
-    if (!response.ok || data.ok === false) throw new Error(data.error || data.message || 'The request could not be completed. Your edits have been retained.');
+    if (!response.ok || data.ok === false) { singlePage.applyContext(data); throw new Error(data.error || data.message || 'The request could not be completed. Your edits have been retained.'); }
     return data;
   };
   const allItems = () => [...direct.values(), ...groups.flatMap(group => group.items)];
@@ -78,6 +78,17 @@
   const trash = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7M14 10v7"/></svg>';
   const originalLabel = rid => `PO: ${byId(rid)?.po || '—'}\nLine: ${byId(rid)?.line || '—'}\n${byId(rid)?.item.item_code || rid}`;
   const poIdentity = rid => `<span class="drq-po">PO: ${esc(byId(rid)?.po || '—')}</span><small class="drq-line">Line: ${esc(byId(rid)?.line || '—')}</small>`;
+  const singlePage = window.ApexWarehousePage.mount({originals,cfg,
+    state:o=>{const group=groupForLine(o.id), replacement=replacementCoverage(o.id);return {
+      covered:qty(direct.get(o.id))+replacement,
+      replacement:replacement>0n || Boolean(group),
+      suggested:suggestions.some(s=>s.request_line_id===o.id),
+      unable:o.el.querySelector('[data-unable]').checked,
+      reason:o.el.querySelector('[data-unable-reason]').value.trim(),
+      incompleteGroup:Boolean(group&&!group.items.length)
+    };},
+    updateContext:data=>{Object.entries(data.original_availability||{}).forEach(([id,value])=>originalAvailability.set(String(id),safe(value)));}
+  });
   const pendingEdit = () => Boolean(active?.dirty);
   function clearLineSelection(rid, asUnable=false) {
     const original=byId(rid);if(!original)return;
@@ -106,29 +117,28 @@
     return true;
   }
   function setStage(next) {
-    if(requiresPlanMethod&&!planMethod)next=1;
     stage = next;
-    $('originalStep').hidden = next !== 1; $('replacementStep').hidden = next !== 2; $('reviewStep').hidden = next !== 3;
-    $('draftResponse').hidden = next !== 2; $('reviewResponse').hidden = next === 3;
-    $('backWorkflow').hidden = next !== 1;
-    $('downloadDraftSummary').hidden = next !== 3; $('submitGroupOffer').hidden = next !== 3; $('backToEdit').hidden = next !== 3;
-    [$('groupStepLabel'),$('replacementStepLabel'),$('reviewStepLabel')].forEach((el,index) => {
-      if (index + 1 === next) el.setAttribute('aria-current','step'); else el.removeAttribute('aria-current');
-    });
-    refreshOriginals(); renderDraft(); updateSummary();
-    if (next === 2) { refreshPlanNavigation(); renderPicker(); }
-    updateSequence();
-    enforcePlanChoice();
-    if (next === 3) {
-      try { approvalControl.preview(payload()); } catch (error) { approvalControl.invalidate(); fail(error.message); }
-    } else approvalControl.invalidate();
+    // The complete requested-item table is present during preparation and review.
+    $('originalStep').hidden=false;
+    $('reviewStep').hidden=next!==3;
+    $('draftResponse').hidden=false;
+    $('reviewResponse').hidden=next===3;
+    $('backWorkflow').hidden=false;
+    $('downloadDraftSummary').hidden=next!==3;
+    $('submitGroupOffer').hidden=next!==3;
+    $('backToEdit').hidden=next!==3;
+    if($('responseRemarks'))$('responseRemarks').hidden=false;
+    refreshOriginals();renderDraft();updateSummary();
+    if(next===2)renderPicker();
+    updateSequence();enforcePlanChoice();
+    if(next===3){try{approvalControl.preview(payload());}catch(error){approvalControl.invalidate();fail(error.message);}}
+    else approvalControl.invalidate();
   }
   function enforcePlanChoice(){
     const blocked=requiresPlanMethod&&!planMethod;
-    $('deliveryPlanWork').hidden=blocked;
-    if(blocked){$('replacementMethod').hidden=false;$('reviewResponse').disabled=true;}
-    document.querySelectorAll('[data-aw-original]').forEach(button=>button.disabled=blocked);
-    if($('startReplacements'))$('startReplacements').hidden=blocked;
+    // Choosing a method never hides any requested line or its validation.
+    $('deliveryPlanWork').hidden=false;
+    if(blocked)$('replacementMethod').hidden=false;
     return !blocked;
   }
   function updateSummary() {
@@ -139,7 +149,7 @@
   }
   function refreshOriginals() {
     document.querySelectorAll('[data-replacement-column]').forEach(el => el.hidden = !replacementsAllowed);
-    $('replacementSelection').hidden = !method || originals.length === 1; $('continueGroup').hidden = false;
+    $('replacementSelection').hidden = !method || originals.length === 1; $('continueGroup').hidden = method !== 'group';
     $('selectOriginals').hidden = method !== 'group';
     $('selectionHeading').textContent = method === 'group' ? 'Select Original Items for Group Replacement' : 'Select Original Item for Replacement';
     $('resumeStock').hidden = !active;
@@ -152,11 +162,11 @@
       const otherOriginal = method === 'item' && editing && !editing.originals.some(row => row.request_line_id === o.id);
       check.disabled = method ? Boolean(otherOriginal || outside > 0n || unable.checked || o.eligible - original <= 0n) : Boolean(unable.checked || (o.eligible <= 0n && !direct.has(o.id) && !groupForLine(o.id)));
       if (check.disabled) check.checked = false;
-      const input = o.el.querySelector('[data-satisfy]'); input.disabled = unable.checked || (originals.length > 1 && !check.checked);
+      const input = o.el.querySelector('[data-satisfy]'); input.disabled = unable.checked;
       unable.disabled = false;
       o.el.querySelector('[data-supply-choices]').hidden = planMethod === 'group';
       o.el.querySelectorAll('[data-supply-method]').forEach(radio=>radio.disabled=unable.checked);
-      if(!input.value && groupForLine(o.id))input.value=lineState.get(o.id).satisfy;
+      if(!input.value && (groupForLine(o.id)||direct.has(o.id)))input.value=lineState.get(o.id).satisfy||String(qty(direct.get(o.id)));
       o.el.querySelector('[data-unable-reason]').hidden = !unable.checked;
       const remaining = o.eligible - original - replacement;
       const stockStatus=o.el.querySelector('[data-original-stock-status]');
@@ -234,7 +244,7 @@
   });
   $('itemMethod').onclick = () => chooseMethod('item');
   $('groupMethod').onclick = () => chooseMethod('group');
-  $('cancelMethod').onclick = () => { if(requiresPlanMethod&&!planMethod){saveDraft();location.assign(cfg.detailsUrl);return;}$('replacementMethod').hidden = true; saveDraft(); };
+  $('cancelMethod').onclick = () => { if(requiresPlanMethod&&!planMethod){$('replacementMethod').hidden=true;return;}$('replacementMethod').hidden = true; saveDraft(); };
   $('cancelSelection').onclick = leaveSelection;
   $('selectOriginals').onclick = () => { originals.forEach(o => { const input = o.el.querySelector('[data-original-check]'); if (!input.disabled) input.checked = true; }); refreshOriginals(); };
   $('clearOriginals').onclick = () => { clearSelection(); refreshOriginals(); };
@@ -264,8 +274,8 @@
         if(selected.length>1)throw new Error('Select one requested line for Item-by-Item processing.');
         const o=selected[0], choice=supplyChoice(o);
         if(!choice&&!groupForLine(o.id)&&!direct.has(o.id))throw new Error('Choose Original Item or Replacement Item. Neither option is selected automatically.');
-        const amount=num(satisfyValue(o),`${o.item.item_name}: Qty to Satisfy`);
-        if(amount>o.eligible)throw new Error('Qty to Satisfy exceeds the eligible requested quantity.');
+        const amount=num(satisfyValue(o),`${o.item.item_name}: Quantity to Satisfy`);
+        if(amount>o.eligible)throw new Error('Quantity to Satisfy exceeds the eligible requested quantity.');
         if(choice==='original'){openOriginal(o.id);return;}
         method='item';
       }
@@ -283,8 +293,8 @@
       const selected = originals.filter(o => o.el.querySelector('[data-original-check]').checked);
       if (!selected.length || (method === 'item' && selected.length !== 1)) throw new Error(method === 'item' ? 'Select one original item.' : 'Select at least one original item.');
       const entries = selected.map(o => {
-        const amount = num(o.el.querySelector('[data-satisfy]').value, `${o.item.item_name}: Qty to Satisfy`);
-        if (amount + qty(direct.get(o.id)) + replacementCoverage(o.id, selectionGroup) > o.eligible) throw new Error(`${o.item.item_name}: Qty to Satisfy exceeds the uncovered eligible requirement.`);
+        const amount = num(o.el.querySelector('[data-satisfy]').value, `${o.item.item_name}: Quantity to Satisfy`);
+        if (amount + qty(direct.get(o.id)) + replacementCoverage(o.id, selectionGroup) > o.eligible) throw new Error(`${o.item.item_name}: Quantity to Satisfy exceeds the uncovered eligible requirement.`);
         return {request_line_id:o.id, qty_to_satisfy:String(amount)};
       });
       let group = findGroup(selectionGroup);
@@ -292,7 +302,7 @@
         if (entries.some(row => groupForLine(row.request_line_id))) throw new Error('This original already has a replacement proposal. Use Edit to reopen it.');
         group = {uid:method === 'item' ? `line:${entries[0].request_line_id}` : `g${++counter}`, mode:method, originals:entries, items:[]}; groups.push(group);
       } else {
-        if (individual(group) && (entries.length !== 1 || entries[0].request_line_id !== group.originals[0].request_line_id)) throw new Error('Edit this original quantity only. Use Next Original Item to prepare a different original.');
+        if (individual(group) && (entries.length !== 1 || entries[0].request_line_id !== group.originals[0].request_line_id)) throw new Error('Edit this original quantity only. Use the other requested row to prepare a different item.');
         group.originals = entries;
       }
       entries.forEach(row => { lineState.get(row.request_line_id).satisfy = row.qty_to_satisfy; });
@@ -312,8 +322,8 @@
     if (!canSwitch()) return;
     const o = byId(rid), existing = direct.get(rid);
     if(!o)return;
-    const amount=num(satisfyValue(o)||String(qty(existing)),`${o.item.item_name}: Qty to Satisfy`);
-    if(amount>o.eligible)return fail('Qty to Satisfy exceeds the eligible requested quantity.');
+    const amount=num(satisfyValue(o)||String(qty(existing)),`${o.item.item_name}: Quantity to Satisfy`);
+    if(amount>o.eligible)return fail('Quantity to Satisfy exceeds the eligible requested quantity.');
     o.el.querySelector('[data-supply-method][value="original"]').checked=true;
     o.el.querySelector('[data-original-check]').checked=true;
     o.el.querySelector('[data-satisfy]').value=String(amount);lineState.get(o.id).satisfy=String(amount);
@@ -329,70 +339,11 @@
     method = null; selectionGroup = null; $('replacementMethod').hidden = true; setStage(2); fail('');
     if (item) loadStock(); else if (search) openItemSearch();
   }
-  function nextUnhandled(group) {
-    const current = group?.originals[0]?.request_line_id;
-    const candidates = originals.filter(o => {
-      if (o.id === current || o.eligible <= 0n) return false;
-      if (direct.has(o.id)) return false;
-      if (o.el.querySelector('[data-unable]').checked && o.el.querySelector('[data-unable-reason]').value.trim()) return false;
-      const existing = groupForLine(o.id);
-      return !existing || (individual(existing) && lineState.get(o.id).progress !== 'Completed');
-    });
-    // Display order chooses the next candidate, but every selection and draft
-    // lookup below uses its canonical ID. Wrap only to still-unhandled lines.
-    const currentIndex = originals.findIndex(o => o.id === current);
-    return candidates.find(o => originals.indexOf(o) > currentIndex) || candidates[0];
-  }
-  function refreshPlanNavigation() {
-    const select = $('planOriginalSelect');
-    const rid = active?.rid || findGroup(active?.groupUid)?.originals[0]?.request_line_id || select.value;
-    select.replaceChildren();
-    originals.forEach(o => {
-      const option = document.createElement('option'); option.value = o.id;
-      option.textContent = `${o.item.item_name} · PO ${o.po || '—'} · Line ${o.line}`;
-      option.selected = o.id === rid; select.append(option);
-    });
-    refreshPlanActions();
-  }
-  function refreshPlanActions() {
-    const o = byId($('planOriginalSelect').value); if (!o) return;
-    const supply = $('planSupplyOriginal');
-    supply.textContent = direct.has(o.id) ? 'Edit Original Stock' : 'Supply Original Item';
-    supply.disabled = o.el.querySelector('[data-unable]').checked || (!direct.has(o.id) && o.eligible - replacementCoverage(o.id) <= 0n);
-    $('planEditReplacement').hidden = !groupForLine(o.id);
-  }
-  $('planOriginalSelect').onchange = refreshPlanActions;
-  $('planSupplyOriginal').onclick = () => {try{openOriginal($('planOriginalSelect').value);}catch(error){setStage(1);fail(error.message);}};
-  $('planEditReplacement').onclick = () => { const group = groupForLine($('planOriginalSelect').value); if (group) openReplacement(group, group.items[0] || null); };
   function updateSequence() {
-    if (stage === 2) refreshPlanActions();
-    const group = active?.kind === 'replacement' ? findGroup(active.groupUid) : null;
-    const button = $('nextOriginalItem'); button.hidden = stage !== 2 || !individual(group);
-    button.textContent = group && nextUnhandled(group) ? 'Next Original Item →' : 'Continue to Review →';
-    button.disabled = !group?.items.length || Boolean(active?.loading);
-    if (stage === 2 && individual(group)) $('groupSummary').textContent = 'Add more replacements for this original, or continue to the next original item.';
+    const rid=active?.kind==='original'?active.rid:findGroup(active?.groupUid)?.originals[0]?.request_line_id;
+    singlePage.placeEditor(rid,stage===2);
+    singlePage.refresh();
   }
-  $('nextOriginalItem').onclick = () => {
-    try {
-      const group = active?.kind === 'replacement' ? findGroup(active.groupUid) : null;
-      if (!individual(group) || !canSwitch()) return;
-      if (!group.items.length) throw new Error('Add at least one replacement item for this original.');
-      group.items.forEach(validateItem);
-      markGroup(group, 'Completed');
-      const next = nextUnhandled(group);
-      if (!next) { reviewResponse(); return; }
-      const existing = groupForLine(next.id);
-      if (existing) {
-        openReplacement(existing);
-      } else {
-        chooseMethod('item', null, false);
-        next.el.querySelector('[data-original-check]').checked = true;
-        next.el.querySelector('[data-satisfy]').value = lineState.get(next.id).satisfy;
-        refreshOriginals();
-        next.el.scrollIntoView({block:'center'}); next.el.querySelector('[data-satisfy]').focus();
-      }
-    } catch (error) { fail(error.message); }
-  };
   $('resumeStock').onclick = () => { setStage(2); fail(''); };
   $('backOriginals').onclick = () => {
     if(active?.kind==='replacement') {
@@ -402,6 +353,26 @@
     setStage(1);fail('');saveDraft();
   };
   $('backToEdit').onclick = () => { setStage(2); fail(''); };
+  originals.forEach(o=>o.el.querySelector('[data-prepare-line]').addEventListener('click',()=>{
+    try {
+      if(singlePage.contextError(o))throw new Error(singlePage.contextError(o));
+      const sameEditor=active?.rid===o.id || findGroup(active?.groupUid)?.originals.some(row=>row.request_line_id===o.id);
+      if(sameEditor && (active?.dirty||active?.loading)){setStage(2);fail('');return;}
+      if(!canSwitch())return;
+      if(!planMethod){$('replacementMethod').hidden=false;fail('Choose Item-by-Item or Group Replacement above. All requested items remain visible.');return;}
+      if(planMethod==='group'){
+        if(!method)chooseMethod('group');
+        const check=o.el.querySelector('[data-original-check]');if(!check.disabled)check.checked=true;
+        refreshOriginals();o.el.querySelector('[data-satisfy]').focus();return;
+      }
+      const existing=groupForLine(o.id),choice=supplyChoice(o);
+      if(existing && choice!=='original'){openReplacement(existing,existing.items[0]||null);return;}
+      if(!choice){fail('Choose Original Item or Replacement Item for this requested line.');o.el.querySelector('[data-supply-method]').focus();return;}
+      originals.forEach(other=>other.el.querySelector('[data-original-check]').checked=other===o);
+      method='item';selectionGroup=null;
+      $('continueGroup').onclick();
+    } catch(error){fail(error.message);}
+  }));
   $('backWorkflow').onclick = () => {
     saveDraft();location.assign(cfg.detailsUrl);
   };
@@ -438,17 +409,17 @@
     $('cancelStockEdit').hidden = !active;
     $('addStockToResponse').disabled = !active?.draft || Boolean(active.loading);
     $('addStockToResponse').textContent = active?.savedItem ? 'Update Response Item' : 'Add to Response';
-    if (!active) { $('stockMode').textContent = 'Stock added'; host.innerHTML = '<p class="stock-empty">Choose another original item, or continue to Review &amp; Send.</p>'; return; }
+    if (!active) { $('stockMode').textContent = 'Stock added'; host.innerHTML = '<p class="stock-empty">Choose any requested row above, or review the complete response.</p>'; return; }
     const group = active.kind === 'replacement' ? findGroup(active.groupUid) : null;
     $('stockMode').textContent = active.kind === 'original' ? 'Supply Original Item' : 'Propose Delivery Plan';
     $('originalChips').innerHTML = active.kind === 'original' ? `<span><strong>${esc(byId(active.rid).item.item_name)}</strong>${poIdentity(active.rid)}Requested ${fmt(byId(active.rid).requested)} · Eligible ${fmt(byId(active.rid).eligible)}</span>` :
-      (group?.originals || []).map(row => `<span><strong>${esc(byId(row.request_line_id).item.item_name)}</strong>${poIdentity(row.request_line_id)}Qty to Satisfy: <b>${fmt(row.qty_to_satisfy)}</b></span>`).join('');
+      (group?.originals || []).map(row => `<span><strong>${esc(byId(row.request_line_id).item.item_name)}</strong>${poIdentity(row.request_line_id)}Quantity to Satisfy: <b>${fmt(row.qty_to_satisfy)}</b></span>`).join('');
     if (!active.draft) { host.innerHTML = '<p class="stock-empty">Choose one replacement item, select its batches, then Add to Response.</p>'; return; }
     const item = active.draft;
     host.innerHTML = `<div class="transfer-three-column-selector delivery-offer-three-card-selector group-three-card">
       <section class="transfer-stock-column"><div class="transfer-column-head"><h3><span class="transfer-column-number">1</span> Item</h3></div><div class="group-card-body"><strong>${esc(item.item.item_name)}</strong><span class="mono">${esc(item.item.item_code)}</span><small>NUPCO ${esc(item.item.nupco_code || '—')}</small><p>Eligible available <strong data-available>${item.stock ? fmt(item.stock.reduce((sum,row) => sum + safe(row.available_qty),0n)) : '—'}</strong></p><button type="button" class="btn btn-ghost btn-small" data-refresh-stock ${active.loading ? 'disabled' : ''}>Refresh Stock</button><small data-stock-status role="status">${esc(active.loading ? 'Loading eligible stock…' : active.loadError || '')}</small></div></section>
       <section class="transfer-stock-column"><div class="transfer-column-head"><h3><span class="transfer-column-number">2</span> Available Batches</h3></div><div class="group-card-body" data-batches></div></section>
-      <section class="transfer-stock-column"><div class="transfer-column-head"><h3><span class="transfer-column-number">3</span> Locations &amp; Quantity</h3></div><div class="group-card-body" data-locations></div><div class="group-quantity-total"><span>${active.kind === 'original' ? 'Original Stock Covered' : 'Replacement Qty'}</span><strong data-replacement-total>${fmt(qty(item))}</strong></div></section>
+      <section class="transfer-stock-column"><div class="transfer-column-head"><h3><span class="transfer-column-number">3</span> Locations &amp; Quantity</h3></div><div class="group-card-body" data-locations></div><div class="group-quantity-total"><span>${active.kind === 'original' ? 'Original Stock Covered' : 'Replacement Quantity'}</span><strong data-replacement-total>${fmt(qty(item))}</strong></div></section>
      </div>`;
     host.querySelector('[data-refresh-stock]').onclick = loadStock;
     if(active.kind==='original' && item.stock && !active.loading && !active.loadError) {
@@ -468,7 +439,7 @@
       const chosen = item.allocations.some(row => row.allocation_id === source.allocation_id);
       const available = safe(source.available_qty) - reservedExcept(source.allocation_id, item);
       const row = document.createElement('div'); row.className = 'stock-batch-option';
-      row.innerHTML = `<span><strong>${esc(source.batch || 'Batch')}</strong><small>MFG ${esc(source.mfg_date || source.manufacture_date || '—')}</small><small>EXP ${esc(source.expiry || source.exp_date || '—')}</small><small>${esc(source.location || source.location_name || '')}</small><small>${fmt(available > 0n ? available : 0n)} available for this item</small></span><input type="text" inputmode="numeric" pattern="[0-9]*" placeholder="Qty" value="${esc(active.inputs[source.allocation_id] || '')}" aria-label="Quantity to select ${esc(sourceText(source))}" ${chosen || available <= 0n || active.loading ? 'disabled' : ''}><button type="button" class="btn btn-secondary" data-add-batch="${esc(source.allocation_id)}" aria-label="Add batch ${esc(sourceText(source))}" ${chosen || available <= 0n || active.loading ? 'disabled' : ''}>+</button>`;
+      row.innerHTML = `<span><strong>${esc(source.batch || 'Batch')}</strong><small>MFG ${esc(source.mfg_date || source.manufacture_date || '—')}</small><small>EXP ${esc(source.expiry || source.exp_date || '—')}</small><small>${esc(source.location || source.location_name || '')}</small><small>${fmt(available > 0n ? available : 0n)} available for this item</small></span><input type="text" inputmode="numeric" pattern="[0-9]*" placeholder="Quantity" value="${esc(active.inputs[source.allocation_id] || '')}" aria-label="Quantity to select ${esc(sourceText(source))}" ${chosen || available <= 0n || active.loading ? 'disabled' : ''}><button type="button" class="btn btn-secondary" data-add-batch="${esc(source.allocation_id)}" aria-label="Add batch ${esc(sourceText(source))}" ${chosen || available <= 0n || active.loading ? 'disabled' : ''}>+</button>`;
       row.querySelector('input').oninput = event => { active.inputs[source.allocation_id] = event.target.value; active.dirty = true; };
       row.querySelector('button').onclick = () => {
         try {
@@ -483,7 +454,7 @@
     });
     if (!item.stock?.length) batchHost.innerHTML = `<p class="stock-empty">${active.loading ? 'Loading…' : item.stock ? 'No eligible stock is available. Choose another item or record Unable to Supply.' : 'Refresh Stock to load eligible batches.'}</p>`;
     const selectedHost = host.querySelector('[data-locations]');
-    selectedHost.innerHTML = '<table class="stock-selected-table"><thead><tr><th>Batch / Location</th><th>MFG</th><th>EXP</th><th>Selected Qty</th><th>Action</th></tr></thead><tbody></tbody></table>';
+    selectedHost.innerHTML = '<table class="stock-selected-table"><colgroup><col style="width:30%"><col style="width:17%"><col style="width:17%"><col style="width:25%"><col style="width:11%"></colgroup><thead><tr><th>Batch / Location</th><th>MFG</th><th>EXP</th><th>Selected Quantity</th><th>Action</th></tr></thead><tbody></tbody></table>';
     const tbody = selectedHost.querySelector('tbody');
     item.allocations.forEach(source => {
       const missing = item.stock && !item.stock.some(row => row.allocation_id === source.allocation_id);
@@ -526,7 +497,7 @@
       if (active.kind === 'original') {
         const o = byId(active.rid);
         if (amount + replacementCoverage(o.id) > o.eligible) throw new Error('Original stock plus proposed replacement coverage exceeds the eligible request quantity.');
-        if(amount!==num(satisfyValue(o),'Qty to Satisfy'))throw new Error('Original selected batch quantities must equal Qty to Satisfy. Adjust the quantity or the selected batches.');
+        if(amount!==num(satisfyValue(o),'Quantity to Satisfy'))throw new Error('Original selected batch quantities must equal Quantity to Satisfy. Adjust the quantity or the selected batches.');
         direct.set(o.id,active.draft); activateEditor(null);
       } else {
         const group = findGroup(active.groupUid);
@@ -584,12 +555,12 @@
 
   function makeDraftTable(rows) {
     const wrap = document.createElement('div'); wrap.className = 'table-wrap';
-    wrap.innerHTML = '<table class="erp-table compact-table stock-draft-table"><thead><tr><th>Stock Item</th><th>Related Original / Group</th><th>Total Selected Qty</th><th>Batches / Locations</th><th>Action</th></tr></thead><tbody></tbody></table>';
+    wrap.innerHTML = '<table class="erp-table compact-table stock-draft-table"><thead><tr><th>Stock Item</th><th>Related Original / Group</th><th>Total Selected Quantity</th><th>Batches / Locations</th><th>Action</th></tr></thead><tbody></tbody></table>';
     const body = wrap.querySelector('tbody');
     rows.forEach(entry => {
       const {item} = entry, row = document.createElement('tr');
       const batches = new Set(item.allocations.map(a => String(a.inventory_id || a.batch || a.allocation_id))).size;
-      row.innerHTML = `<td><strong>${esc(item.item.item_name)}</strong><small>${esc(item.item.item_code)} · ${esc(item.item.nupco_code || '')}</small></td><td>${esc(entry.label)}</td><td class="stock-amount">${fmt(qty(item))}</td><td><details><summary>${batches} batch${batches === 1 ? '' : 'es'} · ${item.allocations.length} location${item.allocations.length === 1 ? '' : 's'}</summary>${item.allocations.map(a => `<small>${esc(sourceText(a))} · MFG ${esc(a.mfg_date||a.manufacture_date||'—')} · EXP ${esc(a.expiry||a.exp_date||'—')} · Qty ${fmt(a.quantity)}</small>`).join('')}</details></td><td class="stock-draft-action-cell"><div class="stock-draft-actions"><button type="button" class="btn btn-ghost btn-small" data-edit-draft>Edit</button><button type="button" class="btn btn-ghost stock-delete" data-delete-draft aria-label="Delete ${esc(item.item.item_name)} from response">${trash}</button></div></td>`;
+      row.innerHTML = `<td><strong>${esc(item.item.item_name)}</strong><small>${esc(item.item.item_code)} · ${esc(item.item.nupco_code || '')}</small></td><td>${esc(entry.label)}</td><td class="stock-amount">${fmt(qty(item))}</td><td><details><summary>${batches} batch${batches === 1 ? '' : 'es'} · ${item.allocations.length} location${item.allocations.length === 1 ? '' : 's'}</summary>${item.allocations.map(a => `<small>${esc(sourceText(a))} · MFG ${esc(a.mfg_date||a.manufacture_date||'—')} · EXP ${esc(a.expiry||a.exp_date||'—')} · Quantity ${fmt(a.quantity)}</small>`).join('')}</details></td><td class="stock-draft-action-cell"><div class="stock-draft-actions"><button type="button" class="btn btn-ghost btn-small" data-edit-draft>Edit</button><button type="button" class="btn btn-ghost stock-delete" data-delete-draft aria-label="Delete ${esc(item.item.item_name)} from response">${trash}</button></div></td>`;
       row.querySelector('[data-edit-draft]').onclick = entry.edit;
       row.querySelector('[data-delete-draft]').onclick = () => {
         if (!canSwitch()) return;
@@ -621,11 +592,12 @@
       const add = document.createElement('button'); add.type = 'button'; add.className = 'btn btn-ghost btn-small'; add.textContent = group.items.length ? '+ Add Another Replacement Item' : '+ Add Replacement Item'; add.dataset.addReplacementFor = group.originals.map(o => o.request_line_id).join(','); add.onclick = () => openReplacement(group, null, true); host.append(add);
     });
     renderSuggestions(host);
-    if (!direct.size && !groups.length && !suggestions.length) host.innerHTML = '<p class="stock-empty">No stock items added. Select requested items in Step 1, then choose stock in Step 2.</p>';
+    if (!direct.size && !groups.length && !suggestions.length) host.innerHTML = '<p class="stock-empty">No stock items added. Select requested items in the requested-items table, then choose stock in the inline stock selector.</p>';
   }
   function validateAll() {
     if (sent) throw new Error('This reply has already been sent. Open the saved request summary.');
     if (pendingEdit()) throw new Error('Add the current item to the response, or discard its changes, before reviewing.');
+    singlePage.validateAll();
     if (method && !originals.every(o=>o.el.querySelector('[data-unable]').checked) && originals.some(o=>o.el.querySelector('[data-original-check]').checked)) {
       const selected=originals.filter(o=>o.el.querySelector('[data-original-check]').checked), previous=findGroup(selectionGroup);
       const unchanged=previous && selected.length===previous.originals.length && previous.originals.every(r=>selected.some(o=>o.id===r.request_line_id && safe(o.el.querySelector('[data-satisfy]').value)===safe(r.qty_to_satisfy)));
@@ -634,7 +606,7 @@
       method=null;selectionGroup=null;clearSelection();
     }
     if ((groups.length || suggestions.length) && !replacementsAllowed) throw new Error('Replacement is not permitted for this request.');
-    if (groups.length > 100) throw new Error('A response supports up to 100 replacement groups.');
+    if (groups.length > 2000) throw new Error('A response supports up to 2,000 replacement groups.');
     const grouped = new Set();
     groups.forEach(group => {
       if (!group.originals.length || !group.items.length) throw new Error('Every replacement group needs original coverage and at least one added stock item.');
@@ -642,16 +614,16 @@
         if(group.originals.some(row=>direct.has(row.request_line_id)))throw new Error('Private / Cash original and replacement stock cannot be combined on one line. Clear this item selection and choose one supply method.');
         if(group.originals.length!==1)throw new Error('Private / Cash replacements must be prepared item by item.');
         const physical=group.items.reduce((sum,item)=>sum+qty(item),0n);
-        if(physical!==safe(group.originals[0].qty_to_satisfy))throw new Error('Private / Cash replacement stock quantity must equal Qty to Satisfy.');
+        if(physical!==safe(group.originals[0].qty_to_satisfy))throw new Error('Private / Cash replacement stock quantity must equal Quantity to Satisfy.');
       }
       const itemIds = new Set();
       group.items.forEach(item => { if (itemIds.has(item.item_id)) throw new Error('Combine duplicate replacement items.'); itemIds.add(item.item_id); validateItem(item); });
       group.originals.forEach(row => {
         if (!byId(row.request_line_id) || grouped.has(row.request_line_id)) throw new Error('An original line is duplicated across replacement groups.');
-        grouped.add(row.request_line_id); num(row.qty_to_satisfy,'Qty to Satisfy');
+        grouped.add(row.request_line_id); num(row.qty_to_satisfy,'Quantity to Satisfy');
       });
     });
-    if(suggestions.length>200)throw new Error('Maximum 200 suggested alternatives per response.');
+    if(suggestions.length>2000)throw new Error('Maximum 2,000 suggested alternatives per response.');
     suggestions.forEach(s=>{num(s.quantity,'Suggested quantity');if(!byId(s.request_line_id)||s.item_id===byId(s.request_line_id).item_id)throw new Error('Invalid suggested original or alternative.');});
     direct.forEach(validateItem);
     originals.forEach(o => {
@@ -665,7 +637,7 @@
     });
   }
   function reviewItemLines(items) {
-    return items.map(row => `<div class="stock-review-line"><strong>${esc(row.item.item.item_name)}</strong><small>${esc(row.item.item.item_code)} · ${esc(row.kind)}</small><div class="response-batches"><div class="response-batch-labels"><span>Batch / Location</span><span>MFG</span><span>EXP</span><span>Selected Qty</span></div>${row.item.allocations.map(a=>`<div class="response-batch"><span><strong>${esc(a.batch||'Batch')}</strong><small>${esc(a.location||a.location_name||'')}</small></span><span>${esc(a.mfg_date||'—')}</span><span>${esc(a.expiry||a.exp_date||'—')}</span><strong>${fmt(a.quantity)}</strong></div>`).join('')}</div></div>`).join('');
+    return items.map(row => `<div class="stock-review-line"><strong>${esc(row.item.item.item_name)}</strong><small>${esc(row.item.item.item_code)} · ${esc(row.kind)}</small><div class="response-batches"><div class="response-batch-labels"><span>Batch / Location</span><span>MFG</span><span>EXP</span><span>Selected Quantity</span></div>${row.item.allocations.map(a=>`<div class="response-batch"><span><strong>${esc(a.batch||'Batch')}</strong><small>${esc(a.location||a.location_name||'')}</small></span><span>${esc(a.mfg_date||'—')}</span><span>${esc(a.expiry||a.exp_date||'—')}</span><strong>${fmt(a.quantity)}</strong></div>`).join('')}</div></div>`).join('');
   }
   function renderReview() {
     const bundles = [], grouped = new Set(groups.flatMap(g => g.originals.map(o => o.request_line_id)));
@@ -684,7 +656,7 @@
       const status=`<span class="status-badge">${esc(bundle.status)}</span>${bundle.originals.map(row=>`<div class="stock-review-line"><small>${esc(row.o.item.item_code)} · Original covered ${fmt(row.exact)}${row.substitute?` · Replacement coverage proposed ${fmt(row.substitute)}`:''} · Uncovered ${fmt(row.o.requested-row.exact-row.substitute)}</small></div>`).join('')}${bundle.remark?`<p class="proposal-important-note">${esc(bundle.remark)}</p>`:''}`;
       return rows.map((entry,index)=>`<tr>${index===0?`<td colspan="2" rowspan="${span}">${requested}</td>`:''}<td>${entry?reviewItemLines([entry]):'No stock proposed'}</td><td class="quantity-cell"><div class="stock-review-line stock-amount">${entry?fmt(qty(entry.item)):'0'}${entry?`<small>${esc(entry.item.item.item_code)}</small>`:''}</div></td>${index===0?`<td rowspan="${span}">${status}</td>`:''}</tr>`).join('');
     }).join('');
-    $('reviewTable').innerHTML=`<table class="erp-table compact-table stock-review-table"><colgroup><col style="width:21%"><col style="width:9%"><col style="width:43%"><col style="width:9%"><col style="width:18%"></colgroup><thead><tr><th>Requested Item</th><th class="quantity-head">Requested Qty</th><th>Proposed Supply / Selected Batches</th><th class="quantity-head">Proposed Qty</th><th>Coverage / Status</th></tr></thead><tbody>${reviewRows}</tbody></table>`;
+    $('reviewTable').innerHTML=`<table class="erp-table compact-table stock-review-table"><colgroup><col style="width:21%"><col style="width:9%"><col style="width:43%"><col style="width:9%"><col style="width:18%"></colgroup><thead><tr><th>Requested Item</th><th class="quantity-head">Requested Quantity</th><th>Proposed Supply / Selected Batches</th><th class="quantity-head">Proposed Quantity</th><th>Coverage / Status</th></tr></thead><tbody>${reviewRows}</tbody></table>`;
     const tbody=$('reviewTable').querySelector('tbody');
     suggestions.forEach(s=>{const row=document.createElement('tr');row.innerHTML=`<td>${esc(byId(s.request_line_id).item.item_name)}<small>${esc(originalLabel(s.request_line_id))}</small></td><td>—<small>Requirement shown above</small></td><td>${esc(s.item.item_name)}<small>${esc(s.item.item_code)} · Suggested alternative</small></td><td>${fmt(s.quantity)}<small>Suggested quantity, not allocated</small></td><td><span class="status-badge">Alternative Proposed — No Stock Allocated</span><small>No batches / hold / booking; original uncovered quantity is unchanged.</small>${s.remarks?`<p>${esc(s.remarks)}</p>`:''}</td>`;tbody.append(row);});
     const totalsByItem = items => {
@@ -697,10 +669,13 @@
     $('reviewWarnings').hidden = !groups.length && !suggestions.length;
     $('reviewWarnings').textContent = 'Replacement coverage is proposed against the original requirement. Different products are not treated as one-to-one units. Suggestion-only lines have no allocated stock or confirmed coverage; Warehouse must select and validate stock before Booking.';
   }
-  function reviewResponse() {
-    if(!enforcePlanChoice())return;
-    try { validateAll(); groups.forEach(g => markGroup(g, 'Completed')); renderReview(); setStage(3); fail(''); }
-    catch (error) { fail(error.message); }
+  let checkingReview=false;
+  async function reviewResponse() {
+    if(checkingReview||busy||sent)return;
+    checkingReview=true;
+    try {await singlePage.revalidate();validateAll();groups.forEach(g=>markGroup(g,'Completed'));renderReview();setStage(3);fail('');$('reviewStep').scrollIntoView({block:'start'});}
+    catch(error){fail(error.message);}
+    finally{checkingReview=false;}
   }
   $('reviewResponse').onclick = reviewResponse;
   function payload() {
@@ -746,7 +721,7 @@
     if (busy || sent || stage !== 3) return;
     let controls = [], disabled = [];
     try {
-      validateAll(); const data = approvalControl.attach(payload()); busy = true; fail('');
+      busy=true;await singlePage.revalidate();validateAll();const data=approvalControl.attach(payload());fail('');
       controls = [...$('groupOffer').querySelectorAll('button,input,textarea')]; disabled = controls.map(control => control.disabled); controls.forEach(control => control.disabled = true);
       const response = await api(cfg.sendUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
       sent = true; try {window.ApexWorkspaceStorage.session.removeItem(draftKey);window.ApexWorkspaceStorage.session.removeItem(legacyDraftKey);}catch(_){}
@@ -755,7 +730,7 @@
         const link = document.createElement('a'); link.className = 'btn btn-primary'; link.href = cfg.detailsUrl; link.textContent = 'Open Saved Request'; $('submitGroupOffer').after(link);
       } else location.assign(cfg.detailsUrl);
     } catch (error) { fail(error.message); }
-    finally { controls.forEach((control,index) => control.disabled = sent ? true : disabled[index]); busy = false; }
+    finally { controls.forEach((control,index) => control.disabled = sent ? true : disabled[index]); busy = false; singlePage.refresh(); }
   };
 
   function suggestionError(message='') {$('suggestionError').textContent=message;$('suggestionError').hidden=!message;}
@@ -854,7 +829,7 @@
   function renderSuggestions(host) {
     const rids=[...new Set(suggestions.map(s=>s.request_line_id))];
     rids.forEach(rid=>{
-      const wrap=document.createElement('div');wrap.className='table-wrap';wrap.innerHTML=`<h4>Suggested Alternatives · ${esc(originalLabel(rid))}</h4><table class="erp-table compact-table stock-draft-table"><thead><tr><th>Suggested Item</th><th>Suggested Qty</th><th>Status / Remarks</th><th>Action</th></tr></thead><tbody></tbody></table>`;
+      const wrap=document.createElement('div');wrap.className='table-wrap';wrap.innerHTML=`<h4>Suggested Alternatives · ${esc(originalLabel(rid))}</h4><table class="erp-table compact-table stock-draft-table"><thead><tr><th>Suggested Item</th><th>Suggested Quantity</th><th>Status / Remarks</th><th>Action</th></tr></thead><tbody></tbody></table>`;
       suggestions.filter(s=>s.request_line_id===rid).forEach(s=>{const row=document.createElement('tr');row.dataset.suggestedOriginal=rid;row.innerHTML=`<td>${esc(s.item.item_name)}<small>${esc(s.item.item_code)}</small></td><td>${fmt(s.quantity)}</td><td><span class="status-badge">Alternative Proposed — Stock Not Allocated</span><small>${esc(s.remarks)}</small></td><td class="stock-draft-action-cell"><div class="stock-draft-actions"><button type="button" class="btn btn-ghost btn-small" data-edit-suggestion>Edit</button><button type="button" class="btn btn-ghost stock-delete" data-delete-suggestion aria-label="Delete suggested ${esc(s.item.item_name)}">${trash}</button></div></td>`;
         row.querySelector('[data-edit-suggestion]').onclick=()=>openSuggestion(rid,s);row.querySelector('[data-delete-suggestion]').onclick=()=>{suggestions=suggestions.filter(x=>x!==s);renderDraft();refreshOriginals();updateSummary();saveDraft();};wrap.querySelector('tbody').append(row);
       });host.append(wrap);
@@ -890,6 +865,10 @@
       if(active?.draft&&(!requiresPlanMethod||planMethod))loadStock();return true;
     }catch(_){return false;}
   }
+  ['input','change'].forEach(event=>$('groupOffer').addEventListener(event,e=>{
+    if(stage===3&&!e.target.closest('#reviewStep'))setStage(1);
+    singlePage.refresh();
+  }));
   ['input','change','click'].forEach(event=>$('groupOffer').addEventListener(event,()=>{if(!sent)setTimeout(saveDraft,0);}));
   document.querySelector('.hero-strip a')?.addEventListener('click',saveDraft);
   window.addEventListener('beforeunload',saveDraft);
@@ -925,6 +904,7 @@
     if(candidate&&(!candidate.workspace||candidate.workspace===cfg.workspace)&&[1,2].includes(candidate.v)&&Date.now()-candidate.time<86400000&&Array.isArray(candidate.direct)&&Array.isArray(candidate.groups)&&Array.isArray(candidate.form)&&candidate.form.every(r=>byId(r.id))&&candidate.groups.every(g=>g.originals.every(o=>byId(o.request_line_id))))storedDraft=candidate;
   }catch(_){}
   const hasServerDraft=Boolean(saved&&((saved.original_stock||[]).length||(saved.groups||[]).length||(saved.suggestions||[]).length||(saved.unable||[]).length));
+  singlePage.applyContext({celiac_validation:cfg.celiacValidation||{}});
   setStage(1);
   draftControls=window.ApexWarehouseDrafts?.mount({state:storedDraft||(hasServerDraft?saved:null),server:!storedDraft&&hasServerDraft,originals,workspace:cfg.workspaceLabel,
     onContinue:()=>{const restored=storedDraft?restoreDraft():restoreServerResponse();if(!restored)fail('This saved draft is no longer compatible with the current request. Discard it and select the current stock.');else saveDraft();return restored;},

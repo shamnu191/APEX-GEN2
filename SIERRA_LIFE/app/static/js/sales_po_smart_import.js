@@ -18,9 +18,9 @@
   const rowLabels = {CHANGED: 'Changed', NEW: 'New', UNCHANGED: 'Unchanged', INVALID: 'Invalid', CONFLICT: 'Conflict'};
   const changeLabels = {UPDATE_REQUIRED: 'Changed', CHANGED: 'Changed', UPDATE: 'Changed', NEW: 'New line',
     NEW_LINE: 'New line', NEW_REMARKS: 'New remarks', REMARKS_CHANGED: 'Remarks changed', CLEAR: 'Field cleared', CLEARED: 'Field cleared',
-    REQUESTED_TARGET: 'Requested target', DERIVED_ADJUSTMENT: 'Derived QTY adjustment', DERIVED_EFFECT: 'Calculated effect'};
-  const changeHelp = {REQUESTED_TARGET: 'REMAINING QTY requested in Excel',
-    DERIVED_ADJUSTMENT: 'QTY needed to achieve the requested target', DERIVED_EFFECT: 'Recalculated from the proposed update'};
+    REQUESTED_TARGET: 'Requested target', DERIVED_ADJUSTMENT: 'Derived QUANTITY adjustment', DERIVED_EFFECT: 'Calculated effect'};
+  const changeHelp = {REQUESTED_TARGET: 'REMAINING QUANTITY requested in Excel',
+    DERIVED_ADJUSTMENT: 'QUANTITY needed to achieve the requested target', DERIVED_EFFECT: 'Recalculated from the proposed update'};
   let batch = null, token = null, uploadKey = null, page = 1, busy = false, confirming = false;
   let uncertain = false, confirmationUncertain = false, cancelRequested = false, epoch = 0;
   let pollTimer = null, dialogVersion = null, historyPage = 1, historyBusy = false, committedResult = null;
@@ -30,7 +30,7 @@
   const number = value => Number(value || 0); // Row counts only; canonical IDs and Decimal values stay strings.
   const pathFor = suffix => `/batches/${encodeURIComponent(batch.id)}${suffix}`;
   const isCommitted = () => batch?.state === 'COMMITTED';
-  const hasRemainingTarget = () => (batch?.summary?.update_columns || []).some(label => String(label).trim().toUpperCase() === 'REMAINING QTY');
+  const hasRemainingTarget = () => (batch?.summary?.update_columns || []).some(label => String(label).trim().toUpperCase().replace(/\bQTY\b/g, 'QUANTITY') === 'REMAINING QUANTITY');
   const isClosed = () => !!batch?.closed || batch?.state === 'CANCELLED';
   const hasPreview = () => !!batch && !validating.has(batch.state);
   const freshKey = () => crypto.randomUUID?.() || ([1e7] + -1e3 + -4e3 + -8e3 + -1e11).replace(/[018]/g,

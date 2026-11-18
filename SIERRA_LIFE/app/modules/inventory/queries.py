@@ -584,7 +584,7 @@ def inventory_summary_statement(
     # without that module permission; the caller passes include_booked=False.
     if include_booked:
         if booked_user is None:
-            raise ValueError("booked_user is required when including Operations Booked Qty")
+            raise ValueError("booked_user is required when including Operations Booked Quantity")
         booked = _inventory_summary_operations_qty_by_item_subquery(
             booked_user, kind="booked", name="inventory_summary_booked_by_item"
         )
@@ -714,7 +714,7 @@ def direct_pending_batches_statement(search: str = ""):
 
 
 def pending_allocation_lines_statement(search: str = "", *, source_type: str = ""):
-    """Central line-level queue for Good Qty still requiring Batch/Location allocation.
+    """Central line-level queue for Good Quantity still requiring Batch/Location allocation.
 
     Purchase physical receipts intentionally arrive here before any Batch exists.
     Direct receipts may already contain normalized Batches; both sources use the

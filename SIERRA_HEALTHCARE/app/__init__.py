@@ -24,6 +24,7 @@ from SIERRA_HEALTHCARE.app.modules.po_types.models import POType  # noqa: F401
 from SIERRA_HEALTHCARE.app.modules.item_types.models import ItemType  # noqa: F401 - registers metadata
 from SIERRA_HEALTHCARE.app.modules.hospitals.models import Hospital, HospitalItemCode  # noqa: F401 - registers metadata
 from SIERRA_HEALTHCARE.app.modules.minimum_stock import models as minimum_stock_models
+from SIERRA_HEALTHCARE.app.modules.celiac_denominations import models as celiac_denomination_models
 from SIERRA_HEALTHCARE.app.modules.items.models import Item  # noqa: F401 - registers metadata
 from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse  # noqa: F401 - registers metadata
 from SIERRA_HEALTHCARE.app.modules.procurement import comments_models  # canonical PO/line history
@@ -184,6 +185,8 @@ def create_app(config_class=Config):
     app.register_blueprint(update_po_bp)
     from SIERRA_HEALTHCARE.app.modules.minimum_stock.routes import bp as minimum_stock_bp
     app.register_blueprint(minimum_stock_bp)
+    from SIERRA_HEALTHCARE.app.modules.celiac_denominations.routes import bp as celiac_denominations_bp
+    app.register_blueprint(celiac_denominations_bp)
     app.register_blueprint(shipments_bp)
     app.register_blueprint(warehouse_receipts_bp)
     from SIERRA_HEALTHCARE.app.modules.warehouse_receipts.local_factory_routes import bp as local_factory_receiving_bp
@@ -359,7 +362,7 @@ def create_app(config_class=Config):
             return "status-tone-success"
         if code in {"PENDING", "PENDING_WAREHOUSE_REVIEW", "AWAITING_REQUESTER_RESPONSE", "AWAITING_RESPONSE", "PENDING_WAREHOUSE", "PENDING_RESPONSE"}:
             return "status-tone-warning"
-        if code in {"REJECTED"}:
+        if code in {"REJECTED", "REJECTED_BY_WAREHOUSE"}:
             return "status-tone-danger"
         if code in {"UNABLE_TO_SUPPLY"}:
             return "status-tone-unable"
@@ -454,6 +457,7 @@ def create_app(config_class=Config):
             "admin_audit_nav_permissions": perms["admin_audit"],
             "admin_stock_activity_nav_permissions": perms["admin_stock_activity"],
             "minimum_stock_nav_permissions": module_permissions(current_user, "minimum_stock"),
+            "celiac_denomination_nav_permissions": module_permissions(current_user, "celiac_denominations"),
             "item_nav_permissions": perms["items"],
             "supplier_nav_permissions": perms["suppliers"],
             "item_type_nav_permissions": perms["item_types"],

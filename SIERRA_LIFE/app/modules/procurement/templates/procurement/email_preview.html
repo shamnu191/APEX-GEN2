@@ -30,7 +30,7 @@
     <div class="po-email-summary-item"><span>From</span><strong class="po-email-break">{{ email_sender.display_name ~ ' <' ~ email_sender.sender_email ~ '>' if email_sender else 'ERP sender not configured' }}</strong></div>
     <div class="po-email-summary-item"><span>Current Supplier Email</span><strong class="po-email-break">{{ content.to or '—' }}</strong></div>
     <div class="po-email-summary-item"><span>Product Count</span><strong>{{ supplier_order.product_count }}</strong></div>
-    <div class="po-email-summary-item"><span>Current Supplier Order Qty</span><strong>{{ '{:,}'.format(supplier_order.active_qty) }} pcs</strong></div>
+    <div class="po-email-summary-item"><span>Current Supplier Order Quantity</span><strong>{{ '{:,}'.format(supplier_order.active_qty) }} pcs</strong></div>
     <div class="po-email-summary-item"><span>PO Date</span><strong>{{ content.po_date }}</strong></div>
   </section>
 
@@ -72,7 +72,7 @@
       </div>
       <div class="po-email-items-preview" style="margin-top:14px">
         <strong>Items in this Purchase Order</strong>
-        <p class="cell-secondary">The current Item/Qty table is included in the prepared message. Message text above remains editable.</p>
+        <p class="cell-secondary">The current Item/Quantity table is included in the prepared message. Message text above remains editable.</p>
         {{ content.items_html|safe if content.items_html else '' }}
       </div>
     </section>

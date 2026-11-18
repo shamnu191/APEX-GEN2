@@ -17,6 +17,7 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("admin_table_layouts", "Global Table Layout — Admin only", "ADMIN", "Display widths and alignment only; backend also requires an active Admin."),
     PermissionDefinition("admin_audit", "Admin Dashboard / Audit", "ADMIN"),
     PermissionDefinition("admin_stock_activity", "Stock Activity", "ADMIN"),
+    PermissionDefinition("celiac_denominations", "Item Celiac Denomination", "MASTER DATA", "View the two fixed meal-box masters; Edit permits audited item denomination updates."),
     PermissionDefinition("minimum_stock", "Minimum Stock Levels", "MASTER DATA"),
     PermissionDefinition("items", "Item Master", "MASTER DATA"),
     PermissionDefinition("suppliers", "Supplier Master", "MASTER DATA"),
@@ -51,7 +52,7 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("procurement_pending_orders", "Pending Orders", "PROCUREMENT"),
     PermissionDefinition("procurement_open_orders", "Open Orders", "PROCUREMENT"),
     PermissionDefinition("procurement_ready_to_ship", "Ready to Ship — View", "PROCUREMENT", "View authorized staged PO quantities; Factory users remain restricted to their Sierra scope."),
-    PermissionDefinition("procurement_ready_stage", "Ready to Ship — Add Quantities", "PROCUREMENT", "Stage accepted, undispatched PO quantities without changing Ordered Qty or Inventory."),
+    PermissionDefinition("procurement_ready_stage", "Ready to Ship — Add Quantities", "PROCUREMENT", "Stage accepted, undispatched PO quantities without changing Ordered Quantity or Inventory."),
     PermissionDefinition("procurement_ready_release", "Ready to Ship — Release Undispatched", "PROCUREMENT", "Release only undispatched staging; cannot reverse a Dispatch."),
     PermissionDefinition("procurement_ready_dispatch", "Ready to Ship — Single-PO Dispatch", "PROCUREMENT", "Requires the existing Factory or international Dispatch permission as well."),
     PermissionDefinition("procurement_ready_multi_dispatch", "Ready to Ship — Multi-PO Dispatch", "PROCUREMENT", "Dispatch compatible selected POs; existing Factory/Supplier authorization still applies."),
@@ -245,7 +246,7 @@ for ep in ("delivery_requests.list_requests", "delivery_requests.request_details
     _policy(ep, view=("warehouse_delivery_requests",))
 for ep in ("delivery_requests.operations_requests", "delivery_requests.operations_request_details", "delivery_requests.operations_request_po_summary_pdf"):
     _policy(ep, view=("operations_delivery_request",))
-for ep in ("delivery_requests.prepare_offer", "delivery_requests.lookup_offer_suppliers", "delivery_requests.lookup_offer_items", "delivery_requests.lookup_offer_stock"):
+for ep in ("delivery_requests.prepare_offer", "delivery_requests.edit_stock_response", "delivery_requests.validate_stock_response_context", "delivery_requests.lookup_offer_suppliers", "delivery_requests.lookup_offer_items", "delivery_requests.lookup_offer_stock"):
     _policy(ep, get_edit=("warehouse_delivery_requests",))
 _policy("delivery_requests.send_offer", edit=("warehouse_delivery_requests",))
 _policy("delivery_requests.respond_offer", edit=("operations_delivery_request",))
@@ -530,6 +531,7 @@ for ep in ("factory.revise_confirmation", "factory.save_confirmed_draft", "facto
 _policy("factory_dispatch.dispatch_form", get_edit=("factory_confirmed_orders",))
 _amend_keys = ("procurement_purchase_orders", "procurement_pending_orders", "procurement_open_orders")
 _policy("factory_documents.resend", edit=_amend_keys)
+_policy("factory_documents.factory_reference_document", view=("factory_order_requests", "factory_confirmed_orders"))
 for ep in ("factory_documents.current_document", "factory_documents.document_history"):
     _policy(ep, view=("factory_order_requests", "factory_confirmed_orders", *_amend_keys, "procurement_my_orders", "procurement_shortfall_orders"))
 for ep in ("procurement_amendments.amend_po", "procurement_amendments.lookup_items"):
@@ -566,3 +568,7 @@ _policy('procurement_update.save', edit=('procurement_my_orders',))
 
 # Self-owned Item Analysis display state; operational writes retain their existing policies.
 _ENDPOINT_POLICIES["inventory.save_item_analysis_preferences"] = {"POST": (("inventory", "view"),)}
+
+# Healthcare-only, fixed Celiac denomination master.
+_policy("celiac_denominations.index", view=("celiac_denominations",))
+_policy("celiac_denominations.box", view=("celiac_denominations",), edit=("celiac_denominations",))

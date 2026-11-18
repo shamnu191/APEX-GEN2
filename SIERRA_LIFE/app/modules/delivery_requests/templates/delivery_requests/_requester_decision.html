@@ -10,10 +10,10 @@
     <section class="drq-coverage-item" data-coverage-line="{{ line.request_line_id }}" aria-label="Coverage for {{ line.item_name }}">
       <h4>{{ line.item_name }}</h4><small class="drq-coverage-code">{{ line.item_code }}{% if line.nupco_code %} · {{ line.nupco_code }}{% endif %}</small>
       <dl class="drq-decision-quantities">
-        <div><dt>Requested Qty</dt><dd data-review-qty="requested">{{ '{:,}'.format(line.requested_qty|int) }}</dd></div>
-        <div><dt>Original Qty</dt><dd data-review-qty="original">{{ '{:,}'.format(line.original_qty|int) }}</dd></div>
-        <div><dt>Replacement Qty <small>(coverage)</small></dt><dd data-review-qty="replacement">{{ '{:,}'.format(line.replacement_qty|int) }}</dd></div>
-        <div class="drq-proposed-total"><dt>Proposed Qty <small>(coverage)</small></dt><dd data-review-qty="proposed">{{ '{:,}'.format(line.proposed_qty|int) }}</dd></div>
+        <div><dt>Requested Quantity</dt><dd data-review-qty="requested">{{ '{:,}'.format(line.requested_qty|int) }}</dd></div>
+        <div><dt>Original Quantity</dt><dd data-review-qty="original">{{ '{:,}'.format(line.original_qty|int) }}</dd></div>
+        <div><dt>Replacement Quantity <small>(coverage)</small></dt><dd data-review-qty="replacement">{{ '{:,}'.format(line.replacement_qty|int) }}</dd></div>
+        <div class="drq-proposed-total"><dt>Proposed Quantity <small>(coverage)</small></dt><dd data-review-qty="proposed">{{ '{:,}'.format(line.proposed_qty|int) }}</dd></div>
         {% if line.unable_qty|int > 0 %}<div><dt>Unable to Deliver</dt><dd data-review-qty="unable">{{ '{:,}'.format(line.unable_qty|int) }}</dd></div>{% endif %}
       </dl>
       {% if line.has_response %}

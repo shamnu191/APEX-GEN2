@@ -9,15 +9,15 @@ IDENTITY = "inventory.item_analysis"
 FILTER_KEYS = ("q","warehouse_id","supplier_id","item_type_id","item_status","stock_status","requirement_status","sort","direction","cycle","overview")
 VISIBLE_FILTERS = ("warehouse_id","supplier_id","item_type_id","item_status","stock_status","requirement_status")
 BASE_METRICS = (
- ("on_hand_qty","On Hand Qty","inventory_qty",False),
- ("available_qty","Available Qty","available_qty",False),
- ("booked_qty","Booked Qty","booked_qty",True),
- ("on_hold_qty","On Hold Qty","on_hold_qty",True),
+ ("on_hand_qty","On Hand Quantity","inventory_qty",False),
+ ("available_qty","Available Quantity","available_qty",False),
+ ("booked_qty","Booked Quantity","booked_qty",True),
+ ("on_hold_qty","On Hold Quantity","on_hold_qty",True),
  ("remaining_requirement","Remaining Requirement","remaining_requirement",True),
  ("shortfall","Shortfall","shortfall",True),
  ("surplus","Surplus","surplus",True),
  ("coverage","Coverage %","coverage_pct",True),
- ("unallocated_qty","Unallocated Qty","unallocated_qty",False),
+ ("unallocated_qty","Unallocated Quantity","unallocated_qty",False),
 )
 
 def metric_options(user):

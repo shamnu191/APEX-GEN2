@@ -18,7 +18,7 @@
   const serializeDraft=()=>[...draft.values()].map(row=>({item_id:String(row.item.item_id),quantity:String(row.quantity)}));
 
   function selectItem(item){
-    if(draft.has(String(item.item_id))){showError('This item is already added to the request. Use Edit Qty in Request Items.');return;}
+    if(draft.has(String(item.item_id))){showError('This item is already added to the request. Use Edit Quantity in Request Items.');return;}
     showError('');selected=item;selectedSection.hidden=false;qty.value='';
     selectedHost.innerHTML=`<div><span>ITEM CODE</span><strong class="mono">${esc(item.item_code)}</strong></div><div><span>NUPCO</span><strong class="mono">${esc(item.nupco_code)}</strong></div><div class="private-selected-name"><span>ITEM NAME</span><strong>${esc(item.item_name)}</strong></div><div><span>SUPPLIER</span><strong>${esc(item.supplier_name)}</strong></div>`;
     selectedSection.scrollIntoView({behavior:'smooth',block:'start'});qty.focus();
@@ -37,7 +37,7 @@
     const input=qtyCell.querySelector('[data-draft-qty-input]');input.focus();input.select();
     const restore=()=>{qtyCell.innerHTML=`<strong>${BigInt(entry.quantity).toLocaleString()}</strong>`;edit.disabled=false;};
     qtyCell.querySelector('[data-draft-cancel]').addEventListener('click',restore);
-    qtyCell.querySelector('[data-draft-save]').addEventListener('click',()=>{const raw=input.value.trim();if(!positiveWhole(raw)){showError('Qty must be a positive whole number.');input.focus();return;}entry.quantity=String(raw);draft.set(itemId,entry);showError('');renderDraft();});
+    qtyCell.querySelector('[data-draft-save]').addEventListener('click',()=>{const raw=input.value.trim();if(!positiveWhole(raw)){showError('Quantity must be a positive whole number.');input.focus();return;}entry.quantity=String(raw);draft.set(itemId,entry);showError('');renderDraft();});
     input.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();qtyCell.querySelector('[data-draft-save]').click();}else if(e.key==='Escape'){e.preventDefault();restore();}});
   }
 
@@ -47,7 +47,7 @@
     [...draft.values()].forEach(entry=>{
       total+=BigInt(entry.quantity||0);const item=entry.item;const id=String(item.item_id);
       const tr=document.createElement('tr');tr.dataset.draftItemId=String(id);
-      tr.innerHTML=`<td><strong class="mono">${esc(item.item_code)}</strong></td><td class="mono">${esc(item.nupco_code)}</td><td><strong>${esc(item.item_name)}</strong></td><td>${esc(item.supplier_name)}</td><td class="quantity-cell" data-draft-qty-cell><strong>${BigInt(entry.quantity).toLocaleString()}</strong></td><td class="action-cell"><div class="private-draft-actions"><button class="btn btn-row-action" type="button" data-draft-edit>Edit Qty</button><button class="btn btn-ghost btn-small" type="button" data-draft-remove>Remove</button></div></td>`;
+      tr.innerHTML=`<td><strong class="mono">${esc(item.item_code)}</strong></td><td class="mono">${esc(item.nupco_code)}</td><td><strong>${esc(item.item_name)}</strong></td><td>${esc(item.supplier_name)}</td><td class="quantity-cell" data-draft-qty-cell><strong>${BigInt(entry.quantity).toLocaleString()}</strong></td><td class="action-cell"><div class="private-draft-actions"><button class="btn btn-row-action" type="button" data-draft-edit>Edit Quantity</button><button class="btn btn-ghost btn-small" type="button" data-draft-remove>Remove</button></div></td>`;
       tr.querySelector('[data-draft-edit]').addEventListener('click',()=>editQty(id));
       tr.querySelector('[data-draft-remove]').addEventListener('click',()=>{draft.delete(id);renderDraft();showError('');});
       draftBody.append(tr);
@@ -72,7 +72,7 @@
     }catch(e){showError(e.message);status.textContent='Unable to load Items.';}finally{searchButton.disabled=false;}
   }
 
-  addButton?.addEventListener('click',()=>{showError('');if(!selected){showError('Select an Item first.');return;}const raw=String(qty?.value||'').trim();if(!positiveWhole(raw)){showError('Qty must be a positive whole number.');qty.focus();return;}const id=String(selected.item_id);if(draft.has(id)){showError('This item is already added to the request. Use Edit Qty in Request Items.');return;}draft.set(id,{item:selected,quantity:String(raw)});renderDraft();clearSelected();status.textContent='Item added. Search for another Item or submit the request.';});
+  addButton?.addEventListener('click',()=>{showError('');if(!selected){showError('Select an Item first.');return;}const raw=String(qty?.value||'').trim();if(!positiveWhole(raw)){showError('Quantity must be a positive whole number.');qty.focus();return;}const id=String(selected.item_id);if(draft.has(id)){showError('This item is already added to the request. Use Edit Quantity in Request Items.');return;}draft.set(id,{item:selected,quantity:String(raw)});renderDraft();clearSelected();status.textContent='Item added. Search for another Item or submit the request.';});
   searchButton?.addEventListener('click',()=>load(1));search?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();load(1);}});
   clearButton?.addEventListener('click',()=>{if(search)search.value='';if(supplier)supplier.value='';if(type)type.value='';body.replaceChildren();wrap.hidden=true;pager.hidden=true;status.textContent='Choose a filter or enter Item Search, then press Search.';clearSelected();showError('');});
   qty?.addEventListener('wheel',e=>e.currentTarget.blur(),{passive:true});

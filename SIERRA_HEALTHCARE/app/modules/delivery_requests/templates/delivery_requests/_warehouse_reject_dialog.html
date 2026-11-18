@@ -1,0 +1,25 @@
+{# The same modal/script serves both the left-queue/right-preview and full detail. #}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_request_reject.css') }}?v=0192">
+<dialog id="warehouseRequestRejectDialog" class="controlled-action-dialog drq-warehouse-reject-dialog" aria-labelledby="warehouseRequestRejectTitle">
+  <form method="dialog" id="warehouseRequestRejectForm" novalidate>
+    <h3 id="warehouseRequestRejectTitle">Reject Delivery Request</h3>
+    <p class="cell-secondary">This rejects the request itself before stock preparation. It is not Unable to Deliver and does not make an Inventory movement.</p>
+    <dl class="drq-warehouse-reject-summary">
+      <div><dt>Delivery Request</dt><dd id="drqRejectRef"></dd></div>
+      <div><dt>Type</dt><dd id="drqRejectType"></dd></div>
+      <div><dt>Requester</dt><dd id="drqRejectRequester"></dd></div>
+      <div><dt>PO Number</dt><dd id="drqRejectPo"></dd></div>
+      <div><dt>Current Status</dt><dd id="drqRejectStatus"></dd></div>
+    </dl>
+    <p id="drqRejectDraftWarning" class="drq-reject-draft-warning" hidden>Rejecting this request will invalidate its unsent Warehouse preparation draft. No stock is reserved by the browser draft.</p>
+    <label class="form-field" for="drqRejectReason"><span>Rejection Reason *</span>
+      <textarea id="drqRejectReason" name="rejection_reason" rows="4" maxlength="2000" required placeholder="Explain why Warehouse cannot process this Delivery Request"></textarea>
+    </label>
+    <div class="modal-error" id="drqRejectError" role="alert" hidden></div>
+    <div class="controlled-actions drq-reject-actions">
+      <button type="button" class="btn btn-secondary" id="drqRejectCancel">Cancel</button>
+      <button type="submit" class="btn btn-danger" id="drqRejectConfirm">Confirm Rejection</button>
+    </div>
+  </form>
+</dialog>
+<script src="{{ url_for('static', filename='js/warehouse_request_reject.js') }}?v=0192" defer></script>

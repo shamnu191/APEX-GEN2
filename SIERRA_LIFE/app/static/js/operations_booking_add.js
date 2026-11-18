@@ -60,7 +60,7 @@
     }
   };
 
-  const invalidateAllocation=(row,message='Booking Qty changed. Please allocate Batch again.')=>{
+  const invalidateAllocation=(row,message='Booking Quantity changed. Please allocate Batch again.')=>{
     const id=rowId(row);if(!allocations.has(id))return;
     allocations.delete(id);allocationSummary(row);showError(message);markDirty();
   };
@@ -93,7 +93,7 @@
     const qty=validQty(row);if(!qty)return;
     persistDraft();
     const id=rowId(row);let url=String(cfg.allocateUrl||'').replace(/\/0$/,`/${id}`);const target=new URL(url,location.origin);target.searchParams.set('qty',String(qty));
-    // Controlled Book Qty -> Allocation navigation. The draft is already persisted,
+    // Controlled Book Quantity -> Allocation navigation. The draft is already persisted,
     // so do not show the browser's generic 'Leave site?' warning for this workflow.
     internalAllocationNavigation=true;
     location.assign(target.toString());
@@ -126,7 +126,7 @@
   lineBody?.addEventListener('click',(event)=>{const button=event.target.closest('[data-book-allocate]');if(button&&!button.disabled)openAllocation(button.closest('[data-booking-line-row]'));});
   remarks?.addEventListener('input',markDirty);
 
-  const collectSelected=(row)=>{const lineNumber=String(row.dataset.lineNumber||'Line');const remaining=Number(row.dataset.remaining||0);const raw=String(row.querySelector('[data-book-qty]')?.value||'').trim();if(!/^\d+$/.test(raw)||Number(raw)<=0)throw new Error(`Line ${lineNumber}: Qty To Book must be a positive whole number.`);const qty=Number(raw);if(qty>remaining)throw new Error(`Line ${lineNumber}: Qty To Book cannot exceed current Available to Book Qty of ${fmt(remaining)}.`);const lineRemarks=String(row.querySelector('[data-book-remarks]')?.value||'').trim();if(!lineRemarks)throw new Error(`Line ${lineNumber}: ASN / Remarks is required.`);const allocation=allocations.get(rowId(row));if(allocation&&Number(allocation.target_qty)!==qty){allocations.delete(rowId(row));throw new Error(`Line ${lineNumber}: Booking Qty changed. Please allocate Batch again.`);}return{operations_entry_id:rowId(row),booked_qty:qty,remarks:lineRemarks,delivery_date:row.querySelector('[data-book-delivery]')?.value||null,fulfillment_mode:allocation?.fulfillment_mode||'NORMAL',replacement_item_id:allocation?.replacement_item_id||null,allocation_lines:(allocation?.lines||[]).map((line)=>({allocation_id:Number(line.allocation_id),quantity:Number(line.quantity)}))};};
+  const collectSelected=(row)=>{const lineNumber=String(row.dataset.lineNumber||'Line');const remaining=Number(row.dataset.remaining||0);const raw=String(row.querySelector('[data-book-qty]')?.value||'').trim();if(!/^\d+$/.test(raw)||Number(raw)<=0)throw new Error(`Line ${lineNumber}: Quantity To Book must be a positive whole number.`);const qty=Number(raw);if(qty>remaining)throw new Error(`Line ${lineNumber}: Quantity To Book cannot exceed current Available to Book Quantity of ${fmt(remaining)}.`);const lineRemarks=String(row.querySelector('[data-book-remarks]')?.value||'').trim();if(!lineRemarks)throw new Error(`Line ${lineNumber}: ASN / Remarks is required.`);const allocation=allocations.get(rowId(row));if(allocation&&Number(allocation.target_qty)!==qty){allocations.delete(rowId(row));throw new Error(`Line ${lineNumber}: Booking Quantity changed. Please allocate Batch again.`);}return{operations_entry_id:rowId(row),booked_qty:qty,remarks:lineRemarks,delivery_date:row.querySelector('[data-book-delivery]')?.value||null,fulfillment_mode:allocation?.fulfillment_mode||'NORMAL',replacement_item_id:allocation?.replacement_item_id||null,allocation_lines:(allocation?.lines||[]).map((line)=>({allocation_id:Number(line.allocation_id),quantity:Number(line.quantity)}))};};
   const validateSelectedLines=()=>{const selected=selectedRows();if(!selected.length){showError('Select at least one Booking Line.');return false;}try{selected.forEach(collectSelected);}catch(error){showError(error.message);return false;}showError('');return true;};
 
   document.querySelector('[data-booking-section-next="2"]')?.addEventListener('click',()=>{if(!selectedPo){showError('Select and validate an Operations PO first.');return;}showError('');setStep(2);});document.querySelector('[data-booking-section-back="1"]')?.addEventListener('click',()=>setStep(1));document.querySelector('[data-booking-section-next="3"]')?.addEventListener('click',()=>{if(validateSelectedLines()){if(infoSection)infoSection.hidden=false;setStep(3);}});document.querySelector('[data-booking-section-back="2"]')?.addEventListener('click',()=>setStep(2));

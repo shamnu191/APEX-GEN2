@@ -16,4 +16,4 @@
 <div class="sc-actions"><span id="scStatus" role="status" aria-live="polite"></span><button id="scRetry" class="btn btn-secondary" type="button" hidden>Retry Preview</button><a class="btn btn-secondary" href="{{ workspace_url_for('auth.my_profile') }}">Cancel</a><button id="scReset" class="btn btn-secondary" type="button">Restore Default</button><button id="scSave" class="btn btn-primary" type="button">Save Layout</button><a id="scOpen" class="btn btn-secondary" hidden>Open Submodule ↗</a></div>
 </section>
 {% endblock %}
-{% block extra_scripts %}<script src="{{ url_for('static',filename='js/side_card_designer.js') }}" defer></script>{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static',filename='js/side_card_designer.js') }}?v=0190" defer></script>{% endblock %}
