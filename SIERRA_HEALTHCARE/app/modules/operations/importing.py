@@ -41,13 +41,13 @@ PRICE_KEYS = ("price_wo_vat", "price_w_vat")
 DATE_KEYS = ("schedule_date",)
 CODE_KEYS = ("po_number", "line_number", "nupco_code", "item_code", "moh_code", "hospital_code", "hospital_internal_po", "tender")
 REQUIRED_HEADER_KEYS = {"po_number", "line_number", "nupco_code", "quantity", "vat_rate"}
-DERIVED_INPUT_KEYS = {"product_description", "item_code", "price_w_vat", "invoiced_qty", "booked", "on_hold", "delivered", "remaining", "total_price", "total_price_on_hold", "total_price_booked", "total_price_delivered", "total_price_remaining", "update_date"}
+DERIVED_INPUT_KEYS = {"doe_qty", "product_description", "item_code", "price_w_vat", "invoiced_qty", "booked", "on_hold", "delivered", "remaining", "total_price", "total_price_on_hold", "total_price_booked", "total_price_delivered", "total_price_remaining", "update_date"}
 OPTIONAL_HEADER_KEYS = {c.key for c in OPERATIONS_COLUMNS} - REQUIRED_HEADER_KEYS  # legacy/current compatibility; Update Date is system-controlled
 
 TEXT_LENGTHS = {
     "po_number": 120, "line_number": 80, "nupco_code": 160, "item_code": 160, "product_description": 500,
     "item_type": 120, "area": 180, "type": 180, "po_type": 120, "hospital": 300, "delivery_location": 300, "moh_code": 160,
-    "hospital_code": 160, "hospital_internal_po": 180, "tender": 180, "supervisor": 200, "med_rep": 200,
+    "hospital_code": 160, "hospital_internal_po": 180, "facility_name": 200, "tender": 180, "supervisor": 200, "med_rep": 200,
 }
 
 
@@ -317,16 +317,17 @@ def _validate_derived_values(row, supplied, excel_row, errors):
     """Validate legacy report columns, never persist independent workflow totals."""
     qty = int(row.get("quantity") or 0)
     remaining = row.get("imported_remaining_qty")
-    remaining = qty if remaining is None else int(remaining)
+    remaining = qty - int(row.get('opening_delivered_qty') or 0) if remaining is None else int(remaining)
     invoiced = row.get("historical_invoiced_qty")
     invoiced = 0 if invoiced is None else int(invoiced)
     price = row.get("price_w_vat")
     penalty = row.get('line_type') == 'PENALTY'
     total = row.get('adjustment_value') if penalty else (price * qty).quantize(MONEY_QUANTUM) if price is not None else None
-    expected = {"booked": 0, "on_hold": 0, "delivered": 0,
+    expected = {"doe_qty": 0, "booked": 0, "on_hold": 0, "delivered": int(row.get('opening_delivered_qty') or 0),
                 "invoiced_qty": invoiced, "price_w_vat": price, "total_price": total,
                 "total_price_remaining": (price * remaining).quantize(MONEY_QUANTUM) if price is not None else None,
-                "total_price_booked": Decimal("0.000"), "total_price_delivered": Decimal("0.000"),
+                "total_price_booked": Decimal("0.000"),
+                "total_price_delivered": (price * int(row.get('opening_delivered_qty') or 0)).quantize(MONEY_QUANTUM) if price is not None else None,
                 "total_price_on_hold": Decimal("0.000")}
     # Remaining itself is the historical snapshot input, NOT a derived column.
     for key, actual in supplied.items():
@@ -468,6 +469,8 @@ def validate_operations_workbook(file_bytes: bytes, *, check_database: bool = Tr
 
 
 def import_operations_rows(rows: list[dict], *, actor_id: int, filename: str) -> dict:
+    if any(row.get(field) not in (None, '') for row in rows for field in ('delivery_mode', 'facility_type', 'facility_type_id')):
+        raise OperationsValidationError('Delivery Mode and Facility Type must be assigned through Sales PO details, not this Excel import.')
     if any(row.get('imported_remaining_qty') is not None or row.get('line_type') == 'PENALTY' for row in rows):
         raise OperationsValidationError('Historical/penalty entries require the durable Sales Orders preview and confirmation workflow.')
     if not rows:
@@ -545,6 +548,10 @@ def import_operations_rows(rows: list[dict], *, actor_id: int, filename: str) ->
     for row in rows:
         order = existing_orders[str(row["po_number"])]
         values = {key: row.get(key) for key in allowed_line_fields}
+        opening = int(row.get('opening_delivered_qty') or 0)
+        if opening > int(row.get('quantity') or 0):
+            raise OperationsValidationError('Delivered Quantity cannot exceed ordered QTY.')
+        values.update(delivered=opening, opening_delivered_qty=opening, remaining=int(row['quantity']) - opening)
         line = OperationsOrderLine(operations_order_id=order.id, **values)
         order.updated_by = actor_id
         db.session.add(line)

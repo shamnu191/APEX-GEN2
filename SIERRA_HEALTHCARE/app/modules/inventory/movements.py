@@ -18,7 +18,7 @@ from SIERRA_HEALTHCARE.app.modules.transfer_out.models import TransferOutLine, T
 
 PHYSICAL_ACTIVITY_TYPES = (
     "RECEIVED", "WAREHOUSE_RECEIPT", "ALLOCATION_PLACEMENT", "TRANSFER_OUT",
-    "TRANSFER_RETURN", "REMOVED", "RELOCATION", "DAMAGE",
+    "TRANSFER_RETURN", "REMOVED", "RELOCATION", "DAMAGE", "ADMIN_INVENTORY_RESET", "ADMIN_ITEM_REMOVAL",
 )
 
 
@@ -55,6 +55,8 @@ def movement_type_label(activity: StockActivity) -> str:
         return "REPLACEMENT TRANSFER RETURN" if replacement else "TRANSFER RETURN"
     if key == "REMOVED":
         return "STOCK REMOVAL"
+    if key == "ADMIN_ITEM_REMOVAL":
+        return "ADMIN ITEM REMOVAL"
     if key == "RELOCATION":
         return {"CREATE": "WAREHOUSE HOLDING", "RECONCILE": "HOLDING RECONCILIATION",
                 "RELEASE": "WAREHOUSE HOLDING RELEASE", "CANCEL": "WAREHOUSE HOLDING CANCELLATION"}.get(metadata.get("holding_action"), "RELOCATION")
@@ -88,6 +90,10 @@ def movement_from_to(activity: StockActivity) -> tuple[str, str]:
     key = str(activity.activity_type or "").upper()
     from_location = _location_label(activity.from_location)
     to_location = _location_label(activity.to_location)
+    if key == "ADMIN_INVENTORY_RESET":
+        return from_location or metadata.get("location") or "Pending Allocation", "Administrative Inventory Reset"
+    if key == "ADMIN_ITEM_REMOVAL":
+        return from_location or metadata.get("location") or "Pending Allocation", "Admin Item Removal"
     if key == "RECEIVED":
         source = "Direct Inventory Entry" if metadata.get("direct_receipt_ref") else "Warehouse Receipt / Pending Allocation"
         return source, to_location or _metadata_locations(metadata)
@@ -241,13 +247,15 @@ def movement_row(activity: StockActivity) -> dict:
         "activity_ref": activity.activity_ref,
         "date": activity.created_at,
         "po": activity.purchase_order.po_ref if activity.purchase_order else "",
-        "inventory_id": int(receipt.id),
-        "inventory_ref": receipt.inventory_ref,
+        "inventory_id": int(receipt.id) if receipt is not None else None,
+        "inventory_ref": receipt.inventory_ref if receipt is not None else (metadata.get("inbound_receipt_ref") or "Pending Allocation"),
         "item_id": int(activity.item_id),
         "item_code": metadata.get("item_code") or item.item_code,
         "nupco": item.nupco_code or "",
         "item_name": metadata.get("item_name") or item.item_name,
-        "batch": metadata.get("batch") or receipt.batch,
+        "batch": metadata.get("batch") or (receipt.batch if receipt is not None else ""),
+        "mfg": metadata.get("mfg") or (str(receipt.mfg_date) if receipt is not None else ""),
+        "exp": metadata.get("exp") or (str(receipt.exp_date) if receipt is not None else ""),
         "from": from_label,
         "to": to_label,
         "movement_type": movement_type_label(activity),
@@ -292,7 +300,7 @@ def movement_statement(*, filters: dict | None = None):
     state_expr = _current_state_expression(balances, transfer_qty, transfer_returned)
     stmt = (
         select(StockActivity)
-        .join(InventoryReceipt, InventoryReceipt.id == StockActivity.inventory_receipt_id)
+        .outerjoin(InventoryReceipt, InventoryReceipt.id == StockActivity.inventory_receipt_id)
         .join(Item, Item.id == StockActivity.item_id)
         .outerjoin(User, User.id == StockActivity.performed_by)
         .outerjoin(PurchaseOrder, PurchaseOrder.id == StockActivity.purchase_order_id)

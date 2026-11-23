@@ -6,7 +6,7 @@ confirmation and receipt services remain authoritative for their quantities.
 """
 from sqlalchemy import and_, case, func, or_, select, union_all
 
-from .confirmation_queries import confirmation_lines_statement
+from .confirmation_queries import confirmation_lines_statement, confirmation_stage_lines_statement
 from .local_routing import sierra_supplier_condition
 from .models import (PurchaseOrder, PurchaseOrderLine, PurchaseOrderDispatch,
                      PurchaseOrderDispatchLine, SupplierResponse, SupplierResponseLine)
@@ -29,6 +29,7 @@ def operational_line_statement(po_ids=None):
         .add_columns(SupplierResponseLine.ordered_qty.label('response_ordered'),
                      SupplierResponse.id.label('response_id'))
         .subquery('status_accepted_line_response'))
+    confirmation_stages = confirmation_stage_lines_statement(ids).subquery('status_confirmation_stages')
     # A normalized child and its compatibility header are never counted twice.
     normalized = (select(PurchaseOrderDispatchLine.purchase_order_line_id.label('line_id'),
                          PurchaseOrderDispatchLine.dispatched_qty.label('quantity'))
@@ -67,11 +68,10 @@ def operational_line_statement(po_ids=None):
     local = sierra_supplier_condition(Supplier.name)
     dispatched = func.coalesce(dispatches.c.quantity, 0)
     received = func.coalesce(receipts.c.received, 0)
-    # Retain the established legacy operational exception without presenting
-    # an invented Supplier Confirmed Qty in the main list.
-    legacy_operational = and_(answers.c.response_id.is_(None), or_(dispatched > 0, received > 0))
-    responded = or_(answers.c.responded, legacy_operational)
-    confirmed = case((legacy_operational, answers.c.ordered), else_=answers.c.confirmed)
+    # Recorded movement remains historical evidence. It is never a synthetic
+    # supplier response, for this line or for an unanswered sibling line.
+    responded = and_(answers.c.responded, ~confirmation_stages.c.unresolved)
+    confirmed = answers.c.confirmed
     authority = case((local, factory_dispatch_authority(answers.c.ordered, confirmed,
         answers.c.response_ordered, responded)),
         else_=case((responded, func.greatest(func.least(answers.c.ordered, confirmed), 0)), else_=0))
@@ -80,6 +80,7 @@ def operational_line_statement(po_ids=None):
         authority.label('authority'), dispatched.label('dispatched'), received.label('received'),
         *[case((local, 0), else_=func.coalesce(shipments.c[key], 0)).label(key) for key in stages])
         .select_from(answers).join(PurchaseOrder, PurchaseOrder.id == answers.c.po_id)
+        .join(confirmation_stages, confirmation_stages.c.line_id == answers.c.line_id)
         .join(Supplier, Supplier.id == PurchaseOrder.supplier_id)
         .outerjoin(dispatches, dispatches.c.line_id == answers.c.line_id)
         .outerjoin(receipts, receipts.c.line_id == answers.c.line_id)

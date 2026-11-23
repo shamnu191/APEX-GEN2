@@ -19,6 +19,9 @@ from SIERRA_HEALTHCARE.app.modules.invoices.aggregates import effective_invoiced
 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import apply_operations_scope
 
 
+from .fulfillment_aggregates import effective_doe_qty_subquery
+
+_ACTIVE_DOE_TOTALS = effective_doe_qty_subquery("operations_active_doe_totals")
 _ACTIVE_INVOICE_TOTALS = effective_invoiced_qty_subquery("operations_active_invoice_totals")
 _ACTIVE_BOOKING_TOTALS = active_booked_qty_subquery("operations_active_booking_totals")
 _ACTIVE_HOLD_TOTALS = active_on_hold_qty_subquery("operations_active_hold_totals")
@@ -36,6 +39,10 @@ def tracking_on_hold_qty_expression():
     return func.coalesce(_ACTIVE_HOLD_TOTALS.c.on_hold_qty, 0)
 
 
+def tracking_doe_qty_expression():
+    return func.coalesce(_ACTIVE_DOE_TOTALS.c.doe_qty, 0)
+
+
 def tracking_remaining_qty_expression():
     # Final operational rule; deliberately not clamped so historical integrity
     # problems remain visible instead of being hidden as zero.
@@ -44,6 +51,8 @@ def tracking_remaining_qty_expression():
         - tracking_invoiced_qty_expression()
         - tracking_booked_qty_expression()
         - tracking_on_hold_qty_expression()
+        - tracking_doe_qty_expression()
+        - func.coalesce(OperationsOrderLine.opening_delivered_qty, 0)
     )
 
 
@@ -288,11 +297,14 @@ def operations_line_statement(args, *, user=None):
         .outerjoin(_ACTIVE_INVOICE_TOTALS, _ACTIVE_INVOICE_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(_ACTIVE_BOOKING_TOTALS, _ACTIVE_BOOKING_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(_ACTIVE_HOLD_TOTALS, _ACTIVE_HOLD_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
+        .outerjoin(_ACTIVE_DOE_TOTALS, _ACTIVE_DOE_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
         .options(
             joinedload(OperationsOrderLine.order),
             joinedload(OperationsOrderLine.item),
             joinedload(OperationsOrderLine.po_type),
+            joinedload(OperationsOrderLine.facility_type),
             with_expression(OperationsOrderLine.tracking_invoiced_qty, tracking_invoiced_qty_expression()),
+            with_expression(OperationsOrderLine.tracking_doe_qty, tracking_doe_qty_expression()),
             with_expression(OperationsOrderLine.tracking_booked_qty, tracking_booked_qty_expression()),
             with_expression(OperationsOrderLine.tracking_on_hold_qty, tracking_on_hold_qty_expression()),
             with_expression(OperationsOrderLine.tracking_remaining_qty, tracking_remaining_qty_expression()),
@@ -334,7 +346,7 @@ def _stock_status_expression(stock_qty):
 def _join_authorized_stock(stmt,args,user,name):
     from SIERRA_HEALTHCARE.app.modules.inventory.availability import available_by_item_statement
     # Scope the aggregate to authorized filtered Item IDs, not the entire master.
-    ids=select(OperationsOrderLine.item_id).join(OperationsOrder,OperationsOrder.id==OperationsOrderLine.operations_order_id).outerjoin(Item,Item.id==OperationsOrderLine.item_id).outerjoin(POType,POType.id==OperationsOrderLine.po_type_id).outerjoin(_ACTIVE_INVOICE_TOTALS,_ACTIVE_INVOICE_TOTALS.c.operations_order_line_id==OperationsOrderLine.id).outerjoin(_ACTIVE_BOOKING_TOTALS,_ACTIVE_BOOKING_TOTALS.c.operations_order_line_id==OperationsOrderLine.id).outerjoin(_ACTIVE_HOLD_TOTALS,_ACTIVE_HOLD_TOTALS.c.operations_order_line_id==OperationsOrderLine.id)
+    ids=select(OperationsOrderLine.item_id).join(OperationsOrder,OperationsOrder.id==OperationsOrderLine.operations_order_id).outerjoin(Item,Item.id==OperationsOrderLine.item_id).outerjoin(POType,POType.id==OperationsOrderLine.po_type_id).outerjoin(_ACTIVE_INVOICE_TOTALS,_ACTIVE_INVOICE_TOTALS.c.operations_order_line_id==OperationsOrderLine.id).outerjoin(_ACTIVE_BOOKING_TOTALS,_ACTIVE_BOOKING_TOTALS.c.operations_order_line_id==OperationsOrderLine.id).outerjoin(_ACTIVE_HOLD_TOTALS,_ACTIVE_HOLD_TOTALS.c.operations_order_line_id==OperationsOrderLine.id).outerjoin(_ACTIVE_DOE_TOTALS,_ACTIVE_DOE_TOTALS.c.operations_order_line_id==OperationsOrderLine.id)
     ids=_apply_filters(ids,args)
     if user is not None:ids=apply_operations_scope(ids,user)
     stock=available_by_item_statement(item_id_query=ids.distinct()).subquery(name)
@@ -370,6 +382,7 @@ def operations_summary(args, *, user=None) -> dict:
         .outerjoin(_ACTIVE_INVOICE_TOTALS, _ACTIVE_INVOICE_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(_ACTIVE_BOOKING_TOTALS, _ACTIVE_BOOKING_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(_ACTIVE_HOLD_TOTALS, _ACTIVE_HOLD_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
+        .outerjoin(_ACTIVE_DOE_TOTALS, _ACTIVE_DOE_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
     )
     if args.get('cf_stock_availability_qty'):
         base,stock_qty=_join_authorized_stock(base,args,user,"summary_stock")

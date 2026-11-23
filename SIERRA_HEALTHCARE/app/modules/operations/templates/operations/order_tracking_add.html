@@ -28,6 +28,9 @@
     <label class="form-field"><span>PO Date</span><input id="opsMultiPoDate" type="date"></label>
     <label class="form-field"><span>Area</span><input id="opsMultiArea" type="text" maxlength="180"></label>
     <label class="form-field"><span>PO Type</span><select id="opsMultiPOType"><option value="">— Not Assigned —</option>{% for pt in po_type_options %}<option value="{{ pt.id }}">{{ pt.name }}</option>{% endfor %}</select><small>PO-level value. A Staff change applies consistently to all active lines when Save Changes is pressed.</small></label>
+    <label class="form-field"><span>Facility Name</span><input id="opsMultiFacilityName" type="text" maxlength="200" placeholder="Facility name for new PO lines"></label>
+    <label class="form-field"><span>Facility Type</span><input type="search" data-facility-search="near" placeholder="Search Facility Types" aria-label="Search Facility Types"><select id="opsMultiFacilityType"><option value="">— Not Assigned —</option>{% for ft in facility_type_options %}<option value="{{ ft.id }}">{{ ft.name }}</option>{% endfor %}</select><small>Default for new lines; existing line assignments are edited in More Details.</small></label>
+    <label class="form-field"><span>Delivery Mode</span><select id="opsMultiDeliveryMode"><option value="">— Not Assigned —</option><option value="NUPCO WH">NUPCO WH</option><option value="HOSPITAL WH">HOSPITAL WH</option></select></label>
     <label class="form-field"><span>Delivery Type</span><input id="opsMultiHospital" type="text" maxlength="300"></label>
     <label class="form-field"><span>Delivery Location</span><input id="opsMultiDeliveryLocation" type="text" maxlength="300"></label>
     <label class="form-field"><span>Hospital Internal PO</span><input id="opsMultiHospitalInternalPo" type="text" maxlength="180"></label>
@@ -75,7 +78,7 @@
   <div class="ops-po-save-actions"><a class="btn btn-ghost" href="{{ url_for('operations.order_tracking') }}" data-ops-entry-back>Cancel / Back</a><button class="btn btn-primary" type="button" data-ops-multi-save disabled>{{ "Submit for Approval" if sales_restricted else "Save Changes" }}</button></div>
 </div>
 </div>{% include 'operations/_line_editor_modal.html' %}{% endblock %}
-{% block extra_scripts %}<script src="{{ url_for('static', filename='js/sales_assignment_picker.js') }}?v=0156" defer></script>
+{% block extra_scripts %}<script src="{{ url_for('static', filename='js/facility_type_picker_0204.js') }}" defer></script><script src="{{ url_for('static', filename='js/sales_assignment_picker.js') }}?v=0156" defer></script>
 <script>window.OPS_MULTI_ENTRY_CONFIG={{ {'poCheckUrl':url_for('operations.order_tracking_check_po'),'itemLookupUrl':url_for('operations.lookup_items'),'createUrl':url_for('operations.create_order_tracking_entry'),'backUrl':url_for('operations.order_tracking'),'salesRestricted':sales_restricted,'canCorrectOpening':current_user.is_admin,'canEditExisting':can_edit_existing,'initialPoId':selected_po.id|string if selected_po else '', 'editorLineUrl':url_for('operations.editor_line_details',line_id=0)}|tojson }};</script>
 <script src="{{ url_for('static', filename='js/operations_order_tracking_add.js') }}?v=0168" defer></script>
 {% endblock %}

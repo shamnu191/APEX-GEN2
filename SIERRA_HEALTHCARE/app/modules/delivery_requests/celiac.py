@@ -150,7 +150,8 @@ def validate_celiac_po_lines(*, po_id, area_id, requested_lines, owner, actor,
 
 
 def create_celiac_request(*, requested_by_user, area_id, hospital_name, number_of_meals,
-                          replacement_allowed, submission_key, box_size=None, remarks=None, po_id=None, requested_lines=None):
+                          replacement_allowed, submission_key, box_size=None, remarks=None, po_id=None, requested_lines=None,
+                          requested_delivery=None, delivery_location=None):
     """Create intake once; caller commits its audit and central notifications."""
     order_perm = module_permissions(requested_by_user, "operations_order_tracking")
     req_perm = module_permissions(requested_by_user, "operations_delivery_request")
@@ -162,6 +163,13 @@ def create_celiac_request(*, requested_by_user, area_id, hospital_name, number_o
     require_healthcare()
     try:
         box_size = box_type(box_size)
+    except ValueError as exc:
+        raise DeliveryRequestValidationError(str(exc)) from exc
+    from .delivery_timing import parse_delivery_window, apply_requested_delivery, requested_delivery_payload
+    from .presentation import clean_delivery_location
+    try:
+        timing = parse_delivery_window(requested_delivery)
+        delivery_location = clean_delivery_location(delivery_location)
     except ValueError as exc:
         raise DeliveryRequestValidationError(str(exc)) from exc
     actor_id = int(requested_by_user.id)
@@ -190,7 +198,9 @@ def create_celiac_request(*, requested_by_user, area_id, hospital_name, number_o
         DeliveryRequest.requested_by_user_id == actor_id, DeliveryRequest.celiac_submission_key == key,
     ))
     if existing is not None:
-        if (existing.celiac_area_id, existing.hospital_name, existing.number_of_meals, existing.box_size, existing.replacement_allowed, existing.remarks) != (area_id, hospital, meals, box_size, allowed, clean_remarks):
+        if (existing.requested_delivery_mode, existing.requested_delivery_from, existing.requested_delivery_to) != (timing["mode"], timing["from"], timing["to"]):
+            raise DeliveryRequestValidationError("This form was already submitted with different delivery timing. Open a new Celiac request form.")
+        if (existing.celiac_area_id, existing.hospital_name, existing.number_of_meals, existing.box_size, existing.replacement_allowed, existing.remarks, existing.delivery_location) != (area_id, hospital, meals, box_size, allowed, clean_remarks, delivery_location):
             raise DeliveryRequestValidationError("This form was already submitted with different values. Open a new Celiac request form.")
         if po_id is not None:
             from .services import _normalize_requested_lines
@@ -214,9 +224,10 @@ def create_celiac_request(*, requested_by_user, area_id, hospital_name, number_o
         request_mode=REQUEST_MODE_REPLACEMENT_ALLOWED if allowed else REQUEST_MODE_ORIGINAL_ONLY,
         requested_by_user_id=actor_id, celiac_area_id=area_id, hospital_name=hospital,
         number_of_meals=meals, box_size=box_size, replacement_allowed=allowed, celiac_submission_key=key,
-        status=DELIVERY_REQUEST_PENDING_WAREHOUSE, remarks=clean_remarks,
+        status=DELIVERY_REQUEST_PENDING_WAREHOUSE, remarks=clean_remarks, delivery_location=delivery_location,
         source_order_id=None, operations_order_id=po_id,
     )
+    apply_requested_delivery(row, timing)
     db.session.add(row)
     db.session.flush()
     plan_by_id = {int(value["id"]): value for value in plan}
@@ -227,7 +238,7 @@ def create_celiac_request(*, requested_by_user, area_id, hospital_name, number_o
     add_audit_event(module="delivery_requests", action="celiac_delivery_request_created",
         summary=f"Celiac Delivery Request {row.request_ref} created for {area.name}.",
         entity_type="delivery_request", entity_id=row.id, reference=row.request_ref, actor_id=actor_id,
-        metadata={"area_id": area_id, "hospital_name": hospital, "number_of_meals": meals, "box_size": box_size,
+        metadata={"requested_delivery": requested_delivery_payload(row), "delivery_location": row.delivery_location, "area_id": area_id, "hospital_name": hospital, "number_of_meals": meals, "box_size": box_size,
                   "replacement_allowed": allowed, "requester_user_id": actor_id, "stock_committed": False,
                   "operations_order_id": str(po_id) if po_id else None,
                   "requested_lines": {str(k):str(v) for k,v in wanted.items()}})

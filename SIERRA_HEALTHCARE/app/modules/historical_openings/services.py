@@ -128,6 +128,8 @@ def correct_opening(*, opening_id, imported_remaining_qty, expected_version, act
     from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
     snap = tracking_quantity_snapshots_by_line_ids([line_id])[int(line_id)]
     resulting = snap.invoiced_qty - opening.historical_invoiced_qty + new_hist
+    if snap.doe_qty and resulting + snap.doe_qty + snap.booked_qty + snap.on_hold_qty > int(line.quantity or 0):
+        raise OpeningValidationError('This correction conflicts with posted DOE and active commitments. Reverse the incorrect DOE or reconcile the opening through its authorized workflow first.')
     if (snap.booked_qty or snap.on_hold_qty) and acknowledge_commitments is not True:
         raise OpeningValidationError(f'Active Booked {snap.booked_qty} / Operations On Hold {snap.on_hold_qty}: acknowledge the projected live Remaining difference before correcting this opening.')
     # Signed historical over-invoicing is valid. Real matched-invoice dependency
@@ -146,6 +148,6 @@ def correct_opening(*, opening_id, imported_remaining_qty, expected_version, act
         entity_id=opening.id, actor_id=actor.id, summary='Historical opening corrected with dependency validation.',
         metadata={'version': version, 'historical_qty': new_hist, 'reason': reason,
             'effective_invoiced_qty':resulting, 'booked_qty':snap.booked_qty,'on_hold_qty':snap.on_hold_qty,
-            'projected_remaining_qty':int(line.quantity or 0)-resulting-snap.booked_qty-snap.on_hold_qty,
+            'projected_remaining_qty':int(line.quantity or 0)-resulting-snap.booked_qty-snap.on_hold_qty-snap.doe_qty,
             'acknowledge_commitments':bool(acknowledge_commitments)})
     return {'unchanged': False, 'version': version, 'effective_invoiced_qty': resulting}

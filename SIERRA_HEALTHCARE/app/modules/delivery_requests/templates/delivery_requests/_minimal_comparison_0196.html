@@ -1,0 +1,91 @@
+{# Presentation only. The canonical comparison DTO and its privacy projection are unchanged. #}
+{% set requester_view = requester_view|default(true) %}
+{% set response_visible = request_summary.response_visible if request_summary is defined else delivery_request.offer is not none %}
+{% macro item_identity(item) -%}
+<strong class="drq-item-inline">{{ item.item_name if item else 'Item unavailable' }}{% if item and item.item_code %} - {{ item.item_code }}{% endif %}</strong>
+{%- endmacro %}
+{% macro coverage(original, group) -%}
+  {% set requested = original.line.requested_qty|int %}
+  {% set covered = original.covered|default(none) %}
+  {% set uom = original.line.celiac_uom|default('') or original.line.item.uom|default('') or '' %}
+  {% set line_coverage = request_summary.coverage.lines|selectattr('request_line_id','equalto',original.line.id|string)|list|first if request_summary is defined and request_summary.coverage.text == 'Per-item coverage' else none %}
+  {% if delivery_request.status == 'REJECTED_BY_WAREHOUSE' %}
+    <small class="drq-coverage-state is-partial">Rejected by Warehouse</small>
+  {% elif not response_visible %}
+  {% elif group.status == 'Unable to Supply' %}
+    <small class="drq-coverage-state is-partial">Unable to Supply — {{ '{:,}'.format(requested) }}{% if uom %} {{ uom }}{% endif %} Uncovered</small>
+  {% elif group.partial_scope %}
+    <small class="drq-coverage-state">Restricted group details</small>
+  {% elif covered is not none %}
+    {% set uncovered = original.unsatisfied|default(none) %}
+    {% if uncovered is none %}{% set uncovered = [0, requested - covered|int]|max %}{% endif %}
+    {% if uncovered|int > 0 %}<small class="drq-coverage-state is-partial{% if line_coverage and line_coverage.percent is not none %} drq-line-percent-0206{% endif %}">{% if line_coverage and line_coverage.percent is not none %}{{ '{:g}'.format(line_coverage.percent) }}% · {% endif %}Partial — {{ '{:,}'.format(uncovered|int) }}{% if uom %} {{ uom }}{% endif %} Uncovered</small>{% elif line_coverage and line_coverage.percent is not none %}<small class="drq-coverage-state drq-line-percent-0206">{{ '{:g}'.format(line_coverage.percent) }}% Covered</small>{% endif %}
+  {% endif %}
+{%- endmacro %}
+{% macro proposal_identity(proposed) -%}
+  {{ item_identity(proposed.item) }}
+  {% if proposed.suggestion_only %}<small class="drq-proposal-note">Suggestion only — no stock allocated</small>
+  {% elif proposed.kind != 'Original Stock' %}<small class="drq-proposal-note">{{ 'Original + replacement' if proposed.kind == 'Original + Replacement Stock' else 'Replacement' }}</small>{% endif %}
+{%- endmacro %}
+{% macro batches(proposed) -%}
+  {% if proposed and proposed.batch_details %}
+  <details class="drq-batch-details" data-comparison-batches>
+    <summary>View Batches ({{ proposed.batch_details|length }})</summary>
+    <div class="drq-batch-cards" aria-label="Selected batches for {{ proposed.item.item_name if proposed.item else 'proposed item' }}">
+      {% for batch in proposed.batch_details %}<div class="drq-batch-card"><strong>{{ batch.batch }}</strong><dl class="drq-batch-facts"><div><dt>MFG</dt><dd>{{ batch.mfg_date|business_date if batch.mfg_date else '—' }}</dd></div><div><dt>EXP</dt><dd>{{ batch.exp_date|business_date if batch.exp_date else '—' }}</dd></div><div><dt>Selected Quantity</dt><dd>{{ '{:,}'.format(batch.selected_qty) }}</dd></div>{% if not requester_view %}<div><dt>Warehouse</dt><dd>{{ batch.warehouse|default('—') }}</dd></div><div><dt>Location</dt><dd>{{ batch.location or '—' }}</dd></div>{% endif %}</dl></div>{% endfor %}
+    </div>
+  </details>
+  {% elif proposed and proposed.suggestion_only %}<small class="cell-secondary">No allocated batches</small>{% else %}<span class="cell-secondary">—</span>{% endif %}
+{%- endmacro %}
+{% macro empty_proposal(group) -%}
+<span class="cell-secondary">{{ 'Warehouse rejected this request.' if delivery_request.status == 'REJECTED_BY_WAREHOUSE' else 'Unable to Supply' if group.status == 'Unable to Supply' else 'Proposal outside your authorized scope' if group.partial_scope else 'No stock proposed' if response_visible else 'Awaiting Warehouse Response' }}</span>
+{%- endmacro %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/delivery_comparison_0195.css') }}?v=0195">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/delivery_comparison_0196.css') }}?v=0196">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/delivery_views_0206.css') }}?v=0206">
+<div class="drq-response-comparison-0195 drq-comparison-minimal-0196">
+  <div class="drq-comparison-scroll" role="region" aria-label="Requested and Warehouse proposed items" tabindex="0">
+    <table class="erp-table compact-table drq-comparison-table" data-requested-proposed-table data-no-auto-pagination="true">
+      <colgroup><col class="drq-requested-item-col"><col class="drq-requested-qty-col"><col class="drq-proposed-item-col"><col class="drq-proposed-qty-col"><col class="drq-batches-col"></colgroup>
+      <thead><tr><th scope="col">Requested Item</th><th scope="col" class="quantity-head">Requested Quantity</th><th scope="col">Warehouse Proposed Item</th><th scope="col" class="quantity-head">Proposed Quantity</th><th scope="col">Batch Details</th></tr></thead>
+      {% for group in comparison_groups %}
+      <tbody data-comparison-group="{{ loop.index }}" class="drq-comparison-group">
+        {% if group.collective and group.originals|length > 1 %}
+        <tr class="drq-group-caption"><td colspan="5"><strong>{{ 'Grouped Warehouse Response' if group.status in ('Original Stock', 'Partial Original Stock') else 'Group Replacement' }}</strong><small>Independent requested and proposed lists.</small>{% if group.remarks %}<p class="drq-comparison-note aw-preserve">{{ group.remarks }}</p>{% endif %}{% if group.warning %}<small class="drq-group-note">{{ group.warning }}</small>{% endif %}</td></tr>
+        <tr class="drq-independent-group">
+          <td colspan="2" class="drq-group-requested-cell">
+            <ul class="drq-group-list drq-group-requested-list" aria-label="Requested items in this group">
+              {% for original in group.originals %}<li class="drq-group-requested-row" data-comparison-requested-line="{{ original.line.id }}"><div class="drq-group-item">{{ item_identity(original.line.item) }}{{ coverage(original, group) }}</div><div class="drq-group-qty quantity-cell" data-requested-quantity="{{ original.line.id }}" aria-label="Requested quantity"><strong>{{ '{:,}'.format(original.line.requested_qty) }}</strong></div></li>{% endfor %}
+            </ul>
+          </td>
+          <td colspan="3" class="drq-group-proposed-cell">
+            {% if group['items'] %}<ul class="drq-group-list drq-group-proposed-list" aria-label="Warehouse proposed stock for this group">
+              {% for proposed in group['items'] %}<li class="drq-group-proposed-row" data-proposed-item="{{ proposed.item_id }}"><div class="drq-group-item">{{ proposal_identity(proposed) }}</div><div class="drq-group-qty quantity-cell" aria-label="Proposed quantity"><strong>{{ '{:,}'.format(proposed.quantity) }}</strong></div><div class="drq-group-batches">{{ batches(proposed) }}</div></li>{% endfor %}
+            </ul>{% else %}<p class="drq-group-empty">{{ empty_proposal(group) }}</p>{% endif %}
+          </td>
+        </tr>
+        {% else %}
+        {% set proposed_items = group['items'] or [none] %}
+        {% for proposed in proposed_items %}
+        <tr class="drq-comparison-row">
+          {% if loop.first %}
+          <td rowspan="{{ proposed_items|length }}" class="drq-requested-cell">
+            {% for original in group.originals %}<div class="drq-comparison-item" data-comparison-requested-line="{{ original.line.id }}">{{ item_identity(original.line.item) }}{{ coverage(original, group) }}</div>{% endfor %}
+            {% if group.remarks %}<p class="drq-comparison-note aw-preserve">{{ group.remarks }}</p>{% endif %}
+            {% if group.partial_scope and group.warning %}<small class="drq-group-note">{{ group.warning }}</small>{% endif %}
+          </td>
+          <td rowspan="{{ proposed_items|length }}" class="quantity-cell drq-requested-quantity-cell">
+            {% for original in group.originals %}<div class="drq-requested-quantity" data-requested-quantity="{{ original.line.id }}"><strong>{{ '{:,}'.format(original.line.requested_qty) }}</strong></div>{% endfor %}
+          </td>
+          {% endif %}
+          <td class="drq-proposed-item-cell">{% if proposed %}<div class="drq-comparison-item">{{ proposal_identity(proposed) }}</div>{% else %}{{ empty_proposal(group) }}{% endif %}</td>
+          <td class="quantity-cell drq-proposed-quantity">{% if proposed %}<strong>{{ '{:,}'.format(proposed.quantity) }}</strong>{% else %}—{% endif %}</td>
+          <td class="drq-batch-details-cell">{{ batches(proposed) }}</td>
+        </tr>
+        {% endfor %}
+        {% endif %}
+      </tbody>
+      {% else %}<tbody><tr><td colspan="5">{{ 'Warehouse will identify the Celiac PO and requested items.' if delivery_request.is_celiac else 'No requested items are available in your authorized scope.' }}</td></tr></tbody>{% endfor %}
+    </table>
+  </div>
+</div>

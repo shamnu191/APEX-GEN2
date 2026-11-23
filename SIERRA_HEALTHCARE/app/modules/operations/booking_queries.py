@@ -3,23 +3,25 @@ from __future__ import annotations
 from datetime import date
 
 from flask import current_app
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import and_, case, exists, func, or_, select
 from sqlalchemy.orm import joinedload, selectinload, with_expression, aliased
-from SIERRA_HEALTHCARE.app.core.workflow_actionability import action_first_order, action_required_predicate
+from SIERRA_HEALTHCARE.app.core.workflow_actionability import action_first_order
 from SIERRA_HEALTHCARE.app.core.delivery_cost_access import delivery_cost_allowed, delivery_cost_item_predicate
 
 from SIERRA_HEALTHCARE.app.modules.items.models import Item
 from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt
-from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import DeliveryRequestLine
-from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBatchAllocation, OperationsBatchAllocationLine, OperationsBooking, OperationsOrder, OperationsOrderLine
+from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import DeliveryRequest, DeliveryRequestLine, DeliveryRequestOffer
+from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBatchAllocation, OperationsBatchAllocationLine, OperationsBooking, OperationsBookingHeader, OperationsOrder, OperationsOrderLine
 from SIERRA_HEALTHCARE.app.modules.invoices.aggregates import effective_invoiced_qty_subquery
 from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import active_booked_qty_subquery, active_on_hold_qty_subquery
+from SIERRA_HEALTHCARE.app.modules.operations.fulfillment_aggregates import effective_doe_qty_subquery
 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import apply_operations_scope
 from SIERRA_HEALTHCARE.app.modules.transfer_out.models import TransferOut, TransferOutReturn, TransferOutReturnLine
 
 PERSISTED_BOOKING_STATUSES = {"AWAITING_DELIVERY", "DELIVERED", "CANCELLED"}
 BOOKING_STATUSES = PERSISTED_BOOKING_STATUSES | {"PARTIALLY_RETURNED", "RETURNED"}
 
+_BOOKABLE_DOE_TOTALS = effective_doe_qty_subquery("bookable_doe_totals")
 _BOOKABLE_INVOICE_TOTALS = effective_invoiced_qty_subquery("bookable_invoice_totals")
 _BOOKABLE_BOOKING_TOTALS = active_booked_qty_subquery("bookable_booking_totals")
 _BOOKABLE_HOLD_TOTALS = active_on_hold_qty_subquery("bookable_hold_totals")
@@ -29,8 +31,10 @@ def _bookable_remaining_expression():
     return (
         func.coalesce(OperationsOrderLine.quantity, 0)
         - func.coalesce(_BOOKABLE_INVOICE_TOTALS.c.invoiced_qty, 0)
+        - func.coalesce(OperationsOrderLine.opening_delivered_qty, 0)
         - func.coalesce(_BOOKABLE_BOOKING_TOTALS.c.booked_qty, 0)
         - func.coalesce(_BOOKABLE_HOLD_TOTALS.c.on_hold_qty, 0)
+        - func.coalesce(_BOOKABLE_DOE_TOTALS.c.doe_qty, 0)
     )
 
 
@@ -40,6 +44,7 @@ def _join_bookable_totals(stmt):
         .outerjoin(_BOOKABLE_INVOICE_TOTALS, _BOOKABLE_INVOICE_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(_BOOKABLE_BOOKING_TOTALS, _BOOKABLE_BOOKING_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(_BOOKABLE_HOLD_TOTALS, _BOOKABLE_HOLD_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
+        .outerjoin(_BOOKABLE_DOE_TOTALS, _BOOKABLE_DOE_TOTALS.c.operations_order_line_id == OperationsOrderLine.id)
     )
 
 
@@ -66,6 +71,7 @@ def _booking_relations(stmt):
         selectinload(OperationsBooking.fulfillment_members).joinedload(OperationsBooking.item),
         joinedload(OperationsBooking.fulfillment_owner_booking).joinedload(OperationsBooking.transfer_out).selectinload(TransferOut.returns).selectinload(TransferOutReturn.lines),
         joinedload(OperationsBooking.source_delivery_request_line).joinedload(DeliveryRequestLine.delivery_request),
+        joinedload(OperationsBooking.booking_header).joinedload(OperationsBookingHeader.source_delivery_request).selectinload(DeliveryRequest.offer),
         joinedload(OperationsBooking.transfer_out)
         .selectinload(TransferOut.returns)
         .selectinload(TransferOutReturn.lines),
@@ -98,6 +104,42 @@ def _date_value(value):
         return date.fromisoformat(text)
     except ValueError:
         return None
+
+
+def booking_request_id_expression():
+    """Canonical DRQ source, including historical child-linked booking headers."""
+    header_id = (select(OperationsBookingHeader.source_delivery_request_id)
+                 .where(OperationsBookingHeader.id == OperationsBooking.booking_header_id)
+                 .correlate(OperationsBooking).scalar_subquery())
+    line_id = (select(DeliveryRequestLine.delivery_request_id)
+               .where(DeliveryRequestLine.id == OperationsBooking.source_delivery_request_line_id)
+               .correlate(OperationsBooking).scalar_subquery())
+    return func.coalesce(header_id, line_id)
+
+
+def booking_delivery_window_expressions():
+    """Finalized Warehouse timing for DRQs; legacy standalone booking date stays."""
+    request_id = booking_request_id_expression()
+    legacy_booking = aliased(OperationsBooking, name="finalized_legacy_booking")
+    legacy_line = aliased(DeliveryRequestLine, name="finalized_legacy_request_line")
+    converted_booking = or_(
+        exists(select(OperationsBookingHeader.id).where(
+            OperationsBookingHeader.source_delivery_request_id == DeliveryRequest.id)),
+        exists(select(legacy_booking.id).join(legacy_line,
+            legacy_line.id == legacy_booking.source_delivery_request_line_id
+        ).where(legacy_line.delivery_request_id == DeliveryRequest.id)),
+    )
+    def part(name):
+        approved = (select(getattr(DeliveryRequestOffer, name))
+                    .join(DeliveryRequest, DeliveryRequest.id == DeliveryRequestOffer.delivery_request_id)
+                    .where(DeliveryRequest.id == request_id,
+                           or_(and_(DeliveryRequest.status.in_(("ACCEPTED", "COMPLETED")),
+                                    DeliveryRequestOffer.status.in_(("ACCEPTED", "CONVERTED_TO_BOOKING"))),
+                               and_(DeliveryRequest.status == "CANCELLED", DeliveryRequestOffer.status == "CANCELLED",
+                                    converted_booking)))
+                    .correlate(OperationsBooking).scalar_subquery())
+        return case((request_id.is_not(None), approved), else_=OperationsBooking.delivery_date)
+    return part("confirmed_delivery_from"), part("confirmed_delivery_to")
 
 
 def _contains(column, value: str):
@@ -133,26 +175,16 @@ def _effective_returned_qty_expr():
 def _apply_effective_status_filter(stmt, normalized_status: str):
     if not normalized_status:
         return stmt
-    if normalized_status == "ACTION_REQUIRED":
-        return stmt.where(action_required_predicate("operations_bookings", OperationsBooking.status))
+    # Saved links keep their intended Pending meaning without a second filter.
+    if normalized_status in {"ACTION_REQUIRED", "PENDING"}:
+        normalized_status = "AWAITING_DELIVERY"
     if normalized_status == "AWAITING_DELIVERY":
         return stmt.where(OperationsBooking.status == "AWAITING_DELIVERY")
     if normalized_status == "CANCELLED":
         return stmt.where(OperationsBooking.status == "CANCELLED")
-    returned_qty = _effective_returned_qty_expr()
-    if normalized_status == "DELIVERED":
-        return stmt.where(OperationsBooking.status == "DELIVERED", returned_qty == 0)
-    if normalized_status == "PARTIALLY_RETURNED":
-        return stmt.where(
-            OperationsBooking.status == "DELIVERED",
-            returned_qty > 0,
-            returned_qty < _effective_physical_qty_expr(),
-        )
-    if normalized_status == "RETURNED":
-        return stmt.where(
-            OperationsBooking.status == "DELIVERED",
-            returned_qty > 0, returned_qty >= _effective_physical_qty_expr(),
-        )
+    if normalized_status in {"DELIVERED", "PARTIALLY_RETURNED", "RETURNED"}:
+        from SIERRA_HEALTHCARE.app.modules.delivery_requests.lifecycle import booking_lifecycle_expression
+        return stmt.where(booking_lifecycle_expression() == normalized_status)
     return stmt.where(OperationsBooking.id == -1)
 
 
@@ -175,6 +207,12 @@ def _apply_booking_state(stmt, state: dict | None):
             OperationsOrderLine.type.ilike(pattern),
             OperationsBooking.remarks.ilike(pattern),
             TransferOut.transfer_ref.ilike(pattern),
+            OperationsBooking.booking_header.has(OperationsBookingHeader.source_delivery_request.has(or_(
+                DeliveryRequest.request_ref.ilike(pattern), DeliveryRequest.hospital_name.ilike(pattern),
+                DeliveryRequest.request_type.ilike(pattern)))),
+            OperationsBooking.source_delivery_request_line.has(DeliveryRequestLine.delivery_request.has(or_(
+                DeliveryRequest.request_ref.ilike(pattern), DeliveryRequest.hospital_name.ilike(pattern),
+                DeliveryRequest.request_type.ilike(pattern)))),
         ))
 
     panel_text = {
@@ -208,14 +246,15 @@ def _apply_booking_state(stmt, state: dict | None):
     from .date_ranges import date_window
     delivery_from,delivery_to=date_window(state,"delivery","Delivery Date")
     schedule_from,schedule_to=date_window(state,"schedule","Schedule Date")
+    final_from, final_to = booking_delivery_window_expressions()
     if schedule_from:stmt=stmt.where(OperationsOrderLine.schedule_date>=schedule_from)
     if schedule_to:stmt=stmt.where(OperationsOrderLine.schedule_date<=schedule_to)
     if delivery_from:
-        stmt = stmt.where(OperationsBooking.delivery_date >= delivery_from)
+        stmt = stmt.where(final_to >= delivery_from)
     if delivery_to:
-        stmt = stmt.where(OperationsBooking.delivery_date <= delivery_to)
+        stmt = stmt.where(final_from <= delivery_to)
     if str(state.get("no_delivery_date", "") or "").strip() in {"1", "true", "TRUE", "yes", "YES"}:
-        stmt = stmt.where(OperationsBooking.delivery_date.is_(None))
+        stmt = stmt.where(final_from.is_(None))
 
     # Per-column filters mirror the visible ASN table. They are always applied in
     # PostgreSQL before count/pagination/export; JavaScript only commits URL params.
@@ -277,7 +316,7 @@ def _apply_booking_state(stmt, state: dict | None):
 
     delivery_date = _date_value(state.get("cf_delivery_date"))
     if delivery_date:
-        stmt = stmt.where(OperationsBooking.delivery_date == delivery_date)
+        stmt = stmt.where(final_from <= delivery_date, final_to >= delivery_date)
     elif str(state.get("cf_delivery_date", "") or "").strip():
         stmt = stmt.where(OperationsBooking.id == -1)
 
@@ -357,6 +396,7 @@ def _bookable_line_base():
         )
         .options(
             with_expression(OperationsOrderLine.tracking_invoiced_qty, _bookable_invoiced_expression()),
+            with_expression(OperationsOrderLine.tracking_doe_qty, func.coalesce(_BOOKABLE_DOE_TOTALS.c.doe_qty, 0)),
             with_expression(OperationsOrderLine.tracking_booked_qty, _bookable_booked_expression()),
             with_expression(OperationsOrderLine.tracking_on_hold_qty, _bookable_hold_expression()),
             with_expression(OperationsOrderLine.tracking_remaining_qty, _bookable_remaining_expression()),

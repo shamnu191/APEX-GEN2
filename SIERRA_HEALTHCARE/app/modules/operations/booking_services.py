@@ -5,7 +5,7 @@ from datetime import date
 from typing import Iterable
 
 from sqlalchemy import select
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.exc import IntegrityError
 
 from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
@@ -177,6 +177,11 @@ def _load_locked_line(entry_id: int, *, require_open=True) -> OperationsOrderLin
     line = db.session.execute(
         select(OperationsOrderLine).where(OperationsOrderLine.id == int(entry_id)).with_for_update()
     ).scalar_one_or_none()
+    return validate_booking_line(line, require_open=require_open)
+
+
+def validate_booking_line(line, *, require_open=True):
+    """Shared read-only prerequisite check, also rechecked under mutation locks."""
     if line is None or not line.is_active:
         raise BookingValidationError("The selected Operations line is no longer available.")
     from .closure import require_open_lines
@@ -618,6 +623,38 @@ def update_booking(*, booking_id: int, booked_qty, remarks, delivery_date=None, 
     return booking
 
 
+def inventory_removal_reallocation_groups(booking):
+    """Missing approved groups retired by a completed Admin Item Removal.
+
+Historical allocation and immutable source adjustments prove eligibility. An
+ordinary cancellation/release does not enable this controlled replenishment.
+    """
+    from SIERRA_HEALTHCARE.app.modules.inventory.models import StockActivity
+    from SIERRA_HEALTHCARE.app.modules.admin_inventory_removal.models import AdminInventoryRemovalRun
+    if booking.status != "AWAITING_DELIVERY" or booking.fulfillment_owner_booking_id is not None:
+        return []
+    rows = list(db.session.scalars(select(OperationsBatchAllocation)
+        .where(OperationsBatchAllocation.operations_booking_id == booking.id)
+        .options(selectinload(OperationsBatchAllocation.lines), joinedload(OperationsBatchAllocation.item))
+        .order_by(OperationsBatchAllocation.id)))
+    replaced = {row.replaces_allocation_id for row in rows if row.replaces_allocation_id is not None}
+    candidates = [row for row in rows if row.status == "RELEASED" and row.id not in replaced and row.lines]
+    source_ids = {line.inventory_allocation_id for row in candidates for line in row.lines}
+    evidence = list(db.session.execute(select(StockActivity.removed_inventory_allocation_id,
+        AdminInventoryRemovalRun.id, AdminInventoryRemovalRun.before_snapshot)
+        .join(AdminInventoryRemovalRun, AdminInventoryRemovalRun.id == StockActivity.admin_removal_run_id)
+        .where(StockActivity.activity_type == "ADMIN_ITEM_REMOVAL", AdminInventoryRemovalRun.status == "COMPLETED",
+               StockActivity.removed_inventory_allocation_id.in_(source_ids)))) if source_ids else []
+    by_run = {}
+    for source_id, run_id, snapshot in evidence:
+        proven = by_run.setdefault(run_id, {"sources": set(), "groups": {str(row["source_id"])
+            for row in (snapshot or {}).get("commitments", []) if row.get("type") == "Booking allocation"}})
+        proven["sources"].add(source_id)
+    return [row for row in candidates if any(str(row.id) in proof["groups"]
+        and all(line.inventory_allocation_id in proof["sources"] for line in row.lines)
+        for proof in by_run.values())]
+
+
 def allocate_booking_stock(
     *,
     booking_id: int,
@@ -625,23 +662,51 @@ def allocate_booking_stock(
     actor_id: int,
     fulfillment_mode: str | None = None,
     replacement_item_id=None,
+    replacement_allocation_id=None,
 ) -> OperationsBatchAllocation:
     booking = db.session.execute(
         select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update()
     ).scalar_one_or_none()
     if booking is None:
         raise BookingValidationError("Booking not found.")
-    if booking.replacement_group is not None and booking.replacement_group.mapping_mode == 'COLLECTIVE':
+    reallocate = replacement_allocation_id not in (None, "")
+    if not reallocate and booking.replacement_group is not None and booking.replacement_group.mapping_mode == 'COLLECTIVE':
         raise BookingValidationError('This collective proposal already owns its exact stock allocation. Do not allocate its member lines again.')
     if booking.status != "AWAITING_DELIVERY":
         raise BookingValidationError("Only an Awaiting Delivery booking can be allocated.")
-    existing = db.session.execute(
+    existing_rows = list(db.session.execute(
         select(OperationsBatchAllocation)
         .where(OperationsBatchAllocation.operations_booking_id == booking.id)
         .order_by(OperationsBatchAllocation.id.asc())
         .with_for_update()
-    ).scalars().first()
-    if existing is not None:
+    ).scalars())
+    existing = existing_rows[0] if existing_rows else None
+    replaced_group = None
+    if reallocate:
+        try:
+            prior_id = int(str(replacement_allocation_id))
+        except (TypeError, ValueError):
+            raise BookingValidationError("Select a valid removed physical allocation group.") from None
+        if fulfillment_mode is not None or replacement_item_id not in (None, ""):
+            raise BookingValidationError("Stock reselection must preserve the already approved Item and quantity.")
+        prior = next((row for row in existing_rows if row.id == prior_id), None)
+        if prior is None:
+            raise BookingValidationError("The removed allocation group does not belong to this Booking.")
+        child = next((row for row in existing_rows if row.replaces_allocation_id == prior_id), None)
+        if child is not None:
+            submitted = sorted(_parse_allocation_lines(lines))
+            saved = sorted((int(line.inventory_allocation_id), int(line.allocated_qty)) for line in child.lines)
+            if child.status == "ACTIVE" and submitted == saved:
+                return child
+            raise BookingValidationError("This physical group already has a newer stock selection. Reload the current Booking.")
+        eligible = {row.id: row for row in inventory_removal_reallocation_groups(booking)}
+        replaced_group = eligible.get(prior_id)
+        if replaced_group is None:
+            raise BookingValidationError("Only a group released by completed Admin Item Removal can be reselected here.")
+        active_total = sum(int(row.allocated_qty) for row in existing_rows if row.status == "ACTIVE")
+        if active_total + int(replaced_group.allocated_qty) > int(booking.physical_delivery_qty):
+            raise BookingValidationError("The Booking's active physical quantity changed. Reload before reselecting stock.")
+    elif existing is not None:
         if existing.status == "ACTIVE":
             raise BookingValidationError(f"{booking.booking_ref} already has active Batch Allocation {existing.allocation_ref}.")
         raise BookingValidationError("This booking already has allocation history and cannot create a second competing allocation.")
@@ -680,8 +745,8 @@ def allocate_booking_stock(
         booking.updated_at = utcnow()
         db.session.flush()
 
-    actual_item_id = int(booking.actual_delivery_item_id)
-    physical_qty = int(booking.physical_delivery_qty)
+    actual_item_id = int(replaced_group.item_id if replaced_group is not None else booking.actual_delivery_item_id)
+    physical_qty = int(replaced_group.allocated_qty if replaced_group is not None else booking.physical_delivery_qty)
     parsed = _parse_allocation_lines(lines)
     if sum(qty for _source_id, qty in parsed) != physical_qty:
         raise BookingValidationError(f"Allocation total must equal Actual Delivery Quantity exactly ({physical_qty:,}).")
@@ -751,6 +816,7 @@ def allocate_booking_stock(
     allocation = OperationsBatchAllocation(
         allocation_ref=next_reference("OBA"),
         operations_booking_id=booking.id,
+        replaces_allocation_id=replaced_group.id if replaced_group is not None else None,
         operations_entry_id=booking.operations_entry_id,
         item_id=actual_item_id,
         allocated_qty=physical_qty,
@@ -784,6 +850,7 @@ def allocate_booking_stock(
             "allocated_qty": int(allocation.allocated_qty),
             "fulfillment_mode": booking.fulfillment_mode,
             "replacement_item_id": int(booking.replacement_item_id) if booking.replacement_item_id else None,
+            "replaces_allocation_id": replaced_group.id if replaced_group is not None else None,
             "lines": audit_lines,
         },
         actor_id=actor_id,
@@ -798,13 +865,19 @@ def allocate_booking_stock(
     return allocation
 
 
-def release_active_booking_allocation(*, booking: OperationsBooking, reason: str, actor_id: int) -> OperationsBatchAllocation | None:
-    """Release every ACTIVE physical group for a booking atomically.
+def release_active_booking_allocation(*, booking: OperationsBooking, reason: str, actor_id: int, item_ids=None) -> OperationsBatchAllocation | None:
+    """Release ACTIVE physical groups atomically, optionally for selected Items.
 
     Return the first row for backward compatibility with older callers that only
     used the return value for display; multi-item bookings may release many rows.
+    Item-scoped maintenance leaves other physical groups and the original
+    business Booking quantity intact. Delivery already requires active physical
+    groups to total its full actual fulfillment quantity before posting.
     """
     allocations = _active_batch_allocations(booking.id, lock=True)
+    if item_ids is not None:
+        selected = {int(value) for value in item_ids}
+        allocations = [row for row in allocations if int(row.item_id) in selected]
     if not allocations:
         return None
     now = utcnow()
@@ -816,7 +889,7 @@ def release_active_booking_allocation(*, booking: OperationsBooking, reason: str
         add_audit_event(
             module="operations",
             action="operations_batch_allocation_released",
-            summary=f"{allocation.allocation_ref} released because {booking.booking_ref} delivery was cancelled.",
+            summary=f"{allocation.allocation_ref} released for {booking.booking_ref}: {reason}.",
             entity_type="operations_batch_allocation",
             entity_id=allocation.id,
             reference=allocation.allocation_ref,
@@ -1156,10 +1229,10 @@ def ensure_manual_quantity_edit_allowed(line: OperationsOrderLine, new_quantity:
     tracking = tracking_quantity_snapshots_by_line_ids([line.id]).get(int(line.id))
     if tracking is None:
         raise BookingValidationError("Current Operations quantities could not be resolved.")
-    consumed = int(tracking.invoiced_qty) + int(tracking.booked_qty) + int(tracking.on_hold_qty)
+    consumed = int(tracking.invoiced_qty) + int(tracking.booked_qty) + int(tracking.on_hold_qty) + int(tracking.doe_qty)
     if int(new_quantity) < consumed:
         raise BookingValidationError(
-            f"Quantity cannot be below Effective Invoiced + Active Booked + Active On Hold ({consumed:,})."
+            f"Quantity cannot be below Effective Invoiced + DOE + Active Booked + Active On Hold ({consumed:,})."
         )
 
 

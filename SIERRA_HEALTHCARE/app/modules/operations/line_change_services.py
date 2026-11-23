@@ -16,6 +16,7 @@ from .sales_scope import scope_for_user, can_access_operations_line
 from .services import OperationsValidationError, update_operations_line
 
 FIELDS = {'hospital': 300, 'delivery_location': 300, 'schedule_date': None,
+          'delivery_mode': 32, 'facility_name': 200, 'facility_type_id': None,
           'hospital_internal_po': 180, 'tender': 180, 'moh_code': 160,
           'hospital_code': 160, 'remarks': 2000, 'quantity': None, 'po_closed': None, 'line_cancelled': None}
 
@@ -62,6 +63,12 @@ def _value(key, value):
         if not isinstance(value, bool):
             raise OperationsValidationError('PO Closed / Line Cancelled must be checked or unchecked.')
         return value
+    if key == 'delivery_mode':
+        from .services import _classification_values
+        return _classification_values({'delivery_mode': value})['delivery_mode']
+    if key == 'facility_type_id':
+        from .services import _classification_values
+        return _classification_values({'facility_type_id': value})['facility_type_id']
     if key == 'quantity':
         raw = str(value).strip()
         if not raw.isdigit() or not 0 <= int(raw) <= 9223372036854775807:

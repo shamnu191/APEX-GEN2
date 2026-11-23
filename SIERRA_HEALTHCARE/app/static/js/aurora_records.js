@@ -48,7 +48,7 @@
       detail=table('Held batches and current physical positions',(d.lines||[]).flatMap(l=>(l.positions?.length?l.positions:[{}]).map(p=>({...l,current_location:p.location||'—',position_qty:p.quantity,item:product(l)}))),[['Item','item'],['Batch','batch'],['MFG','mfg_date'],['EXP','exp_date'],['Current Location','current_location'],['Quantity at Location','position_qty',true],['Line Remaining','remaining',true]]);
       summary+=facts([['Warehouse',d.warehouse],['Held For',d.held_for],['Created',d.created_at],['Created By',d.created_by]]);
     } else if(kind==='open_orders') {
-      summary=window.ApexOpenOrderView?.metrics(d.operational_view)||'';
+      summary=(window.ApexSupplierConfirmation?.summaryMarkup({...d.supplier_review,hide_status_badge:true})||'')+(window.ApexOpenOrderView?.metrics(d.operational_view)||'');
       detail=window.ApexOpenOrderView?.items(d.operational_view)||'';
     } else if(kind==='order_requests') {
       summary=steps([{label:'Requested',completed:true,date:d.request_date},{label:d.status,current:true,detail:d.order_etd_display?'ETD '+d.order_etd_display:''}]);
@@ -58,11 +58,12 @@
       summary=steps(d.steps||[])+facts([['BL Number',d.bl_number],['Transport',d.transport_mode||d.mode],['ETD',d.dispatch_date],['ETA',d.expected_arrival_date||d.eta]]);
       detail=table('Shipment products',d.lines,[['PO','po_ref'],['Product / NUPCO',product],['Shipped Quantity',r=>r.shipped_qty??r.quantity,true]]);
     } else if(kind==='procurement') {
-      summary='';
-      const review=d.supplier_review||{};
-      summary+=steps([{label:'Created',completed:true,date:d.created_at},{label:'Supplier response',completed:!!review.has_response,current:false,detail:review.has_response?'Recorded':'Awaiting response'},{label:'Current order status',current:true,detail:d.status_label}]);
-      detail=table('Products and supplier confirmation',d.lines,[['Product / NUPCO',product],['Ordered',r=>r.ordered_qty_exact??r.ordered_qty??r.quantity,true],['Confirmed',r=>r.supplier_approved_qty_exact??r.supplier_approved_qty,true],['Remaining Dispatch','remaining_dispatch',true],['Local Receipt Remaining','remaining_receipt',true],['Route','procurement_route']]);
-      if(d.dispatches?.length) detail+=table('Recorded dispatches',d.dispatches,[['Reference','dispatch_ref'],['Quantity',r=>r.quantity??r.dispatched_qty,true],['Status',r=>r.status_label??r.status],['Date',r=>r.dispatch_date??r.etd]]);
+      const review=d.supplier_review||{},lines=review.lines||[];
+      summary=window.ApexSupplierConfirmation?.summaryMarkup({...review,hide_status_badge:true})||'';
+      const shown=lines.slice(0,5);
+      detail=table('PO line confirmations',shown,[['PO Line','po_line'],['Item',r=>[r.item_name,r.item_code].filter(Boolean).join(' - ')],['Confirmed',r=>r.response_recorded?(r.confirmed_qty_exact??r.approved_qty):null,true],['Status',r=>window.ApexSupplierConfirmation?.lineStatus(r)||r.confirmation_status_label]]);
+      if(lines.length>shown.length)detail+=`<p class="ar-note">+${esc(lines.length-shown.length)} more lines · Open View for all PO lines and confirmation actions.</p>`;
+      if(!review.visible)detail+=`<p class="ar-note">${esc(review.status_label||'Place the Purchase Order before recording supplier responses.')}</p>`;
     } else if(kind==='movement') {
       // Only actual movement fields returned by the canonical ledger endpoint.
       const labels={inventory_ref:'Inventory',po:'PO',po_ref:'PO',item_code:'Item Code',nupco:'NUPCO',item_name:'Item',batch:'Batch',movement_type:'Movement Type',current_state:'Current State',date:'Event Date',from:'From',to:'To',move_qty:'Move Quantity',qty_in:'Quantity In',qty_out:'Quantity Out',reference:'Reference',done_by:'Done By',remark:'Remark / Reason',related_tro:'Related Transfer'};
@@ -73,6 +74,10 @@
   function renderPage(html,kind) {
     const doc=new DOMParser().parseFromString(html,'text/html');let summary='',detail='';
     const scope=doc.querySelector('#apexMainContent')||doc;
+    // Request previews have a compact, permission-filtered server presenter.
+    // Do not flatten their full comparison tables or duplicate request metadata.
+    const compact=kind==='requests'&&scope.querySelector('[data-drq-compact-preview]');
+    if(compact)return {compact:compact.outerHTML,summary:'',detail:''};
     const values=[...scope.querySelectorAll('.readonly-value,.system-detail,.drq-context-grid>div')].map(n=>[text(n.querySelector('span,dt')),text(n.querySelector('strong,dd'))]).filter(r=>r[0]&&r[1]).filter((r,i,a)=>a.findIndex(v=>v[0]===r[0]&&v[1]===r[1])===i);
     const approval=scope.querySelector('#deliveryApprovalReview');
     if(approval){
@@ -173,7 +178,7 @@
       const selectedRecord=records[index];
       if(selectedRecord?.url){const selectedURL=new URL(selectedRecord.url,location.href),pageURL=new URL(location.href);pageURL.searchParams.set('queue_selected',selectedURL.pathname+selectedURL.search);history.replaceState(history.state,'',pageURL.pathname+pageURL.search);
         const nav=document.querySelector('[data-page-navigation]');if(nav){try{const key='apex141ListState:'+nav.dataset.actor+':'+nav.dataset.workspace;const saved=JSON.parse(window.ApexWorkspaceStorage.session.getItem(key)||'{}');saved[location.pathname]={url:location.pathname+location.search,time:Date.now()};window.ApexWorkspaceStorage.session.setItem(key,JSON.stringify(saved));}catch(_){}}}
-      current=index;detail.setAttribute('aria-busy','true');detail.scrollTop=0;controller?.abort();controller=new AbortController();const ticket=++revision,rec=records[index];Object.values(rec.fields).forEach(f=>f.value=text(f.node));rec.statusText=text(rec.fields[config.status]?.node.querySelector('.status-badge,.whh-status,.movement-state-badge')||rec.fields[config.status]?.node);
+      current=index;detail.classList.remove('drq-compact-host-0202');detail.setAttribute('aria-busy','true');detail.scrollTop=0;controller?.abort();controller=new AbortController();const ticket=++revision,rec=records[index];Object.values(rec.fields).forEach(f=>f.value=text(f.node));rec.statusText=text(rec.fields[config.status]?.node.querySelector('.status-badge,.whh-status,.movement-state-badge')||rec.fields[config.status]?.node);
       list.querySelectorAll('.ar-record').forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
       detail.innerHTML=`<header class="ar-detail-head"><div><span class="ar-eyebrow">${esc(config.title)} · Record Details</span><h2>${esc(config.name?rec.val(config.name):rec.ref)}</h2><p class="ar-detail-subtitle">${esc(config.queue.map(rec.val).join(' · '))}</p></div><div class="ar-navigation"><button type="button" data-prev aria-label="Previous record" ${index===0?'disabled':''}>‹</button><button type="button" data-next aria-label="Next record" ${index===records.length-1?'disabled':''}>›</button></div></header>${rec.statusText?`<p><span class="ar-pill ${esc(rec.statusClass)}">${esc(rec.statusText)}</span></p>`:''}${config.facts.length?facts(config.facts.filter(k=>rec.fields[k]).map(k=>[rec.fields[k].label,rec.fields[k].value])):''}<div class="ar-tabs" role="tablist" aria-label="Record sections"><button type="button" role="tab" id="arOverviewTab" aria-selected="true" aria-controls="arOverview">Overview</button><button type="button" role="tab" id="arMetadataTab" aria-selected="false" aria-controls="arMetadata">All Record Fields</button></div><div class="ar-detail-body"><div role="tabpanel" id="arOverview" aria-labelledby="arOverviewTab">${window.ApexPreview?.skeletonHTML()||'<div class="ar-loading" role="status">Loading record details…</div>'}</div><div role="tabpanel" id="arMetadata" aria-labelledby="arMetadataTab" hidden><div class="ar-metadata">${Object.entries(rec.fields).filter(([k])=>k!=='action').map(([,f])=>fact(f.label,f.value)).join('')}</div></div></div>`;
       detail.querySelector('[data-prev]').onclick=()=>select(index-1);detail.querySelector('[data-next]').onclick=()=>select(index+1);detail.append(renderActions(rec));
@@ -185,6 +190,20 @@
         const response=await fetch(url,{credentials:'same-origin',cache:'no-store',redirect:'error',erpSkipLoading:true,signal:controller.signal,headers:{'X-Requested-With':'XMLHttpRequest','X-APEX-Preview':'record'}});if(!response.ok)throw Error(`Record details could not be loaded (HTTP ${response.status}). Retry or open the full record.`);if(response.redirected)throw Error('Your session has expired. Sign in again to view this record.');
         let previewData;let rendered;if(response.headers.get('content-type')?.includes('application/json')){const data=parseExactJSON(await response.text());previewData=data;if(data.ok===false)throw Error(data.message||'Unable to load this record.');rendered=renderJSON(config.kind,data);}else{const html=await response.text();rendered=renderPage(html,config.kind);}
         if(ticket!==revision)return;
+        if(rendered.compact){
+          const fragment=document.createElement('template');fragment.innerHTML=rendered.compact;
+          const article=fragment.content.querySelector('[data-drq-compact-preview]');
+          if(!article||article.querySelector('script'))throw Error('The request preview could not be verified. Open View Request.');
+          const expected=String(rec.row.dataset.drqRequestId||'');
+          if(expected&&article.dataset.requestId!==expected)throw Error('The preview did not match the selected request.');
+          const navigation=document.createElement('nav');navigation.className='drq-preview-navigation-0202';navigation.setAttribute('aria-label','Request navigation');
+          navigation.innerHTML=`<button type="button" aria-label="Previous request" ${index===0?'disabled':''}>‹</button><button type="button" aria-label="Next request" ${index===records.length-1?'disabled':''}>›</button>`;
+          navigation.children[0].onclick=()=>select(index-1);navigation.children[1].onclick=()=>select(index+1);
+          article.prepend(navigation);
+          article.querySelectorAll('a').forEach(link=>link.addEventListener('click',()=>remember(rec)));
+          detail.classList.add('drq-compact-host-0202');detail.replaceChildren(fragment.content);
+          return;
+        }
         if(config.kind==='summary'||config.kind==='analysis'){
           const itemId=rec.action.dataset.itemId;
           host.innerHTML=rendered.summary+`<details class="ar-stock-details" data-item-id="${esc(itemId)}"><summary>Stock details · ${esc(rec.val(config.name))}</summary><div>${rendered.detail}</div></details>`;
@@ -195,11 +214,15 @@
         if(config.approvalPreview&&rendered.approval){
           window.ApexDeliveryApprovalPreview?.mount(detail,rendered.approval,()=>ticket===revision);
         }
+        if(config.kind==='procurement'&&previewData?.po){
+          const po=previewData.po,status=detail.querySelector(':scope>p>.ar-pill');
+          if(status){status.textContent=po.confirmation_summary?.status_label||po.supplier_review?.confirmation_summary?.status_label||po.status_label;}
+        }
         if(config.kind==='open_orders'&&previewData?.po){
           const po=previewData.po,footer=detail.querySelector('.ar-detail-footer');
           const status=detail.querySelector(':scope>p>.ar-pill');if(status)status.textContent=po.operational_view?.status_label||po.open_order_status_label;
           const subtitle=detail.querySelector('.ar-detail-subtitle');if(subtitle)subtitle.textContent=[po.supplier_name,po.order_etd_display||po.planned_etd_display].filter(Boolean).join(' · ');
-          for(const [label,url,primary] of [['View Full PO',po.full_po_url,false],['Add to Ready to Ship',po.can_stage_ready&&po.ready_stage_url,true]]){if(url&&safe(url)){const a=document.createElement('a');a.className='btn '+(primary?'btn-primary':'btn-secondary');a.href=url;a.textContent=label;footer.append(a);}}
+          for(const [label,url,primary] of [['View Full PO',po.full_po_url,false],['Continue Line Confirmation',po.can_view_pending&&po.confirmation_action_url,false],['Add to Ready to Ship',po.can_stage_ready&&po.ready_stage_url,true]]){if(url&&safe(url)){const a=document.createElement('a');a.className='btn '+(primary?'btn-primary':'btn-secondary');a.href=url;a.textContent=label;footer.append(a);}}
         }
         if(!host.textContent.trim())host.innerHTML='<p class="ar-note">Open full details for this record.</p>';
       }catch(e){if(ticket!==revision||(e.name==='AbortError'&&!timedOut))return;if(timedOut)e=new Error('This record took too long to load. Check the connection and retry.');host.innerHTML=`<div class="ar-error" role="alert">${esc(e.message)} <button type="button" class="btn btn-secondary" data-preview-retry>Retry</button></div>`;host.querySelector('[data-preview-retry]').onclick=()=>select(index);}finally{clearTimeout(timeout);if(ticket===revision)detail.setAttribute('aria-busy','false');}
@@ -221,13 +244,48 @@
       const i=records.findIndex(rec=>rec.row.dataset.drqRequestId===String(event.detail?.request_id));
       if(i<0)return;
       const rec=records[i],badge=list.children[i]?.querySelector('.sc-status');
-      rec.statusText=String(event.detail.status_label||'Rejected by Warehouse');
-      rec.statusClass='status-tone-danger';
-      if(badge){badge.textContent=rec.statusText;badge.title=rec.statusText;badge.className='ar-pill sc-status '+rec.statusClass;}
+      const state=window.ApexDeliveryStatus0208?.presentation(event.detail,'Rejected by Warehouse');
+      rec.statusText=state?.label||String(event.detail.status_label||'Rejected by Warehouse');
+      rec.statusClass='status-delivery-badge '+(state?.css_class||'status-delivery-neutral');
+      if(badge){badge.className='ar-pill sc-status '+rec.statusClass;window.ApexDeliveryStatus0208?.apply(badge,event.detail,rec.statusText);}
       list.children[i]?.setAttribute('aria-label',config.queue.map(rec.val).join(', ')+', '+rec.statusText);
       // The observer ignores Action cells to avoid rerendering during button
       // changes. Explicitly refetch only the selected preview after commit.
       if(current===i){const offset=detail.scrollTop;void select(i).then(()=>{detail.scrollTop=offset;});}
+    });
+    document.addEventListener('apex:delivery-action-updated',event=>{
+      if(config.kind!=='requests')return;
+      const i=records.findIndex(rec=>rec.row.dataset.drqRequestId===String(event.detail?.request_id));
+      if(i<0)return;
+      const rec=records[i],state=window.ApexDeliveryStatus0208?.presentation(event.detail,'Cancelled');
+      rec.statusText=state?.label||String(event.detail.status_label||'Cancelled');
+      rec.statusClass='status-delivery-badge '+(state?.css_class||'status-delivery-neutral');
+      const sourceBadge=rec.fields[config.status]?.node.querySelector('.status-badge');
+      if(sourceBadge){window.ApexDeliveryStatus0208?.apply(sourceBadge,event.detail,'Cancelled');sourceBadge.dataset.requestStatus=String(event.detail.status||'CANCELLED');}
+      const badge=list.children[i]?.querySelector('.sc-status');if(badge)window.ApexDeliveryStatus0208?.apply(badge,event.detail,'Cancelled');
+      list.children[i]?.setAttribute('aria-label',config.queue.map(rec.val).join(', ')+', '+rec.statusText);
+      if(current===i){const offset=detail.scrollTop;void select(i).then(()=>{detail.scrollTop=offset;});}
+    });
+    document.addEventListener('apex:procurement-confirmation-saved',event=>{
+      if(!['procurement','open_orders'].includes(config.kind)||!event.detail?.po)return;
+      const id=String(event.detail.po.id_exact??event.detail.po.id);
+      const affected=records.findIndex(rec=>String(rec.row.dataset.poRow)===id);if(affected<0)return;
+      const selectedId=current>=0?String(records[current]?.row.dataset.poRow||''):'';
+      const offset=detail.scrollTop,listOffset=list.scrollTop;
+      const removed=event.detail.removed===true&&event.detail.page_mode==='pending';
+      if(removed)config.total=Math.max(0,Number(config.total)-1);
+      records=readRecords();drawRecords();list.scrollTop=listOffset;
+      queue.querySelector('.ar-queue-head small').textContent=String(config.total)+' records';
+      const cards=kpis.querySelectorAll('.ar-kpi');if(cards[0])cards[0].querySelector('strong').textContent=fmt(config.total);
+      if(config.kind==='procurement'&&cards[1])cards[1].querySelector('strong').textContent=fmt(records.length);
+      const next=records.findIndex(rec=>String(rec.row.dataset.poRow)===selectedId);
+      if(next>=0){current=next;if(selectedId===id)void select(next).then(()=>{detail.scrollTop=offset;});else list.children[next]?.setAttribute('aria-pressed','true');}
+      else if(selectedId===id){invalidatePreview();current=-1;detail.innerHTML='<div class="ar-empty">All required confirmations for this PO are resolved. Select another pending order.</div>';const url=new URL(location.href);url.searchParams.delete('queue_selected');if(url.searchParams.get('open')===id)url.searchParams.delete('open');history.replaceState(history.state,'',url.pathname+url.search);}
+      // Update the visible record count; the existing server pager remains the
+      // authority on the next navigation, which refills this page normally.
+      const pageSummary=queue.querySelector('[data-apex-pagination] > span');
+      if(pageSummary&&removed)pageSummary.textContent=pageSummary.textContent.replace(/·\s*\d+\s+POs?/,`· ${config.total} POs`);
+      lastSource=sourceSignature();
     });
     // Ordinary visits intentionally stay empty. Only explicit deep links or
     // a selected-record URL retained by Back navigation restore a preview.
@@ -264,6 +322,7 @@
   function detailNavigation(){
     document.querySelectorAll('[data-ar-detail-back]').forEach(nav=>{
       const container=nav.parentElement;container.classList.add('ar-detail-page');
+      if(nav.dataset.arReturnExplicit==='true')return;
       try{const state=JSON.parse(window.ApexWorkspaceStorage.session.getItem('apex139RecordNavigation')||'null');if(!state||state.actor!==nav.dataset.arActor||state.workspace!==(document.querySelector('[data-page-navigation]')?.dataset.workspace||'')||Date.now()-state.time>1800000)return;const here=location.pathname;const index=state.urls.findIndex(r=>new URL(r.url,location.origin).pathname===here);if(index<0)return;const back=nav.querySelector('a');if(safe(state.list)){back.href=state.list;back.textContent='← Back to '+state.label;}
         [[index-1,'← Previous'],[index+1,'Next →']].forEach(([n,label])=>{const r=state.urls[n];if(r&&safe(r.url)){const a=document.createElement('a');a.className='btn btn-secondary';a.href=r.url;a.textContent=label;nav.append(a);}});
       }catch{}

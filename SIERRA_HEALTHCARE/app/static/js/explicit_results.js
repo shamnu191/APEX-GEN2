@@ -47,6 +47,7 @@
     if(schedule)return {host:document.getElementById('scheduleRecords').parentElement,
       prepare(doc){const next=doc.getElementById('deliverySchedule');if(!next||!next.querySelector('#scheduleRecords'))throw Error('Delivery Schedule results were missing.');return()=>{
         replaceChildren(document.getElementById('scheduleRecords'),next.querySelector('#scheduleRecords'));swapPager(schedule,next);
+        const count=schedule.querySelector('.schedule-queue-head .aw-badge'),nextCount=next.querySelector('.schedule-queue-head .aw-badge');if(count&&nextCount)count.textContent=nextCount.textContent;
         const a=document.querySelector('#opsBookingTable tbody'),b=doc.querySelector('#opsBookingTable tbody');replaceChildren(a,b);
         document.dispatchEvent(new CustomEvent('apex:schedule-results-updated',{detail:{selected:next.dataset.selected||''}}));
       };}};

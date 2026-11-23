@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from SIERRA_HEALTHCARE.app.modules.operations.fulfillment_aggregates import effective_doe_qty_subquery
 from sqlalchemy import case, exists, false, func, literal, or_, select
 
 from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_location_balance_subquery
@@ -73,11 +74,12 @@ def _operations_by_item_subquery(user, *, include_operations: bool = True, name:
     invoiced = effective_invoiced_qty_subquery(f"{name}_invoice")
     booked = active_booked_qty_subquery(f"{name}_booking")
     held = active_on_hold_qty_subquery(f"{name}_hold")
+    doe = effective_doe_qty_subquery(f"{name}_doe")
     remaining = (
         func.coalesce(OperationsOrderLine.quantity, 0)
         - func.coalesce(invoiced.c.invoiced_qty, 0)
         - func.coalesce(booked.c.booked_qty, 0)
-        - func.coalesce(held.c.on_hold_qty, 0)
+        - func.coalesce(held.c.on_hold_qty, 0) - func.coalesce(doe.c.doe_qty, 0)
     )
     stmt = (
         select(
@@ -89,7 +91,7 @@ def _operations_by_item_subquery(user, *, include_operations: bool = True, name:
         .select_from(OperationsOrderLine)
         .outerjoin(invoiced, invoiced.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(booked, booked.c.operations_order_line_id == OperationsOrderLine.id)
-        .outerjoin(held, held.c.operations_order_line_id == OperationsOrderLine.id)
+        .outerjoin(held, held.c.operations_order_line_id == OperationsOrderLine.id).outerjoin(doe, doe.c.operations_order_line_id == OperationsOrderLine.id)
         .where(OperationsOrderLine.is_active.is_(True), OperationsOrderLine.item_id.is_not(None))
     )
     scope = operations_line_scope_predicate(user)

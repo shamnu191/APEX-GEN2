@@ -197,6 +197,7 @@
   const editControls = document.getElementById('opsBookingEditControls'); const editModeBar = document.getElementById('opsBookingEditModeBar'); const enableEdit = document.getElementById('opsBookingEnableEdit'); const editBadge = document.getElementById('opsBookingEditBadge'); const editModeLabel = document.getElementById('opsBookingEditModeLabel'); const editReasonWrap = document.getElementById('opsBookingEditReasonWrap'); const editReason = document.getElementById('opsBookingEditReason'); const editActions = document.getElementById('opsBookingEditActions'); const cancelEdit = document.getElementById('opsBookingCancelEdit'); const saveEdit = document.getElementById('opsBookingSaveEdit'); const editError = document.getElementById('opsBookingEditError');
   const workflowActions = document.getElementById('opsBookingWorkflowActions'); const detailCancel = document.getElementById('opsBookingDetailCancel'); const detailDeliver = document.getElementById('opsBookingDetailDeliver');
   const allocateButton = document.getElementById('opsBookingAllocateButton'); const viewAllocationButton = document.getElementById('opsBookingViewAllocationButton');
+  const reallocationGroupsBox = document.getElementById('opsBookingReallocationGroups');
   let activeBooking = null; let activeCanEdit = false;
   const detailPair = (label, value) => `<div><span>${esc(label)}</span><strong>${esc(value || '—')}</strong></div>`;
   const allocationLinesHtml = (allocation) => (allocation?.lines || []).map((line) => `<div class="ops-allocation-history-line"><span><strong>${esc(line.item_name || activeBooking?.product_name || 'Product')}</strong><small>Batch: ${esc(line.batch || '—')} · Location: ${esc(stockLocationLabel(line))}</small><small>MFG: ${esc(line.mfg_date || '—')} · EXP: ${esc(line.exp_date || '—')}</small></span><b>${fmt(line.allocated_qty)} pcs</b></div>`).join('');
@@ -213,7 +214,9 @@
   };
   const renderDetail = (data) => {
     const b = data.booking; activeBooking = b; activeCanEdit = Boolean(data.can_edit && b.status === 'AWAITING_DELIVERY');
-    detailRef.textContent = b.booking_ref || '—'; statusBadge.textContent = b.status_label || '—'; const statusClass={AWAITING_DELIVERY:'is-pending',DELIVERED:'is-delivered',PARTIALLY_RETURNED:'is-partially-returned',RETURNED:'is-returned',CANCELLED:'is-cancelled'}[String(b.status||'').toUpperCase()]||''; statusBadge.className = `status-badge ops-booking-status-badge ${statusClass}`;
+    detailRef.textContent = b.booking_ref || '—';
+    statusBadge.className = 'status-badge ops-booking-status-badge';
+    window.ApexDeliveryStatus0208?.apply(statusBadge, b, b.status_label || 'Status unavailable');
     const identityRows = [['Booking Ref',b.booking_ref],['Operations ID',b.operations_id],['PO Number',b.po_number],['Line Number',b.line_number],['Delivery Type',b.delivery_type || 'Normal'],['Ordered Item',b.product_name],['NUPCO Code',b.nupco_code],['Item Code',b.item_code]]; if(b.source_request_ref) identityRows.push(['Source Request',b.source_request_ref]);
     if (b.fulfillment_mode === 'REPLACEMENT') identityRows.push(['Replacement Item(s)',b.actual_delivery_items_summary || b.replacement_item_name || 'Multiple Replacement Items'],['Actual Delivery Quantity',fmt(b.actual_fulfillment_qty ?? b.booked_qty)]);
     if (b.collective_fulfillment) identityRows.push(['Collective proposal',b.fulfillment_owner_booking_id ? 'Physical stock is carried by the linked group owner; not allocated twice.' : 'Deliver or cancel the original lines together.']);
@@ -234,11 +237,24 @@
     else if(b.fulfillment_owner_booking_id) reservationBox.innerHTML = '<div class="ops-booking-no-reservation"><strong>Collective stock allocation</strong><span>Stock belongs to the linked group owner. This line records original requirement coverage only.</span></div>';
     else reservationBox.innerHTML = '<div class="ops-booking-no-reservation"><strong>Not Allocated</strong><span>No Batch Allocation is linked to this booking.</span></div>';
     allocateButton && (allocateButton.hidden = !(activeCanEdit && b.can_allocate)); viewAllocationButton && (viewAllocationButton.hidden = !allocationGroups.length);
+    if (reallocationGroupsBox) {
+      reallocationGroupsBox.replaceChildren();
+      const groups = activeCanEdit && Array.isArray(b.reallocation_groups) ? b.reallocation_groups : [];
+      reallocationGroupsBox.hidden = !groups.length;
+      for (const group of groups) {
+        const url = new URL(group.url || '', location.href);
+        if (url.origin !== location.origin || !group.url) continue;
+        const link = document.createElement('a'); link.className = 'btn btn-secondary'; link.href = url.href;
+        link.textContent = `Reselect stock · ${[group.item_name, group.item_code].filter(Boolean).join(' - ')} · ${fmt(group.quantity)} pcs`;
+        reallocationGroupsBox.append(link);
+      }
+    }
     const returnRows=(b.returns||[]).map((row)=>`<div class="ops-booking-return-row"><span class="mono">${esc(row.return_ref||'—')}</span><strong>${fmt(row.returned_qty)} pcs</strong><small>${esc(row.return_date||'')}</small></div>`).join('');
     const transferReturn = b.transfer_ref ? `<div class="ops-booking-transfer-return"><div class="ops-booking-transfer-return-head"><strong>TRANSFER / RETURN</strong><span>${esc(b.return_status || b.status_label || '')}</span></div><div class="ops-booking-return-metrics">${detailPair('Transfer Out',b.transfer_ref)}${detailPair('Transferred',`${fmt(b.transferred_qty)} pcs`)}${detailPair('Returned',`${fmt(b.returned_qty)} pcs`)}${detailPair('Net',`${fmt(b.net_delivered_qty)} pcs`)}</div>${returnRows?`<div class="ops-booking-return-list">${returnRows}</div>`:''}</div>` : '';
     history.innerHTML = `<div><span>Cancellation</span><strong>${esc(b.cancellation_reason || '—')}</strong><small>${esc(b.cancelled_by || '')}${b.cancelled_date ? ` · ${esc(b.cancelled_date)}` : ''}</small></div><div><span>Delivery / Transfer Out</span><strong>${b.transfer_ref ? `<span class="mono">${esc(b.transfer_ref)}</span>` : '—'}</strong><small>${esc(b.delivered_by || '')}${b.delivered_date ? ` · ${esc(b.delivered_date)}` : ''}</small></div>${transferReturn}`;
     if (editModeBar) editModeBar.hidden = !activeCanEdit; setEditMode(false); workflowActions.hidden = !(activeCanEdit && b.status === 'AWAITING_DELIVERY');
     detailDeliver.href = templateUrl(cfg.deliveryTemplate, b.delivery_action_id || b.id); detailCancel.dataset.bookingId = String(b.id); detailCancel.dataset.bookingRef = b.booking_ref || '';
+    detailDeliver.hidden = !b.can_deliver;
     detailLoading.hidden = true; detailContent.hidden = false;
   };
   const showDetail = async (url) => { if (!url) return; if (editModeBar) editModeBar.hidden = true; if (enableEdit) enableEdit.checked = false; if (editBadge) editBadge.hidden = true; open(detailModal); if (detailLoading) detailLoading.hidden = false; if (detailContent) detailContent.hidden = true; if (detailError) detailError.hidden = true; try { renderDetail(await api(url)); } catch (e) { detailLoading.hidden = true; detailError.textContent = e.message; detailError.hidden = false; } };

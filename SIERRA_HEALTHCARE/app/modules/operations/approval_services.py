@@ -72,7 +72,8 @@ def submit_sales_order(payload, actor):
         number=required_text(line.get('line_number') or f'{n*10:05d}',f'Line {n} PO Line',max_length=80)
         if number in requested_numbers:raise OperationsValidationError(f'PO Line {number} appears more than once.')
         requested_numbers.add(number)
-        prepared.append({'item_id':iid,'quantity':qty,'requested_line_number':number,
+        from .services import _classification_values
+        prepared.append({**_classification_values({**payload, **line}), 'item_id':iid,'quantity':qty,'requested_line_number':number,
             'schedule_date':parse_date(line.get('schedule_date'),f'Line {n} Schedule Date')})
     ids={r['item_id'] for r in prepared}
     active=set(db.session.execute(select(Item.id).where(Item.id.in_(ids),Item.is_active.is_(True),item_cost_visibility_predicate(actor))).scalars())
@@ -143,7 +144,7 @@ def review_sales_order(request_id,payload,actor):
             price=parse_price(value.get('price_wo_vat'),'Unit Price')
             if price is None:raise OperationsValidationError(f'Line {line.position}: Admin must enter the required unit price.')
             vat=parse_vat_rate(value.get('vat_rate'))
-            new_lines.append({'line_number':line.requested_line_number,'item_id':line.item_id,'quantity':line.quantity,'schedule_date':line.schedule_date.isoformat() if line.schedule_date else '',
+            new_lines.append({'delivery_mode':line.delivery_mode,'facility_name':line.facility_name,'facility_type_id':line.facility_type_id,'line_number':line.requested_line_number,'item_id':line.item_id,'quantity':line.quantity,'schedule_date':line.schedule_date.isoformat() if line.schedule_date else '',
                 'price_wo_vat':str(price),'vat_rate':vat})
             line.price_wo_vat=price;line.vat_rate=vat
         data={k:getattr(req,k) for k in ('po_type_id','supervisor_user_id','salesman_user_id','area','hospital','delivery_location','hospital_internal_po','tender','moh_code','hospital_code','remarks')}

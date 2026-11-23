@@ -1,6 +1,6 @@
 {% extends 'layouts/base.html' %}
 {% block title %}Select Celiac PO · {{ delivery_request.request_ref }} · {{ app_name }}{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/celiac_delivery.css') }}?v=0191">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_coverage.css') }}?v=0202"><link rel="stylesheet" href="{{ url_for('static', filename='css/celiac_delivery.css') }}?v=0191">{% endblock %}
 {% block content %}
 {% include 'delivery_requests/_workspace_identity.html' %}
 {% include 'delivery_requests/_po_summary.html' %}
@@ -15,6 +15,7 @@
     <section class="detail-section">
       <div class="detail-section-heading"><span>01</span><div><strong>Select Purchase Order</strong><small>Choose one eligible Celiac PO for {{ delivery_request.celiac_area_name }} to calculate all required item quantities.</small></div></div>
       <div class="form-field celiac-po-lookup"><label for="celiacPoSearch">Celiac Purchase Order *</label><div class="transfer-filter-combobox celiac-lookup"><div class="celiac-search-row"><input type="search" id="celiacPoSearch" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="celiacPoOptions" autocomplete="off" placeholder="Search PO number" required><button type="button" class="btn btn-secondary btn-small" id="celiacPoSearchButton">Search</button></div><div class="transfer-filter-options" id="celiacPoOptions" role="listbox" aria-label="Eligible Celiac Purchase Orders" hidden></div></div><input type="hidden" name="operations_order_id" id="celiacPoId"><small id="celiacPoStatus" role="status">Loading eligible Celiac Purchase Orders…</small></div>
+<div id="celiacAvailableCoverage" aria-live="polite"></div>
       <div class="system-detail-grid compact-system-grid" id="celiacSelectedPo" hidden></div>
     </section>
     <section class="detail-section" id="celiacPoLinesSection" hidden>
@@ -30,4 +31,5 @@
 </section>
 <script type="application/json" id="celiacConfig">{{ {'poUrl':url_for('delivery_requests.lookup_celiac_pos',request_id=delivery_request.id),'lineUrl':url_for('delivery_requests.lookup_celiac_po_lines',request_id=delivery_request.id),'selectedPo':selected_po|default(none),'selectedLines':selected_lines|default([]),'actorId':current_user.id|string,'requestId':delivery_request.id|string}|tojson }}</script>
 {% endblock %}
-{% block extra_scripts %}<script src="{{ url_for('static', filename='js/celiac_delivery.js') }}?v=0191" defer></script>{% endblock %}
+{% block extra_scripts %}
+<script src="{{ url_for('static',filename='js/delivery_coverage.js') }}?v=0202" defer></script><script src="{{ url_for('static', filename='js/celiac_delivery.js') }}?v=0202" defer></script>{% endblock %}

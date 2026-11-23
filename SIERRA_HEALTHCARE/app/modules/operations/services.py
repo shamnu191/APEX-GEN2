@@ -140,6 +140,23 @@ def _po_type_assignment(value, *, current_id=None):
         raise OperationsValidationError(str(exc)) from None
 
 
+def _classification_values(payload: dict, *, current=None) -> dict:
+    from SIERRA_HEALTHCARE.app.modules.facility_types.services import (
+        FacilityTypeValidationError, resolve_assignment, normalize_delivery_mode)
+    values = {}
+    try:
+        if current is None or "delivery_mode" in payload:
+            values["delivery_mode"] = normalize_delivery_mode(payload.get("delivery_mode"), current=getattr(current, "delivery_mode", None))
+        if current is None or "facility_name" in payload:
+            values["facility_name"] = clean_text(payload.get("facility_name"), max_length=200)
+        if current is None or "facility_type_id" in payload:
+            facility = resolve_assignment(payload.get("facility_type_id"), current_id=getattr(current, "facility_type_id", None))
+            values["facility_type_id"] = facility.id if facility else None
+    except FacilityTypeValidationError as exc:
+        raise OperationsValidationError(str(exc)) from None
+    return values
+
+
 def _common_text_and_dates(payload: dict) -> dict:
     return {
         "area": clean_text(payload.get("area"), max_length=180),
@@ -208,6 +225,7 @@ def create_operations_line(payload: dict, *, actor_id: int) -> OperationsOrderLi
     item = resolve_active_item(payload.get('item_id')) if amounts.line_type == 'NORMAL' or payload.get('item_id') else None
     quantity, vat_rate, price_wo_vat = amounts.quantity, amounts.vat_rate, amounts.unit_price
     values = _common_text_and_dates(payload)
+    values.update(_classification_values(payload))
     po_type = _po_type_assignment(payload.get("po_type_id"))
     values["po_type_id"] = po_type.id if po_type else None
     # Compatibility snapshot only for NEW rows. Existing Booking code retains its
@@ -312,6 +330,7 @@ def create_operations_order_with_lines(payload: dict, *, actor_id: int) -> list[
         "remarks": clean_text(payload.get("remarks")),
     }
     common.update(_sales_assignment_values(payload, actor_id=actor_id))
+    common.update(_classification_values(payload))
     po_type = _po_type_assignment(payload.get("po_type_id"))
     common["po_type_id"] = po_type.id if po_type else None
     if po_type is not None:
@@ -335,6 +354,7 @@ def create_operations_order_with_lines(payload: dict, *, actor_id: int) -> list[
         quantity, vat_rate, price_wo_vat = amounts.quantity, amounts.vat_rate, amounts.unit_price
         raw_prepared.append({
             "line_number": line_number,
+            **_classification_values({**common, **row}),
             "item_id": item_id,
             "schedule_date": schedule_date,
             "quantity": quantity,
@@ -383,6 +403,9 @@ def create_operations_order_with_lines(payload: dict, *, actor_id: int) -> list[
             area=common["area"],
             type=common["type"],
             po_type_id=common["po_type_id"],
+            facility_name=row["facility_name"],
+            facility_type_id=row["facility_type_id"],
+            delivery_mode=row["delivery_mode"],
             hospital=common["hospital"],
             delivery_location=common["delivery_location"],
             schedule_date=row["schedule_date"],
@@ -569,7 +592,7 @@ def save_operations_order_add_or_edit(
         numeric = [int(str(value)) for value in line_numbers if str(value or "").isdigit()]
         next_number = (((max(numeric) // 10) + 1) * 10) if numeric else 10
         common_keys = (
-            "area", "type", "po_type_id", "hospital", "delivery_location", "moh_code", "hospital_code", "hospital_internal_po",
+            "area", "type", "po_type_id", "facility_name", "facility_type_id", "delivery_mode", "hospital", "delivery_location", "moh_code", "hospital_code", "hospital_internal_po",
             "tender", "remarks", "supervisor_user_id", "salesman_user_id",
         )
         common = {key: payload.get(key) for key in common_keys if key in payload}
@@ -754,6 +777,10 @@ def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id
         amounts = _entry_amounts(payload,current=line)
     from SIERRA_HEALTHCARE.app.modules.historical_openings.models import HistoricalOpening
     # Sales-only edits do not need an extra historical-quantity lookup.
+    if 'item_id' in payload and str(payload.get('item_id') or '') != str(line.item_id or ''):
+        from .fulfillment_models import SalesDOEEntry
+        if db.session.scalar(select(SalesDOEEntry.id).where(SalesDOEEntry.operations_order_line_id == line.id).limit(1)):
+            raise OperationsValidationError('An Item with DOE history cannot be reassigned. Preserve its canonical fulfilment history.')
     has_opening = (db.session.execute(select(HistoricalOpening.id).where(
         HistoricalOpening.operations_line_id == line.id)).scalar_one_or_none()
         if 'item_id' in payload or 'quantity' in payload else None)
@@ -764,8 +791,8 @@ def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id
         if 'quantity' in payload:
             new_qty = parse_quantity(payload.get('quantity'), 'Quantity', required=True, positive=False)
             snap = tracking_quantity_snapshots_by_line_ids([line.id])[int(line.id)]
-            if new_qty != line.quantity and new_qty < snap.invoiced_qty + snap.booked_qty + snap.on_hold_qty:
-                raise OperationsValidationError(f'Quantity cannot be less than protected commitments: effective invoiced {snap.invoiced_qty:,} + active booked {snap.booked_qty:,} + active on-hold {snap.on_hold_qty:,}.')
+            if new_qty != line.quantity and new_qty < snap.invoiced_qty + snap.opening_delivered_qty + snap.booked_qty + snap.on_hold_qty + snap.doe_qty:
+                raise OperationsValidationError(f'Quantity cannot be less than protected commitments: opening delivered {snap.opening_delivered_qty:,} + effective invoiced {snap.invoiced_qty:,} + DOE {snap.doe_qty:,} + active booked {snap.booked_qty:,} + active on-hold {snap.on_hold_qty:,}.')
     po_number = required_text(payload.get("po_number", line.order.external_po_number), "PO Number", max_length=120)
     line_number = required_text(payload.get("line_number", line.line_number), "Line Number", max_length=80)
     order = db.session.execute(
@@ -839,6 +866,13 @@ def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id
             line.po_type_id = new_id
             line.po_type = po_type
 
+    for field, new_value in _classification_values(payload, current=line).items():
+        if getattr(line, field) != new_value:
+            changes.append({"field": {"facility_type_id": "Facility Type", "facility_name": "Facility Name", "delivery_mode": "Delivery Mode"}[field], "old": getattr(line, field), "new": new_value})
+            setattr(line, field, new_value)
+            if field == "facility_type_id":
+                db.session.expire(line, ["facility_type"])
+
     text_specs = {
         "area": ("Area", 180), "type": ("Type", 180), "hospital": ("Delivery Type", 300),
         "delivery_location": ("Delivery Location", 300),
@@ -875,8 +909,8 @@ def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id
             snapshot = tracking_quantity_snapshots_by_line_ids([line.id])[int(line.id)]
             from SIERRA_HEALTHCARE.app.modules.delivery_requests.services import active_requested_qty_by_entry
             pending = active_requested_qty_by_entry([line.id]).get(line.id, 0)
-            if new_value < max(snapshot.invoiced_qty, int(line.delivered or 0)) + snapshot.booked_qty + max(snapshot.on_hold_qty, pending):
-                raise OperationsValidationError(f'Quantity cannot be less than the protected commitment of {max(snapshot.invoiced_qty, int(line.delivered or 0)) + snapshot.booked_qty + max(snapshot.on_hold_qty, pending):,}: effective invoiced {snapshot.invoiced_qty:,}, delivered {int(line.delivered or 0):,}, active booked {snapshot.booked_qty:,}, on-hold {snapshot.on_hold_qty:,}, pending delivery requests {pending:,}. Complete or adjust those commitments through their existing workflows first.')
+            if new_value < max(snapshot.invoiced_qty + snapshot.opening_delivered_qty, int(line.delivered or 0)) + snapshot.doe_qty + snapshot.booked_qty + max(snapshot.on_hold_qty, pending):
+                raise OperationsValidationError(f'Quantity cannot be less than the protected commitment of {max(snapshot.invoiced_qty + snapshot.opening_delivered_qty, int(line.delivered or 0)) + snapshot.doe_qty + snapshot.booked_qty + max(snapshot.on_hold_qty, pending):,}: effective invoiced {snapshot.invoiced_qty:,}, DOE {snapshot.doe_qty:,}, delivered {int(line.delivered or 0):,}, active booked {snapshot.booked_qty:,}, on-hold {snapshot.on_hold_qty:,}, pending delivery requests {pending:,}. Complete or adjust those commitments through their existing workflows first.')
             line.quantity = new_value
             try:
                 sync_operations_quantities(line)

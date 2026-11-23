@@ -1,0 +1,32 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Remove Items from Inventory · {{ app_name }}{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_inventory_removal_0203.css') }}?v=0203">{% endblock %}
+{% block content %}
+<div class="air-page" id="adminInventoryRemoval" data-actor-id="{{ current_user.id }}">
+  <nav class="air-back"><a class="btn btn-ghost" href="{{ url_for('auth.module_hub', module_key='admin') }}">← Back to Admin</a></nav>
+  <header class="air-heading"><div><p class="eyebrow">Sierra Healthcare · Administration</p><h1>Remove Items from Inventory</h1><p>Remove current stock for selected items across all batches and locations. Item masters and historical records remain available.</p></div><span class="badge neutral">Admin only</span></header>
+  <div id="airSuccess" class="panel air-result" role="status" hidden><strong>Selected items removed from inventory successfully</strong><p id="airSuccessDetail"></p><p id="airNotificationState" hidden></p><div class="air-actions"><a class="btn btn-secondary" href="{{ removal_config.inventoryUrl }}">View Inventory Summary</a><a class="btn btn-ghost" href="{{ removal_config.movementUrl }}">View Movement History</a></div></div>
+  <section class="panel air-selection" aria-labelledby="airSelectTitle">
+    <div class="panel-head"><div><h2 id="airSelectTitle">Select items</h2><p>One selection covers the item's entire current stock. Quantities are shown per item.</p></div><div class="air-selection-count"><strong id="airSelectedCount" aria-live="polite">0 items selected</strong><button class="btn btn-ghost" type="button" id="airClearSelection" disabled>Clear Selection</button></div></div>
+    <form class="air-search" id="airSearchForm" role="search"><label class="sr-only" for="airQuery">Search item name or item code</label><input id="airQuery" type="search" maxlength="200" placeholder="Search item name or item code" autocomplete="off"><button class="btn btn-secondary" type="submit">Search</button><button class="btn btn-ghost" type="button" id="airClearSearch">Clear Search</button></form>
+    <p class="air-status" id="airListStatus" role="status" aria-live="polite">Loading items…</p>
+    <div class="table-wrap air-table-wrap"><table class="erp-table air-table" aria-label="Healthcare current inventory by item"><thead><tr><th class="air-check"><input type="checkbox" id="airSelectPage" aria-label="Select all items on this page" disabled></th><th>Item Name - Item Code</th><th class="numeric-cell">Current Inventory</th><th class="numeric-cell">Available</th><th class="numeric-cell">Booked</th><th class="numeric-cell">On Hold</th></tr></thead><tbody id="airItems"><tr><td colspan="6" class="air-empty">Loading current inventory…</td></tr></tbody></table></div>
+    <nav id="airPagination" class="air-pagination" aria-label="Item pages"></nav>
+    <div class="air-remarks"><label for="airRemarks">Removal remarks <span aria-hidden="true">*</span></label><textarea id="airRemarks" rows="3" maxlength="4000" required placeholder="Explain why these items are being removed from current inventory."></textarea><small>Required. Your remarks and the underlying batch/location adjustments are recorded in Audit History.</small></div>
+    <div class="air-error" id="airError" role="alert" hidden></div>
+    <div class="air-footer"><small>Active stock commitments are reviewed before removal. Unrelated items and completed transactions remain intact.</small><button class="btn btn-danger" type="button" id="airReview" disabled>Remove Selected Items</button></div>
+  </section>
+  <dialog class="air-dialog" id="airConfirmDialog" aria-labelledby="airConfirmTitle" aria-describedby="airConfirmDescription">
+    <div class="air-dialog-heading"><div><p class="eyebrow">Review removal</p><h2 id="airConfirmTitle">Remove selected items from inventory?</h2></div><button class="btn btn-ghost" id="airCloseDialog" type="button" aria-label="Close removal confirmation">×</button></div>
+    <p id="airConfirmDescription">Current stock will be removed from every batch and location for the items below. Their item masters and historical transactions will be preserved.</p>
+    <p id="airPreviewSummary" class="air-status"></p>
+    <div class="table-wrap air-confirm-table"><table class="erp-table air-table"><thead><tr><th>Item Name - Item Code</th><th class="numeric-cell">Quantity to Remove</th><th class="numeric-cell">Booked</th><th class="numeric-cell">On Hold</th></tr></thead><tbody id="airPreviewItems"></tbody></table></div>
+    <details id="airCommitments" class="air-commitments" hidden><summary id="airCommitmentsTitle">Affected stock commitments</summary><ul id="airCommitmentList"></ul></details>
+    <div class="air-confirm-remarks"><strong>Removal remarks</strong><p id="airPreviewRemarks"></p></div>
+    <p class="air-error" id="airConfirmError" role="alert" hidden></p>
+    <div class="air-dialog-actions"><button class="btn btn-secondary" id="airBack" type="button">Back</button><button class="btn btn-danger" id="airConfirm" type="button">Confirm Removal</button></div>
+  </dialog>
+</div>
+<script id="airConfig" type="application/json">{{ removal_config|tojson }}</script>
+{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static', filename='js/admin_inventory_removal_0203.js') }}?v=0203" defer></script>{% endblock %}

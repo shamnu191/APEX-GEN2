@@ -17,7 +17,7 @@ from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceiptLocat
 from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBatchAllocation, OperationsBatchAllocationLine
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import (
     DeliveryRequestOffer, DeliveryRequestOfferLine, DeliveryRequestOfferAllocationLine,
-    OFFER_ACTIVE_ALLOCATION_STATUSES,
+    OFFER_ACTIVE_ALLOCATION_STATUSES, active_offer_stock_predicate,
 )
 
 
@@ -49,7 +49,7 @@ def locked_active_position_reservations(allocation_ids) -> tuple[list, list]:
         .join(DeliveryRequestOfferLine, DeliveryRequestOfferLine.id == DeliveryRequestOfferAllocationLine.offer_line_id)
         .join(DeliveryRequestOffer, DeliveryRequestOffer.id == DeliveryRequestOfferLine.offer_id)
         .where(
-            DeliveryRequestOffer.status.in_(tuple(OFFER_ACTIVE_ALLOCATION_STATUSES)),
+            active_offer_stock_predicate(),
             DeliveryRequestOfferAllocationLine.inventory_allocation_id.in_(ids),
         )
         .order_by(DeliveryRequestOfferAllocationLine.inventory_allocation_id, DeliveryRequestOfferAllocationLine.id)

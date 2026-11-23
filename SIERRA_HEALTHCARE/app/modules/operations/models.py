@@ -63,6 +63,8 @@ class OperationsOrderLine(db.Model):
         CheckConstraint("on_hold IS NULL OR on_hold >= 0", name="ck_operations_lines_on_hold_nonnegative"),
         CheckConstraint("booked IS NULL OR booked >= 0", name="ck_operations_lines_booked_nonnegative"),
         CheckConstraint("delivered IS NULL OR delivered >= 0", name="ck_operations_lines_delivered_nonnegative"),
+        CheckConstraint("opening_delivered_qty >= 0 AND (quantity IS NULL OR opening_delivered_qty <= quantity)",
+                        name="ck_operations_lines_opening_delivered"),
         CheckConstraint("line_type IN ('NORMAL','PENALTY')", name="ck_operations_lines_line_type"),
         CheckConstraint("(line_type = 'NORMAL' AND adjustment_value IS NULL AND adjustment_description IS NULL) OR "
                         "(line_type = 'PENALTY' AND quantity IS NOT NULL AND quantity = 0 "
@@ -82,6 +84,7 @@ class OperationsOrderLine(db.Model):
         Index("ix_operations_lines_area_type_order", "area_id", "po_type_id", "is_active", "operations_order_id", "id"),
         Index("ix_operations_lines_type", "type"),
         Index("ix_operations_lines_po_type", "po_type_id", "id"),
+        Index("ix_operations_lines_facility_type", "facility_type_id", "id"),
         Index("ix_operations_lines_hospital", "hospital"),
         Index("ix_operations_lines_delivery_location", "delivery_location"),
         Index("ix_operations_lines_schedule_date", "schedule_date"),
@@ -108,6 +111,10 @@ class OperationsOrderLine(db.Model):
     type: Mapped[str | None] = mapped_column(String(180), nullable=True)
     po_type_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("po_types.id", name="fk_operations_lines_po_type", ondelete="RESTRICT"), nullable=True)
     po_type = relationship("POType")
+    delivery_mode: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    facility_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    facility_type_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("facility_types.id", name="fk_operations_lines_facility_type", ondelete="RESTRICT"), nullable=True)
+    facility_type = relationship("FacilityType")
     hospital: Mapped[str | None] = mapped_column(String(300), nullable=True)
     delivery_location: Mapped[str | None] = mapped_column(String(300), nullable=True)
     schedule_date: Mapped[object | None] = mapped_column(Date, nullable=True)
@@ -118,6 +125,9 @@ class OperationsOrderLine(db.Model):
     on_hold: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     booked: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     delivered: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # Initial delivered quantity entered from a historical Sales PO workbook.
+    # Not an Invoice and not a new stock transfer; never reset by booking updates.
+    opening_delivered_qty: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     remaining: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     line_type: Mapped[str] = mapped_column(String(16), nullable=False, default="NORMAL", server_default="NORMAL")
     adjustment_value: Mapped[Decimal | None] = mapped_column(Numeric(18, 3), nullable=True)
@@ -128,6 +138,7 @@ class OperationsOrderLine(db.Model):
     # support legacy transaction mechanics but are not the tracking source.
     stock_availability_qty: Mapped[int | None] = query_expression()
     tracking_invoiced_qty: Mapped[int | None] = query_expression()
+    tracking_doe_qty: Mapped[int | None] = query_expression()
     tracking_booked_qty: Mapped[int | None] = query_expression()
     tracking_on_hold_qty: Mapped[int | None] = query_expression()
     tracking_remaining_qty: Mapped[int | None] = query_expression()
@@ -431,6 +442,8 @@ class OperationsBatchAllocation(db.Model):
     __tablename__ = "operations_batch_allocations"
     __table_args__ = (
         UniqueConstraint("allocation_ref", name="uq_operations_batch_allocations_ref"),
+        UniqueConstraint("replaces_allocation_id", name="uq_operations_batch_replacement"),
+        CheckConstraint("replaces_allocation_id IS NULL OR replaces_allocation_id <> id", name="ck_operations_batch_replacement_not_self"),
         CheckConstraint("allocated_qty > 0", name="ck_operations_batch_allocations_qty_positive"),
         CheckConstraint("status IN ('ACTIVE','RELEASED','CONSUMED')", name="ck_operations_batch_allocations_status"),
         Index("ix_operations_batch_allocations_booking_status", "operations_booking_id", "status"),
@@ -441,6 +454,7 @@ class OperationsBatchAllocation(db.Model):
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     allocation_ref: Mapped[str] = mapped_column(String(32), nullable=False)
+    replaces_allocation_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("operations_batch_allocations.id", ondelete="RESTRICT"), nullable=True)
     operations_booking_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("operations_bookings.id", ondelete="RESTRICT"), nullable=False)
     operations_entry_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("operations_order_lines.id", ondelete="RESTRICT"), nullable=False)
     item_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=False)

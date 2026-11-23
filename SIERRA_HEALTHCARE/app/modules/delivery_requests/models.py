@@ -3,8 +3,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Identity, Index, Integer, Numeric, String, Text, UniqueConstraint
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, Integer, Numeric, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship, query_expression
 
 from SIERRA_HEALTHCARE.app.core.timezone import utcnow
 from SIERRA_HEALTHCARE.app.extensions import db
@@ -51,6 +51,7 @@ DELIVERY_REQUEST_TERMINAL_STATUSES = frozenset({
     "CANCELLED", "RELEASED", "CLOSED", DELIVERY_REQUEST_EXPIRED, DELIVERY_REQUEST_UNABLE_TO_SUPPLY
 })
 DELIVERY_REQUEST_STATUS_LABELS = {
+    "COMPLETED": "Delivered",
     DELIVERY_REQUEST_PENDING_APPROVAL: "Pending Delivery Request Approval",
     DELIVERY_REQUEST_RETURNED: "Returned for Edit",
     DELIVERY_REQUEST_REVISION: "Awaiting Warehouse Revision",
@@ -88,6 +89,49 @@ OFFER_LINE_UNABLE_TO_SUPPLY = "UNABLE_TO_SUPPLY"
 OFFER_ACTIVE_ALLOCATION_STATUSES = frozenset({OFFER_STATUS_AWAITING_RESPONSE})
 
 
+def active_offer_stock_predicate():
+    """Exact current physical holds, including unaffected stock during revision.
+
+Administrative item removal retires only the selected physical allocations.
+Other Items in that same response remain reserved until the existing Warehouse
+revision/expiry/cancellation workflow releases or replaces them.
+"""
+    from sqlalchemy import and_
+    return and_(
+        DeliveryRequestOfferAllocationLine.inventory_removal_run_id.is_(None),
+        active_offer_header_predicate(),
+    )
+
+
+def active_offer_header_predicate():
+    """Proposal with live holds; preserves the normal revision expiry policy."""
+    from sqlalchemy import and_, or_
+    return or_(DeliveryRequestOffer.status.in_(tuple(OFFER_ACTIVE_ALLOCATION_STATUSES)),
+        and_(DeliveryRequestOffer.status == OFFER_STATUS_CHANGES_REQUESTED,
+             DeliveryRequestOffer.inventory_removal_run_id.is_not(None)))
+
+
+def retained_offer_edit_id(request_row):
+    """Own retained stock is reusable only inside this authorized revision.
+
+Callers must have resolved this canonical request through their normal scope
+checks. A client-supplied offer ID never chooses stock to exclude from holds.
+"""
+    offer = request_row.offer
+    if (request_row.status == DELIVERY_REQUEST_REVISION and offer is not None
+            and offer.status == OFFER_STATUS_CHANGES_REQUESTED
+            and offer.inventory_removal_run_id is not None):
+        return int(offer.id)
+    return None
+
+
+def _delivery_window_constraint(prefix):
+    return (f"({prefix}_mode IS NULL AND {prefix}_from IS NULL AND {prefix}_to IS NULL) OR "
+        f"({prefix}_mode IS NOT NULL AND {prefix}_mode IN ('SINGLE','RANGE') "
+        f"AND {prefix}_from IS NOT NULL AND {prefix}_to IS NOT NULL AND {prefix}_from <= {prefix}_to "
+        f"AND ({prefix}_mode <> 'SINGLE' OR {prefix}_from = {prefix}_to))")
+
+
 class DeliveryRequest(db.Model):
     """Normalized warehouse-delivery request.
 
@@ -100,6 +144,7 @@ class DeliveryRequest(db.Model):
     __tablename__ = "delivery_requests"
     __table_args__ = (
         UniqueConstraint("request_ref", name="uq_delivery_requests_ref"),
+        CheckConstraint(_delivery_window_constraint("requested_delivery"), name="ck_drq_requested_delivery_window"),
         CheckConstraint("request_type IN ('PO_DELIVERY','PRIVATE','CELIAC')", name="ck_delivery_requests_request_type"),
         CheckConstraint(
             "(request_type = 'PRIVATE' AND request_mode IS NULL) OR "
@@ -162,10 +207,18 @@ class DeliveryRequest(db.Model):
         BigInteger, ForeignKey("sales_areas.id", ondelete="RESTRICT"), nullable=True
     )
     hospital_name: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    # Explicit destination delivery point. Legacy NULL is unknown; it must never
+    # be replaced with an Inventory source rack, hospital or area.
+    delivery_location: Mapped[str | None] = mapped_column(String(255), nullable=True)
     number_of_meals: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     box_size: Mapped[str | None] = mapped_column(String(16), nullable=True)
     replacement_allowed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     celiac_submission_key: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # Legacy NULL timing is retained. New creation services require an explicit
+    # date/window; original requester identity/time use the existing header.
+    requested_delivery_mode: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    requested_delivery_from: Mapped[object | None] = mapped_column(Date, nullable=True)
+    requested_delivery_to: Mapped[object | None] = mapped_column(Date, nullable=True)
     celiac_area = relationship("SalesArea")
     remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
     cancelled_by_user_id: Mapped[int | None] = mapped_column(
@@ -203,6 +256,9 @@ class DeliveryRequest(db.Model):
     )
     approval = relationship("DeliveryRequestApproval", back_populates="delivery_request", uselist=False,
                             passive_deletes=True)
+
+    # Query-only lifecycle projection; no database column or migration.
+    lifecycle_status = query_expression()
 
     @property
     def status_label(self) -> str:
@@ -377,6 +433,19 @@ class DeliveryRequestOffer(db.Model):
     __table_args__ = (
         UniqueConstraint("offer_ref", name="uq_delivery_request_offers_ref"),
         UniqueConstraint("delivery_request_id", name="uq_delivery_request_offers_request"),
+        CheckConstraint(_delivery_window_constraint("requested_delivery"), name="ck_dro_requested_delivery_window"),
+        CheckConstraint(_delivery_window_constraint("confirmed_delivery"), name="ck_dro_confirmed_delivery_window"),
+        CheckConstraint(
+            "(delivery_confirmation_choice IS NULL AND confirmed_delivery_mode IS NULL "
+            "AND delivery_confirmed_by_user_id IS NULL AND delivery_confirmed_at IS NULL AND delivery_change_reason IS NULL) OR "
+            "(delivery_confirmation_choice IS NOT NULL AND confirmed_delivery_mode IS NOT NULL "
+            "AND delivery_confirmed_by_user_id IS NOT NULL AND delivery_confirmed_at IS NOT NULL AND "
+            "((delivery_confirmation_choice = 'CHANGE' AND delivery_change_reason IS NOT NULL AND length(btrim(delivery_change_reason)) > 0) OR "
+            "(delivery_confirmation_choice = 'CONFIRM' AND requested_delivery_mode IS NOT NULL "
+            "AND requested_delivery_mode = confirmed_delivery_mode AND requested_delivery_from = confirmed_delivery_from "
+            "AND requested_delivery_to = confirmed_delivery_to AND delivery_change_reason IS NULL)))",
+            name="ck_dro_delivery_confirmation",
+        ),
         CheckConstraint(
             "status IN ('AWAITING_RESPONSE','ACCEPTED','REJECTED','EXPIRED','CANCELLED','CONVERTED_TO_BOOKING','UNABLE_TO_SUPPLY','CHANGES_REQUESTED')",
             name="ck_delivery_request_offers_status",
@@ -385,6 +454,7 @@ class DeliveryRequestOffer(db.Model):
         Index("ix_delivery_request_offers_request", "delivery_request_id", "id"),
     )
 
+    inventory_removal_run_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("admin_inventory_removal_runs.id", ondelete="RESTRICT"), nullable=True, index=True)
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     offer_ref: Mapped[str] = mapped_column(String(32), nullable=False)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
@@ -406,6 +476,18 @@ class DeliveryRequestOffer(db.Model):
     responded_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
     rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     warehouse_reply_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Snapshot the request and the explicit Warehouse proposal separately.
+    requested_delivery_mode: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    requested_delivery_from: Mapped[object | None] = mapped_column(Date, nullable=True)
+    requested_delivery_to: Mapped[object | None] = mapped_column(Date, nullable=True)
+    confirmed_delivery_mode: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    confirmed_delivery_from: Mapped[object | None] = mapped_column(Date, nullable=True)
+    confirmed_delivery_to: Mapped[object | None] = mapped_column(Date, nullable=True)
+    delivery_confirmation_choice: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    delivery_change_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    delivery_confirmed_by_user_id: Mapped[int | None] = mapped_column(BigInteger,
+        ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    delivery_confirmed_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
@@ -455,6 +537,9 @@ class DeliveryRequestOffer(db.Model):
         Exact match means every request line received stock, actual Item identity
         equals the requested Item, and original/business Qty equals requested Qty.
         """
+        from .delivery_timing import delivery_timing_changed
+        if delivery_timing_changed(self):
+            return False
         rows = list(self.lines)
         if not rows or self.delivery_request is None:
             return False
@@ -619,6 +704,7 @@ class DeliveryRequestOfferAllocationLine(db.Model):
         Index("ix_dr_offer_alloc_lines_location", "location_id", "id"),
     )
 
+    inventory_removal_run_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("admin_inventory_removal_runs.id", ondelete="RESTRICT"), nullable=True, index=True)
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     offer_line_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("delivery_request_offer_lines.id", ondelete="CASCADE"), nullable=False

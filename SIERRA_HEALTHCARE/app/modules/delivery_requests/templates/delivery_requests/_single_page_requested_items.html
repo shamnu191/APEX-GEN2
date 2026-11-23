@@ -1,31 +1,19 @@
-{# All canonical DRQ lines are rendered once. No stock/validation filter or pager. #}
-<div id="stockRequestTotals" class="stock-request-totals" aria-live="polite"></div>
-<div id="stockLineErrors" class="stock-line-error-summary" role="alert" hidden></div>
-<div class="table-wrap stock-all-lines-wrap" tabindex="0" aria-label="All requested items; scroll horizontally for all columns">
-<table class="erp-table compact-table group-original-table stock-all-lines-table" data-no-auto-pagination="true">
- <colgroup><col class="col-select"><col class="col-po"><col class="col-line"><col class="col-code"><col class="col-name"><col class="col-remaining"><col class="col-quantity"><col class="col-requested"><col class="col-prepare"><col class="col-response"></colgroup>
- <thead><tr><th scope="col" class="select-cell">Select</th><th scope="col">PO Number</th><th scope="col">PO Line</th><th scope="col">Item Code / NUPCO</th><th scope="col">Item Name</th><th scope="col" class="quantity-head">Remaining Eligible Quantity</th><th scope="col" class="quantity-head">Available Stock</th><th scope="col" class="quantity-head">Requested Quantity</th><th scope="col" class="quantity-head">Quantity to Prepare</th><th scope="col">Stock Response / Validation</th></tr></thead>
- <tbody>
- {% for line in delivery_request.lines %}
+{% from 'delivery_requests/_item_identity.html' import po_number %}
+{# Stage 1 contains only canonical requested-line selection and authoritative balances. #}
+<div class="table-wrap stock-all-lines-wrap" tabindex="0" aria-label="Requested items; scroll horizontally for all columns">
+<table class="erp-table compact-table stock-all-lines-table" data-no-auto-pagination="true">
+ <colgroup><col class="col-select"><col class="col-po"><col class="col-line"><col class="col-code"><col class="col-name"><col class="col-remaining"><col class="col-quantity"><col class="col-requested"></colgroup>
+ <thead><tr><th scope="col" class="select-cell"><label><input type="checkbox" id="selectAllRequested" aria-label="Select all applicable requested items"> Select</label></th><th scope="col">PO Number</th><th scope="col">PO Line</th><th scope="col">Item Code / NUPCO</th><th scope="col">Item Name</th><th scope="col" class="quantity-head">Remaining Eligible Quantity</th><th scope="col" class="quantity-head">Available Stock</th><th scope="col" class="quantity-head">Requested Quantity</th></tr></thead>
+ <tbody>{% for line in delivery_request.lines %}
  {% set op=line.operations_entry %}{% set remaining=remaining_by_line.get(line.id,0) %}{% set eligible=[line.requested_qty,remaining]|min %}{% set known_stock=(original_availability|default({})).get(line.id|string) %}{% set validation=(celiac_validation|default({})).get(line.id|string,{}) %}
- <tr id="requested-line-{{ line.id }}" data-original="{{ line.id }}" data-item-id="{{ line.item_id }}" data-code="{{ line.item.item_code }}" data-name="{{ line.item.item_name }}" data-nupco="{{ line.item.nupco_code or '' }}" data-eligible="{{ [eligible,0]|max }}" data-remaining="{{ remaining }}" data-requested="{{ line.requested_qty }}" data-po="{{ po_number(line) }}" data-line="{{ op.line_number if op else loop.index }}"{% if validation.get('error') %} class="stock-line-invalid"{% endif %}>
-  <td class="select-cell"><input type="checkbox" data-original-check aria-label="Select {{ line.item.item_name }}"></td>
-  <td class="mono">{{ po_number(line) }}</td><td class="mono">{{ op.line_number if op else '—' }}</td>
-  <td><strong>{{ line.item.item_code }}</strong><small>{{ line.item.nupco_code or '—' }}</small></td>
-  <td class="requested-item-name"><strong>{{ line.item.item_name }}</strong><small><span class="status-badge stock-original-progress" data-original-progress data-status="Pending">Pending</span></small></td>
-  <td class="quantity-cell" data-remaining-display>{{ '{:,}'.format(remaining) }}</td>
-  <td class="quantity-cell"><span data-available-display>{{ known_stock if known_stock is not none else '—' }}</span><small data-original-stock-status></small></td>
-  <td class="quantity-cell requested-quantity-cell" data-requested-cell><strong data-requested-display>{{ validation.get('requested_qty') if validation.get('requested_qty') is not none else ('—' if validation.get('error') and delivery_request.is_celiac else '{:,}'.format(line.requested_qty)) }}</strong>{% if delivery_request.is_celiac %}<small data-denomination-display>{% if validation.get('denomination') is not none %}{{ validation.get('denomination') }} × {{ delivery_request.number_of_meals }} meals{% endif %}</small>{% endif %}</td>
-  <td class="quantity-cell">{% if stock_editor_replacements %}<input data-satisfy type="text" inputmode="numeric" pattern="[0-9]*" aria-label="Quantity to Prepare for {{ line.item.item_name }}" placeholder="Quantity">{% else %}<input data-prepare type="text" inputmode="numeric" value="0" readonly title="Derived from selected original batches and explicit replacement coverage" aria-label="Quantity to Prepare from selected batches for {{ line.item.item_name }}">{% endif %}<small data-draft-coverage>No draft stock</small></td>
-  <td class="stock-response-cell">
-   {% if stock_editor_replacements %}<fieldset class="drq-supply-choice" data-supply-choices><legend>Choose supply method</legend><label><input type="radio" name="supply_{{ line.id }}" value="original" data-supply-method> Original Item</label><label><input type="radio" name="supply_{{ line.id }}" value="replacement" data-supply-method> Replacement Item</label></fieldset>{% endif %}
-   <button type="button" class="btn btn-secondary btn-small" data-prepare-line="{{ line.id }}" aria-expanded="false" aria-controls="line-editor-{{ line.id }}">Prepare Stock</button>
-   <label class="group-unable"><input type="checkbox" data-unable aria-label="Unable to Supply {{ line.item.item_name }}"> Unable to Supply</label><input data-unable-reason placeholder="Reason required" maxlength="2000" aria-label="Unable to Supply reason for {{ line.item.item_name }}" hidden>
-   <small data-line-error class="stock-inline-error"{% if not validation.get('error') %} hidden{% endif %}>{{ validation.get('error') or '' }}</small>
-  </td>
- </tr>
- <tr id="line-editor-{{ line.id }}" data-inline-host="{{ line.id }}" class="stock-inline-editor-row" hidden><td colspan="10"></td></tr>
- {% endfor %}
- </tbody>
-</table>
-</div>
+ <tr id="requested-line-{{ line.id }}" data-original="{{ line.id }}" data-item-id="{{ line.item_id }}" data-code="{{ line.item.item_code }}" data-name="{{ line.item.item_name }}" data-nupco="{{ line.item.nupco_code or '' }}" data-eligible="{{ [eligible,0]|max }}" data-remaining="{{ remaining }}" data-requested="{{ line.requested_qty }}" data-po="{{ po_number(line) }}" data-line="{{ op.line_number if op else loop.index }}" data-uom="{{ line.item.uom|default('') or '' }}"{% if validation.get('error') %} class="stock-line-invalid"{% endif %}>
+ <td class="select-cell"><input type="checkbox" data-original-check aria-label="Select {{ line.item.item_name }}"></td>
+ <td class="mono">{{ po_number(line) }}</td><td class="mono">{{ op.line_number if op else '—' }}</td>
+ <td><strong>{{ line.item.item_code }}</strong><small>{{ line.item.nupco_code or '—' }}</small></td>
+ <td class="requested-item-name"><strong>{{ line.item.item_name }}</strong><small data-line-error class="stock-inline-error"{% if not validation.get('error') %} hidden{% endif %}>{{ validation.get('error') or '' }}</small></td>
+
+ <td class="quantity-cell" data-remaining-display>{{ '{:,}'.format(remaining) }}</td>
+ <td class="quantity-cell"><span data-available-display>{{ known_stock if known_stock is not none else '—' }}</span></td>
+ <td class="quantity-cell requested-quantity-cell" data-requested-cell><strong data-requested-display>{{ validation.get('requested_qty') if validation.get('requested_qty') is not none else ('—' if validation.get('error') and delivery_request.is_celiac else '{:,}'.format(line.requested_qty)) }}</strong>{% if delivery_request.is_celiac %}<small data-denomination-display>{% if validation.get('denomination') is not none %}{{ validation.get('denomination') }} × {{ delivery_request.number_of_meals }} meals{% endif %}</small>{% endif %}</td>
+ </tr>{% endfor %}</tbody>
+</table></div>

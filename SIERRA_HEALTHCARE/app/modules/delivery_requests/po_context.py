@@ -21,15 +21,31 @@ def context_for_entries(entry_ids):
 
 
 def delivery_po_context(request_row):
+    # PDF callers may use a lightweight scoped object containing only request
+    # and lines. Header metadata belongs to its canonical parent; visible line
+    # lineage must still come exclusively from the scoped wrapper.
+    parent = getattr(request_row, 'request', request_row)
     rows = context_for_entries(line.operations_entry_id for line in request_row.lines)
-    if getattr(request_row, 'is_celiac', False):
+    # Reuse actual canonical header assignment when a request has no hydrated
+    # entry rows. PO identity must not fall back to hospital/type display text.
+    from .presentation import canonical_po_references
+    references = canonical_po_references(request_row)
+    explicit_location = str(getattr(parent, 'delivery_location', None) or '').strip() or None
+    if parent.request_type == 'CELIAC':
         for row in rows:
-            row['destination'] = request_row.hospital_name
+            row['destination'] = parent.hospital_name
         if not rows:
-            rows = [{'po_number': None, 'po_type': 'Celiac Delivery', 'delivery_type': None,
-                'delivery_location': None, 'area': request_row.celiac_area_name,
-                'destination': request_row.hospital_name, 'schedule_date': None}]
+            rows = [{'po_number': references[0]['number'] if references else None, 'po_type': 'Celiac Delivery', 'delivery_type': None,
+                'delivery_location': None, 'area': parent.celiac_area_name,
+                'destination': parent.hospital_name, 'schedule_date': None}]
     elif not rows:
-        rows = [{'po_number': None, 'po_type': request_row.request_type_label, 'delivery_type': None,
+        rows = [{'po_number': references[0]['number'] if references else None, 'po_type': parent.request_type_label, 'delivery_type': None,
             'delivery_location': None, 'area': None, 'destination': None, 'schedule_date': None}]
+    for row in rows:
+        if explicit_location:
+            row['delivery_location'] = explicit_location
+        elif parent.request_type != 'PO_DELIVERY':
+            # Assigned Celiac PO stock does not establish its requested delivery
+            # site. Unrecorded Celiac/Private destinations remain unknown.
+            row['delivery_location'] = None
     return rows

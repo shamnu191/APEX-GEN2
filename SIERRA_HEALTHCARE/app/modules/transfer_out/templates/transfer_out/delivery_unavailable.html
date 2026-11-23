@@ -1,0 +1,6 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Delivery requires attention · {{ app_name }}{% endblock %}
+{% block content %}
+<section class="panel"><header class="panel-header"><h2>Delivery requires attention</h2></header>
+<p role="alert">{{ message }}</p><a class="btn btn-secondary" href="{{ back_url }}">Back to {{ back_label|default("Delivery Schedule") }}</a></section>
+{% endblock %}

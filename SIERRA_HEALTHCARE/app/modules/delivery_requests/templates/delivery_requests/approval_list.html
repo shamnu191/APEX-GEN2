@@ -1,10 +1,11 @@
+{% from 'delivery_requests/_status_badge_0208.html' import lifecycle_badge, status_badge with context %}
 {% extends 'layouts/base.html' %}
 {% from 'components/pagination.html' import render_pagination %}
 {% block title %}Delivery Request Approval · {{ app_name }}{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/delivery_request_approval.css') }}?v=0132">{% endblock %}
 {% block content %}
 {% include 'delivery_requests/_workspace_identity.html' %}
-<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141"><script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0164" defer></script>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141"><script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0208" defer></script>
 
 <section class="hero-strip phase4-hero"><div><span class="phase-tag">SIERRA HEALTHCARE</span><div><h2>Delivery Request Approval</h2><p>Review original Delivery Requests before they enter the Warehouse queue.</p></div></div></section>
 <section class="panel delivery-approval-page delivery-request-queue">
@@ -12,7 +13,7 @@
   <form class="items-searchbar phase4-filter-toolbar apex-filterbar" method="get" action="{{ url_for('delivery_requests.approval_list') }}">
     <div class="search-field"><span aria-hidden="true">⌕</span><input type="search" name="q" value="{{ filters.q|default('') }}" placeholder="Search DRQ, PO, requester or item" aria-label="Search Delivery Request approvals"></div>
     <select class="filter-select" name="request_type" aria-label="Request type"><option value="">All Types</option>{% for code,label in [('PO_DELIVERY','PO Delivery'),('PRIVATE','Private / Cash'),('CELIAC','Celiac')] %}<option value="{{ code }}"{% if filters.request_type == code %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
-    <select class="filter-select" name="status" aria-label="Approval status"><option value="">All Statuses</option>{% for code,label in [('PENDING','Pending Approval'),('RETURNED','Returned for Edit'),('APPROVED','Approved'),('REJECTED','Rejected')] %}<option value="{{ code }}"{% if filters.status == code %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+    <select class="filter-select" name="status" data-facet-fixed-options aria-label="Approval status"><option value="">All Statuses</option>{% for code,label in [('PENDING','Pending Approval'),('RETURNED','Returned for Edit'),('APPROVED','Approved'),('REJECTED','Rejected')] %}<option value="{{ code }}"{% if filters.status == code %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
     <input class="filter-input" type="date" name="requested_date" value="{{ filters.requested_date|default('') }}" aria-label="Request date">
     <button class="btn btn-primary" type="submit">Search</button><a class="btn btn-ghost" href="{{ url_for('delivery_requests.approval_list') }}">Clear</a>
   </form>
@@ -26,7 +27,7 @@
           <td data-layout-column="request_type"><span class="status-badge">{{ drq.request_type_label }}</span>{% if drq.is_celiac %}<span class="cell-secondary">{{ drq.box_size_label }} · {{ '{:,}'.format(drq.number_of_meals or 0) }} meals</span>{% endif %}</td>
           <td data-layout-column="po_number"><span class="cell-primary mono">{{ drq.order_reference }}</span></td>
           <td data-layout-column="request_date" class="date-cell">{{ drq.created_at|business_date }}</td>
-          <td data-layout-column="status"><span class="status-badge {{ 'success' if drq.approval.status == 'APPROVED' else 'danger' if drq.approval.status == 'REJECTED' else 'warning' }}">{{ drq.approval.status_label }}</span></td>
+          <td data-layout-column="status">{{ status_badge("PENDING_APPROVAL" if drq.approval.status == "PENDING" else "RETURNED_FOR_EDIT" if drq.approval.status == "RETURNED" else drq.approval.status, drq.approval.status_label) }}</td>
           <td data-layout-column="action" class="action-cell"><a class="btn btn-row-action" href="{{ url_for('delivery_requests.approval_details', request_id=drq.id) }}">Review</a></td>
         </tr>
       {% else %}<tr><td colspan="7"><div class="empty-state"><strong>No matching Delivery Requests</strong><span>Requests inside your approval scope will appear here when submitted.</span></div></td></tr>{% endfor %}</tbody>

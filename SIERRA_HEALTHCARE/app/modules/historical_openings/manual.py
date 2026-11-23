@@ -49,6 +49,8 @@ def apply_manual_opening(line, payload, *, actor_id, reason=None):
     actual = int(db.session.execute(select(actual_sq.c.invoiced_qty)).scalar_one_or_none() or 0)
     projection = project_opening(po_qty=line.quantity, imported_remaining=remaining, actual=actual,
         effective=snap.invoiced_qty, booked=snap.booked_qty, held=snap.on_hold_qty)
+    if snap.doe_qty and projection.remaining - snap.doe_qty < 0:
+        raise OpeningValidationError('This opening would overlap posted DOE and overfulfil the Sales PO line. Reconcile the historical opening or reverse incorrect DOE first.')
     if projection.issues:
         raise OpeningValidationError(' '.join(projection.issues) + ' Use the saved import/reconciliation workspace for explicit review.')
     now=utcnow()
@@ -64,7 +66,7 @@ def apply_manual_opening(line, payload, *, actor_id, reason=None):
         salesman_user_id=line.salesman_user_id,operations_line_id=line.id,po_qty=line.quantity,
         imported_remaining_qty=remaining,historical_invoiced_qty=projection.historical,
         existing_effective_qty=snap.invoiced_qty,projected_effective_qty=projection.effective,
-        current_remaining_qty=snap.remaining_qty,projected_remaining_qty=projection.remaining,
+        current_remaining_qty=snap.remaining_qty,projected_remaining_qty=projection.remaining-snap.doe_qty,
         booked_qty=snap.booked_qty,on_hold_qty=snap.on_hold_qty,status='VALID',action='ADD_OPENING',
         fingerprint=fingerprint,payload={'source':'MANUAL','line_type':line.line_type},errors=[])
     db.session.add(row);db.session.flush()
@@ -74,4 +76,4 @@ def apply_manual_opening(line, payload, *, actor_id, reason=None):
     add_audit_event(module='operations',action='manual_historical_opening_created',entity_type='operations_order_line',
         entity_id=line.id,reference=batch.reference,actor_id=actor.id,summary='Manual historical opening recorded; no Invoice or stock movement created.',
         metadata={'po_qty':line.quantity,'imported_remaining_qty':remaining,'historical_invoiced_qty':projection.historical,'reason':reason})
-    return {'unchanged':False,'version':1,'effective_invoiced_qty':projection.effective,'remaining_qty':projection.remaining}
+    return {'unchanged':False,'version':1,'effective_invoiced_qty':projection.effective,'remaining_qty':projection.remaining-snap.doe_qty}

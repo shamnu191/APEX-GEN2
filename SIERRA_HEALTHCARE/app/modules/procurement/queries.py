@@ -387,25 +387,10 @@ def purchase_order_shortfalls_statement(search: str = "", *, status: str = "OPEN
 
 
 
-def open_purchase_orders_statement(search: str = ""):
-    """POs with at least one explicit supplier answer, including zero."""
-    positive = exists(
-        select(1)
-        .select_from(SupplierResponseLine)
-        .join(SupplierResponse, SupplierResponse.id == SupplierResponseLine.supplier_response_id)
-        .where(
-            SupplierResponse.purchase_order_id == PurchaseOrder.id,
-            SupplierResponseLine.response_recorded.is_(True),
-        )
-    )
-    # Open Orders is an operational queue, not PO history. Reuse the same
-    # canonical effective-quantity + active-dispatch eligibility used by the
-    # Multi-PO dispatch picker so fully shipped POs disappear here while
-    # remaining available in Purchase Orders history.
-    from .confirmation_queries import waiting_confirmation_exists, shortfall_confirmation_exists
-    stmt = select(PurchaseOrder).where(positive, PurchaseOrder.status != "CANCELLED",
-        or_(_dispatchable_open_line_exists(), _local_receivable_open_line_exists(),
-            waiting_confirmation_exists(), shortfall_confirmation_exists()))
+def _confirmation_queue_filters(stmt, search="", *, status="", supplier="", sort=""):
+    """Apply queue filters to parent IDs; matching lines never multiply a PO."""
+    from .confirmation_queries import filter_confirmation_stage
+    stmt = filter_confirmation_stage(stmt, status)
     q = (search or "").strip()
     if q:
         pattern = f"%{q}%"
@@ -420,93 +405,87 @@ def open_purchase_orders_statement(search: str = ""):
             PurchaseOrder.supplier.has(or_(Supplier.name.ilike(pattern), Supplier.email.ilike(pattern))),
             line_match,
         ))
-    return _with_po_relations(stmt).order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))
+    if supplier:
+        pattern = f"%{str(supplier).strip()}%"
+        stmt = stmt.where(PurchaseOrder.supplier.has(or_(Supplier.name.ilike(pattern), Supplier.email.ilike(pattern))))
+    if sort == "oldest":
+        order = (PurchaseOrder.created_at.asc(), PurchaseOrder.id.asc())
+    elif sort == "newest":
+        order = (PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc())
+    else:
+        order = action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id)
+    return _with_po_relations(stmt).order_by(*order)
 
 
-def pending_purchase_orders_statement(search: str = ""):
-    """Pre-confirmation Procurement queue; positive Supplier Review belongs in Open Orders."""
-    positive = exists(
-        select(1).select_from(SupplierResponseLine)
-        .join(SupplierResponse, SupplierResponse.id == SupplierResponseLine.supplier_response_id)
-        .where(SupplierResponse.purchase_order_id == PurchaseOrder.id, SupplierResponseLine.response_recorded.is_(True))
-    )
-    stmt = select(PurchaseOrder).where(
-        ~positive,
-        PurchaseOrder.status.in_(("DRAFT", "EMAIL_FAILED", "OPEN", "WAITING_SUPPLIER_REVIEW", "CANCELLATION_REQUESTED")),
-    )
-    q = (search or "").strip()
-    if q:
-        pattern=f"%{q}%"
-        line_match = exists(select(1).select_from(PurchaseOrderLine).join(Item, Item.id==PurchaseOrderLine.item_id).where(
-            PurchaseOrderLine.purchase_order_id==PurchaseOrder.id,
-            or_(Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), Item.nupco_code.ilike(pattern))))
-        stmt=stmt.where(or_(
-            PurchaseOrder.po_ref.ilike(pattern),
-            PurchaseOrder.supplier.has(or_(Supplier.name.ilike(pattern), Supplier.email.ilike(pattern))),
-            line_match,
-        ))
-    return _with_po_relations(stmt).order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))
+def open_purchase_orders_statement(search: str = "", *, status: str = "", supplier: str = "", sort: str = ""):
+    """One canonical PO with at least one finally confirmed operational line.
+
+    An unanswered sibling or an explicit zero response cannot create Open
+    eligibility. Completed orders remain accessible in Purchase Orders history.
+    """
+    stmt = select(PurchaseOrder).where(PurchaseOrder.status != "CANCELLED",
+        or_(_dispatchable_open_line_exists(), _local_receivable_open_line_exists()))
+    return _confirmation_queue_filters(stmt, search, status=status, supplier=supplier, sort=sort)
+
+
+def pending_purchase_orders_statement(search: str = "", *, status: str = "", supplier: str = "", sort: str = ""):
+    """Unanswered or decision-pending lines keep the same parent accessible.
+
+    This projection immediately restores affected historical headers without
+    rewriting an old confirmation, shipment, receipt, or stored approval status.
+    """
+    from .confirmation_queries import waiting_confirmation_exists
+    stmt = select(PurchaseOrder).where(PurchaseOrder.status != "CANCELLED", waiting_confirmation_exists())
+    return _confirmation_queue_filters(stmt, search, status=status, supplier=supplier, sort=sort)
 
 
 def _local_receivable_open_line_exists():
     """Confirmed local supply stays in Open Orders until actual receiving."""
-    from .confirmation_queries import confirmation_lines_statement
+    from .confirmation_queries import confirmation_stage_lines_statement
     from .receiving_balance import receipt_totals_by_po_line
-    active=confirmation_lines_statement().subquery("local_open_confirmation")
+    from SIERRA_HEALTHCARE.app.modules.factory.dispatch import factory_dispatch_authority
+    active=confirmation_stage_lines_statement().subquery("local_open_confirmation")
     receipts=receipt_totals_by_po_line()
+    # The accepted Factory response may legitimately exceed the original order
+    # after customer approval. Reuse its existing authority formula, including
+    # later cancellations, rather than silently cap receiving at Ordered Qty.
+    authority = factory_dispatch_authority(active.c.ordered, active.c.confirmed,
+        SupplierResponseLine.ordered_qty, active.c.accepted)
     return exists(select(1).select_from(PurchaseOrderLine)
         .join(active,active.c.line_id==PurchaseOrderLine.id)
+        .outerjoin(SupplierResponse, SupplierResponse.purchase_order_id == PurchaseOrderLine.purchase_order_id)
+        .outerjoin(SupplierResponseLine,
+            (SupplierResponseLine.supplier_response_id == SupplierResponse.id) &
+            (SupplierResponseLine.purchase_order_line_id == PurchaseOrderLine.id))
         .outerjoin(receipts,receipts.c.line_id==PurchaseOrderLine.id)
         .where(PurchaseOrderLine.purchase_order_id==PurchaseOrder.id,
             PurchaseOrderLine.procurement_route=="LOCAL_FACTORY",
             PurchaseOrderLine.added_version<=PurchaseOrder.issued_version,
-            active.c.responded.is_(True),active.c.confirmed>0,
-            func.least(active.c.ordered,active.c.confirmed)>func.coalesce(receipts.c.received,0)))
+            active.c.accepted.is_(True),
+            authority>func.coalesce(receipts.c.received,0)))
 
 
 def _dispatchable_open_line_exists():
-    """At least one positively confirmed PO line still has dispatchable quantity.
+    """A confirmed line has remaining canonical physical commitment capacity.
 
-    This remains fully relational and is evaluated in PostgreSQL so the Multi PO
-    Supplier/PO pickers never load completed historical orders into Python.
+    Reuse the same commitment projection as the service and Open details, so
+    normalized dispatches, header-only historical dispatches and direct receipts
+    are counted once. No inventory/receipt quantity is created or rewritten.
     """
-    cancelled_qty = (
-        select(func.coalesce(func.sum(PurchaseOrderCancellationAction.approved_cancel_qty), 0))
-        .where(
-            PurchaseOrderCancellationAction.purchase_order_line_id == PurchaseOrderLine.id,
-            PurchaseOrderCancellationAction.action_type.in_(tuple(APPROVED_CANCELLATION_ACTIONS)),
-        )
-        .correlate(PurchaseOrderLine)
-        .scalar_subquery()
-    )
-    dispatched_qty = (
-        select(func.coalesce(func.sum(PurchaseOrderDispatchLine.dispatched_qty), 0))
-        .join(PurchaseOrderDispatch, PurchaseOrderDispatch.id == PurchaseOrderDispatchLine.dispatch_id)
-        .where(
-            PurchaseOrderDispatchLine.purchase_order_line_id == PurchaseOrderLine.id,
-            PurchaseOrderDispatch.is_active.is_(True),
-        )
-        .correlate(PurchaseOrderLine)
-        .scalar_subquery()
-    )
-    current_uncancelled_qty = func.greatest(0, PurchaseOrderLine.ordered_qty - cancelled_qty)
-    effective_shippable_qty = func.least(SupplierResponseLine.approved_qty, current_uncancelled_qty)
-    return exists(
-        select(1)
-        .select_from(PurchaseOrderLine)
-        .join(SupplierResponse, SupplierResponse.purchase_order_id == PurchaseOrderLine.purchase_order_id)
-        .join(
-            SupplierResponseLine,
-            (SupplierResponseLine.supplier_response_id == SupplierResponse.id)
-            & (SupplierResponseLine.purchase_order_line_id == PurchaseOrderLine.id),
-        )
-        .where(
-            PurchaseOrderLine.purchase_order_id == PurchaseOrder.id,
-            SupplierResponseLine.approved_qty > 0,
+    from .confirmation_queries import confirmation_stage_lines_statement
+    from .receiving_balance import commitment_totals_by_po_line
+    accepted = confirmation_stage_lines_statement().subquery("dispatchable_accepted_lines")
+    selected = select(PurchaseOrderLine.id).where(PurchaseOrderLine.procurement_route == "INTERNATIONAL")
+    commitments = commitment_totals_by_po_line(selected, cte_prefix="open_queue_")
+    return exists(select(1).select_from(PurchaseOrderLine)
+        .join(accepted, accepted.c.line_id == PurchaseOrderLine.id)
+        .outerjoin(commitments, commitments.c.line_id == PurchaseOrderLine.id)
+        .where(PurchaseOrderLine.purchase_order_id == PurchaseOrder.id,
+            PurchaseOrder.status != "CANCELLED", accepted.c.accepted.is_(True),
             PurchaseOrderLine.procurement_route == "INTERNATIONAL",
-            (effective_shippable_qty - dispatched_qty) > 0,
-        )
-    )
+            PurchaseOrderLine.added_version <= case((PurchaseOrder.issued_version > 0, PurchaseOrder.issued_version),
+                (PurchaseOrder.email_status == "SENT", 1), else_=0),
+            func.least(accepted.c.confirmed, accepted.c.ordered) > func.coalesce(commitments.c.committed, 0)))
 
 
 def open_order_suppliers_statement(search: str = ""):
@@ -541,13 +520,12 @@ def supplier_open_purchase_orders_statement(supplier_id: int):
 
 
 def purchase_orders_export_statement(search: str = "", *, status: str = "", email_status: str = "", cancellation: str = "", supplier: str = ""):
-    dispatched = (
-        select(PurchaseOrderDispatchLine.purchase_order_line_id, func.sum(PurchaseOrderDispatchLine.dispatched_qty).label("dispatched_qty"))
-        .join(PurchaseOrderDispatch, PurchaseOrderDispatch.id == PurchaseOrderDispatchLine.dispatch_id)
-        .where(PurchaseOrderDispatch.is_active.is_(True))
-        .group_by(PurchaseOrderDispatchLine.purchase_order_line_id)
-        .subquery()
-    )
+    from .operational_status import operational_line_statement
+    from .receiving_balance import commitment_totals_by_po_line, receipt_totals_by_po_line
+    fulfillment = operational_line_statement().subquery("export_canonical_fulfillment")
+    all_lines = select(PurchaseOrderLine.id)
+    commitments = commitment_totals_by_po_line(all_lines, cte_prefix="export_remaining_")
+    receipt_totals = receipt_totals_by_po_line(all_lines)
     cancelled = (
         select(
             PurchaseOrderCancellationAction.purchase_order_line_id,
@@ -592,16 +570,8 @@ def purchase_orders_export_statement(search: str = "", *, status: str = "", emai
         (pending_row.c.id.is_not(None), literal(CANCEL_STATE_REQUESTED)),
         else_=action_state,
     )
-    legacy_downstream = or_(
-        exists(select(1).select_from(PurchaseOrderDispatch).where(PurchaseOrderDispatch.purchase_order_id == PurchaseOrder.id)),
-        exists(select(1).select_from(PurchaseOrderCancellationRequest).where(PurchaseOrderCancellationRequest.purchase_order_id == PurchaseOrder.id)),
-        exists(select(1).select_from(PurchaseOrderCancellationAction).where(PurchaseOrderCancellationAction.purchase_order_id == PurchaseOrder.id)),
-    )
-    confirmed_base = case(
-        (SupplierResponseLine.id.is_not(None), SupplierResponseLine.approved_qty),
-        (legacy_downstream, PurchaseOrderLine.ordered_qty),
-        else_=literal(0),
-    )
+    from .confirmation_queries import confirmation_stage_lines_statement, STAGE_LABELS
+    confirmation_stage = confirmation_stage_lines_statement().subquery("export_supplier_line_stage")
     current_ordered = func.greatest(0, PurchaseOrderLine.ordered_qty - func.coalesce(cancelled.c.cancelled_qty, 0))
     actual_confirmed = func.coalesce(SupplierResponseLine.approved_qty, 0)
     from SIERRA_HEALTHCARE.app.modules.factory.current_status import current_status_statement
@@ -611,13 +581,8 @@ def purchase_orders_export_statement(search: str = "", *, status: str = "", emai
     response_recorded = func.coalesce(SupplierResponseLine.response_recorded,False)
     waiting_confirmation = case((response_recorded,0),else_=current_ordered)
     supplier_shortfall = case((response_recorded,func.greatest(0,current_ordered-actual_confirmed)),else_=0)
-    effective = func.least(func.greatest(0, confirmed_base), current_ordered)
-    from SIERRA_HEALTHCARE.app.modules.shipments.models import WarehouseReceipt
-    local_received = (select(WarehouseReceipt.purchase_order_line_id.label("line_id"),
-        func.sum(WarehouseReceipt.received_qty).label("qty"))
-        .where(WarehouseReceipt.shipment_id.is_(None),WarehouseReceipt.purchase_order_line_id.is_not(None))
-        .group_by(WarehouseReceipt.purchase_order_line_id).subquery("po_export_local_received"))
-    remaining = func.greatest(0, effective - func.coalesce(dispatched.c.dispatched_qty, 0) - func.coalesce(local_received.c.qty,0))
+    effective = fulfillment.c.authority
+    remaining = func.greatest(0, effective - func.coalesce(commitments.c.committed, 0))
     stmt = (
         select(
             PurchaseOrder.po_ref,
@@ -629,7 +594,7 @@ def purchase_orders_export_statement(search: str = "", *, status: str = "", emai
             PurchaseOrderLine.ordered_qty.label("original_ordered_qty"),
             func.coalesce(cancelled.c.cancelled_qty, 0).label("cancelled_qty"),
             effective.label("effective_qty"),
-            func.coalesce(dispatched.c.dispatched_qty, 0).label("dispatched_qty"),
+            fulfillment.c.dispatched.label("dispatched_qty"),
             remaining.label("remaining_qty"),
             effective_status.label("status"),
             current_status_label.label("current_status_label"),
@@ -652,13 +617,15 @@ def purchase_orders_export_statement(search: str = "", *, status: str = "", emai
             waiting_confirmation.label("waiting_confirmation_qty"),
             supplier_shortfall.label("supplier_shortfall_qty"),
             response_recorded.label("supplier_response_recorded"),
+            case(STAGE_LABELS, value=confirmation_stage.c.stage_status, else_="Review Required").label("supplier_confirmation_status_label"),
             PurchaseOrderLine.line_number,PurchaseOrderLine.procurement_route,SupplierResponseLine.eta,
-            func.coalesce(local_received.c.qty,0).label("local_received_qty"),
+            func.coalesce(receipt_totals.c.local_received,0).label("local_received_qty"),
             PurchaseOrder.document_version,PurchaseOrder.issued_version,
         )
         .select_from(PurchaseOrder)
         .join(lifecycle, lifecycle.c.po_id == PurchaseOrder.id)
         .join(PurchaseOrderLine, PurchaseOrderLine.purchase_order_id == PurchaseOrder.id)
+        .join(confirmation_stage, confirmation_stage.c.line_id == PurchaseOrderLine.id)
         .join(Item, Item.id == PurchaseOrderLine.item_id)
         .outerjoin(User, User.id == PurchaseOrder.requester_id)
         .outerjoin(SupplierResponse, SupplierResponse.purchase_order_id == PurchaseOrder.id)
@@ -667,8 +634,9 @@ def purchase_orders_export_statement(search: str = "", *, status: str = "", emai
             (SupplierResponseLine.supplier_response_id == SupplierResponse.id)
             & (SupplierResponseLine.purchase_order_line_id == PurchaseOrderLine.id),
         )
-        .outerjoin(dispatched, dispatched.c.purchase_order_line_id == PurchaseOrderLine.id)
-        .outerjoin(local_received,local_received.c.line_id == PurchaseOrderLine.id)
+        .join(fulfillment, fulfillment.c.line_id == PurchaseOrderLine.id)
+        .outerjoin(commitments, commitments.c.line_id == PurchaseOrderLine.id)
+        .outerjoin(receipt_totals, receipt_totals.c.line_id == PurchaseOrderLine.id)
         .outerjoin(cancelled, cancelled.c.purchase_order_line_id == PurchaseOrderLine.id)
         .outerjoin(latest_action, latest_action.c.purchase_order_id == PurchaseOrder.id)
         .outerjoin(latest_action_row, latest_action_row.c.id == latest_action.c.latest_action_id)

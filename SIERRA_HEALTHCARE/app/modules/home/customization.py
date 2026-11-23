@@ -4,6 +4,7 @@ from dataclasses import dataclass, asdict
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from flask import url_for
+from SIERRA_HEALTHCARE.app.modules.operations.fulfillment_aggregates import effective_doe_qty_subquery
 from sqlalchemy import distinct, func, inspect, literal, or_, select
 
 from SIERRA_HEALTHCARE.app.core.navigation import authorized_navigation
@@ -583,11 +584,12 @@ class DashboardDataService:
             inv = effective_invoiced_qty_subquery("home_custom_ops_invoice")
             bookings = active_booked_qty_subquery("home_custom_ops_booked")
             holds = active_on_hold_qty_subquery("home_custom_ops_hold")
+            doe = effective_doe_qty_subquery("home_custom_ops_doe")
             remaining = (
                 func.coalesce(OperationsOrderLine.quantity, 0)
                 - func.coalesce(inv.c.invoiced_qty, 0)
                 - func.coalesce(bookings.c.booked_qty, 0)
-                - func.coalesce(holds.c.on_hold_qty, 0)
+                - func.coalesce(holds.c.on_hold_qty, 0) - func.coalesce(doe.c.doe_qty, 0)
             )
             row = db.session.execute(
                 select(
@@ -598,7 +600,7 @@ class DashboardDataService:
                 .select_from(OperationsOrderLine)
                 .outerjoin(inv, inv.c.operations_order_line_id == OperationsOrderLine.id)
                 .outerjoin(bookings, bookings.c.operations_order_line_id == OperationsOrderLine.id)
-                .outerjoin(holds, holds.c.operations_order_line_id == OperationsOrderLine.id)
+                .outerjoin(holds, holds.c.operations_order_line_id == OperationsOrderLine.id).outerjoin(doe, doe.c.operations_order_line_id == OperationsOrderLine.id)
                 .where(*conditions)
             ).one()
             dr_stmt = select(func.count(distinct(DeliveryRequest.id))).join(DeliveryRequestLine, DeliveryRequestLine.delivery_request_id == DeliveryRequest.id).join(OperationsOrderLine, OperationsOrderLine.id == DeliveryRequestLine.operations_entry_id).where(DeliveryRequest.status.in_((DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_AWAITING_RESPONSE)), OperationsOrderLine.is_active.is_(True))

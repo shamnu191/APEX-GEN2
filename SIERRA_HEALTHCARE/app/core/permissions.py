@@ -25,6 +25,13 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("po_types_create", "PO Type — Create", "MASTER DATA"),
     PermissionDefinition("po_types_edit", "PO Type — Edit Name / Color", "MASTER DATA"),
     PermissionDefinition("po_types_status", "PO Type — Activate / Deactivate", "MASTER DATA"),
+    PermissionDefinition("facility_types", "Facility Types — View", "MASTER DATA"),
+    PermissionDefinition("facility_types_create", "Facility Types — Create", "MASTER DATA"),
+    PermissionDefinition("facility_types_edit", "Facility Types — Edit", "MASTER DATA"),
+    PermissionDefinition("facility_types_status", "Facility Types — Activate / Deactivate", "MASTER DATA"),
+    PermissionDefinition("sales_doe_post", "Sales PO — Record DOE", "OPERATIONS"),
+    PermissionDefinition("sales_doe_reverse", "Sales PO — Reverse DOE", "OPERATIONS"),
+    PermissionDefinition("sales_penalty_manage", "Sales PO — Manage Penalties", "OPERATIONS"),
     PermissionDefinition("item_types", "Item Type Master", "MASTER DATA"),
     PermissionDefinition("hospital_list", "Hospital List", "MASTER DATA"),
     PermissionDefinition("hospital_codes", "Hospital Codes", "MASTER DATA"),
@@ -91,6 +98,7 @@ PERMISSION_GROUPS: tuple[tuple[str, tuple[PermissionDefinition, ...]], ...] = tu
 # endpoint policy below is authoritative for page/action granularity.
 LEGACY_PERMISSION_ALIASES: dict[str, tuple[str, ...]] = {
     "po_types": ("po_types", "po_types_create", "po_types_edit", "po_types_status"),
+    "facility_types": ("facility_types", "facility_types_create", "facility_types_edit", "facility_types_status"),
     "inventory": ("inventory", "direct_stock_entry", "pending_allocation"),
     "procurement": (
         "procurement_my_orders", "procurement_create_po", "procurement_pending_orders",
@@ -158,6 +166,22 @@ _policy("admin.export_activity", view=("admin_audit",))
 _policy("admin.stock_activity", view=("admin_stock_activity",))
 _policy("admin.stock_activity_details", view=("admin_stock_activity",))
 _policy("admin.export_stock_activity", view=("admin_stock_activity",))
+
+# Capability declarations do not confer reset authority. Every reset endpoint
+# additionally rechecks the active central administrator against Healthcare DB.
+for ep in ("inventory_reset.index", "inventory_reset.diagnostic", "inventory_reset.backups",
+           "inventory_reset.history", "inventory_reset.result", "inventory_reset.run_detail",
+           "inventory_reset.preview_excel", "inventory_reset.run_report"):
+    _policy(ep, view=("admin_audit",))
+for ep in ("inventory_reset.reauthenticate", "inventory_reset.execute"):
+    _policy(ep, edit=("admin_audit",))
+
+# Item-level stock removal retains the existing Admin capability boundary;
+# its blueprint and authoritative service additionally require central Admin.
+for ep in ("admin_inventory_removal.index", "admin_inventory_removal.items"):
+    _policy(ep, view=("admin_audit",))
+for ep in ("admin_inventory_removal.preview", "admin_inventory_removal.execute"):
+    _policy(ep, edit=("admin_audit",))
 
 # Hospital Master and Hospital Code permissions (also enforced on routes).
 for ep in ("hospitals.list_hospitals", "hospitals.hospital_details", "hospitals.export_hospitals"):
@@ -311,8 +335,11 @@ _policy("procurement.prepare_order_preview", edit=("procurement_create_po",))
 
 for ep in ("procurement.pending_orders",):
     _policy(ep, view=("procurement_pending_orders",))
-for ep in ("procurement.save_supplier_response", "procurement.retry_po_email"):
+for ep in ("procurement.retry_po_email",):
     _policy(ep, edit=("procurement_pending_orders",))
+_policy("procurement.save_supplier_response", edit=("procurement_pending_orders", "procurement_purchase_orders"))
+for ep in ("procurement.supplier_confirmation_diagnostic", "procurement.supplier_confirmation_diagnostic_excel"):
+    _policy(ep, view=("procurement_pending_orders", "procurement_purchase_orders"))
 
 for ep in ("procurement.open_orders", "procurement.dispatch_details"):
     _policy(ep, view=("procurement_open_orders",))
@@ -443,6 +470,7 @@ def default_landing_candidates() -> tuple[tuple[str, str], ...]:
         ("suppliers", "suppliers.list_suppliers"),
         ("item_types", "item_types.list_item_types"),
         ("po_types", "po_types.list_types"),
+        ("facility_types", "facility_types.list_types"),
         ("hospital_list", "hospitals.list_hospitals"),
         ("hospital_codes", "hospital_codes.list_codes"),
         ("warehouses", "warehouses.list_warehouses"),
@@ -479,6 +507,17 @@ for ep in ("po_types.list_types", "po_types.details"):
     _policy(ep, view=("po_types", "po_types_create", "po_types_edit", "po_types_status"))
 _policy("po_types.create_type", edit=("po_types_create",))
 _policy("po_types.update_type", edit=("po_types_edit", "po_types_status"))
+
+for ep in ("facility_types.list_types", "facility_types.details"):
+    _policy(ep, view=("facility_types", "facility_types_create", "facility_types_edit", "facility_types_status"))
+_policy("facility_types.create_type", edit=("facility_types_create",))
+_policy("facility_types.update_type", edit=("facility_types_edit", "facility_types_status"))
+_policy("sales_fulfillment.line_history", view=("operations_order_tracking",))
+_policy("sales_fulfillment.line_page", view=("operations_order_tracking",))
+_policy("sales_fulfillment.post_doe", edit=("sales_doe_post",))
+_policy("sales_fulfillment.reverse_doe", edit=("sales_doe_reverse",))
+_policy("sales_fulfillment.add_penalty", edit=("sales_penalty_manage",))
+_policy("sales_fulfillment.correct_penalty", edit=("sales_penalty_manage",))
 
 # Display customization has an explicit capability and an additional Admin guard.
 _policy("table_layouts.manager", get_edit=("admin_table_layouts",))

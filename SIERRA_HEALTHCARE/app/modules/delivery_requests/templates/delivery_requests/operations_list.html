@@ -1,7 +1,10 @@
+{% from 'delivery_requests/_status_badge_0208.html' import lifecycle_badge, status_badge with context %}
 {% extends 'layouts/base.html' %}
 {% from 'components/pagination.html' import render_pagination %}
 {% block title %}Delivery Requests · Operations · {{ app_name }}{% endblock %}
 {% block content %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_previews_0202.css') }}?v=0202">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_views_0206.css') }}?v=0206">
 {% include 'delivery_requests/_workspace_identity.html' %}
 <section class="hero-strip phase4-hero"><div><span class="phase-tag">OPERATIONS · REQUEST DETAILS</span><div><h2>My Delivery Requests</h2><p>Track original request approval, Warehouse proposals and Sales response approval using the same Delivery Request.</p></div></div></section>
 <section class="panel delivery-request-queue operations-delivery-request-page">
@@ -13,15 +16,15 @@
     <input class="filter-input" name="requester" value="{{ filters.requester }}" placeholder="Requested By">
     <input class="filter-input" name="salesman" value="{{ filters.salesman }}" placeholder="Salesman">
     <input class="filter-input" name="supervisor" value="{{ filters.supervisor }}" placeholder="Supervisor">
-    <select class="filter-select" name="request_type"><option value="">All Types</option><option value="PO_DELIVERY" {% if filters.request_type == 'PO_DELIVERY' %}selected{% endif %}>PO Delivery</option><option value="PRIVATE" {% if filters.request_type == 'PRIVATE' %}selected{% endif %}>Private / Cash</option><option value="CELIAC" {% if filters.request_type == 'CELIAC' %}selected{% endif %}>Celiac</option></select><select class="filter-select" name="status"><option value="">All Statuses</option><option value="HOME_PENDING" {% if filters.status == "HOME_PENDING" %}selected{% endif %}>Pending requests (Home)</option><option value="ACTION_REQUIRED" {% if filters.status == "ACTION_REQUIRED" %}selected{% endif %}>Action Required</option>{% for code,label in status_options.items() %}<option value="{{ code }}" {% if filters.status == code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
-    <input class="filter-input" type="date" name="requested_date" value="{{ filters.requested_date }}" aria-label="Requested Date">
+    <select class="filter-select" name="request_type"><option value="">All Types</option><option value="PO_DELIVERY" {% if filters.request_type == 'PO_DELIVERY' %}selected{% endif %}>PO Delivery</option><option value="PRIVATE" {% if filters.request_type == 'PRIVATE' %}selected{% endif %}>Private / Cash</option><option value="CELIAC" {% if filters.request_type == 'CELIAC' %}selected{% endif %}>Celiac</option></select><select class="filter-select" name="status" data-facet-fixed-options aria-label="Delivery request status"><option value="">All Statuses</option><option value="HOME_PENDING" {% if filters.status == "HOME_PENDING" %}selected{% endif %}>Pending</option>{% for code,label in status_options.items() %}{% if code not in ["ACTION_REQUIRED", "HOME_PENDING"] %}<option value="{{ code }}" {% if filters.status == code %}selected{% endif %}>{{ label }}</option>{% endif %}{% endfor %}</select>
+    <input class="filter-input" type="date" name="requested_date" value="{{ filters.requested_date }}" aria-label="Request Created Date" title="Filter by request creation date">
     <button class="btn btn-primary" type="submit">Search</button><a class="btn btn-ghost" href="{{ url_for('delivery_requests.operations_requests') }}">Clear</a>
   </form>
   <div class="table-wrap commercial-table-wrap delivery-request-queue-wrap"><table data-layout-key="delivery_requests.operations_list" class="erp-table commercial-table delivery-request-queue-table">
-    <thead><tr><th data-layout-column="request_ref">Request Ref</th><th data-layout-column="type">Type</th><th data-layout-column="po_po_count">PO / PO Count</th><th data-layout-column="products">Products</th><th data-layout-column="requested_by">Requested By</th><th data-layout-column="mode">Mode</th><th data-layout-column="salesman">Salesman</th><th data-layout-column="supervisor">Supervisor</th><th data-layout-column="total_requested_qty" class="quantity-head">Total Requested Quantity</th><th data-layout-column="requested_date">Requested Date</th><th data-layout-column="status">Status</th><th data-layout-column="action" class="action-head">Action</th></tr></thead>
+    <thead><tr><th data-layout-column="request_ref">Request Ref</th><th data-layout-column="type">Type</th><th data-layout-column="po_po_count">PO / PO Count</th><th data-layout-column="products">Products</th><th data-layout-column="requested_by">Requested By</th><th data-layout-column="mode">Mode</th><th data-layout-column="salesman">Salesman</th><th data-layout-column="supervisor">Supervisor</th><th data-layout-column="total_requested_qty" class="quantity-head">Total Requested Quantity</th><th data-layout-column="requested_date">Requested Delivery</th><th data-layout-column="warehouse_delivery">Warehouse Delivery</th><th data-layout-column="status">Status</th><th data-layout-column="action" class="action-head">Action</th></tr></thead>
     <tbody>
     {% for row in rows %}
-      <tr>
+      <tr data-drq-request-id="{{ row.request.id }}">
         <td class="reference-cell"><span class="reference-chip table-reference mono">{{ row.request_ref }}</span></td>
         <td><span class="status-badge">{{ row.request_type_label }}</span>{% if row.is_celiac %}<span class="cell-secondary">{{ row.box_size_label }} · {{ '{:,}'.format(row.number_of_meals or 0) }} meals</span>{% endif %}</td>
         <td><span class="cell-primary mono" title="{{ row.po_references|join(', ') }}">{{ row.order_reference }}</span>{% if row.po_count > 1 %}<span class="cell-secondary">{{ row.po_references|join(', ') }}</span>{% endif %}</td>
@@ -30,17 +33,17 @@
         <td>{% if row.is_private %}<span class="cell-secondary">—</span>{% else %}<span class="status-badge">{{ row.request_mode_label }}</span>{% endif %}</td>
         <td>{{ row.salesman_display }}</td><td>{{ row.supervisor_display }}</td>
         <td class="quantity-cell"><strong>{{ '{:,}'.format(row.total_requested_qty) }}</strong></td>
-        <td class="date-cell">{{ row.created_at|business_date }}</td>
-        <td><span class="status-badge {{ row.status|delivery_status_class }}">{{ row.status_label }}</span></td>
+        {% set timing = delivery_timing_payload(row) %}<td class="date-cell">{{ timing.requested.label if timing.requested else 'Not recorded (legacy)' }}</td><td class="date-cell">{{ timing.final.label if timing.final else timing.proposed.label if timing.proposed else 'Awaiting confirmation' }}{% if timing.proposed and not timing.final %}<small class="cell-secondary">Proposed · awaiting finalization</small>{% endif %}</td>
+        <td data-layout-column="status">{{ lifecycle_badge(row) }}</td>
         <td class="action-cell"><a class="btn btn-row-action" href="{{ url_for('delivery_requests.operations_request_details', request_id=row.request.id) }}">View Request</a></td>
       </tr>
-    {% else %}<tr><td colspan="12"><div class="empty-state"><strong>No Delivery Requests found</strong><span>Your authorized PO, Celiac and Private Delivery Requests will appear here automatically.</span></div></td></tr>{% endfor %}
+    {% else %}<tr><td colspan="13"><div class="empty-state"><strong>No Delivery Requests found</strong><span>Your authorized PO, Celiac and Private Delivery Requests will appear here automatically.</span></div></td></tr>{% endfor %}
     </tbody>
   </table></div>
   {{ render_pagination(request_page, 'delivery requests', 'delivery_requests.operations_requests', 'page') }}
 </section>
 
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
-<script type="application/json" data-ar-config>{"kind":"requests","title":"My Delivery Requests","queueTitle":"My Delivery Requests","subtitle":"Review requests, warehouse proposals and your pending decisions.","table":".operations-delivery-request-page table","queue":["request_ref","po_po_count","requested_by"],"status":"status","facts":["type","mode","total_requested_qty","requested_date"],"sums":[["Requested Quantity","total_requested_qty"]],"primaryFilters":["request_type","status","requested_date"],"total":{{ request_page.total|tojson }},"backUrl":{{ workspace_url_for('auth.module_hub',module_key='operations')|tojson }},"actor":{{ (current_user.id|string)|tojson }},"module":"Operations","actionLabel":"View Request"}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0164" defer></script>
+<script type="application/json" data-ar-config>{"kind":"requests","title":"My Delivery Requests","queueTitle":"My Delivery Requests","subtitle":"Review requests, warehouse proposals and your pending decisions.","table":".operations-delivery-request-page table","queue":["request_ref","po_po_count","requested_by"],"status":"status","facts":["type","mode","requested_date","warehouse_delivery"],"sums":[["Requested Quantity","total_requested_qty"]],"primaryFilters":["request_type","status","requested_date"],"total":{{ request_page.total|tojson }},"backUrl":{{ workspace_url_for('auth.module_hub',module_key='operations')|tojson }},"actor":{{ (current_user.id|string)|tojson }},"module":"Operations","actionLabel":"View Request"}</script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0208" defer></script>
 {% endblock %}

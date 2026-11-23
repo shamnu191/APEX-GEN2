@@ -1,0 +1,16 @@
+/* Scoped coverage feedback; no changes to the Aurora shell or queue widths. */
+.drq-live-coverage{border:1px solid var(--border,#dce5ed);border-radius:8px;background:var(--surface,#fff);padding:.65rem .85rem;margin:.65rem 0;max-width:100%;min-width:0;color:var(--text,#18344b)}
+.drq-live-coverage-heading{display:flex;justify-content:space-between;gap:.5rem 1rem;align-items:baseline;flex-wrap:wrap;font-size:.86rem}
+.drq-live-coverage-heading>strong{font-variant-numeric:tabular-nums}
+.drq-live-coverage progress{display:block;width:100%;height:4px;margin:.45rem 0 0;border:0;border-radius:4px;accent-color:var(--teal,#168c83);overflow:hidden}
+.drq-live-coverage progress::-webkit-progress-bar{background:#e8eef3}
+.drq-live-coverage progress::-webkit-progress-value{background:var(--teal,#168c83)}
+.drq-live-coverage small{display:block;color:var(--muted,#617689);font-size:.76rem;line-height:1.4;margin-top:.3rem}
+.drq-live-coverage[data-coverage-state=invalid]{border-color:#c85757}
+.drq-live-coverage[data-coverage-state=invalid] .drq-live-coverage-heading>strong{color:#a83030}
+.drq-coverage-items{list-style:none;margin:.4rem 0 0;padding:0;display:grid;gap:.25rem}
+.drq-coverage-items li{display:flex;align-items:baseline;justify-content:space-between;gap:.65rem;font-size:.78rem}
+.drq-coverage-items li>span{min-width:0;overflow-wrap:anywhere}
+.drq-coverage-items li>strong{font-variant-numeric:tabular-nums;white-space:nowrap}
+.stock-line-summary .stock-coverage-value{font-variant-numeric:tabular-nums}
+@media(max-width:560px){.drq-live-coverage{padding:.55rem .65rem}.drq-coverage-items li{flex-wrap:wrap}}

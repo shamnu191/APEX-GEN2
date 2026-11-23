@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from SIERRA_HEALTHCARE.app.modules.operations.fulfillment_aggregates import effective_doe_qty_subquery
 from sqlalchemy import DateTime, and_, case, cast, exists, func, select, union_all
 
 from SIERRA_HEALTHCARE.app.core.timezone import business_today
@@ -286,24 +287,25 @@ def _operations_values(user, spec, selected):
     inv = effective_invoiced_qty_subquery("advanced_ops_invoice")
     booked = active_booked_qty_subquery("advanced_ops_booked")
     held = active_on_hold_qty_subquery("advanced_ops_hold")
+    doe = effective_doe_qty_subquery("advanced_ops_doe")
     columns = {"operations_qty": func.coalesce(OperationsOrderLine.quantity, 0),
                "effective_invoiced": func.coalesce(inv.c.invoiced_qty, 0),
                "booked": func.coalesce(booked.c.booked_qty, 0),
                "on_hold": func.coalesce(held.c.on_hold_qty, 0)}
     from SIERRA_HEALTHCARE.app.modules.operations.closure import open_po_predicate
-    columns["remaining_requirement"] = case((open_po_predicate(), columns["operations_qty"] - columns["effective_invoiced"] - columns["booked"] - columns["on_hold"]), else_=0)
+    columns["remaining_requirement"] = case((open_po_predicate(), columns["operations_qty"] - columns["effective_invoiced"] - columns["booked"] - columns["on_hold"] - func.coalesce(doe.c.doe_qty, 0)), else_=0)
     stmt = (select(*[_sum(value).label(key) for key, value in columns.items()]).select_from(OperationsOrderLine)
             .join(Item, Item.id == OperationsOrderLine.item_id)
             .outerjoin(inv, inv.c.operations_order_line_id == OperationsOrderLine.id)
             .outerjoin(booked, booked.c.operations_order_line_id == OperationsOrderLine.id)
-            .outerjoin(held, held.c.operations_order_line_id == OperationsOrderLine.id)
+            .outerjoin(held, held.c.operations_order_line_id == OperationsOrderLine.id).outerjoin(doe, doe.c.operations_order_line_id == OperationsOrderLine.id)
             .where(OperationsOrderLine.is_active.is_(True)))
     stmt = _date_filters(_scope(stmt, user, spec), OperationsOrderLine.created_at, spec)
     values = dict(db.session.execute(stmt).mappings().one())
     if "fulfilled" in selected:
         values["fulfilled"] = _operation_event(user, spec, "fulfilled")
     return values, ("Current commitments for active Operations lines created in the selected period. Remaining = Operations Quantity "
-                    "− effective invoiced − active booked − active Operations hold; negative discrepancies are preserved. "
+                    "− effective invoiced − active booked − active Operations hold − effective DOE; negative discrepancies are preserved. "
                     "Fulfilled is a separate physical delivery-event volume, by actual delivered date and actual fulfilled Item.")
 
 

@@ -1,0 +1,22 @@
+{% from 'delivery_requests/_status_badge_0208.html' import lifecycle_badge, status_badge with context %}
+{% set compact_preview = true %}
+{% set warehouse_view = warehouse_view|default(false) %}
+{% set request_summary = request_summary if request_summary is defined else delivery_request_presenter(delivery_request, comparison_groups|default(none), warehouse=warehouse_view) %}
+{% set coverage = request_summary.coverage %}
+<article class="schedule-detail drq-preview-0202 drq-preview-0206" data-schedule-record="{{ schedule.key }}" data-request-id="{{ delivery_request.id }}" data-workspace="healthcare" data-schedule-booking-ids="{{ schedule.bookings|map(attribute='id')|list|tojson|forceescape }}">
+  <section class="drq-preview-context-0206" aria-label="Delivery schedule information">
+    <header class="drq-preview-header-0202"><div><h2>{{ delivery_request.booking_header.booking_ref if delivery_request.booking_header else request_summary.request_ref }}</h2>{% if delivery_request.booking_header %}<p>{{ request_summary.request_ref }} · {{ request_summary.request_type_label }}</p>{% else %}<p>{{ request_summary.request_type_label }}</p>{% endif %}</div>{{ lifecycle_badge(schedule, warehouse=warehouse_view) }}</header>
+    {% include 'delivery_requests/_key_info_0202.html' %}
+  </section>
+  {% include 'delivery_requests/_preview_comparison_0206.html' %}
+  <section class="drq-preview-outcome-0206" aria-label="Response status and actions">
+    {% with coverage_show_message=false %}{% include 'delivery_requests/_coverage_0202.html' %}{% endwith %}
+    <footer class="drq-preview-actions-0202">
+      {% if delivery_actions.view_request_url %}<a class="btn btn-primary btn-small" href="{{ delivery_actions.view_request_url }}">View Request</a>{% endif %}
+      {% include 'delivery_requests/_delivery_actions_0202.html' %}
+      {% if schedule.bookings|length == 1 %}<button class="btn btn-secondary btn-small" type="button" data-schedule-booking-details="{{ url_for('operations.booking_details',booking_id=schedule.bookings[0].id) }}">Booking Details</button>{% endif %}
+    </footer>
+    {% if schedule.transfers %}<details class="drq-preview-history-0202"><summary>Transfer Out history ({{ schedule.transfers|length }})</summary>{% for transfer in schedule.transfers %}<p>{{ transfer.transfer_ref }} · {{ transfer.transfer_date|business_date }} · {{ transfer.return_status_label }}</p>{% endfor %}</details>{% endif %}
+    {% if schedule.bookings|length > 1 %}<details class="drq-preview-history-0202"><summary>Booking details ({{ schedule.bookings|length }})</summary><ul class="drq-booking-links-0202">{% for booking in schedule.bookings %}<li><button class="btn btn-secondary btn-small" type="button" data-schedule-booking-details="{{ url_for('operations.booking_details',booking_id=booking.id) }}">{{ booking.item.item_name }}{% if booking.item.item_code %} - {{ booking.item.item_code }}{% endif %}</button></li>{% endfor %}</ul></details>{% endif %}
+  </section>
+</article>

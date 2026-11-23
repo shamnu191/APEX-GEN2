@@ -23,6 +23,7 @@ PARENTS = {
     "delivery_requests.prepare_offer": "delivery_requests.list_requests",
     "delivery_requests.edit_stock_response": "delivery_requests.list_requests",
     "delivery_requests.group_offer_page": "delivery_requests.list_requests",
+    "inventory_reset.run_detail": "inventory_reset.index",
 }
 LABELS = {"procurement.my_orders": "Order Requests",
           "delivery_requests.operations_requests": "My Delivery Requests",

@@ -1,9 +1,11 @@
+{% from 'delivery_requests/_status_badge_0208.html' import lifecycle_badge, status_badge with context %}
 {% extends 'layouts/base.html' %}
 {% block title %}Prepare Stock Response · {{ delivery_request.request_ref }} · {{ app_name }}{% endblock %}
 {% block content %}
 {% include 'delivery_requests/_workspace_identity.html' %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0164" defer></script>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_views_0206.css') }}?v=0206">
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0208" defer></script>
 <div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('delivery_requests.list_requests') }}">← Back to Requests</a></nav>
 
 {% include 'delivery_requests/_po_summary.html' %}
@@ -14,7 +16,7 @@
 <section class="panel delivery-offer-page delivery-offer-three-card-page" id="deliveryOfferPage" data-request-id="{{ delivery_request.id }}" data-request-mode="{{ delivery_request.request_mode or '' }}" data-request-type="{{ delivery_request.request_type }}">
   <div class="panel-head delivery-request-page-head">
     <div><a class="btn btn-ghost" href="{{ url_for('delivery_requests.request_details', request_id=delivery_request.id) }}">← Back</a></div>
-    <div><p class="eyebrow">Warehouse Response</p><h2 class="mono">{{ delivery_request.request_ref }}</h2><span class="status-badge request-main-status-badge {{ delivery_request.status|delivery_status_class }}">{{ delivery_request.status_label }}</span><p>Complete requested Lines one by one. Draft stock selections remain on this page until the final response is submitted.</p></div>
+    <div><p class="eyebrow">Warehouse Response</p><h2 class="mono">{{ delivery_request.request_ref }}</h2>{{ lifecycle_badge(delivery_request, warehouse=true, extra_class="request-main-status-badge") }}<p>Complete requested Lines one by one. Draft stock selections remain on this page until the final response is submitted.</p></div>
   </div>
 
   <div class="system-detail-grid delivery-offer-summary-grid">
@@ -23,7 +25,7 @@
     <div class="system-detail"><span>PO(s)</span><strong class="mono">{{ delivery_request.order_reference }}</strong></div>
     <div class="system-detail"><span>Requester</span><strong>{{ delivery_request.requested_by.username }}</strong></div>
     {% if not delivery_request.is_private %}<div class="system-detail"><span>Request Mode</span><strong>{{ delivery_request.request_mode_label }}</strong></div>{% endif %}
-    <div class="system-detail"><span>Status</span><span class="status-badge {{ delivery_request.status|delivery_status_class }}">{{ delivery_request.status_label }}</span></div>
+    <div class="system-detail"><span>Status</span>{{ lifecycle_badge(delivery_request, warehouse=true) }}</div>
     <div class="system-detail"><span>Requested Date</span><strong>{{ delivery_request.created_at|business_date }}</strong></div>
   </div>
 

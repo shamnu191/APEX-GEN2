@@ -127,11 +127,12 @@ def _sent_request_validation(request_row, selected, actor_user, *, lock):
     Current PO eligibility remains authoritative for each revision.
     """
     from SIERRA_HEALTHCARE.app.modules.celiac_denominations.models import CeliacItemDenomination
+    from .models import retained_offer_edit_id
     source_ids = {line.operations_entry_id for line in selected if line.operations_entry_id}
     entries = _source_lines(request_row, request_row.operations_order_id, actor_user,
                             lock=lock, entry_ids=source_ids)
     by_entry = {entry.id: entry for entry in entries}
-    quantities = tracking_quantity_snapshots_by_line_ids(source_ids) if source_ids else {}
+    quantities = tracking_quantity_snapshots_by_line_ids(source_ids, exclude_offer_id=retained_offer_edit_id(request_row)) if source_ids else {}
     denomination_ids = {line.celiac_denomination_id for line in selected if line.celiac_denomination_id}
     # Values and versions can change in Master Data; identity/box/item cannot.
     identities = {row.id: row for row in db.session.scalars(select(CeliacItemDenomination).where(

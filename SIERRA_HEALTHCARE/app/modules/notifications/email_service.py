@@ -623,9 +623,21 @@ def dispatch_delivery(delivery_id: int) -> bool:
             fresh.status=STATUS_FAILED_RETRYABLE if fresh.attempt_count<MAX_ATTEMPTS else STATUS_FAILED_PERMANENT
             fresh.last_error_code="ERP_SENDER_FAILURE";fresh.last_error_summary=result.error
             fresh.next_attempt_at=utcnow()+timedelta(minutes=15) if fresh.status==STATUS_FAILED_RETRYABLE else None
-        db.session.commit();return result.success
-    except Exception:
+        db.session.commit()
+        if not result.success:
+            current_app.logger.warning(
+                "Optional notification email was not delivered; business records remain committed. "
+                "delivery_id=%s message_id=%s status=%s error_code=%s",
+                int(delivery_id), mid, fresh.status, fresh.last_error_code,
+            )
+        return result.success
+    except Exception as exc:
         db.session.rollback()
+        current_app.logger.error(
+            "Optional notification dispatch failed; business records remain committed. "
+            "delivery_id=%s exception_type=%s",
+            int(delivery_id), type(exc).__name__,
+        )
         # A previous claim may already have reached the provider. Do not turn
         # that unknown outcome into an automatically retryable message.
         fresh=db.session.get(NotificationEmailDelivery,int(delivery_id))

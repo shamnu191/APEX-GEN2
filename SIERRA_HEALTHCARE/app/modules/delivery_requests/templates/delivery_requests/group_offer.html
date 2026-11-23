@@ -1,51 +1,21 @@
-{% from 'delivery_requests/_item_identity.html' import po_number, po_identity %}
 {% extends 'layouts/base.html' %}
 {% block title %}{{ 'Revise' if delivery_request.offer else 'Prepare' }} Stock Response · {{ app_name }}{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static',filename='css/warehouse_stock_response.css') }}?v=0112"><link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}?v=0136"><link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_warehouse.css') }}">{% endblock %}
-{% block content %}
-{% include 'delivery_requests/_workspace_identity.html' %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_coverage.css') }}?v=0202">
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0164" defer></script>
-<div class="ar-detail-page warehouse-response-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ return_to|default(url_for('delivery_requests.list_requests'),true) }}">← Back to Warehouse Requests</a></nav>
-
-<link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_response_layout.css') }}?v=0189"><link rel="stylesheet" href="{{ url_for('static',filename='css/warehouse_single_page.css') }}?v=0191">
-<div class="aurora-workspace aw-warehouse">{% include 'delivery_requests/_warehouse_header.html' %}
-{% include 'delivery_requests/_draft_controls.html' %}
-
-{% if delivery_request.offer and delivery_request.offer.change_request_remarks %}<aside class="controlled-notice"><strong>Changes requested</strong><p>{{ delivery_request.offer.change_request_remarks }}</p></aside>{% endif %}
-{% if delivery_request.remarks %}<p class="controlled-request-note"><strong>Requester:</strong> {{ delivery_request.remarks }}</p>{% endif %}
-<section class="panel controlled-panel group-offer warehouse-response-flow" id="groupOffer">
- <div class="ar-response-layout"><div class="ar-response-main">
- <div class="modal-error" id="groupError" role="alert" hidden></div>
- <section id="originalStep">
-  <div class="controlled-actions"><h3>All Requested Items</h3><div class="controlled-inline"><button type="button" class="btn btn-ghost btn-small" id="selectOriginals">Select All Eligible</button><button type="button" class="btn btn-ghost btn-small" id="clearOriginals">Clear Selection</button></div></div>
-  {% set stock_editor_replacements = false %}{% include 'delivery_requests/_single_page_requested_items.html' %}
-  <button type="button" class="btn btn-ghost" id="resumeStock" hidden>Continue Current Stock Selection</button>
- </section>
- <section id="replacementStep" class="stock-inline-editor" aria-label="Prepare selected requested item" hidden><div class="aw-warehouse-grid"><div class="aw-warehouse-selector">
-  <div class="controlled-actions"><h3>Select Stock &amp; Batches</h3><strong class="stock-mode-label" id="stockMode"></strong></div>
-  <div id="originalChips" class="group-original-chips"></div>
-  <div id="replacementRows" class="delivery-offer-fulfillment-list delivery-offer-three-card-list"></div>
-  <div id="stockUnablePanel" class="stock-unable-controls" hidden><label class="group-unable"><input type="checkbox" id="activeUnable"> Unable to Supply</label><label id="activeUnableReasonField" hidden>Reason<input id="activeUnableReason" maxlength="2000" placeholder="Reason required" aria-label="Unable to Supply reason"></label><small id="stockUnableHint"></small></div>
-  <div class="controlled-actions stock-editor-actions"><div class="controlled-inline"><button type="button" class="btn btn-secondary" id="chooseStockItem">Choose Replacement Item</button><button type="button" class="btn btn-ghost" id="cancelStockEdit" hidden>Clear This Item's Selection</button></div><button type="button" class="btn btn-primary" id="addStockToResponse" disabled>Add to Response</button></div>
-  <div class="controlled-actions"><button type="button" class="btn btn-ghost" id="backOriginals">Close Item Details</button><small id="groupSummary" role="status"></small></div>
- </div>{% include 'delivery_requests/_live_response_plan.html' %}</div>
- </section>
- <section id="draftResponse" class="stock-draft-section" hidden><div class="controlled-actions"><h3>Draft Response</h3><small>All saved item and batch selections are retained while you prepare other lines.</small></div><div id="savedGroups"></div></section>
- <section id="reviewStep" hidden><h3>Review &amp; Send</h3>{% include 'delivery_requests/_response_approval.html' %}<div id="reviewTotals" class="stock-review-totals"></div><div id="reviewTable" class="table-wrap"></div><p class="stock-review-note" id="reviewWarnings" hidden></p></section>
- <label class="form-field group-remarks" id="responseRemarks" hidden><span>Warehouse Reply Remarks</span><textarea id="groupWarehouseRemarks" rows="2" maxlength="4000" placeholder="Include any partial-stock shortage details">{{ editor_data.warehouse_reply_remarks }}</textarea></label>
- <footer class="group-sticky-footer"><button type="button" class="btn btn-secondary" data-aw-save-draft>Save Draft</button><button type="button" class="btn btn-ghost" id="backWorkflow">← Back</button><span id="offerSummary" role="status">Prepare every requested item, then review the complete response.</span><div class="controlled-inline"><button type="button" class="btn btn-primary" id="continueGroup">Prepare Selected Stock</button><button type="button" class="btn btn-ghost" id="backToEdit" hidden>Edit Response</button><button type="button" class="btn btn-primary" id="reviewResponse" hidden>Review &amp; Send →</button><button type="button" class="btn btn-secondary" id="downloadDraftSummary" hidden>Download Summary PDF</button><button type="button" class="btn btn-primary" id="submitGroupOffer" hidden>{{ 'Send Revised Reply' if delivery_request.offer else 'Send Reply' }}</button></div></footer>
-</div></div></section>
-<dialog class="group-picker-dialog" id="replacementMethod" aria-labelledby="replacementMethodTitle">
- <div class="controlled-actions"><h3 id="replacementMethodTitle">Choose Replacement Method</h3><button type="button" class="btn btn-ghost btn-small" id="cancelMethod">← Back</button></div>
- <div class="controlled-inline"><button type="button" class="btn btn-secondary" id="itemMethod">Item-by-Item Replacement</button><button type="button" class="btn btn-secondary" id="groupMethod">Group Replacement</button></div>
- <div id="groupSelection" hidden><p>Select original lines for this collective proposal. Quantities come from the requested-item requirement less selected original stock.</p><div id="groupCandidates"></div><div class="modal-error" id="methodError" role="alert" hidden></div><button type="button" class="btn btn-primary" id="confirmGroupMethod">Continue to Replacement Items</button></div>
-</dialog>
-
-<dialog class="group-picker-dialog" id="groupItemPicker" aria-labelledby="groupPickerTitle"><div class="controlled-actions"><h3 id="groupPickerTitle">Choose Replacement Item</h3><button type="button" class="btn btn-ghost" id="closeGroupPicker">← Back</button></div><form id="groupItemSearch" class="controlled-inline"><input type="search" id="groupItemQuery" placeholder="Item code, NUPCO or name" aria-label="Search replacement items"><button type="submit" class="btn btn-primary">Search</button></form><p id="groupPickerStatus" role="status">Enter an item code or name, then Search.</p><div id="groupItemResults"></div><div class="controlled-actions"><button type="button" class="btn btn-ghost" id="groupItemPrev">Previous</button><button type="button" class="btn btn-ghost" id="groupItemNext">Next</button></div></dialog>
-<script type="application/json" id="groupOfferConfig">{{ {'workspace':drq_workspace_key,'workspaceLabel':drq_workspace_label,'replacementAllowed':delivery_request.effective_replacement_allowed,'originalRequester':original_requester,'approvalPreviewUrl':url_for('delivery_requests.preview_approval_policy',request_id=delivery_request.id),'actorId':(current_user.id|string) if current_user is defined else '', 'requestId':delivery_request.id|string, 'editor':editor_data,'originalAvailability':original_availability|default({}),'celiacValidation':celiac_validation|default({}),'validationUrl':url_for('delivery_requests.validate_stock_response_context',request_id=delivery_request.id),'requestMode':delivery_request.request_mode,'requestType':delivery_request.request_type,'itemUrl':url_for('delivery_requests.lookup_offer_items',request_id=delivery_request.id),'stockUrl':url_for('delivery_requests.lookup_offer_stock',request_id=delivery_request.id),'draftPdfUrl':url_for('delivery_requests.warehouse_draft_summary_pdf',request_id=delivery_request.id),'sendUrl':url_for('delivery_requests.send_offer',request_id=delivery_request.id),'detailsUrl':url_for('delivery_requests.request_details',request_id=delivery_request.id,return_to=return_to|default(''))}|tojson }}</script>
-</div>
-
-</div>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}?v=0136">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_warehouse.css') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_response_layout.css') }}?v=0189">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_comparison_0195.css') }}?v=0195">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/warehouse_stock_response_0194.css') }}?v=0195">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_comparison_0196.css') }}?v=0196">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_views_0206.css') }}?v=0206">
 {% endblock %}
-{% block extra_scripts %}<script src="{{ url_for('static',filename='js/warehouse_draft_controls.js') }}?v=0154" defer></script><script src="{{ url_for('static',filename='js/aurora_warehouse.js') }}?v=0189" defer></script><script src="{{ url_for('static',filename='js/delivery_response_approval.js') }}?v=0155" defer></script><script src="{{ url_for('static',filename='js/warehouse_single_page.js') }}?v=0189" defer></script><script src="{{ url_for('static',filename='js/group_offer.js') }}?v=0189" defer></script>{% endblock %}
+{% block content %}{% include 'delivery_requests/_stock_response_workflow.html' %}{% endblock %}
+{% block extra_scripts %}
+<script src="{{ url_for('static',filename='js/delivery_coverage.js') }}?v=0202" defer></script>
+<script src="{{ url_for('static',filename='js/warehouse_draft_controls.js') }}?v=0196" defer></script>
+<script src="{{ url_for('static',filename='js/delivery_response_approval.js') }}?v=0202" defer></script>
+<script src="{{ url_for('static',filename='js/warehouse_stock_quantities.js') }}?v=0195" defer></script>
+<script src="{{ url_for('static',filename='js/warehouse_stock_response.js') }}?v=0206" defer></script>
+{% endblock %}

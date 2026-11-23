@@ -1,0 +1,4 @@
+{% if delivery_actions is defined and delivery_actions %}
+  {% if delivery_actions.can_deliver %}<a class="btn btn-secondary btn-small" href="{{ delivery_actions.deliver_url }}" data-delivery-start>Delivered</a>{% endif %}
+  {% if delivery_actions.can_cancel %}<button type="button" class="btn btn-danger drq-reject-outline btn-small" data-delivery-cancel data-delivery-cancel-url="{{ delivery_actions.cancel_url }}" data-delivery-reference="{{ delivery_request.request_ref if delivery_request is defined else detail.booking_ref }}">Cancelled</button>{% endif %}
+{% endif %}

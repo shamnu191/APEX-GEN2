@@ -34,6 +34,7 @@ def current_status_statement(po_ids=None):
     quantities = select(rows.c.po_id,
         func.sum(case((rows.c.ordered > 0, 1), else_=0)).label("active_lines"),
         func.sum(case(((rows.c.ordered > 0) & rows.c.responded, 1), else_=0)).label("answered_lines"),
+        func.sum(case(((rows.c.ordered > 0) & rows.c.responded & (rows.c.confirmed > 0), 1), else_=0)).label("positive_lines"),
         func.sum(case(((rows.c.ordered > 0) & ~rows.c.responded, 1), else_=0)).label("waiting_lines"),
         func.sum(case(((rows.c.ordered > 0) & rows.c.responded & (rows.c.shortfall > 0), 1), else_=0)).label("shortfall_lines"),
         func.sum(case((rows.c.ordered > 0, rows.c.additional), else_=0)).label("additional_confirmed_qty"))
@@ -70,7 +71,9 @@ def current_status_statement(po_ids=None):
         (review.in_(("NEW", "RECONFIRMATION")), "AWAITING_FACTORY_REVIEW"),
         (fulfillment.is_not(None), fulfillment),
         (func.coalesce(quantities.c.answered_lines, 0) == 0, "WAITING_FACTORY_RESPONSE"),
-        (func.coalesce(quantities.c.waiting_lines, 0) > 0, "SUPPLIER_PARTIALLY_CONFIRMED"),
+        ((func.coalesce(quantities.c.waiting_lines, 0) > 0) & (func.coalesce(quantities.c.positive_lines, 0) > 0), "SUPPLIER_PARTIALLY_CONFIRMED"),
+        (func.coalesce(quantities.c.waiting_lines, 0) > 0, "WAITING_FACTORY_RESPONSE"),
+        (func.coalesce(quantities.c.positive_lines, 0) == 0, "SUPPLIER_NOT_CONFIRMED"),
         else_="SUPPLIER_CONFIRMED")
     international = case(
         (PurchaseOrder.status == 'CANCELLED', 'CANCELLED'),
@@ -79,7 +82,10 @@ def current_status_statement(po_ids=None):
         (fulfillment.is_not(None), fulfillment),
         (PurchaseOrder.status.in_(('DRAFT', 'EMAIL_FAILED')) & (PurchaseOrder.issued_version == 0), PurchaseOrder.status),
         (func.coalesce(quantities.c.answered_lines, 0) == 0, 'WAITING_SUPPLIER_REVIEW'),
-        (func.coalesce(quantities.c.waiting_lines, 0) > 0, 'SUPPLIER_PARTIALLY_CONFIRMED'),
+        ((func.coalesce(quantities.c.waiting_lines, 0) > 0) & (func.coalesce(quantities.c.positive_lines, 0) > 0), 'SUPPLIER_PARTIALLY_CONFIRMED'),
+        (func.coalesce(quantities.c.waiting_lines, 0) > 0, 'WAITING_SUPPLIER_REVIEW'),
+        (func.coalesce(quantities.c.positive_lines, 0) == 0, 'SUPPLIER_NOT_CONFIRMED'),
+        (func.coalesce(quantities.c.shortfall_lines, 0) > 0, 'SUPPLIER_SHORTFALL'),
         else_='SUPPLIER_CONFIRMED')
     code = case((sierra_supplier_condition(Supplier.name), local), else_=international)
     label = case(CURRENT_STATUS_LABELS, value=code, else_=func.initcap(func.replace(code, "_", " ")))

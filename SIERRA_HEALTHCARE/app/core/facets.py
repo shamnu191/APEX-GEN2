@@ -201,13 +201,18 @@ def procurement_facets(user, *, mode='all'):
     from SIERRA_HEALTHCARE.app.modules.procurement.models import PurchaseOrder
     from SIERRA_HEALTHCARE.app.modules.factory.current_status import current_status_statement
     def builder(a):
-        if mode == 'open': return open_purchase_orders_statement(a.get('q',''))
-        if mode == 'pending': return pending_purchase_orders_statement(a.get('q',''))
+        if mode == 'open': return open_purchase_orders_statement(a.get('q',''), status=a.get('status',''), supplier=a.get('supplier',''))
+        if mode == 'pending': return pending_purchase_orders_statement(a.get('q',''), status=a.get('status',''), supplier=a.get('supplier',''))
         return purchase_orders_statement(a.get('q',''), status=a.get('status',''), supplier=a.get('supplier',''))
     # Current lifecycle status is the same canonical predicate as the table.
     from SIERRA_HEALTHCARE.app.modules.procurement.routes import PO_FILTER_STATUSES
     codes = sorted(set(PO_FILTER_STATUSES) - {'','ALL'})
-    defs = {'status': enum(*codes, clear_value='ALL')} if mode == 'all' else {}
+    if mode in {'pending', 'open'}:
+        from SIERRA_HEALTHCARE.app.modules.procurement.confirmation_queries import STAGE_LABELS
+        values = ('WAITING', 'PARTIALLY_CONFIRMED', 'AWAITING_REQUESTER_APPROVAL', 'REVISION_REQUIRED', 'CONFIRMED', 'SHORTFALL', 'UNABLE_TO_SUPPLY')
+        defs = {'status': Facet(values=choices((code, STAGE_LABELS[code]) for code in values), clear_value='')}
+    else:
+        defs = {'status': enum(*codes, clear_value='ALL')} if mode == 'all' else {}
     return render_facets(builder, defs)
 
 
@@ -248,14 +253,17 @@ def delivery_facets(user, *, warehouse=False):
         return (delivery_request_statement if warehouse else operations_delivery_request_statement)(user=user,
             **{key:a.get(key,'') for key in ('q','request_ref','order_ref','requester','salesman','supervisor','status','request_type')},
             requested_date=day,timezone_name=current_app.config['APP_TIMEZONE'])
-    return render_facets(builder, {'status':Facet(D.status, clear_value='ALL'),'request_type':Facet(D.request_type)})
+    from SIERRA_HEALTHCARE.app.modules.delivery_requests.lifecycle import request_status_options
+    return render_facets(builder, {'status':Facet(values=choices(request_status_options(warehouse=warehouse).items()), clear_value='ALL'),'request_type':Facet(D.request_type)})
 
 
 def booking_facets(user):
-    from SIERRA_HEALTHCARE.app.modules.operations.booking_queries import booking_list_statement
-    return render_facets(lambda a: booking_list_statement(state=a,user=user), {
-        'status': enum('ACTION_REQUIRED','AWAITING_DELIVERY','DELIVERED','PARTIALLY_RETURNED','RETURNED','CANCELLED',aliases=('cf_status',)),
-        'cf_status': enum('AWAITING_DELIVERY','DELIVERED','PARTIALLY_RETURNED','RETURNED','CANCELLED',aliases=('status',)),
+    from SIERRA_HEALTHCARE.app.modules.operations.schedule_queries import delivery_schedule_statement
+    statuses = choices((('AWAITING_DELIVERY','Pending'),('PARTIALLY_DELIVERED','Partially Delivered'),('DELIVERED','Delivered'),
+                        ('PARTIALLY_RETURNED','Partially Returned'),('RETURNED','Returned'),('CANCELLED','Cancelled')))
+    return render_facets(lambda a: delivery_schedule_statement(state=a,user=user), {
+        'status': Facet(values=statuses,aliases=('cf_status',)),
+        'cf_status': Facet(values=statuses,aliases=('status',)),
         'cf_allocation_status':enum('ACTIVE','RELEASED','CONSUMED','NOT_ALLOCATED')})
 
 

@@ -1,0 +1,7 @@
+{% set timing = delivery_timing_payload(delivery_request) if delivery_timing_payload is defined else {} %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/delivery_comparison_0195.css') }}?v=0195">
+<section class="drq-timing-summary-0195" aria-label="Requested and Warehouse delivery timing">
+  <div><span>Requested Delivery Date / Range</span><strong data-requested-delivery-label>{{ timing.requested.label if timing.requested else 'Not recorded on this legacy request' }}</strong></div>
+  <div><span>{{ 'Final Delivery Date / Range' if timing.final else 'Warehouse Confirmed Date / Range' }}</span><strong data-confirmed-delivery-label>{{ timing.final.label if timing.final else timing.proposed.label if timing.proposed else 'Awaiting Warehouse confirmation' }}</strong>{% if timing.proposed and not timing.final %}<small>Proposal only — not a finalized delivery schedule.</small>{% endif %}</div>
+  {% if timing.proposed and timing.reason %}<p class="drq-timing-change"><strong>Reason for date change:</strong> {{ timing.reason }}</p>{% endif %}
+</section>

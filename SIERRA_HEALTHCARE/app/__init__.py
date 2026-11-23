@@ -21,6 +21,8 @@ from SIERRA_HEALTHCARE.app.core.timezone import format_business_date, format_bus
 from SIERRA_HEALTHCARE.app.extensions import csrf, db, login_manager, migrate
 from SIERRA_HEALTHCARE.app.modules.suppliers.models import Supplier  # noqa: F401 - registers metadata
 from SIERRA_HEALTHCARE.app.modules.po_types.models import POType  # noqa: F401
+from SIERRA_HEALTHCARE.app.modules.facility_types.models import FacilityType  # noqa: F401
+from SIERRA_HEALTHCARE.app.modules.operations import fulfillment_models  # noqa: F401
 from SIERRA_HEALTHCARE.app.modules.item_types.models import ItemType  # noqa: F401 - registers metadata
 from SIERRA_HEALTHCARE.app.modules.hospitals.models import Hospital, HospitalItemCode  # noqa: F401 - registers metadata
 from SIERRA_HEALTHCARE.app.modules.minimum_stock import models as minimum_stock_models
@@ -78,6 +80,8 @@ from SIERRA_HEALTHCARE.app.modules.delivery_requests import revision_models  # n
 from SIERRA_HEALTHCARE.app.modules.delivery_requests import approval_models as delivery_approval_models  # noqa: F401
 from SIERRA_HEALTHCARE.app.modules.operations import approval_models  # noqa: F401
 from SIERRA_HEALTHCARE.app.modules.home.models import UserDashboardLayout, UserDashboardWidget  # noqa: F401 - registers metadata
+from SIERRA_HEALTHCARE.app.modules.inventory_reset import models as inventory_reset_models  # noqa: F401 - permanent Healthcare maintenance evidence
+from SIERRA_HEALTHCARE.app.modules.admin_inventory_removal import models as admin_inventory_removal_models  # noqa: F401 - item removal audit/idempotency
 
 
 def create_app(config_class=Config):
@@ -122,10 +126,14 @@ def create_app(config_class=Config):
     from SIERRA_HEALTHCARE.app.modules.email_connections.routes import bp as email_connections_bp
     from SIERRA_HEALTHCARE.app.modules.admin.routes import bp as admin_bp
     from SIERRA_HEALTHCARE.app.modules.admin_reversals.routes import bp as admin_reversals_bp
+    from SIERRA_HEALTHCARE.app.modules.inventory_reset.routes import bp as inventory_reset_bp
+    from SIERRA_HEALTHCARE.app.modules.admin_inventory_removal.routes import bp as admin_inventory_removal_bp
     from SIERRA_HEALTHCARE.app.modules.items.routes import bp as items_bp
     from SIERRA_HEALTHCARE.app.modules.suppliers.routes import bp as suppliers_bp
     from SIERRA_HEALTHCARE.app.modules.hospitals.routes import hospital_list_bp, hospital_codes_bp
     from SIERRA_HEALTHCARE.app.modules.po_types.routes import bp as po_types_bp
+    from SIERRA_HEALTHCARE.app.modules.facility_types.routes import bp as facility_types_bp
+    from SIERRA_HEALTHCARE.app.modules.operations.fulfillment_routes import bp as sales_fulfillment_bp
     from SIERRA_HEALTHCARE.app.modules.po_types.presentation import row_style
     app.jinja_env.globals["po_type_style"] = row_style
     from SIERRA_HEALTHCARE.app.modules.item_types.routes import bp as item_types_bp
@@ -152,10 +160,16 @@ def create_app(config_class=Config):
     app.register_blueprint(email_connections_bp)
     app.register_blueprint(admin_bp)
     app.register_blueprint(admin_reversals_bp)
+    app.register_blueprint(inventory_reset_bp)
+    app.register_blueprint(admin_inventory_removal_bp)
+    from SIERRA_HEALTHCARE.app.modules.inventory_reset.runtime_guard import register_runtime_guards
+    register_runtime_guards()
     app.register_blueprint(items_bp)
     app.register_blueprint(suppliers_bp)
     app.register_blueprint(item_types_bp)
     app.register_blueprint(po_types_bp)
+    app.register_blueprint(facility_types_bp)
+    app.register_blueprint(sales_fulfillment_bp)
     app.register_blueprint(hospital_list_bp)
     app.register_blueprint(hospital_codes_bp)
     app.register_blueprint(warehouses_bp)
@@ -328,10 +342,16 @@ def create_app(config_class=Config):
                     with flask_app.app_context():
                         from SIERRA_HEALTHCARE.app.modules.notifications.email_service import dispatch_delivery_ids
                         dispatch_delivery_ids(delivery_ids)
-                except Exception:
+                except Exception as exc:
                     # The PostgreSQL outbox remains authoritative; Admin/CLI retry
                     # can process the same rows later without affecting business success.
-                    pass
+                    # Keep notification failures observable without leaking transport
+                    # credentials, recipient details or message bodies into the log.
+                    flask_app.logger.error(
+                        "Background notification dispatch failed; review the durable email delivery records. "
+                        "delivery_ids=%s exception_type=%s",
+                        delivery_ids, type(exc).__name__,
+                    )
             response.call_on_close(_deliver_after_response)
         return response
 
@@ -357,18 +377,8 @@ def create_app(config_class=Config):
 
     @app.template_filter("delivery_status_class")
     def delivery_status_class_filter(value):
-        code = str(value or "").strip().upper()
-        if code in {"ACCEPTED", "AUTO_APPROVED", "CONVERTED_TO_BOOKING"}:
-            return "status-tone-success"
-        if code in {"PENDING", "PENDING_WAREHOUSE_REVIEW", "AWAITING_REQUESTER_RESPONSE", "AWAITING_RESPONSE", "PENDING_WAREHOUSE", "PENDING_RESPONSE"}:
-            return "status-tone-warning"
-        if code in {"REJECTED", "REJECTED_BY_WAREHOUSE"}:
-            return "status-tone-danger"
-        if code in {"UNABLE_TO_SUPPLY"}:
-            return "status-tone-unable"
-        if code in {"CANCELLED", "EXPIRED", "CLOSED", "RELEASED"}:
-            return "status-tone-neutral"
-        return "status-tone-info"
+        from SIERRA_HEALTHCARE.app.modules.delivery_requests.lifecycle import delivery_status_presentation
+        return delivery_status_presentation(value)["css_class"]
 
     @app.context_processor
     def inject_app_context():
@@ -382,7 +392,7 @@ def create_app(config_class=Config):
             perms = {
                 key: module_permissions(current_user, key)
                 for key in (
-                    "admin_audit", "admin_stock_activity", "items", "suppliers", "item_types", "po_types", "hospital_list", "hospital_codes", "hospital_codes_import", "hospital_codes_export", "warehouses", "locations", "inventory",
+                    "admin_audit", "admin_stock_activity", "items", "suppliers", "item_types", "po_types", "facility_types", "hospital_list", "hospital_codes", "hospital_codes_import", "hospital_codes_export", "warehouses", "locations", "inventory",
                     "direct_stock_entry", "pending_allocation", "warehouse_receipt", "warehouse_delivery_requests", "damage_reports",
                     "shortage_reports", "transfer_out", "transfer_return", "warehouse_3d",
                     "procurement_my_orders", "procurement_create_po", "procurement_pending_orders",
@@ -392,7 +402,7 @@ def create_app(config_class=Config):
             }
         else:
             perms = {key: ModulePermissions() for key in (
-                "admin_audit", "admin_stock_activity", "items", "suppliers", "item_types", "po_types", "hospital_list", "hospital_codes", "hospital_codes_import", "hospital_codes_export", "warehouses", "locations", "inventory",
+                "admin_audit", "admin_stock_activity", "items", "suppliers", "item_types", "po_types", "facility_types", "hospital_list", "hospital_codes", "hospital_codes_import", "hospital_codes_export", "warehouses", "locations", "inventory",
                 "direct_stock_entry", "pending_allocation", "warehouse_receipt", "warehouse_delivery_requests", "damage_reports",
                 "shortage_reports", "transfer_out", "transfer_return", "warehouse_3d",
                 "procurement_my_orders", "procurement_create_po", "procurement_pending_orders",
@@ -409,6 +419,8 @@ def create_app(config_class=Config):
             master_start_endpoint = "suppliers.list_suppliers"
         elif perms["po_types"].view:
             master_start_endpoint = "po_types.list_types"
+        elif perms["facility_types"].view:
+            master_start_endpoint = "facility_types.list_types"
         elif perms["hospital_list"].view:
             master_start_endpoint = "hospitals.list_hospitals"
         elif perms["hospital_codes"].view:
@@ -492,7 +504,7 @@ def create_app(config_class=Config):
             "operations_booked_qty_nav_permissions": perms["operations_booked_qty"],
             "operations_delivery_request_nav_permissions": perms["operations_delivery_request"],
             "tasks_team_nav_permissions": perms["tasks_team"],
-            "master_nav_visible": bool(perms["items"].view or perms["suppliers"].view or perms["item_types"].view or perms["po_types"].view or perms["warehouses"].view or perms["locations"].view),
+            "master_nav_visible": bool(perms["items"].view or perms["suppliers"].view or perms["item_types"].view or perms["po_types"].view or perms["facility_types"].view or perms["warehouses"].view or perms["locations"].view),
             "master_start_endpoint": master_start_endpoint,
         }
 

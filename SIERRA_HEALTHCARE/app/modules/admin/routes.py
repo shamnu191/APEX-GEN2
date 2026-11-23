@@ -720,14 +720,15 @@ def _stock_activity_statement(args=None):
     activity_filter = args.get("activity", "all").strip().lower()
     stmt = (
         select(StockActivity)
-        .join(InventoryReceipt, InventoryReceipt.id == StockActivity.inventory_receipt_id)
-        .join(Item, Item.id == InventoryReceipt.item_id)
+        .outerjoin(InventoryReceipt, InventoryReceipt.id == StockActivity.inventory_receipt_id)
+        .join(Item, Item.id == StockActivity.item_id)
         .outerjoin(User, User.id == StockActivity.performed_by)
         .outerjoin(PurchaseOrder, PurchaseOrder.id == StockActivity.purchase_order_id)
         .outerjoin(Shipment, Shipment.id == StockActivity.shipment_id)
         .outerjoin(PurchaseOrderDispatch, PurchaseOrderDispatch.id == StockActivity.dispatch_id)
         .outerjoin(WarehouseReceipt, WarehouseReceipt.id == StockActivity.warehouse_receipt_id)
         .options(
+            joinedload(StockActivity.item),
             joinedload(StockActivity.receipt).joinedload(InventoryReceipt.item),
             joinedload(StockActivity.actor),
             joinedload(StockActivity.purchase_order),
@@ -754,6 +755,8 @@ def _stock_activity_statement(args=None):
             StockActivity.activity_metadata["batch"].astext.ilike(pattern),
             StockActivity.activity_metadata["transfer_ref"].astext.ilike(pattern),
             StockActivity.activity_metadata["destination_name"].astext.ilike(pattern),
+            StockActivity.activity_metadata["inbound_receipt_ref"].astext.ilike(pattern),
+            StockActivity.activity_metadata["reset_reference"].astext.ilike(pattern),
             PurchaseOrder.po_ref.ilike(pattern),
             Shipment.shipment_ref.ilike(pattern),
             PurchaseOrderDispatch.dispatch_ref.ilike(pattern),
@@ -793,6 +796,8 @@ def _activity_change_summary(activity: StockActivity) -> str:
     if activity.activity_type == "REMOVED" and not parts:
         qty = activity.old_quantity or (activity.activity_metadata or {}).get("quantity_removed")
         parts.append(f"Removed Quantity: {qty or 0}")
+    if activity.activity_type == "ADMIN_INVENTORY_RESET" and not parts:
+        parts.append(f"{metadata.get('reset_reference') or activity.source_reference}: current stock {activity.old_quantity or 0} → 0; historical receiving preserved")
     if activity.activity_type == "TRANSFER_OUT" and not parts:
         qty = metadata.get("quantity") or 0
         destination = metadata.get("destination_name") or "destination"
@@ -824,17 +829,17 @@ def _stock_activity_payload(activity: StockActivity) -> dict:
         "activity_type": activity.activity_type,
         "activity_label": {"REMOVED": "Stock Removed", "RECEIVED": "Stock Received", "UPDATED": "Inventory Updated", "SFDA_STOCK_CLEARED": "SFDA STOCK CLEARED", "STOCK_ISSUE_FLAGGED": "STOCK ISSUE FLAGGED", "STOCK_ISSUE_RESOLVED": "STOCK ISSUE RESOLVED"}.get(activity.activity_type, activity.activity_type.replace("_", " ").title()),
         "created_at": format_business_datetime(activity.created_at),
-        "inventory_ref": receipt.inventory_ref,
-        "inventory_id": receipt.id,
+        "inventory_ref": receipt.inventory_ref if receipt is not None else (metadata.get("inbound_receipt_ref") or "Pending Allocation"),
+        "inventory_id": receipt.id if receipt is not None else None,
         "po_ref": activity.purchase_order.po_ref if activity.purchase_order else None,
         "shipment_ref": activity.shipment.shipment_ref if activity.shipment else None,
         "dispatch_ref": activity.dispatch.dispatch_ref if activity.dispatch else None,
         "warehouse_receipt_ref": activity.warehouse_receipt.receipt_ref if activity.warehouse_receipt else None,
         "damage_report_ref": metadata.get("damage_report_ref"),
         "damage_qty": int(metadata.get("damage_qty") or 0),
-        "item_code": metadata.get("item_code") or receipt.item.item_code,
-        "item_name": metadata.get("item_name") or receipt.item.item_name,
-        "batch": metadata.get("batch") or receipt.batch,
+        "item_code": metadata.get("item_code") or activity.item.item_code,
+        "item_name": metadata.get("item_name") or activity.item.item_name,
+        "batch": metadata.get("batch") or (receipt.batch if receipt is not None else ""),
         "old_quantity": activity.old_quantity,
         "new_quantity": activity.new_quantity,
         "reason": activity.reason,
@@ -847,7 +852,7 @@ def _stock_activity_payload(activity: StockActivity) -> dict:
                 "location": f"{row.location.main_location} — {row.location.rack}",
                 "quantity": int(row.quantity),
             }
-            for row in receipt.allocations
+            for row in (receipt.allocations if receipt is not None else [])
         ],
         "password_verified": bool(metadata.get("password_verified")) if activity.activity_type == "REMOVED" else None,
     }
@@ -878,6 +883,7 @@ def stock_activity_details(activity_id: int):
         select(StockActivity)
         .where(StockActivity.id == activity_id)
         .options(
+            joinedload(StockActivity.item),
             joinedload(StockActivity.receipt).joinedload(InventoryReceipt.item),
             joinedload(StockActivity.actor),
             joinedload(StockActivity.purchase_order),
@@ -906,16 +912,16 @@ def export_stock_activity():
         (
             activity.activity_ref,
             format_business_datetime(activity.created_at),
-            activity.receipt.inventory_ref,
+            activity.receipt.inventory_ref if activity.receipt is not None else ((activity.activity_metadata or {}).get("inbound_receipt_ref") or "Pending Allocation"),
             activity.purchase_order.po_ref if activity.purchase_order else "",
             activity.shipment.shipment_ref if activity.shipment else "",
             activity.dispatch.dispatch_ref if activity.dispatch else "",
             activity.warehouse_receipt.receipt_ref if activity.warehouse_receipt else "",
             (activity.activity_metadata or {}).get("damage_report_ref") or "",
             int((activity.activity_metadata or {}).get("damage_qty") or 0),
-            (activity.activity_metadata or {}).get("item_code") or activity.receipt.item.item_code,
-            (activity.activity_metadata or {}).get("item_name") or activity.receipt.item.item_name,
-            (activity.activity_metadata or {}).get("batch") or activity.receipt.batch,
+            (activity.activity_metadata or {}).get("item_code") or activity.item.item_code,
+            (activity.activity_metadata or {}).get("item_name") or activity.item.item_name,
+            (activity.activity_metadata or {}).get("batch") or (activity.receipt.batch if activity.receipt is not None else ""),
             {"REMOVED": "Stock Removed", "RECEIVED": "Stock Received", "UPDATED": "Updated", "SFDA_STOCK_CLEARED": "SFDA STOCK CLEARED", "STOCK_ISSUE_FLAGGED": "STOCK ISSUE FLAGGED", "STOCK_ISSUE_RESOLVED": "STOCK ISSUE RESOLVED"}.get(activity.activity_type, activity.activity_type.replace("_", " ").title()),
             activity.old_quantity if activity.old_quantity is not None else "",
             activity.new_quantity if activity.new_quantity is not None else "",

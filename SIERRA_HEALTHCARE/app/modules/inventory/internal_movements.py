@@ -25,6 +25,8 @@ def lock_inventory_receipts(receipt_ids):
         .with_for_update(key_share=True, of=InventoryReceipt).execution_options(populate_existing=True)))
     if len(receipts) != len(ids):
         raise ValueError("A canonical Inventory receipt no longer exists.")
+    if any(row.inventory_reset_run_id is not None for row in receipts):
+        raise ValueError("This historical stock source was closed by an administrator reset. Receive new stock through the current receiving workflow.")
     positions = list(db.session.scalars(select(InventoryReceiptLocation)
         .where(InventoryReceiptLocation.receipt_id.in_(ids)).order_by(InventoryReceiptLocation.id)
         .options(joinedload(InventoryReceiptLocation.location).joinedload(Location.warehouse))

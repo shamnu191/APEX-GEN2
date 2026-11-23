@@ -76,7 +76,7 @@ def authoritative_line_values(line_ids=None, po_ids=None):
         PurchaseOrderLine.added_version <= PurchaseOrder.issued_version,
         or_(FactoryOrderRequest.id.is_(None), and_(FactoryOrderRequest.document_version == PurchaseOrder.issued_version,
             FactoryOrderRequest.review_status.in_(('NEW', 'ACCEPTED')))),
-        func.coalesce(summary.c.waiting_lines, 0) == 0, answered > 0,
+        func.coalesce(summary.c.unresolved_lines, 0) == 0, answered > 0,
         ~pending_proposal_exists(PurchaseOrder.id))
     from .ready_receipt_scope import resolved_receipt_scope
     valid = and_(Supplier.is_active.is_(True), Item.is_active.is_(True), resolved_receipt_scope(PurchaseOrder.id),

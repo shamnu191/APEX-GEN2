@@ -30,13 +30,13 @@ def stock_coverage(available, ordered_quantity, *, stock_required=True) -> Stock
     return StockCoverage(available, ordered, key, label, tone)
 
 
-def available_by_item_statement(item_ids=None, *, item_id_query=None):
+def available_by_item_statement(item_ids=None, *, item_id_query=None, exclude_offer_id=None):
     # Exactly the same expiry/SFDA/flag/reservation and source eligibility rules
     # as the canonical Transfer Out / Delivery Request stock picker. Includes
     # usable UNALLOCATED positions, never inbound procurement or pending receipts.
     from SIERRA_HEALTHCARE.app.modules.transfer_out.queries import _active_source_statement
     from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt
-    base = _active_source_statement(today=business_today())
+    base = _active_source_statement(today=business_today(), exclude_offer_id=exclude_offer_id)
     if item_ids is not None:
         item_ids = sorted({int(i) for i in item_ids if i is not None})
         base = base.where(InventoryReceipt.item_id.in_(item_ids))

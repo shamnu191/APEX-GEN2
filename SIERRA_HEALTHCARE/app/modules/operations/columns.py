@@ -17,7 +17,9 @@ def _canonical_qty_parts(line):
     on_hold = _whole_qty(getattr(line, "on_hold", 0))
     booked = _whole_qty(getattr(line, "booked", 0))
     delivered = _whole_qty(getattr(line, "delivered", 0))
-    remaining = quantity - int(getattr(line, "tracking_invoiced_qty", None) or 0) - on_hold - booked
+    remaining = (quantity - int(getattr(line, "tracking_invoiced_qty", None) or 0) - on_hold - booked
+                 - int(getattr(line, "tracking_doe_qty", None) or 0)
+                 - int(getattr(line, "opening_delivered_qty", None) or 0))
     return quantity, on_hold, booked, delivered, remaining
 
 def _timestamp_business_date(value):
@@ -69,12 +71,14 @@ OPERATIONS_COLUMNS: tuple[OperationsColumn, ...] = (
     OperationsColumn("po_number", "PO Number", width_px=130, default_visible=True, searchable=True, filterable=True, filter_control_type="text", details_section="order"),
     OperationsColumn("line_number", "Line Number", width_px=96, default_visible=True, searchable=True, filterable=True, filter_control_type="text", details_section="order"),
     OperationsColumn("po_type", "PO Type", width_px=145, default_visible=True, always_visible=True, searchable=True, filterable=True, filter_control_type="po_type", details_section="order"),
+    OperationsColumn("delivery_mode", "Delivery Mode", width_px=130, importable=False, sortable=False, details_section="order"),
+    OperationsColumn("facility_name", "Facility Name", width_px=195, details_section="order", searchable=True, filterable=True, filter_control_type="text"),
+    OperationsColumn("facility_type", "Facility Type", width_px=150, importable=False, editable=False, sortable=False, details_section="order"),
     OperationsColumn("nupco_code", "NUPCO Code", width_px=125, default_visible=True, searchable=True, filterable=True, filter_control_type="text", editable=False, details_section="product"),
     OperationsColumn("item_code", "Item Code", width_px=125, default_visible=True, searchable=True, filterable=True, filter_control_type="text", details_section="product"),
     OperationsColumn("product_description", "Product Name", long_text=True, width_px=300, default_visible=True, searchable=True, filterable=True, filter_control_type="text", details_section="product"),
     OperationsColumn("item_type", "Item Type", width_px=92, default_visible=True, filterable=True, filter_control_type="select", details_section="product"),
     OperationsColumn("area", "Area", width_px=105, default_visible=True, filterable=True, filter_control_type="select", details_section="order"),
-    OperationsColumn("type", "Legacy Type", width_px=120, importable=False, editable=False, filterable=True, filter_control_type="select", details_section="order"),
     OperationsColumn("hospital", "Delivery Type", width_px=155, default_visible=True, searchable=True, filterable=True, filter_control_type="select", details_section="order"),
     OperationsColumn("delivery_location", "Delivery Location", width_px=200, default_visible=True, searchable=True, filterable=True, filter_control_type="text", details_section="order"),
     OperationsColumn("schedule_date", "Schedule Date", date=True, width_px=176, filterable=True, filter_control_type="date", default_visible=True, details_section="order"),
@@ -83,6 +87,7 @@ OPERATIONS_COLUMNS: tuple[OperationsColumn, ...] = (
     OperationsColumn("price_w_vat", "Price W VAT", importable=False, numeric=True, money=True, width_px=112, alignment="right", filterable=True, filter_control_type="number", editable=False, details_section="pricing"),
     OperationsColumn("quantity", "QUANTITY", numeric=True, quantity=True, width_px=86, alignment="right", default_visible=True, filterable=True, filter_control_type="number", details_section="quantity"),
     OperationsColumn("booked", "BOOKED QUANTITY", numeric=True, quantity=True, width_px=100, alignment="right", default_visible=True, filterable=True, filter_control_type="number", details_section="quantity"),
+    OperationsColumn("doe_qty", "DOE Quantity", numeric=True, quantity=True, width_px=105, alignment="right", importable=False, editable=False, sortable=False, details_section="quantity"),
     OperationsColumn("on_hold", "ON HOLD QUANTITY", numeric=True, quantity=True, width_px=104, alignment="right", default_visible=True, filterable=True, filter_control_type="number", details_section="quantity"),
     OperationsColumn("remaining", "REMAINING QUANTITY", numeric=True, quantity=True, width_px=112, alignment="right", default_visible=True, importable=False, editable=False, filterable=True, filter_control_type="number", details_section="quantity"),
     OperationsColumn("invoiced_qty", "INVOICED QUANTITY", numeric=True, quantity=True, width_px=112, alignment="right", default_visible=True, importable=False, editable=False, filterable=True, filter_control_type="number", details_section="quantity"),
@@ -131,7 +136,7 @@ def line_value(line, key: str, *, quantity_snapshot=None):
         quantity_fields = {
             "quantity": "quantity", "invoiced_qty": "invoiced_qty",
             "booked": "booked_qty", "on_hold": "on_hold_qty",
-            "remaining": "remaining_qty",
+            "remaining": "remaining_qty", "doe_qty": "doe_qty",
         }
         if key in quantity_fields:
             return getattr(quantity_snapshot, quantity_fields[key])
@@ -140,6 +145,10 @@ def line_value(line, key: str, *, quantity_snapshot=None):
         return line_stock_coverage(line,line_value(line, "remaining", quantity_snapshot=quantity_snapshot)).label
     if key == "id":
         return int(line.id)
+    if key == "facility_type":
+        return line.facility_type.name if getattr(line, "facility_type", None) is not None else None
+    if key == "doe_qty":
+        return int(getattr(line, "tracking_doe_qty", None) or 0)
     if key == "po_type":
         return line.po_type.name if getattr(line, "po_type", None) is not None else None
     if key == "po_number":
@@ -175,6 +184,8 @@ def line_value(line, key: str, *, quantity_snapshot=None):
             - int(getattr(line, "tracking_invoiced_qty", None) or 0)
             - int(getattr(line, "tracking_booked_qty", None) or 0)
             - int(getattr(line, "tracking_on_hold_qty", None) or 0)
+            - int(getattr(line, "tracking_doe_qty", None) or 0)
+            - int(getattr(line, "opening_delivered_qty", None) or 0)
         )
     if key == "delivered":
         return _canonical_qty_parts(line)[3]
@@ -214,6 +225,10 @@ def serialize_line(line, *, quantity_snapshot=None) -> dict:
         "operations_ref": line.order.operations_ref,
         "po_type_id": int(line.po_type_id) if getattr(line, "po_type_id", None) is not None else None,
         "po_type_active": bool(line.po_type.is_active) if getattr(line, "po_type", None) else None,
+        "delivery_mode": line.delivery_mode,
+        "facility_type_id": str(line.facility_type_id) if line.facility_type_id is not None else None,
+        "facility_type": line.facility_type.name if line.facility_type else None,
+        "facility_type_active": bool(line.facility_type.is_active) if line.facility_type else None,
         "operations_order_id": int(line.operations_order_id),
         "item_id": int(line.item_id) if line.item_id is not None else None,
         "supervisor_user_id": int(line.supervisor_user_id) if getattr(line, "supervisor_user_id", None) is not None else None,

@@ -510,11 +510,14 @@
     box.innerHTML='';
     const source=lines||[];
     if(openOrdersMode){box.innerHTML=window.ApexOpenOrderView?.items(current?.operational_view)||'';return;}
-    if(current?.internal_factory && current?.supplier_review){
-      window.ApexSupplierConfirmation.breakdown(box,current.supplier_review,source);
+    if((pendingOrdersMode||pageMode==='all'||current?.internal_factory) && current?.supplier_review){
+      window.ApexSupplierConfirmation.lineTable(box,current.supplier_review,source,{onConfirm:(pendingOrdersMode||pageMode==='all')?selectSupplierLine:null});
       for(const line of source){const id=String(line.id_exact??line.id);const tr=[...box.querySelectorAll('[data-confirmation-line]')].find(row=>row.dataset.confirmationLine===id);
         const itemCell=tr?.children[1];if(!itemCell)continue;
-        if(pageMode==='all'){const action=document.createElement('button');action.type='button';action.className='btn btn-ghost btn-small';action.dataset.procLineComment=id;action.textContent='Line Comment';itemCell.append(action);}
+        if(pageMode==='all'){
+          const action=document.createElement('button');action.type='button';action.className='btn btn-ghost btn-small';action.dataset.procLineComment=id;action.textContent='Line Comment';itemCell.append(action);
+          if(current?.can_qty_adjust){const adjust=document.createElement('button');adjust.type='button';adjust.className='btn btn-secondary btn-small apex-po-qty-action-btn';adjust.dataset.apexPoLineQty='';adjust.textContent='Update Quantity';adjust.addEventListener('click',()=>openLineAction(line));tr.lastElementChild.append(adjust);}
+        }
         else if(line.comments_text){const note=document.createElement('details');const label=document.createElement('summary');label.textContent='Product comments';const text=document.createElement('p');text.className='proc-po-comment-text';text.textContent=line.comments_text;note.append(label,text);itemCell.append(note);}
       }return;
     }
@@ -523,7 +526,7 @@
     rows.forEach((line,i)=>{
       const el=document.createElement('div');
       el.className=`po-line-row${openOrdersMode?' is-open-order':''}${pageMode==='all'?' is-purchase-history':''}${pendingHasEffectiveCancellation?' is-pending-cancellation':''}`;
-      const identity=`<span class="po-line-number">${i+1}</span><div><strong>${escapeHtml(line.item_name)}</strong><small>${escapeHtml(line.item_code)}${line.nupco_code?` · NUPCO ${escapeHtml(line.nupco_code)}`:''}</small></div>`;
+      const identity=`<span class="po-line-number">${escapeHtml(line.po_line||i+1)}</span><div><strong class="supplier-item-inline">${escapeHtml(line.item_name)} - ${escapeHtml(line.item_code)}</strong>${line.confirmation_status_label?`<small>${escapeHtml(line.confirmation_status_label)}</small>`:''}</div>`;
       if(pageMode==='all'){
         el.innerHTML=identity+`<div class="po-line-metric"><span>Ordered</span><strong>${money(line.ordered_qty)}</strong></div><div class="po-line-metric"><span>Dispatched</span><strong>${money(line.dispatched_qty)}</strong></div><div class="po-line-metric"><span>Cancelled</span><strong>${money(line.cancelled_qty)}</strong></div><div class="po-line-metric"><span>Remaining</span><strong>${money(line.cancellable_qty)}</strong></div>`;
       }else if(pendingHasEffectiveCancellation){
@@ -662,14 +665,16 @@
       for(const element of [srReference,srEtd,srRemarks]){const field=element?.closest('.form-field');if(field)field.hidden=readOnly;}
       const live=document.getElementById('supplierResponseLive');if(live)live.hidden=readOnly;
       const help=supplierReviewSection.querySelector('.detail-section-heading small');
-      if(help)help.textContent=readOnly?'Factory response is read-only. Quantity differences require the original requester’s decision.':'Enter the supplier response for selected unanswered lines. Blank stays Waiting; zero records Unable to Supply. A lower response creates Shortfall.';
+      if(help)help.textContent=readOnly?'Factory response is read-only. Quantity differences require the original requester’s decision.':'Select the lines answered by the supplier. Other lines remain unchanged. Zero records Unable to Supply; lower quantities use the existing shortfall workflow.';
       if(readOnly){
-        window.ApexSupplierConfirmation.breakdown(srLineBox,review,current?.lines||[]);
+        // The full line table and Factory proposal panel already show these
+        // read-only answers. Do not repeat every Factory line as a manual form.
+        supplierReviewSection.hidden=true;srLineBox.replaceChildren();
         if(srSave)srSave.hidden=true;
       }else{populateSupplierResponseForm(review);}
       return;
     }
-    const lineBox=document.getElementById('poSupplierReviewLines');if(lineBox)window.ApexSupplierConfirmation.breakdown(lineBox,review);
+    const lineBox=document.getElementById('poSupplierReviewLines');if(lineBox){lineBox.hidden=pageMode==='all';if(!lineBox.hidden)window.ApexSupplierConfirmation.breakdown(lineBox,review);}
     setText('poSupplierReviewStatus',review.confirmation_summary?.status_label||review.status_label||'—');
     const responseStatus=document.getElementById('poSupplierReviewStatus')?.closest('.system-detail');if(responseStatus)responseStatus.hidden=Boolean(review.hide_status_badge);
     setText('poSupplierReviewOrdered',money(review.current_qty||0));setText('poSupplierReviewApproved',money(review.approved_qty||0));
@@ -680,14 +685,19 @@
   };
   const srShowError=m=>{if(srError){srError.textContent=m;srError.hidden=false;}};
   const srClear=()=>{if(srError){srError.textContent='';srError.hidden=true;}};
-  const srInputs=()=>srLineBox?[...srLineBox.querySelectorAll('[data-sr-approved]')]:[];
+  const srInputs=()=>srLineBox?window.ApexSupplierConfirmation.selectedInputs(srLineBox):[];
+  function selectSupplierLine(lineId){
+    if(!current?.supplier_review?.can_confirm)return;
+    if(!pendingOrdersMode)srOpen();
+    window.ApexSupplierConfirmation.selectLine(srLineBox,lineId);
+  }
   const srSetEditable=on=>{
     const review=current?.supplier_review||{},allowed=srCorrection?review.can_correct:review.can_confirm;
     srLineBox?.querySelectorAll('[data-sr-approved],[data-sr-eta]').forEach(el=>el.readOnly=!allowed||!on);
     [srReference,srEtd,srRemarks].forEach(el=>{if(el)el.readOnly=!allowed||!on;});
     if(srEnable)srEnable.checked=srCorrection;if(srEditBadge)srEditBadge.hidden=!srCorrection;
     if(srEditReasonSection)srEditReasonSection.hidden=!srCorrection;
-    if(srSave){srSave.hidden=!allowed;srSave.textContent=srCorrection?'Save Corrected Totals':'Save Supplier Responses';}
+    if(srSave){srSave.hidden=!allowed;srSave.textContent=srCorrection?'Save Selected Corrections':'Save Selected Responses';}
   };
   const srRecalc=()=>{
     const box=document.getElementById('supplierResponseLive');if(!box||!srLineBox)return;
@@ -710,23 +720,27 @@
     populateSupplierResponseForm(review);if(srEditMode)srEditMode.hidden=!(review.has_response&&review.can_correct);
     setModal(srModal,true);
   };openSupplierResponse?.addEventListener('click',srOpen);
-  const removePendingPoRow=(poId)=>{const row=document.querySelector(`[data-po-row="${poId}"]`);if(row)row.remove();const summary=document.getElementById('poListPaginationSummary');if(summary){const total=Math.max(0,Number(summary.dataset.total||0)-1),page=Math.max(1,Number(summary.dataset.page||1)),pages=Math.max(1,Math.ceil(total/10));summary.dataset.total=String(total);summary.dataset.pages=String(pages);summary.textContent=`Page ${Math.min(page,pages)} of ${pages} · ${total} PO${total===1?'':'s'}`;}const body=document.querySelector('.po-table tbody');if(body&&!body.querySelector('[data-po-row]'))body.innerHTML='<tr><td colspan="7"><div class="empty-state"><strong>No Pending Orders found</strong><span>Supplier-reviewed orders have moved to their next workflow automatically.</span></div></td></tr>';};
+  const removePendingPoRow=(poId)=>{const row=document.querySelector(`[data-po-row="${poId}"]`);if(row)row.remove();const summary=document.getElementById('poListPaginationSummary');if(summary){const total=Math.max(0,Number(summary.dataset.total||0)-1),page=Math.max(1,Number(summary.dataset.page||1)),pages=Math.max(1,Math.ceil(total/10));summary.dataset.total=String(total);summary.dataset.pages=String(pages);summary.textContent=`Page ${Math.min(page,pages)} of ${pages} · ${total} PO${total===1?'':'s'}`;}const body=document.querySelector('.po-table tbody');if(body&&!body.querySelector('[data-po-row]'))body.innerHTML='<tr><td colspan="7"><div class="empty-state"><strong>No Pending Orders found</strong><span>All applicable line confirmations and required decisions are resolved.</span></div></td></tr>';};
   srSave?.addEventListener('click',async()=>{
     if(srBusy||!current)return;srClear();
     const result=window.ApexSupplierConfirmation.recalc(srLineBox,document.getElementById('supplierResponseLive'),{correction:srCorrection});
-    if(!result.valid){srShowError('Enter at least one valid supplier response. Blank stays unanswered; zero records Unable to Supply.');return;}
+    if(!result.valid){srShowError('Select at least one line and enter its supplier quantity. Unselected lines remain unchanged.');return;}
     srBusy=true;srSave.disabled=true;
     // Keep the same request key and typed values on timeout/failure. Repeating
     // this POST cannot add the increment a second time at the backend.
     try {
       const review=current.supplier_review;
-      const body={supplier_reference:srReference?.value||'',etd:srEtd?.value||'',remarks:srRemarks?.value||''};
-      if(srCorrection){body.approvals=srInputs().map(input=>({purchase_order_line_id:input.dataset.lineId,approved_qty:input.value||'0',...(input.closest('tr').querySelector('[data-sr-eta]')?{eta:input.closest('tr').querySelector('[data-sr-eta]').value}:{})}));body.edit_reason=srReason?.value||'';}
-      else {body.request_key=srToken;body.confirmations=srInputs().map(input=>({purchase_order_line_id:input.dataset.lineId,responded_qty:input.disabled?null:input.value,expected_confirmed_qty:input.dataset.confirmed,expected_ordered_qty:input.dataset.current,expected_response_recorded:input.dataset.responded==='true',...(input.closest('tr').querySelector('[data-sr-eta]')?{eta:input.closest('tr').querySelector('[data-sr-eta]').value}:{})}));}
+      const body={supplier_reference:srReference?.value||'',etd:srEtd?.value||'',remarks:srRemarks?.value||'',context:pageMode,request_key:srToken};
+      if(srCorrection){body.approvals=srInputs().map(input=>({purchase_order_line_id:input.dataset.lineId,approved_qty:input.value,expected_confirmed_qty:input.dataset.confirmed,expected_ordered_qty:input.dataset.current,expected_response_recorded:input.dataset.responded==='true',remarks:input.closest('tr').querySelector('[data-sr-remarks]')?.value||'',...(input.closest('tr').querySelector('[data-sr-eta]')?{eta:input.closest('tr').querySelector('[data-sr-eta]').value}:{})}));body.edit_reason=srReason?.value||'';}
+      else {body.request_key=srToken;body.confirmations=srInputs().map(input=>({purchase_order_line_id:input.dataset.lineId,responded_qty:input.value,remarks:input.closest('tr').querySelector('[data-sr-remarks]')?.value||'',expected_confirmed_qty:input.dataset.confirmed,expected_ordered_qty:input.dataset.current,expected_response_recorded:input.dataset.responded==='true',...(input.closest('tr').querySelector('[data-sr-eta]')?{eta:input.closest('tr').querySelector('[data-sr-eta]').value}:{})}));}
       const data=await fetchJson(srCorrection?review.response_url:review.confirmation_url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      if(!data.po||!data.canonical_state)throw Error('The server did not return a confirmed supplier response. Reload this PO to check its saved state before retrying.');
       srBusy=false;
-      if(pendingOrdersMode&&data.po&&data.canonical_state?.supplier_response_complete&&!data.canonical_state?.pending_eligible){const id=data.po.id_exact||data.po.id;closePo();removePendingPoRow(id);toast(data.message);return;}
-      srClose();if(data.po){fillPo(data.po);updatePoListRow(data.po);}toast([data.message,...(data.warnings||[])].join(' '));
+      const leavePending=pendingOrdersMode&&data.canonical_state?.supplier_response_complete===true&&data.canonical_state?.pending_eligible===false;
+      if(leavePending&&data.po){const id=data.po.id_exact||data.po.id;closePo();removePendingPoRow(id);}
+      else{srClose();if(data.po){const offset=poModal.querySelector('.erp-modal-body')?.scrollTop||0;fillPo(data.po);updatePoListRow(data.po);const scroll=poModal.querySelector('.erp-modal-body');if(scroll)scroll.scrollTop=offset;}}
+      if(data.po)document.dispatchEvent(new CustomEvent('apex:procurement-confirmation-saved',{detail:{po:data.po,canonical_state:data.canonical_state||{},removed:leavePending,page_mode:pageMode}}));
+      toast([data.message,...(data.warnings||[])].join(' '));
     }catch(e){srShowError(e.message);}finally{srBusy=false;srRecalc();}
   });
   const confirmedQuantityText = value => {
@@ -734,17 +748,17 @@
     try { return BigInt(String(value)).toLocaleString(); } catch (_) { return '—'; }
   };
   const updatePoListRow = po => {
-    const row = document.querySelector(`[data-po-row="${po.id}"]`); if (!row) return;
-    if(openOrdersMode&&po.operational_view){for(const key of ['ordered','dispatched','remaining']){const cell=row.querySelector('[data-open-'+key+']');if(cell)cell.textContent=window.ApexOpenOrderView.qty(po.operational_view.totals[key]);}}
+    const row = document.querySelector(`[data-po-row="${CSS.escape(String(po.id_exact??po.id))}"]`); if (!row) return;
+    if(openOrdersMode&&po.operational_view){for(const key of ['confirmed','dispatched','remaining']){const cell=row.querySelector('[data-open-'+key+']');if(cell)cell.textContent=window.ApexOpenOrderView.qty(po.operational_view.totals[key]);}}
     const orderedQuantity = row.querySelector('[data-po-ordered-qty]');
     if (orderedQuantity) orderedQuantity.textContent = money(po.progress?.original_ordered || 0);
     const quantity = row.querySelector('[data-po-confirmed-qty]');
     if (quantity) quantity.textContent = confirmedQuantityText(po.display_confirmed_qty_exact);
     const status = row.querySelector('.po-list-status .status-badge');
     if (status) {
-      status.textContent = openOrdersMode ? (po.open_order_status_label || po.status_label || 'Order Placed') : po.status_label;
-      [...status.classList].filter(c => c.startsWith('status-') || c.startsWith('supplier-confirmation-')).forEach(c => status.classList.remove(c));
-      const code = po.status_code || po.status;
+      status.textContent = openOrdersMode ? (po.open_order_status_label || po.status_label || 'Order Placed') : (po.confirmation_summary?.status_label || po.supplier_review?.confirmation_summary?.status_label || po.status_label);
+      [...status.classList].filter(c => (c.startsWith('status-') && c !== 'status-badge') || c.startsWith('supplier-confirmation-')).forEach(c => status.classList.remove(c));
+      const code = po.confirmation_summary?.status || po.supplier_review?.confirmation_summary?.status || po.status_code || po.status;
       if (code) status.classList.add(`status-${String(code).toLowerCase().replaceAll('_','-')}`);
     }
   };
@@ -799,7 +813,15 @@
   document.getElementById('dispatchStep4Back')?.addEventListener('click',()=>setDispatchStep(3));
   document.querySelectorAll('[data-dispatch-edit-step]').forEach(btn=>btn.addEventListener('click',()=>{const step=Number(btn.dataset.dispatchEditStep);setDispatchStep(step===1&&dispatchEligible().length===1?2:step);}));
   function fillPo(po){
+    if(historyReadOnly){
+      po.can_edit=false;po.can_send=false;po.can_dispatch=false;po.can_cancel=false;
+      // Full PO history preserves its existing read-only operational controls.
+      // Line confirmation remains available only when the server authorizes it.
+      if(po.supplier_review){po.supplier_review.can_record=false;po.supplier_review.can_correct=false;}
+    }
     current=po;
+    const pendingLink=document.getElementById('continueLineConfirmation');
+    if(pendingLink){pendingLink.hidden=!(po.can_view_pending&&po.confirmation_action_url);pendingLink.href=po.confirmation_action_url||'#';}
     window.ApexProcurementComments?.setPO(po);
     if(openOrdersMode){
       const metrics=document.getElementById('openOrderMetrics');if(metrics)metrics.innerHTML=window.ApexOpenOrderView?.metrics(po.operational_view)||'';
@@ -811,6 +833,7 @@
       readyLink.href = po.ready_stage_url || '#';
     }
     const activeLines=po.lines||[];
+    window.ApexSupplierConfirmation.summary(document.getElementById('poConfirmationSummary'),po.supplier_review||{},fetchJson);
     setText('modalPoRef',po.po_ref);setText('modalPoRequester',po.requester);setText('modalPoCreated',po.created_at);setText('modalPoPlannedEtd',po.order_etd_display || po.planned_etd_display || (po.planned_etd ? dateOnly(po.planned_etd) : '—'));document.getElementById('modalPoPlannedEtd')?.setAttribute('title',po.order_etd_source_label||'Order-level Planned ETD');window.ApexOrderEtd?.bind(po,'modalPoPlannedEtd');setText('modalPoManufacturer',po.supplier_name||po.line.manufacturer);setText('modalPoEmailText',po.supplier_email);setText('modalPoProductCount',activeLines.length);setText('modalPoTotalOrdered',money(po.progress.original_ordered));setText('modalPoOperationalTotal',String((po.supplier_review?.confirmation_summary?.waiting_lines||0)));
     renderOrderItems(po.lines||[]);
     if(pendingCancellationQuantityGrid){
@@ -823,7 +846,7 @@
     if(ordered)ordered.value=po.line_count===1?po.line.ordered_qty:po.progress.original_ordered;if(supplier)supplier.value=po.supplier_email;setText('poProgressOriginal',money(po.progress.original_ordered));setText('poProgressCancelled',money(po.progress.cancelled));setText('poProgressEffective',money(po.progress.effective));setText('poProgressDispatched',money(po.progress.dispatched));setText('poProgressRemaining',money(po.progress.remaining_dispatch));setText('poProgressStatus',openOrdersMode?(po.open_order_status_label||'Order Placed'):po.status_label);setText('poEmailStatus',po.email_status_label);if(poProgressGrid)poProgressGrid.hidden=!po.show_downstream;setPoEdit(false);document.getElementById('modalPoEditReason')&&(document.getElementById('modalPoEditReason').value='');if(sendSection)sendSection.hidden=false;if(sendBtn)sendBtn.hidden=!po.can_prepare_email;const placeButton=document.getElementById('placePoButton');if(placeButton){placeButton.hidden=!(po.can_place&&po.is_sierra_local);placeButton.dataset.url=po.place_url||'';placeButton.dataset.token=po.place_token||'';placeButton.dataset.reference=po.po_ref||'';}const amendButton=document.getElementById('amendPoButton');if(amendButton){amendButton.hidden=!po.can_amend;amendButton.href=po.amend_url||'#';}if(downloadPdfBtn){downloadPdfBtn.href=po.pdf_url||'#';downloadPdfBtn.hidden=!po.pdf_url;}for(const id of ['modalPoEmailText','poEmailStatus']){const emailDetail=document.getElementById(id)?.closest('.system-detail');if(emailDetail)emailDetail.hidden=!!po.internal_factory;}window.apexFactoryPoDocuments?.render(po);window.apexLocalFactoryStatus?.render(po,document.getElementById('poLocalFactoryStatus'),{showReview:false});renderSupplierReview(po.supplier_review);renderCancellations(po.cancellation_conversations||[],po.pending_cancellation,po.cancellation_summary);
     if(!pendingOrdersMode){if(dispatchSection)dispatchSection.hidden=!po.show_downstream;toggleDispatch&&(toggleDispatch.hidden=!po.can_dispatch);dispatchBox&&(dispatchBox.hidden=true);dispatchSelected=new Map();dispatchMessage();renderDispatches(po.dispatches||[]);directSection&&(directSection.hidden=!po.can_cancel);if(directSection&&!directSection.hidden){if(openOrdersMode&&directPageLink){directPageLink.href=po.direct_cancel_page_url||'#';}else{populateLineSelect(directLine,(po.lines||[]).filter(row=>Number(row.cancellable_qty)>0),'cancellable_qty');if(directType)directType.value='FULL';if(directQtyWrap)directQtyWrap.hidden=true;const directQty=document.getElementById('directCancelQty'),directRemarks=document.getElementById('directCancelRemarks');if(directQty)directQty.value='';if(directRemarks)directRemarks.value='';syncDirectLine();}}}
   }
-  async function loadPo(url,{open=true}={}){const readyLink=document.getElementById('readyStageFromView');if(readyLink){readyLink.hidden=true;readyLink.href='#';}if(open)setModal(poModal,true);loading.hidden=false;content.hidden=true;clearError();try{const data=await fetchJson(url,{cache:'no-store'});if(historyReadOnly&&data.po){data.po.can_edit=false;data.po.can_send=false;data.po.can_dispatch=false;data.po.can_cancel=false;if(data.po.supplier_review){data.po.supplier_review.can_record=false;data.po.supplier_review.can_confirm=false;data.po.supplier_review.can_correct=false;}}fillPo(data.po);updatePoListRow(data.po);const editControls=document.getElementById('poEditControls');if(editControls)editControls.hidden=true; /* All quantity revisions use the per-line Purchase Orders action. */content.hidden=false;currentDetailsUrl=url;}catch(e){showError(e.message);}finally{loading.hidden=true;}}
+  async function loadPo(url,{open=true}={}){const readyLink=document.getElementById('readyStageFromView');if(readyLink){readyLink.hidden=true;readyLink.href='#';}if(open)setModal(poModal,true);loading.hidden=false;content.hidden=true;clearError();try{const data=await fetchJson(url,{cache:'no-store'});if(historyReadOnly&&data.po){data.po.can_edit=false;data.po.can_send=false;data.po.can_dispatch=false;data.po.can_cancel=false;if(data.po.supplier_review){data.po.supplier_review.can_record=false;data.po.supplier_review.can_correct=false;}}fillPo(data.po);updatePoListRow(data.po);const editControls=document.getElementById('poEditControls');if(editControls)editControls.hidden=true; /* All quantity revisions use the per-line Purchase Orders action. */content.hidden=false;currentDetailsUrl=url;}catch(e){showError(e.message);}finally{loading.hidden=true;}}
   document.addEventListener('click',event=>{const b=event.target.closest('.po-details-trigger');if(!b)return;event.preventDefault();historyReadOnly=b.dataset.historyReadOnly==='1';currentUpdateUrl=b.dataset.updateUrl;currentDispatchUrl=b.dataset.dispatchUrl;loadPo(b.dataset.detailsUrl);});const autoOpenPoId=new URLSearchParams(window.location.search).get('open');if(autoOpenPoId){const row=document.querySelector(`[data-po-row="${CSS.escape(autoOpenPoId)}"] .po-details-trigger`);if(row)setTimeout(()=>row.click(),80);}
   sendBtn?.addEventListener('click',()=>{clearError();if(!current?.email_url){showError('PO Email page is unavailable.');return;}if(window.ApexPoEmailDialog){window.ApexPoEmailDialog.open(current.email_url);}else{window.location.href=current.email_url;}});
   savePo?.addEventListener('click',async()=>{clearError();try{const data=await fetchJson(currentUpdateUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ordered_qty:current.line_count===1?ordered.value:current.progress.original_ordered,supplier_email:supplier.value,edit_reason:document.getElementById('modalPoEditReason').value})});closePo();successReload(data.message);}catch(e){showError(e.message);}});

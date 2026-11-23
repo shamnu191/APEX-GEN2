@@ -990,7 +990,7 @@ def purchase_physical_placement_totals(inventory_receipt_ids: Iterable[int]) -> 
 
 
 def _refresh_inbound_allocation_status(inbound: InboundReceipt) -> str:
-    good_lines=[line for line in (inbound.lines or []) if int(line.good_qty or 0)>0]
+    good_lines=[line for line in (inbound.lines or []) if int(line.good_qty or 0)>0 and line.inventory_reset_run_id is None and line.admin_removal_run_id is None]
     if not good_lines:
         inbound.status=INBOUND_ALLOCATED; inbound.updated_at=utcnow(); return inbound.status
     if inbound.source_type == INBOUND_SOURCE_PURCHASE:
@@ -1248,6 +1248,8 @@ def allocate_direct_batch(*, batch_id: int, actor_id: int | None, allocations: I
         batch = db.session.execute(select(InboundReceiptBatch).where(InboundReceiptBatch.id == int(batch_id)).with_for_update()).scalar_one_or_none()
         if batch is None:
             raise InventoryValidationError("Direct receipt Batch was not found.")
+        if batch.line.inventory_reset_run_id is not None or batch.line.admin_removal_run_id is not None:
+            raise InventoryValidationError("This historical receipt was closed by an administrator Inventory Reset and cannot be allocated again.")
         inbound = batch.line.receipt
         if inbound.source_type != INBOUND_SOURCE_DIRECT:
             raise InventoryValidationError("Selected Batch is not a Direct Stock receipt.")
@@ -1472,6 +1474,8 @@ def allocate_inbound_line(
         ).scalar_one_or_none()
         if line is None:
             raise InventoryValidationError("Pending Allocation line was not found.")
+        if line.inventory_reset_run_id is not None or line.admin_removal_run_id is not None:
+            raise InventoryValidationError("This historical receipt was closed by an administrator Inventory Reset and cannot be allocated again.")
         if int(line.good_qty or 0) <= 0:
             raise InventoryValidationError("This receipt line has no Good Quantity requiring allocation.")
         inbound = db.session.execute(
@@ -2241,6 +2245,8 @@ def update_receipt(
     never need to be rewritten when Batch/MFG/EXP metadata is corrected. Quantity,
     Item and storage allocation changes are explicitly blocked at this boundary.
     """
+    if receipt.inventory_reset_run_id is not None:
+        raise InventoryValidationError("This historical receipt was closed by an administrator Inventory Reset and cannot be edited or reposted.")
     if receipt.stock_removal is not None:
         raise InventoryValidationError("Stock-removed Inventory receipts cannot be edited.")
 
@@ -2362,8 +2368,12 @@ def update_receipt(
         raise
 
 
-def remove_stock(*, receipt_id: int, actor_id: int | None, removal_reason) -> InventoryStockRemoval:
-    """Remove all CURRENT remaining stock without deleting inbound/TRO history."""
+def remove_stock(*, receipt_id: int, actor_id: int | None, removal_reason, commit: bool = True, admin_removal_run_id: int | None = None) -> InventoryStockRemoval:
+    """Remove current receipt stock; optionally join an item-removal transaction.
+
+    ``commit=False`` leaves all commit/rollback ownership with the composing
+    maintenance service. Normal receipt removal retains its existing contract.
+    """
     try:
         try:
             reason = normalize_reason(removal_reason, label="Reason for Removal")
@@ -2440,6 +2450,7 @@ def remove_stock(*, receipt_id: int, actor_id: int | None, removal_reason) -> In
         db.session.flush()
         allocation_snapshot = [
             {
+                "inventory_allocation_id": row.id,
                 "location_id": row.location_id,
                 "location": location_display_name(row.location),
                 "quantity": remaining_by_source[row.id],
@@ -2450,25 +2461,40 @@ def remove_stock(*, receipt_id: int, actor_id: int | None, removal_reason) -> In
             for row in allocations
             if remaining_by_source[row.id] > 0
         ]
-        _stock_activity(
-            receipt=receipt,
-            activity_type="REMOVED",
-            reason=reason,
-            actor_id=actor_id,
-            old_quantity=quantity_removed,
-            new_quantity=0,
-            metadata={
-                "inventory_ref": receipt.inventory_ref,
-                "item_id": receipt.item_id,
-                "item_code": receipt.item.item_code if receipt.item else None,
-                "item_name": receipt.item.item_name if receipt.item else None,
-                "batch": receipt.batch,
-                "removal_ref": removal.removal_ref,
-                "quantity_removed": quantity_removed,
-                "allocations": allocation_snapshot,
-                "password_verified": True,
-            },
-        )
+        if admin_removal_run_id is not None:
+            for position in allocation_snapshot:
+                activity = _stock_activity(
+                    receipt=receipt, activity_type="ADMIN_ITEM_REMOVAL", reason=reason,
+                    actor_id=actor_id, old_quantity=position["quantity"], new_quantity=0,
+                    quantity_out=position["quantity"], from_location_id=position["location_id"],
+                    metadata={"removal_ref": removal.removal_ref, "inventory_ref": receipt.inventory_ref,
+                        "item_id": receipt.item_id, "item_code": receipt.item.item_code,
+                        "item_name": receipt.item.item_name, "batch": receipt.batch,
+                        "mfg": receipt.mfg_date, "exp": receipt.exp_date,
+                        "admin_removal_run_id": admin_removal_run_id, **position},
+                )
+                activity.admin_removal_run_id = admin_removal_run_id
+                activity.removed_inventory_allocation_id = position["inventory_allocation_id"]
+        else:
+            _stock_activity(
+                receipt=receipt,
+                activity_type="REMOVED",
+                reason=reason,
+                actor_id=actor_id,
+                old_quantity=quantity_removed,
+                new_quantity=0,
+                metadata={
+                    "inventory_ref": receipt.inventory_ref,
+                    "item_id": receipt.item_id,
+                    "item_code": receipt.item.item_code if receipt.item else None,
+                    "item_name": receipt.item.item_name if receipt.item else None,
+                    "batch": receipt.batch,
+                    "removal_ref": removal.removal_ref,
+                    "quantity_removed": quantity_removed,
+                    "allocations": allocation_snapshot,
+                    "password_verified": True,
+                },
+            )
         add_audit_event(
             module="inventory",
             action="inventory_stock_removed",
@@ -2484,13 +2510,18 @@ def remove_stock(*, receipt_id: int, actor_id: int | None, removal_reason) -> In
             },
             actor_id=actor_id,
         )
-        db.session.commit()
+        db.session.flush()
+        if commit:
+            db.session.commit()
         return removal
     except IntegrityError:
+        if not commit:
+            raise
         db.session.rollback()
         raise InventoryValidationError("Stock has already been removed for this Inventory receipt.") from None
     except Exception:
-        db.session.rollback()
+        if commit:
+            db.session.rollback()
         raise
 
 

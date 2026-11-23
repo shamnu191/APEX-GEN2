@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from collections import defaultdict
 from .validation_errors import line_validation_error, source_request_lines
-from decimal import Decimal, ROUND_HALF_UP
 
 from flask import g, has_request_context
 from sqlalchemy import select
@@ -148,8 +147,11 @@ def requester_review_summary(comparison_groups, *, has_response=False):
             replacement = max(0, int(original.get('substitution_proposed') or 0))
             unable = (group.get('status') == 'Unable to Supply'
                       or getattr(line, 'status', '') == 'UNABLE_TO_SUPPLY')
-            percentage = ((Decimal(covered) * 100 / Decimal(requested)).quantize(
-                Decimal('0.1'), rounding=ROUND_HALF_UP) if requested else Decimal(0))
+            from .coverage import coverage_line
+            coverage = coverage_line({'id': line.id, 'item_id': line.item_id,
+                'requested': requested, 'covered': covered if has_response else None,
+                'comparable': not group.get('partial_scope') and not (group.get('collective') and replacement > 0)})
+            percentage = coverage['percent']
             product = getattr(line, 'item', None)
             lines.append({'request_line_id': str(line.id),
                 'item_name': str(getattr(product, 'item_name', '') or ''),
@@ -159,7 +161,8 @@ def requester_review_summary(comparison_groups, *, has_response=False):
                 'original_qty': str(exact), 'replacement_qty': str(replacement),
                 'proposed_qty': str(covered), 'coverage_qty': str(covered),
                 'unable_qty': str(requested if unable else 0),
-                'coverage_percent': format(percentage.normalize(), 'f'),
+                'coverage_percent': format(percentage, 'g') if percentage is not None else None,
+                'coverage_state': coverage['state'],
                 'has_response': bool(has_response), 'status': group.get('status') or 'Awaiting Warehouse',
                 'quantities_comparable': False, 'shared_group': shared,
                 'replacement_items': list(replacements)})
@@ -175,6 +178,10 @@ def preview_response_policy(request_row, payload, actor):
     from .offer_services import _normalize_offer_payload
     from .groups import expand_group_payload
     from .stock_response_rules import clear_unable_draft_selections, normalize_suggestions
+    from .stock_response_contract import validate_editor_input, validate_source_identity_hints, response_version, review_summary
+    from SIERRA_HEALTHCARE.app.independent.database import target
+    if target() != 'healthcare':
+        raise ValueError('Warehouse stock response review belongs to Sierra Healthcare.')
     from SIERRA_HEALTHCARE.app.core.delivery_cost_access import item_cost_visibility_predicate
     from SIERRA_HEALTHCARE.app.core.timezone import business_today
     from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceiptLocation, InventoryReceipt, STOCK_ISSUE_ACTIVE
@@ -188,13 +195,17 @@ def preview_response_policy(request_row, payload, actor):
         raise ValueError('This Delivery Request is outside your active Warehouse scope.')
     assert_warehouse_approved(request_row)
     validate_response_approval_selection(payload, request_row)
-    if int(payload.get('version') or 0) != int(request_row.offer.version if request_row.offer else 0):
+    if response_version(payload) != int(request_row.offer.version if request_row.offer else 0):
         raise ValueError('The Warehouse response changed; refresh before reviewing its approval.')
+    from .delivery_timing import validate_delivery_confirmation, serialize_window
+    confirmed_timing = validate_delivery_confirmation(request_row, payload)
     if request_row.is_celiac:
         from .celiac import validate_celiac_response_lineage
         validate_celiac_response_lineage(request_row)
     request_lines = list(request_row.lines)
     payload, _cleanup = clear_unable_draft_selections(payload, request_lines)
+    validate_editor_input(payload, request_row)
+    raw_payload = payload
     payload, plans = expand_group_payload(payload, request_lines)
     owners = {rid: plan['owner_request_line_id'] for plan in plans
               if plan.get('mapping_mode') == 'COLLECTIVE' for rid in plan['originals']}
@@ -216,24 +227,30 @@ def preview_response_policy(request_row, payload, actor):
                 raise ValueError('Supply the original item through its own stock selector.')
             original_only_alternatives.update(int(rid) for rid in plan['originals'])
     by_id = {int(line.id): line for line in request_lines}
+    if not request_row.is_private:
+        from SIERRA_HEALTHCARE.app.modules.operations.closure import require_open_lines
+        try:
+            require_open_lines([line.operations_entry for line in request_lines if line.operations_entry is not None])
+        except ValueError as exc:
+            raise line_validation_error(str(exc), by_id, kind="purchase_order") from exc
     entry_ids = {int(line.operations_entry_id) for line in request_lines if line.operations_entry_id is not None}
     tracking = tracking_quantity_snapshots_by_line_ids(entry_ids) if entry_ids else {}
     physical = []
     for row in normalized:
         original = by_id[int(row['request_line_id'])]
         if int(row['original_qty_consumed']) > int(original.requested_qty):
-            raise ValueError('Proposed coverage exceeds the original requested quantity.')
+            raise line_validation_error('Proposed coverage exceeds the original requested quantity.', [original.id], kind='quantity')
         if row['disposition'] == 'STOCK_PROPOSED':
             if not request_row.is_private:
                 if request_row.request_mode not in {REQUEST_MODE_ORIGINAL_ONLY, REQUEST_MODE_REPLACEMENT_ALLOWED}:
                     raise ValueError('The Delivery Request mode is invalid.')
                 entry = original.operations_entry
                 if entry is None or not entry.is_active or int(entry.item_id) != int(original.item_id):
-                    raise ValueError('An original Sales Order line is no longer active or has changed item.')
+                    raise line_validation_error('An original Sales Order line is no longer active or has changed item.', [original.id], kind='item')
                 snapshot = tracking.get(int(entry.id))
                 remaining = int(snapshot.remaining_qty) if snapshot is not None else int(entry.quantity or 0)
                 if int(row['original_qty_consumed']) > remaining:
-                    raise ValueError('Current Operations Remaining Quantity no longer covers the proposed response.')
+                    raise line_validation_error(f'Current Remaining Eligible Quantity {max(0, remaining):,} no longer covers the proposed response.', [original.id], kind='remaining')
             actual_items = {int(child['item_id']) for child in row['fulfillments']}
             has_replacement = any(item_id != int(original.item_id) for item_id in actual_items)
             has_original = int(original.item_id) in actual_items
@@ -273,12 +290,13 @@ def preview_response_policy(request_row, payload, actor):
             joinedload(InventoryReceiptLocation.location).joinedload(Location.warehouse))).unique()} if sources else {}
     if set(source_rows) != sources:
         raise line_validation_error('A selected stock source does not belong to this workspace.', source_request_lines(sources - set(source_rows), normalized))
+    validate_source_identity_hints(raw_payload, source_rows)
     selected = defaultdict(int)
     for child in physical:
         for source_id, amount in child['allocations']:
             source = source_rows[int(source_id)]
             if int(source.receipt.item_id) != int(child['item_id']):
-                raise ValueError('A selected batch does not belong to the proposed item.')
+                raise line_validation_error('A selected batch does not belong to the proposed item.', source_request_lines([source_id], normalized, owners))
             selected[int(source_id)] += int(amount)
     if selected:
         balances = inventory_location_balance_subquery('dr_response_policy_eligible')
@@ -293,8 +311,12 @@ def preview_response_policy(request_row, payload, actor):
                 ensure_receipt_eligible(receipt, source.location, error_type=ValueError)
             except ValueError as exc:
                 raise line_validation_error(str(exc), source_request_lines([source_id], normalized)) from exc
-            if receipt.exp_date < business_today() or amount > max(0, available.get(source_id, 0)):
-                raise line_validation_error('Selected stock is expired or exceeds current Available Quantity.', source_request_lines([source_id], normalized))
+            if receipt.exp_date < business_today():
+                raise line_validation_error(f'Batch {receipt.batch} has expired. Select an eligible batch.', source_request_lines([source_id], normalized, owners))
+            if amount > max(0, available.get(source_id, 0)):
+                raise line_validation_error(f'{receipt.item.item_name} · Batch {receipt.batch} · {source.location.display_name}: '
+                    f'selected {amount:,}; current Available Quantity {max(0, available.get(source_id, 0)):,}.',
+                    source_request_lines([source_id], normalized, owners))
     if original_only_alternatives:
         from .suggestion_policy import original_only_suggestion_eligible
         from SIERRA_HEALTHCARE.app.modules.inventory.availability import available_by_item_statement
@@ -312,7 +334,17 @@ def preview_response_policy(request_row, payload, actor):
                     original_available.get(int(original.item_id), 0), remaining):
                 raise ValueError('An Original Only alternative requires a current eligible original-stock shortage.')
     policy = response_policy_from_normalized(request_lines, normalized, suggestions)
+    if confirmed_timing['changed'] and policy['mode'] != 'UNABLE_ONLY':
+        policy.update(required=True, approval_required=True, mode='REQUESTER',
+            reason="The Warehouse delivery date or range differs from the original request and requires the original requester's decision.")
+    policy['delivery_timing'] = {'requested': serialize_window(confirmed_timing['requested']),
+        'proposed': serialize_window(confirmed_timing['confirmed']), 'final': None,
+        'choice': confirmed_timing['choice'], 'reason': confirmed_timing['reason'],
+        'changed': confirmed_timing['changed']}
     identity = original_requester_identity(request_row)
+    from .coverage import reviewed_response_coverage
     policy.update(approver=identity if policy['required'] else None,
-        allowed_approvers=[identity] if policy['required'] else [], stock_revalidated=True)
+        allowed_approvers=[identity] if policy['required'] else [], stock_revalidated=True,
+        review=review_summary(request_row, normalized, plans, source_rows),
+        coverage=reviewed_response_coverage(request_row, normalized, plans))
     return policy

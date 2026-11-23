@@ -1,0 +1,10 @@
+/* Transfer Out validation only; no global shell or palette changes. */
+.transfer-out-workflow [data-transfer-detail-error] {font-size:11px;line-height:1.4;margin-top:5px;}
+.transfer-out-workflow [data-transfer-detail-error][hidden] {display:none!important;}
+.transfer-out-workflow [data-transfer-detail-invalid] {border-color:var(--danger);}
+.transfer-out-workflow .transfer-approved-item {white-space:nowrap;}
+.transfer-out-workflow .transfer-approved-reference {font-size:11px;white-space:nowrap;}
+.transfer-out-workflow .transfer-step2-selected .table-wrap {max-width:100%;overflow-x:auto;}
+.transfer-out-workflow .transfer-details-grid .form-field {min-width:0;}
+.transfer-out-workflow .transfer-details-grid .form-field>input,
+.transfer-out-workflow .transfer-details-grid .form-field>select {max-width:100%;}

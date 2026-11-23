@@ -22,7 +22,7 @@ from SIERRA_HEALTHCARE.app.modules.procurement.models import (PurchaseOrder, Pur
 from SIERRA_HEALTHCARE.app.modules.procurement.supplier_order import current_po_line_quantities
 from SIERRA_HEALTHCARE.app.modules.procurement.confirmation_models import SupplierConfirmationEvent, SupplierConfirmationEventLine
 from SIERRA_HEALTHCARE.app.modules.procurement.confirmation_rules import (ConfirmationValidationError, ConfirmationConflictError,
-    normalize_responses, plan_responses, confirmation_summary, response_fingerprint, idempotency_key, response_eta)
+    normalize_responses, plan_responses, plan_corrections, confirmation_summary, response_fingerprint, idempotency_key, response_eta, exact_qty)
 
 @dataclass(frozen=True)
 class ConfirmationResult:
@@ -32,9 +32,16 @@ class ConfirmationResult:
     proposal: object | None = None
 
 def _authorize(actor, *, already_confirmed=False):
-    key = "procurement_open_orders" if already_confirmed else "procurement_pending_orders"
-    if not actor or not getattr(actor,"is_active",False) or getattr(actor,"access_status","ACTIVE") != "ACTIVE" or not any(module_permissions(actor,k).edit for k in (key,"procurement_purchase_orders")):
-        raise PermissionError("You do not have permission to confirm this Purchase Order in its current queue.")
+    """Remaining unanswered lines belong to Pending even after another answer."""
+    from SIERRA_HEALTHCARE.app.independent.database import target
+    if target() != "healthcare":
+        raise PermissionError("Supplier confirmation is available only in the Sierra Healthcare workspace.")
+    if (not actor or not getattr(actor, "is_active", False)
+            or getattr(actor, "access_status", "ACTIVE") != "ACTIVE"
+            or not any(module_permissions(actor, key).edit for key in
+                       ("procurement_pending_orders", "procurement_purchase_orders"))):
+        raise PermissionError("You do not have permission to record supplier confirmation for this Purchase Order.")
+
 
 def _queue_notifications(po, event, actor_id):
     """Business flush is outside the optional-communication savepoint."""
@@ -75,10 +82,18 @@ def _queue_notifications(po, event, actor_id):
     return ("Supplier confirmation saved. A communication could not be queued; see the application/audit logs.",)
 
 def confirm_supplier_quantities(*, po_id:int, actor_id:int, confirmations, request_key,
-                                supplier_reference, etd, remarks=None):
+                                supplier_reference, etd, remarks=None, correction=False, edit_reason=None):
     from SIERRA_HEALTHCARE.app.modules.procurement.services import _parse_date, refresh_po_status, po_line_progress, ProcurementValidationError
+    from SIERRA_HEALTHCARE.app.independent.database import target
+    if target() != "healthcare":
+        raise PermissionError("Supplier confirmation is available only in the Sierra Healthcare workspace.")
+    po_id = exact_qty(po_id, "Purchase Order ID", positive=True)
     proposed=normalize_responses(confirmations)
     token=idempotency_key(request_key)
+    reason = None
+    if correction:
+        from SIERRA_HEALTHCARE.app.modules.procurement.services import _reason
+        reason = _reason(edit_reason)
     reference=str(supplier_reference or "").strip()
     if not reference or len(reference)>255:
         raise ConfirmationValidationError("Supplier Reference is required and must be at most 255 characters.")
@@ -89,9 +104,10 @@ def confirm_supplier_quantities(*, po_id:int, actor_id:int, confirmations, reque
         etd_date=_parse_date(etd,"ETD") if etd not in (None, "") else None
     except ProcurementValidationError as exc:
         raise ConfirmationValidationError(str(exc)) from exc
-    digest=response_fingerprint(po_id,actor_id,proposed,reference,etd_date,comment)
+    digest=response_fingerprint(po_id,actor_id,proposed,reference,etd_date,comment,correction=correction,edit_reason=reason)
     try:
         actor=db.session.get(User,int(actor_id))
+        _authorize(actor)
         # Lock parent before resolving quantities. populate_existing prevents a
         # previously loaded stale identity-map value from overriding a new lock.
         po=db.session.execute(select(PurchaseOrder).where(PurchaseOrder.id==int(po_id))
@@ -132,20 +148,16 @@ def confirm_supplier_quantities(*, po_id:int, actor_id:int, confirmations, reque
             SupplierResponseLine.supplier_response_id==response.id).order_by(SupplierResponseLine.purchase_order_line_id)
             .with_for_update().execution_options(populate_existing=True)).scalars()) if response else []
         by_line={row.purchase_order_line_id:row for row in response_rows}
-        _authorize(actor,already_confirmed=any(row.response_recorded for row in response_rows))
-        # No synthetic confirmation for historical legacy dispatch data.
-        if response is None:
-            from SIERRA_HEALTHCARE.app.modules.procurement.services import _legacy_downstream_exists
-            if _legacy_downstream_exists(po.id):
-                raise ConfirmationValidationError("This legacy PO has downstream history without supplier-response lines. Use the existing reviewed correction process first.")
         quantities=current_po_line_quantities(po.id,purchase_order_lines=lines)
         current={q.purchase_order_line_id:(int(q.remaining_qty),int(by_line[q.purchase_order_line_id].approved_qty) if q.purchase_order_line_id in by_line else 0,
                     bool(by_line[q.purchase_order_line_id].response_recorded) if q.purchase_order_line_id in by_line else False) for q in quantities}
-        increments=plan_responses(current,proposed)
+        increments=(plan_corrections if correction else plan_responses)(current,proposed)
         commitment_rows = {row["line_id"]:row for row in po_line_progress(po.id)}
         for answer in increments:
             progress = commitment_rows[answer.line_id]
             minimum = int(progress.get("committed", max(int(progress["dispatched"]), int(progress.get("physical_received",0)))))
+            if progress.get("confirmation_ambiguous") and not correction:
+                raise ConfirmationConflictError("This PO line has historical stock commitments without an explicit supplier confirmation. Record a reviewed correction for this line first.")
             if answer.after < minimum:
                 raise ConfirmationConflictError("Supplier Responded Quantity cannot be below already dispatched or physically received quantity.")
         line_eta = {}
@@ -155,12 +167,30 @@ def confirm_supplier_quantities(*, po_id:int, actor_id:int, confirmations, reque
             eta_value = proposed[answer.line_id].get("eta", previous_row.eta if previous_row else None)
             line_eta[answer.line_id] = response_eta(eta_value,
                 required=selected_by_id[answer.line_id].procurement_route == "LOCAL_FACTORY" and answer.after > 0)
+        line_remarks = {answer.line_id: proposed[answer.line_id].get("remarks",
+            comment or (by_line[answer.line_id].remarks if answer.line_id in by_line else None))
+            for answer in increments}
+        previous_details = {answer.line_id: {
+            "eta": by_line[answer.line_id].eta if answer.line_id in by_line else None,
+            "remarks": by_line[answer.line_id].remarks if answer.line_id in by_line else None,
+        } for answer in increments}
+        if correction:
+            changed = any(not current[answer.line_id][2]
+                or answer.after != answer.before
+                or line_eta[answer.line_id] != previous_details[answer.line_id]["eta"]
+                or line_remarks[answer.line_id] != previous_details[answer.line_id]["remarks"]
+                for answer in increments)
+            if not changed and response is not None and response.supplier_reference == reference and response.etd == etd_date:
+                # A new HTTP key for an identical correction is a no-op, never a
+                # second audit entry. A stable key replays the original event above.
+                db.session.commit()
+                return ConfirmationResult(None, True)
         added={row.line_id:row for row in increments}
         final={line_id:(ordered,added[line_id].after if line_id in added else before,
                       True if line_id in added else answered) for line_id,(ordered,before,answered) in current.items()}
         summary=confirmation_summary([{"ordered":ordered,"confirmed":confirmed,"responded":answered} for ordered,confirmed,answered in final.values()])
         now=utcnow()
-        ordered_total=sum(q[0] for q in final.values());confirmed_total=sum(q[1] for q in final.values())
+        ordered_total=sum(q[0] for q in final.values());confirmed_total=sum(q[1] for q in final.values() if q[2])
         if ordered_total>9223372036854775807 or confirmed_total>9223372036854775807:
             raise ConfirmationValidationError("PO aggregate quantity exceeds the supported BIGINT range.")
         if response is None:
@@ -183,6 +213,7 @@ def confirm_supplier_quantities(*, po_id:int, actor_id:int, confirmations, reque
                     ordered_qty=answer.ordered,approved_qty=answer.after,response_recorded=True,created_at=now,updated_at=now)
                 db.session.add(row);by_line[answer.line_id]=row
             row.eta = line_eta[answer.line_id]
+            row.remarks = line_remarks[answer.line_id]
         db.session.flush()
         # Existing shortfalls for answered lines are preserved; only the submitted
         # unanswered lines enter/update the established canonical Shortfall flow.
@@ -211,19 +242,20 @@ def confirm_supplier_quantities(*, po_id:int, actor_id:int, confirmations, reque
             status=summary["status"],response_mode="LINE_RESPONSE",created_at=now)
         event.lines=[SupplierConfirmationEventLine(purchase_order_line_id=row.line_id,ordered_qty=row.ordered,
             previous_qty=row.before,added_qty=row.added,current_qty=row.after,waiting_qty=0,shortfall_qty=row.shortfall,
-            current_eta=line_eta[row.line_id]) for row in increments]
+            previous_eta=previous_details[row.line_id]["eta"], current_eta=line_eta[row.line_id],
+            previous_remarks=previous_details[row.line_id]["remarks"], current_remarks=line_remarks[row.line_id]) for row in increments]
         db.session.add(event);db.session.flush()
         po.updated_by=actor_id
         # This existing service keeps cancellation and shipment status precedence.
         refresh_po_status(po)
-        add_audit_event(module="procurement",action="supplier_quantities_confirmed",
+        add_audit_event(module="procurement",action="supplier_response_edited" if correction else "supplier_quantities_confirmed",
             summary=f"{po.po_ref}: supplier responses recorded for {len(increments)} line(s).",
             entity_type="supplier_confirmation_event",entity_id=event.id,reference=po.po_ref,actor_id=actor_id,
             metadata={"purchase_order_id":po.id,"supplier_response_id":response.id,"confirmation_event_id":event.id,
-                "status":summary["status"],"lines":[{"purchase_order_line_id":row.line_id,"previous_confirmed_qty":row.before,
+                "status":summary["status"],"correction":bool(correction),"edit_reason":reason,"lines":[{"purchase_order_line_id":row.line_id,"previous_confirmed_qty":row.before,
                 "supplier_responded_qty":row.after,"shortfall_qty":row.shortfall,"waiting_qty":0,
                 "additional_confirmed_qty":max(row.after-row.ordered,0),
-                "eta":line_eta[row.line_id].isoformat() if line_eta[row.line_id] else None} for row in increments]})
+                "eta":line_eta[row.line_id].isoformat() if line_eta[row.line_id] else None,"remarks":line_remarks[row.line_id]} for row in increments]})
         warnings=_queue_notifications(po,event,actor_id)
         db.session.commit()
         return ConfirmationResult(event,False,warnings)

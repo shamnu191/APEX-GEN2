@@ -64,6 +64,32 @@ from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import scope_for_user
 bp = Blueprint("delivery_requests", __name__, url_prefix="/delivery-requests", template_folder="templates")
 
 
+@bp.after_request
+def private_request_preview_response(response):
+    if request.endpoint in {"delivery_requests.request_details", "delivery_requests.operations_request_details"}:
+        response.headers["Cache-Control"] = "private, no-store"
+        response.vary.add("Cookie")
+        if request.headers.get("X-APEX-Preview") == "record" and response.status_code == 200:
+            response.headers["X-APEX-Preview-Record"] = f"drq:{request.view_args['request_id']}"
+            response.headers["X-APEX-Workspace"] = "healthcare"
+    return response
+
+
+from .delivery_timing import requested_delivery_input, delivery_timing_payload, finalized_delivery_window
+from .coverage import delivery_response_coverage
+from .presentation import delivery_request_presenter, response_is_public, public_request_comparison
+from .lifecycle import delivery_lifecycle, delivery_status_presentation, request_status_options
+
+
+@bp.app_context_processor
+def delivery_timing_template_context():
+    return {"delivery_timing_payload": delivery_timing_payload,
+            "finalized_delivery_window": finalized_delivery_window,
+            "delivery_response_coverage": delivery_response_coverage,
+            "delivery_request_presenter": delivery_request_presenter,
+            "delivery_lifecycle": delivery_lifecycle, "delivery_status_presentation": delivery_status_presentation}
+
+
 def _require_order_tracking_edit() -> None:
     """Authorize Request for Delivery without weakening Sales Orders row scope.
 
@@ -92,7 +118,10 @@ def _expire_due_offers(*, request_id: int | None = None) -> int:
 
 
 def _warehouse_edit_required() -> None:
-    if not module_permissions(current_user, "warehouse_delivery_requests").edit:
+    from SIERRA_HEALTHCARE.app.independent.database import target
+    permissions = module_permissions(current_user, "warehouse_delivery_requests")
+    if (target() != "healthcare" or not current_user.is_active or current_user.access_status != "ACTIVE"
+            or not permissions.view or not permissions.edit):
         abort(403)
 
 
@@ -155,14 +184,20 @@ def request_from_sales_po(po_id):
                 raise DeliveryRequestValidationError('Select each PO line only once.')
             wanted = _normalize_requested_lines({key:request.form.get('required_qty_'+key,'') for key in selected})
             created = create_delivery_request(requested_lines=wanted,requested_by_user=current_user,
-                po_number=order.external_po_number,operations_order_id=po_id,request_mode=mode,remarks=request.form.get('remarks'))
+                po_number=order.external_po_number,operations_order_id=po_id,request_mode=mode,remarks=request.form.get('remarks'),
+                delivery_location=request.form.get('delivery_location'),
+                requested_delivery=requested_delivery_input(request.form))
             flash(f'Delivery Request {created.request_ref} submitted for Delivery Request Approval.','success')
             return redirect(url_for('delivery_requests.operations_request_details',request_id=created.id)
                 if module_permissions(current_user,'operations_delivery_request').view else url_for('operations.order_tracking',po_id=po_id))
         except DeliveryRequestValidationError as exc:
             db.session.rollback()
             flash(str(exc),'error')
-            return redirect(url_for('delivery_requests.request_from_sales_po',po_id=po_id))
+            form_values = dict(request.form)
+            form_values['line_ids'] = request.form.getlist('line_ids')
+            form_values['restored_po_number'] = order.external_po_number
+            return render_template('delivery_requests/request.html', direct_po=direct_po_context(po_id,current_user),
+                form_values=form_values, return_url=url_for('operations.order_tracking',po_id=po_id)), 400
         except Exception:
             db.session.rollback()
             raise
@@ -221,15 +256,25 @@ def create_celiac_request():
         row = create_intake(requested_by_user=current_user, area_id=payload.get("area_id"),
             hospital_name=payload.get("hospital_name"), number_of_meals=payload.get("number_of_meals"),
             replacement_allowed=payload.get("replacement_allowed"), box_size=payload.get("box_size"), submission_key=token.get("key"),
-            remarks=payload.get("remarks"))
+            remarks=payload.get("remarks"), delivery_location=payload.get("delivery_location"), requested_delivery=requested_delivery_input(payload))
         db.session.commit()
     except DeliveryRequestValidationError as exc:
         db.session.rollback()
         if request.is_json:
             return jsonify(ok=False, error=str(exc)), 400
         flash(str(exc), "error")
+        from .celiac import authorized_area_statement
+        areas = authorized_area_statement(current_user)
+        has_areas = db.session.scalar(areas.limit(1)) is not None
+        initial_area = None
+        area_id = str(payload.get('area_id') or '')
+        if area_id.isdigit() and len(area_id) <= 19 and 0 < int(area_id) <= 9223372036854775807:
+            area = db.session.scalar(areas.where(SalesArea.id == int(area_id)))
+            if area is not None:
+                initial_area = {'id': str(area.id), 'name': area.name}
         return render_template("delivery_requests/celiac_request.html", form_token=_celiac_form_token(),
-            has_areas=True, return_url=url_for("delivery_requests.request_page")), 400
+            has_areas=has_areas, initial_area=initial_area, form_values=dict(payload),
+            return_url=url_for("delivery_requests.request_page")), 400
     except Exception:
         db.session.rollback()
         current_app.logger.exception("Celiac request creation failed user_id=%s", current_user.id)
@@ -342,14 +387,51 @@ def select_celiac_po(request_id):
 @login_required
 def private_request_page():
     _require_order_tracking_edit()
+    return _private_request_form()
+
+
+def _private_request_form(form_values=None):
+    """Restore only visible canonical Item labels after a controlled form error."""
     supplier_rows = db.session.execute(
         select(Supplier).where(Supplier.is_active.is_(True)).order_by(Supplier.name.asc(), Supplier.id.asc())
     ).scalars().all()
     item_type_rows = db.session.execute(
         select(ItemType).where(ItemType.is_active.is_(True)).order_by(ItemType.name.asc(), ItemType.id.asc())
     ).scalars().all()
+    initial_items = []
+    if form_values:
+        try:
+            posted = json.loads(form_values.get('request_items_json', '[]'))
+        except (TypeError, ValueError):
+            posted = []
+        requested = {}
+        if isinstance(posted, list):
+            for value in posted[:100]:
+                if not isinstance(value, dict):
+                    continue
+                key = str(value.get('item_id') or '')
+                if key.isdigit() and len(key) <= 19 and 0 < int(key) <= 9223372036854775807:
+                    requested.setdefault(int(key), str(value.get('quantity') or value.get('requested_qty') or ''))
+        if requested:
+            rows = db.session.execute(select(Item, Supplier.name).join(Supplier, Supplier.id == Item.supplier_id)
+                .join(ItemType, ItemType.id == Item.item_type_id)
+                .where(Item.id.in_(requested), Item.is_active.is_(True), Supplier.is_active.is_(True),
+                    ItemType.is_active.is_(True), item_cost_visibility_predicate(current_user))).all()
+            by_id = {int(item.id): (item, supplier) for item, supplier in rows}
+            from SIERRA_HEALTHCARE.app.modules.inventory.availability import available_by_item_statement
+            available = {int(stock.item_id): str(stock.available_qty or 0)
+                         for stock in db.session.execute(available_by_item_statement(by_id))} if by_id else {}
+            for key, quantity in requested.items():
+                if key not in by_id:
+                    continue
+                item, supplier = by_id[key]
+                initial_items.append({'item_id': str(key), 'id': str(key), 'item_code': item.item_code,
+                    'nupco_code': item.nupco_code or '', 'item_name': item.item_name,
+                    'supplier_name': supplier, 'requested_qty': quantity, 'quantity': quantity,
+                    'eligible_available_qty': available.get(key, '0')})
     return render_template(
         "delivery_requests/private_request.html", suppliers=supplier_rows, item_types=item_type_rows,
+        form_values=form_values or {}, initial_private_items=initial_items,
         return_url=url_for("delivery_requests.request_page"),
     )
 
@@ -394,12 +476,16 @@ def lookup_private_items():
         ).all()
     total = int(rows[0].total_count or 0) if rows else 0
     pages = max(1, (total + per_page - 1) // per_page)
+    from SIERRA_HEALTHCARE.app.modules.inventory.availability import available_by_item_statement
+    available = {int(stock.item_id): str(stock.available_qty or 0)
+                 for stock in db.session.execute(available_by_item_statement([row.id for row in rows]))} if rows else {}
     return jsonify({
         "ok": True, "page": page, "pages": pages, "per_page": per_page, "total": total,
         "results": [{
             "item_id": str(row.id), "item_code": row.item_code, "nupco_code": row.nupco_code,
             "item_name": row.item_name, "item_type": row.item_type, "item_type_id": str(row.item_type_id),
             "supplier_id": str(row.supplier_id), "supplier_name": row.supplier_name,
+            "eligible_available_qty": available.get(int(row.id), "0"),
         } for row in rows],
     })
 
@@ -419,11 +505,13 @@ def create_private_request():
             requested_items=requested_items,
             replacement_allowed=request.form.get("replacement_allowed"),
             remarks=request.form.get("remarks"),
+            delivery_location=request.form.get("delivery_location"),
+            requested_delivery=requested_delivery_input(request.form),
         )
     except DeliveryRequestValidationError as exc:
         db.session.rollback()
         flash(str(exc), "error")
-        return redirect(url_for("delivery_requests.private_request_page"))
+        return _private_request_form(dict(request.form)), 400
     except Exception:
         db.session.rollback()
         current_app.logger.exception("Private Delivery Request creation failed user_id=%s", current_user.id)
@@ -528,11 +616,17 @@ def create_request():
             remarks=request.form.get("remarks"),
             po_number=selected_po,
             request_mode=request.form.get("request_mode"),
+            delivery_location=request.form.get("delivery_location"),
+            requested_delivery=requested_delivery_input(request.form),
         )
     except DeliveryRequestValidationError as exc:
         db.session.rollback()
         flash(str(exc), "error")
-        return redirect(url_for("delivery_requests.po_request_page"))
+        form_values = dict(request.form)
+        form_values['line_ids'] = request.form.getlist('line_ids')
+        form_values['restored_po_number'] = selected_po
+        return render_template('delivery_requests/request.html', form_values=form_values,
+            return_url=url_for('delivery_requests.request_page')), 400
     except Exception:
         db.session.rollback()
         current_app.logger.exception(
@@ -603,7 +697,7 @@ def operations_requests():
         request_page=page_obj,
         rows=rows,
         filters={key: value for key, value in filters.items() if key != "requested_date_value"},
-        status_options=DELIVERY_REQUEST_STATUS_LABELS,
+        status_options=request_status_options(),
         delivery_request_permissions=module_permissions(current_user, "operations_delivery_request"),
     )
 
@@ -613,6 +707,8 @@ def operations_requests():
 def operations_request_details(request_id: int):
     if not module_permissions(current_user, "operations_delivery_request").view:
         abort(403)
+    if not 0 < request_id <= 9223372036854775807:
+        abort(404)
     _expire_due_offers(request_id=request_id)
     row = db.session.execute(
         operations_delivery_request_by_id_statement(request_id, user=current_user)
@@ -622,7 +718,7 @@ def operations_request_details(request_id: int):
     scoped = operations_delivery_request_view(current_user, row, scope=scope_for_user(current_user))
     if not scoped.lines and not (row.is_celiac and not row.lines):
         abort(404)
-    offer_map = _offer_line_map(row)
+    offer_map = _offer_line_map(row) if response_is_public(row) else {}
     request_permissions = module_permissions(current_user, "operations_delivery_request")
     is_requester_or_admin = (int(row.requested_by_user_id) == int(current_user.id) or bool(current_user.is_admin)) and len(scoped.lines) == len(row.lines)
     can_respond = bool(
@@ -638,21 +734,22 @@ def operations_request_details(request_id: int):
         and is_requester_or_admin
         and request_permissions.edit
     )
-    suggestions = current_suggestions(row.offer, [line.id for line in scoped.lines])
+    suggestions = current_suggestions(row.offer, [line.id for line in scoped.lines]) if response_is_public(row) else ()
     from .approval_services import approval_history_for_user, approval_permissions, requester_edit_allowed
     can_edit_returned = requester_edit_allowed(current_user, row)
     from .response_policy import requester_review_summary, original_requester_identity
-    comparisons = requester_comparison(proposal_comparison(scoped.lines, offer_map, suggestions))
+    comparisons = requester_comparison(public_request_comparison(scoped, suggestions=suggestions))
     return render_template(
         "delivery_requests/operations_details.html",
-        requester_review_summary=requester_review_summary(comparisons, has_response=row.offer is not None),
+        return_to=_request_return_url(warehouse=False),
+        requester_review_summary=requester_review_summary(comparisons, has_response=response_is_public(row)),
         original_requester=original_requester_identity(row),
         approval=row.approval, approval_history=approval_history_for_user(current_user, row),
         approval_permissions=approval_permissions(current_user), can_edit_returned=can_edit_returned,
         requester_edit_url=url_for('delivery_requests.requester_edit', request_id=row.id) if can_edit_returned else None,
         delivery_request=scoped, offer_by_line=offer_map, comparison_groups=comparisons, has_suggestions=bool(suggestions), can_respond=can_respond, can_cancel=can_cancel,
         can_request_changes=bool(row.offer and row.offer.status in {OFFER_STATUS_AWAITING_RESPONSE,OFFER_STATUS_UNABLE_TO_SUPPLY} and can_respond_to_warehouse_request(current_user, row) and not row.booking_header and (row.offer.expires_at is None or row.offer.expires_at > utcnow())),
-        revisions=__import__('SIERRA_HEALTHCARE.app.modules.delivery_requests.revisions',fromlist=['revision_history']).revision_history(row.offer,request_line_ids=[line.id for line in scoped.lines]),
+        revisions=__import__('SIERRA_HEALTHCARE.app.modules.delivery_requests.revisions',fromlist=['revision_history']).revision_history(row.offer,request_line_ids=[line.id for line in scoped.lines],public_only=True),
     )
 
 
@@ -670,7 +767,7 @@ def operations_request_po_summary_pdf(request_id: int):
     scoped = operations_delivery_request_view(current_user, row, scope=scope_for_user(current_user))
     if not scoped.lines:
         abort(404)
-    if row.offer is None:
+    if not response_is_public(row):
         abort(404)
     try:
         content = build_delivery_request_summary_pdf(scoped, current_suggestions(row.offer, [line.id for line in scoped.lines]))
@@ -784,6 +881,8 @@ def warehouse_draft_summary_pdf(request_id: int):
             for group in payload['groups']:
                 if group.get('original_only_stock_proposal') is not True or len(group.get('originals') or []) != 1:
                     raise ValueError('Original Only requires an explicit, single-original stock-backed proposal.')
+        from .delivery_timing import validate_delivery_confirmation, confirmation_timing_payload
+        draft_timing = confirmation_timing_payload(validate_delivery_confirmation(request_row, payload))
         po_ref = request_row.order_reference
         pdf = render_delivery_response_pdf(request_ref=request_row.request_ref,po_ref=po_ref,
             requester=getattr(request_row.requested_by,'username','—'),request_date=request_row.created_at,
@@ -793,6 +892,7 @@ def warehouse_draft_summary_pdf(request_id: int):
             response_ref=request_row.offer.offer_ref if request_row.offer else None,response_date=None,
             remarks=str(payload.get('warehouse_reply_remarks') or ''),comparisons=comparisons,
             draft=True,include_internal_details=True,revision=(request_row.offer.version+1 if request_row.offer else 1),
+            delivery_timing=draft_timing,
             requester_remarks=request_row.remarks,
             hospital=request_row.hospital_name if request_row.is_celiac else ', '.join(dict.fromkeys(str(line.operations_entry.hospital).strip() for line in request_row.lines
                       if line.operations_entry is not None and line.operations_entry.hospital)) or None,
@@ -857,15 +957,16 @@ def list_requests():
             "request_type": request_type,
             "requested_date": raw_date,
         },
-        status_options=WAREHOUSE_REQUEST_STATUS_LABELS,
+        status_options=request_status_options(warehouse=True),
         delivery_request_permissions=module_permissions(current_user, "warehouse_delivery_requests"),
         can_warehouse_reject=can_warehouse_reject,
     )
 
 
 def _remaining_for_request(row):
+    from .models import retained_offer_edit_id
     entries = [line.operations_entry for line in row.lines if line.operations_entry is not None]
-    snapshots = tracking_quantity_snapshots_by_line_ids(int(entry.id) for entry in entries) if entries else {}
+    snapshots = tracking_quantity_snapshots_by_line_ids((int(entry.id) for entry in entries), exclude_offer_id=retained_offer_edit_id(row)) if entries else {}
     return {int(line.id): (
         int(line.requested_qty) if row.request_type == REQUEST_TYPE_PRIVATE else
         int(snapshots[int(line.operations_entry_id)].remaining_qty) if line.operations_entry_id and int(line.operations_entry_id) in snapshots else
@@ -873,17 +974,27 @@ def _remaining_for_request(row):
     ) for line in row.lines}
 
 
-def _warehouse_return_url():
+def _request_return_url(*, warehouse=True):
     from urllib.parse import urlsplit
-    fallback = url_for('delivery_requests.list_requests')
+    fallback = url_for('delivery_requests.list_requests' if warehouse else 'delivery_requests.operations_requests')
+    allowed = {fallback}
+    # Navigation is scoped to existing local register routes. It conveys no
+    # record authority and cannot redirect to another host/workspace.
+    from SIERRA_HEALTHCARE.app.modules.operations.routes import BOOKING_PERMISSION_KEY
+    if module_permissions(current_user, BOOKING_PERMISSION_KEY).view:
+        allowed.add(url_for('operations.booked_qty'))
     value = str(request.args.get('return_to') or request.form.get('return_to') or ((request.get_json(silent=True) or {}).get('return_to') if request.is_json else '') or '').strip()
     try:
         parsed = urlsplit(value)
-        if not parsed.scheme and not parsed.netloc and parsed.path == fallback and not any(c in value for c in ('\\','\r','\n')):
+        if not parsed.scheme and not parsed.netloc and parsed.path in allowed and not any(c in value for c in ('\\','\r','\n')):
             return parsed.path + ('?' + parsed.query if parsed.query else '')
     except ValueError:
         pass
     return fallback
+
+
+def _warehouse_return_url():
+    return _request_return_url(warehouse=True)
 
 
 @bp.get("/<int:request_id>")
@@ -891,6 +1002,16 @@ def _warehouse_return_url():
 def request_details(request_id: int):
     if not module_permissions(current_user, "warehouse_delivery_requests").view:
         abort(403)
+    if not 0 < request_id <= 9223372036854775807:
+        abort(404)
+    if scope_for_user(current_user).restricted:
+        # An explicit legacy Warehouse view grant does not turn a Sales-scoped
+        # identity into an internal stock-location viewer. The requester route
+        # still performs its own canonical line/customer access checks.
+        if not module_permissions(current_user, "operations_delivery_request").view:
+            abort(403)
+        return redirect(url_for("delivery_requests.operations_request_details", request_id=request_id,
+                                return_to=_request_return_url(warehouse=False), origin_workspace="healthcare"))
     _expire_due_offers(request_id=request_id)
     row = db.session.execute(delivery_request_by_id_statement(request_id, user=current_user)).scalar_one_or_none()
     if row is None:
@@ -927,7 +1048,7 @@ def reject_warehouse_request(request_id: int):
         )
         db.session.commit()
         return jsonify(ok=True, request_id=str(row.id), request_ref=row.request_ref,
-            request_type=row.request_type, status=row.status, status_label=row.status_label,
+            request_type=row.request_type, status=row.status, status_label=row.status_label, lifecycle=delivery_status_presentation(row.status),
             rejection_reason=row.warehouse_rejection_reason,
             rejected_by=row.warehouse_rejected_by.username if row.warehouse_rejected_by else None,
             rejected_at=row.warehouse_rejected_at.isoformat() if row.warehouse_rejected_at else None,
@@ -1015,9 +1136,10 @@ def edit_stock_response(request_id: int):
     # read-only snapshot exposes the alternative action before opening batches;
     # the stock picker and final service still revalidate current availability.
     from SIERRA_HEALTHCARE.app.modules.inventory.availability import available_by_item_statement
+    from .models import retained_offer_edit_id
     item_ids = {line.item_id for line in row.lines}
     available = {int(stock.item_id): int(stock.available_qty or 0)
-                 for stock in db.session.execute(available_by_item_statement(item_ids))} if item_ids else {}
+                 for stock in db.session.execute(available_by_item_statement(item_ids, exclude_offer_id=retained_offer_edit_id(row)))} if item_ids else {}
     original_availability = {str(line.id): str(available.get(line.item_id, 0)) for line in row.lines}
     # Restore the prior working Replacement Allowed editor without changing
     # the Original Only stock preparation or its suggestion-only controls.
@@ -1043,10 +1165,11 @@ def _stock_response_context(row):
     """Fresh read-only validation for every row; no inventory reservation."""
     from .celiac import celiac_request_validation
     from SIERRA_HEALTHCARE.app.modules.inventory.availability import available_by_item_statement
+    from .models import retained_offer_edit_id
     remaining = _remaining_for_request(row)
     items = {line.item_id for line in row.lines if line.item_id}
     stock = {int(value.item_id): int(value.available_qty or 0)
-             for value in db.session.execute(available_by_item_statement(items))} if items else {}
+             for value in db.session.execute(available_by_item_statement(items, exclude_offer_id=retained_offer_edit_id(row)))} if items else {}
     validations = celiac_request_validation(row, actor_user=current_user) if row.is_celiac else {}
     errors = [{"request_line_id": str(key), **value} for key, value in validations.items() if value.get("error")]
     return {"celiac_validation": validations, "line_errors": errors,
@@ -1121,6 +1244,8 @@ def lookup_offer_items(request_id: int):
     request_row = db.session.execute(delivery_request_by_id_statement(request_id, user=current_user)).scalar_one_or_none()
     if request_row is None:
         return jsonify({"ok": False, "error": "Delivery Request not found."}), 404
+    if request_row.status not in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_REVISION}:
+        return jsonify(ok=False, error="This request no longer accepts Warehouse stock selections."), 409
     request_line = next((line for line in request_row.lines if int(line.id) == int(request_line_id)), None)
     if request_line is None:
         return jsonify({"ok": False, "error": "Delivery Request Line not found."}), 404
@@ -1213,6 +1338,7 @@ def lookup_offer_items(request_id: int):
 @login_required
 def lookup_offer_stock(request_id: int):
     _warehouse_edit_required()
+    from .models import retained_offer_edit_id
     request_line_id = request.args.get("request_line_id", type=int)
     item_id = request.args.get("item_id", type=int)
     if not request_line_id or not item_id:
@@ -1220,6 +1346,8 @@ def lookup_offer_stock(request_id: int):
     request_row = db.session.execute(delivery_request_by_id_statement(request_id, user=current_user)).scalar_one_or_none()
     if request_row is None:
         return jsonify({"ok": False, "error": "Delivery Request not found."}), 404
+    if request_row.status not in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_REVISION}:
+        return jsonify(ok=False, error="This request no longer accepts Warehouse stock selections."), 409
     request_line = next((line for line in request_row.lines if int(line.id) == int(request_line_id)), None)
     if request_line is None:
         return jsonify({"ok": False, "error": "Delivery Request Line not found."}), 404
@@ -1230,7 +1358,7 @@ def lookup_offer_stock(request_id: int):
             return jsonify({"ok": False, "error": "Original Only requires an explicit alternative stock proposal."}), 403
         from .suggestion_policy import original_only_suggestion_eligible
         from SIERRA_HEALTHCARE.app.modules.inventory.availability import available_by_item_statement
-        stock = db.session.execute(available_by_item_statement([int(request_line.item_id)])).first()
+        stock = db.session.execute(available_by_item_statement([int(request_line.item_id)], exclude_offer_id=retained_offer_edit_id(request_row))).first()
         eligible = int(stock.available_qty or 0) if stock else 0
         effective = min(int(request_line.requested_qty), max(0,int(_remaining_for_request(request_row).get(int(request_line.id),0))))
         if not original_only_suggestion_eligible(request_row.request_mode,request_row.request_type,eligible,effective):
@@ -1240,11 +1368,11 @@ def lookup_offer_stock(request_id: int):
     if actual_item is None or not actual_item.is_active:
         return jsonify({"ok": False, "error": "Select an active Item."}), 400
     batches = db.session.execute(
-        active_batches_for_item_statement(int(item_id), today=business_today())
+        active_batches_for_item_statement(int(item_id), today=business_today(), exclude_offer_id=retained_offer_edit_id(request_row))
     ).all()
     inventory_ids = [str(row.inventory_id) for row in batches]
     locations = db.session.execute(
-        active_locations_for_inventory_ids_statement(inventory_ids, today=business_today())
+        active_locations_for_inventory_ids_statement(inventory_ids, today=business_today(), exclude_offer_id=retained_offer_edit_id(request_row))
     ).all() if inventory_ids else []
     results = [{
         "allocation_id": str(row.allocation_id), "inventory_id": str(row.inventory_id),
@@ -1256,7 +1384,10 @@ def lookup_offer_stock(request_id: int):
         "rack": row.rack, "level": row.level, "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None), aisle_name=getattr(row, "aisle_name", None)),
         "available_qty": str(row.available_qty or 0),
     } for row in locations]
-    return jsonify({"ok": True, "item": {"id": str(actual_item.id), "item_code": actual_item.item_code, "item_name": actual_item.item_name}, "results": results})
+    response = jsonify({"ok": True, "item": {"id": str(actual_item.id), "item_code": actual_item.item_code,
+        "nupco_code": actual_item.nupco_code, "item_name": actual_item.item_name}, "results": results})
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @bp.post("/<int:request_id>/approval-policy")
@@ -1280,7 +1411,7 @@ def preview_approval_policy(request_id: int):
         response.headers['Cache-Control'] = 'no-store'
         return response
     except (ValueError, TypeError, KeyError) as exc:
-        return jsonify(ok=False, error=str(exc), line_errors=getattr(exc, "line_errors", [])), 409
+        return jsonify(ok=False, error=str(exc), line_errors=getattr(exc, "line_errors", [])), getattr(exc, "status_code", 409)
 
 
 @bp.post("/<int:request_id>/offer")
@@ -1289,10 +1420,15 @@ def send_offer(request_id: int):
     _warehouse_edit_required()
     committing = False
     try:
-        offer = create_warehouse_offer(request_id=request_id, payload=request.get_json(silent=True) or {}, actor_id=int(current_user.id))
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify(ok=False, error="A complete Warehouse response is required."), 400
+        offer = create_warehouse_offer(request_id=request_id, payload=payload, actor_id=int(current_user.id))
         request_row = offer.delivery_request
+        replayed = bool(getattr(offer, "_submission_replayed", False))
         unable_only = offer.status == OFFER_STATUS_UNABLE_TO_SUPPLY
-        if not offer.is_auto_approved and not unable_only:
+        approval_required = offer.status == OFFER_STATUS_AWAITING_RESPONSE and not offer.is_auto_approved
+        if approval_required and not replayed:
             emit_event(
                 event_code="DELIVERY_REQUEST_REVISED" if offer.version > 1 else "DELIVERY_REQUEST_RESPONSE",
                 user_ids=(request_row.requested_by_user_id,), permission_key="operations_delivery_request",
@@ -1302,13 +1438,19 @@ def send_offer(request_id: int):
             )
         response = {
             "ok": True, "message": (f"Warehouse response {offer.offer_ref}: Unable to Supply recorded. No requester acceptance is required." if unable_only else f"Warehouse response {offer.offer_ref} automatically approved: exact original items and quantities." if offer.is_auto_approved else f"Warehouse response {offer.offer_ref} sent for original requester approval."),
+            "request_id": str(request_row.id), "offer_id": str(offer.id), "request_status": request_row.status,
+            "offer_status": offer.status, "idempotent": replayed,
             "offer_ref": offer.offer_ref, "version": offer.version,
+            "delivery_timing": delivery_timing_payload(request_row),
+            "coverage": delivery_response_coverage(request_row, warehouse=True),
             "auto_approved": offer.is_auto_approved, "booking_ref": request_row.booking_header.booking_ref if request_row.booking_header else None,
             "unable_recorded": unable_only,
-            "approval_required": not offer.is_auto_approved and not unable_only,
-            "approver_user_id": str(request_row.requested_by_user_id) if not offer.is_auto_approved and not unable_only else None,
+            "approval_required": approval_required,
+            "approver_user_id": str(request_row.requested_by_user_id) if approval_required else None,
             "warnings": communication_warnings(),
         }
+        if replayed:
+            response["message"] = f"Warehouse response {offer.offer_ref} is already saved. Current status: {request_row.status_label}."
         committing = True
         db.session.commit()
         return jsonify(response)
@@ -1324,7 +1466,8 @@ def send_offer(request_id: int):
         extra_errors = getattr(exc, "line_errors", [])
         if extra_errors:
             details["line_errors"] = details.get("line_errors", []) + extra_errors
-        return jsonify({"ok": False, "error": str(exc), **details}), 409 if conflict else 400
+        status = getattr(exc, "status_code", 400)
+        return jsonify({"ok": False, "error": str(exc), **details}), 409 if conflict and status == 400 else status
     except IntegrityError:
         db.session.rollback()
         current_app.logger.exception("Warehouse response integrity failure request_id=%s", request_id)
@@ -1390,6 +1533,14 @@ def respond_offer(request_id: int):
             request_id=request_id, actor_user=current_user, action=payload.get("action"),
             rejection_reason=payload.get("rejection_reason"), expected_version=payload.get("version"),
         )
+        response_data = {"ok": True, "offer_id": str(offer.id), "request_id": str(offer.delivery_request_id),
+            "status": offer.status, "request_status": offer.delivery_request.status, "version": offer.version,
+            "idempotent": bool(getattr(offer, '_decision_replayed', False)),
+            "delivery_timing": delivery_timing_payload(offer.delivery_request),
+            "message": f"Warehouse proposal {offer.status_label.lower()} successfully."}
+        if response_data["idempotent"]:
+            db.session.commit()
+            return jsonify(response_data)
         decision_event = "DELIVERY_REQUEST_ACCEPTED" if offer.status in {OFFER_STATUS_ACCEPTED, "CONVERTED_TO_BOOKING"} else "DELIVERY_REQUEST_REJECTED"
         decision_word = "accepted" if offer.status in {OFFER_STATUS_ACCEPTED, "CONVERTED_TO_BOOKING"} else "rejected"
         warehouse_recipients = tuple(sorted({
@@ -1412,7 +1563,7 @@ def respond_offer(request_id: int):
                 **event_kwargs,
             )
         db.session.commit()
-        return jsonify({"ok": True, "message": f"Warehouse proposal {offer.status_label.lower()} successfully."})
+        return jsonify(response_data)
     except PermissionError as exc:
         db.session.rollback()
         return jsonify(ok=False, error=str(exc)), 403
@@ -1433,7 +1584,7 @@ def respond_offer(request_id: int):
                 db.session.rollback()
                 current_app.logger.exception("Late requester response expiry failed request_id=%s", request_id)
                 return jsonify({"ok": False, "error": "The response deadline has passed, but the hold release could not be finalized. Refresh and try again."}), 500
-        return jsonify({"ok": False, "error": message}), 400
+        return jsonify({"ok": False, "error": message}), getattr(exc, 'status_code', 400)
     except IntegrityError as exc:
         # Preserve the original PostgreSQL diagnostics before rollback so an
         # integrity failure can be identified by its real SQLSTATE/table/column/

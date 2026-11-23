@@ -4,8 +4,9 @@ from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, case, distinct, exists, func, or_, select
-from sqlalchemy.orm import joinedload, selectinload
-from SIERRA_HEALTHCARE.app.core.workflow_actionability import filter_workflow_status, action_first_order
+from sqlalchemy.orm import joinedload, selectinload, with_expression
+from SIERRA_HEALTHCARE.app.core.workflow_actionability import action_first_order
+from .lifecycle import apply_request_status_filter, lifecycle_status_expression
 
 from SIERRA_HEALTHCARE.app.core.models import User
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import (
@@ -21,6 +22,7 @@ from SIERRA_HEALTHCARE.app.modules.locations.models import Location
 from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBookingHeader, OperationsOrder, OperationsOrderLine, SalesArea
 from SIERRA_HEALTHCARE.app.modules.invoices.aggregates import effective_invoiced_qty_subquery
 from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import active_booked_qty_subquery, active_on_hold_qty_subquery
+from SIERRA_HEALTHCARE.app.modules.operations.fulfillment_aggregates import effective_doe_qty_subquery
 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import operations_line_scope_predicate
 from SIERRA_HEALTHCARE.app.modules.procurement.models import PurchaseOrder, PurchaseOrderLine
 
@@ -30,19 +32,22 @@ def available_delivery_request_pos_statement(*, user, search: str = ""):
     """Server-side one-row-per-PO selector for Request for Delivery.
 
     Quantities are derived directly from authorized Operations lines. ``remaining_qty``
-    and ``requestable_qty`` use the final Operations rule: Quantity - ACTIVE
-    Invoiced - ACTIVE Booked - ACTIVE On Hold. Pending Delivery Request quantity
+    and ``requestable_qty`` use the final Operations rule: Quantity - Opening Delivered - ACTIVE
+    Invoiced - ACTIVE Booked - ACTIVE On Hold - DOE. Pending Delivery Request quantity
     is not subtracted separately; only an actual Warehouse hold consumes On Hold.
     """
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.celiac import ordinary_po_predicate
     invoice_totals = effective_invoiced_qty_subquery("drq_po_selector_invoice_totals")
     booking_totals = active_booked_qty_subquery("drq_po_selector_booking_totals")
     hold_totals = active_on_hold_qty_subquery("drq_po_selector_hold_totals")
+    doe_totals = effective_doe_qty_subquery("drq_po_selector_doe_totals")
     remaining_expr = (
         func.coalesce(OperationsOrderLine.quantity, 0)
+        - func.coalesce(OperationsOrderLine.opening_delivered_qty, 0)
         - func.coalesce(invoice_totals.c.invoiced_qty, 0)
         - func.coalesce(booking_totals.c.booked_qty, 0)
         - func.coalesce(hold_totals.c.on_hold_qty, 0)
+        - func.coalesce(doe_totals.c.doe_qty, 0)
     )
     requestable_expr = case(
         (OperationsOrderLine.item_id.is_not(None), func.greatest(0, remaining_expr)),
@@ -68,6 +73,7 @@ def available_delivery_request_pos_statement(*, user, search: str = ""):
         .outerjoin(invoice_totals, invoice_totals.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(booking_totals, booking_totals.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(hold_totals, hold_totals.c.operations_order_line_id == OperationsOrderLine.id)
+        .outerjoin(doe_totals, doe_totals.c.operations_order_line_id == OperationsOrderLine.id)
         .where(OperationsOrderLine.is_active.is_(True), OperationsOrderLine.is_cancelled.is_(False), OperationsOrder.is_closed.is_(False), ordinary_po_predicate())
     )
     scope_predicate = operations_line_scope_predicate(user)
@@ -111,12 +117,13 @@ def delivery_request_statement(
     from .approval_services import warehouse_approved_predicate, full_request_scope_predicate
     requester_user = User.__table__.alias("delivery_request_requester")
     stmt = (
-        select(DeliveryRequest)
+        select(DeliveryRequest).execution_options(populate_existing=True)
         .where(warehouse_approved_predicate())
         .outerjoin(OperationsOrder, OperationsOrder.id == DeliveryRequest.operations_order_id)
         .outerjoin(PurchaseOrder, PurchaseOrder.id == DeliveryRequest.source_order_id)
         .join(requester_user, requester_user.c.id == DeliveryRequest.requested_by_user_id)
         .options(
+            with_expression(DeliveryRequest.lifecycle_status, lifecycle_status_expression()),
             joinedload(DeliveryRequest.requested_by),
             selectinload(DeliveryRequest.approval),
             joinedload(DeliveryRequest.celiac_area),
@@ -217,7 +224,7 @@ def delivery_request_statement(
         stmt = stmt.where(DeliveryRequest.lines.any(
             DeliveryRequestLine.operations_entry.has(OperationsOrderLine.supervisor.ilike(pattern))
         ))
-    stmt = stmt.where(DeliveryRequest.status.in_((DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE))) if status == "HOME_PENDING" else filter_workflow_status(stmt, "delivery_requests", DeliveryRequest.status, status)
+    stmt = apply_request_status_filter(stmt, status)
     if request_type:
         stmt = stmt.where(DeliveryRequest.request_type == request_type)
     if requested_date:
@@ -235,10 +242,11 @@ def delivery_request_by_id_statement(request_id: int, *, user=None):
     from .approval_services import warehouse_approved_predicate, full_request_scope_predicate
     from sqlalchemy import true
     return (
-        select(DeliveryRequest)
+        select(DeliveryRequest).execution_options(populate_existing=True)
         .where(DeliveryRequest.id == int(request_id), warehouse_approved_predicate(),
                full_request_scope_predicate(user) if user is not None else true())
         .options(
+            with_expression(DeliveryRequest.lifecycle_status, lifecycle_status_expression()),
             joinedload(DeliveryRequest.requested_by),
             selectinload(DeliveryRequest.approval),
             joinedload(DeliveryRequest.celiac_area),
@@ -336,10 +344,11 @@ def operations_delivery_request_statement(
     """
     requester_user = User.__table__.alias("operations_delivery_requester")
     stmt = (
-        select(DeliveryRequest)
+        select(DeliveryRequest).execution_options(populate_existing=True)
         .join(requester_user, requester_user.c.id == DeliveryRequest.requested_by_user_id)
         .where(_request_access_predicate(user))
         .options(
+            with_expression(DeliveryRequest.lifecycle_status, lifecycle_status_expression()),
             joinedload(DeliveryRequest.requested_by),
             selectinload(DeliveryRequest.approval),
             joinedload(DeliveryRequest.celiac_area),
@@ -413,7 +422,7 @@ def operations_delivery_request_statement(
         stmt = stmt.where(_operations_request_line_exists(
             user, OperationsOrderLine.supervisor.ilike(f"%{supervisor.strip()}%")
         ))
-    stmt = stmt.where(DeliveryRequest.status.in_((DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_AWAITING_RESPONSE))) if status == "HOME_PENDING" else filter_workflow_status(stmt, "delivery_requests", DeliveryRequest.status, status)
+    stmt = apply_request_status_filter(stmt, status)
     if request_type:
         stmt = stmt.where(DeliveryRequest.request_type == request_type)
     if requested_date:
@@ -429,12 +438,13 @@ def operations_delivery_request_statement(
 
 def operations_delivery_request_by_id_statement(request_id: int, *, user):
     return (
-        select(DeliveryRequest)
+        select(DeliveryRequest).execution_options(populate_existing=True)
         .where(
             DeliveryRequest.id == int(request_id),
             _request_access_predicate(user),
         )
         .options(
+            with_expression(DeliveryRequest.lifecycle_status, lifecycle_status_expression()),
             joinedload(DeliveryRequest.requested_by),
             selectinload(DeliveryRequest.approval),
             joinedload(DeliveryRequest.celiac_area),

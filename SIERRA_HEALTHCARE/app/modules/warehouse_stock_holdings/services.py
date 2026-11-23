@@ -362,6 +362,53 @@ def release_holding(**kwargs):
     return mutate_holding(kind="RELEASE", **kwargs)
 
 
+def release_items_for_inventory_removal(*, holding_id, item_ids, actor_id, removal_run):
+    """Release selected ownership for immediate removal in the caller's transaction.
+
+The physical stock stays at its actual source location until the composing
+canonical removal records the outgoing adjustment there. This avoids inventing
+a return-to-shelf movement or requiring an obsolete return shelf to be active.
+No commit occurs here. The caller must remove the units and verify zero before
+committing; the RUNNING, administrator-owned run is required as authority.
+"""
+    from uuid import UUID, uuid5
+    from SIERRA_HEALTHCARE.app.modules.admin_inventory_removal.models import AdminInventoryRemovalRun
+    actor = _authorize(actor_id, "RELEASE")
+    user = db.session.get(User, actor)
+    if (not user.is_admin or not isinstance(removal_run, AdminInventoryRemovalRun)
+            or removal_run.status != "RUNNING" or removal_run.actor_id != actor
+            or removal_run.workspace != "healthcare"):
+        raise PermissionError("A current central administrator item-removal transaction is required.")
+    selected = {int(value) for value in item_ids}
+    holding, business_lines, positions = _locked_holding(int(holding_id), allow_legacy=True)
+    selected_positions = [p for p in positions if business_lines[p.holding_line_id].item_id in selected and p.allocated_qty > 0]
+    if not selected_positions:
+        return None
+    reason = f"{removal_run.removal_ref}: {removal_run.remarks}"
+    token = str(uuid5(UUID(removal_run.request_key), "holding:" + str(holding.id)))
+    _, digest, previous = _request(actor, token, "RELEASE", {"removal_run_id": removal_run.id,
+        "holding_id": holding.id, "items": sorted(selected), "reason": reason})
+    if previous:
+        return _result(previous, replay=True)
+    plan = plan_consumption([{"holding_line_id": p.holding_line_id, "position_id": p.id,
+                              "quantity": int(p.allocated_qty)} for p in selected_positions], positions)
+    by_id = {p.id: p for p in positions}
+    changes = []
+    for step in plan:
+        position = by_id[step.position_id]
+        position.allocated_qty -= step.quantity
+        changes.append({"holding_line_id": step.line_id, "holding_position_id": position.id,
+            "inventory_receipt_id": position.inventory_receipt_id,
+            "inventory_allocation_id": position.inventory_allocation_id, "location_id": position.location_id,
+            "quantity": step.quantity, "held_before_qty": step.before_line_qty, "held_after_qty": step.after_line_qty})
+    action = _new_action(holding, actor, "RELEASE", token, digest, reason)
+    db.session.add_all([ActionLine(action_id=action.id, **row) for row in changes])
+    db.session.flush()
+    _validate_reconciliation(holding.id)
+    _audit(holding, action, changes)
+    return _result(action)
+
+
 def cancel_holding(**kwargs):
     return mutate_holding(kind="CANCEL", **kwargs)
 

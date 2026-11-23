@@ -4,6 +4,38 @@ Proposals and drafts do NOT invoke stock writers. Only confirm() calls the
 existing create_bookings_bulk()/allocate_booking_stock() transaction service.
 """
 from __future__ import annotations
+
+
+def invalidate_removed_stock_drafts(*, item_ids, removal_run):
+    """Keep unrelated lines while making stale source choices non-submittable."""
+    from sqlalchemy import select
+    from SIERRA_HEALTHCARE.app.extensions import db
+    from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
+    from SIERRA_HEALTHCARE.app.core.timezone import utcnow
+    from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt
+    from .models import AutoAllocationDraft, AutoAllocationDraftLine, AutoAllocationDraftBatch
+    rows = list(db.session.execute(select(AutoAllocationDraftLine, AutoAllocationDraft)
+        .join(AutoAllocationDraft, AutoAllocationDraft.id == AutoAllocationDraftLine.draft_id)
+        .join(AutoAllocationDraftBatch, AutoAllocationDraftBatch.draft_line_id == AutoAllocationDraftLine.id)
+        .join(InventoryReceipt, InventoryReceipt.id == AutoAllocationDraftBatch.inventory_receipt_id)
+        .where(AutoAllocationDraft.status == "DRAFT", InventoryReceipt.item_id.in_(item_ids))))
+    seen, drafts = set(), {}
+    for line, draft in rows:
+        if line.id in seen:
+            continue
+        seen.add(line.id)
+        line.validation_state = "Stock removed — reselect stock"
+        line.snapshot = {**(line.snapshot or {}), "inventory_removal_run_id": str(removal_run.id),
+            "inventory_removal_ref": removal_run.removal_ref,
+            "validation": "Stock removed — reselect stock", "requires_stock_reselection": True}
+        drafts[draft.id] = draft
+    for draft in drafts.values():
+        draft.version += 1
+        draft.updated_at = utcnow()
+        add_audit_event(module="auto_allocation", action="draft_stock_invalidated", actor_id=removal_run.actor_id,
+            entity_type="auto_allocation_draft", entity_id=draft.id, reference=draft.draft_ref,
+            summary=f"{draft.draft_ref}: selected stock was removed; affected lines require fresh stock selection.",
+            metadata={"removal_run_id": removal_run.id, "item_ids": list(item_ids), "draft_line_ids": sorted(seen)})
 from datetime import date
 from hashlib import sha256
 from uuid import uuid4

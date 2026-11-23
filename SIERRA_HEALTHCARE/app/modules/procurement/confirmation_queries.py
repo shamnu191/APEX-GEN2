@@ -1,5 +1,5 @@
 """Canonical confirmation read projections; page-batched and SQL-filterable."""
-from sqlalchemy import select, func, case, exists
+from sqlalchemy import select, func, case, exists, and_, or_
 from SIERRA_HEALTHCARE.app.extensions import db
 from .models import PurchaseOrder, PurchaseOrderLine, PurchaseOrderCancellationAction, SupplierResponse, SupplierResponseLine, APPROVED_CANCELLATION_ACTIONS
 from .confirmation_rules import STATUS_LABELS
@@ -25,20 +25,61 @@ def confirmation_lines_statement(po_ids=None):
     if ids is not None:stmt=stmt.where(PurchaseOrderLine.purchase_order_id.in_(ids))
     return stmt
 
+STAGE_LABELS = dict(STATUS_LABELS, AWAITING_REQUESTER_APPROVAL="Awaiting Purchaser Decision",
+    REVISION_REQUIRED="Supplier Revision Required", UNABLE_TO_SUPPLY="Unable to Supply")
+
+
+def confirmation_stage_lines_statement(po_ids=None):
+    """Line stage, without treating a proposed Factory change as an accepted answer.
+
+    The original SupplierResponseLine balance remains the accepted ledger. The
+    current proposal is a separate required decision, keyed by the canonical
+    line ID. Its unique current-line index prevents multiplied rows/counts.
+    """
+    po_ids = tuple(int(value) for value in po_ids) if po_ids is not None else None
+    from SIERRA_HEALTHCARE.app.modules.factory.proposal_models import FactoryQuantityProposal, FactoryQuantityProposalLine
+    rows = confirmation_lines_statement(po_ids).subquery("supplier_stage_answers")
+    proposals = (select(FactoryQuantityProposalLine.purchase_order_line_id.label("line_id"),
+        FactoryQuantityProposal.status.label("proposal_status"))
+        .join(FactoryQuantityProposal, FactoryQuantityProposal.id == FactoryQuantityProposalLine.proposal_id)
+        .where(FactoryQuantityProposalLine.is_current.is_(True)))
+    if po_ids is not None:
+        proposals = proposals.where(FactoryQuantityProposalLine.purchase_order_id.in_(tuple(po_ids)))
+    proposals = proposals.subquery("supplier_stage_proposals")
+    active = rows.c.ordered > 0
+    buyer = and_(active, func.coalesce(proposals.c.proposal_status == "PENDING", False))
+    revision = and_(active, func.coalesce(proposals.c.proposal_status.in_(("REJECTED", "CHANGES_REQUESTED")), False))
+    unresolved = and_(active, or_(~rows.c.responded, buyer, revision))
+    final = and_(active, rows.c.responded, ~buyer, ~revision)
+    accepted = and_(final, rows.c.confirmed > 0)
+    code = case((~active, "INACTIVE"), (buyer, "AWAITING_REQUESTER_APPROVAL"),
+        (revision, "REVISION_REQUIRED"), (~rows.c.responded, "WAITING"),
+        (rows.c.confirmed == 0, "UNABLE_TO_SUPPLY"), (rows.c.shortfall > 0, "SHORTFALL"), else_="CONFIRMED")
+    return (select(rows, proposals.c.proposal_status, buyer.label("awaiting_requester"),
+        revision.label("revision_required"), unresolved.label("unresolved"),
+        final.label("final_response"), accepted.label("accepted"), code.label("stage_status"))
+        .outerjoin(proposals, proposals.c.line_id == rows.c.line_id))
+
+
 def waiting_confirmation_exists():
-    rows=confirmation_lines_statement().subquery("waiting_supplier_line")
-    return exists(select(1).select_from(rows).where(rows.c.po_id==PurchaseOrder.id,rows.c.waiting>0))
+    rows=confirmation_stage_lines_statement().subquery("waiting_supplier_line")
+    return exists(select(1).select_from(rows).where(rows.c.po_id==PurchaseOrder.id,rows.c.unresolved.is_(True)))
 
 def shortfall_confirmation_exists():
     rows=confirmation_lines_statement().subquery("shortfall_supplier_line")
     return exists(select(1).select_from(rows).where(rows.c.po_id==PurchaseOrder.id,rows.c.shortfall>0))
 
 def confirmation_summary_statement(po_ids):
-    rows=confirmation_lines_statement(po_ids).subquery("confirmation_lines")
+    rows=confirmation_stage_lines_statement(po_ids).subquery("confirmation_lines")
     return select(rows.c.po_id,
-        func.sum(case(((rows.c.ordered>0)&rows.c.responded&(rows.c.confirmed>=rows.c.ordered),1),else_=0)).label("confirmed_lines"),
-        func.sum(case(((rows.c.ordered>0)&rows.c.responded&(rows.c.shortfall>0),1),else_=0)).label("shortfall_lines"),
-        func.sum(case(((rows.c.ordered>0)&~rows.c.responded,1),else_=0)).label("waiting_lines"),
+        func.sum(case((rows.c.final_response&(rows.c.confirmed>=rows.c.ordered),1),else_=0)).label("confirmed_lines"),
+        func.sum(case((rows.c.final_response&(rows.c.shortfall>0),1),else_=0)).label("shortfall_lines"),
+        func.sum(case(((rows.c.ordered>0)&~rows.c.responded&~rows.c.awaiting_requester&~rows.c.revision_required,1),else_=0)).label("waiting_lines"),
+        func.sum(case((rows.c.accepted,1),else_=0)).label("accepted_lines"),
+        func.sum(case((rows.c.final_response&(rows.c.confirmed==0),1),else_=0)).label("zero_response_lines"),
+        func.sum(case((rows.c.awaiting_requester,1),else_=0)).label("awaiting_requester_lines"),
+        func.sum(case((rows.c.revision_required,1),else_=0)).label("revision_required_lines"),
+        func.sum(case((rows.c.unresolved,1),else_=0)).label("unresolved_lines"),
         func.sum(case((rows.c.ordered==0,1),else_=0)).label("inactive_lines")).group_by(rows.c.po_id)
 
 def confirmation_summary_map(po_ids):
@@ -46,13 +87,41 @@ def confirmation_summary_map(po_ids):
     if not ids:return {}
     result={}
     for row in db.session.execute(confirmation_summary_statement(ids)):
-        values={key:int(getattr(row,key) or 0) for key in ("confirmed_lines","shortfall_lines","waiting_lines","inactive_lines")}
-        active=values["confirmed_lines"]+values["shortfall_lines"]+values["waiting_lines"]
+        values={key:int(getattr(row,key) or 0) for key in ("confirmed_lines","shortfall_lines","waiting_lines","inactive_lines",
+            "accepted_lines","zero_response_lines","awaiting_requester_lines","revision_required_lines","unresolved_lines")}
+        active=values["confirmed_lines"]+values["shortfall_lines"]+values["unresolved_lines"]
         answered=values["confirmed_lines"]+values["shortfall_lines"]
-        code="INACTIVE" if not active else "WAITING" if not answered else "PARTIALLY_CONFIRMED" if values["waiting_lines"] else "SHORTFALL" if values["shortfall_lines"] else "CONFIRMED"
-        values.update(status=code,status_label=STATUS_LABELS[code],active_lines=active,answered_lines=answered)
+        code=("INACTIVE" if not active else "AWAITING_REQUESTER_APPROVAL" if values["awaiting_requester_lines"]
+            else "PARTIALLY_CONFIRMED" if values["unresolved_lines"] and values["accepted_lines"]
+            else "REVISION_REQUIRED" if values["revision_required_lines"] else "WAITING" if values["unresolved_lines"]
+            else "UNABLE_TO_SUPPLY" if not values["accepted_lines"] else "SHORTFALL" if values["shortfall_lines"] else "CONFIRMED")
+        values.update(status=code,status_label=STAGE_LABELS[code],active_lines=active,answered_lines=answered,
+            fully_confirmed_lines=values["confirmed_lines"], total_lines=active+values["inactive_lines"])
         result[int(row.po_id)]=values
     return result
+
+
+def filter_confirmation_stage(stmt, status):
+    """Filter once per canonical parent, with no one-to-many join duplication."""
+    aliases={"SUPPLIER_PARTIALLY_CONFIRMED":"PARTIALLY_CONFIRMED", "SUPPLIER_CONFIRMED":"CONFIRMED",
+        "WAITING_SUPPLIER_REVIEW":"WAITING", "SUPPLIER_SHORTFALL":"SHORTFALL",
+        "AWAITING_REQUESTER_CONFIRMATION":"AWAITING_REQUESTER_APPROVAL"}
+    status=aliases.get(str(status or "").upper(), str(status or "").upper())
+    if status in ("", "ALL"):
+        return stmt
+    summary=confirmation_summary_statement(None).subquery("supplier_stage_filter")
+    conditions={
+        "WAITING": (summary.c.waiting_lines>0)&(summary.c.accepted_lines==0)&(summary.c.awaiting_requester_lines==0),
+        "PARTIALLY_CONFIRMED": (summary.c.accepted_lines>0)&(summary.c.unresolved_lines>0),
+        "AWAITING_REQUESTER_APPROVAL": summary.c.awaiting_requester_lines>0,
+        "REVISION_REQUIRED": summary.c.revision_required_lines>0,
+        "CONFIRMED": (summary.c.accepted_lines>0)&(summary.c.unresolved_lines==0)&(summary.c.shortfall_lines==0),
+        "SHORTFALL": summary.c.shortfall_lines>0,
+        "UNABLE_TO_SUPPLY": (summary.c.zero_response_lines>0)&(summary.c.accepted_lines==0)&(summary.c.unresolved_lines==0),
+    }
+    if status not in conditions:
+        return stmt
+    return stmt.where(exists(select(1).select_from(summary).where(summary.c.po_id==PurchaseOrder.id,conditions[status])))
 
 
 def accepted_confirmed_summary_statement(po_ids=None):

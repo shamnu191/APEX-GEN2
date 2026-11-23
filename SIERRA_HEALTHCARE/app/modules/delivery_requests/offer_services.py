@@ -54,7 +54,9 @@ from SIERRA_HEALTHCARE.app.modules.operations.models import (
 
 
 class DeliveryRequestOfferError(ValueError):
-    pass
+    def __init__(self, message, *, status_code=400):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 def _positive_int(value, label: str) -> int:
@@ -252,12 +254,12 @@ def _load_request_lines_locked(request_id: int, *, actor_user) -> tuple[Delivery
         select(DeliveryRequest).where(DeliveryRequest.id == int(request_id)).with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if request_row is None:
-        raise DeliveryRequestOfferError("Delivery Request not found.")
+        raise DeliveryRequestOfferError("Delivery Request not found.", status_code=404)
     # Authorization precedes detailed item/denomination validation. An invalid
     # request must not reveal its item names or quantities outside its scope.
     from .approval_services import has_full_request_scope
     if not has_full_request_scope(actor_user, request_row):
-        raise DeliveryRequestOfferError("This Delivery Request is outside your authorized Warehouse scope.")
+        raise DeliveryRequestOfferError("This Delivery Request is outside your authorized Warehouse scope.", status_code=403)
     if request_row.is_celiac and request_row.operations_order_id is not None:
         # Match PO editing/closure's header -> source-line order. The complete
         # Celiac calculation also takes this header lock, preventing its source
@@ -302,7 +304,10 @@ def _load_request_lines_locked(request_id: int, *, actor_user) -> tuple[Delivery
         line.operations_entry = entries[int(line.operations_entry_id)]
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.celiac import validate_celiac_response_lineage
     try:
-        validate_celiac_response_lineage(request_row, lines, actor_user=actor_user)
+        # A committed Send retry must not be rejected merely because its own
+        # saved hold/booking consumed remaining quantity. New decisions perform
+        # the full current-quantity check after idempotent replay resolution.
+        validate_celiac_response_lineage(request_row, lines, validate_quantities=False, actor_user=actor_user)
     except ValueError as exc:
         error = DeliveryRequestOfferError(str(exc))
         error.line_errors = getattr(exc, "line_errors", [])
@@ -320,13 +325,28 @@ def _is_exact_match_offer(*, request_lines: list[DeliveryRequestLine], offer: De
 def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> DeliveryRequestOffer:
     """Atomically save Warehouse fulfillment and create business-quantity holds."""
     if not isinstance(payload,dict):raise DeliveryRequestOfferError("Invalid Warehouse response.")
-    from SIERRA_HEALTHCARE.app.core.models import User
+    from SIERRA_HEALTHCARE.app.independent.database import target
+    if target() != "healthcare":
+        raise DeliveryRequestOfferError("Warehouse stock responses belong to Sierra Healthcare.", status_code=403)
+    from SIERRA_HEALTHCARE.app.core.models import User, AuditEvent
     from SIERRA_HEALTHCARE.app.core.security import module_permissions
     warehouse_actor = db.session.get(User, int(actor_id))
     if (warehouse_actor is None or not warehouse_actor.is_active or warehouse_actor.access_status != "ACTIVE"
+            or not module_permissions(warehouse_actor, "warehouse_delivery_requests").view
             or not module_permissions(warehouse_actor, "warehouse_delivery_requests").edit):
-        raise DeliveryRequestOfferError("Your account is not authorized to submit Warehouse responses.")
+        raise DeliveryRequestOfferError("Your account is not authorized to submit Warehouse responses.", status_code=403)
     request_row, request_lines = _load_request_lines_locked(request_id, actor_user=warehouse_actor)
+    from .stock_response_contract import validate_editor_input, validate_source_identity_hints, submission_identity, response_version
+    from .stock_response_rules import clear_unable_draft_selections
+    try:
+        submission_key, submission_fingerprint = submission_identity(payload)
+        payload, draft_cleanup = clear_unable_draft_selections(payload, request_lines)
+        raw_payload = payload
+        validate_editor_input(payload, request_row)
+    except ValueError as exc:
+        error = DeliveryRequestOfferError(str(exc), status_code=getattr(exc, "status_code", 400))
+        error.line_errors = getattr(exc, "line_errors", [])
+        raise error from exc
     # Optional response-stage UI metadata cannot choose another approver or
     # override the server's exact/non-exact/inability classification below.
     from .response_policy import validate_response_approval_selection
@@ -354,25 +374,75 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
     except ValueError as exc:
         raise DeliveryRequestOfferError(str(exc)) from exc
     revising = request_row.status == DELIVERY_REQUEST_REVISION
-    if request_row.status not in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_REVISION}:
-        raise DeliveryRequestOfferError("Only a Delivery Request pending Warehouse review can receive a Warehouse response.")
     existing = db.session.execute(
         select(DeliveryRequestOffer).where(DeliveryRequestOffer.delivery_request_id == request_row.id).with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
+    # The header lock serializes first Send and all retries. The existing audit
+    # row is committed atomically with the response; no parallel response table,
+    # notification or inventory write is needed to replay a lost HTTP response.
+    if existing is not None and submission_key:
+        prior = db.session.scalar(select(AuditEvent).where(
+            AuditEvent.module == "delivery_requests", AuditEvent.action == "warehouse_stock_response_prepared",
+            AuditEvent.entity_type == "delivery_request_offer", AuditEvent.entity_id == existing.id,
+            AuditEvent.actor_id == int(actor_id),
+            AuditEvent.event_metadata["submission_key"].astext == submission_key).order_by(AuditEvent.id.desc()).limit(1))
+        if prior is not None:
+            if (prior.event_metadata or {}).get("submission_fingerprint") != submission_fingerprint:
+                raise DeliveryRequestOfferError("This submission identity was already used for a different response. Reload the saved request.", status_code=409)
+            replay = _offer_with_relations(existing.id, lock=False)
+            replay._submission_replayed = True
+            return replay
+    if request_row.status not in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_REVISION}:
+        raise DeliveryRequestOfferError("Only a Delivery Request pending Warehouse review can receive a Warehouse response.", status_code=409)
     if existing is not None and not revising:
-        raise DeliveryRequestOfferError("This Delivery Request already has Warehouse response history.")
+        raise DeliveryRequestOfferError("This Delivery Request already has Warehouse response history.", status_code=409)
+    if existing is None and response_version(payload) != 0:
+        raise DeliveryRequestOfferError("The Warehouse response version changed. Reload the current request.", status_code=409)
     if revising and (existing is None or existing.status != OFFER_STATUS_CHANGES_REQUESTED):
         raise DeliveryRequestOfferError("This response is not awaiting Warehouse revision.")
     if revising:
         require_offer_version(existing, (payload or {}).get('version'))
         existing = _offer_with_relations(existing.id,lock=False)
-    from SIERRA_HEALTHCARE.app.modules.delivery_requests.groups import expand_group_payload, persist_groups
-    from .stock_response_rules import clear_unable_draft_selections
+        if existing.inventory_removal_run_id is not None:
+            # Unaffected stock remained reserved while Warehouse prepared this
+            # revision. Release this proposal's own retained holds inside the
+            # same transaction before validating its replacement selection.
+            # Any failed review/send rolls this release back with the response.
+            _release_offer_holds(existing, terminal_status=OFFER_STATUS_CHANGES_REQUESTED,
+                request_status=DELIVERY_REQUEST_REVISION, actor_id=actor_id,
+                reason="Retained stock is being revalidated in the Warehouse revision after Admin Item Removal.")
+            existing.inventory_removal_run_id = None
+            db.session.flush()
+    from .delivery_timing import validate_delivery_confirmation, apply_delivery_confirmation, offer_timing_snapshot
     try:
-        payload, draft_cleanup = clear_unable_draft_selections(payload, request_lines)
+        confirmed_timing = validate_delivery_confirmation(request_row, payload)
+    except ValueError as exc:
+        raise DeliveryRequestOfferError(str(exc), status_code=getattr(exc, 'status_code', 400)) from exc
+    if not request_row.is_private:
+        from SIERRA_HEALTHCARE.app.modules.operations.closure import require_open_lines
+        try:
+            require_open_lines([line.operations_entry for line in request_lines], DeliveryRequestOfferError)
+        except DeliveryRequestOfferError as exc:
+            error = line_validation_error(str(exc), [line.id for line in request_lines],
+                                          error_type=DeliveryRequestOfferError, kind="purchase_order")
+            error.status_code = 409
+            raise error from exc
+        for line in request_lines:
+            if int(line.item_id) != int(line.operations_entry.item_id):
+                error = line_validation_error("The original Sales PO line changed Item. Reopen the request before preparing stock.",
+                    [line.id], error_type=DeliveryRequestOfferError, kind="item")
+                error.status_code = 409
+                raise error
+    from SIERRA_HEALTHCARE.app.modules.delivery_requests.groups import expand_group_payload, persist_groups
+    try:
+        if request_row.is_celiac:
+            from .celiac import validate_celiac_response_lineage
+            validate_celiac_response_lineage(request_row, request_lines, actor_user=warehouse_actor)
         payload, replacement_groups = expand_group_payload(payload, request_lines)
     except ValueError as exc:
-        raise DeliveryRequestOfferError(str(exc)) from exc
+        error = DeliveryRequestOfferError(str(exc), status_code=getattr(exc, "status_code", 400))
+        error.line_errors = getattr(exc, "line_errors", [])
+        raise error from exc
 
 
     collective_owners = {rid: plan['owner_request_line_id'] for plan in replacement_groups
@@ -489,6 +559,12 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
             )
         ).scalars().unique()
     } if requested_sources else {}
+    try:
+        validate_source_identity_hints(raw_payload, sources)
+    except ValueError as exc:
+        error = DeliveryRequestOfferError(str(exc), status_code=getattr(exc, "status_code", 400))
+        error.line_errors = getattr(exc, "line_errors", [])
+        raise error from exc
     balances = inventory_location_balance_subquery("dr_offer_current_balances")
     available = {
         int(row.allocation_id): int(row.available_qty or 0)
@@ -540,9 +616,11 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
             tracking = tracking_map.get(int(op_line.id))
             remaining = int(tracking.remaining_qty if tracking is not None else int(op_line.quantity or 0))
             if business_qty > remaining:
-                raise line_validation_error(
-                    f"{line_label}: current Operations Remaining Quantity no longer covers Original PO Quantity to Consume {business_qty:,}.",
+                error = line_validation_error(
+                    f"{line_label}: current Remaining Eligible Quantity {max(0, remaining):,} no longer covers proposed quantity {business_qty:,}.",
                     [request_line.id], error_type=DeliveryRequestOfferError)
+                error.status_code = 409
+                raise error
 
         original_item_id = int(request_line.item_id)
         fulfillment_item_ids = {int(child["item_id"]) for child in fulfillments}
@@ -606,9 +684,12 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
                     raise line_validation_error(f"Batch {receipt.batch} is expired and cannot be proposed.", source_request_lines([source_id], normalized, collective_owners), error_type=DeliveryRequestOfferError)
                 source_use_totals[source_id] += int(qty)
                 if source_use_totals[source_id] > max(0, int(available.get(source_id, 0))):
-                    raise line_validation_error(
-                        f"{source.location.display_name} no longer has enough Available stock for Batch {receipt.batch}.",
+                    error = line_validation_error(
+                        f"{items[item_id].item_name} · Batch {receipt.batch} · {source.location.display_name}: "
+                        f"selected {source_use_totals[source_id]:,}; current Available Quantity {max(0, int(available.get(source_id, 0))):,}.",
                         source_request_lines([source_id], normalized, collective_owners), error_type=DeliveryRequestOfferError)
+                    error.status_code = 409
+                    raise error
                 child_allocations.append({"inventory_allocation_id": int(source_id), "qty": int(qty)})
             fulfillment_audit.append({
                 "actual_item_id": item_id,
@@ -643,6 +724,8 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
         offer_ref=next_reference("DRO"), delivery_request_id=int(request_row.id),
         created_by_user_id=int(actor_id), created_at=now, version=1,
     )
+    offer._submission_replayed = False
+    offer.inventory_removal_run_id = None
     if revising:
         offer.version += 1
     # Inability without any proposed supply is a terminal Warehouse outcome,
@@ -656,6 +739,7 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
     offer.responded_at = None
     offer.rejection_reason = None
     offer.updated_at = now
+    apply_delivery_confirmation(offer, confirmed_timing, actor_id=actor_id, now=now)
     db.session.add(offer)
     db.session.flush()
     group_by_request = persist_groups(offer, replacement_groups, int(actor_id))
@@ -724,6 +808,9 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
         actor_id=int(actor_id),
         metadata={
             "delivery_request_id": int(request_row.id),
+            "submission_key": submission_key,
+            "submission_fingerprint": submission_fingerprint,
+            "delivery_timing": offer_timing_snapshot(offer),
             "request_mode": request_row.request_mode,
             "requester_remarks": request_row.remarks,
             "warehouse_reply_remarks": warehouse_reply_remarks,
@@ -766,6 +853,7 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
             "explicit_requester_approval_required": not exact_match and not unable_only,
             "response_approver_user_id": int(request_row.requested_by_user_id) if not exact_match and not unable_only else None,
             "response_approval_policy": "UNABLE_ONLY" if unable_only else "EXACT_ORIGINAL" if exact_match else "REQUESTER",
+            "delivery_timing": offer_timing_snapshot(offer),
             "booking_ref": None,
             "requester_remarks": request_row.remarks,
             "warehouse_reply_remarks": warehouse_reply_remarks,
@@ -962,6 +1050,60 @@ def _release_offer_holds(offer: DeliveryRequestOffer, *, terminal_status: str, r
         metadata={"delivery_request_id": int(request_row.id), "released_qty": int(offer.total_proposed_qty), "terminal_status": terminal_status, "reason": reason},
     )
 
+def invalidate_stock_for_inventory_removal(*, item_ids, removal_run):
+    """Retire selected physical holds without deleting response history.
+
+Unrelated allocations remain active under the shared canonical hold predicate.
+The existing Warehouse revision/version mechanism invalidates requester Accept
+and saved browser drafts until Warehouse supplies a valid current proposal.
+"""
+    from .models import active_offer_stock_predicate
+    from .revisions import record_revision
+    from SIERRA_HEALTHCARE.app.modules.inventory_reset.access import require_inventory_reset_admin
+    actor = require_inventory_reset_admin(actor_id=removal_run.actor_id)
+    if removal_run.status != "RUNNING" or removal_run.workspace != "healthcare":
+        raise DeliveryRequestOfferError("An active Healthcare inventory removal is required.", status_code=403)
+    selected = tuple(sorted({int(value) for value in item_ids}))
+    allocations = list(db.session.scalars(select(DeliveryRequestOfferAllocationLine)
+        .join(DeliveryRequestOfferLine, DeliveryRequestOfferLine.id == DeliveryRequestOfferAllocationLine.offer_line_id)
+        .join(DeliveryRequestOffer, DeliveryRequestOffer.id == DeliveryRequestOfferLine.offer_id)
+        .join(InventoryReceipt, InventoryReceipt.id == DeliveryRequestOfferAllocationLine.inventory_receipt_id)
+        .where(active_offer_stock_predicate(), InventoryReceipt.item_id.in_(selected))
+        .order_by(DeliveryRequestOfferAllocationLine.id).with_for_update(of=DeliveryRequestOfferAllocationLine)))
+    by_offer = {}
+    for allocation in allocations:
+        by_offer.setdefault(allocation.offer_line.offer_id, []).append(allocation)
+    reason = f"{removal_run.removal_ref}: {removal_run.remarks}. Fresh stock selection is required for the removed Items."
+    for offer_id, affected in sorted(by_offer.items()):
+        offer = _offer_with_relations(offer_id, lock=False)
+        request_row = offer.delivery_request
+        record_revision(offer, "WAREHOUSE_REPLIED", actor.id, offer.warehouse_reply_remarks)
+        owner_ids = {row.offer_line_id for row in affected}
+        for allocation in affected:
+            allocation.inventory_removal_run_id = removal_run.id
+        offer.status = OFFER_STATUS_CHANGES_REQUESTED
+        offer.inventory_removal_run_id = removal_run.id
+        offer.change_request_remarks = reason
+        offer.version = int(offer.version) + 1
+        offer.updated_at = utcnow()
+        request_row.status = DELIVERY_REQUEST_REVISION
+        request_row.updated_at = utcnow()
+        affected_lines = []
+        for line in offer.lines:
+            if line.id in owner_ids or line.fulfillment_owner_line_id in owner_ids:
+                line.request_line.status = DELIVERY_REQUEST_REVISION
+                line.request_line.updated_at = utcnow()
+                affected_lines.append(int(line.delivery_request_line_id))
+        db.session.flush()
+        record_revision(offer, "ADMIN_STOCK_REMOVED", actor.id, reason)
+        add_audit_event(module="delivery_requests", action="stock_invalidated_by_item_removal",
+            entity_type="delivery_request_offer", entity_id=offer.id, reference=offer.offer_ref,
+            actor_id=actor.id, summary=f"{offer.offer_ref}: selected stock removed; Warehouse revision required.",
+            metadata={"removal_run_id": removal_run.id, "removal_ref": removal_run.removal_ref,
+                "item_ids": list(selected), "affected_request_line_ids": affected_lines,
+                "retired_allocation_ids": [row.id for row in affected], "reason": reason})
+
+
 def expire_delivery_request_offers(*, now=None, request_id: int | None = None, limit: int = 100, actor_id: int | None = None) -> int:
     """Idempotently release unanswered proposals using Request -> Offer lock order.
 
@@ -969,11 +1111,12 @@ def expire_delivery_request_offers(*, now=None, request_id: int | None = None, l
     after locking the parent Delivery Request first and the Offer second. This matches
     requester Accept/Reject lock order and prevents Accept+Expire dual terminal states.
     """
+    from .models import active_offer_header_predicate
     cutoff = now or utcnow()
     stmt = (
         select(DeliveryRequestOffer.id, DeliveryRequestOffer.delivery_request_id)
         .where(
-            DeliveryRequestOffer.status == OFFER_STATUS_AWAITING_RESPONSE,
+            active_offer_header_predicate(),
             DeliveryRequestOffer.expires_at <= cutoff,
         )
         .order_by(DeliveryRequestOffer.expires_at.asc(), DeliveryRequestOffer.id.asc())
@@ -993,14 +1136,16 @@ def expire_delivery_request_offers(*, now=None, request_id: int | None = None, l
             select(DeliveryRequestOffer.id).where(
                 DeliveryRequestOffer.id == offer_id,
                 DeliveryRequestOffer.delivery_request_id == parent_request_id,
-                DeliveryRequestOffer.status == OFFER_STATUS_AWAITING_RESPONSE,
+                active_offer_header_predicate(),
                 DeliveryRequestOffer.expires_at <= cutoff,
             ).with_for_update(skip_locked=True)
         ).scalar_one_or_none()
         if locked_offer_id is None:
             continue
         offer = _offer_with_relations(int(locked_offer_id), lock=False)
-        if offer is None or offer.status != OFFER_STATUS_AWAITING_RESPONSE or offer.expires_at > cutoff:
+        if (offer is None or offer.status not in {OFFER_STATUS_AWAITING_RESPONSE, OFFER_STATUS_CHANGES_REQUESTED}
+                or (offer.status == OFFER_STATUS_CHANGES_REQUESTED and offer.inventory_removal_run_id is None)
+                or offer.expires_at is None or offer.expires_at > cutoff):
             continue
         _release_offer_holds(
             offer,
@@ -1345,7 +1490,7 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
             actual_fulfillment_qty=physical_qty,
             replacement_group_id=offer_line.replacement_group_id,
             fulfillment_owner_booking_id=(bookings_by_offer_line[int(offer_line.fulfillment_owner_line_id)].id if offer_line.fulfillment_owner_line_id is not None else None),
-            delivery_date=None,
+            delivery_date=offer.confirmed_delivery_from if offer.confirmed_delivery_mode == "SINGLE" else None,
             remarks=booking_remark,
             status="AWAITING_DELIVERY",
             created_by=int(actor_id),
@@ -1578,7 +1723,7 @@ def _fulfill_private_offer(*, request_row: DeliveryRequest, offer: DeliveryReque
     transfer = confirm_transfer_out(
         actor_id=int(actor_id),
         destination_type="Other",
-        destination_name=f"Private Delivery {request_row.request_ref}",
+        destination_name=request_row.delivery_location or f"Private Delivery {request_row.request_ref}",
         external_reference=request_row.request_ref,
         transfer_date=business_today(),
         remarks=f"Private Delivery Request {request_row.request_ref}",
@@ -1674,17 +1819,30 @@ def respond_to_warehouse_offer(*, request_id: int, actor_user, action: str, reje
     offer = _lock_offer_graph(int(offer_id))
     if offer is None:
         raise DeliveryRequestOfferError("Warehouse response no longer exists for this Delivery Request.")
+    offer._decision_replayed = False
     _require_full_request_scope(actor_user, request_row)
     from .approval_services import assert_warehouse_approved
     try:
         assert_warehouse_approved(request_row)
     except ValueError as exc:
         raise DeliveryRequestOfferError(str(exc)) from exc
-    if expected_version is not None:
-        require_offer_version(offer, expected_version)
     normalized_action = str(action or "").strip().upper()
     if normalized_action not in {"ACCEPT", "REJECT"}:
         raise DeliveryRequestOfferError("Response must be Accept or Reject.")
+
+    def committed_decision():
+        # The submitted version precedes the committed decision by exactly one.
+        # An older proposal revision must still conflict, even if another later
+        # proposal has since reached the same terminal state.
+        if expected_version is not None:
+            try:
+                version = int(str(expected_version))
+            except (TypeError, ValueError):
+                raise DeliveryRequestOfferError("Response version is required. Reload the latest response.") from None
+            if version not in {int(offer.version), int(offer.version) - 1}:
+                raise DeliveryRequestOfferError("This response changed in another session. Reload before continuing.", status_code=409)
+        offer._decision_replayed = True
+        return offer
 
     # Idempotent Accept: the request row lock serializes double-click/concurrent
     # responses.  Once the first Accept has committed its one canonical Booking
@@ -1692,22 +1850,33 @@ def respond_to_warehouse_offer(*, request_id: int, actor_user, action: str, reje
     # attempting a second Booking or surfacing an HTTP 500/duplicate-key error.
     if normalized_action == "ACCEPT" and (
         (offer.status == OFFER_STATUS_CONVERTED or offer.status == OFFER_STATUS_ACCEPTED)
-        and request_row.status in {DELIVERY_REQUEST_ACCEPTED, DELIVERY_REQUEST_UNABLE_TO_SUPPLY}
+        and request_row.status in {DELIVERY_REQUEST_ACCEPTED, DELIVERY_REQUEST_UNABLE_TO_SUPPLY, "COMPLETED"}
     ):
         if request_row.status == DELIVERY_REQUEST_UNABLE_TO_SUPPLY:
-            return offer
+            return committed_decision()
         if request_row.request_type == REQUEST_TYPE_PRIVATE:
-            return offer
+            return committed_decision()
         existing_header = db.session.execute(
             select(OperationsBookingHeader)
             .where(OperationsBookingHeader.source_delivery_request_id == int(request_row.id))
             .with_for_update().execution_options(populate_existing=True)
         ).scalar_one_or_none()
         if existing_header is not None:
-            return offer
+            return committed_decision()
+
+    if (normalized_action == "REJECT" and offer.status == OFFER_STATUS_REJECTED
+            and request_row.status == DELIVERY_REQUEST_REJECTED):
+        reason = str(rejection_reason or "").strip()
+        if (not reason or reason != offer.rejection_reason
+                or offer.responded_by_user_id != int(actor_user.id)):
+            raise DeliveryRequestOfferError("This response was already rejected with a different decision. Reload the recorded rejection.", status_code=409)
+        return committed_decision()
+
+    if expected_version is not None:
+        require_offer_version(offer, expected_version)
 
     if offer.status != OFFER_STATUS_AWAITING_RESPONSE or request_row.status != DELIVERY_REQUEST_AWAITING_RESPONSE:
-        raise DeliveryRequestOfferError("This Warehouse proposal is no longer awaiting a response.")
+        raise DeliveryRequestOfferError("This Warehouse proposal is no longer awaiting a response.", status_code=409)
     now = utcnow()
     from .suggestions import current_suggestions
     suggestions = current_suggestions(offer)

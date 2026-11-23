@@ -10,6 +10,7 @@ from collections import defaultdict
 from datetime import date
 from itertools import groupby
 
+from SIERRA_HEALTHCARE.app.modules.operations.fulfillment_aggregates import effective_doe_qty_subquery
 from sqlalchemy import and_, case, exists, func, or_, select
 
 from SIERRA_HEALTHCARE.app.core.timezone import business_today
@@ -52,11 +53,12 @@ def _active_demand_statement(user, spec: dict):
     invoiced = effective_invoiced_qty_subquery("plan_line_invoiced")
     booked = active_booked_qty_subquery("plan_line_booked")
     held = active_on_hold_qty_subquery("plan_line_held")
+    doe = effective_doe_qty_subquery("plan_line_doe")
     remaining = (
         func.coalesce(OperationsOrderLine.quantity, 0)
         - func.coalesce(invoiced.c.invoiced_qty, 0)
         - func.coalesce(booked.c.booked_qty, 0)
-        - func.coalesce(held.c.on_hold_qty, 0)
+        - func.coalesce(held.c.on_hold_qty, 0) - func.coalesce(doe.c.doe_qty, 0)
     )
     stmt = (
         select(
@@ -78,7 +80,7 @@ def _active_demand_statement(user, spec: dict):
         .join(Supplier, Supplier.id == Item.supplier_id)
         .outerjoin(invoiced, invoiced.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(booked, booked.c.operations_order_line_id == OperationsOrderLine.id)
-        .outerjoin(held, held.c.operations_order_line_id == OperationsOrderLine.id)
+        .outerjoin(held, held.c.operations_order_line_id == OperationsOrderLine.id).outerjoin(doe, doe.c.operations_order_line_id == OperationsOrderLine.id)
         .where(OperationsOrderLine.is_active.is_(True), remaining > 0)
     )
     scope = operations_line_scope_predicate(user)

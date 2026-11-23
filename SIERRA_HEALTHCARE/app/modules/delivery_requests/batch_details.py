@@ -24,6 +24,7 @@ def selected_batch_details(allocations):
         if quantity <= 0 or not source_id or not location_id or (source_id in seen):
             raise ValueError('Selected Batch/Location source or quantity is invalid.')
         seen.add(source_id)
+        warehouse = getattr(location, 'warehouse', None) if location is not None else None
         records.append({
             'inventory_receipt_id': receipt_id,
             'inventory_allocation_id': source_id,
@@ -33,6 +34,8 @@ def selected_batch_details(allocations):
             'mfg_date': getattr(receipt, 'mfg_date', None),
             'exp_date': getattr(receipt, 'exp_date', None),
             'selected_qty': quantity,
+            'warehouse': (getattr(warehouse, 'warehouse_code', None)
+                          or getattr(location, 'main_location', None) or '—'),
             'location': location_display_name(location) if location is not None else '—',
         })
     return records

@@ -1,5 +1,6 @@
 """Append-only, relational Warehouse proposal history and substitution mapping."""
 from sqlalchemy import BigInteger, Identity, ForeignKey, Integer, String, Text, DateTime, CheckConstraint, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.core.timezone import utcnow
 
@@ -15,6 +16,7 @@ class DeliveryOfferRevision(db.Model):
     actor_id = db.Column(BigInteger,ForeignKey('users.id',ondelete='RESTRICT'),nullable=False,index=True)
     remarks = db.Column(Text)
     warehouse_remarks = db.Column(Text)
+    delivery_timing_snapshot = db.Column(JSONB, nullable=True)
     created_at = db.Column(DateTime(timezone=True),nullable=False,default=utcnow)
     actor = db.relationship('User')
     lines = db.relationship('DeliveryOfferRevisionLine',back_populates='revision',lazy='selectin',order_by='DeliveryOfferRevisionLine.id')

@@ -2,6 +2,7 @@
 {% block title %}Edit {{ delivery_request.request_ref }} · Delivery Request · {{ app_name }}{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/delivery_request_approval.css') }}?v=0132">{% endblock %}
 {% block content %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_comparison_0195.css') }}?v=0195">
 {% include 'delivery_requests/_workspace_identity.html' %}
 {% include 'delivery_requests/_po_summary.html' %}
 <section class="hero-strip phase4-hero"><div><span class="phase-tag">{{ 'DELIVERY REQUEST APPROVAL' if editor_config.mode == 'approver' else 'RETURNED DELIVERY REQUEST' }}</span><div><h2>Edit Delivery Request</h2><p>{{ 'Save permitted corrections, then return to the approval review.' if editor_config.mode == 'approver' else 'Correct this request and resubmit it for original request approval.' }}</p></div></div></section>
@@ -39,6 +40,8 @@
     <section class="detail-section">
       <div class="drq-editor-fields">
         <fieldset class="drq-replacement-choice"><legend>Replacement Allowed *</legend><input type="hidden" id="drqEditorReplacement"><div><label><input type="radio" name="replacement_allowed" value="yes" required autocomplete="off"> Yes</label><label><input type="radio" name="replacement_allowed" value="no" required autocomplete="off"> No</label></div><small class="drq-inline-error" data-replacement-error role="alert" hidden>Please choose Yes or No.</small></fieldset>
+        <label class="form-field drq-destination-field"><span>Delivery Location</span><input id="drqEditorDeliveryLocation" name="delivery_location" type="text" maxlength="255" placeholder="Receiving point, ward or delivery address" autocomplete="off"><small>Destination receiving location (optional).</small></label>
+        <div class="drq-editor-full">{% with requested_timing=editor_config.initial.requested_delivery|default({}) %}{% include 'delivery_requests/_requested_delivery_timing.html' %}{% endwith %}</div>
         <label class="form-field drq-editor-full"><span>Request Remarks</span><textarea id="drqEditorRemarks" rows="3" maxlength="2000" placeholder="Relevant delivery information and instructions"></textarea></label>
         <label class="form-field drq-editor-full"><span>{{ 'Reason for Edit *' if editor_config.mode == 'approver' else 'Correction Remarks' }}</span><textarea id="drqEditorReason" rows="2" maxlength="2000"{% if editor_config.mode == 'approver' %} required{% endif %} placeholder="Describe the correction for the request history"></textarea></label>
       </div>
@@ -48,4 +51,4 @@
 </section>
 <script type="application/json" id="deliveryApprovalEditorConfig">{{ editor_config|tojson }}</script>
 {% endblock %}
-{% block extra_scripts %}<script src="{{ url_for('static', filename='js/delivery_request_approval.js') }}?v=0189" defer></script>{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static',filename='js/delivery_request_timing.js') }}?v=0195" defer></script><script src="{{ url_for('static', filename='js/delivery_request_approval.js') }}?v=0206" defer></script>{% endblock %}

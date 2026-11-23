@@ -199,6 +199,8 @@ def create_delivery_request(
     po_number: str | None = None,
     request_mode: str | None = None,
     operations_order_id: int | None = None,
+    requested_delivery=None,
+    delivery_location=None,
 ) -> DeliveryRequest:
     """Create one global DRQ plus exact requested quantities atomically.
 
@@ -218,6 +220,16 @@ def create_delivery_request(
         raise DeliveryRequestValidationError("Requester is invalid.") from None
 
     _authorize_requester(requested_by_user)
+    from .presentation import clean_delivery_location
+    try:
+        delivery_location = clean_delivery_location(delivery_location)
+    except ValueError as exc:
+        raise DeliveryRequestValidationError(str(exc)) from exc
+    from .delivery_timing import parse_delivery_window, apply_requested_delivery, requested_delivery_payload
+    try:
+        timing = parse_delivery_window(requested_delivery)
+    except ValueError as exc:
+        raise DeliveryRequestValidationError(str(exc)) from exc
     requested = _normalize_requested_lines(requested_lines)
     clean_remarks = str(remarks or "").strip() or None
     if clean_remarks and len(clean_remarks) > 2000:
@@ -316,8 +328,10 @@ def create_delivery_request(
         request_type=REQUEST_TYPE_PO_DELIVERY,
         request_mode=mode,
         replacement_allowed=mode == REQUEST_MODE_REPLACEMENT_ALLOWED,
+        delivery_location=delivery_location,
         remarks=clean_remarks,
     )
+    apply_requested_delivery(request_row, timing)
     db.session.add(request_row)
     db.session.flush()
 
@@ -350,6 +364,8 @@ def create_delivery_request(
             "delivery_request_id": int(request_row.id),
             "request_ref": request_row.request_ref,
             "requested_by_user_id": actor_id,
+            "requested_delivery": requested_delivery_payload(request_row),
+            "delivery_location": request_row.delivery_location,
             "request_mode": mode,
             "requester_remarks": clean_remarks,
             "operations_entry_ids": [int(line.id) for line, _ in payloads],
@@ -379,6 +395,8 @@ def create_private_delivery_request(
     requested_items,
     replacement_allowed=None,
     remarks: str | None = None,
+    requested_delivery=None,
+    delivery_location=None,
 ) -> DeliveryRequest:
     """Create one no-PO PRIVATE/CASH Delivery Request with normalized Item lines.
 
@@ -394,6 +412,16 @@ def create_private_delivery_request(
         raise DeliveryRequestValidationError("Requester is invalid.") from None
 
     _authorize_requester(requested_by_user)
+    from .presentation import clean_delivery_location
+    try:
+        delivery_location = clean_delivery_location(delivery_location)
+    except ValueError as exc:
+        raise DeliveryRequestValidationError(str(exc)) from exc
+    from .delivery_timing import parse_delivery_window, apply_requested_delivery, requested_delivery_payload
+    try:
+        timing = parse_delivery_window(requested_delivery)
+    except ValueError as exc:
+        raise DeliveryRequestValidationError(str(exc)) from exc
     allow_replacement = explicit_replacement_choice(replacement_allowed)
     if not isinstance(requested_items, list) or not requested_items:
         raise DeliveryRequestValidationError("Add at least one Item to the Private / Cash request.")
@@ -441,8 +469,10 @@ def create_private_delivery_request(
         request_type=REQUEST_TYPE_PRIVATE,
         request_mode=None,
         replacement_allowed=allow_replacement,
+        delivery_location=delivery_location,
         remarks=clean_remarks,
     )
+    apply_requested_delivery(request_row, timing)
     db.session.add(request_row)
     db.session.flush()
 
@@ -484,6 +514,8 @@ def create_private_delivery_request(
             "request_mode": None,
             "replacement_allowed": allow_replacement,
             "requested_by_user_id": actor_id,
+            "requested_delivery": requested_delivery_payload(request_row),
+            "delivery_location": request_row.delivery_location,
             "items": line_audit,
             "total_requested_qty": total_qty,
             "purchase_order_id": None,

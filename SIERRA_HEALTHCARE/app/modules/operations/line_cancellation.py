@@ -31,8 +31,8 @@ def validate_line_cancellation(line, value, *, actor_id):
     if active or booking or snap.booked_qty or snap.on_hold_qty:
         raise OperationsValidationError('This line has active Delivery Requests, approved Warehouse responses, bookings or holds. '
             'Complete or cancel these through Delivery Requests / Delivery Schedule before changing Line Cancelled.')
-    if snap.invoiced_qty or int(line.delivered or 0):
-        raise OperationsValidationError('This line has effective invoices or recorded deliveries and cannot be cancelled or reactivated here. '
+    if snap.invoiced_qty or snap.doe_qty or int(line.delivered or 0):
+        raise OperationsValidationError('This line has effective invoices, DOE or recorded deliveries and cannot be cancelled or reactivated here. '
             'Use the authorized invoice/delivery correction workflow to resolve those records first.')
     if not value and line.line_type == 'NORMAL' and (not line.item_id or snap.remaining_qty <= 0):
         raise OperationsValidationError('A completed or zero-requirement line cannot be reactivated. Review its quantity and history first.')

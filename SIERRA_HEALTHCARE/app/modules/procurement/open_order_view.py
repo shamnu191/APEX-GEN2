@@ -7,27 +7,31 @@ from sqlalchemy import case, func, select
 
 from SIERRA_HEALTHCARE.app.extensions import db
 from .operational_status import operational_line_statement
-from .confirmation_queries import confirmation_lines_statement
+from .confirmation_queries import confirmation_stage_lines_statement
 from .receiving_balance import commitment_totals_by_po_line
 from .models import PurchaseOrderLine
 
 
 def open_line_statement(po_ids):
-    ids = tuple(int(value) for value in po_ids)
+    ids = tuple(int(value) for value in po_ids) if po_ids is not None else None
     lines = operational_line_statement(ids).subquery('open_order_fulfillment')
-    selected = select(PurchaseOrderLine.id).where(PurchaseOrderLine.purchase_order_id.in_(ids))
+    selected = select(PurchaseOrderLine.id)
+    if ids is not None:
+        selected = selected.where(PurchaseOrderLine.purchase_order_id.in_(ids))
     commitments = commitment_totals_by_po_line(selected, ids, cte_prefix='open_view_')
-    answers = confirmation_lines_statement(ids).subquery('open_accepted_answers')
-    # Canonical accepted answers include explicit zero and approved excess.
-    # Pending Factory proposals and legacy order demand are never confirmations.
-    confirmed = case((answers.c.responded, answers.c.confirmed), else_=None)
+    answers = confirmation_stage_lines_statement(ids).subquery('open_accepted_answers')
+    # Only finally accepted positive lines belong in the operational Open view.
+    # Unanswered, explicit Unable to Supply and unresolved proposals stay in
+    # their canonical PO history/decision views; they have no dispatch capacity.
+    confirmed = answers.c.confirmed
     committed = func.coalesce(commitments.c.committed, 0)
     return (select(lines.c.po_id, lines.c.line_id, confirmed.label('confirmed'),
         lines.c.dispatched,
-        case((answers.c.responded, func.greatest(confirmed - committed, 0)), else_=None).label('remaining'),
+        func.greatest(lines.c.authority - committed, 0).label('remaining'),
         func.greatest(committed - lines.c.dispatched, 0).label('receipt_only'))
         .join(answers, answers.c.line_id == lines.c.line_id)
-        .outerjoin(commitments, commitments.c.line_id == lines.c.line_id))
+        .outerjoin(commitments, commitments.c.line_id == lines.c.line_id)
+        .where(answers.c.accepted.is_(True), answers.c.ordered > 0))
 
 
 def _quantities(row):
@@ -41,9 +45,10 @@ def open_order_totals(po_ids):
         return {}
     lines = open_line_statement(ids).subquery('open_order_totals')
     rows = db.session.execute(select(lines.c.po_id,
-        *[func.sum(lines.c[key]).label(key) for key in ('confirmed', 'dispatched', 'remaining')])
+        *[func.sum(lines.c[key]).label(key) for key in ('confirmed', 'dispatched', 'remaining')],
+        func.count().label('line_count'))
         .group_by(lines.c.po_id)).mappings()
-    return {int(row['po_id']): _quantities(row) for row in rows}
+    return {int(row['po_id']): dict(_quantities(row), line_count=int(row['line_count'])) for row in rows}
 
 
 def operational_label(current):
@@ -52,8 +57,10 @@ def operational_label(current):
     code = current.get('status', 'OPEN')
     if code in ('SUPPLIER_CONFIRMED', 'LEGACY_CONFIRMED'):
         return 'Awaiting Dispatch'
-    if code in ('SUPPLIER_PARTIALLY_CONFIRMED', 'SUPPLIER_SHORTFALL', 'SUPPLIER_NOT_CONFIRMED'):
-        return 'Open'
+    if code == 'SUPPLIER_PARTIALLY_CONFIRMED':
+        return 'Partially Confirmed'
+    if code == 'SUPPLIER_SHORTFALL':
+        return 'Confirmed with Shortfall'
     return current.get('status_label') or 'Open'
 
 
@@ -66,8 +73,9 @@ def open_order_detail(po, payload):
         if value is None:
             continue
         receipt_only = receipt_only or bool(value['receipt_only'])
-        rows.append({**{key: line.get(key) for key in ('item_name', 'item_code', 'nupco_code', 'comments_text')},
+        rows.append({**{key: line.get(key) for key in ('item_name', 'item_code', 'nupco_code', 'comments_text', 'line_number', 'confirmation_status', 'confirmation_status_label')},
             'line_id': str(line['id']),
+            'po_line': line.get('line_number'),
             **_quantities(value)})
     return {'lines': rows, 'totals': {key: (str(sum(int(row[key]) for row in rows if row[key] is not None))
             if any(row[key] is not None for row in rows) else None)

@@ -327,6 +327,21 @@
       ${existing ? '' : '<button type="button" class="btn btn-ghost btn-small" data-penalty-po-level>PO-level: no item</button>'}</div>
       <label class="ops-po-opening-ack"><input type="checkbox" data-line-opening-ack ${existing ? 'disabled' : ''}> Reviewed existing bookings / holds for opening correction</label>
       <small class="ops-po-detail-note">Historical Opening is a saved opening balance. Blank leaves it unchanged; zero and negative values are valid. Penalties keep zero quantity and VAT.</small>`;
+  const classificationFields = (existing, data={}) => {
+    const facility=data.facility_type_id==null?'':String(data.facility_type_id);
+    const mode=data.delivery_mode||'';
+    const source=[...document.getElementById('opsMultiFacilityType').options].filter(o=>o.value);
+    const known=source.some(o=>o.value===facility);
+    const choices=source.map(o=>`<option value="${esc(o.value)}" ${existing&&facility===o.value?'selected':''}>${esc(o.textContent)}</option>`).join('');
+    return `<label class="form-field"><span>Delivery Mode</span><select data-line-class="delivery_mode" ${existing?'disabled':''}>${existing?'':'<option value="__default__">Use PO defaults</option>'}<option value="" ${existing&&!mode?'selected':''}>— Not Assigned —</option>${['NUPCO WH','HOSPITAL WH'].map(v=>`<option value="${v}" ${existing&&mode===v?'selected':''}>${v}</option>`).join('')}${existing&&mode&&!['NUPCO WH','HOSPITAL WH'].includes(mode)?`<option value="${esc(mode)}" selected disabled data-historical>${esc(mode)} (Historical)</option>`:''}</select></label>
+      <label class="form-field"><span>Facility Name</span><input type="text" data-line-facility-name maxlength="200" value="${existing?esc(data.facility_name||''):''}" ${existing?'readonly':''} placeholder="Facility Name"></label>
+      <label class="form-field"><span>Facility Type</span><input type="search" data-facility-search="near" placeholder="Search Facility Types" aria-label="Search Facility Types"><select data-line-class="facility_type_id" ${existing?'disabled':''}>${existing?'':'<option value="__default__">Use PO defaults</option>'}<option value="" ${existing&&!facility?'selected':''}>— Not Assigned —</option>${choices}${existing&&facility&&!known?`<option value="${esc(facility)}" selected disabled data-historical>${esc(data.facility_type||'Historical Facility Type')} (Inactive)</option>`:''}</select></label>`;
+  };
+  const applyClassifications=(row,data)=>row.querySelectorAll('[data-line-class]').forEach(el=>{
+    const key=el.dataset.lineClass,value=data[key]==null?'':String(data[key]);
+    el.querySelectorAll('[data-historical]').forEach(o=>o.remove());
+    if(value&&![...el.options].some(o=>o.value===value)){const option=document.createElement('option');option.value=value;option.textContent=key==='facility_type_id'?`${data.facility_type||'Historical Facility Type'} (Inactive)`:`${value} (Historical)`;option.disabled=true;option.dataset.historical='1';el.append(option);}el.value=value;
+  });
   const productCell = (existing, data={}) => `<td class="remote-field ops-po-product">
       <strong class="ops-po-product-name" data-product-display>${esc(data.product_name || 'Select a product')}</strong>
       <small class="ops-po-product-codes" data-product-codes>${esc([data.item_code,data.nupco_code].filter(Boolean).join(' · '))}</small>
@@ -338,7 +353,8 @@
       <button type="button" class="btn btn-secondary btn-small ops-po-more" data-line-more-details>More Details</button><div data-line-secondary hidden><div class="ops-po-detail-grid">
         ${priceCells(0,existing,data)}${openingCell(existing,data)}${priceWithVatCell(existing,data)}
         ${existing ? `<label class="form-field"><span>Delivery Type</span><input type="text" data-line-hospital maxlength="300" readonly></label><label class="form-field"><span>Delivery Location</span><input type="text" data-line-delivery-location maxlength="300" readonly></label>` : ''}
-        ${existing ? (salesRestricted ? ['remarks','tender','hospital_internal_po','moh_code','hospital_code'] : ['area','type','remarks','tender','hospital_internal_po','moh_code','hospital_code']).map(key=>`<label class="form-field"><span>${esc(key.replaceAll('_',' '))}</span><input data-existing-extra="${key}" value="${esc(data[key]||'')}" readonly></label>`).join('') : ''}
+        ${existing ? (salesRestricted ? ['remarks','tender','hospital_internal_po','moh_code','hospital_code'] : ['area','remarks','tender','hospital_internal_po','moh_code','hospital_code']).map(key=>`<label class="form-field"><span>${esc(key.replaceAll('_',' '))}</span><input data-existing-extra="${key}" value="${esc(data[key]||'')}" readonly></label>`).join('') : ''}
+        ${classificationFields(existing,data)}
         ${specialDetails(existing,data)}
         ${existing ? `<small class="ops-po-detail-note">Hold ${esc(data.on_hold||0)} · Booked ${esc(data.booked||0)} · Delivered ${esc(data.delivered||0)}</small>` : ''}
       </div></div></td>`;
@@ -418,9 +434,9 @@
     row.dataset.editing = enabled ? '1' : '0';
     row.querySelector('.ops-po-lookup-fields').hidden = !enabled || salesRestricted;
     row.querySelectorAll('[data-existing-extra]').forEach(el=>{el.readOnly=!enabled;if(!enabled)el.value=row._original?.[el.dataset.existingExtra]||'';});
-    row.querySelectorAll('[data-line-nupco],[data-line-product],[data-line-schedule],[data-line-quantity],[data-line-price],[data-line-hospital],[data-line-delivery-location]').forEach((el) => { el.readOnly = !enabled; });
+    row.querySelectorAll('[data-line-nupco],[data-line-product],[data-line-schedule],[data-line-quantity],[data-line-price],[data-line-hospital],[data-line-delivery-location],[data-line-facility-name]').forEach((el) => { el.readOnly = !enabled; });
     row.querySelectorAll('[data-item-search-button]').forEach((el) => { el.disabled = !enabled; });
-    row.querySelectorAll('[data-line-vat]').forEach((el) => { el.disabled = !enabled; });
+    row.querySelectorAll('[data-line-vat],[data-line-class]').forEach((el) => { el.disabled = !enabled; });
     row.querySelectorAll('[data-line-penalty-value],[data-line-penalty-description],[data-line-opening-reason]').forEach(el=>el.readOnly=!enabled);
     const opening=row.querySelector('[data-line-opening]'); if(opening)opening.readOnly=!enabled || (row._original?.opening_version!=null && !cfg.canCorrectOpening);
     const ack=row.querySelector('[data-line-opening-ack]'); if(ack)ack.disabled=!enabled || !cfg.canCorrectOpening;
@@ -433,6 +449,8 @@
   };
 
   const applyExistingValues = (row, data) => {
+    applyClassifications(row,data);
+    const facilityName=row.querySelector('[data-line-facility-name]');if(facilityName)facilityName.value=data.facility_name||'';
     row.dataset.itemId = String(data.item_id || '');
     row.querySelector('[data-product-display]').textContent=data.product_name||'PO-level penalty';
     row.querySelector('[data-product-codes]').textContent=[data.item_code,data.nupco_code].filter(Boolean).join(' · ');
@@ -490,7 +508,7 @@
 
   const fillCommon = (common = {}) => {
     const mapping = {
-      opsMultiPoDate:'po_date', opsMultiArea:'area', opsMultiPOType:'po_type_id', opsMultiHospital:'hospital', opsMultiDeliveryLocation:'delivery_location', opsMultiHospitalInternalPo:'hospital_internal_po', opsMultiTender:'tender',
+      opsMultiPoDate:'po_date', opsMultiArea:'area', opsMultiPOType:'po_type_id', opsMultiFacilityName:'facility_name', opsMultiFacilityType:'facility_type_id', opsMultiDeliveryMode:'delivery_mode', opsMultiHospital:'hospital', opsMultiDeliveryLocation:'delivery_location', opsMultiHospitalInternalPo:'hospital_internal_po', opsMultiTender:'tender',
       opsMultiMohCode:'moh_code', opsMultiHospitalCode:'hospital_code', opsMultiRemarks:'remarks', opsMultiSupervisorUser:'supervisor_user_id', opsMultiSalesmanUser:'salesman_user_id',
     };
     [['opsMultiSupervisorUser','supervisor_user_id','supervisor'],['opsMultiSalesmanUser','salesman_user_id','med_rep']].forEach(([id,key,label])=>{
@@ -501,6 +519,7 @@
         el.add(opt);
       }
     });
+    for(const [id,key,label] of [['opsMultiFacilityType','facility_type_id','facility_type'],['opsMultiDeliveryMode','delivery_mode','delivery_mode']]){const el=document.getElementById(id);el?.querySelectorAll('[data-historical]').forEach(o=>o.remove());const value=common[key];if(el&&value!=null&&!Array.from(el.options).some(o=>o.value===String(value))){const option=new Option(`${common[label]||value} (Historical)`,String(value));option.dataset.historical='1';option.disabled=true;el.add(option);}}
     Object.entries(mapping).forEach(([id,key]) => { const el=document.getElementById(id); if(el)el.value=common[key] == null ? '' : String(common[key]); });
   };
 
@@ -575,6 +594,10 @@
     const lineNumber=(row.querySelector('[data-line-number]')?.value || lineNo || '').trim();
     if (!lineNumber || lineNumber.length > 80) throw new Error('Enter a PO Line Number of at most 80 characters.');
     const data = {line_number:lineNumber,item_id:itemId || null,schedule_date:schedule || null,quantity:quantityText};
+    const facilityName=(row.querySelector('[data-line-facility-name]')?.value||'').trim()||field('opsMultiFacilityName')||null;
+    if(facilityName && facilityName.length>200)throw new Error('Facility Name must be at most 200 characters.');
+    data.facility_name=facilityName;
+    row.querySelectorAll('[data-line-class]').forEach(el=>{if(el.value!=='__default__')data[el.dataset.lineClass]=el.value||null;});
     if (!salesRestricted) {
       const price = row.querySelector('[data-line-price]').value.trim();
       if ((!price && Number(quantityText) > 0) || (price && !/^-?\d+(?:\.\d{1,3})?$/.test(price))) throw new Error(`Line ${lineNo}: Price W/O VAT is required for positive quantities and may use up to 3 decimal places.`);
@@ -617,6 +640,10 @@
       if (value.length > 300) throw new Error(`Line ${row.dataset.lineNumber}: Delivery fields must be at most 300 characters.`);
       if (value !== String(original[key] || '')) changes[key] = value || null;
     }
+    const facilityName=(row.querySelector('[data-line-facility-name]')?.value||'').trim();
+    if(facilityName.length>200)throw new Error('Facility Name must be at most 200 characters.');
+    if(facilityName!==String(original.facility_name||''))changes.facility_name=facilityName||null;
+    row.querySelectorAll('[data-line-class]').forEach(el=>{const key=el.dataset.lineClass;if(el.value!==String(original[key]??''))changes[key]=el.value||null;});
     const rawQty=row.querySelector('[data-line-quantity]').value;
     // A legacy NULL quantity left untouched is not a request to change it to zero.
     const quantityText=(rawQty==='' && (original.quantity==='' || original.quantity==null)) ? '' : wholeQuantity(rawQty, `Line ${row.dataset.lineNumber} Quantity`);
@@ -702,7 +729,7 @@
   const bindModalInput=(source,target,session)=>{
     restoreInput(target,inputState(source));
     target.removeAttribute('id');target.removeAttribute('name');
-    let key=source.dataset.existingExtra;
+    let key=source.dataset.existingExtra||source.dataset.lineClass;
     if(!key)for(const [attr,name] of [['data-line-quantity','quantity'],['data-line-schedule','schedule_date'],['data-line-price','price_wo_vat'],['data-line-vat','vat_rate'],['data-line-hospital','hospital'],['data-line-delivery-location','delivery_location']])if(source.hasAttribute(attr))key=name;
     if(key)target.dataset.poModalField=key;
     const existing=session.row.dataset.existing==='1';
@@ -721,7 +748,7 @@
     }
     const secondary=row.querySelector('.ops-po-detail-grid');
     if(secondary){const clone=secondary.cloneNode(true);const originalInputs=[...secondary.querySelectorAll('input,select,textarea')],newInputs=[...clone.querySelectorAll('input,select,textarea')];originalInputs.forEach((input,index)=>bindModalInput(input,newInputs[index],session));while(clone.firstChild)modalFields.append(clone.firstChild);}
-    modalFields.querySelectorAll('[data-existing-extra="type"]').forEach(input=>{const label=input.closest('label')?.querySelector('span');if(label)label.textContent='Legacy Type (read-only)';});
+    window.ApexFacilityPicker?.attach(modalFields);
     modalFields.querySelectorAll('[data-existing-extra="remarks"]').forEach(input=>{const textarea=document.createElement('textarea');for(const attr of input.attributes)textarea.setAttribute(attr.name,attr.value);textarea.value=input.value;textarea.readOnly=input.readOnly;textarea.rows=3;input.closest('label').classList.add('is-wide');input.replaceWith(textarea);session.pairs.find(pair=>pair.target===input).target=textarea;});
     // New-line penalty fields keep their existing explicit meaning.
     modalFields.querySelector('[data-line-type]')?.addEventListener('change',event=>{const penalty=event.target.value==='PENALTY';const fields=modalFields.querySelector('[data-penalty-fields]');if(fields)fields.hidden=!penalty;if(penalty)for(const attr of ['quantity','opening','price','vat','price-vat']){const input=modalFields.querySelector(`[data-line-${attr}]`);if(input)input.value='0';}});
@@ -836,7 +863,7 @@
     if (existingPo && !existing_lines.length && !new_lines.length && !closureChanged() && !headerTypeChanged()) return showSuccess('No changes to save.');
     if (!existingPo && !new_lines.length) return showError('Add at least one Product line before saving.');
     const payload = {
-      po_number:poInput.value.trim(), po_date:field('opsMultiPoDate')||null, area:field('opsMultiArea')||null, po_type_id:field('opsMultiPOType')||null,
+      po_number:poInput.value.trim(), po_date:field('opsMultiPoDate')||null, area:field('opsMultiArea')||null, po_type_id:field('opsMultiPOType')||null, facility_type_id:field('opsMultiFacilityType')||null, facility_name:field('opsMultiFacilityName')||null, delivery_mode:field('opsMultiDeliveryMode')||null,
       hospital:field('opsMultiHospital')||null, delivery_location:field('opsMultiDeliveryLocation')||null, hospital_internal_po:field('opsMultiHospitalInternalPo')||null,
       tender:field('opsMultiTender')||null, moh_code:field('opsMultiMohCode')||null, hospital_code:field('opsMultiHospitalCode')||null,
       supervisor_user_id:field('opsMultiSupervisorUser')||null, salesman_user_id:field('opsMultiSalesmanUser')||null,

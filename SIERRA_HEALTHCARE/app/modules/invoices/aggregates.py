@@ -60,6 +60,7 @@ def effective_invoiced_qty_by_operations_line_ids(line_ids: Iterable[int]) -> di
     return result
 
 
-def operational_remaining_qty(quantity, invoiced_qty: int, booked_qty: int = 0, on_hold_qty: int = 0) -> int:
-    """Unchanged Operations formula; do not clamp negatives or override snapshots."""
-    return int(quantity or 0) - int(invoiced_qty or 0) - int(booked_qty or 0) - int(on_hold_qty or 0)
+def operational_remaining_qty(quantity, invoiced_qty: int, booked_qty: int = 0, on_hold_qty: int = 0, doe_qty: int = 0) -> int:
+    """Shared Operations formula; DOE remains separate from effective invoicing."""
+    from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import remaining_qty_value
+    return remaining_qty_value(quantity, invoiced_qty, booked_qty, on_hold_qty, doe_qty)

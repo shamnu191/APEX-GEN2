@@ -1,0 +1,5 @@
+{# Metadata only. Submitted response coverage belongs beside the relevant decision actions. #}
+{% set request_summary = request_summary if request_summary is defined else delivery_request_presenter(delivery_request, comparison_groups|default(none), warehouse=warehouse_view|default(false)) %}
+<section class="drq-summary-0202 drq-summary-0206" aria-label="Request summary">
+  {% include 'delivery_requests/_key_info_0202.html' %}
+</section>

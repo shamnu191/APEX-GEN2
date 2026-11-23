@@ -1,0 +1,8 @@
+{# One authoritative response-coverage presenter shared by requester, Warehouse and Schedule. #}
+{% set coverage = coverage if coverage is defined else delivery_response_coverage(delivery_request, comparison_groups|default(none), warehouse=warehouse_view|default(false)) %}
+<div class="drq-coverage-0202 is-{{ coverage.state }}" data-response-coverage data-coverage-state="{{ coverage.state }}"{% if coverage.percent is not none %} data-coverage-percent="{{ coverage.percent }}"{% endif %}>
+  <div class="drq-coverage-heading"><span>{{ coverage.label }}</span><strong>{% if coverage.percent is not none and coverage.state in ['full','partial','zero'] %}{{ '{:g}'.format(coverage.percent) }}% — {{ 'Fully Covered' if coverage.state == 'full' else 'Partially Covered' if coverage.state == 'partial' else 'Not Covered' }}{% else %}{{ coverage.text }}{% endif %}</strong></div>
+  {% if coverage.percent is not none and coverage.state not in ['invalid','indeterminate','awaiting'] %}<progress max="100" value="{{ coverage.percent }}" aria-label="{{ coverage.label }}: {{ coverage.text }}">{{ coverage.text }}</progress>{% endif %}
+  {% if coverage.message and coverage_show_message|default(true) %}<small>{{ coverage.message }}</small>{% endif %}
+{% if coverage.text == 'Per-item coverage' and not compact_preview|default(false) %}<details class="drq-coverage-items-0202"><summary>View coverage by Item ({{ coverage.lines|length }})</summary><ul class="drq-coverage-lines-0202">{% for line in coverage.lines %}<li><span>{{ line.item_name }}{% if line.item_code %} - {{ line.item_code }}{% endif %}</span><strong>{{ '{:g}'.format(line.percent) ~ '%' if line.percent is not none else 'Not comparable' }}</strong></li>{% endfor %}</ul></details>{% endif %}
+</div>

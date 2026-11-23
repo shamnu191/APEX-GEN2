@@ -49,7 +49,12 @@
         if(el.tagName==='SELECT'){
           let original=labels.get(el);if(!original){original=new Map([...el.options].map(o=>[o.value,o.textContent]));labels.set(el,original);}
           const all=[...original].filter(([v])=>v===''||v==='ALL'||v==='all');
-          const choices=new Map(all);for(const row of values)choices.set(row.value,original.get(row.value)||row.label);
+          // Delivery lifecycle filters are enums, including the Pending group.
+          // Keep their server-rendered choices even when the current result set
+          // has no rows in a particular state. Other categorical facets still
+          // show only matching values; has_matches remains server-authoritative.
+          const choices=new Map(el.hasAttribute('data-facet-fixed-options')?original:all);
+          for(const row of values)choices.set(row.value,original.get(row.value)||row.label);
           const invalid=selected&&!choices.has(selected);
           if(invalid){conflicts++;choices.set(selected,(original.get(selected)||selected)+' — no matches');}
           const frag=document.createDocumentFragment();

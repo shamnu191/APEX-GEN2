@@ -1,6 +1,7 @@
+{% from 'delivery_requests/_status_badge_0208.html' import lifecycle_badge, status_badge with context %}
 {% if delivery_request is defined %}
 <section class="drq-po-context panel" aria-label="Request and PO summary">
-  <div class="panel-head"><strong class="mono">{{ delivery_request.request_ref }}</strong><span>{{ delivery_request.request_type_label }}</span><span class="status-badge {{ delivery_request.status|delivery_status_class }}">{{ delivery_request.status_label }}</span></div>
+  <div class="panel-head"><strong class="mono">{{ delivery_request.request_ref }}</strong><span>{{ delivery_request.request_type_label }}</span>{{ lifecycle_badge(delivery_request) }}</div>
   {% for context in delivery_po_context(delivery_request) %}
   <dl class="drq-context-grid">
     <div><dt>PO Number</dt><dd>{{ context.po_number or ('Pending Warehouse selection' if delivery_request.is_celiac else 'Not applicable') }}</dd></div>

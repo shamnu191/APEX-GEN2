@@ -2,17 +2,18 @@
 {% block title %}{{ "Operations Delivery" if booking_delivery_mode|default(false) else "New Transfer Out" }} · {{ app_name }}{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/transfer_wizard_0208.css') }}?v=0208">
 <script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0164" defer></script>
-<div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('transfer_out.list_transfers') }}">← Back to Transfer Out</a></nav>
+<div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ booking_delivery_back_url if booking_delivery_mode|default(false) else url_for('transfer_out.list_transfers') }}">← {{ booking_delivery_back_label|default('Delivery Schedule') if booking_delivery_mode|default(false) else 'Back to Transfer Out' }}</a></nav>
 
 <section class="hero-strip phase4-hero transfer-out-module-header">
   <div>
     <span class="phase-tag">{{ 'OPERATIONS DELIVERY' if booking_delivery_mode|default(false) else 'OUTBOUND STOCK' }}</span>
-    <div><h2>{{ 'Confirm ASN Delivery' if booking_delivery_mode|default(false) else 'New Transfer Out' }}</h2><p>{% if booking_delivery_mode|default(false) %}Complete the existing Transfer Out delivery workflow. Pre-allocated stock is loaded automatically and cannot be changed.{% else %}Build one Transfer from multiple Items, Batches and exact warehouse Locations.{% endif %}</p></div>
+    <div><h2>{{ 'Confirm Delivery / Transfer Out' if booking_delivery_mode|default(false) else 'New Transfer Out' }}</h2><p>{% if booking_preallocated|default(false) %}Pre-allocated stock is loaded automatically and cannot be changed. Complete Transfer Out to record delivery.{% elif booking_delivery_mode|default(false) %}Select stock for the booked Item, review its exact sources, then confirm delivery.{% else %}Build one Transfer from multiple Items, Batches and exact warehouse Locations.{% endif %}</p></div>
   </div>
-  <a class="btn btn-secondary" href="{{ booking_delivery_back_url if booking_delivery_mode|default(false) else url_for('transfer_out.list_transfers') }}">← {{ 'Delivery Schedule' if booking_delivery_mode|default(false) else 'Transfer History' }}</a>
+  <a class="btn btn-secondary" href="{{ booking_delivery_back_url if booking_delivery_mode|default(false) else url_for('transfer_out.list_transfers') }}">← {{ (booking_delivery_back_label|default('Delivery Schedule')) if booking_delivery_mode|default(false) else 'Transfer History' }}</a>
 </section>
-{% if booking_delivery_mode|default(false) %}<section class="panel operations-delivery-context"><div><span>Booking Ref</span><strong class="mono">{{ booking_context.booking_ref }}</strong></div><div><span>Operations ID</span><strong>{{ booking_context.operations_id }}</strong></div><div><span>PO / Line</span><strong>{{ booking_context.po_number }} · {{ booking_context.line_number }}</strong></div><div><span>Ordered Item</span><strong>{{ booking_context.product_name }}</strong></div>{% if booking_context.fulfillment_mode == 'REPLACEMENT' %}<div><span>Replacement Item{% if booking_context.is_multi_item_fulfillment %}s{% endif %}</span><strong>{{ booking_context.actual_delivery_items_summary or booking_context.replacement_item_name }}</strong></div>{% endif %}<div><span>Booked Quantity</span><strong>{{ '{:,}'.format(booking_context.booked_qty) }} pcs</strong></div>{% if booking_context.fulfillment_mode == 'REPLACEMENT' and booking_context.physical_delivery_qty != booking_context.booked_qty %}<div><span>Actual Delivery Quantity</span><strong>{{ '{:,}'.format(booking_context.physical_delivery_qty) }} pcs</strong></div>{% endif %}<p>{% if booking_preallocated|default(false) %}Batch Allocation is active. Exact actual Item / Batch / Location / Quantity lines are preloaded and locked; stock selection is skipped.{% else %}Final Transfer Out quantity must equal the Actual Delivery Quantity exactly. Only the linked Item can be selected.{% endif %}</p></section>{% endif %}
+{% if delivery_request_context|default(none) %}<section class="panel operations-delivery-context"><div><span>Delivery Request</span><strong>{{ delivery_request_context.request_ref }}</strong></div><div><span>PO Number</span><strong>{{ delivery_po_numbers|default('Not Applicable') }}</strong></div><div><span>Hospital/Destination</span><strong>{{ delivery_request_context.hospital_name or 'Not Recorded' }}</strong></div><div><span>Delivery Location</span><strong data-transfer-delivery-location>{{ values.destination_name or 'Not Recorded' }}</strong></div><div><span>Warehouse Confirmed Delivery</span><strong>{{ finalized_delivery_window(delivery_request_context).label }}</strong></div><div><span>Requested Items</span><strong>{{ delivery_request_context.lines|length }}</strong></div><p>Approved stock is loaded in Step 2. Inventory moves only after final confirmation.</p></section>{% elif booking_delivery_mode|default(false) %}<section class="panel operations-delivery-context"><div><span>Booking Ref</span><strong class="mono">{{ booking_context.booking_ref }}</strong></div><div><span>Operations ID</span><strong>{{ booking_context.operations_id }}</strong></div><div><span>PO / Line</span><strong>{{ booking_context.po_number }} · {{ booking_context.line_number }}</strong></div><div><span>Ordered Item</span><strong>{{ booking_context.product_name }}</strong></div>{% if booking_context.fulfillment_mode == 'REPLACEMENT' %}<div><span>Replacement Item{% if booking_context.is_multi_item_fulfillment %}s{% endif %}</span><strong>{{ booking_context.actual_delivery_items_summary or booking_context.replacement_item_name }}</strong></div>{% endif %}<div><span>Booked Quantity</span><strong>{{ '{:,}'.format(booking_context.booked_qty) }} pcs</strong></div>{% if booking_context.fulfillment_mode == 'REPLACEMENT' and booking_context.physical_delivery_qty != booking_context.booked_qty %}<div><span>Actual Delivery Quantity</span><strong>{{ '{:,}'.format(booking_context.physical_delivery_qty) }} pcs</strong></div>{% endif %}<p>{% if booking_preallocated|default(false) %}Batch Allocation is active. Exact actual Item / Batch / Location / Quantity lines are preloaded and locked; review the approved stock in Step 2.{% else %}Final Transfer Out quantity must equal the Actual Delivery Quantity exactly. Only the linked Item can be selected.{% endif %}</p></section>{% endif %}
 
 <form method="post" action="{{ booking_delivery_action if booking_delivery_mode|default(false) else url_for('transfer_out.new_transfer') }}" id="transferOutForm" class="transfer-out-workflow transfer-progressive-workflow transfer-out-three-column-workflow{% if booking_delivery_mode|default(false) %} booking-delivery-mode{% endif %}"
       data-item-lookup-url="{{ booking_item_lookup_url if booking_delivery_mode|default(false) else url_for('transfer_out.lookup_items') }}"
@@ -25,13 +26,16 @@
       data-location-lookup-url="{{ booking_location_lookup_url if booking_delivery_mode|default(false) else url_for('transfer_out.lookup_locations', inventory_id=0) }}"
       data-batch-locations-url="{{ booking_batch_locations_url if booking_delivery_mode|default(false) else url_for('transfer_out.lookup_batch_locations') }}"
       data-booking-delivery-qty="{{ booking.physical_delivery_qty if booking_delivery_mode|default(false) else '' }}"
+      data-booking-initial-step="{{ booking_initial_step|default(1) }}"
       data-booking-preallocated="{{ 'true' if booking_preallocated|default(false) else 'false' }}"
+      data-delivery-details-url="{{ delivery_details_url|default('') }}"
+      data-delivery-destination-locked="{{ 'true' if delivery_destination_locked|default(true) else 'false' }}"
       data-booking-item-id="{{ booking_context.actual_delivery_item_id if booking_delivery_mode|default(false) else '' }}"
       data-booking-item-name="{{ booking_context.actual_delivery_item_name if booking_delivery_mode|default(false) else '' }}"
       data-booking-item-code="{{ booking_context.replacement_item_code if booking_delivery_mode|default(false) and booking_context.fulfillment_mode == 'REPLACEMENT' else (booking_context.item_code if booking_delivery_mode|default(false) else '') }}"
       data-booking-nupco-code="{{ booking_context.replacement_nupco_code if booking_delivery_mode|default(false) and booking_context.fulfillment_mode == 'REPLACEMENT' else (booking_context.nupco_code if booking_delivery_mode|default(false) else '') }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  {% if booking_delivery_mode|default(false) %}<input type="hidden" name="operations_booking_id" value="{{ booking.id }}">{% endif %}
+  {% if delivery_request_context|default(none) %}<input type="hidden" name="delivery_request_id" value="{{ delivery_request_context.id }}"><input type="hidden" name="delivery_context" value="{{ delivery_context_key }}">{% elif booking_delivery_mode|default(false) %}<input type="hidden" name="operations_booking_id" value="{{ booking.id }}">{% endif %}
   <script type="application/json" id="transferInitialLines">{{ line_rows|tojson }}</script>
   <script type="application/json" id="transferInitialReplacementOriginals">{{ replacement_original_rows|tojson }}</script>
   <script type="application/json" id="transferInitialReplacementPairs">{{ replacement_pair_rows|default([])|tojson }}</script>
@@ -39,6 +43,7 @@
   <input type="hidden" name="replacement_original_payload" id="transferReplacementOriginalPayload" value="">
   <input type="hidden" name="replacement_pair_payload" id="transferReplacementPairPayload" value="">
   <div id="transferSerializedLines" hidden></div>
+  <noscript><p class="allocation-message error" role="alert">JavaScript is required for Transfer Out. Enable it and reload this page to continue; no Inventory has moved.</p></noscript>
 
   <nav class="transfer-progress-nav" id="transferProgressNav" aria-label="Transfer Out progress">
     <div class="transfer-progress-step active" data-workflow-indicator="1"><span>1</span><strong data-progress-label="1">Transfer Details</strong></div>
@@ -60,7 +65,7 @@
     <div data-step-content="1">
       <div class="transfer-details-grid">
         <label class="form-field"><span>Destination Type *</span><select name="destination_type" required><option value="">Select Destination Type</option>{% for option in destination_types %}<option value="{{ option }}" {% if values.destination_type == option %}selected{% endif %}>{{ option }}</option>{% endfor %}</select></label>
-        <label class="form-field" id="transferDestinationNameField"><span>Destination Name *</span><input name="destination_name" value="{{ values.destination_name }}" maxlength="255" required placeholder="e.g. King Fahad Hospital"></label>
+        <label class="form-field" id="transferDestinationNameField"><span>{{ 'Delivery Location' if delivery_request_context|default(none) else 'Destination Name' }} *</span><input name="destination_name" value="{{ values.destination_name }}" {% if delivery_request_context|default(none) and delivery_destination_locked|default(true) %}readonly{% endif %} maxlength="255" required placeholder="{{ 'Enter the actual delivery point' if delivery_request_context|default(none) else 'e.g. King Fahad Hospital' }}">{% if delivery_request_context|default(none) and not delivery_destination_locked|default(true) %}<small class="muted">No Delivery Location was recorded for this request. Enter the actual destination for this Transfer Out.</small>{% endif %}</label>
         <fieldset class="form-field transfer-replacement-choice" id="transferReplacementChoice">
           <legend>TRANSFER TYPE *</legend>
           <div class="transfer-type-segmented" role="radiogroup" aria-label="Transfer Type">
@@ -68,12 +73,12 @@
             <label><input type="radio" name="replacement_mode" value="replacement" {% if values.replacement_mode == 'replacement' %}checked{% endif %} required><span>Replacement</span></label>
           </div>
         </fieldset>
-        <label class="form-field"><span>External Reference</span><input name="external_reference" value="{{ values.external_reference }}" maxlength="255" placeholder="Optional customer / delivery reference"></label>
+        <label class="form-field"><span>External Reference</span><input name="external_reference" value="{{ values.external_reference }}" {% if delivery_request_context|default(none) %}readonly{% endif %} maxlength="255" placeholder="Optional customer / delivery reference"></label>
         <label class="form-field"><span>Transfer Date *</span><input type="date" name="transfer_date" value="{{ values.transfer_date }}" required></label>
         <label class="form-field transfer-wide-field"><span>Remarks</span><textarea name="remarks" rows="3" maxlength="2000" placeholder="Optional operational remarks">{{ values.remarks }}</textarea></label>
       </div>
-      <div class="transfer-step-actions"><a class="btn btn-ghost" href="{{ url_for('transfer_out.list_transfers') }}">Cancel</a><button class="btn btn-primary" type="button" id="transferDetailsContinue">Continue</button></div>
-      <div class="allocation-message" id="transferDetailsMessage" hidden></div>
+      <div class="transfer-step-actions"><a class="btn btn-ghost" href="{{ booking_delivery_back_url if booking_delivery_mode|default(false) else url_for('transfer_out.list_transfers') }}">Back</a><button class="btn btn-primary" type="button" id="transferDetailsContinue">Continue</button></div>
+      <div class="allocation-message" id="transferDetailsMessage" role="alert" hidden></div>
     </div>
     <div class="transfer-step-collapsed" data-step-summary="1" hidden>
       <div class="transfer-step-summary-main"><span class="transfer-complete-mark">✓</span><div><strong>Transfer Details</strong><small id="transferDetailsSummaryText">—</small></div></div>
@@ -146,7 +151,7 @@
         <p id="bookingDeliveryCounterMessage">{{ '{:,}'.format(booking.physical_delivery_qty) }} pcs still required.</p>
       </div>
       {% endif %}
-      <div class="transfer-three-column-selector" id="transferThreeColumnSelector">
+      <div class="transfer-three-column-selector" id="transferThreeColumnSelector" {% if booking_preallocated|default(false) %}hidden{% endif %}>
         <section class="transfer-stock-column transfer-stock-column-items" id="transferItemStage" aria-labelledby="transferItemsColumnTitle">
           <div class="transfer-column-head">
             <div><span class="transfer-column-number">1</span><div><p class="eyebrow">Items</p><h3 id="transferItemsColumnTitle">Transferable Items</h3></div></div>
@@ -289,5 +294,5 @@
 {% endblock %}
 {% block extra_scripts %}
   {{ super() }}
-  {% if not booking_delivery_mode|default(false) %}<script src="{{ url_for('static', filename='js/transfer_replacement_pairs.js') }}?v=0156" defer></script>{% endif %}
+  {% if not booking_delivery_mode|default(false) %}<script src="{{ url_for('static', filename='js/transfer_replacement_pairs.js') }}?v=0208" defer></script>{% endif %}
 {% endblock %}

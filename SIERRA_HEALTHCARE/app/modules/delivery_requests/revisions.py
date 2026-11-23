@@ -23,6 +23,8 @@ def record_revision(offer, event, actor_id, remarks=None, *, original_sources=No
     attributed = attribute_snapshot_sources(live_lines, original_sources or {})
     rev=DeliveryOfferRevision(offer_id=offer.id,version=offer.version,event=event,status=offer.status,actor_id=actor_id,
         remarks=remarks,warehouse_remarks=offer.warehouse_reply_remarks)
+    from .delivery_timing import offer_timing_snapshot
+    rev.delivery_timing_snapshot = offer_timing_snapshot(offer)
     db.session.add(rev);db.session.flush()
     for row in live_lines:
         owner = by_id.get(int(row.fulfillment_owner_line_id)) if row.fulfillment_owner_line_id else None
@@ -50,14 +52,19 @@ def record_revision(offer, event, actor_id, remarks=None, *, original_sources=No
     return rev
 
 
-def revision_history(offer,request_line_ids=None):
+def revision_history(offer,request_line_ids=None, *, public_only=False):
     if offer is None:return []
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import DeliveryRequestLine
     from .suggestion_models import DeliveryOfferSuggestion
     scope_options=[] if request_line_ids is None else [with_loader_criteria(DeliveryOfferRevisionLine,DeliveryOfferRevisionLine.request_line_id.in_(request_line_ids))]
     if request_line_ids is not None:
         scope_options.append(with_loader_criteria(DeliveryOfferSuggestion,DeliveryOfferSuggestion.request_line_id.in_(request_line_ids)))
-    return list(db.session.execute(select(DeliveryOfferRevision).where(DeliveryOfferRevision.offer_id==offer.id)
+    statement = select(DeliveryOfferRevision).where(DeliveryOfferRevision.offer_id==offer.id)
+    if public_only:
+        from .presentation import PUBLIC_RESPONSE_STATUSES
+        statement = statement.where(DeliveryOfferRevision.status.in_(PUBLIC_RESPONSE_STATUSES))
+    return list(db.session.execute(statement
+        .execution_options(populate_existing=True)
         .options(*scope_options,joinedload(DeliveryOfferRevision.actor),
             selectinload(DeliveryOfferRevision.suggestions).options(joinedload(DeliveryOfferSuggestion.original_item),joinedload(DeliveryOfferSuggestion.replacement_item)),
             selectinload(DeliveryOfferRevision.lines).joinedload(DeliveryOfferRevisionLine.request_line).joinedload(DeliveryRequestLine.item),
@@ -68,7 +75,8 @@ def revision_history(offer,request_line_ids=None):
 
 def editor_payload(request_row):
     offer=request_row.offer
-    if offer is None:return {'version':0,'lines':[],'groups':[],'warehouse_reply_remarks':'','stock_response':{'original_stock':[],'groups':[],'unable':[],'warnings':[]}}
+    from .delivery_timing import delivery_timing_payload
+    if offer is None:return {'version':0,'lines':[],'groups':[],'warehouse_reply_remarks':'','delivery_timing':delivery_timing_payload(request_row),'stock_response':{'original_stock':[],'groups':[],'unable':[],'warnings':[]}}
     lines=[]
     for row in offer.lines:
         fulfillments=[]
@@ -131,4 +139,44 @@ def editor_payload(request_row):
     result['suggestions'] = suggestion_editor_rows(offer)
     from .stock_response_rules import editor_stock_response
     result['stock_response'] = editor_stock_response(result, request_row.lines)
+    if offer.inventory_removal_run_id is not None:
+        # First decode the saved, fully attributed historical proposal. Only
+        # then remove retired physical choices from the editable copy; decoding
+        # an incomplete collective basket would invent or lose original-line
+        # attribution. Immutable revision/history rows are left intact.
+        retired = {str(a.inventory_allocation_id) for line in offer.lines
+                   for a in line.allocation_lines if a.inventory_removal_run_id is not None}
+        def current_choices(choices):
+            return [choice for choice in choices if str(choice.get('allocation_id')) not in retired]
+        current_originals = []
+        for original in result['stock_response']['original_stock']:
+            choices = current_choices(original.get('allocations', []))
+            if choices:
+                current_originals.append({**original, 'allocations': choices,
+                    'quantity': str(sum(int(choice['quantity']) for choice in choices))})
+        result['stock_response']['original_stock'] = current_originals
+        for group in result['stock_response']['groups']:
+            current_items = []
+            for item in group.get('items', []):
+                choices = current_choices(item.get('allocations', []))
+                if choices:
+                    current_items.append({**item, 'allocations': choices,
+                        'quantity': str(sum(int(choice['quantity']) for choice in choices))})
+            group['items'] = current_items
+        # Legacy editor consumers receive the same filtered physical state.
+        for line in result['lines']:
+            current_fulfillments = []
+            for child in line.get('fulfillments', []):
+                choices = current_choices(child.get('allocations', []))
+                if choices:
+                    current_fulfillments.append({**child, 'allocations': choices,
+                        'physical_qty': str(sum(int(choice['quantity']) for choice in choices))})
+            line['fulfillments'] = current_fulfillments
+        result['original_stock_sources'] = {rid: current_choices(choices)
+            for rid, choices in result['original_stock_sources'].items() if current_choices(choices)}
+        if retired:
+            result['stock_response']['warnings'].append(
+                'Admin removed selected Inventory Items. Their previous stock selections were cleared; select fresh stock or record the permitted shortage. Other Items remain selected.')
+            result['stock_response']['requires_stock_reselection'] = True
+    result['delivery_timing'] = delivery_timing_payload(request_row)
     return result

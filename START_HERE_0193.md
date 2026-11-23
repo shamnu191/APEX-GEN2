@@ -1,7 +1,5 @@
 # APEX GEN2 0193 — Local Healthcare Migration Repair
 
-> For the **complete DigitalOcean-ready 0193 release**, see `DIGITALOCEAN_UPDATE_0193.md`. This guide covers the local Healthcare migration repair and is not a production deployment procedure.
-
 **Complete APEX GEN2 application, continuing from 0192.** Local development only. Nothing in this package has been deployed, pushed, connected to, or applied to your Healthcare/Life databases.
 
 ## What was corrected

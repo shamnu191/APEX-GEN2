@@ -1,0 +1,10 @@
+<dialog id="deliveryCancelDialog0202" class="controlled-action-dialog drq-action-dialog-0202" aria-labelledby="deliveryCancelTitle0202">
+  <form method="dialog" data-delivery-cancel-form novalidate>
+    <h3 id="deliveryCancelTitle0202">Cancel Scheduled Delivery</h3>
+    <p data-delivery-cancel-description>Cancel this delivery and release its eligible stock commitments.</p>
+    <label class="form-field"><span>Cancellation Reason *</span><textarea name="reason" rows="3" maxlength="2000" required aria-describedby="deliveryCancelError0202"></textarea></label>
+    <p id="deliveryCancelError0202" class="drq-action-error-0202" role="alert" hidden></p>
+    <div class="controlled-actions"><button type="button" class="btn btn-secondary" data-delivery-cancel-close>Back</button><button type="submit" class="btn btn-danger">Confirm Cancellation</button></div>
+  </form>
+</dialog>
+<div class="drq-action-notice-0202" data-delivery-action-notice role="status" hidden></div>

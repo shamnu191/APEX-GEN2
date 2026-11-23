@@ -13,17 +13,18 @@
   </section>
   <div id="poImportMessage" class="opening-message" role="status" aria-live="polite" hidden></div>
   <section class="panel po-import-upload">
-    <div class="panel-head"><div><h2>Upload and compare</h2><p>Sales Order data changes only after you select Confirm Update.</p></div><a class="btn btn-secondary" data-excel-download href="{{ url_for('operations.download_template') }}">Download Template</a></div>
+    <div class="panel-head"><div><h2>Upload and compare</h2><p>Sales Order data changes only after you select Confirm Update.</p></div><a class="btn btn-secondary" data-excel-download href="{{ url_for('operations.download_template') }}">Download 37-Column Template</a></div>
     <form id="poImportUpload" class="opening-toolbar" enctype="multipart/form-data">
       <label class="form-field"><span>Sales Orders workbook (.xlsx)</span><input id="poImportFile" name="file" type="file" accept=".xlsx" required></label>
       <button id="poImportUploadButton" class="btn btn-primary" type="submit">Upload &amp; Compare</button>
       <span class="cell-secondary">Up to 100,000 rows · 50 MB · official template headers detected automatically</span>
     </form>
+    <p class="cell-secondary">This Excel template now matches the 37-column Sales PO export. Enter PO Number, Line Number and NUPCO Code, plus the editable fields you need. For NEW PO lines, Delivered is optional: blank means zero delivered, so Remaining equals QTY; an entered Delivered quantity sets the opening delivered balance, and Remaining becomes QTY minus Delivered. Keep calculated Remaining blank. Existing PO lines cannot change Delivered via Excel. Stock, booking, invoice, DOE, Price totals and penalty history columns are reference-only: leave them blank. Facility Name can be entered or updated in this template; Delivery Mode and Facility Type changes must use the Sales PO editor; DOE and penalty records use their dedicated actions. Older upload templates remain supported.</p>
     <p id="poImportRequiredHeaders" class="po-import-columns-rule"><strong>Required headers:</strong> <code>PO Number</code>, <code>Line Number</code>, <code>NUPCO Code</code>. Include any other official template columns you want to update.</p>
     <details class="po-import-rules"><summary>Partial columns, blank cells, and Remaining Quantity</summary>
       <p>On existing lines, omitted columns and blank optional cells preserve current values. <strong>Zero is an actual value.</strong> To intentionally clear a supported optional text, date, or assignment field, enter <code>[CLEAR]</code>. The comparison will show the current value and <strong>Blank</strong> before you confirm. Use the official template header spelling; duplicate or unrecognized headers require correction.</p>
       <p><strong>REMAINING QUANTITY is a requested target.</strong> The comparison shows that target and the QUANTITY adjustment needed using current invoices, bookings, and active holds. If QUANTITY and REMAINING QUANTITY are both supplied, they must agree. Review the requested target, the underlying QUANTITY change, and any calculated effects before confirming.</p>
-      <p>New lines must include the values required to create a valid Sales Order line. Their Remaining Quantity retains its existing historical opening meaning; missing creation values appear as validation issues.</p>
+      <p>New lines must include the values required to create a valid Sales Order line. If Delivered is blank, their initial Remaining Quantity equals QTY. If Delivered is entered, Remaining equals QTY minus Delivered; missing creation values appear as validation issues.</p>
     </details>
     <div class="opening-toolbar po-import-recovery"><button id="poImportCheck" class="btn btn-ghost" type="button" hidden>Check Current Import</button><span id="poImportRecoveryHelp" class="cell-secondary"></span></div>
   </section>

@@ -1,0 +1,24 @@
+{% from 'delivery_requests/_status_badge_0208.html' import lifecycle_badge, status_badge with context %}
+{% set canonical_request = delivery_request.request if delivery_request.request is defined else delivery_request %}
+{% set compact_preview = true %}
+{% set request_summary = request_summary if request_summary is defined else delivery_request_presenter(delivery_request, comparison_groups|default(none), warehouse=warehouse_view|default(false)) %}
+{% set coverage = request_summary.coverage %}
+{% set full_request_url = url_for('delivery_requests.request_details' if warehouse_view else 'delivery_requests.operations_request_details', request_id=canonical_request.id, return_to=return_to|default('')) %}
+<article class="drq-preview-0202 drq-preview-0206" data-drq-compact-preview data-request-id="{{ canonical_request.id }}" data-request-status="{{ delivery_request.status }}">
+  <section class="drq-preview-context-0206" aria-label="Delivery request information">
+    <header class="drq-preview-header-0202"><div><h2>{{ request_summary.request_ref }}</h2><p>{{ request_summary.request_type_label }}</p></div>{{ lifecycle_badge(delivery_request, warehouse=warehouse_view) }}</header>
+    {% include 'delivery_requests/_key_info_0202.html' %}
+  </section>
+  {% include 'delivery_requests/_preview_comparison_0206.html' %}
+  <section class="drq-preview-outcome-0206" aria-label="Response status and actions">
+    {% with coverage_show_message=false %}{% include 'delivery_requests/_coverage_0202.html' %}{% endwith %}
+    {% if can_respond|default(false) %}<p class="drq-summary-note drq-decision-required">Your decision is required.</p>{% endif %}
+    <footer class="drq-preview-actions-0202"><a class="btn btn-primary btn-small" href="{{ full_request_url }}">View Request</a>
+      {% if warehouse_view %}
+        {% if delivery_request_permissions.edit and delivery_request.status in ['PENDING','PENDING_WAREHOUSE_REVIEW','AWAITING_WAREHOUSE_REVISION'] %}<a class="btn btn-secondary btn-small" href="{{ url_for('delivery_requests.edit_stock_response',request_id=canonical_request.id,return_to=return_to|default('')) }}">{{ 'Edit Stock Response' if delivery_request.offer else 'Prepare Stock Response' }}</a>{% endif %}
+        {% include 'delivery_requests/_delivery_actions_0202.html' %}
+        {% if can_warehouse_reject %}<button type="button" class="btn btn-danger drq-reject-outline btn-small" data-drq-reject-trigger data-drq-id="{{ canonical_request.id }}" data-drq-ref="{{ delivery_request.request_ref }}" data-drq-type="{{ delivery_request.request_type_label }}" data-drq-requester="{{ delivery_request.requested_by.username }}" data-drq-po="{{ request_summary.po_number }}" data-drq-status="{{ delivery_request.status_label }}" data-drq-actor="{{ current_user.id }}" data-drq-version="{{ delivery_request.offer.version if delivery_request.offer else 0 }}" data-drq-url="{{ url_for('delivery_requests.reject_warehouse_request',request_id=canonical_request.id) }}">Reject Request</button>{% endif %}
+      {% elif can_respond|default(false) %}<a class="btn btn-secondary btn-small" href="{{ full_request_url }}#sales-response-approval">Review &amp; Decide</a>{% endif %}
+    </footer>
+  </section>
+</article>

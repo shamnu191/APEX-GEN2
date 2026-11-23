@@ -1,0 +1,85 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Sales PO Line · DOE & Penalties · {{ app_name }}{% endblock %}
+{% block page_heading %}Sales PO Line{% endblock %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static', filename='css/sales_po_fulfillment_0204.css') }}">{% endblock %}
+{% block content %}
+<div class="internal-detail-page spf-page" id="salesPoFulfillment"
+     data-line-id="{{ line.id }}" data-order-id="{{ line.operations_order_id }}"
+     data-history-url="{{ url_for('sales_fulfillment.line_history', line_id=line.id) }}"
+     data-doe-url="{{ url_for('sales_fulfillment.post_doe', line_id=line.id) }}"
+     data-reverse-url="{{ url_for('sales_fulfillment.reverse_doe', entry_id=0) }}"
+     data-penalty-url="{{ url_for('sales_fulfillment.add_penalty', order_id=line.operations_order_id) }}"
+     data-correct-url="{{ url_for('sales_fulfillment.correct_penalty', penalty_id=0) }}">
+  <nav class="internal-detail-nav" aria-label="Record navigation"><a class="btn btn-secondary" href="{{ back_url }}">← Back to Sales PO</a></nav>
+  <section class="panel spf-heading">
+    <div><p class="eyebrow">SALES PO · LINE {{ line.line_number }}</p><h1>{{ line.item.item_name if line.item else line.product_description or 'Non-stock line' }} - {{ line.item.item_code if line.item else line.item_code or '—' }}</h1><p>PO {{ line.order.external_po_number }}</p></div>
+    <div class="spf-actions"><button type="button" class="btn btn-primary" id="spfRecordDoe" hidden>Record DOE</button><button type="button" class="btn btn-secondary" id="spfAddPenalty" hidden>Add Penalty</button><button type="button" class="btn btn-ghost" id="spfRefresh">Refresh History</button></div>
+  </section>
+  <section class="panel spf-context" aria-label="Sales PO information">
+    <div><span>PO Type</span><strong>{{ line.po_type.name if line.po_type else '—' }}</strong></div>
+    <div><span>Delivery Mode</span><strong>{{ line.delivery_mode or '—' }}</strong></div>
+    <div><span>Facility Name</span><strong>{{ line.facility_name or '—' }}</strong></div>
+    <div><span>Facility Type</span><strong>{{ line.facility_type.name if line.facility_type else '—' }}</strong></div>
+    <div><span>Schedule Date</span><strong>{{ line.schedule_date|business_date if line.schedule_date else '—' }}</strong></div>
+  </section>
+  <div class="modal-error" id="spfPageError" role="alert" hidden></div>
+  <p id="spfPageStatus" role="status" aria-live="polite">Loading line history…</p>
+  <section class="panel spf-context spf-balances" aria-label="Current fulfillment" hidden id="spfSummary">
+    <div><span>Remaining Quantity</span><strong id="spfRemaining">—</strong></div>
+    <div><span>Posted DOE Quantity</span><strong id="spfDoeQty">—</strong></div>
+    <div data-doe-money hidden><span>Effective Unit Price Difference</span><strong id="spfDoeRate">—</strong></div>
+    <div data-doe-money hidden><span>DOE Value</span><strong id="spfDoeValue">—</strong></div>
+  </section>
+  <section class="panel spf-history" aria-labelledby="spfDoeHeading">
+    <header><div><h2 id="spfDoeHeading">DOE History</h2><p>DOE records fulfillment by another company at Healthcare's expense. It reduces the open requirement without moving Warehouse stock.</p></div></header>
+    <div class="table-wrap" tabindex="0" aria-label="DOE entries"><table class="erp-table"><thead><tr><th>Reference / Date</th><th class="numeric-cell">Quantity</th><th class="numeric-cell" data-doe-money hidden>Unit Price Difference</th><th class="numeric-cell" data-doe-money hidden>Value</th><th>Status / Remarks</th><th>Action</th></tr></thead><tbody id="spfDoeRows"></tbody></table></div>
+    <p class="cell-secondary" data-doe-money hidden>For multiple posted entries, the effective unit difference is total DOE value divided by total DOE quantity. Reversed entries remain in history and contribute zero to current totals.</p>
+  </section>
+  <section class="panel spf-history" aria-labelledby="spfPenaltyHeading">
+    <header><div><h2 id="spfPenaltyHeading">Penalty History</h2><p>Descriptions apply to this line or its whole PO. DOE price differences are kept separately.</p></div></header>
+    <div id="spfPenaltyRows" class="spf-penalties"></div>
+  </section>
+
+  <dialog class="spf-dialog" id="spfDoeDialog" aria-labelledby="spfDoeTitle">
+    <form id="spfDoeForm">
+      <header><h2 id="spfDoeTitle">Record DOE</h2><button class="modal-close-button" type="button" data-spf-close aria-label="Close DOE form">×</button></header>
+      <p class="spf-dialog-context">PO {{ line.order.external_po_number }} · Line {{ line.line_number }}<br>{{ line.item.item_name if line.item else line.product_description or 'Non-stock line' }} - {{ line.item.item_code if line.item else line.item_code or '—' }}</p>
+      <p>Current Remaining Quantity: <strong id="spfDoeRemaining">—</strong></p>
+      <div class="modal-error" data-spf-error role="alert" hidden></div>
+      <div class="spf-form-grid">
+        <label class="form-field"><span>DOE Quantity *</span><input name="quantity" type="number" min="1" step="1" required inputmode="numeric"></label>
+        <label class="form-field"><span>Unit Price Difference *</span><input name="unit_price_difference" type="number" step="0.001" required inputmode="decimal"><small>Enter 0 when there is no price difference.</small></label>
+        <label class="form-field"><span>DOE Date *</span><input name="effective_date" type="date" required></label>
+        <div class="form-field"><span>DOE Value</span><output id="spfEntryValue">—</output></div>
+        <label class="form-field spf-wide"><span>Remarks / Reason</span><textarea name="remarks" rows="3" maxlength="2000"></textarea></label>
+      </div>
+      <footer><button type="button" class="btn btn-ghost" data-spf-close>Cancel</button><button class="btn btn-primary" type="submit">Post DOE</button></footer>
+    </form>
+  </dialog>
+
+  <dialog class="spf-dialog" id="spfReverseDialog" aria-labelledby="spfReverseTitle">
+    <form id="spfReverseForm"><header><h2 id="spfReverseTitle">Reverse DOE</h2><button class="modal-close-button" type="button" data-spf-close aria-label="Close reversal form">×</button></header>
+      <p id="spfReverseContext"></p><p>This preserves the original entry and records a reasoned reversal of its effective quantity and value.</p>
+      <div class="modal-error" data-spf-error role="alert" hidden></div>
+      <label class="form-field"><span>Reversal Reason *</span><textarea name="reason" rows="3" maxlength="2000" required></textarea></label>
+      <footer><button type="button" class="btn btn-ghost" data-spf-close>Cancel</button><button class="btn btn-danger" type="submit">Confirm Reversal</button></footer>
+    </form>
+  </dialog>
+
+  <dialog class="spf-dialog" id="spfPenaltyDialog" aria-labelledby="spfPenaltyTitle">
+    <form id="spfPenaltyForm"><header><h2 id="spfPenaltyTitle">Add Penalty</h2><button class="modal-close-button" type="button" data-spf-close aria-label="Close penalty form">×</button></header>
+      <p class="spf-dialog-context">PO {{ line.order.external_po_number }} · Line {{ line.line_number }}</p>
+      <div class="modal-error" data-spf-error role="alert" hidden></div>
+      <div class="spf-form-grid">
+        <label class="form-field" id="spfPenaltyScope"><span>Applies To</span><select name="scope"><option value="line">This PO Line</option><option value="order">Whole Purchase Order</option></select></label>
+        <label class="form-field"><span>Penalty Date</span><input name="penalty_date" type="date"></label>
+        <label class="form-field spf-wide"><span>Penalty Description *</span><textarea name="description" rows="3" maxlength="4000" required></textarea></label>
+        <label class="form-field spf-wide"><span>Remarks / Supporting Details</span><textarea name="remarks" rows="2" maxlength="2000"></textarea></label>
+        <label class="form-field spf-wide" id="spfPenaltyReason" hidden><span>Correction Reason *</span><textarea name="reason" rows="2" maxlength="2000"></textarea></label>
+      </div>
+      <footer><button type="button" class="btn btn-ghost" data-spf-close>Cancel</button><button class="btn btn-primary" id="spfSavePenalty" type="submit">Save Penalty</button></footer>
+    </form>
+  </dialog>
+</div>
+{% endblock %}
+{% block extra_scripts %}{{ super() }}<script src="{{ url_for('static', filename='js/sales_po_fulfillment_0204.js') }}" defer></script>{% endblock %}

@@ -1,0 +1,145 @@
+/* Healthcare Delivery Request/Schedule content only. Queue and global shell
+   widths, filters, navigation, theme tokens and stock calculations are unchanged. */
+.drq-preview-0206 {
+  --drq-content-border: var(--apex-border, #d9e3ed);
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 16px;
+  box-sizing: border-box;
+}
+.drq-preview-0206 > section,
+.drq-details-0206 .drq-single-comparison,
+.drq-details-0206 .drq-review-layout > * { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.drq-preview-0206 .drq-preview-header-0202 { gap: 10px; }
+.drq-preview-0206 .drq-preview-header-0202 h2 { font-size: 18px; }
+.drq-preview-0206 .drq-preview-header-0202 p { margin: 4px 0 0; font-size: 12px; }
+.drq-preview-0206 .drq-key-info-0206 {
+  margin-top: 12px;
+  padding: 12px 0 0;
+  gap: 10px 18px;
+  border-bottom: 0;
+}
+.drq-key-info-0206 dt { margin-bottom: 3px; font-size: 11px; }
+.drq-key-info-0206 dd { font-size: 12px; line-height: 1.45; }
+.drq-preview-comparison-0206 { padding-top: 12px; border-top: 1px solid var(--drq-content-border); }
+.drq-comparison-heading-0206 { margin: 0 0 9px; }
+.drq-preview-0206 .drq-comparison-heading-0206 h3,
+#deliverySchedule .drq-preview-0206 .drq-comparison-heading-0206 h3,
+.drq-booking-summary-0206 h3 { margin: 0; font-size: 13px; line-height: 1.4; font-weight: 600; }
+.drq-preview-outcome-0206 { display: grid; gap: 10px; }
+.drq-preview-0206 .drq-preview-actions-0202 { margin: 0; padding-top: 10px; gap: 7px; }
+.drq-preview-0206 .drq-preview-actions-0202 .btn { min-height: 32px; padding: 7px 11px; }
+.drq-preview-0206 .drq-preview-history-0202 { margin: 0; }
+.drq-preview-0206 .drq-summary-note { margin: 0; }
+.drq-preview-0206 .drq-coverage-heading { align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.drq-preview-0206 .drq-coverage-heading strong { text-align: left; }
+.drq-preview-0206 .drq-coverage-0202 progress { margin-top: 6px; height: 4px; }
+
+/* One primary comparison table; long rows scroll inside their own region. */
+.drq-preview-0206 .drq-comparison-minimal-0196 table.drq-comparison-table,
+.drq-details-0206 .drq-comparison-minimal-0196 table.drq-comparison-table,
+.warehouse-response-page .drq-comparison-minimal-0196 table.drq-comparison-table {
+  min-width: 720px;
+  table-layout: auto;
+  font-size: 12px;
+}
+/* Keep each name/code identity on one physical line. The table's intrinsic
+   width expands inside its existing keyboard-accessible horizontal scroller. */
+:is(.drq-preview-0206,.drq-details-0206,.warehouse-response-page) .drq-comparison-minimal-0196 .drq-item-inline {
+  display: inline;
+  white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+:is(.drq-preview-0206,.drq-details-0206,.warehouse-response-page) .drq-comparison-minimal-0196 .drq-comparison-item {
+  display: block;
+  min-width: max-content;
+}
+:is(.drq-preview-0206,.drq-details-0206,.warehouse-response-page) .drq-comparison-minimal-0196 .quantity-cell { white-space: nowrap; }
+.drq-preview-0206 .drq-comparison-minimal-0196 .drq-requested-item-col,
+.drq-details-0206 .drq-comparison-minimal-0196 .drq-requested-item-col { width: 27%; }
+.drq-preview-0206 .drq-comparison-minimal-0196 .drq-requested-qty-col,
+.drq-details-0206 .drq-comparison-minimal-0196 .drq-requested-qty-col { width: 12%; }
+.drq-preview-0206 .drq-comparison-minimal-0196 .drq-proposed-item-col,
+.drq-details-0206 .drq-comparison-minimal-0196 .drq-proposed-item-col { width: 30%; }
+.drq-preview-0206 .drq-comparison-minimal-0196 .drq-proposed-qty-col,
+.drq-details-0206 .drq-comparison-minimal-0196 .drq-proposed-qty-col { width: 12%; }
+.drq-preview-0206 .drq-comparison-minimal-0196 .drq-batches-col,
+.drq-details-0206 .drq-comparison-minimal-0196 .drq-batches-col { width: 19%; }
+:is(.drq-preview-0206,.drq-details-0206,.warehouse-response-page) .drq-comparison-minimal-0196 .drq-group-requested-list {
+  display: grid;
+  grid-template-columns: minmax(max-content,27fr) minmax(max-content,12fr);
+}
+:is(.drq-preview-0206,.drq-details-0206,.warehouse-response-page) .drq-comparison-minimal-0196 .drq-group-proposed-list {
+  display: grid;
+  grid-template-columns: minmax(max-content,30fr) minmax(max-content,12fr) minmax(max-content,19fr);
+}
+:is(.drq-preview-0206,.drq-details-0206,.warehouse-response-page) .drq-comparison-minimal-0196 :is(.drq-group-requested-row,.drq-group-proposed-row) { display: contents; }
+:is(.drq-preview-0206,.drq-details-0206,.warehouse-response-page) .drq-comparison-minimal-0196 :is(.drq-group-requested-row,.drq-group-proposed-row) > div { border-bottom: 1px solid var(--drq-comparison-border); }
+:is(.drq-preview-0206,.drq-details-0206,.warehouse-response-page) .drq-comparison-minimal-0196 :is(.drq-group-requested-row,.drq-group-proposed-row):last-child > div { border-bottom: 0; }
+:is(.drq-preview-0206,.drq-details-0206,.warehouse-response-page) .drq-comparison-minimal-0196 .drq-group-item { min-width: max-content; }
+.drq-preview-0206 .drq-comparison-minimal-0196 .drq-comparison-table > thead > tr > th,
+.drq-preview-0206 .drq-comparison-minimal-0196 .drq-comparison-table > tbody > tr:not(.drq-independent-group) > td,
+.drq-preview-0206 .drq-comparison-minimal-0196 :is(.drq-group-requested-row,.drq-group-proposed-row) > div {
+  padding: 8px 10px;
+  line-height: 1.45;
+}
+.drq-preview-0206 .drq-comparison-minimal-0196 .drq-comparison-item { gap: 2px; }
+.drq-preview-0206 .drq-comparison-minimal-0196 .drq-batch-details > summary { white-space: nowrap; }
+.drq-preview-0206 .drq-comparison-minimal-0196 .drq-batch-facts > div { display: grid; grid-template-columns: minmax(0,1fr); gap: 2px; }
+.drq-preview-0206 .drq-comparison-minimal-0196 .drq-batch-facts dd { text-align: left; }
+.drq-preview-0206 .drq-comparison-minimal-0196 .drq-batch-card { padding: 7px; }
+.drq-preview-0206 .drq-comparison-minimal-0196 .drq-group-caption small { margin-left: 7px; }
+
+/* The full Sales page has metadata once, then its comparison and decision.
+   Coverage is part of that decision, not an additional page-width card. */
+.drq-details-0206 .drq-summary-0206 { padding: 14px 16px; margin-bottom: 14px; }
+.drq-details-0206 .drq-summary-0206 .drq-key-info-0206 { padding: 0; border: 0; gap: 11px 20px; }
+.drq-details-0206 .drq-review-layout { display: grid; grid-template-columns: minmax(0,1fr); align-items: start; gap: 14px; }
+.drq-details-0206 .drq-review-layout > .drq-single-comparison { margin: 0; padding: 16px; }
+.drq-details-0206 .drq-review-layout > .drq-decision-panel-0206 { margin: 0; padding: 16px; }
+.drq-details-0206 .requester-comparison-panel .aw-panel-head { padding-bottom: 11px; }
+.drq-details-0206 .drq-single-comparison .detail-section-heading { margin-bottom: 11px; }
+.drq-decision-panel-0206 { display: grid; gap: 12px; min-width: 0; box-sizing: border-box; }
+.drq-decision-panel-0206 .drq-decision-heading h3 { margin: 0; font-size: 15px; line-height: 1.4; }
+.drq-decision-panel-0206 .drq-decision-state { margin: 0; }
+.drq-decision-panel-0206 .drq-coverage-heading { display: grid; gap: 4px; }
+.drq-decision-panel-0206 .drq-coverage-heading strong { text-align: left; font-size: 14px; }
+.drq-decision-panel-0206 .drq-coverage-0202 progress { height: 4px; margin-top: 7px; }
+.drq-decision-quantities-0206 { margin: 0; padding: 0; display: grid; gap: 7px; font-size: 12px; }
+.drq-decision-quantities-0206 > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.drq-decision-quantities-0206 dt { color: var(--apex-text-muted, #60758b); }
+.drq-decision-quantities-0206 dd { margin: 0; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.drq-decision-panel-0206 .drq-decision-meta { display: grid; gap: 3px; margin: 0; padding-top: 10px; border-top: 1px solid var(--apex-border, #d9e3ed); font-size: 12px; }
+.drq-decision-panel-0206 .drq-decision-meta strong { color: var(--apex-text-muted, #60758b); font-size: 11px; font-weight: 500; }
+.drq-decision-panel-0206 .drq-decision-actions { display: flex; flex-wrap: wrap; gap: 7px; margin: 0; }
+.drq-decision-panel-0206 .drq-decision-actions .btn { flex: 1 1 auto; min-width: 0; min-height: 34px; }
+.drq-details-0206 .drq-decision-panel-0206 .drq-decision-brief,
+.drq-decision-panel-0206 .drq-coverage-note { margin: 0; font-size: 11px; line-height: 1.45; color: var(--apex-text-muted, #60758b); }
+.drq-decision-panel-0206 .drq-decision-reason { font-size: 12px; overflow-wrap: anywhere; }
+.drq-decision-panel-0206 .drq-decision-reason p { margin: 4px 0 0; }
+.drq-decision-panel-0206 .drq-booking-link { font-size: 12px; min-width: 0; white-space: normal; }
+.drq-detail-response-status-0206 { margin-top: 14px; max-width: 480px; }
+.drq-booking-summary-0206 { display: grid; gap: 10px; padding: 12px 0; border-block: 1px solid var(--apex-border, #d9e3ed); font-size: 12px; }
+
+/* The existing Warehouse workflow relocates one live coverage node by stage. */
+.warehouse-response-page .stock-review-actions { display: grid; gap: 12px; min-width: 0; margin-top: 14px; padding: 14px; border: 1px solid var(--apex-border, #d9e3ed); border-radius: 9px; background: var(--apex-surface, #fff); }
+.warehouse-response-page #stockPreparationCoverage:not(:empty),
+.warehouse-response-page #stockReviewCoverage:not(:empty) { min-width: 0; margin: 0 0 10px; }
+.warehouse-response-page #stockReviewActions #stockWorkflowActions { margin: 0; padding-top: 12px; border-top: 1px solid var(--apex-border, #d9e3ed); }
+
+@media (min-width: 1180px) {
+  .drq-details-0206 .drq-review-layout { grid-template-columns: minmax(0,1fr) minmax(270px,300px); }
+}
+@media (max-width: 650px) {
+  .drq-preview-0206 { padding: 12px; gap: 12px; }
+  .drq-preview-0206 .drq-key-info-0206 { gap: 10px 14px; }
+  .drq-details-0206 .drq-review-layout > .drq-single-comparison,
+  .drq-details-0206 .drq-review-layout > .drq-decision-panel-0206 { padding: 12px; }
+  .drq-preview-0206 .drq-preview-header-0202 .status-badge { max-width: 100%; }
+}
+@media (max-width: 400px) {
+  .drq-preview-0206 .drq-key-info-0206 { grid-template-columns: minmax(0,1fr); }
+}

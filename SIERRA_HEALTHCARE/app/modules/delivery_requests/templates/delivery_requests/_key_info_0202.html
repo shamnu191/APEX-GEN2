@@ -1,0 +1,14 @@
+{# A single permission-scoped presenter keeps PO, destination and source-stock identities distinct. #}
+{% set request_summary = request_summary if request_summary is defined else delivery_request_presenter(delivery_request, comparison_groups|default(none), warehouse=warehouse_view|default(false)) %}
+{% set timing = request_summary.timing %}
+<dl class="drq-key-info-0202 drq-key-info-0206">
+  <div><dt>PO Number</dt><dd data-request-po-number>{{ request_summary.po_number }}</dd></div>
+  <div><dt>Hospital / Destination</dt><dd data-request-destination>{{ request_summary.hospital_destination }}</dd></div>
+  <div><dt>Delivery Location</dt><dd data-request-delivery-location>{{ request_summary.delivery_location }}</dd></div>
+  {% if request_summary.area %}<div><dt>Area</dt><dd>{{ request_summary.area }}</dd></div>{% endif %}
+  <div><dt>Requested Delivery</dt><dd data-requested-delivery-label>{{ timing.requested.label if timing.requested else 'Not Recorded' }}</dd></div>
+  <div><dt>Warehouse Confirmed Delivery</dt><dd data-confirmed-delivery-label>{{ timing.final.label if timing.final else 'Awaiting Confirmation' }}{% if timing.proposed and not timing.final %}<small>Proposed: {{ timing.proposed.label }} · awaiting finalization</small>{% endif %}</dd></div>
+  {% if request_summary.meals_box_size %}<div><dt>Meals / Box Size</dt><dd>{{ request_summary.meals_box_size }}</dd></div>{% endif %}
+  {% if not compact_preview|default(false) %}<div><dt>Requested By</dt><dd>{{ delivery_request.requested_by.username if delivery_request.requested_by else 'Not Recorded' }}</dd></div><div><dt>Replacement Allowed</dt><dd>{{ delivery_request.replacement_allowed_label }}</dd></div>{% endif %}
+</dl>
+{% if not compact_preview|default(false) and timing.reason %}<p class="drq-summary-note"><strong>Delivery timing change:</strong> {{ timing.reason }}</p>{% endif %}

@@ -1,0 +1,7 @@
+{# The same authorized comparison powers all DRQ-linked right previews. #}
+<section class="drq-preview-comparison-0206" aria-label="Requested and Warehouse proposed items">
+  <header class="drq-comparison-heading-0206"><h3>Requested &amp; Warehouse Proposed</h3></header>
+  {% with comparison_groups=request_summary.comparisons, requester_view=not warehouse_view|default(false) %}
+    {% include 'delivery_requests/_minimal_comparison_0196.html' %}
+  {% endwith %}
+</section>

@@ -107,7 +107,7 @@ def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date
                                   request_type, status, response_ref, response_date,
                                   remarks, comparisons, draft=False, revision=None, requester_remarks=None, hospital=None, include_internal_details=False,
                                   celiac_area=None, number_of_meals=None, replacement_allowed=None, delivery_location=None, box_size=None,
-                                  request_type_code=None, po_context_rows=None):
+                                  request_type_code=None, po_context_rows=None, delivery_timing=None):
     """Render group-aware original requirements and exact selected batches.
 
     Every physical item is listed once, and its selected batch quantities must
@@ -140,6 +140,15 @@ def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date
         ['Status', 'DRAFT — NOT SUBMITTED' if draft else status, 'Response Ref', response_ref or '—'],
         ['Response Revision', str(revision) if revision is not None else '—', 'Response Date', _date(response_date)],
     ]
+    if delivery_timing:
+        requested_timing = delivery_timing.get('response_requested') or delivery_timing.get('requested')
+        proposed_timing = delivery_timing.get('final') or delivery_timing.get('proposed')
+        meta_rows.append(['Requested Delivery', requested_timing.get('label') if requested_timing else 'Not recorded (legacy)',
+                          'Final Delivery' if delivery_timing.get('final') else 'Warehouse Proposed Delivery',
+                          proposed_timing.get('label') if proposed_timing else 'Not confirmed'])
+        if delivery_timing.get('reason'):
+            meta_rows.append(['Date Change Reason', delivery_timing['reason'],
+                              'Timing Status', 'Finalized' if delivery_timing.get('final') else 'Proposal / subject to workflow approval'])
     if po_context_rows:
         # Group related PO fields in the same compact header. Keep every distinct
         # canonical context, rather than merging an area with another PO's dates.
@@ -147,7 +156,7 @@ def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date
             meta_rows.append(['PO / Type', ' · '.join(str(v) for v in (context.get('po_number'), context.get('po_type')) if v) or '—',
                               'Area', context.get('area') or '—'])
             meta_rows.append(['Delivery Type', context.get('delivery_type') or '—',
-                              'Schedule Date', _date(context.get('schedule_date'))])
+                              'PO Schedule Date', _date(context.get('schedule_date'))])
             meta_rows.append(['Delivery Location', context.get('delivery_location') or '—',
                               'Destination / Hospital', context.get('destination') or (hospital if is_celiac else '—')])
     else:
@@ -258,8 +267,9 @@ def build_delivery_request_summary_pdf(view, suggestions=()):
     po_ref = po_refs[0] if len(po_refs)==1 else f'{len(po_refs)} POs' if po_refs else '—'
     return render_delivery_response_pdf(
         request_ref=request_row.request_ref,po_ref=po_ref,
-        po_context_rows=__import__('SIERRA_HEALTHCARE.app.modules.delivery_requests.po_context', fromlist=['delivery_po_context']).delivery_po_context(request_row),
+        po_context_rows=__import__('SIERRA_HEALTHCARE.app.modules.delivery_requests.po_context', fromlist=['delivery_po_context']).delivery_po_context(view),
         requester=getattr(request_row.requested_by,'username','—'),request_date=request_row.created_at,
+        delivery_timing=__import__('SIERRA_HEALTHCARE.app.modules.delivery_requests.delivery_timing', fromlist=['delivery_timing_payload']).delivery_timing_payload(request_row),
         request_type=request_row.request_type_label,status=request_row.status_label,
         request_type_code=getattr(request_row, 'request_type', None),
         response_ref=offer.offer_ref,response_date=offer.response_at,
@@ -319,6 +329,10 @@ def render_warehouse_rejection_pdf(row, *, visible_lines=None):
         ['Requester', row.requested_by.username if row.requested_by else '—', 'Request Date', _date(row.created_at)],
         ['Rejected By', reviewer, 'Rejected At', format_business_datetime(row.warehouse_rejected_at)],
     ]
+    from .delivery_timing import requested_delivery_payload
+    requested_timing = requested_delivery_payload(row)
+    if requested_timing:
+        info.append(['Requested Delivery', requested_timing['label'], 'Warehouse Delivery', 'No delivery confirmed'])
     if row.is_celiac:
         info.append(['Box Size', row.box_size_label, 'Number of Meals', _qty(row.number_of_meals)])
         info.append(['Area', row.celiac_area_name, 'Hospital', row.hospital_name or '—'])

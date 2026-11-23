@@ -426,7 +426,7 @@ def _inventory_summary_position_commitments(item_id: int, user):
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import (
         DeliveryRequestOffer, DeliveryRequestOfferLine,
         DeliveryRequestOfferAllocationLine, DeliveryRequestLine,
-        OFFER_ACTIVE_ALLOCATION_STATUSES, OFFER_LINE_STOCK_PROPOSED,
+        OFFER_ACTIVE_ALLOCATION_STATUSES, active_offer_stock_predicate, OFFER_LINE_STOCK_PROPOSED,
     )
 
     item_id = int(item_id)
@@ -473,7 +473,7 @@ def _inventory_summary_position_commitments(item_id: int, user):
         .join(InventoryReceipt, InventoryReceipt.id == DeliveryRequestOfferAllocationLine.inventory_receipt_id)
         .join(InventoryReceiptLocation, InventoryReceiptLocation.id == DeliveryRequestOfferAllocationLine.inventory_allocation_id)
         .where(
-            DeliveryRequestOffer.status.in_(tuple(OFFER_ACTIVE_ALLOCATION_STATUSES)),
+            active_offer_stock_predicate(),
             DeliveryRequestOfferLine.disposition == OFFER_LINE_STOCK_PROPOSED,
             OperationsOrderLine.is_active.is_(True),
             OperationsOrderLine.item_id == InventoryReceipt.item_id,
@@ -698,7 +698,7 @@ def direct_pending_batches_statement(search: str = ""):
         .join(InboundReceiptLine, InboundReceiptLine.id == InboundReceiptBatch.inbound_receipt_line_id)
         .join(InboundReceipt, InboundReceipt.id == InboundReceiptLine.inbound_receipt_id)
         .join(Item, Item.id == InboundReceiptLine.item_id)
-        .where(InboundReceipt.source_type == INBOUND_SOURCE_DIRECT, InboundReceiptBatch.inventory_receipt_id.is_(None))
+        .where(InboundReceipt.source_type == INBOUND_SOURCE_DIRECT, InboundReceiptBatch.inventory_receipt_id.is_(None), InboundReceiptLine.inventory_reset_run_id.is_(None), InboundReceiptLine.admin_removal_run_id.is_(None))
         .options(
             joinedload(InboundReceiptBatch.line).joinedload(InboundReceiptLine.item),
             joinedload(InboundReceiptBatch.line).joinedload(InboundReceiptLine.receipt),
@@ -808,6 +808,7 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
         .outerjoin(Shipment, Shipment.id == InboundReceipt.shipment_id)
         .where(
             InboundReceiptLine.good_qty > 0,
+            InboundReceiptLine.inventory_reset_run_id.is_(None), InboundReceiptLine.admin_removal_run_id.is_(None),
             or_(
                 # Purchase Good Qty is already in canonical Inventory. An old
                 # receipt status, short batch sum or spent/fully placed source
@@ -868,6 +869,7 @@ def pending_allocation_batches_statement(search: str = "", *, source_type: str =
         .outerjoin(Shipment, Shipment.id == InboundReceipt.shipment_id)
         .where(
             InboundReceiptLine.good_qty > 0, InboundReceiptBatch.quantity > 0, InboundReceiptBatch.inventory_receipt_id.is_(None),
+            InboundReceiptLine.inventory_reset_run_id.is_(None), InboundReceiptLine.admin_removal_run_id.is_(None),
             or_(InboundReceipt.source_type == "DIRECT", Shipment.status == "RECEIVED_IN_WAREHOUSE"),
         )
         .options(

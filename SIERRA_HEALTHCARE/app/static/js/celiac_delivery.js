@@ -112,11 +112,16 @@
 
   const requestForm = byId('celiacRequestForm');
   if (requestForm) {
-    // New requests always require fresh, explicit choices, including browser restore.
+    // New requests require explicit choices; an unsuccessful POST keeps its own values.
+    const restored = cfg.formValues || {};
     const choices = ['replacement_allowed', 'box_size'];
-    const resetChoices = () => choices.forEach(name => requestForm.querySelectorAll(`[name="${name}"]`).forEach(input => { input.checked = false; }));
+    const resetChoices = () => choices.forEach(name => requestForm.querySelectorAll(`[name="${name}"]`).forEach(input => { input.checked = input.value === String(restored[name] || ''); }));
     resetChoices();
     window.addEventListener('pageshow', event => { if (event.persisted) resetChoices(); });
+    for (const name of ['hospital_name', 'delivery_location', 'number_of_meals', 'remarks']) {
+      const input = requestForm.elements.namedItem(name);
+      if (input && Object.prototype.hasOwnProperty.call(restored, name)) input.value = String(restored[name] ?? '');
+    }
     choices.forEach(name => requestForm.querySelectorAll(`[name="${name}"]`).forEach(input => {
       input.addEventListener('change', () => {
         const inline = requestForm.querySelector(name === 'box_size' ? '[data-box-error]' : '[data-replacement-error]');
@@ -153,6 +158,10 @@
   const requiredLines = () => allLines.filter(line => line.is_required !== false);
   const invalidLines = () => allLines.filter(line => line.error || (line.is_required !== false && !positiveWhole(line.requested_qty)));
   function syncSelection() {
+    if(window.ApexDeliveryCoverage){
+      const coverage=window.ApexDeliveryCoverage.available(requiredLines().map(line=>({id:String(line.id),item_id:String(line.item_id),item_name:line.item_name,item_code:line.item_code,requested:line.requested_qty,available:line.available_qty,valid:!line.error})));
+      window.ApexDeliveryCoverage.render(byId('celiacAvailableCoverage'),coverage,{showLines:true,note:coverage.message||'Requested Quantity remains box denomination × number of meals. Available stock is not prepared stock.'});
+    }
     const invalid = invalidLines(), required = requiredLines();
     continueButton.disabled = submitting || loading || !poId || !required.length || invalid.length > 0;
     byId('celiacSelectionStatus').textContent = `${required.length} required item${required.length === 1 ? '' : 's'} · ${allLines.length} PO lines displayed together.`;

@@ -38,7 +38,7 @@ from .observability import measured
 LINE_FIELDS = frozenset({
     'line_number','item_id','item_code','product_description','item_type','area','type','po_type_id',
     'hospital','delivery_location','schedule_date','price_wo_vat','vat_rate','price_w_vat','quantity','moh_code',
-    'hospital_code','hospital_internal_po','tender','remarks','supervisor','med_rep',
+    'hospital_code','hospital_internal_po','facility_name','tender','remarks','supervisor','med_rep',
     'supervisor_user_id','salesman_user_id','line_type','adjustment_value','adjustment_description',
 })
 RELATION_FIELDS = ('item_id','po_type_id','supervisor_user_id','salesman_user_id')
@@ -93,6 +93,8 @@ def parse_cells(cells, mapping, excel_row):
             parsed[key] = None
             continue
         try:
+            if key in {'delivery_mode', 'facility_type'} and not blank(cell.value):
+                raise OpeningValidationError(f'{label} must be assigned through the Sales PO details. Remove this column or leave its cells blank; Excel cannot change this classification.')
             if getattr(cell, 'data_type', '') == 'f':
                 raise OpeningValidationError(f'{label} must be a literal value, not an Excel formula.')
             if key == 'nupco_code':
@@ -127,12 +129,25 @@ def parse_cells(cells, mapping, excel_row):
     for key, label in (('po_number','PO Number'),('line_number','PO Line Number')):
         if not parsed.get(key):
             errors.append(_error(excel_row, label, '', f'{label} is required.'))
-    derived = {key: parsed.get(key) for key in legacy.DERIVED_INPUT_KEYS if key != 'remaining'}
-    parsed['imported_remaining_qty'] = parsed.get('remaining')
+    delivered_input = parsed.get('delivered')
+    # Delivered is a new-line opening balance, NOT an invoice or physical stock movement.
+    # If the uploaded workbook also supplies Remaining, it may only corroborate
+    # Quantity - Delivered; otherwise two independent fulfilment sources conflict.
+    if delivered_input is not None:
+        qty = parsed.get('quantity')
+        if qty is not None and delivered_input > qty:
+            errors.append(_error(excel_row, 'Delivered', delivered_input, 'Delivered Quantity cannot exceed ordered QTY.'))
+        if qty is not None and parsed.get('remaining') is not None and parsed['remaining'] != qty - delivered_input:
+            errors.append(_error(excel_row, 'REMAINING QTY', parsed['remaining'],
+                'REMAINING QTY is calculated as ordered QTY minus Delivered; leave it blank or enter that exact result.'))
+    parsed['_delivered_provided'] = delivered_input is not None
+    parsed['opening_delivered_qty'] = delivered_input or 0
+    derived = {key: parsed.get(key) for key in legacy.DERIVED_INPUT_KEYS if key not in {'remaining', 'delivered'}}
+    parsed['imported_remaining_qty'] = None if delivered_input is not None else parsed.get('remaining')
     parsed['historical_invoiced_qty'] = None
     try:
         values = validate_entry(kind=parsed['line_type'], qty=parsed.get('quantity'),
-            remaining=parsed.get('remaining'), unit_price=parsed.get('price_wo_vat'),
+            remaining=parsed.get('imported_remaining_qty'), unit_price=parsed.get('price_wo_vat'),
             vat_rate=parsed.get('vat_rate'), value=parsed.get('entry_value'),
             vat_amount=parsed.get('vat_amount'), description=parsed.get('adjustment_description'))
         parsed.update(quantity=values.quantity, historical_invoiced_qty=values.historical_invoiced,
@@ -146,7 +161,9 @@ def parse_cells(cells, mapping, excel_row):
         errors.append(_error(excel_row, 'Entry validation', '', str(exc)))
     for key in legacy.TOTAL_KEYS:
         parsed.pop(key, None)
-    parsed.update(on_hold=0, booked=0, delivered=0, remaining=parsed.get('quantity'))
+    opening = int(parsed.get('opening_delivered_qty') or 0)
+    parsed.update(on_hold=0, booked=0, delivered=opening,
+                  remaining=(int(parsed['quantity']) - opening) if parsed.get('quantity') is not None else None)
     return parsed, errors
 
 
@@ -302,6 +319,9 @@ def _evaluate_chunk(rows_with_errors, batch, *, lock=False, expected=None, locke
         if original_id and (line is None or int(line.id) != original_id):
             errors.append(_error(n, 'PO / Line', '', 'This source identity already has an opening on a renamed/reassigned canonical line. Admin review is required; no duplicate line will be created.'))
         if line:
+            if source.get('_delivered_provided') and int(source.get('opening_delivered_qty') or 0) != int(line.delivered or 0):
+                errors.append(_error(n, 'Delivered', source.get('opening_delivered_qty'),
+                    'Existing Delivered Quantity is read-only. Edit only new PO lines with opening delivery history; use established Warehouse delivery workflows for existing lines.'))
             if not line.is_active or line.item_id != source.get('item_id') or line.quantity != source.get('quantity') or (line.line_type or 'NORMAL') != source.get('line_type', 'NORMAL'):
                 errors.append(_error(n, 'PO / Line', '', 'Existing PO Line is inactive or its Item / PO Quantity differs. Use the authorized edit/correction workflow.'))
             for message in _metadata_conflicts(source, line):
@@ -311,7 +331,7 @@ def _evaluate_chunk(rows_with_errors, batch, *, lock=False, expected=None, locke
             operations_line_id=line.id if line else None, po_qty=source.get('quantity'),
             imported_remaining_qty=source.get('imported_remaining_qty'), historical_invoiced_qty=source.get('historical_invoiced_qty'),
             existing_effective_qty=snap.invoiced_qty if snap else 0,
-            current_remaining_qty=snap.remaining_qty if snap else source.get('quantity'),
+            current_remaining_qty=snap.remaining_qty if snap else int(source.get('quantity') or 0) - int(source.get('opening_delivered_qty') or 0),
             booked_qty=snap.booked_qty if snap else 0, on_hold_qty=snap.on_hold_qty if snap else 0,
             projected_effective_qty=None, projected_remaining_qty=None,
             status='VALID', action='NEW_LINE' if not line else 'UNCHANGED',
@@ -335,15 +355,19 @@ def _evaluate_chunk(rows_with_errors, batch, *, lock=False, expected=None, locke
                 existing_opening=(state.opening.original_po_qty, state.opening.imported_remaining_qty) if state else None,
                 existing_mode=mode, commitments_acknowledged=bool(ack), selected_match_qty=selected_qty)
             stage['projected_effective_qty'] = projection.effective
-            stage['projected_remaining_qty'] = projection.remaining
+            stage['projected_remaining_qty'] = (projection.remaining - (snap.doe_qty if snap else 0)
+                                               - (snap.opening_delivered_qty if snap else int(source.get('opening_delivered_qty') or 0)))
+            if snap and snap.doe_qty and projection.remaining - snap.doe_qty < 0:
+                stage['status'] = 'RECONCILIATION'
+                errors.append(_error(n, 'DOE commitment', snap.doe_qty, 'This historical opening overlaps posted DOE. Reconcile the opening or reverse incorrect DOE before importing.'))
             if projection.issues:
                 stage['status'] = 'RECONCILIATION'
                 errors.extend(_error(n, 'Reconciliation', '', message) for message in projection.issues)
             if line and projection.action == 'ADD_OPENING':
                 stage['action'] = 'ADD_OPENING'
-            if projection.action == 'UNCHANGED':
+            if projection.action == 'UNCHANGED' and not errors:
                 stage['status'] = 'UNCHANGED'
-            elif line and projection.action == 'NO_OPENING':
+            elif line and projection.action == 'NO_OPENING' and not errors:
                 stage['status'] = 'UNCHANGED'
         elif errors:
             stage['status'] = 'INVALID'
@@ -599,9 +623,11 @@ def commit_batch(batch, *, actor, expected_version, progress=None):
                     if source.get(key) is not None: source[key] = Decimal(source[key])
                 if source.get('schedule_date'): source['schedule_date'] = date.fromisoformat(str(source['schedule_date']))
                 source.update({field:record[field] for field in RELATION_FIELDS})
+                opening = int(source.get('opening_delivered_qty') or 0)
                 values.append(dict(operations_order_id=order_ids[record['po_number']],
-                    **{k:source.get(k) for k in LINE_FIELDS}, on_hold=0, booked=0, delivered=0,
-                    remaining=int(record['po_qty']), is_active=True))
+                    **{k:source.get(k) for k in LINE_FIELDS}, on_hold=0, booked=0,
+                    opening_delivered_qty=opening, delivered=opening,
+                    remaining=int(record['po_qty']) - opening, is_active=True))
             created = db.session.execute(insert(OperationsOrderLine).returning(OperationsOrderLine.id,
                 OperationsOrderLine.operations_order_id, OperationsOrderLine.line_number), values).all()
             created_ids = {(order_id,line_no):line_id for line_id,order_id,line_no in created}

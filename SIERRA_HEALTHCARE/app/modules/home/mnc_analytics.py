@@ -12,6 +12,7 @@ import calendar
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
+from SIERRA_HEALTHCARE.app.modules.operations.fulfillment_aggregates import effective_doe_qty_subquery
 from sqlalchemy import and_, case, desc, exists, func, literal, or_, select
 from sqlalchemy.orm import aliased
 
@@ -144,17 +145,18 @@ def _sales_filter(stmt, spec: dict):
 def operations_requirement_subquery(user, spec: dict, name: str = "mnc_requirement"):
     """Canonical open requirement by Item.
 
-    Requirement = Operations Quantity - effective Invoice - active Booking - active Hold.
+    Requirement = Operations Quantity - effective Invoice - active Booking - active Hold - effective DOE.
     The exact same normalized sources used by Sales Orders are reused here.
     """
     invoiced = effective_invoiced_qty_subquery(f"{name}_invoice")
     booked = active_booked_qty_subquery(f"{name}_booking")
     held = active_on_hold_qty_subquery(f"{name}_hold")
+    doe = effective_doe_qty_subquery(f"{name}_doe")
     remaining = (
         func.coalesce(OperationsOrderLine.quantity, 0)
         - func.coalesce(invoiced.c.invoiced_qty, 0)
         - func.coalesce(booked.c.booked_qty, 0)
-        - func.coalesce(held.c.on_hold_qty, 0)
+        - func.coalesce(held.c.on_hold_qty, 0) - func.coalesce(doe.c.doe_qty, 0)
     )
     stmt = (
         select(
@@ -163,13 +165,14 @@ def operations_requirement_subquery(user, spec: dict, name: str = "mnc_requireme
             func.sum(func.coalesce(invoiced.c.invoiced_qty, 0)).label("invoiced_qty"),
             func.sum(func.coalesce(booked.c.booked_qty, 0)).label("booked_qty"),
             func.sum(func.coalesce(held.c.on_hold_qty, 0)).label("on_hold_qty"),
+            func.sum(func.coalesce(doe.c.doe_qty, 0)).label("doe_qty"),
             func.sum(case((open_po_predicate(), remaining), else_=0)).label("remaining_qty"),
         )
         .select_from(OperationsOrderLine)
         .join(Item, Item.id == OperationsOrderLine.item_id)
         .outerjoin(invoiced, invoiced.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(booked, booked.c.operations_order_line_id == OperationsOrderLine.id)
-        .outerjoin(held, held.c.operations_order_line_id == OperationsOrderLine.id)
+        .outerjoin(held, held.c.operations_order_line_id == OperationsOrderLine.id).outerjoin(doe, doe.c.operations_order_line_id == OperationsOrderLine.id)
         .where(OperationsOrderLine.is_active.is_(True), OperationsOrderLine.item_id.is_not(None))
     )
     predicate = operations_line_scope_predicate(user)
@@ -196,8 +199,9 @@ def operations_commitment_totals(user, spec: dict) -> dict[str, float]:
         func.coalesce(func.sum(req.c.booked_qty), 0),
         func.coalesce(func.sum(req.c.on_hold_qty), 0),
         func.coalesce(func.sum(req.c.remaining_qty), 0),
+        func.coalesce(func.sum(req.c.doe_qty), 0),
     )).one()
-    return dict(zip(("ordered", "invoiced", "booked", "on_hold", "remaining"), (float(v or 0) for v in row)))
+    return dict(zip(("ordered", "invoiced", "booked", "on_hold", "remaining", "doe"), (float(v or 0) for v in row)))
 
 
 def current_stock_by_item_subquery(spec: dict, name: str = "mnc_stock_by_item"):
@@ -277,21 +281,22 @@ def po_quantity_status_payload(user, spec: dict):
             {"label": "Booked", "primary": totals["booked"]},
             {"label": "On Hold", "primary": totals["on_hold"]},
             {"label": "Due", "primary": totals["remaining"]},
+            {"label": "DOE", "primary": totals["doe"]},
         ]
         maxv = max((p["primary"] for p in points), default=0)
         for p in points: p["height"] = 0 if maxv <= 0 else max(2, round(p["primary"] / maxv * 100, 2))
         series_labels = ["Quantity"]
     else:
-        maxv = max(totals["invoiced"], totals["booked"], totals["on_hold"], totals["remaining"], 0)
+        maxv = max(totals["invoiced"], totals["booked"], totals["on_hold"], totals["remaining"], totals["doe"], 0)
         def height(v): return 0 if maxv <= 0 else max(2, round(v / maxv * 100, 2))
         points = [{
             "label": f"Ordered {ordered:,.0f}",
             "primary": totals["invoiced"], "secondary": totals["booked"],
-            "tertiary": totals["on_hold"], "quaternary": totals["remaining"],
+            "tertiary": totals["on_hold"], "quaternary": totals["remaining"], "quinary": totals["doe"],
             "height": height(totals["invoiced"]), "secondary_height": height(totals["booked"]),
-            "tertiary_height": height(totals["on_hold"]), "quaternary_height": height(totals["remaining"]),
+            "tertiary_height": height(totals["on_hold"]), "quaternary_height": height(totals["remaining"]), "quinary_height": height(totals["doe"]),
         }]
-        series_labels = ["Invoiced", "Booked", "On Hold", "Due"]
+        series_labels = ["Invoiced", "Booked", "On Hold", "Due", "DOE"]
     pct = lambda n: 0 if ordered == 0 else round(n / ordered * 100, 2)
     return {
         "kind": "chart", "title_override": "PO / Order Quantity Status", "series_labels": series_labels,
@@ -299,9 +304,9 @@ def po_quantity_status_payload(user, spec: dict):
         "kpis": [
             {"label": "Ordered", "value": ordered}, {"label": "Invoiced", "value": totals["invoiced"]},
             {"label": "Booked", "value": totals["booked"]}, {"label": "On Hold", "value": totals["on_hold"]},
-            {"label": "Due", "value": totals["remaining"]},
+            {"label": "Due", "value": totals["remaining"]}, {"label": "DOE", "value": totals["doe"]},
         ],
-        "footnote": f"Invoiced {pct(totals['invoiced'])}% · Committed {pct(totals['invoiced'] + totals['booked'] + totals['on_hold'])}% · Due {pct(totals['remaining'])}%",
+        "footnote": f"Invoiced {pct(totals['invoiced'])}% · DOE {pct(totals['doe'])}% · Committed {pct(totals['invoiced'] + totals['booked'] + totals['on_hold'] + totals['doe'])}% · Due {pct(totals['remaining'])}%",
         "detail_available": True,
     }
 
@@ -310,14 +315,15 @@ def top_due_pos_payload(user, spec: dict):
     invoiced = effective_invoiced_qty_subquery("mnc_top_due_inv")
     booked = active_booked_qty_subquery("mnc_top_due_book")
     held = active_on_hold_qty_subquery("mnc_top_due_hold")
-    remaining = (func.coalesce(OperationsOrderLine.quantity, 0) - func.coalesce(invoiced.c.invoiced_qty, 0) - func.coalesce(booked.c.booked_qty, 0) - func.coalesce(held.c.on_hold_qty, 0))
+    doe = effective_doe_qty_subquery("mnc_top_due_doe")
+    remaining = (func.coalesce(OperationsOrderLine.quantity, 0) - func.coalesce(invoiced.c.invoiced_qty, 0) - func.coalesce(booked.c.booked_qty, 0) - func.coalesce(held.c.on_hold_qty, 0) - func.coalesce(doe.c.doe_qty, 0))
     stmt = (
         select(OperationsOrder.id, OperationsOrder.external_po_number.label("label"), func.sum(remaining).label("value"))
         .select_from(OperationsOrderLine).join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
         .join(Item, Item.id == OperationsOrderLine.item_id)
         .outerjoin(invoiced, invoiced.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(booked, booked.c.operations_order_line_id == OperationsOrderLine.id)
-        .outerjoin(held, held.c.operations_order_line_id == OperationsOrderLine.id)
+        .outerjoin(held, held.c.operations_order_line_id == OperationsOrderLine.id).outerjoin(doe, doe.c.operations_order_line_id == OperationsOrderLine.id)
         .where(OperationsOrderLine.is_active.is_(True))
     )
     predicate = operations_line_scope_predicate(user)
@@ -619,8 +625,9 @@ def expiry_batch_detail_statement(spec:dict):
 
 def requirement_detail_statement(user,spec:dict):
     inv=effective_invoiced_qty_subquery("mnc_req_detail_inv"); book=active_booked_qty_subquery("mnc_req_detail_book"); hold=active_on_hold_qty_subquery("mnc_req_detail_hold")
-    remaining=func.coalesce(OperationsOrderLine.quantity,0)-func.coalesce(inv.c.invoiced_qty,0)-func.coalesce(book.c.booked_qty,0)-func.coalesce(hold.c.on_hold_qty,0)
-    stmt=select(OperationsOrderLine.id,OperationsOrder.external_po_number.label("po"),OperationsOrderLine.line_number,Item.item_code,Item.item_name,OperationsOrderLine.quantity.label("order_qty"),func.coalesce(inv.c.invoiced_qty,0).label("invoiced_qty"),func.coalesce(book.c.booked_qty,0).label("booked_qty"),func.coalesce(hold.c.on_hold_qty,0).label("on_hold_qty"),remaining.label("remaining_qty"),OperationsOrderLine.med_rep.label("sales_rep"),OperationsOrderLine.tender,OperationsOrderLine.hospital.label("delivery_type"),OperationsOrderLine.delivery_location.label("delivery_location")).select_from(OperationsOrderLine).join(OperationsOrder,OperationsOrder.id==OperationsOrderLine.operations_order_id).join(Item,Item.id==OperationsOrderLine.item_id).outerjoin(inv,inv.c.operations_order_line_id==OperationsOrderLine.id).outerjoin(book,book.c.operations_order_line_id==OperationsOrderLine.id).outerjoin(hold,hold.c.operations_order_line_id==OperationsOrderLine.id).where(OperationsOrderLine.is_active.is_(True), open_po_predicate())
+    doe=effective_doe_qty_subquery("mnc_req_detail_doe")
+    remaining=func.coalesce(OperationsOrderLine.quantity,0)-func.coalesce(inv.c.invoiced_qty,0)-func.coalesce(book.c.booked_qty,0)-func.coalesce(hold.c.on_hold_qty,0)-func.coalesce(doe.c.doe_qty,0)
+    stmt=select(OperationsOrderLine.id,OperationsOrder.external_po_number.label("po"),OperationsOrderLine.line_number,Item.item_code,Item.item_name,OperationsOrderLine.quantity.label("order_qty"),func.coalesce(inv.c.invoiced_qty,0).label("invoiced_qty"),func.coalesce(book.c.booked_qty,0).label("booked_qty"),func.coalesce(hold.c.on_hold_qty,0).label("on_hold_qty"),remaining.label("remaining_qty"),OperationsOrderLine.med_rep.label("sales_rep"),OperationsOrderLine.tender,OperationsOrderLine.hospital.label("delivery_type"),OperationsOrderLine.delivery_location.label("delivery_location")).select_from(OperationsOrderLine).join(OperationsOrder,OperationsOrder.id==OperationsOrderLine.operations_order_id).join(Item,Item.id==OperationsOrderLine.item_id).outerjoin(inv,inv.c.operations_order_line_id==OperationsOrderLine.id).outerjoin(book,book.c.operations_order_line_id==OperationsOrderLine.id).outerjoin(hold,hold.c.operations_order_line_id==OperationsOrderLine.id).outerjoin(doe,doe.c.operations_order_line_id==OperationsOrderLine.id).where(OperationsOrderLine.is_active.is_(True), open_po_predicate())
     pred=operations_line_scope_predicate(user)
     if pred is not None:stmt=stmt.where(pred)
     stmt=_sales_filter(_apply_item_filters(stmt,spec,item_col=OperationsOrderLine.item_id),spec)

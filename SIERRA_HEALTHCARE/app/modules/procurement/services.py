@@ -382,6 +382,9 @@ def po_line_progress(po_id: int) -> list[dict]:
     local_dispatch_map = {int(row.line_id): row
         for row in db.session.execute(select(local_dispatch_totals))}
     legacy = response is None and _legacy_downstream_exists(po_id)
+    from .confirmation_queries import confirmation_stage_lines_statement
+    stage_rows = {int(row.line_id): row for row in db.session.execute(
+        confirmation_stage_lines_statement((po_id,)))}
     rows = []
     for line in lines:
         quantity_state = canonical_line_quantities[int(line.id)]
@@ -389,12 +392,15 @@ def po_line_progress(po_id: int) -> list[dict]:
         cancelled = int(quantity_state.cancelled_qty)
         remaining_ordered = int(quantity_state.remaining_qty)
         sr_line = response_lines.get(line.id)
-        responded = bool(sr_line is not None and sr_line.response_recorded) or legacy
-        recorded_approved = int(sr_line.approved_qty) if sr_line is not None else (remaining_ordered if legacy else 0)
+        stage = stage_rows.get(int(line.id))
+        responded = bool(sr_line is not None and sr_line.response_recorded)
+        # A historical dispatch proves movement on its own line, never a
+        # supplier answer for every sibling. Preserve missing-vs-zero semantics.
+        recorded_approved = int(sr_line.approved_qty) if sr_line is not None else 0
         # Confirmation is the supplier's actual response, including additional
         # production. Physical/cancellation authority remains a separate bounded
         # quantity; recording excess never amends the original PO automatically.
-        approved = max(0, recorded_approved)
+        approved = max(0, recorded_approved) if responded else 0
         dispatched = dispatched_map.get(line.id, 0)
         effective = min(approved, remaining_ordered)
         local = getattr(line, "procurement_route", "INTERNATIONAL") == "LOCAL_FACTORY"
@@ -406,11 +412,16 @@ def po_line_progress(po_id: int) -> list[dict]:
                 int(sr_line.ordered_qty) if sr_line is not None else remaining_ordered,
                 responded,
             )
+        if stage is not None and stage.unresolved:
+            # A pending/rejected Factory revision is not final supplier supply.
+            # Actual historical dispatch/receipt values below remain unchanged.
+            effective = 0
         receipts = received_map.get(int(line.id))
         physical_received = int(receipts.received or 0) if receipts else 0
         direct_received = int(receipts.local_received or 0) if receipts else 0
         local_received = physical_received if local else direct_received
         committed = committed_map.get(int(line.id),0)
+        confirmation_ambiguous = not responded and (recorded_approved > 0 or committed > 0 or dispatched > 0 or physical_received > 0)
         remaining = (max(0, effective - committed) if strict_local or not local else 0)
         # Before Supplier Review, the current uncancelled quantity is the ceiling.
         # After Supplier Review, only the current confirmed, undispatched quantity
@@ -434,7 +445,12 @@ def po_line_progress(po_id: int) -> list[dict]:
             "requires_factory_dispatch": strict_local,
             "physical_received":physical_received,"direct_local_received":direct_received,
             "eta": sr_line.eta if sr_line is not None else None,
-            "remaining_dispatch": remaining, "cancellable": cancellable, "legacy": legacy,
+            "remaining_dispatch": remaining, "cancellable": cancellable,
+            "legacy": bool(legacy and confirmation_ambiguous),
+            "confirmation_ambiguous": confirmation_ambiguous,
+            "confirmation_unresolved": bool(stage.unresolved) if stage is not None else not responded,
+            "awaiting_requester": bool(stage.awaiting_requester) if stage is not None else False,
+            "final_response": bool(stage.final_response) if stage is not None else responded,
         })
     return rows
 
@@ -1027,10 +1043,11 @@ def supplier_review_state(po_id: int) -> dict:
     approved = sum(row["approved"] for row in line_rows)
     shortfall = sum(row["shortfall"] for row in line_rows)
     excess = sum(row["excess_confirmed"] for row in line_rows)
-    positive = approved > 0
+    positive = any(row["final_response"] and row["approved"] > 0 for row in line_rows)
+    from .confirmation_queries import confirmation_summary_map
     from .confirmation_rules import confirmation_summary
-    summary = confirmation_summary([{"ordered":row["remaining_ordered"],"confirmed":row["approved"],"responded":row["responded"]} for row in line_rows])
-    review_status = summary["status"] if response is not None else ("LEGACY_CONFIRMED" if legacy else "WAITING")
+    summary = confirmation_summary_map((po_id,)).get(int(po_id)) or confirmation_summary([])
+    review_status = summary["status"]
     effective = sum(row["effective"] for row in line_rows)
     remaining = sum(row["remaining_dispatch"] for row in line_rows)
     return {
@@ -1038,7 +1055,7 @@ def supplier_review_state(po_id: int) -> dict:
         "ordered": ordered, "approved": approved, "shortfall": shortfall, "excess_confirmed": excess,
         "cancelled": cancelled, "effective": effective, "dispatched": dispatched,
         "remaining_dispatch": remaining, "cancellable": remaining,
-        "positive_confirmation": positive, "downstream_allowed": bool(positive or legacy),
+        "positive_confirmation": positive, "downstream_allowed": bool(positive),
         "has_answered_lines": any(row["responded"] for row in line_rows), "confirmation_summary":summary,
         "lines": line_rows,
     }
@@ -1065,7 +1082,7 @@ def po_progress(po_id: int) -> dict:
         "remaining_dispatch": state["remaining_dispatch"],
         "cancellable": state["cancellable"],
         "legacy_supplier_review": state["legacy"],
-        "supplier_review_completed": state["response"] is not None,
+        "supplier_review_completed": bool(state["has_answered_lines"] and not state["confirmation_summary"]["unresolved_lines"]),
         "positive_supplier_confirmation": state["positive_confirmation"],
     }
 
@@ -1088,6 +1105,8 @@ def refresh_po_status(po: PurchaseOrder) -> str:
         .group_by(Shipment.id, Shipment.status)
     ).all())
     pending_cancel = _pending_cancellation_count(po.id) > 0
+    confirmation_complete = (not review["confirmation_summary"]["unresolved_lines"]
+        and not any(row.get("confirmation_ambiguous") for row in review.get("lines", ())))
 
     received_warehouse_qty = sum(int(qty) for status, qty in shipment_rows if status == SHIPMENT_RECEIVED_WAREHOUSE)
     warehouse_qty = sum(int(qty) for status, qty in shipment_rows if status in {SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_RECEIVED_WAREHOUSE})
@@ -1100,7 +1119,7 @@ def refresh_po_status(po: PurchaseOrder) -> str:
     # lifecycle for the uncancelled balance.
     local_rows = [row for row in review.get("lines",[]) if getattr(row["line"],"procurement_route","INTERNATIONAL") == "LOCAL_FACTORY"]
     local_complete = (bool(local_rows) and len(local_rows) == len(review.get("lines",[]))
-        and not any(row["waiting"] for row in local_rows) and effective > 0
+        and not any(row["confirmation_unresolved"] for row in local_rows) and effective > 0
         and all(row["local_received"] >= row["effective"] for row in local_rows))
     if original > 0 and cancelled >= original:
         status = PO_STATUS_CANCELLED
@@ -1112,17 +1131,17 @@ def refresh_po_status(po: PurchaseOrder) -> str:
     # stored, system-derived status; users never choose the PO status manually.
     elif review["downstream_allowed"] and effective == 0 and (cancelled > 0 or review["legacy"]):
         status = PO_STATUS_CANCELLED
-    elif review["downstream_allowed"] and effective > 0 and dispatched >= effective and received_warehouse_qty >= effective:
+    elif confirmation_complete and review["downstream_allowed"] and effective > 0 and dispatched >= effective and received_warehouse_qty >= effective:
         status = PO_STATUS_RECEIVED_WAREHOUSE
-    elif review["downstream_allowed"] and effective > 0 and dispatched >= effective and warehouse_qty >= effective:
+    elif confirmation_complete and review["downstream_allowed"] and effective > 0 and dispatched >= effective and warehouse_qty >= effective:
         status = PO_STATUS_ARRIVED_WAREHOUSE
     elif review["downstream_allowed"] and cleared_qty > 0:
-        status = PO_STATUS_CLEARED_PORT if (dispatched >= effective and cleared_qty >= effective) else PO_STATUS_PARTIAL_ARRIVED
+        status = PO_STATUS_CLEARED_PORT if (confirmation_complete and dispatched >= effective and cleared_qty >= effective) else PO_STATUS_PARTIAL_ARRIVED
     elif review["downstream_allowed"] and port_or_later_qty > 0:
-        status = PO_STATUS_ARRIVED if (dispatched >= effective and port_or_later_qty >= effective) else PO_STATUS_PARTIAL_ARRIVED
+        status = PO_STATUS_ARRIVED if (confirmation_complete and dispatched >= effective and port_or_later_qty >= effective) else PO_STATUS_PARTIAL_ARRIVED
     elif review["downstream_allowed"] and any_in_transit:
         status = PO_STATUS_IN_TRANSIT
-    elif review["downstream_allowed"] and effective > 0 and dispatched >= effective:
+    elif confirmation_complete and review["downstream_allowed"] and effective > 0 and dispatched >= effective:
         status = PO_STATUS_FULL_DISPATCH
     elif review["downstream_allowed"] and cancelled > 0 and progress["remaining_dispatch"] > 0:
         status = PO_STATUS_PARTIALLY_CANCELLED
@@ -1141,7 +1160,8 @@ def refresh_po_status(po: PurchaseOrder) -> str:
         from .models import PO_STATUS_SUPPLIER_SHORTFALL
         summary=review["confirmation_summary"]
         status={"CONFIRMED":PO_STATUS_SUPPLIER_CONFIRMED,"PARTIALLY_CONFIRMED":PO_STATUS_SUPPLIER_PARTIALLY_CONFIRMED,
-                "SHORTFALL":PO_STATUS_SUPPLIER_SHORTFALL}.get(summary["status"],PO_STATUS_WAITING_SUPPLIER_REVIEW)
+                "SHORTFALL":PO_STATUS_SUPPLIER_SHORTFALL,
+                "UNABLE_TO_SUPPLY":PO_STATUS_SUPPLIER_NOT_CONFIRMED}.get(summary["status"],PO_STATUS_WAITING_SUPPLIER_REVIEW)
     else:
         # Legacy email-sent records with historical downstream are represented by
         # their existing operational state; if no later state applies, keep Open.
@@ -1153,294 +1173,115 @@ def refresh_po_status(po: PurchaseOrder) -> str:
 
 def record_supplier_response(
     *, po_id: int, actor_id: int, approvals=None, approved_qty=None,
-    supplier_reference, etd, remarks=None, edit_reason=None,
+    supplier_reference, etd, remarks=None, edit_reason=None, request_key=None,
 ) -> SupplierResponse:
-    supplier_ref = str(supplier_reference or "").strip()
-    if not supplier_ref:
-        raise ProcurementValidationError("Supplier Reference Number is required.")
-    if len(supplier_ref) > 255:
-        raise ProcurementValidationError("Supplier Reference Number is too long.")
-    etd_date = _parse_date(etd, "ETD") if etd not in (None, "") else None
-    remarks_text = str(remarks or "").strip() or None
+    """Compatibility entry point using the one line-confirmation transaction.
+
+    The old correction screen required an answer for every PO line. Only the
+    explicitly submitted canonical line IDs are now adapted, so confirming or
+    correcting one response cannot overwrite another line's state or comments.
+    Existing internal callers without browser tokens receive a deterministic
+    token for their exact input; interactive clients submit their stable token
+    and expected line snapshots.
+    """
+    from hashlib import sha256
+    import json
+    from .confirmation_service import confirm_supplier_quantities, _authorize
+    from .confirmation_models import SupplierConfirmationEvent
+    from .confirmation_rules import ConfirmationValidationError, ConfirmationConflictError, exact_qty
+    from SIERRA_HEALTHCARE.app.independent.database import target
+    if target() != "healthcare":
+        raise PermissionError("Supplier confirmation is available only in the Sierra Healthcare workspace.")
     try:
-        po = db.session.execute(select(PurchaseOrder).where(PurchaseOrder.id == po_id).with_for_update()).scalar_one_or_none()
+        po_id = exact_qty(po_id, "Purchase Order ID", positive=True)
+        actor = db.session.get(User, int(actor_id))
+        _authorize(actor)
+        po = db.session.execute(select(PurchaseOrder).where(PurchaseOrder.id == int(po_id))
+            .with_for_update().execution_options(populate_existing=True)).scalar_one_or_none()
         if po is None:
             raise ProcurementValidationError("Purchase Order was not found.")
         if is_sierra_supplier(po.supplier):
-            raise ProcurementValidationError("Factory owns Sierra supplier quantities, ETA and response remarks. Use Factory response actions, or Edit Order when the original PO is Returned for Edit.")
-        if not int(po.issued_version or 0) and po.email_status != PO_EMAIL_SENT:
-            raise ProcurementValidationError("Place the Purchase Order before recording Supplier Response.")
+            raise PermissionError("Sierra supplier responses are Factory-owned. Use the authorized Factory response and requester approval actions.")
         lines = _po_lines(po.id, lock=True)
-        if not lines:
-            raise ProcurementValidationError("Purchase Order has no order lines.")
-        issued_version = int(po.issued_version or 0) or (1 if po.email_status == PO_EMAIL_SENT else 0)
-        if any(int(line.added_version or 1) > issued_version for line in lines):
-            raise ProcurementValidationError("Issue the amended Purchase Order before recording its new supplier responses.")
-        if any(line.procurement_route != "LOCAL_FACTORY" for line in lines) and etd_date is None:
-            raise ProcurementValidationError("ETD is required for international supplier responses.")
-        existing_response_lines = {row.purchase_order_line_id: row for row in db.session.execute(
-            select(SupplierResponseLine).join(SupplierResponse, SupplierResponse.id == SupplierResponseLine.supplier_response_id)
-            .where(SupplierResponse.purchase_order_id == po.id).order_by(SupplierResponseLine.purchase_order_line_id)
-            .with_for_update(of=SupplierResponseLine)).scalars()}
         if approvals is None:
             if len(lines) != 1:
-                raise ProcurementValidationError("Supplier Confirmed Quantity must be entered for every Product line.")
+                raise ProcurementValidationError("Select the PO lines whose supplier responses should be recorded.")
             approvals = [{"purchase_order_line_id": lines[0].id, "approved_qty": approved_qty}]
-        if not isinstance(approvals, list):
-            raise ProcurementValidationError("Supplier line approvals are invalid.")
-        supplied = {}
-        eta_submissions = {}
+        if not isinstance(approvals, list) or not approvals:
+            raise ProcurementValidationError("Select at least one PO line for Supplier Response.")
+        selected = {}
         for row in approvals:
+            if not isinstance(row, dict):
+                raise ProcurementValidationError("Supplier response contains an invalid Product line.")
             try:
                 line_id = int(row.get("purchase_order_line_id"))
-            except (TypeError, ValueError, AttributeError):
+            except (TypeError, ValueError):
                 raise ProcurementValidationError("Supplier response contains an invalid Product line.") from None
-            if line_id in supplied:
-                raise ProcurementValidationError("Each Product line may appear only once in Supplier Review.")
-            supplied[line_id] = _nonnegative_qty(row.get("approved_qty"), "Supplier Confirmed Quantity")
-            if "eta" in row:
-                eta_submissions[line_id] = row.get("eta")
-        if set(supplied) != {line.id for line in lines}:
-            raise ProcurementValidationError("Enter Supplier Confirmed Quantity for every Product line.")
-        current_progress = {row["line_id"]: row for row in po_line_progress(po.id)}
-        canonical_quantities = {
-            row.purchase_order_line_id: row
-            for row in current_po_line_quantities(po.id, purchase_order_lines=lines)
-        }
-        line_values = []
-        eta_values = {}
-        from .confirmation_rules import response_eta, ConfirmationValidationError
-        for line in lines:
-            original_ordered = int(line.ordered_qty)
-            current_qty = int(canonical_quantities[line.id].remaining_qty)
-            approved = supplied[line.id]
-            previous = existing_response_lines.get(line.id)
-            if current_qty <= 0 and (previous is None or approved != int(previous.approved_qty)):
-                raise ProcurementValidationError("An inactive or cancelled PO line cannot receive a new supplier response.")
-            unchanged = (previous is not None and previous.response_recorded and approved == int(previous.approved_qty)
-                and line.id not in eta_submissions)
-            try:
-                eta_values[line.id] = response_eta(eta_submissions.get(line.id, previous.eta if previous else None),
-                    required=line.procurement_route == "LOCAL_FACTORY" and approved > 0 and not unchanged)
-            except ConfirmationValidationError as exc:
-                raise ProcurementValidationError(str(exc)) from exc
-            minimum = int(current_progress[line.id].get("committed", max(int(current_progress[line.id]["dispatched"]), int(current_progress[line.id].get("physical_received", 0)))))
-            if approved < minimum:
-                raise ProcurementValidationError(
-                    f"Supplier Confirmed Quantity for {line.item.item_code} cannot be below already dispatched/received quantity ({minimum:,})."
-                )
-            line_values.append((line, original_ordered, current_qty, approved))
-        ordered_total = sum(row[2] for row in line_values)
-        if ordered_total <= 0:
-            raise ProcurementValidationError("No current supplier quantity remains to confirm for this Purchase Order.")
-        approved_total = sum(row[3] for row in line_values)
-        if max(ordered_total, approved_total) > 9223372036854775807:
-            raise ProcurementValidationError("PO aggregate quantity exceeds the supported BIGINT range.")
-        from .confirmation_rules import confirmation_summary
-        status=confirmation_summary([{"ordered":current_qty,"confirmed":approved,"responded":True}
-            for _,_,current_qty,approved in line_values])["status"]
-        response = db.session.execute(
-            select(SupplierResponse).where(SupplierResponse.purchase_order_id == po.id).with_for_update()
-        ).scalar_one_or_none()
-        is_new = response is None
-        now = utcnow()
-        changes = None
-        if is_new:
-            response = SupplierResponse(
-                response_ref=next_serial_reference("SPR", pad=6), purchase_order_id=po.id,
-                ordered_qty=ordered_total, approved_qty=approved_total,
-                supplier_reference=supplier_ref, etd=etd_date, remarks=remarks_text, status=status,
-                recorded_by=actor_id, recorded_at=now, updated_by=actor_id, updated_at=now,
-            )
-            db.session.add(response)
-            db.session.flush()
-        else:
-            reason = _reason(edit_reason)
-            old_lines = {line_id: int(row.approved_qty) for line_id, row in existing_response_lines.items()}
-            line_changes = {
-                str(line.id): {"old": old_lines.get(line.id), "new": approved}
-                for line, _, _, approved in line_values if old_lines.get(line.id) != approved
-            }
-            eta_changes = {str(line.id): {
-                "old": existing_response_lines[line.id].eta.isoformat() if existing_response_lines.get(line.id) and existing_response_lines[line.id].eta else None,
-                "new": eta_values[line.id].isoformat() if eta_values[line.id] else None,
-            } for line, _, _, _ in line_values
-                if (existing_response_lines[line.id].eta if existing_response_lines.get(line.id) else None) != eta_values[line.id]}
-            header_changed = any((
-                int(response.ordered_qty) != ordered_total,
-                int(response.approved_qty) != approved_total,
-                response.supplier_reference != supplier_ref,
-                etd_date is not None and response.etd != etd_date,
-                (response.remarks or None) != remarks_text,
-                response.status != status,
-            ))
-            if not line_changes and not eta_changes and not header_changed:
-                raise ProcurementValidationError("No Supplier Response changes to save.")
-            changes = {"lines": line_changes, "eta": eta_changes}
-            response.ordered_qty = ordered_total
-            response.approved_qty = approved_total
-            response.supplier_reference = supplier_ref
-            if etd_date is not None: response.etd = etd_date
-            response.remarks = remarks_text
-            response.status = status
-            response.updated_by = actor_id
-            response.updated_at = now
-        created_response_lines = []
-        for line, original_ordered, current_qty, approved in line_values:
-            response_line = existing_response_lines.get(line.id)
-            if current_qty <= 0:
-                continue
-            if response_line is None:
-                response_line = SupplierResponseLine(
-                    supplier_response_id=response.id, purchase_order_line_id=line.id, response_recorded=True,
-                    ordered_qty=current_qty, approved_qty=approved, eta=eta_values[line.id], created_at=now, updated_at=now,
-                )
-                db.session.add(response_line)
-            elif (int(response_line.approved_qty) != approved or response_line.eta != eta_values[line.id]
-                  or not response_line.response_recorded
-                  or (line.procurement_route != "LOCAL_FACTORY" and int(response_line.ordered_qty) != current_qty)):
-                # Preserve canonical response IDs, line ETA/remarks and all
-                # history/Shortfall references when correcting an existing PO.
-                if (int(response_line.approved_qty) != approved or not response_line.response_recorded
-                        or line.procurement_route != "LOCAL_FACTORY"):
-                    #An ETA-only revision does not reauthorize previously
-                    #cancelled excess above the original Factory response basis.
-                    response_line.ordered_qty = current_qty
-                response_line.approved_qty = approved
-                response_line.eta = eta_values[line.id]
-                response_line.response_recorded = True
-                response_line.updated_at = now
-            created_response_lines.append((line, original_ordered, current_qty, approved, response_line))
-        db.session.flush()
-
-        # Persist line-level Shortfall entities. Supplier Review is the source of
-        # truth; an open SFL is updated on correction, and closes automatically
-        # when the corrected confirmation fully covers the ordered quantity.
-        for line, original_ordered, current_qty, approved, response_line in created_response_lines:
-            shortfall_qty = max(0, current_qty - approved)
-            existing_shortfall = db.session.execute(
-                select(PurchaseOrderShortfall)
-                .where(
-                    PurchaseOrderShortfall.purchase_order_id == po.id,
-                    PurchaseOrderShortfall.purchase_order_line_id == line.id,
-                    PurchaseOrderShortfall.status == SHORTFALL_OPEN,
-                )
-                .order_by(PurchaseOrderShortfall.id.desc())
-                .limit(1)
-                .with_for_update()
-            ).scalar_one_or_none()
-            if shortfall_qty > 0:
-                if existing_shortfall is None:
-                    existing_shortfall = PurchaseOrderShortfall(
-                        shortfall_ref=next_serial_reference("SFL", pad=6),
-                        purchase_order_id=po.id, purchase_order_line_id=line.id,
-                        supplier_response_line_id=response_line.id,
-                        supplier_name_snapshot=po.supplier_name_snapshot,
-                        supplier_email_snapshot=po.supplier_email_snapshot,
-                        item_id=line.item_id, ordered_qty=current_qty, confirmed_qty=approved,
-                        shortfall_qty=shortfall_qty, status=SHORTFALL_OPEN,
-                        created_at=now, updated_at=now,
-                    )
-                    db.session.add(existing_shortfall)
-                else:
-                    existing_shortfall.supplier_response_line_id = response_line.id
-                    existing_shortfall.ordered_qty = current_qty
-                    existing_shortfall.confirmed_qty = approved
-                    existing_shortfall.shortfall_qty = shortfall_qty
-                    existing_shortfall.updated_at = now
-            elif existing_shortfall is not None:
-                existing_shortfall.supplier_response_line_id = response_line.id
-                existing_shortfall.ordered_qty = current_qty
-                existing_shortfall.confirmed_qty = approved
-                existing_shortfall.shortfall_qty = 0
-                existing_shortfall.status = SHORTFALL_CLOSED
-                existing_shortfall.updated_at = now
-        zero_current_ids = [line.id for line, _, current_qty, _ in line_values if current_qty <= 0]
-        if zero_current_ids:
-            for stale_shortfall in db.session.execute(
-                select(PurchaseOrderShortfall).where(
-                    PurchaseOrderShortfall.purchase_order_id == po.id,
-                    PurchaseOrderShortfall.purchase_order_line_id.in_(zero_current_ids),
-                    PurchaseOrderShortfall.status == SHORTFALL_OPEN,
-                ).with_for_update()
-            ).scalars():
-                stale_shortfall.confirmed_qty = 0
-                stale_shortfall.shortfall_qty = 0
-                stale_shortfall.status = SHORTFALL_CLOSED
-                stale_shortfall.updated_at = now
-        db.session.flush()
-        po.updated_by = actor_id
-        refresh_po_status(po)
-        metadata = {
-            "supplier_response_id": response.id, "supplier_response_ref": response.response_ref,
-            "purchase_order_id": po.id, "ordered_qty": ordered_total, "approved_qty": approved_total,
-            "supplier_shortfall_qty": sum(max(current_qty - approved, 0) for _, _, current_qty, approved in line_values),
-            "excess_confirmed_qty": sum(max(approved - current_qty, 0) for _, _, current_qty, approved in line_values),
-            "supplier_reference": supplier_ref,
-            "etd": etd_date.isoformat() if etd_date else None, "supplier_review_status": status, "remarks": remarks_text,
-            "lines": [
-                {"purchase_order_line_id": line.id, "item_code": line.item.item_code,
-                 "original_ordered_qty": original_ordered, "current_qty": current_qty, "approved_qty": approved,
-                 "shortfall_qty": max(current_qty - approved, 0), "excess_confirmed_qty": max(approved-current_qty,0),
-                 "eta": eta_values[line.id].isoformat() if eta_values[line.id] else None}
-                for line, original_ordered, current_qty, approved in line_values
-            ],
-        }
-        if not is_new:
-            metadata["changes"] = changes
-            metadata["edit_reason"] = reason
-        add_audit_event(
-            module="procurement", action="supplier_response_recorded" if is_new else "supplier_response_edited",
-            summary=(
-                f"Supplier Response {response.response_ref} recorded for {po.po_ref}: {approved_total:,} of {ordered_total:,} units confirmed."
-                if is_new else f"Supplier Response {response.response_ref} was corrected for {po.po_ref}."
-            ),
-            entity_type="supplier_response", entity_id=response.id, reference=response.response_ref,
-            metadata=metadata, actor_id=actor_id,
-        )
-        if approved_total > 0:
-            confirm_message = (
-                f"{po.po_ref} has been confirmed by the supplier. Confirmed Quantity: {approved_total:,} pcs. "
-                + (f"Expected Dispatch: {format_business_date(etd_date)}." if etd_date else "Review the confirmed line ETAs.")
-            )
-            emit_event(
-                event_code="SUPPLIER_CONFIRMED", user_ids=(po.requester_id,), permission_key="procurement_my_orders",
-                message=confirm_message, source_type="PURCHASE_ORDER", source_id=po.id,
-                target_action="PROCUREMENT_MY_ORDER", event_key=f"supplier-confirmed:{response.id}", reference=po.po_ref,
-            )
-            emit_permission_event(
-                event_code="SUPPLIER_CONFIRMED", permission_key="procurement_open_orders", capability="view",
-                exclude_user_ids=(po.requester_id,), message=confirm_message, source_type="PURCHASE_ORDER",
-                source_id=po.id, target_action="PROCUREMENT_OPEN_ORDER",
-                event_key=f"supplier-confirmed:{response.id}", reference=po.po_ref,
-            )
-        open_shortfalls = list(db.session.execute(
-            select(PurchaseOrderShortfall).where(
-                PurchaseOrderShortfall.purchase_order_id == po.id,
-                PurchaseOrderShortfall.status == SHORTFALL_OPEN,
-                PurchaseOrderShortfall.shortfall_qty > 0,
-            )
-        ).scalars())
-        for shortfall in open_shortfalls:
-            short_message = f"{po.po_ref} has a supplier shortfall of {int(shortfall.shortfall_qty):,} pcs."
-            emit_event(
-                event_code="SHORTFALL_IDENTIFIED", user_ids=(po.requester_id,), permission_key="procurement_my_orders",
-                message=short_message, source_type="PURCHASE_ORDER", source_id=po.id,
-                target_action="PROCUREMENT_MY_ORDER", event_key=f"shortfall-identified:{shortfall.id}", reference=shortfall.shortfall_ref,
-            )
-            emit_permission_event(
-                event_code="SHORTFALL_IDENTIFIED", permission_key="procurement_shortfall_orders", capability="view",
-                message=short_message, source_type="PURCHASE_ORDER", source_id=shortfall.id,
-                target_action="PROCUREMENT_SHORTFALL", event_key=f"shortfall-identified:{shortfall.id}", reference=shortfall.shortfall_ref,
-            )
-        db.session.commit()
+            if line_id in selected:
+                raise ProcurementValidationError("Each Product line may appear only once in Supplier Response.")
+            selected[line_id] = dict(row)
+        line_ids = {int(line.id) for line in lines}
+        if set(selected) - line_ids:
+            raise ProcurementValidationError("A selected line does not belong to this Purchase Order.")
+        response = db.session.execute(select(SupplierResponse).where(SupplierResponse.purchase_order_id == po.id)
+            .with_for_update().execution_options(populate_existing=True)).scalar_one_or_none()
+        existing = {row.purchase_order_line_id: row for row in db.session.execute(
+            select(SupplierResponseLine).where(SupplierResponseLine.supplier_response_id == response.id)
+            .order_by(SupplierResponseLine.purchase_order_line_id).with_for_update()
+            .execution_options(populate_existing=True)).scalars()} if response else {}
+        generated_key = request_key is None
+        if generated_key:
+            raw = {"po_id": str(po.id), "actor_id": str(actor_id),
+                "lines": [selected[key] for key in sorted(selected)],
+                "supplier_reference": supplier_reference, "etd": str(etd),
+                "remarks": remarks, "edit_reason": edit_reason}
+            request_key = "compat_" + sha256(json.dumps(raw, sort_keys=True,
+                separators=(",", ":"), default=str).encode()).hexdigest()
+            previous = db.session.scalar(select(SupplierConfirmationEvent).where(
+                SupplierConfirmationEvent.purchase_order_id == po.id,
+                SupplierConfirmationEvent.request_key == request_key))
+            if previous is not None:
+                # The generated key includes actor + exact submitted content.
+                response = db.session.get(SupplierResponse, previous.supplier_response_id)
+                response._confirmation_replayed = True
+                db.session.commit()
+                return response
+        quantities = {row.purchase_order_line_id: row for row in current_po_line_quantities(po.id, purchase_order_lines=lines)}
+        corrections = bool(str(edit_reason or "").strip()) or any(
+            source.get("expected_response_recorded", bool(key in existing and existing[key].response_recorded))
+            for key, source in selected.items())
+        normalized = []
+        for line_id, source in selected.items():
+            old = existing.get(line_id)
+            expected = ("expected_confirmed_qty", "expected_ordered_qty", "expected_response_recorded")
+            if not generated_key and corrections and any(key not in source for key in expected):
+                raise ProcurementValidationError("Reload Supplier Response to obtain the current line snapshot before correcting it.")
+            row = {"purchase_order_line_id": str(line_id), "responded_qty": source.get("approved_qty"),
+                "expected_confirmed_qty": source.get("expected_confirmed_qty", int(old.approved_qty) if old else 0),
+                "expected_ordered_qty": source.get("expected_ordered_qty", int(quantities[line_id].remaining_qty)),
+                "expected_response_recorded": source.get("expected_response_recorded", bool(old and old.response_recorded))}
+            for key in ("eta", "remarks"):
+                if key in source:
+                    row[key] = source[key]
+            normalized.append(row)
+        result = confirm_supplier_quantities(po_id=po.id, actor_id=actor_id,
+            confirmations=normalized, request_key=request_key,
+            supplier_reference=supplier_reference, etd=etd, remarks=remarks,
+            correction=corrections, edit_reason=edit_reason)
+        response = db.session.scalar(select(SupplierResponse).where(SupplierResponse.purchase_order_id == po.id))
+        response._confirmation_replayed = result.replayed
+        response._confirmation_warnings = result.warnings
         return response
-    except IntegrityError:
+    except ConfirmationConflictError:
         db.session.rollback()
-        raise ProcurementValidationError("Supplier Response failed database validation. No changes were saved.") from None
+        raise
+    except ConfirmationValidationError as exc:
+        db.session.rollback()
+        raise ProcurementValidationError(str(exc)) from exc
     except Exception:
         db.session.rollback()
         raise
+
 
 def create_purchase_order_from_shortfalls(*, shortfall_ids, requester_id: int, actor_id: int) -> PurchaseOrder:
     """Create one Draft multi-product PO from OPEN Shortfalls of one Supplier.

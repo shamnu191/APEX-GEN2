@@ -146,13 +146,13 @@ def transferred_qty_by_allocation_subquery():
     )
 
 
-def _active_source_statement(*, today: date, allow_expired: bool = False):
+def _active_source_statement(*, today: date, allow_expired: bool = False, exclude_offer_id=None):
     """One row per currently transferable Inventory location allocation.
 
     Remaining quantity comes from the shared Inventory current-balance aggregate.
     Only allocated, active, non-removed, non-expired stock reaches this source.
     """
-    balances = inventory_location_balance_subquery("transfer_active_location_balance")
+    balances = inventory_location_balance_subquery("transfer_active_location_balance", exclude_offer_id=exclude_offer_id)
     removed = exists(
         select(1)
         .select_from(InventoryStockRemoval)
@@ -361,9 +361,9 @@ def item_master_supplier_lookup_statement(search: str, *, limit: int = 10):
     return stmt.order_by(Supplier.name.asc()).limit(max(1, min(int(limit), 10)))
 
 
-def active_batches_for_item_statement(item_id: int, *, today: date, allow_expired: bool = False):
+def active_batches_for_item_statement(item_id: int, *, today: date, allow_expired: bool = False, exclude_offer_id=None):
     """Batch/lot-first view for one Item, aggregated across its active locations."""
-    active = _active_source_statement(today=today, allow_expired=allow_expired).where(InventoryReceipt.item_id == item_id).subquery("transfer_item_sources")
+    active = _active_source_statement(today=today, allow_expired=allow_expired, exclude_offer_id=exclude_offer_id).where(InventoryReceipt.item_id == item_id).subquery("transfer_item_sources")
     return (
         select(
             active.c.inventory_id,
@@ -422,7 +422,7 @@ def active_locations_for_inventory_statement(inventory_id: int, *, today: date, 
     )
 
 
-def active_locations_for_inventory_ids_statement(inventory_ids: list[int], *, today: date, allow_expired: bool = False):
+def active_locations_for_inventory_ids_statement(inventory_ids: list[int], *, today: date, allow_expired: bool = False, exclude_offer_id=None):
     """Batch exact rack sources for several selected Inventory lots in one query.
 
     This powers the same-Item multi-Batch selector without issuing one location
@@ -431,7 +431,7 @@ def active_locations_for_inventory_ids_statement(inventory_ids: list[int], *, to
     clean_ids = sorted({int(value) for value in inventory_ids if int(value) > 0})
     if not clean_ids:
         return select(InventoryReceiptLocation.id).where(False)
-    active = _active_source_statement(today=today, allow_expired=allow_expired).where(InventoryReceipt.id.in_(clean_ids)).subquery("transfer_multi_batch_sources")
+    active = _active_source_statement(today=today, allow_expired=allow_expired, exclude_offer_id=exclude_offer_id).where(InventoryReceipt.id.in_(clean_ids)).subquery("transfer_multi_batch_sources")
     return (
         select(
             active.c.allocation_id,

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from flask import url_for
+from SIERRA_HEALTHCARE.app.modules.operations.fulfillment_aggregates import effective_doe_qty_subquery
 from sqlalchemy import distinct, func, select
 
 from SIERRA_HEALTHCARE.app.core.models import AuditEvent, User
@@ -442,18 +443,19 @@ def _operations_metrics(user, perms: dict[str, bool]) -> list[dict]:
         inv = effective_invoiced_qty_subquery("role_home_ops_invoice")
         bookings = active_booked_qty_subquery("role_home_ops_booked")
         holds = active_on_hold_qty_subquery("role_home_ops_hold")
+        doe = effective_doe_qty_subquery("role_home_ops_doe")
         remaining = (
             func.coalesce(OperationsOrderLine.quantity, 0)
             - func.coalesce(inv.c.invoiced_qty, 0)
             - func.coalesce(bookings.c.booked_qty, 0)
-            - func.coalesce(holds.c.on_hold_qty, 0)
+            - func.coalesce(holds.c.on_hold_qty, 0) - func.coalesce(doe.c.doe_qty, 0)
         )
         stmt = (
             select(func.count(OperationsOrderLine.id))
             .select_from(OperationsOrderLine)
             .outerjoin(inv, inv.c.operations_order_line_id == OperationsOrderLine.id)
             .outerjoin(bookings, bookings.c.operations_order_line_id == OperationsOrderLine.id)
-            .outerjoin(holds, holds.c.operations_order_line_id == OperationsOrderLine.id)
+            .outerjoin(holds, holds.c.operations_order_line_id == OperationsOrderLine.id).outerjoin(doe, doe.c.operations_order_line_id == OperationsOrderLine.id)
             .where(OperationsOrderLine.is_active.is_(True), remaining > 0)
         )
         if predicate is not None:
@@ -650,11 +652,12 @@ def _operations_home_metrics(user, perms: dict[str, bool]) -> list[dict]:
     inv = effective_invoiced_qty_subquery("smart_home_ops_invoice")
     bookings = active_booked_qty_subquery("smart_home_ops_booked")
     holds = active_on_hold_qty_subquery("smart_home_ops_hold")
+    doe = effective_doe_qty_subquery("smart_home_ops_doe")
     remaining = (
         func.coalesce(OperationsOrderLine.quantity, 0)
         - func.coalesce(inv.c.invoiced_qty, 0)
         - func.coalesce(bookings.c.booked_qty, 0)
-        - func.coalesce(holds.c.on_hold_qty, 0)
+        - func.coalesce(holds.c.on_hold_qty, 0) - func.coalesce(doe.c.doe_qty, 0)
     )
     row = db.session.execute(
         select(
@@ -669,7 +672,7 @@ def _operations_home_metrics(user, perms: dict[str, bool]) -> list[dict]:
         .select_from(OperationsOrderLine)
         .outerjoin(inv, inv.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(bookings, bookings.c.operations_order_line_id == OperationsOrderLine.id)
-        .outerjoin(holds, holds.c.operations_order_line_id == OperationsOrderLine.id)
+        .outerjoin(holds, holds.c.operations_order_line_id == OperationsOrderLine.id).outerjoin(doe, doe.c.operations_order_line_id == OperationsOrderLine.id)
         .where(*base)
     ).one()
     cards: list[dict] = []

@@ -67,8 +67,11 @@ def line_insert_sql():
     values = [expressions.get(field, f"s.payload->>'{field}'") for field in fields]
     return """INSERT INTO operations_order_lines
        (operations_order_id, """ + ', '.join(fields) + """,
-        on_hold, booked, delivered, remaining, is_active, created_at, updated_at)
-       SELECT o.id, """ + ', '.join(values) + """, 0, 0, 0, s.po_qty, true, now(), now()
+        on_hold, booked, opening_delivered_qty, delivered, remaining, is_active, created_at, updated_at)
+       SELECT o.id, """ + ', '.join(values) + """, 0, 0,
+       coalesce((s.payload->>'opening_delivered_qty')::bigint,0),
+       coalesce((s.payload->>'opening_delivered_qty')::bigint,0),
+       s.po_qty - coalesce((s.payload->>'opening_delivered_qty')::bigint,0), true, now(), now()
        FROM operations_opening_import_rows s
        JOIN operations_orders o ON o.external_po_number=s.po_number
        WHERE """ + NEW_FILTER + " ORDER BY o.id, s.line_number"

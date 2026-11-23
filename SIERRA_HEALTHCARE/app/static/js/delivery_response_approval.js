@@ -108,6 +108,7 @@
       invalidate();
       return Object.freeze({
         preview, invalidate,
+        coverage() { return policy?.coverage || null; },
         attach(payload) {
           if (!policy || validatedFingerprint !== fingerprint(payload)) throw new Error('Review this response to confirm its current approval requirements before sending.');
           return {...payload, response_approval:{approval_required:policy.approval_required, approver_user_id:policy.approval_required ? String(policy.approver.id) : null}};

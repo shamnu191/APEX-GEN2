@@ -105,7 +105,10 @@ def _preview_path(token: str) -> Path:
 def _save_preview(rows: tuple[ImportRow, ...]) -> str:
     _cleanup_old_previews()
     token = secrets.token_hex(24)
-    _preview_path(token).write_text(json.dumps([row.as_dict() for row in rows], ensure_ascii=False), encoding="utf-8")
+    from SIERRA_HEALTHCARE.app.modules.inventory_reset.cache_epoch import inventory_preview_epoch
+    preview = {"version": 2, "actor_id": int(current_user.id),
+               "reset_epoch": inventory_preview_epoch(), "rows": [row.as_dict() for row in rows]}
+    _preview_path(token).write_text(json.dumps(preview, ensure_ascii=False), encoding="utf-8")
     return token
 
 
@@ -114,9 +117,20 @@ def _load_preview(token: str) -> list[dict]:
     if not path.is_file():
         raise InventoryValidationError("This import preview has expired. Upload the Excel file again.")
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        value = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         raise InventoryValidationError("This import preview could not be read. Upload the Excel file again.") from None
+    from SIERRA_HEALTHCARE.app.modules.inventory_reset.cache_epoch import inventory_preview_epoch
+    epoch = inventory_preview_epoch()
+    if isinstance(value, list):
+        if epoch:
+            raise InventoryValidationError("This inventory preview predates an administrative reset. Upload and review a new file.")
+        return value  # compatible pre-0197 preview, before any reset
+    if (not isinstance(value, dict) or value.get("version") != 2
+            or value.get("actor_id") != int(current_user.id)
+            or value.get("reset_epoch") != epoch or not isinstance(value.get("rows"), list)):
+        raise InventoryValidationError("This inventory preview is no longer valid for your current session or inventory state. Upload and review a new file.")
+    return value["rows"]
 
 
 def _combined_location_label(main_location, rack, level=None, *, location_kind=None, aisle_name=None, separator: str = " - ") -> str:
@@ -1629,7 +1643,7 @@ def on_hold_breakdown(receipt_id: int):
     if receipt is None:
         abort(404)
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import (
-        DeliveryRequestOffer, DeliveryRequestOfferLine, DeliveryRequestOfferAllocationLine, OFFER_ACTIVE_ALLOCATION_STATUSES
+        DeliveryRequestOffer, DeliveryRequestOfferLine, DeliveryRequestOfferAllocationLine, OFFER_ACTIVE_ALLOCATION_STATUSES, active_offer_stock_predicate
     )
     rows = list(db.session.execute(
         select(DeliveryRequestOfferAllocationLine)
@@ -1637,7 +1651,7 @@ def on_hold_breakdown(receipt_id: int):
         .join(DeliveryRequestOffer, DeliveryRequestOffer.id == DeliveryRequestOfferLine.offer_id)
         .where(
             DeliveryRequestOfferAllocationLine.inventory_receipt_id == receipt.id,
-            DeliveryRequestOffer.status.in_(tuple(OFFER_ACTIVE_ALLOCATION_STATUSES)),
+            active_offer_stock_predicate(),
         )
         .options(
             joinedload(DeliveryRequestOfferAllocationLine.offer_line)

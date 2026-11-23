@@ -66,7 +66,7 @@ def confirmed_return_qty_by_transfer_line_subquery(name: str = "confirmed_return
 
 
 
-def active_operations_allocated_qty_by_source_subquery(name: str = "active_operations_allocated_qty_by_source"):
+def active_operations_allocated_qty_by_source_subquery(name: str = "active_operations_allocated_qty_by_source", *, exclude_offer_id=None):
     """Canonical operational holds by exact Inventory location source.
 
     Booking Batch Allocation and Delivery Request Warehouse proposals remain
@@ -76,7 +76,7 @@ def active_operations_allocated_qty_by_source_subquery(name: str = "active_opera
     from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBatchAllocation, OperationsBatchAllocationLine
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import (
         DeliveryRequestOffer, DeliveryRequestOfferLine, DeliveryRequestOfferAllocationLine,
-        OFFER_ACTIVE_ALLOCATION_STATUSES,
+        OFFER_ACTIVE_ALLOCATION_STATUSES, active_offer_stock_predicate,
     )
 
     # Keep each source as a real SELECT so the canonical combined hold stream is
@@ -101,7 +101,8 @@ def active_operations_allocated_qty_by_source_subquery(name: str = "active_opera
         .select_from(DeliveryRequestOfferAllocationLine)
         .join(DeliveryRequestOfferLine, DeliveryRequestOfferLine.id == DeliveryRequestOfferAllocationLine.offer_line_id)
         .join(DeliveryRequestOffer, DeliveryRequestOffer.id == DeliveryRequestOfferLine.offer_id)
-        .where(DeliveryRequestOffer.status.in_(tuple(OFFER_ACTIVE_ALLOCATION_STATUSES)))
+        .where(active_offer_stock_predicate(),
+               DeliveryRequestOffer.id != int(exclude_offer_id) if exclude_offer_id is not None else True)
         .group_by(DeliveryRequestOfferAllocationLine.inventory_allocation_id)
     )
     combined_holds = union_all(booking_holds, delivery_request_holds).subquery(f"{name}_combined")
@@ -136,7 +137,7 @@ def internal_movement_quantity_subquery(*, outgoing, name):
             .group_by(column).subquery(name))
 
 
-def inventory_location_balance_subquery(name: str = "inventory_location_balance"):
+def inventory_location_balance_subquery(name: str = "inventory_location_balance", *, exclude_offer_id=None):
     """Canonical CURRENT balance for every exact Inventory location allocation.
 
     Historical Warehouse Allocation is immutable. Current stock is derived in
@@ -148,7 +149,7 @@ def inventory_location_balance_subquery(name: str = "inventory_location_balance"
     internal_in = internal_movement_quantity_subquery(outgoing=False, name=f"{name}_internal_in")
     transferred = confirmed_transfer_qty_by_allocation_subquery(f"{name}_transferred")
     returned = confirmed_return_qty_by_allocation_subquery(f"{name}_returned")
-    allocated = active_operations_allocated_qty_by_source_subquery(f"{name}_allocated")
+    allocated = active_operations_allocated_qty_by_source_subquery(f"{name}_allocated", exclude_offer_id=exclude_offer_id)
     warehouse_held = active_warehouse_held_qty_by_source_subquery(f"{name}_warehouse_held")
     warehouse_held_qty = func.coalesce(warehouse_held.c.warehouse_held_qty, 0)
     transferred_qty = func.coalesce(transferred.c.transferred_out_qty, 0)
@@ -158,9 +159,26 @@ def inventory_location_balance_subquery(name: str = "inventory_location_balance"
     allocated_qty = func.coalesce(allocated.c.allocated_qty, 0)
     # remaining_qty remains the physical On Hand balance for backwards compatibility.
     # Available is the stock that other consuming workflows may use.
+    # Administrative reset is an explicit canonical outgoing adjustment for
+    # each exact physical allocation. Receipt history stays unchanged.
+    reset_out = (select(StockActivity.reset_inventory_allocation_id.label("allocation_id"),
+                        func.sum(StockActivity.quantity_out).label("quantity"))
+                 .where(StockActivity.activity_type == "ADMIN_INVENTORY_RESET",
+                        StockActivity.reset_inventory_allocation_id.is_not(None))
+                 .group_by(StockActivity.reset_inventory_allocation_id).subquery(f"{name}_reset_out"))
     raw_remaining_qty = (InventoryReceiptLocation.quantity - transferred_qty + returned_qty
-                         - func.coalesce(internal_out.c.quantity, 0) + func.coalesce(internal_in.c.quantity, 0))
+                         - func.coalesce(internal_out.c.quantity, 0) + func.coalesce(internal_in.c.quantity, 0)
+                         - func.coalesce(reset_out.c.quantity, 0))
+    # Receipt retirement applies at the exact source as well as the receipt
+    # aggregate. Otherwise a legacy removal can reappear in a direct location
+    # query or be selected by a workflow that does not join the aggregate.
+    retired = InventoryStockRemoval.id.is_not(None)
+    raw_remaining_qty = case((retired, 0), else_=raw_remaining_qty)
     remaining_qty = func.greatest(0, raw_remaining_qty)
+    booking_allocated_qty = case((retired, 0), else_=booking_allocated_qty)
+    on_hold_qty = case((retired, 0), else_=on_hold_qty)
+    allocated_qty = case((retired, 0), else_=allocated_qty)
+    warehouse_held_qty = case((retired, 0), else_=warehouse_held_qty)
     normal_available_qty = func.greatest(0, remaining_qty - allocated_qty - warehouse_held_qty)
     # SFDA and Stock Issue are independent usability gates only. Physical On Hand
     # remains visible and unchanged. Keep the SFDA gate explicit, then layer the
@@ -187,8 +205,10 @@ def inventory_location_balance_subquery(name: str = "inventory_location_balance"
         .select_from(InventoryReceiptLocation)
         .join(InventoryReceipt, InventoryReceipt.id == InventoryReceiptLocation.receipt_id)
         .join(Location, Location.id == InventoryReceiptLocation.location_id)
+        .outerjoin(InventoryStockRemoval, InventoryStockRemoval.inventory_receipt_id == InventoryReceipt.id)
         .outerjoin(internal_out, internal_out.c.allocation_id == InventoryReceiptLocation.id)
         .outerjoin(internal_in, internal_in.c.allocation_id == InventoryReceiptLocation.id)
+        .outerjoin(reset_out, reset_out.c.allocation_id == InventoryReceiptLocation.id)
         .outerjoin(transferred, transferred.c.allocation_id == InventoryReceiptLocation.id)
         .outerjoin(returned, returned.c.allocation_id == InventoryReceiptLocation.id)
         .outerjoin(allocated, allocated.c.allocation_id == InventoryReceiptLocation.id)

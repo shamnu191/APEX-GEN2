@@ -128,6 +128,8 @@ from SIERRA_HEALTHCARE.app.modules.factory.current_status import CURRENT_STATUS_
 from SIERRA_HEALTHCARE.app.modules.procurement.local_routing import is_sierra_supplier
 
 PO_FILTER_STATUSES = set(CURRENT_STATUS_LABELS) | {"ACTION_REQUIRED"}
+CONFIRMATION_FILTER_STATUSES = {"WAITING", "PARTIALLY_CONFIRMED", "AWAITING_REQUESTER_APPROVAL",
+    "REVISION_REQUIRED", "CONFIRMED", "SHORTFALL", "UNABLE_TO_SUPPLY"}
 PO_EMAIL_FILTERS = {"NOT_SENT", "SENT", "FAILED"}
 PO_CANCELLATION_FILTERS = set(CANCEL_STATE_LABELS)
 
@@ -649,6 +651,8 @@ def _supplier_review_payload(po: PurchaseOrder, *, can_edit: bool = False) -> di
             "confirmed_qty_exact": str(progress_row["recorded_approved"]),
             "waiting_qty": str(progress_row["waiting"]),
             "response_recorded": bool(progress_row["responded"]),
+            "confirmation_ambiguous": bool(progress_row.get("confirmation_ambiguous")),
+            "remarks": response_line.remarks or "" if response_line else "",
             "shortfall_qty_exact": str(progress_row["shortfall"]),
             "additional_confirmed_qty": str(progress_row.get("excess_confirmed",0)),
             "confirmation_status": line_confirmation(int(progress_row["remaining_ordered"]), int(progress_row["recorded_approved"]),responded=progress_row["responded"])["status"],
@@ -680,7 +684,7 @@ def _supplier_review_payload(po: PurchaseOrder, *, can_edit: bool = False) -> di
     else:
         status="WAITING" if email_sent else "NOT_READY";status_label="Waiting for Supplier Review" if email_sent else "PO Not Sent";approved=None;shortfall=None;response_payload=None
     return {
-        "visible":bool((email_sent and not state["legacy"]) or response is not None),"status":status,"status_label":status_label,
+        "visible":bool(email_sent or response is not None or state["legacy"]),"status":status,"status_label":status_label,
         "ordered_qty":int(state["ordered"]),"current_qty":sum(int(row["remaining_ordered"]) for row in state.get("lines", [])),
         "approved_qty":approved,"shortfall_qty":shortfall,"excess_confirmed_qty":int(state.get("excess_confirmed",0)) if response is not None else 0,
         "supplier_reference":response.supplier_reference if response else "","etd":response.etd.isoformat() if response and response.etd else "",
@@ -698,11 +702,72 @@ def _supplier_review_payload(po: PurchaseOrder, *, can_edit: bool = False) -> di
             and module_permissions(current_user,"procurement_pending_orders").edit),
         "confirmation_summary":state["confirmation_summary"],
         "history_url":url_for("procurement.supplier_confirmation_history",po_id=po.id),
-        "can_confirm":bool(can_edit and email_sent and po.status != PO_STATUS_CANCELLED and not state["legacy"]
-            and any(int(row["waiting_qty"]) > 0 and row["is_issued"] for row in line_rows)
-            and any(module_permissions(current_user,key).edit for key in
-                (("procurement_open_orders","procurement_purchase_orders") if state["has_answered_lines"] else ("procurement_pending_orders","procurement_purchase_orders")))),
+        "can_confirm":bool(can_edit and email_sent and po.status != PO_STATUS_CANCELLED
+            and any(int(row["waiting_qty"]) > 0 and row["is_issued"] and not row["confirmation_ambiguous"] for row in line_rows)
+            and any(module_permissions(current_user,key).edit for key in ("procurement_pending_orders","procurement_purchase_orders"))),
     }
+
+
+def _confirmation_queue_state(po, summary=None):
+    """Authoritative membership for both entry points and lost-response retries."""
+    if summary is None:
+        summary = confirmation_summary_map((po.id,)).get(int(po.id), {})
+    pending = bool(db.session.scalar(select(pending_purchase_orders_statement()
+        .where(PurchaseOrder.id == po.id).order_by(None).exists())))
+    opened = bool(db.session.scalar(select(open_purchase_orders_statement()
+        .where(PurchaseOrder.id == po.id).order_by(None).exists())))
+    return {"status": po.status, "status_label": summary.get("status_label", po.status_label),
+        "supplier_response_complete": int(summary.get("unresolved_lines", 0)) == 0,
+        "pending_eligible": pending, "open_eligible": opened,
+        "pending_orders_url": url_for("procurement.pending_orders", open=po.id) if pending else None,
+        "open_orders_url": url_for("procurement.open_orders", open=po.id) if opened else None,
+        "confirmation_summary": summary}
+
+
+def _enrich_confirmation_payload(po, payload):
+    """One line-stage presentation for list details and requester PO details."""
+    from .confirmation_queries import confirmation_stage_lines_statement, STAGE_LABELS
+    summary = confirmation_summary_map((po.id,)).get(int(po.id), {})
+    stages = {int(row["line_id"]): row for row in db.session.execute(
+        confirmation_stage_lines_statement((po.id,))).mappings()}
+    review = payload.get("supplier_review", {})
+    review["confirmation_summary"] = summary
+    review["status"] = summary.get("status", review.get("status"))
+    review["status_label"] = summary.get("status_label", review.get("status_label"))
+    review["awaiting_requester_lines"] = int(summary.get("awaiting_requester_lines", 0))
+    review["has_proposals"] = bool(review["awaiting_requester_lines"])
+    for row in review.get("lines", ()):
+        stage = stages.get(int(row["purchase_order_line_id"]))
+        if stage is None:
+            continue
+        code = stage["stage_status"]
+        ambiguous = bool(row.get("confirmation_ambiguous"))
+        row.update(confirmation_status="REVIEW_REQUIRED" if ambiguous else code,
+            confirmation_status_label="Historical Confirmation Review Required" if ambiguous else STAGE_LABELS[code],
+            awaiting_requester_approval=bool(stage["awaiting_requester"]),
+            can_confirm=bool(review.get("can_confirm") and code == "WAITING" and row.get("is_issued") and not ambiguous))
+    by_line = {int(row["purchase_order_line_id"]): row for row in review.get("lines", ())}
+    for row in payload.get("lines", ()):
+        source = by_line.get(int(row["id"]), {})
+        for key in ("confirmation_status", "confirmation_status_label", "can_confirm", "confirmation_ambiguous",
+                    "response_recorded", "awaiting_requester_approval", "remarks"):
+            row[key] = source.get(key)
+        row["confirmed_qty"] = source.get("approved_qty")
+    payload["confirmation_summary"] = summary
+    payload["confirmation_status"] = summary.get("status")
+    payload["confirmation_status_label"] = summary.get("status_label")
+    # History visibility is independent from permission to create more supply.
+    # An ambiguous old confirmation must never make actual shipments disappear.
+    payload["show_downstream"] = bool(payload.get("show_downstream") or payload.get("dispatches") or payload.get("shipments"))
+    state = _confirmation_queue_state(po, summary)
+    payload.update(pending_eligible=state["pending_eligible"], open_eligible=state["open_eligible"],
+        pending_orders_url=state["pending_orders_url"], open_orders_url=state["open_orders_url"],
+        supplier_response_complete=state["supplier_response_complete"])
+    payload["can_view_pending"] = bool(state["pending_eligible"] and module_permissions(current_user, "procurement_pending_orders").view)
+    payload["confirmation_action_url"] = state["pending_orders_url"] if payload["can_view_pending"] else None
+    # Keep fulfillment/approval status separate; the confirmation section has
+    # its own aggregate and never calls a partially answered PO fully open.
+    return payload
 
 def _dispatch_line_payloads(
     dispatch: PurchaseOrderDispatch,
@@ -853,7 +918,7 @@ def _po_payload(po: PurchaseOrder, *, can_edit: bool, allow_dispatch_delete: boo
         and module_permissions(current_user, 'procurement_ready_stage').edit
         and has_stage_eligible_lines(current_user, po.id))
     payload['ready_stage_url'] = url_for('ready_to_ship.stage_page', po_id=po.id) if payload['can_stage_ready'] else None
-    return payload
+    return _enrich_confirmation_payload(po, payload)
 
 
 def _build_status_payload(po: PurchaseOrder, *, can_request: bool = True) -> dict:
@@ -916,7 +981,8 @@ def _build_status_payload(po: PurchaseOrder, *, can_request: bool = True) -> dic
 
 def _status_payload(po: PurchaseOrder, *, can_request: bool = True) -> dict:
     from .factory_status import enrich_internal_status
-    return enrich_internal_status(po, current_user, _build_status_payload(po, can_request=can_request))
+    return _enrich_confirmation_payload(po,
+        enrich_internal_status(po, current_user, _build_status_payload(po, can_request=can_request)))
 
 
 @bp.get("/lookup/suppliers")
@@ -1281,14 +1347,14 @@ def confirm_supplier_quantities_action(po_id: int):
         po=db.session.execute(po_statement_by_id(po_id).execution_options(populate_existing=True)).scalar_one()
         # A replay may occur after this PO has been dispatched or cancelled.
         # Return the real queue membership, never recreate/mislabel an open order.
-        open_eligible=bool(db.session.scalar(select(open_purchase_orders_statement()
-            .where(PurchaseOrder.id==po.id).order_by(None).exists())))
+        canonical_state = _confirmation_queue_state(po)
+        open_eligible = canonical_state["open_eligible"]
         message=("This response was already saved; no duplicate response was created." if result.replayed
-            else "Selected supplier responses saved." + (" This PO is available in Open Orders." if open_eligible else ""))
+            else "Selected supplier responses saved." + (" Remaining lines are available in Pending Orders." if canonical_state["pending_eligible"]
+                else " All required supplier responses are resolved."))
         return jsonify(ok=True,replayed=result.replayed,event_id=str(result.event.id),warnings=list(result.warnings),
             message=message,po=_po_payload(po,can_edit=True),
-            canonical_state={"supplier_response_complete":True,"pending_eligible":False,"open_eligible":open_eligible,
-                "open_orders_url":url_for("procurement.open_orders",open=po.id) if open_eligible else None})
+            canonical_state=canonical_state)
     except PermissionError as exc:
         return jsonify(ok=False,message=str(exc)),403
     except ConfirmationConflictError as exc:
@@ -1328,11 +1394,10 @@ def supplier_confirmation_history(po_id: int):
 @login_required
 @procurement_edit_required
 def save_supplier_response(po_id: int):
-    payload = request.get_json(silent=True) or {}
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify(ok=False, message="A valid supplier response form is required."), 400
     try:
-        existed_before = db.session.execute(
-            select(SupplierResponse.id).where(SupplierResponse.purchase_order_id == po_id).limit(1)
-        ).scalar_one_or_none() is not None
         response = record_supplier_response(
             po_id=po_id,
             actor_id=current_user.id,
@@ -1342,33 +1407,31 @@ def save_supplier_response(po_id: int):
             etd=payload.get("etd"),
             remarks=payload.get("remarks"),
             edit_reason=payload.get("edit_reason"),
+            request_key=payload.get("request_key"),
         )
         # record_supplier_response commits confirmation, SFL updates and the
         # system-derived PO status atomically. Reload once after COMMIT and return
         # the canonical queue/state so the browser can reconcile immediately.
         po = db.session.execute(po_statement_by_id(po_id)).scalar_one()
-        review_state = supplier_review_state(po.id)
-        open_eligible = bool(review_state["has_answered_lines"])
-        transition_message = (
-            "Supplier response saved. PO moved to Open Orders."
-            if open_eligible
-            else "Supplier response saved. No applicable answered lines are available in Open Orders."
-        )
+        canonical_state = _confirmation_queue_state(po)
+        transition_message = "Supplier response saved." + (
+            " Remaining lines are available in Pending Orders." if canonical_state["pending_eligible"] else " All required supplier responses are resolved.")
         return jsonify(
             ok=True,
             message=transition_message,
             response_ref=response.response_ref,
+            replayed=bool(getattr(response, "_confirmation_replayed", False)),
+            warnings=list(getattr(response, "_confirmation_warnings", ())),
             po=_po_payload(po, can_edit=True),
-            canonical_state={
-                "status": po.status,
-                "status_label": po.status_label,
-                "supplier_response_complete": True,
-                "pending_eligible": False,
-                "open_eligible": open_eligible,
-                "open_orders_url": url_for("procurement.open_orders") if open_eligible else None,
-            },
+            canonical_state=canonical_state,
         )
+    except PermissionError as exc:
+        return jsonify(ok=False, message=str(exc)), 403
+    except ConfirmationConflictError as exc:
+        return jsonify(ok=False, message=str(exc), conflict=True), 409
     except ProcurementValidationError as exc:
+        return jsonify(ok=False, message=str(exc)), 400
+    except ConfirmationValidationError as exc:
         return jsonify(ok=False, message=str(exc)), 400
 
 
@@ -1433,13 +1496,16 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
         return procurement_facets(current_user, mode=page_mode)
     q = request.args.get("q", "").strip()
     page = request.args.get("page", 1, type=int)
-    status_filter = _filter_value("status", PO_FILTER_STATUSES) if page_mode == "all" else ""
-    supplier_filter = request.args.get("supplier", "").strip() if page_mode == "all" else ""
+    status_filter = _filter_value("status", CONFIRMATION_FILTER_STATUSES if page_mode in {"pending", "open"} else PO_FILTER_STATUSES)
+    supplier_filter = request.args.get("supplier", "").strip()
+    sort_filter = request.args.get("sort", "").strip().lower()
+    if sort_filter not in {"newest", "oldest"}:
+        sort_filter = ""
     if show_po_table:
         if page_mode == "all":
             stmt = statement(q, status=status_filter, supplier=supplier_filter)
         else:
-            stmt = statement(q)
+            stmt = statement(q, status=status_filter, supplier=supplier_filter, sort=sort_filter)
         open_id = _optional_bigint_argument("open")
         if open_id:
             stmt = stmt.where(PurchaseOrder.id == open_id)
@@ -1496,9 +1562,16 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
                 is_sierra_local=is_sierra_supplier(po.supplier),
                 display_confirmed_qty=aggregate.get("display_confirmed_qty"),
                 display_confirmed_qty_exact=aggregate.get("display_confirmed_qty_exact"))
+            confirmation = confirmation_summaries.get(int(po.id), {})
+            po_summaries[po.id]["confirmation"] = confirmation
+            if page_mode == "pending":
+                po_summaries[po.id].update(display_status=confirmation.get("status_label", po.status_label),
+                    status_code=confirmation.get("status", po.status))
             if page_mode == 'open':
                 po_summaries[po.id]['open_operational'] = operational_totals.get(int(po.id), {})
                 po_summaries[po.id]['open_status'] = operational_label(state)
+                po_summaries[po.id]['total_product_count'] = product_count
+                po_summaries[po.id]['product_count'] = int(operational_totals.get(int(po.id), {}).get('line_count', 0))
             if is_sierra_supplier(po.supplier):
                 po_summaries[po.id]['ordered_qty'] = int(aggregate.get("effective_order_qty", 0))
 
@@ -1512,7 +1585,7 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
     return render_template(
         "procurement/purchase_orders.html",
         po_page=po_page, shortfall_page=shortfall_page, po_summaries=po_summaries,
-        q=q, status_filter=status_filter, status_options=CURRENT_STATUS_LABELS, supplier_filter=supplier_filter,
+        q=q, status_filter=status_filter, status_options=CURRENT_STATUS_LABELS, supplier_filter=supplier_filter, sort_filter=sort_filter,
         shortfall_q=shortfall_q, shortfall_status=shortfall_status,
         procurement_permissions=permissions,
         page_mode=page_mode, workspace_title=title, workspace_description=description,
@@ -1647,7 +1720,7 @@ def request_cancellation_page(po_id: int):
 def pending_orders():
     return _render_po_workspace(
         statement=pending_purchase_orders_statement, page_mode="pending", title="Pending Orders",
-        description="Purchase Orders still before a positive Supplier confirmation.",
+        description="Purchase Orders with lines awaiting supplier confirmation or a required purchaser decision.",
     )
 
 
@@ -1657,9 +1730,54 @@ def pending_orders():
 def open_orders():
     return _render_po_workspace(
         statement=open_purchase_orders_statement, page_mode="open", title="Open Orders",
-        description="Purchase Orders with confirmed supply or quantities still waiting for supplier confirmation.",
+        description="Confirmed PO lines with remaining dispatch or receiving work. Unresolved lines remain in Pending Orders.",
         multi_dispatch_enabled=False,
     )
+
+
+def _require_confirmation_diagnostic_access():
+    from SIERRA_HEALTHCARE.app.independent.database import target
+    if target() != "healthcare" or not any(module_permissions(current_user, key).view
+        for key in ("procurement_pending_orders", "procurement_purchase_orders")):
+        abort(403)
+
+
+@bp.get("/supplier-confirmation-diagnostic")
+@login_required
+@procurement_view_required
+def supplier_confirmation_diagnostic():
+    _require_confirmation_diagnostic_access()
+    from .confirmation_diagnostic import diagnostic_orders, diagnostic_rows
+    page = max(1, request.args.get("page", 1, type=int) or 1)
+    query = diagnostic_orders(request.args.get("q", ""), request.args.get("supplier", ""))
+    total = int(db.session.scalar(select(func.count()).select_from(query.with_only_columns(PurchaseOrder.id).order_by(None).subquery())) or 0)
+    orders = list(db.session.scalars(query.offset((page - 1) * 50).limit(50)))
+    rows = diagnostic_rows(orders)
+    response = jsonify(ok=True, read_only=True, workspace="healthcare", page=page,
+        per_page=50, total_orders=total, has_next=page * 50 < total, lines=rows,
+        explanation="Queue visibility is corrected from canonical line evidence. This diagnostic does not update historical records.")
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@bp.get("/supplier-confirmation-diagnostic.xlsx")
+@login_required
+@procurement_view_required
+def supplier_confirmation_diagnostic_excel():
+    _require_confirmation_diagnostic_access()
+    from .confirmation_diagnostic import DIAGNOSTIC_COLUMNS, diagnostic_export_rows
+    search, supplier = request.args.get("q", "").strip(), request.args.get("supplier", "").strip()
+    output = xlsx_response_bytes([label for _, label in DIAGNOSTIC_COLUMNS], diagnostic_export_rows(search, supplier),
+        report_name="Supplier Confirmation Diagnostic", sheet_name="Confirmation Diagnostic",
+        filters={"Workspace": "Sierra Healthcare", "Mode": "Read only — no business data changes", "Search": search or None, "Supplier": supplier or None},
+        text_columns=("PO Number", "PO Line", "Canonical PO ID", "Canonical PO Line ID"),
+        wrap_columns=("Item", "Evidence", "Action / Reconciliation"),
+        column_widths={"PO Number": 23, "PO Line": 12, "Item": 40, "Evidence": 55, "Action / Reconciliation": 65})
+    response = send_file(output, as_attachment=True,
+        download_name=excel_report_filename("Supplier_Confirmation_Diagnostic"),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @bp.get("/shortfall-orders")
@@ -2407,15 +2525,20 @@ def export_purchase_orders():
     if view not in {"all", "open", "pending"}:
         abort(400, description="Choose a valid Procurement report scope.")
     if view == "open":
-        visible = open_purchase_orders_statement(q)
+        visible = open_purchase_orders_statement(q, status=_filter_value("status", CONFIRMATION_FILTER_STATUSES), supplier=supplier_filter)
     elif view == "pending":
-        visible = pending_purchase_orders_statement(q)
+        visible = pending_purchase_orders_statement(q, status=_filter_value("status", CONFIRMATION_FILTER_STATUSES), supplier=supplier_filter)
     else:
         visible = purchase_orders_statement(q, status=status_filter, email_status=email_filter,
             cancellation=cancellation_filter, supplier=supplier_filter)
     visible_ids = visible.with_only_columns(PurchaseOrder.id).order_by(None)
+    export_statement = purchase_orders_export_statement().where(PurchaseOrder.id.in_(visible_ids))
+    if view == "open":
+        from .confirmation_queries import confirmation_stage_lines_statement
+        eligible = confirmation_stage_lines_statement().subquery("open_export_line_scope")
+        export_statement = export_statement.where(PurchaseOrderLine.id.in_(select(eligible.c.line_id).where(eligible.c.accepted)))
     rows = db.session.execute(
-        purchase_orders_export_statement().where(PurchaseOrder.id.in_(visible_ids))
+        export_statement
         .execution_options(stream_results=True, max_row_buffer=1000)
     ).yield_per(1000)
 
@@ -2462,7 +2585,7 @@ def export_purchase_orders():
                 int(row.supplier_confirmed_qty) if row.supplier_response_recorded else "Not Yet Responded",
                 int(row.supplier_shortfall_qty),
                 int(row.waiting_confirmation_qty),
-                line_confirmation(int(row.current_ordered_qty),int(row.supplier_confirmed_qty),responded=bool(row.supplier_response_recorded))["status_label"],
+                row.supplier_confirmation_status_label,
                 row.line_number,row.eta,"Local Factory" if row.procurement_route=="LOCAL_FACTORY" else "International",
                 int(row.local_received_qty),int(row.document_version),int(row.issued_version),
                 max(int(row.supplier_confirmed_qty)-int(row.current_ordered_qty),0) if row.supplier_response_recorded else 0,

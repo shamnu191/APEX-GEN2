@@ -48,14 +48,21 @@ def line_confirmation(ordered, confirmed, *, responded):
 
 def confirmation_summary(rows):
     counts = {"CONFIRMED":0,"SHORTFALL":0,"WAITING":0,"INACTIVE":0}
+    accepted = zero = 0
     for row in rows:
-        counts[line_confirmation(row["ordered"],row["confirmed"],responded=row["responded"])["status"]] += 1
+        state = line_confirmation(row["ordered"], row["confirmed"], responded=row["responded"])
+        counts[state["status"]] += 1
+        if state["ordered"] > 0 and state["responded"]:
+            accepted += int(state["confirmed"] > 0)
+            zero += int(state["confirmed"] == 0)
     active = counts["CONFIRMED"] + counts["SHORTFALL"] + counts["WAITING"]
     answered = counts["CONFIRMED"] + counts["SHORTFALL"]
     code = "INACTIVE" if not active else "WAITING" if not answered else "PARTIALLY_CONFIRMED" if counts["WAITING"] else "SHORTFALL" if counts["SHORTFALL"] else "CONFIRMED"
     return {"status":code,"status_label":STATUS_LABELS[code],"active_lines":active,"answered_lines":answered,
             "confirmed_lines":counts["CONFIRMED"],"shortfall_lines":counts["SHORTFALL"],
-            "waiting_lines":counts["WAITING"],"inactive_lines":counts["INACTIVE"]}
+            "waiting_lines":counts["WAITING"],"inactive_lines":counts["INACTIVE"],
+            "accepted_lines":accepted,"fully_confirmed_lines":counts["CONFIRMED"],
+            "zero_response_lines":zero,"awaiting_requester_lines":0,"unresolved_lines":counts["WAITING"]}
 
 @dataclass(frozen=True)
 class SupplierLineAnswer:
@@ -88,6 +95,11 @@ def normalize_responses(rows):
         result[line_id]={"quantity":value,"expected":expected,"expected_ordered":ordered,"expected_responded":answered}
         if "eta" in row:
             result[line_id]["eta"] = response_eta(row.get("eta"))
+        if "remarks" in row:
+            remarks = str(row.get("remarks") or "").strip()
+            if len(remarks) > 2000:
+                raise ConfirmationValidationError("Line remarks must be at most 2,000 characters.")
+            result[line_id]["remarks"] = remarks or None
     if not result: raise ConfirmationValidationError("Enter at least one response. Blank means unanswered; 0 means unable to supply.")
     return result
 
@@ -105,14 +117,37 @@ def plan_responses(current, proposed):
         result.append(SupplierLineAnswer(line_id,ordered,before,row["quantity"],row["quantity"],max(ordered-row["quantity"],0)))
     return tuple(result)
 
-def response_fingerprint(po_id,actor_id,proposed,supplier_reference,etd,remarks):
+def response_fingerprint(po_id,actor_id,proposed,supplier_reference,etd,remarks, *, correction=False, edit_reason=None):
     payload={"mode":"LINE_RESPONSE","po_id":str(po_id),"actor_id":str(actor_id),
              "lines":[[str(k),str(v["quantity"]),str(v["expected"]),str(v["expected_ordered"]),v["expected_responded"]] for k,v in sorted(proposed.items())],
              "supplier_reference":supplier_reference,"etd":str(etd),"remarks":remarks or ""}
     if any("eta" in row for row in proposed.values()):
         payload["line_etas"] = [[str(key),str(row["eta"]) if row["eta"] else None]
                                 for key,row in sorted(proposed.items()) if "eta" in row]
+    if any("remarks" in row for row in proposed.values()):
+        payload["line_remarks"] = [[str(key), row.get("remarks")] for key,row in sorted(proposed.items()) if "remarks" in row]
+    if correction:
+        payload["mode"] = "LINE_CORRECTION"
+        payload["edit_reason"] = edit_reason or ""
     return sha256(json.dumps(payload,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
+
+
+def plan_corrections(current, proposed):
+    """Explicitly selected, reviewed cumulative corrections on canonical lines."""
+    if set(proposed) - set(current):
+        raise ConfirmationValidationError("A selected line does not belong to this Purchase Order.")
+    result = []
+    for line_id, row in proposed.items():
+        ordered, before, answered = current[line_id]
+        ordered = exact_qty(ordered, "Effective Ordered Quantity")
+        before = exact_qty(before, "Previously Confirmed Quantity")
+        if row["expected"] != before or row["expected_ordered"] != ordered or row["expected_responded"] != answered:
+            raise ConfirmationConflictError("This PO line changed after the form opened. Reload and review the current supplier response.")
+        if ordered <= 0:
+            raise ConfirmationValidationError("An inactive PO line cannot receive a supplier response.")
+        after = exact_qty(row["quantity"], "Supplier Responded Quantity")
+        result.append(SupplierLineAnswer(line_id, ordered, before, after - before, after, max(ordered-after, 0)))
+    return tuple(result)
 
 @dataclass(frozen=True)
 class ConfirmationIncrement:

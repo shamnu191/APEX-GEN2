@@ -9,6 +9,7 @@ substitution proposal, not a conversion ratio. No additional schema is needed.
 from collections import defaultdict
 from copy import deepcopy
 from .group_rules import MAX_BIGINT, normalize_collective_groups, positive_int64
+from .validation_errors import line_validation_error
 
 WORKFLOW = "STOCK_RESPONSE_V2"
 MAX_LINES = 2000
@@ -46,7 +47,7 @@ def clear_unable_draft_selections(payload, request_lines):
             raise ValueError("Every Unable-to-Supply line must uniquely belong to this Delivery Request.")
         reason = str(row.get("unable_remark") or "").strip()
         if not reason or len(reason) > 2000:
-            raise ValueError("Unable to Supply requires a reason of up to 2,000 characters.")
+            raise line_validation_error("Unable to Supply requires a reason of up to 2,000 characters.", [rid], kind="unable_reason")
         unable.add(rid)
         reasons[rid] = reason
     cleanup = {"request_line_ids": sorted(unable), "shared_group_line_ids": [],
@@ -182,7 +183,7 @@ def compile_stock_response(payload, request_lines):
         if item["item_id"] != int(by_id[rid].item_id):
             raise ValueError("Supply Original Item must use the exact requested item. Use the replacement workflow for a substitute.")
         if item["quantity"] > int(by_id[rid].requested_qty):
-            raise ValueError("Original stock exceeds the requested quantity.")
+            raise line_validation_error("Original stock exceeds the requested quantity.", [rid], kind="quantity")
         direct[rid] = item
 
     raw_groups = deepcopy(_rows(payload.get("groups", []), "Replacement groups", MAX_LINES))
@@ -196,7 +197,7 @@ def compile_stock_response(payload, request_lines):
             substitute = positive_int64(original.get("qty_to_satisfy"), "Quantity to Satisfy")
             covered = direct.get(rid, {}).get("quantity", 0)
             if covered + substitute > int(by_id[rid].requested_qty):
-                raise ValueError("Replacement Quantity to Satisfy exceeds the uncovered requirement after selected original stock.")
+                raise line_validation_error("Replacement Quantity to Satisfy exceeds the uncovered requirement after selected original stock.", [rid], kind="quantity_to_satisfy")
         if len(group.get("originals", [])) == 1:
             rid = int(group["originals"][0]["request_line_id"])
             if any(item["item_id"] == int(by_id[rid].item_id) for item in group["items"]):
@@ -252,7 +253,7 @@ def compile_stock_response(payload, request_lines):
             decisions.append({'request_line_id':rid,'disposition':'SUGGESTED'})
             answered.add(rid)
     if answered != set(by_id):
-        raise ValueError("Add original/replacement stock or an Unable-to-Supply reason for every requested item.")
+        raise line_validation_error("Add original/replacement stock or an Unable-to-Supply reason for every requested item.", set(by_id) - answered, kind="decision")
     validate_preparation(payload, request_lines, decisions, suggestions)
     return {**payload, "lines": decisions, "suggestions": suggestions}, plans
 

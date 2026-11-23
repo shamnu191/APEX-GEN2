@@ -19,6 +19,7 @@ from SIERRA_HEALTHCARE.app.core.security import module_permissions
 from SIERRA_HEALTHCARE.app.core.timezone import utcnow
 from SIERRA_HEALTHCARE.app.core.upload_contracts import MAX_XLSX_COLUMNS
 from SIERRA_HEALTHCARE.app.modules.operations import importing as legacy
+from SIERRA_HEALTHCARE.app.modules.operations.sales_po_template_contract import REFERENCE_ONLY_REVISED_FIELDS
 from SIERRA_HEALTHCARE.app.modules.operations.columns import OPERATIONS_COLUMNS, line_value
 from SIERRA_HEALTHCARE.app.modules.operations.entry_rules import validate_entry, line_type, money
 from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrder, OperationsOrderLine
@@ -32,7 +33,7 @@ from .importing import (_existing_context, _clean_json, _fingerprint, _error,
                         LINE_FIELDS, RELATION_FIELDS, chunks_iter)
 
 CLEAR_MARKER = '[CLEAR]'
-TEXT_FIELDS = frozenset({'area', 'hospital', 'delivery_location', 'moh_code', 'hospital_code',
+TEXT_FIELDS = frozenset({'area', 'hospital', 'delivery_location', 'facility_name', 'moh_code', 'hospital_code',
                         'hospital_internal_po', 'tender', 'remarks'})
 CLEAR_FIELDS = TEXT_FIELDS | {'schedule_date', 'po_type', 'supervisor', 'med_rep'}
 EDITABLE_FIELDS = TEXT_FIELDS | {'quantity', 'price_wo_vat', 'vat_rate', 'schedule_date',
@@ -42,11 +43,13 @@ LABELS = {c.key: c.label for c in OPERATIONS_COLUMNS}
 LABELS.update(quantity='Quantity', price_wo_vat='Unit Price', po_type_id='PO Type',
               supervisor_user_id='Supervisor', salesman_user_id='Sales Representative',
               adjustment_value='Penalty Value', adjustment_description='Penalty Description',
-              entry_value='VALUE', vat_amount='VAT AMOUNT')
+              entry_value='VALUE', vat_amount='VAT AMOUNT',
+              doe_unit_price_difference='DOE Unit Price Deffernce', doe_value='DOE Value',
+              penalty_report_description='Penalty Description')
 REFERENCE_FIELDS = frozenset({'po_type_id', 'supervisor_user_id', 'salesman_user_id'})
 DECIMAL_FIELDS = frozenset({'price_wo_vat', 'price_w_vat', 'adjustment_value', 'entry_value', 'vat_amount'})
-INTEGER_FIELDS = frozenset({'quantity', 'vat_rate', 'invoiced_qty', 'booked', 'on_hold', 'delivered', 'remaining'})
-READ_ONLY_FIELDS = frozenset(legacy.DERIVED_INPUT_KEYS) | {'remaining', 'stock_availability_qty', 'line_type', 'update_date'}
+INTEGER_FIELDS = frozenset({'quantity', 'vat_rate', 'doe_qty', 'invoiced_qty', 'booked', 'on_hold', 'delivered', 'remaining'})
+READ_ONLY_FIELDS = frozenset(legacy.DERIVED_INPUT_KEYS) | {'remaining', 'stock_availability_qty', 'line_type', 'update_date'} | REFERENCE_ONLY_REVISED_FIELDS
 DERIVED_FIELDS = frozenset({'remaining', 'price_w_vat', 'vat_amount', 'stock_availability_qty', 'product_description', *legacy.TOTAL_KEYS})
 
 
@@ -97,6 +100,10 @@ def parse_smart_cells(cells, mapping, excel_row, *, id_column=None, patch_versio
         source['provided_fields'].append(key)
         label = LABELS.get(key, key.replace('_', ' ').title())
         try:
+            if key in {'delivery_mode', 'facility_type'}:
+                raise OpeningValidationError(f'{label} must be assigned through the Sales PO details. Remove this column or leave its cells blank; Excel cannot change this classification.')
+            if key in REFERENCE_ONLY_REVISED_FIELDS:
+                raise OpeningValidationError(f'{label} is a reference-only export field. Leave it blank on upload; use Record DOE or Add Penalty in the authorized Sales PO details.')
             if getattr(cell, 'data_type', '') == 'f':
                 raise OpeningValidationError(f'{label} must be a literal value, not an Excel formula.')
             if isinstance(raw, str) and raw.strip() == CLEAR_MARKER:
@@ -195,18 +202,28 @@ def _record_hash(line, po_number, snap, opening, parent_id=None):
         return digest({'exists': False, 'operations_order_id': parent_id, 'po_number': po_number})
     values = {c.name: getattr(line, c.name) for c in OperationsOrderLine.__table__.columns}
     values['po_number'] = po_number
-    values['commitments'] = [snap.invoiced_qty, snap.booked_qty, snap.on_hold_qty] if snap else None
+    values['commitments'] = [snap.invoiced_qty, snap.booked_qty, snap.on_hold_qty, snap.doe_qty, snap.opening_delivered_qty] if snap else None
     values['opening'] = [opening.opening.id, opening.opening.version,
                          opening.opening.original_po_qty, opening.opening.imported_remaining_qty] if opening else None
     return digest(values)
 
 
 def _new_amounts(row):
-    amounts = validate_entry(kind=row.get('line_type'), qty=row.get('quantity'),
-        remaining=row.get('remaining'), unit_price=row.get('price_wo_vat'), vat_rate=row.get('vat_rate'),
+    opening = int(row.get('delivered') or 0)
+    ordered = row.get('quantity')
+    if row.get('line_type') == 'PENALTY' and opening:
+        raise OpeningValidationError('Delivered Quantity must be zero for a penalty line.')
+    if ordered is not None and opening > ordered:
+        raise OpeningValidationError('Delivered Quantity cannot exceed ordered QTY.')
+    if row.get('remaining') is not None and row.get('delivered') is not None and ordered is not None and row['remaining'] != ordered - opening:
+        raise OpeningValidationError('REMAINING QTY must equal QTY minus Delivered, or be left blank.')
+    amounts = validate_entry(kind=row.get('line_type'), qty=ordered,
+        remaining=None if row.get('delivered') is not None else row.get('remaining'), unit_price=row.get('price_wo_vat'), vat_rate=row.get('vat_rate'),
         value=row.get('entry_value'), vat_amount=row.get('vat_amount'), description=row.get('adjustment_description'))
     row.update(line_type=amounts.line_type, quantity=amounts.quantity,
+        opening_delivered_qty=opening, delivered=opening,
         imported_remaining_qty=amounts.remaining_snapshot, historical_invoiced_qty=amounts.historical_invoiced,
+        remaining=amounts.quantity - opening if amounts.quantity is not None else None,
         vat_rate=amounts.vat_rate, price_wo_vat=amounts.unit_price, price_w_vat=amounts.unit_price_with_vat,
         adjustment_value=amounts.adjustment_value, adjustment_description=amounts.adjustment_description,
         entry_value=amounts.value, vat_amount=amounts.vat_amount, entry_indicator=amounts.indicator)
@@ -239,14 +256,14 @@ def _apply_remaining_target(source, proposed, line, snap):
     if source.get('patch_version', 1) < 2 or source.get('remaining') is None:
         return
     target = source['remaining']
-    commitments = snap.invoiced_qty + snap.booked_qty + snap.on_hold_qty
+    commitments = snap.invoiced_qty + snap.booked_qty + snap.on_hold_qty + snap.doe_qty + snap.opening_delivered_qty
     if 'quantity' in source.get('provided_fields', []):
         qty = proposed.get('quantity')
         if qty is not None and qty - commitments != target:
             raise PatchConflict(
                 f'QUANTITY and REMAINING QUANTITY conflict: QUANTITY {qty} minus effective invoiced '
                 f'{snap.invoiced_qty}, active booked {snap.booked_qty} and active hold '
-                f'{snap.on_hold_qty} gives {qty - commitments}, not the requested {target}. '
+                f'{snap.on_hold_qty} and DOE {snap.doe_qty} gives {qty - commitments}, not the requested {target}. '
                 'Correct the supplied values; neither column takes priority.')
     elif target != snap.remaining_qty:
         try:
@@ -254,7 +271,7 @@ def _apply_remaining_target(source, proposed, line, snap):
         except ValueError as exc:
             raise PatchConflict(f'REMAINING QUANTITY cannot be achieved through a safe QUANTITY adjustment: {exc}') from None
     if target != snap.remaining_qty and target < 0:
-        raise PatchConflict('A different negative REMAINING QUANTITY target would put ordered quantity below current commitments. Existing historical balances are preserved; no invoice, booking, hold or opening is rewritten.')
+        raise PatchConflict('A different negative REMAINING QUANTITY target would put ordered quantity below current commitments and posted DOE. Existing historical balances are preserved; no invoice, booking, hold or opening is rewritten.')
 
 
 def _patch_physical_fields(source, line):
@@ -282,7 +299,7 @@ def _patch_effects(source, proposed, line, snap):
     """Report actual calculated consequences without making them SQL inputs."""
     old_qty, new_qty = line.quantity, proposed.get('quantity')
     old_price, new_price = line.price_w_vat, proposed.get('price_w_vat')
-    commitments = snap.invoiced_qty + snap.booked_qty + snap.on_hold_qty
+    commitments = snap.invoiced_qty + snap.booked_qty + snap.on_hold_qty + snap.doe_qty + snap.opening_delivered_qty
     old_values = {'remaining': snap.remaining_qty, 'price_w_vat': old_price}
     new_values = {'remaining': int(new_qty or 0) - commitments, 'price_w_vat': new_price}
     for field, old_count, new_count in (
@@ -331,7 +348,7 @@ def _patch_effects(source, proposed, line, snap):
 def _compare_read_only(source, proposed, line, snap, opening, errors):
     n = source['excel_row']
     expected = {
-        'invoiced_qty': snap.invoiced_qty, 'booked': snap.booked_qty, 'on_hold': snap.on_hold_qty,
+        'doe_qty': snap.doe_qty, 'invoiced_qty': snap.invoiced_qty, 'booked': snap.booked_qty, 'on_hold': snap.on_hold_qty,
         'delivered': int(line.delivered or 0), 'remaining': snap.remaining_qty,
         'item_code': proposed.get('item_code'), 'product_description': proposed.get('product_description'),
         'item_type': proposed.get('item_type'), 'price_w_vat': proposed.get('price_w_vat'),
@@ -343,7 +360,7 @@ def _compare_read_only(source, proposed, line, snap, opening, errors):
     old_price = line.price_w_vat
     quantities = {'total_price': proposed.get('quantity'), 'total_price_on_hold': snap.on_hold_qty,
                   'total_price_booked': snap.booked_qty, 'total_price_delivered': int(line.delivered or 0),
-                  'total_price_remaining': int(proposed.get('quantity') or 0) - snap.invoiced_qty - snap.booked_qty - snap.on_hold_qty}
+                  'total_price_remaining': int(proposed.get('quantity') or 0) - snap.invoiced_qty - snap.booked_qty - snap.on_hold_qty - snap.doe_qty - snap.opening_delivered_qty}
     for field, qty in quantities.items():
         expected[field] = (price * qty).quantize(Decimal('0.001')) if price is not None and qty is not None else None
     if line.line_type == 'PENALTY':
@@ -519,7 +536,7 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
                     if missing:
                         raise OpeningValidationError('NEW LINE / NOT FOUND: this PO/Line does not exist. New-line creation requires ' + ', '.join(missing) + '; a partial update cannot guess these values.')
                 amounts = _new_amounts(row)
-                derived = {field: source.get(field) for field in legacy.DERIVED_INPUT_KEYS if field != 'remaining'}
+                derived = {field: source.get(field) for field in legacy.DERIVED_INPUT_KEYS if field not in {'remaining', 'delivered'}}
                 validation = []
                 legacy._validate_derived_values(row, derived, n, validation)
                 errors.extend(e.as_dict() for e in validation)
@@ -530,9 +547,11 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
                 if source.get('stock_availability_qty') is not None or source.get('update_date') is not None:
                     errors.append(_error(n, 'System fields', '', 'Stock Availability and Update Date cannot be supplied for a new PO line.'))
             else:
+                if line.line_type == 'NORMAL' and source.get('adjustment_description') not in (None, ''):
+                    raise OpeningValidationError('Penalty Description for a normal Sales PO line must be recorded through Add Penalty. Excel cannot overwrite its audited penalty history.')
                 _apply_remaining_target(source, row, line, snap)
                 if row.get('quantity') != line.quantity:
-                    if row['quantity'] is None or row['quantity'] < snap.invoiced_qty + snap.booked_qty + snap.on_hold_qty:
+                    if row['quantity'] is None or row['quantity'] < snap.invoiced_qty + snap.booked_qty + snap.on_hold_qty + snap.doe_qty + snap.opening_delivered_qty:
                         raise OpeningValidationError('PO Quantity cannot be less than effective invoiced + active booked + active on-hold quantities.')
                     if row['quantity'] < int(line.booked or 0) + int(line.on_hold or 0):
                         raise OpeningValidationError('PO Quantity conflicts with existing synchronized booking/hold commitments. Review those records before reducing it.')
@@ -602,8 +621,8 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
             operations_order_id=line.operations_order_id if line else parents.get(source.get('po_number')), operations_line_id=line.id if line else None,
             po_qty=row.get('quantity'), imported_remaining_qty=row.get('imported_remaining_qty'),
             historical_invoiced_qty=row.get('historical_invoiced_qty'), existing_effective_qty=snap.invoiced_qty if snap else 0,
-            current_remaining_qty=snap.remaining_qty if snap else row.get('quantity'),
-            projected_remaining_qty=(int(row.get('quantity') or 0) - snap.invoiced_qty - snap.booked_qty - snap.on_hold_qty) if snap else row.get('imported_remaining_qty') if row.get('imported_remaining_qty') is not None else row.get('quantity'),
+            current_remaining_qty=snap.remaining_qty if snap else int(row.get('quantity') or 0) - int(row.get('opening_delivered_qty') or 0),
+            projected_remaining_qty=(int(row.get('quantity') or 0) - snap.invoiced_qty - snap.booked_qty - snap.on_hold_qty - snap.doe_qty - snap.opening_delivered_qty) if snap else (row.get('imported_remaining_qty') if row.get('imported_remaining_qty') is not None else int(row.get('quantity') or 0) - int(row.get('opening_delivered_qty') or 0)),
             projected_effective_qty=snap.invoiced_qty if snap else row.get('historical_invoiced_qty') or 0,
             booked_qty=snap.booked_qty if snap else 0, on_hold_qty=snap.on_hold_qty if snap else 0,
             status='CONFLICT' if conflict else 'INVALID' if errors else 'VALID' if not line or has_changes else 'UNCHANGED',

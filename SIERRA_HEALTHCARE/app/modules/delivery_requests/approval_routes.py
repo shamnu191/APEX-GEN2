@@ -41,9 +41,10 @@ def _editable(row, *, requester):
 
 
 def editor_config(row, *, requester=False):
-    initial = {'remarks': row.remarks or '', 'po_number': row.po_references[0] if len(row.po_references) == 1 else '',
+    from .delivery_timing import requested_delivery_payload
+    initial = {'requested_delivery': requested_delivery_payload(row), 'remarks': row.remarks or '', 'po_number': row.po_references[0] if len(row.po_references) == 1 else '',
         'request_mode': row.request_mode, 'area_id': str(row.celiac_area_id or ''), 'area_name': row.celiac_area_name,
-        'hospital_name': row.hospital_name or '', 'number_of_meals': str(row.number_of_meals or ''), 'box_size': getattr(row, 'box_size', None) or '',
+        'hospital_name': row.hospital_name or '', 'delivery_location': row.delivery_location or '', 'number_of_meals': str(row.number_of_meals or ''), 'box_size': getattr(row, 'box_size', None) or '',
         'replacement_allowed': '' if row.is_private and row.replacement_allowed is None else 'yes' if row.effective_replacement_allowed else 'no',
         'lines': [{'id': str(line.id), 'operations_entry_id': str(line.operations_entry_id or ''),
             'item_id': str(line.item_id), 'item_code': line.item.item_code, 'nupco_code': line.item.nupco_code or '',

@@ -222,6 +222,8 @@ def request_snapshot(row):
                       for line in sorted(row.lines, key=lambda line: line.id)]}
     # Preserve historical fingerprints for unrelated requests and unresolved
     # legacy Celiac rows. Every new explicit box choice becomes audit evidence.
+    if getattr(row, 'delivery_location', None):
+        snapshot['delivery_location'] = row.delivery_location
     if row.is_celiac and getattr(row, 'box_size', None):
         snapshot['box_size'] = row.box_size
         for item, line in zip(snapshot['lines'], sorted(row.lines, key=lambda line: line.id)):
@@ -230,6 +232,12 @@ def request_snapshot(row):
                     celiac_denomination=format(line.celiac_denomination, ".6f"),
                     celiac_denomination_version=line.celiac_denomination_version,
                     celiac_uom=line.celiac_uom)
+    if getattr(row, 'requested_delivery_mode', None) is not None:
+        snapshot['requested_delivery'] = {
+            'mode': row.requested_delivery_mode,
+            'from': row.requested_delivery_from.isoformat(),
+            'to': row.requested_delivery_to.isoformat(),
+        }
     return snapshot
 
 
@@ -498,13 +506,26 @@ def edit_original_request(*, request_id, actor_user, expected_version, payload, 
     _require_uncommitted(row)
     if row.approval.status not in ('PENDING', 'RETURNED') or row.status not in (DELIVERY_REQUEST_PENDING_APPROVAL, DELIVERY_REQUEST_RETURNED):
         raise ApprovalConflict('Only a pending or returned original request can be edited.')
-    allowed = {'version', 'edit_reason', 'remarks'} | ({'po_number', 'request_mode', 'lines'} if row.is_po_delivery
+    allowed = {'version', 'edit_reason', 'remarks', 'requested_delivery', 'delivery_location'} | ({'po_number', 'request_mode', 'lines'} if row.is_po_delivery
         else {'items', 'replacement_allowed'} if row.is_private else {'area_id', 'hospital_name', 'number_of_meals', 'replacement_allowed', 'box_size'})
     if set(payload) - allowed:
         raise DeliveryRequestValidationError('Only permitted original-request fields may be edited.')
     reason = _remarks(payload.get('edit_reason'), required=not requester, label='Edit remarks')
     clean_remarks = _remarks(payload.get('remarks'))
     before = request_snapshot(row)
+    if 'delivery_location' in payload:
+        from .presentation import clean_delivery_location
+        try:
+            row.delivery_location = clean_delivery_location(payload['delivery_location'])
+        except ValueError as exc:
+            raise DeliveryRequestValidationError(str(exc)) from exc
+    if 'requested_delivery' in payload:
+        from .delivery_timing import parse_delivery_window, apply_requested_delivery
+        try:
+            timing = parse_delivery_window(payload['requested_delivery'])
+        except ValueError as exc:
+            raise DeliveryRequestValidationError(str(exc)) from exc
+        apply_requested_delivery(row, timing)
     if row.is_po_delivery:
         wanted = _normalize_requested_lines(payload.get('lines'))
         mode = str(payload.get('request_mode') or '').upper()
@@ -633,7 +654,7 @@ def approval_history_for_user(user, row):
         changes = []
         if before:
             for key, label in (('remarks', 'Request Remarks'), ('request_mode', 'Request Mode'),
-                    ('area_id', 'Area'), ('hospital_name', 'Hospital'), ('number_of_meals', 'Number of Meals'),
+                    ('area_id', 'Area'), ('hospital_name', 'Hospital'), ('delivery_location', 'Delivery Location'), ('number_of_meals', 'Number of Meals'),
                     ('replacement_allowed', 'Replacement Allowed'), ('box_size', 'Box Size')):
                 old, new = before.get(key), after.get(key)
                 if old != new:

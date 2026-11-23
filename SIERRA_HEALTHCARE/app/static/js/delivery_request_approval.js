@@ -64,8 +64,8 @@
   let searchPage=1,searchPages=1,committedSearch='',searchController=null,searchSerial=0,busy=false,baseline='';
   const keyOf=row=>String(poLines?row.operations_entry_id:row.item_id);
   const value=id=>String($(id)?.value||'');
-  const current=()=>({po_number:poNumber,area_id:areaId,hospital_name:value('drqEditorHospital'),number_of_meals:value('drqEditorMeals'),
-    replacement_allowed:value('drqEditorReplacement'),box_size:value('drqEditorBox'),remarks:value('drqEditorRemarks'),edit_reason:value('drqEditorReason'),
+  const current=()=>({po_number:poNumber,area_id:areaId,hospital_name:value('drqEditorHospital'),delivery_location:value('drqEditorDeliveryLocation'),number_of_meals:value('drqEditorMeals'),
+    replacement_allowed:value('drqEditorReplacement'),box_size:value('drqEditorBox'),remarks:value('drqEditorRemarks'),edit_reason:value('drqEditorReason'),requested_delivery:window.ApexDeliveryTiming?.raw(form),
     lines:lines.map(row=>({key:keyOf(row),requested_qty:String(row.requested_qty)}))});
   const dirty=()=>JSON.stringify(current())!==baseline;
   const mark=()=>{
@@ -73,8 +73,10 @@
     if(!changed&&!busy)window.ApexWorkspaceSwitch?.markClean?.();
   };
   const fieldValue=(id,text)=>{if($(id))$(id).value=String(text??'');};
+  window.ApexDeliveryTiming?.set(form,initial.requested_delivery||{});
   fieldValue('drqEditorRemarks',initial.remarks);fieldValue('drqEditorAreaName',initial.area_name);
   fieldValue('drqEditorHospital',initial.hospital_name);fieldValue('drqEditorMeals',initial.number_of_meals);
+  fieldValue('drqEditorDeliveryLocation',initial.delivery_location);
   fieldValue('drqEditorBox',initial.box_size);
   form.querySelectorAll('[name="box_size"]').forEach(input=>{input.checked=input.value===value('drqEditorBox');input.addEventListener('change',()=>{fieldValue('drqEditorBox',input.value);form.querySelector('[data-box-error]').hidden=true;mark();});});
   fieldValue('drqEditorReplacement',requestType==='PO_DELIVERY'?(initial.request_mode==='REPLACEMENT_ALLOWED'?'yes':'no'):initial.replacement_allowed);
@@ -178,7 +180,8 @@
     message(error);if(requestType==='CELIAC'&&!form.querySelector('[name="box_size"]:checked')){form.querySelector('[data-box-error]').hidden=false;message(error,'Please select Big Box or Small Box.');return null;}if(!form.querySelector('[name="replacement_allowed"]:checked')){form.querySelector('[data-replacement-error]').hidden=false;message(error,'Replacement Allowed is required. Choose Yes or No.');return null;}if(!form.checkValidity()){form.reportValidity();return null;}
     const state=current(),reason=state.edit_reason.trim();
     if(config.mode==='approver'&&!reason){message(error,'A reason for the edit is required.');$('drqEditorReason').focus();return null;}
-    const payload={version,edit_reason:reason,remarks:state.remarks};
+    let requestedDelivery;try{requestedDelivery=window.ApexDeliveryTiming.collect(form);}catch(exc){message(error,exc.message);return null;}
+    const payload={version,edit_reason:reason,remarks:state.remarks,delivery_location:state.delivery_location,requested_delivery:requestedDelivery};
     if(requestType==='CELIAC'){
       if(!positiveInteger(areaId)){message(error,'Select an authorized Celiac area.');$('drqCandidateSearch').focus();return null;}
       if(!state.hospital_name.trim()||!positiveInteger(state.number_of_meals)){

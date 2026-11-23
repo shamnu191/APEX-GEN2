@@ -1,0 +1,15 @@
+{% set timing_values = form_values|default({}) %}
+{% set timing_initial = requested_timing|default({}) or {} %}
+{% set timing_mode = timing_values.get('requested_delivery_mode', timing_initial.get('mode', '')) %}
+{% set timing_from = timing_values.get('requested_delivery_from', timing_initial.get('from', '')) %}
+{% set timing_to = timing_values.get('requested_delivery_to', timing_initial.get('to', '')) %}
+<fieldset class="drq-timing-editor" data-requested-delivery-timing>
+  <legend>Requested Delivery Date *</legend>
+  <div class="drq-timing-options"><label><input type="radio" name="requested_delivery_mode" value="SINGLE" required autocomplete="off"{% if timing_mode == 'SINGLE' %} checked{% endif %}> Single Date</label><label><input type="radio" name="requested_delivery_mode" value="RANGE" required autocomplete="off"{% if timing_mode == 'RANGE' %} checked{% endif %}> Date Range</label></div>
+  <div class="drq-timing-fields" data-timing-fields{% if not timing_mode %} hidden{% endif %}>
+    <label class="form-field"><span data-timing-from-label>{{ 'Requested Delivery From' if timing_mode == 'RANGE' else 'Requested Delivery Date' }}</span><input type="date" name="requested_delivery_from" value="{{ timing_from or '' }}" data-timing-from{% if timing_mode %} required{% else %} disabled{% endif %}></label>
+    <label class="form-field" data-timing-to-field{% if timing_mode != 'RANGE' %} hidden{% endif %}><span>Requested Delivery To</span><input type="date" name="requested_delivery_to" value="{{ timing_to or '' }}" data-timing-to{% if timing_mode == 'RANGE' %} required{% else %} disabled{% endif %}></label>
+  </div>
+  <small class="drq-timing-help">Choose the delivery day or window you need. Warehouse will explicitly confirm it or propose a change.</small>
+  <p class="drq-timing-error" data-timing-error role="alert" hidden></p>
+</fieldset>

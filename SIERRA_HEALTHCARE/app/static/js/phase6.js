@@ -54,7 +54,8 @@
 
   function initTransferForm() {
     const form = document.getElementById('transferOutForm');
-    if (!form) return;
+    if (!form || form.dataset.transferWizardBound === 'true') return;
+    form.dataset.transferWizardBound = 'true';
 
     const itemLookupUrl = form.dataset.itemLookupUrl;
     const supplierLookupUrl = form.dataset.supplierLookupUrl;
@@ -145,6 +146,9 @@
     let locationController = null;
     let lastItemResults = [];
     let submitting = false;
+    let validatingDetails = false;
+    let detailsValidationShown = false;
+    let validatedHeaderSignature = '';
     let currentWorkflowStep = 1;
     let selectedReviewItemId = null;
     let returnToReviewAfterEdit = false;
@@ -244,16 +248,54 @@
     const replacementModeValue = () => isExpiredOrDamaged() ? '' : (form.querySelector('[name="replacement_mode"]:checked')?.value || '');
     const isReplacementMode = () => !isExpiredOrDamaged() && replacementModeValue() === 'replacement';
     const stockDestinationParam = () => destinationTypeField?.value || '';
-    const logicalStockStep = () => isReplacementMode() ? 3 : 2;
-    const logicalReviewStep = () => isReplacementMode() ? 4 : 3;
-    const logicalConfirmStep = () => isReplacementMode() ? 5 : 4;
+    const replacementWizard = () => isReplacementMode() && !bookingPreallocated;
+    const logicalStockStep = () => replacementWizard() ? 3 : 2;
+    const logicalReviewStep = () => replacementWizard() ? 4 : 3;
+    const logicalConfirmStep = () => replacementWizard() ? 5 : 4;
 
-    const detailsAreValid = () => {
-      const required = [destinationTypeField, form.querySelector('[name="transfer_date"]')].filter(Boolean);
-      if (!required.every((field) => field.checkValidity() && String(field.value || '').trim())) return false;
-      if (isExpiredOrDamaged()) return true;
-      return Boolean(destinationNameField?.checkValidity() && String(destinationNameField.value || '').trim() && replacementModeValue());
+    const detailErrors = () => {
+      const errors = {};
+      const dateField = form.querySelector('[name="transfer_date"]');
+      if (!destinationTypeField?.value || !destinationTypeField.checkValidity()) errors.destination_type = 'Destination Type is required.';
+      if (!dateField?.value || !/^\d{4}-\d{2}-\d{2}$/.test(dateField.value) || !dateField.checkValidity()) errors.transfer_date = 'Enter a valid Transfer Date.';
+      if (!isExpiredOrDamaged()) {
+        if (!String(destinationNameField?.value || '').trim()) errors.destination_name = form.dataset.deliveryDetailsUrl ? 'Delivery Location is required.' : 'Destination Name is required.';
+        else if (!destinationNameField.checkValidity()) errors.destination_name = 'Destination must be 255 characters or fewer.';
+        if (!replacementModeValue()) errors.replacement_mode = 'Select Normal or Replacement.';
+      }
+      for (const [key, limit] of [['external_reference', 255], ['remarks', 2000]]) {
+        const field = form.querySelector(`[name="${key}"]`);
+        if (field && (field.value.length > limit || !field.checkValidity())) errors[key] = `${key === 'remarks' ? 'Remarks' : 'External Reference'} must be ${limit} characters or fewer.`;
+      }
+      return errors;
     };
+    const detailsAreValid = () => Object.keys(detailErrors()).length === 0;
+    const headerSignature = () => JSON.stringify(['destination_type','destination_name','external_reference','transfer_date','remarks'].map(key => form.querySelector(`[name="${key}"]`)?.value || '').concat(replacementModeValue()));
+    const showDetailErrors = (errors, { focus = true } = {}) => {
+      detailsValidationShown = true;
+      form.querySelectorAll('[data-transfer-detail-error]').forEach(node => { node.hidden = true; node.textContent = ''; });
+      form.querySelectorAll('[data-transfer-detail-invalid]').forEach(node => { node.removeAttribute('aria-invalid'); node.removeAttribute('data-transfer-detail-invalid'); });
+      let first = null;
+      for (const [name, text] of Object.entries(errors || {})) {
+        const field = form.querySelector(`[name="${name}"]`);
+        const wrap = name === 'replacement_mode' ? replacementChoice : field?.closest('.form-field');
+        if (!field || !wrap) continue;
+        field.setAttribute('aria-invalid','true'); field.setAttribute('data-transfer-detail-invalid','true');
+        let error = wrap.querySelector('[data-transfer-detail-error]');
+        if (!error) { error = document.createElement('small'); error.className = 'field-error'; error.dataset.transferDetailError = name; error.id = `transfer-detail-error-${name}`; error.setAttribute('role','alert'); wrap.appendChild(error); }
+        error.textContent = text; error.hidden = false;
+        field.setAttribute('aria-describedby', error.id);
+        if (!first && !field.disabled) first = field;
+      }
+      if (detailsMessage) { detailsMessage.textContent = Object.keys(errors || {}).length ? 'Correct the highlighted Transfer Details before continuing.' : ''; detailsMessage.hidden = !detailsMessage.textContent; detailsMessage.classList.toggle('error', Boolean(detailsMessage.textContent)); }
+      if (focus) first?.focus();
+      return Object.keys(errors || {}).length === 0;
+    };
+    const validateDetails = (options) => showDetailErrors(detailErrors(), options);
+    form.addEventListener('apex:transfer-details-validate', event => {
+      if (!validateDetails()) event.preventDefault();
+      else { validatedHeaderSignature = headerSignature(); form.dataset.step1Complete = 'true'; }
+    });
 
     const syncSpecialDestinationFields = ({ resetDraft = false } = {}) => {
       const special = isExpiredOrDamaged();
@@ -276,7 +318,12 @@
       refreshDetailsContinue?.();
     };
 
-    const refreshDetailsContinue = () => { if (detailsContinue) detailsContinue.disabled = !detailsAreValid(); };
+    // Keep Continue usable so invalid fields produce precise inline feedback.
+    const refreshDetailsContinue = () => {
+      if (detailsContinue) detailsContinue.disabled = validatingDetails || submitting;
+      if (detailsValidationShown) showDetailErrors(detailErrors(), { focus:false });
+      form.dataset.step1Complete = String(detailsAreValid() && validatedHeaderSignature === headerSignature());
+    };
 
     const refreshWorkflowSummaries = () => {
       const destinationType = form.querySelector('[name="destination_type"]')?.value || '';
@@ -291,22 +338,24 @@
     };
 
     const syncProgressForMode = () => {
-      const replacement = isReplacementMode();
+      const replacement = replacementWizard();
       document.querySelectorAll('.replacement-progress-only').forEach((node) => { node.hidden = !replacement; });
       const labels = replacement
         ? { 1: 'Transfer Details', 2: 'Original Items', 3: 'Replacement Items', 4: 'Review', 5: 'Confirm' }
-        : { 1: 'Transfer Details', 2: 'Search Inventory', 3: 'Review', 4: 'Confirm', 5: 'Confirm' };
+        : { 1: 'Transfer Details', 2: bookingPreallocated ? 'Allocated Stock' : 'Search Inventory', 3: 'Review', 4: 'Confirm', 5: 'Confirm' };
       Object.entries(labels).forEach(([number, label]) => {
         const node = form.querySelector(`[data-progress-label="${number}"]`);
         if (node) node.textContent = label;
       });
-      setText('transferSummaryType', replacement ? 'Replacement' : 'Normal');
+      setText('transferSummaryType', isReplacementMode() ? 'Replacement' : 'Normal');
       const stockEyebrow = document.getElementById('transferStockEyebrow');
       const stockTitle = document.getElementById('transferStockTitle');
       const stockDescription = document.getElementById('transferStockDescription');
       if (stockEyebrow) stockEyebrow.textContent = bookingDeliveryMode ? 'Booked Item Stock' : (replacement ? 'Replacement Delivery Items' : 'Search Transferable Inventory');
-      if (stockTitle) stockTitle.textContent = bookingDeliveryMode ? 'Select Batch(es), Location(s) & Quantity' : (replacement ? 'Select Actual Replacement Stock' : 'Build Transfer Items');
-      if (stockDescription) stockDescription.textContent = bookingDeliveryMode
+      if (stockTitle) stockTitle.textContent = bookingPreallocated ? 'Approved Stock, Batches & Locations' : bookingDeliveryMode ? 'Select Batch(es), Location(s) & Quantity' : (replacement ? 'Select Actual Replacement Stock' : 'Build Transfer Items');
+      if (stockDescription) stockDescription.textContent = bookingPreallocated
+        ? 'Review every approved batch and source location below. These committed quantities are locked; physical Inventory moves only after final confirmation.'
+        : bookingDeliveryMode
         ? 'The booked Product is locked. Select the exact Batch(es), Location(s) and Quantity until Selected Quantity matches Booked Quantity.'
         : (replacement
           ? 'These are the Items physically delivered and deducted from Inventory. Select Item, Batch(es), Location(s) and Quantity.'
@@ -314,10 +363,11 @@
     };
 
     const goToWorkflowStep = (target, { scroll = true } = {}) => {
-      const replacement = isReplacementMode();
+      const replacement = replacementWizard();
       const maxStep = replacement ? 5 : 4;
       const step = Math.min(maxStep, Math.max(1, Number(target) || 1));
       currentWorkflowStep = step;
+      form.dataset.currentStep = String(step);
       syncProgressForMode();
       refreshWorkflowSummaries();
 
@@ -610,7 +660,7 @@
       const batches = item.batches.map((batch) => `
         <div class="transfer-final-batch-card">
           <div class="transfer-final-batch-head"><span><small>BATCH</small><strong class="mono">${escapeHtml(batch.batch)}</strong></span><b>${formatQty(batch.quantity)} pcs</b></div>
-          <div class="transfer-final-location-list">${sourceRowsHtml(batch.sources)}</div>
+          <small class="transfer-batch-dates">MFG ${escapeHtml(batch.mfg_date || '—')} · EXP ${escapeHtml(batch.exp_date || '—')}</small><div class="transfer-final-location-list">${sourceRowsHtml(batch.sources)}</div>
         </div>`).join('');
       return `<article class="transfer-final-item-card"><div class="transfer-final-item-head"><div><span class="transfer-cart-label">ITEM</span><strong>${escapeHtml(item.item_name)}</strong><small>${escapeHtml(item.item_code)}${item.nupco_code ? ` · NUPCO ${escapeHtml(item.nupco_code)}` : ''}</small></div><div><span>Total</span><strong>${formatQty(itemTotal)} pcs</strong></div></div><div class="transfer-final-batch-grid">${batches}</div></article>`;
     };
@@ -620,6 +670,10 @@
       const items = Array.from(grouped.values());
       if (step2Selected) step2Selected.hidden = items.length === 0;
       if (!step2CartBox) return;
+      if (bookingPreallocated) {
+        step2CartBox.innerHTML = '<div class="table-wrap" tabindex="0" aria-label="Approved allocated stock"><table class="erp-table"><thead><tr><th>Item</th><th>Batch</th><th>MFG</th><th>EXP</th><th>Warehouse</th><th>Location</th><th class="numeric-cell">Quantity</th><th>Approved Allocation</th></tr></thead><tbody>' + items.map(item => item.batches.map(batch => batch.sources.map(source => `<tr data-approved-transfer-source="${escapeHtml(source.allocation_id)}"><td class="transfer-approved-item">${escapeHtml(item.item_name)} - ${escapeHtml(item.item_code)}</td><td>${escapeHtml(batch.batch)}</td><td>${escapeHtml(batch.mfg_date)}</td><td>${escapeHtml(batch.exp_date)}</td><td>${escapeHtml(source.warehouse_code || '—')}</td><td>${escapeHtml(source.location || source.main_location || '—')}</td><td class="numeric-cell">${formatQty(source.quantity)}</td><td class="transfer-approved-reference">${(source.allocation_references || []).map(ref => `${escapeHtml(ref.kind)} · ${escapeHtml(ref.booking_ref)} · ${formatQty(ref.quantity)}`).join('<br>') || 'Existing Booking Allocation'}</td></tr>`).join('')).join('')).join('') + '</tbody></table></div>';
+        return;
+      }
       step2CartBox.innerHTML = items.map((item) => {
         const total = item.batches.reduce((sum, batch) => sum + intValue(batch.quantity), 0);
         const batchSummary = item.batches.map((batch) => `<span><b class="mono">${escapeHtml(batch.batch)}</b> ${formatQty(batch.quantity)}</span>`).join('');
@@ -1139,7 +1193,7 @@
       }
     };
 
-    const reviewBatchCardsHtml = (item) => item.batches.map((batch) => `<article class="transfer-review-batch-card"><div class="transfer-review-batch-head"><span><small>BATCH</small><strong class="mono">${escapeHtml(batch.batch)}</strong></span><b>${formatQty(batch.quantity)} pcs</b></div><div class="transfer-review-location-list">${sourceRowsHtml(batch.sources)}</div></article>`).join('');
+    const reviewBatchCardsHtml = (item) => item.batches.map((batch) => `<article class="transfer-review-batch-card"><div class="transfer-review-batch-head"><span><small>BATCH</small><strong class="mono">${escapeHtml(batch.batch)}</strong></span><b>${formatQty(batch.quantity)} pcs</b></div><small class="transfer-batch-dates">MFG ${escapeHtml(batch.mfg_date || '—')} · EXP ${escapeHtml(batch.exp_date || '—')}</small><div class="transfer-review-location-list">${sourceRowsHtml(batch.sources)}</div></article>`).join('');
 
     function renderReviewColumns() {
       if (!reviewItemList || !reviewDetail) return;
@@ -1220,6 +1274,7 @@
           level: row.level,
           location: row.location,
           available_qty: row.available_qty,
+          allocation_references: row.allocation_references || [],
           quantity: qty,
         });
       });
@@ -1360,17 +1415,38 @@
       searchItems({ immediate: true, page: 1 });
     });
 
-    detailsContinue?.addEventListener('click', () => {
+    const continueDetails = async () => {
+      if (validatingDetails) return;
       if (detailsMessage) { detailsMessage.hidden = true; detailsMessage.textContent = ''; detailsMessage.classList.remove('error'); }
-      if (!detailsAreValid()) {
-        detailFields.find((field) => !field.checkValidity() || !String(field.value || '').trim())?.reportValidity();
-        if (detailsMessage) { detailsMessage.textContent = isExpiredOrDamaged() ? 'Complete Destination and Transfer Date before continuing.' : 'Complete Destination Type, Destination Name, Replacement choice and Transfer Date before continuing.'; detailsMessage.hidden = false; detailsMessage.classList.add('error'); }
-        return;
+      if (!validateDetails()) return;
+      if (form.dataset.deliveryDetailsUrl && headerSignature() !== validatedHeaderSignature) {
+        validatingDetails = true;
+        if (detailsContinue) { detailsContinue.disabled = true; detailsContinue.textContent = 'Validating…'; }
+        try {
+          const response = await fetch(form.dataset.deliveryDetailsUrl, { method:'POST', credentials:'same-origin', cache:'no-store',
+            headers:{ Accept:'application/json', 'X-Requested-With':'XMLHttpRequest', 'X-CSRFToken':csrfToken }, body:new FormData(form) });
+          const data = await responsePayload(response);
+          if (!response.ok || data.ok !== true || data.step !== 2 || !data.delivery_context) {
+            if (data.field_errors) showDetailErrors(data.field_errors);
+            throw new Error(data.message || `Transfer Details could not be validated (HTTP ${response.status}).`);
+          }
+          for (const [key,value] of Object.entries(data.values || {})) { const field = form.querySelector(`[name="${key}"]`); if (field && field.type !== 'radio') field.value = value; }
+          form.querySelector('[name="delivery_context"]').value = data.delivery_context;
+          const label = document.querySelector('[data-transfer-delivery-location]'); if (label) label.textContent = data.values.destination_name;
+        } catch (error) {
+          if (detailsMessage) { detailsMessage.hidden = false; detailsMessage.classList.add('error'); detailsMessage.textContent = error.message || 'Transfer draft could not be initialized. Your entries have been preserved.'; }
+          return;
+        } finally {
+          validatingDetails = false;
+          if (detailsContinue) { detailsContinue.disabled = false; detailsContinue.textContent = 'Continue'; }
+        }
       }
+      validatedHeaderSignature = headerSignature();
+      form.dataset.step1Complete = 'true';
       if (bookingPreallocated) {
-        if (!cart.size) { if (detailsMessage) { detailsMessage.textContent = 'The linked Batch Allocation could not be loaded. Return to Delivery Schedule and reopen Delivery Confirmed.'; detailsMessage.hidden = false; detailsMessage.classList.add('error'); } return; }
+        if (!cart.size || totals().total !== bookingDeliveryQty) { if (detailsMessage) { detailsMessage.textContent = 'The linked Batch Allocation is incomplete. Return to the request and review its approved stock allocation.'; detailsMessage.hidden = false; detailsMessage.classList.add('error'); } return; }
         selectedReviewItemId = String(Array.from(groupsByItem().keys())[0]);
-        goToWorkflowStep(logicalReviewStep());
+        goToWorkflowStep(2);
       } else if (isReplacementMode()) {
         setText('transferOriginalDestination', form.querySelector('[name="destination_name"]')?.value.trim() || '—');
         goToWorkflowStep(2);
@@ -1378,8 +1454,9 @@
         goToWorkflowStep(2);
         if (!lastItemResults.length) searchItems({ immediate: true });
       }
-    });
-    itemsBack?.addEventListener('click', () => goToWorkflowStep(isReplacementMode() ? 2 : 1));
+    };
+    detailsContinue?.addEventListener('click', continueDetails);
+    itemsBack?.addEventListener('click', () => goToWorkflowStep(replacementWizard() ? 2 : 1));
     continueReview?.addEventListener('click', () => {
       if (selectedItem) return message('Add or cancel the current Item before continuing to Review.', true);
       if (!cart.size) return message('Add at least one Transfer Item before continuing.', true);
@@ -1387,17 +1464,19 @@
       selectedReviewItemId = selectedReviewItemId && groupsByItem().has(String(selectedReviewItemId)) ? selectedReviewItemId : String(Array.from(groupsByItem().keys())[0]);
       goToWorkflowStep(logicalReviewStep());
     });
-    reviewBack?.addEventListener('click', () => goToWorkflowStep(bookingPreallocated ? 1 : logicalStockStep()));
+    reviewBack?.addEventListener('click', () => goToWorkflowStep(logicalStockStep()));
     continueConfirmation?.addEventListener('click', () => { if (!cart.size) return goToWorkflowStep(logicalStockStep()); goToWorkflowStep(logicalConfirmStep()); });
     confirmBack?.addEventListener('click', () => goToWorkflowStep(logicalReviewStep()));
     form.querySelectorAll('[data-edit-workflow-step]').forEach((button) => button.addEventListener('click', () => goToWorkflowStep(Number(button.dataset.editWorkflowStep || 1))));
 
     const confirmTransfer = async () => {
       if (submitting) return;
+      if (currentWorkflowStep !== logicalConfirmStep()) return;
       pageMessage('');
       serializeCart();
-      if (!detailsAreValid()) { goToWorkflowStep(1); return pageMessage('Complete Transfer Details before confirmation.', true); }
-      if (isReplacementMode() && !originalSelectionValid()) { goToWorkflowStep(2); return pageMessage('Select at least one valid Original Item before confirming Replacement Delivery.', true); }
+      if (!detailsAreValid()) { goToWorkflowStep(1); validateDetails(); return; }
+      if (form.dataset.deliveryDetailsUrl && headerSignature() !== validatedHeaderSignature) { goToWorkflowStep(1); return pageMessage('Transfer Details changed. Press Continue to validate them before confirmation.', true); }
+      if (replacementWizard() && !originalSelectionValid()) { goToWorkflowStep(2); return pageMessage('Select at least one valid Original Item before confirming Replacement Delivery.', true); }
       serializeOriginalReferences();
       if (!cart.size) { goToWorkflowStep(logicalStockStep()); return pageMessage('At least one Transfer Item is required.', true); }
       const t = totals();
@@ -1406,6 +1485,7 @@
         return pageMessage(`Transfer quantity must equal the required Delivery Quantity exactly (${formatQty(bookingDeliveryQty)} pcs).`, true);
       }
       submitting = true;
+      let committed = false;
       prepare.disabled = true;
       prepare.textContent = isReplacementMode() ? 'Confirming Replacement…' : 'Confirming…';
       try {
@@ -1420,20 +1500,29 @@
           throw new Error(data.message || `Transfer Out endpoint returned ${contentType || 'a non-JSON response'} (HTTP ${response.status}).`);
         }
         if (!response.ok || data.ok !== true) throw new Error(data.message || `Transfer Out could not be confirmed (HTTP ${response.status}).`);
-        window.ApexWorkspaceStorage.session.setItem('erpTransferOutSuccess', data.message || 'Transfer Out confirmed successfully.');
+        committed = true;
+        pageMessage(data.message || 'Transfer Out confirmed successfully.');
+        try { window.ApexWorkspaceStorage?.session?.setItem('erpTransferOutSuccess', data.message || 'Transfer Out confirmed successfully.'); } catch (_) { /* A toast cache cannot undo a committed delivery. */ }
         window.location.assign(data.redirect_url || form.action);
       } catch (error) {
         goToWorkflowStep(logicalConfirmStep(), { scroll: false });
-        pageMessage(error.message || 'Unable to create Transfer Out. No stock was deducted.', true);
+        if (committed) pageMessage('Transfer Out was confirmed successfully. Use Back to return to the delivery list.');
+        else pageMessage(error.message || 'Unable to create Transfer Out. No stock was deducted.', true);
         formMessage?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       } finally {
-        submitting = false;
-        prepare.textContent = bookingDeliveryQty > 0 ? 'Confirm Delivery / Transfer Out' : (isReplacementMode() ? 'Confirm Replacement Transfer Out' : 'Confirm Transfer Out');
-        if (bookingDeliveryMode) syncBookingDeliveryCounter(); else prepare.disabled = false;
+        submitting = committed;
+        prepare.textContent = committed ? 'Transfer Out Confirmed' : bookingDeliveryQty > 0 ? 'Confirm Delivery / Transfer Out' : (isReplacementMode() ? 'Confirm Replacement Transfer Out' : 'Confirm Transfer Out');
+        if (committed) prepare.disabled = true;
+        else if (bookingDeliveryMode) syncBookingDeliveryCounter(); else prepare.disabled = false;
       }
     };
     prepare?.addEventListener('click', confirmTransfer);
-    form.addEventListener('submit', (event) => { event.preventDefault(); confirmTransfer(); });
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (currentWorkflowStep === 1) continueDetails();
+      else if (currentWorkflowStep === logicalConfirmStep()) confirmTransfer();
+      else pageMessage('Review the allocated stock and continue to the final Confirm step. Inventory has not moved.');
+    });
 
     const loadBookingDeliveryItem = async () => {
       if (!bookingDeliveryMode || !itemLookupUrl) return;
@@ -1461,8 +1550,24 @@
     syncSpecialDestinationFields();
     syncProgressForMode();
     resetActiveItem({ keepMessage: true });
-    if (bookingPreallocated) goToWorkflowStep(1, { scroll: false });
+    if (bookingPreallocated) {
+      replacementRadios.forEach(radio => { radio.disabled = true; });
+      const lockedMode = document.createElement('input'); lockedMode.type='hidden'; lockedMode.name='replacement_mode'; lockedMode.value=replacementModeValue(); form.appendChild(lockedMode);
+      if (replacementChoice) replacementChoice.hidden = true;
+      if (destinationTypeField) { const lockedDestination = document.createElement('input'); lockedDestination.type='hidden'; lockedDestination.name='destination_type'; lockedDestination.value=destinationTypeField.value; form.appendChild(lockedDestination); destinationTypeField.disabled=true; }
+      if (destinationNameField) destinationNameField.readOnly = form.dataset.deliveryDestinationLocked !== 'false';
+      const reference = form.querySelector('[name="external_reference"]'); if (reference) reference.readOnly=true;
+      const selector = document.getElementById('transferThreeColumnSelector'); if (selector) selector.hidden=true;
+      if (detailsAreValid() && cart.size && totals().total === bookingDeliveryQty && form.dataset.bookingInitialStep === '2') {
+        validatedHeaderSignature = headerSignature(); form.dataset.step1Complete = 'true'; goToWorkflowStep(2, { scroll: false });
+      } else {
+        goToWorkflowStep(1, { scroll: false });
+        if (!detailsAreValid()) validateDetails({ focus:false });
+        else if (detailsMessage) { detailsMessage.hidden=false; detailsMessage.classList.add('error'); detailsMessage.textContent='The approved stock allocation is incomplete. Return to the request to correct its stock allocation.'; }
+      }
+    }
     else if (cart.size && detailsAreValid() && (!isReplacementMode() || originalSelectionValid())) goToWorkflowStep(logicalConfirmStep(), { scroll: false });
+    else if (bookingDeliveryMode && form.dataset.bookingInitialStep === '2' && detailsAreValid()) goToWorkflowStep(2, { scroll: false });
     else goToWorkflowStep(1, { scroll: false });
     if (bookingDeliveryMode && !bookingPreallocated) loadBookingDeliveryItem(); else if (!bookingDeliveryMode) showInitialItemSearchState();
     syncBookingDeliveryCounter();
@@ -2030,8 +2135,10 @@
   }
 
   function initTransferView() {
-    const successMessage = window.ApexWorkspaceStorage.session.getItem('erpTransferOutSuccess');
-    if (successMessage) { window.ApexWorkspaceStorage.session.removeItem('erpTransferOutSuccess'); window.erpPhase4?.toast?.(successMessage); }
+    try {
+      const successMessage = window.ApexWorkspaceStorage?.session?.getItem?.('erpTransferOutSuccess');
+      if (successMessage) { window.ApexWorkspaceStorage?.session?.removeItem?.('erpTransferOutSuccess'); window.erpPhase4?.toast?.(successMessage); }
+    } catch (_) { /* Optional persisted success toast; authoritative state is on the server. */ }
     const modal = document.getElementById('transferOutViewModal');
     if (!modal) return;
     const loading = document.getElementById('troViewLoading');

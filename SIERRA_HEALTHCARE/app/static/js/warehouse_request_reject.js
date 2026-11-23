@@ -78,13 +78,10 @@
       const queueRow = [...document.querySelectorAll('tr[data-drq-request-id]')]
         .find(row => row.dataset.drqRequestId === String(payload.request_id));
       if (queueRow) {
-        const badge = queueRow.querySelector('.warehouse-status-action');
+        const badge = queueRow.querySelector('[data-layout-column="status"] .status-badge, .warehouse-status-action');
         if (badge) {
-          badge.textContent = payload.status_label;
+          window.ApexDeliveryStatus0208?.apply(badge, payload, 'Rejected by Warehouse');
           badge.dataset.requestStatus = payload.status;
-          badge.classList.remove('status-tone-info', 'status-tone-warning', 'status-tone-success', 'status-tone-neutral');
-          badge.classList.add('status-tone-danger');
-          badge.setAttribute('aria-label', `View request ${payload.request_ref}: ${payload.status_label}`);
         }
         queueRow.querySelector('[data-drq-reject-trigger]')?.remove();
         document.dispatchEvent(new CustomEvent('apex:warehouse-request-rejected', { detail: payload }));

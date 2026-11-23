@@ -1,0 +1,12 @@
+{# Presentation only. Canonical state and color key are resolved on the server. #}
+{% macro state_badge(state, extra_class='', live=false) -%}
+<span class="status-badge status-delivery-badge {{ state.css_class }}{% if extra_class %} {{ extra_class }}{% endif %}" data-delivery-status-code="{{ state.code }}"{% if live %} data-delivery-status{% endif %} title="{{ state.label }}">{{ state.label }}</span>
+{%- endmacro %}
+
+{% macro lifecycle_badge(record, warehouse=false, extra_class='') -%}
+{{ state_badge(delivery_lifecycle(record, warehouse=warehouse), extra_class, true) }}
+{%- endmacro %}
+
+{% macro status_badge(code, label=none, extra_class='') -%}
+{{ state_badge(delivery_status_presentation(code, label), extra_class) }}
+{%- endmacro %}

@@ -1,10 +1,25 @@
-{% from 'components/workspace.html' import fact with context %}
-<article class="schedule-detail" data-schedule-record="{{ booking.id }}" data-workspace="healthcare">
-  <header class="aw-panel-head"><div><small>DELIVERY SCHEDULE · SIERRA HEALTHCARE</small><h2>{{ detail.booking_ref }}</h2><p>PO {{ detail.po_number }} · Line {{ detail.line_number }}</p></div><span class="aw-badge">{{ detail.status_label }}</span></header>
-  <section class="schedule-item"><h3>{{ detail.product_name }}</h3><small>NUPCO {{ detail.nupco_code or '—' }} · Item {{ detail.item_code or '—' }}</small></section>
-  <div class="aw-facts">{{ fact('Delivery Type',booking.operations_entry.hospital or 'Not specified') }}{{ fact('Delivery Location',booking.operations_entry.delivery_location or 'Not specified') }}{{ fact('Area',detail.area or 'Not specified') }}{{ fact('Schedule Date',booking.operations_entry.schedule_date|business_date if booking.operations_entry.schedule_date else 'Not scheduled') }}{{ fact('Delivery Date',detail.delivery_date_display) }}</div>
-  <div class="aw-facts">{{ fact('This Booking Quantity','{:,}'.format(detail.booked_qty)) }}{{ fact('Line Booked Quantity','{:,}'.format(detail.line_booked_qty)) }}{{ fact('Line Remaining Quantity','{:,}'.format(detail.line_remaining_qty)) }}{{ fact('Allocation',detail.allocation_status) }}</div>
-  <section class="schedule-section"><h3>Batch details</h3><div class="schedule-batches table-wrap"><table class="erp-table"><thead><tr><th>Item</th><th>Batch</th><th>MFG</th><th>Expiry</th><th class="numeric-cell">Quantity</th><th>Status</th></tr></thead><tbody>{% for allocation in detail.allocations %}{% for row in allocation.lines %}<tr><td>{{ allocation.item_name }}</td><td>{{ row.batch }}</td><td>{{ row.mfg_date or '—' }}</td><td>{{ row.exp_date or '—' }}</td><td class="numeric-cell">{{ '{:,}'.format(row.allocated_qty) }}</td><td>{{ allocation.status_label }}</td></tr>{% endfor %}{% else %}<tr><td colspan="6">{{ 'Shared collective allocation. Open Booking Details for its source relationship.' if detail.collective_fulfillment else 'No batch allocation recorded.' }}</td></tr>{% endfor %}</tbody></table></div></section>
-  <section class="schedule-section"><h3>Booking information</h3><dl class="schedule-info"><div><dt>Booking Reference</dt><dd>{{ detail.booking_ref }}</dd></div><div><dt>Created</dt><dd>{{ detail.created_date }}</dd></div><div><dt>Created By</dt><dd>{{ detail.created_by }}</dd></div><div><dt>Delivery Status</dt><dd>{{ detail.status_label }}</dd></div><div><dt>Transfer Out</dt><dd>{{ detail.transfer_ref or 'Not dispatched' }}</dd></div></dl>{% if detail.remarks %}<p class="aw-preserve">{{ detail.remarks }}</p>{% endif %}</section>
-  <footer class="schedule-actions"><button class="btn btn-secondary" type="button" data-schedule-booking-details="{{ url_for('operations.booking_details',booking_id=booking.id) }}">Booking Details{% if booking_permissions.edit %} / Actions{% endif %}</button>{% if booking_permissions.edit and detail.can_allocate %}<a class="btn btn-primary" href="{{ url_for('operations.allocate_booking_page',booking_id=booking.id) }}">Allocate Stock</a>{% endif %}</footer>
+{% from 'delivery_requests/_status_badge_0208.html' import lifecycle_badge, status_badge with context %}
+{# A standalone booking has no canonical DRQ comparison to fabricate. Preserve its supported detail action. #}
+<article class="schedule-detail drq-preview-0202 drq-preview-0206" data-schedule-record="{{ booking.id }}" data-workspace="healthcare">
+  <section class="drq-preview-context-0206" aria-label="Delivery schedule information">
+    <header class="drq-preview-header-0202"><div><h2>{{ detail.booking_ref }}</h2><p>{{ detail.delivery_type or 'Normal' }}</p></div>{{ lifecycle_badge(booking) }}</header>
+    <dl class="drq-key-info-0202 drq-key-info-0206">
+      <div><dt>PO Number</dt><dd data-request-po-number>{{ detail.po_number or 'Not Recorded' }}</dd></div>
+      <div><dt>Hospital / Destination</dt><dd data-request-destination>{{ detail.hospital_destination|default(booking.operations_entry.hospital or 'Not Recorded', true) }}</dd></div>
+      <div><dt>Delivery Location</dt><dd data-request-delivery-location>{{ detail.delivery_location|default(booking.operations_entry.delivery_location or 'Not Recorded', true) }}</dd></div>
+      {% if detail.area %}<div><dt>Area</dt><dd>{{ detail.area }}</dd></div>{% endif %}
+      <div><dt>Requested Delivery</dt><dd>{{ booking.operations_entry.schedule_date|business_date if booking.operations_entry.schedule_date else 'Not Recorded' }}</dd></div>
+      <div><dt>Warehouse Confirmed Delivery</dt><dd>{{ detail.delivery_schedule_date_display }}</dd></div>
+    </dl>
+  </section>
+  <section class="drq-booking-summary-0206" aria-label="Scheduled stock"><h3>Scheduled Stock</h3><strong class="drq-item-inline">{{ detail.product_name }}{% if detail.item_code %} - {{ detail.item_code }}{% endif %}</strong><dl class="drq-decision-quantities-0206"><div><dt>Booked Quantity</dt><dd>{{ '{:,}'.format(detail.booked_qty) }}</dd></div><div><dt>Stock Allocation</dt><dd>{{ detail.allocation_status }}</dd></div></dl></section>
+  <section class="drq-preview-outcome-0206" aria-label="Delivery status and actions">
+    {% if detail.transfer_ref %}<p class="drq-summary-note"><strong>Transfer Out:</strong> {{ detail.transfer_ref }}</p>{% endif %}
+    <footer class="drq-preview-actions-0202">
+      {% if delivery_actions is defined and delivery_actions.view_request_url %}<a class="btn btn-primary btn-small" href="{{ delivery_actions.view_request_url }}">View Request</a>{% endif %}
+      {% include 'delivery_requests/_delivery_actions_0202.html' %}
+      <button class="btn btn-secondary btn-small" type="button" data-schedule-booking-details="{{ url_for('operations.booking_details',booking_id=booking.id) }}">Booking Details</button>
+      {% if booking_permissions.edit and detail.can_allocate %}<a class="btn btn-secondary btn-small" href="{{ url_for('operations.allocate_booking_page',booking_id=booking.id) }}">Allocate Stock</a>{% endif %}
+    </footer>
+  </section>
 </article>

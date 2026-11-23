@@ -1,15 +1,16 @@
-<div class="aurora-workspace" id="deliverySchedule" data-selected="{{ selected_booking }}" data-preview-template="{{ url_for('operations.delivery_schedule_preview',booking_id=0) }}">
+{% from 'delivery_requests/_status_badge_0208.html' import lifecycle_badge, status_badge with context %}
+<div class="aurora-workspace" id="deliverySchedule" data-selected="{{ selected_booking }}" data-preview-template="{{ url_for('operations.delivery_schedule_preview',booking_id=0) }}" data-request-preview-template="{{ url_for('operations.delivery_request_schedule_preview',request_id=0) }}">
   <div class="aw-split schedule-split">
     <aside class="aw-panel aw-index" aria-label="Delivery Schedule records">
-      <header class="aw-panel-head schedule-queue-head"><h3>Delivery Schedule <span class="aw-badge">{{ booking_page.total }}</span></h3><label class="schedule-sort"><span class="sr-only">Sort delivery schedules</span><select id="scheduleOrder" aria-label="Sort delivery schedules"><option value="newest"{% if state.queue_order != 'oldest' %} selected{% endif %}>Newest</option><option value="oldest"{% if state.queue_order == 'oldest' %} selected{% endif %}>Oldest</option></select></label></header>
+      <header class="aw-panel-head schedule-queue-head"><h3>Delivery Schedule <span class="aw-badge">{{ schedule_page.total }}</span></h3><label class="schedule-sort"><span class="sr-only">Sort delivery schedules</span><select id="scheduleOrder" aria-label="Sort delivery schedules"><option value="newest"{% if state.queue_order != 'oldest' %} selected{% endif %}>Newest</option><option value="oldest"{% if state.queue_order == 'oldest' %} selected{% endif %}>Oldest</option></select></label></header>
       <div class="aw-card-list schedule-records" id="scheduleRecords">
-        {% for booking in booking_page.items %}{% set line=booking.operations_entry %}{% set item=booking.item or line.item %}
-        <button type="button" class="schedule-record" data-schedule-id="{{ booking.id }}" aria-pressed="false" title="{{ booking.booking_ref }} · PO {{ line.order.external_po_number }} / {{ line.line_number }} · {{ item.item_name if item else line.product_description }}">
-          <strong>{{ booking.booking_ref }}</strong><i aria-hidden="true">|</i><span>{{ item.item_name if item else line.product_description or 'Item unavailable' }}</span><i aria-hidden="true">|</i><span class="schedule-qty">{{ '{:,}'.format(booking.booked_qty) }}</span><span class="aw-badge schedule-status">{{ booking.effective_status_label }}</span>
+        {% for record in schedule_page.items %}
+        <button type="button" class="schedule-record" data-schedule-id="{{ record.key }}" aria-pressed="false" title="{{ record.reference }} · {{ record.summary }} · {{ record.count_label }}">
+          <strong>{{ record.reference }}</strong><i aria-hidden="true">|</i><span>{{ record.summary }}</span><i aria-hidden="true">|</i><span class="schedule-qty">{{ record.count_label }}</span>{{ lifecycle_badge(record, extra_class="aw-badge schedule-status") }}
         </button>
         {% else %}<p class="aw-empty">No delivery schedules match the current filters.</p>{% endfor %}
       </div>
-      {{ render_pagination(booking_page,'bookings','operations.booked_qty',query_args=schedule_query_args) }}
+      {{ render_pagination(schedule_page,'delivery schedules','operations.booked_qty',query_args=schedule_query_args) }}
     </aside>
     <section class="aw-panel aw-detail schedule-preview" id="schedulePreview" aria-label="Selected delivery schedule" aria-live="polite" aria-busy="false">
       <div class="schedule-empty"><svg viewBox="0 0 180 130" width="180" height="130" role="img" aria-label="Delivery calendar"><rect x="30" y="18" width="110" height="90" rx="12" fill="none" stroke="currentColor" stroke-width="3"/><path d="M30 44h110M58 10v17m54-17v17" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><g fill="currentColor" opacity=".24"><rect x="45" y="58" width="15" height="12" rx="3"/><rect x="72" y="58" width="15" height="12" rx="3"/><rect x="99" y="58" width="15" height="12" rx="3"/><rect x="45" y="81" width="15" height="12" rx="3"/></g><g class="schedule-truck" fill="var(--apex-surface,#fff)" stroke="currentColor" stroke-width="3"><rect x="84" y="82" width="45" height="29" rx="4"/><path d="M129 90h17l13 13v8h-30z"/><circle cx="98" cy="114" r="6"/><circle cx="146" cy="114" r="6"/></g></svg><h3>Select a Delivery Schedule</h3><p>Choose a record from the left to view its details.</p></div>

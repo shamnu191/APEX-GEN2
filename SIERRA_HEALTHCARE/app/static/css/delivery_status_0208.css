@@ -1,0 +1,48 @@
+/* Healthcare delivery lifecycle badges only. The global Aurora shell is unchanged. */
+.status-delivery-badge,
+body.aurora-ui .status-badge.status-delivery-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  border: 1px solid var(--delivery-status-border, var(--apex-border)) !important;
+  border-radius: 7px;
+  color: var(--delivery-status-text, var(--apex-text-muted)) !important;
+  background: var(--delivery-status-background, var(--apex-surface-muted)) !important;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: normal;
+  text-align: center;
+  vertical-align: middle;
+}
+.status-delivery-neutral { --delivery-status-text: #526075; --delivery-status-background: #f1f4f8; --delivery-status-border: #dce3eb; }
+.status-delivery-amber { --delivery-status-text: #815500; --delivery-status-background: #fff5dc; --delivery-status-border: #ecd7a7; }
+.status-delivery-blue { --delivery-status-text: #245ca5; --delivery-status-background: #edf5ff; --delivery-status-border: #cbdff7; }
+.status-delivery-cyan { --delivery-status-text: #166176; --delivery-status-background: #e8f7fb; --delivery-status-border: #b9e3ed; }
+.status-delivery-orange { --delivery-status-text: #9a4d13; --delivery-status-background: #fff0e1; --delivery-status-border: #f2cfad; }
+.status-delivery-teal { --delivery-status-text: #126b63; --delivery-status-background: #e7f7f3; --delivery-status-border: #bde6db; }
+.status-delivery-indigo { --delivery-status-text: #5143a1; --delivery-status-background: #f0edff; --delivery-status-border: #d8d0f6; }
+.status-delivery-green { --delivery-status-text: #246b36; --delivery-status-background: #eaf7ed; --delivery-status-border: #c0e2c8; }
+.status-delivery-red { --delivery-status-text: #a32d3a; --delivery-status-background: #fff0f2; --delivery-status-border: #efc2c9; }
+.status-delivery-coral { --delivery-status-text: #a33e32; --delivery-status-background: #fff0eb; --delivery-status-border: #f0c9bf; }
+html[data-theme="dark"] .status-delivery-neutral { --delivery-status-text: #c6d0df; --delivery-status-background: #263346; --delivery-status-border: #455369; }
+html[data-theme="dark"] .status-delivery-amber { --delivery-status-text: #edc778; --delivery-status-background: #382c16; --delivery-status-border: #705727; }
+html[data-theme="dark"] .status-delivery-blue { --delivery-status-text: #9cc1ff; --delivery-status-background: #172d4a; --delivery-status-border: #34537c; }
+html[data-theme="dark"] .status-delivery-cyan { --delivery-status-text: #8fd9eb; --delivery-status-background: #18333e; --delivery-status-border: #365e6c; }
+html[data-theme="dark"] .status-delivery-orange { --delivery-status-text: #efb47f; --delivery-status-background: #3b2b1d; --delivery-status-border: #725239; }
+html[data-theme="dark"] .status-delivery-teal { --delivery-status-text: #8ddbc7; --delivery-status-background: #12362e; --delivery-status-border: #326b5c; }
+html[data-theme="dark"] .status-delivery-indigo { --delivery-status-text: #c2b6ff; --delivery-status-background: #2b2549; --delivery-status-border: #53467e; }
+html[data-theme="dark"] .status-delivery-green { --delivery-status-text: #a3dfa9; --delivery-status-background: #1d3724; --delivery-status-border: #436d4c; }
+html[data-theme="dark"] .status-delivery-red { --delivery-status-text: #ffabb4; --delivery-status-background: #3a1d25; --delivery-status-border: #74404b; }
+html[data-theme="dark"] .status-delivery-coral { --delivery-status-text: #ffb3a6; --delivery-status-background: #3b2421; --delivery-status-border: #795047; }
+/* Keep the approved queue width; permit the full status to wrap within its track. */
+#deliverySchedule .schedule-record .schedule-status.status-delivery-badge,
+body.apex-ref-ui .sc-record > .sc-status.status-delivery-badge {
+  max-width: 100%;
+  white-space: normal !important;
+  text-overflow: clip;
+  overflow-wrap: normal;
+}

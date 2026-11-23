@@ -76,6 +76,8 @@ class InboundReceiptLine(db.Model):
     damage_qty: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     missing_qty: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     damage_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    inventory_reset_run_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("inventory_reset_runs.id", ondelete="RESTRICT"), nullable=True, index=True)
+    admin_removal_run_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("admin_inventory_removal_runs.id", ondelete="RESTRICT"), nullable=True, index=True)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
@@ -114,7 +116,7 @@ class InboundReceiptBatch(db.Model):
 
     @property
     def needs_allocation(self) -> bool:
-        return self.inventory_receipt_id is None
+        return self.inventory_receipt_id is None and self.line.inventory_reset_run_id is None and self.line.admin_removal_run_id is None
 
 
 class InventoryReceipt(db.Model):
@@ -138,6 +140,7 @@ class InventoryReceipt(db.Model):
     item_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=False)
     batch: Mapped[str] = mapped_column(String(128), nullable=False)
     received_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    inventory_reset_run_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("inventory_reset_runs.id", ondelete="RESTRICT"), nullable=True, index=True)
     mfg_date: Mapped[object] = mapped_column(Date, nullable=False)
     exp_date: Mapped[object] = mapped_column(Date, nullable=False)
     sfda_status: Mapped[str] = mapped_column(String(16), nullable=False, default=SFDA_CLEARED)
@@ -192,7 +195,7 @@ class InventoryReceipt(db.Model):
 
     @property
     def stock_removed(self) -> bool:
-        return self.stock_removal is not None
+        return self.stock_removal is not None or self.inventory_reset_run_id is not None
 
     @property
     def available_qty(self) -> int:
@@ -306,6 +309,12 @@ class StockActivity(db.Model):
         CheckConstraint("quantity_in IS NULL OR quantity_in > 0", name="ck_stock_activities_qty_in_positive"),
         CheckConstraint("quantity_out IS NULL OR quantity_out > 0", name="ck_stock_activities_qty_out_positive"),
         CheckConstraint("NOT (quantity_in IS NOT NULL AND quantity_out IS NOT NULL)", name="ck_stock_activities_one_direction"),
+        CheckConstraint("(((activity_type NOT IN ('ADMIN_INVENTORY_RESET','ADMIN_ITEM_REMOVAL') AND inventory_receipt_id IS NOT NULL AND reset_run_id IS NULL AND reset_inventory_allocation_id IS NULL AND reset_inbound_line_id IS NULL) OR (activity_type = 'ADMIN_INVENTORY_RESET' AND reset_run_id IS NOT NULL AND quantity_out IS NOT NULL AND quantity_out > 0 AND quantity_in IS NULL AND internal_quantity IS NULL AND old_quantity IS NOT NULL AND new_quantity IS NOT NULL AND old_quantity = quantity_out AND new_quantity = 0 AND ((inventory_receipt_id IS NOT NULL AND reset_inventory_allocation_id IS NOT NULL AND reset_inbound_line_id IS NULL) OR (inventory_receipt_id IS NULL AND reset_inventory_allocation_id IS NULL AND reset_inbound_line_id IS NOT NULL)))) AND admin_removal_run_id IS NULL AND removed_inventory_allocation_id IS NULL AND removed_inbound_line_id IS NULL) OR (activity_type = 'ADMIN_ITEM_REMOVAL' AND admin_removal_run_id IS NOT NULL AND reset_run_id IS NULL AND reset_inventory_allocation_id IS NULL AND reset_inbound_line_id IS NULL AND quantity_out IS NOT NULL AND quantity_out > 0 AND quantity_in IS NULL AND internal_quantity IS NULL AND old_quantity IS NOT NULL AND new_quantity IS NOT NULL AND old_quantity = quantity_out AND new_quantity = 0 AND ((inventory_receipt_id IS NOT NULL AND removed_inventory_allocation_id IS NOT NULL AND removed_inbound_line_id IS NULL) OR (inventory_receipt_id IS NULL AND removed_inventory_allocation_id IS NULL AND removed_inbound_line_id IS NOT NULL)))", name="ck_stock_activities_reset_shape"),
+        UniqueConstraint("admin_removal_run_id", "removed_inventory_allocation_id", name="uq_stock_item_remove_allocation"),
+        UniqueConstraint("admin_removal_run_id", "removed_inbound_line_id", name="uq_stock_item_remove_pending"),
+        UniqueConstraint("reset_run_id", "reset_inventory_allocation_id", name="uq_stock_reset_allocation"),
+        UniqueConstraint("reset_run_id", "reset_inbound_line_id", name="uq_stock_reset_pending_line"),
+        Index("ix_stock_reset_allocation", "reset_inventory_allocation_id"),
         CheckConstraint("(internal_quantity IS NULL AND from_inventory_allocation_id IS NULL AND to_inventory_allocation_id IS NULL) OR (internal_quantity IS NOT NULL AND internal_quantity > 0 AND from_inventory_allocation_id IS NOT NULL AND to_inventory_allocation_id IS NOT NULL AND from_inventory_allocation_id <> to_inventory_allocation_id AND from_location_id IS NOT NULL AND to_location_id IS NOT NULL AND quantity_in IS NULL AND quantity_out IS NULL)", name="ck_stock_internal_movement_shape"),
         Index("ix_stock_internal_from", "from_inventory_allocation_id"),
         Index("ix_stock_internal_to", "to_inventory_allocation_id"),
@@ -323,11 +332,17 @@ class StockActivity(db.Model):
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     activity_ref: Mapped[str] = mapped_column(String(32), nullable=False)
-    inventory_receipt_id: Mapped[int] = mapped_column(
+    inventory_receipt_id: Mapped[int | None] = mapped_column(
         BigInteger,
         ForeignKey("inventory_receipts.id", ondelete="RESTRICT"),
-        nullable=False,
+        nullable=True,
     )
+    reset_run_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("inventory_reset_runs.id", ondelete="RESTRICT"), nullable=True)
+    admin_removal_run_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("admin_inventory_removal_runs.id", ondelete="RESTRICT"), nullable=True)
+    removed_inventory_allocation_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("inventory_receipt_locations.id", ondelete="RESTRICT"), nullable=True)
+    removed_inbound_line_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("inbound_receipt_lines.id", ondelete="RESTRICT"), nullable=True)
+    reset_inventory_allocation_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("inventory_receipt_locations.id", ondelete="RESTRICT"), nullable=True)
+    reset_inbound_line_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("inbound_receipt_lines.id", ondelete="RESTRICT"), nullable=True)
     item_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=False)
     activity_type: Mapped[str] = mapped_column(String(32), nullable=False)
     source_reference: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -360,7 +375,7 @@ class StockActivity(db.Model):
     current_transfer_qty: Mapped[int | None] = query_expression()
     current_transfer_returned_qty: Mapped[int | None] = query_expression()
 
-    receipt: Mapped[InventoryReceipt] = relationship("InventoryReceipt", back_populates="stock_activities")
+    receipt: Mapped[InventoryReceipt | None] = relationship("InventoryReceipt", back_populates="stock_activities")
     item: Mapped["Item"] = relationship("Item", foreign_keys=[item_id])
     actor: Mapped["User | None"] = relationship("User", foreign_keys=[performed_by])
     purchase_order: Mapped[object | None] = relationship("PurchaseOrder", foreign_keys=[purchase_order_id])

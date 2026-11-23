@@ -61,6 +61,10 @@ class OperationsDeliveryRequestView:
     lines: tuple
 
     @property
+    def id(self) -> int:
+        return int(self.request.id)
+
+    @property
     def request_ref(self) -> str:
         return str(self.request.request_ref)
 
@@ -97,6 +101,10 @@ class OperationsDeliveryRequestView:
         return self.request_type == "PRIVATE"
 
     @property
+    def is_po_delivery(self) -> bool:
+        return self.request_type == "PO_DELIVERY"
+
+    @property
     def is_celiac(self) -> bool:
         return self.request_type == "CELIAC"
 
@@ -107,6 +115,10 @@ class OperationsDeliveryRequestView:
     @property
     def hospital_name(self):
         return self.request.hospital_name
+
+    @property
+    def delivery_location(self):
+        return self.request.delivery_location
 
     @property
     def number_of_meals(self):

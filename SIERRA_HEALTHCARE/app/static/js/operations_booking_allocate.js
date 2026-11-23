@@ -7,6 +7,8 @@
   const DRAFT_KEY = 'erpOpsBookingAddDraftV2';
   const context = String(app.dataset.allocationContext || 'draft').toLowerCase();
   const savedBookingMode = context === 'saved';
+  const reallocationId = String(app.dataset.reallocationId || '');
+  const reselectStock = savedBookingMode && /^[1-9][0-9]{0,18}$/.test(reallocationId);
   const entryId = Number(app.dataset.entryId || 0);
   const targetQty = Number(app.dataset.targetQty || 0);
   // Legacy regression-contract markers retained intentionally after unifying draft/saved allocation.
@@ -35,6 +37,7 @@
   let selectedItem = {item_id: originalItemId, item_name: originalItemName};
   let sources = [];
   let draftSelection = new Map();
+  let saving = false;
 
   const fmt = (value) => Number(value || 0).toLocaleString('en-US');
   const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
@@ -49,8 +52,8 @@
     const headers = {...(options.headers || {}), Accept: 'application/json'};
     if ((options.method || 'GET').toUpperCase() !== 'GET' && csrf) headers['X-CSRFToken'] = csrf;
     const response = await fetch(url, {...options, headers, credentials: 'same-origin'});
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok || data.ok === false) {
+    const data = await response.json().catch(() => ({ok:false,message:`The server returned an unexpected response (HTTP ${response.status}). Your stock choices have been kept.`}));
+    if (!response.ok || data.ok !== true) {
       throw new Error(data.error || data.message || `Request failed (HTTP ${response.status}).`);
     }
     return data;
@@ -80,7 +83,7 @@
       : remaining > 0
         ? `${fmt(remaining)} pcs still required.`
         : `Allocation exceeds Booking Quantity by ${fmt(Math.abs(remaining))} pcs.`;
-    confirmButton.disabled = allocated !== targetQty || !selectedItem?.item_id ||
+    confirmButton.disabled = saving || allocated !== targetQty || !selectedItem?.item_id ||
       (mode === 'REPLACEMENT' && Number(selectedItem.item_id) === originalItemId);
   };
 
@@ -165,6 +168,7 @@
   };
 
   const runReplacementSearch = async () => {
+    if (reselectStock) return;
     const query = replacementSearch.value.trim();
     if (!query) {
       showError('Type a Replacement Item Name / Code, then press Enter or Search.');
@@ -257,6 +261,7 @@
   });
 
   modes.forEach((radio) => radio.addEventListener('change', async () => {
+    if (reselectStock) return;
     const next = radio.value;
     if (next === mode) return;
     mode = next;
@@ -281,6 +286,7 @@
   }));
 
   confirmButton.addEventListener('click', async () => {
+    if (saving) return;
     const allocated = total();
     if (allocated !== targetQty) {
       showError(`Allocation total must equal Quantity To Book exactly (${fmt(targetQty)}).`);
@@ -313,13 +319,17 @@
         showError('Saved Booking allocation endpoint is unavailable.');
         return;
       }
+      saving = true;
       confirmButton.disabled = true;
       showError('');
       try {
         const data = await api(confirmUrl, {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({
+          body: JSON.stringify(reselectStock ? {
+            lines: lines.map((row) => ({allocation_id: row.allocation_id, quantity: row.quantity})),
+            replacement_allocation_id: reallocationId,
+          } : {
             lines: lines.map((row) => ({allocation_id: row.allocation_id, quantity: row.quantity})),
             fulfillment_mode: mode,
             replacement_item_id: mode === 'REPLACEMENT' ? Number(selectedItem.item_id) : null,
@@ -329,6 +339,7 @@
         location.assign(returnUrl);
       } catch (error) {
         showError(error.message);
+        saving = false;
         confirmButton.disabled = false;
       }
       return;
@@ -356,6 +367,15 @@
   });
 
   const init = async () => {
+    if (reselectStock) {
+      mode = 'NORMAL';
+      modes.forEach((radio) => { radio.disabled = true; });
+      selectedItem = {item_id: Number(app.dataset.approvedItemId), item_name: app.dataset.approvedItemName || 'Approved Item'};
+      replacementSelector.hidden = true;
+      await loadStock();
+      syncCounter();
+      return;
+    }
     if (savedBookingMode) {
       mode = String(app.dataset.initialMode || 'NORMAL').toUpperCase() === 'REPLACEMENT' ? 'REPLACEMENT' : 'NORMAL';
       modes.forEach((radio) => { radio.checked = radio.value === mode; });

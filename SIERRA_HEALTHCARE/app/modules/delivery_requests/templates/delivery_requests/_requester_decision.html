@@ -1,39 +1,27 @@
+{% from 'delivery_requests/_status_badge_0208.html' import lifecycle_badge, status_badge with context %}
 {% set review = requester_review_summary|default({'lines': [], 'has_response': false}) %}
-<aside class="aw-panel aw-decision request-response-section drq-decision-panel" id="sales-response-approval" data-testid="review-decision-panel" aria-labelledby="reviewDecisionTitle">
-  <header class="drq-decision-heading"><h3 id="reviewDecisionTitle">Review &amp; Decide</h3><small>Warehouse response</small></header>
-  <div class="drq-decision-state" data-review-status>
-    <span class="status-badge {{ delivery_request.status|delivery_status_class }}">{{ 'Automatically Approved' if auto else 'Unable to Deliver' if unable_outcome else 'Awaiting Your Decision' if can_respond else 'Awaiting Original Requester' if delivery_request.status=='AWAITING_REQUESTER_RESPONSE' else delivery_request.status_label }}</span>
-    <p>{{ 'The original Delivery Request was rejected by Warehouse before stock preparation; see the saved reason and decision history above.' if delivery_request.status == 'REJECTED_BY_WAREHOUSE' else 'Exact original items and quantities. No further decision is required.' if auto else 'No alternative supply was proposed. No acceptance is required.' if unable_outcome else 'Only the original requester can accept or reject this proposal.' if delivery_request.status=='AWAITING_REQUESTER_RESPONSE' else 'Waiting for the Warehouse response.' if not offer else 'The current response outcome is recorded below.' }}</p>
-  </div>
-  <div class="drq-coverage-items" aria-label="Coverage by requested item">
-  {% for line in review.lines %}
-    <section class="drq-coverage-item" data-coverage-line="{{ line.request_line_id }}" aria-label="Coverage for {{ line.item_name }}">
-      <h4>{{ line.item_name }}</h4><small class="drq-coverage-code">{{ line.item_code }}{% if line.nupco_code %} · {{ line.nupco_code }}{% endif %}</small>
-      <dl class="drq-decision-quantities">
-        <div><dt>Requested Quantity</dt><dd data-review-qty="requested">{{ '{:,}'.format(line.requested_qty|int) }}</dd></div>
-        <div><dt>Original Quantity</dt><dd data-review-qty="original">{{ '{:,}'.format(line.original_qty|int) }}</dd></div>
-        <div><dt>Replacement Quantity <small>(coverage)</small></dt><dd data-review-qty="replacement">{{ '{:,}'.format(line.replacement_qty|int) }}</dd></div>
-        <div class="drq-proposed-total"><dt>Proposed Quantity <small>(coverage)</small></dt><dd data-review-qty="proposed">{{ '{:,}'.format(line.proposed_qty|int) }}</dd></div>
-        {% if line.unable_qty|int > 0 %}<div><dt>Unable to Deliver</dt><dd data-review-qty="unable">{{ '{:,}'.format(line.unable_qty|int) }}</dd></div>{% endif %}
-      </dl>
-      {% if line.has_response %}
-      <div class="drq-coverage-label"><span>Coverage</span><strong data-review-coverage="{{ line.coverage_percent }}">{{ line.coverage_percent }}%</strong></div>
-      <div class="aw-coverage" role="progressbar" aria-label="{{ line.item_name }} requested quantity covered" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ line.coverage_percent }}"><span style="width:{{ [100,line.coverage_percent|float]|min }}%"></span></div>
-      <small class="drq-coverage-basis">{{ '{:,}'.format(line.proposed_qty|int) }} of {{ '{:,}'.format(line.requested_qty|int) }} requested units</small>
-      {% else %}<small class="drq-coverage-basis">Coverage pending Warehouse response</small>{% endif %}
-    </section>
-  {% else %}<p class="drq-decision-empty">{{ 'Warehouse will identify the Celiac PO and requested items.' if delivery_request.is_celiac else 'No requested item quantities are available.' }}</p>{% endfor %}
-  </div>
-  {% if review.lines %}<p class="drq-coverage-note">Coverage follows each requested item. Actual replacement quantities and batches are shown in the proposed delivery details.</p>{% endif %}
-  {% if offer and offer.expires_at %}<p class="drq-decision-meta"><strong>Response due</strong><span>{{ offer.expires_at|business_datetime }}</span></p>{% endif %}
+{% set request_summary = request_summary if request_summary is defined else delivery_request_presenter(delivery_request, comparison_groups|default(none), warehouse=false) %}
+{% set coverage = request_summary.coverage %}
+{% set quantity_summary = request_summary.quantity_summary|default(none) %}
+<aside class="aw-panel aw-decision request-response-section drq-decision-panel drq-decision-panel-0206" id="sales-response-approval" data-testid="review-decision-panel" aria-labelledby="reviewDecisionTitle">
+  <header class="drq-decision-heading"><h3 id="reviewDecisionTitle">Review &amp; Decide</h3></header>
+  <div class="drq-decision-state" data-review-status>{{ lifecycle_badge(delivery_request) }}</div>
+  {% with coverage_show_message=false %}{% include 'delivery_requests/_coverage_0202.html' %}{% endwith %}
+  {% if quantity_summary and coverage.percent is not none and coverage.state in ['full','partial','zero'] %}
+  <dl class="drq-decision-quantities-0206" data-response-quantity-summary>
+    <div><dt>Requested</dt><dd>{{ '{:,}'.format(quantity_summary.requested|int) }}{% if quantity_summary.uom %} {{ quantity_summary.uom }}{% endif %}</dd></div>
+    <div><dt>Warehouse Proposed</dt><dd>{{ '{:,}'.format(quantity_summary.covered|int) }}{% if quantity_summary.uom %} {{ quantity_summary.uom }}{% endif %}</dd></div>
+    <div><dt>Uncovered</dt><dd>{{ '{:,}'.format(quantity_summary.uncovered|int) }}{% if quantity_summary.uom %} {{ quantity_summary.uom }}{% endif %}</dd></div>
+  </dl>
+  {% endif %}
+  {% if offer and offer.expires_at %}<p class="drq-decision-meta"><strong>Response Due</strong><span>{{ offer.expires_at|business_datetime }}</span></p>{% endif %}
   {% if offer and offer.rejection_reason %}<div class="drq-decision-reason"><strong>Rejection reason</strong><p>{{ offer.rejection_reason }}</p></div>{% endif %}
   {% if can_respond or can_request_changes %}
   <div class="aw-decision-actions drq-decision-actions">
     {% if can_respond %}<button class="btn btn-primary" type="button" id="acceptDeliveryOffer" {% if has_suggestions %}disabled aria-describedby="responseSuggestionNotice"{% endif %}>Accept</button><button class="btn btn-danger" type="button" id="rejectDeliveryOffer">Reject</button>{% endif %}
     {% if can_request_changes %}<button class="btn btn-secondary" type="button" id="requestWarehouseChanges">Request Changes</button>{% endif %}
   </div>
-  {% if has_suggestions %}<p id="responseSuggestionNotice" class="drq-coverage-note">Warehouse must select verified stock and batches before this proposal can be accepted.</p>{% endif %}
+  {% if has_suggestions %}<p id="responseSuggestionNotice" class="drq-coverage-note">Warehouse must select verified stock and batches before this proposal can be accepted.</p>{% elif can_respond %}<p class="drq-decision-brief">Only the original requester may accept or reject this response.</p>{% endif %}
   {% endif %}
   {% if delivery_request.booking_header %}<a class="btn btn-secondary drq-booking-link" href="{{ url_for('operations.booked_qty',q=delivery_request.booking_header.booking_ref) }}">Booking {{ delivery_request.booking_header.booking_ref }} ↗</a>{% endif %}
-  {% if delivery_request.is_private and delivery_request.status=='ACCEPTED' %}<p class="drq-coverage-note">Private delivery fulfilled through the existing Transfer Out process.</p>{% endif %}
 </aside>
