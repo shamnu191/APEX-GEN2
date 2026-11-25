@@ -175,6 +175,20 @@ def global_plan(user, context, ids=(), *, strict_manual=False):
     """
     context = planning.context(context)
     ids = rules.selected_ids(list(ids))
+    if context.get("mode") == "excel_booking":
+        if sorted(ids) != context["excel_line_ids"]:
+            raise rules.AllocationError("Uploaded PO lines changed. Recalculate the Excel selection.")
+        lines = queries.authorized_lines(user, ids)
+        item_ids = sorted({line.item_id for line in lines if line.item_id is not None})
+        raw_sources = queries.source_rows(item_ids, maximum=planning.MAX_SOURCES)
+        payloads, sources = _calculation_data(user, ids, lines=lines, raw_sources=raw_sources)
+        excluded = exclusions.blocked_line_ids(lines)
+        for row in payloads:
+            if int(row["id"]) in excluded:
+                row["invalid_reason"] = "Excluded from Auto Allocation"
+        result = planning.exact_excel_plan(payloads, sources, context["manual_quantities"], context["excel_open_qty"])
+        result["context"] = context
+        return result
     # Editing a funded quantity does not implicitly select it for Booking.
     # Retained manual targets are resolved through the SAME authorization query.
     retained_ids = set(ids) | {int(value) for value in context["manual_quantities"]}
@@ -384,7 +398,9 @@ def save(user, ids, entries, context, token, version=None):
     add_audit_event(module="operations", action="auto_allocation_draft_saved", entity_type="auto_allocation_draft",
                     entity_id=draft.id, reference=draft.draft_ref, actor_id=user.id,
                     summary=f"{draft.draft_ref}: saved {len(rows)} provisional lines; no stock reserved.",
-                    metadata={"version": draft.version, "selected_lines": len(rows), "stock_reserved": False, "previous_saved_proposal": before})
+                    metadata={"version": draft.version, "selected_lines": len(rows), "stock_reserved": False,
+                              "source": "Excel Booking Upload" if context.get("mode") == "excel_booking" else "Auto Allocation",
+                              "previous_saved_proposal": before})
     return draft
 
 
@@ -400,10 +416,11 @@ def draft_context(user, draft):
     stored_filters = dict(draft.filter_context or {})
     # Before editable coverage existed, omitted coverage meant 25%. Preserve
     # that historical meaning only for old persisted drafts, never new sessions.
-    if "minimum_coverage" not in stored_filters:
+    excel_mode = stored_filters.get("mode") == "excel_booking"
+    if not excel_mode and "minimum_coverage" not in stored_filters:
         stored_filters["minimum_coverage"] = rules.LEGACY_MIN_COVERAGE
     legacy_warning = None
-    if "distribution_percent" not in stored_filters:
+    if not excel_mode and "distribution_percent" not in stored_filters:
         legacy = {rules.distribution_percent((line.snapshot or {}).get("distribution_percent")) for line in draft.lines}
         if len(legacy) == 1:
             stored_filters["distribution_percent"] = next(iter(legacy))
@@ -500,24 +517,52 @@ def confirm(user, ids, entries, context, token, review_token, version=None):
     rows = selected_plan_rows(global_plan(user, context, ids), ids)
     if rules.proposal_digest(rows) != signed_review["digest"]:
         raise ProposalChanged("Stock, batches, Schedule Date, or Remaining Quantity changed. Recheck & Recalculate Allocation, review the changes, then confirm again.")
-    groups = rules.booking_groups(rows, entries)
-    # Serialize reference checks between Auto Allocation sessions as well as the
-    # existing DB unique constraint (which protects every creation path).
-    for reference in sorted(groups):
+    excel_mode = context.get("mode") == "excel_booking"
+    if excel_mode:
+        by_order = {}
+        for row in rows:
+            if (not row["eligible"] or int(row["qty"]) != int(context["manual_quantities"][row["id"]])
+                    or int(row.get("shortfall") or 0)):
+                raise rules.AllocationError("Excel Qty to Book must be fully funded on every line. Correct shortages and Recalculate FEFO.")
+            by_order.setdefault(str(row["order_id"]), []).append(row)
+        groups = {}
+        for order_id, group in by_order.items():
+            requested_refs = {entries[row["id"]]["reference"] for row in group}
+            if len(requested_refs) != 1:
+                raise rules.AllocationError("Lines of the same PO must use one Booking Reference, or all leave it blank for automatic BK numbering.")
+            reference = next(iter(requested_refs))  # Blank -> canonical BK generator in create_bookings_bulk.
+            groups[order_id] = (reference, group)
+        explicit_refs = [reference for reference, _ in groups.values() if reference]
+        if len(set(ref.casefold() for ref in explicit_refs)) != len(explicit_refs):
+            raise rules.AllocationError("Booking Reference must be unique for each separate Sales PO.")
+    else:
+        groups = {reference: (reference, group) for reference, group in rules.booking_groups(rows, entries).items()}
+        explicit_refs = list(groups)
+    # Serialize explicit reference checks. Auto-numbered Excel bookings use the
+    # existing concurrency-safe reference counter in create_bookings_bulk.
+    for reference in sorted(explicit_refs):
         _lock_key("reference:" + reference.casefold())
-    existing = db.session.scalar(select(OperationsBookingHeader.id).where(
-        func.lower(OperationsBookingHeader.booking_ref).in_([r.lower() for r in groups])).limit(1))
-    if existing:
-        raise rules.AllocationError("One of these Booking References already exists. Use a new reference; existing bookings are never appended silently.")
+    if explicit_refs:
+        existing = db.session.scalar(select(OperationsBookingHeader.id).where(
+            func.lower(OperationsBookingHeader.booking_ref).in_([r.lower() for r in explicit_refs])).limit(1))
+        if existing:
+            raise rules.AllocationError("One of these Booking References already exists. Use a new reference; existing bookings are never appended silently.")
     created = {}
-    for reference, group in sorted(groups.items()):
-        bookings = create_bookings_bulk(po_number=group[0]["po_number"], remarks="Healthcare Auto Allocation",
-            booking_ref=reference, actor_id=user.id,
+    committed_refs = []
+    for _group_key, (reference, group) in sorted(groups.items()):
+        bookings = create_bookings_bulk(po_number=group[0]["po_number"],
+            remarks="Healthcare Auto Allocation · Excel Booking Upload" if excel_mode else "Healthcare Auto Allocation",
+            booking_ref=reference or None, actor_id=user.id,
             lines=[{"operations_entry_id": int(row["id"]), "booked_qty": int(row["qty"]),
-                    "remarks": reference, "delivery_date": entries[row["id"]]["delivery_date"],
+                    "remarks": reference or "Excel Booking Upload", "delivery_date": entries[row["id"]]["delivery_date"],
                     "fulfillment_mode": "NORMAL",
                     "allocation_lines": [{"allocation_id": int(b["allocation_id"]), "quantity": int(b["qty"])} for b in row["batches"]]}
                    for row in group])
+        committed_ref = bookings[0].booking_ref
+        committed_refs.append(committed_ref)
+        if excel_mode:
+            for row in group:
+                entries[row["id"]] = {**entries[row["id"]], "reference": committed_ref}
         created.update({int(b.operations_entry_id): int(b.id) for b in bookings})
     if set(created) != set(ids) or len(set(created.values())) != len(ids):
         raise rules.AllocationError("The Booking service did not return every selected line. No allocation will be marked complete.")
@@ -528,7 +573,7 @@ def confirm(user, ids, entries, context, token, review_token, version=None):
     add_audit_event(module="operations", action="auto_allocation_booked", entity_type="auto_allocation_draft",
         entity_id=draft.id, reference=draft.draft_ref, actor_id=user.id,
         summary=f"{draft.draft_ref}: committed {len(created)} lines into {len(groups)} canonical Booking header(s).",
-        metadata={"booking_ids": list(created.values()), "references": sorted(groups), "version": draft.version,
+        metadata={"booking_ids": list(created.values()), "references": sorted(committed_refs), "source": "Excel Booking Upload" if excel_mode else "Auto Allocation", "version": draft.version,
                   "previous_saved_proposal": before, "booked_by": str(user.id), "booked_at": _iso(draft.booked_at)})
     db.session.flush()
     return draft, False

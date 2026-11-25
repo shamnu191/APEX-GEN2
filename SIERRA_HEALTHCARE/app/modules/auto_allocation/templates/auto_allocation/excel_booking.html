@@ -1,0 +1,75 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Excel Booking Upload | APEX GEN2{% endblock %}
+{% block content %}
+<section class="aa-workspace aa-excel-booking internal-detail-page" id="aaExcelWorkspace" aria-labelledby="aaExcelTitle">
+  <div class="aa-topline">
+    <a href="{{ url_for('auto_allocation.hub') }}" class="btn btn-secondary">← Back to Auto Allocation</a>
+    <a href="{{ url_for('auto_allocation.create') }}" class="btn btn-secondary">Create Auto Allocation</a>
+    <a href="{{ url_for('auto_allocation.drafts') }}" class="btn btn-secondary">Auto Allocation Drafts</a>
+  </div>
+  <header class="aa-page-heading">
+    <div><p class="text-muted">Sierra Healthcare · Operations · Auto Allocation</p><h1 id="aaExcelTitle">Auto Allocation — Excel Booking Upload</h1>
+      <p class="text-muted">Upload Sales PO booking quantities and automatically allocate eligible Inventory batches using FEFO.</p></div>
+  </header>
+  <div id="aaExcelMessage" class="aa-message" role="status" aria-live="polite" hidden></div>
+  {% if not aa.view_only %}
+  <div class="panel aa-excel-upload-panel">
+    <div><h2>Upload your booking requirements</h2><p class="text-muted">Five columns only. No batches, Warehouse locations or stock source IDs in Excel.</p></div>
+    <div class="aa-excel-upload-actions">
+      <a class="btn btn-secondary" href="{{ aa.template_url }}" id="aaExcelTemplate">Download Excel Template</a>
+      <form id="aaExcelUpload" enctype="multipart/form-data">
+        <label class="form-field">Excel booking file (.xlsx)<input type="file" name="file" id="aaExcelFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label>
+        <button class="btn btn-primary" type="submit" id="aaExcelUploadBtn">Upload Excel &amp; Calculate FEFO</button>
+      </form>
+    </div>
+    <p class="aa-notice">PO Number · Line Number · Item · Open Qty · Qty to Book. Enter an exact positive Qty to Book. Open Qty is checked against current ERP data, never overwritten.</p>
+  </div>
+  {% endif %}
+  <div id="aaExcelInvalidRows" class="panel" hidden aria-live="polite"></div>
+  <div id="aaExcelResult" hidden>
+    <div class="aa-excel-metrics" id="aaExcelMetrics" aria-label="Excel booking totals"></div>
+    <section class="panel">
+      <div class="aa-excel-section-heading"><div><h2>PO Line Summary</h2><p class="text-muted">Current Open Qty is authoritative. Edit only Qty to Book, then recalculate.</p></div>
+        {% if not aa.view_only %}<button class="btn btn-secondary" type="button" id="aaExcelRecalc">{{ 'Revalidate & Recalculate FEFO' if aa.draft_id else 'Recalculate FEFO' }}</button>{% endif %}
+      </div>
+      <div class="aa-scroll aa-excel-table-scroll"><table class="table aa-table" aria-label="Uploaded Sales PO booking lines">
+        <thead><tr><th>PO Number / Line</th><th>Item</th><th>Current Open Qty</th><th>Qty to Book</th><th>Proposed FEFO Allocation</th><th>Shortfall</th><th>Validation Status</th></tr></thead>
+        <tbody id="aaExcelLines"></tbody>
+      </table></div>
+      <p class="aa-notice">The Excel Open Qty is a reference snapshot. An outdated value is highlighted; the ERP never overwrites current Sales PO balances.</p>
+    </section>
+    <section class="panel">
+      <div class="aa-excel-section-heading"><div><h2>Batch Allocation Details</h2><p class="text-muted">One visible row per canonical Inventory lot. Multiple racks are combined visually; the backend retains every exact source position.</p></div>
+        {% if not aa.view_only %}<button type="button" id="aaExcelDownload" class="btn btn-secondary">Download Batch Allocation Excel</button>{% endif %}
+      </div>
+      <div class="aa-scroll aa-excel-table-scroll"><table class="table aa-table" aria-label="Proposed FEFO batches">
+        <thead><tr><th>PO Number</th><th>Line Number</th><th>Item</th><th>Batch Number</th><th>MFG</th><th>EXP</th><th>Auto Allocated Qty</th></tr></thead>
+        <tbody id="aaExcelBatches"></tbody>
+      </table></div>
+    </section>
+    {% if not aa.view_only %}
+    <section class="panel">
+      <h2>Booking References &amp; Delivery Date</h2><p class="text-muted">Reference is optional. Leave blank to generate a unique canonical BK reference per Sales PO at confirmation.</p>
+      <div id="aaExcelReferences" class="aa-excel-references"></div>
+    </section>
+    <div class="aa-excel-final-actions panel">
+      <div><h2>Review &amp; Book</h2><p id="aaExcelReadyNote" class="text-muted">Upload an Excel file to prepare a provisional FEFO allocation. Drafts do not reserve stock.</p></div>
+      <div class="aa-actions"><button id="aaExcelSave" type="button" class="btn btn-secondary" disabled>Save as Draft</button><button id="aaExcelConfirm" type="button" class="btn btn-primary" disabled>Confirm &amp; Book</button></div>
+    </div>
+    {% endif %}
+  </div>
+  <div id="aaExcelSuccess" class="panel aa-excel-success" hidden aria-live="polite"></div>
+  <dialog id="aaExcelConfirmDialog" class="aa-excel-dialog" aria-labelledby="aaExcelConfirmTitle">
+    <h2 id="aaExcelConfirmTitle">Confirm canonical booking</h2>
+    <p id="aaExcelConfirmSummary"></p>
+    <p>Every PO line and FEFO batch will be revalidated under database locks. If stock changes, no booking is created and you must review the new proposal.</p>
+    <div class="aa-actions"><button class="btn btn-secondary" type="button" id="aaExcelCancel">Cancel</button><button class="btn btn-primary" type="button" id="aaExcelCommit">Confirm &amp; Book</button></div>
+  </dialog>
+</section>
+<script id="aaExcelConfig" type="application/json">{{ aa|tojson }}</script>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/auto_allocation.css') }}?v=0179">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/auto_allocation_excel.css') }}?v=0221">
+{% endblock %}
+{% block extra_scripts %}
+<script src="{{ url_for('static',filename='js/auto_allocation_excel.js') }}?v=0221" defer></script>
+{% endblock %}

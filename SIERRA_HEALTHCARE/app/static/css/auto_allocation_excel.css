@@ -1,0 +1,38 @@
+.aa-excel-booking{max-width:none;display:flex;flex-direction:column;gap:16px}
+.aa-excel-booking .panel{border:1px solid var(--apex-border,#dce4ed);border-radius:14px;padding:18px;background:var(--apex-surface,#fff)}
+.aa-excel-upload-panel{display:flex;flex-direction:column;gap:14px}
+.aa-excel-upload-panel h2,.aa-excel-booking h2{font-size:1.05rem;line-height:1.35;margin:0 0 6px}
+.aa-excel-booking p{margin-top:6px}
+.aa-excel-upload-actions{display:flex;flex-wrap:wrap;align-items:end;gap:14px}
+.aa-excel-upload-actions form{display:flex;flex-wrap:wrap;align-items:end;gap:12px;flex:1}
+.aa-excel-upload-actions .form-field{min-width:260px;flex:1}
+.aa-excel-upload-actions input[type=file]{width:100%;max-width:560px;min-height:42px}
+.aa-excel-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.aa-excel-metric{border:1px solid var(--apex-border,#dce4ed);border-radius:12px;padding:15px;background:var(--apex-surface,#fff)}
+.aa-excel-metric strong{display:block;font-size:1.2rem;font-weight:700;font-variant-numeric:tabular-nums;margin-top:6px;overflow-wrap:anywhere}
+.aa-excel-metric small{display:block;color:var(--apex-text-muted,#64748b);font-size:.8rem}
+.aa-excel-section-heading{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}
+.aa-excel-section-heading p{margin:3px 0 0}
+.aa-excel-table-scroll{overflow:auto;max-width:100%;max-height:590px}
+.aa-excel-booking .aa-table{min-width:850px;width:100%;border-collapse:collapse}
+.aa-excel-booking .aa-table th{position:sticky;top:0;z-index:2;background:var(--apex-surface,#fff);text-align:left;white-space:nowrap}
+.aa-excel-booking .aa-table td{vertical-align:top;white-space:nowrap}
+.aa-excel-booking .aa-table td small{display:block;white-space:normal;font-size:.78rem;max-width:260px}
+.aa-excel-booking .aa-table td input{width:116px;min-width:100px;padding:7px;border:1px solid var(--apex-border,#dce4ed);border-radius:7px;background:transparent;color:inherit}
+.aa-excel-status{font-size:.81rem;font-weight:600;white-space:normal}
+.aa-excel-status.ok{color:#15745f}.aa-excel-status.bad{color:#ad373e}
+.aa-excel-warning{color:#b56918}.aa-excel-errors{color:#ac3434}
+.aa-excel-errors ul{margin:5px 0;padding-left:20px}
+.aa-excel-references{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.aa-excel-reference{border:1px solid var(--apex-border,#dce4ed);border-radius:10px;padding:14px}
+.aa-excel-reference label{display:flex;flex-direction:column;gap:4px;margin-top:9px;font-size:.82rem}
+.aa-excel-reference input{width:100%;padding:8px;border:1px solid var(--apex-border,#dce4ed);border-radius:7px;background:transparent;color:inherit}
+.aa-excel-final-actions{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:18px}
+.aa-excel-final-actions .aa-actions{display:flex;flex-wrap:wrap;gap:10px}
+.aa-excel-dialog{max-width:570px;width:calc(100% - 30px);background:var(--apex-surface,#fff);color:inherit;border:1px solid var(--apex-border,#dce4ed);padding:24px;border-radius:14px;box-shadow:0 24px 60px #061c2b44}
+.aa-excel-dialog::backdrop{background:#0d1c3099}
+.aa-excel-dialog .aa-actions{display:flex;gap:10px;justify-content:end;flex-wrap:wrap;margin-top:19px}
+.aa-excel-success{border-left:4px solid #189b7c!important}
+.aa-excel-success a{display:inline-block;margin:8px 10px 0 0}
+@media(max-width:900px){.aa-excel-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){.aa-excel-metrics{grid-template-columns:1fr}.aa-excel-upload-actions form{min-width:0}.aa-excel-upload-actions .form-field{min-width:180px}}

@@ -1,9 +1,9 @@
-# APEX GEN2 0220 — DigitalOcean deployment
+# APEX GEN2 0221 — DigitalOcean deployment
 
 This is one complete application: the root `run:app` hosts Sierra Healthcare
 and Sierra Life. Healthcare uses `DATABASE_URL`; Life uses
 `SIERRA_LIFE_DATABASE_URL`. These must identify two separate PostgreSQL databases.
-All 0220 screens and business workflows remain in the two workspace packages. 0220 permits authorized supplier confirmation of documented additions on already placed external-supplier POs without another amendment email/issue action; it also presents old Inventory INV references as INT and only documented Operations-origin WHH references as OH, without changing stored IDs or reference counters. The 0219 Full-PO Ready and staging improvements are retained. No 0220 migration is introduced.
+APEX 0221 adds Sierra Healthcare Operations → Auto Allocation → Excel Booking Upload, with exactly five workbook columns (PO Number, Line Number, Item, Open Qty and Qty to Book), exact-quantity FEFO batch proposals, existing provisional drafts, and canonical Confirm & Book using backend physical source identities. It preserves existing Auto Allocation, Procurement 0220 no-email confirmations, historical display references, Full-PO Ready behavior, the separate Sierra Life workspace, and existing timeout limits. No migration is introduced in 0221.
 
 ## Read this before the first release
 

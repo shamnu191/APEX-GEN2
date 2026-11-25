@@ -2,7 +2,7 @@
 {% block title %}Auto Allocation | APEX GEN2{% endblock %}
 {% block content %}
 <section id="aaWorkspace" class="aa-workspace internal-detail-page" data-mode="{{ aa.mode }}">
-  <div class="aa-topline"><a class="btn btn-secondary" href="{{ url_for('auth.module_hub',module_key='operations') }}">← Back to Operations Modules</a><a class="btn btn-secondary" href="{{ aa.drafts_url }}">Auto Allocation Drafts</a></div>
+  <div class="aa-topline"><a class="btn btn-secondary" href="{{ url_for('auth.module_hub',module_key='operations') }}">← Back to Operations Modules</a><a class="btn btn-secondary" href="{{ aa.drafts_url }}">Auto Allocation Drafts</a><a class="btn btn-secondary" href="{{ url_for('auto_allocation.excel_booking') }}">Upload Booking Excel</a></div>
   <div class="page-heading aa-page-heading"><div><p class="text-muted">Sierra Healthcare · Operations</p><h1 id="aaTitle">{{ 'Create Auto Allocation' if aa.mode == 'create' else 'Auto Allocation — Review & Book' }}</h1><p id="aaSubtitle">Automatically allocate eligible stock to open Sales PO lines.</p></div></div>
   <nav class="aa-progress" aria-label="Allocation progress"><span class="{{ 'is-current' if aa.mode == 'create' else 'is-complete' }}"><b>1</b> Select PO Lines</span><i aria-hidden="true">→</i><span class="{{ 'is-current' if aa.mode != 'create' else '' }}"><b>2</b> Review Allocation</span><i aria-hidden="true">→</i><span id="aaConfirmStep"><b>3</b> Confirm Booking</span></nav>
   <div id="aaMessage" class="aa-message" role="status" aria-live="polite" hidden></div>

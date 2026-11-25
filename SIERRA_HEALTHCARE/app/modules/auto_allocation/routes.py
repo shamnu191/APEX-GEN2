@@ -28,7 +28,8 @@ edit = permission_required("operations_booked_qty", "edit")
 def healthcare_only():
     if current_workspace() != "healthcare":
         abort(404)
-    if request.content_length and request.content_length > 2 * 1024 * 1024:
+    limit = 3 * 1024 * 1024 if request.path.endswith("/api/excel/upload") else 2 * 1024 * 1024
+    if request.content_length and request.content_length > limit:
         abort(413)
 
 
@@ -131,7 +132,10 @@ def drafts():
 @login_required
 @view
 def draft_view(draft_id):
-    services.get_draft(current_user, draft_id)
+    draft = services.get_draft(current_user, draft_id)
+    if (draft.filter_context or {}).get("mode") == "excel_booking":
+        from flask import redirect
+        return redirect(url_for("auto_allocation.excel_booking", draft_id=draft.id, view="1"))
     return render_template("auto_allocation/workspace.html", page_navigation=None, aa=config("view", draft_id), po_types=[], item_types=[])
 
 
@@ -142,6 +146,9 @@ def draft_continue(draft_id):
     draft = services.get_draft(current_user, draft_id)
     if draft.status != "DRAFT" or any(line.booking_id is not None for line in draft.lines):
         raise rules.AllocationError("This allocation has booking history. Open View or refresh Drafts to verify its completion.")
+    if (draft.filter_context or {}).get("mode") == "excel_booking":
+        from flask import redirect
+        return redirect(url_for("auto_allocation.excel_booking", draft_id=draft.id))
     return render_template("auto_allocation/workspace.html", page_navigation=None, aa=config("continue", draft_id), po_types=[], item_types=[])
 
 
@@ -481,3 +488,9 @@ def guarantee_proposal(line_id):
 def guarantee_committed(draft_id, line_id):
     from .guarantee_letters import committed_letter
     return _guarantee_response(committed_letter(current_user, draft_id, line_id))
+
+
+# Excel-driven exact-quantity mode shares this Blueprint and all canonical
+# Auto Allocation draft/FEFO/Booking services; Life has no Excel routes.
+from .excel_booking import register_excel
+register_excel(bp, config)

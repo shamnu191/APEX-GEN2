@@ -34,6 +34,31 @@ def manual_quantities(value=None):
 
 def context(values=None, overrides=None):
     values = values or {}
+    # The new Excel mode is deliberately independent of Coverage/Distribution.
+    # Its exact targets are still re-authorized and re-planned by the same
+    # server-side FEFO and canonical Operations Booking services.
+    if isinstance(values, dict) and values.get("mode") == "excel_booking":
+        if values.get("minimum_coverage") not in (None, "") or values.get("distribution_percent") not in (None, ""):
+            raise rules.AllocationError("Excel Booking Upload uses exact Qty to Book, not Coverage or Distribution percentages.")
+        ids = rules.selected_ids(values.get("excel_line_ids") or [])
+        if not ids:
+            raise rules.AllocationError("Upload at least one valid Sales PO line.")
+        targets = manual_quantities(values.get("manual_quantities") if overrides is None else overrides)
+        if set(targets) != {str(line_id) for line_id in ids} or any(int(qty) <= 0 for qty in targets.values()):
+            raise rules.AllocationError("Every uploaded Sales PO line must have one positive exact Qty to Book.")
+        raw_open = values.get("excel_open_qty") or {}
+        if not isinstance(raw_open, dict) or set(raw_open) - set(targets):
+            raise rules.AllocationError("Invalid Excel Open Qty references.")
+        open_qty = {}
+        for line_id, qty in raw_open.items():
+            if qty is not None:
+                if isinstance(qty, bool) or not re.fullmatch(r"[0-9]{1,19}", str(qty)) or int(qty) > rules.INT64_MAX:
+                    raise rules.AllocationError("Excel Open Qty must be a nonnegative whole-number reference.")
+                open_qty[line_id] = str(int(qty))
+        state = rules.filters({})
+        state.update(mode="excel_booking", excel_line_ids=sorted(ids), excel_open_qty=open_qty,
+                     manual_quantities=targets, planner_version=VERSION)
+        return state
     state = rules.filters(values)
     if state["minimum_coverage"] is None and state["distribution_percent"] is None:
         raise rules.AllocationError("Enter Minimum PO Coverage (%) or Distribution (%), or both, then Auto Allocate.")
@@ -342,6 +367,103 @@ def plan(lines, sources, threshold=rules.DEFAULT_MIN_COVERAGE, distribution=None
                         "eligible_stock": str(total), "proposed_qty": str(total - left), "unallocated_qty": str(left)})
     return {"rows": rows, "funded": [row for row in rows if row["eligible"]],
             "pools": summary, "digest": rules.proposal_digest(rows), "planner_version": VERSION}
+
+
+
+def exact_excel_plan(lines, sources, targets, open_snapshots=None):
+    """Read-only, shared-budget exact-quantity FEFO plan for Excel uploads.
+
+    The canonical stock picker provides eligible *physical source positions*.
+    Every source is consumed at most once across all uploaded lines. Different
+    Inventory receipts are never merged, even if batch-number text is equal.
+    An underfunded row remains a visible, unbookable *provisional* proposal.
+    """
+    targets = manual_quantities(targets)
+    open_snapshots = open_snapshots or {}
+    if len(lines) > rules.MAX_SELECTION or len(sources) > MAX_SOURCES:
+        raise rules.AllocationError("Excel selection exceeds the supported Auto Allocation planning limit.")
+    identities = [str(row["id"]) for row in lines]
+    if len(set(identities)) != len(identities) or set(identities) != set(targets):
+        raise rules.AllocationError("The uploaded Sales PO line selection changed. Upload or recalculate the Excel requirements.")
+    positions, remaining_sources, by_item = {}, {}, defaultdict(list)
+    for original in sources:
+        source = dict(original)
+        sid = str(rules.identity(source["allocation_id"], "Stock position"))
+        if sid in positions:
+            raise rules.AllocationError("Duplicate canonical Inventory position in FEFO proposal.")
+        raw = str(source.get("available_qty", ""))
+        if not re.fullmatch(r"[0-9]+", raw):
+            raise rules.AllocationError("Canonical stock availability is invalid.")
+        source["available_qty"] = str(int(raw))
+        positions[sid], remaining_sources[sid] = source, int(raw)
+        by_item[str(source["item_id"])].append(sid)
+    for item_positions in by_item.values():
+        item_positions.sort(key=lambda sid: fefo(positions[sid]))
+
+    output = []
+    for original in sorted(lines, key=rules.due_key):
+        row = dict(original)
+        line_id = str(row["id"])
+        wanted = int(targets[line_id])
+        current_open = max(0, int(row.get("remaining") or 0))
+        allowed = row.get("eligible_allocation_ids")
+        allowed_ids = {str(i) for i in allowed} if allowed is not None else None
+        warehouse_id = row.get("warehouse_id")
+        pool = [sid for sid in by_item.get(str(row.get("item_id")), [])
+                if (allowed_ids is None or sid in allowed_ids)
+                and (warehouse_id is None or str(positions[sid].get("warehouse_id")) == str(warehouse_id))]
+        available = sum(remaining_sources[sid] for sid in pool)
+        failure = str(row.get("invalid_reason") or "")
+        if not failure and current_open <= 0:
+            failure = "No current Open / Bookable Quantity"
+        if not failure and wanted > current_open:
+            failure = f"Qty to Book {wanted:,} exceeds current Open Qty {current_open:,}"
+        allocated, batches = 0, []
+        if not failure:
+            for sid in pool:
+                take = min(wanted - allocated, remaining_sources[sid])
+                if take > 0:
+                    remaining_sources[sid] -= take
+                    batches.append({**positions[sid], "qty": str(take)})
+                    allocated += take
+                if allocated == wanted:
+                    break
+        shortfall = wanted - allocated
+        valid = not failure and shortfall == 0
+        if failure:
+            validation = failure
+        elif shortfall:
+            validation = "Insufficient Stock"
+        else:
+            validation = "Fully Covered" if wanted == current_open else "Partially Covered"
+        # Physical allocation rows remain distinct in row['batches']. The UI
+        # groups only positions of the very SAME canonical Inventory receipt.
+        grouped = {}
+        for batch in batches:
+            identity = str(batch["inventory_id"])
+            if identity not in grouped:
+                grouped[identity] = {key: batch.get(key) for key in
+                    ("inventory_id", "batch", "mfg_date", "exp_date", "item_id")}
+                grouped[identity].update(qty="0", source_positions=0)
+            grouped[identity]["qty"] = str(int(grouped[identity]["qty"]) + int(batch["qty"]))
+            grouped[identity]["source_positions"] += 1
+        if sum(int(batch["qty"]) for batch in batches) != allocated or sum(
+            int(batch["qty"]) for batch in grouped.values()) != allocated:
+            raise rules.AllocationError("FEFO stock sources cannot be reconciled; nothing was reserved.")
+        snapshot = open_snapshots.get(line_id)
+        row.update(id=line_id, mode="excel_booking", source="Excel Booking Upload",
+                   requested_qty=str(wanted), excel_open_qty=snapshot,
+                   open_qty_changed=snapshot is not None and int(snapshot) != current_open,
+                   batches=batches, batch_rows=list(grouped.values()),
+                   qty=str(allocated), shortfall=str(shortfall), available=str(available),
+                   initial_qty="0", additional_qty=str(allocated),
+                   auto_qty_before_override=str(allocated), manual_adjustment_qty="0",
+                   manual_qty=str(wanted), minimum_coverage=None, distribution_percent=None,
+                   coverage=str((Decimal(allocated) * 100 / Decimal(current_open)).quantize(Decimal("0.01")))
+                   if current_open else "0.00", eligible=valid, validation=validation)
+        output.append(row)
+    return {"rows": output, "funded": [row for row in output if row["eligible"]],
+            "pools": [], "digest": rules.proposal_digest(output), "planner_version": VERSION}
 
 
 def page(result, number=1):
