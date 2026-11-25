@@ -136,7 +136,7 @@ def _return_groups_payload(transfer) -> list[dict]:
             int(receipt.id),
             {
                 "inventory_id": int(receipt.id),
-                "inventory_ref": receipt.inventory_ref,
+                "inventory_ref": receipt.display_reference,
                 "item_id": int(line.item_id),
                 "item_code": line.item.item_code,
                 "nupco_code": line.item.nupco_code,
@@ -172,7 +172,7 @@ def _detail_payload(transfer, *, can_return: bool = False) -> dict:
             int(receipt.id),
             {
                 "inventory_id": int(receipt.id),
-                "inventory_ref": receipt.inventory_ref,
+                "inventory_ref": receipt.display_reference,
                 "po_ref": receipt.purchase_order.po_ref if receipt.purchase_order else None,
                 "shipment_ref": receipt.shipment.shipment_ref if receipt.shipment else None,
                 "warehouse_receipt_ref": receipt.warehouse_receipt.receipt_ref if receipt.warehouse_receipt else None,

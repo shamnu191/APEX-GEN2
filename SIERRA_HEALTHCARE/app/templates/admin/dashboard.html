@@ -39,8 +39,8 @@
           <td><span class="cell-secondary table-clamp" title="{{ event.actor.username if event.actor else 'System' }}">{{ event.actor.username if event.actor else 'System' }}</span></td>
           <td><span class="badge neutral">{{ event.module }}</span></td>
           <td><span class="badge action">{{ audit_activity(event) }}</span></td>
-          <td class="reference-cell"><span class="reference-chip table-reference subtle mono">{{ event.reference or '—' }}</span></td>
-          <td><span class="cell-primary table-clamp" title="{{ event.summary }}">{{ event.summary }}</span></td><td><span class="cell-secondary audit-remarks-cell" title="{{ audit_remarks(event) }}">{{ audit_remarks(event) }}</span></td>
+          <td class="reference-cell"><span class="reference-chip table-reference subtle mono">{{ event.display_reference or '—' }}</span></td>
+          <td><span class="cell-primary table-clamp" title="{{ event.display_summary }}">{{ event.display_summary }}</span></td><td><span class="cell-secondary audit-remarks-cell" title="{{ audit_remarks(event) }}">{{ audit_remarks(event) }}</span></td>
         </tr>
       {% else %}
         <tr><td colspan="7"><div class="empty-state"><strong>No activity found</strong><span>Login activity and future ERP events will appear here.</span></div></td></tr>

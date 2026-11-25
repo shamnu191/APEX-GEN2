@@ -46,3 +46,12 @@ body.apex-ref-ui .panel table.ready-dispatch-items [data-layout-column="batches"
 .ready-entry-summary{margin:12px 0 20px}
 .ready-entry-correction{margin-top:20px;padding-top:14px;border-top:1px solid var(--line)}
 .ready-entry-correction .form-field{max-width:220px}
+
+/* Common date for a Full PO draft; native dialog supplies focus trapping/Escape. */
+.ready-date-dialog{border:1px solid var(--border,#cfdae6);border-radius:18px;padding:1.5rem;width:min(30rem,calc(100vw - 2rem));background:var(--panel,#fff);color:var(--text,#172d44);box-shadow:0 24px 80px #17345035}
+.ready-date-dialog::backdrop{background:#102c4859;backdrop-filter:blur(3px)}
+.ready-date-dialog input[type=date]{width:100%;padding:.7rem;border:1px solid #b9cadb;border-radius:8px}
+.ready-full-toolbar{justify-content:flex-start;flex-wrap:wrap;margin-bottom:1rem}
+
+body.apex-ref-ui .ready-review table.ready-table :is(th,td),body.apex-ref-ui table.ready-stage-items :is(th,td){border:1px solid var(--line,#dbe5ef)}
+body.apex-ref-ui .ready-review table.ready-table [data-layout-column="ready_date"]{min-width:145px!important;white-space:nowrap}

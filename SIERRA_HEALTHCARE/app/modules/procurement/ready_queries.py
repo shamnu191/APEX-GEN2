@@ -79,9 +79,10 @@ def authoritative_line_values(line_ids=None, po_ids=None):
         func.coalesce(summary.c.unresolved_lines, 0) == 0, answered > 0,
         ~pending_proposal_exists(PurchaseOrder.id))
     from .ready_receipt_scope import resolved_receipt_scope
+    from .confirmation_eligibility import confirmation_ready_condition
     valid = and_(Supplier.is_active.is_(True), Item.is_active.is_(True), resolved_receipt_scope(PurchaseOrder.id),
         or_(PurchaseOrder.issued_version > 0, PurchaseOrder.email_status == 'SENT'),
-        PurchaseOrderLine.added_version <= case((PurchaseOrder.issued_version > 0, PurchaseOrder.issued_version), else_=1),
+        confirmation_ready_condition(),
         ~PurchaseOrder.status.in_(('CANCELLED', 'CANCELLATION_REQUESTED')), ~pending_cancel,
         qty.c.ordered > 0, qty.c.responded.is_(True), qty.c.confirmed > 0,
         or_(~local, reviewed))

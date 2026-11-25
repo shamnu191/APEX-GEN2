@@ -16,7 +16,7 @@ def manual_reservations_statement():
         L.id.label('line_id'), cast(literal(None), BigInteger).label('request_id'),
         P.inventory_allocation_id.label('allocation_id'), P.inventory_receipt_id.label('receipt_id'),
         P.location_id, InventoryReceipt.item_id, P.allocated_qty.label('quantity'),
-        H.holding_ref.label('reference'), H.status, H.created_by.label('creator_id'), H.created_at,
+        H.display_reference.label('reference'), H.status, H.created_by.label('creator_id'), H.created_at,
         L.original_location_id, L.held_qty.label('original_quantity'), H.reservation_mode)
         .select_from(P).join(L,L.id==P.holding_line_id).join(H,H.id==L.holding_id)
         .join(InventoryReceipt,InventoryReceipt.id==P.inventory_receipt_id)

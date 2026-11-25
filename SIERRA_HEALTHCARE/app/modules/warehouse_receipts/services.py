@@ -1041,7 +1041,7 @@ def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iter
                         allocations=[{"location_id":unallocated_location.id,"quantity":good}],
                         batch=b.batch_number,received_qty=good,mfg_date=b.mfg_date,exp_date=b.exp_date,
                         purchase_order_id=int(line.purchase_order_id),shipment_id=shipment.id,dispatch_id=shipment.dispatch_id,
-                        inventory_ref=next_serial_reference("INV",pad=6),require_active_item=True,sfda_status=receipt_sfda_status,
+                        inventory_ref=next_serial_reference("INT",pad=6),require_active_item=True,sfda_status=receipt_sfda_status,
                     )
                 except InventoryValidationError as exc:
                     raise WarehouseReceiptValidationError(str(exc)) from None
@@ -1540,7 +1540,7 @@ def allocate_receipt(
                 purchase_order_id=receipt.purchase_order_id,
                 shipment_id=receipt.shipment_id,
                 dispatch_id=receipt.dispatch_id,
-                inventory_ref=next_serial_reference("INV", pad=6),
+                inventory_ref=next_serial_reference("INT", pad=6),
                 require_active_item=True,
                 sfda_status=receipt.sfda_status,
             )

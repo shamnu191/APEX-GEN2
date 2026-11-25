@@ -96,7 +96,7 @@ def request_definitely_not_applied(actor_id, idempotency_key):
 
 def _result(action, *, replay=False):
     holding = db.session.get(Holding, action.holding_id)
-    return {"holding_id": str(action.holding_id), "holding_ref": holding.holding_ref,
+    return {"holding_id": str(action.holding_id), "holding_ref": holding.display_reference,
             "action_id": str(action.id), "kind": action.kind, "replayed": replay,
             "transfer_id": str(action.transfer_out_id) if action.transfer_out_id else None}
 
@@ -246,7 +246,7 @@ def create_holding(*, actor_id, warehouse_id, held_for, remarks, lines, idempote
             validate_return_location(row.stock_source.location, wid)
         in_place = permission_scope == 'operations'
         holding_location = None if in_place else ensure_holding_location(wid, actor)
-        holding = Holding(holding_ref=next_serial_reference("WHH"), warehouse_id=wid, held_for=recipient,
+        holding = Holding(holding_ref=next_serial_reference("OH" if permission_scope == "operations" else "WHH"), warehouse_id=wid, held_for=recipient,
                           remarks=reason, created_by=actor, status="ACTIVE",
                           reservation_mode='IN_PLACE' if in_place else 'PHYSICAL')
         db.session.add(holding); db.session.flush()

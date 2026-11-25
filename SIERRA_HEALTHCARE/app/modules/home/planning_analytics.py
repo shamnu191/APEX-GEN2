@@ -102,7 +102,7 @@ def _available_stock_statement(spec: dict, *, expiry_only: bool = False):
         select(
             InventoryReceipt.item_id, Item.item_code, Item.nupco_code, Item.item_name,
             Item.item_type, Supplier.name.label("supplier"),
-            InventoryReceipt.id.label("inventory_id"), InventoryReceipt.inventory_ref,
+            InventoryReceipt.id.label("inventory_id"), InventoryReceipt.display_reference.label("inventory_ref"),
             InventoryReceipt.batch, InventoryReceipt.exp_date,
             Location.id.label("location_id"), Location.location_kind,
             Warehouse.warehouse_code, Location.rack, Location.level, Location.aisle_name,

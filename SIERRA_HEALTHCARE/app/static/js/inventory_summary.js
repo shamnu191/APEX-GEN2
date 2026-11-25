@@ -24,7 +24,7 @@
 
   const detailTable = (rows, summaryRows, metrics) => {
     const stockRows = rows.map(row => `<tr>
-      <td><strong class="mono">${escapeHtml(row.batch)}</strong></td>
+      <td><strong class="mono">${escapeHtml(row.batch)}</strong>${(row.inventory_lots||[]).map(lot=>`<small class="cell-secondary">${escapeHtml(lot.reference)} · Record #${escapeHtml(lot.id)}</small>`).join('')}</td>
       <td class="quantity-cell">${formatQty(row.qty)}</td>
       <td class="quantity-cell">${displayMetric({visible: metrics.visible, booked_qty: row.booked_qty}, 'booked_qty')}</td>
       <td class="quantity-cell">${formatQty(row.held_stock)}</td><td class="quantity-cell">${formatQty(row.available_qty)}</td>

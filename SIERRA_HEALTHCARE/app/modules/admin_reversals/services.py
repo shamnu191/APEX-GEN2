@@ -73,7 +73,7 @@ def preview_reversal(*, action_id, actor_id, auth_version):
     event=_event(action_id)
     assessment=assess(event,lock=False)
     result=assessment.public()
-    result.update(action_id=str(event.id),reference=event.reference or '',summary=event.summary,
+    result.update(action_id=str(event.id),reference=event.display_reference or '',summary=event.display_summary,
                   preview_token=None,expires_in=PREVIEW_SECONDS)
     if assessment.state=='can_revert':
         result['preview_token']=_serializer().dumps({

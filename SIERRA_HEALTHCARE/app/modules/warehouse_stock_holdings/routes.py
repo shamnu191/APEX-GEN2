@@ -174,7 +174,7 @@ def holding_details_response(holding_id, rights):
     rights = dict(rights)
     for key in ("release", "cancel", "transfer"):
         rights[key] = rights[key] and valid and physical_ready and totals["remaining"] > 0
-    return jsonify(ok=True, holding={"id": _sid(holding.id), "holding_ref": holding.holding_ref, "physical_ready": physical_ready,
+    return jsonify(ok=True, holding={"id": _sid(holding.id), "holding_ref": holding.display_reference, "physical_ready": physical_ready,
         "reservation_mode": holding.reservation_mode,
         "warehouse": holding.warehouse.warehouse_code, "warehouse_id": _sid(holding.warehouse_id),
         "held_for": holding.held_for, "remarks": holding.remarks, "created_at": format_business_datetime(holding.created_at),

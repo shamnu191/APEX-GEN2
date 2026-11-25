@@ -58,17 +58,23 @@ def amend_po(po_id):
 @login_required
 def lookup_items(po_id):
     po = _authorized_po(po_id)
+    try:
+        _eligible(po)
+    except AmendmentValidationError as exc:
+        return jsonify(ok=False,message=str(exc)),409
+    from .amendment_eligibility import blocked_item_ids
     q = str(request.args.get("q", "")).strip()[:160]
     stmt = select(Item).where(Item.is_active.is_(True),Item.supplier_id == po.supplier_id,
-        ~exists(select(PurchaseOrderLine.id).where(PurchaseOrderLine.purchase_order_id == po.id,
-            PurchaseOrderLine.item_id == Item.id)))
+        Item.id.not_in(blocked_item_ids(po.id)))
     if q:
         escaped = q.replace("\\","\\\\").replace("%","\\%").replace("_","\\_")
         pattern = f"%{escaped}%"
         stmt = stmt.where(or_(Item.item_code.ilike(pattern),Item.item_name.ilike(pattern),Item.nupco_code.ilike(pattern)))
     page = paginate(stmt.order_by(Item.item_name,Item.id),page=request.args.get("page",1,type=int))
+    previous = set(db.session.scalars(select(PurchaseOrderLine.item_id).where(
+        PurchaseOrderLine.purchase_order_id==po.id, PurchaseOrderLine.item_id.in_([item.id for item in page.items]))))
     return jsonify(ok=True,items=[{"id":str(item.id),"item_code":item.item_code,"item_name":item.item_name,
-        "nupco_code":item.nupco_code} for item in page.items],page=page.page,pages=page.pages,total=page.total)
+        "nupco_code":item.nupco_code,"previously_cancelled":item.id in previous} for item in page.items],page=page.page,pages=page.pages,total=page.total)
 
 
 @bp.post("/<int:po_id>/amend/review")

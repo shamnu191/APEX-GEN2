@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from SIERRA_HEALTHCARE.app.core.reference_presentation import reference_search
 from datetime import date
 
 from sqlalchemy import case, exists, func, or_, select
@@ -162,7 +163,8 @@ def _active_source_statement(*, today: date, allow_expired: bool = False, exclud
         select(
             balances.c.allocation_id,
             InventoryReceipt.id.label("inventory_id"),
-            InventoryReceipt.inventory_ref,
+            InventoryReceipt.display_reference.label("inventory_ref"),
+            InventoryReceipt.inventory_ref.label("stored_inventory_ref"),
             InventoryReceipt.item_id,
             Item.item_code,
             Item.nupco_code,
@@ -221,7 +223,7 @@ def active_stock_lookup_statement(search: str, *, today: date | None = None, lim
                 active.c.nupco_code.ilike(pattern),
                 active.c.item_name.ilike(pattern),
                 active.c.batch.ilike(pattern),
-                active.c.inventory_ref.ilike(pattern),
+                reference_search(active.c.stored_inventory_ref, active.c.inventory_ref, pattern, record_type="inventory"),
                 active.c.warehouse_code.ilike(pattern),
                 active.c.main_location.ilike(pattern),
                 active.c.rack.ilike(pattern),
@@ -482,7 +484,8 @@ def stock_sources_by_ids_statement(allocation_ids: list[int]):
         select(
             balances.c.allocation_id,
             InventoryReceipt.id.label("inventory_id"),
-            InventoryReceipt.inventory_ref,
+            InventoryReceipt.display_reference.label("inventory_ref"),
+            InventoryReceipt.inventory_ref.label("stored_inventory_ref"),
             InventoryReceipt.item_id,
             Item.item_code,
             Item.nupco_code,

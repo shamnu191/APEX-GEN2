@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from SIERRA_HEALTHCARE.app.core.reference_presentation import inventory_search
 from sqlalchemy import case, exists, func, literal, or_, select
 from sqlalchemy.orm import joinedload, selectinload
 from SIERRA_HEALTHCARE.app.core.workflow_actionability import filter_workflow_status, action_first_order
@@ -96,7 +97,7 @@ def warehouse_receipt_queue_statement(search: str = "", *, status: str = ""):
                 WarehouseReceipt.shipment_id == Shipment.id,
                 or_(
                     WarehouseReceipt.receipt_ref.ilike(pattern),
-                    InventoryReceipt.inventory_ref.ilike(pattern),
+                    inventory_search(InventoryReceipt.inventory_ref, pattern),
                     WarehouseReceipt.batch.ilike(pattern),
                     WarehouseDamageReport.damage_ref.ilike(pattern),
                 ),
@@ -214,7 +215,7 @@ def warehouse_receipt_export_statement(search: str = "", *, status: str = ""):
             func.lower(Shipment.container_number).like(identifier_prefix),
             Item.item_code.ilike(pattern),
             Item.item_name.ilike(pattern),
-            InventoryReceipt.inventory_ref.ilike(pattern),
+            inventory_search(InventoryReceipt.inventory_ref, pattern),
             WarehouseReceipt.batch.ilike(pattern),
         ))
     stmt = filter_workflow_status(stmt, "warehouse_receiving", status_expr, status)

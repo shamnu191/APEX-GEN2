@@ -1,9 +1,9 @@
-# APEX GEN2 0218 — DigitalOcean deployment
+# APEX GEN2 0220 — DigitalOcean deployment
 
 This is one complete application: the root `run:app` hosts Sierra Healthcare
 and Sierra Life. Healthcare uses `DATABASE_URL`; Life uses
 `SIERRA_LIFE_DATABASE_URL`. These must identify two separate PostgreSQL databases.
-All 0218 screens and business workflows remain in the two workspace packages.
+All 0220 screens and business workflows remain in the two workspace packages. 0220 permits authorized supplier confirmation of documented additions on already placed external-supplier POs without another amendment email/issue action; it also presents old Inventory INV references as INT and only documented Operations-origin WHH references as OH, without changing stored IDs or reference counters. The 0219 Full-PO Ready and staging improvements are retained. No 0220 migration is introduced.
 
 ## Read this before the first release
 

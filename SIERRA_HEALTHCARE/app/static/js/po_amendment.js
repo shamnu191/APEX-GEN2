@@ -33,7 +33,7 @@
       for (const item of data.items) {
         const row = document.createElement('div');
         row.className = 'available-product-row';
-        row.innerHTML = `<div><strong>${esc(item.item_code)}</strong><small class="cell-secondary">${esc(item.item_name)}</small><small class="cell-secondary mono">${esc(item.nupco_code)}</small></div>`;
+        row.innerHTML = `<div><strong>${esc(item.item_code)}</strong><small class="cell-secondary">${esc(item.item_name)}</small><small class="cell-secondary mono">${esc(item.nupco_code)}</small>${item.previously_cancelled?'<span class="status-badge">Previously Cancelled</span>':''}</div>`;
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'btn btn-secondary btn-small';

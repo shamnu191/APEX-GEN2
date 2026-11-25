@@ -221,7 +221,7 @@ def _stock_context(owners, *, transfer_date=None):
                     'mapping_mode':'COLLECTIVE' if collective else 'ITEM_BY_ITEM',
                     'quantity':quantity, 'kind':'Group Replacement' if collective else 'Original' if int(group.item_id) == int(owner.item_id) else 'Replacement'})
                 display[int(record.id)] = {'allocation_id': str(record.id), 'inventory_id': str(receipt.id),
-                    'inventory_ref': receipt.inventory_ref, 'item_id': str(receipt.item_id),
+                    'inventory_ref': receipt.display_reference, 'item_id': str(receipt.item_id),
                     'item_code': receipt.item.item_code, 'nupco_code': receipt.item.nupco_code,
                     'item_name': receipt.item.item_name, 'batch': receipt.batch,
                     'mfg_date': format_business_date(receipt.mfg_date), 'exp_date': format_business_date(receipt.exp_date),

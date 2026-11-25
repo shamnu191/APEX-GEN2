@@ -1,5 +1,6 @@
 """Read-only Holding list/export/3D projections; no reservation mutations."""
 from __future__ import annotations
+from SIERRA_HEALTHCARE.app.core.reference_presentation import holding_search
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 from sqlalchemy import String, cast, func, or_, select
@@ -49,10 +50,10 @@ def holding_filter_values(args):
 def apply_holding_filters(stmt, totals, filters):
     if filters.get("q"):
         pattern = f"%{filters['q']}%"
-        stmt = stmt.where(or_(Holding.holding_ref.ilike(pattern), Holding.held_for.ilike(pattern), Holding.remarks.ilike(pattern)))
+        stmt = stmt.where(or_(holding_search(Holding, pattern), Holding.held_for.ilike(pattern), Holding.remarks.ilike(pattern)))
     for key, column in (("reference", Holding.holding_ref), ("held_for", Holding.held_for)):
         if filters.get(key):
-            stmt = stmt.where(column.ilike(f"%{filters[key]}%"))
+            stmt = stmt.where(holding_search(Holding, f"%{filters[key]}%") if key == "reference" else column.ilike(f"%{filters[key]}%"))
     if filters.get("warehouse_id"):
         stmt = stmt.where(Holding.warehouse_id == filters["warehouse_id"])
     if filters.get("status"):
@@ -78,7 +79,7 @@ def holding_order(totals, filters):
 
 def holding_summary_statement(filters):
     totals = holding_totals_subquery("whh_report_totals")
-    stmt = (select(Holding.id.label("holding_id"), Holding.holding_ref, Holding.created_at,
+    stmt = (select(Holding.id.label("holding_id"), Holding.display_reference.label("holding_ref"), Holding.holding_ref.label("stored_holding_ref"), Holding.created_at,
                    Warehouse.warehouse_code, Holding.warehouse_id, Holding.held_for, Holding.remarks,
                    totals.c.total_items, totals.c.original, totals.c.released, totals.c.transferred,
                    totals.c.cancelled, totals.c.remaining, totals.c.effective_status,
@@ -147,20 +148,20 @@ def line_location_label(row):
     return format_location_display(row.get("warehouse_code") or row.get("original_main"), row.get("original_rack"), row.get("original_level"), location_kind=row.get("original_kind"), aisle_name=row.get("original_aisle_name")) + " (original; no active reservation)"
 
 
-SUMMARY_HEADERS = ["HOLDING REFERENCE", "CREATED DATE", "WAREHOUSE", "HELD FOR", "REMARKS", "ORIGINAL TOTAL HELD QUANTITY", "TOTAL RELEASED QUANTITY", "TOTAL TRANSFERRED QUANTITY", "TOTAL CANCELLED QUANTITY", "REMAINING HELD QUANTITY", "STATUS", "CREATED BY"]
-ITEM_HEADERS = ["HOLDING REFERENCE", "WAREHOUSE", "HELD FOR", "ITEM CODE", "NUPCO", "ITEM NAME", "SUPPLIER", "BATCH", "MFG", "EXP", "CANONICAL LOCATION", "ORIGINAL HELD QUANTITY", "RELEASED QUANTITY", "TRANSFERRED QUANTITY", "CANCELLED QUANTITY", "REMAINING HELD QUANTITY", "HOLDING STATUS", "CREATED DATE", "REMARKS"]
+SUMMARY_HEADERS = ["HOLDING REFERENCE", "CREATED DATE", "WAREHOUSE", "HELD FOR", "REMARKS", "ORIGINAL TOTAL HELD QUANTITY", "TOTAL RELEASED QUANTITY", "TOTAL TRANSFERRED QUANTITY", "TOTAL CANCELLED QUANTITY", "REMAINING HELD QUANTITY", "STATUS", "CREATED BY", "HOLDING RECORD ID"]
+ITEM_HEADERS = ["HOLDING REFERENCE", "WAREHOUSE", "HELD FOR", "ITEM CODE", "NUPCO", "ITEM NAME", "SUPPLIER", "BATCH", "MFG", "EXP", "CANONICAL LOCATION", "ORIGINAL HELD QUANTITY", "RELEASED QUANTITY", "TRANSFERRED QUANTITY", "CANCELLED QUANTITY", "REMAINING HELD QUANTITY", "HOLDING STATUS", "CREATED DATE", "REMARKS", "HOLDING RECORD ID"]
 
 
 def summary_values(row):
     return (row["holding_ref"], to_business_tz(row["created_at"]).replace(tzinfo=None), row["warehouse_code"], row["held_for"], row["remarks"],
-            *(int(row[k] or 0) for k in ("original", "released", "transferred", "cancelled", "remaining")), row["effective_status"], row["created_by"])
+            *(int(row[k] or 0) for k in ("original", "released", "transferred", "cancelled", "remaining")), row["effective_status"], row["created_by"], str(row["holding_id"]))
 
 
 def item_values(row):
     return (row["holding_ref"], row["warehouse_code"], row["held_for"], str(row["item_code"] or ""), str(row["nupco_code"] or ""), row["item_name"],
             row["supplier"] or "", row["batch"], row["mfg_date"], row["exp_date"], line_location_label(row),
             *(int(row[k] or 0) for k in ("line_original", "line_released", "line_transferred", "line_cancelled", "line_remaining")),
-            row["effective_status"], to_business_tz(row["created_at"]).replace(tzinfo=None), row["remarks"])
+            row["effective_status"], to_business_tz(row["created_at"]).replace(tzinfo=None), row["remarks"], str(row["holding_id"]))
 
 
 def holding_workbook(filters):

@@ -14,7 +14,7 @@
   const additional=(ordered,confirmed,responded)=>responded&&confirmed>ordered?`<small class="supplier-additional-info">Additional: ${fmt(confirmed-ordered)}</small>`:'';
   const canSelect=(line,review,correction)=>{
     const {ordered,responded}=balance(line);
-    if(review.read_only||line.is_issued===false||ordered===0n||line.awaiting_requester_approval)return false;
+    if(review.read_only||(line.confirmation_ready??line.is_issued)===false||ordered===0n||line.awaiting_requester_approval)return false;
     if(correction)return review.can_correct!==false&&responded;
     return review.can_confirm!==false&&(line.can_confirm??!responded);
   };
@@ -42,7 +42,7 @@
       const {ordered,confirmed,responded}=balance(line),eligible=canSelect(line,review,correction);
       const id=String(line.purchase_order_line_id),local=line.procurement_route==='LOCAL_FACTORY';
       const tr=document.createElement('tr');tr.className='supplier-response-line';tr.dataset.confirmationLine=id;
-      const responseNote=line.is_issued===false?'Place this PO version before recording a response.':local?'ETA required for a positive local confirmation.':'';
+      const responseNote=(line.confirmation_ready??line.is_issued)===false?'Place this PO version before recording a response.':local?'ETA required for a positive local confirmation.':'';
       const eta=local?`<input type="date" data-sr-eta data-previous="${esc(line.eta||'')}" value="${esc(line.eta||'')}" aria-label="ETA for ${esc(itemText(line))}" disabled>`:esc(line.eta||'Uses response ETD');
       tr.innerHTML=`<td class="supplier-select-cell"><input type="checkbox" data-sr-select data-line-id="${esc(id)}" aria-label="Select PO line ${esc(line.po_line||id)} — ${esc(itemText(line))}" ${eligible?'':'disabled'}></td><td class="mono">${esc(line.po_line||id)}</td><td><strong class="supplier-item-inline">${esc(itemText(line))}</strong><details class="supplier-line-remarks"><summary>Line remarks</summary>${line.remarks?`<p>${esc(line.remarks)}</p>`:''}<textarea data-sr-remarks maxlength="2000" rows="2" aria-label="Supplier remarks for ${esc(itemText(line))}" disabled>${correction?esc(line.remarks||''):''}</textarea></details></td><td class="number-cell">${fmt(ordered)}</td><td class="number-cell">${responded?fmt(confirmed):'—'}${additional(ordered,confirmed,responded)}</td><td class="number-cell"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="19" class="quantity-manual" data-sr-approved data-line-id="${esc(id)}" data-current="${ordered}" data-confirmed="${confirmed}" data-responded="${responded}" value="${correction&&responded?confirmed:''}" placeholder="Enter quantity" aria-label="${correction?'Corrected Total':'Supplier Confirmed Quantity'} for ${esc(itemText(line))}" disabled>${responseNote?`<small>${esc(responseNote)}</small>`:''}<small class="quantity-overage-message" data-sr-overage hidden></small></td><td>${eta}</td><td data-sr-status>${badge(lineStatus(line))}</td>`;
       tr.dataset.originalStatus=lineStatus(line);host.querySelector('tbody').append(tr);
@@ -82,15 +82,19 @@
   }
   function lineTable(host,review,operational=[],{onConfirm=null}={}){
     const byId=new Map(operational.map(line=>[String(line.id_exact??line.id),line]));
-    host.innerHTML='<div class="table-wrap"><table class="erp-table supplier-confirmation-table supplier-line-status-table"><thead><tr><th>PO Line</th><th>Item</th><th class="number-cell">Ordered Quantity</th><th class="number-cell">Confirmed Quantity</th><th>Confirmation Status</th><th>Action</th></tr></thead><tbody></tbody></table></div>';
+    host.innerHTML='<div class="table-wrap"><table class="erp-table supplier-confirmation-table supplier-line-status-table"><thead><tr><th>PO Line</th><th>Item</th><th class="number-cell">Ordered Quantity</th><th class="number-cell">Confirmed Quantity</th><th class="number-cell">Pending Quantity</th><th>Confirmation Status</th><th>Action</th></tr></thead><tbody></tbody></table></div>';
     for(const line of review.lines||[]){
       const id=String(line.purchase_order_line_id),saved=byId.get(id)||{},b=balance(line),row=document.createElement('tr');row.dataset.confirmationLine=id;
       const remarks=line.remarks||saved.comments_text||'';
-      row.innerHTML=`<td class="mono">${esc(line.po_line||id)}</td><td><strong class="supplier-item-inline">${esc(itemText(line))}</strong><details data-sr-line-details><summary>Details</summary><div class="supplier-line-detail"><span>ETA: ${esc(line.eta||'—')}</span><span>${line.procurement_route==='LOCAL_FACTORY'?'Received':'Dispatched'}: ${fmt(line.procurement_route==='LOCAL_FACTORY'?(line.local_received_qty??0):(line.dispatched_qty??saved.dispatched_qty??0))}</span>${line.cancelled_qty?`<span>Cancelled: ${fmt(line.cancelled_qty)}</span>`:''}${remarks?`<p class="proc-po-comment-text">${esc(remarks)}</p>`:''}${line.awaiting_requester_approval?`<span>Proposed: ${fmt(line.factory_proposed_qty_exact??0)}${line.factory_proposed_eta?' · ETA '+esc(line.factory_proposed_eta):''}</span>`:''}</div></details></td><td class="number-cell">${fmt(saved.ordered_qty_exact??line.ordered_qty_exact??line.ordered_qty??b.ordered)}</td><td class="number-cell">${b.responded?fmt(b.confirmed):'—'}${additional(b.ordered,b.confirmed,b.responded)}</td><td>${badge(lineStatus(line))}</td><td></td>`;
+      row.innerHTML=`<td class="mono">${esc(line.po_line||id)}</td><td><strong class="supplier-item-inline">${esc(itemText(line))}</strong><details data-sr-line-details><summary>Details</summary><div class="supplier-line-detail"><span>ETA: ${esc(line.eta||'—')}</span><span>${line.procurement_route==='LOCAL_FACTORY'?'Received':'Dispatched'}: ${fmt(line.procurement_route==='LOCAL_FACTORY'?(line.local_received_qty??0):(line.dispatched_qty??saved.dispatched_qty??0))}</span>${line.cancelled_qty?`<span>Cancelled: ${fmt(line.cancelled_qty)}</span>`:''}${remarks?`<p class="proc-po-comment-text">${esc(remarks)}</p>`:''}${line.awaiting_requester_approval?`<span>Proposed: ${fmt(line.factory_proposed_qty_exact??0)}${line.factory_proposed_eta?' · ETA '+esc(line.factory_proposed_eta):''}</span>`:''}</div></details></td><td class="number-cell">${fmt(saved.ordered_qty_exact??line.ordered_qty_exact??line.ordered_qty??b.ordered)}</td><td class="number-cell">${b.responded?fmt(b.confirmed):'—'}${additional(b.ordered,b.confirmed,b.responded)}</td><td class="number-cell">${fmt(b.responded?0n:b.ordered)}</td><td>${badge(lineStatus(line))}${line.confirmation_blocker?`<small class="cell-secondary">${esc(line.confirmation_blocker)}</small>`:''}</td><td></td>`;
       const button=document.createElement('button');button.type='button';button.className='btn btn-row-action';
-      if(onConfirm&&canSelect(line,review,false)){button.textContent='Confirm';button.dataset.confirmSupplierLine=id;button.addEventListener('click',()=>onConfirm(id));}
+      if(onConfirm&&canSelect(line,review,false)){button.textContent='Confirm Quantity';button.dataset.confirmSupplierLine=id;button.addEventListener('click',()=>onConfirm(id));}
       else{button.textContent='View';button.addEventListener('click',()=>{const detail=row.querySelector('[data-sr-line-details]');detail.open=!detail.open;});}
-      row.lastElementChild.append(button);host.querySelector('tbody').append(row);
+      if(line.issue_amendment_url){
+        const target=new URL(line.issue_amendment_url,location.href);
+        if(target.origin===location.origin){const issue=document.createElement('a');issue.href=target.href;issue.className='btn btn-row-action';issue.textContent='Issue / Place Amendment';row.lastElementChild.append(issue);}
+      }else row.lastElementChild.append(button);
+      host.querySelector('tbody').append(row);
     }
   }
   function breakdown(host,review,operational=[]){lineTable(host,review,operational);}

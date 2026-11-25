@@ -1,3 +1,4 @@
+from SIERRA_HEALTHCARE.app.core.reference_presentation import inventory_search
 from sqlalchemy import select,func,or_,exists
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.core.timezone import business_today
@@ -11,10 +12,10 @@ def lots(filters,*,status=True):
     b=inventory_location_balance_subquery('expired_lot_stock')
     totals=select(b.c.receipt_id,func.sum(b.c.remaining_qty).label('physical_qty'),func.sum(b.c.held_stock_qty).label('held_qty')).group_by(b.c.receipt_id).subquery()
     cleared=exists(select(StockActivity.id).where(StockActivity.inventory_receipt_id==Lot.id,StockActivity.activity_type=='EXPIRED_CLEARANCE'))
-    q=select(Lot.id,Lot.inventory_ref,Lot.batch,Lot.mfg_date,Lot.exp_date,Item.item_name,Item.item_code,Item.nupco_code,totals.c.physical_qty,totals.c.held_qty).join(Item,Item.id==Lot.item_id).join(totals,totals.c.receipt_id==Lot.id).where(Lot.exp_date<business_today(),or_(totals.c.physical_qty>0,cleared))
+    q=select(Lot.id,Lot.display_reference.label("inventory_ref"),Lot.batch,Lot.mfg_date,Lot.exp_date,Item.item_name,Item.item_code,Item.nupco_code,totals.c.physical_qty,totals.c.held_qty).join(Item,Item.id==Lot.item_id).join(totals,totals.c.receipt_id==Lot.id).where(Lot.exp_date<business_today(),or_(totals.c.physical_qty>0,cleared))
     if filters.get('q'):
         pat='%'+str(filters['q']).replace('%','\\%').replace('_','\\_')+'%'
-        q=q.where(or_(*[col.ilike(pat,escape='\\') for col in (Item.item_name,Item.item_code,Item.nupco_code,Lot.batch,Lot.inventory_ref)]))
+        q=q.where(or_(*[col.ilike(pat,escape='\\') for col in (Item.item_name,Item.item_code,Item.nupco_code,Lot.batch)], inventory_search(Lot.inventory_ref,pat,escape="\\")))
     if filters.get('warehouse_id'):
         q=q.where(Lot.id.in_(select(b.c.receipt_id).join(Location,Location.id==b.c.location_id).where(Location.warehouse_id==int(filters['warehouse_id']))))
     from datetime import date

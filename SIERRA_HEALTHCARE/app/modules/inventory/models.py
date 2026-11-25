@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from sqlalchemy.ext.hybrid import hybrid_property
+from SIERRA_HEALTHCARE.app.core.reference_presentation import reference_text, inventory_expression, holding_reference, holding_expression
 from typing import TYPE_CHECKING
 
 from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, String, Text, UniqueConstraint
@@ -120,6 +122,14 @@ class InboundReceiptBatch(db.Model):
 
 
 class InventoryReceipt(db.Model):
+    @hybrid_property
+    def display_reference(self):
+        return reference_text(self.inventory_ref, record_type='inventory')
+
+    @display_reference.expression
+    def display_reference(cls):
+        return inventory_expression(cls.inventory_ref)
+
     __tablename__ = "inventory_receipts"
     __table_args__ = (
         UniqueConstraint("inventory_ref", name="uq_inventory_receipts_ref"),

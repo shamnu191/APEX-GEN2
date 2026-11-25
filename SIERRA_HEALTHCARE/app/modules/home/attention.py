@@ -89,7 +89,7 @@ def queue_statement(user,key,*,inventory_receipts_with_stock=None):
     if key.startswith('inventory_'):
         from SIERRA_HEALTHCARE.app.modules.inventory.queries import inventory_list_statement
         filters = {'flag_status':'ACTIVE'} if key=='inventory_flag' else {'sfda_status':'PENDING'} if key=='inventory_sfda' else {}
-        stmt = inventory_list_statement(**filters).with_only_columns(InventoryReceipt.id.label('id'),InventoryReceipt.inventory_ref.label('reference'),InventoryReceipt.batch.label('description')).order_by(None)
+        stmt = inventory_list_statement(**filters).with_only_columns(InventoryReceipt.id.label('id'),InventoryReceipt.display_reference.label('reference'),InventoryReceipt.batch.label('description')).order_by(None)
         if key=='inventory_expiry': return stmt.where(InventoryReceipt.exp_date>=business_today(),InventoryReceipt.exp_date<=business_today()+timedelta(days=30))
         if key=='inventory_expired': return stmt.where(InventoryReceipt.exp_date<business_today())
         return stmt

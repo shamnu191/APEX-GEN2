@@ -60,9 +60,8 @@
     } else if(kind==='procurement') {
       const review=d.supplier_review||{},lines=review.lines||[];
       summary=window.ApexSupplierConfirmation?.summaryMarkup({...review,hide_status_badge:true})||'';
-      const shown=lines.slice(0,5);
-      detail=table('PO line confirmations',shown,[['PO Line','po_line'],['Item',r=>[r.item_name,r.item_code].filter(Boolean).join(' - ')],['Confirmed',r=>r.response_recorded?(r.confirmed_qty_exact??r.approved_qty):null,true],['Status',r=>window.ApexSupplierConfirmation?.lineStatus(r)||r.confirmation_status_label]]);
-      if(lines.length>shown.length)detail+=`<p class="ar-note">+${esc(lines.length-shown.length)} more lines · Open View for all PO lines and confirmation actions.</p>`;
+      detail='<div data-procurement-line-actions></div>';
+      if(lines.length>10)detail+=`<p class="ar-note">${esc(lines.length)} PO lines · Pending lines are shown first. Open View for all lines and history.</p>`;
       if(!review.visible)detail+=`<p class="ar-note">${esc(review.status_label||'Place the Purchase Order before recording supplier responses.')}</p>`;
     } else if(kind==='movement') {
       // Only actual movement fields returned by the canonical ledger endpoint.
@@ -217,6 +216,14 @@
         if(config.kind==='procurement'&&previewData?.po){
           const po=previewData.po,status=detail.querySelector(':scope>p>.ar-pill');
           if(status){status.textContent=po.confirmation_summary?.status_label||po.supplier_review?.confirmation_summary?.status_label||po.status_label;}
+          const actions=host.querySelector('[data-procurement-line-actions]');
+          if(actions&&window.ApexSupplierConfirmation){
+            const review=po.supplier_review||{};
+            const lines=[...(review.lines||[])].sort((a,b)=>Number(Boolean(b.can_confirm||b.confirmation_blocker))-Number(Boolean(a.can_confirm||a.confirmation_blocker))).slice(0,10);
+            window.ApexSupplierConfirmation.lineTable(actions,{...review,lines},po.lines||[],{onConfirm:lineId=>{
+              document.dispatchEvent(new CustomEvent('apex:procurement-confirm-line',{detail:{poId:String(po.id_exact??po.id),lineId:String(lineId),url:po.confirmation_details_url}}));
+            }});
+          }
         }
         if(config.kind==='open_orders'&&previewData?.po){
           const po=previewData.po,footer=detail.querySelector('.ar-detail-footer');

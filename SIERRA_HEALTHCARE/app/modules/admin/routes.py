@@ -1,3 +1,7 @@
+from sqlalchemy import String, cast
+from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.models import WarehouseStockHolding
+from SIERRA_HEALTHCARE.app.core.reference_presentation import linked_text, metadata_presentation
+from SIERRA_HEALTHCARE.app.core.reference_presentation import inventory_search
 from datetime import datetime, time, timezone
 
 from flask import Blueprint, abort, current_app, flash, redirect, jsonify, request, send_file, url_for
@@ -44,6 +48,7 @@ def _audit_statement(args=None):
         stmt = stmt.where(or_(
             AuditEvent.summary.ilike(pattern),
             AuditEvent.reference.ilike(pattern),
+            AuditEvent.display_reference.ilike(pattern),
             AuditEvent.module.ilike(pattern),
             AuditEvent.action.ilike(pattern),
         ))
@@ -138,8 +143,8 @@ def export_activity():
             _audit_activity(event),
             event.entity_type or "",
             event.entity_id or "",
-            event.reference or "",
-            event.summary,
+            event.display_reference or "",
+            event.display_summary,
             _audit_remarks(event),
         )
         for event in result
@@ -744,7 +749,11 @@ def _stock_activity_statement(args=None):
         pattern = f"%{q}%"
         stmt = stmt.where(or_(
             StockActivity.activity_ref.ilike(pattern),
-            InventoryReceipt.inventory_ref.ilike(pattern),
+            StockActivity.source_reference.ilike(pattern),
+            select(WarehouseStockHolding.id).where(
+                cast(WarehouseStockHolding.id,String)==StockActivity.activity_metadata["holding_id"].as_string(),
+                WarehouseStockHolding.display_reference.ilike(pattern)).correlate(StockActivity).exists(),
+            inventory_search(InventoryReceipt.inventory_ref, pattern),
             Item.item_code.ilike(pattern),
             Item.item_name.ilike(pattern),
             InventoryReceipt.batch.ilike(pattern),
@@ -829,7 +838,7 @@ def _stock_activity_payload(activity: StockActivity) -> dict:
         "activity_type": activity.activity_type,
         "activity_label": {"REMOVED": "Stock Removed", "RECEIVED": "Stock Received", "UPDATED": "Inventory Updated", "SFDA_STOCK_CLEARED": "SFDA STOCK CLEARED", "STOCK_ISSUE_FLAGGED": "STOCK ISSUE FLAGGED", "STOCK_ISSUE_RESOLVED": "STOCK ISSUE RESOLVED"}.get(activity.activity_type, activity.activity_type.replace("_", " ").title()),
         "created_at": format_business_datetime(activity.created_at),
-        "inventory_ref": receipt.inventory_ref if receipt is not None else (metadata.get("inbound_receipt_ref") or "Pending Allocation"),
+        "inventory_ref": receipt.display_reference if receipt is not None else (metadata.get("inbound_receipt_ref") or "Pending Allocation"),
         "inventory_id": receipt.id if receipt is not None else None,
         "po_ref": activity.purchase_order.po_ref if activity.purchase_order else None,
         "shipment_ref": activity.shipment.shipment_ref if activity.shipment else None,
@@ -842,11 +851,11 @@ def _stock_activity_payload(activity: StockActivity) -> dict:
         "batch": metadata.get("batch") or (receipt.batch if receipt is not None else ""),
         "old_quantity": activity.old_quantity,
         "new_quantity": activity.new_quantity,
-        "reason": activity.reason,
+        "reason": linked_text(activity, activity.reason),
         "performed_by": activity.actor.username if activity.actor else "System / former user",
         "change_summary": _activity_change_summary(activity),
         "changes": metadata.get("changes") or {},
-        "metadata": metadata,
+        "metadata": metadata_presentation(metadata),
         "allocations": metadata.get("allocations") or [
             {
                 "location": f"{row.location.main_location} — {row.location.rack}",
@@ -912,7 +921,7 @@ def export_stock_activity():
         (
             activity.activity_ref,
             format_business_datetime(activity.created_at),
-            activity.receipt.inventory_ref if activity.receipt is not None else ((activity.activity_metadata or {}).get("inbound_receipt_ref") or "Pending Allocation"),
+            activity.receipt.display_reference if activity.receipt is not None else ((activity.activity_metadata or {}).get("inbound_receipt_ref") or "Pending Allocation"),
             activity.purchase_order.po_ref if activity.purchase_order else "",
             activity.shipment.shipment_ref if activity.shipment else "",
             activity.dispatch.dispatch_ref if activity.dispatch else "",
@@ -925,7 +934,7 @@ def export_stock_activity():
             {"REMOVED": "Stock Removed", "RECEIVED": "Stock Received", "UPDATED": "Updated", "SFDA_STOCK_CLEARED": "SFDA STOCK CLEARED", "STOCK_ISSUE_FLAGGED": "STOCK ISSUE FLAGGED", "STOCK_ISSUE_RESOLVED": "STOCK ISSUE RESOLVED"}.get(activity.activity_type, activity.activity_type.replace("_", " ").title()),
             activity.old_quantity if activity.old_quantity is not None else "",
             activity.new_quantity if activity.new_quantity is not None else "",
-            activity.reason,
+            linked_text(activity, activity.reason),
             activity.actor.username if activity.actor else "System / former user",
             _activity_change_summary(activity),
         )

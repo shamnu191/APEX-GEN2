@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from SIERRA_HEALTHCARE.app.core.reference_presentation import linked_text
 from datetime import date
 
 from dataclasses import dataclass
@@ -412,10 +413,10 @@ def _booking_details(notification: EventEmailSnapshot | Notification) -> tuple[l
 
 def _generic_details(notification: EventEmailSnapshot | Notification) -> tuple[list[tuple[str, str]], list[list[str]], str | None]:
     return [
-        ("Reference", notification.reference or "—"),
+        ("Reference", linked_text(notification, notification.reference) or "—"),
         ("Category", str(notification.category or "").replace("_", " ").title()),
         ("Record ID", _value(notification.source_id)),
-    ], [], notification.message
+    ], [], linked_text(notification, notification.message)
 
 
 def _details_for(notification: EventEmailSnapshot | Notification):
@@ -457,7 +458,7 @@ def _render_html(*, notification: EventEmailSnapshot | Notification, event_code:
     if narrative:
         narrative_html = f'<div style="margin-top:18px;padding:12px 14px;background:#f8fafc;border:1px solid #eaecf0;border-radius:8px"><div style="font-size:12px;color:#667085;margin-bottom:4px">Remark / Details</div><div style="white-space:pre-wrap;color:#344054">{escape(str(narrative))}</div></div>'
     action = "<div style=\"margin-top:18px;padding:12px 14px;background:#fff7ed;border-left:4px solid #f59e0b;color:#7c2d12\"><strong>ACTION REQUIRED:</strong> Please review this event in APEX.</div>" if definition.presentation_type == PRESENTATION_ACTION_REQUIRED else ""
-    return f'''<!doctype html><html><body style="margin:0;background:#f2f4f7;font-family:Segoe UI,Arial,sans-serif;color:#101828"><div style="max-width:720px;margin:0 auto;padding:24px 12px"><div style="background:#ffffff;border:1px solid #e4e7ec;border-radius:12px;overflow:hidden"><div style="padding:20px 24px;background:#101828;color:#ffffff"><div style="font-size:13px;opacity:.8">APEX Gen2 · Sierra Healthcare</div><div style="font-size:22px;font-weight:700;margin-top:4px">{escape(notification.title)}</div></div><div style="padding:22px 24px"><div style="font-size:14px;color:#475467;margin-bottom:16px">{escape(notification.message)}</div><table role="presentation" style="border-collapse:collapse;width:100%"><tr><td style="padding:7px 10px;color:#667085;width:180px;border-bottom:1px solid #eaecf0">Performed By</td><td style="padding:7px 10px;color:#101828;font-weight:600;border-bottom:1px solid #eaecf0">{escape(actor_name)}</td></tr>{detail_html}</table>{rows_html}{narrative_html}{action}<div style="margin-top:22px"><a href="{escape(deep_link, quote=True)}" style="display:inline-block;background:#175cd3;color:#fff;text-decoration:none;padding:10px 16px;border-radius:8px;font-weight:600">{escape(definition.action_label)}</a></div><div style="margin-top:22px;font-size:11px;color:#98a2b3">This is an APEX Gen2 workflow notification. Sign in is required and normal permissions are rechecked after opening the link.</div></div></div></div></body></html>'''
+    return f'''<!doctype html><html><body style="margin:0;background:#f2f4f7;font-family:Segoe UI,Arial,sans-serif;color:#101828"><div style="max-width:720px;margin:0 auto;padding:24px 12px"><div style="background:#ffffff;border:1px solid #e4e7ec;border-radius:12px;overflow:hidden"><div style="padding:20px 24px;background:#101828;color:#ffffff"><div style="font-size:13px;opacity:.8">APEX Gen2 · Sierra Healthcare</div><div style="font-size:22px;font-weight:700;margin-top:4px">{escape(linked_text(notification, notification.title))}</div></div><div style="padding:22px 24px"><div style="font-size:14px;color:#475467;margin-bottom:16px">{escape(linked_text(notification, notification.message))}</div><table role="presentation" style="border-collapse:collapse;width:100%"><tr><td style="padding:7px 10px;color:#667085;width:180px;border-bottom:1px solid #eaecf0">Performed By</td><td style="padding:7px 10px;color:#101828;font-weight:600;border-bottom:1px solid #eaecf0">{escape(actor_name)}</td></tr>{detail_html}</table>{rows_html}{narrative_html}{action}<div style="margin-top:22px"><a href="{escape(deep_link, quote=True)}" style="display:inline-block;background:#175cd3;color:#fff;text-decoration:none;padding:10px 16px;border-radius:8px;font-weight:600">{escape(definition.action_label)}</a></div><div style="margin-top:22px;font-size:11px;color:#98a2b3">This is an APEX Gen2 workflow notification. Sign in is required and normal permissions are rechecked after opening the link.</div></div></div></div></body></html>'''
 
 
 def build_event_email_snapshot(
@@ -469,9 +470,12 @@ def build_event_email_snapshot(
     actor_name = getattr(actor, "username", None) or "APEX Gen2"
     details, item_rows, narrative = _details_for(snapshot)
     deep_link = _absolute_target_url(snapshot, notification_id=notification_id)
-    subject_ref = f" — {snapshot.reference}" if snapshot.reference else ""
-    subject = f"[APEX Gen2] {snapshot.title}{subject_ref}"[:255]
-    lines = ["APEX Gen2", snapshot.title, "", snapshot.message, "", f"Performed By: {actor_name}"]
+    visible_reference = linked_text(snapshot, snapshot.reference)
+    visible_title = linked_text(snapshot, snapshot.title)
+    visible_message = linked_text(snapshot, snapshot.message)
+    subject_ref = f" — {visible_reference}" if visible_reference else ""
+    subject = f"[APEX Gen2] {visible_title}{subject_ref}"[:255]
+    lines = ["APEX Gen2", visible_title, "", visible_message, "", f"Performed By: {actor_name}"]
     lines.extend(f"{label}: {_value(value)}" for label, value in details)
     if item_rows:
         lines.extend(["", "Items / Details:"])

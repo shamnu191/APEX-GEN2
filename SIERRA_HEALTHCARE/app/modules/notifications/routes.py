@@ -132,10 +132,10 @@ def recent_api():
         payload.append({
             "id": int(row.id),
             "type": row.notification_type,
-            "title": row.title,
-            "message": row.message,
+            "title": row.display_title,
+            "message": row.display_message,
             "category": CATEGORY_LABELS.get(row.category, str(row.category or "System").replace("_", " ").title()),
-            "reference": row.reference,
+            "reference": row.display_reference,
             "type_label": presentation["label"],
             "icon": presentation["icon"],
             "tone": presentation["tone"],

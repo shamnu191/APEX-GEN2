@@ -48,16 +48,27 @@ def _auth_version():
     return int(session.get('auth_version',0))
 
 
-def _public_links(data):
+def _public_links(data, event=None):
+    from SIERRA_HEALTHCARE.app.core.reference_presentation import linked_text
+    if event is None and data.get("action_id"):
+        event = _event(data["action_id"])
     endpoint=data.pop('correction_endpoint',None)
     data['correction_url']=url_for(endpoint) if endpoint and endpoint in current_app.view_functions else None
     for dependency in data.get('dependencies',[]):
+        if event is not None:
+            if (event.entity_type in ('WarehouseStockHolding','warehouse_stock_holding')
+                    and dependency.get('reference') == event.reference):
+                dependency['holding_id'] = str(event.entity_id)
+            dependency['reference'] = linked_text(event, dependency.get('reference'))
         if dependency.get('audit_id'):
             dependency['url']=url_for('admin_reversals.view_event',event_id=int(dependency['audit_id']))
         elif dependency.get('transfer_id') and 'transfer_out.list_transfers' in current_app.view_functions:
             dependency['url']=url_for('transfer_out.list_transfers',q=dependency.get('reference') or '')
         elif dependency.get('holding_id') and 'warehouse_stock_holdings.list_holdings' in current_app.view_functions:
-            dependency['url']=url_for('warehouse_stock_holdings.list_holdings',reference=dependency.get('reference') or '')
+            from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.models import WarehouseStockHolding
+            holding=db.session.get(WarehouseStockHolding,int(dependency['holding_id']))
+            if holding is not None: dependency['reference']=holding.display_reference
+            dependency['url']=url_for('warehouse_stock_holdings.list_holdings',open=dependency['holding_id'])
     return data
 
 
@@ -93,10 +104,10 @@ def history():
 def view_event(event_id):
     try:
         event=_event(event_id)
-        result=_public_links(assess(event).public())
+        result=_public_links(assess(event).public(), event=event)
         actor=db.session.scalar(select(User.username).where(User.id==event.actor_id)) if event.actor_id else None
         review=committed_review(event)
-        original={'id':str(event.id),'reference':event.reference or '—','summary':event.summary,
+        original={'id':str(event.id),'reference':event.display_reference or '—','summary':event.display_summary,
                   'action':event.action.replace('_',' ').title(),'module':event.module.replace('_',' ').title(),
                   'actor':actor or 'System / historical actor','date':format_business_datetime(event.created_at)}
         return render_template('admin_reversals/detail.html',original=original,assessment=result,reversal=None,committed_review=review)

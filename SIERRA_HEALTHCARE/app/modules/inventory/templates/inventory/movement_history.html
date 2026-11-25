@@ -14,7 +14,7 @@
 
   {% if scoped_inventory %}
   <div class="inventory-movement-scope-banner">
-    <div><span>EXACT INVENTORY LINEAGE</span><strong class="mono">{{ scoped_inventory.inventory_ref }}</strong><small>{{ scoped_inventory.item.item_code }} · {{ scoped_inventory.item.item_name }} · Batch {{ scoped_inventory.batch }}</small></div>
+    <div><span>EXACT INVENTORY LINEAGE</span><strong class="mono">{{ scoped_inventory.display_reference }}</strong><small>{{ scoped_inventory.item.item_code }} · {{ scoped_inventory.item.item_name }} · Batch {{ scoped_inventory.batch }}</small></div>
     <a class="btn btn-ghost btn-small" href="{{ url_for('inventory.movement_history') }}">Show All Movement</a>
   </div>
   {% endif %}
@@ -44,7 +44,7 @@
           <td class="date-cell">{{ row.date|business_datetime }}</td>
           <td class="reference-cell">{% if row.po %}<span class="reference-chip table-reference subtle mono">{{ row.po }}</span>{% endif %}</td>
           <td class="item-summary-cell"><span class="cell-primary table-clamp" title="{{ row.item_name }}">{{ row.item_name }}</span><span class="cell-secondary table-subline"><span class="mono">{{ row.item_code }}</span>{% if row.nupco %} · NUPCO <span class="mono">{{ row.nupco }}</span>{% endif %}</span></td>
-          <td class="mono"><span class="table-clamp" title="{{ row.batch }}">{{ row.batch }}</span></td>
+          <td class="mono"><span class="table-clamp" title="{{ row.batch }}">{{ row.batch }}</span>{% if row.inventory_id %}<a class="cell-secondary mono" href="{{ url_for('inventory.movement_history', inventory_id=row.inventory_id) }}">{{ row.inventory_ref }} · Record #{{ row.inventory_id }}</a>{% endif %}</td>
           <td><span class="table-clamp" title="{{ row.from }}">{{ row.from or '—' }}</span></td>
           <td><span class="table-clamp" title="{{ row.to }}">{{ row.to or '—' }}</span></td>
           <td><span class="status-badge active">{{ row.movement_type }}</span></td>

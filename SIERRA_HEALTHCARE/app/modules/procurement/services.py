@@ -1129,7 +1129,7 @@ def refresh_po_status(po: PurchaseOrder) -> str:
     # ARRIVED_AT_PORT -> CLEARED_FROM_PORT -> ARRIVED_AT_WAREHOUSE, followed by
     # physical receiving -> RECEIVED_IN_WAREHOUSE. All PO pages read this same
     # stored, system-derived status; users never choose the PO status manually.
-    elif review["downstream_allowed"] and effective == 0 and (cancelled > 0 or review["legacy"]):
+    elif confirmation_complete and review["downstream_allowed"] and effective == 0 and (cancelled > 0 or review["legacy"]):
         status = PO_STATUS_CANCELLED
     elif confirmation_complete and review["downstream_allowed"] and effective > 0 and dispatched >= effective and received_warehouse_qty >= effective:
         status = PO_STATUS_RECEIVED_WAREHOUSE
@@ -2572,8 +2572,8 @@ def revise_po_line_quantity(*, po_id: int, line_id: int, new_qty, new_confirmed_
         if requested == before and confirmed == previous_confirmed and eta_value == previous_eta:
             raise ProcurementValidationError("No PO or Supplier Confirmation quantity change to save.")
         if confirmed != previous_confirmed or eta_value != previous_eta:
-            issued_version = int(po.issued_version or 0) or (1 if po.email_status == PO_EMAIL_SENT else 0)
-            if int(line.added_version or 1) > issued_version:
+            from .confirmation_eligibility import ready_line_ids
+            if line.id not in ready_line_ids(po):
                 raise ProcurementValidationError("Place the Purchase Order before revising its supplier response.")
         reason = _reason(remarks)
         cancelled = int(progress["cancelled"])

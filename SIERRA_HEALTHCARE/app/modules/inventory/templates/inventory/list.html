@@ -39,7 +39,7 @@
       <tbody>
       {% for receipt in inventory_page.items %}
         <tr data-inventory-row="{{ receipt.id }}">
-          <td class="reference-cell"><span class="reference-chip table-reference mono" data-inventory-field="inventory_ref">{{ receipt.inventory_ref }}</span></td>
+          <td class="reference-cell"><span class="reference-chip table-reference mono" data-inventory-field="inventory_ref">{{ receipt.display_reference }}</span><small class="cell-secondary">Record #{{ receipt.id }}</small></td>
           <td class="reference-cell" data-inventory-field="po_ref">{% if receipt.purchase_order %}<span class="reference-chip table-reference subtle mono">{{ receipt.purchase_order.po_ref }}</span>{% endif %}</td>
           <td class="item-summary-cell"><span class="cell-primary table-clamp" title="{{ receipt.item.item_name }}" data-inventory-field="item_name">{{ receipt.item.item_name }}</span><span class="cell-secondary mono table-clamp" title="{{ receipt.item.item_code }}" data-inventory-field="item_code">{{ receipt.item.item_code }}</span></td>
           <td class="mono"><span class="cell-primary table-clamp" title="{{ receipt.batch }}" data-inventory-field="batch">{{ receipt.batch }}</span></td>

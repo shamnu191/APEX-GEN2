@@ -45,7 +45,7 @@ def details(receipt_id):
     from SIERRA_HEALTHCARE.app.core.models import User
     history=list(db.session.execute(select(StockActivity,User.username).outerjoin(User,User.id==StockActivity.performed_by).where(StockActivity.inventory_receipt_id==receipt_id,StockActivity.activity_type=='EXPIRED_CLEARANCE').order_by(StockActivity.id.desc())))
     from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.models import WarehouseStockHoldingLine,WarehouseStockHolding,WarehouseStockHoldingPosition
-    holds=db.session.execute(select(WarehouseStockHolding.id,WarehouseStockHolding.holding_ref).join(WarehouseStockHoldingLine,WarehouseStockHoldingLine.holding_id==WarehouseStockHolding.id).where(WarehouseStockHoldingLine.inventory_receipt_id==receipt_id).distinct()).all()
+    holds=db.session.execute(select(WarehouseStockHolding.id,WarehouseStockHolding.display_reference.label("holding_ref")).join(WarehouseStockHoldingLine,WarehouseStockHoldingLine.holding_id==WarehouseStockHolding.id).where(WarehouseStockHoldingLine.inventory_receipt_id==receipt_id).distinct()).all()
     return render_template('expired_stock/detail.html',row=row,locations=location_rows(receipt_id),history=history,holds=holds,can_clear=module_permissions(current_user,'inventory_expired_clearance').edit)
 
 @bp.post('/<int:receipt_id>/clear')
@@ -55,9 +55,9 @@ def clear(receipt_id):return commit_result(services.clear_expired_stock(current_
 def export():
     rows=[];history=[]
     for row in db.session.execute(queries.lots(request.args)).mappings():
-        for loc in location_rows(row.id):rows.append((row.inventory_ref,row.item_name,row.item_code,row.nupco_code,row.batch,row.mfg_date,row.exp_date,loc['warehouse'],loc['location'],loc['physical'],loc['held'],'Pending to Clear' if row.physical_qty else 'Cleared from Warehouse'))
+        for loc in location_rows(row.id):rows.append((row.inventory_ref,row.item_name,row.item_code,row.nupco_code,row.batch,row.mfg_date,row.exp_date,loc['warehouse'],loc['location'],loc['physical'],loc['held'],'Pending to Clear' if row.physical_qty else 'Cleared from Warehouse',str(row.id)))
         from SIERRA_HEALTHCARE.app.core.models import User
         for a,name in db.session.execute(select(StockActivity,User.username).outerjoin(User,User.id==StockActivity.performed_by).where(StockActivity.inventory_receipt_id==row.id,StockActivity.activity_type=='EXPIRED_CLEARANCE').order_by(StockActivity.id)):
-            history.append((row.inventory_ref,row.batch,a.activity_ref,a.created_at.isoformat(),name or 'System',a.quantity_out,a.reason))
-    content=xlsx_multi_sheet_response_bytes([{'name':'Expired Stock','headers':['Inventory Lot','Item','Item Code','NUPCO Code','Batch','MFG','EXP','Warehouse','Location','Physical Quantity','Held Stock','Clearance Status'],'rows':rows},{'name':'Clearance History','headers':['Inventory Lot','Batch','Movement Reference','Cleared At','Cleared By','Quantity','Remarks'],'rows':history}],report_name='Expired Stock',filters=dict(request.args))
+            history.append((row.inventory_ref,row.batch,a.activity_ref,a.created_at.isoformat(),name or 'System',a.quantity_out,a.reason,str(row.id)))
+    content=xlsx_multi_sheet_response_bytes([{'name':'Expired Stock','headers':['Inventory Lot','Item','Item Code','NUPCO Code','Batch','MFG','EXP','Warehouse','Location','Physical Quantity','Held Stock','Clearance Status','Inventory Record ID'],'rows':rows},{'name':'Clearance History','headers':['Inventory Lot','Batch','Movement Reference','Cleared At','Cleared By','Quantity','Remarks','Inventory Record ID'],'rows':history}],report_name='Expired Stock',filters=dict(request.args))
     return send_file(content,as_attachment=True,download_name='Expired_Stock.xlsx',mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')

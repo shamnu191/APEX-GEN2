@@ -549,7 +549,7 @@ def _warehouse_receiving_payload(
         "receipts": [
             {
                 "receipt_ref": row.receipt_ref,
-                "inventory_ref": row.inventory_receipt.inventory_ref if row.inventory_receipt else None,
+                "inventory_ref": row.inventory_receipt.display_reference if row.inventory_receipt else None,
                 "accounted_qty": int(row.received_qty),
                 "good_qty": int(getattr(row, "accepted_qty", row.received_qty)),
                 "damage_qty": max(0, int(row.received_qty) - int(getattr(row, "accepted_qty", row.received_qty)) - int(getattr(row, "missing_qty", 0) or 0)),
@@ -636,6 +636,8 @@ def _supplier_review_payload(po: PurchaseOrder, *, can_edit: bool = False) -> di
     state = supplier_review_state(po.id)
     response = po.supplier_response
     latest_email = po.email_attempts[-1] if po.email_attempts else None
+    from .confirmation_eligibility import line_is_issued,ready_line_ids
+    confirmation_ready_ids=ready_line_ids(po)
     email_sent = bool(int(po.issued_version or 0) or po.email_status == PO_EMAIL_SENT)
     response_line_map = {row.purchase_order_line_id: row for row in response.lines} if response is not None else {}
     line_rows = []
@@ -646,7 +648,7 @@ def _supplier_review_payload(po: PurchaseOrder, *, can_edit: bool = False) -> di
             "purchase_order_line_id": str(line.id), "item_id": str(line.item_id), "po_line": str(line.line_number or line_number),
             "eta": response_line.eta.isoformat() if response_line and response_line.eta else None,
             "procurement_route": line.procurement_route, "local_received_qty":int(progress_row.get("local_received",0)),
-            "is_issued": int(line.added_version or 1) <= (int(po.issued_version or 0) or (1 if email_sent else 0)),
+            "is_issued": line_is_issued(po, line), "confirmation_ready": line.id in confirmation_ready_ids, "added_version": int(line.added_version or 1),
             "current_qty_exact": str(progress_row["remaining_ordered"]),
             "confirmed_qty_exact": str(progress_row["recorded_approved"]),
             "waiting_qty": str(progress_row["waiting"]),
@@ -698,12 +700,12 @@ def _supplier_review_payload(po: PurchaseOrder, *, can_edit: bool = False) -> di
         "response_url":url_for("procurement.save_supplier_response",po_id=po.id),"lines":line_rows,
         "confirmation_url":url_for("procurement.confirm_supplier_quantities_action",po_id=po.id),
         "confirmation_token":uuid4().hex,
-        "can_correct":bool(can_edit and response is not None and po.status != PO_STATUS_CANCELLED and not any(int(row["waiting_qty"])>0 or not row["is_issued"] for row in line_rows)
+        "can_correct":bool(can_edit and response is not None and po.status != PO_STATUS_CANCELLED and not any(int(row["waiting_qty"])>0 or not row["confirmation_ready"] for row in line_rows)
             and module_permissions(current_user,"procurement_pending_orders").edit),
         "confirmation_summary":state["confirmation_summary"],
         "history_url":url_for("procurement.supplier_confirmation_history",po_id=po.id),
         "can_confirm":bool(can_edit and email_sent and po.status != PO_STATUS_CANCELLED
-            and any(int(row["waiting_qty"]) > 0 and row["is_issued"] and not row["confirmation_ambiguous"] for row in line_rows)
+            and any(int(row["waiting_qty"]) > 0 and row["confirmation_ready"] and not row["confirmation_ambiguous"] for row in line_rows)
             and any(module_permissions(current_user,key).edit for key in ("procurement_pending_orders","procurement_purchase_orders"))),
     }
 
@@ -742,14 +744,22 @@ def _enrich_confirmation_payload(po, payload):
             continue
         code = stage["stage_status"]
         ambiguous = bool(row.get("confirmation_ambiguous"))
+        from .confirmation_eligibility import effective_issued_version
+        needs_issue = bool(code == "WAITING" and not row.get("confirmation_ready"))
+        row["confirmation_blocker"] = (
+            "Complete initial PO placement before confirming." if needs_issue and not effective_issued_version(po) else
+            "This line needs review of its saved addition history; no amendment email is required." if needs_issue else
+            "Review the historical confirmation and stock commitments in Confirmation Diagnostic." if ambiguous else
+            "Sierra Life owns this line's departmental confirmation." if review.get("read_only") and code == "WAITING" else "")
+        row["issue_amendment_url"] = None
         row.update(confirmation_status="REVIEW_REQUIRED" if ambiguous else code,
             confirmation_status_label="Historical Confirmation Review Required" if ambiguous else STAGE_LABELS[code],
             awaiting_requester_approval=bool(stage["awaiting_requester"]),
-            can_confirm=bool(review.get("can_confirm") and code == "WAITING" and row.get("is_issued") and not ambiguous))
+            can_confirm=bool(review.get("can_confirm") and code == "WAITING" and row.get("confirmation_ready") and not ambiguous))
     by_line = {int(row["purchase_order_line_id"]): row for row in review.get("lines", ())}
     for row in payload.get("lines", ()):
         source = by_line.get(int(row["id"]), {})
-        for key in ("confirmation_status", "confirmation_status_label", "can_confirm", "confirmation_ambiguous",
+        for key in ("confirmation_status", "confirmation_status_label", "can_confirm", "confirmation_ambiguous", "confirmation_blocker", "issue_amendment_url",
                     "response_recorded", "awaiting_requester_approval", "remarks"):
             row[key] = source.get(key)
         row["confirmed_qty"] = source.get("approved_qty")
@@ -765,6 +775,7 @@ def _enrich_confirmation_payload(po, payload):
         supplier_response_complete=state["supplier_response_complete"])
     payload["can_view_pending"] = bool(state["pending_eligible"] and module_permissions(current_user, "procurement_pending_orders").view)
     payload["confirmation_action_url"] = state["pending_orders_url"] if payload["can_view_pending"] else None
+    payload["confirmation_details_url"] = url_for("procurement.po_details",po_id=po.id,context=request.args.get("context", "pending"))
     # Keep fulfillment/approval status separate; the confirmation section has
     # its own aggregate and never calls a partially answered PO fully open.
     return payload
@@ -903,8 +914,10 @@ def _build_po_payload(po: PurchaseOrder, *, can_edit: bool, allow_dispatch_delet
     from SIERRA_HEALTHCARE.app.modules.procurement.placement import can_place, placement_form_token
     from SIERRA_HEALTHCARE.app.modules.procurement.email_workflow import current_version_has_sent_email
     place_allowed = can_place(current_user, po)
+    from .amendment_eligibility import fully_cancelled_without_obligations
+    amend_allowed = can_amend(current_user) and (po.status != PO_STATUS_CANCELLED or fully_cancelled_without_obligations(po.id))
     can_prepare = any(module_permissions(current_user,key).edit for key in ("procurement_pending_orders","procurement_purchase_orders"))
-    return {"can_place":place_allowed,"place_url":url_for("procurement.place_order",po_id=po.id),"place_token":placement_form_token(po,current_user.id) if place_allowed else None,"can_prepare_email":can_prepare,"can_amend":can_amend(current_user) and po.status != PO_STATUS_CANCELLED,"amend_url":url_for("procurement_amendments.amend_po",po_id=po.id),"document_version":int(po.document_version),"issued_version":int(po.issued_version),"id":po.id,"id_exact":str(po.id),"po_ref":po.po_ref,"planned_etd":po.planned_etd.isoformat() if po.planned_etd else None,"planned_etd_display":format_business_date(po.planned_etd),"status":po.status,"status_label":_open_order_status_label(po,supplier_review.get("confirmation_summary")) if supplier_review.get("has_response") else po.status_label,"open_order_status_label":_open_order_status_label(po,supplier_review.get("confirmation_summary")),"email_status":po.email_status,"email_status_label":po.email_status_label,"supplier_id":po.supplier_id,"supplier_name":current_supplier.name,"supplier_email":current_supplier.email,"supplier_name_snapshot":po.supplier_name_snapshot,"supplier_email_snapshot":po.supplier_email_snapshot,"requester":po.requester.username if po.requester else "System / former user","created_at":format_business_date(po.created_at),"updated_at":format_business_date(po.updated_at),"line":line_payloads[0],"lines":line_payloads,"line_count":len(line_payloads),"progress":progress,"supplier_review":supplier_review,"dispatches":dispatch_rows,"cancellations":cancellation_rows,"cancellation_conversations":cancellation_conversations,"cancellation_summary":_cancellation_summary(po,progress),"pending_cancellation":pending,"can_edit":bool(can_edit),"can_line_adjust":bool(can_edit),"can_qty_adjust":bool(can_edit and module_permissions(current_user, "procurement_purchase_orders").edit),"can_ready_adjust":False,"can_send":bool(can_prepare and not current_version_has_sent_email(po) and po.status!=PO_STATUS_CANCELLED),"show_downstream":bool(supplier_review["downstream_visible"] and any(row["procurement_route"]=="INTERNATIONAL" for row in line_payloads)),"can_dispatch":bool(can_edit and supplier_review["downstream_visible"] and any(row["remaining_dispatch"]>0 for row in line_payloads)),"can_cancel":bool(can_edit and supplier_review["downstream_visible"] and any(row["cancellable_qty"]>0 for row in line_payloads) and po.status!=PO_STATUS_CANCELLED),"send_url":url_for("procurement.send_po",po_id=po.id),"email_url":url_for("procurement.po_email",po_id=po.id),"comments_url":url_for("procurement_comments.get_comments",po_id=po.id),"pdf_url":url_for("procurement.download_po_pdf",po_id=po.id),"direct_cancel_url":url_for("procurement.direct_cancellation",po_id=po.id),"direct_cancel_page_url":url_for("procurement.direct_cancellation_page",po_id=po.id)}
+    return {"can_place":place_allowed,"place_url":url_for("procurement.place_order",po_id=po.id),"place_token":placement_form_token(po,current_user.id) if place_allowed else None,"can_prepare_email":can_prepare,"can_amend":amend_allowed,"amend_url":url_for("procurement_amendments.amend_po",po_id=po.id),"document_version":int(po.document_version),"issued_version":int(po.issued_version),"id":po.id,"id_exact":str(po.id),"po_ref":po.po_ref,"planned_etd":po.planned_etd.isoformat() if po.planned_etd else None,"planned_etd_display":format_business_date(po.planned_etd),"status":po.status,"status_label":_open_order_status_label(po,supplier_review.get("confirmation_summary")) if supplier_review.get("has_response") else po.status_label,"open_order_status_label":_open_order_status_label(po,supplier_review.get("confirmation_summary")),"email_status":po.email_status,"email_status_label":po.email_status_label,"supplier_id":po.supplier_id,"supplier_name":current_supplier.name,"supplier_email":current_supplier.email,"supplier_name_snapshot":po.supplier_name_snapshot,"supplier_email_snapshot":po.supplier_email_snapshot,"requester":po.requester.username if po.requester else "System / former user","created_at":format_business_date(po.created_at),"updated_at":format_business_date(po.updated_at),"line":line_payloads[0],"lines":line_payloads,"line_count":len(line_payloads),"progress":progress,"supplier_review":supplier_review,"dispatches":dispatch_rows,"cancellations":cancellation_rows,"cancellation_conversations":cancellation_conversations,"cancellation_summary":_cancellation_summary(po,progress),"pending_cancellation":pending,"can_edit":bool(can_edit),"can_line_adjust":bool(can_edit),"can_qty_adjust":bool(can_edit and module_permissions(current_user, "procurement_purchase_orders").edit),"can_ready_adjust":False,"can_send":bool(can_prepare and not current_version_has_sent_email(po) and po.status!=PO_STATUS_CANCELLED),"show_downstream":bool(supplier_review["downstream_visible"] and any(row["procurement_route"]=="INTERNATIONAL" for row in line_payloads)),"can_dispatch":bool(can_edit and supplier_review["downstream_visible"] and any(row["remaining_dispatch"]>0 for row in line_payloads)),"can_cancel":bool(can_edit and supplier_review["downstream_visible"] and any(row["cancellable_qty"]>0 for row in line_payloads) and po.status!=PO_STATUS_CANCELLED),"send_url":url_for("procurement.send_po",po_id=po.id),"email_url":url_for("procurement.po_email",po_id=po.id),"comments_url":url_for("procurement_comments.get_comments",po_id=po.id),"pdf_url":url_for("procurement.download_po_pdf",po_id=po.id),"direct_cancel_url":url_for("procurement.direct_cancellation",po_id=po.id),"direct_cancel_page_url":url_for("procurement.direct_cancellation_page",po_id=po.id)}
 
 def _po_payload(po: PurchaseOrder, *, can_edit: bool, allow_dispatch_delete: bool = False) -> dict:
     from .factory_status import enrich_internal_status
@@ -2019,7 +2032,8 @@ def po_details(po_id: int):
         # Factory resend from the operational fulfillment view.
         payload["can_resend_internal"] = False
     payload["can_amend"] = bool(payload.get("can_amend") and context not in {"open", "pending"})
-    if context != "pending" or int(po.issued_version or 0) > 0 or po.placed_at or po.email_status == "SENT":
+    from .confirmation_eligibility import effective_issued_version
+    if context != "pending" or effective_issued_version(po) > 0:
         payload["can_place"] = payload["can_send"] = payload["can_prepare_email"] = False
     payload.update(_order_etd_context(po))
     response = jsonify(ok=True, po=payload)

@@ -25,6 +25,21 @@ _PRESENTATION_SQL = ",".join(f"'{value}'" for value in NOTIFICATION_PRESENTATION
 
 
 class Notification(db.Model):
+    @property
+    def display_reference(self):
+        from SIERRA_HEALTHCARE.app.core.reference_presentation import linked_text
+        return linked_text(self, self.reference)
+
+    @property
+    def display_title(self):
+        from SIERRA_HEALTHCARE.app.core.reference_presentation import linked_text
+        return linked_text(self, self.title)
+
+    @property
+    def display_message(self):
+        from SIERRA_HEALTHCARE.app.core.reference_presentation import linked_text
+        return linked_text(self, self.message)
+
     __tablename__ = "notifications"
     __table_args__ = (
         UniqueConstraint("recipient_user_id", "event_key", name="uq_notifications_recipient_event"),

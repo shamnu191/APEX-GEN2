@@ -203,9 +203,9 @@ def notification_summary(user) -> tuple[dict, ...]:
         presentation = notification_presentation(row.notification_type, row.presentation_type)
         result.append({
             "id": int(row.id),
-            "title": row.title,
-            "message": row.message,
-            "reference": row.reference,
+            "title": row.display_title,
+            "message": row.display_message,
+            "reference": row.display_reference,
             "category": str(row.category or "System").replace("_", " ").title(),
             "presentation": presentation,
             "is_read": bool(row.is_read),
@@ -222,9 +222,9 @@ def recent_admin_activity(user, perms: dict[str, bool]) -> tuple[dict, ...]:
     ).scalars())
     return tuple({
         "id": int(row.id),
-        "summary": row.summary,
+        "summary": row.display_summary,
         "module": str(row.module or "System").replace("_", " ").title(),
-        "reference": row.reference,
+        "reference": row.display_reference,
         "created_at": row.created_at,
     } for row in rows)
 

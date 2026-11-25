@@ -66,7 +66,7 @@ def _payload(row):
         "batch": receipt.batch if receipt and receipt.batch else None,
         "mfg_date": receipt.mfg_date.isoformat() if receipt and receipt.mfg_date else None,
         "exp_date": receipt.exp_date.isoformat() if receipt and receipt.exp_date else None,
-        "inventory_ref": receipt.inventory_receipt.inventory_ref if receipt and receipt.inventory_receipt else None,
+        "inventory_ref": receipt.inventory_receipt.display_reference if receipt and receipt.inventory_receipt else None,
     }
 
 

@@ -1,3 +1,33 @@
+# APEX GEN2 0220 — Existing-PO confirmation and reference presentation
+
+Use **[START_HERE_0220.md](START_HERE_0220.md)** for this complete local release based on 0219.
+
+- Add items to an already placed external-supplier PO and use **Confirm Quantity** immediately, with no amendment email or separate issue step.
+- Documented stuck additions regain the normal action; previous confirmations and Factory departmental ownership remain intact.
+- Fully cancelled item re-addition and Full PO Ready with **Apply Ready Date**, editable quantities and separate staging records are preserved.
+- Historical and new Inventory labels display **INT**; Operations Holdings display **OH**; Warehouse remains **WHH**. Stored references, current generators, counters and canonical IDs are unchanged.
+- **275 selected tests passed**, including ten new 0220 cases. See [implementation report](IMPLEMENTATION_REPORT_0220.md) and [actual verification](docs/verification_0220/TEST_RESULTS.md).
+- No new migration or runtime dependency. Independent Healthcare/Life databases, existing ASN allocation and DigitalOcean-compatible configuration are retained.
+
+Local development only. Nothing was deployed. Earlier notes below are historical and superseded where they describe amendment email gating or future-only reference changes.
+
+---
+
+# APEX GEN2 0219 — Procurement, Ready to Ship and References
+
+Use **[START_HERE_0219.md](START_HERE_0219.md)** for this complete local release based on 0218.
+
+- Issued amendment lines have working **Confirm Quantity** actions in Pending Orders; unissued lines expose the existing supplier issuance workflow.
+- Fully cancelled, reconciled Items may be re-added as new PO lines with original history preserved.
+- **Full PO Ready** prepares eligible quantities across pages with one Ready Date, editable selections and canonical review/confirmation.
+- New Inventory references use **INT**; Operations Holding uses **OH**; Warehouse Holding retains **WHH**. Historical references remain valid.
+- **265 selected checks passed, including all 20 new tests.** Scope and limits: [implementation report](IMPLEMENTATION_REPORT_0219.md) and [test evidence](docs/verification_0219/TEST_RESULTS.md).
+- No new migration or runtime dependency. Sierra Life source, independent databases and DigitalOcean-compatible configuration are retained.
+
+Local development only. Nothing was deployed. Earlier notes below are release history.
+
+---
+
 # APEX GEN2 0218 — Expired Inventory and ASN Staff Access
 
 Start with **[START_HERE_0218.md](START_HERE_0218.md)**. This complete local application continues from **APEX_0217_Inventory_Holding_Corrections_Complete.zip**.

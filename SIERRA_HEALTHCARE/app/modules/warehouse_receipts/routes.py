@@ -79,7 +79,7 @@ def _receipt_history(receipts, *, can_allocate: bool = False, live_unallocated=N
             "item_code": history_item.item_code if history_item else None,
             "item_name": history_item.item_name if history_item else None,
             "shipment_qty": history_shipment_qty,
-            "inventory_ref": inv.inventory_ref if inv else None,
+            "inventory_ref": inv.display_reference if inv else None,
             "accounted_qty": int(row.received_qty),
             "good_qty": int(row.accepted_qty),
             "damage_qty": int(row.damage_qty),
@@ -508,12 +508,12 @@ def confirm_allocation(receipt_id: int):
         "ok": True,
         "message": (
             f"{warehouse_receipt.receipt_ref} allocated successfully. "
-            f"{int(warehouse_receipt.accepted_qty):,} good units are now active in Inventory {inventory_receipt.inventory_ref}."
+            f"{int(warehouse_receipt.accepted_qty):,} good units are now active in Inventory {inventory_receipt.display_reference}."
         ),
         "receipt_ref": warehouse_receipt.receipt_ref,
         "receipt_refs": [warehouse_receipt.receipt_ref],
         "inbound_receipt_ref": None,
-        "inventory_ref": inventory_receipt.inventory_ref,
+        "inventory_ref": inventory_receipt.display_reference,
         "receiving_status": progress.status,
         "shipment_status": shipment.status,
         "shipment_status_label": shipment.status_label,

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from sqlalchemy import String, cast
+from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.models import WarehouseStockHolding as Holding
+from SIERRA_HEALTHCARE.app.core.reference_presentation import linked_text, metadata_presentation, inventory_search
 from datetime import datetime, time, timezone
 from zoneinfo import ZoneInfo
 
@@ -69,7 +72,7 @@ def movement_type_label(activity: StockActivity) -> str:
 
 def movement_reference(activity: StockActivity) -> str:
     if str(activity.source_reference or "").strip():
-        return str(activity.source_reference).strip()
+        return linked_text(activity, str(activity.source_reference).strip())
     metadata = activity.activity_metadata or {}
     for key in (
         "return_ref", "transfer_ref", "direct_receipt_ref", "inbound_receipt_ref",
@@ -252,7 +255,7 @@ def movement_row(activity: StockActivity) -> dict:
         "date": activity.created_at,
         "po": activity.purchase_order.po_ref if activity.purchase_order else "",
         "inventory_id": int(receipt.id) if receipt is not None else None,
-        "inventory_ref": receipt.inventory_ref if receipt is not None else (metadata.get("inbound_receipt_ref") or "Pending Allocation"),
+        "inventory_ref": receipt.display_reference if receipt is not None else (metadata.get("inbound_receipt_ref") or "Pending Allocation"),
         "item_id": int(activity.item_id),
         "item_code": metadata.get("item_code") or item.item_code,
         "nupco": item.nupco_code or "",
@@ -271,13 +274,13 @@ def movement_row(activity: StockActivity) -> dict:
         "move_qty": int(metadata.get("quantity") or 0) if str(activity.activity_type or "").upper() in {"RELOCATION", "ALLOCATION_PLACEMENT"} else None,
         "reference": movement_reference(activity),
         "done_by": activity.actor.username if activity.actor else "System / former user",
-        "remark": activity.reason,
+        "remark": linked_text(activity, activity.reason),
         "transfer_ref": activity.transfer_out.transfer_ref if activity.transfer_out else (metadata.get("transfer_ref") or ""),
         "return_ref": activity.transfer_return.return_ref if activity.transfer_return else (metadata.get("return_ref") or ""),
         "replacement_for_item": metadata.get("replacement_original_item_name") or "",
         "replacement_for_item_code": metadata.get("replacement_original_item_code") or "",
         "replacement_for_qty": metadata.get("replacement_original_qty") or None,
-        "metadata": metadata,
+        "metadata": metadata_presentation(metadata),
     }
 
 
@@ -378,6 +381,10 @@ def movement_statement(*, filters: dict | None = None):
         pattern = f"%{reference}%"
         stmt = stmt.where(or_(
             StockActivity.source_reference.ilike(pattern),
+            inventory_search(InventoryReceipt.inventory_ref, pattern),
+            select(Holding.id).where(
+                cast(Holding.id,String)==StockActivity.activity_metadata["holding_id"].as_string(),
+                Holding.display_reference.ilike(pattern)).correlate(StockActivity).exists(),
             StockActivity.activity_ref.ilike(pattern),
         ))
     user = str(filters.get("user") or "").strip()

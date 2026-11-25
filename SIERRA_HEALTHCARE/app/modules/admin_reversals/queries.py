@@ -30,18 +30,20 @@ def history_statement(args, *, timezone_name='Asia/Riyadh'):
         (or_(AuditEvent.module.in_(tuple(SECURITY_MODULES)),func.lower(AuditEvent.action).in_(tuple(READ_ONLY_ACTIONS))),'not_reversible'),
         (supported,'preview_required'),else_='correction_workflow')
     stmt=(select(AuditEvent.id,AuditEvent.created_at,AuditEvent.module,AuditEvent.action,
-                 AuditEvent.entity_type,AuditEvent.entity_id,AuditEvent.reference,AuditEvent.summary,
+                 AuditEvent.entity_type,AuditEvent.entity_id,AuditEvent.display_reference.label("reference"),AuditEvent.display_summary.label("summary"),
                  User.username,classification.label('eligibility'),r.id.label('reversal_id'))
           .outerjoin(User,User.id==AuditEvent.actor_id)
           .outerjoin(r,r.original_event_id==AuditEvent.id)
           .outerjoin(c,c.compensation_event_id==AuditEvent.id))
     if filters['q']:
         term=f"%{filters['q'][:200]}%"
-        stmt=stmt.where(or_(AuditEvent.summary.ilike(term),AuditEvent.reference.ilike(term)))
+        stmt=stmt.where(or_(AuditEvent.summary.ilike(term),AuditEvent.reference.ilike(term),AuditEvent.display_reference.ilike(term)))
     if filters['user']:
         stmt=stmt.where(User.username.ilike(f"%{filters['user'][:80]}%"))
     for key,column in [('module',AuditEvent.module),('action',AuditEvent.action),('reference',AuditEvent.reference)]:
-        if filters[key]:stmt=stmt.where(column.ilike(f"%{filters[key][:100]}%"))
+        if filters[key]:
+            term=f"%{filters[key][:100]}%"
+            stmt=stmt.where(or_(column.ilike(term),AuditEvent.display_reference.ilike(term)) if key=='reference' else column.ilike(term))
     tz=ZoneInfo(timezone_name)
     try:
         if filters['date_from']:

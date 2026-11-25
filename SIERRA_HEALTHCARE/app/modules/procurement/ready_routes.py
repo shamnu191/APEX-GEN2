@@ -207,6 +207,16 @@ def stage_page(po_id):
                            page=_page(data), q=q, request_key=uuid4().hex, ready_mode='stage')
 
 
+@bp.get('/orders/<int:po_id>/full-ready')
+@login_required
+@view_required
+def full_po_ready(po_id):
+    try:
+        return jsonify(ok=True, **_services().full_po_ready_payload(current_user, po_id))
+    except (PermissionError, LookupError, ValueError) as exc:
+        return _error(exc)
+
+
 @bp.get('/<int:ready_id>')
 @login_required
 @view_required

@@ -1,3 +1,5 @@
+from sqlalchemy.ext.hybrid import hybrid_property
+from SIERRA_HEALTHCARE.app.core.reference_presentation import reference_text, inventory_expression, holding_reference, holding_expression
 from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Identity, Index, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import mapped_column, relationship
 
@@ -8,6 +10,14 @@ ACTIVE_STATUSES = ("ACTIVE", "PARTIALLY TRANSFERRED")
 
 
 class WarehouseStockHolding(db.Model):
+    @hybrid_property
+    def display_reference(self):
+        return holding_reference(self)
+
+    @display_reference.expression
+    def display_reference(cls):
+        return holding_expression(cls)
+
     __tablename__ = "warehouse_stock_holdings"
     __table_args__ = (
         CheckConstraint("btrim(held_for) <> '' AND btrim(remarks) <> ''", name="ck_whh_required_text"),

@@ -196,7 +196,7 @@ def _load_and_lock_sources(parsed: list[tuple[int, int]], *, transfer_date: date
         from SIERRA_HEALTHCARE.app.modules.inventory.eligibility import ensure_receipt_eligible
         ensure_receipt_eligible(receipt, source.location, allow_expired=allow_expired, today=validity_date, error_type=TransferOutValidationError)
         if receipt.stock_removal is not None:
-            raise TransferOutValidationError(f"Selected Inventory {receipt.inventory_ref} is no longer active stock.")
+            raise TransferOutValidationError(f"Selected Inventory {receipt.display_reference} is no longer active stock.")
         if not receipt.item.is_active:
             raise TransferOutValidationError(f"Selected Item {receipt.item.item_code} is inactive.")
         if not source.location.is_active:
@@ -746,7 +746,7 @@ def confirm_transfer_return(
             raise TransferOutValidationError("One or more Inventory roots no longer exist.")
         for receipt in receipts.values():
             if receipt.stock_removal is not None:
-                raise TransferOutValidationError(f"Inventory {receipt.inventory_ref} has been removed and cannot receive returned stock.")
+                raise TransferOutValidationError(f"Inventory {receipt.display_reference} has been removed and cannot receive returned stock.")
 
         all_location_ids = sorted({location_id for group in parsed for location_id, _ in group.locations})
         locations = {

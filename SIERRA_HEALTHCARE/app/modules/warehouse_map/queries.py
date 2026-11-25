@@ -85,7 +85,7 @@ def stock_details_statement(location_id: int, search_text: str | None = None):
         select(
             balances.c.allocation_id.label("inventory_allocation_id"),
             InventoryReceipt.id.label("inventory_receipt_id"),
-            InventoryReceipt.inventory_ref,
+            InventoryReceipt.display_reference.label("inventory_ref"),
             Item.id.label("item_id"),
             Item.item_code,
             Item.nupco_code,

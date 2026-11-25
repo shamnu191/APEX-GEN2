@@ -139,9 +139,11 @@ def confirm_supplier_quantities(*, po_id:int, actor_id:int, confirmations, reque
         if not lines:
             raise ConfirmationValidationError("Purchase Order has no item lines.")
         selected_lines = [line for line in lines if line.id in proposed]
-        effective_issued_version = int(po.issued_version or (1 if po.email_status == PO_EMAIL_SENT else 0))
-        if any(int(line.added_version) > effective_issued_version for line in selected_lines):
-            raise ConfirmationValidationError("Issue the Purchase Order amendment before recording responses for its new lines.")
+        from .confirmation_eligibility import ready_line_ids,record_internal_additions
+        ready_ids=ready_line_ids(po)
+        if any(line.id not in ready_ids for line in selected_lines):
+            raise ConfirmationValidationError("Complete initial PO placement or reconcile this line's saved addition history before recording its response.")
+        record_internal_additions(po,actor_id,[line.id for line in selected_lines],source='Supplier confirmation / existing addition recovery')
         if any(line.procurement_route != "LOCAL_FACTORY" for line in selected_lines) and etd_date is None:
             raise ConfirmationValidationError("ETD is required for international supplier responses.")
         response_rows=list(db.session.execute(select(SupplierResponseLine).where(

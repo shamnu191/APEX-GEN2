@@ -32,7 +32,7 @@ envs:
   - key: GUNICORN_TIMEOUT
     scope: RUN_TIME
     value: "600"
-  # APEX 0212: optional values; the code defaults to these without an env change.
+  # APEX 0220: retained import timeout defaults from the prior production package.
   - key: DB_POOL_TIMEOUT
     scope: RUN_TIME
     value: "30"

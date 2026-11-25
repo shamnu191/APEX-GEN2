@@ -173,7 +173,7 @@
     {% endif %}
     {% if page_mode == 'open' %}</details>{% endif %}
   </div></div>
-  <footer class="erp-modal-footer"><div class="modal-save-state" id="poSaveState"></div><div class="modal-footer-actions">{% if page_mode == 'open' %}<a class="btn btn-secondary" id="openFullPurchaseOrder" href="#" hidden>View Full PO</a><a class="btn btn-secondary" id="continueLineConfirmation" href="#" hidden>Continue Line Confirmation</a><a class="btn btn-primary" id="readyStageFromView" href="#" hidden>View Ready to Ship</a>{% endif %}{% if procurement_permissions.edit and page_mode not in ['open','pending'] %}<button class="btn btn-primary" id="savePoChanges" type="button" hidden>Save Changes</button><button class="btn btn-secondary" id="cancelPoEdit" type="button" hidden>Cancel</button>{% endif %}<button class="btn btn-ghost" type="button" data-po-modal-close>Close</button></div></footer>
+  <footer class="erp-modal-footer"><div class="modal-save-state" id="poSaveState"></div><div class="modal-footer-actions">{% if page_mode == 'open' %}<a class="btn btn-secondary" id="openFullPurchaseOrder" href="#" hidden>View Full PO</a><a class="btn btn-secondary" id="continueLineConfirmation" href="#" hidden>Continue Line Confirmation</a><a class="btn btn-primary" id="readyStageFromView" href="#" hidden>Add to Ready to Ship</a>{% endif %}{% if procurement_permissions.edit and page_mode not in ['open','pending'] %}<button class="btn btn-primary" id="savePoChanges" type="button" hidden>Save Changes</button><button class="btn btn-secondary" id="cancelPoEdit" type="button" hidden>Cancel</button>{% endif %}<button class="btn btn-ghost" type="button" data-po-modal-close>Close</button></div></footer>
 </div></div>
 
 {% if page_mode != 'pending' %}

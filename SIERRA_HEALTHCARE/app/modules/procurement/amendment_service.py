@@ -57,7 +57,9 @@ def _eligible(po):
     if po is None:
         raise AmendmentValidationError("Purchase Order was not found.")
     if po.status == PO_STATUS_CANCELLED:
-        raise AmendmentValidationError("Cancelled Purchase Orders cannot be amended.")
+        from .amendment_eligibility import fully_cancelled_without_obligations
+        if not fully_cancelled_without_obligations(po.id):
+            raise AmendmentValidationError("This cancelled PO has unresolved line obligations. Review its cancellation and commitment history before adding items.")
     if not po.supplier or not po.supplier.is_active:
         raise AmendmentValidationError("The existing Supplier must be active before an amendment.")
     if db.session.execute(select(PurchaseOrderCancellationRequest.id).where(
@@ -66,7 +68,7 @@ def _eligible(po):
     ).limit(1)).scalar_one_or_none() is not None:
         raise AmendmentValidationError("Resolve the pending cancellation review before amending this Purchase Order.")
     from SIERRA_HEALTHCARE.app.modules.email_connections.erp_models import ERPEmailMessage
-    if db.session.execute(select(ERPEmailMessage.id).where(
+    if not (int(po.issued_version or 0)>0 or po.email_status=='SENT') and db.session.execute(select(ERPEmailMessage.id).where(
         ERPEmailMessage.purchase_order_id == po.id,
         ERPEmailMessage.status.in_(("QUEUED", "SENDING", "PENDING", "UNKNOWN")),
     ).limit(1)).scalar_one_or_none() is not None:
@@ -103,11 +105,12 @@ def _items(po, lines):
     for item in items.values():
         if not item.is_active or item.supplier_id != po.supplier_id:
             raise AmendmentValidationError("Every added item must be active and belong to this PO's canonical Supplier.")
-    existing_ids = set(db.session.execute(select(PurchaseOrderLine.item_id).where(
-        PurchaseOrderLine.purchase_order_id == po.id, PurchaseOrderLine.item_id.in_(ids)
-    )).scalars())
+    from .amendment_eligibility import blocked_item_ids
+    from .receiving_balance import require_resolved_receipt_lineage
+    require_resolved_receipt_lineage((po.id,))
+    existing_ids = set(db.session.scalars(blocked_item_ids(po.id))) & set(ids)
     if existing_ids:
-        raise AmendmentValidationError("An added item already exists on this Purchase Order. Use the established quantity revision action for that line.")
+        raise AmendmentValidationError("An added item still has an active PO line or unresolved Ready/Dispatch/Receipt commitments. Use quantity revision or reconcile its obligations before re-adding it.")
     return items
 
 
@@ -223,10 +226,16 @@ def _save_amendment(*, po_id, actor_id, lines, reason, request_key, state_token,
         po.updated_at=utcnow()
         db.session.flush()
         from SIERRA_HEALTHCARE.app.modules.procurement.services import refresh_po_status
-        if int(po.issued_version or 0) > 0:
+        # A new canonical line starts a new obligation, never reactivating the
+        # cancelled source line. Recalculate before the issuance status gate.
+        refresh_po_status(po)
+        from .local_routing import is_sierra_supplier
+        if int(po.issued_version or 0) > 0 and is_sierra_supplier(po.supplier):
             from SIERRA_HEALTHCARE.app.modules.procurement.placement import publish_saved_amendment
             publish_saved_amendment(po, actor_id=actor_id, expected_version=version,
                 source_ref=amendment.amendment_ref)
+        from .confirmation_eligibility import record_internal_additions
+        record_internal_additions(po,actor_id,[line.id for line in added],source='Amend PO')
         refresh_po_status(po)
         add_audit_event(module="procurement",action="purchase_order_amended",
             summary=f"{po.po_ref} amended: {len(added)} new item line(s), document version {version}.",
@@ -234,7 +243,10 @@ def _save_amendment(*, po_id, actor_id, lines, reason, request_key, state_token,
             metadata={"purchase_order_id":po.id,"amendment_ref":amendment.amendment_ref,
                 "document_version":version,"reason":reason,"status":amendment.status,
                 "added_lines":[{"purchase_order_line_id":line.id,"line_number":line.line_number,
-                    "item_id":line.item_id,"ordered_qty":line.ordered_qty,"route":line.procurement_route} for line in added]})
+                    "item_id":line.item_id,"ordered_qty":line.ordered_qty,"route":line.procurement_route,
+                    "previous_cancelled_line_ids":list(db.session.scalars(select(PurchaseOrderLine.id).where(
+                        PurchaseOrderLine.purchase_order_id==po.id, PurchaseOrderLine.item_id==line.item_id,
+                        PurchaseOrderLine.id!=line.id)))} for line in added]})
         db.session.commit()
         return AmendmentResult(amendment)
     except IntegrityError:

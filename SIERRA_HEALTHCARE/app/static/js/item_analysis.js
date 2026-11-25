@@ -6,7 +6,7 @@
       return '<div class="item-analysis-detail-empty"><strong>No current non-expired stock.</strong><span>The Item remains visible because Item Analysis is driven by Item Master.</span></div>';
     }
     const body = rows.map(row => `<tr>
-      <td><strong class="mono">${escapeHtml(row.batch || '—')}</strong></td>
+      <td><strong class="mono">${escapeHtml(row.batch || '—')}</strong>${(row.inventory_lots||[]).map(lot=>`<small class="cell-secondary">${escapeHtml(lot.reference)} · Record #${escapeHtml(lot.id)}</small>`).join('')}</td>
       <td>${escapeHtml(row.mfg_date || '—')}</td>
       <td>${escapeHtml(row.exp_date || '—')}</td>
       <td>${escapeHtml(row.warehouse || '—')}</td>

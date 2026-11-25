@@ -239,6 +239,9 @@ def save_update(po_id, actor_id, payload):
             entity_type='purchase_order',entity_id=po.id,reference=po.po_ref,actor_id=actor_id,
             metadata={'submission_id':submission.id,'changes':changes,'header_changes':header_changes,'reason':reason,'document_version':po.document_version,
                 'cancellation_request_id':submission.cancellation_request_id})
+        db.session.flush()
+        from .confirmation_eligibility import record_internal_additions
+        record_internal_additions(po,actor_id,[row['line_id'] for row in changes if row['action']=='ADD'],source='Order Request update')
         db.session.commit(); return submission, False
     except Exception:
         db.session.rollback(); raise

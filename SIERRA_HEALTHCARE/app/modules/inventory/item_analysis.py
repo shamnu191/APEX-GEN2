@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from SIERRA_HEALTHCARE.app.modules.operations.fulfillment_aggregates import effective_doe_qty_subquery
-from sqlalchemy import case, exists, false, func, literal, or_, select
+from SIERRA_HEALTHCARE.app.core.reference_presentation import inventory_search
+from sqlalchemy import String, cast, case, exists, false, func, literal, or_, select
 
 from SIERRA_HEALTHCARE.app.modules.inventory.balances import operational_location_balance_subquery
 from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt, InventoryStockRemoval
@@ -183,6 +184,7 @@ def item_analysis_statement(user, *, filters: dict, include_operations: bool = T
             Item.item_code.ilike(pattern),
             Item.nupco_code.ilike(pattern),
             Item.item_name.ilike(pattern),
+            exists(select(InventoryReceipt.id).where(InventoryReceipt.item_id==Item.id,inventory_search(InventoryReceipt.inventory_ref,pattern)).correlate(Item)),
         ))
     if filters.get("supplier_id"):
         stmt = stmt.where(Item.supplier_id == int(filters["supplier_id"]))
@@ -248,6 +250,7 @@ def item_analysis_detail_statement(item_id: int, *, warehouse_id: int | None = N
     stmt = (
         select(
             InventoryReceipt.batch.label("batch"),
+            func.jsonb_agg(func.distinct(func.jsonb_build_object("id", cast(InventoryReceipt.id, String), "reference", InventoryReceipt.display_reference))).label("inventory_lots"),
             InventoryReceipt.mfg_date.label("mfg_date"),
             InventoryReceipt.exp_date.label("exp_date"),
             Location.id.label("location_id"),
@@ -314,6 +317,7 @@ def item_analysis_detail_for_items_statement(item_ids_subquery, *, warehouse_id:
             Item.nupco_code,
             Item.item_name,
             InventoryReceipt.batch,
+            func.string_agg(func.distinct(InventoryReceipt.display_reference + " [Record #" + cast(InventoryReceipt.id, String) + "]"), "; ").label("inventory_references"),
             InventoryReceipt.mfg_date,
             InventoryReceipt.exp_date,
             func.coalesce(Warehouse.warehouse_code, Location.main_location).label("warehouse_code"),

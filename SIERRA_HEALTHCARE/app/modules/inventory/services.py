@@ -504,7 +504,7 @@ def create_receipt_in_transaction(
     except ValueError as exc:
         raise InventoryValidationError(str(exc)) from None
     receipt = InventoryReceipt(
-        inventory_ref=inventory_ref or next_serial_reference("INV", pad=6),
+        inventory_ref=inventory_ref or next_serial_reference("INT", pad=6),
         item_id=item.id,
         created_by=actor_id,
         updated_by=actor_id,
@@ -1258,7 +1258,7 @@ def allocate_direct_batch(*, batch_id: int, actor_id: int | None, allocations: I
         receipt, normalized_allocations = create_receipt_in_transaction(
             actor_id=actor_id, item_id=batch.line.item_id, allocations=list(allocations or []),
             batch=batch.batch, received_qty=batch.quantity, mfg_date=batch.mfg_date, exp_date=batch.exp_date,
-            inventory_ref=next_serial_reference("INV", pad=6), require_active_item=True,
+            inventory_ref=next_serial_reference("INT", pad=6), require_active_item=True,
         )
         batch.inventory_receipt_id = receipt.id; batch.updated_at = utcnow(); _refresh_direct_inbound_status(inbound)
         activity = record_stock_activity(
@@ -1755,7 +1755,7 @@ def allocate_inbound_line(
                 purchase_order_id=purchase_order_id,
                 shipment_id=shipment_id,
                 dispatch_id=dispatch_id,
-                inventory_ref=next_serial_reference("INV", pad=6),
+                inventory_ref=next_serial_reference("INT", pad=6),
                 require_active_item=True,
                 sfda_status=sfda_status,
             )
@@ -2955,7 +2955,7 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None) -> list[Inv
         normalized_allocations = normalize_allocations(allocation_payload, received_qty=values["received_qty"])
         normalized_groups.append((values, item, normalized_allocations, group))
 
-    refs = reserve_serial_references("INV", len(normalized_groups), pad=6)
+    refs = reserve_serial_references("INT", len(normalized_groups), pad=6)
     created: list[InventoryReceipt] = []
     try:
         for (values, item, allocations, group), inventory_ref in zip(normalized_groups, refs, strict=True):

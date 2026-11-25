@@ -161,6 +161,28 @@ class ReferenceCounter(db.Model):
 
 
 class AuditEvent(db.Model):
+    from sqlalchemy.ext.hybrid import hybrid_property
+
+    @hybrid_property
+    def display_reference(self):
+        from SIERRA_HEALTHCARE.app.core.reference_presentation import linked_text
+        return linked_text(self, self.reference)
+
+    @display_reference.expression
+    def display_reference(cls):
+        from SIERRA_HEALTHCARE.app.core.reference_presentation import audit_reference_expression
+        return audit_reference_expression(cls)
+
+    @hybrid_property
+    def display_summary(self):
+        from SIERRA_HEALTHCARE.app.core.reference_presentation import linked_text
+        return linked_text(self, self.summary)
+
+    @display_summary.expression
+    def display_summary(cls):
+        from SIERRA_HEALTHCARE.app.core.reference_presentation import audit_summary_expression
+        return audit_summary_expression(cls)
+
     __tablename__ = "audit_events"
     __table_args__ = (
         Index("ix_audit_events_created_id", "created_at", "id"),

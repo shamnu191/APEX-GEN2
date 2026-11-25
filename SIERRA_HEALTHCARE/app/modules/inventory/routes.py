@@ -173,7 +173,7 @@ def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dic
     available_qty = int(snapshot.get("available_qty", 0))
     return {
         "id": receipt.id,
-        "inventory_ref": receipt.inventory_ref,
+        "inventory_ref": receipt.display_reference,
         "item_id": receipt.item_id,
         "item_code": receipt.item.item_code,
         "item_name": receipt.item.item_name,
@@ -689,6 +689,7 @@ def inventory_summary_details(item_id: int):
     )):
         rows.append({
             "batch": row.batch or "—",
+            "inventory_lots": list(row.inventory_lots or []),
             "qty": int(row.qty or 0),
             "available_qty": int(row.available_qty or 0),
             "held_stock": int(row.held_stock or 0),
@@ -894,6 +895,7 @@ def item_analysis_details(item_id: int):
     for row in db.session.execute(item_analysis_detail_statement(item_id, warehouse_id=filters.get("warehouse_id"))):
         rows.append({
             "batch": row.batch or "—",
+            "inventory_lots": list(row.inventory_lots or []),
             "mfg_date": row.mfg_date.isoformat() if row.mfg_date else "",
             "exp_date": row.exp_date.isoformat() if row.exp_date else "",
             "warehouse": row.warehouse_code or "",
@@ -985,7 +987,7 @@ def export_item_analysis():
                 row.item_code, row.nupco_code, row.item_name, row.batch or "", row.mfg_date, row.exp_date,
                 row.warehouse_code or "", row.rack or "", row.level or "", full_location, int(row.on_hand_qty or 0),
                 *((int(row.booked_qty or 0),) if operations_metrics_visible else ()),
-                int(row.available_qty or 0), int(row.held_stock or 0), sfda_status_label(row.sfda_status), _flag_status_label(row.flag_status),
+                int(row.available_qty or 0), int(row.held_stock or 0), sfda_status_label(row.sfda_status), _flag_status_label(row.flag_status), row.inventory_references or "",
             )
 
     filter_labels = applied_item_filters(filters)
@@ -1011,7 +1013,7 @@ def export_item_analysis():
         {
             "name": "Batch Location Detail",
             "headers": ["ITEM CODE", "NUPCO", "ITEM NAME", "BATCH", "MFG", "EXP", "WAREHOUSE", "RACK", "LEVEL", "FULL LOCATION", "ON HAND"]
-                       + (["BOOKED"] if operations_metrics_visible else []) + ["AVAILABLE", "HELD STOCK", "SFDA", "FLAG"],
+                       + (["BOOKED"] if operations_metrics_visible else []) + ["AVAILABLE", "HELD STOCK", "SFDA", "FLAG", "INVENTORY REFERENCES / RECORD IDS"],
             "rows": detail_rows(),
         },
     ]
@@ -1098,7 +1100,7 @@ def allocate_direct_batch_route(batch_id: int):
         try:
             _validate_allocation_warehouse(warehouse_id=selected_warehouse_id, allocations=allocations)
             _, receipt=allocate_direct_batch(batch_id=batch.id, actor_id=current_user.id, allocations=allocations)
-            flash(f"Direct Batch {batch.batch} allocated to active Inventory {receipt.inventory_ref}.", "success")
+            flash(f"Direct Batch {batch.batch} allocated to active Inventory {receipt.display_reference}.", "success")
             return redirect(url_for("inventory.pending_allocation"))
         except InventoryValidationError as exc:
             flash(str(exc), "error")
@@ -1172,7 +1174,7 @@ def allocate_pending_line(line_id: int):
         # convert a successful stock move into a retry-inducing HTTP 500.
         already_processed = bool(getattr(line, "_placement_already_processed", False))
         try:
-            refs = [row.inventory_ref for row in inventory_receipts]
+            refs = [row.display_reference for row in inventory_receipts]
         except Exception:
             current_app.logger.exception("Allocation committed but reference display failed for receipt line %s", line_id)
             refs = []
@@ -1254,7 +1256,7 @@ def allocate_pending_batch(batch_id: int):
                     raise InventoryValidationError(str(exc)) from None
             else:
                 raise InventoryValidationError("Pending allocation source is invalid.")
-            flash(f"Batch {batch.batch} allocated to active Inventory {inventory_receipt.inventory_ref}.", "success")
+            flash(f"Batch {batch.batch} allocated to active Inventory {inventory_receipt.display_reference}.", "success")
             return redirect(url_for("inventory.pending_allocation"))
         except InventoryValidationError as exc:
             flash(str(exc), "error")
@@ -1540,11 +1542,11 @@ def export_movement_history():
                 row["qty_out"] if row["qty_out"] is not None else "",
                 row["reference"],
                 row["done_by"],
-                row["remark"],
+                row["remark"], row["inventory_ref"], str(row["inventory_id"] or ""),
             )
 
     output = xlsx_response_bytes(
-        ["DATE", "PO", "ITEM CODE", "NUPCO", "ITEM NAME", "BATCH", "FROM", "TO", "MOVEMENT TYPE", "CURRENT STATE", "MOVE QUANTITY", "QUANTITY IN", "QUANTITY OUT", "REFERENCE", "DONE BY", "REMARK / REASON"],
+        ["DATE", "PO", "ITEM CODE", "NUPCO", "ITEM NAME", "BATCH", "FROM", "TO", "MOVEMENT TYPE", "CURRENT STATE", "MOVE QUANTITY", "QUANTITY IN", "QUANTITY OUT", "REFERENCE", "DONE BY", "REMARK / REASON", "INVENTORY REFERENCE", "INVENTORY RECORD ID"],
         rows(),
         report_name="Inventory Movement History",
         sheet_name="Inventory Movements",
@@ -1591,7 +1593,7 @@ def update_inventory_popup(receipt_id: int):
     refreshed = db.session.execute(inventory_by_id_statement(receipt_id)).scalar_one()
     return jsonify({
         "ok": True,
-        "message": f"Inventory receipt {refreshed.inventory_ref} updated successfully.",
+        "message": f"Inventory receipt {refreshed.display_reference} updated successfully.",
         "inventory": _receipt_payload(refreshed, can_edit=True),
     })
 
@@ -1615,7 +1617,7 @@ def clear_inventory_sfda(receipt_id: int):
     refreshed = db.session.execute(inventory_by_id_statement(receipt_id)).scalar_one()
     return jsonify({
         "ok": True,
-        "message": f"Inventory {refreshed.inventory_ref} marked SFDA Cleared.",
+        "message": f"Inventory {refreshed.display_reference} marked SFDA Cleared.",
         "inventory": _receipt_payload(refreshed, can_edit=True),
     })
 
@@ -1642,7 +1644,7 @@ def allocated_breakdown(receipt_id: int):
     return jsonify({
         "ok": True,
         "kind": "allocated",
-        "inventory_ref": receipt.inventory_ref,
+        "inventory_ref": receipt.display_reference,
         "total_qty": sum(int(row.allocated_qty or 0) for row in rows),
         "rows": [
             {
@@ -1690,7 +1692,7 @@ def on_hold_breakdown(receipt_id: int):
     return jsonify({
         "ok": True,
         "kind": "on_hold",
-        "inventory_ref": receipt.inventory_ref,
+        "inventory_ref": receipt.display_reference,
         "total_qty": sum(int(row.allocated_qty or 0) for row in rows),
         "rows": [
             {
@@ -1754,7 +1756,7 @@ def remove_inventory_stock(receipt_id: int):
     refreshed = db.session.execute(inventory_by_id_statement(receipt_id)).scalar_one()
     return jsonify({
         "ok": True,
-        "message": f"Stock for {refreshed.inventory_ref} removed successfully.",
+        "message": f"Stock for {refreshed.display_reference} removed successfully.",
         "inventory": _receipt_payload(refreshed, can_edit=True),
     })
 
@@ -1894,6 +1896,7 @@ def export_inventory():
                 int(row.available_qty or 0), sfda_status_label(row.sfda_status),
                 "Issue" if row.stock_issue_status == STOCK_ISSUE_ACTIVE else ("Resolved" if row.stock_issue_status == STOCK_ISSUE_RESOLVED else "Clear"),
                 (row.stock_issue_reason or "") if row.stock_issue_status in {STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED} else "",
+                row.inventory_references or "",
             )
 
     def location_rows():
@@ -1911,6 +1914,7 @@ def export_inventory():
                 int(row.available_qty or 0), sfda_status_label(row.sfda_status),
                 "Issue" if row.stock_issue_status == STOCK_ISSUE_ACTIVE else ("Resolved" if row.stock_issue_status == STOCK_ISSUE_RESOLVED else "Clear"),
                 (row.stock_issue_reason or "") if row.stock_issue_status in {STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED} else "",
+                row.inventory_references or "",
             )
 
     export_filters = {
@@ -1931,7 +1935,7 @@ def export_inventory():
             "headers": [
                 "Item Code", "NUPCO Code", "Item Name", "Item Type", "Supplier", "Batch",
                 "MFG Date", "EXP Date", "PO", "On Hand Quantity", "Booked Quantity", "Held Stock",
-                "Available Quantity", "SFDA Status", "Flag Status", "Flag Reason",
+                "Available Quantity", "SFDA Status", "Flag Status", "Flag Reason", "Inventory References / Record IDs",
             ],
             "rows": summary_rows(),
         },
@@ -1941,7 +1945,7 @@ def export_inventory():
                 "Item Code", "NUPCO Code", "Item Name", "Item Type", "Supplier", "Batch",
                 "MFG Date", "EXP Date", "PO", "Warehouse", "Rack", "Level", "Full Location",
                 "Location Quantity", "Booked Quantity", "Held Stock", "Available Quantity",
-                "SFDA Status", "Flag Status", "Flag Reason",
+                "SFDA Status", "Flag Status", "Flag Reason", "Inventory References / Record IDs",
             ],
             "rows": location_rows(),
         },

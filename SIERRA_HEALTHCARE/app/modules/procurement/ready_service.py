@@ -294,6 +294,25 @@ def staging_payload(actor, po_id, page=1, q=''):
     return result
 
 
+def full_po_ready_payload(actor, po_id):
+    """One read-only canonical snapshot, independent of the visible page/search."""
+    from .receiving_balance import require_resolved_receipt_lineage
+    identifier = _ids([po_id], 1)[0]
+    source = _stage_values(actor, identifier).subquery('rts_full_po')
+    po = _po_scope(actor, (identifier,))[0]
+    if is_sierra_supplier(po.supplier):
+        raise PermissionError('Sierra readiness is managed in Factory Confirmed Orders.')
+    require_resolved_receipt_lineage((identifier,))
+    values = list(db.session.execute(select(source).where(source.c.eligible_qty > 0)
+        .order_by(source.c.line_id).limit(MAX_LINES + 1)).mappings())
+    if len(values) > MAX_LINES:
+        raise ReadyValidationError(f'This PO has more than {MAX_LINES} eligible lines. Use reviewed staging in groups of up to {MAX_LINES}; no partial Full PO selection was made.')
+    return {'po_id': str(po.id), 'po_ref': po.po_ref, 'supplier_name': po.supplier.name,
+        'lines': [_serial_line(row) for row in values], 'line_count': len(values),
+        'total_quantity': str(sum(int(row['eligible_qty']) for row in values)),
+        'message': '' if values else 'This PO has no remaining confirmed quantity eligible for Ready to Ship.'}
+
+
 def _stage_review(actor, po_id, amounts):
     from .receiving_balance import require_resolved_receipt_lineage
     statement = _stage_values(actor, po_id, tuple(amounts))
@@ -302,7 +321,7 @@ def _stage_review(actor, po_id, amounts):
     if {int(row['line_id']) for row in values} != set(amounts): raise ReadyValidationError('Selected PO lines do not belong to this Purchase Order.')
     for row in values:
         if amounts[int(row['line_id'])] > int(row['eligible_qty']):
-            raise ReadyValidationError(f"{row['po_ref']} / {row['line_number']}: only {int(row['eligible_qty']):,} accepted uncommitted units are eligible to stage.")
+            raise ReadyValidationError(f"Ready quantity changed. Review the latest available-to-stage quantities. {row['po_ref']} / {row['line_number']}: only {int(row['eligible_qty']):,} accepted uncommitted units are eligible to stage.")
     return values
 
 
@@ -315,7 +334,7 @@ def review_stage(actor, po_id, rows, request_key, remarks='', ready_date=None):
         'request_key': _request_key(request_key), 'remarks': _note(remarks)}
     preview = [_serial_line({**row, 'quantity': str(amounts[int(row['line_id'])]),
         'ready_date': dates[int(row['line_id'])]}) for row in values]
-    return {'state_token': _sign('stage', actor, intent, _snapshot(values)), 'review': {'lines': preview, 'remarks': intent['remarks'], 'operation': 'stage'}}
+    return {'state_token': _sign('stage', actor, intent, _snapshot(values)), 'review': {'lines': preview, 'remarks': intent['remarks'], 'operation': 'stage', 'supplier_name': values[0]['supplier_name'], 'total_quantity': str(sum(amounts.values())), 'line_count': len(amounts)}}
 
 
 def confirm_stage(actor, state_token):
@@ -333,7 +352,7 @@ def confirm_stage(actor, state_token):
             db.session.commit(); return {'ready_id': str(prior.id), 'ready_ref': prior.ready_ref, 'replayed': True}
         try: values = _stage_review(actor, int(intent['po_id']), amounts)
         except ReadyValidationError as exc: raise ReadyConflictError(str(exc) + ' Review current staging quantities again.') from exc
-        if _snapshot(values) != reviewed['snapshot']: raise ReadyConflictError('PO confirmation, commitments or Ready quantities changed. Review again.')
+        if _snapshot(values) != reviewed['snapshot']: raise ReadyConflictError('Ready quantity changed. Review the latest available-to-stage quantities.')
         po = next(po for po in pos if po.id == int(intent['po_id']))
         header = ReadyToShip(ready_ref=next_serial_reference('RTS'), purchase_order_id=po.id, supplier_id=po.supplier_id,
             created_by_user_id=actor.id, request_key=intent['request_key'], payload_sha256=digest, remarks=intent['remarks'] or None)

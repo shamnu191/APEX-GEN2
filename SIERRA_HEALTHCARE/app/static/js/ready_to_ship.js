@@ -140,8 +140,9 @@
     }
   });
   const draftCount = () => {
-    const count = [...draft.values()].filter(row => row.selected).length;
-    document.getElementById('readyDraftCount').textContent = `${count} line${count === 1 ? '' : 's'} selected`;
+    const selected = [...draft.values()].filter(row => row.selected), count = selected.length;
+    const total = selected.reduce((sum,row)=>sum+(/^[0-9]+$/.test(row.value)?BigInt(row.value):0n),0n);
+    document.getElementById('readyDraftCount').textContent = `${count} line${count === 1 ? '' : 's'} selected · ${format(total)} PCS`;
   };
   const capture = () => {
     editor.querySelectorAll('[data-ready-row]').forEach(row => {
@@ -257,6 +258,51 @@
     void loadPage(url);
   });
 
+  // Full PO is a read-only snapshot, not a staging transaction. Selection is
+  // copied into the same cross-page draft only after the common date is valid.
+  const fullButton = document.getElementById('readyFullPo');
+  const restoreFull = document.getElementById('readyRestoreFull');
+  const clearSelection = document.getElementById('readyClearSelection');
+  const dateDialog = document.getElementById('readyDateDialog');
+  let fullSnapshot = null;
+  const prepareFull = async () => {
+    if (busy || !editor.dataset.fullPoUrl) return;
+    setBusy(true); message(error, '');
+    try {
+      const result = await request(editor.dataset.fullPoUrl);
+      if (!result.lines?.length) { message(error,result.message || 'This PO has no remaining confirmed quantity eligible for Ready to Ship.'); return; }
+      fullSnapshot = result;
+      document.getElementById('readyFullSummary').textContent = `${result.line_count} lines · ${format(result.total_quantity)} PCS`;
+      message(document.getElementById('readyDateMessage'),''); dateDialog.showModal();
+      document.getElementById('readyCommonDate').focus();
+    } catch (failure) { message(error,failure.message); }
+    finally { setBusy(false); }
+  };
+  fullButton?.addEventListener('click',prepareFull);
+  restoreFull?.addEventListener('click',prepareFull);
+  document.getElementById('readyDateCancel')?.addEventListener('click',()=>dateDialog.close());
+  document.getElementById('readyCommonDateForm')?.addEventListener('submit', event => {
+    event.preventDefault(); const day = document.getElementById('readyCommonDate').value;
+    if (!validDay(day) || !fullSnapshot) { message(document.getElementById('readyDateMessage'),'Choose a valid Ready Date.'); return; }
+    draft.clear(); token = null;
+    for (const line of fullSnapshot.lines) draft.set(String(line.purchase_order_line_id),{
+      id:String(line.purchase_order_line_id),value:line.eligible_qty,max:line.eligible_qty,
+      selected:true,readyDate:day,batches:[]
+    });
+    editor.querySelectorAll('[data-ready-check]').forEach(input=>{input.checked=false;});
+    restore(); dateDialog.close();
+    // Clear a page filter so the prepared quantities can be inspected and edited.
+    const search=editor.querySelector('input[name="q"]');if(search)search.value='';
+    const url=new URL(location.href);url.searchParams.delete('q');url.searchParams.delete('page');
+    void loadPage(url.href);
+  });
+  clearSelection?.addEventListener('click',()=>{
+    if(busy)return;draft.clear();token=null;
+    editor.querySelectorAll('[data-ready-check]').forEach(input=>{input.checked=false;});
+    editor.querySelectorAll('[data-ready-qty], [data-ready-date]').forEach(input=>{input.value='';});capture();
+  });
+  [fullButton,restoreFull,clearSelection].forEach(button=>{if(button)button.disabled=false;});
+
   const renderReview = data => {
     if (!data.state_token || !Array.isArray(data.review?.lines) || !data.review.lines.length) throw Error('The server did not return a complete review. Refresh and review again.');
     token = data.state_token;
@@ -266,6 +312,11 @@
       tableCell(row, line.po_ref, 'po', 'mono'); tableCell(row, line.line_number, 'line', 'mono');
       const item = tableCell(row, '', 'item'); const strong = document.createElement('strong'); strong.textContent = line.item_name || 'Item';
       const small = document.createElement('small'); small.className = 'cell-secondary'; small.textContent = [line.item_code, line.nupco_code].filter(Boolean).join(' · '); item.append(strong, small);
+      if (mode === 'stage') {
+        tableCell(row,format(line.accepted_confirmed_qty),'confirmed','number-cell');
+        tableCell(row,format(line.already_ready_qty),'already_ready','number-cell');
+        tableCell(row,format(line.committed_qty),'committed','number-cell');
+      }
       tableCell(row, format(line.quantity), 'quantity', 'number-cell'); tableCell(row, line.unit || 'PCS', 'unit');
       if (mode === 'stage') tableCell(row, line.ready_date || '—', 'ready_date');
       if (mode === 'dispatch') {
@@ -280,7 +331,7 @@
     document.getElementById('readyReviewDescription').textContent = mode === 'dispatch' ? 'Confirm the actual quantities leaving the supplier. Inventory will change only through Warehouse Receiving.' : mode === 'delete' ? 'Confirm voiding this undispatched Ready entry. Its original record and history will be retained.' : mode === 'release' ? 'Only the reviewed undispatched staging is released. Existing Dispatches remain unchanged.' : 'Only these quantities will be staged. Ordered Quantity and Inventory remain unchanged.';
     const metadata = document.getElementById('readyReviewMeta'); metadata.replaceChildren();
     const values = data.review;
-    for (const [label, value] of [['Supplier', values.supplier_name], ['Dispatch Date', values.dispatch_date], ['ETA', values.expected_arrival_date], ['BL No', values.bl_number], ['Container', values.container_number], ['Remarks', values.remarks]]) {
+    for (const [label, value] of [['Selected Lines', values.line_count], ['Total Quantity', values.total_quantity ? format(values.total_quantity)+' PCS' : null], ['Supplier', values.supplier_name], ['Dispatch Date', values.dispatch_date], ['ETA', values.expected_arrival_date], ['BL No', values.bl_number], ['Container', values.container_number], ['Remarks', values.remarks]]) {
       if (!value) continue;
       const box = document.createElement('div'); box.className = 'system-detail'; const caption = document.createElement('span'); caption.textContent = label; const detail = document.createElement('strong'); detail.textContent = value; box.append(caption, detail); metadata.append(box);
     }

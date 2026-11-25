@@ -64,7 +64,7 @@ def area_statement(kind: str, warehouse_id: int, query=""):
         statement=select(rows)
         if query:
             p=f"%{query}%"
-            statement=statement.where(or_(rows.c.holding_ref.ilike(p),rows.c.held_for.ilike(p),rows.c.item_code.ilike(p),
+            statement=statement.where(or_(rows.c.holding_ref.ilike(p),rows.c.stored_holding_ref.ilike(p),rows.c.held_for.ilike(p),rows.c.item_code.ilike(p),
                                          cast(rows.c.nupco_code,String).ilike(p),rows.c.item_name.ilike(p),rows.c.batch.ilike(p)))
         return statement.order_by(rows.c.created_at.desc(),rows.c.holding_id.desc(),rows.c.line_id)
     if kind=="damage":

@@ -811,7 +811,7 @@ def allocate_booking_stock(
             label = "Replacement Delivery Item" if booking.fulfillment_mode == "REPLACEMENT" else "Booking Item"
             raise BookingValidationError(f"Every allocated Batch must belong to the exact {label}.")
         if receipt.stock_removal is not None:
-            raise BookingValidationError(f"Inventory {receipt.inventory_ref} is no longer active stock.")
+            raise BookingValidationError(f"Inventory {receipt.display_reference} is no longer active stock.")
         if not receipt.item.is_active or not source.location.is_active:
             raise BookingValidationError("One or more selected Item/Location records are inactive.")
         if receipt.exp_date < business_today():

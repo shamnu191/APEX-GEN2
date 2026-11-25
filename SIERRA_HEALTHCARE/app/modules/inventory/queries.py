@@ -1,3 +1,5 @@
+from sqlalchemy import String, cast
+from SIERRA_HEALTHCARE.app.core.reference_presentation import inventory_search
 from sqlalchemy import and_, case, exists, func, or_, select
 from sqlalchemy.orm import joinedload, selectinload
 
@@ -96,7 +98,7 @@ def inventory_list_statement(search: str = "", *, sfda_status: str = "", flag_st
         )
         stmt = stmt.where(
             or_(
-                InventoryReceipt.inventory_ref.ilike(pattern),
+                inventory_search(InventoryReceipt.inventory_ref, pattern),
                 InventoryReceipt.batch.ilike(pattern),
                 Item.item_code.ilike(pattern),
                 Item.item_name.ilike(pattern),
@@ -132,6 +134,7 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
             Item.item_type.label("item_type"),
             Supplier.name.label("supplier_name"),
             InventoryReceipt.batch.label("batch"),
+            func.string_agg(func.distinct(InventoryReceipt.display_reference + " [Record #" + cast(InventoryReceipt.id, String) + "]"), "; ").label("inventory_references"),
             InventoryReceipt.mfg_date.label("mfg_date"),
             InventoryReceipt.exp_date.label("exp_date"),
             InventoryReceipt.sfda_status.label("sfda_status"),
@@ -179,7 +182,7 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
         pattern = f"%{q}%"
         stmt = stmt.where(
             or_(
-                InventoryReceipt.inventory_ref.ilike(pattern),
+                inventory_search(InventoryReceipt.inventory_ref, pattern),
                 InventoryReceipt.batch.ilike(pattern),
                 Item.item_code.ilike(pattern),
                 Item.item_name.ilike(pattern),
@@ -226,6 +229,7 @@ def inventory_stock_report_statement(search: str = "", *, sfda_status: str = "",
         select(
             by_location.c.purchase_order_id,
             by_location.c.po_ref,
+            func.string_agg(func.distinct(by_location.c.inventory_references), "; ").label("inventory_references"),
             by_location.c.item_id,
             by_location.c.item_code,
             by_location.c.nupco_code,
@@ -334,6 +338,7 @@ def _inventory_summary_conditions(
     if q:
         pattern = f"%{q}%"
         conditions.append(or_(
+            inventory_search(InventoryReceipt.inventory_ref,pattern),
             Item.item_code.ilike(pattern),
             Item.nupco_code.ilike(pattern),
             Item.item_name.ilike(pattern),
@@ -650,6 +655,7 @@ def inventory_summary_detail_statement(
     stmt = (
         select(
             InventoryReceipt.batch.label("batch"),
+            func.jsonb_agg(func.distinct(func.jsonb_build_object("id", cast(InventoryReceipt.id, String), "reference", InventoryReceipt.display_reference))).label("inventory_lots"),
             InventoryReceipt.mfg_date.label("mfg_date"),
             InventoryReceipt.exp_date.label("exp_date"),
             Location.id.label("location_id"),

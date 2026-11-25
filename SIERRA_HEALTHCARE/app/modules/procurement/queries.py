@@ -474,6 +474,7 @@ def _dispatchable_open_line_exists():
     """
     from .confirmation_queries import confirmation_stage_lines_statement
     from .receiving_balance import commitment_totals_by_po_line
+    from .confirmation_eligibility import confirmation_ready_condition
     accepted = confirmation_stage_lines_statement().subquery("dispatchable_accepted_lines")
     selected = select(PurchaseOrderLine.id).where(PurchaseOrderLine.procurement_route == "INTERNATIONAL")
     commitments = commitment_totals_by_po_line(selected, cte_prefix="open_queue_")
@@ -483,8 +484,7 @@ def _dispatchable_open_line_exists():
         .where(PurchaseOrderLine.purchase_order_id == PurchaseOrder.id,
             PurchaseOrder.status != "CANCELLED", accepted.c.accepted.is_(True),
             PurchaseOrderLine.procurement_route == "INTERNATIONAL",
-            PurchaseOrderLine.added_version <= case((PurchaseOrder.issued_version > 0, PurchaseOrder.issued_version),
-                (PurchaseOrder.email_status == "SENT", 1), else_=0),
+            confirmation_ready_condition(),
             func.least(accepted.c.confirmed, accepted.c.ordered) > func.coalesce(commitments.c.committed, 0)))
 
 
