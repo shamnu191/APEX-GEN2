@@ -15,6 +15,7 @@ from SIERRA_HEALTHCARE.app.modules.inventory.availability import available_by_it
 from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt
 from SIERRA_HEALTHCARE.app.modules.transfer_out.queries import _active_source_statement
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.celiac import ordinary_po_predicate
+from SIERRA_HEALTHCARE.app.modules.locations.models import Location
 from .rules import PAGE_SIZE, filters, minimum_coverage
 from .exclusions import active_predicate
 
@@ -108,7 +109,7 @@ def authorized_lines(user, ids):
 def source_rows(item_ids, *, maximum=None):
     if not item_ids:
         return []
-    stmt = _active_source_statement(today=business_today()).where(InventoryReceipt.item_id.in_(sorted(set(item_ids))))
+    stmt = _active_source_statement(today=business_today()).add_columns(Location.warehouse_id.label("warehouse_id")).where(InventoryReceipt.item_id.in_(sorted(set(item_ids))))
     if maximum is not None:
         stmt = stmt.limit(maximum + 1)
     rows = [dict(row) for row in db.session.execute(stmt).mappings()]

@@ -346,7 +346,7 @@ def digest(value) -> str:
 
 def proposal_digest(rows) -> str:
     return digest([{key: row.get(key) for key in ("id", "item_id", "remaining", "qty", "eligible", "schedule_date", "minimum_coverage", "distribution_percent", "initial_qty", "additional_qty", "manual_qty")}
-                   | {"batches": [{key: b.get(key) for key in ("allocation_id", "inventory_id", "qty", "batch", "mfg_date", "exp_date")} for b in row.get("batches", [])]}
+                   | {"batches": [{key: b.get(key) for key in ("allocation_id", "inventory_id", "item_id", "location_id", "warehouse_id", "warehouse", "location", "inventory_reference", "qty", "batch", "mfg_date", "exp_date")} for b in row.get("batches", [])]}
                    for row in rows])
 
 

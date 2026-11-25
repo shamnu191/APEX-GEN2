@@ -71,8 +71,8 @@ def template_bytes():
         ws.cell(row, 4).number_format = "#,##0"
         ws.cell(row, 5).number_format = "#,##0"
     dv = DataValidation(type="whole", operator="greaterThan", formula1="0", allow_blank=True)
-    dv.promptTitle = "Exact booking request"
-    dv.prompt = "Enter the exact positive quantity you want to book."
+    dv.promptTitle = "Requested booking target"
+    dv.prompt = "Enter your positive maximum target. Eligible partial quantities may be booked after review."
     dv.error = "Qty to Book must be positive."
     dv.errorTitle = "Invalid quantity"
     dv.showInputMessage = True

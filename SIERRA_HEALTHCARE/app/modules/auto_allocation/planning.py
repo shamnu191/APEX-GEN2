@@ -10,7 +10,7 @@ from decimal import Decimal, ROUND_CEILING
 import re
 from . import rules
 
-VERSION = 223
+VERSION = 224
 MAX_CANDIDATES = 20000
 MAX_SOURCES = 50000
 
@@ -139,15 +139,14 @@ def plan(lines, sources, threshold=rules.DEFAULT_MIN_COVERAGE, distribution=None
         row.update(id=lid, batches=[], qty="0", coverage="0.00", eligible=False,
                    available=str(total_cache[scope]),
                    minimum_coverage=rules.coverage_text(percent), distribution_percent=distribution,
-                   initial_qty="0", additional_qty="0", manual_qty=controls.get(lid))
+                   initial_qty="0", additional_qty="0", manual_qty=controls.get(lid), below_minimum=False)
         rows.append(row)
         if row.get("invalid_reason") or int(row.get("remaining") or 0) <= 0:
             errors[lid] = row.get("invalid_reason") or "Fulfilled / No Open Requirement"
         if lid in caps and lid not in errors:
             target, remaining = int(caps[lid]), int(row.get("remaining") or 0)
-            if target > remaining:
-                errors[lid] = "Qty to Book exceeds current Open Qty"
-            elif not rules.sufficient(target, remaining, percent):
+            if not rules.sufficient(min(target, remaining), remaining, percent):
+                row["below_minimum"] = True
                 errors[lid] = "Qty to Book is below selected Minimum PO Coverage"
         if lid in controls:
             target, remaining = int(controls[lid]), int(row.get("remaining") or 0)
@@ -164,9 +163,11 @@ def plan(lines, sources, threshold=rules.DEFAULT_MIN_COVERAGE, distribution=None
     def available(lid):
         return free_by_item.get(simple_item[lid], 0) if lid in simple_item else sum(free[sid] for sid in pools[lid])
 
+    next_row_remaining = {row["id"]: int(row.get("remaining") or 0) for row in rows}
+
     def take(lid, amount):
         if lid in caps:
-            amount = max(0, min(amount, int(caps[lid]) - quantities[lid]))
+            amount = max(0, min(amount, min(int(caps[lid]), int(next_row_remaining[lid])) - quantities[lid]))
         used = 0
         pool = pools[lid]
         start = cursors.get(simple_item.get(lid), 0)
@@ -216,8 +217,9 @@ def plan(lines, sources, threshold=rules.DEFAULT_MIN_COVERAGE, distribution=None
         lid, remaining = row["id"], max(0, int(row.get("remaining") or 0))
         if lid in errors:
             continue
-        possible = min(int(caps.get(lid, remaining)), quantities[lid] + available(lid))
+        possible = min(remaining, int(caps.get(lid, remaining)), quantities[lid] + available(lid))
         if distribution is None and not rules.sufficient(possible, remaining, percent):
+            row["below_minimum"] = possible > 0
             continue
         take(lid, remaining - quantities[lid])
     baseline = dict(quantities)
@@ -282,6 +284,7 @@ def plan(lines, sources, threshold=rules.DEFAULT_MIN_COVERAGE, distribution=None
                     did = rows[donor_index]["id"]
                     usable += sum(amount for sid, amount in assigned[did].items() if sid in permitted)
             if usable < need:
+                row["below_minimum"] = quantities[lid] + usable > 0
                 release(lid, quantities[lid])
                 continue
             need -= take(lid, need)
@@ -316,11 +319,12 @@ def plan(lines, sources, threshold=rules.DEFAULT_MIN_COVERAGE, distribution=None
         lid, remaining = row["id"], max(0, int(row.get("remaining") or 0))
         if lid in errors or lid in controls:
             continue
-        possible = min(int(caps.get(lid, remaining)), quantities[lid] + available(lid))
+        possible = min(remaining, int(caps.get(lid, remaining)), quantities[lid] + available(lid))
         # 0177: a failed candidate never terminates the scan or consumes stock.
         # Check each later due line against its own final minimum. A smaller
         # requirement may qualify with the same released balance.
         if not rules.sufficient(possible, remaining, percent):
+            row["below_minimum"] = row["below_minimum"] or possible > 0
             continue
         take(lid, remaining - quantities[lid])
 
@@ -381,31 +385,20 @@ def exact_excel_plan(lines, sources, targets, open_snapshots=None, *, threshold=
 
     Minimum coverage and first-pass distribution use the actual current PO
     requirement. Every stock take is capped at the uploaded target. A partially
-    funded target remains explicit and cannot be booked until corrected.
+    funded target is eligible when it meets the canonical coverage threshold.
     """
     targets = manual_quantities(targets)
     result = plan(lines, sources, threshold=threshold, distribution=distribution, booking_targets=targets)
     for row in result["rows"]:
         lid = str(row["id"])
         wanted, allocated = int(targets[lid]), int(row["qty"])
-        grouped = {}
-        for batch in row["batches"]:
-            rid = str(batch["inventory_id"])
-            if rid not in grouped:
-                grouped[rid] = {key: batch.get(key) for key in ("inventory_id", "batch", "mfg_date", "exp_date", "item_id")}
-                grouped[rid].update(qty="0", source_positions=0)
-            grouped[rid]["qty"] = str(int(grouped[rid]["qty"]) + int(batch["qty"]))
-            grouped[rid]["source_positions"] += 1
         shortfall = wanted - allocated
         if shortfall < 0:
             raise rules.AllocationError("The shared plan exceeded an uploaded booking target.")
-        if shortfall and row["eligible"]:
-            row["eligible"] = False
-            row["validation"] = "Requested Qty to Book not fully funded — correct the target or stock shortfall"
         snapshot = (open_snapshots or {}).get(lid)
         row.update(mode="excel_booking", source="Excel Booking Upload", requested_qty=str(wanted),
             excel_open_qty=snapshot, open_qty_changed=snapshot is not None and int(snapshot) != int(row["remaining"]),
-            shortfall=str(shortfall), manual_qty=str(wanted), batch_rows=list(grouped.values()), in_applied_scope=True)
+            shortfall=str(shortfall), manual_qty=str(wanted), in_applied_scope=True)
     result["funded"] = [row for row in result["rows"] if row["eligible"]]
     result["digest"] = rules.proposal_digest(result["rows"])
     return result

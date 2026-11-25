@@ -1,23 +1,19 @@
-"""0179 read-only current-page report: line summary plus canonical batch detail.
-
-Both sheets are built in one pass over the SAME server-validated page snapshot.
-This module never queries or writes inventory/bookings and is separate from ASN.
-"""
+"""Three reconciled projections of the SAME reviewed or committed sources."""
 from datetime import date
 from decimal import Decimal
 import re
-from . import rules
+from . import rules, presentation
 
-LINE_HEADERS = ["PO Number", "PO Line Number", "Item Name", "Item Code", "NUPCO Code", "Area",
-                "Schedule Date", "PO Line Remaining Quantity", "Eligible Available Quantity",
-                "Proposed Auto Allocation Quantity", "Coverage (%)", "Minimum PO Coverage (%)",
-                "Distribution (%)", "Provisional Allocation Status", "Qty to Book", "Shortfall", "Booking Reference", "Delivery Date"]
-BATCH_HEADERS = ["PO Number", "PO Line Number", "Item Name", "Item Code", "NUPCO Code", "Area",
-                 "Schedule Date", "PO Line Remaining Quantity", "Total Auto Allocation Quantity",
-                 "Batch Number", "MFG Date", "EXP Date", "Warehouse", "Storage Location",
-                 "Batch Eligible Available Quantity", "Proposed Allocated Quantity From This Batch", "Line Coverage (%)",
-                 "Qty to Book", "Minimum PO Coverage (%)", "Distribution (%)", "Booking Reference", "Delivery Date", "Allocation Status"]
+LINE_HEADERS = ["PO Number", "PO Line Number", "Item Name", "Item Code", "NUPCO Code", "Schedule Date",
+    "Current PO Remaining Qty", "Excel Requested Qty to Book", "Proposed Allocation Qty", "Unfunded Requested Qty",
+    "Coverage (%)", "Minimum PO Coverage (%)", "Distribution (%)", "Allocation Status", "Booking Reference", "Delivery Date"]
+BATCH_HEADERS = ["PO Number", "PO Line Number", "Item Name", "Item Code", "NUPCO Code", "Batch Number", "MFG", "EXP",
+    "Allocated Quantity", "Coverage (%)", "Booking Reference"]
+LOCATION_HEADERS = ["PO Number", "PO Line Number", "Item Name", "Item Code", "Batch Number", "MFG", "EXP",
+    "Warehouse", "Storage Location", "Inventory Reference", "Inventory Receipt/Lot ID", "Inventory Allocation/Source ID",
+    "Allocated Quantity", "Booking Reference"]
 STATUS = "PROVISIONAL — NOT YET BOOKED"
+COMMITTED = "COMMITTED — BOOKED"
 
 
 def text(value):
@@ -26,113 +22,73 @@ def text(value):
 
 
 def day(value):
-    if value in (None, ""):
-        return None
-    if isinstance(value, date):
-        return value
-    try:
-        return date.fromisoformat(str(value))
+    if value in (None, ""): return None
+    if value == presentation.MULTIPLE_DATES: return value
+    if isinstance(value, date): return value
+    try: return date.fromisoformat(str(value))
     except (TypeError, ValueError):
         raise rules.AllocationError("An allocation date is invalid. Recalculate before exporting.") from None
 
 
-def units(value, label, *, positive=False):
-    if isinstance(value, bool) or not re.fullmatch(r"[0-9]+", str(value)):
-        raise rules.AllocationError(f"{label} is missing or invalid. Recalculate before exporting.")
-    result = int(value)
-    if positive and result <= 0:
-        raise rules.AllocationError(f"{label} must be positive. Recalculate before exporting.")
-    return result
-
-
-def worksheet_specs(rows, entries=None, *, maximum=rules.PAGE_SIZE):
-    """Validate/reconcile a bounded current page; do not derive another FEFO plan.
-
-    A canonical placement stays distinct if a receipt spans several locations.
-    This preserves each warehouse/location and its true available quantity,
-    rather than grouping different physical stock merely by printed batch name.
-    Line totals deliberately repeat on batch rows and must NOT be summed.
-    """
+def worksheet_specs(rows, entries=None, *, maximum=rules.PAGE_SIZE, provisional=True):
     if not rows or len(rows) > maximum:
-        raise rules.AllocationError(f"Export requires funded eligible PO lines (maximum {maximum}).")
-    summaries, batches = [], []
-    seen_lines, positions, position_totals = set(), {}, {}
+        raise rules.AllocationError(f"Select between 1 and {maximum} PO lines for this allocation report.")
+    presentation.validate_sources(rows)
+    summaries, batches, locations = [], [], []
     strategy = None
-    for row in rows:
-        lid = rules.identity(row.get("id"), "PO line")
-        item = rules.identity(row.get("item_id"), "Item")
-        if lid in seen_lines:
-            raise rules.AllocationError("A duplicate PO line cannot be exported.")
-        seen_lines.add(lid)
-        qty = units(row.get("qty"), "Proposed Auto Allocation Quantity", positive=True)
-        remaining = units(row.get("remaining"), "PO Line Remaining Quantity", positive=True)
-        available = units(row.get("available"), "Eligible Available Quantity")
+    for source_row in rows:
+        row = presentation.present(source_row)
+        qty, remaining = presentation.units(row["qty"]), presentation.units(row["remaining"])
+        requested = presentation.units(row["requested_qty"]) if row.get("requested_qty") is not None else None
         minimum = rules.minimum_coverage(row.get("minimum_coverage"))
         distribution = rules.distribution_percent(row.get("distribution_percent"))
-        rules.validate_percentage_pair(minimum, distribution)
-        if minimum is None and distribution is None:
-            raise rules.AllocationError("An allocation percentage strategy is required before exporting.")
-        current_strategy = (rules.coverage_text(minimum), distribution)
-        if strategy is not None and current_strategy != strategy:
-            raise rules.AllocationError("Exported lines must belong to the same allocation strategy.")
-        strategy = current_strategy
-        if not row.get("eligible") or qty > remaining or qty > available or not rules.sufficient(qty, remaining, minimum):
-            raise rules.AllocationError("An unfunded or invalid line cannot be included in the allocation-page export.")
-        try:
-            coverage = Decimal(str(row["coverage"]))
-        except Exception as error:
-            raise rules.AllocationError("The allocation coverage is missing or invalid.") from error
-        expected = (Decimal(qty) * 100 / Decimal(remaining)).quantize(Decimal("0.01"))
+        if provisional:
+            rules.validate_percentage_pair(minimum, distribution)
+            if minimum is None and distribution is None:
+                raise rules.AllocationError("An allocation percentage strategy is required before exporting.")
+            current = (minimum, distribution)
+            if strategy is not None and current != strategy:
+                raise rules.AllocationError("These lines belong to different allocation strategies. Recalculate before exporting.")
+            strategy = current
+            if (qty > remaining or (requested is not None and qty > requested) or
+                (qty > 0 and (not row.get("eligible") or not rules.sufficient(qty, remaining, minimum)))):
+                raise rules.AllocationError(presentation.RECONCILIATION_ERROR)
+        expected = (Decimal(qty) * 100 / Decimal(remaining)).quantize(Decimal("0.01")) if remaining else Decimal("0")
+        try: coverage = Decimal(str(row["coverage"]))
+        except Exception: raise rules.AllocationError(presentation.RECONCILIATION_ERROR) from None
         if not coverage.is_finite() or coverage != expected:
-            raise rules.AllocationError("The displayed allocation coverage does not reconcile. Recalculate before exporting.")
-        identity = [text(row.get("po_number")), text(row.get("line_number")), text(row.get("item_name")),
-                    text(row.get("item_code")), text(row.get("nupco")), text(row.get("area")), day(row.get("schedule_date"))]
-        summaries.append(identity + [remaining, available, qty, coverage, minimum,
-                                     Decimal(distribution) if distribution is not None else None, STATUS,
-                                     units(row.get("requested_qty") or row["qty"], "Qty to Book"), units(row.get("shortfall", "0"), "Shortfall"),
-                                     text((entries or {}).get(str(row["id"]), {}).get("reference")), day((entries or {}).get(str(row["id"]), {}).get("delivery_date"))])
-        batch_total, seen_positions = 0, set()
+            raise rules.AllocationError(presentation.RECONCILIATION_ERROR)
+        entry = (entries or {}).get(str(row["id"]), {})
+        reference, delivery = text(entry.get("reference")), day(entry.get("delivery_date"))
+        identity = [text(row.get(k)) for k in ("po_number", "line_number", "item_name", "item_code", "nupco")]
+        summaries.append(identity + [day(row.get("schedule_date")), remaining, requested, qty,
+            requested - qty if requested is not None else None, coverage, minimum,
+            Decimal(distribution) if distribution is not None else None,
+            row["allocation_status"] if provisional else COMMITTED, reference, delivery])
+        groups = presentation.batch_rows(row)
+        for batch in groups:
+            batches.append(identity + [text(batch["batch"]), day(batch["mfg_date"]), day(batch["exp_date"]),
+                int(batch["qty"]), coverage, reference])
         for batch in row.get("batches", []):
-            position = rules.identity(batch.get("allocation_id"), "Stock position")
-            receipt = rules.identity(batch.get("inventory_id"), "Batch receipt")
-            batch_item = rules.identity(batch.get("item_id"), "Batch Item")
-            location = rules.identity(batch.get("location_id"), "Batch Location")
-            batch_qty = units(batch.get("qty"), "Proposed batch quantity", positive=True)
-            batch_available = units(batch.get("available_qty"), "Batch eligible availability", positive=True)
-            if position in seen_positions or batch_item != item or batch_qty > batch_available:
-                raise rules.AllocationError("The batch identity, quantity or placement does not reconcile with its PO line.")
-            seen_positions.add(position)
-            metadata = (receipt, item, location, batch.get("warehouse_id"), batch.get("batch"),
-                        batch.get("mfg_date"), batch.get("exp_date"), batch_available)
-            if position in positions and positions[position] != metadata:
-                raise rules.AllocationError("A canonical stock position has inconsistent metadata.")
-            positions[position] = metadata
-            position_totals[position] = position_totals.get(position, 0) + batch_qty
-            if position_totals[position] > batch_available:
-                raise rules.AllocationError("The proposed batch quantity exceeds its eligible shared stock budget.")
-            batch_total += batch_qty
-            batches.append(identity + [remaining, qty, text(batch.get("batch")), day(batch.get("mfg_date")),
-                day(batch.get("exp_date")), text(batch.get("warehouse")), text(batch.get("location")),
-                batch_available, batch_qty, coverage, units(row.get("requested_qty") or row["qty"], "Qty to Book"), minimum,
-                Decimal(distribution) if distribution is not None else None,
-                text((entries or {}).get(str(row["id"]), {}).get("reference")), day((entries or {}).get(str(row["id"]), {}).get("delivery_date")), STATUS])
-        if batch_total != qty:
-            raise rules.AllocationError("The exported FEFO batches do not match the proposed PO line quantity.")
-
-    widths = {"PO Number": 20, "PO Line Number": 16, "Item Name": 36, "Item Code": 20, "NUPCO Code": 23,
-              "Area": 20, "Schedule Date": 18, "PO Line Remaining Quantity": 20, "Eligible Available Quantity": 20,
-              "Proposed Auto Allocation Quantity": 22, "Coverage (%)": 16, "Minimum PO Coverage (%)": 21,
-              "Distribution (%)": 18, "Provisional Allocation Status": 31, "Total Auto Allocation Quantity": 22,
-              "Batch Number": 22, "MFG Date": 18, "EXP Date": 18, "Warehouse": 17, "Storage Location": 27,
-              "Qty to Book": 18, "Shortfall": 16, "Booking Reference": 22, "Delivery Date": 18, "Allocation Status": 32,
-              "Batch Eligible Available Quantity": 23, "Proposed Allocated Quantity From This Batch": 25, "Line Coverage (%)": 18}
-    identifiers = ["PO Number", "PO Line Number", "Item Code", "NUPCO Code", "Batch Number", "Booking Reference"]
-    return [{"name": name, "headers": list(headers), "rows": data,
-             "report_name": STATUS + " — " + name, "typed_value_formats": True,
-             "text_columns": identifiers, "wrap_columns": ["Item Name", "Storage Location", "Provisional Allocation Status"],
-             "column_widths": widths}
+            locations.append(identity[:4] + [text(batch["batch"]), day(batch.get("mfg_date")), day(batch.get("exp_date")),
+                text(batch.get("warehouse")), text(batch.get("location")), text(batch.get("inventory_reference")),
+                text(batch["inventory_id"]), text(batch["allocation_id"]), int(batch["qty"]), reference])
+    widths = {"PO Number": 20, "PO Line Number": 16, "Item Name": 35, "Item Code": 18, "NUPCO Code": 22,
+        "Schedule Date": 18, "Current PO Remaining Qty": 21, "Excel Requested Qty to Book": 24,
+        "Proposed Allocation Qty": 23, "Unfunded Requested Qty": 24, "Coverage (%)": 17,
+        "Minimum PO Coverage (%)": 24, "Distribution (%)": 19, "Allocation Status": 31,
+        "Booking Reference": 23, "Delivery Date": 19, "Batch Number": 24, "MFG": 28, "EXP": 28,
+        "Allocated Quantity": 21, "Warehouse": 18, "Storage Location": 29, "Inventory Reference": 24,
+        "Inventory Receipt/Lot ID": 26, "Inventory Allocation/Source ID": 29}
+    identifiers = ["PO Number", "PO Line Number", "Item Code", "NUPCO Code", "Batch Number", "Booking Reference",
+                   "Inventory Reference", "Inventory Receipt/Lot ID", "Inventory Allocation/Source ID"]
+    status = STATUS if provisional else COMMITTED
+    return [{"name": name, "headers": headers, "rows": data, "report_name": status + " — " + name,
+             "typed_value_formats": True, "text_columns": identifiers,
+             "wrap_columns": ["Item Name", "Storage Location", "Allocation Status", "MFG", "EXP"], "column_widths": widths}
             for name, headers, data in (("PO Line Allocation", LINE_HEADERS, summaries),
-                                       ("Batch Allocation", BATCH_HEADERS, batches))]
+                                       ("Batch Allocation", BATCH_HEADERS, batches),
+                                       ("Location Allocation", LOCATION_HEADERS, locations))]
 
 
 def format_workbook(stream):
@@ -172,7 +128,7 @@ def format_workbook(stream):
                     node.set("applyAlignment", "1")
                     style_cache[key] = str(len(formats)); formats.append(node)
                 return style_cache[key]
-            for number, last in ((1, "R"), (2, "W")):
+            for number, last in ((1, "P"), (2, "K"), (3, "N")):
                 path = f"xl/worksheets/sheet{number}.xml"
                 sheet = ET.fromstring(original.read(path))
                 for row in sheet.findall("./" + tag("sheetData") + "/" + tag("row")):
@@ -181,11 +137,11 @@ def format_workbook(stream):
                     if height:
                         row.set("ht", str(height)); row.set("customHeight", "1")
                     if row_number >= 9:
-                        identifiers = {"A", "B", "D", "E"} | ({"J", "U"} if number == 2 else {"Q"})
-                        numbers = {"H", "I", "J", "K", "L", "M", "O", "P"} if number == 1 else {"H", "I", "O", "P", "Q", "R", "S", "T"}
-                        dates = {"G"} | ({"K", "L", "V"} if number == 2 else {"R"})
-                        percentages = {"K", "L", "M"} if number == 1 else {"Q", "S", "T"}
-                        wrapped = {"C", "F", "N"} | ({"W"} if number == 2 else set())
+                        identifiers = {1: {"A", "B", "D", "E", "O"}, 2: {"A", "B", "D", "E", "F", "K"}, 3: {"A", "B", "D", "E", "J", "K", "L", "N"}}[number]
+                        numbers = {1: {"G", "H", "I", "J", "K", "L", "M"}, 2: {"I", "J"}, 3: {"M"}}[number]
+                        dates = {1: {"F", "P"}, 2: {"G", "H"}, 3: {"F", "G"}}[number]
+                        percentages = {1: {"K", "L", "M"}, 2: {"J"}, 3: set()}[number]
+                        wrapped = {1: {"C", "N"}, 2: {"C", "F", "G", "H"}, 3: {"C", "E", "H", "I"}}[number]
                         for cell in row.findall(tag("c")):
                             column = re.match(r"[A-Z]+", cell.get("r", "")).group()
                             number_format = 49 if column in identifiers else 2 if column in percentages else None

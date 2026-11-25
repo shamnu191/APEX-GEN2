@@ -7,7 +7,7 @@
   <nav class="aa-progress" aria-label="Allocation progress"><span class="{{ 'is-current' if aa.mode == 'create' else 'is-complete' }}"><b>1</b> Select PO Lines</span><i aria-hidden="true">→</i><span class="{{ 'is-current' if aa.mode != 'create' else '' }}"><b>2</b> Review Allocation</span><i aria-hidden="true">→</i><span id="aaConfirmStep"><b>3</b> Confirm Booking</span></nav>
   <div id="aaMessage" class="aa-message" role="status" aria-live="polite" hidden></div>
   <section class="panel" id="aaSelectionSection" {% if aa.mode != 'create' %}hidden{% endif %}>
-    <p id="aaExcelNotice" class="aa-notice" hidden>Uploaded PO lines · Requested quantities cap the shared stock plan. Minimum Coverage and Distribution apply. Use Start New Allocation to start a normal selection.</p>
+    <p id="aaExcelNotice" class="aa-notice" hidden>Uploaded PO lines · Requested quantities cap the shared stock plan. Minimum Coverage and Distribution apply. Partial quantities meeting Minimum Coverage are ready to book.</p>
     <form id="aaFilters" class="aa-filters">
       <label class="form-field aa-search">Search<input name="q" type="search" maxlength="200" placeholder="PO, line, item, NUPCO, hospital or area" autocomplete="off"></label>
       <label class="form-field">PO Type<select name="po_type_id"><option value="">All</option>{% for type in po_types %}<option value="{{ type.id }}">{{ type.name }}</option>{% endfor %}</select></label>
@@ -22,7 +22,7 @@
     <p id="aaStrategyError" class="aa-invalid aa-strategy-error" role="alert" hidden></p>
     </form>
     <div class="aa-results-heading"><div><h2>Eligible PO Lines</h2><p class="text-muted">Funded lines only · Shared stock budget · Earliest Schedule Date first · Minimum coverage: <span id="aaAppliedCoverage">Not entered</span></p></div><div class="aa-table-actions"><button type="button" id="aaExportPage" class="btn btn-secondary" disabled aria-describedby="aaPageExportNote">Download Allocation Excel</button><span class="aa-tag">Up to 50 lines per page</span></div></div>
-    <p id="aaPageExportNote" class="aa-notice">Exports this visible page, selected or not, into PO Line Allocation and Batch Allocation worksheets. Proposed / Not Yet Booked.</p>
+    <p id="aaPageExportNote" class="aa-notice">Exports this visible page, selected or not, into PO Line Allocation, Batch Allocation and Location Allocation worksheets. Proposed / Not Yet Booked.</p>
     <div class="aa-diagnostic-toolbar"><span>Can’t find a PO line?</span><button type="button" id="aaDiagnose" class="btn btn-secondary">Explain searched line eligibility</button></div>
     <div id="aaDiagnostics" class="aa-diagnostics" role="region" aria-label="Read-only stock eligibility" hidden></div>
     <p id="aaPlanStatus" class="aa-plan-status" role="status" aria-live="polite">Empty Search plans all authorized matching open PO lines across eligible item pools before pagination. No stock is reserved.</p>
@@ -47,17 +47,18 @@
       <p class="text-muted" id="aaDistributionNote" role="status">Auto Allocate updates the global planning scope and Distribution (%). Recalculate Allocation uses the last applied filters. Reset to Auto removes only manual quantity overrides.</p>
     </div>{% endif %}
     <div class="aa-scroll" id="aaReview"><p>Select an eligible PO line to calculate its allocation.</p></div>
+    <section id="aaSkippedRows" class="aa-skipped-section" hidden></section>
     <div class="aa-actions aa-footer" id="aaCreateActions" {% if aa.mode != 'create' %}hidden{% endif %}><button class="btn btn-primary" id="aaContinue" type="button" disabled>Continue to Allocation Summary</button></div>
     <div class="aa-actions aa-footer" id="aaReviewActions" {% if aa.mode == 'create' %}hidden{% endif %}>
       {% if aa.mode != 'view' %}<a class="btn btn-secondary" id="aaBackSelection" href="{{ aa.create_url }}">← Back to Selection</a><button class="btn btn-secondary" id="aaSave" type="button">Save as Draft</button><button class="btn btn-secondary" id="aaRecheck" type="button">Recheck &amp; Recalculate Allocation</button>{% endif %}
       <button class="btn btn-secondary" id="aaExport" type="button" disabled>Download Excel</button>
-      {% if aa.mode != 'view' %}<button class="btn btn-primary" id="aaConfirm" type="button" disabled>Confirm &amp; Book</button>{% endif %}
+      {% if aa.mode != 'view' %}<button class="btn btn-primary" id="aaEligibleReview" type="button" hidden>Review Eligible Lines</button><button class="btn btn-primary" id="aaConfirm" type="button" disabled>Confirm &amp; Book</button>{% endif %}
     </div>
   </section>
 </section>
 {% include 'auto_allocation/_dialog.html' %}
 {% include 'auto_allocation/_batch_dialog.html' %}
 <script id="aaConfig" type="application/json">{{ aa|tojson }}</script>
-<link rel="stylesheet" href="{{ url_for('static',filename='css/auto_allocation.css') }}?v=0223">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/auto_allocation.css') }}?v=0224">
 {% endblock %}
-{% block extra_scripts %}<script src="{{ url_for('static',filename='js/auto_allocation.js') }}?v=0223" defer></script>{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static',filename='js/auto_allocation.js') }}?v=0224" defer></script>{% endblock %}

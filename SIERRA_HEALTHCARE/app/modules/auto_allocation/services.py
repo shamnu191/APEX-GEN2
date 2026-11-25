@@ -54,7 +54,7 @@ from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import trackin
 from SIERRA_HEALTHCARE.app.modules.operations.booking_services import create_bookings_bulk
 from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt, InventoryReceiptLocation
 from .models import AutoAllocationDraft, AutoAllocationDraftLine, AutoAllocationDraftBatch
-from . import rules, queries, lifecycle, planning, exclusions
+from . import presentation, rules, queries, lifecycle, planning, exclusions
 
 
 STALE_REVIEW = "The allocation changed. Recalculate and review the updated allocation before downloading or booking."
@@ -158,7 +158,7 @@ def _calculation_data(user, ids, *, lines=None, raw_sources=None):
                         "item_id": str(row["item_id"]), "location_id": str(row["location_id"]),
                         "warehouse_id": str(row["warehouse_id"]) if row.get("warehouse_id") is not None else None,
                         "warehouse": row.get("warehouse_code") or "", "location": " / ".join(str(row.get(k) or "") for k in ("main_location", "rack", "level")).strip(" /"),
-                        "batch": row["batch"], "mfg_date": _iso(row["mfg_date"]), "exp_date": _iso(row["exp_date"]),
+                        "inventory_reference": row.get("inventory_ref") or "", "batch": row["batch"], "mfg_date": _iso(row["mfg_date"]), "exp_date": _iso(row["exp_date"]),
                         "available_qty": str(int(row["available_qty"]))})
     return payloads, sources
 
@@ -178,17 +178,20 @@ def global_plan(user, context, ids=(), *, strict_manual=False):
     context = planning.context(context)
     ids = rules.selected_ids(list(ids))
     if context.get("mode") == "excel_booking":
-        if sorted(ids) != context["excel_line_ids"]:
-            raise rules.AllocationError("Uploaded PO lines changed. Recalculate the Excel selection.")
-        lines = queries.authorized_lines(user, ids)
+        if not set(ids).issubset(context["excel_line_ids"]):
+            raise rules.AllocationError("A selected PO line is outside this Excel allocation. Recalculate the selection.")
+        scope_ids = context["excel_line_ids"]
+        lines = queries.authorized_lines(user, scope_ids)
         item_ids = sorted({line.item_id for line in lines if line.item_id is not None})
         raw_sources = queries.source_rows(item_ids, maximum=planning.MAX_SOURCES)
-        payloads, sources = _calculation_data(user, ids, lines=lines, raw_sources=raw_sources)
+        payloads, sources = _calculation_data(user, scope_ids, lines=lines, raw_sources=raw_sources)
         excluded = exclusions.blocked_line_ids(lines)
         for row in payloads:
             if int(row["id"]) in excluded:
                 row["invalid_reason"] = "Excluded from Auto Allocation"
         result = planning.exact_excel_plan(payloads, sources, context["manual_quantities"], context["excel_open_qty"], threshold=context["minimum_coverage"], distribution=context["distribution_percent"])
+        result["rows"] = [presentation.present(row) for row in result["rows"]]
+        result["funded"] = [row for row in result["rows"] if row["eligible"]]
         result["context"] = context
         return result
     # Editing a funded quantity does not implicitly select it for Booking.
@@ -230,7 +233,7 @@ def global_plan(user, context, ids=(), *, strict_manual=False):
 
 def selected_plan_rows(result, ids):
     allowed = {str(value) for value in ids}
-    return [dict(row) for row in result["rows"] if row["id"] in allowed]
+    return [presentation.present(row) for row in result["rows"] if row["id"] in allowed]
 
 
 def validate_review_context(review, context=None, entries=None, ids=None):
@@ -258,12 +261,15 @@ def preview(user, ids, token, *, previous=None, context=None, entries=None, glob
         "digest": fingerprint, "minimum_coverage": context["minimum_coverage"],
         "global_distribution": context["distribution_percent"], "planner_version": planning.VERSION,
         "context_digest": rules.digest(context), "selection_ids": sorted(str(value) for value in ids)})
-    return {"rows": rows, "review_token": review, "digest": fingerprint, "minimum_coverage": context["minimum_coverage"],
+    skipped = [presentation.present(row) for row in result["rows"]
+               if not row["eligible"] and row["id"] not in {str(i) for i in ids}] if context.get("mode") == "excel_booking" else []
+    return {"rows": rows, "skipped_rows": skipped, "review_token": review, "digest": fingerprint, "minimum_coverage": context["minimum_coverage"],
             "global_distribution": context["distribution_percent"], "plan_digest": result["digest"],
             "manual_quantities": context["manual_quantities"], "planner_version": planning.VERSION,
             "summary": {"selected": len(rows), "full": sum(r["eligible"] and r["qty"] == r["remaining"] for r in rows),
                         "partial": sum(r["eligible"] and r["qty"] != r["remaining"] for r in rows),
-                        "invalid": sum(not r["eligible"] for r in rows)}, "provisional": True}
+                        "invalid": sum(not r["eligible"] for r in rows), "eligible": sum(r["eligible"] for r in rows),
+                        "skipped": sum(not r["eligible"] for r in rows) + len(skipped)}, "provisional": True}
 
 
 def workspace_result(user, ids, entries, context, token, *, page=1, initialize=False, strict_manual=False):
@@ -271,6 +277,7 @@ def workspace_result(user, ids, entries, context, token, *, page=1, initialize=F
     selection_key(token, user)  # Fail before database work for another user/tab.
     result = global_plan(user, context, ids, strict_manual=strict_manual)
     rows, pagination = planning.page(result, page)
+    rows = [presentation.present(row) for row in rows]
     # Funded planning is independent of explicit Review & Book selection.
     # Even a fresh first-due plan starts with no automatically selected row.
     proposal = preview(user, ids, token, context=context, entries=entries, global_result=result)
@@ -314,6 +321,7 @@ def page_export_rows(user, context, token, page_token):
         raise ProposalChanged(STALE_REVIEW)
     result = global_plan(user, context, rules.selected_ids(signed.get("retained_ids", [])))
     rows, pagination = planning.page(result, signed["page"])
+    rows = [presentation.present(row) for row in rows]
     if (pagination["page"] != signed["page"]
             or [row["id"] for row in rows] != signed.get("page_ids")
             or rules.digest(rows) != signed.get("page_digest")):
@@ -360,7 +368,7 @@ def _find_or_new(user, key, version=None):
     return draft
 
 
-def _replace_snapshot(draft, rows, entries, context, bookings=None):
+def _replace_snapshot(draft, rows, entries, context, bookings=None, scope_rows=None):
     if any(row.get("invalid_reason") == "Unavailable / No Longer Authorized" for row in rows):
         raise rules.AllocationError("Remove unavailable or unauthorized lines before saving.")
     draft.lines.clear()
@@ -377,7 +385,10 @@ def _replace_snapshot(draft, rows, entries, context, bookings=None):
             line.batches.append(AutoAllocationDraftBatch(inventory_allocation_id=int(batch["allocation_id"]),
                 inventory_receipt_id=int(batch["inventory_id"]), proposed_qty=int(batch["qty"])))
         draft.lines.append(line)
-    draft.filter_context = planning.context(context)
+    stored = planning.context(context)
+    if context.get("mode") == "excel_booking" and scope_rows is not None:
+        stored["_excel_scope_snapshot"] = [dict(row) for row in scope_rows]
+    draft.filter_context = stored
     draft.updated_at = utcnow()
     draft.version += 1
     db.session.flush()
@@ -395,8 +406,9 @@ def save(user, ids, entries, context, token, version=None):
     if any(line.booking_id is not None for line in draft.lines):
         raise rules.AllocationError("This draft has canonical booking links. Recheck its completion; linked history cannot be overwritten.")
     before = lifecycle.saved_snapshot(draft)
-    rows = selected_plan_rows(global_plan(user, context, ids), ids)
-    _replace_snapshot(draft, rows, entries, context)
+    result = global_plan(user, context, ids)
+    rows = selected_plan_rows(result, ids)
+    _replace_snapshot(draft, rows, entries, context, scope_rows=result["rows"])
     add_audit_event(module="operations", action="auto_allocation_draft_saved", entity_type="auto_allocation_draft",
                     entity_id=draft.id, reference=draft.draft_ref, actor_id=user.id,
                     summary=f"{draft.draft_ref}: saved {len(rows)} provisional lines; no stock reserved.",
@@ -461,7 +473,16 @@ def draft_context(user, draft):
     if draft.status == "BOOKED":
         if len(visible) != len(ids):
             raise rules.AllocationError("One or more committed PO lines are no longer within your access.")
-        result["rows"] = [dict(line.snapshot) for line in draft.lines]
+        result["rows"] = [presentation.present(line.snapshot) for line in draft.lines]
+        # Old snapshots may predate the display reference; resolve only that
+        # stable identity, never quantities, batches, dates or a new stock plan.
+        missing_refs = {int(b["inventory_id"]) for row in result["rows"] for b in row["batches"] if not b.get("inventory_reference")}
+        refs = dict(db.session.execute(select(InventoryReceipt.id, InventoryReceipt.display_reference).where(InventoryReceipt.id.in_(missing_refs))).all()) if missing_refs else {}
+        for row in result["rows"]:
+            row["batches"] = [{**b, "inventory_reference": b.get("inventory_reference") or refs.get(int(b["inventory_id"]), "")} for b in row["batches"]]
+        scope = [row for row in stored_filters.get("_excel_scope_snapshot", []) if int(row["id"]) not in ids]
+        permitted_scope = {str(line.id) for line in queries.authorized_lines(user, [int(row["id"]) for row in scope])} if scope else set()
+        result["skipped_rows"] = [presentation.present(row) for row in scope if row["id"] in permitted_scope]
         result["booked_at"] = _iso(draft.booked_at)
         result["booking_ids"] = [str(line.booking_id) for line in draft.lines if line.booking_id is not None]
         result["provisional"] = False
@@ -521,16 +542,19 @@ def confirm(user, ids, entries, context, token, review_token, version=None):
     if receipt_ids:
         list(db.session.scalars(select(InventoryReceipt.id).where(InventoryReceipt.id.in_(receipt_ids))
                                 .order_by(InventoryReceipt.id).with_for_update()))
-    rows = selected_plan_rows(global_plan(user, context, ids), ids)
+    final_plan = global_plan(user, context, ids)
+    rows = selected_plan_rows(final_plan, ids)
     if rules.proposal_digest(rows) != signed_review["digest"]:
         raise ProposalChanged(STALE_REVIEW)
+    presentation.validate_sources(rows)
     excel_mode = context.get("mode") == "excel_booking"
     if excel_mode:
         by_order = {}
         for row in rows:
-            if (not row["eligible"] or int(row["qty"]) != int(context["manual_quantities"][row["id"]])
-                    or int(row.get("shortfall") or 0)):
-                raise rules.AllocationError("Excel Qty to Book must be fully funded on every line. Correct shortages and Recalculate FEFO.")
+            if (not row["eligible"] or int(row["qty"]) > int(context["manual_quantities"][row["id"]])
+                    or int(row["qty"]) > int(row["remaining"])
+                    or not rules.sufficient(int(row["qty"]), int(row["remaining"]), context["minimum_coverage"])):
+                raise rules.AllocationError("Select only eligible lines that meet Minimum Coverage. Skipped lines cannot be booked.")
             by_order.setdefault(str(row["order_id"]), []).append(row)
         groups = {}
         for order_id, group in by_order.items():
@@ -573,7 +597,7 @@ def confirm(user, ids, entries, context, token, review_token, version=None):
         created.update({int(b.operations_entry_id): int(b.id) for b in bookings})
     if set(created) != set(ids) or len(set(created.values())) != len(ids):
         raise rules.AllocationError("The Booking service did not return every selected line. No allocation will be marked complete.")
-    _replace_snapshot(draft, rows, entries, context, created)
+    _replace_snapshot(draft, rows, entries, context, created, scope_rows=final_plan["rows"])
     draft.status = "BOOKED"
     draft.booked_at = utcnow()
     draft.submission_digest = submitted_digest
@@ -581,6 +605,9 @@ def confirm(user, ids, entries, context, token, review_token, version=None):
         entity_id=draft.id, reference=draft.draft_ref, actor_id=user.id,
         summary=f"{draft.draft_ref}: committed {len(created)} lines into {len(groups)} canonical Booking header(s).",
         metadata={"booking_ids": list(created.values()), "references": sorted(committed_refs), "source": "Excel Booking Upload" if excel_mode else "Auto Allocation", "version": draft.version,
+                  "requested_targets": context.get("manual_quantities") if excel_mode else None,
+                  "booked_quantities": {row["id"]: row["qty"] for row in rows},
+                  "skipped_ids": [row["id"] for row in final_plan["rows"] if int(row["id"]) not in ids] if excel_mode else [],
                   "previous_saved_proposal": before, "booked_by": str(user.id), "booked_at": _iso(draft.booked_at)})
     db.session.flush()
     return draft, False

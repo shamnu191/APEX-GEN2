@@ -1,9 +1,9 @@
-# APEX GEN2 0223 — DigitalOcean deployment
+# APEX GEN2 0224 — DigitalOcean deployment
 
 This is one complete application: the root `run:app` hosts Sierra Healthcare
 and Sierra Life. Healthcare uses `DATABASE_URL`; Life uses
 `SIERRA_LIFE_DATABASE_URL`. These must identify two separate PostgreSQL databases.
-APEX 0223 retains all 0222 Procurement, Inventory, Stock Holding, Expired Return, physical Inventory export, ASN and Auto Allocation functionality. It adds a dedicated Auto Allocation Excel Upload page with explicit Minimum PO Coverage (%) and/or Distribution (%) strategy, shared-stock FEFO planning, batch review, Draft and Confirm & Book integration, and strategy persistence across proposals and exports. **0223 adds no migration**: the latest included Healthcare revision remains `20261125_0222_expired_return`, introduced in 0222; Sierra Life is unchanged. Existing bounded Excel import and database timeouts remain configured.
+APEX 0224 retains the complete 0223 Excel Auto Allocation strategy flow, Expired Return, Procurement, Inventory, Holdings, ASN and both workspaces. It adds eligibility-aware partial allocation at the Minimum PO Coverage threshold, Review Eligible Lines with skipped lines visible, canonical batch-level presentation across source positions, and reconciled PO Line Allocation / Batch Allocation / Location Allocation reports for previews and committed bookings. **0224 adds no migration**: Healthcare remains at source head `20261125_0222_expired_return` (introduced in 0222), and Sierra Life stays unchanged. Existing bounded upload, database and Gunicorn timeout settings are preserved.
 
 ## Read this before the first release
 
@@ -207,7 +207,7 @@ by the existing application. With both schemas verified, follow the existing
 apply/verify commands; check their current help before use. Preserve an existing verified
 cutover; never manufacture a marker or reimport live Factory history.
 
-Before reopening normal writes, verify the Healthcare 0222 schema and test Expired Return creation, full physical location allocation, the Expired Stock appearance, physical exports, and Excel Auto Allocation FEFO (including expired-stock exclusion). Check existing Admin/non-Admin login, the
+Before reopening normal writes, verify the Healthcare 0222 schema and test Expired Return creation, full physical location allocation, Expired Stock, physical exports, and Excel Auto Allocation FEFO (including expired-stock exclusion). For 0224, test partial allocation versus Minimum PO Coverage with real current PO balances, mixed eligible/skipped rows, exact hidden physical source identity, and totals reconciled across PO Line Allocation / Batch Allocation / Location Allocation in preview, draft and committed reports. Test concurrent booking and stale-preview rejection on restored data. Check existing Admin/non-Admin login, the
 workspace switcher, assigned permissions, both queues, an authorized factory
 dispatch/Healthcare receipt, correct stock ownership, exports/PDFs, notifications
 and requester-only Delivery Request decisions. The Aurora UI and existing approval

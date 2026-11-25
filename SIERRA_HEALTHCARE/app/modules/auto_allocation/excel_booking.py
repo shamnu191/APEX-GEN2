@@ -1,4 +1,4 @@
-"""Healthcare Auto Allocation: exact-quantity Excel entry, canonical FEFO/booking.
+"""Healthcare Auto Allocation: target-quantity Excel entry, canonical FEFO/booking.
 
 No independent stock ledger, reservation model or database migration. Upload and
 recalculate are read-only; Save creates only the existing provisional draft;
@@ -103,8 +103,11 @@ def _request_payload():
         raise rules.AllocationError("Excel Booking action needs a valid JSON review.")
     context = planning.context(payload.get("context"))
     if context.get("mode") != "excel_booking":
-        raise rules.AllocationError("Reopen Excel Booking Upload to process exact booking quantities.")
-    return payload, context, context["excel_line_ids"]
+        raise rules.AllocationError("Reopen Excel Booking Upload to prepare the requested booking targets.")
+    ids = rules.selected_ids(payload.get("ids", context["excel_line_ids"]))
+    if not set(ids).issubset(context["excel_line_ids"]):
+        raise rules.AllocationError("Selected lines are outside this Excel allocation.")
+    return payload, context, ids
 
 
 def _entries(payload, ids):
@@ -197,7 +200,7 @@ def register_excel(bp, config):
         payload, context, ids = _request_payload()
         proposed = services.preview(current_user, ids, payload.get("session_token"), context=context)
         return jsonify(ok=True, context=context, proposal=proposed,
-                       message="Current Open Qty and FEFO batches rechecked; no stock was reserved.")
+                       message="Current Open Qty, Minimum Coverage and FEFO batches rechecked; no stock was reserved.")
 
     @bp.post("/api/excel/save")
     @login_required
@@ -243,8 +246,6 @@ def register_excel(bp, config):
         proposal = services.preview(current_user, ids, payload["session_token"], context=context)
         if review.get("digest") != proposal["digest"]:
             raise services.ProposalChanged(services.STALE_REVIEW)
-        if any(not row["eligible"] for row in proposal["rows"]):
-            raise rules.AllocationError("Correct all targets and minimum-coverage/stock shortfalls before exporting a complete allocation.")
         response = send_file(BytesIO(proposal_bytes(proposal["rows"], _entries(payload, ids))), as_attachment=True,
                              download_name="Auto_Allocation_Excel_Batch_Proposal.xlsx",
                              mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")

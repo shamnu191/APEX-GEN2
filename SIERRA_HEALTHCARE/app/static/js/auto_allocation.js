@@ -36,28 +36,21 @@
   $('aaDialogClose').addEventListener('click',()=>closeDialog());
   function errorDialog(message){return modal({title:'Allocation could not be completed',text:message,kind:'error'});}
   const coverage=row=>`<span class="aa-coverage ${!row.eligible&&row.validation?'is-invalid':row.coverage==='100.00'?'is-full':'is-partial'}">${esc(row.coverage)}%</span>`;
-  // Group selected positions only by canonical receipt identity, never by a
-  // printed batch name. Keep every location allocation in the server snapshot.
+  // The server groups by canonical PO line, Item and normalized printed batch.
+  // row.batches remains the exact physical source list used for reservations.
   function selectedBatches(row) {
-    const grouped=new Map();
-    for(const batch of row.batches||[]) {
-      if(!/^[1-9][0-9]*$/.test(String(batch.inventory_id||'')) || !/^[0-9]+$/.test(String(batch.qty??'')))
-        throw new Error('Batch identity or quantity is missing. Recheck this allocation.');
-      const key=String(batch.inventory_id),qty=BigInt(batch.qty);
-      if(qty<=0n)throw new Error('Selected batch quantities must be positive. Recheck this allocation.');
-      if(!grouped.has(key))grouped.set(key,{...batch,qty:0n,positions:[]});
-      const group=grouped.get(key);
-      if(group.batch!==batch.batch || group.mfg_date!==batch.mfg_date || group.exp_date!==batch.exp_date)
-        throw new Error('Batch metadata is inconsistent. Recheck this allocation.');
-      group.qty+=qty;group.positions.push(batch);
-    }
-    const batches=[...grouped.values()].map(b=>({...b,qty:String(b.qty)}));
+    const batches=row.display_batches||[];
     const total=batches.reduce((sum,b)=>sum+BigInt(b.qty),0n);
-    if(total!==BigInt(row.qty||0))throw new Error('Selected batch quantities do not match Quantity to Book. Recheck this allocation.');
+    if(total!==BigInt(row.qty||0))throw new Error('Batch and location totals do not reconcile. Recalculate before booking.');
     return batches;
   }
+  function lineStatus(row){
+    const text=committed?'COMMITTED — BOOKED':row.allocation_status||row.validation;
+    const tone=committed?'ready':row.status_tone||'attention';
+    return `<span class="aa-line-status aa-status-${esc(tone)}">${esc(text)}</span><small class="aa-line-note">${esc(committed?'Original committed allocation':row.status_note||'')}</small>`;
+  }
   function batchDetails(row) {
-    if(!row.batches?.length)return '<span class="aa-notice">No eligible proposal</span>';
+    if(!row.batches?.length)return '<span class="aa-notice">No allocated stock</span>';
     const batches=selectedBatches(row);
     if(batches.length>1)return `<button type="button" class="btn btn-secondary aa-batch-button" data-batches="${esc(row.id)}" aria-haspopup="dialog" aria-controls="aaBatchDialog">Multiple Batches (${batches.length})</button>`;
     const b=batches[0];
@@ -67,7 +60,7 @@
   function closeBatches(){if(!batchDialog?.open)return;batchDialog.close();if(batchOrigin?.isConnected)batchOrigin.focus();batchOrigin=null;}
   function openBatches(id,origin){
     if(transactionBusy||!batchDialog||dialog?.open)return;
-    const row=lastResultRows.find(r=>String(r.id)===String(id)) || plan?.rows.find(r=>String(r.id)===String(id));if(!row)return;
+    const row=lastResultRows.find(r=>String(r.id)===String(id)) || plan?.rows.find(r=>String(r.id)===String(id)) || plan?.skipped_rows?.find(r=>String(r.id)===String(id));if(!row)return;
     try{
       const batches=selectedBatches(row);batchOrigin=origin;
       $('aaBatchContext').textContent=`PO ${row.po_number} · Line ${row.line_number}`;
@@ -118,10 +111,12 @@
     if($('aaAutoAllocate'))$('aaAutoAllocate').textContent=exactMode()?'Apply Strategy & Recalculate':'Auto Allocate';
     if($('aaExcelNotice'))$('aaExcelNotice').hidden=!exactMode();
     if($('aaResetAuto'))$('aaResetAuto').hidden=exactMode();
+    if($('aaContinue'))$('aaContinue').textContent=exactMode()?'Review Eligible Lines':'Continue to Allocation Summary';
+    if($('aaEligibleReview'))$('aaEligibleReview').hidden=!exactMode()||committed||readOnly||!plan?.summary.invalid;
     if($('aaThresholdNote'))$('aaThresholdNote').hidden=false;
-    if(exactMode()&&$('aaDistributionNote'))$('aaDistributionNote').textContent='Edit Qty to Book and recalculate FEFO. Targets must be fully funded and satisfy Minimum Coverage before confirmation.';
+    if(exactMode()&&$('aaDistributionNote'))$('aaDistributionNote').textContent='Edit Qty to Book and recalculate FEFO. Partial quantities meeting Minimum Coverage can be booked. The original target remains visible.';
     if(exactMode()&&$('aaProvisionalNote')&&!committed)$('aaProvisionalNote').textContent='Uploaded targets are provisional until Confirm & Book. Saving a draft does not reserve stock.';
-    if($('aaGroupingNote')&&exactMode())$('aaGroupingNote').textContent='Exact uploaded quantities. One booking per PO line, with all FEFO source allocations. Blank references use automatic BK numbering.';
+    if($('aaGroupingNote')&&exactMode())$('aaGroupingNote').textContent='Book the reviewed proposed quantity. One booking per PO line preserves every physical source. Blank references use automatic BK numbering.';
   }
   function payload() {return {manual_quantities:{...state.manual_quantities},ids:[...state.ids],entries:Object.fromEntries(state.ids.map(id=>[id,{reference:state.entries[id]?.reference||'',delivery_date:state.entries[id]?.delivery_date||null}])),filters:state.filters,session_token:state.session_token,version:state.version,draft_id:state.draft_id,review_token:reviewToken};}
   async function api(path, {method='GET',data,signal,blob=false,pdf=false}={}) {
@@ -204,7 +199,7 @@
     if($('aaDistributionNote'))$('aaDistributionNote').textContent='Inputs changed. Press Recalculate Allocation before reviewing or booking the new proposal.';
   }
   function distributionBreakdown(row){
-    if(exactMode())return `<div class="aa-target-breakdown"><small>Requested Qty to Book: ${num(row.requested_qty)}</small><small>Proposed Allocation: ${num(row.qty)} · Shortfall: ${num(row.shortfall||0)}</small><small>Minimum Coverage: ${row.minimum_coverage==null?'Not entered':esc(row.minimum_coverage)+'%'} · Distribution: ${row.distribution_percent==null?'Not entered':esc(row.distribution_percent)+'%'}</small><small>First pass: ${num(row.initial_qty)} · Additional: ${num(row.additional_qty)}</small></div>`;
+    if(exactMode())return `<div class="aa-target-breakdown"><small>Requested Qty to Book: ${num(row.requested_qty)}</small><small>Proposed Allocation: ${num(row.qty)} · Unfunded: ${num(row.shortfall||0)}</small><small>Minimum Coverage: ${row.minimum_coverage==null?'Not entered':esc(row.minimum_coverage)+'%'} · Distribution: ${row.distribution_percent==null?'Not entered':esc(row.distribution_percent)+'%'}</small><small>First pass: ${num(row.initial_qty)} · Additional: ${num(row.additional_qty)}</small></div>`;
     const manual=row.manual_qty!=null?`<small class="aa-manual-tag">Manual Quantity: ${num(row.manual_qty)} (protected)</small>`:'';
     if(row.distribution_percent==null)return manual+'<small>Default earliest-due allocation</small>';
     return manual+`<details class="aa-distribution-breakdown"><summary>Distribution ${esc(row.distribution_percent)}%</summary><small>Initial: ${num(row.initial_qty)} · Additional due-priority: ${num(row.additional_qty)}<br>Final: ${num(row.qty)} · Remaining: ${num(row.remaining)}</small></details>`;
@@ -212,7 +207,9 @@
   function syncResultProposals(){ /* Results already come from the same global plan. */ }
   function qtyInput(row){
     const id=String(row.id),value=pendingQtyEdits.has(id)?pendingQtyEdits.get(id):(exactMode()?state.manual_quantities[id]:row.qty);
-    return `<input class="aa-auto-qty" type="text" inputmode="numeric" autocomplete="off" value="${esc(value)}" data-auto-qty="${esc(id)}" data-remaining="${esc(row.remaining)}" aria-label="Auto Allocation Quantity for PO ${esc(row.po_number)} line ${esc(row.line_number)}" aria-describedby="aaQtyError-${esc(id)}"><small class="aa-invalid aa-qty-error" id="aaQtyError-${esc(id)}" data-qty-error="${esc(id)}" role="alert"></small>${row.manual_qty!=null?`<small class="aa-manual-tag">${exactMode()?'Requested target':'Manual quantity protected'}</small>`:''}`;
+    const input=`<input class="aa-auto-qty" type="text" inputmode="numeric" autocomplete="off" value="${esc(value)}" data-auto-qty="${esc(id)}" data-remaining="${esc(row.remaining)}" aria-label="${exactMode()?'Requested Target':'Auto Allocation Quantity'} for PO ${esc(row.po_number)} line ${esc(row.line_number)}" aria-describedby="aaQtyError-${esc(id)}"><small class="aa-invalid aa-qty-error" id="aaQtyError-${esc(id)}" data-qty-error="${esc(id)}" role="alert"></small>`;
+    if(exactMode())return `<strong class="aa-proposed-booking">${num(row.qty)}</strong><small>Proposed Booking Qty</small><label class="aa-target-input">Requested Target${input}</label>`;
+    return input+(row.manual_qty!=null?'<small class="aa-manual-tag">Manual quantity protected</small>':'');
   }
   function renderLines(rows, before=null){
     lastResultRows=rows;
@@ -259,17 +256,10 @@
     if(next.size>config.max_selection){notify(`Select at most ${config.max_selection} lines per allocation.`,true);syncSelections();return;}
     const known=new Map([...(plan?.rows||[]),...lastResultRows].map(row=>[String(row.id),row]));
     invalidateAllocation();state.ids=[...next];
-    if(exactMode()){
-      state.filters.excel_line_ids=[...state.ids];
-      state.manual_quantities=Object.fromEntries(state.ids.map(id=>[id,state.manual_quantities[id]]));
-      state.filters.manual_quantities={...state.manual_quantities};
-      state.filters.excel_open_qty=Object.fromEntries(state.ids.filter(id=>id in (state.filters.excel_open_qty||{})).map(id=>[id,state.filters.excel_open_qty[id]]));
-      lastResultRows=lastResultRows.filter(row=>next.has(String(row.id)));
-    }
     for(const id of state.ids)state.entries[id]||={reference:'',delivery_date:null};
     for(const id of Object.keys(state.entries))if(!next.has(id))delete state.entries[id];
     const rows=state.ids.map(id=>known.get(id)).filter(Boolean);
-    plan={rows,summary:{selected:rows.length,full:rows.filter(r=>r.eligible&&r.qty===r.remaining).length,
+    plan={rows,skipped_rows:plan?.skipped_rows||[],summary:{selected:rows.length,eligible:rows.filter(r=>r.eligible).length,skipped:rows.filter(r=>!r.eligible).length+(plan?.skipped_rows?.length||0),full:rows.filter(r=>r.eligible&&r.qty===r.remaining).length,
       partial:rows.filter(r=>r.eligible&&r.qty!==r.remaining).length,invalid:rows.filter(r=>!r.eligible).length}};
     state.initialHandled=true;persist();syncSelections();renderPlan();
     if($('aaDistributionNote'))$('aaDistributionNote').textContent='Selection updated locally. Stock budgets are unchanged; Continue revalidates the selected lines before review.';
@@ -302,7 +292,7 @@
       const invalid=plan.summary.invalid;
       if($('aaPlanStatus'))$('aaPlanStatus').textContent=highlight?'Allocation updated. Extra stock comes from unused balance, then latest-due unprotected lines. Newly unfunded selections remain below for review.':`${result.pagination.total} funded eligible lines · ${result.plan_summary?.funded_items??'—'} funded items · One shared plan across all result pages.`;
       if($('aaDistributionNote'))$('aaDistributionNote').textContent='Applied plan uses one stock budget across the candidate scope and retained selections. Pending filter edits are not applied until Auto Allocate.';
-      if(invalid)notify('Selected lines that are no longer funded, below minimum or invalid remain in review. Correct or remove them before booking.',true);
+      if(invalid)notify(exactMode()?'Review Eligible Lines to continue. Skipped lines stay visible and will not be booked.':'Some selected lines need attention. Correct or remove them before booking.',!exactMode());
       else notify('Shared allocation plan updated. No stock has been reserved.');
       return true;
     }catch(error){
@@ -325,8 +315,9 @@
     if(!/^(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)$/.test(raw))message='Enter a whole number of units, zero or greater.';
     else{
       normalized=String(BigInt(raw.replaceAll(',','')));
-      if(exactMode()&&BigInt(normalized)<=0n)message='Exact Qty to Book must be positive.';
-      if(BigInt(normalized)>BigInt(input.dataset.remaining))message='Quantity cannot exceed this line’s Remaining Quantity.';
+      if(exactMode()&&BigInt(normalized)<=0n)message='Requested Target must be positive.';
+      if(BigInt(normalized)>9223372036854775807n)message='Quantity exceeds the supported range.';
+      else if(!exactMode()&&BigInt(normalized)>BigInt(input.dataset.remaining))message='Quantity cannot exceed this line’s Remaining Quantity.';
     }
     input.setCustomValidity(message);input.setAttribute('aria-invalid',String(Boolean(message)));
     const hint=$('aaQtyError-'+input.dataset.autoQty);if(hint)hint.textContent=message;
@@ -347,12 +338,13 @@
   function updateButtons() {
     const pendingInvalid=invalidPercentagePair()||percentageEditsPending();
     const valid=Boolean(plan && plan.summary.invalid===0 && state.ids.length && reviewToken && !transactionBusy && !searchBusy && pendingQtyEdits.size===0 && !pendingInvalid);
-    if($('aaContinue')) $('aaContinue').disabled=!(plan&&plan.summary.invalid===0&&state.ids.length&&!transactionBusy&&!searchBusy&&!pendingQtyEdits.size&&!pendingInvalid);
+    if($('aaContinue')) $('aaContinue').disabled=!(plan&&(exactMode()?plan.rows.some(r=>r.eligible):plan.summary.invalid===0)&&state.ids.length&&!transactionBusy&&!searchBusy&&!pendingQtyEdits.size&&!pendingInvalid);
+    if($('aaEligibleReview'))$('aaEligibleReview').disabled=!(plan?.rows.some(r=>r.eligible)&&!transactionBusy&&!searchBusy&&!pendingQtyEdits.size&&!pendingInvalid);
     // Header and row checkbox state is synchronized together below.
     if($('aaExportPage'))$('aaExportPage').disabled=!lastResultRows.length||!tablePageToken||transactionBusy||searchBusy||pendingQtyEdits.size>0||pendingInvalid;
     syncSelections();
     if($('aaConfirm')) $('aaConfirm').disabled=!valid || committed;
-    if($('aaExport')) $('aaExport').disabled=committed?transactionBusy:!valid;
+    if($('aaExport')) $('aaExport').disabled=committed?transactionBusy:!(plan&&state.ids.length&&reviewToken&&!transactionBusy&&!searchBusy&&!pendingQtyEdits.size&&!pendingInvalid);
     if($('aaSave')) $('aaSave').disabled=!state.ids.length || transactionBusy || searchBusy || committed || pendingQtyEdits.size>0 || pendingInvalid;
     if($('aaRecheck')) $('aaRecheck').disabled=transactionBusy||committed||invalidPercentagePair();
     if($('aaApplyReference')) $('aaApplyReference').disabled=transactionBusy||committed;
@@ -365,7 +357,7 @@
   }
   function metrics(summary) {
     const groups=exactMode()?new Set((plan?.rows||[]).map(row=>row.order_id)).size:new Set(state.ids.map(id=>String(state.entries[id]?.reference||'').trim()).filter(Boolean)).size;
-    const values=[...(config.mode==='create'?[['Eligible PO lines',eligibleTotal]]:[]),['Selected lines',summary.selected],['Full coverage',summary.full],['Partial coverage',summary.partial],['Needs attention',summary.invalid],...(config.mode!=='create'?[['Booking groups',groups]]:[])];
+    const values=[...(config.mode==='create'?[['Eligible PO lines',eligibleTotal]]:[]),['Selected lines',summary.selected],...(exactMode()?[['Eligible for Booking',committed?0:(plan?.rows||[]).filter(r=>r.eligible).length],['Skipped',summary.skipped??summary.invalid]]:[['Full coverage',summary.full],['Partial coverage',summary.partial],['Needs attention',summary.invalid]]),...(config.mode!=='create'?[['Booking groups',groups]]:[])];
     $('aaMetrics').innerHTML=values.map(([label,value])=>`<div class="aa-metric"><strong>${value===null?'—':num(value)}</strong>${esc(label)}</div>`).join('');
   }
   function renderPlan() {
@@ -377,14 +369,20 @@
     metrics(plan.summary);
     const compact=config.mode==='create';
     if(compact) {
-      $('aaReview').innerHTML='<table class="table aa-table"><thead><tr><th>PO / Line</th><th>Item</th><th>Schedule Date</th><th class="num">Quantity to Book</th><th>Coverage / Validation</th><th>FEFO proposal</th><th>Action</th></tr></thead><tbody>'+plan.rows.map(row=>`<tr><td>${esc(row.po_number)} / ${esc(row.line_number)}</td><td class="aa-item">${esc(row.item_name || 'Unavailable')} - ${esc(row.item_code||'')}<small>${esc(row.nupco)}</small></td><td>${esc(row.schedule_date || '—')}</td><td class="num">${exactMode()&&!readOnly&&!committed?qtyInput(row):num(row.qty)}${distributionBreakdown(row)}</td><td class="${row.eligible?'':'aa-invalid'}">${esc(row.coverage)}% · ${esc(row.validation)}</td><td>${row.batches?.length?batchDetails(row):'No eligible proposal'}</td><td><button class="btn btn-secondary" data-remove="${esc(row.id)}" type="button">Remove</button>${row.manual_qty!=null&&!exactMode()?`<button class="btn btn-secondary aa-reset-line" data-reset-qty="${esc(row.id)}" type="button">Reset to Auto</button>`:''}</td></tr>`).join('')+'</tbody></table>';
+      $('aaReview').innerHTML='<table class="table aa-table"><thead><tr><th>PO / Line</th><th>Item</th><th>Schedule Date</th><th class="num">Quantity to Book</th><th>Coverage / Validation</th><th>FEFO proposal</th><th>Action</th></tr></thead><tbody>'+plan.rows.map(row=>`<tr><td>${esc(row.po_number)} / ${esc(row.line_number)}</td><td class="aa-item">${esc(row.item_name || 'Unavailable')} - ${esc(row.item_code||'')}<small>${esc(row.nupco)}</small></td><td>${esc(row.schedule_date || '—')}</td><td class="num">${exactMode()&&!readOnly&&!committed?qtyInput(row):num(row.qty)}${distributionBreakdown(row)}</td><td>${lineStatus(row)}<small>${esc(row.coverage)}% coverage</small></td><td>${row.batches?.length?batchDetails(row):'No eligible proposal'}</td><td><button class="btn btn-secondary" data-remove="${esc(row.id)}" type="button">Remove</button>${row.manual_qty!=null&&!exactMode()?`<button class="btn btn-secondary aa-reset-line" data-reset-qty="${esc(row.id)}" type="button">Reset to Auto</button>`:''}</td></tr>`).join('')+'</tbody></table>';
     } else {
-      const header=`<table class="table aa-table aa-review-table"><thead><tr><th>PO Number</th><th>PO Line</th><th>Item / NUPCO</th><th>Batch Details</th><th class="num">Remaining Quantity</th><th class="num">Quantity to Book</th><th>Assigned User</th><th>Booking Reference${exactMode()?' — Optional':' *'}</th><th>Delivery Date</th></tr></thead><tbody>`;
+      const header=`<table class="table aa-table aa-review-table"><thead><tr><th>PO Number</th><th>PO Line</th><th>Item / NUPCO</th><th>Batch Details</th><th class="num">Remaining Quantity</th><th class="num">${exactMode()?'Proposed Booking / Target':'Quantity to Book'}</th><th>Assigned User</th><th>Booking Reference${exactMode()?' — Optional':' *'}</th><th>Delivery Date</th></tr></thead><tbody>`;
       const rows=plan.rows.map(row=>{
         const entry=state.entries[row.id] || {reference:'',delivery_date:null};
-        return `<tr><td>${esc(row.po_number)}<small class="${row.overdue?'aa-overdue':''}">Schedule: ${esc(row.schedule_date || '—')}</small>${!readOnly&&!committed?`<button class="btn btn-secondary aa-row-action" data-remove="${esc(row.id)}" type="button">Remove</button>`:''}</td><td>${esc(row.line_number)}</td><td class="aa-item">${esc(row.item_name || 'Unavailable')} - ${esc(row.item_code||'')}<small>${esc(row.nupco)}</small><small class="${row.eligible?'':'aa-invalid'}">${esc(row.validation)} · ${esc(row.coverage)}%</small><small class="aa-changed">${esc((row.changes || []).join(' · '))}</small><button type="button" class="btn btn-secondary aa-row-action aa-guarantee" data-guarantee="${esc(row.id)}" aria-label="Download Guarantee Letter for PO ${esc(row.po_number)} line ${esc(row.line_number)}" ${(!committed&&(!row.eligible||readOnly))?'disabled':''}>Download Guarantee Letter</button></td><td class="aa-batch-cell">${batchDetails(row)}</td><td class="num">${num(row.remaining)}</td><td class="num">${exactMode()&&!readOnly&&!committed?qtyInput(row):num(row.qty)}${distributionBreakdown(row)}</td><td>${esc(row.assigned_user || '—')}</td><td>${readOnly||committed?esc(entry.reference || '—'):`<input class="aa-ref" data-ref="${esc(row.id)}" maxlength="32" aria-label="Booking Reference for ${esc(row.po_number)} line ${esc(row.line_number)}" value="${esc(entry.reference)}" ${exactMode()?'':'required'}>`}</td><td>${readOnly||committed?esc(entry.delivery_date || '—'):`<input class="aa-date" type="date" data-date="${esc(row.id)}" aria-label="Optional Delivery Date for ${esc(row.po_number)} line ${esc(row.line_number)}" value="${esc(entry.delivery_date || '')}">`}</td></tr>`;
+        return `<tr><td>${esc(row.po_number)}<small class="${row.overdue?'aa-overdue':''}">Schedule: ${esc(row.schedule_date || '—')}</small>${!readOnly&&!committed?`<button class="btn btn-secondary aa-row-action" data-remove="${esc(row.id)}" type="button">Remove</button>`:''}</td><td>${esc(row.line_number)}</td><td class="aa-item">${esc(row.item_name || 'Unavailable')} - ${esc(row.item_code||'')}<small>${esc(row.nupco)}</small>${lineStatus(row)}<small>${esc(row.coverage)}% coverage</small><small class="aa-changed">${esc((row.changes || []).join(' · '))}</small><button type="button" class="btn btn-secondary aa-row-action aa-guarantee" data-guarantee="${esc(row.id)}" aria-label="Download Guarantee Letter for PO ${esc(row.po_number)} line ${esc(row.line_number)}" ${(!committed&&(!row.eligible||readOnly))?'disabled':''}>Download Guarantee Letter</button></td><td class="aa-batch-cell">${batchDetails(row)}</td><td class="num">${num(row.remaining)}</td><td class="num">${exactMode()&&!readOnly&&!committed?qtyInput(row):num(row.qty)}${distributionBreakdown(row)}</td><td>${esc(row.assigned_user || '—')}</td><td>${readOnly||committed?esc(entry.reference || '—'):`<input class="aa-ref" data-ref="${esc(row.id)}" maxlength="32" aria-label="Booking Reference for ${esc(row.po_number)} line ${esc(row.line_number)}" value="${esc(entry.reference)}" ${exactMode()?'':'required'}>`}</td><td>${readOnly||committed?esc(entry.delivery_date || '—'):`<input class="aa-date" type="date" data-date="${esc(row.id)}" aria-label="Optional Delivery Date for ${esc(row.po_number)} line ${esc(row.line_number)}" value="${esc(entry.delivery_date || '')}">`}</td></tr>`;
       }).join('');
       $('aaReview').innerHTML=header+(rows || '<tr><td colspan="9">No PO lines selected. Return to selection to choose eligible lines.</td></tr>')+'</tbody></table>';
+    }
+    const skipped=plan.skipped_rows||[];
+    const skippedBox=$('aaSkippedRows');
+    if(skippedBox){
+      skippedBox.hidden=!skipped.length;
+      skippedBox.innerHTML=skipped.length?`<h3>${committed?'Not booked':'Skipped lines'} (${skipped.length})</h3><p class="aa-notice">These lines are not part of this booking. ${committed?'Original reviewed quantities are preserved.':'Use Back to Selection to edit targets or change the strategy.'}</p><div class="aa-scroll"><table class="table aa-table"><thead><tr><th>PO / Line</th><th>Item</th><th class="num">Requested</th><th class="num">Allocated</th><th>Status</th></tr></thead><tbody>${skipped.map(row=>`<tr><td>${esc(row.po_number)} / ${esc(row.line_number)}</td><td>${esc(row.item_name||'Unavailable')} - ${esc(row.item_code||'')}</td><td class="num">${exactMode()&&!committed&&!readOnly&&compact?qtyInput(row):num(row.requested_qty)}</td><td class="num">${num(row.qty)}</td><td>${committed?'<span class="aa-line-status aa-status-skipped">Not booked</span>':lineStatus(row)}</td></tr>`).join('')}</tbody></table></div>`:'';
     }
     syncResultProposals();syncSelections();updateButtons();
   }
@@ -399,7 +397,7 @@
       const result=await api('/api/proposal',{method:'POST',data:payload(),signal:proposalController.signal});
       if(ticket!==proposalTicket)return;
       plan=result;reviewToken=result.review_token;pendingQtyEdits.clear();renderPlan();persist();
-      notify(result.summary.invalid?'Some retained lines are unfunded or invalid. Correct them before booking.':'Global plan revalidated. No stock reserved.',Boolean(result.summary.invalid));
+      notify(result.summary.invalid?(exactMode()?'Review Eligible Lines to continue. Skipped lines will not be booked.':'Some selected lines need attention before booking.'):'Allocation revalidated. No stock reserved.',Boolean(result.summary.invalid)&&!exactMode());
     }catch(error){if(error.name!=='AbortError'&&ticket===proposalTicket){reviewToken=null;notify(error.message,true);}}
     finally{if(ticket===proposalTicket){$('aaSummarySection').setAttribute('aria-busy','false');updateButtons();}}
   }
@@ -470,7 +468,7 @@
     $('aaDraftRef').textContent=d.draft_ref;
     committed=d.status==='BOOKED';
     if(committed) {
-      const rows=d.rows;plan={rows,summary:{selected:rows.length,full:rows.filter(r=>r.qty===r.remaining).length,partial:rows.filter(r=>r.qty!==r.remaining).length,invalid:0}};
+      const rows=d.rows;plan={rows,skipped_rows:d.skipped_rows||[],summary:{skipped:(d.skipped_rows||[]).length,selected:rows.length,full:rows.filter(r=>r.qty===r.remaining).length,partial:rows.filter(r=>r.qty!==r.remaining).length,invalid:0}};
       $('aaTitle').textContent='Auto Allocation — Committed';$('aaSubtitle').textContent='These are the actual allocations recorded when the canonical bookings were committed.';
       $('aaProvisionalNote').textContent='Committed snapshot. Current stock and Remaining Quantity may have changed since booking.';
     }else {plan=d.proposal;reviewToken=d.legacy_distribution_warning?null:plan.review_token;}
@@ -578,7 +576,7 @@
   }
   async function applyFilterContext(context,initialize=false){
     if(!distributionInputsValid()||!strategyValid(context))return;
-    if(exactMode())context={...state.filters,...context,mode:'excel_booking',excel_line_ids:[...state.ids],manual_quantities:{...state.manual_quantities}};
+    if(exactMode())context={...state.filters,...context,mode:'excel_booking',excel_line_ids:[...state.filters.excel_line_ids],manual_quantities:{...state.manual_quantities}};
     return refreshWorkspace(context,{page:1,initialize});
   }
   $('aaFilters')?.addEventListener('submit',event=>{event.preventDefault();if(validCoverage(event.currentTarget)&&distributionInputsValid()){state.pendingFilters=Object.fromEntries(new FormData(event.currentTarget));applyFilterContext(state.pendingFilters);}});
@@ -591,11 +589,20 @@
   $('aaExportPage')?.addEventListener('click',downloadPage);
   $('aaClearSelection')?.addEventListener('click',()=>chooseLines([...state.ids],false));
   $('aaStartNew')?.addEventListener('click',async()=>{if(transactionBusy)return;const yes=await modal({title:'Start a New Allocation?',text:'Unsaved selections and filters will be cleared. Saved drafts and completed bookings remain unchanged.',actions:[{label:'Cancel',value:false},{label:'Start New Allocation',value:true,primary:true}]});if(yes){storage?.removeItem(storageKey);location.assign(config.create_url);}});
-  $('aaContinue')?.addEventListener('click',async()=>{
+  async function reviewEligible(){
     if(!state.ids.length||transactionBusy||searchBusy||pendingQtyEdits.size||!distributionInputsValid()||percentageEditsPending())return;
-    const ready=await refreshWorkspace(state.filters);
-    if(ready&&reviewToken&&plan?.summary.invalid===0){persist();location.assign(config.review_url);}
-  });
+    if(!await refreshWorkspace(state.filters))return;
+    if(exactMode()){
+      state.ids=plan.rows.filter(row=>row.eligible).map(row=>String(row.id));
+      state.entries=Object.fromEntries(state.ids.map(id=>[id,state.entries[id]||{reference:'',delivery_date:null}]));
+      if(!state.ids.length){notify('No selected line meets the current booking requirements. Recalculate or adjust the strategy.');return;}
+      if(!await refreshWorkspace(state.filters))return;
+    }
+    if(plan.summary.invalid){notify('Some selected lines need attention before booking.',true);return;}
+    persist();location.assign(config.review_url);
+  }
+  $('aaContinue')?.addEventListener('click',reviewEligible);
+  $('aaEligibleReview')?.addEventListener('click',reviewEligible);
   $('aaApplyReference')?.addEventListener('click',()=>{if(transactionBusy)return;for(const id of state.ids) state.entries[id]={...state.entries[id],reference:$('aaBulkRef').value,delivery_date:$('aaBulkDate').value || null};persist();renderPlan();});
   $('aaRecheck')?.addEventListener('click',()=>recalculate());
   $('aaSave')?.addEventListener('click',()=>write('/api/drafts',async result=>{state.draft_id=result.draft.id;state.version=result.draft.version;persist();$('aaDraftRef').textContent=result.draft.draft_ref;notify(result.message);await modal({title:'Draft Saved Successfully',text:'Your selections are saved. No stock has been reserved or booked.',details:[result.draft.draft_ref],kind:'success',actions:[{label:'View Drafts',url:config.drafts_url,primary:true},{label:'Continue Editing',value:'edit'},{label:'Close',value:'close'}]});}));

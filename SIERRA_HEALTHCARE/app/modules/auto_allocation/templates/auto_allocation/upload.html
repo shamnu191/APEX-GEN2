@@ -16,10 +16,10 @@
       <label class="aa-upload-file" for="aaUploadFile">Excel file{% if aa.draft_ref %} (optional when continuing this draft){% endif %}<input id="aaUploadFile" name="file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
     </section>
     <div id="aaUploadMessage" class="aa-message aa-upload-errors" role="alert" hidden></div>
-    <div class="aa-upload-actions"><button class="btn btn-primary" type="submit" id="aaUploadSubmit" disabled>Upload &amp; Auto Allocate</button><span class="aa-upload-info">Review the proposed allocation before booking. Shortfalls must be resolved.</span></div>
+    <div class="aa-upload-actions"><button class="btn btn-primary" type="submit" id="aaUploadSubmit" disabled>Upload &amp; Auto Allocate</button><span class="aa-upload-info">Review the proposed allocation before booking. Partial quantities meeting Minimum Coverage can be booked; other lines are skipped.</span></div>
   </form>
 </section>
 <script id="aaUploadConfig" type="application/json">{{ aa|tojson }}</script>
-<link rel="stylesheet" href="{{ url_for('static',filename='css/auto_allocation.css') }}?v=0223">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/auto_allocation.css') }}?v=0224">
 {% endblock %}
-{% block extra_scripts %}<script src="{{ url_for('static',filename='js/auto_allocation_upload.js') }}?v=0223" defer></script>{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static',filename='js/auto_allocation_upload.js') }}?v=0224" defer></script>{% endblock %}
