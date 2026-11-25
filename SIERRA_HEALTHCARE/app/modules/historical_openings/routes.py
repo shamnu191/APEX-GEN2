@@ -161,7 +161,9 @@ def _batch_data(batch):
 @bp.get('/')
 def workspace():
     # Always empty. No current/previous attempt is queried or restored here.
-    return render_template('historical_openings/workspace.html', can_reconcile=bool(current_user.is_admin))
+    from SIERRA_HEALTHCARE.app.modules.operations.sales_po_template_contract import COLUMN_COUNT, TEMPLATE_VERSION
+    return render_template('historical_openings/workspace.html', can_reconcile=bool(current_user.is_admin),
+                           template_column_count=COLUMN_COUNT, template_version=TEMPLATE_VERSION)
 
 
 @bp.post('/preview')

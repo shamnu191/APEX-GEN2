@@ -33,6 +33,10 @@ def reconcile_holding(holding_id, *, actor_id=None, apply=False, reason="Legacy 
             if not str(reason).strip():
                 raise ValueError("A reconciliation reason is required.")
         holding, lines, positions = _locked_holding(int(holding_id), allow_legacy=True)
+        if holding.reservation_mode == 'IN_PLACE':
+            report['status'] = 'IN_PLACE_NO_MOVEMENT'
+            db.session.rollback()
+            return report
         report["holding_ref"] = holding.holding_ref
         active = [p for p in positions if p.allocated_qty > 0]
         old = [p for p in active if p.physical_moved_at is None]
@@ -147,7 +151,7 @@ def register_reconciliation_cli(app):
             raise click.ClickException("--actor-id is required with --apply.")
         if output and Path(output).exists():
             raise click.ClickException("Output exists; select a new report filename.")
-        query = select(Holding.id).where(Holding.status.in_(ACTIVE_STATUSES), Holding.id > after_id,
+        query = select(Holding.id).where(Holding.status.in_(ACTIVE_STATUSES), Holding.reservation_mode == 'PHYSICAL', Holding.id > after_id,
             select(Position.id).join(Line, Line.id == Position.holding_line_id)
                 .where(Line.holding_id == Holding.id, Position.allocated_qty > 0).exists()).order_by(Holding.id).limit(limit)
         if holding_id:

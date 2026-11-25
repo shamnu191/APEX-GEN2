@@ -100,6 +100,8 @@ def line_payload(line, *, remaining, available):
         reason = "Line Inactive"
     elif line.is_cancelled:
         reason = "Line Cancelled"
+    elif getattr(line.order, "po_status", "Active") != "Active":
+        reason = "PO Inactive"
     elif line.order.is_closed:
         reason = "PO Closed"
     elif not item or not item.is_active:

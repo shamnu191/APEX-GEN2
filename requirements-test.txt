@@ -1,0 +1,4 @@
+# Test-only dependencies. Install the application's requirements.txt first.
+pytest==9.2.0
+playwright==1.62.0
+lxml==6.1.1

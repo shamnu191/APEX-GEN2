@@ -33,12 +33,13 @@ from .rules import (OpeningValidationError, historical_quantity, quantity, proje
                     MAX_IMPORT_ROWS, MAX_IMPORT_BYTES, CHUNK_SIZE, EXISTING_MODES)
 from .services import opening_states, require_admin, require_reason
 from .observability import measured
+from .import_classifications import normalize_excel_delivery_mode, resolve_upload_facility_types
 
 # Canonical line fields; no historical quantity is copied into workflow counters.
 LINE_FIELDS = frozenset({
     'line_number','item_id','item_code','product_description','item_type','area','type','po_type_id',
     'hospital','delivery_location','schedule_date','price_wo_vat','vat_rate','price_w_vat','quantity','moh_code',
-    'hospital_code','hospital_internal_po','facility_name','tender','remarks','supervisor','med_rep',
+    'hospital_code','hospital_internal_po','facility_name','facility_type_id','delivery_mode','tender','remarks','supervisor','med_rep',
     'supervisor_user_id','salesman_user_id','line_type','adjustment_value','adjustment_description',
 })
 RELATION_FIELDS = ('item_id','po_type_id','supervisor_user_id','salesman_user_id')
@@ -93,11 +94,15 @@ def parse_cells(cells, mapping, excel_row):
             parsed[key] = None
             continue
         try:
-            if key in {'delivery_mode', 'facility_type'} and not blank(cell.value):
-                raise OpeningValidationError(f'{label} must be assigned through the Sales PO details. Remove this column or leave its cells blank; Excel cannot change this classification.')
             if getattr(cell, 'data_type', '') == 'f':
                 raise OpeningValidationError(f'{label} must be a literal value, not an Excel formula.')
-            if key == 'nupco_code':
+            if key == 'delivery_mode':
+                value = normalize_excel_delivery_mode(cell.value)
+            elif key == 'facility_type':
+                value = (' '.join(str(cell.value).split()) or None) if cell.value is not None else None
+                if value is not None and len(value) > 120:
+                    raise OpeningValidationError('Facility Type must be 120 characters or fewer.')
+            elif key == 'nupco_code':
                 value = None if parsed['line_type'] == 'PENALTY' and blank(cell.value) else legacy.nupco_identifier(cell)
             elif key in legacy.CODE_KEYS:
                 value = legacy._text_with_limit(cell, label, legacy.TEXT_LENGTHS.get(key), identifier=True)
@@ -211,6 +216,8 @@ def _resolve(rows, *, lock=False):
             row.update(item_id=None, item_code=None, item_type=None, product_description=row.get('adjustment_description'))
     with measured('PO_TYPES_RESOLVED', rows=len(rows)):
         legacy._resolve_po_types(rows, errors)
+    with measured('FACILITY_TYPES_RESOLVED', rows=len(rows)):
+        resolve_upload_facility_types(rows, errors, legacy.ImportError, lock=lock)
     with measured('SALES_PROFILES_RESOLVED', rows=len(rows)):
         resolve_sales_rows(rows, errors, legacy.ImportError, lock=lock)
     if lock:
@@ -261,7 +268,7 @@ def _existing_context(rows, *, parent_ids=None):
 def _metadata_conflicts(row, line):
     # Existing orders are never overwritten by a reupload. Explicit supplied
     # business values must agree; blank optional fields are not an edit command.
-    aliases = {'po_type': 'po_type_id', 'supervisor': 'supervisor_user_id', 'med_rep': 'salesman_user_id', 'entry_value':'adjustment_value'}
+    aliases = {'facility_type': 'facility_type_id', 'po_type': 'po_type_id', 'supervisor': 'supervisor_user_id', 'med_rep': 'salesman_user_id', 'entry_value':'adjustment_value'}
     ignored = {'po_number','line_number','nupco_code','item_code','product_description','item_type','remaining'} | set(legacy.DERIVED_INPUT_KEYS)
     conflicts = []
     for key in row.get('_input_fields', []):

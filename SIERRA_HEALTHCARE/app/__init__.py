@@ -76,6 +76,9 @@ from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import (  # noqa: F4
 from SIERRA_HEALTHCARE.app.modules.invoices.models import Invoice, InvoiceLine  # noqa: F401 - registers metadata
 from SIERRA_HEALTHCARE.app.modules.historical_openings import models as historical_opening_models  # noqa: F401
 from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings import models as warehouse_stock_holding_models  # noqa: F401
+from SIERRA_HEALTHCARE.app.core import workflow_actions  # noqa: F401
+from SIERRA_HEALTHCARE.app.modules.asn_booking import models as asn_booking_models  # noqa: F401
+from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings import models as operations_stock_holding_models  # noqa: F401
 from SIERRA_HEALTHCARE.app.modules.delivery_requests import revision_models  # noqa: F401
 from SIERRA_HEALTHCARE.app.modules.delivery_requests import approval_models as delivery_approval_models  # noqa: F401
 from SIERRA_HEALTHCARE.app.modules.operations import approval_models  # noqa: F401
@@ -223,6 +226,14 @@ def create_app(config_class=Config):
     app.register_blueprint(compat_0102_bp)
     app.register_blueprint(invoices_bp)
     app.register_blueprint(warehouse_stock_holdings_bp)
+    from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.routes import bp as operations_stock_holdings_bp
+    app.register_blueprint(operations_stock_holdings_bp)
+    from SIERRA_HEALTHCARE.app.modules.expired_stock.routes import bp as expired_stock_bp
+    from SIERRA_HEALTHCARE.app.modules.asn_booking.routes import bp as asn_booking_bp
+    app.register_blueprint(expired_stock_bp)
+    app.register_blueprint(asn_booking_bp)
+    from SIERRA_HEALTHCARE.app.modules.item_commitments.routes import bp as item_commitments_bp
+    app.register_blueprint(item_commitments_bp)
     from SIERRA_HEALTHCARE.app.modules.table_layouts.routes import bp as table_layouts_bp
     app.register_blueprint(table_layouts_bp)
     from SIERRA_HEALTHCARE.app.modules.browser_cache.routes import bp as browser_cache_bp

@@ -55,7 +55,7 @@ def selection_statement(user, context):
         .join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
         .join(Item, Item.id == OperationsOrderLine.item_id)
         .where(OperationsOrderLine.is_active.is_(True), OperationsOrderLine.is_cancelled.is_(False),
-               OperationsOrder.is_closed.is_(False), ~active_predicate(OperationsOrder.id, OperationsOrderLine.id), Item.is_active.is_(True),
+               OperationsOrder.is_closed.is_(False), OperationsOrder.po_status == 'Active', ~active_predicate(OperationsOrder.id, OperationsOrderLine.id), Item.is_active.is_(True),
                item_cost_visibility_predicate(user)), user)
     candidate_items = apply_filters(candidates, state).distinct()
     available = available_by_item_statement(item_id_query=candidate_items).subquery("auto_eligible_available")

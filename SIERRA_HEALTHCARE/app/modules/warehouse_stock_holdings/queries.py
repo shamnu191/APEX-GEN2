@@ -11,12 +11,12 @@ from .models import (
 def warehouse_held_by_allocation_subquery(name="warehouse_held_by_allocation"):
     # Reads only the recovered 0090 tables. This is the one canonical quantity
     # deducted by Inventory; release history is NOT subtracted again.
-    return (select(Position.inventory_allocation_id.label("allocation_id"),
-                   func.sum(Position.allocated_qty).label("warehouse_held_qty"))
-            .join(Line, Line.id == Position.holding_line_id)
-            .join(Holding, Holding.id == Line.holding_id)
-            .where(Holding.status.in_(ACTIVE_STATUSES), Position.allocated_qty > 0)
-            .group_by(Position.inventory_allocation_id).subquery(name))
+    from SIERRA_HEALTHCARE.app.modules.inventory.reservations import manual_reservations_statement
+    rows = manual_reservations_statement().subquery(name+'_owners')
+    # Keep the old internal alias for existing ledger consumers. It covers both
+    # manual origins; user-facing Held Stock additionally includes Sales holds.
+    return (select(rows.c.allocation_id,func.sum(rows.c.quantity).label('warehouse_held_qty'))
+            .group_by(rows.c.allocation_id).subquery(name))
 
 
 def line_balances_subquery(name="whh_line_balances", holding_id=None):
@@ -71,3 +71,37 @@ def holding_totals_subquery(name="whh_totals"):
 def current_line_balances(holding_id):
     sub = line_balances_subquery(holding_id=holding_id)
     return {int(r["line_id"]): dict(r) for r in db.session.execute(select(*sub.c)).mappings()}
+
+
+def reconciliation_history(holding_ids, *, item_id=None, session=None):
+    """Real physical returns, kept separate from quantity-consuming actions."""
+    from sqlalchemy.orm import aliased
+    from SIERRA_HEALTHCARE.app.modules.inventory.models import StockActivity, InventoryReceipt
+    from SIERRA_HEALTHCARE.app.modules.items.models import Item
+    from SIERRA_HEALTHCARE.app.modules.locations.models import Location
+    from SIERRA_HEALTHCARE.app.core.models import User
+    from SIERRA_HEALTHCARE.app.core.timezone import format_business_datetime
+    if not holding_ids:
+        return []
+    session = session if session is not None else db.session
+    origin = aliased(Location)
+    destination = aliased(Location)
+    stmt = (select(StockActivity, Item.item_code, InventoryReceipt.batch, origin, destination, User.username)
+        .join(InventoryReceipt, InventoryReceipt.id == StockActivity.inventory_receipt_id)
+        .join(Item, Item.id == StockActivity.item_id)
+        .join(origin, origin.id == StockActivity.from_location_id)
+        .join(destination, destination.id == StockActivity.to_location_id)
+        .outerjoin(User, User.id == StockActivity.performed_by)
+        .where(StockActivity.activity_metadata['movement_type'].astext == 'OPERATIONS_HOLDING_RECONCILE',
+               StockActivity.activity_metadata['holding_id'].astext.in_([str(i) for i in holding_ids]))
+        .order_by(StockActivity.created_at, StockActivity.id))
+    if item_id is not None:
+        stmt = stmt.where(StockActivity.item_id == item_id)
+    return [{'holding_id': int(m.activity_metadata['holding_id']),
+             'action_id': int(m.activity_metadata['holding_action_id']),
+             'line_id': str(m.activity_metadata['holding_line_id']),
+             'item': code, 'batch': batch, 'location': old.display_name+' → '+new.display_name,
+             'quantity': int(m.internal_quantity), 'before': int(m.internal_quantity), 'after': int(m.internal_quantity),
+             'action': 'RECONCILE', 'reason': m.reason+' · Movement '+m.activity_ref,
+             'creator': actor or 'Actor not recorded', 'date': format_business_datetime(m.created_at)}
+            for m,code,batch,old,new,actor in session.execute(stmt)]

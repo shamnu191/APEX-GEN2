@@ -19,7 +19,7 @@ from SIERRA_HEALTHCARE.app.core.timezone import business_today, utcnow
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.damage_reports.models import WarehouseDamageReport
 from SIERRA_HEALTHCARE.app.modules.shortage_reports.models import SHORTAGE_SOURCE_DIRECT, WarehouseShortageReport
-from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_location_balance_subquery, load_current_receipt_balances
+from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_location_balance_subquery, operational_location_balance_subquery, load_current_receipt_balances
 from SIERRA_HEALTHCARE.app.modules.inventory.position_reservations import (PositionReservationError, locked_active_position_reservations,
     move_active_position_reservations, relabel_active_position_reservations)
 from SIERRA_HEALTHCARE.app.modules.inventory.relocation_input import positive_quantity, request_identity, request_fingerprint
@@ -1286,7 +1286,7 @@ def allocate_direct_batch(*, batch_id: int, actor_id: int | None, allocations: I
 
 
 
-def unallocated_placement_state_for_batches(batch_ids: Iterable[int]) -> dict[int, dict]:
+def unallocated_placement_state_for_batches(batch_ids: Iterable[int], *, operational: bool = False) -> dict[int, dict]:
     """Current physical Unallocated on-hand by exact received Batch.
 
     Booking and Hold are reservations, not physical outbound movements. They
@@ -1295,7 +1295,7 @@ def unallocated_placement_state_for_batches(batch_ids: Iterable[int]) -> dict[in
     ids=[int(v) for v in batch_ids or [] if int(v)>0]
     if not ids:
         return {}
-    balances=inventory_location_balance_subquery("pending_purchase_unallocated_state")
+    balances=(operational_location_balance_subquery if operational else inventory_location_balance_subquery)("pending_purchase_unallocated_state")
     stmt=(
         select(
             InboundReceiptBatch.id.label("batch_id"),

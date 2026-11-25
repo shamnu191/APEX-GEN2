@@ -1,3 +1,101 @@
+# APEX GEN2 0218 — Expired Inventory and ASN Staff Access
+
+Start with **[START_HERE_0218.md](START_HERE_0218.md)**. This complete local application continues from **APEX_0217_Inventory_Holding_Corrections_Complete.zip**.
+
+- Normal Inventory on-hand, location/batch quantities, stock exports and current-stock analytics exclude expired batches server-side. Item Analysis retains expired-only Items at zero operational stock.
+- Expired Stock retains actual physical quantities/locations until authorized clearance, with All as the default filter. Existing Holding and allocation ownership/history remain intact.
+- Authorized ASN Staff can create eligible Active PO lines across Areas without a Sales profile; manual and Excel share explicit permissions, exact text identifiers and canonical remaining-quantity validation.
+- One ASN parent and scoped Sales Delivery Schedule viewing are preserved. Physical allocation remains a separate authorized FEFO action.
+- **No new migration or runtime dependency.** Sierra Life and DigitalOcean-compatible configuration remain unchanged.
+- Actual latest results: **464 passed, 7 reproduced pre-existing legacy reset failures, 10 existing skips, 0 errors**. All **37 new cases passed**. See the [implementation report](IMPLEMENTATION_REPORT_0218.md) and [test evidence](docs/verification_0218/TEST_RESULTS.md).
+
+Local development only. Nothing was deployed. Earlier notes below are retained release history; use the 0218 guide for this package.
+
+---
+
+# APEX GEN2 0217 — Inventory and Stock Holding Corrections
+
+Start with **[START_HERE_0217.md](START_HERE_0217.md)**. This is the complete local application continued from **APEX_0216_Expired_Stock_Holdings_ASN_Complete.zip**.
+
+- Expired lots are unavailable immediately by business date; Expired Stock now opens with All selected.
+- Warehouse Holdings physically use Holding Area. New Operations Holdings reserve stock in place. Both remain indefinite.
+- Unified Held Stock includes active manual and Sales response physical reservations once. The separate three-day Sales response workflow and Sales PO demand calculations are preserved.
+- New Inventory **Item Booked/Hold Report**, scoped reference details/creators/history and Excel; corrected four-column Operations Item selector.
+- Reviewed, authorized physical reconciliation for historical relocated Operations Holdings; no automatic migration of their physical stock.
+- Apply Healthcare-only migration **20261124_0217_inplace_holds**. Sierra Life and DigitalOcean-compatible configuration remain unchanged.
+- Actual latest results: **427 passed, 7 reproduced pre-existing legacy reset failures, 10 legacy skips, 0 errors**; all **32 new cases passed**. See the [implementation report](IMPLEMENTATION_REPORT_0217.md) and [test evidence](docs/verification_0217/TEST_RESULTS.md).
+
+Local development only. Nothing was deployed. Earlier notes below are retained release history; use the 0217 guide for this package.
+
+---
+
+# APEX GEN2 0216 — Expired Stock, Holdings and ASN Booking
+
+Start with **[START_HERE_0216.md](START_HERE_0216.md)**. This complete local application continues from **APEX_0215_Operations_Stock_Holding_Complete.zip**.
+
+- Warehouse and Operations physical Holdings remain indefinite, physically accounted for and excluded from Available. The separate three-day requester-response hold retains its canonical deadline and server-side expiry.
+- Inventory → Expired Stock provides exact-lot visibility, authorized physical clearance, history and Excel export. Held Stock is visible separately from Sales PO On Hold.
+- Operations → ASN Booking provides manual and six-column Excel creation, one parent per ASN, FEFO allocation, optional dates, five statuses, Delivery Schedule integration and Sales Area access.
+- Apply the Healthcare-only **20261123_0216_expired_asn** migration using the local guide. Sierra Life source and the two-database architecture remain unchanged.
+- Actual verification: **395 passed, 7 known pre-existing legacy reset failures, 10 legacy skips, 0 errors** across latest distinct cases; all **51 new 0216 cases passed**. See the [implementation report](IMPLEMENTATION_REPORT_0216.md) and [test results](docs/verification_0216/TEST_RESULTS.md) for evidence and limits.
+
+Local build only; not deployed. Use the 0216 guide for this package. The notes below are retained release history.
+
+---
+
+# APEX GEN2 0215 — Operations Stock Holding
+
+Start with **[START_HERE_0215.md](START_HERE_0215.md)**. This complete local build continues from the supplied **APEX_0214_Sales_PO_Template_Fix_Complete(2).zip**.
+
+- New **Sierra Healthcare → Operations → Stock Holding**: Item → Required Quantity → FEFO location/batch selection → Review & Confirm.
+- Live required/selected/remaining counters, multi-item drafts, physical Holding integration, release/cancel/authorized transfer, history and Excel export.
+- Uses the existing canonical Warehouse Holding ledger and Inventory movement services. The original Warehouse workflow remains available.
+- Healthcare-only migration **20261123_0215_ops_holding** and independent Operations permissions are required. Sierra Life and existing DigitalOcean configuration are retained.
+- Local build only; not deployed. See **[IMPLEMENTATION_REPORT_0215.md](IMPLEMENTATION_REPORT_0215.md)** and **[verification](docs/verification_0215/TEST_RESULTS.md)**.
+
+---
+
+The following notes are retained release history; use START_HERE_0215 for this build.
+
+# APEX GEN2 0214 — Current Sales PO Excel template
+
+Start with **[START_HERE_0214.md](START_HERE_0214.md)**. This complete local application continues from the supplied **APEX_0213(1).zip**.
+
+- The approved 37 Sales PO columns remain intact; **PO Status** is the final column **AL**, immediately after **AK — Penalty Description**.
+- Template download, legacy generation entry point, importer and export share the current contract. The downloaded workbook is validated before serving.
+- Upload instructions, template styling, typed cells, dropdowns and cache handling are corrected.
+- Existing Delivery Mode / Facility Name / Facility Type / DOE / Penalty / partial-update / PO Status business rules are preserved.
+- No new migration, no deployment, and no business-data changes. Separate Healthcare/Life databases and the existing DigitalOcean-compatible configuration remain intact.
+
+See **[IMPLEMENTATION_REPORT_0214.md](IMPLEMENTATION_REPORT_0214.md)** and **docs/verification_0214/** for actual test results and limitations.
+
+Everything below is historical release documentation; its earlier heads, template counts and test totals describe those earlier releases.
+
+---
+
+# APEX GEN2 0212 — Sales Order fields and customizable queue cards
+
+Start with **[START_HERE_0212.md](START_HERE_0212.md)**. This complete local application continues from the supplied **APEX_0211.zip**.
+
+- Sales Order previews and cards use canonical **Delivery Mode**, **Facility Name** and effective line **Schedule Date**.
+- My Profile → Side Card Customization accepts any one to three supported fields; **Reference / PO Number is optional**.
+- Field order and independent percentage widths control both Live Preview and actual queue cards.
+- Status remains a separate final badge; the compact card height and queue panel proportions are preserved.
+- Saved layouts survive search/pagination updates, refresh and application restart through the existing per-user/workspace preference store.
+- Existing Excel upload/partial-update rules, Sales quantities, inventory and other business workflows remain unchanged.
+
+**No new migration.** Healthcare remains at `20261122_0209_facility_name`; independent Life remains at `life_0011_proposal_terms`. All 480 migration-integrity entries verify, and all 1,043 Life files and both Sales PO workbooks are unchanged from APEX 0211.
+
+**Executed verification:** 114 selected Python/Flask/PostgreSQL cases and 46 existing JavaScript DOM cases passed. The new integration suite also executes 33 embedded DOM/controller assertions against actual Flask-rendered HTML. Native Chromium launch was blocked by the environment; native desktop/tablet/mobile geometry is not certified. Twelve optional native geometry cases are included but were only collected, not executed.
+
+See **[IMPLEMENTATION_REPORT_0212.md](IMPLEMENTATION_REPORT_0212.md)**, **[tests/README_0212.md](tests/README_0212.md)** and **docs/verification_0212/** for findings, commands, evidence and limits.
+
+Local development only. No production business database was accessed and nothing was deployed. Existing two-database and DigitalOcean-compatible configuration is retained.
+
+Everything below is **historical release documentation**; its earlier heads and test totals describe those earlier releases.
+
+---
+
 # APEX GEN2 0210 — Line-by-line supplier confirmations
 
 Start with **[START_HERE_0210.md](START_HERE_0210.md)**. This complete local application continues from the attached **APEX_0209.zip**.

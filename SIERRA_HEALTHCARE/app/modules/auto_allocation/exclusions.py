@@ -58,7 +58,7 @@ def _scoped_lines(actor, order_ids, *, open_only=False):
         OperationsOrder.id == OperationsOrderLine.operations_order_id).where(
         OperationsOrderLine.operations_order_id.in_(order_ids))
     if open_only:
-        stmt = stmt.where(OperationsOrder.is_closed.is_(False),
+        stmt = stmt.where(OperationsOrder.is_closed.is_(False), OperationsOrder.po_status == 'Active',
             OperationsOrderLine.is_active.is_(True), OperationsOrderLine.is_cancelled.is_(False),
             OperationsOrderLine.line_type == 'NORMAL')
     return apply_operations_scope(stmt, actor)
@@ -74,7 +74,7 @@ def _order(actor, po_id, *, lock=False, open_only=False, whole=False):
     if lock:
         stmt = stmt.with_for_update().execution_options(populate_existing=True)
     po = db.session.scalar(stmt)
-    if po is None or (open_only and po.is_closed):
+    if po is None or (open_only and (po.is_closed or po.po_status != 'Active')):
         raise AllocationError('The Sales PO is missing or closed.')
     if whole:
         all_ids = set(db.session.scalars(select(OperationsOrderLine.id).where(

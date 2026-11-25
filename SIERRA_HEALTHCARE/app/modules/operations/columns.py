@@ -70,10 +70,11 @@ ID_COLUMN = OperationsColumn(
 OPERATIONS_COLUMNS: tuple[OperationsColumn, ...] = (
     OperationsColumn("po_number", "PO Number", width_px=130, default_visible=True, searchable=True, filterable=True, filter_control_type="text", details_section="order"),
     OperationsColumn("line_number", "Line Number", width_px=96, default_visible=True, searchable=True, filterable=True, filter_control_type="text", details_section="order"),
+    OperationsColumn("po_status", "PO Status", width_px=100, default_visible=False, importable=False, editable=False, sortable=False, filterable=True, filter_control_type="select", details_section="order"),
     OperationsColumn("po_type", "PO Type", width_px=145, default_visible=True, always_visible=True, searchable=True, filterable=True, filter_control_type="po_type", details_section="order"),
-    OperationsColumn("delivery_mode", "Delivery Mode", width_px=130, importable=False, sortable=False, details_section="order"),
+    OperationsColumn("delivery_mode", "Delivery Mode", width_px=130, importable=True, sortable=False, details_section="order"),
     OperationsColumn("facility_name", "Facility Name", width_px=195, details_section="order", searchable=True, filterable=True, filter_control_type="text"),
-    OperationsColumn("facility_type", "Facility Type", width_px=150, importable=False, editable=False, sortable=False, details_section="order"),
+    OperationsColumn("facility_type", "Facility Type", width_px=150, importable=True, editable=False, sortable=False, details_section="order"),
     OperationsColumn("nupco_code", "NUPCO Code", width_px=125, default_visible=True, searchable=True, filterable=True, filter_control_type="text", editable=False, details_section="product"),
     OperationsColumn("item_code", "Item Code", width_px=125, default_visible=True, searchable=True, filterable=True, filter_control_type="text", details_section="product"),
     OperationsColumn("product_description", "Product Name", long_text=True, width_px=300, default_visible=True, searchable=True, filterable=True, filter_control_type="text", details_section="product"),
@@ -151,6 +152,8 @@ def line_value(line, key: str, *, quantity_snapshot=None):
         return int(getattr(line, "tracking_doe_qty", None) or 0)
     if key == "po_type":
         return line.po_type.name if getattr(line, "po_type", None) is not None else None
+    if key == "po_status":
+        return line.order.po_status
     if key == "po_number":
         return line.order.external_po_number
     if key == "nupco_code":

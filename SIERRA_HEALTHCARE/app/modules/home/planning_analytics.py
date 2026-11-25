@@ -19,7 +19,7 @@ from SIERRA_HEALTHCARE.app.modules.home.mnc_analytics import (
     _apply_item_filters, _sales_filter, current_stock_by_item_subquery,
     expiry_bounds, operations_requirement_subquery,
 )
-from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_location_balance_subquery
+from SIERRA_HEALTHCARE.app.modules.inventory.balances import operational_location_balance_subquery
 from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt, InventoryStockRemoval
 from SIERRA_HEALTHCARE.app.modules.items.models import Item
 from SIERRA_HEALTHCARE.app.modules.locations.models import Location, LOCATION_KIND_UNALLOCATED
@@ -96,7 +96,7 @@ def _active_demand_statement(user, spec: dict):
 
 def _available_stock_statement(spec: dict, *, expiry_only: bool = False):
     """Current usable location sources ordered by Item / FEFO / BIGINT identity."""
-    balances = inventory_location_balance_subquery("plan_live_location_balances")
+    balances = operational_location_balance_subquery("plan_live_location_balances")
     removed = exists(select(InventoryStockRemoval.id).where(InventoryStockRemoval.inventory_receipt_id == InventoryReceipt.id))
     stmt = (
         select(
@@ -417,7 +417,7 @@ def procurement_payload(user, spec: dict, *, key="procurement_pipeline"):
 
 
 def unallocated_stock_payload(spec:dict):
-    balances = inventory_location_balance_subquery("mnc_unallocated_stock")
+    balances = operational_location_balance_subquery("mnc_unallocated_stock")
     removed = exists(select(InventoryStockRemoval.id).where(InventoryStockRemoval.inventory_receipt_id == InventoryReceipt.id))
     stmt = (
         select(Warehouse.warehouse_code.label("label"), func.sum(balances.c.remaining_qty).label("qty"))
@@ -517,8 +517,8 @@ def planning_detail_bundle(user, spec: dict, *, limit=500):
             sheets[name] = list(islice(allocation_report_rows(user, spec, what, expiry_only=expiry), limit))
         return {"title":"Suggested Allocation · Planning Only", "sheets":sheets, "truncated":True}
     if key == "unallocated_warehouse_stock":
-        from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_location_balance_subquery
-        b = inventory_location_balance_subquery("unallocated_drill")
+        from SIERRA_HEALTHCARE.app.modules.inventory.balances import operational_location_balance_subquery
+        b = operational_location_balance_subquery("unallocated_drill")
         stmt = (select(Item.item_code, Item.item_name, InventoryReceipt.batch,
                        InventoryReceipt.exp_date, Warehouse.warehouse_code,
                        b.c.remaining_qty, b.c.available_qty)

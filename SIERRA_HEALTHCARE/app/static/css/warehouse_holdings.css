@@ -20,3 +20,7 @@ html[data-theme="dark"] .whh-status[data-status="ACTIVE"],html[data-theme="dark"
 .whh-return-destination label{display:grid;gap:3px;font-size:11px}
 .whh-return-destination input,.whh-return-destination select{max-width:250px;min-width:0;font-size:12px}
 .whh-return-destination button{justify-self:start}
+
+/* 0216: aligned physical Holding tables. */
+.whh-detail-table th,.whh-detail-table td,table[data-layout-key="warehouse.holdings"] th,table[data-layout-key="warehouse.holdings"] td{border:1px solid #d4e1ec;padding:11px 12px;vertical-align:middle;}
+.whh-detail-table,table[data-layout-key="warehouse.holdings"]{border-collapse:collapse;table-layout:auto;}

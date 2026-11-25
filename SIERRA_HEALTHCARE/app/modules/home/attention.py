@@ -90,8 +90,8 @@ def queue_statement(user,key,*,inventory_receipts_with_stock=None):
         from SIERRA_HEALTHCARE.app.modules.inventory.queries import inventory_list_statement
         filters = {'flag_status':'ACTIVE'} if key=='inventory_flag' else {'sfda_status':'PENDING'} if key=='inventory_sfda' else {}
         stmt = inventory_list_statement(**filters).with_only_columns(InventoryReceipt.id.label('id'),InventoryReceipt.inventory_ref.label('reference'),InventoryReceipt.batch.label('description')).order_by(None)
-        if key=='inventory_expiry': return stmt.where(InventoryReceipt.exp_date>business_today(),InventoryReceipt.exp_date<=business_today()+timedelta(days=30))
-        if key=='inventory_expired': return stmt.where(InventoryReceipt.exp_date<=business_today())
+        if key=='inventory_expiry': return stmt.where(InventoryReceipt.exp_date>=business_today(),InventoryReceipt.exp_date<=business_today()+timedelta(days=30))
+        if key=='inventory_expired': return stmt.where(InventoryReceipt.exp_date<business_today())
         return stmt
     if key=='factory_receiving':
         from SIERRA_HEALTHCARE.app.modules.warehouse_receipts.local_factory import incoming_dispatch_statement
@@ -131,8 +131,8 @@ def attention_payload(user):
     aggregates=[]
     shared_stock=None
     if any(key.startswith('inventory_') for key in keys):
-        from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_location_balance_subquery
-        balance=inventory_location_balance_subquery('attention_shared_stock')
+        from SIERRA_HEALTHCARE.app.modules.inventory.balances import operational_location_balance_subquery
+        balance=operational_location_balance_subquery('attention_shared_stock')
         shared_stock=select(balance.c.receipt_id).where(balance.c.remaining_qty>0).distinct().cte('attention_receipts_with_stock').prefix_with('MATERIALIZED',dialect='postgresql')
     for key in keys:
         queue=queue_statement(user,key,inventory_receipts_with_stock=shared_stock).subquery()

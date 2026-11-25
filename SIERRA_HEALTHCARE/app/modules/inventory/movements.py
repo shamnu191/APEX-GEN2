@@ -18,7 +18,7 @@ from SIERRA_HEALTHCARE.app.modules.transfer_out.models import TransferOutLine, T
 
 PHYSICAL_ACTIVITY_TYPES = (
     "RECEIVED", "WAREHOUSE_RECEIPT", "ALLOCATION_PLACEMENT", "TRANSFER_OUT",
-    "TRANSFER_RETURN", "REMOVED", "RELOCATION", "DAMAGE", "ADMIN_INVENTORY_RESET", "ADMIN_ITEM_REMOVAL",
+    "TRANSFER_RETURN", "REMOVED", "RELOCATION", "DAMAGE", "ADMIN_INVENTORY_RESET", "ADMIN_ITEM_REMOVAL", "EXPIRED_CLEARANCE",
 )
 
 
@@ -53,6 +53,8 @@ def movement_type_label(activity: StockActivity) -> str:
     if key == "TRANSFER_RETURN":
         replacement = bool(getattr(activity.transfer_out, "replacement_mode", False))
         return "REPLACEMENT TRANSFER RETURN" if replacement else "TRANSFER RETURN"
+    if key == "EXPIRED_CLEARANCE":
+        return "Expired Stock Clearance"
     if key == "REMOVED":
         return "STOCK REMOVAL"
     if key == "ADMIN_ITEM_REMOVAL":
@@ -111,6 +113,8 @@ def movement_from_to(activity: StockActivity) -> tuple[str, str]:
         if activity.transfer_out is not None and activity.transfer_out.destination_label:
             source = activity.transfer_out.destination_label
         return source, to_location or str(metadata.get("location") or "").strip()
+    if key == "EXPIRED_CLEARANCE":
+        return from_location, "Expired Stock Cleared from Warehouse"
     if key == "REMOVED":
         return from_location or _metadata_locations(metadata), "Stock Removed"
     if key == "RELOCATION":

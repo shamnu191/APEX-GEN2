@@ -120,6 +120,11 @@ def export_holdings():
 @login_required
 @view_required
 def details(holding_id):
+    return holding_details_response(holding_id, _rights())
+
+
+def holding_details_response(holding_id, rights):
+    """Shared read projection; each entry route authorizes its own scope first."""
     holding = db.session.scalar(select(Holding).where(Holding.id == holding_id)
               .options(joinedload(Holding.warehouse), joinedload(Holding.creator)))
     if holding is None:
@@ -134,7 +139,9 @@ def details(holding_id):
     return_ids = {int(p.return_location_id) for p in positions if p.return_location_id}
     return_rows = {int(l.id): l for l in db.session.scalars(select(Location).where(Location.id.in_(return_ids))
                    .options(joinedload(Location.warehouse)))} if return_ids else {}
-    physical_ready = all(p.physical_moved_at is not None and p.movement_activity_id is not None for p in positions)
+    in_place = holding.reservation_mode == 'IN_PLACE'
+    physical_ready = (all(p.physical_moved_at is None and p.movement_activity_id is None for p in positions)
+                      if in_place else all(p.physical_moved_at is not None and p.movement_activity_id is not None for p in positions))
     by_line = {}
     for pos in positions:
         by_line.setdefault(pos.holding_line_id, []).append({"id": _sid(pos.id), "allocation_id": _sid(pos.inventory_allocation_id),
@@ -164,10 +171,11 @@ def details(holding_id):
         state = holding_status(**totals)
     except HoldingError:
         valid, state = False, "REVIEW REQUIRED"
-    rights = _rights()
+    rights = dict(rights)
     for key in ("release", "cancel", "transfer"):
         rights[key] = rights[key] and valid and physical_ready and totals["remaining"] > 0
     return jsonify(ok=True, holding={"id": _sid(holding.id), "holding_ref": holding.holding_ref, "physical_ready": physical_ready,
+        "reservation_mode": holding.reservation_mode,
         "warehouse": holding.warehouse.warehouse_code, "warehouse_id": _sid(holding.warehouse_id),
         "held_for": holding.held_for, "remarks": holding.remarks, "created_at": format_business_datetime(holding.created_at),
         "created_by": _user_name(holding.creator), "cancel_reason": holding.cancel_reason or "",
@@ -179,6 +187,10 @@ def details(holding_id):
 @login_required
 @view_required
 def history(holding_id):
+    return holding_history_response(holding_id)
+
+
+def holding_history_response(holding_id):
     # Transfer links created by Version A before action history remain visible
     # through the separately paginated transfer lineage tab; no backfill.
     if db.session.get(Holding, holding_id) is None:
@@ -218,6 +230,10 @@ def history(holding_id):
         details_by_action.setdefault(e.action_id, []).append({"line_id": _sid(e.holding_line_id), "item": r["item_code"],
             "batch": r["batch"], "location": format_location_display(r["warehouse_code"], r["rack"], r["level"], location_kind=r["location_kind"], aisle_name=r.get("aisle_name")),
             "quantity": str(e.quantity), "before": str(e.held_before_qty), "after": str(e.held_after_qty)})
+    from .queries import reconciliation_history
+    for event in reconciliation_history([holding_id]):
+        if event['action_id'] in action_ids:
+            details_by_action.setdefault(event['action_id'], []).append(event)
     rows = [{"id": _sid(a.id), "kind": a.kind, "date": format_business_datetime(a.created_at),
              "actor": _user_name(a.actor), "reason": a.reason, "lines": details_by_action.get(a.id, [])} for a in actions]
     return jsonify(**_page_json(page, rows))
@@ -281,7 +297,11 @@ def lookup(kind):
 @login_required
 @view_required
 def lookup_release_destinations(holding_id):
-    if not (_rights()["release"] or _rights()["cancel"]):
+    return holding_return_locations_response(holding_id, _rights())
+
+
+def holding_return_locations_response(holding_id, rights):
+    if not (rights["release"] or rights["cancel"]):
         return jsonify(ok=False, message="Release or Cancel permission is required."), 403
     holding = db.session.get(Holding, holding_id)
     if holding is None:

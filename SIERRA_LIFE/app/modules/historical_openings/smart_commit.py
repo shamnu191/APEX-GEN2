@@ -126,7 +126,7 @@ def commit_smart_comparison(batch, *, actor, expected_version):
         raise OpeningValidationError('Correct the workbook heading errors and upload a fresh comparison before confirming.')
     if not batch.source_digest or not hmac.compare_digest(batch.source_digest, batch.validated_digest or ''):
         raise OpeningValidationError('The validated source does not match its saved workbook fingerprint.')
-    budget = RequestBudget('confirm', 45)
+    budget = RequestBudget('confirm', 55)
     budget.check(database=True)
     # A current user row remains protected through the final transaction.
     db.session.execute(select(User).where(User.id == actor.id).with_for_update(read=True)

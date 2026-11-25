@@ -130,6 +130,8 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         links=(
             _link("Inventory", "inventory", "inventory", "inventory.list_inventory", description="Current stock by item, batch and location", active_endpoints=("inventory.list_inventory", "inventory.inventory_details")),
             _link("Inventory Summary", "reports", "inventory", "inventory.inventory_summary", description="View consolidated stock quantities", active_endpoints=("inventory.inventory_summary", "inventory.inventory_summary_details", "inventory.export_inventory_summary")),
+            _link("Expired Stock", "inventory", "inventory_expired_stock", "expired_stock.index", active_prefixes=("expired_stock.",), description="Review expired lots and verified physical clearance"),
+            _link("Item Booked/Hold Report", "inventory", "inventory_booked_hold_report", "item_commitments.index", active_prefixes=("item_commitments.",), description="Active Booking and Holding references by Item"),
             _link("Item Analysis", "analytics", "inventory", "inventory.item_analysis", description="Item-level stock and demand analysis", active_endpoints=("inventory.item_analysis", "inventory.item_analysis_details", "inventory.export_item_analysis")),
             _link("Movement History", "movement", "inventory", "inventory.movement_history", description="Track all stock movements", active_endpoints=("inventory.movement_history", "inventory.movement_history_details", "inventory.export_movement_history")),
             _link("Direct Inventory Entry", "box-plus", "direct_stock_entry", "inventory.add_receipt", description="Receive stock without a shipment", active_endpoints=("inventory.add_receipt",)),
@@ -145,7 +147,7 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
             _link("Delivery Requests", "delivery", "warehouse_delivery_requests", "delivery_requests.list_requests", active_endpoints=("delivery_requests.list_requests", "delivery_requests.request_details", "delivery_requests.prepare_offer")),
             _link("Damage Reports", "warning", "damage_reports", "damage_reports.list_reports", active_prefixes=("damage_reports.",)),
             _link("Shortage Report", "shortage", "shortage_reports", "shortage_reports.list_reports", active_prefixes=("shortage_reports.",)),
-            _link("Holded Stock by Warehouse", "warehouse", "warehouse_stock_holdings", "warehouse_stock_holdings.list_holdings", description="Reserve, release and transfer existing stock", active_prefixes=("warehouse_stock_holdings.",)),
+            _link("Stock Holdings", "warehouse", "warehouse_stock_holdings", "warehouse_stock_holdings.list_holdings", description="Reserve, release and transfer existing stock", active_prefixes=("warehouse_stock_holdings.",)),
             NavigationLink("Transfer Out", "transfer-out", (("transfer_out", "transfer_out.list_transfers"), ("transfer_return", "transfer_out.list_transfers")), active_prefixes=("transfer_out.",)),
         ),
         active_prefixes=("warehouse_receipts.", "local_factory_receiving.", "damage_reports.", "shortage_reports.", "transfer_out.", "warehouse_stock_holdings."),
@@ -171,11 +173,13 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         launcher_order=10, sidebar_section="Operations", sidebar_section_icon="workflow", sidebar_order=10,
         links=(
             _link("Sales Orders", "tracking", "operations_order_tracking", "operations.order_tracking", active_prefixes=("operations.order_tracking", "operations.full_view", "operations.line_details"), active_endpoints=("delivery_requests.request_page", "delivery_requests.create_request")),
+            _link("ASN Booking", "calendar", "operations_asn", "asn_booking.index", active_prefixes=("asn_booking.",), description="Book, allocate and schedule ASN deliveries"),
+            _link("Stock Holding", "warehouse", "operations_stock_holdings", "operations_stock_holdings.list_holdings", active_prefixes=("operations_stock_holdings.",), description="Reserve Inventory with quantity-first FEFO stock selection"),
             _link("Auto Allocation", "booked", "operations_booked_qty", "auto_allocation.hub", active_prefixes=("auto_allocation.",), description="Propose FEFO stock and review bookings; drafts never reserve stock"),
             _link("Delivery Schedule", "booked", "operations_booked_qty", "operations.booked_qty", active_prefixes=("operations.booking_",), active_endpoints=("operations.booked_qty", "operations.lookup_bookable_lines", "operations.create_bookings_bulk_route", "operations.create_booking_route", "operations.cancel_booking_route", "operations.confirm_booking_delivery")),
             _link("My Delivery Requests", "delivery", "operations_delivery_request", "delivery_requests.operations_requests", active_endpoints=("delivery_requests.operations_requests", "delivery_requests.operations_request_details", "delivery_requests.requester_edit")),
         ),
-        active_prefixes=("operations.",),
+        active_prefixes=("operations.", "operations_stock_holdings."),
         active_endpoints=("delivery_requests.request_page", "delivery_requests.create_request", "delivery_requests.operations_requests", "delivery_requests.operations_request_details"),
     ),
     ModuleDefinition(

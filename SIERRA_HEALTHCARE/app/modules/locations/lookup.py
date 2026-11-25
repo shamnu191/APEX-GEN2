@@ -5,7 +5,7 @@ Pending Placement add current occupancy from the unchanged balance projection.
 All writes remain in the existing, lock-protected stock services.
 """
 from __future__ import annotations
-from sqlalchemy import select, func
+from sqlalchemy import select, func, case
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.locations.models import Location, LOCATION_KIND_AISLE
 from SIERRA_HEALTHCARE.app.modules.locations.display import format_location_display
@@ -61,14 +61,16 @@ def location_lookup_page(warehouse, *, query="", page=1, receipt=False,
                Location.aisle_purpose, Location.allocation_eligible]
     stmt = select(*columns)
     if not receipt:
-        from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_location_balance_subquery
-        from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryStockRemoval
+        from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_location_balance_subquery, nonexpired_stock_predicate
+        from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryStockRemoval, InventoryReceipt
         balance = inventory_location_balance_subquery("location_picker_balance")
         removed = select(InventoryStockRemoval.inventory_receipt_id).where(
             InventoryStockRemoval.inventory_receipt_id == balance.c.receipt_id).exists()
         eligible_ids = select(Location.id).where(*filters)
         quantities = (select(balance.c.location_id,
-                            func.sum(balance.c.remaining_qty).label("current_qty"))
+                            func.sum(case((nonexpired_stock_predicate(), balance.c.remaining_qty), else_=0)).label("current_qty"),
+                            func.sum(balance.c.remaining_qty).label("physical_qty"))
+                      .join(InventoryReceipt, InventoryReceipt.id == balance.c.receipt_id)
                       .where(~removed, balance.c.remaining_qty > 0,
                              balance.c.location_id.in_(eligible_ids))
                       .group_by(balance.c.location_id).subquery("location_picker_quantities"))
@@ -76,7 +78,7 @@ def location_lookup_page(warehouse, *, query="", page=1, receipt=False,
         stmt = stmt.add_columns(current_qty.label("current_qty")).outerjoin(
             quantities, quantities.c.location_id == Location.id)
         if free_only:
-            filters.append(current_qty == 0)
+            filters.append(func.coalesce(quantities.c.physical_qty, 0) == 0)
     stmt = stmt.where(*filters)
     count_stmt = (select(func.count()).select_from(stmt.subquery()) if free_only
                   else select(func.count(Location.id)).where(*filters))

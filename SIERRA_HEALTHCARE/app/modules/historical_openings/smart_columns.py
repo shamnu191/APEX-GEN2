@@ -10,8 +10,8 @@ from SIERRA_HEALTHCARE.app.modules.operations.sales_po_template_contract import 
 PATCH_VERSION = 2
 IDENTITY_FIELDS = ('po_number', 'line_number', 'nupco_code')
 UPDATE_FIELDS = frozenset({
-    'quantity', 'remaining', 'price_wo_vat', 'vat_rate', 'schedule_date',
-    'area', 'hospital', 'delivery_location', 'facility_name', 'moh_code', 'hospital_code', 'hospital_internal_po',
+    'quantity', 'remaining', 'price_wo_vat', 'vat_rate', 'schedule_date', 'po_status',
+    'area', 'hospital', 'delivery_location', 'facility_name', 'delivery_mode', 'facility_type', 'moh_code', 'hospital_code', 'hospital_internal_po',
     'tender', 'remarks', 'po_type', 'supervisor', 'med_rep',
     'entry_value', 'adjustment_description',
 })

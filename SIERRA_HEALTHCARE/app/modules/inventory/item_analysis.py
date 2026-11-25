@@ -3,7 +3,7 @@ from __future__ import annotations
 from SIERRA_HEALTHCARE.app.modules.operations.fulfillment_aggregates import effective_doe_qty_subquery
 from sqlalchemy import case, exists, false, func, literal, or_, select
 
-from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_location_balance_subquery
+from SIERRA_HEALTHCARE.app.modules.inventory.balances import operational_location_balance_subquery
 from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt, InventoryStockRemoval
 from SIERRA_HEALTHCARE.app.modules.items.models import Item
 from SIERRA_HEALTHCARE.app.modules.item_types.models import ItemType
@@ -28,7 +28,7 @@ ITEM_STATUS_KEYS = {"", "ACTIVE", "INACTIVE"}
 
 
 def _stock_by_item_subquery(*, warehouse_id: int | None = None, name: str = "item_analysis_stock"):
-    balances = inventory_location_balance_subquery(f"{name}_balances")
+    balances = operational_location_balance_subquery(f"{name}_balances")
     removed = exists(
         select(InventoryStockRemoval.id).where(
             InventoryStockRemoval.inventory_receipt_id == InventoryReceipt.id
@@ -39,6 +39,7 @@ def _stock_by_item_subquery(*, warehouse_id: int | None = None, name: str = "ite
             InventoryReceipt.item_id.label("item_id"),
             func.coalesce(func.sum(balances.c.remaining_qty), 0).label("inventory_qty"),
             func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
+            func.coalesce(func.sum(balances.c.held_stock_qty), 0).label("held_stock"),
             func.coalesce(
                 func.sum(
                     case(
@@ -115,6 +116,7 @@ def _analysis_expressions(stock, operations):
     )
     return {
         "inventory_qty": inventory_qty,
+        "held_stock": func.coalesce(stock.c.held_stock, 0),
         "available_qty": available_qty,
         "unallocated_qty": unallocated_qty,
         "booked_qty": booked_qty,
@@ -152,6 +154,7 @@ def item_analysis_statement(user, *, filters: dict, include_operations: bool = T
             Item.is_active.label("is_active"),
             x["inventory_qty"].label("inventory_qty"),
             x["available_qty"].label("available_qty"),
+            x["held_stock"].label("held_stock"),
             x["booked_qty"].label("booked_qty"),
             x["on_hold_qty"].label("on_hold_qty"),
             x["remaining_requirement"].label("remaining_requirement"),
@@ -236,7 +239,7 @@ def item_analysis_statement(user, *, filters: dict, include_operations: bool = T
 
 
 def item_analysis_detail_statement(item_id: int, *, warehouse_id: int | None = None):
-    balances = inventory_location_balance_subquery("item_analysis_detail_balance")
+    balances = operational_location_balance_subquery("item_analysis_detail_balance")
     removed = exists(
         select(InventoryStockRemoval.id).where(
             InventoryStockRemoval.inventory_receipt_id == InventoryReceipt.id
@@ -256,6 +259,7 @@ def item_analysis_detail_statement(item_id: int, *, warehouse_id: int | None = N
             Location.location_kind.label("location_kind"),
             func.coalesce(func.sum(balances.c.remaining_qty), 0).label("on_hand_qty"),
             func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
+            func.coalesce(func.sum(balances.c.held_stock_qty), 0).label("held_stock"),
             func.coalesce(func.sum(balances.c.booking_allocated_qty), 0).label("booked_qty"),
             func.coalesce(func.sum(balances.c.on_hold_qty), 0).label("on_hold_qty"),
             InventoryReceipt.sfda_status.label("sfda_status"),
@@ -298,7 +302,7 @@ def item_analysis_detail_statement(item_id: int, *, warehouse_id: int | None = N
 
 def item_analysis_detail_for_items_statement(item_ids_subquery, *, warehouse_id: int | None = None):
     """Streaming detail for all Items selected by the filtered Item Analysis population."""
-    balances = inventory_location_balance_subquery("item_analysis_export_detail_balance")
+    balances = operational_location_balance_subquery("item_analysis_export_detail_balance")
     removed = exists(
         select(InventoryStockRemoval.id).where(
             InventoryStockRemoval.inventory_receipt_id == InventoryReceipt.id
@@ -319,6 +323,7 @@ def item_analysis_detail_for_items_statement(item_ids_subquery, *, warehouse_id:
             Location.location_kind,
             func.coalesce(func.sum(balances.c.remaining_qty), 0).label("on_hand_qty"),
             func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
+            func.coalesce(func.sum(balances.c.held_stock_qty), 0).label("held_stock"),
             func.coalesce(func.sum(balances.c.booking_allocated_qty), 0).label("booked_qty"),
             func.coalesce(func.sum(balances.c.on_hold_qty), 0).label("on_hold_qty"),
             InventoryReceipt.sfda_status,

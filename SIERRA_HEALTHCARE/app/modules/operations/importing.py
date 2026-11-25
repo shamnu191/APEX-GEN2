@@ -9,19 +9,14 @@ import math
 import re
 from typing import Iterable
 
-from openpyxl import Workbook, load_workbook
-from openpyxl.styles import Alignment, Font, PatternFill
-from openpyxl.worksheet.datavalidation import DataValidation
-from openpyxl.workbook.defined_name import DefinedName
-from openpyxl.utils import get_column_letter
+from openpyxl import load_workbook
 from sqlalchemy import func, select
 
 from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
 from SIERRA_HEALTHCARE.app.core.import_identifiers import nupco_identifier
 from SIERRA_HEALTHCARE.app.core.quantity_labels import quantity_header_key
 from SIERRA_HEALTHCARE.app.core.upload_contracts import (checked_xlsx, identifier, literal, excel_date, MAX_XLSX_ROWS, MAX_XLSX_COLUMNS)
-from SIERRA_HEALTHCARE.app.core.excel import configure_report_calculation
-from SIERRA_HEALTHCARE.app.modules.po_types.services import type_options, resolve_upload_types
+from SIERRA_HEALTHCARE.app.modules.po_types.services import resolve_upload_types
 from SIERRA_HEALTHCARE.app.modules.po_types.presentation import normalize_name, POTypeValidationError
 from SIERRA_HEALTHCARE.app.core.references import next_reference
 from SIERRA_HEALTHCARE.app.extensions import db
@@ -448,6 +443,9 @@ def validate_operations_workbook(file_bytes: bytes, *, check_database: bool = Tr
 
     _resolve_items(rows, row_errors)
     _resolve_po_types(rows, row_errors)
+    if check_database:
+        from SIERRA_HEALTHCARE.app.modules.historical_openings.import_classifications import resolve_upload_facility_types
+        resolve_upload_facility_types(rows, row_errors, ImportError, lock=False)
 
     if check_database:
         from SIERRA_HEALTHCARE.app.modules.operations.upload_sales import resolve_sales_rows
@@ -469,14 +467,26 @@ def validate_operations_workbook(file_bytes: bytes, *, check_database: bool = Tr
 
 
 def import_operations_rows(rows: list[dict], *, actor_id: int, filename: str) -> dict:
-    if any(row.get(field) not in (None, '') for row in rows for field in ('delivery_mode', 'facility_type', 'facility_type_id')):
-        raise OperationsValidationError('Delivery Mode and Facility Type must be assigned through Sales PO details, not this Excel import.')
     if any(row.get('imported_remaining_qty') is not None or row.get('line_type') == 'PENALTY' for row in rows):
         raise OperationsValidationError('Historical/penalty entries require the durable Sales Orders preview and confirmation workflow.')
     if not rows:
         raise OperationsValidationError("No valid Operations rows are available to import.")
 
     # Final service boundary rejects duplicate/invalid canonical line identities.
+    from SIERRA_HEALTHCARE.app.modules.historical_openings.import_classifications import (
+        resolve_upload_facility_types, normalize_excel_delivery_mode)
+    facility_errors = {r['excel_row']: [] for r in rows}
+    for row in rows:
+        if row.get('facility_type_id') is not None and not row.get('facility_type'):
+            raise OperationsValidationError('Excel Facility Type must be supplied by its Master Data name, not a numeric ID.')
+        try:
+            row['delivery_mode'] = normalize_excel_delivery_mode(row.get('delivery_mode'))
+        except ValueError as exc:
+            raise OperationsValidationError(str(exc)) from None
+    resolve_upload_facility_types(rows, facility_errors, ImportError, lock=True)
+    bad_facility = [error.reason for messages in facility_errors.values() for error in messages]
+    if bad_facility:
+        raise OperationsValidationError(bad_facility[0])
     if len(rows) > MAX_XLSX_ROWS:
         raise OperationsValidationError('Upload at most 10,000 rows per workbook.')
     seen = set()
@@ -541,7 +551,7 @@ def import_operations_rows(rows: list[dict], *, actor_id: int, filename: str) ->
     allowed_line_fields = {
         "line_number", "item_id", "item_code", "product_description", "item_type", "area", "type", "po_type_id", "hospital", "delivery_location",
         "schedule_date", "price_wo_vat", "vat_rate", "price_w_vat", "quantity", "on_hold", "booked", "delivered",
-        "remaining", "moh_code", "hospital_code", "hospital_internal_po", "tender", "remarks",
+        "remaining", "delivery_mode", "facility_type_id", "facility_name", "moh_code", "hospital_code", "hospital_internal_po", "tender", "remarks",
         "supervisor", "med_rep", "supervisor_user_id", "salesman_user_id",
     }
     created_lines: list[OperationsOrderLine] = []
@@ -570,7 +580,7 @@ def import_operations_rows(rows: list[dict], *, actor_id: int, filename: str) ->
 
 
 def operations_template_columns():
-    """The official upload headings, shared by the template and patch parser."""
+    """Historical upload aliases only; the current workbook uses HEADER_FIELDS."""
     template_columns = [column for column in OPERATIONS_COLUMNS if column.importable and column.key not in DERIVED_INPUT_KEYS]
     # Import-only snapshot input; normal table Remaining remains derived/read-only.
     remaining_column = next(c for c in OPERATIONS_COLUMNS if c.key == "remaining")
@@ -586,106 +596,6 @@ def operations_template_columns():
 
 
 def operations_template_bytes() -> BytesIO:
-    wb = Workbook()
-    configure_report_calculation(wb)
-    ws = wb.active
-    ws.title = "Operations Sales Orders"
-    ws.sheet_view.showGridLines = False
-    template_columns = operations_template_columns()
-    headers = [column.label for column in template_columns]
-    ws.append(headers)
-
-    header_fill = PatternFill("solid", fgColor="1F2A44")
-    for cell in ws[1]:
-        cell.font = Font(color="FFFFFF", bold=True, size=10)
-        cell.fill = header_fill
-        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-    ws.row_dimensions[1].height = 32
-    ws.freeze_panes = "A2"
-    ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}1"
-
-    width_by_key = {
-        "po_number": 18, "line_number": 14, "po_type": 24, "nupco_code": 18, "item_code": 18, "product_description": 34, "item_type": 14,
-        "area": 18, "type": 16, "hospital": 28, "delivery_location": 32, "schedule_date": 16, "price_wo_vat": 16, "vat_rate": 11,
-        "price_w_vat": 16, "quantity": 13, "on_hold": 13, "booked": 13, "delivered": 13, "remaining": 13,
-        "total_price": 18, "total_price_on_hold": 20, "total_price_booked": 20, "total_price_delivered": 21,
-        "total_price_remaining": 21, "moh_code": 17, "hospital_code": 18, "hospital_internal_po": 22,
-        "tender": 18, "update_date": 16, "remarks": 34, "supervisor": 20, "med_rep": 20,
-    }
-    for index, column in enumerate(template_columns, start=1):
-        ws.column_dimensions[get_column_letter(index)].width = width_by_key.get(column.key, 16)
-        if column.key in CODE_KEYS:
-            ws.column_dimensions[get_column_letter(index)].number_format = "@"
-
-    from openpyxl.comments import Comment
-    for index, column in enumerate(template_columns, 1):
-        key = column.key
-        requirement = ('Required identification header. ' if key in {'po_number','line_number','nupco_code'} else
-                       'Optional for existing-line updates; required for new NORMAL rows. ' if key in {'quantity','vat_rate'} else
-                       'Optional. ')
-        ws.cell(1,index).comment = Comment(requirement +
-            ('Existing line: requested live Remaining target. The preview shows any necessary QUANTITY adjustment; both supplied QUANTITY and Remaining must agree with current commitments. New line: historical opening snapshot; blank means no opening, zero is a value, negative records historical over-invoicing. Never a direct calculated-column overwrite.' if key == 'remaining' else
-             'NORMAL by default. Select PENALTY explicitly for a negative financial adjustment with zero quantity and zero VAT.' if key == 'line_type' else
-             'For PENALTY: required negative signed adjustment, entered independently. For NORMAL: optional verification of QUANTITY × Unit Price With VAT.' if key == 'entry_value' else
-             'PENALTY: blank means zero VAT. NORMAL: optional verification of calculated line VAT amount.' if key == 'vat_amount' else
-             'Required for PENALTY, up to 500 characters. Leave blank for NORMAL.' if key == 'adjustment_description' else
-             'Delivery Type preserves the former Hospital field. Older official Hospital headings remain accepted; include only one of Hospital or Delivery Type. Blank means no change for an existing line; [CLEAR] deliberately clears it.' if key == 'hospital' else
-             'Optional delivery destination, up to 300 characters, independent of Delivery Type. Existing-line omitted/blank means no change; [CLEAR] deliberately clears it. Historical blanks are not copied from another field.' if key == 'delivery_location' else
-             'Identifier: use Text and preserve leading zeros.' if key in CODE_KEYS else
-             'Use an Excel date or YYYY-MM-DD. Existing-line blank means no change; [CLEAR] deliberately clears it.' if key in DATE_KEYS else
-             'Select an active canonical Sales account. Med Rep accepts Salesmen and Supervisors; the relationship must match. For existing lines, omitted/blank counterparts retain their canonical IDs; include both columns to change teams. [CLEAR] is deliberate and must leave a valid pair. New-line assignment inference remains supported.' if key in {'supervisor','med_rep'} else
-             'Existing-line blank means no change; [CLEAR] removes the assignment. New-line blank leaves PO Type unassigned. Supplied names must match active PO Type Master.' if key=='po_type' else
-             'Item Master controls Item Type; a supplied mismatch is rejected.' if key=='item_type' else
-             'Signed unit prices are permitted, with existing Decimal precision and normal VAT calculation.' if key == 'price_wo_vat' else
-             'Use current ERP units and precision; derived values are not manual inputs.'), 'APEX')
-        fmt = '@' if key in CODE_KEYS else 'yyyy-mm-dd' if key in DATE_KEYS else '0.000' if key in {'price_wo_vat','entry_value','vat_amount'} else '0' if key in {'quantity','vat_rate','remaining'} else 'General'
-        for r in range(2,102): ws.cell(r,index).number_format = fmt
-    lookup = wb.create_sheet("_POTypeLookups")
-    lookup.append(["Active PO Type Names"])
-    choices = type_options()
-    for row in choices:
-        cell = lookup.cell(lookup.max_row + 1, 1, row.name)
-        cell.data_type = "s"  # names beginning with = are literal labels, never formulas
-    end_row = max(2, lookup.max_row)
-    wb.defined_names.add(DefinedName("APEX_PO_TYPES", attr_text=f"'_POTypeLookups'!$A$2:$A${end_row}"))
-    lookup.sheet_state = "hidden"
-    validation = DataValidation(type="list", formula1="=APEX_PO_TYPES", allow_blank=True)
-    validation.errorTitle = "Select an active PO Type"
-    validation.error = "Choose a PO Type from the dropdown or leave it unassigned. Download a fresh template after master changes."
-    validation.errorStyle = "stop"; validation.showErrorMessage = True; validation.showDropDown = False
-    validation.showInputMessage = True; validation.promptTitle = "PO Type Master"
-    validation.prompt = "Active names at download time. Server validates again on upload."
-    ws.add_data_validation(validation)
-    col = get_column_letter(next(i for i,c in enumerate(template_columns, 1) if c.key == "po_type"))
-    validation.add(f"{col}2:{col}{100001}")
-    vat_col = get_column_letter(next(i for i,c in enumerate(template_columns, 1) if c.key == "vat_rate"))
-    vat_validation = DataValidation(type="list", formula1='"0,15"', allow_blank=True)
-    vat_validation.showErrorMessage = True; vat_validation.error = "Select the applicable supported VAT rate: 0 or 15."
-    vat_validation.errorStyle = "stop"; vat_validation.showDropDown = False
-    ws.add_data_validation(vat_validation); vat_validation.add(f"{vat_col}2:{vat_col}{100001}")
-    type_col = get_column_letter(next(i for i,c in enumerate(template_columns,1) if c.key == 'line_type'))
-    line_validation = DataValidation(type='list', formula1='"NORMAL,PENALTY"', allow_blank=True)
-    line_validation.errorStyle = 'stop'; line_validation.showErrorMessage = True
-    line_validation.error = 'Choose NORMAL or PENALTY; blank means NORMAL.'
-    ws.add_data_validation(line_validation); line_validation.add(f'{type_col}2:{type_col}100001')
-    ws.column_dimensions[get_column_letter(len(template_columns))].width = 36
-    metadata = wb.create_sheet("_APEXTemplate")
-    metadata.append(["Template", "APEX_OPERATIONS_PARTIAL_UPDATE_V8_0115"])
-    metadata.append(["Price W VAT", "Calculated server-side as UNIT PRICE, using the explicitly supplied VAT % and existing Decimal rounding."])
-    metadata.append(["Remaining Quantity", "Existing lines: a live Remaining target, achieved only by a previewed safe QUANTITY adjustment. New lines: existing historical opening snapshot rules. Blank is not zero."])
-    metadata.append(["Capacity", "100,000 rows / 50 MB via the paginated Sales Orders upload workspace."])
-    metadata.append(["Legacy Type", "Historical database values are preserved; new inputs use PO Type Master."])
-    metadata.append(["VAT policy", "Existing line: omit or leave blank to preserve VAT. New NORMAL: explicit 0 or 15 percent. Explicit PENALTY: zero VAT; blank defaults zero only for this type."])
-    metadata.append(["Required", "Existing-line updates require only PO Number, Line Number and NUPCO Code headers/identifiers; every other column is optional. New NORMAL lines also need QUANTITY and explicit VAT %. Full-template PENALTY rules remain: QUANTITY zero, VALUE, PENALTY DESCRIPTION, VAT blank/zero; canonical itemless penalties retain blank NUPCO."])
-    metadata.append(["Item identity", "NUPCO only. Item Code/Name come from Item Master; ambiguity is rejected."])
-    metadata.append(["Derived fields", "Price W VAT and workflow counters remain calculated. Existing-line Remaining targets preview the necessary QUANTITY and calculated effects; no invoices/bookings/holds are rewritten. VALUE is independent only for PENALTY."])
-    metadata.append(["Partial columns", "Keep the three identification headings plus any selected official optional headings, in any order. Absent columns and blank optional cells mean no change. Zero is an actual value. [CLEAR] deliberately clears supported nullable fields after preview and confirmation."])
-    metadata.append(["Limits", "50 MB / 100,000 rows via the Sales Orders upload workspace. Final business import is all-or-nothing."])
-    metadata.append(['Negative/zero', 'QUANTITY 1000 / Remaining -100 creates historical 1100. QUANTITY 0 / Remaining 0 creates zero. Live Remaining uses invoices, bookings and Operations On Hold without clamping.'])
-    metadata.append(['Execution', 'Workbook is parsed once into PostgreSQL staging. The current browser interaction advances short validation requests. Explicit Confirm uses one atomic business transaction. No import worker or queue.'])
-    metadata.append(['Signed prices', 'Signed NORMAL unit prices are allowed. VALUE and VAT AMOUNT must match the signed quantity/price/VAT calculation. Independent zero-quantity negative values require explicit PENALTY.'])
-    metadata.sheet_state = "hidden"
-    output = BytesIO()
-    wb.save(output)
-    output.seek(0)
-    return output
+    """Compatibility entry point; all blank downloads use the current contract."""
+    from SIERRA_HEALTHCARE.app.modules.operations.sales_po_template_contract import template_bytes
+    return template_bytes()

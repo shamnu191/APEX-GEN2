@@ -21,5 +21,6 @@ def ensure_receipt_eligible(receipt, location, *, allow_expired=False, today=Non
         raise error_type(f'{label} is awaiting SFDA clearance.')
     if getattr(receipt, 'stock_issue_status', 'CLEAR') == 'ACTIVE':
         raise error_type(f'{label} has an active stock issue.')
-    if not allow_expired and receipt.exp_date < (today or business_today()):
+    # Backdating a delivery must never make currently expired stock eligible.
+    if not allow_expired and receipt.exp_date < max(today or business_today(), business_today()):
         raise error_type(f'{label} is expired.')

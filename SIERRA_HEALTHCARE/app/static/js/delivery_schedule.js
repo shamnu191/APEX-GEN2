@@ -6,7 +6,7 @@
   root.dataset.ready='true';
   const panel=document.getElementById('schedulePreview'),queue=document.getElementById('scheduleRecords');
   const empty=panel.innerHTML;let ticket=0,controller=null,selected='';
-  const valid=id=>/^(?:drq:)?[1-9][0-9]{0,18}$/.test(String(id))&&BigInt(String(id).replace(/^drq:/,''))<=9223372036854775807n;
+  const valid=id=>/^(?:(?:drq|asn):)?[1-9][0-9]{0,18}$/.test(String(id))&&BigInt(String(id).replace(/^(?:drq|asn):/,''))<=9223372036854775807n;
   const pause=()=>{root.dataset.paused=String(document.hidden||Boolean(selected)||!root.getClientRects().length);};
   document.addEventListener('visibilitychange',pause);pause();
   if(window.IntersectionObserver){new IntersectionObserver(entries=>{root.dataset.paused=String(document.hidden||Boolean(selected)||!entries[0].isIntersecting);}).observe(root);}
@@ -19,9 +19,9 @@
     panel.setAttribute('aria-busy','true');panel.scrollTop=0;
     panel.innerHTML='<div class="schedule-skeleton" role="status"><p>Loading delivery schedule…</p><span></span><span></span><span></span><span></span></div>';
     try{
-      const isRequest=selected.startsWith('drq:');
-      const template=isRequest?root.dataset.requestPreviewTemplate:root.dataset.previewTemplate;
-      const identity=isRequest?selected.slice(4):selected;
+      const isRequest=selected.startsWith('drq:'),isASN=selected.startsWith('asn:');
+      const template=isASN?root.dataset.asnPreviewTemplate:(isRequest?root.dataset.requestPreviewTemplate:root.dataset.previewTemplate);
+      const identity=(isRequest||isASN)?selected.slice(4):selected;
       const url=new URL(template.replace(/\/0(?=\/|$)/,'/'+identity),location.href);
       if(url.origin!==location.origin)throw Error('Invalid preview address.');
       const response=await fetch(url,{signal:controller.signal,credentials:'same-origin',cache:'no-store',redirect:'error',erpSkipLoading:true,headers:{Accept:'text/html','X-APEX-Preview':'record'}});

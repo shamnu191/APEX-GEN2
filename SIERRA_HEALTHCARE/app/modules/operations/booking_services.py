@@ -173,14 +173,14 @@ def _line_context(line: OperationsOrderLine) -> dict:
     }
 
 
-def _load_locked_line(entry_id: int, *, require_open=True) -> OperationsOrderLine:
+def _load_locked_line(entry_id: int, *, require_open=True, require_descriptive_fields=True) -> OperationsOrderLine:
     line = db.session.execute(
         select(OperationsOrderLine).where(OperationsOrderLine.id == int(entry_id)).with_for_update()
     ).scalar_one_or_none()
-    return validate_booking_line(line, require_open=require_open)
+    return validate_booking_line(line, require_open=require_open, require_descriptive_fields=require_descriptive_fields)
 
 
-def validate_booking_line(line, *, require_open=True):
+def validate_booking_line(line, *, require_open=True, require_descriptive_fields=True):
     """Shared read-only prerequisite check, also rechecked under mutation locks."""
     if line is None or not line.is_active:
         raise BookingValidationError("The selected Operations line is no longer available.")
@@ -193,9 +193,9 @@ def validate_booking_line(line, *, require_open=True):
     _ = line.item
     if line.item_id is None or line.item is None:
         raise BookingValidationError("The selected Operations line is not linked to Item Master.")
-    if not str(line.area or "").strip():
+    if require_descriptive_fields and not str(line.area or "").strip():
         raise BookingValidationError("The selected Operations line is missing Area.")
-    if not str(line.type or "").strip():
+    if require_descriptive_fields and not str(line.type or "").strip():
         raise BookingValidationError("The selected Operations line is missing Type.")
     return line
 
@@ -307,7 +307,7 @@ def create_booking(*, operations_entry_id, booked_qty, remarks, delivery_date=No
         raise BookingValidationError("The booking could not be created because the Operations quantity changed. Refresh and try again.") from None
 
 
-def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id: int, booking_ref: str | None = None) -> list[OperationsBooking]:
+def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id: int, booking_ref: str | None = None, allow_mixed_po: bool = False, asn_action: str | None = None) -> list[OperationsBooking]:
     """Create one Booking Header and several exact Booking line rows atomically.
 
     One user submission gets one human BK reference. Existing OperationsBooking
@@ -386,18 +386,23 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
     actor = db.session.get(User, int(actor_id))
     if actor is None:
         raise BookingValidationError("The current ERP user could not be resolved.")
+    if asn_action is not None:
+        if asn_action not in ('create', 'upload'):
+            raise BookingValidationError('Invalid ASN creation action.')
+        from SIERRA_HEALTHCARE.app.modules.asn_booking.access import require_action
+        require_action(actor, asn_action)
     for line in hydrated_lines:
-        if not can_access_operations_line(actor, line):
+        if asn_action is None and not can_access_operations_line(actor, line):
             raise BookingValidationError(f"PO {po_clean} / Line {line.line_number} is outside your authorized Sales scope.")
         if not line.is_active:
             raise BookingValidationError(f"PO {po_clean} / Line {line.line_number} is no longer active.")
-        if line.order.external_po_number != po_clean:
+        if not allow_mixed_po and line.order.external_po_number != po_clean:
             raise BookingValidationError(f"Line {line.line_number} does not belong to PO {po_clean}.")
         if line.item_id is None or line.item is None:
             raise BookingValidationError(f"PO {po_clean} / Line {line.line_number} is not linked to Item Master.")
-        if not str(line.area or "").strip():
+        if asn_action is None and not str(line.area or "").strip():
             raise BookingValidationError(f"PO {po_clean} / Line {line.line_number} is missing Area.")
-        if not str(line.type or "").strip():
+        if asn_action is None and not str(line.type or "").strip():
             raise BookingValidationError(f"PO {po_clean} / Line {line.line_number} is missing Type.")
 
     tracking_map = tracking_quantity_snapshots_by_line_ids(ids)
@@ -548,6 +553,8 @@ def update_booking(*, booking_id: int, booked_qty, remarks, delivery_date=None, 
     if booking.status != "AWAITING_DELIVERY":
         raise BookingValidationError("Only an Awaiting Delivery booking can be edited.")
 
+    from SIERRA_HEALTHCARE.app.modules.asn_booking.services import guard_booking_action
+    guard_booking_action(booking, db.session.get(User, actor_id), 'edit')
     line = _load_locked_line(booking.operations_entry_id)
     current_qty = int(booking.booked_qty or 0)
     old_remarks = booking.remarks
@@ -663,12 +670,16 @@ def allocate_booking_stock(
     fulfillment_mode: str | None = None,
     replacement_item_id=None,
     replacement_allocation_id=None,
+    allow_partial: bool = False,
 ) -> OperationsBatchAllocation:
     booking = db.session.execute(
         select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update()
     ).scalar_one_or_none()
     if booking is None:
         raise BookingValidationError("Booking not found.")
+    if not allow_partial:
+        from SIERRA_HEALTHCARE.app.modules.asn_booking.services import guard_booking_action
+        guard_booking_action(booking, db.session.get(User, actor_id), 'allocate')
     reallocate = replacement_allocation_id not in (None, "")
     if not reallocate and booking.replacement_group is not None and booking.replacement_group.mapping_mode == 'COLLECTIVE':
         raise BookingValidationError('This collective proposal already owns its exact stock allocation. Do not allocate its member lines again.')
@@ -706,7 +717,7 @@ def allocate_booking_stock(
         active_total = sum(int(row.allocated_qty) for row in existing_rows if row.status == "ACTIVE")
         if active_total + int(replaced_group.allocated_qty) > int(booking.physical_delivery_qty):
             raise BookingValidationError("The Booking's active physical quantity changed. Reload before reselecting stock.")
-    elif existing is not None:
+    elif existing is not None and not allow_partial:
         if existing.status == "ACTIVE":
             raise BookingValidationError(f"{booking.booking_ref} already has active Batch Allocation {existing.allocation_ref}.")
         raise BookingValidationError("This booking already has allocation history and cannot create a second competing allocation.")
@@ -748,6 +759,16 @@ def allocate_booking_stock(
     actual_item_id = int(replaced_group.item_id if replaced_group is not None else booking.actual_delivery_item_id)
     physical_qty = int(replaced_group.allocated_qty if replaced_group is not None else booking.physical_delivery_qty)
     parsed = _parse_allocation_lines(lines)
+    if allow_partial:
+        from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
+        asn = db.session.get(ASNBooking, booking.booking_header_id)
+        if asn is None or asn.status not in ('Approved','Not Delivered') or reallocate:
+            raise BookingValidationError('Incremental allocation requires an open ASN Booking.')
+        already = sum(int(row.allocated_qty) for row in existing_rows if row.status in ('ACTIVE','CONSUMED'))
+        proposed = sum(qty for _, qty in parsed)
+        if proposed <= 0 or proposed + already > physical_qty:
+            raise BookingValidationError('Allocation exceeds the remaining booked quantity.')
+        physical_qty = proposed
     if sum(qty for _source_id, qty in parsed) != physical_qty:
         raise BookingValidationError(f"Allocation total must equal Actual Delivery Quantity exactly ({physical_qty:,}).")
 
@@ -813,29 +834,32 @@ def allocate_booking_stock(
         })
 
     now = utcnow()
-    allocation = OperationsBatchAllocation(
-        allocation_ref=next_reference("OBA"),
-        operations_booking_id=booking.id,
-        replaces_allocation_id=replaced_group.id if replaced_group is not None else None,
-        operations_entry_id=booking.operations_entry_id,
-        item_id=actual_item_id,
-        allocated_qty=physical_qty,
-        status="ACTIVE",
-        created_by=actor_id,
-        created_at=now,
-    )
-    db.session.add(allocation)
-    db.session.flush()
+    active = [row for row in existing_rows if row.status == "ACTIVE"] if allow_partial else []
+    if len(active) > 1 or any(row.item_id != actual_item_id for row in active):
+        raise BookingValidationError("ASN allocation history requires reconciliation before additional stock is selected.")
+    # Keep one canonical fulfillment group. Incremental confirmations add only
+    # their delta; reusing a batch/location extends its exact source line.
+    allocation = active[0] if active else None
+    previous_allocated = int(allocation.allocated_qty) if allocation else 0
+    if allocation is None:
+        allocation = OperationsBatchAllocation(
+            allocation_ref=next_reference("OBA"), operations_booking_id=booking.id,
+            replaces_allocation_id=replaced_group.id if replaced_group is not None else None,
+            operations_entry_id=booking.operations_entry_id,item_id=actual_item_id,
+            allocated_qty=physical_qty,status="ACTIVE",created_by=actor_id,created_at=now)
+        db.session.add(allocation)
+        db.session.flush()
+    else:
+        allocation.allocated_qty = previous_allocated + physical_qty
+    saved_lines = {int(row.inventory_allocation_id): row for row in allocation.lines}
     for source_id, qty in parsed:
         source = sources[source_id]
-        db.session.add(OperationsBatchAllocationLine(
-            allocation_id=allocation.id,
-            inventory_receipt_id=source.receipt_id,
-            inventory_allocation_id=source.id,
-            location_id=source.location_id,
-            allocated_qty=qty,
-            created_at=now,
-        ))
+        if source_id in saved_lines:
+            saved_lines[source_id].allocated_qty += qty
+        else:
+            allocation.lines.append(OperationsBatchAllocationLine(allocation_id=allocation.id,
+                inventory_receipt_id=source.receipt_id,inventory_allocation_id=source.id,
+                location_id=source.location_id,allocated_qty=qty,created_at=now))
     add_audit_event(
         module="operations",
         action="operations_batch_allocated",
@@ -848,6 +872,7 @@ def allocate_booking_stock(
             "booking_id": int(booking.id),
             "booking_ref": booking.booking_ref,
             "allocated_qty": int(allocation.allocated_qty),
+            "allocated_before": previous_allocated, "confirmed_delta": physical_qty,
             "fulfillment_mode": booking.fulfillment_mode,
             "replacement_item_id": int(booking.replacement_item_id) if booking.replacement_item_id else None,
             "replaces_allocation_id": replaced_group.id if replaced_group is not None else None,
@@ -910,7 +935,9 @@ def _cancel_single_booking(*, booking_id: int, reason, actor_id: int) -> Operati
         raise BookingValidationError("Booking not found.")
     if booking.status != "AWAITING_DELIVERY":
         raise BookingValidationError("Only an Awaiting Delivery booking can be cancelled.")
-    line = _load_locked_line(booking.operations_entry_id, require_open=False)
+    from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
+    is_asn = db.session.get(ASNBooking, booking.booking_header_id) is not None if booking.booking_header_id else False
+    line = _load_locked_line(booking.operations_entry_id, require_open=False, require_descriptive_fields=not is_asn)
     tracking_before_cancel = tracking_quantity_snapshots_by_line_ids([line.id]).get(int(line.id))
     release_active_booking_allocation(booking=booking, reason=reason_clean, actor_id=actor_id)
     preserved_update = line.updated_at
@@ -971,7 +998,9 @@ def _deliver_single_booking_with_transfer_out(
     if booking.status != "AWAITING_DELIVERY":
         raise BookingValidationError("This booking is no longer awaiting delivery.")
 
-    line = _load_locked_line(booking.operations_entry_id)
+    from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
+    is_asn = db.session.get(ASNBooking, booking.booking_header_id) is not None if booking.booking_header_id else False
+    line = _load_locked_line(booking.operations_entry_id, require_descriptive_fields=not is_asn)
     if int(line.item_id or 0) != int(booking.item_id):
         raise BookingValidationError("The Booking Item no longer matches the Operations line.")
 
@@ -1281,6 +1310,9 @@ def _locked_booking_group(booking_id: int, actor_id: int):
 
 
 def cancel_booking(*, booking_id: int, reason, actor_id: int) -> OperationsBooking:
+    from SIERRA_HEALTHCARE.app.modules.asn_booking.services import guard_booking_action
+    candidate = db.session.get(OperationsBooking, int(booking_id))
+    if candidate is not None:guard_booking_action(candidate, db.session.get(User, actor_id), 'cancel')
     reason_clean = _remarks(reason, label='Cancellation Reason')
     requested, owner, members, collective = _locked_booking_group(booking_id, actor_id)
     if not collective:
@@ -1301,6 +1333,12 @@ def cancel_booking(*, booking_id: int, reason, actor_id: int) -> OperationsBooki
 
 def deliver_booking_with_transfer_out(*, booking_id: int, actor_id: int, destination_type,
         destination_name, external_reference, transfer_date, remarks, lines: Iterable[dict]):
+    from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
+    from SIERRA_HEALTHCARE.app.modules.asn_booking.services import guard_booking_action, sync_delivery
+    candidate = db.session.get(OperationsBooking, int(booking_id))
+    asn = db.session.scalar(select(ASNBooking).where(ASNBooking.id == candidate.booking_header_id).with_for_update()) if candidate else None
+    actor = db.session.get(User, actor_id)
+    if asn is not None:guard_booking_action(candidate, actor, 'deliver')
     requested, owner, members, collective = _locked_booking_group(booking_id, actor_id)
     if collective and any(row.status != owner.status for row in members):
         raise BookingValidationError('Collective group states differ; no physical stock was moved.')
@@ -1310,6 +1348,7 @@ def deliver_booking_with_transfer_out(*, booking_id: int, actor_id: int, destina
         lines=lines, collective_bookings=members if collective else ())
     if getattr(owner, '_delivery_already_completed', False):
         setattr(requested, '_delivery_already_completed', True)
+        if asn is not None:sync_delivery(asn, actor)
         return requested, transfer
     for member in members:
         if member.id == owner.id:
@@ -1333,4 +1372,6 @@ def deliver_booking_with_transfer_out(*, booking_id: int, actor_id: int, destina
             reference=member.booking_ref, metadata={'fulfillment_owner_booking_id':owner.id,
                 'transfer_out_id':transfer.id,'original_qty':member.booked_qty,'physical_qty':0})
     db.session.flush()
+    if asn is not None:
+        db.session.flush();sync_delivery(asn, actor)
     return requested, transfer

@@ -13,7 +13,7 @@ from werkzeug.exceptions import Conflict
 from .constants import RESET_LOCK_KEY
 
 OPERATIONAL_ENDPOINTS = frozenset(("inventory", "operations", "delivery_requests", "transfer_out",
-    "warehouse_stock_holdings", "auto_allocation", "auto_allocation_exclusions",
+    "warehouse_stock_holdings", "operations_stock_holdings", "expired_stock", "asn_booking", "item_commitments", "auto_allocation", "auto_allocation_exclusions",
     "historical_openings", "shipments", "factory", "shortage_reports", "damage_reports",
     "warehouse_receipts", "local_factory_receiving"))
 _installed = False

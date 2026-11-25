@@ -1,0 +1,189 @@
+"""Item-level read model of existing Booking and physical reservation ownership."""
+from collections import defaultdict
+from datetime import date,datetime,time,timedelta
+from zoneinfo import ZoneInfo
+from flask import current_app
+from sqlalchemy import and_,case,func,or_,select
+from sqlalchemy.orm import aliased
+from SIERRA_HEALTHCARE.app.extensions import db
+from SIERRA_HEALTHCARE.app.core.models import User
+from SIERRA_HEALTHCARE.app.core.timezone import business_today,format_business_datetime
+from SIERRA_HEALTHCARE.app.modules.items.models import Item
+from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt,StockActivity
+from SIERRA_HEALTHCARE.app.modules.inventory.balances import operational_location_balance_subquery, nonexpired_stock_predicate
+from SIERRA_HEALTHCARE.app.modules.inventory.reservations import held_positions_subquery
+from SIERRA_HEALTHCARE.app.modules.locations.models import Location
+from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBooking as B,OperationsOrderLine as L,OperationsOrder as O,OperationsBatchAllocation as A,OperationsBatchAllocationLine as P
+from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import operations_line_scope_predicate,scope_for_user
+from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
+from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.models import WarehouseHoldingAction,WarehouseHoldingActionLine
+from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.queries import holding_totals_subquery
+from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.accounting import whole
+from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import DeliveryRequest
+
+STATUSES=('All Active','Approved','Not Delivered','Awaiting Delivery','ACTIVE','PARTIALLY RELEASED','PARTIALLY TRANSFERRED','PARTIALLY COMPLETED','AWAITING_RESPONSE','CHANGES_REQUESTED')
+
+def filters(args):
+    result={k:str(args.get(k) or '').strip()[:200] for k in ('q','item_code','nupco','warehouse_id','kind','status','date_from','date_to')}
+    result['kind']=result['kind'] or 'all';result['status']=result['status'] or 'All Active'
+    if result['kind'] not in ('all','bookings','holdings','both'):raise ValueError('Choose All, Booking Only, Holding Only or Both.')
+    if result['status'] not in STATUSES:raise ValueError('Choose a valid active reference status.')
+    if result['warehouse_id']:result['warehouse_id']=str(whole(result['warehouse_id'],'Warehouse'))
+    for key in ('date_from','date_to'):
+        if result[key]:
+            try:day=date.fromisoformat(result[key])
+            except ValueError:raise ValueError('Date filters must use YYYY-MM-DD.') from None
+            if day==date.max:raise ValueError('Date is outside the supported filter range.')
+    if result['date_from'] and result['date_to'] and result['date_from']>result['date_to']:raise ValueError('From date must not be after To date.')
+    return result
+
+def dated(stmt,column,f):
+    tz=ZoneInfo(current_app.config['APP_TIMEZONE'])
+    if f.get('date_from'):stmt=stmt.where(column>=datetime.combine(date.fromisoformat(f['date_from']),time.min,tz))
+    if f.get('date_to'):stmt=stmt.where(column<datetime.combine(date.fromisoformat(f['date_to'])+timedelta(days=1),time.min,tz))
+    return stmt
+
+def booking_statement(user,f):
+    stmt=(select(B.id,B.item_id,B.booking_header_id,B.booking_ref,B.operations_entry_id,B.booked_qty,B.created_by,B.created_at,B.delivery_date,
+        O.external_po_number.label('po_number'),L.line_number,ASNBooking.asn_number,
+        func.coalesce(ASNBooking.status,'Awaiting Delivery').label('display_status'))
+        .join(L,L.id==B.operations_entry_id).join(O,O.id==L.operations_order_id)
+        .outerjoin(ASNBooking,ASNBooking.id==B.booking_header_id).where(B.status=='AWAITING_DELIVERY'))
+    scope=operations_line_scope_predicate(user)
+    if scope is not None:stmt=stmt.where(scope)
+    if f.get('warehouse_id'):
+        stmt=stmt.where(select(A.id).join(P,P.allocation_id==A.id).join(Location,Location.id==P.location_id)
+            .where(A.operations_booking_id==B.id,A.status=='ACTIVE',Location.warehouse_id==int(f['warehouse_id'])).exists())
+    if f['status']!='All Active':stmt=stmt.where(func.coalesce(ASNBooking.status,'Awaiting Delivery')==f['status'])
+    return dated(stmt,B.created_at,f)
+
+def holding_statement(user,f):
+    h=held_positions_subquery('report_holding_owners');totals=holding_totals_subquery('report_manual_status')
+    state=case((h.c.kind=='manual',totals.c.effective_status),else_=h.c.status)
+    stmt=(select(h,state.label('display_status'),DeliveryRequest.request_ref)
+        .outerjoin(totals,and_(h.c.kind=='manual',totals.c.holding_id==h.c.owner_id))
+        .outerjoin(DeliveryRequest,DeliveryRequest.id==h.c.request_id))
+    if scope_for_user(user).restricted:
+        # Manual reservations have no Sales-area assignment. Restricted users
+        # may see their own, never another user's unrelated Warehouse Holding.
+        from SIERRA_HEALTHCARE.app.modules.delivery_requests.queries import operations_delivery_request_statement
+        from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import DeliveryRequestLine,DeliveryRequestOfferLine
+        from SIERRA_HEALTHCARE.app.modules.delivery_requests.approval_services import full_request_scope_predicate
+        visible=operations_delivery_request_statement(user=user).with_only_columns(DeliveryRequest.id).order_by(None)
+        own_lines=(select(DeliveryRequestOfferLine.id).join(DeliveryRequestLine,DeliveryRequestLine.id==DeliveryRequestOfferLine.delivery_request_line_id)
+            .outerjoin(L,L.id==DeliveryRequestLine.operations_entry_id)
+            .where(or_(and_(DeliveryRequestLine.operations_entry_id.is_not(None),operations_line_scope_predicate(user)),
+                       DeliveryRequest.request_type.in_(('PRIVATE','CELIAC'))),
+                   or_(DeliveryRequestOfferLine.replacement_group_id.is_(None),full_request_scope_predicate(user))))
+        stmt=stmt.where(or_(and_(h.c.kind=='manual',h.c.creator_id==user.id),
+                           and_(h.c.kind=='response',h.c.request_id.in_(visible),h.c.line_id.in_(own_lines))))
+    if f.get('warehouse_id'):stmt=stmt.where(h.c.location_id.in_(select(Location.id).where(Location.warehouse_id==int(f['warehouse_id']))))
+    if f['status']!='All Active':stmt=stmt.where(state==f['status'])
+    return dated(stmt,h.c.created_at,f)
+
+def item_statement(user,f):
+    bookings=booking_statement(user,f).subquery('report_visible_bookings')
+    holds=holding_statement(user,f).subquery('report_visible_holds')
+    b=select(bookings.c.item_id,func.sum(bookings.c.booked_qty).label('booked')).group_by(bookings.c.item_id).subquery()
+    h=(select(holds.c.item_id,func.sum(holds.c.quantity).label('held'),
+        func.sum(case((nonexpired_stock_predicate(),holds.c.quantity),else_=0)).label('current_held'))
+        .join(InventoryReceipt,InventoryReceipt.id==holds.c.receipt_id).group_by(holds.c.item_id).subquery())
+    booked=func.coalesce(b.c.booked,0);held=func.coalesce(h.c.held,0)
+    stmt=select(Item.id.label('item_id'),Item.item_name,Item.item_code,Item.nupco_code,booked.label('booked'),held.label('held'),func.coalesce(h.c.current_held,0).label('current_held'),(held-func.coalesce(h.c.current_held,0)).label('expired_held')).outerjoin(b,b.c.item_id==Item.id).outerjoin(h,h.c.item_id==Item.id).where(or_(booked>0,held>0))
+    for key,columns in [('q',(Item.item_name,Item.item_code,Item.nupco_code)),('item_code',(Item.item_code,)),('nupco',(Item.nupco_code,))]:
+        if f.get(key):
+            p='%'+f[key].replace('\\','\\\\').replace('%','\\%').replace('_','\\_')+'%'
+            stmt=stmt.where(or_(*(c.ilike(p,escape='\\') for c in columns)))
+    if f['kind']=='bookings':stmt=stmt.where(booked>0,held==0)
+    elif f['kind']=='holdings':stmt=stmt.where(held>0,booked==0)
+    elif f['kind']=='both':stmt=stmt.where(booked>0,held>0)
+    # Aggregate by Item identity before pagination; reference joins never fan out
+    # the parent queue or multiply its quantities.
+    return stmt.order_by(Item.item_name,Item.item_code,Item.id)
+
+def identity_name(users,user_id):
+    return users.get(user_id) or 'Actor not recorded'
+
+def details(user,item_id,f,*,session=None):
+    session = session if session is not None else db.session
+    item_id=whole(item_id,'Item')
+    summary=session.execute(item_statement(user,f).where(Item.id==item_id)).mappings().first()
+    if summary is None:raise PermissionError('Item has no active references in your authorized report scope.')
+    bookings=list(session.execute(booking_statement(user,f).where(B.item_id==item_id).order_by(B.created_at.desc(),B.id)).mappings())
+    hs=holding_statement(user,f).subquery('report_detail_holds')
+    old_location=aliased(Location)
+    holds=list(session.execute(select(hs,InventoryReceipt.batch,InventoryReceipt.mfg_date,InventoryReceipt.exp_date,
+        Location,old_location).join(InventoryReceipt,InventoryReceipt.id==hs.c.receipt_id)
+        .join(Location,Location.id==hs.c.location_id).join(old_location,old_location.id==hs.c.original_location_id)
+        .where(hs.c.item_id==item_id).order_by(hs.c.created_at.desc(),hs.c.owner_id,hs.c.position_id)))
+    uids={r.created_by for r in bookings}|{r.creator_id for r in holds}
+    users=dict(session.execute(select(User.id,User.username).where(User.id.in_([x for x in uids if x]))).all())
+    b=operational_location_balance_subquery('report_item_stock')
+    physical=select(func.coalesce(func.sum(b.c.remaining_qty),0),func.coalesce(func.sum(b.c.available_qty),0)).join(InventoryReceipt,InventoryReceipt.id==b.c.receipt_id).where(InventoryReceipt.item_id==item_id)
+    if f.get('warehouse_id'):physical=physical.join(Location,Location.id==b.c.location_id).where(Location.warehouse_id==int(f['warehouse_id']))
+    onhand,available=session.execute(physical).one()
+    source_stmt=(select(A.operations_booking_id,P,InventoryReceipt,Location,Item.item_name.label('source_item'),Item.item_code.label('source_code'))
+        .join(P,P.allocation_id==A.id).join(InventoryReceipt,InventoryReceipt.id==P.inventory_receipt_id)
+        .join(Item,Item.id==InventoryReceipt.item_id).join(Location,Location.id==P.location_id)
+        .where(A.status=='ACTIVE',A.operations_booking_id.in_([r.id for r in bookings])).order_by(P.id))
+    if f.get('warehouse_id'):source_stmt=source_stmt.where(Location.warehouse_id==int(f['warehouse_id']))
+    sources=defaultdict(list)
+    for bid,pos,lot,loc,name,code in session.execute(source_stmt):
+        sources[bid].append({'source_id':str(pos.inventory_allocation_id),'quantity':int(pos.allocated_qty),
+            'batch':lot.batch,'mfg':lot.mfg_date,'exp':lot.exp_date,'location':loc.display_name,
+            'item':name+' - '+code,'expired':lot.exp_date<business_today()})
+    grouped={}
+    for row in bookings:
+        key=('asn' if row.asn_number else 'booking',row.booking_header_id)
+        group=grouped.setdefault(key,{'id':str(row.booking_header_id),'reference':row.asn_number or row.booking_ref,
+            'booked':0,'allocated':0,'status':row.display_status,'creators':set(),'dates':[], 'lines':[]})
+        child={'booking_id':str(row.id),'booking_reference':row.booking_ref,'po':row.po_number,'line':row.line_number,
+            'booked':int(row.booked_qty),'allocated':sum(s['quantity'] for s in sources[row.id]),
+            'sources':sources[row.id],'delivery_date':row.delivery_date,'status':row.display_status,
+            'creator':identity_name(users,row.created_by),'created_at':format_business_datetime(row.created_at)}
+        group['lines'].append(child);group['booked']+=child['booked'];group['allocated']+=child['allocated']
+        group['creators'].add(child['creator']);group['dates'].append(row.created_at)
+    for g in grouped.values():g['creator']=', '.join(sorted(g.pop('creators')));g['created_at']=format_business_datetime(min(g.pop('dates')))
+    held_groups={}
+    for row in holds:
+        key=(row.kind,row.owner_id)
+        g=held_groups.setdefault(key,{'id':str(row.owner_id),'kind':row.kind,
+            'reference':(row.request_ref+' / '+row.reference) if row.request_ref else row.reference,
+            'held':0,'original':0,'status':row.display_status,'creator':identity_name(users,row.creator_id),
+            'created_at':format_business_datetime(row.created_at),'sources':[],'line_ids':set(),'history':[]})
+        # Original manual line quantity is added once, including split positions.
+        if row.kind=='response' or row.line_id not in g['line_ids']:g['original']+=int(row.original_quantity);g['line_ids'].add(row.line_id)
+        loc,old=row[-2],row[-1]
+        g['held']+=int(row.quantity)
+        g['sources'].append({'position_id':str(row.position_id),'line_id':str(row.line_id),
+            'source_id':str(row.allocation_id),'batch':row.batch,'mfg':row.mfg_date,'exp':row.exp_date,
+            'original_location':old.display_name,'location':loc.display_name,'quantity':int(row.quantity),
+            'expired':row.exp_date<business_today(),'mode':row.reservation_mode})
+    # A released batch still belongs to the original reference and its history.
+    # Include all same-Item lines for active references, without adding their
+    # already-released quantities back into Held Stock.
+    from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.models import WarehouseStockHoldingLine
+    manual_ids=[key[1] for key in held_groups if key[0]=='manual']
+    for key,g in held_groups.items():
+        if key[0]=='manual':g['original']=0;g['line_ids']=set()
+    if manual_ids:
+        for owner,line_id,original in session.execute(select(WarehouseStockHoldingLine.holding_id,
+            WarehouseStockHoldingLine.id,WarehouseStockHoldingLine.held_qty).where(
+                WarehouseStockHoldingLine.holding_id.in_(manual_ids),WarehouseStockHoldingLine.item_id==item_id)):
+            group=held_groups[('manual',owner)];group['original']+=int(original);group['line_ids'].add(line_id)
+    all_line_ids=set().union(*(g['line_ids'] for g in held_groups.values() if g['kind']=='manual')) if held_groups else set()
+    if all_line_ids:
+        for action,event,name in session.execute(select(WarehouseHoldingAction,WarehouseHoldingActionLine,User.username)
+            .join(WarehouseHoldingActionLine,WarehouseHoldingActionLine.action_id==WarehouseHoldingAction.id)
+            .outerjoin(User,User.id==WarehouseHoldingAction.actor_id)
+            .where(WarehouseHoldingActionLine.holding_line_id.in_(all_line_ids))
+            .order_by(WarehouseHoldingAction.created_at,WarehouseHoldingActionLine.id)):
+            g=held_groups[('manual',action.holding_id)]
+            g['history'].append({'action':action.kind,'quantity':int(event.quantity),'reason':action.reason,
+                'creator':name or 'Actor not recorded','date':format_business_datetime(action.created_at)})
+    from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.queries import reconciliation_history
+    for event in reconciliation_history([key[1] for key in held_groups if key[0]=='manual'],item_id=item_id,session=session):
+        held_groups[('manual',event['holding_id'])]['history'].append(event)
+    for g in held_groups.values():g.pop('line_ids')
+    return {**dict(summary),'item_id':str(item_id),'booked':int(summary.booked),'held':int(summary.held),
+            'physical':int(onhand),'available':int(available),'bookings':list(grouped.values()),'holdings':list(held_groups.values())}

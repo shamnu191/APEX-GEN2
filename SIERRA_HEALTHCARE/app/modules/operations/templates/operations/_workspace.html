@@ -2,5 +2,14 @@
 {% set w=workspace %}{% set selected=w.selected %}
 <div class="aw-split" data-aw-tabs data-record-preview="po_id" data-preview-page="item_page">
 <aside class="aw-panel aw-index" aria-label="Purchase Orders"><header class="aw-panel-head"><h3>Purchase Orders <span class="aw-badge">{{ w.cards.total }}</span></h3><small>{{ 'Newest first' if not state.sort else state.sort|replace('_',' ')|title ~ (' ↑' if state.dir=='asc' else ' ↓') }}</small></header><div class="aw-card-list">
-{% for po in w.cards.items %}<a data-card-values='{{ {"reference":"PO " ~ po.number,"hospital":po.hospital or "—","item_count":po.count|string ~ " lines","po_date":(po.po_date|business_date if po.po_date else "—"),"delivery_type":po.delivery_type or "—","location":po.location or "—"}|tojson }}' class="aw-record {{ 'is-selected' if selected and po.id==selected.id }}" href="{{ workspace_url(po_id=po.id,item_page=1) }}" {% if selected and po.id==selected.id %}aria-current="true"{% endif %}><strong title="PO {{ po.number }}">PO {{ po.number }}</strong><span title="{{ po.hospital or '—' }}">{{ po.hospital or '—' }}</span><span title="{{ po.count }} matching lines">{{ po.count }} lines</span><span class="aw-badge {{ 'aw-neutral' if po.has_open }}">{{ 'Closed' if po.is_closed else 'Open' if po.has_open else 'Fulfilled' }}</span></a>{% else %}<p class="aw-empty">No purchase orders match these filters.</p>{% endfor %}</div>{{ pager(w.cards,'po_page','orders') }}</aside>
+{% for po in w.cards.items %}
+<a data-card-values='{{ {"reference":"PO " ~ po.number,"po_type":po.po_type_summary,"delivery_mode":po.delivery_mode_summary,"facility_name":po.facility_name_summary,"area":po.area_summary,"schedule_date":po.schedule_date_label,"hospital":po.hospital_summary,"item_count":po.count|string ~ " lines","tender":po.tender_summary}|tojson }}'
+   data-card-titles='{{ po.card_titles|tojson }}' data-po-id="{{ po.id }}"
+   class="aw-record {{ 'is-selected' if selected and po.id==selected.id }}"
+   href="{{ workspace_url(po_id=po.id,item_page=1) }}" {% if selected and po.id==selected.id %}aria-current="true"{% endif %}>
+  <strong title="PO {{ po.number }}">PO {{ po.number }}</strong>
+  <span title="{{ po.card_titles.hospital }}">{{ po.hospital_summary }}</span>
+  <span title="{{ po.count }} matching lines">{{ po.count }} lines</span>
+  <span class="aw-badge {{ 'aw-neutral' if po.has_open or po.po_status == 'Inactive' }}">{{ 'Inactive' if po.po_status == 'Inactive' else 'Closed' if po.is_closed else 'Open' if po.has_open else 'Fulfilled' }}</span>
+</a>{% else %}<p class="aw-empty">No purchase orders match these filters.</p>{% endfor %}</div>{{ pager(w.cards,'po_page','orders') }}</aside>
 {% include 'operations/_preview.html' %}</div>

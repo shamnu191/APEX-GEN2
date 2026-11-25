@@ -41,7 +41,7 @@ def sales_workspace(state, user, summary=None, *, preview_only=False):
         base=base.where(L.operations_order_id==selected_id)
     # Rank each visible line using the existing committed sort, then group its PO.
     source=base.with_only_columns(L.id.label('line_id'),L.operations_order_id.label('order_id'),L.item_id,L.line_type,
-        L.hospital,L.delivery_location,L.area,L.type,OperationsOrder.is_closed,POType.name.label("po_type"),
+        L.hospital,L.delivery_location,L.area,L.type,OperationsOrder.is_closed,OperationsOrder.po_status,POType.name.label("po_type"),
         tracking_remaining_qty_expression().label('remaining'),
         delivery_cost_operations_line_predicate().label('cost_only'),
         func.row_number().over(order_by=base._order_by_clauses).label('rank')).order_by(None).subquery()
@@ -52,7 +52,7 @@ def sales_workspace(state, user, summary=None, *, preview_only=False):
         func.min(source.c.po_type).label('po_type'),func.count(func.distinct(source.c.po_type)).label('po_types'),
         func.max(case((source.c.remaining>0,1),else_=0)).label('has_open'),func.min(source.c.rank).label('rank')).group_by(source.c.order_id).subquery()
     stmt=select(OperationsOrder.id,OperationsOrder.external_po_number.label('number'),OperationsOrder.po_date,
-        OperationsOrder.created_at,OperationsOrder.updated_at,OperationsOrder.is_closed,*[c for c in grouped.c if c.key!='order_id']).join(grouped,grouped.c.order_id==OperationsOrder.id).order_by(grouped.c.rank)
+        OperationsOrder.created_at,OperationsOrder.updated_at,OperationsOrder.is_closed,OperationsOrder.po_status,*[c for c in grouped.c if c.key!='order_id']).join(grouped,grouped.c.order_id==OperationsOrder.id).order_by(grouped.c.rank)
     if not preview_only:
         from .queue_sort import chronological
         stmt = chronological(stmt, OperationsOrder.created_at, OperationsOrder.id)
@@ -60,17 +60,19 @@ def sales_workspace(state, user, summary=None, *, preview_only=False):
     selected_id=request.args.get('po_id',type=int)
     selected=db.session.execute(stmt.where(OperationsOrder.id==selected_id)).mappings().first() if selected_id else None
     if preview_only and selected is None: abort(404)
+    # Corrected metadata is projected once for the authorized PO lines behind
+    # this queue page and selected record. Search still controls membership and
+    # Matching Item Lines; it does not substitute a random matching line's data
+    # for the PO's canonical Facility Name, Delivery Mode or Schedule Date.
+    from SIERRA_HEALTHCARE.app.modules.operations.card_presentation import metadata_for_orders, summarize_po_lines
+    metadata = metadata_for_orders(
+        [card['id'] for card in cards.items] + ([selected['id']] if selected else []), user)
+    empty_metadata = summarize_po_lines(())
+    cards = Page([dict(card, **metadata.get(card['id'], empty_metadata)) for card in cards.items],
+                 cards.page, cards.per_page, cards.total)
     if selected is not None:
         from SIERRA_HEALTHCARE.app.modules.delivery_requests.celiac import celiac_line_predicate
-        selected = dict(selected)
-        # Header Area is calculated across this PO's authorized lines, not only
-        # the visible/filter-matching page. Never reveal unauthorized area names.
-        area_rows = db.session.scalars(operations_line_statement({}, user=user)
-            .where(L.operations_order_id == selected['id'])
-            .with_only_columns(func.nullif(func.trim(L.area), ''))
-            .order_by(None).distinct()).all()
-        from SIERRA_HEALTHCARE.app.modules.operations.schedule_presentation import area_summary
-        selected['area_summary'] = area_summary(area_rows)
+        selected = dict(selected, **metadata.get(selected['id'], empty_metadata))
         # Classify the canonical whole PO, not only the currently filtered item page.
         selected['is_celiac'] = db.session.scalar(select(L.id).where(
             L.operations_order_id == selected['id'], L.is_active.is_(True),
@@ -83,7 +85,7 @@ def sales_workspace(state, user, summary=None, *, preview_only=False):
     if not preview_only:
         stock=available_by_item_statement(item_id_query=select(source.c.item_id).distinct()).subquery()
         attention=db.session.scalar(select(func.count(func.distinct(source.c.order_id))).select_from(source).outerjoin(stock,stock.c.item_id==source.c.item_id).where(
-            source.c.is_closed.is_(False),source.c.remaining>0,source.c.line_type=='NORMAL',source.c.cost_only.is_(False),source.c.item_id.is_not(None),func.coalesce(stock.c.available_qty,0)<source.c.remaining))
+            source.c.is_closed.is_(False),source.c.po_status == 'Active',source.c.remaining>0,source.c.line_type=='NORMAL',source.c.cost_only.is_(False),source.c.item_id.is_not(None),func.coalesce(stock.c.available_qty,0)<source.c.remaining))
         opened=db.session.scalar(select(func.count()).select_from(grouped).join(OperationsOrder, OperationsOrder.id==grouped.c.order_id).where(grouped.c.has_open==1, OperationsOrder.is_closed.is_(False)))
     related=[]
     from SIERRA_HEALTHCARE.app.core.security import module_permissions

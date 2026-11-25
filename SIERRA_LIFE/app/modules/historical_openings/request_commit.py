@@ -83,7 +83,7 @@ def commit_request(batch, *, actor, expected_version):
         raise OpeningValidationError('The validated workbook fingerprint does not match its source.')
     _policy(actor=actor, existing_mode=batch.existing_invoice_mode,
         acknowledge=batch.acknowledge_commitments, reason=batch.reconciliation_reason)
-    budget = RequestBudget('confirm', 25)
+    budget = RequestBudget('confirm', 55)
     budget.check(database=True)
     locked_ids = _lock_target_lines(batch.id)
     seen = 0

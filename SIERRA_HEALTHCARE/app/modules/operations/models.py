@@ -33,6 +33,8 @@ class OperationsOrder(db.Model):
         UniqueConstraint("operations_ref", name="uq_operations_orders_ref"),
         UniqueConstraint("external_po_number", name="uq_operations_orders_external_po"),
         CheckConstraint("closed_version > 0", name="ck_operations_order_closed_version"),
+        CheckConstraint("po_status IN ('Active','Inactive')", name="ck_operations_order_po_status"),
+        Index("ix_operations_orders_po_status", "po_status", "id"),
         Index("ix_operations_orders_created_id", "created_at", "id"),
     )
 
@@ -40,6 +42,7 @@ class OperationsOrder(db.Model):
     operations_ref: Mapped[str] = mapped_column(String(32), nullable=False)
     external_po_number: Mapped[str] = mapped_column(String(120), nullable=False)
     is_closed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    po_status: Mapped[str] = mapped_column(String(8), nullable=False, default="Active", server_default="Active")
     closed_version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1, server_default="1")
     po_date: Mapped[object | None] = mapped_column(Date, nullable=True)
     created_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)

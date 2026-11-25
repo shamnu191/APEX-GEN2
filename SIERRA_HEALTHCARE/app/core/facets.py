@@ -154,7 +154,7 @@ def invoice_facets(user):
 def inventory_facets(user):
     from SIERRA_HEALTHCARE.app.modules.inventory.queries import inventory_list_statement
     from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt as R
-    from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_location_balance_subquery
+    from SIERRA_HEALTHCARE.app.modules.inventory.balances import operational_location_balance_subquery
     from SIERRA_HEALTHCARE.app.modules.locations.models import Location
     from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
     def builder(a):
@@ -164,7 +164,7 @@ def inventory_facets(user):
         return stmt
     def warehouses(a):
         ids = builder(a).order_by(None).with_only_columns(R.id, maintain_column_froms=True)
-        balances = inventory_location_balance_subquery('facet_inventory_positions')
+        balances = operational_location_balance_subquery('facet_inventory_positions')
         return select(cast(Warehouse.id, String).label('value'), Warehouse.warehouse_code.label('label')).select_from(balances)\
             .join(Location, Location.id == balances.c.location_id).join(Warehouse, Warehouse.id == Location.warehouse_id)\
             .where(balances.c.receipt_id.in_(ids), balances.c.remaining_qty > 0, Warehouse.is_active.is_(True)).distinct()
@@ -270,7 +270,7 @@ def booking_facets(user):
 def inventory_summary_facets(user):
     from SIERRA_HEALTHCARE.app.modules.inventory.queries import _inventory_summary_conditions
     from SIERRA_HEALTHCARE.app.modules.inventory.routes import _inventory_summary_filter_values
-    from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_location_balance_subquery
+    from SIERRA_HEALTHCARE.app.modules.inventory.balances import operational_location_balance_subquery
     from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt as R
     from SIERRA_HEALTHCARE.app.modules.items.models import Item
     from SIERRA_HEALTHCARE.app.modules.item_types.models import ItemType
@@ -280,7 +280,7 @@ def inventory_summary_facets(user):
     def builder(a):
         filters = _inventory_summary_filter_values(a)
         filters.pop('sort', None); filters.pop('direction', None)
-        balances = inventory_location_balance_subquery('facet_summary_positions')
+        balances = operational_location_balance_subquery('facet_summary_positions')
         return select(R.id).select_from(R).join(Item, Item.id == R.item_id)\
             .join(Supplier, Supplier.id == Item.supplier_id).join(ItemType, ItemType.id == Item.item_type_id)\
             .join(balances, balances.c.receipt_id == R.id).join(Location, Location.id == balances.c.location_id)\

@@ -21,16 +21,19 @@ CATALOG = {
  "damage_reports.list_reports": ("damage_id", ["damage_id","item","damage_qty"], "po_direct_receipt reported_date"),
  "inventory.item_analysis": ("item_code", ["item_code","item_name","shortfall"], "nupco supplier item_type on_hand_qty available_qty booked_qty on_hold_qty remaining_requirement surplus coverage"),
  "inventory.inventory_summary": ("item_code", ["item_code","item_name","available_qty"], "nupco supplier item_type on_hand_qty booked_qty on_hold_qty"),
- "inventory.list_inventory": ("inventory_id", ["inventory_id","item","available"], "po_number batch exp on_hand booked on_hold holded_by_warehouse locations"),
+ "inventory.list_inventory": ("inventory_id", ["inventory_id","item","available"], "po_number batch exp on_hand booked held_stock locations"),
  "inventory.pending_allocation": ("receipt", ["receipt","item","good_qty"], "source po_shipment batch_progress"),
  "inventory.movement_history": ("reference", ["reference","item","movement_amount"], "date po batch from to movement_type done_by"),
  "shipments.upcoming_shipments": ("shipment_id", ["shipment_id","supplier","products"], "bl_no po_id transport eta"),
  "factory.order_requests": ("po_number", ["po_number","supplier","item_count"], "po_date eta"),
  "factory.confirmed_orders": ("po_number", ["po_number","supplier","confirmed_qty"], "ordered_qty eta"),
- "operations.order_tracking": ("reference", ["reference","hospital","item_count"], "po_date delivery_type location"),
+ "operations.order_tracking": ("reference", ["reference","hospital","item_count"], "po_type delivery_mode facility_name area schedule_date tender"),
  "invoices.list_invoices": ("reference", ["reference","po","item_count"], "created_date hospital gr_number asn_number sus_number"),
 }
-LABELS = {"reference":"Reference", "po_id":"PO Number", "po_number":"PO Number", "drq_number":"DRQ Number", "request_ref":"DRQ Number", "shipment":"Shipment", "shipment_id":"Shipment", "po_s":"PO(s)", "po_po_count":"PO(s)", "po":"PO Number", "products":"Products", "nupco":"NUPCO", "inventory_id":"Inventory Reference", "po_dispatch":"PO / Dispatch", "exp":"Expiry", "eta":"ETA", "hospital":"Destination / Hospital", "movement_amount":"Movement Quantity", "item_count":"Item Count"}
+LABELS = {"reference":"Reference", "po_id":"PO Number", "po_number":"PO Number", "drq_number":"DRQ Number", "request_ref":"DRQ Number", "shipment":"Shipment", "shipment_id":"Shipment", "po_s":"PO(s)", "po_po_count":"PO(s)", "po":"PO Number", "products":"Products", "nupco":"NUPCO", "inventory_id":"Inventory Reference", "po_dispatch":"PO / Dispatch", "exp":"Expiry", "eta":"ETA", "hospital":"Destination / Hospital", "movement_amount":"Movement Quantity", "item_count":"Item Count", "po_type":"PO Type", "delivery_mode":"Delivery Mode", "facility_name":"Facility Name", "schedule_date":"Schedule Date"}
+SALES_KEY = "operations.order_tracking"
+SALES_FIELD_ALIASES = {"location": "facility_name", "delivery_type": "delivery_mode", "po_date": "schedule_date"}
+MIN_COLUMN_WIDTH = 15
 OPS_FIELDS = {"booked_qty","on_hold_qty","remaining_requirement","shortfall","surplus","coverage"}
 
 def authorized_catalog(user, modules=None):
@@ -50,6 +53,14 @@ def authorized_catalog(user, modules=None):
             result[key] = dict(key=key, module=group["name"], label=link["label"], reference=ref,
                 default_fields=defaults, fields=[dict(id=f,label=LABELS.get(f,f.replace("_"," ").title())) for f in fields],
                 url=workspace_url_for(key), workspace=current_workspace())
+    if SALES_KEY in result:
+        result[SALES_KEY]["preview_fields"] = [
+            dict(id=key, label=label) for key, label in (
+                ("po_type", "PO Type"), ("delivery_mode", "Delivery Mode"),
+                ("area", "Area"), ("facility_name", "Facility Name"),
+                ("schedule_date", "Schedule Date"), ("item_count", "Matching Item Lines"),
+            )
+        ]
     return result
 
 def definition(user, key):
@@ -58,31 +69,74 @@ def definition(user, key):
         abort(403)
     return value
 
-def configuration(user, spec):
-    stored = read(user,"side_cards",spec["key"])
-    allowed = {f["id"] for f in spec["fields"]}
+def balanced_widths(count):
+    """Percentages apply only to information columns, never the status badge."""
+    if count not in (1, 2, 3):
+        raise ValueError("Choose one to three information fields.")
+    widths = [100 // count] * count
+    widths[-1] += 100 - sum(widths)
+    return widths
+
+
+def valid_widths(widths, count):
+    return (isinstance(widths, list) and len(widths) == count
+            and all(type(width) is int and MIN_COLUMN_WIDTH <= width <= 100 for width in widths)
+            and sum(widths) == 100)
+
+
+def _saved_fields(spec, stored):
     fields = stored.get("fields", spec["default_fields"])
-    if not isinstance(fields,list) or not 1 <= len(fields) <= 3 or len(set(fields)) != len(fields) or spec["reference"] not in fields or any(f not in allowed for f in fields):
-        fields = spec["default_fields"]
+    allowed = {field["id"] for field in spec["fields"]}
+    if not isinstance(fields, list) or not fields or any(not isinstance(field, str) for field in fields):
+        return list(spec["default_fields"])
+    aliases = SALES_FIELD_ALIASES if spec["key"] == SALES_KEY else {}
+    # Keep the user's ordering and optional reference. Only former Sales labels
+    # are upgraded; similarly named fields in other modules retain their meaning.
+    fields = list(dict.fromkeys(aliases.get(field, field) for field in fields))
+    fields = [field for field in fields if field in allowed][:3]
+    return fields or list(spec["default_fields"])
+
+
+def configuration(user, spec):
+    stored = read(user, "side_cards", spec["key"])
+    fields = _saved_fields(spec, stored)
+    widths = stored.get("column_widths")
+    if not valid_widths(widths, len(fields)):
+        widths = balanced_widths(len(fields))
     size = stored.get("left_percent")
-    if type(size) is not int or size not in (30,35,40):
+    if type(size) is not int or size not in (30, 35, 40):
         size = None
-    return dict(spec, fields_available=spec["fields"], fields=fields, left_percent=size, version=int(stored.get("version",0)), schema_version=1)
+    version = stored.get("version", 0)
+    return dict(spec, fields_available=spec["fields"], fields=fields,
+                column_widths=list(widths), min_column_width=MIN_COLUMN_WIDTH,
+                left_percent=size, version=version if type(version) is int and version >= 0 else 0,
+                schema_version=1)
+
 
 def save_configuration(user, key, payload):
-    spec = definition(user,key)
-    if not isinstance(payload,dict) or set(payload)-{"fields","left_percent","version","reset"}:
+    spec = definition(user, key)
+    if not isinstance(payload, dict) or set(payload) - {"fields", "column_widths", "left_percent", "version", "reset"}:
         raise ValueError("Invalid layout settings.")
     if payload.get("reset") is True:
-        value = dict(fields=spec["default_fields"],left_percent=None)
+        value = dict(fields=list(spec["default_fields"]),
+                     column_widths=balanced_widths(len(spec["default_fields"])), left_percent=None)
     else:
         fields = payload.get("fields")
-        allowed = {f["id"] for f in spec["fields"]}
-        if not isinstance(fields,list) or not 1 <= len(fields) <= 3 or any(not isinstance(f,str) or f not in allowed for f in fields) or len(set(fields)) != len(fields) or spec["reference"] not in fields:
-            raise ValueError("Choose at most three permitted fields, including the record reference.")
+        allowed = {field["id"] for field in spec["fields"]}
+        if (not isinstance(fields, list) or not 1 <= len(fields) <= 3
+                or any(not isinstance(field, str) or field not in allowed for field in fields)
+                or len(set(fields)) != len(fields)):
+            raise ValueError("Choose one to three distinct permitted information fields. Reference is optional.")
         size = payload.get("left_percent")
-        if size is not None and (type(size) is not int or size not in (30,35,40)):
+        if size is not None and (type(size) is not int or size not in (30, 35, 40)):
             raise ValueError("Choose Default, 30%, 35% or 40% for the left panel.")
-        value = dict(fields=fields,left_percent=size)
-    save(user,"side_cards",key,value,payload.get("version"))
-    return configuration(user,spec)
+        widths = payload.get("column_widths")
+        if "column_widths" not in payload:
+            # An older client must not erase existing widths on a compatible save.
+            previous = configuration(user, spec)["column_widths"]
+            widths = previous if len(previous) == len(fields) else balanced_widths(len(fields))
+        if not valid_widths(widths, len(fields)):
+            raise ValueError("Each selected column must be at least 15%, and column widths must total 100%.")
+        value = dict(fields=list(fields), column_widths=list(widths), left_percent=size)
+    save(user, "side_cards", key, value, payload.get("version"))
+    return configuration(user, spec)

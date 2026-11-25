@@ -18,7 +18,7 @@ from sqlalchemy.orm import aliased
 
 from SIERRA_HEALTHCARE.app.core.timezone import business_today
 from SIERRA_HEALTHCARE.app.extensions import db
-from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_location_balance_subquery
+from SIERRA_HEALTHCARE.app.modules.inventory.balances import operational_location_balance_subquery
 from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt, InventoryStockRemoval, StockActivity
 from SIERRA_HEALTHCARE.app.modules.items.models import Item
 from SIERRA_HEALTHCARE.app.modules.item_types.models import ItemType
@@ -205,7 +205,7 @@ def operations_commitment_totals(user, spec: dict) -> dict[str, float]:
 
 
 def current_stock_by_item_subquery(spec: dict, name: str = "mnc_stock_by_item"):
-    balances = inventory_location_balance_subquery(f"{name}_balances")
+    balances = operational_location_balance_subquery(f"{name}_balances")
     removed = exists(select(InventoryStockRemoval.id).where(InventoryStockRemoval.inventory_receipt_id == InventoryReceipt.id))
     stmt = (
         select(
@@ -492,7 +492,7 @@ def shipment_eta_risk_payload(spec: dict):
 
 
 def expiry_stock_subquery(spec: dict, name: str="mnc_expiry_stock"):
-    balances=inventory_location_balance_subquery(f"{name}_balances")
+    balances=operational_location_balance_subquery(f"{name}_balances")
     start,end,_=expiry_bounds(spec)
     removed=exists(select(InventoryStockRemoval.id).where(InventoryStockRemoval.inventory_receipt_id==InventoryReceipt.id))
     basis=str((spec.get("config") or {}).get("stock_basis") or "AVAILABLE").upper()
@@ -576,7 +576,7 @@ def expiry_utilization_payload(user,spec:dict):
 
 
 def expiry_by_month_payload(spec:dict):
-    balances=inventory_location_balance_subquery("mnc_expiry_month_bal"); start,end,window=expiry_bounds(spec); removed=exists(select(InventoryStockRemoval.id).where(InventoryStockRemoval.inventory_receipt_id==InventoryReceipt.id)); basis=str((spec.get("config") or {}).get("stock_basis") or "AVAILABLE").upper(); qty=balances.c.remaining_qty if basis=="ON_HAND" else balances.c.available_qty
+    balances=operational_location_balance_subquery("mnc_expiry_month_bal"); start,end,window=expiry_bounds(spec); removed=exists(select(InventoryStockRemoval.id).where(InventoryStockRemoval.inventory_receipt_id==InventoryReceipt.id)); basis=str((spec.get("config") or {}).get("stock_basis") or "AVAILABLE").upper(); qty=balances.c.remaining_qty if basis=="ON_HAND" else balances.c.available_qty
     period=func.date_trunc("month",InventoryReceipt.exp_date).label("period")
     stmt=select(period,func.sum(qty).label("value")).select_from(balances).join(InventoryReceipt,InventoryReceipt.id==balances.c.receipt_id).join(Item,Item.id==InventoryReceipt.item_id).join(Location,Location.id==balances.c.location_id).where(~removed,balances.c.remaining_qty>0)
     if start is not None:stmt=stmt.where(InventoryReceipt.exp_date>=start)
@@ -589,7 +589,7 @@ def expiry_by_month_payload(spec:dict):
 
 
 def expiry_dimension_payload(spec:dict,dimension:str):
-    balances=inventory_location_balance_subquery(f"mnc_expiry_dim_{dimension}_bal"); start,end,window=expiry_bounds(spec); removed=exists(select(InventoryStockRemoval.id).where(InventoryStockRemoval.inventory_receipt_id==InventoryReceipt.id)); basis=str((spec.get("config") or {}).get("stock_basis") or "AVAILABLE").upper(); qty=balances.c.remaining_qty if basis=="ON_HAND" else balances.c.available_qty
+    balances=operational_location_balance_subquery(f"mnc_expiry_dim_{dimension}_bal"); start,end,window=expiry_bounds(spec); removed=exists(select(InventoryStockRemoval.id).where(InventoryStockRemoval.inventory_receipt_id==InventoryReceipt.id)); basis=str((spec.get("config") or {}).get("stock_basis") or "AVAILABLE").upper(); qty=balances.c.remaining_qty if basis=="ON_HAND" else balances.c.available_qty
     if dimension=="warehouse":
         label=(Warehouse.warehouse_code+literal(" · ")+Warehouse.warehouse_name); stmt=select(label.label("label"),func.sum(qty).label("value")).select_from(balances).join(InventoryReceipt,InventoryReceipt.id==balances.c.receipt_id).join(Item,Item.id==InventoryReceipt.item_id).join(Location,Location.id==balances.c.location_id).join(Warehouse,Warehouse.id==Location.warehouse_id)
         groups=(Warehouse.id,Warehouse.warehouse_code,Warehouse.warehouse_name); title="Expiring Stock by Warehouse"
@@ -608,7 +608,7 @@ def expiry_dimension_payload(spec:dict,dimension:str):
 
 
 def expiry_batch_detail_statement(spec:dict):
-    balances=inventory_location_balance_subquery("mnc_expiry_detail_bal"); start,end,_=expiry_bounds(spec); removed=exists(select(InventoryStockRemoval.id).where(InventoryStockRemoval.inventory_receipt_id==InventoryReceipt.id)); days=(InventoryReceipt.exp_date-business_today()).label("days_to_expiry")
+    balances=operational_location_balance_subquery("mnc_expiry_detail_bal"); start,end,_=expiry_bounds(spec); removed=exists(select(InventoryStockRemoval.id).where(InventoryStockRemoval.inventory_receipt_id==InventoryReceipt.id)); days=(InventoryReceipt.exp_date-business_today()).label("days_to_expiry")
     full_location=case(
         (Location.location_kind=="UNALLOCATED", Warehouse.warehouse_code+literal(" - Unallocated")),
         (Location.location_kind=="AISLE", Warehouse.warehouse_code+literal(" - ")+func.coalesce(Location.aisle_name,literal(""))),

@@ -151,6 +151,7 @@ def _column_filter_defs():
     return {
         "id": (OperationsOrderLine.id, "int", "exact"),
         "po_number": (OperationsOrder.external_po_number, "text", "contains"),
+        "po_status": (OperationsOrder.po_status, "text", "exact"),
         "line_number": (OperationsOrderLine.line_number, "text", "contains"),
         "po_type": (OperationsOrderLine.po_type_id, "int", "exact"),
         "nupco_code": (Item.nupco_code, "text", "contains"),
@@ -246,8 +247,13 @@ def _apply_column_filters(stmt, args):
 
 def _apply_filters(stmt, args):
     stmt = stmt.where(OperationsOrderLine.is_active.is_(True))
+    status = str(args.get('po_status') or '').strip().title()
+    if status in ('Active', 'Inactive'):
+        stmt = stmt.where(OperationsOrder.po_status == status)
+    elif status and status != 'All':
+        stmt = stmt.where(false())
     if args.get("home_filter") == "open":
-        stmt = stmt.where(tracking_remaining_qty_expression() > 0, OperationsOrder.is_closed.is_(False), OperationsOrderLine.is_cancelled.is_(False))
+        stmt = stmt.where(tracking_remaining_qty_expression() > 0, OperationsOrder.is_closed.is_(False), OperationsOrder.po_status == 'Active', OperationsOrderLine.is_cancelled.is_(False))
     q = str(args.get("q", "") or "").strip()
     if q:
         pattern = f"%{q}%"

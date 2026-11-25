@@ -56,7 +56,7 @@ def _rows(stmt, budget):
 def comparison_workbook(batch):
     if batch.comparison_version != 1 or not batch.compared_at or batch.state not in {'VALID', 'INVALID', 'COMMITTED'}:
         raise OpeningValidationError('Finish the saved comparison before downloading its Changes Excel report.')
-    budget = RequestBudget('export', 45)
+    budget = RequestBudget('export', 55)
     budget.check(database=True)
     filters = {'Comparison': batch.reference, 'Version': batch.version, 'File': batch.file_name}
     standard = dict(typed_value_formats=True, filters=filters,

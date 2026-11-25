@@ -1,12 +1,13 @@
 {% from 'delivery_requests/_status_badge_0208.html' import lifecycle_badge, status_badge with context %}
-<div class="aurora-workspace" id="deliverySchedule" data-selected="{{ selected_booking }}" data-preview-template="{{ url_for('operations.delivery_schedule_preview',booking_id=0) }}" data-request-preview-template="{{ url_for('operations.delivery_request_schedule_preview',request_id=0) }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/workflow0216.css') }}">
+<div class="aurora-workspace" id="deliverySchedule" data-selected="{{ selected_booking }}" data-preview-template="{{ url_for('operations.delivery_schedule_preview',booking_id=0) }}" data-asn-preview-template="{{ url_for('asn_booking.preview',asn_id=0) }}" data-request-preview-template="{{ url_for('operations.delivery_request_schedule_preview',request_id=0) }}">
   <div class="aw-split schedule-split">
     <aside class="aw-panel aw-index" aria-label="Delivery Schedule records">
       <header class="aw-panel-head schedule-queue-head"><h3>Delivery Schedule <span class="aw-badge">{{ schedule_page.total }}</span></h3><label class="schedule-sort"><span class="sr-only">Sort delivery schedules</span><select id="scheduleOrder" aria-label="Sort delivery schedules"><option value="newest"{% if state.queue_order != 'oldest' %} selected{% endif %}>Newest</option><option value="oldest"{% if state.queue_order == 'oldest' %} selected{% endif %}>Oldest</option></select></label></header>
       <div class="aw-card-list schedule-records" id="scheduleRecords">
         {% for record in schedule_page.items %}
         <button type="button" class="schedule-record" data-schedule-id="{{ record.key }}" aria-pressed="false" title="{{ record.reference }} · {{ record.summary }} · {{ record.count_label }}">
-          <strong>{{ record.reference }}</strong><i aria-hidden="true">|</i><span>{{ record.summary }}</span><i aria-hidden="true">|</i><span class="schedule-qty">{{ record.count_label }}</span>{{ lifecycle_badge(record, extra_class="aw-badge schedule-status") }}
+          <strong>{{ record.reference }}</strong><i aria-hidden="true">|</i><span>{{ record.summary }}</span><i aria-hidden="true">|</i><span class="schedule-qty">{{ record.count_label }}</span>{% if record.key.startswith("asn:") %}<span class="wf-badge schedule-status" data-status="{{ record.status_label }}">{{ record.status_label }}</span>{% else %}{{ lifecycle_badge(record, extra_class="aw-badge schedule-status") }}{% endif %}
         </button>
         {% else %}<p class="aw-empty">No delivery schedules match the current filters.</p>{% endfor %}
       </div>

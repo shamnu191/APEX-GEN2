@@ -1,0 +1,14 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Stock Holding · {{ app_name }}{% endblock %}
+{% block page_heading %}Stock Holding{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/operations_holdings.css') }}?v=0217"><link rel="stylesheet" href="{{ url_for('static', filename='css/stock0217.css') }}?v=0217">{% endblock %}
+{% block content %}
+<div id="oshApp" class="osh-app">
+  <div id="oshError" class="osh-message osh-error" role="alert" hidden></div>
+  <div id="oshNotice" class="osh-message" role="status" hidden></div>
+  <div id="oshPending" class="osh-message" hidden><span>A saved confirmation needs its result checked.</span> <button id="oshRetry" type="button" class="btn btn-primary">Retry saved confirmation</button></div>
+  {% block holding_content %}{% endblock %}
+</div>
+<script id="oshConfig" type="application/json">{{ cfg|tojson }}</script>
+{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static', filename='js/operations_holdings.js') }}?v=0217" defer></script>{% endblock %}

@@ -19,19 +19,19 @@
   function steps(rows) {
     return `<div class="ar-timeline" aria-label="Recorded progress">${rows.map((s,i)=>`<div class="ar-step ${s.completed||s.done?'done':s.current||s.active?'current':''}"><b>${s.completed||s.done?'✓':i+1}</b><strong>${esc(s.label||s.title||s.name)}</strong><small>${esc(s.date_display||s.date||s.detail||'')}</small></div>`).join('')}</div>`;
   }
-  const batchCols=[['Batch','batch'],['MFG','mfg_date'],['EXP','exp_date'],['Warehouse','warehouse'],['Location','location'],['On Hand',r=>r.on_hand_qty??r.qty,true],['Booked','booked_qty',true],['On Hold','on_hold_qty',true],['Available','available_qty',true]];
+  const batchCols=[['Batch','batch'],['MFG','mfg_date'],['EXP','exp_date'],['Warehouse','warehouse'],['Location','location'],['On Hand',r=>r.on_hand_qty??r.qty,true],['Booked','booked_qty',true],['Held Stock','held_stock',true],['Available','available_qty',true]];
   const product = r => [r.item_name,r.item_code,r.nupco_code].filter(Boolean).join(' · ');
   function renderJSON(kind,data) {
     let summary='',detail='';const d=data.shipment||data.transfer||data.holding||data.inventory||data.po||data.movement||data.status||data;
     if (kind==='summary'||kind==='analysis') {
-      detail=table('Stock by batch and location',data.rows,kind==='analysis'?[...batchCols,['SFDA','sfda_status'],['Flag','flag_status']]:batchCols);
+      detail=(data.rows||[]).length?table('Stock by batch and location',data.rows,kind==='analysis'?[...batchCols,['SFDA','sfda_status'],['Flag','flag_status']]:batchCols):'<h3>Stock by batch and location</h3><p class="ar-note">No current non-expired stock.</p>';
       if(kind==='analysis'&&data.overview_metrics){summary=`<div class="ar-facts ia-overview-metrics">${data.overview_metrics.map(m=>`<div class="ar-fact" data-analysis-metric="${esc(m.key)}"><small>${esc(m.label)}</small><strong>${esc(m.value)}</strong></div>`).join('')}</div><p class="ar-note">${esc(data.scope_note)}</p>${data.cycle_scope_note?`<p class="ar-note">${esc(data.cycle_scope_note)}</p>`:''}`;}
-      if(data.metrics?.visible) summary+=facts([['Booked Quantity',data.metrics.booked_qty],['On Hold Quantity',data.metrics.on_hold_qty]]);
-      if(data.summary_rows?.length)detail+=table('Commitments outside these positions',data.summary_rows,[['Scope','label'],['Booked','booked_qty',true],['On Hold','on_hold_qty',true]]);
+      if(data.metrics?.visible) summary+=facts([['Booked Quantity',data.metrics.booked_qty],['Sales PO On Hold',data.metrics.on_hold_qty]]);
+      if(data.summary_rows?.length)detail+=table('Commitments outside these positions',data.summary_rows,[['Scope','label'],['Booked','booked_qty',true],['Sales PO On Hold','on_hold_qty',true]]);
       if(data.metrics?.reconciliation_issue)summary+='<p class="ar-error">Commitments require reconciliation. Review the full stock record.</p>';
     } else if(kind==='inventory') {
       summary=facts([['Batch',d.batch],['MFG',d.mfg_date],['EXP',d.exp_date],['SFDA',d.sfda_status_label]]);
-      detail=table('Exact warehouse positions',d.allocations,[['Location','location_label'],['On Hand','quantity',true],['Booked','booking_allocated_quantity',true],['On Hold','on_hold_quantity',true],['Warehouse Held','warehouse_held_quantity',true],['Available','available_quantity',true]]);
+      detail=table('Exact warehouse positions',d.allocations,[['Location','location_label'],['On Hand','quantity',true],['Booked','booking_allocated_quantity',true],['Held Stock','held_stock_quantity',true],['Available','available_quantity',true]]);
       summary+=facts([['Received',d.received_qty],['Transferred Out',d.transferred_out_qty],['Returned',d.returned_qty],['Issue',d.stock_issue_label]]);
     } else if(kind==='receipts') {
       summary=steps(d.steps||[])+facts([['Shipment Quantity',d.shipment_qty],['Good Received',d.good_received_qty],['Damage / Missing',`${fmt(d.damage_qty)} / ${fmt(d.missing_qty)}`],['Remaining',d.remaining_qty]]);

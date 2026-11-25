@@ -32,15 +32,37 @@ envs:
   - key: GUNICORN_TIMEOUT
     scope: RUN_TIME
     value: "600"
+  # APEX 0212: optional values; the code defaults to these without an env change.
+  - key: DB_POOL_TIMEOUT
+    scope: RUN_TIME
+    value: "30"
+  - key: DB_CONNECT_TIMEOUT
+    scope: RUN_TIME
+    value: "15"
+  - key: APEX_IMPORT_UPLOAD_SECONDS
+    scope: RUN_TIME
+    value: "55"
+  - key: APEX_IMPORT_VALIDATE_SECONDS
+    scope: RUN_TIME
+    value: "55"
+  - key: APEX_IMPORT_CONFIRM_SECONDS
+    scope: RUN_TIME
+    value: "55"
+  - key: APEX_IMPORT_EXPORT_SECONDS
+    scope: RUN_TIME
+    value: "55"
+  - key: APEX_IMPORT_DB_STATEMENT_MS
+    scope: RUN_TIME
+    value: "20000"
 # ALSO keep/set runtime encrypted DATABASE_URL, SIERRA_LIFE_DATABASE_URL,
 # SECRET_KEY, INTERCOMPANY_SIGNING_KEY, and the verified exact database names in
 # HEALTHCARE_EXPECTED_DATABASE / LIFE_EXPECTED_DATABASE. Keep existing mail,
 # OAuth, encryption and Spaces settings. They must reach BOTH service and job.
 services:
-  - name: apex-gen2
+  - name: web
     github:
       repo: shamnu191/APEX-GEN2
-      branch: main
+      branch: apex-0153-review
       deploy_on_push: false
     source_dir: /
     dockerfile_path: Dockerfile
@@ -65,7 +87,7 @@ jobs:
     kind: PRE_DEPLOY
     github:
       repo: shamnu191/APEX-GEN2
-      branch: main
+      branch: apex-0153-review
       deploy_on_push: false
     source_dir: /
     dockerfile_path: Dockerfile

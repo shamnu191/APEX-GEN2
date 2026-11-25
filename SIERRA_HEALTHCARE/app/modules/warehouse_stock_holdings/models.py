@@ -12,6 +12,7 @@ class WarehouseStockHolding(db.Model):
     __table_args__ = (
         CheckConstraint("btrim(held_for) <> '' AND btrim(remarks) <> ''", name="ck_whh_required_text"),
         CheckConstraint("status IN ('ACTIVE','PARTIALLY TRANSFERRED','TRANSFERRED OUT','CANCELLED')", name="ck_whh_status"),
+        CheckConstraint("reservation_mode IN ('PHYSICAL','IN_PLACE')", name="ck_whh_reservation_mode"),
         CheckConstraint("status <> 'CANCELLED' OR (cancel_reason IS NOT NULL AND btrim(cancel_reason) <> '')", name="ck_whh_cancel_reason"),
         Index("ix_whh_warehouse_status_date", "warehouse_id", "status", "created_at", "id"),
         Index("ix_whh_created", "created_at", "id"),
@@ -23,6 +24,9 @@ class WarehouseStockHolding(db.Model):
     held_for = mapped_column(String(255), nullable=False)
     remarks = mapped_column(Text, nullable=False)
     status = mapped_column(String(24), nullable=False, default="ACTIVE", server_default="ACTIVE")
+    # Persist the business workflow, never infer movement from the viewing role.
+    # Historical records remain PHYSICAL until a reviewed reconciliation.
+    reservation_mode = mapped_column(String(16), nullable=False, default="PHYSICAL", server_default="PHYSICAL")
     created_by = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
     created_at = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     cancelled_by = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
@@ -106,7 +110,7 @@ class WarehouseHoldingAction(db.Model):
     __tablename__ = "warehouse_holding_actions"
     __table_args__ = (
         UniqueConstraint("actor_id", "idempotency_key", name="uq_whha_actor_request"),
-        CheckConstraint("kind IN ('CREATE','RELEASE','CANCEL','TRANSFER')", name="ck_whha_kind"),
+        CheckConstraint("kind IN ('CREATE','RELEASE','CANCEL','TRANSFER','RECONCILE')", name="ck_whha_kind"),
         CheckConstraint("btrim(reason) <> ''", name="ck_whha_reason"),
         Index("ix_whha_holding_date", "holding_id", "created_at", "id"),
     )

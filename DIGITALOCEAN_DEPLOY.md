@@ -1,29 +1,25 @@
-# APEX GEN2 0210 — DigitalOcean deployment
+# APEX GEN2 0218 — DigitalOcean deployment
 
 This is one complete application: the root `run:app` hosts Sierra Healthcare
 and Sierra Life. Healthcare uses `DATABASE_URL`; Life uses
 `SIERRA_LIFE_DATABASE_URL`. These must identify two separate PostgreSQL databases.
-All APEX GEN2 0210 screens and business workflows remain in the two workspace packages.
-0210 adds no database migration; when both workspaces are current through 0209/0011,
-the PRE_DEPLOY migration job has no new schema changes to apply.
+All 0218 screens and business workflows remain in the two workspace packages.
 
-## Read this before the 0210 release
+## Read this before the first release
 
-The historical local and existing GitHub cloud 0131 databases have different
+The retained local and historical GitHub cloud migration packages have different
 historical migration chains. Some revision labels are reused. This package
 retains BOTH histories, in separate directories, and never combines their
 conflicting historical scripts in one Alembic tree.
 
 | Target | Profile and directory | Current source head |
 | --- | --- | --- |
-| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261122_0209_facility_name` |
-| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261122_0209_facility_name` |
+| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261124_0217_inplace_holds` |
+| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261124_0217_inplace_holds` |
 | Independent Sierra Life | `SIERRA_LIFE/migrations_life`; separate `alembic_version_life` table | `life_0011_proposal_terms` |
 
-The cloud profile preserves all 122 historical cloud revision scripts exactly
-as retrieved from GitHub commit `a666f645db97682e88eff1b5b59fdc597a012d76`, then
-retains the 27 subsequent Healthcare revisions through 0209. The 148-revision
-local Healthcare history and 11-revision independent Life history remain intact.
+The cloud profile preserves the historical cloud migration chain through Healthcare revision `20261124_0217_inplace_holds` and its earlier revisions.
+Immutable migration manifests enforce content and dependency integrity. The original local Healthcare lineage and independent Life migration history are also retained intact. Sierra Life stays at `life_0011_proposal_terms`.
 Migration checks verify file hashes, dependency graphs, revision/ownership,
 schema contracts and review fingerprints. Do not stamp, reset, downgrade, or
 delete migration records to bypass a stop.
@@ -60,16 +56,16 @@ invent or repair historical stock data.
 
 ## 2. Use the complete application root
 
-Extract to a new folder. The repository root must contain
+Extract to a new folder. In the review checkout, the repository root must contain
 `run.py`, `requirements.txt`, `gunicorn.conf.py`, `Dockerfile`, `apex_runtime`,
 `SIERRA_HEALTHCARE`, and `SIERRA_LIFE`. Do not select either workspace directory
-as the App Platform source directory. Review the entire replacement on a separate review branch first. Remove obsolete
-tracked files through a reviewed Git diff, preserving `.git` and all secret/local
-data outside the code update.
+as the App Platform source directory. Review the entire replacement on
+the reviewed release branch; remove obsolete tracked files through the normal reviewed
+Git diff, preserving `.git` and all secret/local data outside the code update.
 Do not mix individual old migration files into this package.
 
 The existing `main` branch triggers production deployment. Do not push or merge
-to it until the source, database backup and release settings are approved.
+to it until the source, database rehearsal and release settings are approved.
 No push, merge, app-setting change or deployment was performed for this package.
 
 ## 3. Runtime variables
@@ -90,6 +86,11 @@ The web service AND pre-deploy job must receive the same database configuration.
 | `APP_BASE_URL` | Existing public HTTPS origin, e.g. `https://apex-gen2-sierra-c4rwu.ondigitalocean.app` |
 | `APEX_TRUST_PROXY` | `true` behind the single trusted App Platform ingress |
 | `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | `2` / `1` per workspace and worker |
+| `DB_POOL_TIMEOUT` | `30` seconds (default), configurable 1–120 per workspace; recommend 30 |
+| `DB_CONNECT_TIMEOUT` | `15` seconds (default), configurable 1–30 per workspace; recommend 15 |
+| `APEX_IMPORT_UPLOAD_SECONDS` / `APEX_IMPORT_VALIDATE_SECONDS` | `55` / `55` seconds (default, max 55) |
+| `APEX_IMPORT_CONFIRM_SECONDS` / `APEX_IMPORT_EXPORT_SECONDS` | `55` / `55` seconds (default, max 55) |
+| `APEX_IMPORT_DB_STATEMENT_MS` | `20000` milliseconds (default, supported 1000–25000) |
 | `GUNICORN_WORKERS` / `GUNICORN_THREADS` | `1` / `4`, preserving the earlier baseline |
 | `GUNICORN_TIMEOUT` | `600`, configurable |
 | `INTERCOMPANY_AUTODELIVER` | Preserve existing setting; `false` during reviewed Factory transition, then `true` |
@@ -105,6 +106,11 @@ Secure session and remember cookies; local development retains HTTP support.
 through psycopg 3. Remote production connections must retain `sslmode=require`,
 `verify-ca` or `verify-full` (including the provider's certificate configuration
 when applicable). Life has no fallback connection to Healthcare.
+
+These import budgets apply to the request-scoped Sales PO Excel workflow only, not
+to the DigitalOcean edge proxy. They do not lift provider request limits.
+The request still rolls back/returns a conflict if its bounded budget expires.
+The raised database wait does not grant extra connections or unlimited queries.
 
 With one worker the ordinary pools can use up to six database connections
 across both workspaces. Migrations, checks and temporary deployment overlap need
@@ -143,9 +149,8 @@ blind replacement for the existing app specification.
 
 ## 5. Automatic upgrades after the first release is approved
 
-Keep the existing `apex-db-migrations` App Platform job using the SAME source
-revision and root Dockerfile as `apex-gen2`, triggered **Before every deploy**
-(`PRE_DEPLOY`). Do not create a duplicate job. In a new environment, start with
+Create one App Platform job using the SAME source revision and root Dockerfile
+as the web service, triggered **Before every deploy** (`PRE_DEPLOY`). Start with
 this read-only command while inspecting configuration:
 
 ```bash
@@ -204,8 +209,8 @@ cutover; never manufacture a marker or reimport live Factory history.
 Before reopening normal writes, check existing Admin/non-Admin login, the
 workspace switcher, assigned permissions, both queues, an authorized factory
 dispatch/Healthcare receipt, correct stock ownership, exports/PDFs, notifications
-and requester-only Delivery Request decisions. The Aurora UI, existing approval controls, and 0210 Procurement
-confirmation behavior remain included. Back up both databases going forward.
+and requester-only Delivery Request decisions. The Aurora UI and existing approval
+logic are unchanged. Back up both databases going forward.
 
 ## Optional persistent product images
 

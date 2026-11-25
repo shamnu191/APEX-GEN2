@@ -27,7 +27,7 @@ from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBatchAlloc
 from SIERRA_HEALTHCARE.app.modules.operations.line_ordering import po_line_ordering
 from SIERRA_HEALTHCARE.app.modules.operations.booking_columns import BOOKING_CHOOSER_COLUMNS, BOOKING_DEFAULT_COLUMN_KEYS, BOOKING_TABLE_COLUMNS
 from SIERRA_HEALTHCARE.app.modules.operations.importing import (
-    MAX_UPLOAD_BYTES, import_operations_rows, operations_template_bytes, validate_operations_workbook,
+    MAX_UPLOAD_BYTES, import_operations_rows, validate_operations_workbook,
 )
 from SIERRA_HEALTHCARE.app.modules.operations.queries import filter_options, operations_export_statement, operations_line_statement, operations_summary
 from SIERRA_HEALTHCARE.app.modules.operations.services import (
@@ -90,7 +90,7 @@ SALES_HIDDEN_OPERATION_KEYS = frozenset({
     "total_price_delivered", "total_price_remaining",
 })
 SALES_DEFAULT_OPERATION_KEYS = (
-    "po_number", "line_number", "item_code", "product_description",
+    "po_number", "po_status", "line_number", "item_code", "product_description",
     "area", "po_type", "hospital", "delivery_location", "schedule_date", "quantity", "booked", "on_hold", "doe_qty", "remaining", "invoiced_qty", "stock_availability_qty",
     "delivered",
 )
@@ -121,7 +121,7 @@ def _serialize_operations_line_for_current_user(line, *, include_opening=False) 
 
 def _query_state() -> dict:
     keys = (
-        "home_filter", "q", "item_type", "area", "type", "po_type_id", "hospital", "delivery_location", "schedule_from", "schedule_to", "delivery_from", "delivery_to",
+        "home_filter", "q", "po_status", "item_type", "area", "type", "po_type_id", "hospital", "delivery_location", "schedule_from", "schedule_to", "delivery_from", "delivery_to",
         "supervisor", "med_rep", "update_from", "update_to", "sort", "dir",
     )
     state = {key: request.args.get(key, "").strip() for key in keys}
@@ -304,6 +304,7 @@ def _entry_existing_line_payload(line: OperationsOrderLine, *, snapshot=None, co
         "invoiced_qty": str(snapshot.invoiced_qty) if snapshot else None,
         "remaining": str(snapshot.remaining_qty) if snapshot else None,
         "po_closed": bool(line.order.is_closed),
+        "po_status": line.order.po_status,
         "po_number": line.order.external_po_number,
         "updated_at": line.updated_at.isoformat() if line.updated_at else "",
     }
@@ -660,7 +661,7 @@ def line_details(line_id: int):
     proposal_allowed = can_propose(current_user) and line.line_type == 'NORMAL'
     can_edit = module_permissions(current_user, PERMISSION_KEY).edit and not sales_scope.restricted
     delivery_url = None
-    if line.item_id and line.is_active and (module_permissions(current_user, 'operations_delivery_request').edit or can_edit):
+    if line.item_id and line.is_active and line.order.po_status == 'Active' and (module_permissions(current_user, 'operations_delivery_request').edit or can_edit):
         from SIERRA_HEALTHCARE.app.modules.delivery_requests.celiac import celiac_line_predicate
         is_celiac = db.session.scalar(select(OperationsOrderLine.id).where(OperationsOrderLine.operations_order_id == line.operations_order_id, OperationsOrderLine.is_active.is_(True), celiac_line_predicate()).limit(1)) is not None
         delivery_url = url_for('delivery_requests.celiac_request_page', area_id=line.area_id, po_number=line.order.external_po_number) if is_celiac else url_for(
@@ -862,6 +863,7 @@ def export_excel():
     if request.args.get("scope") == "full":
         state = {key: "" for key in state}
     from SIERRA_HEALTHCARE.app.modules.operations.sales_po_export import HEADERS, iter_sales_po_rows, sales_po_workbook
+    from SIERRA_HEALTHCARE.app.modules.operations.sales_po_template_contract import EXPORT_FORMAT
     from SIERRA_HEALTHCARE.app.core.excel import ExcelExportError
     rows = db.session.execute(
         operations_export_statement(state, user=current_user).execution_options(stream_results=True, max_row_buffer=1000)
@@ -877,7 +879,7 @@ def export_excel():
         summary="Operations Sales Orders Excel report was exported.",
         entity_type="operations_export",
         metadata={"mode": request.args.get("mode", "visible"), "columns": list(HEADERS), "filters": state,
-                  "format": "sales_po_37_columns_0209", "financial_values_visible": not _sales_order_view()},
+                  "format": EXPORT_FORMAT, "financial_values_visible": not _sales_order_view()},
         actor_id=current_user.id,
     )
     db.session.commit()
@@ -893,18 +895,29 @@ def export_excel():
 @login_required
 @operations_edit_required
 def download_template():
-    # The earlier endpoint still returned the old, wider Operations import
-    # workbook after the 37-column Sales PO format was extended in APEX 0209.
-    # Serve the reviewed 37-column artifact without requiring artifact_tool
-    # as a DigitalOcean runtime dependency. Keep the URL and permissions.
-    from SIERRA_HEALTHCARE.app.modules.operations.sales_po_template_contract import template_path
-    return send_file(
-        template_path(),
+    from SIERRA_HEALTHCARE.app.modules.operations.sales_po_template_contract import (
+        TEMPLATE_FILENAME, TEMPLATE_VERSION, template_bytes,
+    )
+    # Validate the actual bundled bytes, not just the Python header constant.
+    # A stale asset is a packaging error, never a reason to serve an older file.
+    try:
+        output = template_bytes()
+    except (OSError, ValueError):
+        return _error("The current Sales PO template is unavailable or invalid. Restore the complete current application package.", 503)
+    response = send_file(
+        output,
         as_attachment=True,
-        download_name="Sales_PO_37_Column_Template.xlsx",
+        download_name=TEMPLATE_FILENAME,
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         max_age=0,
+        conditional=False,
+        etag=False,
     )
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+    response.headers["X-APEX-Template-Version"] = TEMPLATE_VERSION
+    return response
 
 
 @bp.post("/upload/validate")
@@ -1219,7 +1232,10 @@ def booked_qty():
         parent = source_request(selected_child) if selected_child is not None else None
         if parent is not None:
             selected = f"drq:{parent.id}"
-    elif not (selected.startswith("drq:") and selected[4:].isdigit() and 0 < int(selected[4:]) <= 9223372036854775807):
+        elif selected_child is not None:
+            from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
+            if db.session.get(ASNBooking, selected_child.booking_header_id):selected=f"asn:{selected_child.booking_header_id}"
+    elif not (selected.startswith(("drq:", "asn:")) and selected[4:].isdigit() and 0 < int(selected[4:]) <= 9223372036854775807):
         selected = ""
     per_page = page_size(state)
     parent_page = schedule_page(state=state, user=current_user, page=request.args.get("page", 1, type=int),
@@ -1737,7 +1753,7 @@ def _booking_export_status(status: str) -> str:
 @login_required
 @booking_view_required
 def export_bookings():
-    from .schedule_queries import schedule_parent_export_rows, source_request
+    from .schedule_queries import schedule_parent_export_rows, schedule_asn_export_rows, source_request
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.delivery_timing import finalized_delivery_window
     state = _booking_query_state()
     bookings = db.session.execute(
@@ -1804,6 +1820,12 @@ def export_bookings():
             "note": "One row per canonical Delivery Request. The Delivery Schedule sheet preserves its operational booking-line history. Delivery windows are not expanded into daily schedules.",
             "text_columns": ["DRQ Reference", "PO References", "Booking References", "Transfer Out References"],
             "wrap_columns": ["Requested Delivery", "Warehouse Confirmed Delivery", "PO References", "Booking References", "Transfer Out References"],
+        },{
+            "name": "ASN Booking Parents",
+            "headers": ["ASN Number","ASN Status","Delivery Date","Item Count","Line Count","PO References","Booked Quantity","Allocated Quantity","Remaining to Allocate"],
+            "rows": schedule_asn_export_rows(state=state,user=current_user),
+            "text_columns": ["ASN Number","PO References"],
+            "note": "One canonical ASN Booking parent; totals and PO references contain only authorized Sales-area lines.",
         }],
     )
     add_audit_event(

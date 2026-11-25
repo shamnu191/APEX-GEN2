@@ -102,7 +102,7 @@ def eligible_celiac_lines_statement(request_row, *, po_id=None, search=""):
         Item, Item.id == OperationsOrderLine.item_id).where(
         OperationsOrderLine.area_id == request_row.celiac_area_id,
         OperationsOrderLine.line_type == "NORMAL", OperationsOrderLine.is_active.is_(True),
-        OperationsOrderLine.is_cancelled.is_(False), OperationsOrder.is_closed.is_(False),
+        OperationsOrderLine.is_cancelled.is_(False), OperationsOrder.is_closed.is_(False), OperationsOrder.po_status == 'Active',
         celiac_line_predicate(), operations_cost_visibility_predicate(request_row.requested_by))
     stmt = apply_operations_scope(stmt, request_row.requested_by).options(
         joinedload(OperationsOrderLine.order), joinedload(OperationsOrderLine.item))

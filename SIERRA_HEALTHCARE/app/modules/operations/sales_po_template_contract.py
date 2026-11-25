@@ -1,28 +1,22 @@
-"""Canonical 37-column Sales PO upload/download format (APEX 0209).
+"""Canonical Sales PO upload/download/export format (APEX 0214).
 
 The matching export supplies read-only business values. The downloadable blank
 upload template shares its exact headers but cannot directly post DOE/penalties,
-booking/invoice/stock fields or edit Facility Type/Delivery Mode assignments.
-Those changes use their existing authorized ERP workflows.
+booking/invoice/stock fields. Delivery Mode and Facility Type are valid
+Excel inputs, resolved using the existing canonical line fields and Facility Types Master Data.
 """
+from io import BytesIO
 from pathlib import Path
 
-HEADERS = (
-    "PO Number", "Line Number", "Tender", "Hospital Internal PO", "Item Type",
-    "NUPCO Code", "Item Code", "Product Name", "Area", "PO Type",
-    "Delivery Mode", "Facility Name", "Facility Type", "Schedule Date", "Price", "VAT %",
-    "Price With VAT", "QTY", "Delivered", "REMAINING QTY", "ON HOLD QTY",
-    "BOOKED QTY", "INVOICED QTY", "DOE Quantity", "DOE Unit Price Deffernce",
-    "DOE Value", "Stock Availability", "Total PO Price", "Total Delivered Price",
-    "Total Remaining Price", "MOH Code", "Hospital Code", "Update Date",
-    "Remarks", "Supervisor", "Med Rep", "Penalty Description",
-)
+TEMPLATE_VERSION = "0214"
+TEMPLATE_FILENAME = "Sales_PO_38_Column_Template.xlsx"
+SHEET_NAME = "PO"
 
 # Exact additional/renamed column headings accepted by the established
 # partial-update upload parser; all older official headings remain valid.
 # The Penalty Description heading needs special revised-layout disambiguation:
 # legacy PENALTY lines have an editable adjustment_description, while the
-# revised report's column AJ is a history summary that must never post one.
+# revised report's column AK is a history summary that must never post one.
 HEADER_FIELDS = (
     ("PO Number", "po_number"), ("Line Number", "line_number"),
     ("Tender", "tender"), ("Hospital Internal PO", "hospital_internal_po"),
@@ -46,9 +40,14 @@ HEADER_FIELDS = (
     ("Update Date", "update_date"), ("Remarks", "remarks"),
     ("Supervisor", "supervisor"), ("Med Rep", "med_rep"),
     ("Penalty Description", "penalty_report_description"),
+    ("PO Status", "po_status"),
 )
-assert tuple(name for name, _ in HEADER_FIELDS) == HEADERS
-assert len(HEADERS) == 37 and len({name.casefold() for name in HEADERS}) == 37
+HEADERS = tuple(name for name, _ in HEADER_FIELDS)
+FIELD_KEYS = tuple(key for _, key in HEADER_FIELDS)
+COLUMN_COUNT = len(HEADERS)
+EXPORT_FORMAT = "sales_po_38_columns_0214"
+assert len(HEADERS) == 38 and len({name.casefold() for name in HEADERS}) == 38
+assert len(set(FIELD_KEYS)) == COLUMN_COUNT
 
 REFERENCE_ONLY_REVISED_FIELDS = frozenset({
     "doe_unit_price_difference", "doe_value", "penalty_report_description",
@@ -56,4 +55,39 @@ REFERENCE_ONLY_REVISED_FIELDS = frozenset({
 
 
 def template_path() -> Path:
-    return Path(__file__).resolve().parent / "assets" / "Sales_PO_37_Column_Template.xlsx"
+    return Path(__file__).resolve().parent / "assets" / TEMPLATE_FILENAME
+
+
+def validate_template_workbook(workbook):
+    """Reject an obsolete/corrupt bundled template; never fall back to legacy.
+
+    This is only for the complete blank download. User partial-update uploads
+    continue to use smart_columns.patch_header_mapping and its three IDs.
+    """
+    if workbook.sheetnames != [SHEET_NAME]:
+        raise ValueError("The Sales PO template must contain exactly one PO worksheet.")
+    sheet = workbook[SHEET_NAME]
+    if sheet.max_column != COLUMN_COUNT or tuple(cell.value for cell in sheet[1]) != HEADERS:
+        raise ValueError("The Sales PO template does not match the approved 38-column contract.")
+    if sheet.freeze_panes != "A2" or sheet.auto_filter.ref != "A1:AL101":
+        raise ValueError("The Sales PO template is missing the current freeze panes or filter.")
+    return sheet
+
+
+def template_bytes() -> BytesIO:
+    """Read and verify the exact bytes served by every template entry point."""
+    from openpyxl import load_workbook
+    from openpyxl.utils.exceptions import InvalidFileException
+    from xml.etree.ElementTree import ParseError
+    from zipfile import BadZipFile
+
+    content = template_path().read_bytes()
+    try:
+        workbook = load_workbook(BytesIO(content), keep_links=False)
+    except (BadZipFile, InvalidFileException, ParseError, KeyError) as exc:
+        raise ValueError("The bundled Sales PO workbook cannot be read.") from exc
+    try:
+        validate_template_workbook(workbook)
+    finally:
+        workbook.close()
+    return BytesIO(content)

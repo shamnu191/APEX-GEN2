@@ -20,7 +20,7 @@ from SIERRA_HEALTHCARE.app.core.pagination import Page, paginate
 from SIERRA_HEALTHCARE.app.core.security import module_permissions, permission_required, verify_current_password
 from SIERRA_HEALTHCARE.app.core.timezone import business_date_bounds, format_business_date, format_business_datetime
 from SIERRA_HEALTHCARE.app.extensions import db
-from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_location_balance_subquery, load_current_inventory_snapshot
+from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_location_balance_subquery, load_current_inventory_snapshot, nonexpired_stock_predicate
 from SIERRA_HEALTHCARE.app.modules.inventory.procurement_cycle import CYCLE_COLUMNS, CYCLE_SORT_KEYS, COLUMN_BY_KEY, parse_cycle_columns, CYCLE_SCOPE_NOTE
 from SIERRA_HEALTHCARE.app.modules.inventory.forms import DirectAllocationForm, DirectReceiptForm, InventoryReceiptForm, InventoryUploadForm
 from SIERRA_HEALTHCARE.app.modules.inventory.models import INBOUND_SOURCE_DIRECT, INBOUND_SOURCE_PURCHASE, InboundReceiptBatch, InboundReceiptLine, InventoryReceipt, InventoryStockRemoval, StockActivity, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_CLEAR, STOCK_ISSUE_RESOLVED
@@ -68,6 +68,12 @@ inventory_view_required = permission_required("inventory", "view")
 inventory_edit_required = permission_required("inventory", "edit")
 LOOKUP_LIMIT = 20
 LOCATION_LOOKUP_LIMIT = 10
+
+
+@bp.after_request
+def current_stock_no_cache(response):
+    response.headers['Cache-Control'] = 'no-store, private'
+    return response
 
 
 def _flag_status_label(value: str | None) -> str:
@@ -139,7 +145,7 @@ def _combined_location_label(main_location, rack, level=None, *, location_kind=N
 
 def _storage_summary(current_locations: list[dict]) -> tuple[str, str]:
     labels = [
-        f"{_combined_location_label(row.get('warehouse_code') or row['main_location'], row['rack'], row.get('level'), location_kind=row.get('location_kind'), aisle_name=row.get('aisle_name'))} · On Hand {int(row['remaining_qty']):,} · Booked {int(row.get('booking_allocated_qty') or 0):,} · On Hold {int(row.get('on_hold_qty') or 0):,} · Available {int(row.get('available_qty') or 0):,}"
+        f"{_combined_location_label(row.get('warehouse_code') or row['main_location'], row['rack'], row.get('level'), location_kind=row.get('location_kind'), aisle_name=row.get('aisle_name'))} · On Hand {int(row['remaining_qty']):,} · Booked {int(row.get('booking_allocated_qty') or 0):,} · Held Stock {int(row.get('held_stock_qty') or 0):,} · Available {int(row.get('available_qty') or 0):,}"
         for row in current_locations
         if int(row.get("remaining_qty") or 0) > 0
     ]
@@ -153,7 +159,7 @@ def _storage_summary(current_locations: list[dict]) -> tuple[str, str]:
 
 
 def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dict | None = None) -> dict:
-    snapshot = snapshot or load_current_inventory_snapshot([receipt.id]).get(receipt.id, {})
+    snapshot = snapshot or load_current_inventory_snapshot([receipt.id], operational=True).get(receipt.id, {})
     current_locations = [] if snapshot.get("stock_removed") else list(snapshot.get("locations") or [])
     summary, tooltip = _storage_summary(current_locations)
     received_qty = int(snapshot.get("received_qty", receipt.received_qty or 0))
@@ -164,7 +170,7 @@ def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dic
     on_hold_qty = int(snapshot.get("on_hold_qty", 0))
     warehouse_held_qty = int(snapshot.get("warehouse_held_qty", 0))
     allocated_qty = int(snapshot.get("allocated_qty", 0))
-    available_qty = int(snapshot.get("available_qty", remaining_qty))
+    available_qty = int(snapshot.get("available_qty", 0))
     return {
         "id": receipt.id,
         "inventory_ref": receipt.inventory_ref,
@@ -179,6 +185,7 @@ def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dic
         "booking_allocated_qty": booking_allocated_qty,
         "on_hold_qty": on_hold_qty,
         "warehouse_held_qty": warehouse_held_qty,
+        "held_stock_qty": int(snapshot.get("held_stock_qty", 0)),
         "allocated_qty": allocated_qty,
         "available_qty": available_qty,
         "mfg_date": receipt.mfg_date.isoformat(),
@@ -204,6 +211,7 @@ def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dic
                 "booking_allocated_quantity": str(int(row.get("booking_allocated_qty") or 0)),
                 "on_hold_quantity": str(int(row.get("on_hold_qty") or 0)),
                 "warehouse_held_quantity": str(int(row.get("warehouse_held_qty") or 0)),
+                "held_stock_quantity": str(int(row.get("held_stock_qty") or 0)),
                 "allocated_quantity": str(int(row.get("allocated_qty") or 0)),
                 "available_quantity": str(int(row.get("available_qty") or 0)),
                 "can_relocate": bool(
@@ -419,7 +427,7 @@ def list_inventory():
         stmt = stmt.where(InventoryReceipt.id == open_id)
         page = 1
     inventory_page = paginate(stmt, page=page)
-    snapshots = load_current_inventory_snapshot([receipt.id for receipt in inventory_page.items])
+    snapshots = load_current_inventory_snapshot([receipt.id for receipt in inventory_page.items], operational=True)
     for receipt in inventory_page.items:
         snapshot = snapshots.get(receipt.id, {
             "received_qty": int(receipt.received_qty or 0),
@@ -451,6 +459,7 @@ def list_inventory():
             receipt.current_warehouse_held_qty = int(snapshot.get("warehouse_held_qty") or 0)
             receipt.current_allocated_qty = int(snapshot.get("allocated_qty") or 0)
             receipt.current_available_qty = int(snapshot.get("available_qty") or 0)
+        receipt.current_held_stock_qty = sum(int(row.get("held_stock_qty") or 0) for row in visible_locations)
         receipt.current_locations = visible_locations
     permissions = module_permissions(current_user, "inventory")
     _, yesterday, tomorrow = business_date_bounds()
@@ -560,6 +569,7 @@ def inventory_summary():
         func.coalesce(func.sum(source.c.available_qty), 0),
         func.coalesce(func.sum(source.c.booked_qty), 0),
         func.coalesce(func.sum(source.c.on_hold_qty), 0),
+        func.coalesce(func.sum(source.c.held_stock), 0),
     )).one()
     total = int(totals[0] or 0)
     grand_totals = {
@@ -567,6 +577,7 @@ def inventory_summary():
         "available_qty": int(totals[2] or 0),
         "booked_qty": int(totals[3] or 0),
         "on_hold_qty": int(totals[4] or 0),
+        "held_stock": int(totals[5] or 0),
     }
     pages = max(1, ceil(total / 10)) if total else 1
     requested_page = max(1, args.get("page", 1, type=int) or 1)
@@ -623,12 +634,12 @@ def export_inventory_summary():
                 int(row.total_qty or 0),
                 int(row.booked_qty or 0) if can_view_booked else "",
                 int(row.on_hold_qty or 0) if can_view_booked else "",
-                int(row.available_qty or 0),
+                int(row.available_qty or 0), int(row.held_stock or 0),
             )
 
     output = xlsx_response_bytes(
         ["ITEM CODE", "NUPCO", "ITEM NAME", "SUPPLIER", "ITEM TYPE",
-         "ON HAND QUANTITY", "BOOKED QUANTITY", "ON HOLD QUANTITY", "AVAILABLE QUANTITY"],
+         "ON HAND QUANTITY", "BOOKED QUANTITY", "SALES PO ON HOLD QUANTITY", "AVAILABLE QUANTITY", "HELD STOCK"],
         export_rows(),
         report_name="Inventory Summary",
         filters={
@@ -645,7 +656,7 @@ def export_inventory_summary():
             "Expiry To": filters["expiry_to"] or "",
             "Booked/Hold Scope": "Authorized Operations lines, item-level (not Warehouse/Batch/Location/SFDA/Expiry)" if can_view_booked else "Not authorized",
         },
-        total_columns=["ON HAND QUANTITY", "AVAILABLE QUANTITY"] + (["BOOKED QUANTITY", "ON HOLD QUANTITY"] if can_view_booked else []),
+        total_columns=["ON HAND QUANTITY", "AVAILABLE QUANTITY", "HELD STOCK"] + (["BOOKED QUANTITY", "SALES PO ON HOLD QUANTITY"] if can_view_booked else []),
     )
     return send_file(
         output, as_attachment=True,
@@ -680,6 +691,8 @@ def inventory_summary_details(item_id: int):
             "batch": row.batch or "—",
             "qty": int(row.qty or 0),
             "available_qty": int(row.available_qty or 0),
+            "held_stock": int(row.held_stock or 0),
+            "stock_classification": "Held Stock" if row.held_stock else "Inventory",
             "booked_qty": int(row.booked_qty or 0) if operations_visible else None,
             "on_hold_qty": int(row.on_hold_qty or 0) if operations_visible else None,
             "mfg_date": row.mfg_date.isoformat() if row.mfg_date else "",
@@ -825,6 +838,7 @@ def item_analysis():
             func.coalesce(func.sum(source.c.remaining_requirement), 0),
             func.coalesce(func.sum(source.c.shortfall), 0),
             func.coalesce(func.sum(source.c.surplus), 0),
+            func.coalesce(func.sum(source.c.held_stock), 0),
         )
     ).one()
     total = int(totals[0] or 0)
@@ -842,6 +856,7 @@ def item_analysis():
         "remaining_requirement": int(totals[5] or 0),
         "shortfall": int(totals[6] or 0),
         "surplus": int(totals[7] or 0),
+        "held_stock": int(totals[8] or 0),
     }
     return render_template(
         "inventory/item_analysis.html",
@@ -885,6 +900,8 @@ def item_analysis_details(item_id: int):
             "location": format_location_display(row.warehouse_code or row.main_location, row.rack, row.level, location_kind=row.location_kind, aisle_name=row.aisle_name),
             "on_hand_qty": int(row.on_hand_qty or 0),
             "available_qty": int(row.available_qty or 0),
+            "held_stock": int(row.held_stock or 0),
+            "stock_classification": "Held Stock" if row.held_stock else "Inventory",
             "booked_qty": int(row.booked_qty or 0),
             "on_hold_qty": int(row.on_hold_qty or 0),
             "sfda_status": sfda_status_label(row.sfda_status),
@@ -895,7 +912,7 @@ def item_analysis_details(item_id: int):
             row["booked_qty"] = row["on_hold_qty"] = None
     return jsonify(ok=True, item_id=str(record.item_id), item_code=record.item_code, item_name=record.item_name,
         rows=rows, overview_metrics=overview(current_user,record,filters,request.args),
-        scope_note="Warehouse filters apply to physical stock and batch locations. Supplier filters select matching Item Master products and their procurement lines. Booked, On Hold and Remaining Requirement retain your authorized Sales Order scope across warehouses.",
+        scope_note="Physical On Hand and stock locations exclude expired batches; see Inventory → Expired Stock for their actual physical positions. Warehouse filters apply to current stock and batch locations. Supplier filters select matching Item Master products and their procurement lines. Booked, On Hold and Remaining Requirement retain your authorized Sales Order scope across warehouses.",
         cycle_scope_note=CYCLE_SCOPE_NOTE if filters["lifecycle_columns"] else "")
 
 
@@ -951,7 +968,7 @@ def export_item_analysis():
                 row.item_code, row.nupco_code, row.item_name, row.supplier_name or "", row.item_type_name or "",
                 "Active" if row.is_active else "Inactive", int(row.inventory_qty or 0),
                 *((int(row.booked_qty or 0), int(row.on_hold_qty or 0)) if operations_metrics_visible else ()),
-                int(row.available_qty or 0),
+                int(row.available_qty or 0), int(row.held_stock or 0),
                 *((int(row.remaining_requirement or 0), int(row.shortfall or 0), int(row.surplus or 0), coverage)
                   if operations_metrics_visible else ()) ,
                 *(int(getattr(row, COLUMN_BY_KEY[key][1]) or 0) for key in filters["lifecycle_columns"]),
@@ -967,8 +984,8 @@ def export_item_analysis():
             yield (
                 row.item_code, row.nupco_code, row.item_name, row.batch or "", row.mfg_date, row.exp_date,
                 row.warehouse_code or "", row.rack or "", row.level or "", full_location, int(row.on_hand_qty or 0),
-                *((int(row.booked_qty or 0), int(row.on_hold_qty or 0)) if operations_metrics_visible else ()),
-                int(row.available_qty or 0), sfda_status_label(row.sfda_status), _flag_status_label(row.flag_status),
+                *((int(row.booked_qty or 0),) if operations_metrics_visible else ()),
+                int(row.available_qty or 0), int(row.held_stock or 0), sfda_status_label(row.sfda_status), _flag_status_label(row.flag_status),
             )
 
     filter_labels = applied_item_filters(filters)
@@ -984,8 +1001,8 @@ def export_item_analysis():
         {
             "name": "Item Analysis",
             "headers": ["ITEM CODE", "NUPCO", "ITEM NAME", "SUPPLIER", "ITEM TYPE", "STATUS", "ON HAND QUANTITY"]
-                       + (["BOOKED QUANTITY", "ON HOLD QUANTITY"] if operations_metrics_visible else [])
-                       + ["AVAILABLE QUANTITY"]
+                       + (["BOOKED QUANTITY", "SALES PO ON HOLD QUANTITY"] if operations_metrics_visible else [])
+                       + ["AVAILABLE QUANTITY", "HELD STOCK"]
                        + (["REMAINING REQUIREMENT", "SHORTFALL", "SURPLUS", "COVERAGE %"] if operations_metrics_visible else [])
                        + [COLUMN_BY_KEY[key][0].upper() for key in filters["lifecycle_columns"]],
             "report_metadata": report_metadata,
@@ -994,7 +1011,7 @@ def export_item_analysis():
         {
             "name": "Batch Location Detail",
             "headers": ["ITEM CODE", "NUPCO", "ITEM NAME", "BATCH", "MFG", "EXP", "WAREHOUSE", "RACK", "LEVEL", "FULL LOCATION", "ON HAND"]
-                       + (["BOOKED", "ON HOLD"] if operations_metrics_visible else []) + ["AVAILABLE", "SFDA", "FLAG"],
+                       + (["BOOKED"] if operations_metrics_visible else []) + ["AVAILABLE", "HELD STOCK", "SFDA", "FLAG"],
             "rows": detail_rows(),
         },
     ]
@@ -1112,7 +1129,7 @@ def pending_allocation():
         for batch in line.batches
         if batch.inventory_receipt_id is not None
     ]
-    placement_states = unallocated_placement_state_for_batches(purchase_batch_ids) if purchase_batch_ids else {}
+    placement_states = unallocated_placement_state_for_batches(purchase_batch_ids, operational=True) if purchase_batch_ids else {}
     return render_template(
         "inventory/pending_allocation.html", allocation_page=allocation_page, q=q, source_filter=source,
         placement_states=placement_states,
@@ -1181,11 +1198,19 @@ def allocate_pending_line(line_id: int):
     # Pending Allocation now moves only the currently available quantity.
     inbound = line.receipt
     existing_batches = list(line.batches)
+    if inbound.source_type == 'PURCHASE' and existing_batches and all(b.inventory_receipt_id is not None for b in existing_batches):
+        existing_batches = list(db.session.scalars(select(InboundReceiptBatch)
+            .join(InventoryReceipt, InventoryReceipt.id == InboundReceiptBatch.inventory_receipt_id)
+            .where(InboundReceiptBatch.inbound_receipt_line_id == line.id, nonexpired_stock_predicate())
+            .order_by(InboundReceiptBatch.id)))
+        if not existing_batches:
+            flash('No current non-expired stock remains. Review expired lots in Inventory → Expired Stock.', 'info')
+            return redirect(url_for('inventory.pending_allocation'))
     placement_states = {}
     placement_target_qty = int(line.good_qty or 0)
     placement_warehouse_id = None
     if inbound.source_type == "PURCHASE" and existing_batches and all(batch.inventory_receipt_id is not None for batch in existing_batches):
-        placement_states = unallocated_placement_state_for_batches([batch.id for batch in existing_batches])
+        placement_states = unallocated_placement_state_for_batches([batch.id for batch in existing_batches], operational=True)
         placement_target_qty = sum(int(state.get("placeable_qty") or 0) for state in placement_states.values())
         warehouse_ids = {int(state["warehouse_id"]) for state in placement_states.values() if state.get("warehouse_id")}
         if len(warehouse_ids) == 1:
@@ -1393,9 +1418,9 @@ def lookup_locations():
 @login_required
 @inventory_view_required
 def inventory_details(receipt_id: int):
-    receipt = db.session.execute(inventory_by_id_statement(receipt_id)).scalar_one_or_none()
+    receipt = db.session.execute(inventory_by_id_statement(receipt_id).where(nonexpired_stock_predicate())).scalar_one_or_none()
     if receipt is None:
-        abort(404)
+        return jsonify(ok=False, message="No current non-expired stock record. Expired lots are available in Inventory → Expired Stock."), 404
     permissions = module_permissions(current_user, "inventory")
     return jsonify({"ok": True, "inventory": _receipt_payload(receipt, can_edit=permissions.edit)})
 
@@ -1599,7 +1624,7 @@ def clear_inventory_sfda(receipt_id: int):
 @login_required
 @inventory_view_required
 def allocated_breakdown(receipt_id: int):
-    receipt = db.session.execute(inventory_by_id_statement(receipt_id)).unique().scalar_one_or_none()
+    receipt = db.session.execute(inventory_by_id_statement(receipt_id).where(nonexpired_stock_predicate())).unique().scalar_one_or_none()
     if receipt is None:
         abort(404)
     from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBatchAllocation, OperationsBatchAllocationLine, OperationsBooking
@@ -1639,7 +1664,7 @@ def allocated_breakdown(receipt_id: int):
 @login_required
 @inventory_view_required
 def on_hold_breakdown(receipt_id: int):
-    receipt = db.session.execute(inventory_by_id_statement(receipt_id)).unique().scalar_one_or_none()
+    receipt = db.session.execute(inventory_by_id_statement(receipt_id).where(nonexpired_stock_predicate())).unique().scalar_one_or_none()
     if receipt is None:
         abort(404)
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import (
@@ -1690,7 +1715,7 @@ def flag_inventory_stock_issue(receipt_id: int):
     data = request.get_json(silent=True) or {}
     try:
         receipt = flag_stock_issue(receipt_id=receipt_id, actor_id=current_user.id, reason=data.get("reason"))
-        snapshot = load_current_inventory_snapshot([receipt.id]).get(receipt.id)
+        snapshot = load_current_inventory_snapshot([receipt.id], operational=True).get(receipt.id)
         return jsonify({"ok": True, "message": "Stock lot flagged. Physical stock remains visible but operational Available is now 0.", "inventory": _receipt_payload(receipt, can_edit=True, snapshot=snapshot)})
     except InventoryValidationError as exc:
         return jsonify({"ok": False, "message": str(exc)}), 400
@@ -1703,7 +1728,7 @@ def resolve_inventory_stock_issue(receipt_id: int):
     data = request.get_json(silent=True) or {}
     try:
         receipt = resolve_stock_issue(receipt_id=receipt_id, actor_id=current_user.id, resolution_remark=data.get("remark"))
-        snapshot = load_current_inventory_snapshot([receipt.id]).get(receipt.id)
+        snapshot = load_current_inventory_snapshot([receipt.id], operational=True).get(receipt.id)
         return jsonify({"ok": True, "message": "Stock issue resolved. Availability now follows SFDA and normal allocation rules.", "inventory": _receipt_payload(receipt, can_edit=True, snapshot=snapshot)})
     except InventoryValidationError as exc:
         return jsonify({"ok": False, "message": str(exc)}), 400
@@ -1865,7 +1890,7 @@ def export_inventory():
             yield (
                 row.item_code, row.nupco_code, row.item_name, row.item_type or "", row.supplier_name or "",
                 row.batch, row.mfg_date, row.exp_date, row.po_ref or "",
-                int(row.total_quantity or 0), int(row.booking_allocated_qty or 0), int(row.on_hold_qty or 0),
+                int(row.total_quantity or 0), int(row.booking_allocated_qty or 0), int(row.held_stock_qty or 0),
                 int(row.available_qty or 0), sfda_status_label(row.sfda_status),
                 "Issue" if row.stock_issue_status == STOCK_ISSUE_ACTIVE else ("Resolved" if row.stock_issue_status == STOCK_ISSUE_RESOLVED else "Clear"),
                 (row.stock_issue_reason or "") if row.stock_issue_status in {STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED} else "",
@@ -1882,7 +1907,7 @@ def export_inventory():
                 row.item_code, row.nupco_code, row.item_name, row.item_type or "", row.supplier_name or "",
                 row.batch, row.mfg_date, row.exp_date, row.po_ref or "",
                 row.warehouse_code or "", row.rack or "", row.level or "", full_location,
-                int(row.location_qty or 0), int(row.booking_allocated_qty or 0), int(row.on_hold_qty or 0),
+                int(row.location_qty or 0), int(row.booking_allocated_qty or 0), int(row.held_stock_qty or 0),
                 int(row.available_qty or 0), sfda_status_label(row.sfda_status),
                 "Issue" if row.stock_issue_status == STOCK_ISSUE_ACTIVE else ("Resolved" if row.stock_issue_status == STOCK_ISSUE_RESOLVED else "Clear"),
                 (row.stock_issue_reason or "") if row.stock_issue_status in {STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED} else "",
@@ -1905,7 +1930,7 @@ def export_inventory():
             "name": "Inventory Summary",
             "headers": [
                 "Item Code", "NUPCO Code", "Item Name", "Item Type", "Supplier", "Batch",
-                "MFG Date", "EXP Date", "PO", "On Hand Quantity", "Booked Quantity", "On Hold Quantity",
+                "MFG Date", "EXP Date", "PO", "On Hand Quantity", "Booked Quantity", "Held Stock",
                 "Available Quantity", "SFDA Status", "Flag Status", "Flag Reason",
             ],
             "rows": summary_rows(),
@@ -1915,7 +1940,7 @@ def export_inventory():
             "headers": [
                 "Item Code", "NUPCO Code", "Item Name", "Item Type", "Supplier", "Batch",
                 "MFG Date", "EXP Date", "PO", "Warehouse", "Rack", "Level", "Full Location",
-                "Location Quantity", "Booked Quantity", "On Hold Quantity", "Available Quantity",
+                "Location Quantity", "Booked Quantity", "Held Stock", "Available Quantity",
                 "SFDA Status", "Flag Status", "Flag Reason",
             ],
             "rows": location_rows(),

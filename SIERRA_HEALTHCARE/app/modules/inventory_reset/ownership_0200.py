@@ -167,6 +167,10 @@ BUSINESS_GROUPS = {
         'operations_batch_allocations',
         'operations_booking_headers',
         'operations_bookings',
+        # 0215: target/origin metadata is owned by its canonical business Holding.
+        'operations_stock_holding_origins',
+        'asn_booking_headers',
+        'healthcare_workflow_actions',
     )),
     'Delivery Requests': frozenset((
         'delivery_offer_revision_allocations',

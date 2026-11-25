@@ -38,6 +38,7 @@ from SIERRA_HEALTHCARE.app.modules.transfer_out.models import (
 from .booking_queries import booking_list_statement, booking_request_id_expression, _date_value
 from .date_ranges import date_window
 from .models import OperationsBooking, OperationsBookingHeader
+from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
 
 
 def normalized_schedule_status(value):
@@ -140,7 +141,7 @@ def delivery_schedule_statement(*, state=None, user):
     # for the entire parent afterwards: one delivered child must never make a
     # partially delivered request match the Delivered filter.
     parent_state = {**state, "status": "", "cf_status": ""}
-    base = (booking_list_statement(state=parent_state, user=user).order_by(None)
+    base = (booking_list_statement(state=parent_state, user=user, include_asn_management=True).order_by(None)
             .with_only_columns(OperationsBooking.id.label("booking_id"),
                                booking_request_id_expression().label("request_id"),
                                OperationsBooking.created_at.label("created_at")))
@@ -153,14 +154,21 @@ def delivery_schedule_statement(*, state=None, user):
                       func.min(source.c.created_at).label("created_at"))
                .where(source.c.request_id.is_not(None), source.c.request_id.in_(visible_requests))
                .group_by(source.c.request_id))
-    standalone_source = (booking_list_statement(state=state, user=user).order_by(None)
+    standalone_source = (booking_list_statement(state=state, user=user, include_asn_management=True).order_by(None)
         .with_only_columns(OperationsBooking.id.label("booking_id"),
+                           OperationsBooking.booking_header_id.label("header_id"),
                            booking_request_id_expression().label("request_id"),
                            OperationsBooking.created_at.label("created_at"))).subquery("standalone_schedule_children")
-    standalone = select(literal("booking").label("kind"), standalone_source.c.booking_id.label("identity"), standalone_source.c.created_at).where(standalone_source.c.request_id.is_(None))
+    standalone = select(literal("booking").label("kind"), standalone_source.c.booking_id.label("identity"), standalone_source.c.created_at).where(standalone_source.c.request_id.is_(None), or_(standalone_source.c.header_id.is_(None), ~standalone_source.c.header_id.in_(select(ASNBooking.id))))
+    asn_ids = select(ASNBooking.id)
+    status_filter = state.get('status') or state.get('cf_status')
+    if status_filter == 'DELIVERED':asn_ids=asn_ids.where(ASNBooking.status=='Delivered')
+    elif status_filter == 'CANCELLED':asn_ids=asn_ids.where(ASNBooking.status.in_(('Cancelled','Rejected')))
+    elif status_filter:asn_ids=asn_ids.where(ASNBooking.status.in_(('Approved','Not Delivered')))
+    asn_rows = select(literal('asn').label('kind'),standalone_source.c.header_id.label('identity'),func.min(standalone_source.c.created_at).label('created_at')).where(standalone_source.c.header_id.in_(asn_ids)).group_by(standalone_source.c.header_id)
     private = _private_schedule_statement(state=state, user=user).subquery("qualified_private_schedules")
     private_rows = select(literal("drq").label("kind"), private.c.identity, private.c.created_at)
-    union = union_all(grouped, standalone, private_rows).subquery("canonical_delivery_schedules")
+    union = union_all(grouped, standalone, private_rows, asn_rows).subquery("canonical_delivery_schedules")
     return select(union.c.kind, union.c.identity, union.c.created_at)
 
 
@@ -194,13 +202,14 @@ def load_schedule_records(identities, *, user):
     identities = list(identities)
     request_ids = [int(row.identity) for row in identities if row.kind == "drq"]
     booking_ids = [int(row.identity) for row in identities if row.kind == "booking"]
+    asn_ids = [int(row.identity) for row in identities if row.kind == "asn"]
     requests = {}
     if request_ids:
         requests = {row.id: row for row in db.session.scalars(
             operations_delivery_request_statement(user=user).where(DeliveryRequest.id.in_(request_ids)))}
-    child_stmt = booking_list_statement(user=user).order_by(OperationsBooking.id).where(or_(
-        OperationsBooking.id.in_(booking_ids), booking_request_id_expression().in_(request_ids)))
-    children = list(db.session.scalars(child_stmt)) if request_ids or booking_ids else []
+    child_stmt = booking_list_statement(user=user, include_asn_management=True).order_by(OperationsBooking.id).where(or_(
+        OperationsBooking.id.in_(booking_ids), booking_request_id_expression().in_(request_ids), OperationsBooking.booking_header_id.in_(asn_ids)))
+    children = list(db.session.scalars(child_stmt)) if request_ids or booking_ids or asn_ids else []
     grouped, by_id = defaultdict(list), {}
     for child in children:
         by_id[int(child.id)] = child
@@ -220,6 +229,14 @@ def load_schedule_records(identities, *, user):
                 transfers[parent.id].append(transfer)
     records = []
     for identity in identities:
+        if identity.kind == 'asn':
+            asn=db.session.get(ASNBooking,int(identity.identity))
+            bs=tuple(b for b in children if b.booking_header_id==asn.id)
+            if not bs:continue
+            when=bs[0].delivery_date.isoformat() if bs[0].delivery_date else 'Not Scheduled'
+            records.append(DeliveryScheduleRecord(f'asn:{asn.id}',asn.asn_number,when,
+                f'{len(bs)} authorized lines',asn.status,identity.created_at,bookings=bs))
+            continue
         if identity.kind == "booking":
             booking = by_id.get(int(identity.identity))
             if booking is None:
@@ -247,7 +264,7 @@ def load_schedule_records(identities, *, user):
 def schedule_page(*, state, user, page=1, per_page=50, selected_key=None):
     stmt = delivery_schedule_statement(state=state, user=user)
     if selected_key:
-        kind, identity = ("drq", selected_key[4:]) if selected_key.startswith("drq:") else ("booking", selected_key)
+        kind, identity = selected_key.split(":",1) if selected_key.startswith(("drq:","asn:")) else ("booking", selected_key)
         stmt = stmt.where(stmt.selected_columns.kind == kind, stmt.selected_columns.identity == int(identity))
     source = stmt.subquery("schedule_page_source")
     total = int(db.session.scalar(select(func.count()).select_from(source)))
@@ -292,3 +309,17 @@ def schedule_parent_export_rows(*, state, user):
                    ", ".join(dict.fromkeys(booking.booking_ref for booking in record.bookings)),
                    ", ".join(transfer.transfer_ref for transfer in record.transfers))
         offset += len(identities)
+
+
+def schedule_asn_export_rows(*,state,user):
+    """One scoped ASN parent row; no hidden area quantities or references."""
+    from SIERRA_HEALTHCARE.app.modules.asn_booking.services import payload
+    stmt=delivery_schedule_statement(state=state,user=user).subquery('asn_schedule_export')
+    offset=0
+    while True:
+        ids=list(db.session.scalars(select(stmt.c.identity).where(stmt.c.kind=='asn').order_by(stmt.c.created_at.desc(),stmt.c.identity.desc()).limit(100).offset(offset)))
+        if not ids:break
+        for identity in ids:
+            row=payload(user,db.session.get(ASNBooking,identity))
+            yield (row['asn_number'],row['status'],row['delivery_date'] or 'Not Scheduled',row['item_count'],row['line_count'],', '.join(row['po_references']),row['booked'],row['allocated'],sum(x['remaining'] for x in row['lines']))
+        offset+=len(ids)

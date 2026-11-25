@@ -20,6 +20,8 @@ from .request_imports import (RequestBudget, raw_input, digest_row, EMPTY_DIGEST
 from .request_commit import line_insert_sql
 from .smart_comparison import (evaluate_smart_chunk, require_import_actor, StaleComparison,
                                EDITABLE_FIELDS, REFERENCE_FIELDS, DERIVED_FIELDS)
+from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrder
+from SIERRA_HEALTHCARE.app.modules.operations.po_status import (status_intents, apply_po_status, POStatusError)
 
 
 def _change_snapshot(row):
@@ -54,7 +56,7 @@ def _update_existing(batch_id, actor_id, budget):
     """One UPDATE per changed column across all its lines, never a row loop."""
     fields = list(db.session.execute(select(Change.field_name).where(Change.batch_id == batch_id)
                                     .distinct().order_by(Change.field_name)).scalars())
-    if any(field not in EDITABLE_FIELDS | DERIVED_FIELDS for field in fields):
+    if any(field not in EDITABLE_FIELDS | DERIVED_FIELDS | {'po_status'} for field in fields):
         raise OpeningValidationError('The saved comparison contains an unsupported update column.')
     # Calculated effects and requested targets are normalized audit evidence.
     # They never become a direct UPDATE of Remaining, totals or stock values.
@@ -70,6 +72,10 @@ def _update_existing(batch_id, actor_id, budget):
         # bind data or validated snapshot values, never SQL fragments.
         if field == 'quantity':
             expression = 's.po_qty'
+        elif field == 'facility_type_id':
+            # Canonical Facility Type FK is re-resolved into the validated JSON
+            # snapshot; Stage has no duplicated facility_type_id column.
+            expression = "(s.payload->>'facility_type_id')::bigint"
         elif field in REFERENCE_FIELDS:
             expression = 's.' + field
         elif field in {'price_wo_vat', 'adjustment_value'}:
@@ -107,7 +113,7 @@ def _update_existing(batch_id, actor_id, budget):
           WHERE EXISTS (SELECT 1 FROM operations_po_import_changes c WHERE c.batch_id=:batch
             AND c.operations_line_id=l.id AND c.field_name='quantity')'''), {'batch': batch_id})
     budget.check(database=True)
-    actual_fields = ','.join("'" + field + "'" for field in sorted(EDITABLE_FIELDS))
+    actual_fields = ','.join("'" + field + "'" for field in sorted(EDITABLE_FIELDS | {'po_status'}))
     changed = db.session.execute(text('''UPDATE operations_order_lines l SET updated_at=now()
       WHERE EXISTS (SELECT 1 FROM operations_po_import_changes c
                     WHERE c.batch_id=:batch AND c.operations_line_id=l.id
@@ -128,7 +134,7 @@ def commit_smart_comparison(batch, *, actor, expected_version):
         raise OpeningValidationError('Correct the workbook heading errors and upload a fresh comparison before confirming.')
     if not batch.source_digest or not hmac.compare_digest(batch.source_digest, batch.validated_digest or ''):
         raise OpeningValidationError('The validated source does not match its saved workbook fingerprint.')
-    budget = RequestBudget('confirm', 45)
+    budget = RequestBudget('confirm', 55)
     budget.check(database=True)
     # A current user row remains protected through the final transaction.
     db.session.execute(select(User).where(User.id == actor.id).with_for_update(read=True)
@@ -139,6 +145,18 @@ def commit_smart_comparison(batch, *, actor, expected_version):
     if has_request_context():
         g.pop(f'user_permission_map_{actor.id}', None)
     require_import_actor(actor)
+    # Lock target Sales PO headers in deterministic order before revalidating
+    # the uploaded line snapshot. PO Status belongs to a parent, not a line.
+    status_inputs = [raw_input(row) for chunk in _staged_chunks(batch.id) for row in chunk]
+    try:
+        intents = status_intents(status_inputs)
+    except POStatusError as exc:
+        raise OpeningValidationError(str(exc)) from None
+    if intents:
+        db.session.execute(select(OperationsOrder).where(
+            OperationsOrder.external_po_number.in_(sorted(intents)))
+            .order_by(OperationsOrder.id).with_for_update()
+            .execution_options(populate_existing=True)).scalars().all()
     locked_ids = _lock_target_lines(batch.id)
     seen = 0
     chain = EMPTY_DIGEST
@@ -198,6 +216,23 @@ def commit_smart_comparison(batch, *, actor, expected_version):
     if int(created_openings or 0) != int(counts['openings']):
         raise OpeningValidationError('Historical opening count changed; the entire import was rolled back.')
     changed = _update_existing(batch.id, actor.id, budget)
+    # Re-read and lock each parent after the line upserts. Enforce the
+    # authoritative PO-wide transition once even if 100 line rows supplied it.
+    if intents:
+        parents = list(db.session.scalars(select(OperationsOrder).where(
+            OperationsOrder.external_po_number.in_(sorted(intents)))
+            .order_by(OperationsOrder.id).with_for_update()
+            .execution_options(populate_existing=True)))
+        parents_by_number = {po.external_po_number: po for po in parents}
+        if set(parents_by_number) != set(intents):
+            raise StaleComparison('A Sales PO parent changed during import. Preview again.')
+        for number, status in sorted(intents.items()):
+            budget.check(database=True)
+            try:
+                apply_po_status(parents_by_number[number], status, actor_id=actor.id,
+                                source='Excel Upload', import_reference=batch.reference)
+            except POStatusError as exc:
+                raise StaleComparison(f'PO {number}: {exc} Recheck the workbook preview.') from None
     if changed != int(counts['changed_lines']):
         raise OpeningValidationError('Changed-line count differs from the confirmed comparison; the entire import was rolled back.')
     budget.check(database=True)

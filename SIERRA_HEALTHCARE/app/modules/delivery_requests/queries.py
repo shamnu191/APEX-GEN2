@@ -74,7 +74,7 @@ def available_delivery_request_pos_statement(*, user, search: str = ""):
         .outerjoin(booking_totals, booking_totals.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(hold_totals, hold_totals.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(doe_totals, doe_totals.c.operations_order_line_id == OperationsOrderLine.id)
-        .where(OperationsOrderLine.is_active.is_(True), OperationsOrderLine.is_cancelled.is_(False), OperationsOrder.is_closed.is_(False), ordinary_po_predicate())
+        .where(OperationsOrderLine.is_active.is_(True), OperationsOrderLine.is_cancelled.is_(False), OperationsOrder.is_closed.is_(False), OperationsOrder.po_status == 'Active', ordinary_po_predicate())
     )
     scope_predicate = operations_line_scope_predicate(user)
     if scope_predicate is not None:

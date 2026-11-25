@@ -59,6 +59,7 @@ def line_insert_sql():
         'price_wo_vat': "(s.payload->>'price_wo_vat')::numeric(18,3)",
         'price_w_vat': "(s.payload->>'price_w_vat')::numeric(18,3)",
         'vat_rate': "(s.payload->>'vat_rate')::smallint",
+        'facility_type_id': "(s.payload->>'facility_type_id')::bigint",
         'adjustment_value': "(s.payload->>'adjustment_value')::numeric(18,3)",
         'line_type': "coalesce(s.payload->>'line_type', 'NORMAL')",
     }
@@ -89,7 +90,7 @@ def commit_request(batch, *, actor, expected_version):
         raise OpeningValidationError('The validated workbook fingerprint does not match its source.')
     _policy(actor=actor, existing_mode=batch.existing_invoice_mode,
         acknowledge=batch.acknowledge_commitments, reason=batch.reconciliation_reason)
-    budget = RequestBudget('confirm', 25)
+    budget = RequestBudget('confirm', 55)
     budget.check(database=True)
     locked_ids = _lock_target_lines(batch.id)
     seen = 0

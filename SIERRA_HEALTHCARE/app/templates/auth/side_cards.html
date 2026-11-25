@@ -5,12 +5,13 @@
 <header class="ar-heading"><a class="btn btn-secondary" href="{{ workspace_url_for('auth.my_profile') }}">← Back to My Profile</a><div class="ar-heading-copy"><h1>Side Card Customization</h1><p>Personalize your record lists in {{ workspace_name }}.</p></div></header>
 <section id="sideCardDesigner" data-save-base="{{ workspace_url_for('auth.save_side_card_customization',key='__key__') }}">
 <script type="application/json" id="sideCardCatalog">{{ card_configurations|tojson }}</script>
-<div class="panel sc-controls">
+<fieldset id="scSettings" class="panel sc-controls"><legend class="sr-only">Side card layout settings</legend>
 <label><span>Module</span><select id="scModule" aria-label="Module"></select></label>
 <label><span>Submodule</span><select id="scSubmodule" aria-label="Submodule"></select></label>
 <label><span>Panel proportions</span><select id="scSize" aria-label="Panel proportions"><option value="">Default</option><option value="30">Left 30% / Right 70%</option><option value="35">Left 35% / Right 65%</option><option value="40">Left 40% / Right 60%</option></select></label>
-<div class="sc-field-picker"><strong>Record information</strong><p>Keep the reference and choose up to two other fields. The status badge stays at the end.</p><div id="scFields"></div></div>
-</div>
+<div class="sc-field-picker"><strong>Record information</strong><p>Choose one to three distinct fields in display order. Reference / PO Number is optional. The status badge stays at the end.</p><div id="scFields"></div></div>
+<div class="sc-width-picker"><strong>Information column widths</strong><p>Set each selected column’s share of the information area. Use whole percentages totaling 100%; at least 15% per column. Reordering fields keeps widths with their column positions. Adding or removing a field redistributes its space.</p><div id="scWidths"></div><p id="scWidthStatus" role="status" aria-live="polite"></p></div>
+</fieldset>
 <div class="sc-preview-heading"><h2>Live preview</h2><p>Uses the same cards as the selected module, with its first page of authorized records.</p></div>
 <div id="scPreview" class="ar-workspace" aria-label="Side card preview"></div>
 <div class="sc-actions"><span id="scStatus" role="status" aria-live="polite"></span><button id="scRetry" class="btn btn-secondary" type="button" hidden>Retry Preview</button><a class="btn btn-secondary" href="{{ workspace_url_for('auth.my_profile') }}">Cancel</a><button id="scReset" class="btn btn-secondary" type="button">Restore Default</button><button id="scSave" class="btn btn-primary" type="button">Save Layout</button><a id="scOpen" class="btn btn-secondary" hidden>Open Submodule ↗</a></div>

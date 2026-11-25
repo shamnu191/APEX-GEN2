@@ -302,6 +302,9 @@ class InventoryStockRemoval(db.Model):
 class StockActivity(db.Model):
     __tablename__ = "stock_activities"
     __table_args__ = (
+        CheckConstraint("(activity_type <> 'EXPIRED_CLEARANCE' AND clearance_action_id IS NULL AND clearance_inventory_allocation_id IS NULL) OR (activity_type = 'EXPIRED_CLEARANCE' AND clearance_action_id IS NOT NULL AND clearance_inventory_allocation_id IS NOT NULL AND quantity_out IS NOT NULL AND old_quantity IS NOT NULL AND new_quantity IS NOT NULL AND quantity_out > 0 AND quantity_in IS NULL AND internal_quantity IS NULL AND old_quantity - new_quantity = quantity_out AND new_quantity >= 0)", name="ck_expired_clearance_movement"),
+        UniqueConstraint('clearance_action_id','clearance_inventory_allocation_id',name='uq_expired_clearance_source'),
+        Index('ix_expired_clearance_source','clearance_inventory_allocation_id'),
         UniqueConstraint("activity_ref", name="uq_stock_activities_ref"),
         CheckConstraint("btrim(reason) <> ''", name="ck_stock_activities_reason_not_blank"),
         # Already enforced by applied revision 20260921_0071. Keep ORM metadata
@@ -330,6 +333,8 @@ class StockActivity(db.Model):
         Index("ix_stock_activities_transfer_return", "transfer_return_id"),
     )
 
+    clearance_action_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey('healthcare_workflow_actions.id', ondelete='RESTRICT'), nullable=True)
+    clearance_inventory_allocation_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey('inventory_receipt_locations.id', ondelete='RESTRICT'), nullable=True)
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     activity_ref: Mapped[str] = mapped_column(String(32), nullable=False)
     inventory_receipt_id: Mapped[int | None] = mapped_column(

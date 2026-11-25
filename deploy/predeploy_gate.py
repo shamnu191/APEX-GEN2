@@ -108,7 +108,7 @@ def main(argv=None):
 
         sources = {workspace: validate_source_integrity(workspace) for workspace in WORKSPACES}
         if args.source_only:
-            print(json.dumps({"build": "0210-digitalocean", "sources": sources}, indent=2))
+            print(json.dumps({"build": "0218-digitalocean", "sources": sources}, indent=2))
             return 0
         validate_targets()
         if args.migrate and not boolean_setting("APEX_AUTO_MIGRATE", False):
@@ -142,7 +142,7 @@ def main(argv=None):
             _validate_pair(reports, require_expected_names=True)
         if not args.audit:
             _require_ready(reports)
-        result = {"build": "0210-digitalocean", "mode": "migrate" if args.migrate else "audit" if args.audit else "check",
+        result = {"build": "0218-digitalocean", "mode": "migrate" if args.migrate else "audit" if args.audit else "check",
                   "sources": sources, "databases": reports}
         print(json.dumps(result, indent=2))
         if not reports["life"].get("factory_cutover_verified"):

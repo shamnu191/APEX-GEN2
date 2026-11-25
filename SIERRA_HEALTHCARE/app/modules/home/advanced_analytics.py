@@ -14,7 +14,7 @@ from sqlalchemy import DateTime, and_, case, cast, exists, func, select, union_a
 
 from SIERRA_HEALTHCARE.app.core.timezone import business_today
 from SIERRA_HEALTHCARE.app.extensions import db
-from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_location_balance_subquery
+from SIERRA_HEALTHCARE.app.modules.inventory.balances import operational_location_balance_subquery
 from SIERRA_HEALTHCARE.app.modules.inventory.models import (
     InboundReceipt, InboundReceiptBatch, InboundReceiptLine, InventoryReceipt, InventoryStockRemoval, StockActivity,
 )
@@ -102,7 +102,7 @@ def _sum(expression):
 
 
 def _stock_values(spec):
-    balances = inventory_location_balance_subquery("advanced_stock_balance")
+    balances = operational_location_balance_subquery("advanced_stock_balance")
     qty = balances.c.remaining_qty
     today = business_today()
     near_start, near_end, near_label = expiry_bounds(spec)
@@ -136,7 +136,7 @@ def _stock_values(spec):
     if cfg.get("flag_status"):
         stmt = stmt.where(InventoryReceipt.stock_issue_status == cfg["flag_status"])
     row = db.session.execute(_item_filters(stmt, spec)).mappings().one()
-    notes = "Current canonical position balances; reservations do not remove physical stock. "
+    notes = "Current non-expired operational stock only. Expired stock and its actual physical locations are shown in Inventory → Expired Stock. Reservations do not remove physical stock. "
     notes += f"Near expiry uses {near_label}, excluding already expired stock. "
     notes += "Available follows Inventory's SFDA and active stock-flag eligibility rules."
     return dict(row), notes

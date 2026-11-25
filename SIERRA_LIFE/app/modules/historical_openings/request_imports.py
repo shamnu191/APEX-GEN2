@@ -48,7 +48,21 @@ class RequestBudgetExceeded(OpeningValidationError):
     pass
 
 
-def transaction_limits(*, statement_ms=10000):
+def _import_statement_timeout_ms():
+    """Bound a request's SQL statement lifetime independently of the HTTP budget."""
+    raw = os.getenv('APEX_IMPORT_DB_STATEMENT_MS', '20000')
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        raise OpeningValidationError('APEX_IMPORT_DB_STATEMENT_MS must be an integer.') from None
+    if not 1000 <= value <= 25000:
+        raise OpeningValidationError('APEX_IMPORT_DB_STATEMENT_MS must be between 1000 and 25000.')
+    return value
+
+
+def transaction_limits(*, statement_ms=None):
+    if statement_ms is None:
+        statement_ms = _import_statement_timeout_ms()
     db.session.execute(text("SELECT set_config('lock_timeout', '2000ms', true), "
                             "set_config('statement_timeout', :timeout, true)"),
                        {'timeout': f'{max(1, min(int(statement_ms), 55000))}ms'})
@@ -80,7 +94,7 @@ class RequestBudget:
                 'No partial business import is allowed. This workload requires measured database/resource '
                 'optimization before retrying; no background work was queued.')
         if database:
-            transaction_limits(statement_ms=min(10000, max(1, int(remaining * 1000))))
+            transaction_limits(statement_ms=min(_import_statement_timeout_ms(), max(1, int(remaining * 1000))))
         return remaining
 
     @property
@@ -183,7 +197,7 @@ def expected_rows(rows):
 
 def accept_workbook(stream, *, filename, actor, request_key, comparison_version=0):
     """Single streaming parse; only durable staging/audit writes, never business."""
-    budget = RequestBudget('upload', 25)
+    budget = RequestBudget('upload', 55)
     if comparison_version == 1:
         from .smart_comparison import require_import_actor
         require_import_actor(actor)
@@ -288,7 +302,7 @@ def validation_step(batch, *, actor, version, cursor):
         raise OpeningValidationError('This validation is not active. Revalidate the current workbook.')
     _policy(actor=actor, existing_mode=batch.existing_invoice_mode,
         acknowledge=batch.acknowledge_commitments, reason=batch.reconciliation_reason)
-    budget = RequestBudget('validate', 12)
+    budget = RequestBudget('validate', 55)
     budget.check(database=True)
     rows = list(db.session.execute(select(Stage).where(Stage.batch_id == batch.id,
         Stage.excel_row > batch.validation_cursor).order_by(Stage.excel_row).limit(CHUNK_SIZE)

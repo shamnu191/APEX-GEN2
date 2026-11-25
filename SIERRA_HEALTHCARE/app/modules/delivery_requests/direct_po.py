@@ -60,7 +60,7 @@ def request_line_projection(lines, user):
 
 def direct_po_context(po_id, user):
     order, lines, celiac = resolve_sales_po(po_id, user)
-    if order.is_closed:
+    if order.is_closed or order.po_status != 'Active':
         from SIERRA_HEALTHCARE.app.modules.operations.closure import CLOSED_MESSAGE
         abort(409, description=CLOSED_MESSAGE)
     areas = {str(line.area_id):line.sales_area.name for line in lines if line.area_id and line.sales_area}

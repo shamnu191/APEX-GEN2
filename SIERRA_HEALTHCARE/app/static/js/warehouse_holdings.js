@@ -215,7 +215,7 @@
     h.lines.forEach(line=>{const tr=node('tr'),item=node('td',`${line.item_code} · ${line.item_name}`);item.append(node('small',`NUPCO ${line.nupco_code}`));
       const batch=node('td',line.batch);batch.append(node('small',`${line.mfg_date} / ${line.exp_date}`));const loc=node('td');
       loc.append(node("small",`Original source: ${line.original_location}`));
-      if(line.positions.length)line.positions.forEach(p=>loc.append(node('div',`${p.location} · ${qty(p.quantity)} held`)));else loc.textContent=line.original_location;
+      if(line.positions.length)line.positions.forEach(p=>loc.append(node('div',`${p.location} · Held Stock: ${qty(p.quantity)}`)));else loc.textContent=line.original_location;
       tr.append(item,batch,loc,...['original','released','transferred','cancelled','remaining'].map(k=>node('td',qty(line[k]))));body.append(tr);
     });
     if(h.physical_ready === false)error('whhViewError','Legacy holding: Admin physical reconciliation is required before release, cancellation or transfer. No automatic deduction has been applied.');
@@ -272,7 +272,7 @@
       state.pendingAction=readPending(`action:${h.id}`);state.kind=state.pendingAction?.kind || requested;
       const kind=state.kind,isCancel=kind==='cancel',isTransfer=kind==='transfer';
       error('whhActionError');$('whhActionTitle').textContent=isCancel?'Cancel Holding':isTransfer?'Transfer Out':'Release to Inventory';
-      $('whhActionExplanation').textContent=isCancel?'Move all remaining held stock back to the selected physical destinations. Previous releases and Transfers are not reversed.':isTransfer?'Transfer the selected quantity from Holding Area through the canonical Transfer Out service. The original shelf is not deducted again. Blank or zero skips a position.':'Move the selected held stock back to its original shelf or an authorized same-Warehouse destination. Warehouse total is unchanged. Blank or zero skips a position.';
+      $('whhActionExplanation').textContent=h.reservation_mode==='IN_PLACE'?(isTransfer?'Transfer the selected held quantity from its actual current location.':'Release the reservation only. Physical stock stays in its current location.'):isCancel?'Move all remaining held stock back to the selected physical destinations. Previous releases and Transfers are not reversed.':isTransfer?'Transfer the selected quantity from Holding Area through the canonical Transfer Out service. The original shelf is not deducted again. Blank or zero skips a position.':'Move the selected held stock back to its original shelf or an authorized same-Warehouse destination. Warehouse total is unchanged. Blank or zero skips a position.';
       $('whhActionQtyLabel').textContent=isTransfer?'Transfer Quantity':'Release Quantity';$('whhActionTableWrap').hidden=false;$('whhSplitNote').hidden=false;
       $('whhTransferDateLabel').hidden=!isTransfer;$('whhTransferDate').required=isTransfer;$('whhTransferDate').value=root.dataset.today;
       $('whhActionReason').value='';const body=$('whhActionLines');body.replaceChildren();
@@ -282,7 +282,7 @@
         if(isCancel){input.value=pos.quantity;input.readOnly=true;after.textContent="0";}
         input.addEventListener('input',()=>{try{const n=digits(input.value,true);if(n>BigInt(pos.quantity))throw new Error();after.textContent=qty(BigInt(pos.quantity)-n);input.setAttribute('aria-invalid','false');}catch(_){after.textContent='Invalid Quantity';input.setAttribute('aria-invalid','true');}actionTotal();});
         cell.append(input);const locationCell=node('td',pos.location);
-        if(!isTransfer)locationCell.append(returnDestination(h,line,pos));
+        if(!isTransfer&&h.reservation_mode!=='IN_PLACE')locationCell.append(returnDestination(h,line,pos));
         tr.append(node('td',`${line.item_code} / ${line.batch}`),locationCell,node('td',qty(line.original)),node('td',qty(line.released)),node('td',qty(line.transferred)),node('td',qty(pos.quantity)),cell,after);body.append(tr);
       }));
       if(state.pendingAction){$('whhActionReason').value=state.pendingAction.body.reason;$('whhTransferDate').value=state.pendingAction.body.transfer_date||root.dataset.today;error('whhActionError','A previous action has an unverified response. Retry sends its original saved quantities, even if the current balance already changed.');}

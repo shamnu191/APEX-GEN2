@@ -9,10 +9,11 @@ IDENTITY = "inventory.item_analysis"
 FILTER_KEYS = ("q","warehouse_id","supplier_id","item_type_id","item_status","stock_status","requirement_status","sort","direction","cycle","overview")
 VISIBLE_FILTERS = ("warehouse_id","supplier_id","item_type_id","item_status","stock_status","requirement_status")
 BASE_METRICS = (
+ ("held_stock","Held Stock","held_stock",False),
  ("on_hand_qty","On Hand Quantity","inventory_qty",False),
  ("available_qty","Available Quantity","available_qty",False),
  ("booked_qty","Booked Quantity","booked_qty",True),
- ("on_hold_qty","On Hold Quantity","on_hold_qty",True),
+ ("on_hold_qty","Sales PO On Hold","on_hold_qty",True),
  ("remaining_requirement","Remaining Requirement","remaining_requirement",True),
  ("shortfall","Shortfall","shortfall",True),
  ("surplus","Surplus","surplus",True),

@@ -9,7 +9,7 @@ from sqlalchemy.orm import aliased, selectinload
 from SIERRA_HEALTHCARE.app.core.models import SalesProfile, User
 from SIERRA_HEALTHCARE.app.core.delivery_cost_access import operations_cost_visibility_predicate
 from SIERRA_HEALTHCARE.app.extensions import db
-from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrderLine
+from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrder, OperationsOrderLine
 from SIERRA_HEALTHCARE.app.modules.operations.sales_assignment_policy import (
     MEDREP_ROLES, assignment_ids_for_scope, assignment_supervisor_id,
     scope_allows_operations_line, validate_assignment_scope, validate_profile_pair,
@@ -76,14 +76,16 @@ def operations_line_scope_predicate(user):
     if scope.account_type == "SALES_DISABLED":
         return false()
     visible_cost = operations_cost_visibility_predicate(user)
+    active_po = OperationsOrderLine.operations_order_id.in_(
+        select(OperationsOrder.id).where(OperationsOrder.po_status == 'Active'))
     if scope.sales_role == "SALESMAN":
-        return and_(OperationsOrderLine.salesman_user_id == scope.user_id, visible_cost)
+        return and_(active_po, OperationsOrderLine.salesman_user_id == scope.user_id, visible_cost)
     report_clause = OperationsOrderLine.salesman_user_id.in_(assignment_ids_for_scope(scope))
     own_supervisor_clause = and_(
         OperationsOrderLine.salesman_user_id.is_(None),
         OperationsOrderLine.supervisor_user_id == scope.user_id,
     )
-    return and_(or_(report_clause, own_supervisor_clause), visible_cost)
+    return and_(active_po, or_(report_clause, own_supervisor_clause), visible_cost)
 
 
 def apply_operations_scope(stmt, user):
@@ -92,7 +94,10 @@ def apply_operations_scope(stmt, user):
 
 
 def can_access_operations_line(user, line: OperationsOrderLine) -> bool:
-    return scope_allows_operations_line(scope_for_user(user), line)
+    scope = scope_for_user(user)
+    if scope.restricted and getattr(line.order, 'po_status', 'Active') != 'Active':
+        return False
+    return scope_allows_operations_line(scope, line)
 
 
 def require_operations_line_access(user, line: OperationsOrderLine) -> None:

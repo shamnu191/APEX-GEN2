@@ -383,7 +383,7 @@ def relocation_destinations_api():
         approved_aisle_clause(),
     )).scalars())
     location_ids.extend(int(value) for value in aisle_ids)
-    occupied = {int(row.location_id) for row in db.session.execute(direct_location_stock_statement(location_ids)) if int(row.remaining_qty or 0) > 0}
+    occupied = {int(row.location_id) for row in db.session.execute(direct_location_stock_statement(location_ids, physical_occupancy=True)) if int(row.remaining_qty or 0) > 0}
     active_ids = location_ids
     return jsonify({
         "ok": True,

@@ -113,10 +113,10 @@ def workspace_config(workspace):
     federation_key = os.getenv('FEDERATION_SERVICE_KEY') or derive('apex-internal-transport-v1')
     if len(federation_key) < 32:
         raise RuntimeError('FEDERATION_SERVICE_KEY, when supplied, must contain at least 32 characters.')
-    def bounded(key, default, maximum):
+    def bounded(key, default, maximum, minimum=0):
         try:
             value = int(os.getenv(f'{workspace.upper()}_{key}', os.getenv(key, default)))
-            if not 0 <= value <= maximum:raise ValueError()
+            if not minimum <= value <= maximum:raise ValueError()
             return value
         except ValueError:
             raise RuntimeError(f'Invalid bounded connection pool setting: {key}.') from None
@@ -130,8 +130,8 @@ def workspace_config(workspace):
         'FEDERATION_SERVICE_KEY': federation_key,
         'SQLALCHEMY_ENGINE_OPTIONS': {
             'pool_size': pool_size, 'max_overflow': bounded('DB_MAX_OVERFLOW', 1, 10),
-            'pool_timeout': 10, 'pool_recycle': 1800, 'pool_pre_ping': True,
-            'connect_args': {'connect_timeout': 5, 'application_name': f'apex_gen2_{workspace}'},
+            'pool_timeout': bounded('DB_POOL_TIMEOUT', 30, 120, minimum=1), 'pool_recycle': 1800, 'pool_pre_ping': True,
+            'connect_args': {'connect_timeout': bounded('DB_CONNECT_TIMEOUT', 15, 30, minimum=1), 'application_name': f'apex_gen2_{workspace}'},
         },
         'APEX_COMBINED': True,
         'APPLICATION_ROOT': '/life' if workspace == 'life' else '/',

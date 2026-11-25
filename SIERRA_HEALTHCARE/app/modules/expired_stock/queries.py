@@ -1,0 +1,30 @@
+from sqlalchemy import select,func,or_,exists
+from SIERRA_HEALTHCARE.app.extensions import db
+from SIERRA_HEALTHCARE.app.core.timezone import business_today
+from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt as Lot,StockActivity
+from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_location_balance_subquery
+from SIERRA_HEALTHCARE.app.modules.items.models import Item
+from SIERRA_HEALTHCARE.app.modules.locations.models import Location
+from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
+
+def lots(filters,*,status=True):
+    b=inventory_location_balance_subquery('expired_lot_stock')
+    totals=select(b.c.receipt_id,func.sum(b.c.remaining_qty).label('physical_qty'),func.sum(b.c.held_stock_qty).label('held_qty')).group_by(b.c.receipt_id).subquery()
+    cleared=exists(select(StockActivity.id).where(StockActivity.inventory_receipt_id==Lot.id,StockActivity.activity_type=='EXPIRED_CLEARANCE'))
+    q=select(Lot.id,Lot.inventory_ref,Lot.batch,Lot.mfg_date,Lot.exp_date,Item.item_name,Item.item_code,Item.nupco_code,totals.c.physical_qty,totals.c.held_qty).join(Item,Item.id==Lot.item_id).join(totals,totals.c.receipt_id==Lot.id).where(Lot.exp_date<business_today(),or_(totals.c.physical_qty>0,cleared))
+    if filters.get('q'):
+        pat='%'+str(filters['q']).replace('%','\\%').replace('_','\\_')+'%'
+        q=q.where(or_(*[col.ilike(pat,escape='\\') for col in (Item.item_name,Item.item_code,Item.nupco_code,Lot.batch,Lot.inventory_ref)]))
+    if filters.get('warehouse_id'):
+        q=q.where(Lot.id.in_(select(b.c.receipt_id).join(Location,Location.id==b.c.location_id).where(Location.warehouse_id==int(filters['warehouse_id']))))
+    from datetime import date
+    if filters.get('expiry_from'):q=q.where(Lot.exp_date>=date.fromisoformat(filters['expiry_from']))
+    if filters.get('expiry_to'):q=q.where(Lot.exp_date<=date.fromisoformat(filters['expiry_to']))
+    state = filters.get('status') or 'all'
+    if state not in ('all','pending','cleared'):raise ValueError('Choose All, Pending to Clear or Cleared from Warehouse.')
+    if status and state != 'all':q=q.where(totals.c.physical_qty==0 if state=='cleared' else totals.c.physical_qty>0)
+    return q.order_by(Lot.exp_date,Lot.id)
+
+def locations(receipt_id):
+    b=inventory_location_balance_subquery('expired_location_stock')
+    return list(db.session.execute(select(b,Location.location_kind,Location.rack,Location.level,Location.aisle_name,Warehouse.warehouse_code).join(Location,Location.id==b.c.location_id).outerjoin(Warehouse,Warehouse.id==Location.warehouse_id).where(b.c.receipt_id==receipt_id).order_by(b.c.allocation_id)).mappings())

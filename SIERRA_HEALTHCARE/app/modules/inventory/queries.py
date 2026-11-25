@@ -1,7 +1,7 @@
 from sqlalchemy import and_, case, exists, func, or_, select
 from sqlalchemy.orm import joinedload, selectinload
 
-from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_location_balance_subquery, inventory_receipt_balance_subquery
+from SIERRA_HEALTHCARE.app.modules.inventory.balances import operational_location_balance_subquery, operational_receipt_balance_subquery
 from SIERRA_HEALTHCARE.app.modules.inventory.models import (
     STOCK_ISSUE_ACTIVE, STOCK_ISSUE_CLEAR, STOCK_ISSUE_RESOLVED,
     InventoryReceipt, InventoryReceiptLocation, InventoryStockRemoval,
@@ -39,7 +39,7 @@ def _with_list_relations(stmt):
 
 def _active_stock_predicate():
     """Backward-compatible current-stock predicate using the canonical aggregate."""
-    balances = inventory_receipt_balance_subquery("inventory_active_receipt_balance_exists")
+    balances = operational_receipt_balance_subquery("inventory_active_receipt_balance_exists")
     return exists(
         select(1).where(
             balances.c.receipt_id == InventoryReceipt.id,
@@ -50,8 +50,8 @@ def _active_stock_predicate():
 
 
 def inventory_list_statement(search: str = "", *, sfda_status: str = "", flag_status: str = "", warehouse_id: int | None = None):
-    balances = inventory_receipt_balance_subquery("inventory_list_receipt_balance")
-    location_balances = inventory_location_balance_subquery("inventory_list_location_balance")
+    balances = operational_receipt_balance_subquery("inventory_list_receipt_balance")
+    location_balances = operational_location_balance_subquery("inventory_list_location_balance")
     stmt = (
         select(InventoryReceipt)
         .join(InventoryReceipt.item)
@@ -120,7 +120,7 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
     historical Warehouse Allocation rows.
     """
     q = (search or "").strip()
-    balances = inventory_location_balance_subquery("inventory_report_location_balance")
+    balances = operational_location_balance_subquery("inventory_report_location_balance")
     stmt = (
         select(
             InventoryReceipt.purchase_order_id.label("purchase_order_id"),
@@ -147,6 +147,7 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
             func.sum(balances.c.remaining_qty).label("location_qty"),
             func.sum(balances.c.booking_allocated_qty).label("booking_allocated_qty"),
             func.sum(balances.c.on_hold_qty).label("on_hold_qty"),
+            func.sum(balances.c.held_stock_qty).label("held_stock_qty"),
             func.sum(balances.c.allocated_qty).label("allocated_qty"),
             func.sum(balances.c.available_qty).label("available_qty"),
         )
@@ -240,6 +241,7 @@ def inventory_stock_report_statement(search: str = "", *, sfda_status: str = "",
             func.sum(by_location.c.location_qty).label("total_quantity"),
             func.sum(by_location.c.booking_allocated_qty).label("booking_allocated_qty"),
             func.sum(by_location.c.on_hold_qty).label("on_hold_qty"),
+            func.sum(by_location.c.held_stock_qty).label("held_stock_qty"),
             func.sum(by_location.c.allocated_qty).label("allocated_qty"),
             func.sum(by_location.c.available_qty).label("available_qty"),
         )
@@ -552,7 +554,7 @@ def inventory_summary_statement(
     Booked/Hold are effective, independently aggregated at the Item level;
     Warehouse/Batch/Location/Expiry only scope the Inventory positions.
     """
-    balances = inventory_location_balance_subquery("inventory_summary_balance")
+    balances = operational_location_balance_subquery("inventory_summary_balance")
     conditions = _inventory_summary_conditions(
         balances, search=search, warehouse_id=warehouse_id, supplier_id=supplier_id,
         item_type_id=item_type_id, batch=batch, sfda_status=sfda_status, flag_status=flag_status,
@@ -568,6 +570,7 @@ def inventory_summary_statement(
             ItemType.name.label("item_type_name"),
             func.coalesce(func.sum(balances.c.remaining_qty), 0).label("total_qty"),
             func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
+            func.coalesce(func.sum(balances.c.held_stock_qty), 0).label("held_stock"),
         )
         .select_from(InventoryReceipt)
         .join(Item, Item.id == InventoryReceipt.item_id)
@@ -630,7 +633,7 @@ def inventory_summary_detail_statement(
     **filters,
 ):
     """Current Batch/Location detail for one Item; loaded only on Expand."""
-    balances = inventory_location_balance_subquery("inventory_summary_detail_balance")
+    balances = operational_location_balance_subquery("inventory_summary_detail_balance")
     conditions = _inventory_summary_conditions(balances, search=search, **filters)
     conditions.append(Item.id == int(item_id))
     if include_booked:
@@ -658,6 +661,7 @@ def inventory_summary_detail_statement(
             Location.location_kind.label("location_kind"),
             func.coalesce(func.sum(balances.c.remaining_qty), 0).label("qty"),
             func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
+            func.coalesce(func.sum(balances.c.held_stock_qty), 0).label("held_stock"),
             booked_qty.label("booked_qty"),
             on_hold_qty.label("on_hold_qty"),
         )
@@ -738,7 +742,7 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
             InboundReceiptBatch.inventory_receipt_id.is_(None),
         )
     )
-    placement_balances = inventory_location_balance_subquery("pending_line_unallocated_balance")
+    placement_balances = operational_location_balance_subquery("pending_line_unallocated_balance")
     unallocated_current = exists(
         select(1)
         .select_from(InboundReceiptBatch)

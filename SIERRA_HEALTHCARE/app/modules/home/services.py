@@ -1,4 +1,5 @@
 from __future__ import annotations
+from SIERRA_HEALTHCARE.app.modules.inventory.queries import _active_stock_predicate
 
 from dataclasses import dataclass
 from datetime import timedelta
@@ -339,10 +340,10 @@ def _admin_metrics(user, perms: dict[str, bool]) -> list[dict]:
     inventory_counts = db.session.execute(
         select(
             func.count(InventoryReceipt.id).filter(
-                InventoryReceipt.stock_issue_status == STOCK_ISSUE_ACTIVE
+                (InventoryReceipt.stock_issue_status == STOCK_ISSUE_ACTIVE) & _active_stock_predicate()
             ).label("flagged_count"),
             func.count(InventoryReceipt.id).filter(
-                InventoryReceipt.sfda_status == SFDA_PENDING
+                (InventoryReceipt.sfda_status == SFDA_PENDING) & _active_stock_predicate()
             ).label("sfda_count"),
         )
     ).one()
@@ -421,8 +422,8 @@ def _warehouse_metrics(perms: dict[str, bool]) -> list[dict]:
         rows.append(_metric("warehouse_delivery_requests", "Delivery Requests", pending_dr, icon="⇢", tone="indigo", endpoint="delivery_requests.list_requests", caption="Awaiting warehouse review"))
     if perms.get("inventory"):
         inventory_counts = db.session.execute(select(
-            func.count(InventoryReceipt.id).filter(InventoryReceipt.sfda_status == SFDA_PENDING).label("sfda_count"),
-            func.count(InventoryReceipt.id).filter(InventoryReceipt.stock_issue_status == STOCK_ISSUE_ACTIVE).label("flagged_count"),
+            func.count(InventoryReceipt.id).filter((InventoryReceipt.sfda_status == SFDA_PENDING) & _active_stock_predicate()).label("sfda_count"),
+            func.count(InventoryReceipt.id).filter((InventoryReceipt.stock_issue_status == STOCK_ISSUE_ACTIVE) & _active_stock_predicate()).label("flagged_count"),
         )).one()
         rows.extend((
             _metric("sfda_pending", "SFDA Pending", int(inventory_counts.sfda_count or 0), icon="◷", tone="warning", endpoint="inventory.list_inventory", caption="Inventory pending clearance"),
@@ -731,8 +732,8 @@ def _warehouse_home_metrics(perms: dict[str, bool]) -> list[dict]:
                                   endpoint="delivery_requests.list_requests", caption="Awaiting warehouse action"))
     if perms.get("inventory"):
         inv = db.session.execute(select(
-            func.count(InventoryReceipt.id).filter(InventoryReceipt.stock_issue_status == STOCK_ISSUE_ACTIVE).label("flagged"),
-            func.count(InventoryReceipt.id).filter(InventoryReceipt.sfda_status == SFDA_PENDING).label("sfda"),
+            func.count(InventoryReceipt.id).filter((InventoryReceipt.stock_issue_status == STOCK_ISSUE_ACTIVE) & _active_stock_predicate()).label("flagged"),
+            func.count(InventoryReceipt.id).filter((InventoryReceipt.sfda_status == SFDA_PENDING) & _active_stock_predicate()).label("sfda"),
         )).one()
         cards.append(_home_metric("wh_issues", "Stock Issues", int(inv.flagged or 0) + int(inv.sfda or 0), icon="warning", tone="danger",
                                   endpoint="inventory.list_inventory", caption="Flagged or SFDA-pending stock"))
@@ -936,7 +937,7 @@ def smart_home_attention(user, perms: dict[str, bool]) -> tuple[dict, ...]:
 
     if perms.get("inventory"):
         count = _scalar_count(select(func.count(InventoryReceipt.id)).where(
-            InventoryReceipt.stock_issue_status == STOCK_ISSUE_ACTIVE
+            (InventoryReceipt.stock_issue_status == STOCK_ISSUE_ACTIVE) & _active_stock_predicate()
         ))
         if count:
             rows.append({"label": "Flagged inventory", "count": count, "detail": "Active stock issues require review.", "tone": "danger", "icon": "warning", "endpoint": "inventory.list_inventory", "params": {}})

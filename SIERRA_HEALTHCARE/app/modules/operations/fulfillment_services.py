@@ -89,7 +89,7 @@ def get_line(actor, line_id, *, lock=False):
 
 
 def _require_open(line):
-    if not line.is_active or line.is_cancelled or line.order.is_closed:
+    if not line.is_active or line.is_cancelled or line.order.is_closed or line.order.po_status != 'Active':
         raise FulfillmentConflict("This PO or line is closed, cancelled or removed. Use the authorized PO workflow before posting DOE.")
     if line.line_type != "NORMAL" or not line.item_id or line.item is None:
         raise FulfillmentValidationError("DOE requires an active normal Sales PO line linked to its canonical Item.")
@@ -360,7 +360,7 @@ def line_history(actor, line_id):
         "quantity": snap.quantity, "remaining_qty": snap.remaining_qty, "doe_qty": snap.doe_qty,
         "doe_value": str(summary.doe_value) if money else None,
         "doe_unit_price_difference": str(summary.doe_unit_price_difference) if money and summary.doe_unit_price_difference is not None else None,
-        "updated_at": line.updated_at.isoformat(), "is_open": bool(line.is_active and not line.is_cancelled and not line.order.is_closed and line.line_type == "NORMAL" and line.item_id)},
+        "updated_at": line.updated_at.isoformat(), "is_open": bool(line.is_active and not line.is_cancelled and not line.order.is_closed and line.order.po_status == 'Active' and line.line_type == "NORMAL" and line.item_id)},
         "doe_entries": [{"id": str(entry.id), "doe_reference": entry.doe_reference,
             "quantity": entry.quantity, "unit_price_difference": str(entry.unit_price_difference) if money else None,
             "doe_value": str(entry.doe_value) if money else None, "effective_date": entry.effective_date.isoformat(),

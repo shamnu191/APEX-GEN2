@@ -40,6 +40,8 @@ def main():
     if 'healthcare' in failures:return 3
     if 'life' in failures:print('Healthcare remains available; Life will show a recoverable database/schema error.')
     print(f'APEX GEN2: http://127.0.0.1:{a.port} — keep this window open. Ctrl+C stops the local server.')
+    from apex_runtime.healthcare_maintenance import start
+    start(application)
     from werkzeug.serving import run_simple
     run_simple('127.0.0.1',a.port,application,threaded=True,use_reloader=False,use_debugger=False)
     return 0

@@ -12,10 +12,11 @@ from SIERRA_HEALTHCARE.app.core.timezone import utcnow
 from .models import OperationsOrder, OperationsOrderLine, OperationsBooking
 
 CLOSED_MESSAGE = 'This Purchase Order is closed. Reopen it before requesting delivery.'
+INACTIVE_MESSAGE = 'This Purchase Order is Inactive. New allocations, bookings and deliveries are not permitted.'
 
 
 def open_po_predicate(line=OperationsOrderLine):
-    return and_(line.is_cancelled.is_(False), line.operations_order_id.in_(select(OperationsOrder.id).where(OperationsOrder.is_closed.is_(False))))
+    return and_(line.is_cancelled.is_(False), line.operations_order_id.in_(select(OperationsOrder.id).where(OperationsOrder.is_closed.is_(False), OperationsOrder.po_status == 'Active')))
 
 
 def require_open_lines(lines, error=ValueError):
@@ -25,9 +26,19 @@ def require_open_lines(lines, error=ValueError):
             OperationsOrderLine.id.in_(line_ids), OperationsOrderLine.is_cancelled.is_(True)).limit(1)):
         raise error("This PO line is cancelled. Reactivate an eligible line in Edit PO before requesting delivery or booking.")
     ids = {line.operations_order_id for line in lines}
-    if ids and db.session.scalar(select(OperationsOrder.id).where(
-            OperationsOrder.id.in_(ids), OperationsOrder.is_closed.is_(True)).limit(1)):
-        raise error(CLOSED_MESSAGE)
+    if ids:
+        # Share-lock each parent until the stock/booking/DRQ transaction ends,
+        # so a concurrent PO inactivation cannot slip between validation and
+        # the physical commitment. The matching status writer locks FOR UPDATE.
+        headers = list(db.session.execute(select(OperationsOrder.id, OperationsOrder.po_status,
+            OperationsOrder.is_closed).where(OperationsOrder.id.in_(ids))
+            .order_by(OperationsOrder.id).with_for_update(read=True)).all())
+        if len(headers) != len(ids):
+            raise error('The Sales PO is no longer available.')
+        if any(status != 'Active' for _, status, _ in headers):
+            raise error(INACTIVE_MESSAGE)
+        if any(closed for _, _, closed in headers):
+            raise error(CLOSED_MESSAGE)
 
 
 def lock_order_for_line(line_id):

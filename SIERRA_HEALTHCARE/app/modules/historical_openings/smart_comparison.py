@@ -23,30 +23,32 @@ from SIERRA_HEALTHCARE.app.modules.operations.sales_po_template_contract import 
 from SIERRA_HEALTHCARE.app.modules.operations.columns import OPERATIONS_COLUMNS, line_value
 from SIERRA_HEALTHCARE.app.modules.operations.entry_rules import validate_entry, line_type, money
 from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrder, OperationsOrderLine
+from SIERRA_HEALTHCARE.app.modules.operations.po_status import normalize_po_status, preview_transition
 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import scope_for_user
 from SIERRA_HEALTHCARE.app.modules.operations.upload_sales import resolve_sales_rows
 from SIERRA_HEALTHCARE.app.modules.po_types.models import POType
 from .models import (OpeningImportBatch as Batch, OpeningImportRow as Stage,
                      SalesPOImportChange as Change)
 from .rules import OpeningValidationError, MAX_IMPORT_ROWS, quantity
+from .import_classifications import normalize_excel_delivery_mode, resolve_upload_facility_types
 from .importing import (_existing_context, _clean_json, _fingerprint, _error,
                         LINE_FIELDS, RELATION_FIELDS, chunks_iter)
 
 CLEAR_MARKER = '[CLEAR]'
 TEXT_FIELDS = frozenset({'area', 'hospital', 'delivery_location', 'facility_name', 'moh_code', 'hospital_code',
                         'hospital_internal_po', 'tender', 'remarks'})
-CLEAR_FIELDS = TEXT_FIELDS | {'schedule_date', 'po_type', 'supervisor', 'med_rep'}
-EDITABLE_FIELDS = TEXT_FIELDS | {'quantity', 'price_wo_vat', 'vat_rate', 'schedule_date',
+CLEAR_FIELDS = TEXT_FIELDS | {'schedule_date', 'po_type', 'supervisor', 'med_rep', 'delivery_mode', 'facility_type'}
+EDITABLE_FIELDS = TEXT_FIELDS | {'delivery_mode', 'facility_type_id', 'quantity', 'price_wo_vat', 'vat_rate', 'schedule_date',
     'po_type_id', 'supervisor_user_id', 'salesman_user_id', 'supervisor', 'med_rep',
     'adjustment_value', 'adjustment_description'}
 LABELS = {c.key: c.label for c in OPERATIONS_COLUMNS}
-LABELS.update(quantity='Quantity', price_wo_vat='Unit Price', po_type_id='PO Type',
+LABELS.update(facility_type_id='Facility Type', delivery_mode='Delivery Mode', quantity='Quantity', price_wo_vat='Unit Price', po_type_id='PO Type',
               supervisor_user_id='Supervisor', salesman_user_id='Sales Representative',
               adjustment_value='Penalty Value', adjustment_description='Penalty Description',
               entry_value='VALUE', vat_amount='VAT AMOUNT',
               doe_unit_price_difference='DOE Unit Price Deffernce', doe_value='DOE Value',
               penalty_report_description='Penalty Description')
-REFERENCE_FIELDS = frozenset({'po_type_id', 'supervisor_user_id', 'salesman_user_id'})
+REFERENCE_FIELDS = frozenset({'po_type_id', 'facility_type_id', 'supervisor_user_id', 'salesman_user_id'})
 DECIMAL_FIELDS = frozenset({'price_wo_vat', 'price_w_vat', 'adjustment_value', 'entry_value', 'vat_amount'})
 INTEGER_FIELDS = frozenset({'quantity', 'vat_rate', 'doe_qty', 'invoiced_qty', 'booked', 'on_hold', 'delivered', 'remaining'})
 READ_ONLY_FIELDS = frozenset(legacy.DERIVED_INPUT_KEYS) | {'remaining', 'stock_availability_qty', 'line_type', 'update_date'} | REFERENCE_ONLY_REVISED_FIELDS
@@ -100,8 +102,6 @@ def parse_smart_cells(cells, mapping, excel_row, *, id_column=None, patch_versio
         source['provided_fields'].append(key)
         label = LABELS.get(key, key.replace('_', ' ').title())
         try:
-            if key in {'delivery_mode', 'facility_type'}:
-                raise OpeningValidationError(f'{label} must be assigned through the Sales PO details. Remove this column or leave its cells blank; Excel cannot change this classification.')
             if key in REFERENCE_ONLY_REVISED_FIELDS:
                 raise OpeningValidationError(f'{label} is a reference-only export field. Leave it blank on upload; use Record DOE or Add Penalty in the authorized Sales PO details.')
             if getattr(cell, 'data_type', '') == 'f':
@@ -111,6 +111,14 @@ def parse_smart_cells(cells, mapping, excel_row, *, id_column=None, patch_versio
                     raise OpeningValidationError(f'{label} cannot be cleared by Excel. Use its authorized business workflow.')
                 source['clear_fields'].append(key)
                 value = None
+            elif key == 'po_status':
+                value = normalize_po_status(raw)
+            elif key == 'delivery_mode':
+                value = normalize_excel_delivery_mode(raw)
+            elif key == 'facility_type':
+                value = ' '.join(str(raw).split())
+                if len(value) > 120:
+                    raise OpeningValidationError('Facility Type must be 120 characters or fewer.')
             elif key == 'nupco_code':
                 value = legacy.nupco_identifier(cell)
             elif key in legacy.CODE_KEYS:
@@ -202,6 +210,7 @@ def _record_hash(line, po_number, snap, opening, parent_id=None):
         return digest({'exists': False, 'operations_order_id': parent_id, 'po_number': po_number})
     values = {c.name: getattr(line, c.name) for c in OperationsOrderLine.__table__.columns}
     values['po_number'] = po_number
+    values['po_status'] = line.order.po_status
     values['commitments'] = [snap.invoiced_qty, snap.booked_qty, snap.on_hold_qty, snap.doe_qty, snap.opening_delivered_qty] if snap else None
     values['opening'] = [opening.opening.id, opening.opening.version,
                          opening.opening.original_po_qty, opening.opening.imported_remaining_qty] if opening else None
@@ -277,7 +286,7 @@ def _apply_remaining_target(source, proposed, line, snap):
 def _patch_physical_fields(source, line):
     provided = set(source.get('provided_fields', []))
     allowed = provided & EDITABLE_FIELDS
-    for entered, actual in (('po_type', 'po_type_id'), ('supervisor', 'supervisor_user_id'),
+    for entered, actual in (('po_type', 'po_type_id'), ('facility_type', 'facility_type_id'), ('supervisor', 'supervisor_user_id'),
                             ('med_rep', 'salesman_user_id')):
         if entered in provided:
             allowed.add(actual)
@@ -414,13 +423,15 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
     resolver_errors = {source['excel_row']: [] for source in rows}
     item_rows, type_rows, sales_rows = [], [], []
     proposed = {}
+    status_preflights = {}
     for source in rows:
         n = source['excel_row']
         line = lines.get((source.get('po_number'), source.get('line_number')))
         provided = set(source.get('provided_fields', []))
         if line:
             row = {**source, **{field: getattr(line, field) for field in LINE_FIELDS}}
-            for field in TEXT_FIELDS | {'quantity', 'price_wo_vat', 'vat_rate', 'schedule_date', 'adjustment_description'}:
+            row['po_status'] = source.get('po_status') if 'po_status' in provided else line.order.po_status
+            for field in TEXT_FIELDS | {'delivery_mode', 'quantity', 'price_wo_vat', 'vat_rate', 'schedule_date', 'adjustment_description'}:
                 if field in provided:
                     row[field] = source.get(field)
             if 'entry_value' in provided and line.line_type == 'PENALTY':
@@ -429,6 +440,7 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
                        po_type=types[line.po_type_id].name if line.po_type_id in types else None)
         else:
             row = dict(source)
+            row['po_status'] = source.get('po_status') or 'Active'
             row.setdefault('line_type', 'NORMAL')
             row['line_type'] = row.get('line_type') or 'NORMAL'
             row.update({field: None for field in RELATION_FIELDS})
@@ -465,6 +477,8 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
     legacy._resolve_items(item_rows, resolver_errors)
     legacy._resolve_po_types(type_rows, resolver_errors)
     resolve_sales_rows(sales_rows, resolver_errors, legacy.ImportError, lock=lock)
+    facility_names = resolve_upload_facility_types(list(proposed.values()), resolver_errors,
+        legacy.ImportError, lock=lock)
     for source in rows:
         line = lines.get((source.get('po_number'), source.get('line_number')))
         if line and source.get('patch_version', 1) >= 2:
@@ -504,6 +518,7 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
     evaluated = []
     for source in rows:
         n = source['excel_row']; row = proposed[n]
+        provided = set(source.get('provided_fields', []))
         key = (source.get('po_number'), source.get('line_number'))
         line = lines.get(key); snap = snapshots.get(int(line.id)) if line else None
         opening = openings.get(int(line.id)) if line else None
@@ -521,6 +536,14 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
         if line and (not line.is_active or line.item_id != row.get('item_id') or (source.get('line_type') and source['line_type'] != line.line_type)):
             errors.append(_error(n, 'PO / Line identity', '', 'Existing PO Line is inactive or its Item / Line Type conflicts with this workbook. An ordinary Excel update cannot reassign its identity.'))
             conflict = True
+        if line and 'po_status' in provided and row.get('po_status') == 'Inactive' and line.order.po_status != 'Inactive':
+            if line.operations_order_id not in status_preflights:
+                status_preflights[line.operations_order_id] = preview_transition(line.order, 'Inactive')
+            blocked = status_preflights[line.operations_order_id]['blockers']
+            if blocked:
+                details = '; '.join(f"{b['kind']} {b['reference']} / Line {b['line']}: {b['quantity']}" for b in blocked[:10])
+                errors.append(_error(n, 'PO Status', 'Inactive',
+                    f'Cannot Inactivate PO {source.get("po_number")}. Active commitments exist: {details}. Cancel or release these records first.'))
         if partial and line and line.item_id is not None and source.get('nupco_code') != canonical_nupcos.get(line.item_id):
             errors.append(_error(n, 'NUPCO Code', source.get('nupco_code'),
                 'NUPCO CODE MISMATCH — REVIEW REQUIRED. The supplied NUPCO does not match the Item linked to this canonical PO/Line. Item identity cannot be changed by this import.'))
@@ -578,6 +601,10 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
                     if field == 'po_type_id':
                         old_label = types[old].name if old in types else None
                         changes.append(_change(field, old, new, old_label=old_label, new_label=row.get('po_type')))
+                    elif field == 'facility_type_id':
+                        old_label = facility_names[old].name if old in facility_names else None
+                        new_label = facility_names[new].name if new in facility_names else None
+                        changes.append(_change(field, old, new, old_label=old_label, new_label=new_label))
                     elif field in {'supervisor_user_id', 'salesman_user_id'}:
                         display_field = 'supervisor' if field == 'supervisor_user_id' else 'med_rep'
                         old_label, new_label = getattr(line, display_field), row.get(display_field)
@@ -590,11 +617,16 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
                         changes.append(_change(field, old, new, old_label=old_label, new_label=new_label))
                     else:
                         changes.append(_change(field, old, new))
+                if 'po_status' in provided and row['po_status'] != line.order.po_status:
+                    # PO Status is a HEADER field. Audit its proposal on the
+                    # selected upload row; the commit service updates only the
+                    # parent, once, after rechecking *all* PO lines.
+                    changes.append(_change('po_status', line.order.po_status, row['po_status']))
                 physical_changes = list(changes)
                 if partial and physical_changes:
                     from .smart_columns import official_labels
                     labels = official_labels()
-                    field_inputs = {'po_type_id': 'po_type', 'supervisor_user_id': 'supervisor',
+                    field_inputs = {'facility_type_id': 'facility_type', 'po_type_id': 'po_type', 'supervisor_user_id': 'supervisor',
                                     'salesman_user_id': 'med_rep', 'adjustment_value': 'entry_value'}
                     for change in changes:
                         field = change['field_name']
@@ -609,6 +641,7 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
         has_changes = bool(physical_changes if partial else changes)
         expected_hash = _record_hash(line, source.get('po_number'), snap, opening, parents.get(source.get('po_number')))
         proposal = {field: row.get(field) for field in LINE_FIELDS}
+        proposal['po_status'] = row.get('po_status')
         proposal.update(imported_remaining_qty=row.get('imported_remaining_qty'), historical_invoiced_qty=row.get('historical_invoiced_qty'), changes=changes)
         proposal_hash = digest(proposal)
         if expected is not None and lock:
@@ -658,6 +691,24 @@ def mark_duplicates(batch_id):
           'row',s.excel_row,'column','PO Number + PO Line','value',s.po_number || ' / ' || s.line_number,
           'reason','Duplicate uploaded PO/Line identity at Excel rows ' || d.rows || '. Every duplicate must be corrected before confirmation.'))
       FROM duplicated d WHERE s.batch_id=:batch AND s.po_number=d.po_number AND s.line_number=d.line_number'''), {'batch': batch_id})
+
+
+def mark_po_status_conflicts(batch_id):
+    """Detect contradictory PO-level statuses even across paginated XLSX chunks."""
+    db.session.execute(text("""WITH conflicted AS (
+      SELECT po_number, string_agg(DISTINCT lower(btrim(input_snapshot->>'po_status')), ', ') AS choices
+      FROM operations_opening_import_rows
+      WHERE batch_id=:batch AND input_snapshot->'provided_fields' ? 'po_status'
+        AND input_snapshot->>'po_status' IS NOT NULL
+      GROUP BY po_number
+      HAVING count(DISTINCT lower(btrim(input_snapshot->>'po_status'))) > 1)
+      UPDATE operations_opening_import_rows r SET status='CONFLICT',
+        errors=coalesce(r.errors, '[]'::jsonb) || jsonb_build_array(jsonb_build_object(
+          'row',r.excel_row,'column','PO Status','value',r.input_snapshot->>'po_status',
+          'reason','PO-level conflict: different Active/Inactive values were supplied for '
+                     || r.po_number || '. Resolve these rows before Apply.'))
+      FROM conflicted c WHERE r.batch_id=:batch AND r.po_number=c.po_number
+        AND r.input_snapshot->'provided_fields' ? 'po_status'"""), {'batch': batch_id})
 
 
 def smart_summary(batch_id):

@@ -1,5 +1,5 @@
 /* Main Inventory table only; no receiving or allocation screen changes. */
-#inventoryListPanel .inventory-table{min-width:1540px!important;table-layout:fixed}
+#inventoryListPanel .inventory-table{min-width:1430px!important;table-layout:fixed}
 #inventoryListPanel .inventory-table th,#inventoryListPanel .inventory-table td{font-size:13.5px!important}
 #inventoryListPanel .inventory-table th:nth-child(1){width:125px!important}
 #inventoryListPanel .inventory-table th:nth-child(2){width:115px!important}
@@ -12,4 +12,5 @@
 #inventoryListPanel .inventory-table th:nth-child(11){width:115px!important}
 #inventoryListPanel .inventory-table th:nth-child(12){width:90px!important}
 #inventoryListPanel .inventory-table th:nth-child(13){width:150px!important}
-#inventoryListPanel .inventory-table th:nth-child(14){width:110px!important;min-width:100px!important}
+#inventoryListPanel .inventory-table th[data-layout-column="held_stock"]{width:100px!important;white-space:normal}
+#inventoryListPanel .inventory-table th[data-layout-column="locations"]{width:150px!important}

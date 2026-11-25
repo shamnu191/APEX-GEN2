@@ -27,8 +27,7 @@
       <td><strong class="mono">${escapeHtml(row.batch)}</strong></td>
       <td class="quantity-cell">${formatQty(row.qty)}</td>
       <td class="quantity-cell">${displayMetric({visible: metrics.visible, booked_qty: row.booked_qty}, 'booked_qty')}</td>
-      <td class="quantity-cell">${displayMetric({visible: metrics.visible, on_hold_qty: row.on_hold_qty}, 'on_hold_qty')}</td>
-      <td class="quantity-cell">${formatQty(row.available_qty)}</td>
+      <td class="quantity-cell">${formatQty(row.held_stock)}</td><td class="quantity-cell">${formatQty(row.available_qty)}</td>
       <td>${escapeHtml(row.mfg_date || '—')}</td>
       <td>${escapeHtml(row.exp_date || '—')}</td>
       <td>${escapeHtml(row.warehouse || '—')}</td>
@@ -36,15 +35,8 @@
     </tr>`).join('');
     // Item-level commitments without a real physical allocation or hidden by
     // active stock filters are presented as NON-PHYSICAL informational lines.
-    const informationalRows = (metrics.visible ? summaryRows : []).map(row => `<tr class="inventory-summary-info-row">
-      <td><strong>${escapeHtml(row.label)}</strong></td>
-      <td class="quantity-cell">—</td>
-      <td class="quantity-cell">${formatQty(row.booked_qty)}</td>
-      <td class="quantity-cell">${formatQty(row.on_hold_qty)}</td>
-      <td class="quantity-cell">—</td>
-      <td>—</td><td>—</td><td>—</td><td>${row.kind === 'unassigned' ? 'Not Yet Assigned' : 'Outside Current Filters'}</td>
-    </tr>`).join('');
-    const empty = !stockRows && !informationalRows
+    const informationalRows = (metrics.visible ? summaryRows : []).map(row => `<p class="inventory-summary-info-row"><strong>${escapeHtml(row.label)}</strong> · Booked Quantity ${formatQty(row.booked_qty)} · Sales PO On Hold ${formatQty(row.on_hold_qty)} · ${row.kind === 'unassigned' ? 'Not Yet Assigned' : 'Outside Current Filters'}</p>`).join('');
+    const empty = !stockRows
       ? '<tr><td colspan="9" class="inventory-summary-detail-empty">No qualifying Batch / Location stock remains for this Item.</td></tr>' : '';
     const warning = metrics.reconciliation_issue
       ? '<p class="inventory-summary-reconcile-warning" role="status">Some physically reserved quantities exceed the effective Operations business totals. Exact stock allocations are shown without changing the main Item totals; review this Item’s booking/replacement lineage.</p>' : '';
@@ -52,9 +44,9 @@
       <div class="inventory-summary-detail-title"><strong>Batch / Location Detail</strong><small>Current linked reservations by stock position</small></div>
       <div class="table-wrap"><table data-layout-key="inventory.summary_positions" class="erp-table inventory-summary-detail-table">
         <colgroup><col class="detail-batch"><col class="detail-qty"><col class="detail-qty"><col class="detail-qty"><col class="detail-qty"><col class="detail-date"><col class="detail-date"><col class="detail-warehouse"><col class="detail-location"></colgroup>
-        <thead><tr><th data-layout-column="batch">Batch</th><th class="quantity-cell" data-layout-column="qty">Quantity</th><th class="quantity-cell" data-layout-column="booked_qty">Booked Quantity</th><th class="quantity-cell" data-layout-column="on_hold_qty">On Hold Quantity</th><th class="quantity-cell" data-layout-column="available_qty">Available Quantity</th><th data-layout-column="mfg">MFG</th><th data-layout-column="exp">EXP</th><th data-layout-column="warehouse">Warehouse</th><th data-layout-column="location">Location</th></tr></thead>
-        <tbody>${stockRows}${informationalRows}${empty}</tbody>
-      </table></div>${warning}</div>`;
+        <thead><tr><th data-layout-column="batch">Batch</th><th class="quantity-cell" data-layout-column="qty">Quantity</th><th class="quantity-cell" data-layout-column="booked_qty">Booked Quantity</th><th class="quantity-cell" data-layout-column="held_stock">Held Stock</th><th class="quantity-cell" data-layout-column="available_qty">Available Quantity</th><th data-layout-column="mfg">MFG</th><th data-layout-column="exp">EXP</th><th data-layout-column="warehouse">Warehouse</th><th data-layout-column="location">Location</th></tr></thead>
+        <tbody>${stockRows}${empty}</tbody>
+      </table></div>${informationalRows}${warning}</div>`;
   };
 
   document.addEventListener('click', async (event) => {

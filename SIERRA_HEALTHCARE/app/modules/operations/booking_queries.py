@@ -258,8 +258,12 @@ def _apply_booking_state(stmt, state: dict | None):
 
     # Per-column filters mirror the visible ASN table. They are always applied in
     # PostgreSQL before count/pagination/export; JavaScript only commits URL params.
+    from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
+    asn_ref = str(state.get("cf_asn_ref", "") or "").strip()
+    if asn_ref:
+        stmt = stmt.where(or_(_contains(OperationsBooking.booking_ref, asn_ref),
+            OperationsBooking.booking_header_id.in_(select(ASNBooking.id).where(_contains(ASNBooking.asn_number, asn_ref)))))
     text_filters = {
-        "cf_asn_ref": OperationsBooking.booking_ref,
         "cf_po_number": OperationsOrder.external_po_number,
         "cf_line_number": OperationsOrderLine.line_number,
         "cf_nupco_code": Item.nupco_code,
@@ -349,7 +353,7 @@ def _booking_cost_scope(stmt, user):
     )
 
 
-def booking_list_statement(*, state: dict | None = None, search: str = "", status: str = "", user=None):
+def booking_list_statement(*, state: dict | None = None, search: str = "", status: str = "", user=None, include_asn_management: bool = False):
     stmt = select(OperationsBooking).join(
         OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id
     ).join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id).join(
@@ -362,7 +366,17 @@ def booking_list_statement(*, state: dict | None = None, search: str = "", statu
         effective_state["status"] = status
     stmt = _apply_booking_state(stmt, effective_state)
     if user is not None:
-        stmt = _booking_cost_scope(apply_operations_scope(stmt, user), user)
+        if include_asn_management:
+            from SIERRA_HEALTHCARE.app.modules.asn_booking.access import can_manage_asn
+            from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
+            from .sales_scope import operations_line_scope_predicate
+            scope=operations_line_scope_predicate(user)
+            if scope is not None:
+                scope=or_(scope, OperationsBooking.booking_header_id.in_(select(ASNBooking.id))) if can_manage_asn(user) else scope
+                stmt=stmt.where(scope)
+            stmt=_booking_cost_scope(stmt,user)
+        else:
+            stmt = _booking_cost_scope(apply_operations_scope(stmt, user), user)
     return _booking_relations(stmt.order_by(*action_first_order("operations_bookings", OperationsBooking.status, OperationsBooking.created_at, OperationsBooking.id)))
 
 
@@ -391,7 +405,7 @@ def _bookable_line_base():
     return (
         _join_bookable_totals(stmt)
         .where(
-            OperationsOrderLine.is_active.is_(True), OperationsOrderLine.is_cancelled.is_(False), OperationsOrder.is_closed.is_(False),
+            OperationsOrderLine.is_active.is_(True), OperationsOrderLine.is_cancelled.is_(False), OperationsOrder.is_closed.is_(False), OperationsOrder.po_status == 'Active',
             _bookable_remaining_expression() > 0,
         )
         .options(
@@ -413,7 +427,7 @@ def bookable_operations_pos_statement(search: str, *, limit: int = 20, user=None
         .join(OperationsOrderLine, OperationsOrderLine.operations_order_id == OperationsOrder.id)
     )
     stmt = _join_bookable_totals(stmt).where(
-        OperationsOrderLine.is_active.is_(True), OperationsOrderLine.is_cancelled.is_(False), OperationsOrder.is_closed.is_(False),
+        OperationsOrderLine.is_active.is_(True), OperationsOrderLine.is_cancelled.is_(False), OperationsOrder.is_closed.is_(False), OperationsOrder.po_status == 'Active',
         _bookable_remaining_expression() > 0,
     )
     if q:

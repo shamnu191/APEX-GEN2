@@ -171,12 +171,12 @@ def _unused_holding(event, *, lock=False):
     from SIERRA_HEALTHCARE.app.modules.inventory.internal_movements import validate_return_location
     source_ids = list(db.session.execute(select(Position.return_location_id, Line.original_location_id, Position.physical_moved_at)
         .join(Line, Line.id == Position.holding_line_id).where(Line.holding_id == holding.id, Position.allocated_qty > 0)))
-    if any(r.physical_moved_at is None for r in source_ids):
+    if holding.reservation_mode != 'IN_PLACE' and any(r.physical_moved_at is None for r in source_ids):
         return Assessment('blocked','Reconcile this legacy Holding before using Admin reversal.', correction_endpoint='warehouse_stock_holdings.list_holdings')
     ids = {int(r.return_location_id or r.original_location_id) for r in source_ids}
     destinations = {int(l.id): l for l in db.session.scalars(select(Location).where(Location.id.in_(ids)).options(selectinload(Location.warehouse)))}
     try:
-        for lid in ids:
+        for lid in (ids if holding.reservation_mode != 'IN_PLACE' else ()):
             validate_return_location(destinations.get(lid), holding.warehouse_id)
     except ValueError:
         return Assessment('blocked','An original destination is unavailable. Use Holding cancellation and select an approved return destination.', correction_endpoint='warehouse_stock_holdings.list_holdings')

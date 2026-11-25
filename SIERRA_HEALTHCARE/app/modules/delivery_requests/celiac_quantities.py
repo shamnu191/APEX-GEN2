@@ -33,7 +33,7 @@ def _source_lines(request_row, po_id, actor_user, *, lock, entry_ids=None):
     if lock:
         header = db.session.scalar(select(OperationsOrder).where(OperationsOrder.id == int(po_id))
             .with_for_update().execution_options(populate_existing=True))
-        if header is None or header.is_closed:
+        if header is None or header.is_closed or header.po_status != 'Active':
             return []
     from .celiac import eligible_celiac_lines_statement
     stmt = eligible_celiac_lines_statement(request_row, po_id=po_id).options(selectinload(OperationsOrderLine.po_type))

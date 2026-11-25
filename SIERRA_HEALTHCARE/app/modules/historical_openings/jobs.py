@@ -65,7 +65,11 @@ def safe_error(exc):
 
 def transaction_limits(*, session=None, worker=False):
     session = session if session is not None else db.session
-    query_ms = int(os.getenv('IMPORT_STATEMENT_TIMEOUT_MS', '60000')) if worker else 10000
+    if worker:
+        query_ms = int(os.getenv('IMPORT_STATEMENT_TIMEOUT_MS', '60000'))
+    else:
+        from .request_imports import _import_statement_timeout_ms
+        query_ms = _import_statement_timeout_ms()
     # Bounded waits, not an increased browser/proxy request timeout.
     session.execute(text("SELECT set_config('lock_timeout', :lock, true), set_config('statement_timeout', :query, true)"),
         {'lock': '5000ms', 'query': f'{max(1000, min(query_ms, 300000))}ms'})

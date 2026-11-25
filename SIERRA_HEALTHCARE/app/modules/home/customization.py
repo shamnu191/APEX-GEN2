@@ -1,4 +1,5 @@
 from __future__ import annotations
+from SIERRA_HEALTHCARE.app.modules.inventory.queries import _active_stock_predicate
 
 from dataclasses import dataclass, asdict
 from datetime import date, datetime, timedelta
@@ -19,7 +20,7 @@ from SIERRA_HEALTHCARE.app.modules.home.services import (
 )
 from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt, StockActivity, STOCK_ISSUE_ACTIVE
 from SIERRA_HEALTHCARE.app.modules.inventory.sfda import SFDA_PENDING
-from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_location_balance_subquery
+from SIERRA_HEALTHCARE.app.modules.inventory.balances import operational_location_balance_subquery
 from SIERRA_HEALTHCARE.app.modules.items.models import Item
 from SIERRA_HEALTHCARE.app.modules.item_types.models import ItemType
 from SIERRA_HEALTHCARE.app.modules.locations.models import Location
@@ -569,8 +570,8 @@ class DashboardDataService:
             alloc = pending_allocation_line_count()
             dr = int(db.session.execute(select(func.count(DeliveryRequest.id)).where(DeliveryRequest.status.in_((DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE)))).scalar_one() or 0)
             inv = db.session.execute(select(
-                func.count(InventoryReceipt.id).filter(InventoryReceipt.stock_issue_status == STOCK_ISSUE_ACTIVE).label("flagged"),
-                func.count(InventoryReceipt.id).filter(InventoryReceipt.sfda_status == SFDA_PENDING).label("sfda"),
+                func.count(InventoryReceipt.id).filter((InventoryReceipt.stock_issue_status == STOCK_ISSUE_ACTIVE) & _active_stock_predicate()).label("flagged"),
+                func.count(InventoryReceipt.id).filter((InventoryReceipt.sfda_status == SFDA_PENDING) & _active_stock_predicate()).label("sfda"),
             )).one()
             return {"pending_allocation": alloc, "warehouse_delivery_requests": dr, "inventory_flagged":int(inv.flagged or 0), "inventory_sfda_pending":int(inv.sfda or 0)}
         return self._cached("warehouse", load)
@@ -717,7 +718,7 @@ def _top_moving(spec: dict):
 
 
 def _stock_rank(spec: dict, *, descending: bool):
-    bal = inventory_location_balance_subquery("dashboard_stock_rank"); qty = func.coalesce(func.sum(bal.c.available_qty), 0); top_n = int(spec.get("top_n") or 10)
+    bal = operational_location_balance_subquery("dashboard_stock_rank"); qty = func.coalesce(func.sum(bal.c.available_qty), 0); top_n = int(spec.get("top_n") or 10)
     stmt = select(Item.item_code.label("label"), qty.label("primary")).select_from(bal).join(InventoryReceipt, InventoryReceipt.id == bal.c.receipt_id).join(Item, Item.id == InventoryReceipt.item_id).join(Location, Location.id == bal.c.location_id)
     if spec.get("warehouse_id"): stmt = stmt.where(Location.warehouse_id == int(spec["warehouse_id"]))
     stmt = _apply_item_filters(stmt, spec, item_col=InventoryReceipt.item_id).group_by(Item.id, Item.item_code)
@@ -735,14 +736,14 @@ def _highest_stock(spec: dict):
 
 
 def _stock_by_warehouse(spec: dict):
-    bal = inventory_location_balance_subquery("dashboard_stock_warehouse"); qty = func.coalesce(func.sum(bal.c.available_qty), 0)
+    bal = operational_location_balance_subquery("dashboard_stock_warehouse"); qty = func.coalesce(func.sum(bal.c.available_qty), 0)
     stmt = select(Warehouse.warehouse_code.label("label"), qty.label("primary")).select_from(bal).join(InventoryReceipt, InventoryReceipt.id == bal.c.receipt_id).join(Item, Item.id == InventoryReceipt.item_id).join(Location, Location.id == bal.c.location_id).join(Warehouse, Warehouse.id == Location.warehouse_id)
     stmt = _apply_item_filters(stmt, spec, item_col=InventoryReceipt.item_id).group_by(Warehouse.id, Warehouse.warehouse_code).order_by(qty.desc())
     return {"kind": "chart", "series_labels": ["Available Quantity"], "points": _chart_points(list(db.session.execute(stmt))), "subtitle": "Canonical Available Quantity", "title_override": "Available Stock by Warehouse"}
 
 
 def _stock_by_item_type(spec: dict):
-    bal = inventory_location_balance_subquery("dashboard_stock_item_type"); qty = func.coalesce(func.sum(bal.c.available_qty), 0)
+    bal = operational_location_balance_subquery("dashboard_stock_item_type"); qty = func.coalesce(func.sum(bal.c.available_qty), 0)
     stmt = select(func.coalesce(ItemType.code, "Unassigned").label("label"), qty.label("primary")).select_from(bal).join(InventoryReceipt, InventoryReceipt.id == bal.c.receipt_id).join(Item, Item.id == InventoryReceipt.item_id).outerjoin(ItemType, ItemType.id == Item.item_type_id).join(Location, Location.id == bal.c.location_id)
     if spec.get("warehouse_id"): stmt = stmt.where(Location.warehouse_id == int(spec["warehouse_id"]))
     if spec.get("supplier_id"): stmt = stmt.where(Item.supplier_id == int(spec["supplier_id"]))

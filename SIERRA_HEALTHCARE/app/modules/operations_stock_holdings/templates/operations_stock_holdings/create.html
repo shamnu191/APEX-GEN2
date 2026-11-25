@@ -1,0 +1,37 @@
+{% extends 'operations_stock_holdings/base.html' %}
+{% block holding_content %}
+<section class="panel osh-panel">
+  <header class="panel-head"><div><p class="eyebrow">Operations · Stock Holding</p><h2>Create Stock Holding</h2><p>Reserve existing Inventory using quantity-first FEFO stock selection.</p></div><a class="btn btn-secondary" href="{{ url_for('operations_stock_holdings.list_holdings') }}">Holding list</a></header>
+  <ol class="osh-steps" aria-label="Creation steps"><li data-step-label="1">1 <span>Select Item</span></li><li data-step-label="2">2 <span>Required Quantity</span></li><li data-step-label="3">3 <span>Location &amp; Batch</span></li><li data-step-label="4">4 <span>Review &amp; Confirm</span></li></ol>
+  <div id="oshPrepared" class="osh-prepared" hidden><div class="osh-heading"><strong>Prepared Items</strong><span id="oshItemCount" aria-live="polite"></span></div><div id="oshItemChips" class="osh-chips"></div></div>
+  <fieldset id="oshWizard" class="osh-fieldset">
+    <section data-step="1">
+      <div class="osh-heading"><div><h3>Select Item</h3><p>Search Item Name, Item Code or NUPCO Code.</p></div></div>
+      <form id="oshItemSearchForm" class="osh-toolbar"><input id="oshItemSearch" type="search" aria-label="Search Items" placeholder="Item name, code or NUPCO"><button class="btn btn-secondary" type="submit">Search</button></form>
+      <div class="osh-table-wrap"><table class="erp-table osh-table osh-item-table"><colgroup><col class="osh-col-item"><col class="osh-col-nupco"><col class="osh-col-available"><col class="osh-col-select"></colgroup><thead><tr><th>Item Name - Item Code</th><th>NUPCO Code</th><th class="osh-number">Eligible Available Quantity</th><th>Select</th></tr></thead><tbody id="oshItems"></tbody></table></div><div id="oshItemsPager"></div>
+    </section>
+    <section data-step="2" hidden>
+      <p class="eyebrow">Selected Item</p><h3 id="oshQuantityItem"></h3><p id="oshQuantityAvailable"></p>
+      <form id="oshQuantityForm" class="osh-quantity-form"><label>Required Holding Quantity *<input id="oshRequired" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="19" required autocomplete="off" aria-describedby="oshUnitNote"></label><p id="oshUnitNote">Enter a positive whole number of stock units.</p><div class="osh-actions"><button class="btn btn-ghost" id="oshBackItems" type="button">Back to Items</button><button class="btn btn-primary" type="submit">Choose Location / Batch Stock</button></div></form>
+    </section>
+    <section data-step="3" hidden>
+      <div class="osh-heading"><div><p class="eyebrow">Selected Item</p><h3 id="oshStockItem"></h3><p id="oshStockNupco"></p></div><label class="osh-target-edit">Required Holding Quantity<input id="oshEditRequired" type="text" inputmode="numeric" maxlength="19" aria-label="Edit Required Holding Quantity"></label></div>
+      <div class="osh-counters" aria-live="polite" aria-atomic="true"><div><span>Required Quantity</span><strong id="oshCounterRequired">0</strong></div><div><span>Selected Quantity</span><strong id="oshCounterSelected">0</strong></div><div class="osh-remaining"><span>Remaining to Fulfill</span><strong id="oshCounterRemaining">0</strong></div></div>
+      <div class="osh-progress-line"><span id="oshPercentage">0% Selected</span><span id="oshAvailable"></span></div><progress id="oshProgress" value="0" max="100" aria-label="Stock selected"></progress>
+      <p id="oshShortfall" class="osh-message" hidden></p><p id="oshSelectionError" class="osh-message osh-error" role="alert" hidden></p>
+      <div class="osh-toolbar osh-stock-toolbar"><label>Source Warehouse *<select id="oshWarehouse"><option value="">Select Warehouse</option>{% for wh in warehouses %}<option value="{{ wh.id }}">{{ wh.warehouse_code }} · {{ wh.warehouse_name }}</option>{% endfor %}</select></label><div><p>One Warehouse per Holding. Earliest eligible expiry first.</p><div class="osh-actions"><button id="oshAuto" type="button" class="btn btn-secondary">Auto Select FEFO</button><button id="oshRefresh" type="button" class="btn btn-ghost">Refresh availability</button><button id="oshClear" type="button" class="btn btn-ghost">Clear selected stock</button></div></div></div>
+      <div class="osh-table-wrap"><table class="erp-table osh-table"><thead><tr><th>Warehouse</th><th>Location</th><th>Batch Number</th><th>MFG</th><th>EXP ↑</th><th class="osh-number">Eligible Available</th><th class="osh-number">Quantity to Hold</th><th>Action</th></tr></thead><tbody id="oshSources"><tr><td colspan="8">Select a source Warehouse to see eligible stock.</td></tr></tbody></table></div><div id="oshSourcesPager"></div>
+      <div class="osh-heading osh-section-gap"><h3>Stock Selected for Holding</h3><span>Editing or removing a source updates the counters immediately.</span></div>
+      <div class="osh-table-wrap"><table class="erp-table osh-table"><thead><tr><th>Item Name - Item Code</th><th>Batch</th><th>Location</th><th>MFG</th><th>EXP</th><th class="osh-number">Selected Quantity</th><th>Action</th></tr></thead><tbody id="oshSelected"></tbody></table></div>
+      <footer class="osh-footer"><button id="oshBackQuantity" type="button" class="btn btn-ghost">Back to Required Quantity</button><div class="osh-actions"><button id="oshAddItem" type="button" class="btn btn-secondary">+ Add Another Item</button><button id="oshReview" type="button" class="btn btn-primary">Review &amp; Confirm</button></div></footer>
+    </section>
+    <section data-step="4" hidden>
+      <div class="osh-heading"><div><h3>Review Holding</h3><p id="oshReviewWarehouse"></p></div><span id="oshReviewCount"></span></div>
+      <div class="osh-header-fields"><label>Held For *<input id="oshHeldFor" required maxlength="255" placeholder="Customer, hospital, department or purpose"></label><label>Remarks *<textarea id="oshRemarks" required rows="2" maxlength="2000" placeholder="Reason for holding this stock"></textarea></label></div>
+      <div id="oshReviewItems"></div><p class="osh-help">Confirming reserves the selected stock in its current location. No physical movement is made. Availability is checked again when you confirm.</p>
+      <footer class="osh-footer"><button id="oshBackStock" type="button" class="btn btn-ghost">Back to Stock Selection</button><button id="oshConfirm" type="button" class="btn btn-primary">Confirm Stock Holding</button></footer>
+    </section>
+  </fieldset>
+  <div id="oshBusy" class="osh-help" role="status" hidden>Checking stock…</div>
+</section>
+{% endblock %}

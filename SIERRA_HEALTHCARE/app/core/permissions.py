@@ -14,6 +14,18 @@ class PermissionDefinition:
 
 # Stable internal keys. Display labels may change without changing persisted access.
 PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
+    PermissionDefinition('inventory_booked_hold_report','Item Booked/Hold Report — View','WAREHOUSE'),
+    PermissionDefinition('operations_holding_reconcile','Operations Holding — Review / Reconcile Historical Physical Movement','OPERATIONS'),
+    PermissionDefinition('inventory_expired_stock','Expired Stock — View','WAREHOUSE'),
+    PermissionDefinition('inventory_expired_clearance','Expired Stock — Physical Clearance','WAREHOUSE'),
+    PermissionDefinition('operations_asn','ASN Booking — View','OPERATIONS'),
+    PermissionDefinition('asn_create','ASN Booking — Create','OPERATIONS'),
+    PermissionDefinition('asn_upload','ASN Booking — Excel Upload','OPERATIONS'),
+    PermissionDefinition('asn_allocate','ASN Booking — Allocate Stock','OPERATIONS'),
+    PermissionDefinition('asn_status','ASN Booking — Update Status','OPERATIONS'),
+    PermissionDefinition('asn_date','ASN Booking — Edit Delivery Date','OPERATIONS'),
+    PermissionDefinition('asn_cancel','ASN Booking — Cancel / Reject','OPERATIONS'),
+    PermissionDefinition('asn_deliver','ASN Booking — Complete Delivery (also requires Booking / Transfer Out rights)','OPERATIONS'),
     PermissionDefinition("admin_table_layouts", "Global Table Layout — Admin only", "ADMIN", "Display widths and alignment only; backend also requires an active Admin."),
     PermissionDefinition("admin_audit", "Admin Dashboard / Audit", "ADMIN"),
     PermissionDefinition("admin_stock_activity", "Stock Activity", "ADMIN"),
@@ -42,7 +54,7 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("inventory", "Inventory", "WAREHOUSE"),
     PermissionDefinition("direct_stock_entry", "Direct Stock Entry", "WAREHOUSE"),
     PermissionDefinition("pending_allocation", "Pending Allocation", "WAREHOUSE"),
-    PermissionDefinition("warehouse_stock_holdings", "Holded Stock by Warehouse", "WAREHOUSE"),
+    PermissionDefinition("warehouse_stock_holdings", "Stock Holdings", "WAREHOUSE"),
     PermissionDefinition("warehouse_holding_create", "Warehouse Holding — Create", "WAREHOUSE"),
     PermissionDefinition("warehouse_holding_release", "Warehouse Holding — Release", "WAREHOUSE"),
     PermissionDefinition("warehouse_holding_cancel", "Warehouse Holding — Cancel", "WAREHOUSE"),
@@ -69,6 +81,11 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("procurement_purchase_orders", "Purchase Orders", "PROCUREMENT"),
     PermissionDefinition("factory_order_requests", "Order Request", "FACTORY", "View eligible Sierra POs; explicit Supplier assignments narrow scope. Edit permits acceptance, response, rejection and requests for correction."),
     PermissionDefinition("factory_confirmed_orders", "Confirmed Orders", "FACTORY", "View eligible confirmed Sierra POs; explicit Supplier assignments narrow scope. Edit permits confirmation revisions and local Factory dispatch."),
+    PermissionDefinition("operations_stock_holdings", "Stock Holding — View", "OPERATIONS"),
+    PermissionDefinition("operations_holding_create", "Stock Holding — Create", "OPERATIONS"),
+    PermissionDefinition("operations_holding_release", "Stock Holding — Release", "OPERATIONS"),
+    PermissionDefinition("operations_holding_cancel", "Stock Holding — Cancel", "OPERATIONS"),
+    PermissionDefinition("operations_holding_transfer", "Stock Holding — Transfer (also requires Transfer Out)", "OPERATIONS"),
     PermissionDefinition("operations_order_tracking", "Sales Orders", "OPERATIONS"),
     PermissionDefinition("operations_booked_qty", "Delivery Schedule", "OPERATIONS"),
     PermissionDefinition("operations_delivery_request", "Request Details", "OPERATIONS"),
@@ -495,6 +512,10 @@ def default_landing_candidates() -> tuple[tuple[str, str], ...]:
         ("procurement_purchase_orders", "procurement.purchase_orders"),
         ("factory_order_requests", "factory.order_requests"),
         ("factory_confirmed_orders", "factory.confirmed_orders"),
+        ("operations_asn", "asn_booking.index"),
+        ("inventory_expired_stock", "expired_stock.index"),
+        ("inventory_booked_hold_report", "item_commitments.index"),
+        ("operations_stock_holdings", "operations_stock_holdings.list_holdings"),
         ("operations_order_tracking", "operations.order_tracking"),
         ("operations_booked_qty", "operations.booked_qty"),
         ("operations_delivery_request", "delivery_requests.operations_requests"),
@@ -611,3 +632,22 @@ _ENDPOINT_POLICIES["inventory.save_item_analysis_preferences"] = {"POST": (("inv
 # Healthcare-only, fixed Celiac denomination master.
 _policy("celiac_denominations.index", view=("celiac_denominations",))
 _policy("celiac_denominations.box", view=("celiac_denominations",), edit=("celiac_denominations",))
+
+# Quantity-first Operations Holdings: independent action grants, no Warehouse aliases.
+for ep in ("list_holdings", "detail_page", "details", "history", "return_locations", "export_holdings"):
+    _policy("operations_stock_holdings." + ep, view=("operations_stock_holdings",))
+for ep in ("create_page", "items", "sources", "proposal", "check", "create"):
+    _policy("operations_stock_holdings." + ep, get_edit=("operations_holding_create",), edit=("operations_holding_create",))
+for action in ("release", "cancel", "transfer"):
+    _policy("operations_stock_holdings." + action, edit=("operations_holding_" + action,))
+
+# Healthcare 0216 workflows: read access never grants physical actions.
+for ep in ('index','details','export'):_policy('expired_stock.'+ep,view=('inventory_expired_stock',))
+for ep in ('index','preview','export'):_policy('item_commitments.'+ep,view=('inventory_booked_hold_report',))
+_policy('operations_stock_holdings.reconcile_preview',get_edit=('operations_holding_reconcile',),view=('operations_stock_holdings',))
+_policy('operations_stock_holdings.reconcile_apply',edit=('operations_holding_reconcile',),view=('operations_stock_holdings',))
+_policy('expired_stock.clear',edit=('inventory_expired_clearance',))
+for ep in ('index','detail','preview','export','save_preferences'):_policy('asn_booking.'+ep,view=('operations_asn',))
+for key,eps in {'asn_create':('new','lookup','create'),'asn_upload':('template','upload','upload_preview','upload_apply'),'asn_allocate':('sources','allocate'),'asn_date':('date',)}.items():
+    for ep in eps:_policy('asn_booking.'+ep,get_edit=(key,),edit=(key,))
+_policy('asn_booking.status',view=('operations_asn',))  # Exact status-specific grants enforced by service.

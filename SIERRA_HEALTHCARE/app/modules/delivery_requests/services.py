@@ -184,9 +184,9 @@ def delivery_line_availability(lines: list[OperationsOrderLine] | tuple[Operatio
             item_id=int(line.item_id),
             remaining_qty=int(remaining_qty),
             active_requested_qty=active_qty,
-            requestable_qty=0 if line.order.is_closed or line.is_cancelled else requestable,
+            requestable_qty=0 if line.order.is_closed or line.order.po_status != 'Active' or line.is_cancelled else requestable,
             is_cancelled=line.is_cancelled,
-            is_closed=line.order.is_closed,
+            is_closed=line.order.is_closed or line.order.po_status != 'Active',
         ))
     return result
 
