@@ -192,32 +192,13 @@ def read_booking_rows(data):
 
 
 def proposal_bytes(rows, entries):
-    wb = Workbook()
-    summary = wb.active
-    summary.title = "PO Line Summary"
-    header = ("PO Number", "Line Number", "Item", "Current Open Qty", "Qty to Book", "Proposed FEFO Allocation", "Shortfall", "Validation Status")
-    summary.append(header)
-    _decorate(summary, (23, 18, 43, 18, 18, 24, 18, 40))
-    batch_ws = wb.create_sheet("Batch Allocation")
-    b_header = ("PO Number", "Line Number", "Item", "Open Qty", "Qty to Book", "Batch", "MFG", "EXP", "Allocated Qty", "Status")
-    batch_ws.append(b_header)
-    _decorate(batch_ws, (23, 18, 43, 18, 18, 24, 18, 18, 20, 32))
-    for row in rows:
-        item = f"{row.get('item_name') or ''} - {row.get('item_code') or ''}".strip(" -")
-        entry = [row.get("po_number"), row.get("line_number"), item, int(row.get("remaining") or 0),
-                 int(row.get("requested_qty") or 0), int(row.get("qty") or 0),
-                 int(row.get("shortfall") or 0), row.get("validation")]
-        summary.append(entry)
-        for i in (1, 2, 3, 8):
-            _write_text(summary.cell(summary.max_row, i), entry[i - 1])
-        groups = row.get("batch_rows") or []
-        for index, batch in enumerate(groups):
-            values = [row.get("po_number"), row.get("line_number"), item,
-                      int(row.get("remaining") or 0) if index == 0 else None,
-                      int(row.get("requested_qty") or 0) if index == 0 else None,
-                      batch.get("batch"), batch.get("mfg_date"), batch.get("exp_date"),
-                      int(batch.get("qty") or 0), row.get("validation")]
-            batch_ws.append(values)
-            for col in (1, 2, 3, 6, 7, 8, 10):
-                _write_text(batch_ws.cell(batch_ws.max_row, col), values[col - 1])
-    return _bytes(wb)
+    """Compatibility export uses the same normalized strategy and reviewed batches."""
+    from SIERRA_HEALTHCARE.app.core.excel import xlsx_multi_sheet_response_bytes
+    from .page_export import worksheet_specs, format_workbook
+    from . import rules
+    stream = format_workbook(xlsx_multi_sheet_response_bytes(worksheet_specs(rows, entries=entries, maximum=rules.MAX_SELECTION),
+        report_name="PROVISIONAL — NOT YET BOOKED"))
+    try:
+        return stream.read()
+    finally:
+        stream.close()

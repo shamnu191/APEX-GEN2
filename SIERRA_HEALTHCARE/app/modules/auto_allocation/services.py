@@ -57,6 +57,9 @@ from .models import AutoAllocationDraft, AutoAllocationDraftLine, AutoAllocation
 from . import rules, queries, lifecycle, planning, exclusions
 
 
+STALE_REVIEW = "The allocation changed. Recalculate and review the updated allocation before downloading or booking."
+
+
 class ProposalChanged(rules.AllocationError):
     pass
 
@@ -73,8 +76,7 @@ def _token(value, user, purpose, max_age):
     try:
         data = _signer().loads(str(value), max_age=max_age)
     except (BadSignature, SignatureExpired):
-        message = ("The displayed allocation page expired. Apply or Recalculate Allocation before downloading." if purpose == "allocation_page" else
-                   "This allocation review expired. Use Recheck & Recalculate Allocation." if purpose == "review" else
+        message = (STALE_REVIEW if purpose in {"allocation_page", "review"} else
                    "This allocation selection expired. Reopen its saved draft, or use Start New Allocation for an unsaved selection.")
         raise rules.AllocationError(message) from None
     if not isinstance(data, dict) or data.get("workspace") != "healthcare" or data.get("actor") != str(user.id) or data.get("purpose") != purpose:
@@ -186,7 +188,7 @@ def global_plan(user, context, ids=(), *, strict_manual=False):
         for row in payloads:
             if int(row["id"]) in excluded:
                 row["invalid_reason"] = "Excluded from Auto Allocation"
-        result = planning.exact_excel_plan(payloads, sources, context["manual_quantities"], context["excel_open_qty"])
+        result = planning.exact_excel_plan(payloads, sources, context["manual_quantities"], context["excel_open_qty"], threshold=context["minimum_coverage"], distribution=context["distribution_percent"])
         result["context"] = context
         return result
     # Editing a funded quantity does not implicitly select it for Booking.
@@ -235,11 +237,11 @@ def validate_review_context(review, context=None, entries=None, ids=None):
     """Bind both eligibility and full planning scope, including manual caps."""
     state = planning.context(context)
     if review.get("planner_version") != planning.VERSION:
-        raise ProposalChanged("This review predates global shared-stock planning. Recheck & Recalculate Allocation before continuing.")
+        raise ProposalChanged(STALE_REVIEW)
     if review.get("context_digest") != rules.digest(state):
-        raise ProposalChanged("Applied filters, Distribution %, Minimum PO Coverage or manual quantities changed. Recalculate and review before continuing.")
+        raise ProposalChanged(STALE_REVIEW)
     if ids is not None and review.get("selection_ids") != sorted(str(value) for value in ids):
-        raise ProposalChanged("Selected PO lines changed. Recalculate and review before continuing.")
+        raise ProposalChanged(STALE_REVIEW)
     return state
 
 
@@ -309,13 +311,13 @@ def page_export_rows(user, context, token, page_token):
     signed = _token(page_token, user, "allocation_page", 3600)
     if (signed.get("key") != key or signed.get("planner_version") != planning.VERSION
             or signed.get("context_digest") != rules.digest(context)):
-        raise ProposalChanged("The displayed allocation page is out of date. Apply or Recalculate Allocation before downloading.")
+        raise ProposalChanged(STALE_REVIEW)
     result = global_plan(user, context, rules.selected_ids(signed.get("retained_ids", [])))
     rows, pagination = planning.page(result, signed["page"])
     if (pagination["page"] != signed["page"]
             or [row["id"] for row in rows] != signed.get("page_ids")
             or rules.digest(rows) != signed.get("page_digest")):
-        raise ProposalChanged("Stock, PO data or permissions changed since this page was displayed. Recalculate Allocation, then download the refreshed page.")
+        raise ProposalChanged(STALE_REVIEW)
     if not rows:
         raise rules.AllocationError("This page has no funded eligible allocation to export.")
     return rows, pagination
@@ -428,9 +430,13 @@ def draft_context(user, draft):
             legacy_warning = ("This older draft used different per-line Distribution % values. "
                               "Choose one global Distribution (%) and recalculate before booking. "
                               "Its original snapshots remain in history.")
-    correction_required = False
+    missing_excel_strategy = excel_mode and stored_filters.get("minimum_coverage") in (None, "") and stored_filters.get("distribution_percent") in (None, "")
+    correction_required = missing_excel_strategy and draft.status == "DRAFT"
+    if missing_excel_strategy:
+        legacy_warning = ("Choose Minimum PO Coverage (%) or Distribution (%) for this saved Excel draft. Its targets and reference are preserved."
+                          if correction_required else "Historical Excel booking: no percentage strategy was recorded. Original committed quantities are preserved.")
     try:
-        draft_filters = planning.context(stored_filters)
+        draft_filters = planning.context(stored_filters, allow_missing_strategy=missing_excel_strategy)
     except rules.AllocationError as error:
         if str(error) != rules.PERCENTAGE_ORDER_WARNING:
             raise
@@ -450,6 +456,7 @@ def draft_context(user, draft):
               "version": draft.version, "ids": [str(i) for i in ids], "entries": entries,
               "filters": draft_filters, "manual_quantities": draft_filters["manual_quantities"], "legacy_distribution_warning": legacy_warning,
               "requires_percentage_correction": correction_required,
+              "requires_excel_strategy": missing_excel_strategy and draft.status == "DRAFT",
               "has_booking_links": any(line.booking_id is not None for line in draft.lines), "session_token": session_token(user, draft.submission_key)}
     if draft.status == "BOOKED":
         if len(visible) != len(ids):
@@ -516,7 +523,7 @@ def confirm(user, ids, entries, context, token, review_token, version=None):
                                 .order_by(InventoryReceipt.id).with_for_update()))
     rows = selected_plan_rows(global_plan(user, context, ids), ids)
     if rules.proposal_digest(rows) != signed_review["digest"]:
-        raise ProposalChanged("Stock, batches, Schedule Date, or Remaining Quantity changed. Recheck & Recalculate Allocation, review the changes, then confirm again.")
+        raise ProposalChanged(STALE_REVIEW)
     excel_mode = context.get("mode") == "excel_booking"
     if excel_mode:
         by_order = {}

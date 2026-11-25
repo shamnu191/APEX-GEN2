@@ -113,11 +113,13 @@
   }
   const exactMode = () => state.filters.mode === 'excel_booking';
   function exactUI(){
-    if($('aaFilters'))$('aaFilters').hidden=exactMode();
+    root.classList.toggle('aa-excel-targets',exactMode());
+    if($('aaFilters'))$('aaFilters').hidden=false;
+    if($('aaAutoAllocate'))$('aaAutoAllocate').textContent=exactMode()?'Apply Strategy & Recalculate':'Auto Allocate';
     if($('aaExcelNotice'))$('aaExcelNotice').hidden=!exactMode();
     if($('aaResetAuto'))$('aaResetAuto').hidden=exactMode();
-    if($('aaThresholdNote'))$('aaThresholdNote').hidden=exactMode();
-    if(exactMode()&&$('aaDistributionNote'))$('aaDistributionNote').textContent='Edit exact Qty to Book and recalculate FEFO. All quantities must be fully funded before confirmation.';
+    if($('aaThresholdNote'))$('aaThresholdNote').hidden=false;
+    if(exactMode()&&$('aaDistributionNote'))$('aaDistributionNote').textContent='Edit Qty to Book and recalculate FEFO. Targets must be fully funded and satisfy Minimum Coverage before confirmation.';
     if(exactMode()&&$('aaProvisionalNote')&&!committed)$('aaProvisionalNote').textContent='Uploaded targets are provisional until Confirm & Book. Saving a draft does not reserve stock.';
     if($('aaGroupingNote')&&exactMode())$('aaGroupingNote').textContent='Exact uploaded quantities. One booking per PO line, with all FEFO source allocations. Blank references use automatic BK numbering.';
   }
@@ -171,12 +173,10 @@
     const n=Number(raw);return Number.isFinite(n)&&n>0&&n<=100?n:NaN;
   }
   function invalidPercentagePair(){
-    if(exactMode())return false;
     const minimum=typedPercent($('aaMinimumCoverage')?.value),distribution=typedPercent($('aaGlobalDistribution')?.value);
     return minimum!==null&&distribution!==null&&!Number.isNaN(minimum)&&!Number.isNaN(distribution)&&distribution<minimum;
   }
   function percentageEditsPending(){
-    if(exactMode())return false;
     const minimum=typedPercent($('aaMinimumCoverage')?.value),distribution=typedPercent($('aaGlobalDistribution')?.value);
     const appliedMin=typedPercent(state.filters.minimum_coverage),appliedDist=typedPercent(state.filters.distribution_percent);
     return minimum!==appliedMin||distribution!==appliedDist;
@@ -196,7 +196,6 @@
     return !message;
   }
   function distributionInputsValid(){
-    if(exactMode())return true;
     return validDistribution($('aaGlobalDistribution'));
   }
   function invalidateAllocation(){
@@ -205,7 +204,7 @@
     if($('aaDistributionNote'))$('aaDistributionNote').textContent='Inputs changed. Press Recalculate Allocation before reviewing or booking the new proposal.';
   }
   function distributionBreakdown(row){
-    if(exactMode())return `<small>Exact target: ${num(row.requested_qty)} · Shortfall: ${num(row.shortfall||0)}</small>`;
+    if(exactMode())return `<div class="aa-target-breakdown"><small>Requested Qty to Book: ${num(row.requested_qty)}</small><small>Proposed Allocation: ${num(row.qty)} · Shortfall: ${num(row.shortfall||0)}</small><small>Minimum Coverage: ${row.minimum_coverage==null?'Not entered':esc(row.minimum_coverage)+'%'} · Distribution: ${row.distribution_percent==null?'Not entered':esc(row.distribution_percent)+'%'}</small><small>First pass: ${num(row.initial_qty)} · Additional: ${num(row.additional_qty)}</small></div>`;
     const manual=row.manual_qty!=null?`<small class="aa-manual-tag">Manual Quantity: ${num(row.manual_qty)} (protected)</small>`:'';
     if(row.distribution_percent==null)return manual+'<small>Default earliest-due allocation</small>';
     return manual+`<details class="aa-distribution-breakdown"><summary>Distribution ${esc(row.distribution_percent)}%</summary><small>Initial: ${num(row.initial_qty)} · Additional due-priority: ${num(row.additional_qty)}<br>Final: ${num(row.qty)} · Remaining: ${num(row.remaining)}</small></details>`;
@@ -213,7 +212,7 @@
   function syncResultProposals(){ /* Results already come from the same global plan. */ }
   function qtyInput(row){
     const id=String(row.id),value=pendingQtyEdits.has(id)?pendingQtyEdits.get(id):(exactMode()?state.manual_quantities[id]:row.qty);
-    return `<input class="aa-auto-qty" type="text" inputmode="numeric" autocomplete="off" value="${esc(value)}" data-auto-qty="${esc(id)}" data-remaining="${esc(row.remaining)}" aria-label="Auto Allocation Quantity for PO ${esc(row.po_number)} line ${esc(row.line_number)}" aria-describedby="aaQtyError-${esc(id)}"><small class="aa-invalid aa-qty-error" id="aaQtyError-${esc(id)}" data-qty-error="${esc(id)}" role="alert"></small>${row.manual_qty!=null?'<small class="aa-manual-tag">Manual quantity protected</small>':''}`;
+    return `<input class="aa-auto-qty" type="text" inputmode="numeric" autocomplete="off" value="${esc(value)}" data-auto-qty="${esc(id)}" data-remaining="${esc(row.remaining)}" aria-label="Auto Allocation Quantity for PO ${esc(row.po_number)} line ${esc(row.line_number)}" aria-describedby="aaQtyError-${esc(id)}"><small class="aa-invalid aa-qty-error" id="aaQtyError-${esc(id)}" data-qty-error="${esc(id)}" role="alert"></small>${row.manual_qty!=null?`<small class="aa-manual-tag">${exactMode()?'Requested target':'Manual quantity protected'}</small>`:''}`;
   }
   function renderLines(rows, before=null){
     lastResultRows=rows;
@@ -350,7 +349,7 @@
     const valid=Boolean(plan && plan.summary.invalid===0 && state.ids.length && reviewToken && !transactionBusy && !searchBusy && pendingQtyEdits.size===0 && !pendingInvalid);
     if($('aaContinue')) $('aaContinue').disabled=!(plan&&plan.summary.invalid===0&&state.ids.length&&!transactionBusy&&!searchBusy&&!pendingQtyEdits.size&&!pendingInvalid);
     // Header and row checkbox state is synchronized together below.
-    if($('aaExportPage'))$('aaExportPage').disabled=!lastResultRows.length||!tablePageToken||transactionBusy||searchBusy||pendingQtyEdits.size>0;
+    if($('aaExportPage'))$('aaExportPage').disabled=!lastResultRows.length||!tablePageToken||transactionBusy||searchBusy||pendingQtyEdits.size>0||pendingInvalid;
     syncSelections();
     if($('aaConfirm')) $('aaConfirm').disabled=!valid || committed;
     if($('aaExport')) $('aaExport').disabled=committed?transactionBusy:!valid;
@@ -378,12 +377,12 @@
     metrics(plan.summary);
     const compact=config.mode==='create';
     if(compact) {
-      $('aaReview').innerHTML='<table class="table aa-table"><thead><tr><th>PO / Line</th><th>Item</th><th>Schedule Date</th><th class="num">Quantity to Book</th><th>Coverage / Validation</th><th>FEFO proposal</th><th>Action</th></tr></thead><tbody>'+plan.rows.map(row=>`<tr><td>${esc(row.po_number)} / ${esc(row.line_number)}</td><td class="aa-item">${esc(row.item_name || 'Unavailable')}<small>${esc(row.nupco)}</small></td><td>${esc(row.schedule_date || '—')}</td><td class="num">${exactMode()&&!readOnly&&!committed?qtyInput(row):num(row.qty)}${distributionBreakdown(row)}</td><td class="${row.eligible?'':'aa-invalid'}">${esc(row.coverage)}% · ${esc(row.validation)}</td><td>${row.batches?.length?batchDetails(row):'No eligible proposal'}</td><td><button class="btn btn-secondary" data-remove="${esc(row.id)}" type="button">Remove</button>${row.manual_qty!=null&&!exactMode()?`<button class="btn btn-secondary aa-reset-line" data-reset-qty="${esc(row.id)}" type="button">Reset to Auto</button>`:''}</td></tr>`).join('')+'</tbody></table>';
+      $('aaReview').innerHTML='<table class="table aa-table"><thead><tr><th>PO / Line</th><th>Item</th><th>Schedule Date</th><th class="num">Quantity to Book</th><th>Coverage / Validation</th><th>FEFO proposal</th><th>Action</th></tr></thead><tbody>'+plan.rows.map(row=>`<tr><td>${esc(row.po_number)} / ${esc(row.line_number)}</td><td class="aa-item">${esc(row.item_name || 'Unavailable')} - ${esc(row.item_code||'')}<small>${esc(row.nupco)}</small></td><td>${esc(row.schedule_date || '—')}</td><td class="num">${exactMode()&&!readOnly&&!committed?qtyInput(row):num(row.qty)}${distributionBreakdown(row)}</td><td class="${row.eligible?'':'aa-invalid'}">${esc(row.coverage)}% · ${esc(row.validation)}</td><td>${row.batches?.length?batchDetails(row):'No eligible proposal'}</td><td><button class="btn btn-secondary" data-remove="${esc(row.id)}" type="button">Remove</button>${row.manual_qty!=null&&!exactMode()?`<button class="btn btn-secondary aa-reset-line" data-reset-qty="${esc(row.id)}" type="button">Reset to Auto</button>`:''}</td></tr>`).join('')+'</tbody></table>';
     } else {
       const header=`<table class="table aa-table aa-review-table"><thead><tr><th>PO Number</th><th>PO Line</th><th>Item / NUPCO</th><th>Batch Details</th><th class="num">Remaining Quantity</th><th class="num">Quantity to Book</th><th>Assigned User</th><th>Booking Reference${exactMode()?' — Optional':' *'}</th><th>Delivery Date</th></tr></thead><tbody>`;
       const rows=plan.rows.map(row=>{
         const entry=state.entries[row.id] || {reference:'',delivery_date:null};
-        return `<tr><td>${esc(row.po_number)}<small class="${row.overdue?'aa-overdue':''}">Schedule: ${esc(row.schedule_date || '—')}</small>${!readOnly&&!committed?`<button class="btn btn-secondary aa-row-action" data-remove="${esc(row.id)}" type="button">Remove</button>`:''}</td><td>${esc(row.line_number)}</td><td class="aa-item">${esc(row.item_name || 'Unavailable')}<small>${esc(row.nupco)}</small><small class="${row.eligible?'':'aa-invalid'}">${esc(row.validation)} · ${esc(row.coverage)}%</small><small class="aa-changed">${esc((row.changes || []).join(' · '))}</small><button type="button" class="btn btn-secondary aa-row-action aa-guarantee" data-guarantee="${esc(row.id)}" aria-label="Download Guarantee Letter for PO ${esc(row.po_number)} line ${esc(row.line_number)}" ${(!committed&&(!row.eligible||readOnly))?'disabled':''}>Download Guarantee Letter</button></td><td class="aa-batch-cell">${batchDetails(row)}</td><td class="num">${num(row.remaining)}</td><td class="num">${exactMode()&&!readOnly&&!committed?qtyInput(row):num(row.qty)}${distributionBreakdown(row)}</td><td>${esc(row.assigned_user || '—')}</td><td>${readOnly||committed?esc(entry.reference || '—'):`<input class="aa-ref" data-ref="${esc(row.id)}" maxlength="32" aria-label="Booking Reference for ${esc(row.po_number)} line ${esc(row.line_number)}" value="${esc(entry.reference)}" required>`}</td><td>${readOnly||committed?esc(entry.delivery_date || '—'):`<input class="aa-date" type="date" data-date="${esc(row.id)}" aria-label="Optional Delivery Date for ${esc(row.po_number)} line ${esc(row.line_number)}" value="${esc(entry.delivery_date || '')}">`}</td></tr>`;
+        return `<tr><td>${esc(row.po_number)}<small class="${row.overdue?'aa-overdue':''}">Schedule: ${esc(row.schedule_date || '—')}</small>${!readOnly&&!committed?`<button class="btn btn-secondary aa-row-action" data-remove="${esc(row.id)}" type="button">Remove</button>`:''}</td><td>${esc(row.line_number)}</td><td class="aa-item">${esc(row.item_name || 'Unavailable')} - ${esc(row.item_code||'')}<small>${esc(row.nupco)}</small><small class="${row.eligible?'':'aa-invalid'}">${esc(row.validation)} · ${esc(row.coverage)}%</small><small class="aa-changed">${esc((row.changes || []).join(' · '))}</small><button type="button" class="btn btn-secondary aa-row-action aa-guarantee" data-guarantee="${esc(row.id)}" aria-label="Download Guarantee Letter for PO ${esc(row.po_number)} line ${esc(row.line_number)}" ${(!committed&&(!row.eligible||readOnly))?'disabled':''}>Download Guarantee Letter</button></td><td class="aa-batch-cell">${batchDetails(row)}</td><td class="num">${num(row.remaining)}</td><td class="num">${exactMode()&&!readOnly&&!committed?qtyInput(row):num(row.qty)}${distributionBreakdown(row)}</td><td>${esc(row.assigned_user || '—')}</td><td>${readOnly||committed?esc(entry.reference || '—'):`<input class="aa-ref" data-ref="${esc(row.id)}" maxlength="32" aria-label="Booking Reference for ${esc(row.po_number)} line ${esc(row.line_number)}" value="${esc(entry.reference)}" ${exactMode()?'':'required'}>`}</td><td>${readOnly||committed?esc(entry.delivery_date || '—'):`<input class="aa-date" type="date" data-date="${esc(row.id)}" aria-label="Optional Delivery Date for ${esc(row.po_number)} line ${esc(row.line_number)}" value="${esc(entry.delivery_date || '')}">`}</td></tr>`;
       }).join('');
       $('aaReview').innerHTML=header+(rows || '<tr><td colspan="9">No PO lines selected. Return to selection to choose eligible lines.</td></tr>')+'</tbody></table>';
     }
@@ -408,7 +407,7 @@
     chooseLines([String(id)],false);
   }
   async function downloadPage(){
-    if(transactionBusy||searchBusy||pendingQtyEdits.size||!tablePageToken||!lastResultRows.length)return;
+    if(transactionBusy||searchBusy||pendingQtyEdits.size||!tablePageToken||!lastResultRows.length||!distributionInputsValid()||percentageEditsPending())return;
     transactionBusy=true;updateButtons();
     try{
       const blob=await api('/api/export-page',{method:'POST',data:{...payload(),page:state.page,page_token:tablePageToken},blob:true});
@@ -464,8 +463,8 @@
       const fix=document.createElement('a');fix.className='btn btn-secondary';
       // A read-only View Draft goes through authorized Continue Draft first,
       // so correction never loses the existing draft's selection context.
-      fix.href=readOnly?`${config.api}/drafts/${config.draft_id}/continue`:config.create_url;
-      fix.textContent='Correct Percentages';
+      fix.href=d.requires_excel_strategy?`${config.api}/create/upload?draft_id=${encodeURIComponent(d.id)}`:readOnly?`${config.api}/drafts/${config.draft_id}/continue`:config.create_url;
+      fix.textContent=d.requires_excel_strategy?'Choose Allocation Strategy':'Correct Percentages';
       root.querySelector('.aa-topline')?.append(fix);
     }
     $('aaDraftRef').textContent=d.draft_ref;
@@ -570,7 +569,7 @@
   }
   $('aaMinimumCoverage')?.addEventListener('input',()=>{const input=$('aaMinimumCoverage');input.setCustomValidity('');input.removeAttribute('aria-invalid');$('aaCoverageError').hidden=true;});
   $('aaMinimumCoverage')?.addEventListener('invalid',()=>{$('aaCoverageError').textContent='Enter a percentage greater than 0 and up to 100, with at most two decimal places.';$('aaCoverageError').hidden=false;});
-  function hasStrategy(filters){return filters.mode==='excel_booking'||String(filters.minimum_coverage??'').trim()!==''||String(filters.distribution_percent??'').trim()!=='';}
+  function hasStrategy(filters){return String(filters.minimum_coverage??'').trim()!==''||String(filters.distribution_percent??'').trim()!=='';}
   function strategyValid(filters){
     const valid=hasStrategy(filters),hint=$('aaStrategyError');
     if(hint){hint.hidden=valid;hint.textContent=valid?'':'Enter Minimum PO Coverage (%) or Distribution (%), or both.';}
@@ -579,22 +578,9 @@
   }
   async function applyFilterContext(context,initialize=false){
     if(!distributionInputsValid()||!strategyValid(context))return;
+    if(exactMode())context={...state.filters,...context,mode:'excel_booking',excel_line_ids:[...state.ids],manual_quantities:{...state.manual_quantities}};
     return refreshWorkspace(context,{page:1,initialize});
   }
-  $('aaUploadExcel')?.addEventListener('click',()=>{if(!transactionBusy&&!searchBusy)$('aaExcelFile').click();});
-  $('aaExcelFile')?.addEventListener('change',async event=>{
-    const file=event.target.files[0];if(!file)return;
-    transactionBusy=true;updateButtons();$('aaUploadExcel').disabled=true;
-    try{
-      const form=new FormData();form.append('file',file);
-      const response=await fetch(config.api+'/api/excel/upload',{method:'POST',body:form,credentials:'same-origin',redirect:'error',headers:{'X-CSRFToken':document.querySelector('meta[name="csrf-token"]')?.content||'','Accept':'application/json'}});
-      const result=await response.json();
-      if(!response.ok||!result.ok)throw new Error([result.message,...(result.errors||[]).map(e=>`Row ${e.row}: ${e.message}`)].join(' • '));
-      state={...state,ids:result.ids,entries:{},filters:result.context,manual_quantities:{...result.context.manual_quantities},pendingFilters:null,session_token:result.session_token,version:null,draft_id:null,page:1,initialHandled:true};
-      pendingQtyEdits.clear();plan=result.proposal;reviewToken=plan.review_token;persist();filtersToForm();exactUI();
-      transactionBusy=false;await refreshWorkspace(state.filters);
-    }catch(error){notify(error.message,true);}finally{transactionBusy=false;$('aaUploadExcel').disabled=false;event.target.value='';updateButtons();}
-  });
   $('aaFilters')?.addEventListener('submit',event=>{event.preventDefault();if(validCoverage(event.currentTarget)&&distributionInputsValid()){state.pendingFilters=Object.fromEntries(new FormData(event.currentTarget));applyFilterContext(state.pendingFilters);}});
   $('aaClearFilters')?.addEventListener('click',()=>{if(transactionBusy)return;state.pendingFilters=defaultFilters();$('aaMinimumCoverage')?.setCustomValidity('');if($('aaCoverageError'))$('aaCoverageError').hidden=true;$('aaGlobalDistribution')?.setCustomValidity('');if($('aaGlobalDistributionError'))$('aaGlobalDistributionError').hidden=true;filtersToForm();persist();notify('Filters cleared locally: Minimum PO Coverage and Distribution are blank. Press Auto Allocate to update results. Selected lines are unchanged.');});
   $('aaRecalculate')?.addEventListener('click',()=>recalculate());

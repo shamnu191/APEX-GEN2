@@ -11,12 +11,13 @@ from . import rules
 LINE_HEADERS = ["PO Number", "PO Line Number", "Item Name", "Item Code", "NUPCO Code", "Area",
                 "Schedule Date", "PO Line Remaining Quantity", "Eligible Available Quantity",
                 "Proposed Auto Allocation Quantity", "Coverage (%)", "Minimum PO Coverage (%)",
-                "Distribution (%)", "Provisional Allocation Status"]
+                "Distribution (%)", "Provisional Allocation Status", "Qty to Book", "Shortfall", "Booking Reference", "Delivery Date"]
 BATCH_HEADERS = ["PO Number", "PO Line Number", "Item Name", "Item Code", "NUPCO Code", "Area",
                  "Schedule Date", "PO Line Remaining Quantity", "Total Auto Allocation Quantity",
                  "Batch Number", "MFG Date", "EXP Date", "Warehouse", "Storage Location",
-                 "Batch Eligible Available Quantity", "Proposed Allocated Quantity From This Batch", "Line Coverage (%)"]
-STATUS = "PROPOSED / NOT YET BOOKED"
+                 "Batch Eligible Available Quantity", "Proposed Allocated Quantity From This Batch", "Line Coverage (%)",
+                 "Qty to Book", "Minimum PO Coverage (%)", "Distribution (%)", "Booking Reference", "Delivery Date", "Allocation Status"]
+STATUS = "PROVISIONAL — NOT YET BOOKED"
 
 
 def text(value):
@@ -44,7 +45,7 @@ def units(value, label, *, positive=False):
     return result
 
 
-def worksheet_specs(rows):
+def worksheet_specs(rows, entries=None, *, maximum=rules.PAGE_SIZE):
     """Validate/reconcile a bounded current page; do not derive another FEFO plan.
 
     A canonical placement stays distinct if a receipt spans several locations.
@@ -52,8 +53,8 @@ def worksheet_specs(rows):
     rather than grouping different physical stock merely by printed batch name.
     Line totals deliberately repeat on batch rows and must NOT be summed.
     """
-    if not rows or len(rows) > rules.PAGE_SIZE:
-        raise rules.AllocationError("Export requires one current page of funded eligible PO lines (maximum 50).")
+    if not rows or len(rows) > maximum:
+        raise rules.AllocationError(f"Export requires funded eligible PO lines (maximum {maximum}).")
     summaries, batches = [], []
     seen_lines, positions, position_totals = set(), {}, {}
     strategy = None
@@ -87,7 +88,9 @@ def worksheet_specs(rows):
         identity = [text(row.get("po_number")), text(row.get("line_number")), text(row.get("item_name")),
                     text(row.get("item_code")), text(row.get("nupco")), text(row.get("area")), day(row.get("schedule_date"))]
         summaries.append(identity + [remaining, available, qty, coverage, minimum,
-                                     Decimal(distribution) if distribution is not None else None, STATUS])
+                                     Decimal(distribution) if distribution is not None else None, STATUS,
+                                     units(row.get("requested_qty") or row["qty"], "Qty to Book"), units(row.get("shortfall", "0"), "Shortfall"),
+                                     text((entries or {}).get(str(row["id"]), {}).get("reference")), day((entries or {}).get(str(row["id"]), {}).get("delivery_date"))])
         batch_total, seen_positions = 0, set()
         for batch in row.get("batches", []):
             position = rules.identity(batch.get("allocation_id"), "Stock position")
@@ -110,7 +113,9 @@ def worksheet_specs(rows):
             batch_total += batch_qty
             batches.append(identity + [remaining, qty, text(batch.get("batch")), day(batch.get("mfg_date")),
                 day(batch.get("exp_date")), text(batch.get("warehouse")), text(batch.get("location")),
-                batch_available, batch_qty, coverage])
+                batch_available, batch_qty, coverage, units(row.get("requested_qty") or row["qty"], "Qty to Book"), minimum,
+                Decimal(distribution) if distribution is not None else None,
+                text((entries or {}).get(str(row["id"]), {}).get("reference")), day((entries or {}).get(str(row["id"]), {}).get("delivery_date")), STATUS])
         if batch_total != qty:
             raise rules.AllocationError("The exported FEFO batches do not match the proposed PO line quantity.")
 
@@ -119,8 +124,9 @@ def worksheet_specs(rows):
               "Proposed Auto Allocation Quantity": 22, "Coverage (%)": 16, "Minimum PO Coverage (%)": 21,
               "Distribution (%)": 18, "Provisional Allocation Status": 31, "Total Auto Allocation Quantity": 22,
               "Batch Number": 22, "MFG Date": 18, "EXP Date": 18, "Warehouse": 17, "Storage Location": 27,
+              "Qty to Book": 18, "Shortfall": 16, "Booking Reference": 22, "Delivery Date": 18, "Allocation Status": 32,
               "Batch Eligible Available Quantity": 23, "Proposed Allocated Quantity From This Batch": 25, "Line Coverage (%)": 18}
-    identifiers = ["PO Number", "PO Line Number", "Item Code", "NUPCO Code", "Batch Number"]
+    identifiers = ["PO Number", "PO Line Number", "Item Code", "NUPCO Code", "Batch Number", "Booking Reference"]
     return [{"name": name, "headers": list(headers), "rows": data,
              "report_name": STATUS + " — " + name, "typed_value_formats": True,
              "text_columns": identifiers, "wrap_columns": ["Item Name", "Storage Location", "Provisional Allocation Status"],
@@ -166,7 +172,7 @@ def format_workbook(stream):
                     node.set("applyAlignment", "1")
                     style_cache[key] = str(len(formats)); formats.append(node)
                 return style_cache[key]
-            for number, last in ((1, "N"), (2, "Q")):
+            for number, last in ((1, "R"), (2, "W")):
                 path = f"xl/worksheets/sheet{number}.xml"
                 sheet = ET.fromstring(original.read(path))
                 for row in sheet.findall("./" + tag("sheetData") + "/" + tag("row")):
@@ -175,11 +181,11 @@ def format_workbook(stream):
                     if height:
                         row.set("ht", str(height)); row.set("customHeight", "1")
                     if row_number >= 9:
-                        identifiers = {"A", "B", "D", "E"} | ({"J"} if number == 2 else set())
-                        numbers = {"H", "I", "J", "K", "L", "M"} if number == 1 else {"H", "I", "O", "P", "Q"}
-                        dates = {"G"} | ({"K", "L"} if number == 2 else set())
-                        percentages = {"K", "L", "M"} if number == 1 else {"Q"}
-                        wrapped = {"C", "F", "N"}
+                        identifiers = {"A", "B", "D", "E"} | ({"J", "U"} if number == 2 else {"Q"})
+                        numbers = {"H", "I", "J", "K", "L", "M", "O", "P"} if number == 1 else {"H", "I", "O", "P", "Q", "R", "S", "T"}
+                        dates = {"G"} | ({"K", "L", "V"} if number == 2 else {"R"})
+                        percentages = {"K", "L", "M"} if number == 1 else {"Q", "S", "T"}
+                        wrapped = {"C", "F", "N"} | ({"W"} if number == 2 else set())
                         for cell in row.findall(tag("c")):
                             column = re.match(r"[A-Z]+", cell.get("r", "")).group()
                             number_format = 49 if column in identifiers else 2 if column in percentages else None

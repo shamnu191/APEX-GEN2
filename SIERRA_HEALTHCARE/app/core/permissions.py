@@ -662,3 +662,6 @@ for ep in ('index', 'detail'):
 for ep in ('new', 'lookup', 'preview'):
     _policy('expired_return.' + ep, view=('inventory_expired_return',), get_edit=('inventory_expired_return_create',), edit=('inventory_expired_return_create',))
 _policy('expired_return.confirm', view=('inventory_expired_return',), edit=('inventory_expired_return_create', 'inventory_expired_return_confirm'))
+
+# Upload is a step inside the existing Operations Booking permission boundary.
+_policy('auto_allocation.upload_page', get_edit=('operations_booked_qty',), edit=('operations_booked_qty',))

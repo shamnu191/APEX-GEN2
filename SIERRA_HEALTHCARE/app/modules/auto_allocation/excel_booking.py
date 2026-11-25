@@ -54,7 +54,7 @@ def _resolve_line(requested, by_po):
     return matches[0] if len(matches) == 1 else None
 
 
-def _resolve_upload(user, data):
+def _resolve_upload(user, data, strategy):
     rows, errors = read_booking_rows(data)
     if not rows:
         return None, errors
@@ -92,7 +92,7 @@ def _resolve_upload(user, data):
         return None, errors
     if not ids or len(ids) > rules.MAX_SELECTION:
         raise rules.AllocationError(f"Select between 1 and {rules.MAX_SELECTION:,} Sales PO lines.")
-    context = planning.context({"mode": "excel_booking", "excel_line_ids": ids,
+    context = planning.context({**strategy, "mode": "excel_booking", "excel_line_ids": ids,
                                 "manual_quantities": targets, "excel_open_qty": snapshots})
     return context, []
 
@@ -125,6 +125,22 @@ def register_excel(bp, config):
             return redirect(url_for(endpoint, draft_id=draft_id))
         return redirect(url_for("auto_allocation.create"))
 
+    @bp.get("/create/upload")
+    @login_required
+    @permission_required("operations_booked_qty", "edit")
+    def upload_page():
+        draft_id = request.args.get("draft_id", type=int)
+        draft = services.get_draft(current_user, draft_id) if draft_id else None
+        if draft and (draft.status != "DRAFT" or (draft.filter_context or {}).get("mode") != "excel_booking"):
+            raise rules.AllocationError("Only an unbooked Excel draft can continue through this upload step.")
+        values = {**config("upload", draft_id), "upload_url": url_for("auto_allocation.excel_upload"),
+                  "template_url": url_for("auto_allocation.excel_template"),
+                  "version": draft.version if draft else None,
+                  "strategy": dict(draft.filter_context or {}) if draft else {},
+                  "draft_ref": draft.draft_ref if draft else None,
+                  "percentage_order_warning": rules.PERCENTAGE_ORDER_WARNING}
+        return render_template("auto_allocation/upload.html", page_navigation=None, aa=values)
+
     @bp.get("/excel/template.xlsx")
     @login_required
     @permission_required("operations_booked_qty", "edit")
@@ -139,21 +155,40 @@ def register_excel(bp, config):
     @login_required
     @permission_required("operations_booked_qty", "edit")
     def excel_upload():
+        # Validate percentages before opening or resolving any workbook.
+        strategy = rules.filters(request.form.to_dict())
+        if strategy["minimum_coverage"] is None and strategy["distribution_percent"] is None:
+            raise rules.AllocationError("Enter Minimum PO Coverage (%) or Distribution (%), or both, before uploading.")
+        draft_id = request.form.get("draft_id", type=int)
+        draft = services.get_draft(current_user, draft_id) if draft_id else None
+        if draft and (draft.status != "DRAFT" or (draft.filter_context or {}).get("mode") != "excel_booking"):
+            raise rules.AllocationError("Only an unbooked Excel draft can be prepared here.")
+        if draft and str(draft.version) != request.form.get("version"):
+            raise services.ProposalChanged(services.STALE_REVIEW)
         upload = request.files.get("file")
-        if upload is None or not upload.filename or not upload.filename.lower().endswith(".xlsx"):
-            return jsonify(ok=False, message="Choose an XLSX file made with the five-column Auto Allocation Booking template."), 400
-        data = upload.stream.read(MAX_FILE_BYTES + 1)
-        try:
-            context, errors = _resolve_upload(current_user, data)
-        except ExcelBookingFileError as exc:
-            return jsonify(ok=False, message=str(exc)), 400
-        if errors:
-            return jsonify(ok=False, message="Correct the reported Excel rows and upload again. No stock was reserved or booked.", errors=errors), 422
-        token = services.session_token(current_user)
-        proposed = services.preview(current_user, context["excel_line_ids"], token, context=context)
-        return jsonify(ok=True, context=context, ids=[str(i) for i in context["excel_line_ids"]],
-                       session_token=token, proposal=proposed,
-                       message="Excel validated. FEFO allocation is provisional; no stock was reserved.")
+        if upload is not None and upload.filename:
+            if not upload.filename.lower().endswith(".xlsx"):
+                raise rules.AllocationError("Choose an XLSX file made with the five-column Auto Allocation Booking template.")
+            data = upload.stream.read(MAX_FILE_BYTES + 1)
+            try:
+                context, errors = _resolve_upload(current_user, data, strategy)
+            except ExcelBookingFileError as exc:
+                return jsonify(ok=False, message=str(exc)), 400
+            if errors:
+                return jsonify(ok=False, message="Correct the reported Excel rows and upload again. No stock was reserved or booked.", errors=errors), 422
+        elif draft:
+            context = planning.context({**draft.filter_context, **strategy})
+        else:
+            raise rules.AllocationError("Choose an XLSX file made with the five-column Auto Allocation Booking template.")
+        token = services.session_token(current_user, draft.submission_key if draft else None)
+        ids = context["excel_line_ids"]
+        prior = {str(line.operations_entry_id): {"reference": line.booking_reference or "", "delivery_date": line.delivery_date.isoformat() if line.delivery_date else None} for line in draft.lines} if draft else {}
+        entries = rules.references({key: value for key, value in prior.items() if int(key) in ids}, ids)
+        prepared = services.workspace_result(current_user, ids, entries, context, token, page=1)
+        return jsonify(ok=True, context=context, ids=[str(i) for i in ids], entries=entries,
+                       session_token=token, proposal=prepared["proposal"], workspace=prepared,
+                       draft_id=str(draft.id) if draft else None, version=draft.version if draft else None,
+                       message="Strategy applied and FEFO allocation prepared. Review the quantities before booking.")
 
     @bp.post("/api/excel/replan")
     @login_required
@@ -207,7 +242,9 @@ def register_excel(bp, config):
             raise rules.AllocationError("This export does not belong to the current Excel Booking review.")
         proposal = services.preview(current_user, ids, payload["session_token"], context=context)
         if review.get("digest") != proposal["digest"]:
-            raise services.ProposalChanged("Stock or the Excel booking proposal changed. Recalculate FEFO before exporting.")
+            raise services.ProposalChanged(services.STALE_REVIEW)
+        if any(not row["eligible"] for row in proposal["rows"]):
+            raise rules.AllocationError("Correct all targets and minimum-coverage/stock shortfalls before exporting a complete allocation.")
         response = send_file(BytesIO(proposal_bytes(proposal["rows"], _entries(payload, ids))), as_attachment=True,
                              download_name="Auto_Allocation_Excel_Batch_Proposal.xlsx",
                              mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")

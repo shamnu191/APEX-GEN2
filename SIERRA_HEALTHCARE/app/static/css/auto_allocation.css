@@ -123,3 +123,10 @@
 
 /* 0189: the Excluded PO line table uses the existing numeric cell class. */
 .aa-table .numeric {text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* 0223 compact Create toolbar and nested upload step. */
+.aa-create-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}.aa-create-toolbar .btn{flex:0 0 auto;margin:0;min-height:36px}
+.aa-excel-targets #aaFilters>label:not(.aa-coverage-filter):not(.aa-global-distribution),.aa-excel-targets #aaClearFilters,.aa-excel-targets .aa-diagnostic-toolbar{display:none}
+.aa-upload{width:100%;margin:auto}.aa-upload-breadcrumb{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--apex-text-muted);margin-bottom:18px}.aa-upload .panel{border:1px solid var(--apex-border,#d5e1ed);border-radius:14px;padding:20px;margin:16px 0;background:var(--apex-surface,#fff)}.aa-upload h2{font-size:17px;margin:0 0 16px}.aa-upload-strategy{display:grid;grid-template-columns:1fr 1fr;gap:16px;max-width:650px}.aa-upload label{display:flex;flex-direction:column;gap:7px;font-size:13px;font-weight:600}.aa-upload input{padding:10px;border:1px solid var(--apex-border,#d5e1ed);border-radius:8px;background:var(--apex-surface,#fff);width:100%;min-height:40px}.aa-upload label small{font-weight:400;color:var(--apex-text-muted);line-height:1.5}.aa-upload-actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:16px}.aa-upload-file{max-width:650px;margin:16px 0}.aa-upload-errors{white-space:pre-wrap;line-height:1.6}.aa-upload-info{font-size:13px;color:var(--apex-text-muted);line-height:1.7}@media(max-width:600px){.aa-upload-strategy{grid-template-columns:1fr}.aa-create-toolbar{gap:8px;flex-wrap:wrap}.aa-upload .panel{padding:15px}}
+
+.aa-target-breakdown{width:200px;max-width:100%;white-space:normal;margin-left:auto;line-height:1.5}.aa-target-breakdown small{white-space:normal}

@@ -1,9 +1,9 @@
-# APEX GEN2 0222 — DigitalOcean deployment
+# APEX GEN2 0223 — DigitalOcean deployment
 
 This is one complete application: the root `run:app` hosts Sierra Healthcare
 and Sierra Life. Healthcare uses `DATABASE_URL`; Life uses
 `SIERRA_LIFE_DATABASE_URL`. These must identify two separate PostgreSQL databases.
-APEX 0222 preserves the existing Procurement, Inventory, Stock Holding, Auto Allocation and 0221 Excel Booking workflows. It adds the Healthcare Expired Return module, physical-inventory Excel export improvements and Auto Allocation expired-stock corrections. Healthcare migration `20261125_0222_expired_return` adds canonical expired-return lineage tables; Sierra Life has no new migration. Both workspaces retain the existing bounded upload and database timeouts.
+APEX 0223 retains all 0222 Procurement, Inventory, Stock Holding, Expired Return, physical Inventory export, ASN and Auto Allocation functionality. It adds a dedicated Auto Allocation Excel Upload page with explicit Minimum PO Coverage (%) and/or Distribution (%) strategy, shared-stock FEFO planning, batch review, Draft and Confirm & Book integration, and strategy persistence across proposals and exports. **0223 adds no migration**: the latest included Healthcare revision remains `20261125_0222_expired_return`, introduced in 0222; Sierra Life is unchanged. Existing bounded Excel import and database timeouts remain configured.
 
 ## Read this before the first release
 
