@@ -1,0 +1,13 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Direct Stock Allocations | APEX GEN2{% endblock %}
+{% block content %}
+<section class="aa-workspace internal-detail-page">
+<div class="aa-create-toolbar"><a class="btn btn-secondary" href="{{ url_for('auto_allocation.upload_page') }}">← Back to Upload Excel</a></div>
+<div class="page-heading"><div><h1>Direct Stock Allocations</h1><p>Inventory reservations awaiting an authorized PO link. Stock stays in its current location.</p></div></div>
+<form class="aa-upload-actions" method="get"><input name="q" value="{{ search }}" placeholder="Search reference / PO / line" aria-label="Search direct allocations"><button class="btn btn-secondary">Search</button></form>
+<div class="table-wrap"><table class="erp-table direct-table"><thead><tr><th>Allocation Reference</th><th>Created</th><th>Requirements</th><th>Status</th><th>PO Link Status</th><th>Action</th></tr></thead><tbody>
+{% for h in headers %}<tr><td>{{ h.reference }}</td><td>{{ h.created_at|business_date }}</td><td class="number">{{ h.lines|length }}</td><td>{{ h.status|replace('_',' ')|title }}</td><td>Pending PO Link</td><td><a class="btn btn-secondary" href="{{ url_for('auto_allocation.direct_view',allocation_id=h.id) }}">View</a></td></tr>{% else %}<tr><td colspan="6">No direct allocations found.</td></tr>{% endfor %}
+</tbody></table></div>
+<nav class="aa-upload-actions" aria-label="Pagination">{% if page>1 %}<a href="{{ url_for('auto_allocation.direct_list',page=page-1,q=search) }}">Previous</a>{% endif %}<span>Page {{ page }} of {{ pages }}</span>{% if page<pages %}<a href="{{ url_for('auto_allocation.direct_list',page=page+1,q=search) }}">Next</a>{% endif %}</nav>
+</section><link rel="stylesheet" href="{{ url_for('static',filename='css/auto_allocation.css') }}?v=0225">
+{% endblock %}

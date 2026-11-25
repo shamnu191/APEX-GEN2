@@ -31,6 +31,7 @@ from SIERRA_HEALTHCARE.app.modules.items.models import Item  # noqa: F401 - regi
 from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse  # noqa: F401 - registers metadata
 from SIERRA_HEALTHCARE.app.modules.procurement import comments_models  # canonical PO/line history
 from SIERRA_HEALTHCARE.app.modules.expired_return import models as expired_return_models
+from SIERRA_HEALTHCARE.app.modules.auto_allocation import direct_models
 from SIERRA_HEALTHCARE.app.modules.auto_allocation import exclusion_models  # Healthcare Sales PO exclusions
 from SIERRA_HEALTHCARE.app.modules.procurement import confirmation_models  # normalized confirmation history
 from SIERRA_HEALTHCARE.app.modules.procurement import amendment_models  # normalized, same-PO amendments

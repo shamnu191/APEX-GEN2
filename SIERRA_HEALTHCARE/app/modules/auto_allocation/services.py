@@ -152,6 +152,11 @@ def _calculation_data(user, ids, *, lines=None, raw_sources=None):
     for missing in sorted(set(ids) - available_ids):
         payloads.append({"id": str(missing), "line_number": "", "po_number": "Unavailable",
                          "remaining": "0", "invalid_reason": "Unavailable / No Longer Authorized"})
+    return payloads, source_payloads(raw_sources)
+
+
+def source_payloads(raw_sources):
+    """Shared immutable presentation of canonical eligible source identities."""
     sources = []
     for row in raw_sources:
         sources.append({"allocation_id": str(row["allocation_id"]), "inventory_id": str(row["inventory_id"]),
@@ -160,7 +165,7 @@ def _calculation_data(user, ids, *, lines=None, raw_sources=None):
                         "warehouse": row.get("warehouse_code") or "", "location": " / ".join(str(row.get(k) or "") for k in ("main_location", "rack", "level")).strip(" /"),
                         "inventory_reference": row.get("inventory_ref") or "", "batch": row["batch"], "mfg_date": _iso(row["mfg_date"]), "exp_date": _iso(row["exp_date"]),
                         "available_qty": str(int(row["available_qty"]))})
-    return payloads, sources
+    return sources
 
 
 def calculate(user, ids, *, minimum_coverage=rules.DEFAULT_MIN_COVERAGE, global_distribution=None):

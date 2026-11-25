@@ -35,6 +35,8 @@ def manual_quantities(value=None):
 def context(values=None, overrides=None, *, allow_missing_strategy=False):
     values = values or {}
     # Upload, manual planning and every lifecycle action normalize the same strategy.
+    if values.get("mode") not in (None, "", "excel_booking"):
+        raise rules.AllocationError("This allocation mode cannot enter Sales PO Booking. Reopen Upload Excel.")
     state = rules.filters(values)
     if not allow_missing_strategy and state["minimum_coverage"] is None and state["distribution_percent"] is None:
         raise rules.AllocationError("Enter Minimum PO Coverage (%) or Distribution (%), or both, before uploading or allocating.")
@@ -65,6 +67,19 @@ def context(values=None, overrides=None, *, allow_missing_strategy=False):
 def fefo(source):
     return (source.get("exp_date") or "9999-12-31", source.get("batch") or "",
             int(source["inventory_id"]), int(source["allocation_id"]))
+
+
+def fefo_shares(pool, free, amount, start=0):
+    """Shared exact-source quantity selection; caller orders pool with fefo()."""
+    used = 0
+    for index in range(start, len(pool)):
+        sid = pool[index]
+        qty = min(amount - used, free[sid])
+        if qty > 0:
+            used += qty
+            yield index, sid, qty
+        if used >= amount:
+            break
 
 
 def plan(lines, sources, threshold=rules.DEFAULT_MIN_COVERAGE, distribution=None,
@@ -171,9 +186,7 @@ def plan(lines, sources, threshold=rules.DEFAULT_MIN_COVERAGE, distribution=None
         used = 0
         pool = pools[lid]
         start = cursors.get(simple_item.get(lid), 0)
-        for index in range(start, len(pool)):
-            sid = pool[index]
-            qty = min(amount - used, free[sid])
+        for index, sid, qty in fefo_shares(pool, free, amount, start):
             if qty > 0:
                 assigned[lid][sid] = assigned[lid].get(sid, 0) + qty
                 free[sid] -= qty

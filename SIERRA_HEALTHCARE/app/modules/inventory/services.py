@@ -753,6 +753,7 @@ def relocate_inventory_location(
         balance = db.session.execute(
             select(
                 balances.c.remaining_qty,
+                balances.c.direct_allocated_qty,
                 balances.c.booking_allocated_qty,
                 balances.c.on_hold_qty,
                 balances.c.warehouse_held_qty,
@@ -768,7 +769,7 @@ def relocate_inventory_location(
         allocated_qty = int(balance.booking_allocated_qty or 0)
         on_hold_qty = int(balance.on_hold_qty or 0)
         warehouse_held_qty = int(balance.warehouse_held_qty or 0)
-        if allocated_qty + on_hold_qty + warehouse_held_qty > source_on_hand:
+        if allocated_qty + on_hold_qty + warehouse_held_qty + int(balance.direct_allocated_qty or 0) > source_on_hand:
             raise InventoryValidationError(
                 "Current reservations exceed physical stock at this location. "
                 "Relocation has been stopped to protect Booking and Hold lineage."
@@ -839,13 +840,14 @@ def relocate_inventory_location(
         after_total = int(after_balance.get("remaining_qty", 0) or 0)
         if after_total != before_total:
             raise InventoryValidationError("Relocation safety check failed because total On Hand changed. No changes were saved.")
-        for key in ("booking_allocated_qty", "on_hold_qty", "warehouse_held_qty"):
+        for key in ("booking_allocated_qty", "on_hold_qty", "warehouse_held_qty", "direct_allocated_qty"):
             if int(after_balance.get(key, 0) or 0) != int(before_balance.get(key, 0) or 0):
                 raise InventoryValidationError("Relocation safety check failed because reserved quantities changed. No changes were saved.")
         # Verify physical conservation at the EXACT positions, not just Item totals.
         after_positions = list(db.session.execute(
             select(balances.c.allocation_id, balances.c.remaining_qty,
-                   balances.c.booking_allocated_qty, balances.c.on_hold_qty, balances.c.warehouse_held_qty)
+                   balances.c.direct_allocated_qty,
+                balances.c.booking_allocated_qty, balances.c.on_hold_qty, balances.c.warehouse_held_qty, balances.c.direct_allocated_qty)
             .where(balances.c.allocation_id.in_({allocation_id, int(target_allocation.id)}))
         ))
         position_by_id = {int(row.allocation_id): row for row in after_positions}
@@ -854,7 +856,7 @@ def relocate_inventory_location(
         if actual_source != source_on_hand - moved_qty or actual_target != destination_before + moved_qty:
             raise InventoryValidationError("Relocation safety check failed for source/destination quantities. No changes were saved.")
         for row in after_positions:
-            if sum(int(getattr(row, key) or 0) for key in ("booking_allocated_qty", "on_hold_qty", "warehouse_held_qty")) > int(row.remaining_qty or 0):
+            if sum(int(getattr(row, key) or 0) for key in ("booking_allocated_qty", "on_hold_qty", "warehouse_held_qty", "direct_allocated_qty")) > int(row.remaining_qty or 0):
                 raise InventoryValidationError("Relocation safety check failed for reservation lineage. No changes were saved.")
 
         activity = internal_activity or record_stock_activity(
@@ -2064,7 +2066,7 @@ def _active_commitments_for_locked_lot(receipt: InventoryReceipt) -> tuple[int, 
     revalidation closes the race between opening the Flag modal and committing it.
     """
     balance = load_current_receipt_balances([int(receipt.id)]).get(int(receipt.id), {})
-    return int(balance.get("booking_allocated_qty") or 0), int(balance.get("on_hold_qty") or 0)
+    return int(balance.get("booking_allocated_qty") or 0) + int(balance.get("direct_allocated_qty") or 0), int(balance.get("on_hold_qty") or 0)
 
 
 def _raise_if_stock_has_active_commitments(receipt: InventoryReceipt) -> None:

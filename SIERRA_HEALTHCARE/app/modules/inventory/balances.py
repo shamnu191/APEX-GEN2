@@ -100,7 +100,15 @@ def active_operations_allocated_qty_by_source_subquery(name: str = "active_opera
         func.sum(response_positions.c.quantity).label('allocated_qty'))
         .where(response_positions.c.owner_id != int(exclude_offer_id) if exclude_offer_id is not None else True)
         .group_by(response_positions.c.allocation_id))
-    combined_holds = union_all(booking_holds, delivery_request_holds).subquery(f"{name}_combined")
+    from SIERRA_HEALTHCARE.app.modules.auto_allocation.direct_models import active_positions_statement, DirectAllocationPosition
+    direct_holds = (active_positions_statement().with_only_columns(
+        DirectAllocationPosition.inventory_allocation_id.label('allocation_id'),
+        func.sum(DirectAllocationPosition.allocated_qty).label('allocated_qty'))
+        .group_by(DirectAllocationPosition.inventory_allocation_id))
+    from hashlib import sha256
+    direct_detail = direct_holds.subquery('direct_' + sha256(name.encode()).hexdigest()[:16])
+    direct_qty = func.coalesce(direct_detail.c.allocated_qty, 0)
+    combined_holds = union_all(booking_holds, delivery_request_holds, direct_holds).subquery(f"{name}_combined")
     sources = select(combined_holds.c.allocation_id).distinct().subquery(f"{name}_sources")
     booking_holds_detail = booking_holds.subquery(f"{name}_booking")
     delivery_request_holds_detail = delivery_request_holds.subquery(f"{name}_delivery")
@@ -111,9 +119,11 @@ def active_operations_allocated_qty_by_source_subquery(name: str = "active_opera
             sources.c.allocation_id.label("allocation_id"),
             booking_qty.label("booking_allocated_qty"),
             on_hold_qty.label("on_hold_qty"),
-            (booking_qty + on_hold_qty).label("allocated_qty"),
+            direct_qty.label("direct_allocated_qty"),
+            (booking_qty + on_hold_qty + direct_qty).label("allocated_qty"),
         )
         .select_from(sources)
+        .outerjoin(direct_detail, direct_detail.c.allocation_id == sources.c.allocation_id)
         .outerjoin(booking_holds_detail, booking_holds_detail.c.allocation_id == sources.c.allocation_id)
         .outerjoin(delivery_request_holds_detail, delivery_request_holds_detail.c.allocation_id == sources.c.allocation_id)
         .subquery(name)
@@ -150,6 +160,7 @@ def inventory_location_balance_subquery(name: str = "inventory_location_balance"
     transferred_qty = func.coalesce(transferred.c.transferred_out_qty, 0)
     returned_qty = func.coalesce(returned.c.returned_qty, 0)
     booking_allocated_qty = func.coalesce(allocated.c.booking_allocated_qty, 0)
+    direct_allocated_qty = func.coalesce(allocated.c.direct_allocated_qty, 0)
     on_hold_qty = func.coalesce(allocated.c.on_hold_qty, 0)
     allocated_qty = func.coalesce(allocated.c.allocated_qty, 0)
     # remaining_qty remains the physical On Hand balance for backwards compatibility.
@@ -175,6 +186,7 @@ def inventory_location_balance_subquery(name: str = "inventory_location_balance"
     remaining_qty = func.greatest(0, raw_remaining_qty)
     booking_allocated_qty = case((retired, 0), else_=booking_allocated_qty)
     on_hold_qty = case((retired, 0), else_=on_hold_qty)
+    direct_allocated_qty = case((retired, 0), else_=direct_allocated_qty)
     allocated_qty = case((retired, 0), else_=allocated_qty)
     warehouse_held_qty = case((retired, 0), else_=warehouse_held_qty)
     normal_available_qty = func.greatest(0, remaining_qty - allocated_qty - warehouse_held_qty)
@@ -199,6 +211,7 @@ def inventory_location_balance_subquery(name: str = "inventory_location_balance"
             on_hold_qty.label("on_hold_qty"),
             warehouse_held_qty.label("warehouse_held_qty"),
             (warehouse_held_qty + on_hold_qty).label('held_stock_qty'),
+            direct_allocated_qty.label("direct_allocated_qty"),
             allocated_qty.label("allocated_qty"),
             available_qty.label("available_qty"),
         )
@@ -264,6 +277,7 @@ def inventory_receipt_balance_subquery(name: str = "inventory_receipt_balance", 
             case((removed_id.is_not(None), 0), else_=location_on_hold).label("on_hold_qty"),
             case((removed_id.is_not(None), 0), else_=location_warehouse_held).label("warehouse_held_qty"),
             case((removed_id.is_not(None), 0), else_=location_warehouse_held + location_on_hold).label('held_stock_qty'),
+            case((removed_id.is_not(None), 0), else_=func.coalesce(func.sum(locations.c.direct_allocated_qty), 0)).label("direct_allocated_qty"),
             case((removed_id.is_not(None), 0), else_=location_allocated).label("allocated_qty"),
             case((removed_id.is_not(None), 0), else_=location_available).label("available_qty"),
             (removed_id.is_not(None)).label("stock_removed"),
@@ -330,6 +344,7 @@ def load_current_receipt_balances(receipt_ids: Iterable[int], *, operational: bo
             "on_hold_qty": int(row.on_hold_qty or 0),
             "warehouse_held_qty": int(row.warehouse_held_qty or 0),
             "held_stock_qty": int(row.held_stock_qty or 0),
+            "direct_allocated_qty": int(row.direct_allocated_qty or 0),
             "allocated_qty": int(row.allocated_qty or 0),
             "available_qty": int(row.available_qty or 0),
             "stock_removed": bool(row.stock_removed),
@@ -373,6 +388,7 @@ def load_current_inventory_snapshot(receipt_ids: Iterable[int], *, operational: 
             "on_hold_qty": int(row.on_hold_qty or 0),
             "warehouse_held_qty": int(row.warehouse_held_qty or 0),
             "held_stock_qty": int(row.held_stock_qty or 0),
+            "direct_allocated_qty": int(row.direct_allocated_qty or 0),
             "allocated_qty": int(row.allocated_qty or 0),
             "available_qty": int(row.available_qty or 0),
         })

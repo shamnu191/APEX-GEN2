@@ -90,7 +90,10 @@ def move_active_position_reservations(
     from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.reservations import locked_positions
     from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.models import WarehouseStockHoldingPosition
     warehouse_held = locked_positions([int(source.id), int(destination.id)])
+    from SIERRA_HEALTHCARE.app.modules.auto_allocation.direct_models import locked_positions as direct_positions, DirectAllocationPosition
+    direct = direct_positions([int(source.id), int(destination.id)])
     families = (
+        (direct, DirectAllocationPosition, "line_id", "direct"),
         (booked, OperationsBatchAllocationLine, "allocation_id", "booked"),
         (held, DeliveryRequestOfferAllocationLine, "offer_line_id", "on_hold"),
         (warehouse_held, WarehouseStockHoldingPosition, "holding_line_id", "warehouse_held"),
@@ -102,7 +105,7 @@ def move_active_position_reservations(
             "Active stock reservations exceed physical source On Hand; movement stopped to protect commitments."
         )
     capacity = qty
-    moved = {"booked": 0, "on_hold": 0, "warehouse_held": 0}
+    moved = {"booked": 0, "on_hold": 0, "warehouse_held": 0, "direct": 0}
     for rows, model, key, label in families:
         dest_by_parent = {
             int(getattr(row, key)): row
@@ -112,7 +115,7 @@ def move_active_position_reservations(
             if int(line.inventory_allocation_id) != int(source.id) or capacity <= 0:
                 continue
             original = _positive(line.allocated_qty)
-            if original == 0 and label == "warehouse_held":
+            if original == 0 and label in {"warehouse_held", "direct"}:
                 continue  # Keep zero positions for durable release history / safe merges.
             if original <= 0:
                 raise PositionReservationError("A linked stock reservation has an invalid quantity.")
@@ -126,7 +129,7 @@ def move_active_position_reservations(
             else:
                 if transferring == original:
                     # DB unique(parent, inventory_allocation_id) requires merge.
-                    if label == "warehouse_held":
+                    if label in {"warehouse_held", "direct"}:
                         line.allocated_qty = 0  # Action history has a RESTRICT FK to this position.
                     else:
                         db.session.delete(line)
@@ -163,7 +166,9 @@ def relabel_active_position_reservations(*, source: InventoryReceiptLocation, de
     booked, held = _active_lines(int(source.id))
     from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.reservations import locked_positions
     warehouse_held = [p for p in locked_positions([int(source.id)]) if int(p.allocated_qty) > 0]
-    for row in [*booked, *held, *warehouse_held]:
+    from SIERRA_HEALTHCARE.app.modules.auto_allocation.direct_models import locked_positions as direct_positions
+    direct = direct_positions([int(source.id)])
+    for row in [*booked, *held, *warehouse_held, *direct]:
         row.location_id = int(destination_location_id)
     db.session.flush()
     return {"booked": sum(_positive(row.allocated_qty) for row in booked),

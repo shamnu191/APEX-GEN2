@@ -15,7 +15,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
 HEADERS = ("PO Number", "Line Number", "Item", "Open Qty", "Qty to Book")
-SHEET_NAME = "Auto Allocation Booking"
+SHEET_NAME = "Sales PO Allocation"
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 28 * 1024 * 1024
 MAX_ROWS = 1000  # Matches the canonical Auto Allocation MAX_SELECTION.
@@ -149,9 +149,10 @@ def read_booking_rows(data):
             raise
         raise ExcelBookingFileError("The uploaded file is not a valid readable XLSX workbook.") from None
     try:
-        if SHEET_NAME not in wb.sheetnames:
+        sheet = SHEET_NAME if SHEET_NAME in wb.sheetnames else "Auto Allocation Booking"
+        if sheet not in wb.sheetnames:
             raise ExcelBookingFileError(f"Expected worksheet '{SHEET_NAME}'. Download the latest template.")
-        ws = wb[SHEET_NAME]
+        ws = wb[sheet]
         if ws.max_row is None:
             raise ExcelBookingFileError("The workbook row count is not available. Save the file using Excel and upload again.")
         if ws.max_row > MAX_ROWS + 1:

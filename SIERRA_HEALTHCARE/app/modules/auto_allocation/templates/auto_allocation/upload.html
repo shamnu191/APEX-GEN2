@@ -4,22 +4,31 @@
 <section class="aa-workspace aa-upload internal-detail-page" id="aaUploadPage">
   <div class="aa-create-toolbar"><a class="btn btn-secondary" href="{{ aa.create_url }}">← Back to Create Auto Allocation</a></div>
   <nav class="aa-upload-breadcrumb" aria-label="Breadcrumb"><a href="{{ url_for('auth.module_hub',module_key='operations') }}">Operations</a><span>/</span><a href="{{ url_for('auto_allocation.hub') }}">Auto Allocation</a><span>/</span><a href="{{ aa.create_url }}">Create Auto Allocation</a><span>/</span><span aria-current="page">Upload Excel</span></nav>
-  <div class="page-heading"><div><h1>Upload Auto Allocation Excel</h1><p>Set your allocation strategy, upload the booking template and let APEX GEN2 automatically allocate eligible stock.</p></div></div>
+  <div class="page-heading"><div><h1>Upload Auto Allocation Excel</h1><p>Choose how to allocate eligible Inventory stock, then upload the matching Excel template.</p></div></div>
   {% if aa.draft_ref %}<p class="aa-notice">Continue draft <strong>{{ aa.draft_ref }}</strong>. Choose a strategy to recalculate its saved PO lines and requested quantities. Upload a replacement file only if you want to replace those lines.</p>{% endif %}
   <form id="aaUploadForm" novalidate>
-    <section class="panel"><h2>1. Allocation Strategy</h2><div class="aa-upload-strategy">
+    <fieldset class="panel aa-mode-choice"><legend>Choose Allocation Type</legend>
+      <label><input type="radio" name="allocation_mode" value="SALES_PO_REFERENCE"><span><strong>Sales PO Reference</strong><small>Allocate against current Sales PO remaining quantities and create normal linked Bookings.</small></span></label>
+      <label><input type="radio" name="allocation_mode" value="DIRECT_ENTRY"><span><strong>Direct Entry</strong><small>Allocate directly from Inventory without checking Sales PO quantities.</small></span></label>
+    </fieldset>
+    <p id="aaModeWarning" class="aa-notice" role="status" hidden></p>
+    <div id="aaModeFields" hidden>
+    <section class="panel" id="aaSalesStrategy"><h2>Allocation Strategy</h2><div class="aa-upload-strategy">
       <label for="aaUploadMinimum">Minimum PO Coverage (%)<input id="aaUploadMinimum" name="minimum_coverage" type="text" inputmode="decimal" maxlength="6" placeholder="Optional" autocomplete="off" value="{{ aa.strategy.minimum_coverage or '' }}" aria-describedby="aaUploadValidation"><small>Minimum final allocation as a percentage of the PO line’s current open quantity.</small></label>
       <label for="aaUploadDistribution">Distribution (%)<input id="aaUploadDistribution" name="distribution_percent" type="text" inputmode="decimal" maxlength="6" placeholder="Optional" autocomplete="off" value="{{ aa.strategy.distribution_percent or '' }}" aria-describedby="aaUploadValidation"><small>First-pass share of each line’s open quantity. Remaining stock follows earliest-due priority, up to each requested quantity.</small></label>
     </div><p class="aa-upload-info">Enter at least one percentage, greater than 0 and up to 100. Both fields support up to two decimal places.</p><p id="aaUploadValidation" class="aa-invalid" role="status" aria-live="polite"></p></section>
-    <section class="panel"><h2>2. Booking Template</h2><div class="aa-upload-actions"><a class="btn btn-secondary" href="{{ aa.template_url }}">Download Booking Template</a></div>
-      <p class="aa-upload-info">PO Number · Line Number · Item · Open Qty · Qty to Book</p><p class="aa-upload-info">Keep the five template columns. Item may be blank; APEX resolves it from the PO and line. Open Qty is checked against the system. Qty to Book is your requested maximum. Eligible batches and locations are selected automatically using FEFO.</p>
+    <section class="panel"><h2 id="aaTemplateTitle">Excel Template</h2><div class="aa-upload-actions"><a id="aaTemplateLink" class="btn btn-secondary" href="{{ aa.template_url }}">Download Sales PO Booking Template</a></div>
+      <p class="aa-upload-info" id="aaTemplateColumns"></p><p class="aa-upload-info" id="aaTemplateHelp"></p>
       <label class="aa-upload-file" for="aaUploadFile">Excel file{% if aa.draft_ref %} (optional when continuing this draft){% endif %}<input id="aaUploadFile" name="file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
     </section>
+    <div id="aaItemChoices" class="panel" hidden></div>
     <div id="aaUploadMessage" class="aa-message aa-upload-errors" role="alert" hidden></div>
-    <div class="aa-upload-actions"><button class="btn btn-primary" type="submit" id="aaUploadSubmit" disabled>Upload &amp; Auto Allocate</button><span class="aa-upload-info">Review the proposed allocation before booking. Partial quantities meeting Minimum Coverage can be booked; other lines are skipped.</span></div>
+    <div class="aa-upload-actions"><button class="btn btn-primary" type="submit" id="aaUploadSubmit" disabled>Upload &amp; Auto Allocate</button><span class="aa-upload-info" id="aaActionHelp"></span></div>
+    </div>
   </form>
+  <p><a href="{{ aa.direct_list_url }}">View Direct Stock Allocations</a></p>
 </section>
 <script id="aaUploadConfig" type="application/json">{{ aa|tojson }}</script>
-<link rel="stylesheet" href="{{ url_for('static',filename='css/auto_allocation.css') }}?v=0224">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/auto_allocation.css') }}?v=0225">
 {% endblock %}
-{% block extra_scripts %}<script src="{{ url_for('static',filename='js/auto_allocation_upload.js') }}?v=0224" defer></script>{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static',filename='js/auto_allocation_upload.js') }}?v=0225" defer></script>{% endblock %}

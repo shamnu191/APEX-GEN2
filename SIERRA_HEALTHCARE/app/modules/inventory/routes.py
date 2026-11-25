@@ -146,7 +146,7 @@ def _combined_location_label(main_location, rack, level=None, *, location_kind=N
 
 def _storage_summary(current_locations: list[dict]) -> tuple[str, str]:
     labels = [
-        f"{_combined_location_label(row.get('warehouse_code') or row['main_location'], row['rack'], row.get('level'), location_kind=row.get('location_kind'), aisle_name=row.get('aisle_name'))} · On Hand {int(row['remaining_qty']):,} · Booked {int(row.get('booking_allocated_qty') or 0):,} · Held Stock {int(row.get('held_stock_qty') or 0):,} · Available {int(row.get('available_qty') or 0):,}"
+        f"{_combined_location_label(row.get('warehouse_code') or row['main_location'], row['rack'], row.get('level'), location_kind=row.get('location_kind'), aisle_name=row.get('aisle_name'))} · On Hand {int(row['remaining_qty']):,} · Booked {int(row.get('booking_allocated_qty') or 0):,} · Held Stock {int(row.get('held_stock_qty') or 0):,} · Direct Reserved {int(row.get('direct_allocated_qty') or 0):,} · Available {int(row.get('available_qty') or 0):,}"
         for row in current_locations
         if int(row.get("remaining_qty") or 0) > 0
     ]
@@ -184,6 +184,7 @@ def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dic
         "returned_qty": returned_qty,
         "remaining_qty": remaining_qty,
         "booking_allocated_qty": booking_allocated_qty,
+        "direct_allocated_qty": int(snapshot.get("direct_allocated_qty") or 0),
         "on_hold_qty": on_hold_qty,
         "warehouse_held_qty": warehouse_held_qty,
         "held_stock_qty": int(snapshot.get("held_stock_qty", 0)),
@@ -248,7 +249,7 @@ def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dic
         "stock_issue_label": "Flagged / Issue" if receipt.stock_issue_status == STOCK_ISSUE_ACTIVE else ("Resolved" if receipt.stock_issue_status == STOCK_ISSUE_RESOLVED else "No Issue"),
         "stock_issue_reason": receipt.stock_issue_reason or "",
         "can_flag_stock_issue": bool(can_edit and not receipt.stock_removed and remaining_qty > 0 and receipt.stock_issue_status != STOCK_ISSUE_ACTIVE),
-        "flag_stock_issue_blocked": bool(booking_allocated_qty > 0 or on_hold_qty > 0),
+        "flag_stock_issue_blocked": bool(allocated_qty > 0),
         "flag_blocked_allocated_qty": booking_allocated_qty,
         "flag_blocked_on_hold_qty": on_hold_qty,
         "can_resolve_stock_issue": bool(can_edit and not receipt.stock_removed and receipt.stock_issue_status == STOCK_ISSUE_ACTIVE),

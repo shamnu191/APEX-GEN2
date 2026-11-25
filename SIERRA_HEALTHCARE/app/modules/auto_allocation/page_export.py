@@ -86,7 +86,7 @@ def worksheet_specs(rows, entries=None, *, maximum=rules.PAGE_SIZE, provisional=
     return [{"name": name, "headers": headers, "rows": data, "report_name": status + " — " + name,
              "typed_value_formats": True, "text_columns": identifiers,
              "wrap_columns": ["Item Name", "Storage Location", "Allocation Status", "MFG", "EXP"], "column_widths": widths}
-            for name, headers, data in (("PO Line Allocation", LINE_HEADERS, summaries),
+            for name, headers, data in (("Allocation Summary", LINE_HEADERS, summaries),
                                        ("Batch Allocation", BATCH_HEADERS, batches),
                                        ("Location Allocation", LOCATION_HEADERS, locations))]
 

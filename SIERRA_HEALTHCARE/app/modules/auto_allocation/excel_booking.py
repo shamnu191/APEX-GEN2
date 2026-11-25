@@ -136,7 +136,12 @@ def register_excel(bp, config):
         draft = services.get_draft(current_user, draft_id) if draft_id else None
         if draft and (draft.status != "DRAFT" or (draft.filter_context or {}).get("mode") != "excel_booking"):
             raise rules.AllocationError("Only an unbooked Excel draft can continue through this upload step.")
-        values = {**config("upload", draft_id), "upload_url": url_for("auto_allocation.excel_upload"),
+        from .direct_services import submission_token
+        values = {"direct_token": submission_token(current_user),
+                  "direct_url": url_for("auto_allocation.direct_upload"),
+                  "direct_template_url": url_for("auto_allocation.direct_template"),
+                  "direct_list_url": url_for("auto_allocation.direct_list"),
+                  **config("upload", draft_id), "upload_url": url_for("auto_allocation.excel_upload"),
                   "template_url": url_for("auto_allocation.excel_template"),
                   "version": draft.version if draft else None,
                   "strategy": dict(draft.filter_context or {}) if draft else {},
@@ -158,6 +163,8 @@ def register_excel(bp, config):
     @login_required
     @permission_required("operations_booked_qty", "edit")
     def excel_upload():
+        if request.form.get("allocation_mode", "SALES_PO_REFERENCE") != "SALES_PO_REFERENCE":
+            raise rules.AllocationError("Choose Sales PO Reference for this upload. Direct Entry has its own Inventory reservation action.")
         # Validate percentages before opening or resolving any workbook.
         strategy = rules.filters(request.form.to_dict())
         if strategy["minimum_coverage"] is None and strategy["distribution_percent"] is None:

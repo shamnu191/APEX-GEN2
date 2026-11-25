@@ -28,7 +28,7 @@ edit = permission_required("operations_booked_qty", "edit")
 def healthcare_only():
     if current_workspace() != "healthcare":
         abort(404)
-    limit = 3 * 1024 * 1024 if request.path.endswith("/api/excel/upload") else 2 * 1024 * 1024
+    limit = 3 * 1024 * 1024 if request.path.endswith(("/api/excel/upload", "/api/direct/upload")) else 2 * 1024 * 1024
     if request.content_length and request.content_length > limit:
         abort(413)
 
@@ -478,3 +478,5 @@ def guarantee_committed(draft_id, line_id):
 # Auto Allocation draft/FEFO/Booking services; Life has no Excel routes.
 from .excel_booking import register_excel
 register_excel(bp, config)
+from .direct_routes import register_direct
+register_direct(bp)

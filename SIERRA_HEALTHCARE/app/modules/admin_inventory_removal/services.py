@@ -99,6 +99,12 @@ def _stock(item_ids):
     # Active stock commitments are explicitly released below. They are impact,
     # not a reason to force the user to cancel the entire Booking or request.
     blockers = [row for row in problems if row["kind"] != "physical_stock_commitment"]
+    from SIERRA_HEALTHCARE.app.modules.auto_allocation.direct_models import active_positions_statement, DirectAllocationLine
+    from SIERRA_HEALTHCARE.app.modules.inventory_reset.diagnostics import _block
+    direct = db.session.scalars(active_positions_statement().where(DirectAllocationLine.item_id.in_(item_ids))).first()
+    if direct is not None:
+        blockers.append(_block('direct_stock_commitment', 'Direct Excel Allocation',
+            'Release the Direct Entry allocation before removing this Item stock.', source_id=direct.id))
     return positions, blockers
 
 

@@ -25,7 +25,7 @@ def private(r):r.headers['Cache-Control']='private, no-store';return r
 def location_rows(rid):
     result=[]
     for row in queries.locations(rid):
-        result.append({'id':str(row.allocation_id),'warehouse':row.warehouse_code or '—','location':format_location_display(row.warehouse_code,row.rack,row.level,location_kind=row.location_kind,aisle_name=row.aisle_name),'physical':int(row.remaining_qty),'held':int(row.held_stock_qty),'allocated':int(row.booking_allocated_qty),'classification':'Held Stock' if row.held_stock_qty else 'Expired Stock'})
+        result.append({'id':str(row.allocation_id),'warehouse':row.warehouse_code or '—','location':format_location_display(row.warehouse_code,row.rack,row.level,location_kind=row.location_kind,aisle_name=row.aisle_name),'physical':int(row.remaining_qty),'held':int(row.held_stock_qty),'allocated':int(row.allocated_qty),'classification':'Held Stock' if row.held_stock_qty else 'Expired Stock'})
     return result
 
 @bp.get('/')
