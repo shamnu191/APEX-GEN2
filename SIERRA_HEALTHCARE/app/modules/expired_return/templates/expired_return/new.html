@@ -1,0 +1,14 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Receive Expired Return | APEX GEN2{% endblock %}
+{% block content %}
+<section class="er-page internal-detail-page" id="erApp" data-api="{{ url_for('expired_return.index').rstrip('/') }}" data-confirm="{{ 'yes' if can_confirm else 'no' }}">
+<a class="btn btn-secondary" href="{{ url_for('expired_return.index') }}">← Back to Expired Return</a>
+<header class="er-heading"><div><p class="text-muted">Sierra Healthcare · Inventory</p><h1>Receive Expired Return</h1><p>Enter expired batches, allocate their full quantity, then review and confirm the physical receipt.</p></div></header>
+<p id="erMessage" class="er-message" role="status" aria-live="polite" hidden></p>
+<form id="erForm"><section class="panel er-grid"><label>PO Number — Optional<input id="erPO" maxlength="120" autocomplete="off"><small>Entered text is retained. A Sales PO link is added only for an exact match.</small></label><label>Area *<select id="erArea" required><option value="">Select Area</option>{% for a in areas %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}</select></label><label>Customer Name *<input id="erCustomer" maxlength="200" required autocomplete="organization"></label><label>Remarks<textarea id="erRemarks" maxlength="2000" rows="2"></textarea></label></section>
+<div id="erLines"></div><div class="er-actions"><button type="button" id="erAddLine" class="btn btn-secondary">+ Add Item / Batch</button><button type="submit" class="btn btn-primary" id="erReview">Review Expired Return</button></div>
+</form>
+<section id="erReviewPanel" class="panel" hidden><h2>Review Expired Return</h2><p>Confirm the customer, dates, quantities and actual Warehouse locations. Stock will be classified as expired and ineligible for delivery.</p><div id="erReviewContent"></div><div class="er-actions"><button class="btn btn-secondary" id="erBack" type="button">← Back / Edit</button>{% if can_confirm %}<button class="btn btn-primary" id="erConfirm" type="button">Confirm Expired Return</button>{% else %}<p>Expired Return confirmation permission is required.</p>{% endif %}</div></section>
+</section><link rel="stylesheet" href="{{ url_for('static',filename='css/expired_return.css') }}?v=0222">
+{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static',filename='js/expired_return.js') }}?v=0222" defer></script>{% endblock %}

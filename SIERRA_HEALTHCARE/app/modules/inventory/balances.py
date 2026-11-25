@@ -132,7 +132,7 @@ def internal_movement_quantity_subquery(*, outgoing, name):
             .group_by(column).subquery(name))
 
 
-def inventory_location_balance_subquery(name: str = "inventory_location_balance", *, exclude_offer_id=None):
+def inventory_location_balance_subquery(name: str = "inventory_location_balance", *, exclude_offer_id=None, as_of=None):
     """Canonical CURRENT balance for every exact Inventory location allocation.
 
     Historical Warehouse Allocation is immutable. Current stock is derived in
@@ -182,7 +182,7 @@ def inventory_location_balance_subquery(name: str = "inventory_location_balance"
     # remains visible and unchanged. Keep the SFDA gate explicit, then layer the
     # exact-lot issue restriction on top of that canonical result.
     sfda_available_qty = case((InventoryReceipt.sfda_status == SFDA_CLEARED, normal_available_qty), else_=0)
-    available_qty = case((InventoryReceipt.exp_date < business_today(), 0),
+    available_qty = case((InventoryReceipt.exp_date < (as_of or business_today()), 0),
                          (Location.location_kind == "WAREHOUSE_HOLDING", 0),
                          (InventoryReceipt.stock_issue_status != STOCK_ISSUE_ACTIVE, sfda_available_qty), else_=0)
     return (

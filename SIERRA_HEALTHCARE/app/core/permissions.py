@@ -14,6 +14,9 @@ class PermissionDefinition:
 
 # Stable internal keys. Display labels may change without changing persisted access.
 PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
+    PermissionDefinition('inventory_expired_return', 'Expired Return — View', 'WAREHOUSE'),
+    PermissionDefinition('inventory_expired_return_create', 'Expired Return — Create / Review', 'WAREHOUSE'),
+    PermissionDefinition('inventory_expired_return_confirm', 'Expired Return — Confirm Physical Receipt', 'WAREHOUSE'),
     PermissionDefinition('inventory_booked_hold_report','Item Booked/Hold Report — View','WAREHOUSE'),
     PermissionDefinition('operations_holding_reconcile','Operations Holding — Review / Reconcile Historical Physical Movement','OPERATIONS'),
     PermissionDefinition('inventory_expired_stock','Expired Stock — View','WAREHOUSE'),
@@ -514,6 +517,7 @@ def default_landing_candidates() -> tuple[tuple[str, str], ...]:
         ("factory_confirmed_orders", "factory.confirmed_orders"),
         ("operations_asn", "asn_booking.index"),
         ("inventory_expired_stock", "expired_stock.index"),
+        ("inventory_expired_return", "expired_return.index"),
         ("inventory_booked_hold_report", "item_commitments.index"),
         ("operations_stock_holdings", "operations_stock_holdings.list_holdings"),
         ("operations_order_tracking", "operations.order_tracking"),
@@ -651,3 +655,10 @@ for ep in ('index','detail','preview','export','save_preferences'):_policy('asn_
 for key,eps in {'asn_create':('new','lookup','create'),'asn_upload':('template','upload','upload_preview','upload_apply'),'asn_allocate':('sources','allocate'),'asn_date':('date',)}.items():
     for ep in eps:_policy('asn_booking.'+ep,get_edit=(key,),edit=(key,))
 _policy('asn_booking.status',view=('operations_asn',))  # Exact status-specific grants enforced by service.
+
+# Expired returns do not grant stock clearance or Sales editing permissions.
+for ep in ('index', 'detail'):
+    _policy('expired_return.' + ep, view=('inventory_expired_return',))
+for ep in ('new', 'lookup', 'preview'):
+    _policy('expired_return.' + ep, view=('inventory_expired_return',), get_edit=('inventory_expired_return_create',), edit=('inventory_expired_return_create',))
+_policy('expired_return.confirm', view=('inventory_expired_return',), edit=('inventory_expired_return_create', 'inventory_expired_return_confirm'))

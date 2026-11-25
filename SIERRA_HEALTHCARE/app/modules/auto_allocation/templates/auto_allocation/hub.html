@@ -11,12 +11,6 @@
       <div class="aa-hub-features"><span>Earliest due first</span><span>Eligible stock only</span><span>Review before booking</span></div>
       <div class="aa-hub-card-footer">{% if can_edit %}<a class="btn btn-primary" href="{{ url_for('auto_allocation.create') }}">Create Auto Allocation <span aria-hidden="true">→</span></a>{% else %}<p class="aa-notice">Booking edit permission is required.</p>{% endif %}</div>
     </article>
-    <article class="aa-hub-card" aria-labelledby="aaExcelCardTitle">
-      <div class="aa-hub-card-head"><span class="aa-hub-icon aa-hub-icon-draft" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M7 3h13l6 6v20H7zM20 3v6h6M11 15h12M11 20h12M11 25h12M15 13v14"/></svg></span><span class="aa-tag">Exact quantities · FEFO</span></div>
-      <h2 id="aaExcelCardTitle">Excel Booking Upload</h2><p>Upload five-column Sales PO booking targets. The ERP selects eligible FEFO batches and exact stock locations automatically.</p>
-      <div class="aa-hub-features"><span>No rack selection</span><span>Batch-level review</span><span>Draft or direct book</span></div>
-      <div class="aa-hub-card-footer">{% if can_edit %}<a class="btn btn-primary" href="{{ url_for('auto_allocation.excel_booking') }}">Excel Booking Upload <span aria-hidden="true">→</span></a>{% else %}<p class="aa-notice">Operations Booking edit permission required.</p>{% endif %}</div>
-    </article>
     <article class="aa-hub-card" aria-labelledby="aaDraftCardTitle">
       <div class="aa-hub-card-head"><span class="aa-hub-icon aa-hub-icon-draft" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4h13l6 6v18H7zM20 4v7h6M12 15h9M12 20h6M12 25h4"/><path d="M3 9v19a3 3 0 003 3h15"/></svg></span><span class="aa-tag">02 · Recheck &amp; continue</span></div>
       <h2 id="aaDraftCardTitle">Auto Allocation Drafts</h2><p>Continue saved allocations and recheck current stock before confirming.</p>

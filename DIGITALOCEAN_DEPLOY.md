@@ -1,9 +1,9 @@
-# APEX GEN2 0221 — DigitalOcean deployment
+# APEX GEN2 0222 — DigitalOcean deployment
 
 This is one complete application: the root `run:app` hosts Sierra Healthcare
 and Sierra Life. Healthcare uses `DATABASE_URL`; Life uses
 `SIERRA_LIFE_DATABASE_URL`. These must identify two separate PostgreSQL databases.
-APEX 0221 adds Sierra Healthcare Operations → Auto Allocation → Excel Booking Upload, with exactly five workbook columns (PO Number, Line Number, Item, Open Qty and Qty to Book), exact-quantity FEFO batch proposals, existing provisional drafts, and canonical Confirm & Book using backend physical source identities. It preserves existing Auto Allocation, Procurement 0220 no-email confirmations, historical display references, Full-PO Ready behavior, the separate Sierra Life workspace, and existing timeout limits. No migration is introduced in 0221.
+APEX 0222 preserves the existing Procurement, Inventory, Stock Holding, Auto Allocation and 0221 Excel Booking workflows. It adds the Healthcare Expired Return module, physical-inventory Excel export improvements and Auto Allocation expired-stock corrections. Healthcare migration `20261125_0222_expired_return` adds canonical expired-return lineage tables; Sierra Life has no new migration. Both workspaces retain the existing bounded upload and database timeouts.
 
 ## Read this before the first release
 
@@ -14,11 +14,11 @@ conflicting historical scripts in one Alembic tree.
 
 | Target | Profile and directory | Current source head |
 | --- | --- | --- |
-| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261124_0217_inplace_holds` |
-| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261124_0217_inplace_holds` |
+| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261125_0222_expired_return` |
+| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261125_0222_expired_return` |
 | Independent Sierra Life | `SIERRA_LIFE/migrations_life`; separate `alembic_version_life` table | `life_0011_proposal_terms` |
 
-The cloud profile preserves the historical cloud migration chain through Healthcare revision `20261124_0217_inplace_holds` and its earlier revisions.
+The cloud profile preserves the historical cloud migration chain through Healthcare revision `20261125_0222_expired_return` and its earlier revisions. The 0222 migration follows `20261124_0217_inplace_holds` and is **forward-only**; do not attempt a downgrade to remove the expired-return audit/source lineage.
 Immutable migration manifests enforce content and dependency integrity. The original local Healthcare lineage and independent Life migration history are also retained intact. Sierra Life stays at `life_0011_proposal_terms`.
 Migration checks verify file hashes, dependency graphs, revision/ownership,
 schema contracts and review fingerprints. Do not stamp, reset, downgrade, or
@@ -192,21 +192,22 @@ commits; a final validation failure must be investigated from the resulting stat
 For the first 0131-to-two-database transition, quiesce business writes during
 the authorized maintenance window and retain the backups and old code.
 
-For an explicitly reviewed manual upgrade, the retained `tools/database.py`
-preview/apply procedure is described in `START_HERE_0153.md`. The cloud profile
-must remain selected. No Factory cutover or historical stock repair is performed
-by the migration job.
+For an explicitly reviewed manual upgrade, use the retained `tools/database.py`
+status, preview, apply and verify commands with the correct cloud profile. The
+local example in `START_HERE.md` uses the local migration history and is **not**
+a production command sequence. No Factory cutover or historical stock repair
+is performed by the migration job.
 
 ## 6. Factory transition and final acceptance
 
 Schema readiness is separate from Factory-history cutover. If
 `factory_cutover_verified` is false, Life business pages remain safely blocked
 by the existing application. With both schemas verified, follow the existing
-`tools/factory_transition.py audit`, `plan`, `validate`, and explicitly reviewed
-`apply`/`verify` procedure in `START_HERE_0153.md`. Preserve an existing verified
+`tools/factory_transition.py` audit, plan, validate, and explicitly reviewed
+apply/verify commands; check their current help before use. Preserve an existing verified
 cutover; never manufacture a marker or reimport live Factory history.
 
-Before reopening normal writes, check existing Admin/non-Admin login, the
+Before reopening normal writes, verify the Healthcare 0222 schema and test Expired Return creation, full physical location allocation, the Expired Stock appearance, physical exports, and Excel Auto Allocation FEFO (including expired-stock exclusion). Check existing Admin/non-Admin login, the
 workspace switcher, assigned permissions, both queues, an authorized factory
 dispatch/Healthcare receipt, correct stock ownership, exports/PDFs, notifications
 and requester-only Delivery Request decisions. The Aurora UI and existing approval

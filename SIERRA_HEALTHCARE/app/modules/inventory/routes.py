@@ -1,4 +1,5 @@
 from __future__ import annotations
+from SIERRA_HEALTHCARE.app.core.timezone import business_today
 
 import json
 import re
@@ -1870,6 +1871,8 @@ def confirm_upload():
 @login_required
 @inventory_view_required
 def export_inventory():
+    from .physical_export import shelf_life_fraction
+    report_date = business_today()
     q = request.args.get("q", "").strip()
     sfda_status = request.args.get("sfda_status", "").strip().upper()
     if sfda_status not in {"", SFDA_CLEARED, SFDA_PENDING}:
@@ -1885,13 +1888,13 @@ def export_inventory():
 
     def summary_rows():
         stmt = inventory_stock_report_statement(
-            q, sfda_status=sfda_status, flag_status=flag_status, warehouse_id=warehouse_id
+            q, sfda_status=sfda_status, flag_status=flag_status, warehouse_id=warehouse_id, physical_export=True, as_of=report_date
         )
         result = db.session.execute(stmt.execution_options(stream_results=True, max_row_buffer=1000)).yield_per(1000)
         for row in result:
             yield (
                 row.item_code, row.nupco_code, row.item_name, row.item_type or "", row.supplier_name or "",
-                row.batch, row.mfg_date, row.exp_date, row.po_ref or "",
+                row.batch, row.mfg_date, row.exp_date, shelf_life_fraction(row.mfg_date, row.exp_date, report_date), row.po_ref or "",
                 int(row.total_quantity or 0), int(row.booking_allocated_qty or 0), int(row.held_stock_qty or 0),
                 int(row.available_qty or 0), sfda_status_label(row.sfda_status),
                 "Issue" if row.stock_issue_status == STOCK_ISSUE_ACTIVE else ("Resolved" if row.stock_issue_status == STOCK_ISSUE_RESOLVED else "Clear"),
@@ -1901,14 +1904,14 @@ def export_inventory():
 
     def location_rows():
         stmt = inventory_stock_report_location_statement(
-            q, sfda_status=sfda_status, flag_status=flag_status, warehouse_id=warehouse_id
+            q, sfda_status=sfda_status, flag_status=flag_status, warehouse_id=warehouse_id, physical_export=True, as_of=report_date
         )
         result = db.session.execute(stmt.execution_options(stream_results=True, max_row_buffer=1000)).yield_per(1000)
         for row in result:
             full_location = format_location_display(row.warehouse_code, row.rack, row.level, location_kind=row.location_kind, aisle_name=row.aisle_name)
             yield (
                 row.item_code, row.nupco_code, row.item_name, row.item_type or "", row.supplier_name or "",
-                row.batch, row.mfg_date, row.exp_date, row.po_ref or "",
+                row.batch, row.mfg_date, row.exp_date, shelf_life_fraction(row.mfg_date, row.exp_date, report_date), row.po_ref or "",
                 row.warehouse_code or "", row.rack or "", row.level or "", full_location,
                 int(row.location_qty or 0), int(row.booking_allocated_qty or 0), int(row.held_stock_qty or 0),
                 int(row.available_qty or 0), sfda_status_label(row.sfda_status),
@@ -1934,22 +1937,24 @@ def export_inventory():
             "name": "Inventory Summary",
             "headers": [
                 "Item Code", "NUPCO Code", "Item Name", "Item Type", "Supplier", "Batch",
-                "MFG Date", "EXP Date", "PO", "On Hand Quantity", "Booked Quantity", "Held Stock",
+                "MFG Date", "EXP Date", "Shelf Life Percentage", "PO", "On Hand Quantity", "Booked Quantity", "Held Stock",
                 "Available Quantity", "SFDA Status", "Flag Status", "Flag Reason", "Inventory References / Record IDs",
             ],
             "rows": summary_rows(),
+            "number_formats": {"Shelf Life Percentage": "0.00%"},
         },
         {
             "name": "Inventory by Location",
             "headers": [
                 "Item Code", "NUPCO Code", "Item Name", "Item Type", "Supplier", "Batch",
-                "MFG Date", "EXP Date", "PO", "Warehouse", "Rack", "Level", "Full Location",
+                "MFG Date", "EXP Date", "Shelf Life Percentage", "PO", "Warehouse", "Rack", "Level", "Full Location",
                 "Location Quantity", "Booked Quantity", "Held Stock", "Available Quantity",
                 "SFDA Status", "Flag Status", "Flag Reason", "Inventory References / Record IDs",
             ],
             "rows": location_rows(),
+            "number_formats": {"Shelf Life Percentage": "0.00%"},
         },
-    ], report_name="Inventory Report", filters=export_filters)
+    ], report_name="Inventory Report", filters={**export_filters, "Business Date": report_date}, generated_date=report_date)
     return send_file(
         output,
         as_attachment=True,

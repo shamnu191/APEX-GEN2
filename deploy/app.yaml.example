@@ -1,6 +1,8 @@
-# REFERENCE ONLY. Merge the relevant settings into the downloaded EXISTING app
-# spec. Keep its component name, size, database attachments, domain, encrypted
+# REFERENCE ONLY. Merge relevant values into the downloaded EXISTING app spec.
+# Keep actual component names, size, database attachments, domain, encrypted
 # values and region. Do not upload this as a replacement for the live spec.
+# Branch `main` is shown for reference; deploy_on_push is deliberately disabled
+# in this example. Keep the existing live deployment triggers and migration job.
 # No database resource is declared here; existing databases must be preserved.
 name: apex-gen2-sierra
 region: blr
@@ -32,7 +34,7 @@ envs:
   - key: GUNICORN_TIMEOUT
     scope: RUN_TIME
     value: "600"
-  # APEX 0220: retained import timeout defaults from the prior production package.
+  # APEX 0222: retain bounded upload and database timeout defaults.
   - key: DB_POOL_TIMEOUT
     scope: RUN_TIME
     value: "30"
@@ -59,10 +61,10 @@ envs:
 # HEALTHCARE_EXPECTED_DATABASE / LIFE_EXPECTED_DATABASE. Keep existing mail,
 # OAuth, encryption and Spaces settings. They must reach BOTH service and job.
 services:
-  - name: web
+  - name: apex-gen2
     github:
       repo: shamnu191/APEX-GEN2
-      branch: apex-0153-review
+      branch: main
       deploy_on_push: false
     source_dir: /
     dockerfile_path: Dockerfile
@@ -87,7 +89,7 @@ jobs:
     kind: PRE_DEPLOY
     github:
       repo: shamnu191/APEX-GEN2
-      branch: apex-0153-review
+      branch: main
       deploy_on_push: false
     source_dir: /
     dockerfile_path: Dockerfile

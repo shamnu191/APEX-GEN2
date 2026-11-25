@@ -497,6 +497,35 @@ def create_receipt_in_transaction(
     creation continues to use ``create_receipt`` below.
     """
     values = normalize_receipt_values(batch=batch, received_qty=received_qty, mfg_date=mfg_date, exp_date=exp_date)
+    return _persist_validated_receipt(actor_id=actor_id, item_id=item_id, allocations=allocations,
+        values=values, purchase_order_id=purchase_order_id, purchase_order_line_id=purchase_order_line_id,
+        shipment_id=shipment_id, dispatch_id=dispatch_id, inventory_ref=inventory_ref,
+        require_active_item=require_active_item, sfda_status=sfda_status)
+
+
+def normalize_expired_return_values(*, batch, received_qty, mfg_date, exp_date):
+    """Explicit expired-customer-return boundary. Ordinary receiving stays unchanged."""
+    batch_value = str(batch or "").strip()
+    if not batch_value or len(batch_value) > 128 or any(ord(c) < 32 for c in batch_value):
+        raise InventoryValidationError("Batch is required and must be at most 128 characters.")
+    qty = _parse_qty(received_qty)
+    mfg, exp = _parse_date(mfg_date, "MFG Date"), _parse_date(exp_date, "EXP Date")
+    if exp >= business_today():
+        raise InventoryValidationError("Only expired stock can be received here. Use the normal return workflow for unexpired stock.")
+    if exp <= mfg:
+        raise InventoryValidationError("EXP Date must be after MFG Date.")
+    return {"batch": batch_value, "received_qty": qty, "mfg_date": mfg, "exp_date": exp}
+
+
+def create_expired_return_receipt_in_transaction(*, actor_id, item_id, allocations, batch, received_qty, mfg_date, exp_date):
+    values = normalize_expired_return_values(batch=batch, received_qty=received_qty, mfg_date=mfg_date, exp_date=exp_date)
+    return _persist_validated_receipt(actor_id=actor_id, item_id=item_id, allocations=allocations, values=values)
+
+
+def _persist_validated_receipt(*, actor_id, item_id, allocations, values, purchase_order_id=None,
+        purchase_order_line_id=None, shipment_id=None, dispatch_id=None, inventory_ref=None,
+        require_active_item=True, sfda_status=SFDA_CLEARED):
+    """Single canonical receipt/allocation writer, after workflow-specific validation."""
     item = _get_item(item_id, require_active=require_active_item)
     normalized_allocations = normalize_allocations(allocations, received_qty=values["received_qty"])
     try:

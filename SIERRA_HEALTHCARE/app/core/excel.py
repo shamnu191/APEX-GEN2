@@ -952,7 +952,10 @@ def xlsx_multi_sheet_response_bytes(
                     # borders/banding. Avoid per-cell style allocation here so
                     # 100k+/200k row exports retain the existing scale profile.
                     value = _normalize_date_value(header, _safe(raw_value))
-                    if spec.get("typed_value_formats"):
+                    explicit_format = (spec.get("number_formats") or {}).get(header)
+                    if explicit_format and isinstance(value, (Number, Decimal)) and not isinstance(value, bool):
+                        value = _styled_cell(ws, value, number_format=explicit_format, alignment=ALIGN_RIGHT, border=Border())
+                    elif spec.get("typed_value_formats"):
                         fmt = "dd mmm yyyy" if isinstance(value, (date, datetime)) else "#,##0.###" if isinstance(value, (Decimal, float)) else "#,##0" if isinstance(value, int) and not isinstance(value, bool) else "@" if isinstance(value, str) and header in (spec.get("text_columns") or ()) else None
                         wrap = header in (spec.get("wrap_columns") or ())
                         if fmt or wrap:

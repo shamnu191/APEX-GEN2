@@ -116,27 +116,14 @@ def register_excel(bp, config):
     @login_required
     @permission_required("operations_booked_qty", "view")
     def excel_booking():
+        # Keep old draft/bookmark URLs functional in the shared workspace.
+        from flask import redirect
         draft_id = request.args.get("draft_id", type=int)
-        view_only = request.args.get("view") == "1"
         if draft_id:
             draft = services.get_draft(current_user, draft_id)
-            if (draft.filter_context or {}).get("mode") != "excel_booking":
-                raise rules.AllocationError("This draft belongs to ordinary Auto Allocation, not Excel Booking Upload.")
-            view_only = view_only or draft.status == "BOOKED"
-        else:
-            draft = None
-        can_edit = module_permissions(current_user, "operations_booked_qty").edit
-        if not can_edit and not draft:
-            abort(403)
-        values = {**config("excel", draft_id), "view_only": view_only or not can_edit,
-                  "upload_url": url_for("auto_allocation.excel_upload"),
-                  "replan_url": url_for("auto_allocation.excel_replan"),
-                  "save_url": url_for("auto_allocation.excel_save"),
-                  "confirm_url": url_for("auto_allocation.excel_confirm"),
-                  "export_url": url_for("auto_allocation.excel_export"),
-                  "template_url": url_for("auto_allocation.excel_template"),
-                  "details_url": url_for("auto_allocation.draft_details", draft_id=draft_id) if draft_id else None}
-        return render_template("auto_allocation/excel_booking.html", page_navigation=None, aa=values)
+            endpoint = "auto_allocation.draft_view" if request.args.get("view") == "1" or draft.status == "BOOKED" else "auto_allocation.draft_continue"
+            return redirect(url_for(endpoint, draft_id=draft_id))
+        return redirect(url_for("auto_allocation.create"))
 
     @bp.get("/excel/template.xlsx")
     @login_required

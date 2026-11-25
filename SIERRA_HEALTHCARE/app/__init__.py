@@ -30,6 +30,7 @@ from SIERRA_HEALTHCARE.app.modules.celiac_denominations import models as celiac_
 from SIERRA_HEALTHCARE.app.modules.items.models import Item  # noqa: F401 - registers metadata
 from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse  # noqa: F401 - registers metadata
 from SIERRA_HEALTHCARE.app.modules.procurement import comments_models  # canonical PO/line history
+from SIERRA_HEALTHCARE.app.modules.expired_return import models as expired_return_models
 from SIERRA_HEALTHCARE.app.modules.auto_allocation import exclusion_models  # Healthcare Sales PO exclusions
 from SIERRA_HEALTHCARE.app.modules.procurement import confirmation_models  # normalized confirmation history
 from SIERRA_HEALTHCARE.app.modules.procurement import amendment_models  # normalized, same-PO amendments
@@ -231,6 +232,8 @@ def create_app(config_class=Config):
     from SIERRA_HEALTHCARE.app.modules.expired_stock.routes import bp as expired_stock_bp
     from SIERRA_HEALTHCARE.app.modules.asn_booking.routes import bp as asn_booking_bp
     app.register_blueprint(expired_stock_bp)
+    from SIERRA_HEALTHCARE.app.modules.expired_return.routes import bp as expired_return_bp
+    app.register_blueprint(expired_return_bp)
     app.register_blueprint(asn_booking_bp)
     from SIERRA_HEALTHCARE.app.modules.item_commitments.routes import bp as item_commitments_bp
     app.register_blueprint(item_commitments_bp)

@@ -84,7 +84,7 @@ def _payload(value, *, required=False):
     ):
         raise rules.AllocationError("Distribution (%) is one global filter field; per-line percentages are not accepted.")
     context = planning.context(value.get("filters", {}), value.get("manual_quantities"))
-    return ids, rules.references(submitted_entries, ids, required=required), context
+    return ids, rules.references(submitted_entries, ids, required=required and context.get("mode") != "excel_booking"), context
 
 
 def config(mode, draft_id=None):
@@ -133,9 +133,6 @@ def drafts():
 @view
 def draft_view(draft_id):
     draft = services.get_draft(current_user, draft_id)
-    if (draft.filter_context or {}).get("mode") == "excel_booking":
-        from flask import redirect
-        return redirect(url_for("auto_allocation.excel_booking", draft_id=draft.id, view="1"))
     return render_template("auto_allocation/workspace.html", page_navigation=None, aa=config("view", draft_id), po_types=[], item_types=[])
 
 
@@ -146,9 +143,6 @@ def draft_continue(draft_id):
     draft = services.get_draft(current_user, draft_id)
     if draft.status != "DRAFT" or any(line.booking_id is not None for line in draft.lines):
         raise rules.AllocationError("This allocation has booking history. Open View or refresh Drafts to verify its completion.")
-    if (draft.filter_context or {}).get("mode") == "excel_booking":
-        from flask import redirect
-        return redirect(url_for("auto_allocation.excel_booking", draft_id=draft.id))
     return render_template("auto_allocation/workspace.html", page_navigation=None, aa=config("continue", draft_id), po_types=[], item_types=[])
 
 

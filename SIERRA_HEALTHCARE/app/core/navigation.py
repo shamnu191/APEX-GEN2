@@ -130,6 +130,7 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         links=(
             _link("Inventory", "inventory", "inventory", "inventory.list_inventory", description="Current stock by item, batch and location", active_endpoints=("inventory.list_inventory", "inventory.inventory_details")),
             _link("Inventory Summary", "reports", "inventory", "inventory.inventory_summary", description="View consolidated stock quantities", active_endpoints=("inventory.inventory_summary", "inventory.inventory_summary_details", "inventory.export_inventory_summary")),
+            _link("Expired Return", "inventory", "inventory_expired_return", "expired_return.index", active_prefixes=("expired_return.",), description="Receive expired customer returns into physical Warehouse locations"),
             _link("Expired Stock", "inventory", "inventory_expired_stock", "expired_stock.index", active_prefixes=("expired_stock.",), description="Review expired lots and verified physical clearance"),
             _link("Item Booked/Hold Report", "inventory", "inventory_booked_hold_report", "item_commitments.index", active_prefixes=("item_commitments.",), description="Active Booking and Holding references by Item"),
             _link("Item Analysis", "analytics", "inventory", "inventory.item_analysis", description="Item-level stock and demand analysis", active_endpoints=("inventory.item_analysis", "inventory.item_analysis_details", "inventory.export_item_analysis")),

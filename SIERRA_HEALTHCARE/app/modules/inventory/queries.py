@@ -3,7 +3,7 @@ from SIERRA_HEALTHCARE.app.core.reference_presentation import inventory_search
 from sqlalchemy import and_, case, exists, func, or_, select
 from sqlalchemy.orm import joinedload, selectinload
 
-from SIERRA_HEALTHCARE.app.modules.inventory.balances import operational_location_balance_subquery, operational_receipt_balance_subquery
+from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_location_balance_subquery, operational_location_balance_subquery, operational_receipt_balance_subquery
 from SIERRA_HEALTHCARE.app.modules.inventory.models import (
     STOCK_ISSUE_ACTIVE, STOCK_ISSUE_CLEAR, STOCK_ISSUE_RESOLVED,
     InventoryReceipt, InventoryReceiptLocation, InventoryStockRemoval,
@@ -114,7 +114,7 @@ def inventory_by_id_statement(receipt_id: int):
     return _with_relations(select(InventoryReceipt).where(InventoryReceipt.id == receipt_id).limit(1))
 
 
-def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", flag_status: str = "", warehouse_id: int | None = None):
+def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", flag_status: str = "", warehouse_id: int | None = None, physical_export: bool = False, as_of=None):
     """Aggregate CURRENT active stock by PO + Item/Batch/date/Location.
 
     Current quantity comes from the shared exact-allocation PostgreSQL balance
@@ -122,7 +122,9 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
     historical Warehouse Allocation rows.
     """
     q = (search or "").strip()
-    balances = operational_location_balance_subquery("inventory_report_location_balance")
+    # Physical export is deliberately separate from normal operational pages.
+    balances = (inventory_location_balance_subquery("inventory_report_location_balance", as_of=as_of)
+                if physical_export else operational_location_balance_subquery("inventory_report_location_balance"))
     stmt = (
         select(
             InventoryReceipt.purchase_order_id.label("purchase_order_id"),
@@ -220,10 +222,10 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
     ).subquery("stock_by_location")
 
 
-def inventory_stock_report_statement(search: str = "", *, sfda_status: str = "", flag_status: str = "", warehouse_id: int | None = None):
+def inventory_stock_report_statement(search: str = "", *, sfda_status: str = "", flag_status: str = "", warehouse_id: int | None = None, physical_export: bool = False, as_of=None):
     """Inventory Summary: one canonical PO + Item + Batch/date/status grouping, no Location columns."""
     by_location = _stock_report_location_subquery(
-        search, sfda_status=sfda_status, flag_status=flag_status, warehouse_id=warehouse_id
+        search, sfda_status=sfda_status, flag_status=flag_status, warehouse_id=warehouse_id, physical_export=physical_export, as_of=as_of
     )
     return (
         select(
@@ -270,10 +272,10 @@ def inventory_stock_report_statement(search: str = "", *, sfda_status: str = "",
     )
 
 
-def inventory_stock_report_location_statement(search: str = "", *, sfda_status: str = "", flag_status: str = "", warehouse_id: int | None = None):
+def inventory_stock_report_location_statement(search: str = "", *, sfda_status: str = "", flag_status: str = "", warehouse_id: int | None = None, physical_export: bool = False, as_of=None):
     """Inventory by Location: one exact physical Location row per canonical stock grouping."""
     by_location = _stock_report_location_subquery(
-        search, sfda_status=sfda_status, flag_status=flag_status, warehouse_id=warehouse_id
+        search, sfda_status=sfda_status, flag_status=flag_status, warehouse_id=warehouse_id, physical_export=physical_export, as_of=as_of
     )
     return select(*by_location.c).order_by(
         by_location.c.item_name.asc(),
