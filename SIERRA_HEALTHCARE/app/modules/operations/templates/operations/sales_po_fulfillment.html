@@ -16,6 +16,10 @@
     <div class="spf-actions"><button type="button" class="btn btn-primary" id="spfRecordDoe" hidden>Record DOE</button><button type="button" class="btn btn-secondary" id="spfAddPenalty" hidden>Add Penalty</button><button type="button" class="btn btn-ghost" id="spfRefresh">Refresh History</button></div>
   </section>
   <section class="panel spf-context" aria-label="Sales PO information">
+    <div><span>Line Status</span><strong>{{ 'Cancelled' if line.is_cancelled else 'Active' }}</strong></div>
+    <div><span>PO Status</span><strong>{{ line.order.po_status }}</strong></div>
+    <div><span>Ordered Qty</span><strong>{{ '{:,}'.format(line.quantity or 0) }}</strong></div>
+    <div><span>Delivered</span><strong>{{ '{:,}'.format(line.delivered or 0) }}</strong></div>
     <div><span>PO Type</span><strong>{{ line.po_type.name if line.po_type else '—' }}</strong></div>
     <div><span>Delivery Mode</span><strong>{{ line.delivery_mode or '—' }}</strong></div>
     <div><span>Facility Name</span><strong>{{ line.facility_name or '—' }}</strong></div>

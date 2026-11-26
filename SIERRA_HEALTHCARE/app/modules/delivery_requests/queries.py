@@ -21,7 +21,7 @@ from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt
 from SIERRA_HEALTHCARE.app.modules.locations.models import Location
 from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBookingHeader, OperationsOrder, OperationsOrderLine, SalesArea
 from SIERRA_HEALTHCARE.app.modules.invoices.aggregates import effective_invoiced_qty_subquery
-from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import active_booked_qty_subquery, active_on_hold_qty_subquery
+from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import active_booked_qty_subquery, active_on_hold_qty_subquery, remaining_qty_expression
 from SIERRA_HEALTHCARE.app.modules.operations.fulfillment_aggregates import effective_doe_qty_subquery
 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import operations_line_scope_predicate
 from SIERRA_HEALTHCARE.app.modules.procurement.models import PurchaseOrder, PurchaseOrderLine
@@ -41,14 +41,8 @@ def available_delivery_request_pos_statement(*, user, search: str = ""):
     booking_totals = active_booked_qty_subquery("drq_po_selector_booking_totals")
     hold_totals = active_on_hold_qty_subquery("drq_po_selector_hold_totals")
     doe_totals = effective_doe_qty_subquery("drq_po_selector_doe_totals")
-    remaining_expr = (
-        func.coalesce(OperationsOrderLine.quantity, 0)
-        - func.coalesce(OperationsOrderLine.opening_delivered_qty, 0)
-        - func.coalesce(invoice_totals.c.invoiced_qty, 0)
-        - func.coalesce(booking_totals.c.booked_qty, 0)
-        - func.coalesce(hold_totals.c.on_hold_qty, 0)
-        - func.coalesce(doe_totals.c.doe_qty, 0)
-    )
+    remaining_expr = remaining_qty_expression(invoiced=invoice_totals.c.invoiced_qty,
+        booked=booking_totals.c.booked_qty, held=hold_totals.c.on_hold_qty, doe=doe_totals.c.doe_qty)
     requestable_expr = case(
         (OperationsOrderLine.item_id.is_not(None), func.greatest(0, remaining_expr)),
         else_=0,

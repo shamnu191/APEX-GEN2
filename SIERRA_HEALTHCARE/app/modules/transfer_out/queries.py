@@ -147,13 +147,13 @@ def transferred_qty_by_allocation_subquery():
     )
 
 
-def _active_source_statement(*, today: date, allow_expired: bool = False, exclude_offer_id=None):
+def _active_source_statement(*, today: date, allow_expired: bool = False, exclude_offer_id=None, exclude_booking_ids=()):
     """One row per currently transferable Inventory location allocation.
 
     Remaining quantity comes from the shared Inventory current-balance aggregate.
     Only allocated, active, non-removed, non-expired stock reaches this source.
     """
-    balances = inventory_location_balance_subquery("transfer_active_location_balance", exclude_offer_id=exclude_offer_id)
+    balances = inventory_location_balance_subquery("transfer_active_location_balance", exclude_offer_id=exclude_offer_id, exclude_booking_ids=exclude_booking_ids)
     removed = exists(
         select(1)
         .select_from(InventoryStockRemoval)

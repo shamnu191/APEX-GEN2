@@ -77,12 +77,9 @@ def _operations_by_item_subquery(user, *, include_operations: bool = True, name:
     booked = active_booked_qty_subquery(f"{name}_booking")
     held = active_on_hold_qty_subquery(f"{name}_hold")
     doe = effective_doe_qty_subquery(f"{name}_doe")
-    remaining = (
-        func.coalesce(OperationsOrderLine.quantity, 0)
-        - func.coalesce(invoiced.c.invoiced_qty, 0)
-        - func.coalesce(booked.c.booked_qty, 0)
-        - func.coalesce(held.c.on_hold_qty, 0) - func.coalesce(doe.c.doe_qty, 0)
-    )
+    from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import remaining_qty_expression
+    remaining = remaining_qty_expression(invoiced=invoiced.c.invoiced_qty, booked=booked.c.booked_qty,
+        held=held.c.on_hold_qty, doe=doe.c.doe_qty)
     stmt = (
         select(
             OperationsOrderLine.item_id.label("item_id"),

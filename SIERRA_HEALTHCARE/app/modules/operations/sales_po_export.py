@@ -1,4 +1,4 @@
-"""The revised 38-column Sales PO workbook.
+"""The revised 39-column Sales PO workbook.
 
 This report reads the same quantities used by Sales/Booking/Delivery Requests.
 It deliberately does not reuse the generic decorated report envelope: the
@@ -45,8 +45,8 @@ UPDATE_DATE_COLUMN = HEADERS.index("Update Date") + 1
 FINANCIAL_COLUMNS = MONEY_COLUMNS | {VAT_COLUMN}
 TEXT_COLUMNS = frozenset(set(range(1, len(HEADERS) + 1)) - MONEY_COLUMNS - QUANTITY_COLUMNS - DATE_COLUMNS - {VAT_COLUMN})
 WIDTHS = (20, 14, 20, 23, 17, 23, 18, 44, 20, 20, 18, 28, 22, 17, 16, 12, 18, 16,
-          16, 19, 18, 18, 19, 18, 25, 19, 32, 21, 23, 23, 18, 18, 23, 48, 24, 24, 54, 15)
-assert len(WIDTHS) == len(HEADERS) == 38
+          16, 19, 18, 18, 19, 18, 25, 19, 32, 21, 23, 23, 18, 18, 23, 48, 24, 24, 54, 18, 15)
+assert len(WIDTHS) == len(HEADERS) == 39
 
 
 def business_update_timestamps(line_ids):
@@ -120,6 +120,7 @@ def sales_po_row(line, snapshot, fulfillment, *, related_at=None, financial_visi
         line.moh_code, line.hospital_code,
         latest_business_update(line, related_at=related_at, fulfillment_at=fulfillment.updated_at),
         line.remarks, line.supervisor, line.med_rep, penalties or None,
+        'Cancelled' if line.is_cancelled else 'Active',
         getattr(line.order, 'po_status', 'Active'),
     ]
     if not financial_visible:
@@ -183,7 +184,7 @@ def sales_po_workbook(rows):
             if count >= XLSX_MAX_ROWS:
                 raise ExcelExportError("This export exceeds Excel's row limit. Narrow the Sales PO filters and export again.")
             if len(values) != len(HEADERS):
-                raise ExcelExportError("The Sales PO export row does not match the revised 38-column format.")
+                raise ExcelExportError("The Sales PO export row does not match the revised 39-column format.")
             cells = []
             for column, raw in enumerate(values, 1):
                 cell = WriteOnlyCell(ws)
@@ -208,7 +209,7 @@ def sales_po_workbook(rows):
                         cell.number_format = 'dd mmm yyyy'
                 cells.append(cell)
             ws.append(cells)
-        ws.auto_filter.ref = f"A1:AL{count + 1}"
+        ws.auto_filter.ref = f"A1:AM{count + 1}"
         output = SpooledTemporaryFile(max_size=EXPORT_SPOOL_MEMORY_BYTES, mode="w+b")
         wb.save(output)
         output.seek(0)

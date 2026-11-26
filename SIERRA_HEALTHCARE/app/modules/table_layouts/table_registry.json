@@ -1422,7 +1422,7 @@
       },
       {
         "key": "SUPPLIER_CONFIRMED",
-        "label": "Supplier Confirmed Quantity — Total",
+        "label": "Supplier Confirmed Quantity \u2014 Total",
         "min_width": 72,
         "default_width": 170,
         "position": 14,
@@ -1433,7 +1433,7 @@
       },
       {
         "key": "TOTAL_DISPATCHED",
-        "label": "Total Dispatched Quantity — Cumulative",
+        "label": "Total Dispatched Quantity \u2014 Cumulative",
         "min_width": 72,
         "default_width": 170,
         "position": 15,
@@ -1444,7 +1444,7 @@
       },
       {
         "key": "DISPATCHED",
-        "label": "Dispatched — Current Stage",
+        "label": "Dispatched \u2014 Current Stage",
         "min_width": 56,
         "default_width": 170,
         "position": 16,
@@ -6807,7 +6807,7 @@
       },
       {
         "key": "batch_mfg_exp",
-        "label": "Batch · MFG / EXP",
+        "label": "Batch \u00b7 MFG / EXP",
         "min_width": 56,
         "default_width": 145,
         "position": 1,
@@ -10462,7 +10462,7 @@
   "operations.po_side_items": {
     "key": "operations.po_side_items",
     "module": "Operations",
-    "label": "Sales Orders → PO Side View / Item Lines",
+    "label": "Sales Orders \u2192 PO Side View / Item Lines",
     "columns": [
       {
         "key": "item",
@@ -10487,11 +10487,22 @@
         "wrap_allowed": false
       },
       {
+        "key": "delivered",
+        "label": "Delivered",
+        "min_width": 95,
+        "default_width": 105,
+        "position": 2,
+        "required": false,
+        "fixed_position": false,
+        "default_visible": true,
+        "wrap_allowed": false
+      },
+      {
         "key": "invoiced",
         "label": "Invoiced",
         "min_width": 95,
         "default_width": 105,
-        "position": 2,
+        "position": 3,
         "required": false,
         "fixed_position": false,
         "default_visible": true,
@@ -10502,7 +10513,7 @@
         "label": "Booked",
         "min_width": 95,
         "default_width": 105,
-        "position": 3,
+        "position": 4,
         "required": false,
         "fixed_position": false,
         "default_visible": true,
@@ -10513,7 +10524,7 @@
         "label": "On Hold",
         "min_width": 95,
         "default_width": 105,
-        "position": 4,
+        "position": 5,
         "required": false,
         "fixed_position": false,
         "default_visible": true,
@@ -10524,7 +10535,7 @@
         "label": "Remaining",
         "min_width": 95,
         "default_width": 110,
-        "position": 5,
+        "position": 6,
         "required": false,
         "fixed_position": false,
         "default_visible": true,
@@ -10535,8 +10546,19 @@
         "label": "Requested",
         "min_width": 110,
         "default_width": 145,
-        "position": 6,
+        "position": 7,
         "required": false,
+        "fixed_position": false,
+        "default_visible": true,
+        "wrap_allowed": false
+      },
+      {
+        "key": "line_status",
+        "label": "Line Status",
+        "min_width": 110,
+        "default_width": 115,
+        "position": 8,
+        "required": true,
         "fixed_position": false,
         "default_visible": true,
         "wrap_allowed": false
@@ -10546,7 +10568,7 @@
         "label": "Stock Availability",
         "min_width": 150,
         "default_width": 165,
-        "position": 7,
+        "position": 9,
         "required": false,
         "fixed_position": false,
         "default_visible": true,
@@ -10558,6 +10580,6 @@
     ],
     "admin_only": false,
     "source": "app/modules/operations/templates/operations/_workspace.html",
-    "schema_version": 1
+    "schema_version": 2
   }
 }

@@ -315,7 +315,10 @@ def create_delivery_request(
 
     if mode == REQUEST_MODE_ORIGINAL_ONLY:
         from .stock_validation import require_original_stock
-        require_original_stock((line.item, required, f"PO Line {line.line_number}") for line, required in payloads)
+        require_original_stock(
+            ((line.item, required, f"PO Line {line.line_number}") for line, required in payloads),
+            user=requested_by_user,
+        )
 
     # New global requests intentionally have no single header-level PO root.
     # Exact order lineage is derived from every line's operations_entry_id.

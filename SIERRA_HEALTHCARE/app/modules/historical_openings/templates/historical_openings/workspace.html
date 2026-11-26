@@ -19,12 +19,13 @@
       <button id="poImportUploadButton" class="btn btn-primary" type="submit">Upload &amp; Compare</button>
       <span class="cell-secondary">Up to 100,000 rows · 50 MB · official template headers detected automatically</span>
     </form>
-    <p class="cell-secondary">This Excel template now matches the {{ template_column_count }}-column Sales PO export. Enter PO Number, Line Number and NUPCO Code, plus the editable fields you need. For NEW PO lines, Delivered is optional: blank means zero delivered, so Remaining equals QTY; an entered Delivered quantity sets the opening delivered balance, and Remaining becomes QTY minus Delivered. Keep calculated Remaining blank. Existing PO lines cannot change Delivered via Excel. Stock, booking, invoice, DOE, Price totals and penalty history columns are reference-only: leave them blank. Facility Name, Delivery Mode and Facility Type may be entered or updated through this Excel template. Delivery Mode accepts NUPCO WH or HOSPITAL WH; Facility Type must match an active Master Data → Facility Types value (or retain the same historical inactive assignment). PO Status is the final column: Active or Inactive, shared by every line of the PO. Resolve active Bookings, Holds and pending delivery commitments before inactivation. Blank cells mean No Change. DOE and penalty records use their dedicated actions. Older upload templates remain supported.</p>
-    <p id="poImportRequiredHeaders" class="po-import-columns-rule"><strong>Required headers:</strong> <code>PO Number</code>, <code>Line Number</code>, <code>NUPCO Code</code>. Include any other official template columns you want to update.</p>
-    <details class="po-import-rules"><summary>Partial columns, blank cells, and Remaining Quantity</summary>
-      <p>On existing lines, omitted columns and blank optional cells preserve current values. <strong>Zero is an actual value.</strong> To intentionally clear a supported optional text, date, or assignment field, enter <code>[CLEAR]</code>. The comparison will show the current value and <strong>Blank</strong> before you confirm. Use the official template header spelling; duplicate or unrecognized headers require correction.</p>
-      <p><strong>REMAINING QUANTITY is a requested target.</strong> The comparison shows that target and the QUANTITY adjustment needed using current invoices, bookings, and active holds. If QUANTITY and REMAINING QUANTITY are both supplied, they must agree. Review the requested target, the underlying QUANTITY change, and any calculated effects before confirming.</p>
-      <p>New lines must include the values required to create a valid Sales Order line. If Delivered is blank, their initial Remaining Quantity equals QTY. If Delivered is entered, Remaining equals QTY minus Delivered; missing creation values appear as validation issues.</p>
+    <p class="cell-secondary">Update existing lines with PO Number and Line Number plus only the columns you need. Delivered and REMAINING QTY are historical corrections; they do not move stock or change Ordered Qty. Review the saved old/new values before Confirm Apply.</p>
+    <p id="poImportRequiredHeaders" class="po-import-columns-rule"><strong>Required headers:</strong> <code>PO Number</code>, <code>Line Number</code>. NUPCO Code is optional for existing lines.</p>
+    <details class="po-import-rules"><summary>Partial columns, quantities and statuses</summary>
+      <p>Absent columns and blank cells mean No Change. <strong>Zero is an explicit update.</strong> Reorder or remove unused columns. Use <code>[CLEAR]</code> to clear a supported optional text, date or assignment field.</p>
+      <p>If Delivered changes and Remaining is blank: New Remaining = Current Remaining + Old Delivered − New Delivered. An explicit Remaining value is an absolute target. Only active Booking and Sales PO Holding capacity limits these historical corrections. Ordered Qty changes only when QTY is explicitly supplied.</p>
+      <p>Line Status: Active or Cancelled. PO Status: Active or Inactive. New records default to Active; blank or absent statuses preserve existing records. Cancelled lines retain history but have zero operational requirement. Release active Booking/Holding commitments before cancelling a line.</p>
+      <p>The {{ template_column_count }}-column template ends with Penalty Description, Line Status and PO Status. New lines also need a valid Item and the required quantity/pricing fields. Stock, invoice, booking, DOE and penalty-history columns remain reference-only. Delivery Mode accepts NUPCO WH or HOSPITAL WH; Facility Type resolves from Master Data.</p>
     </details>
     <div class="opening-toolbar po-import-recovery"><button id="poImportCheck" class="btn btn-ghost" type="button" hidden>Check Current Import</button><span id="poImportRecoveryHelp" class="cell-secondary"></span></div>
   </section>
@@ -38,7 +39,7 @@
       <div><dt>Detected update columns</dt><dd id="poImportUpdateColumns"></dd></div>
       <div id="poImportReferenceColumnsRow" hidden><dt>Reference-only columns</dt><dd id="poImportReferenceColumns"></dd></div>
     </dl>
-    <p id="poImportRemainingHelp" class="po-import-target-help" hidden>For existing lines, a REMAINING QUANTITY target is achieved through a validated QUANTITY adjustment. Review both changes below. Existing invoices, bookings, and active holds are preserved.</p>
+    <p id="poImportRemainingHelp" class="po-import-target-help" hidden>Remaining is a historical correction target. Ordered Qty stays unchanged unless QTY is explicitly supplied. Review the before/after values and active commitments.</p>
     <div id="poImportResult" class="po-import-result" role="status" hidden></div>
     <form id="poImportFilters" class="opening-toolbar apex-filterbar" hidden>
       <label class="form-field"><span>Search PO / exact line / NUPCO</span><input id="poImportSearch" name="q" type="search" maxlength="160"></label>
@@ -70,7 +71,7 @@
     <p id="poImportConfirmFile" class="cell-secondary"></p>
     <dl id="poImportConfirmSummary" class="po-import-confirm-summary"></dl>
     <p id="poImportConfirmText">Confirm applying these validated changes to the existing Sales Orders? <strong>Confirm Update changes the centralized database.</strong> Existing lines will receive the reviewed field changes, and valid new lines will be inserted.</p>
-    <p id="poImportConfirmRemaining" class="po-import-target-help" hidden>Any reviewed REMAINING QUANTITY target on existing lines will be applied through its validated QUANTITY adjustment. Existing invoices, bookings, and active holds are preserved.</p>
+    <p id="poImportConfirmRemaining" class="po-import-target-help" hidden>Apply the reviewed historical corrections. Delivered and Remaining do not change Ordered Qty or physical stock. Existing invoices, bookings and holds are preserved.</p>
     <p class="cell-secondary">All rows must pass validation. The complete update is checked again and committed together.</p>
     <div class="form-actions"><button id="poImportConfirmBack" class="btn btn-ghost" type="button" autofocus>Cancel</button><button id="poImportConfirmApply" class="btn btn-primary" type="button">Confirm Update</button></div>
   </dialog>

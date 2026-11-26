@@ -67,7 +67,7 @@ def confirmed_return_qty_by_transfer_line_subquery(name: str = "confirmed_return
 
 
 
-def active_operations_allocated_qty_by_source_subquery(name: str = "active_operations_allocated_qty_by_source", *, exclude_offer_id=None):
+def active_operations_allocated_qty_by_source_subquery(name: str = "active_operations_allocated_qty_by_source", *, exclude_offer_id=None, exclude_booking_ids=()):
     """Canonical operational holds by exact Inventory location source.
 
     Booking Batch Allocation and Delivery Request Warehouse proposals remain
@@ -92,6 +92,7 @@ def active_operations_allocated_qty_by_source_subquery(name: str = "active_opera
         .select_from(OperationsBatchAllocationLine)
         .join(OperationsBatchAllocation, OperationsBatchAllocation.id == OperationsBatchAllocationLine.allocation_id)
         .where(OperationsBatchAllocation.status == "ACTIVE")
+        .where(OperationsBatchAllocation.operations_booking_id.notin_(tuple(exclude_booking_ids)) if exclude_booking_ids else True)
         .group_by(OperationsBatchAllocationLine.inventory_allocation_id)
     )
     from .reservations import sales_reservations_statement
@@ -142,7 +143,7 @@ def internal_movement_quantity_subquery(*, outgoing, name):
             .group_by(column).subquery(name))
 
 
-def inventory_location_balance_subquery(name: str = "inventory_location_balance", *, exclude_offer_id=None, as_of=None):
+def inventory_location_balance_subquery(name: str = "inventory_location_balance", *, exclude_offer_id=None, as_of=None, exclude_booking_ids=()):
     """Canonical CURRENT balance for every exact Inventory location allocation.
 
     Historical Warehouse Allocation is immutable. Current stock is derived in
@@ -154,7 +155,7 @@ def inventory_location_balance_subquery(name: str = "inventory_location_balance"
     internal_in = internal_movement_quantity_subquery(outgoing=False, name=f"{name}_internal_in")
     transferred = confirmed_transfer_qty_by_allocation_subquery(f"{name}_transferred")
     returned = confirmed_return_qty_by_allocation_subquery(f"{name}_returned")
-    allocated = active_operations_allocated_qty_by_source_subquery(f"{name}_allocated", exclude_offer_id=exclude_offer_id)
+    allocated = active_operations_allocated_qty_by_source_subquery(f"{name}_allocated", exclude_offer_id=exclude_offer_id, exclude_booking_ids=exclude_booking_ids)
     warehouse_held = active_warehouse_held_qty_by_source_subquery(f"{name}_warehouse_held")
     warehouse_held_qty = func.coalesce(warehouse_held.c.warehouse_held_qty, 0)
     transferred_qty = func.coalesce(transferred.c.transferred_out_qty, 0)

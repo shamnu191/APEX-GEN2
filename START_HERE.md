@@ -1,6 +1,6 @@
-# Local setup and update — APEX GEN2 0225
+# Local setup and update — APEX GEN2 0228
 
-Use this complete application in a new folder. Preserve your existing local configuration, user uploads and normal database backup. This version adds no runtime dependency.
+Use this complete application in a new folder. Preserve your existing local configuration, user uploads and normal database backup. Version 0228 adds the single-screen ASN detail workflow with one atomic Update and the existing confirmed Transfer Out flow. It retains the 0227 Sales stock-visibility controls and adds no migration or runtime dependency. If your database is already at the 0226 head, no schema change is needed; the retained migration instructions below apply only when updating an older local database.
 
 ## Configuration
 
@@ -20,20 +20,44 @@ Stop the local APEX process. From the extracted `APEX_GEN2` folder in Windows Co
 ```bat
 .venv\Scripts\python.exe -m apex_runtime.migration_integrity
 .venv\Scripts\python.exe tools\database.py healthcare status
-.venv\Scripts\python.exe tools\database.py healthcare preview --file healthcare-0225-preview.json
+.venv\Scripts\python.exe tools\database.py healthcare preview --file healthcare-0226-preview.json
 ```
 
-Review the local database identity, pending revisions and returned `sha256`. The Healthcare head is `20261125_0225_direct_excel`, following `20261125_0222_expired_return`. Earlier pending Healthcare revisions remain in the normal migration chain. This update does not add a Sierra Life migration.
+Review the local database identity, pending revisions and returned `sha256`. The Healthcare head is `20261126_0226_po_corrections`, following `20261125_0225_direct_excel`. Earlier pending Healthcare revisions remain in the normal migration chain. This update does not add a Sierra Life migration.
 
 Replace `PASTE_REVIEWED_SHA256` below with the exact hash returned by the preview. If the reviewed local Healthcare database has another name, use that exact name for `--expected-database`.
 
 ```bat
-.venv\Scripts\python.exe tools\database.py healthcare apply --file healthcare-0225-preview.json --confirm PASTE_REVIEWED_SHA256 --expected-database defaultdb
+.venv\Scripts\python.exe tools\database.py healthcare apply --file healthcare-0226-preview.json --confirm PASTE_REVIEWED_SHA256 --expected-database defaultdb
 .venv\Scripts\python.exe tools\database.py healthcare verify
 RUN_APEX.bat
 ```
 
-The new Healthcare-only 0225 migration creates Direct Excel reservation records and exact source ownership. Apply it locally before starting the updated application. Its database identity guard rejects Sierra Life. It does not change existing stock movements, PO quantities or historical migration files. Do not run these local setup commands against your production database. No deployment is part of this update.
+The new Healthcare-only 0226 migration adds the durable Sales PO Remaining correction and confirms Active creation defaults without reactivating existing records. Apply it locally before starting the updated application. Its database identity guard rejects Sierra Life. It does not change existing stock movements, PO quantities or historical migration files. Do not run these local setup commands against your production database. No deployment is part of this update.
+
+## ASN detail: one Update
+
+Open Operations → ASN Booking → select an ASN. Delivery Date is optional; ASN Status uses the saved value. Make changes to either field without a Reason. Use **Allocate Batch** to select sources, or **Remove Allocation** to stage release of an existing allocation. To replace it, choose Allocate Batch after removal and select the replacement sources. Review each changed line, then press the single top-right **Update**. Stock changes are pending until that transaction succeeds. Booked Quantity stays unchanged when physical allocation is removed or replaced.
+
+Date, status and all staged source changes commit together. A failure preserves the saved date, status and old reservations. A stale-page message requires reloading and reviewing current data. If the server response is interrupted, use **Retry Update** to resolve the same submitted transaction; retry information is retained in the same browser tab after reload.
+
+After saving, use the bottom-right **Complete Delivery**. For multiple lines, select an eligible open line. The existing Transfer Out wizard opens at Transfer Details and continues through Search Inventory, Review and Confirm. Physical stock changes only at final confirmation. Repeat for remaining ASN lines; the whole ASN is not marked Delivered after just one line. Partial allocations, unsaved changes and missing permissions keep Complete Delivery disabled. To change a partially allocated line, remove and reselect its full intended allocation before Update.
+
+Existing Date, Status, Cancel, Allocation and Delivery/Transfer Out rights remain separate. Rejected/Cancelled status applies the existing booking cancellation rules. Confirmed delivery evidence remains mandatory for Delivered.
+
+## Historical Sales PO correction upload
+
+Open Sales Orders → Upload Excel. For existing lines you may upload only:
+
+| PO Number | Line Number | REMAINING QTY |
+|---|---|---:|
+| 000450001 | 00010 | 600 |
+
+No NUPCO column or unused blank columns are required. Keep both identifiers as Text. To correct Delivered instead, use the exact heading `Delivered`; when Remaining is blank, the Delivered difference adjusts the current corrected Remaining. If both quantities are supplied, both are explicit targets. Ordered Qty changes only if `QTY` is supplied.
+
+Review old/new values and active commitments, then choose Confirm & Apply Updates and Confirm Update. A Remaining target cannot exceed Ordered minus active Booked and Sales PO Holds. All rows commit together; invalid or stale comparisons must be corrected/recompared first. No invoice, DOE, physical delivery or stock movement is created by a correction.
+
+Use `Line Status` = Active or Cancelled and `PO Status` = Active or Inactive. New records default to Active. Existing blank/absent statuses are preserved. Resolve active Booking/Holding commitments before cancelling a line. Cancelled lines remain visible in historical Sales views, contribute zero active demand and retain their corrected historical balance for explicit reactivation.
 
 ## Use the features
 

@@ -1,4 +1,4 @@
-"""Canonical Sales PO upload/download/export format (APEX 0214).
+"""Canonical Sales PO upload/download/export format (APEX 0226).
 
 The matching export supplies read-only business values. The downloadable blank
 upload template shares its exact headers but cannot directly post DOE/penalties,
@@ -8,8 +8,8 @@ Excel inputs, resolved using the existing canonical line fields and Facility Typ
 from io import BytesIO
 from pathlib import Path
 
-TEMPLATE_VERSION = "0214"
-TEMPLATE_FILENAME = "Sales_PO_38_Column_Template.xlsx"
+TEMPLATE_VERSION = "0226"
+TEMPLATE_FILENAME = "Sales_PO_39_Column_Template.xlsx"
 SHEET_NAME = "PO"
 
 # Exact additional/renamed column headings accepted by the established
@@ -40,13 +40,14 @@ HEADER_FIELDS = (
     ("Update Date", "update_date"), ("Remarks", "remarks"),
     ("Supervisor", "supervisor"), ("Med Rep", "med_rep"),
     ("Penalty Description", "penalty_report_description"),
+    ("Line Status", "line_status"),
     ("PO Status", "po_status"),
 )
 HEADERS = tuple(name for name, _ in HEADER_FIELDS)
 FIELD_KEYS = tuple(key for _, key in HEADER_FIELDS)
 COLUMN_COUNT = len(HEADERS)
-EXPORT_FORMAT = "sales_po_38_columns_0214"
-assert len(HEADERS) == 38 and len({name.casefold() for name in HEADERS}) == 38
+EXPORT_FORMAT = "sales_po_39_columns_0226"
+assert len(HEADERS) == 39 and len({name.casefold() for name in HEADERS}) == 39
 assert len(set(FIELD_KEYS)) == COLUMN_COUNT
 
 REFERENCE_ONLY_REVISED_FIELDS = frozenset({
@@ -62,14 +63,14 @@ def validate_template_workbook(workbook):
     """Reject an obsolete/corrupt bundled template; never fall back to legacy.
 
     This is only for the complete blank download. User partial-update uploads
-    continue to use smart_columns.patch_header_mapping and its three IDs.
+    continue to use smart_columns.patch_header_mapping and its two IDs.
     """
     if workbook.sheetnames != [SHEET_NAME]:
         raise ValueError("The Sales PO template must contain exactly one PO worksheet.")
     sheet = workbook[SHEET_NAME]
     if sheet.max_column != COLUMN_COUNT or tuple(cell.value for cell in sheet[1]) != HEADERS:
-        raise ValueError("The Sales PO template does not match the approved 38-column contract.")
-    if sheet.freeze_panes != "A2" or sheet.auto_filter.ref != "A1:AL101":
+        raise ValueError("The Sales PO template does not match the approved 39-column contract.")
+    if sheet.freeze_panes != "A2" or sheet.auto_filter.ref != "A1:AM101":
         raise ValueError("The Sales PO template is missing the current freeze panes or filter.")
     return sheet
 

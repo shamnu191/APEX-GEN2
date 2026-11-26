@@ -1,0 +1,111 @@
+(() => {
+  'use strict';
+  const root=document.querySelector('[data-asn-editor]');if(!root)return;
+  const $=id=>document.getElementById(id),data=JSON.parse($('asnData').textContent),base=root.dataset.base;
+  const csrf=document.querySelector('meta[name="csrf-token"]')?.content;
+  const states=new Map(),byId=new Map(data.lines.map(l=>[String(l.id),l]));
+  const storage=`apex:asn-update:${root.dataset.actor}:${data.id}`;
+  let current=null,busy=false,pending=null,proposal=[],page=1,leaving=false;
+  const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=String(text);if(cls)n.className=cls;return n;};
+  const cell=(row,value,cls)=>{const n=el('td',null,cls);if(value instanceof Node)n.append(value);else n.textContent=value??'—';row.append(n);return n;};
+  const number=(value,zero=false)=>{const raw=String(value??'').trim();if(!/^\d+$/.test(raw)||(!zero&&BigInt(raw)===0n)||BigInt(raw)>9223372036854775807n)throw Error('Enter a valid '+(zero?'non-negative':'positive')+' whole quantity.');return BigInt(raw);};
+  const fmt=value=>number(value,true).toLocaleString();
+  const error=value=>{$('asnError').textContent=value.message||String(value);$('asnError').hidden=false;};
+  const total=state=>[...state.selected.values()].reduce((n,s)=>n+number(s.quantity),0n);
+  const changedState=state=>state.release||state.selected.size>0;
+  const changed=()=>($('asnEditDate').value!==(data.delivery_date||''))||$('asnEditStatus').value!==data.status||[...states.values()].some(changedState);
+  const remaining=state=>number(byId.get(state.id).booked,true)-(state.release?0n:number(byId.get(state.id).allocated,true));
+  const getState=id=>{if(!states.has(id))states.set(id,{id,release:false,selected:new Map()});return states.get(id);};
+  const openLines=data.lines.filter(l=>l.status==='AWAITING_DELIVERY');
+  for(const line of openLines){const option=el('option',`${line.po_number} / ${line.line_number} · ${line.item}`);option.value=line.id;$('asnDeliveryChoice').append(option);}
+  $('asnDeliveryChoice').value=(openLines.find(l=>l.delivery_url)||openLines[0])?.id||'';
+  $('asnDeliveryChoiceLabel').hidden=openLines.length<2;
+  function delivery(){
+    const line=byId.get($('asnDeliveryChoice').value);
+    let message=changed()||pending?'Update pending changes before completing delivery.':line?.delivery_error||'';
+    if(!line)message=data.status==='Delivered'?'All ASN lines have been delivered.':'No open Booking line is available for delivery.';
+    $('asnCompleteDelivery').disabled=busy||!!pending||changed()||!line?.delivery_url;
+    $('asnDeliveryChoice').disabled=busy||!!pending;
+    $('asnDeliveryHelp').textContent=message||'Continue to Transfer Out. Inventory changes only after final confirmation.';
+  }
+  function refresh(){
+    const dirty=changed();if(dirty||pending)$('asnNotice').hidden=true;$('asnUnsaved').hidden=!dirty&&!pending;
+    $('asnUnsaved').textContent=pending?'Update awaiting confirmation':'Unsaved Changes';
+    $('asnUpdate').textContent=busy?(pending?'Updating…':'Update'):pending?'Retry Update':'Update';
+    $('asnUpdate').disabled=busy||(!pending&&(!dirty||!!root.querySelector('#asnSelected input:invalid')));
+    $('asnFields').disabled=busy||!!pending;
+    $('asnDateLabel').textContent=$('asnEditDate').value?'Optional':'Optional · Not Scheduled';
+    for(const line of data.lines){
+      const state=states.get(line.id),button=root.querySelector(`[data-allocation-action="${line.id}"]`);
+      if(button)button.textContent=number(line.allocated,true)>0n&&!state?.release?'Remove Allocation':'Allocate Batch';
+      const undo=root.querySelector(`[data-undo-allocation="${line.id}"]`);if(undo)undo.hidden=!state||!changedState(state);
+      const release=root.querySelector(`[data-release-note="${line.id}"]`);if(release)release.hidden=!state?.release;
+      const hint=root.querySelector(`[data-planned-allocation="${line.id}"]`);
+      if(hint)hint.textContent=state&&changedState(state)?'After Update: '+fmt((state.release?0n:number(line.allocated,true))+total(state)):'';
+    }
+    if(current){const state=getState(current),line=byId.get(current);$('asnBooked').textContent=fmt(line.booked);$('asnAllocated').textContent=fmt(line.allocated);$('asnDraft').textContent=fmt(total(state));$('asnRemaining').textContent=fmt(remaining(state)-total(state));}
+    delivery();
+  }
+  async function api(url,body){
+    const response=await fetch(url,{method:'POST',credentials:'same-origin',headers:{Accept:'application/json','Content-Type':'application/json','X-CSRFToken':csrf},body:JSON.stringify(body)});
+    let value;try{value=await response.json();}catch(_){throw Error('The server response could not be confirmed. Retry Update to check the same transaction.');}
+    if(!response.ok||value.ok===false){const e=Error(value.message||'The action could not be completed.');e.notApplied=value.not_applied===true;throw e;}return value;
+  }
+  async function run(fn){if(busy||pending)return;busy=true;refresh();$('asnError').hidden=true;try{await fn();}catch(e){error(e);}finally{busy=false;refresh();}}
+  const button=(label,fn)=>{const b=el('button',label,'btn btn-ghost btn-small');b.type='button';b.onclick=()=>run(fn);return b;};
+  function selection(){
+    $('asnSelected').replaceChildren();if(!current)return;
+    const state=getState(current);
+    for(const [id,row] of state.selected){
+      const tr=el('tr');cell(tr,row.warehouse_code+' · '+row.location);cell(tr,row.batch);cell(tr,(row.mfg_date||'—')+' / '+(row.exp_date||'—'));
+      const input=el('input');input.type='number';input.min='1';input.step='1';input.value=row.quantity;input.setAttribute('aria-label','Selected Quantity '+row.batch);
+      input.oninput=()=>{try{const qty=number(input.value);if(qty>number(row.available_qty,true)||total(state)-number(row.quantity)+qty>remaining(state))throw Error('Selected quantity exceeds eligible stock or Remaining to Allocate.');row.quantity=String(qty);input.setCustomValidity('');$('asnError').hidden=true;}catch(e){input.setCustomValidity(e.message);error(e);}refresh();};
+      cell(tr,input,'num');cell(tr,button('Remove',()=>{state.selected.delete(id);selection();refresh();}));$('asnSelected').append(tr);
+    }
+    refresh();
+  }
+  function draftRows(state){return [...state.selected.values()].map(r=>({warehouse_id:r.warehouse_id,allocation_id:r.allocation_id,inventory_id:r.inventory_id,location_id:r.location_id,item_id:r.item_id,quantity:r.quantity}));}
+  async function loadSources(next=1){
+    const warehouse=$('asnWarehouse').value;if(!current||!warehouse)throw Error('Choose a Warehouse.');
+    const value=await api(base+'/edit-sources',{snapshot:data.snapshot,booking_id:current,warehouse_id:warehouse,page:next,
+      release_booking_ids:[...states.values()].filter(s=>s.release).map(s=>s.id),
+      drafts:[...states.values()].map(s=>({booking_id:s.id,lines:draftRows(s)}))});
+    page=value.page;proposal=value.proposal;
+    $('asnStockMessage').textContent=`Eligible Available: ${fmt(value.available)} · ${number(value.shortfall,true)>0n?'Shortfall: '+fmt(value.shortfall):'FEFO sources ready'}`;
+    $('asnSources').replaceChildren();const state=getState(current);
+    for(const row of value.rows){
+      const tr=el('tr');tr.dataset.sourceId=row.allocation_id;
+      [row.location,row.batch,row.mfg_date||'—',row.exp_date||'—',fmt(row.available_qty)].forEach((x,i)=>cell(tr,x,i===4?'num':null));
+      const input=el('input');input.type='number';input.min='1';input.step='1';input.setAttribute('aria-label','Quantity to Allocate '+row.batch);cell(tr,input,'num');
+      cell(tr,button('Add',()=>{const qty=number(input.value);if(state.selected.has(row.allocation_id))throw Error('This source is already selected. Edit its pending quantity below.');if(qty>number(row.available_qty,true)||total(state)+qty>remaining(state))throw Error('Quantity exceeds eligible stock or Remaining to Allocate.');state.selected.set(row.allocation_id,{...row,quantity:String(qty)});selection();}));$('asnSources').append(tr);
+    }
+    $('asnSourcePages').replaceChildren();if(page>1)$('asnSourcePages').append(button('Previous',()=>loadSources(page-1)));$('asnSourcePages').append(el('span',`Page ${page} / ${value.pages}`));if(page<value.pages)$('asnSourcePages').append(button('Next',()=>loadSources(page+1)));
+  }
+  function showSelector(id){current=id;getState(id);$('asnWarehouse').value='';$('asnSources').replaceChildren();$('asnSourcePages').replaceChildren();$('asnStockMessage').textContent='';$('asnAllocation').hidden=false;const line=byId.get(id);$('asnAllocationTitle').textContent=`${line.item} · ${line.po_number} / ${line.line_number}`;selection();$('asnAllocation').scrollIntoView({behavior:'smooth',block:'nearest'});}
+  root.querySelectorAll('[data-allocation-action]').forEach(b=>b.onclick=()=>run(()=>{const id=b.dataset.allocationAction,line=byId.get(id),state=getState(id);if(number(line.allocated,true)>0n&&!state.release){state.release=true;state.selected.clear();if(current===id){current=null;$('asnAllocation').hidden=true;}}else showSelector(id);refresh();}));
+  root.querySelectorAll('[data-undo-allocation]').forEach(b=>b.onclick=()=>run(()=>{states.delete(b.dataset.undoAllocation);if(current===b.dataset.undoAllocation){current=null;$('asnAllocation').hidden=true;}refresh();}));
+  $('asnCloseSelector').onclick=()=>{current=null;$('asnAllocation').hidden=true;refresh();};
+  $('asnWarehouse').onchange=()=>run(()=>loadSources());$('asnRefresh').onclick=()=>run(()=>loadSources(page));
+  $('asnAuto').onclick=()=>run(async()=>{await loadSources();const state=getState(current),wid=$('asnWarehouse').value;for(const [id,row] of state.selected)if(row.warehouse_id===wid)state.selected.delete(id);for(const row of proposal)state.selected.set(row.allocation_id,{...row,quantity:String(row.quantity)});selection();});
+  $('asnEditDate').oninput=refresh;$('asnEditStatus').onchange=refresh;$('asnDeliveryChoice').onchange=delivery;
+  $('asnCompleteDelivery').onclick=()=>{if($('asnCompleteDelivery').disabled)return;const line=byId.get($('asnDeliveryChoice').value);if(line?.delivery_url){leaving=true;location.assign(line.delivery_url);}};
+  function newKey(){const bytes=crypto.getRandomValues(new Uint8Array(16));bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;const text=[...bytes].map(b=>b.toString(16).padStart(2,'0')).join('');return `${text.slice(0,8)}-${text.slice(8,12)}-${text.slice(12,16)}-${text.slice(16,20)}-${text.slice(20)}`;}
+  function requestBody(){
+    const result={request_key:newKey(),snapshot:data.snapshot,allocations:[]};
+    if($('asnEditDate').value!==(data.delivery_date||''))result.delivery_date=$('asnEditDate').value;
+    if($('asnEditStatus').value!==data.status)result.status=$('asnEditStatus').value;
+    for(const state of states.values())if(changedState(state))result.allocations.push({booking_id:state.id,mode:state.release?(state.selected.size?'replace':'remove'):'add',lines:draftRows(state)});
+    return result;
+  }
+  $('asnUpdate').onclick=async()=>{
+    if(busy||$('asnUpdate').disabled)return;
+    if(!pending){pending=requestBody();sessionStorage.setItem(storage,JSON.stringify(pending));}
+    busy=true;refresh();$('asnError').hidden=true;
+    try{const result=await api(base+'/update',pending);sessionStorage.removeItem(storage);sessionStorage.setItem(storage+':notice',result.result.message);pending=null;leaving=true;location.reload();}
+    catch(e){if(e.notApplied){pending=null;sessionStorage.removeItem(storage);}error(e);}
+    finally{busy=false;refresh();}
+  };
+  try{pending=JSON.parse(sessionStorage.getItem(storage)||'null');const notice=sessionStorage.getItem(storage+':notice');if(notice){$('asnNotice').textContent=notice;$('asnNotice').hidden=false;sessionStorage.removeItem(storage+':notice');}}catch(_){}
+  window.addEventListener('beforeunload',e=>{if(!leaving&&(changed()||pending)){e.preventDefault();e.returnValue='';}});
+  refresh();
+})();

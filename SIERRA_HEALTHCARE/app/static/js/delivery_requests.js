@@ -1,5 +1,6 @@
 (()=>{
   const cfg=window.DELIVERY_REQUEST_PO_FIRST_CONFIG||{};
+  const showStock=cfg.stockVisible===true;
   const restored=cfg.restore||{};let restorePending=Boolean(restored.restored_po_number||restored.po_number);
   const form=document.getElementById('deliveryRequestForm');
   if(!form)return;
@@ -71,7 +72,7 @@
     if(!raw)message='Required Quantity is required for the selected Line.';
     else if(!/^\d+$/.test(raw)||qty<=0n||qty>9223372036854775807n)message='Required Quantity must be a positive whole number.';
     else if(qty>max)message=`Maximum available to request: ${fmt(max)}`;
-    if(!message&&modeHidden?.value==='ORIGINAL_ONLY'){
+    if(!message&&showStock&&modeHidden?.value==='ORIGINAL_ONLY'){
       const required=selectedBoxes().map(box=>box.closest('[data-delivery-request-row]')).filter(other=>other.dataset.itemId===row.dataset.itemId).reduce((sum,other)=>{const text=other.querySelector('.delivery-required-qty')?.value||'0';return sum+(/^\d+$/.test(text)?BigInt(text):0n);},0n);
       const eligible=BigInt(row.dataset.available||'0');
       if(required>eligible)message=`Replacement is not allowed. This item requires ${required.toLocaleString()} across selected lines; eligible stock is ${eligible.toLocaleString()}.`;
@@ -80,7 +81,7 @@
     return !message;
   };
   const refreshCoverage=()=>{
-    if(!window.ApexDeliveryCoverage)return;
+    if(!showStock||!window.ApexDeliveryCoverage)return;
     const selected=selectedBoxes().map(box=>box.closest('[data-delivery-request-row]'));
     const data=selected.map(row=>({id:row.querySelector('.delivery-request-line-checkbox').value,item_id:row.dataset.itemId,item_name:row.dataset.productName,item_code:row.dataset.itemCode,requested:row.querySelector('.delivery-required-qty').value,available:row.dataset.available,valid:(()=>{const value=row.querySelector('.delivery-required-qty').value;return !/^\d+$/.test(value)||BigInt(value)<=BigInt(row.dataset.requestable||'0');})()}));
     const summary=window.ApexDeliveryCoverage.available(data);
@@ -188,10 +189,10 @@
     lineBody.replaceChildren();
     lines.forEach((line)=>{
       const tr=document.createElement('tr');
-      tr.dataset.areaId=String(line.area_id||'');tr.dataset.itemId=String(line.item_id);tr.dataset.available=line.eligible_available_qty == null ? '' : String(line.eligible_available_qty);tr.dataset.itemCode=String(line.item_code||'');tr.dataset.deliveryRequestRow='1';tr.dataset.lineNumber=String(line.line_number||'');tr.dataset.productName=String(line.item_name||'Product');tr.dataset.requestable=String(line.requestable_qty||0);
+      tr.dataset.areaId=String(line.area_id||'');tr.dataset.itemId=String(line.item_id);if(showStock)tr.dataset.available=line.eligible_available_qty == null ? '' : String(line.eligible_available_qty);tr.dataset.itemCode=String(line.item_code||'');tr.dataset.deliveryRequestRow='1';tr.dataset.lineNumber=String(line.line_number||'');tr.dataset.productName=String(line.item_name||'Product');tr.dataset.requestable=String(line.requestable_qty||0);
       tr.innerHTML=`<td class="delivery-select-column"><input class="delivery-request-line-checkbox" type="checkbox" name="line_ids" value="${esc(line.operations_entry_id)}" ${line.selectable===false?'disabled':''}></td><td><span class="cell-primary mono">${esc(line.line_number||'—')}</span></td><td><span class="cell-primary table-clamp" title="${esc(line.item_name||'—')}">${esc(line.item_name||'—')}</span></td><td class="quantity-cell"><strong>${fmt(line.remaining_qty)}</strong></td><td class="quantity-cell"><strong>${fmt(line.active_requested_qty)}</strong></td><td class="quantity-cell required-qty-cell"><input class="delivery-required-qty" type="number" name="required_qty_${esc(line.operations_entry_id)}" min="1" max="${esc(line.requestable_qty||0)}" step="1" inputmode="numeric" disabled placeholder="Quantity"><small class="delivery-required-error" hidden></small></td>`;
       const identity=document.createElement('small');identity.className='cell-secondary';identity.textContent=[line.item_code,line.nupco_code?`NUPCO ${line.nupco_code}`:''].filter(Boolean).join(' · ');if(identity.textContent)tr.cells[2].append(identity);
-      const stock=document.createElement('small');stock.className='cell-secondary';stock.textContent=`Eligible stock: ${fmt(line.eligible_available_qty)}`;tr.cells[2].append(stock);
+      if(showStock){const stock=document.createElement('small');stock.className='cell-secondary';stock.textContent=`Eligible stock: ${fmt(line.eligible_available_qty)}`;tr.cells[2].append(stock);}
       if(line.selectable===false){const status=document.createElement('small');status.className='cell-secondary';status.textContent=line.request_state||'Not requestable';tr.cells[2].append(status);}
       (line.active_requests||[]).forEach(request=>{const link=document.createElement('a');link.className='cell-secondary';link.href=request.url;link.textContent=request.reference;tr.cells[2].append(link);});
       lineBody.append(tr);

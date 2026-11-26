@@ -152,12 +152,10 @@ def operations_requirement_subquery(user, spec: dict, name: str = "mnc_requireme
     booked = active_booked_qty_subquery(f"{name}_booking")
     held = active_on_hold_qty_subquery(f"{name}_hold")
     doe = effective_doe_qty_subquery(f"{name}_doe")
-    remaining = (
-        func.coalesce(OperationsOrderLine.quantity, 0)
-        - func.coalesce(invoiced.c.invoiced_qty, 0)
-        - func.coalesce(booked.c.booked_qty, 0)
-        - func.coalesce(held.c.on_hold_qty, 0) - func.coalesce(doe.c.doe_qty, 0)
-    )
+
+    from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import remaining_qty_expression
+    from SIERRA_HEALTHCARE.app.modules.operations.closure import open_po_predicate
+    remaining = case((open_po_predicate(), remaining_qty_expression(invoiced=invoiced.c.invoiced_qty, booked=booked.c.booked_qty, held=held.c.on_hold_qty, doe=doe.c.doe_qty)), else_=0)
     stmt = (
         select(
             OperationsOrderLine.item_id.label("item_id"),
@@ -316,7 +314,10 @@ def top_due_pos_payload(user, spec: dict):
     booked = active_booked_qty_subquery("mnc_top_due_book")
     held = active_on_hold_qty_subquery("mnc_top_due_hold")
     doe = effective_doe_qty_subquery("mnc_top_due_doe")
-    remaining = (func.coalesce(OperationsOrderLine.quantity, 0) - func.coalesce(invoiced.c.invoiced_qty, 0) - func.coalesce(booked.c.booked_qty, 0) - func.coalesce(held.c.on_hold_qty, 0) - func.coalesce(doe.c.doe_qty, 0))
+
+    from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import remaining_qty_expression
+    from SIERRA_HEALTHCARE.app.modules.operations.closure import open_po_predicate
+    remaining = case((open_po_predicate(), remaining_qty_expression(invoiced=invoiced.c.invoiced_qty, booked=booked.c.booked_qty, held=held.c.on_hold_qty, doe=doe.c.doe_qty)), else_=0)
     stmt = (
         select(OperationsOrder.id, OperationsOrder.external_po_number.label("label"), func.sum(remaining).label("value"))
         .select_from(OperationsOrderLine).join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
@@ -626,7 +627,10 @@ def expiry_batch_detail_statement(spec:dict):
 def requirement_detail_statement(user,spec:dict):
     inv=effective_invoiced_qty_subquery("mnc_req_detail_inv"); book=active_booked_qty_subquery("mnc_req_detail_book"); hold=active_on_hold_qty_subquery("mnc_req_detail_hold")
     doe=effective_doe_qty_subquery("mnc_req_detail_doe")
-    remaining=func.coalesce(OperationsOrderLine.quantity,0)-func.coalesce(inv.c.invoiced_qty,0)-func.coalesce(book.c.booked_qty,0)-func.coalesce(hold.c.on_hold_qty,0)-func.coalesce(doe.c.doe_qty,0)
+
+    from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import remaining_qty_expression
+    from SIERRA_HEALTHCARE.app.modules.operations.closure import open_po_predicate
+    remaining = case((open_po_predicate(), remaining_qty_expression(invoiced=inv.c.invoiced_qty, booked=book.c.booked_qty, held=hold.c.on_hold_qty, doe=doe.c.doe_qty)), else_=0)
     stmt=select(OperationsOrderLine.id,OperationsOrder.external_po_number.label("po"),OperationsOrderLine.line_number,Item.item_code,Item.item_name,OperationsOrderLine.quantity.label("order_qty"),func.coalesce(inv.c.invoiced_qty,0).label("invoiced_qty"),func.coalesce(book.c.booked_qty,0).label("booked_qty"),func.coalesce(hold.c.on_hold_qty,0).label("on_hold_qty"),remaining.label("remaining_qty"),OperationsOrderLine.med_rep.label("sales_rep"),OperationsOrderLine.tender,OperationsOrderLine.hospital.label("delivery_type"),OperationsOrderLine.delivery_location.label("delivery_location")).select_from(OperationsOrderLine).join(OperationsOrder,OperationsOrder.id==OperationsOrderLine.operations_order_id).join(Item,Item.id==OperationsOrderLine.item_id).outerjoin(inv,inv.c.operations_order_line_id==OperationsOrderLine.id).outerjoin(book,book.c.operations_order_line_id==OperationsOrderLine.id).outerjoin(hold,hold.c.operations_order_line_id==OperationsOrderLine.id).outerjoin(doe,doe.c.operations_order_line_id==OperationsOrderLine.id).where(OperationsOrderLine.is_active.is_(True), open_po_predicate())
     pred=operations_line_scope_predicate(user)
     if pred is not None:stmt=stmt.where(pred)

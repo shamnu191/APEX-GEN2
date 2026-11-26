@@ -348,7 +348,7 @@ def _smart_batch_preview(batch):
     for row in result.items:
         public.append(dict(id=str(row.id), excel_row=row.excel_row, po_number=row.po_number,
             line_number=row.line_number, nupco_code=row.nupco_code, item_code=(row.payload or {}).get('item_code'),
-            item_name=row.item_name, status=public_status(row), action=row.action, errors=row.errors,
+            item_name=row.item_name, review=(row.payload or {}).get("_review", {}), status=public_status(row), action=row.action, errors=row.errors,
             operations_order_id=str(row.operations_order_id) if row.operations_order_id else None,
             operations_line_id=str(row.operations_line_id) if row.operations_line_id else None,
             changes=public_changes(grouped.get(row.id, [])) if row.action != 'NEW_LINE' else new_line_values(row)))

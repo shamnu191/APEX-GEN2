@@ -30,8 +30,10 @@ def refresh():
     # The appended status header inherits the existing header design.
     ws['AL1']._style = copy(ws['AK1']._style)
     ws['AL1'].number_format = '@'
+    ws['AM1']._style = copy(ws['AK1']._style)
+    ws['AM1'].number_format = '@'
     ws.freeze_panes = 'A2'
-    ws.auto_filter.ref = 'A1:AL101'
+    ws.auto_filter.ref = 'A1:AM101'
     ws.print_title_rows = '1:1'
     ws.sheet_view.showGridLines = False
     ws.sheet_properties.pageSetUpPr.fitToPage = True
@@ -43,7 +45,7 @@ def refresh():
              'total_price', 'total_price_delivered', 'total_price_remaining'}
     quantities = {'quantity', 'delivered', 'remaining', 'on_hold', 'booked', 'invoiced_qty', 'doe_qty'}
     dates = {'schedule_date', 'update_date'}
-    reference = {'item_type', 'item_code', 'product_description', 'price_w_vat', 'remaining',
+    reference = {'item_type', 'item_code', 'product_description', 'price_w_vat',
                  'on_hold', 'booked', 'invoiced_qty', 'doe_qty', 'doe_unit_price_difference',
                  'doe_value', 'stock_availability_qty', 'total_price', 'total_price_delivered',
                  'total_price_remaining', 'update_date', 'penalty_report_description'}
@@ -56,8 +58,11 @@ def refresh():
         'schedule_date': 'Use an Excel date or YYYY-MM-DD. [CLEAR] deliberately clears the date.',
         'vat_rate': 'Use 0% or 15%. New normal lines require an explicit rate. Existing-line blank means No Change.',
         'quantity': 'New normal lines require QTY. Existing-line changes must satisfy canonical commitments; zero is a value.',
-        'delivered': 'New lines only: optional historical delivered opening; blank means zero. Existing Delivered cannot be changed here.',
-        'po_status': 'Active or Inactive (case-insensitive). One header status for all PO lines; contradictory explicit values are rejected. Resolve Bookings/Holds/pending deliveries before inactivation. Blank or absent means No Change. [CLEAR] is not allowed.',
+        'delivered': 'Historical correction on existing lines. If Remaining is not supplied, New Remaining = Current Remaining + Old Delivered - New Delivered. Does not change Ordered Qty or physical stock. New lines: optional opening Delivered; blank means zero.',
+        'remaining': 'Absolute historical Remaining target on existing lines. Ordered Qty is unchanged. Maximum = Ordered - active Booked - active Sales PO Holds. Blank means No Change; zero is an explicit value.',
+        'nupco_code': 'Optional for existing PO/Line updates. If supplied, must match the linked Item. New normal lines require a valid canonical Item.',
+        'line_status': 'Active or Cancelled. New lines default to Active. Existing blank/omitted status means No Change. Release active Booking/Holding quantities before cancellation.',
+        'po_status': 'Active or Inactive (case-insensitive). One header status for all PO lines; contradictory explicit values are rejected. Resolve Bookings/Holds/pending deliveries before inactivation. New POs default to Active; existing blank or absent means No Change. [CLEAR] is not allowed.',
         'supervisor': 'Use an authorized canonical Sales account; Supervisor and Med Rep must remain a valid pair.',
         'med_rep': 'Use an authorized canonical Sales account; Supervisor and Med Rep must remain a valid pair.',
     }
@@ -67,7 +72,7 @@ def refresh():
                '#,##0;[Red](#,##0);0' if field in quantities else
                'yyyy-mm-dd' if field in dates else '0%' if field == 'vat_rate' else '@')
         ws.column_dimensions[get_column_letter(col)].number_format = fmt
-        note = ('Required identification. ' if field in {'po_number', 'line_number', 'nupco_code'} else
+        note = ('Required identification. ' if field in {'po_number', 'line_number'} else
                 'Reference only: leave blank on upload; existing business values are not overwritten. ' if field in reference else
                 'Optional existing-line update: omitted or blank means No Change. ')
         if field in identifiers:
@@ -86,6 +91,7 @@ def refresh():
     for field, choices, prompt in (
         ('delivery_mode', 'NUPCO WH,HOSPITAL WH', 'Blank means No Change. [CLEAR] removes the assignment.'),
         ('vat_rate', '0%,15%', 'Use 0% or 15%; blank preserves an existing rate.'),
+        ('line_status', 'Active,Cancelled', 'New lines default to Active; existing blank preserves status.'),
         ('po_status', 'Active,Inactive', 'One consistent PO status. Blank means No Change.'),
     ):
         col = get_column_letter(CONTRACT['FIELD_KEYS'].index(field) + 1)
@@ -102,7 +108,7 @@ def refresh():
     CONTRACT['validate_template_workbook'](wb)
     wb.save(path)
     wb.close()
-    print(f'Updated {path.name}: one PO worksheet, {len(CONTRACT["HEADERS"])} columns, AK Penalty Description, AL PO Status.')
+    print(f'Updated {path.name}: one PO worksheet, {len(CONTRACT["HEADERS"])} columns, AK Penalty Description, AL Line Status, AM PO Status.')
 
 
 if __name__ == '__main__':

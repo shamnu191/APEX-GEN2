@@ -12,6 +12,7 @@ from SIERRA_HEALTHCARE.app.modules.items.models import Item
 from SIERRA_HEALTHCARE.app.modules.po_types.models import POType
 from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrder, OperationsOrderLine, OperationsBooking
 from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import (
+    remaining_qty_expression,
     active_booked_qty_subquery,
     active_on_hold_qty_subquery,
 )
@@ -44,16 +45,9 @@ def tracking_doe_qty_expression():
 
 
 def tracking_remaining_qty_expression():
-    # Final operational rule; deliberately not clamped so historical integrity
-    # problems remain visible instead of being hidden as zero.
-    return (
-        func.coalesce(OperationsOrderLine.quantity, 0)
-        - tracking_invoiced_qty_expression()
-        - tracking_booked_qty_expression()
-        - tracking_on_hold_qty_expression()
-        - tracking_doe_qty_expression()
-        - func.coalesce(OperationsOrderLine.opening_delivered_qty, 0)
-    )
+    return remaining_qty_expression(invoiced=tracking_invoiced_qty_expression(),
+        booked=tracking_booked_qty_expression(), held=tracking_on_hold_qty_expression(),
+        doe=tracking_doe_qty_expression())
 
 
 def tracking_total_price_remaining_expression():
@@ -94,6 +88,7 @@ def system_update_date_expr():
 
 
 SORT_COLUMNS = {
+    "line_status": OperationsOrderLine.is_cancelled,
     "id": OperationsOrderLine.id,
     "po_number": OperationsOrder.external_po_number,
     "line_number": OperationsOrderLine.line_number,
@@ -152,6 +147,7 @@ def _column_filter_defs():
         "id": (OperationsOrderLine.id, "int", "exact"),
         "po_number": (OperationsOrder.external_po_number, "text", "contains"),
         "po_status": (OperationsOrder.po_status, "text", "exact"),
+        "line_status": (case((OperationsOrderLine.is_cancelled.is_(True), "Cancelled"), else_="Active"), "text", "exact"),
         "line_number": (OperationsOrderLine.line_number, "text", "contains"),
         "po_type": (OperationsOrderLine.po_type_id, "int", "exact"),
         "nupco_code": (Item.nupco_code, "text", "contains"),
@@ -251,6 +247,11 @@ def _apply_filters(stmt, args):
     if status in ('Active', 'Inactive'):
         stmt = stmt.where(OperationsOrder.po_status == status)
     elif status and status != 'All':
+        stmt = stmt.where(false())
+    line_status = str(args.get("line_status") or "").strip().title()
+    if line_status in ("Active", "Cancelled"):
+        stmt = stmt.where(OperationsOrderLine.is_cancelled.is_(line_status == "Cancelled"))
+    elif line_status and line_status != "All":
         stmt = stmt.where(false())
     if args.get("home_filter") == "open":
         stmt = stmt.where(tracking_remaining_qty_expression() > 0, OperationsOrder.is_closed.is_(False), OperationsOrder.po_status == 'Active', OperationsOrderLine.is_cancelled.is_(False))

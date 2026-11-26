@@ -1,18 +1,42 @@
-# APEX GEN2 0225
+# APEX GEN2 0228
 
-Complete local application based on APEX_0224_DigitalOcean.zip. Nothing deployed. Read START_HERE.md before updating your local database. Existing DigitalOcean runtime configuration is retained.
+Complete application updated from APEX_0227_Sales_Stock_Visibility_Complete.zip. Local development only. Read START_HERE.md before running the application. This release adds no migration or runtime dependency.
 
-Operations → Auto Allocation → Create Auto Allocation → Upload Excel now has two radio options:
+## ASN Booking detail
 
-- **Sales PO Reference**: the five-column Sales PO Allocation worksheet uses PO Number, Line Number, Item, Open Qty, Qty to Book. At least one percentage strategy is required. Current canonical PO status, remaining quantity, existing commitments, exclusions and permissions continue to govern normal FEFO proposals, drafts and linked Booking confirmation. Eligible partial allocations remain supported. Upload/draft/export reserve no stock; Confirm & Book reserves the reviewed quantity once. Existing older five-column worksheets remain accepted only in this mode.
-- **Direct Entry**: the four-column Direct Allocation worksheet uses PO Number, Line Number, Product Name, Qty to Allocate. Product Name alone or PO + Line identifies the Item. Product Name takes precedence over stale PO references. Ambiguous matches require an explicit existing Item selection. PO-only lookup projects identity fields, with no PO quantities, status, schedule or Sales-area eligibility check. Operations permissions still apply. Upload & Allocate Now commits eligible Inventory reservations immediately, including partial and no-stock results. It creates no Sales PO, Booking, ASN or Delivery Schedule record.
+Open Operations → ASN Booking and select an ASN. The detail page has one top-right **Update** button, with optional Delivery Date and ASN Status side by side. Current batches and their exact Warehouse/Location allocations appear inline. No Reason input or separate date/status/allocation save is required.
 
-Both modes use the shared canonical eligible-source query and FEFO source-selection primitive. Direct reservations join the existing Inventory balance ownership aggregate, reducing Available once while retaining Physical On Hand. Expired, blocked, SFDA-pending and already reserved stock are excluded. Source locks followed by receipt locks, fresh availability reads, a signed actor/workspace/mode submission token, an idempotency key and transactional audits protect posting. Release/Cancel returns active reservations to zero without a stock movement; eligible availability then recalculates. Physical relocation carries active reservation ownership to the actual position while retaining the original allocation snapshot.
+- **Allocate Batch** opens the inline source selector. Choose a Warehouse, use Auto Select FEFO or select eligible sources, and adjust the pending quantities. Several batches, locations and warehouses can be selected.
+- **Remove Allocation** stages release of the line's active physical reservation. The existing reservation stays active until Update succeeds. Choose Allocate Batch after staging removal to replace the sources instead.
+- **Update** commits all pending date, status and allocation changes in one transaction. If any source or permission check fails, every change rolls back. Other lines remain unchanged unless explicitly edited or affected by an authorized header-level cancellation.
+- Removing or replacing physical sources preserves Booked Quantity. Date-only edits preserve allocations. Rejected/Cancelled statuses retain their canonical cancellation behavior. Delivered requires confirmed delivery evidence.
+- **Complete Delivery**, at the bottom-right, opens the existing four-step Transfer Out workflow for the selected eligible line. Fully allocated stock, delivery permissions and saved edits are required. Only final Transfer Out confirmation deducts physical Inventory. A multi-line ASN becomes Delivered after all its lines are delivered.
 
-Direct Excel Stock Allocation records retain Pending PO Link, optional PO/line references, canonical Item/receipt/source/location IDs, requested and reserved quantities, actor/time and original source snapshots. A future authorized linking service can lock these positions and adopt their ownership into a canonical Booking in one transaction, retiring the direct owner at the same time. This release does not perform that future linking or change PO quantities automatically.
+Date changes update the linked canonical Bookings and their Delivery Schedule representation. The Sales PO Schedule Date is unchanged. Exact source identities and history are preserved even when a batch summary combines stock from several locations.
 
-Reports in both modes use **Allocation Summary**, **Batch Allocation**, **Location Allocation**. Each uploaded requirement stays distinct. Printed batch names are normalized for presentation only; conflicting dates display Multiple Dates — See Location Allocation. Committed totals come from original snapshots and must reconcile across all three sheets. Direct reports additionally show active reserved quantities and record status, so released records retain their allocation history without implying an active reservation.
+## Update recovery and access
 
-Healthcare adds forward-only migration `20261125_0225_direct_excel`, after `20261125_0222_expired_return`, in both retained Healthcare migration profiles. It creates three business reservation-owner tables with BIGINT relationships to existing Inventory; there is no second stock ledger or business database. The guard rejects Sierra Life. Existing migration history checksums are preserved; the new revision is added to the manifests.
+An unsaved-change indicator identifies pending edits. Stale pages must be reloaded before making a new update. If a submitted response is interrupted, **Retry Update** checks the same transaction using its saved request identity; it does not repeat a successful release or reservation.
 
-Healthcare DATABASE_URL remains `defaultdb`. Sierra Life SIERRA_LIFE_DATABASE_URL remains `apex_sierra_life`, with its separate session and migration history unchanged. No new dependency is required. Tests, verification outputs, screenshots, logs, caches, credentials, keys and nested ZIP archives are excluded from the complete application package.
+Existing per-action Date, Status, Cancel, Allocation and Delivery/Transfer Out permissions apply separately. Sales Area scope limits visible lines and their quantities. Users who cannot manage every child line cannot edit the shared ASN date or status. Audit history records the actor, time, references, old/new values and system-generated action descriptions.
+
+## Retained workflows
+
+The complete source retains ASN creation and six-column Excel upload, Operations Booking, FEFO and Auto Allocation, Delivery Schedule, Inventory and Item Analysis, invoices, and the existing Sales request workflow.
+
+Salesman and Sales Supervisor accounts cannot see live eligible-stock quantities on Delivery Request creation screens. The server still enforces the original stock and replacement validations. Replacement Allowed remains an explicit mandatory choice; Warehouse stock visibility and fulfillment controls remain available to authorized users.
+
+Warehouse and Operations physical Holdings remain indefinite until an authorized manual action. Sales/requester proposal-response holds retain their separate three-day expiry. Expired held stock remains accounted for and ineligible for new allocation. Expired Stock and Expired Return continue to use canonical physical Inventory and movement services.
+
+Sales PO partial Excel corrections retain PO Number + Line Number identification for existing records, blank/omitted No Change behavior, explicit quantity targets, independent line/PO statuses and preview/confirmation. Historical corrections do not create physical delivery evidence. Auto Allocation retains separate Sales PO Reference and Direct Entry Excel modes.
+
+## Application and databases
+
+- One application with two independent workspaces.
+- Sierra Healthcare: DATABASE_URL → defaultdb.
+- Sierra Life: SIERRA_LIFE_DATABASE_URL → apex_sierra_life.
+- Separate PostgreSQL sessions, migration histories, permissions and signed intercompany integration.
+- Healthcare local/cloud migration head: 20261126_0226_po_corrections.
+- Sierra Life migration head: life_0011_proposal_terms.
+
+Sierra Life source and all migration files remain unchanged from 0227. Existing DigitalOcean-compatible configuration, dependencies, startup files and runtime integrity checks are included. No deployment is performed by this update. Credentials, signing keys, test suites, verification results, temporary files and old ZIPs are excluded from the application package.

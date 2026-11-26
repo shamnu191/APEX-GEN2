@@ -54,12 +54,10 @@ def _active_demand_statement(user, spec: dict):
     booked = active_booked_qty_subquery("plan_line_booked")
     held = active_on_hold_qty_subquery("plan_line_held")
     doe = effective_doe_qty_subquery("plan_line_doe")
-    remaining = (
-        func.coalesce(OperationsOrderLine.quantity, 0)
-        - func.coalesce(invoiced.c.invoiced_qty, 0)
-        - func.coalesce(booked.c.booked_qty, 0)
-        - func.coalesce(held.c.on_hold_qty, 0) - func.coalesce(doe.c.doe_qty, 0)
-    )
+
+    from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import remaining_qty_expression
+    from SIERRA_HEALTHCARE.app.modules.operations.closure import open_po_predicate
+    remaining = case((open_po_predicate(), remaining_qty_expression(invoiced=invoiced.c.invoiced_qty, booked=booked.c.booked_qty, held=held.c.on_hold_qty, doe=doe.c.doe_qty)), else_=0)
     stmt = (
         select(
             OperationsOrderLine.id.label("line_id"), OperationsOrderLine.item_id,

@@ -131,6 +131,9 @@ class OperationsOrderLine(db.Model):
     # Initial delivered quantity entered from a historical Sales PO workbook.
     # Not an Invoice and not a new stock transfer; never reset by booking updates.
     opening_delivered_qty: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    # Signed historical correction of the canonical balance, never an Ordered amendment.
+    # Active bookings/response holds continue to be deducted from this balance.
+    historical_remaining_adjustment: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     remaining: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     line_type: Mapped[str] = mapped_column(String(16), nullable=False, default="NORMAL", server_default="NORMAL")
     adjustment_value: Mapped[Decimal | None] = mapped_column(Numeric(18, 3), nullable=True)

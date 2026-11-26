@@ -19,7 +19,7 @@
   const serializeDraft=()=>[...draft.values()].map(row=>({item_id:String(row.item.item_id),quantity:String(row.quantity)}));
 
   function refreshCoverage(editing=null){
-    if(!window.ApexDeliveryCoverage)return;
+    if(cfg.stockVisible!==true||!window.ApexDeliveryCoverage)return;
     const rows=[...draft.values()].map(row=>({id:String(row.item.item_id),item_id:String(row.item.item_id),item_name:row.item.item_name,item_code:row.item.item_code,requested:editing&&editing.id===String(row.item.item_id)?editing.quantity:row.quantity,available:row.item.eligible_available_qty}));
     if(selected&&!draft.has(String(selected.item_id)))rows.push({id:String(selected.item_id),item_id:String(selected.item_id),item_name:selected.item_name,item_code:selected.item_code,requested:qty.value,available:selected.eligible_available_qty});
     const summary=window.ApexDeliveryCoverage.available(rows);

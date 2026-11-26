@@ -10,6 +10,7 @@ from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import apply_operation
 from .celiac import celiac_line_predicate
 from .po_context import context_for_entries
 from .services import delivery_line_availability, active_request_links_by_entry
+from .stock_visibility import can_view_request_stock
 
 
 def resolve_sales_po(po_id, user):
@@ -38,6 +39,7 @@ def request_line_projection(lines, user):
         available_by_item_statement({line.item_id for line in lines if line.item_id}))}
     states = {row.operations_entry_id:row for row in delivery_line_availability(lines)}
     links = active_request_links_by_entry([line.id for line in lines], user)
+    show_stock = can_view_request_stock(user)
     results = []
     for line in lines:
         state = states.get(line.id)
@@ -50,7 +52,8 @@ def request_line_projection(lines, user):
             item_code=line.item.item_code if line.item else '',
             nupco_code=(line.item.nupco_code or '') if line.item else '',
             area_id=str(line.area_id or ''), area=line.area or '',
-            eligible_available_qty=str(stock.get(line.item_id,0)), remaining_qty=str(state.remaining_qty),
+            **({'eligible_available_qty': str(stock.get(line.item_id, 0))} if show_stock else {}),
+            remaining_qty=str(state.remaining_qty),
             active_requested_qty=str(state.active_requested_qty), requestable_qty=str(state.requestable_qty),
             selectable=selectable, request_state=state.request_state if line.item and line.item.is_active else 'Inactive Item',
             active_requests=[dict(link, url=url_for('delivery_requests.operations_request_details',request_id=int(link['id'])))

@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Iterable
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import (
@@ -30,6 +30,8 @@ class TrackingQuantitySnapshot:
     remaining_qty: int
     doe_qty: int = 0
     opening_delivered_qty: int = 0
+    historical_remaining_qty: int = 0
+    historical_remaining_adjustment: int = 0
 
 
 def active_booked_qty_subquery(name: str = "active_booked_qty", *, line_ids=None):
@@ -75,7 +77,7 @@ def active_on_hold_qty_subquery(name: str = "active_on_hold_qty", *, line_ids=No
     return stmt.subquery(name)
 
 
-def remaining_qty_value(quantity, invoiced_qty=0, booked_qty=0, on_hold_qty=0, doe_qty=0, opening_delivered_qty=0) -> int:
+def remaining_qty_value(quantity, invoiced_qty=0, booked_qty=0, on_hold_qty=0, doe_qty=0, opening_delivered_qty=0, historical_remaining_adjustment=0) -> int:
     """Final Operations Remaining rule; deliberately does not clamp negatives."""
     return (
         int(quantity or 0)
@@ -84,7 +86,18 @@ def remaining_qty_value(quantity, invoiced_qty=0, booked_qty=0, on_hold_qty=0, d
         - int(on_hold_qty or 0)
         - int(doe_qty or 0)
         - int(opening_delivered_qty or 0)
+        + int(historical_remaining_adjustment or 0)
     )
+
+
+def remaining_qty_expression(*, invoiced=0, booked=0, held=0, doe=0, historical=False):
+    """Shared SQL balance. Cancellation masks demand without destroying its history."""
+    line = OperationsOrderLine
+    balance = (func.coalesce(line.quantity, 0) - func.coalesce(invoiced, 0)
+        - func.coalesce(booked, 0) - func.coalesce(held, 0) - func.coalesce(doe, 0)
+        - func.coalesce(line.opening_delivered_qty, 0)
+        + func.coalesce(line.historical_remaining_adjustment, 0))
+    return balance if historical else case((line.is_cancelled.is_(True), 0), else_=balance)
 
 
 def tracking_quantity_snapshots_by_line_ids(line_ids: Iterable[int], *, exclude_offer_id=None) -> dict[int, TrackingQuantitySnapshot]:
@@ -108,6 +121,7 @@ def tracking_quantity_snapshots_by_line_ids(line_ids: Iterable[int], *, exclude_
             OperationsOrderLine.id,
             func.coalesce(OperationsOrderLine.quantity, 0).label("quantity"),
             func.coalesce(OperationsOrderLine.opening_delivered_qty, 0).label("opening_delivered_qty"),
+            OperationsOrderLine.historical_remaining_adjustment, OperationsOrderLine.is_cancelled,
             func.coalesce(invoices.c.invoiced_qty, 0).label("invoiced_qty"),
             func.coalesce(bookings.c.booked_qty, 0).label("booked_qty"),
             func.coalesce(holds.c.on_hold_qty, 0).label("on_hold_qty"),
@@ -131,7 +145,9 @@ def tracking_quantity_snapshots_by_line_ids(line_ids: Iterable[int], *, exclude_
             invoiced_qty=invoiced,
             booked_qty=booked,
             on_hold_qty=hold,
-            remaining_qty=remaining_qty_value(qty, invoiced, booked, hold, row.doe_qty, row.opening_delivered_qty),
+            remaining_qty=0 if row.is_cancelled else remaining_qty_value(qty, invoiced, booked, hold, row.doe_qty, row.opening_delivered_qty, row.historical_remaining_adjustment),
+            historical_remaining_qty=remaining_qty_value(qty, invoiced, booked, hold, row.doe_qty, row.opening_delivered_qty, row.historical_remaining_adjustment),
+            historical_remaining_adjustment=int(row.historical_remaining_adjustment or 0),
             doe_qty=int(row.doe_qty or 0),
             opening_delivered_qty=int(row.opening_delivered_qty or 0),
         )

@@ -90,7 +90,7 @@ SALES_HIDDEN_OPERATION_KEYS = frozenset({
     "total_price_delivered", "total_price_remaining",
 })
 SALES_DEFAULT_OPERATION_KEYS = (
-    "po_number", "po_status", "line_number", "item_code", "product_description",
+    "po_number", "po_status", "line_status", "line_number", "item_code", "product_description",
     "area", "po_type", "hospital", "delivery_location", "schedule_date", "quantity", "booked", "on_hold", "doe_qty", "remaining", "invoiced_qty", "stock_availability_qty",
     "delivered",
 )
@@ -121,7 +121,7 @@ def _serialize_operations_line_for_current_user(line, *, include_opening=False) 
 
 def _query_state() -> dict:
     keys = (
-        "home_filter", "q", "po_status", "item_type", "area", "type", "po_type_id", "hospital", "delivery_location", "schedule_from", "schedule_to", "delivery_from", "delivery_to",
+        "home_filter", "q", "po_status", "line_status", "item_type", "area", "type", "po_type_id", "hospital", "delivery_location", "schedule_from", "schedule_to", "delivery_from", "delivery_to",
         "supervisor", "med_rep", "update_from", "update_to", "sort", "dir",
     )
     state = {key: request.args.get(key, "").strip() for key in keys}
@@ -661,7 +661,7 @@ def line_details(line_id: int):
     proposal_allowed = can_propose(current_user) and line.line_type == 'NORMAL'
     can_edit = module_permissions(current_user, PERMISSION_KEY).edit and not sales_scope.restricted
     delivery_url = None
-    if line.item_id and line.is_active and line.order.po_status == 'Active' and (module_permissions(current_user, 'operations_delivery_request').edit or can_edit):
+    if line.item_id and line.is_active and not line.is_cancelled and line.order.po_status == 'Active' and (module_permissions(current_user, 'operations_delivery_request').edit or can_edit):
         from SIERRA_HEALTHCARE.app.modules.delivery_requests.celiac import celiac_line_predicate
         is_celiac = db.session.scalar(select(OperationsOrderLine.id).where(OperationsOrderLine.operations_order_id == line.operations_order_id, OperationsOrderLine.is_active.is_(True), celiac_line_predicate()).limit(1)) is not None
         delivery_url = url_for('delivery_requests.celiac_request_page', area_id=line.area_id, po_number=line.order.external_po_number) if is_celiac else url_for(
@@ -1660,6 +1660,8 @@ def cancel_booking_route(booking_id: int):
             actor_id=current_user.id,
         )
         from SIERRA_HEALTHCARE.app.modules.delivery_requests.lifecycle import booking_lifecycle
+        from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
+        asn_header = db.session.get(ASNBooking, booking.booking_header_id) if booking.booking_header_id else None
         response = jsonify({"ok": True, "lifecycle":booking_lifecycle(booking), "message": f"{booking.booking_ref} cancelled. Booked quantity was released."})
         db.session.commit()
         return response
@@ -1886,18 +1888,25 @@ def booking_delivery(booking_id: int):
     try:
         from .booking_services import validate_booking_line
         from .delivery_actions import _stock_context
-        validate_booking_line(line)
+        from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
+        from SIERRA_HEALTHCARE.app.modules.asn_booking.services import guard_booking_action
+        asn = db.session.get(ASNBooking, booking.booking_header_id)
+        if asn is not None:
+            guard_booking_action(booking, current_user, 'deliver')
+        validate_booking_line(line, require_descriptive_fields=asn is None)
         if active_allocations:
             _stock_context([booking])
+    except PermissionError:
+        abort(403)
     except BookingValidationError as exc:
         return _delivery_action_error(exc, page=True)
     actual_replacement = collective or any(int(row.item_id) != int(booking.item_id) for row in active_allocations) if active_allocations else collective or booking.fulfillment_mode == "REPLACEMENT"
     values = {
         "destination_type": "Hospital" if str(line.hospital or "").strip() else "Customer",
         "destination_name": str(line.hospital or f"Operations PO {line.order.external_po_number}").strip(),
-        "external_reference": booking.booking_ref,
+        "external_reference": asn.asn_number if asn else booking.booking_ref,
         "transfer_date": business_today().isoformat(),
-        "remarks": f"Operations delivery · {booking.booking_ref} · PO {line.order.external_po_number} / Line {line.line_number}",
+        "remarks": (f"ASN {asn.asn_number} · " if asn else "") + f"Operations delivery · {booking.booking_ref} · PO {line.order.external_po_number} / Line {line.line_number}",
         "replacement_mode": "replacement" if actual_replacement else "normal",
     }
     return render_template(
@@ -1932,13 +1941,14 @@ def booking_delivery(booking_id: int):
             "po_ref": f"PO {line.order.external_po_number} / Line {member.operations_entry.line_number}",
         } for member in collective_members] if actual_replacement else []),
         booking_preallocated=bool(active_allocations),
-        booking_initial_step=2,
+        booking_initial_step=1 if asn else 2,
+        asn_booking_context=asn,
         destination_types=("Customer", "Hospital", "Branch", "Other Warehouse", "Other"),
         booking_delivery_mode=True,
         booking=booking,
         booking_context=_booking_payload(booking),
         booking_delivery_action=url_for("operations.confirm_booking_delivery", booking_id=booking.id),
-        booking_delivery_back_url=url_for("operations.booked_qty"),
+        booking_delivery_back_url=url_for("asn_booking.detail",asn_id=asn.id) if asn else url_for("operations.booked_qty"),
         booking_item_lookup_url=url_for("operations.booking_stock_items", booking_id=booking.id),
         booking_supplier_lookup_url=url_for("operations.booking_stock_suppliers", booking_id=booking.id),
         booking_batch_lookup_url=url_for("operations.booking_stock_batches", booking_id=booking.id, item_id=0),
@@ -1982,6 +1992,8 @@ def confirm_booking_delivery(booking_id: int):
         )
         already_completed = bool(getattr(booking, "_delivery_already_completed", False))
         from SIERRA_HEALTHCARE.app.modules.delivery_requests.lifecycle import booking_lifecycle
+        from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
+        asn_header = db.session.get(ASNBooking, booking.booking_header_id) if booking.booking_header_id else None
         response = jsonify({
             "ok": True,
             "lifecycle": booking_lifecycle(booking),
@@ -1997,10 +2009,15 @@ def confirm_booking_delivery(booking_id: int):
             "booking_ref": booking.booking_ref,
             "booking_status": booking.status,
             "already_completed": already_completed,
-            "redirect_url": url_for("operations.booked_qty", open_booking=booking.id),
+            "redirect_url": (url_for("asn_booking.detail",asn_id=booking.booking_header_id)
+                if asn_header is not None
+                else url_for("operations.booked_qty", open_booking=booking.id)),
         })
         db.session.commit()
         return response
+    except PermissionError as exc:
+        db.session.rollback()
+        return jsonify(ok=False, message=str(exc)),403
     except BookingValidationError as exc:
         db.session.rollback()
         return jsonify({"ok": False, "message": str(exc)}), 400

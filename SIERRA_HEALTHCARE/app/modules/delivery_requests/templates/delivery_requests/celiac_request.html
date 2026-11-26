@@ -8,7 +8,7 @@
 <section class="panel delivery-request-page celiac-delivery-page" id="celiacRequestPage">
   <div class="panel-head delivery-request-page-head"><div><a class="btn btn-ghost" href="{{ return_url }}">← Back</a></div><div><p class="eyebrow">NEW CELIAC REQUEST</p><h2>Request Details</h2><p>Submit the hospital, meal count and box size. Warehouse selects the Celiac PO after first-stage approval; requested item quantities are calculated from the matching denomination master.</p></div></div>
   <div class="modal-error" id="celiacError" role="alert" hidden></div>
-  <p class="drq-coverage-note">Available Stock Coverage is calculated after Warehouse selects the authorized PO items. Meals and box size alone do not identify a stock requirement.</p>
+  {% if request_stock_visible(current_user) %}<p class="drq-coverage-note">Available Stock Coverage is calculated after Warehouse selects the authorized PO items. Meals and box size alone do not identify a stock requirement.</p>{% endif %}
   <form method="post" action="{{ url_for('delivery_requests.create_celiac_request') }}" id="celiacRequestForm">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="form_token" value="{{ form_token }}">

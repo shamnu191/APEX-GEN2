@@ -83,11 +83,11 @@ def comparison_workbook(batch):
         summary_rows.append((label, int(summary.get(key, 0))))
     if summary.get('patch_version', 1) >= 2:
         summary_rows.extend([
-            ('Identification Headers', 'PO Number, Line Number, NUPCO Code'),
+            ('Identification Headers', 'PO Number, Line Number'),
             ('Update Columns Detected', safe_text(', '.join(summary.get('update_columns', [])) or 'None — identification check only')),
             ('Reference Columns', safe_text(', '.join(summary.get('reference_columns', [])) or 'None')),
             ('Header Issues', len(summary.get('header_errors', []))),
-            ('Partial Update Rules', 'Absent columns and blank optional cells mean no change. Zero is a submitted value. Remaining targets show any required QUANTITY adjustment and calculated effects.'),
+            ('Partial Update Rules', 'Absent columns and blank optional cells mean no change. Zero is a submitted value. Delivered and Remaining are historical corrections. Ordered Qty is unchanged unless QTY is explicitly supplied.'),
         ])
     if batch.committed_at:
         summary_rows.extend([('Confirmation Date/Time', batch.committed_at.astimezone(ZoneInfo('Asia/Riyadh')).strftime('%Y-%m-%d %H:%M:%S Asia/Riyadh')),

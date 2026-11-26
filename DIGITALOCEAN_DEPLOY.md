@@ -1,9 +1,9 @@
-# APEX GEN2 0225 — DigitalOcean deployment
+# APEX GEN2 0228 — DigitalOcean deployment
 
 This is one complete application: the root `run:app` hosts Sierra Healthcare
 and Sierra Life. Healthcare uses `DATABASE_URL`; Life uses
 `SIERRA_LIFE_DATABASE_URL`. These must identify two separate PostgreSQL databases.
-APEX 0225 retains the full 0224 application and adds Dual-Mode Excel Allocation in Healthcare Auto Allocation. **Sales PO Reference** keeps the existing five-column Excel, FEFO, coverage/distribution, draft and canonical booking workflow. **Direct Entry** uses a separate four-column workbook; after authorized submission, it directly reserves eligible physical Inventory positions, records any shortfall and remains **Pending PO Link**. Direct Entry does not create Sales PO Bookings or ASNs and does not change Sales PO quantities. Its release/cancel controls must retain history. **0225 adds the forward-only Healthcare migration `20261125_0225_direct_excel`** (three direct-reservation tables) after 0222 in both the local and cloud migration trees. Sierra Life has no new revision. Existing bounded upload, database and Gunicorn timeout settings are preserved.
+APEX 0228 retains the previous Auto Allocation, Dual-Mode Excel Allocation, Inventory and Warehouse workflows and adds the unified ASN detail **Update** action, staged physical batch/source changes, and the existing **Complete Delivery → Transfer Out** route. It also retains 0227 Sales delivery-request stock-visibility controls and the 0226 Sales PO correction functionality. **The latest Healthcare schema revision is `20261126_0226_po_corrections`**, forward-only, after `20261125_0225_direct_excel`; 0227 and 0228 add no further migration. Sierra Life has no new revision. Existing bounded Excel-upload, database and Gunicorn timeout settings remain unchanged.
 
 ## Read this before the first release
 
@@ -14,11 +14,11 @@ conflicting historical scripts in one Alembic tree.
 
 | Target | Profile and directory | Current source head |
 | --- | --- | --- |
-| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261125_0225_direct_excel` |
-| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261125_0225_direct_excel` |
+| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261126_0226_po_corrections` |
+| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261126_0226_po_corrections` |
 | Independent Sierra Life | `SIERRA_LIFE/migrations_life`; separate `alembic_version_life` table | `life_0011_proposal_terms` |
 
-The cloud profile preserves the historical cloud migration chain through Healthcare revision `20261125_0225_direct_excel` and its earlier revisions. The new 0225 revision follows `20261125_0222_expired_return` and creates the Direct Entry reservation-owner schema; both 0225 and 0222 are **forward-only**. The 0222 revision follows `20261124_0217_inplace_holds`. Do not downgrade, stamp or bypass either history or the stock-reservation source lineage.
+The cloud profile preserves the historical cloud migration chain through Healthcare revision `20261126_0226_po_corrections`. The forward-only 0226 revision follows `20261125_0225_direct_excel`; it adds `operations_order_lines.historical_remaining_adjustment` as non-null BIGINT and new-row defaults for Active PO status and uncancelled PO lines, without reactivating existing records. The preceding 0225 revision adds Direct Entry reservation-owner tables, and 0222 adds Expired Return; these historical revisions remain intact in both Healthcare profiles. Do not downgrade, stamp or bypass either history or the stock-reservation source lineage.
 Immutable migration manifests enforce content and dependency integrity. The original local Healthcare lineage and independent Life migration history are also retained intact. Sierra Life stays at `life_0011_proposal_terms`.
 Migration checks verify file hashes, dependency graphs, revision/ownership,
 schema contracts and review fingerprints. Do not stamp, reset, downgrade, or
@@ -207,7 +207,7 @@ by the existing application. With both schemas verified, follow the existing
 apply/verify commands; check their current help before use. Preserve an existing verified
 cutover; never manufacture a marker or reimport live Factory history.
 
-Before reopening normal writes, verify the Healthcare 0225 schema and prior 0222 schema. Test both Excel modes and the migration on a restored database. For Sales PO Reference, verify coverage, Distribution, FEFO, mixed eligible/skipped lines, Draft, Confirm & Book and the three reconciled report sheets. For Direct Entry, verify Item resolution, exact rack/receipt reservations, shared stock/expiry/holding exclusions, shortfalls, duplicate-submission idempotency, concurrent entry, zero-stock outcomes, release/cancel with history preserved, and no changes to PO Booked Quantity, ASN or Delivery Schedule. Test all three Direct Entry report sheets and the Pending PO Link state. Also test Expired Return, Expired Stock, old drafts, manual Booking and ASN Booking, staff/area permissions and stale-preview rejection. Check existing Admin/non-Admin login, the
+Before reopening normal writes, verify the Healthcare 0226 schema (including the corrected historical remaining balance column and status defaults), plus the prior 0225 Direct Entry and 0222 Expired Return schemas. Rehearse all pending revisions against a restored database. Test both Excel modes. For Sales PO Reference, verify coverage, Distribution, FEFO, mixed eligible/skipped lines, Draft, Confirm & Book and the three reconciled report sheets. For Direct Entry, verify Item resolution, exact rack/receipt reservations, shared stock/expiry/holding exclusions, shortfalls, duplicate-submission idempotency, concurrent entry, zero-stock outcomes, release/cancel with history preserved, and no changes to PO Booked Quantity, ASN or Delivery Schedule. Test all three Direct Entry report sheets and the Pending PO Link state. For 0228, test unified ASN detail date/status/physical-allocation changes committed by one Update action, whole-request rollback, stale/retry safeguards, multi-location source accounting, booked quantity preservation on allocation removal/replacement, staff/area permissions, and Complete Delivery through the existing four-step Transfer Out wizard (including multi-line delivery). Also test Expired Return, Expired Stock, old drafts, manual Booking, ASN Booking, staff/area permissions and stale-preview rejection. Check existing Admin/non-Admin login, the
 workspace switcher, assigned permissions, both queues, an authorized factory
 dispatch/Healthcare receipt, correct stock ownership, exports/PDFs, notifications
 and requester-only Delivery Request decisions. The Aurora UI and existing approval

@@ -12,7 +12,7 @@ from SIERRA_HEALTHCARE.app.core.excel import xlsx_multi_sheet_response_bytes
 from SIERRA_HEALTHCARE.app.core import presentation_preferences as preferences
 from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
 from .models import ASNBooking,STATUSES
-from . import services,excel
+from . import services,excel,editor
 from .access import require_action
 bp=Blueprint('asn_booking',__name__,url_prefix='/operations/asn-booking',template_folder='templates');install_errors(bp)
 @bp.before_request
@@ -60,7 +60,16 @@ def lookup():
     data=services.canonical.booking_line_payload(line)
     return jsonify(ok=True,line={'po_number':line.order.external_po_number,'line_number':line.line_number,'item':f'{line.item.item_name} - {line.item.item_code}','area':line.area,'available':data['remaining'],'id':str(line.id)})
 @bp.get('/<int:asn_id>')
-def detail(asn_id):return render_template('asn_booking/detail.html',row=services.payload(current_user,services.get_header(current_user,asn_id)),rights=rights(),statuses=STATUSES,warehouses=db.session.scalars(select(Warehouse).where(Warehouse.is_active.is_(True)).order_by(Warehouse.warehouse_code)))
+def detail(asn_id):
+    permissions=rights()
+    row=editor.view(current_user,services.get_header(current_user,asn_id),permissions)
+    return render_template('asn_booking/detail.html',row=row,rights=permissions,statuses=STATUSES,page_navigation=None,warehouses=db.session.scalars(select(Warehouse).where(Warehouse.is_active.is_(True)).order_by(Warehouse.warehouse_code)))
+
+@bp.post('/<int:asn_id>/update')
+def update(asn_id):return commit_result(editor.update(current_user,asn_id,body()))
+
+@bp.post('/<int:asn_id>/edit-sources')
+def edit_sources(asn_id):return jsonify(ok=True,**editor.preview_sources(current_user,asn_id,body()))
 @bp.get('/<int:asn_id>/preview')
 def preview(asn_id):
     row=services.payload(current_user,services.get_header(current_user,asn_id));response=current_app.make_response(render_template('asn_booking/preview.html',row=row))

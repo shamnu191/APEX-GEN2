@@ -19,7 +19,10 @@ def _canonical_qty_parts(line):
     delivered = _whole_qty(getattr(line, "delivered", 0))
     remaining = (quantity - int(getattr(line, "tracking_invoiced_qty", None) or 0) - on_hold - booked
                  - int(getattr(line, "tracking_doe_qty", None) or 0)
-                 - int(getattr(line, "opening_delivered_qty", None) or 0))
+                 - int(getattr(line, "opening_delivered_qty", None) or 0)
+                 + int(getattr(line, "historical_remaining_adjustment", None) or 0))
+    if getattr(line, "is_cancelled", False):
+        remaining = 0
     return quantity, on_hold, booked, delivered, remaining
 
 def _timestamp_business_date(value):
@@ -70,6 +73,7 @@ ID_COLUMN = OperationsColumn(
 OPERATIONS_COLUMNS: tuple[OperationsColumn, ...] = (
     OperationsColumn("po_number", "PO Number", width_px=130, default_visible=True, searchable=True, filterable=True, filter_control_type="text", details_section="order"),
     OperationsColumn("line_number", "Line Number", width_px=96, default_visible=True, searchable=True, filterable=True, filter_control_type="text", details_section="order"),
+    OperationsColumn("line_status", "Line Status", width_px=110, default_visible=True, always_visible=True, editable=False, sortable=True, filterable=True, filter_control_type="select", details_section="order"),
     OperationsColumn("po_status", "PO Status", width_px=100, default_visible=False, importable=False, editable=False, sortable=False, filterable=True, filter_control_type="select", details_section="order"),
     OperationsColumn("po_type", "PO Type", width_px=145, default_visible=True, always_visible=True, searchable=True, filterable=True, filter_control_type="po_type", details_section="order"),
     OperationsColumn("delivery_mode", "Delivery Mode", width_px=130, importable=True, sortable=False, details_section="order"),
@@ -178,7 +182,11 @@ def line_value(line, key: str, *, quantity_snapshot=None):
         if loaded is not None:
             return int(loaded)
         return _canonical_qty_parts(line)[1]
+    if key == "line_status":
+        return "Cancelled" if getattr(line, "is_cancelled", False) else "Active"
     if key == "remaining":
+        if getattr(line, "is_cancelled", False):
+            return 0
         loaded = getattr(line, "tracking_remaining_qty", None)
         if loaded is not None:
             return int(loaded)
@@ -189,6 +197,7 @@ def line_value(line, key: str, *, quantity_snapshot=None):
             - int(getattr(line, "tracking_on_hold_qty", None) or 0)
             - int(getattr(line, "tracking_doe_qty", None) or 0)
             - int(getattr(line, "opening_delivered_qty", None) or 0)
+            + int(getattr(line, "historical_remaining_adjustment", None) or 0)
         )
     if key == "delivered":
         return _canonical_qty_parts(line)[3]

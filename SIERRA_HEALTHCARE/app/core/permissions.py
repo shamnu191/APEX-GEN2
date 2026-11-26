@@ -654,6 +654,8 @@ _policy('expired_stock.clear',edit=('inventory_expired_clearance',))
 for ep in ('index','detail','preview','export','save_preferences'):_policy('asn_booking.'+ep,view=('operations_asn',))
 for key,eps in {'asn_create':('new','lookup','create'),'asn_upload':('template','upload','upload_preview','upload_apply'),'asn_allocate':('sources','allocate'),'asn_date':('date',)}.items():
     for ep in eps:_policy('asn_booking.'+ep,get_edit=(key,),edit=(key,))
+_policy('asn_booking.update',view=('operations_asn',))
+_policy('asn_booking.edit_sources',get_edit=('asn_allocate',),edit=('asn_allocate',))
 _policy('asn_booking.status',view=('operations_asn',))  # Exact status-specific grants enforced by service.
 
 # Expired returns do not grant stock clearance or Sales editing permissions.

@@ -34,12 +34,12 @@ def status_value(value):
     if result is None:raise ValueError('Choose Approved, Rejected, Not Delivered, Cancelled or Delivered.')
     return result
 
-def visible_bookings(user,asn_id):
+def visible_bookings(user,asn_id,*,fresh=False):
     stmt=select(OperationsBooking).join(OperationsOrderLine,OperationsOrderLine.id==OperationsBooking.operations_entry_id).where(OperationsBooking.booking_header_id==asn_id)
     scope=line_visibility_predicate(user)
     if scope is not None:stmt=stmt.where(scope)
     stmt=stmt.options(selectinload(OperationsBooking.operations_entry).joinedload(OperationsOrderLine.item),selectinload(OperationsBooking.operations_entry).joinedload(OperationsOrderLine.order),selectinload(OperationsBooking.batch_allocations).selectinload(OperationsBatchAllocation.lines).joinedload(OperationsBatchAllocationLine.inventory_receipt),selectinload(OperationsBooking.batch_allocations).selectinload(OperationsBatchAllocation.lines).joinedload(OperationsBatchAllocationLine.location))
-    return list(db.session.scalars(stmt.order_by(OperationsBooking.id)))
+    return list(db.session.scalars(stmt.order_by(OperationsBooking.id).execution_options(populate_existing=fresh)))
 
 def visible_header_statement(user):
     stmt=select(OperationsBooking.booking_header_id).join(OperationsOrderLine,OperationsOrderLine.id==OperationsBooking.operations_entry_id)
@@ -166,7 +166,11 @@ def change(user,asn_id,data,kind):
     asn=get_header(user,asn_id,manage=True,lock=True)
     bookings=visible_bookings(user,asn.id)
     list(db.session.scalars(select(OperationsBooking).where(OperationsBooking.booking_header_id==asn.id).order_by(OperationsBooking.id).with_for_update()))
-    reason=required_text(data.get('reason'),'Reason')
+    reason=str(data.get('reason') or '').strip() or 'ASN header changed by authorized user through ASN Update'
+    apply_header_change(user,asn,bookings,data,kind,reason,system_generated=not bool(str(data.get('reason') or '').strip()))
+    action.result={'id':str(asn.id)};return action.result
+
+def apply_header_change(user,asn,bookings,data,kind,reason,*,system_generated=False):
     if kind=='date':
         if any(b.status!='AWAITING_DELIVERY' for b in bookings):raise ValueError('Only an open ASN can change its Delivery Date.')
         before=[b.delivery_date.isoformat() if b.delivery_date else None for b in bookings];when=optional_date(data.get('delivery_date'))
@@ -183,7 +187,9 @@ def change(user,asn_id,data,kind):
             for b in bookings:
                 if b.status=='AWAITING_DELIVERY':canonical._cancel_single_booking(booking_id=b.id,reason=reason,actor_id=user.id)
         asn.status=state;after={'status':state,'reason':reason}
-    audit(user,asn,kind,before,after);action.result={'id':str(asn.id)};return action.result
+    if system_generated:
+        after['system_description']=after.pop('reason')
+    audit(user,asn,kind,before,after)
 
 def allocate(user,asn_id,data):
     from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.queries import source_rows,lock_fefo_sources

@@ -60,12 +60,21 @@ from SIERRA_HEALTHCARE.app.modules.operations.booking_queries import bookable_op
 from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrderLine, SalesArea
 from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import scope_for_user
+from .stock_visibility import can_view_request_stock
 
 bp = Blueprint("delivery_requests", __name__, url_prefix="/delivery-requests", template_folder="templates")
 
 
 @bp.after_request
 def private_request_preview_response(response):
+    if request.endpoint in {
+        'delivery_requests.request_from_sales_po', 'delivery_requests.po_request_page',
+        'delivery_requests.create_request', 'delivery_requests.lookup_operations_po_lines',
+        'delivery_requests.private_request_page', 'delivery_requests.create_private_request',
+        'delivery_requests.lookup_private_items',
+    }:
+        response.headers['Cache-Control'] = 'private, no-store'
+        response.vary.add('Cookie')
     if request.endpoint in {"delivery_requests.request_details", "delivery_requests.operations_request_details"}:
         response.headers["Cache-Control"] = "private, no-store"
         response.vary.add("Cookie")
@@ -83,7 +92,8 @@ from .lifecycle import delivery_lifecycle, delivery_status_presentation, request
 
 @bp.app_context_processor
 def delivery_timing_template_context():
-    return {"delivery_timing_payload": delivery_timing_payload,
+    return {"request_stock_visible": can_view_request_stock,
+            "delivery_timing_payload": delivery_timing_payload,
             "finalized_delivery_window": finalized_delivery_window,
             "delivery_response_coverage": delivery_response_coverage,
             "delivery_request_presenter": delivery_request_presenter,
@@ -392,6 +402,7 @@ def private_request_page():
 
 def _private_request_form(form_values=None):
     """Restore only visible canonical Item labels after a controlled form error."""
+    show_stock = can_view_request_stock(current_user)
     supplier_rows = db.session.execute(
         select(Supplier).where(Supplier.is_active.is_(True)).order_by(Supplier.name.asc(), Supplier.id.asc())
     ).scalars().all()
@@ -428,7 +439,7 @@ def _private_request_form(form_values=None):
                 initial_items.append({'item_id': str(key), 'id': str(key), 'item_code': item.item_code,
                     'nupco_code': item.nupco_code or '', 'item_name': item.item_name,
                     'supplier_name': supplier, 'requested_qty': quantity, 'quantity': quantity,
-                    'eligible_available_qty': available.get(key, '0')})
+                    **({'eligible_available_qty': available.get(key, '0')} if show_stock else {})})
     return render_template(
         "delivery_requests/private_request.html", suppliers=supplier_rows, item_types=item_type_rows,
         form_values=form_values or {}, initial_private_items=initial_items,
@@ -479,13 +490,14 @@ def lookup_private_items():
     from SIERRA_HEALTHCARE.app.modules.inventory.availability import available_by_item_statement
     available = {int(stock.item_id): str(stock.available_qty or 0)
                  for stock in db.session.execute(available_by_item_statement([row.id for row in rows]))} if rows else {}
+    show_stock = can_view_request_stock(current_user)
     return jsonify({
         "ok": True, "page": page, "pages": pages, "per_page": per_page, "total": total,
         "results": [{
             "item_id": str(row.id), "item_code": row.item_code, "nupco_code": row.nupco_code,
             "item_name": row.item_name, "item_type": row.item_type, "item_type_id": str(row.item_type_id),
             "supplier_id": str(row.supplier_id), "supplier_name": row.supplier_name,
-            "eligible_available_qty": available.get(int(row.id), "0"),
+            **({'eligible_available_qty': available.get(int(row.id), '0')} if show_stock else {}),
         } for row in rows],
     })
 

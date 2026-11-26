@@ -15,12 +15,12 @@
   const uncertainCodes = new Set(['NETWORK', 'OUTCOME_UNKNOWN', 'IN_FLIGHT']);
   const labels = {DRAFT: 'Comparing', VALIDATING: 'Comparing', VALID: 'Ready for confirmation',
     INVALID: 'Review required', COMMITTED: 'Update committed', FAILED: 'Comparison failed'};
-  const rowLabels = {CHANGED: 'Changed', NEW: 'New', UNCHANGED: 'Unchanged', INVALID: 'Invalid', CONFLICT: 'Conflict'};
-  const changeLabels = {UPDATE_REQUIRED: 'Changed', CHANGED: 'Changed', UPDATE: 'Changed', NEW: 'New line',
+  const rowLabels = {CHANGED: 'Ready to Update', NEW: 'New', UNCHANGED: 'No Change', INVALID: 'Invalid', CONFLICT: 'Conflict'};
+  const changeLabels = {DELIVERED_UPDATED: 'Delivered Updated', LINE_CANCELLED: 'Line Cancelled', LINE_ACTIVATED: 'Line Activated', PO_STATUS_UPDATED: 'PO Status Updated', UPDATE_REQUIRED: 'Changed', CHANGED: 'Changed', UPDATE: 'Changed', NEW: 'New line',
     NEW_LINE: 'New line', NEW_REMARKS: 'New remarks', REMARKS_CHANGED: 'Remarks changed', CLEAR: 'Field cleared', CLEARED: 'Field cleared',
-    REQUESTED_TARGET: 'Requested target', DERIVED_ADJUSTMENT: 'Derived QUANTITY adjustment', DERIVED_EFFECT: 'Calculated effect'};
+    REQUESTED_TARGET: 'Remaining Corrected', DERIVED_EFFECT: 'Calculated effect'};
   const changeHelp = {REQUESTED_TARGET: 'REMAINING QUANTITY requested in Excel',
-    DERIVED_ADJUSTMENT: 'QUANTITY needed to achieve the requested target', DERIVED_EFFECT: 'Recalculated from the proposed update'};
+    DERIVED_EFFECT: 'Recalculated from the proposed update'};
   let batch = null, token = null, uploadKey = null, page = 1, busy = false, confirming = false;
   let uncertain = false, confirmationUncertain = false, cancelRequested = false, epoch = 0;
   let pollTimer = null, dialogVersion = null, historyPage = 1, historyBusy = false, committedResult = null;
@@ -186,6 +186,18 @@
     const tone = status === 'INVALID' || status === 'CONFLICT' ? 'danger' : status === 'NEW' ? 'success' : status === 'CHANGED' ? 'warning' : 'neutral';
     return `<span class="status-badge ${tone}">${esc(rowLabels[status] || status)}</span>`;
   }
+  function reviewHtml(row) {
+    const r = row.review;
+    if (!r || r.ordered_qty === undefined) return '';
+    const pairs = [
+      ['Ordered Qty', r.ordered_qty, r.proposed_ordered_qty],
+      ['Delivered', r.old_delivered, r.new_delivered],
+      ['Historical Remaining', r.old_remaining, r.new_remaining],
+      ['Line Status', r.old_line_status, r.new_line_status],
+      ['PO Status', r.current_po_status, r.proposed_po_status]
+    ];
+    return `<tr class="po-import-source-review"><td colspan="8"><div class="po-import-review-grid"><strong>${r.ordered_changed ? 'Ordered Qty amendment supplied' : 'Ordered Qty: Unchanged'}</strong><span>Active Booked: ${esc(count(r.active_booked))} · Active Held: ${esc(count(r.active_held))}</span><span>Operational Remaining: ${esc(count(r.operational_remaining))}</span>${pairs.map(([name, old, next]) => `<span><b>${esc(name)}</b>: ${esc(old ?? '—')} → ${esc(next ?? '—')}</span>`).join('')}${r.remaining_message ? `<span>${esc(r.remaining_message)}</span>` : ''}</div></td></tr>`;
+  }
   function renderRows(rows) {
     $('poImportRows').innerHTML = rows.map(row => {
       const changes = row.changes?.length ? row.changes : [{label: row.status === 'UNCHANGED' ? 'No field changes' : row.status === 'NEW' ? 'New PO line' : 'Validation required'}];
@@ -198,7 +210,7 @@
           (first ? `<td rowspan="${span}">${esc(count(row.excel_row))}</td><td rowspan="${span}"><strong class="mono">${esc(row.po_number)}</strong><small class="mono">Line ${esc(row.line_number)}</small></td><td rowspan="${span}">${esc(row.item_code || '—')}<small class="mono">${esc(row.nupco_code || '—')}</small><small>${esc(row.item_name || '')}</small></td>` : '') +
           `<td class="po-import-change-type"><span>${esc(type)}</span>${help ? `<small>${esc(help)}</small>` : ''}</td><td>${esc(change.label || change.field || '—')}</td><td class="po-import-old">${valueHtml(change.old_value)}</td><td class="po-import-new">${valueHtml(change.new_value)}</td>` +
           (first ? `<td rowspan="${span}">${rowStatus(row.status)}${errors.map(error => `<p class="po-import-validation-issue">${esc(error)}</p>`).join('')}</td>` : '') + '</tr>';
-      }).join('');
+      }).join('') + reviewHtml(row);
     }).join('') || '<tr><td colspan="8"><div class="empty-state"><strong>No matching comparison rows</strong><span>Change the current search or result filter.</span></div></td></tr>';
   }
   function fallbackPager(data, label) {

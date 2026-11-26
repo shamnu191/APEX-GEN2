@@ -90,3 +90,5 @@
   #salesPoImportWorkspace .po-import-actions .btn { flex: 1 1 auto; }
   .po-import-confirm-summary { grid-template-columns: 1fr; }
 }
+
+.po-import-review-grid{display:flex;flex-wrap:wrap;gap:.45rem 1.5rem;padding:.6rem;background:var(--surface-soft,#f4f8fc);font-size:.82rem}.po-import-review-grid>span{white-space:normal}.po-import-source-review td{border-bottom:2px solid var(--border-color,#ced9e5)}

@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from flask import url_for
 from SIERRA_HEALTHCARE.app.modules.operations.fulfillment_aggregates import effective_doe_qty_subquery
-from sqlalchemy import distinct, func, inspect, literal, or_, select
+from sqlalchemy import case, distinct, func, inspect, literal, or_, select
 
 from SIERRA_HEALTHCARE.app.core.navigation import authorized_navigation
 from SIERRA_HEALTHCARE.app.core.timezone import business_now, business_today
@@ -586,12 +586,10 @@ class DashboardDataService:
             bookings = active_booked_qty_subquery("home_custom_ops_booked")
             holds = active_on_hold_qty_subquery("home_custom_ops_hold")
             doe = effective_doe_qty_subquery("home_custom_ops_doe")
-            remaining = (
-                func.coalesce(OperationsOrderLine.quantity, 0)
-                - func.coalesce(inv.c.invoiced_qty, 0)
-                - func.coalesce(bookings.c.booked_qty, 0)
-                - func.coalesce(holds.c.on_hold_qty, 0) - func.coalesce(doe.c.doe_qty, 0)
-            )
+
+            from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import remaining_qty_expression
+            from SIERRA_HEALTHCARE.app.modules.operations.closure import open_po_predicate
+            remaining = case((open_po_predicate(), remaining_qty_expression(invoiced=inv.c.invoiced_qty, booked=bookings.c.booked_qty, held=holds.c.on_hold_qty, doe=doe.c.doe_qty)), else_=0)
             row = db.session.execute(
                 select(
                     func.count(OperationsOrderLine.id).filter(remaining > 0).label("open"),

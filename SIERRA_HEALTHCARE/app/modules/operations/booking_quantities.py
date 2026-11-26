@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import Decimal
 
-from sqlalchemy import func
+from sqlalchemy import case, func
 
 from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrderLine
 
@@ -39,7 +39,8 @@ def canonical_remaining_expression():
         func.coalesce(OperationsOrderLine.quantity, 0)
         - func.coalesce(OperationsOrderLine.on_hold, 0)
         - func.coalesce(OperationsOrderLine.booked, 0)
-        - func.coalesce(OperationsOrderLine.opening_delivered_qty, 0),
+        - func.coalesce(OperationsOrderLine.opening_delivered_qty, 0)
+        + func.coalesce(OperationsOrderLine.historical_remaining_adjustment, 0),
     )
 
 def canonical_quantities(line: OperationsOrderLine) -> OperationsQuantitySnapshot:
@@ -50,7 +51,7 @@ def canonical_quantities(line: OperationsOrderLine) -> OperationsQuantitySnapsho
     # Legacy synchronized workflow balance deliberately excludes Delivered.
     # The authoritative Sales Orders Remaining also subtracts ACTIVE Invoice
     # Qty through the normalized tracking aggregate service.
-    remaining = quantity - on_hold - booked - _whole(getattr(line, "opening_delivered_qty", 0))
+    remaining = quantity - on_hold - booked - _whole(getattr(line, "opening_delivered_qty", 0)) + int(getattr(line, "historical_remaining_adjustment", 0) or 0)
     return OperationsQuantitySnapshot(
         quantity=quantity,
         on_hold=on_hold,

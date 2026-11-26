@@ -70,7 +70,11 @@ def _update_existing(batch_id, actor_id, budget):
         budget.check(database=True)
         # Identifiers come only from this source allowlist. Uploaded values are
         # bind data or validated snapshot values, never SQL fragments.
-        if field == 'quantity':
+        if field in {'delivered', 'historical_remaining_adjustment'}:
+            expression = "(s.payload->>'" + field + "')::bigint"
+        elif field == 'is_cancelled':
+            expression = "(s.payload->>'is_cancelled')::boolean"
+        elif field == 'quantity':
             expression = 's.po_qty'
         elif field == 'facility_type_id':
             # Canonical Facility Type FK is re-resolved into the validated JSON
@@ -104,14 +108,14 @@ def _update_existing(batch_id, actor_id, budget):
           WHERE l.line_type='PENALTY' AND l.item_id IS NULL AND EXISTS (
             SELECT 1 FROM operations_po_import_changes c WHERE c.batch_id=:batch
               AND c.operations_line_id=l.id AND c.field_name='adjustment_description')'''), {'batch': batch_id})
-    if 'quantity' in fields:
+    if {'quantity', 'historical_remaining_adjustment'} & set(fields):
         # Same legacy workflow cache as sync_operations_quantities. The public
         # Remaining calculation continues to use canonical invoice/booking/hold
         # aggregates; historical openings and stock transactions are untouched.
         db.session.execute(text('''UPDATE operations_order_lines l
-          SET remaining=greatest(0,l.quantity-coalesce(l.on_hold,0)-coalesce(l.booked,0))
+          SET remaining=greatest(0,l.quantity-coalesce(l.on_hold,0)-coalesce(l.booked,0)-l.opening_delivered_qty+l.historical_remaining_adjustment)
           WHERE EXISTS (SELECT 1 FROM operations_po_import_changes c WHERE c.batch_id=:batch
-            AND c.operations_line_id=l.id AND c.field_name='quantity')'''), {'batch': batch_id})
+            AND c.operations_line_id=l.id AND c.field_name IN ('quantity','historical_remaining_adjustment'))'''), {'batch': batch_id})
     budget.check(database=True)
     actual_fields = ','.join("'" + field + "'" for field in sorted(EDITABLE_FIELDS | {'po_status'}))
     changed = db.session.execute(text('''UPDATE operations_order_lines l SET updated_at=now()
