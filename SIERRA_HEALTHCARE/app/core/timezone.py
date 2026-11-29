@@ -13,7 +13,7 @@ def to_business_tz(value: datetime | None) -> datetime | None:
         return None
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(ZoneInfo(current_app.config["APP_TIMEZONE"]))
+    return value.astimezone(ZoneInfo("Asia/Riyadh"))
 
 
 def format_business_datetime(value: datetime | None) -> str:
@@ -33,7 +33,7 @@ def format_business_date(value: date | datetime | None) -> str:
 
 def business_now() -> datetime:
     """Return the current timezone-aware business datetime."""
-    return datetime.now(ZoneInfo(current_app.config["APP_TIMEZONE"]))
+    return datetime.now(ZoneInfo("Asia/Riyadh"))
 
 
 def business_today() -> date:

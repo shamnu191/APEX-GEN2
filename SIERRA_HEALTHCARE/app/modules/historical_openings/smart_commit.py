@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hmac
 from collections import defaultdict
+from types import SimpleNamespace
 
 from sqlalchemy import select, text, func
 from flask import g, has_request_context
@@ -60,7 +61,7 @@ def _update_existing(batch_id, actor_id, budget):
         raise OpeningValidationError('The saved comparison contains an unsupported update column.')
     # Calculated effects and requested targets are normalized audit evidence.
     # They never become a direct UPDATE of Remaining, totals or stock values.
-    fields = [field for field in fields if field in EDITABLE_FIELDS]
+    fields = [field for field in fields if field in EDITABLE_FIELDS and field not in {'quantity','invoiced_qty','historical_remaining_adjustment','opening_invoiced_overlap_qty'}]
     base = ''' FROM operations_opening_import_rows s
       WHERE s.batch_id=:batch AND s.status='VALID' AND s.action='UPDATE_LINE'
         AND s.operations_line_id=l.id
@@ -125,7 +126,7 @@ def _update_existing(batch_id, actor_id, budget):
     return int(changed or 0)
 
 
-def commit_smart_comparison(batch, *, actor, expected_version):
+def commit_smart_comparison(batch, *, actor, expected_version, correction_reason=None):
     require_import_actor(actor)
     if batch.state == 'COMMITTED':
         return dict(batch.summary or {}, replayed=True, batch_id=str(batch.id), reference=batch.reference)
@@ -162,6 +163,8 @@ def commit_smart_comparison(batch, *, actor, expected_version):
             .order_by(OperationsOrder.id).with_for_update()
             .execution_options(populate_existing=True)).scalars().all()
     locked_ids = _lock_target_lines(batch.id)
+    quantity_plans=[]
+    quantity_stages=[]
     seen = 0
     chain = EMPTY_DIGEST
     for rows in _staged_chunks(batch.id):
@@ -184,6 +187,11 @@ def commit_smart_comparison(batch, *, actor, expected_version):
             if record['status'] not in {'VALID', 'UNCHANGED'}:
                 reason = record['errors'][0]['reason'] if record['errors'] else 'Current validation failed.'
                 raise StaleComparison(f"Excel row {record['excel_row']}: {reason} Compare again before confirming.")
+            plan=record['payload'].get('_quantity_correction')
+            if plan:
+                from SIERRA_HEALTHCARE.app.modules.operations.quantity_corrections import CorrectionPlan
+                quantity_plans.append(CorrectionPlan(**plan))
+                quantity_stages.append(SimpleNamespace(id=original.id,operations_line_id=original.operations_line_id,po_number=original.po_number,line_number=original.line_number))
             if record['action'] != original.action or record['status'] != original.status:
                 raise StaleComparison(f'Excel row {original.excel_row}: the proposed action changed after comparison.')
             if sorted(record['_changes'], key=lambda c: c['field_name']) != stored[original.id]:
@@ -219,6 +227,14 @@ def commit_smart_comparison(batch, *, actor, expected_version):
       {'batch': batch.id, 'actor': actor.id}).rowcount
     if int(created_openings or 0) != int(counts['openings']):
         raise OpeningValidationError('Historical opening count changed; the entire import was rolled back.')
+    if any(p.changed for p in quantity_plans):
+        from SIERRA_HEALTHCARE.app.modules.operations.quantity_corrections import apply_correction_batch
+        from .services import require_reason
+        reason=require_reason(correction_reason or batch.reconciliation_reason)
+        batch.reconciliation_reason=reason
+        for offset in range(0,len(quantity_plans),500):
+            budget.check(database=True)
+            created_openings += apply_correction_batch(quantity_plans[offset:offset+500],actor=actor,reason=reason,source='Excel',batch=batch,stages=quantity_stages[offset:offset+500])
     changed = _update_existing(batch.id, actor.id, budget)
     # Re-read and lock each parent after the line upserts. Enforce the
     # authoritative PO-wide transition once even if 100 line rows supplied it.

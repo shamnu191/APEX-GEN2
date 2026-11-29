@@ -47,8 +47,7 @@ def normalized_schedule_status(value):
 
 
 def private_transfer_conditions():
-    return (TransferOut.source_type == "Other", TransferOut.source_record_id == DeliveryRequest.id,
-            TransferOut.external_reference == DeliveryRequest.request_ref, TransferOut.status == "Confirmed")
+    return (TransferOut.delivery_request_id == DeliveryRequest.id, TransferOut.status == "Confirmed")
 
 
 def private_effective_status_expression():
@@ -74,7 +73,7 @@ def _private_schedule_statement(*, state, user):
             stmt = stmt.where(false())
     for key in ("status", "cf_status"):
         value = normalized_schedule_status(state.get(key))
-        if value:
+        if value and value != 'ALL':
             stmt = apply_request_status_filter(stmt, value)
     if state.get("q"):
         ids = operations_delivery_request_statement(user=user, q=state["q"]).with_only_columns(DeliveryRequest.id).order_by(None)
@@ -148,7 +147,8 @@ def delivery_schedule_statement(*, state=None, user):
     source = base.subquery("qualified_schedule_children")
     visible_requests = operations_delivery_request_statement(user=user)
     for key in ("status", "cf_status"):
-        visible_requests = apply_request_status_filter(visible_requests, state.get(key))
+        if state.get(key) != 'ALL':
+            visible_requests = apply_request_status_filter(visible_requests, state.get(key))
     visible_requests = visible_requests.with_only_columns(DeliveryRequest.id).order_by(None)
     grouped = (select(literal("drq").label("kind"), source.c.request_id.label("identity"),
                       func.min(source.c.created_at).label("created_at"))
@@ -161,11 +161,28 @@ def delivery_schedule_statement(*, state=None, user):
                            OperationsBooking.created_at.label("created_at"))).subquery("standalone_schedule_children")
     standalone = select(literal("booking").label("kind"), standalone_source.c.booking_id.label("identity"), standalone_source.c.created_at).where(standalone_source.c.request_id.is_(None), or_(standalone_source.c.header_id.is_(None), ~standalone_source.c.header_id.in_(select(ASNBooking.id))))
     asn_ids = select(ASNBooking.id)
-    status_filter = state.get('status') or state.get('cf_status')
-    if status_filter == 'DELIVERED':asn_ids=asn_ids.where(ASNBooking.status=='Delivered')
-    elif status_filter == 'CANCELLED':asn_ids=asn_ids.where(ASNBooking.status.in_(('Cancelled','Rejected')))
-    elif status_filter:asn_ids=asn_ids.where(ASNBooking.status.in_(('Approved','Not Delivered')))
-    asn_rows = select(literal('asn').label('kind'),standalone_source.c.header_id.label('identity'),func.min(standalone_source.c.created_at).label('created_at')).where(standalone_source.c.header_id.in_(asn_ids)).group_by(standalone_source.c.header_id)
+    filters=[state.get(k) for k in ('status','cf_status') if state.get(k) and state.get(k)!='ALL']
+    if not filters and 'ALL' not in (state.get('status'),state.get('cf_status')):
+        asn_ids=asn_ids.where(ASNBooking.status.in_(('New','Approved')))
+    for status_filter in filters:
+        if status_filter == 'DELIVERED':asn_ids=asn_ids.where(ASNBooking.status=='Delivered')
+        elif status_filter == 'CANCELLED':asn_ids=asn_ids.where(ASNBooking.status.in_(('Cancelled','Rejected')))
+        elif status_filter == 'NOT_DELIVERED':asn_ids=asn_ids.where(ASNBooking.status=='Not Delivered')
+        elif status_filter == 'REJECTED':asn_ids=asn_ids.where(ASNBooking.status=='Rejected')
+        elif status_filter == 'AWAITING_DELIVERY':asn_ids=asn_ids.where(ASNBooking.status.in_(('New','Approved')))
+        elif status_filter == 'PARTIALLY_DELIVERED':
+            def children(status):
+                return booking_list_statement(state=parent_state,user=user,include_asn_management=True).order_by(None).where(
+                    OperationsBooking.status==status).with_only_columns(OperationsBooking.booking_header_id)
+            asn_ids=asn_ids.where(ASNBooking.status=='Approved',ASNBooking.id.in_(children('DELIVERED')),ASNBooking.id.in_(children('AWAITING_DELIVERY')))
+        elif status_filter in ('PARTIALLY_RETURNED','RETURNED'):
+            asn_ids=asn_ids.where(ASNBooking.status=='Returned')
+        else:asn_ids=asn_ids.where(false())
+    # ASN parent status owns scheduling. Child status filters must not hide
+    # inactive historical headers or show one delivered child as a whole ASN.
+    asn_source=(booking_list_statement(state=parent_state,user=user,include_asn_management=True).order_by(None)
+        .with_only_columns(OperationsBooking.booking_header_id.label('header_id'),OperationsBooking.created_at.label('created_at'))).subquery('asn_schedule_children')
+    asn_rows = select(literal('asn').label('kind'),asn_source.c.header_id.label('identity'),func.min(asn_source.c.created_at).label('created_at')).where(asn_source.c.header_id.in_(asn_ids)).group_by(asn_source.c.header_id)
     private = _private_schedule_statement(state=state, user=user).subquery("qualified_private_schedules")
     private_rows = select(literal("drq").label("kind"), private.c.identity, private.c.created_at)
     union = union_all(grouped, standalone, private_rows, asn_rows).subquery("canonical_delivery_schedules")
@@ -220,13 +237,12 @@ def load_schedule_records(identities, *, user):
     transfers = defaultdict(list)
     if private_ids:
         rows = db.session.scalars(select(TransferOut).where(
-            TransferOut.source_type == "Other", TransferOut.source_record_id.in_(private_ids),
+            TransferOut.delivery_request_id.in_(private_ids),
             TransferOut.status == "Confirmed").options(
                 selectinload(TransferOut.lines), selectinload(TransferOut.returns).selectinload(TransferOutReturn.lines)))
         for transfer in rows:
-            parent = requests[int(transfer.source_record_id)]
-            if transfer.external_reference == parent.request_ref:
-                transfers[parent.id].append(transfer)
+            parent = requests[int(transfer.delivery_request_id)]
+            transfers[parent.id].append(transfer)
     records = []
     for identity in identities:
         if identity.kind == 'asn':
@@ -261,14 +277,14 @@ def load_schedule_records(identities, *, user):
     return records
 
 
-def schedule_page(*, state, user, page=1, per_page=50, selected_key=None):
+def schedule_page(*, state, user, page=1, per_page=10, selected_key=None):
     stmt = delivery_schedule_statement(state=state, user=user)
     if selected_key:
         kind, identity = selected_key.split(":",1) if selected_key.startswith(("drq:","asn:")) else ("booking", selected_key)
         stmt = stmt.where(stmt.selected_columns.kind == kind, stmt.selected_columns.identity == int(identity))
     source = stmt.subquery("schedule_page_source")
     total = int(db.session.scalar(select(func.count()).select_from(source)))
-    per_page = min(50, max(1, int(per_page)))
+    per_page = min(1000, max(1, int(per_page)))
     pages = max(1, ceil(total / per_page))
     page = max(1, int(page or 1))
     if page > pages:
@@ -321,5 +337,5 @@ def schedule_asn_export_rows(*,state,user):
         if not ids:break
         for identity in ids:
             row=payload(user,db.session.get(ASNBooking,identity))
-            yield (row['asn_number'],row['status'],row['delivery_date'] or 'Not Scheduled',row['item_count'],row['line_count'],', '.join(row['po_references']),row['booked'],row['allocated'],sum(x['remaining'] for x in row['lines']))
+            yield (row['asn_number'],row['status'],row['delivery_date'] or 'Not Scheduled',row['item_count'],row['line_count'],', '.join(row['po_references']),row['asn_qty'],row['booked'],row['allocated'],sum(x['remaining'] for x in row['lines']))
         offset+=len(ids)

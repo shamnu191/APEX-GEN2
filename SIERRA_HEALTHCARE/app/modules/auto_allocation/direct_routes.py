@@ -76,6 +76,8 @@ def register_direct(bp):
     @login_required
     @view
     def direct_list():
+        from SIERRA_HEALTHCARE.app.core.list_pagination import list_size
+        per_page = list_size()
         service.require_access(current_user)
         page=max(1,min(request.args.get('page',1,type=int),1000000));search=str(request.args.get('q') or '').strip()[:120]
         stmt=select(Header)
@@ -84,9 +86,9 @@ def register_direct(bp):
             stmt=stmt.where(or_(Header.reference.ilike(pattern,escape='\\'),select(Line.id).where(Line.allocation_id==Header.id,
                 or_(Line.po_number.ilike(pattern,escape='\\'),Line.line_number.ilike(pattern,escape='\\'))).exists()))
         count=db.session.scalar(select(func.count()).select_from(stmt.subquery()))
-        pages=max(1,(count+9)//10);page=min(page,pages)
-        headers=list(db.session.scalars(stmt.order_by(Header.created_at.desc(),Header.id.desc()).limit(10).offset((page-1)*10)))
-        return render_template('auto_allocation/direct_list.html',page_navigation=None,headers=headers,page=page,pages=pages,search=search)
+        pages=max(1,(count+per_page-1)//per_page);page=min(page,pages)
+        headers=list(db.session.scalars(stmt.order_by(Header.created_at.desc(),Header.id.desc()).limit(per_page).offset((page-1)*per_page)))
+        return render_template('auto_allocation/direct_list.html',page_navigation=None,headers=headers,page=page,pages=pages,total=count,search=search)
 
     @bp.get('/direct/<int:allocation_id>')
     @login_required

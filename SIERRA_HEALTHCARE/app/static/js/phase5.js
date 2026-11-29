@@ -253,7 +253,7 @@
     if(receiptSummary) receiptSummary.hidden=arrivalOnly;
     if(closeButton) closeButton.textContent=arrivalOnly?'Close / Back':'Close';
     if(timeline) timeline.innerHTML=timelineHtml(current.steps||[]);
-    clearedPortDate.value=current.cleared_from_port_date||'';
+    clearedPortDate.value=current.cleared_from_port_date||window.ApexBusinessDates.today();
     arrivalDate.min=current.cleared_from_port_date||'';
     if(!arrivalDate.value) arrivalDate.value=current.cleared_from_port_date||'';
     arrivalSection.hidden=!current.can_confirm_arrival;

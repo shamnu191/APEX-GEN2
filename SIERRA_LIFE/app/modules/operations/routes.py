@@ -998,7 +998,10 @@ def _booking_batch_summary(booking: OperationsBooking) -> dict:
 def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool = True) -> dict:
     line = booking.operations_entry
     item = booking.item or line.item
+    from .stock_lifecycle import lifecycle as stock_lifecycle
+    owned_lines = stock_lifecycle.booking_lines([booking])
     transfer = booking.transfer_out or (booking.fulfillment_owner_booking.transfer_out if booking.fulfillment_owner_booking_id and booking.fulfillment_owner_booking else None)
+    transfer = transfer or (owned_lines[0].transfer_out if owned_lines else None)
     collective = booking.replacement_group is not None and booking.replacement_group.mapping_mode == "COLLECTIVE"
     quantities = canonical_quantities(line)
     tracking = tracking_quantity_snapshots_by_line_ids([line.id]).get(int(line.id)) if include_line_tracking else None
@@ -1016,22 +1019,12 @@ def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool 
         for row in (active_allocations or booking.physical_fulfillment_groups)
         if row.item is not None
     )
-    transfer_returns = []
-    transferred_qty = int(transfer.total_quantity) if transfer else 0
-    returned_qty = 0
-    if transfer:
-        for return_txn in transfer.returns:
-            if return_txn.status != "Confirmed":
-                continue
-            qty = int(return_txn.total_quantity or 0)
-            returned_qty += qty
-            transfer_returns.append({
-                "id": int(return_txn.id),
-                "return_ref": return_txn.return_ref,
-                "returned_qty": qty,
-                "return_date": format_business_datetime(return_txn.confirmed_at or return_txn.created_at),
-                "status": return_txn.status,
-            })
+    from .stock_lifecycle import lifecycle as stock_lifecycle
+    return_information = stock_lifecycle.history([booking], user=current_user)
+    transfer_returns = return_information['entries']
+    transferred_qty = sum(int(row.quantity) for row in stock_lifecycle.booking_lines([booking]))
+    returned_qty = return_information['returned_qty']
+    readonly = stock_lifecycle.booking_returned(booking)
     effective_status = booking.effective_status
     effective_status_label = booking.effective_status_label
     batch_summary = _booking_batch_summary(booking)
@@ -1096,7 +1089,7 @@ def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool 
         "delivery_date_display": format_business_date(booking.delivery_date) if booking.delivery_date else "-",
         # Backward-compatible per-booking delivered value for older callers.
         # The current Booking Status UI uses line_delivered_qty instead.
-        "delivered_qty": int(booking.booked_qty) if booking.status == "DELIVERED" else 0,
+        "delivered_qty": int(booking.booked_qty) if booking.status in ("DELIVERED", "RETURNED") else 0,
         "allocated_qty": sum(int(row.allocated_qty) for row in active_allocations),
         "allocation_status": ("Collective allocation" if booking.fulfillment_owner_booking_id else "Batch Allocated" if active_allocations else (allocation_data["status_label"] if allocation_data else "Not Allocated")),
         "allocation": allocation_data,
@@ -1124,9 +1117,12 @@ def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool 
         ),
         "return_refs": [row["return_ref"] for row in transfer_returns],
         "returns": transfer_returns,
-        "can_allocate": booking.status == "AWAITING_DELIVERY" and not booking.batch_allocations and not collective,
-        "can_cancel": booking.status == "AWAITING_DELIVERY",
-        "can_deliver": booking.status == "AWAITING_DELIVERY",
+        "readonly": readonly,
+        "return_information": return_information,
+        "return_information_html": render_template("components/stock_return_information.html", return_information=return_information),
+        "can_allocate": not readonly and booking.status == "AWAITING_DELIVERY" and not booking.batch_allocations and not collective,
+        "can_cancel": not readonly and booking.status == "AWAITING_DELIVERY",
+        "can_deliver": not readonly and booking.status == "AWAITING_DELIVERY",
     }
 
 
@@ -1159,14 +1155,7 @@ def booked_qty():
     open_id = request.args.get("open_booking", type=int)
     if open_id:
         stmt = stmt.where(OperationsBooking.id == open_id)
-    if state.get('home') == '1':
-        # A Home drilldown exposes every match through bounded server pages.
-        booking_page = paginate(stmt, page=request.args.get('page', 1, type=int), per_page=10)
-    else:
-        latest_stmt = stmt.order_by(None).order_by(OperationsBooking.created_at.desc(), OperationsBooking.id.desc()).limit(50)
-        latest_rows = list(db.session.execute(latest_stmt).scalars().unique().all())
-        latest_rows.reverse()
-        booking_page = Page(items=latest_rows, page=1, per_page=50, total=len(latest_rows))
+    booking_page = paginate(stmt, page=request.args.get('page', 1, type=int))
     for booking in booking_page.items:
         batch_summary = _booking_batch_summary(booking)
         booking.report_batch_lines = batch_summary['rows']
@@ -1393,7 +1382,7 @@ def booking_details(booking_id: int):
     return jsonify({
         "ok": True,
         "booking": _booking_payload(booking),
-        "can_edit": module_permissions(current_user, BOOKING_PERMISSION_KEY).edit,
+        "can_edit": module_permissions(current_user, BOOKING_PERMISSION_KEY).edit and booking.effective_status != "RETURNED",
     })
 
 
@@ -1440,6 +1429,9 @@ def update_booking_route(booking_id: int):
 @booking_edit_required
 def allocate_booking_page(booking_id: int):
     booking = _require_booking_scope(booking_id)
+    from .stock_lifecycle import lifecycle as stock_lifecycle
+    try:stock_lifecycle.guard_booking(booking)
+    except BookingValidationError as exc:return _error(str(exc),409)
     if booking.status != "AWAITING_DELIVERY":
         return render_template("errors/403.html", default_landing_endpoint="operations.booked_qty"), 403
     if booking.latest_batch_allocation is not None:
@@ -1676,6 +1668,8 @@ def _load_delivery_booking(booking_id: int) -> OperationsBooking:
         if owner is None:
             raise BookingValidationError('The collective stock owner is not available to your account.')
         booking = owner
+    from .stock_lifecycle import lifecycle as stock_lifecycle
+    stock_lifecycle.guard_booking(booking)
     if booking.status != "AWAITING_DELIVERY":
         raise BookingValidationError("Only an Awaiting Delivery booking can be delivered.")
     return booking
@@ -1688,7 +1682,7 @@ def booking_delivery(booking_id: int):
     try:
         booking = _load_delivery_booking(booking_id)
     except BookingValidationError as exc:
-        return render_template("errors/403.html", default_landing_endpoint="operations.booked_qty"), 403
+        return _error(str(exc),409)
     from SIERRA_LIFE.app.modules.operations.sales_scope import can_access_operations_line
     collective = booking.replacement_group is not None and booking.replacement_group.mapping_mode == 'COLLECTIVE'
     collective_members = [booking, *booking.fulfillment_members] if collective else [booking]

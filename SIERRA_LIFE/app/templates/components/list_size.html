@@ -1,0 +1,13 @@
+{% macro list_size_control(page, page_param='page') -%}
+{% set config=list_pagination_settings(page_param) %}
+{% if config %}
+<div class="apex-list-size" data-list-size data-list-id="{{ config.identity }}" data-page-param="{{ page_param }}" data-save-url="{{ config.url }}" data-version="{{ config.version }}" data-current-size="{{ config.size }}">
+  <div class="apex-list-size-box"><input type="text" name="records_per_page" inputmode="numeric" pattern="[0-9]+" maxlength="4" data-maximum="{{ config.maximum }}" value="{{ config.size }}" aria-label="Records per page" role="combobox" aria-autocomplete="none" aria-expanded="false" autocomplete="off"><span aria-hidden="true">/ page</span><button type="button" data-list-size-toggle aria-label="Choose records per page" aria-expanded="false"><span aria-hidden="true">⌄</span></button></div>
+  <div class="apex-list-size-menu" data-list-size-menu popover="manual" role="listbox" aria-label="Records per page options" hidden>
+    <div class="apex-list-size-error" role="alert" hidden></div>
+    {% for size in [10,25,50,100,200] %}{% if size<=config.maximum %}<button type="button" role="option" data-list-size-option="{{ size }}" aria-selected="{{ 'true' if size==config.size else 'false' }}">{{ size }} <span>/ page</span></button>{% endif %}{% endfor %}
+    <small>Type 1–{{ config.maximum }} and press Enter</small>
+  </div>
+</div>
+{% endif %}
+{%- endmacro %}

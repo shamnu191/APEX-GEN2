@@ -41,7 +41,7 @@ def available_delivery_request_pos_statement(*, user, search: str = ""):
     booking_totals = active_booked_qty_subquery("drq_po_selector_booking_totals")
     hold_totals = active_on_hold_qty_subquery("drq_po_selector_hold_totals")
     doe_totals = effective_doe_qty_subquery("drq_po_selector_doe_totals")
-    remaining_expr = remaining_qty_expression(invoiced=invoice_totals.c.invoiced_qty,
+    remaining_expr = remaining_qty_expression(invoiced=invoice_totals.c.invoiced_qty, historical_invoiced=invoice_totals.c.historical_invoiced_qty,
         booked=booking_totals.c.booked_qty, held=hold_totals.c.on_hold_qty, doe=doe_totals.c.doe_qty)
     requestable_expr = case(
         (OperationsOrderLine.item_id.is_not(None), func.greatest(0, remaining_expr)),

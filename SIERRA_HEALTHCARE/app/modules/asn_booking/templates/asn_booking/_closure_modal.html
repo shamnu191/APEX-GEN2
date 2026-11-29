@@ -1,0 +1,9 @@
+<dialog id="asnClosureModal" class="asn-closure-modal" aria-labelledby="asnClosureTitle" aria-describedby="asnClosureConsequences">
+<header class="erp-modal-header"><h2 id="asnClosureTitle">Confirm Cancellation</h2><button type="button" class="modal-close-button" data-closure-back aria-label="Close confirmation">×</button></header>
+<div class="erp-modal-body"><p id="asnClosureQuestion"></p><p><strong>The reason and closure history remain permanent.</strong></p>
+<ul id="asnClosureConsequences"><li>This ASN becomes read-only. Authorized users may reopen an eligible unissued ASN using the dedicated Re-Open ASN action and a future delivery date.</li><li>All remaining allocated stock associated with this ASN will be released back to inventory.</li><li>The corresponding active booked or committed quantity will be released back to the Sales PO.</li><li>This ASN will be removed from the active Delivery Schedule.</li><li>The entered reason will be permanently saved and cannot be modified.</li><li>The original ASN and transaction history will remain available for reference only.</li></ul>
+<div class="wf-scroll"><table class="wf-table asn-closure-impact"><tbody><tr><th>ASN Qty</th><td class="num" id="asnClosureQty">—</td></tr><tr><th>Allocated Stock to Release</th><td class="num" id="asnClosureStock">—</td></tr><tr><th>Sales PO Commitment to Release</th><td class="num" id="asnClosurePO">—</td></tr></tbody></table></div>
+<label class="form-field"><span><span id="asnClosureReasonLabel">Reason for Cancellation</span> *</span><textarea id="asnClosureReason" rows="4" maxlength="2000" required></textarea></label>
+<p id="asnClosureError" class="wf-error" role="alert" hidden></p></div>
+<footer class="erp-modal-footer"><button class="btn btn-ghost" type="button" data-closure-back>Go Back</button><button id="asnClosureConfirm" class="btn btn-danger" type="button" disabled>Confirm Cancellation</button></footer>
+</dialog>

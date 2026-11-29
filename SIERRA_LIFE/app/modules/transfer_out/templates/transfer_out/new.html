@@ -69,7 +69,7 @@
           </div>
         </fieldset>
         <label class="form-field"><span>External Reference</span><input name="external_reference" value="{{ values.external_reference }}" maxlength="255" placeholder="Optional customer / delivery reference"></label>
-        <label class="form-field"><span>Transfer Date *</span><input type="date" name="transfer_date" value="{{ values.transfer_date }}" required></label>
+        <label class="form-field"><span>Transfer Date *</span><input data-business-date="actual" type="date" name="transfer_date" value="{{ values.transfer_date }}" required></label>
         <label class="form-field transfer-wide-field"><span>Remarks</span><textarea name="remarks" rows="3" maxlength="2000" placeholder="Optional operational remarks">{{ values.remarks }}</textarea></label>
       </div>
       <div class="transfer-step-actions"><a class="btn btn-ghost" href="{{ url_for('transfer_out.list_transfers') }}">Cancel</a><button class="btn btn-primary" type="button" id="transferDetailsContinue">Continue</button></div>
@@ -166,7 +166,7 @@
 
         <section class="transfer-stock-column transfer-stock-column-batches" id="transferBatchStage" aria-labelledby="transferBatchesColumnTitle">
           <div class="transfer-column-head">
-            <div><span class="transfer-column-number">{{ 1 if booking_delivery_mode|default(false) else 2 }}</span><div><p class="eyebrow">Available Batches</p><h3 id="transferBatchesColumnTitle">Select Batch(es)</h3></div></div>
+            <div><span class="transfer-column-number">{{ 1 if booking_delivery_mode|default(false) else 2 }}</span><div><p class="eyebrow">Available Batches</p><small>FEFO Preferred</small><h3 id="transferBatchesColumnTitle">Select Batch(es)</h3></div></div>
             <span class="transfer-column-count" id="transferSelectedBatchCount">0 selected</span>
           </div>
           <div class="transfer-column-context" id="transferSelectedItem"><span>No Item selected</span><strong>Select an Item from Column 1</strong></div>

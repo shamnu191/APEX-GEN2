@@ -17,10 +17,10 @@ def _canonical_qty_parts(line):
     on_hold = _whole_qty(getattr(line, "on_hold", 0))
     booked = _whole_qty(getattr(line, "booked", 0))
     delivered = _whole_qty(getattr(line, "delivered", 0))
-    remaining = (quantity - int(getattr(line, "tracking_invoiced_qty", None) or 0) - on_hold - booked
-                 - int(getattr(line, "tracking_doe_qty", None) or 0)
-                 - int(getattr(line, "opening_delivered_qty", None) or 0)
-                 + int(getattr(line, "historical_remaining_adjustment", None) or 0))
+    from .tracking_quantities import remaining_qty_value
+    remaining = remaining_qty_value(quantity,getattr(line,'tracking_invoiced_qty',0),booked,on_hold,
+        getattr(line,'tracking_doe_qty',0),getattr(line,'opening_delivered_qty',0),
+        getattr(line,'historical_remaining_adjustment',0),getattr(line,'opening_invoiced_overlap_qty',0),delivered,getattr(line,'tracking_historical_invoiced_qty',0))
     if getattr(line, "is_cancelled", False):
         remaining = 0
     return quantity, on_hold, booked, delivered, remaining
@@ -190,15 +190,10 @@ def line_value(line, key: str, *, quantity_snapshot=None):
         loaded = getattr(line, "tracking_remaining_qty", None)
         if loaded is not None:
             return int(loaded)
-        return (
-            int(getattr(line, "quantity", 0) or 0)
-            - int(getattr(line, "tracking_invoiced_qty", None) or 0)
-            - int(getattr(line, "tracking_booked_qty", None) or 0)
-            - int(getattr(line, "tracking_on_hold_qty", None) or 0)
-            - int(getattr(line, "tracking_doe_qty", None) or 0)
-            - int(getattr(line, "opening_delivered_qty", None) or 0)
-            + int(getattr(line, "historical_remaining_adjustment", None) or 0)
-        )
+        from .tracking_quantities import remaining_qty_value
+        return remaining_qty_value(line.quantity,getattr(line,'tracking_invoiced_qty',0),
+            getattr(line,'tracking_booked_qty',0),getattr(line,'tracking_on_hold_qty',0),getattr(line,'tracking_doe_qty',0),
+            line.opening_delivered_qty,line.historical_remaining_adjustment,line.opening_invoiced_overlap_qty,line.delivered,getattr(line,'tracking_historical_invoiced_qty',0))
     if key == "delivered":
         return _canonical_qty_parts(line)[3]
     if key in {"total_price_on_hold", "total_price_booked", "total_price_delivered"}:

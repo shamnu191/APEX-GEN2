@@ -30,10 +30,12 @@ def report_navigation():
 
 @bp.get('/')
 def index():
+    from SIERRA_HEALTHCARE.app.core.list_pagination import list_size
+    per_page = list_size()
     f=queries.filters(request.args);stmt=queries.item_statement(current_user,f)
     total=int(db.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())))
-    pages=max(1,ceil(total/10));page=min(pages,max(1,request.args.get('page',1,type=int) or 1))
-    rows=list(db.session.execute(stmt.limit(10).offset((page-1)*10)).mappings())
+    pages=max(1,ceil(total/per_page));page=min(pages,max(1,request.args.get('page',1,type=int) or 1))
+    rows=list(db.session.execute(stmt.limit(per_page).offset((page-1)*per_page)).mappings())
     return render_template('item_commitments/index.html',rows=rows,filters=f,page=page,pages=pages,total=total,
         statuses=queries.STATUSES,warehouses=db.session.scalars(select(Warehouse).order_by(Warehouse.warehouse_code)))
 

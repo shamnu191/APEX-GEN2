@@ -1,0 +1,78 @@
+"""Physical Booked Qty from canonical source reservations, never PO commitments.
+
+One row per committed source position. Bookings retain their independent Sales
+PO commitment even when this stream has no stock for them. No ledger is added.
+"""
+from sqlalchemy import BigInteger, String, cast, false, func, literal, select, union_all
+from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt as I, InventoryStockRemoval
+from SIERRA_HEALTHCARE.app.modules.operations.models import (
+    OperationsBooking as B, OperationsBatchAllocation as A, OperationsBatchAllocationLine as P,
+    OperationsOrderLine as L, OperationsOrder as O)
+from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
+from SIERRA_HEALTHCARE.app.modules.locations.models import Location
+from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import operations_line_scope_predicate, scope_for_user
+
+
+def booking_positions_statement(user=None):
+    from SIERRA_HEALTHCARE.app.modules.transfer_out.models import TransferOut, TransferOutLine
+    issued=(select(TransferOutLine.transfer_out_id, TransferOutLine.inventory_receipt_location_id.label('source_id'),
+        func.sum(TransferOutLine.quantity).label('quantity')).join(TransferOut,TransferOut.id==TransferOutLine.transfer_out_id)
+        .where(TransferOut.status=='Confirmed').group_by(TransferOutLine.transfer_out_id,TransferOutLine.inventory_receipt_location_id).subquery())
+    quantity=func.greatest(0,P.allocated_qty-func.coalesce(issued.c.quantity,0))
+    stmt=(select(literal('booking').label('kind'),P.id.label('position_id'),B.booking_header_id.label('parent_id'),
+        B.id.label('booking_id'),B.operations_entry_id,L.line_number,O.external_po_number.label('po_number'),
+        ASNBooking.asn_number,func.coalesce(ASNBooking.asn_number,B.booking_ref).label('reference'),B.booking_ref,
+        B.booked_qty.label('committed_qty'),B.created_by,B.created_at,B.delivery_date,
+        func.coalesce(ASNBooking.status,'Awaiting Delivery').label('display_status'),
+        P.inventory_allocation_id.label('allocation_id'),P.inventory_receipt_id.label('receipt_id'),P.location_id,
+        I.item_id,quantity.label('quantity'),A.id.label('group_id'))
+        .select_from(P).join(A,A.id==P.allocation_id).join(B,B.id==A.operations_booking_id)
+        .join(L,L.id==B.operations_entry_id).join(O,O.id==L.operations_order_id)
+        .join(I,I.id==P.inventory_receipt_id).outerjoin(ASNBooking,ASNBooking.id==B.booking_header_id)
+        .outerjoin(InventoryStockRemoval,InventoryStockRemoval.inventory_receipt_id==I.id)
+        .outerjoin(issued,(issued.c.transfer_out_id==B.transfer_out_id)&(issued.c.source_id==P.inventory_allocation_id))
+        .where(A.status=='ACTIVE',quantity>0,InventoryStockRemoval.id.is_(None),I.inventory_reset_run_id.is_(None)))
+    scope=operations_line_scope_predicate(user) if user is not None else None
+    return stmt.where(scope) if scope is not None else stmt
+
+
+def direct_positions_statement(user=None):
+    from SIERRA_HEALTHCARE.app.modules.auto_allocation.direct_models import (
+        DirectAllocation as H,DirectAllocationLine as D,DirectAllocationPosition as Q)
+    nil=lambda:cast(literal(None),BigInteger)
+    stmt=(select(literal('direct').label('kind'),Q.id.label('position_id'),H.id.label('parent_id'),
+        D.id.label('booking_id'),nil().label('operations_entry_id'),D.line_number,D.po_number,
+        cast(literal(None),String).label('asn_number'),H.reference,H.reference.label('booking_ref'),
+        D.requested_qty.label('committed_qty'),H.created_by,H.created_at,cast(literal(None),B.delivery_date.type).label('delivery_date'),
+        literal('ACTIVE').label('display_status'),Q.inventory_allocation_id.label('allocation_id'),
+        Q.inventory_receipt_id.label('receipt_id'),Q.location_id,I.item_id,Q.allocated_qty.label('quantity'),
+        H.id.label('group_id')).select_from(Q).join(D,D.id==Q.line_id).join(H,H.id==D.allocation_id)
+        .join(I,I.id==Q.inventory_receipt_id).outerjoin(InventoryStockRemoval,InventoryStockRemoval.inventory_receipt_id==I.id)
+        .where(H.status=='ACTIVE',Q.allocated_qty>0,InventoryStockRemoval.id.is_(None),I.inventory_reset_run_id.is_(None)))
+    # Direct entries have no authorized Sales Area assignment.
+    if user is not None and scope_for_user(user).restricted:stmt=stmt.where(false())
+    return stmt
+
+
+def physical_booked_positions(user=None,name='physical_booked_positions'):
+    return union_all(booking_positions_statement(user),direct_positions_statement(user)).subquery(name)
+
+
+def booked_by_item(user=None,*,name='physical_booked_by_item',warehouse_id=None):
+    positions=physical_booked_positions(user,name+'_sources')
+    stmt=select(positions.c.item_id,func.sum(positions.c.quantity).label('booked_qty'))
+    if warehouse_id:stmt=stmt.join(Location,Location.id==positions.c.location_id).where(Location.warehouse_id==int(warehouse_id))
+    return stmt.group_by(positions.c.item_id).subquery(name)
+
+
+def booked_by_source(user=None,*,item_id=None,name='physical_booked_by_source'):
+    positions=physical_booked_positions(user,name+'_sources')
+    stmt=select(positions.c.allocation_id,func.sum(positions.c.quantity).label('booked_qty'))
+    if item_id is not None:stmt=stmt.where(positions.c.item_id==item_id)
+    return stmt.group_by(positions.c.allocation_id).subquery(name)
+
+
+def physical_booked_total(user):
+    from SIERRA_HEALTHCARE.app.extensions import db
+    positions=physical_booked_positions(user)
+    return int(db.session.scalar(select(func.coalesce(func.sum(positions.c.quantity),0))) or 0)

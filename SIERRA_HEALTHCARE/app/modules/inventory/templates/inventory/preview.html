@@ -38,7 +38,7 @@
           <div>
             <span class="cell-kicker mono">{{ group.item_code or '—' }}{% if group.nupco_code %} · NUPCO {{ group.nupco_code }}{% endif %}</span>
             <strong>{{ group.item_name or 'Unknown Item' }}</strong>
-            <small>Batch {{ group.batch or '—' }} · MFG {{ group.mfg_date or '—' }} · EXP {{ group.exp_date or '—' }}</small>
+            <small>Batch {{ group.batch or '—' }} · MFG {{ group.mfg_date|upload_date }} · EXP {{ group.exp_date|upload_date }}</small>
           </div>
           <div class="inventory-import-group-stats">
             <span><small>Total Quantity</small><strong>{{ '{:,}'.format(group.total_qty) }} pcs</strong></span>

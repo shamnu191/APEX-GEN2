@@ -100,6 +100,25 @@ def _offer_line_map(row) -> dict[int, object]:
     return {int(line.delivery_request_line_id): line for line in row.offer.lines}
 
 
+@bp.before_request
+def returned_request_read_only():
+    # Scope and module access precede status disclosure. The canonical mutation
+    # services recheck under their locks; this also covers stale auxiliary forms.
+    identity=(request.view_args or {}).get('request_id')
+    if request.method not in ('POST','PUT','PATCH','DELETE') or not identity or not current_user.is_authenticated:return
+    if request.endpoint in ('delivery_requests.warehouse_draft_summary_pdf',):return
+    warehouse=module_permissions(current_user,'warehouse_delivery_requests')
+    requester=module_permissions(current_user,'operations_delivery_request')
+    if not (warehouse.view or requester.view):return
+    query=delivery_request_by_id_statement(identity,user=current_user) if warehouse.view else operations_delivery_request_by_id_statement(identity,user=current_user)
+    row=db.session.scalars(query).unique().one_or_none()
+    if row is not None:
+        from SIERRA_LIFE.app.modules.operations.stock_lifecycle import lifecycle, RETURNED_MESSAGE
+        if lifecycle.request_returned(row):
+            db.session.rollback()
+            return jsonify(ok=False,error=RETURNED_MESSAGE,message=RETURNED_MESSAGE),409
+
+
 @bp.app_template_global()
 def delivery_po_context(row):
     from .po_context import delivery_po_context as build_context
@@ -608,7 +627,7 @@ def operations_requests():
         request_page=page_obj,
         rows=rows,
         filters={key: value for key, value in filters.items() if key != "requested_date_value"},
-        status_options=DELIVERY_REQUEST_STATUS_LABELS,
+        status_options={**DELIVERY_REQUEST_STATUS_LABELS,"DELIVERED":"Delivered","RETURNED":"Returned"},
         delivery_request_permissions=module_permissions(current_user, "operations_delivery_request"),
     )
 
@@ -861,7 +880,7 @@ def list_requests():
             "request_type": request_type,
             "requested_date": raw_date,
         },
-        status_options=WAREHOUSE_REQUEST_STATUS_LABELS,
+        status_options={**WAREHOUSE_REQUEST_STATUS_LABELS,"DELIVERED":"Delivered","RETURNED":"Returned"},
         delivery_request_permissions=module_permissions(current_user, "warehouse_delivery_requests"),
     )
 

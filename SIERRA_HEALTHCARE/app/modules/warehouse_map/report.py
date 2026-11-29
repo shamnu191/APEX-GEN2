@@ -130,7 +130,7 @@ def warehouse_location_report_bytes(*, warehouse: str, generated_date: date, sum
     for row in detail.iter_rows(min_row=detail_header_row + 1, min_col=10, max_col=11):
         for cell in row:
             if hasattr(cell.value, 'year'):
-                cell.number_format = 'dd mmm yyyy'
+                cell.number_format = 'dd-mm-yyyy'
 
     out = BytesIO()
     wb.save(out)

@@ -111,17 +111,8 @@ def money(value, label="Value", quantum=Decimal("0.001")):
 
 def excel_date(value, label="Date"):
     raw = literal(value, label) if hasattr(value, "value") else value
-    if raw is None or str(raw).strip() == "":
-        return None
-    if isinstance(raw, datetime):
-        return raw.date()
-    if isinstance(raw, date):
-        return raw
-    try:
-        # Explicit ISO is accepted; ambiguous day/month text is never guessed.
-        return date.fromisoformat(str(raw).strip())
-    except ValueError as exc:
-        raise ValueError(f"{label} must be an Excel date or YYYY-MM-DD.") from exc
+    from apex_runtime.date_formats import parse_date
+    return parse_date(raw, label, optional=True)
 
 
 def normalized_header(value):

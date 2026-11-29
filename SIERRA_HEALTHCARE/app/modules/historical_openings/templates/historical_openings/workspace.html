@@ -19,13 +19,13 @@
       <button id="poImportUploadButton" class="btn btn-primary" type="submit">Upload &amp; Compare</button>
       <span class="cell-secondary">Up to 100,000 rows · 50 MB · official template headers detected automatically</span>
     </form>
-    <p class="cell-secondary">Update existing lines with PO Number and Line Number plus only the columns you need. Delivered and REMAINING QTY are historical corrections; they do not move stock or change Ordered Qty. Review the saved old/new values before Confirm Apply.</p>
+    <p class="cell-secondary">Update existing lines with PO Number and Line Number plus only the columns you need. INVOICED QTY and REMAINING QTY are historical corrections; they do not move stock or change Ordered Qty. Review the saved old/new values before Confirm Apply.</p>
     <p id="poImportRequiredHeaders" class="po-import-columns-rule"><strong>Required headers:</strong> <code>PO Number</code>, <code>Line Number</code>. NUPCO Code is optional for existing lines.</p>
     <details class="po-import-rules"><summary>Partial columns, quantities and statuses</summary>
-      <p>Absent columns and blank cells mean No Change. <strong>Zero is an explicit update.</strong> Reorder or remove unused columns. Use <code>[CLEAR]</code> to clear a supported optional text, date or assignment field.</p>
-      <p>If Delivered changes and Remaining is blank: New Remaining = Current Remaining + Old Delivered − New Delivered. An explicit Remaining value is an absolute target. Only active Booking and Sales PO Holding capacity limits these historical corrections. Ordered Qty changes only when QTY is explicitly supplied.</p>
+      <p>Dates: DD-MM-YYYY or DD-MM-YY (for example, 30-11-2026 or 30-11-26). Two-digit text years mean 2000–2099.</p><p>Absent columns and blank cells mean No Change. <strong>Zero is an explicit update.</strong> Reorder or remove unused columns. Use <code>[CLEAR]</code> to clear a supported optional text, date or assignment field.</p>
+      <p>INVOICED QTY is an absolute final effective quantity. Increasing, decreasing or entering zero recalculates Remaining using active bookings, holds, DOE and protected fulfilment. Real invoice records remain unchanged. An explicit REMAINING QTY is a separate historical override shown in the preview. Ordered Qty changes only when QTY is supplied.</p>
       <p>Line Status: Active or Cancelled. PO Status: Active or Inactive. New records default to Active; blank or absent statuses preserve existing records. Cancelled lines retain history but have zero operational requirement. Release active Booking/Holding commitments before cancelling a line.</p>
-      <p>The {{ template_column_count }}-column template ends with Penalty Description, Line Status and PO Status. New lines also need a valid Item and the required quantity/pricing fields. Stock, invoice, booking, DOE and penalty-history columns remain reference-only. Delivery Mode accepts NUPCO WH or HOSPITAL WH; Facility Type resolves from Master Data.</p>
+      <p>The {{ template_column_count }}-column template ends with Penalty Description, Line Status and PO Status. New lines also need a valid Item and the required quantity/pricing fields. Stock, booking, DOE and penalty-history columns remain reference-only. INVOICED QTY is editable; existing opening corrections require Admin. Delivery Mode accepts NUPCO WH or HOSPITAL WH; Facility Type resolves from Master Data.</p>
     </details>
     <div class="opening-toolbar po-import-recovery"><button id="poImportCheck" class="btn btn-ghost" type="button" hidden>Check Current Import</button><span id="poImportRecoveryHelp" class="cell-secondary"></span></div>
   </section>
@@ -71,14 +71,15 @@
     <p id="poImportConfirmFile" class="cell-secondary"></p>
     <dl id="poImportConfirmSummary" class="po-import-confirm-summary"></dl>
     <p id="poImportConfirmText">Confirm applying these validated changes to the existing Sales Orders? <strong>Confirm Update changes the centralized database.</strong> Existing lines will receive the reviewed field changes, and valid new lines will be inserted.</p>
-    <p id="poImportConfirmRemaining" class="po-import-target-help" hidden>Apply the reviewed historical corrections. Delivered and Remaining do not change Ordered Qty or physical stock. Existing invoices, bookings and holds are preserved.</p>
+    <p id="poImportConfirmRemaining" class="po-import-target-help" hidden>Apply the reviewed historical corrections. Invoiced and Remaining corrections do not change Ordered Qty or physical stock. Existing invoices, bookings and holds are preserved.</p>
     <p class="cell-secondary">All rows must pass validation. The complete update is checked again and committed together.</p>
+    <label class="form-field" id="poImportReasonField" hidden><span>Quantity correction reason *</span><input id="poImportCorrectionReason" maxlength="2000" placeholder="Explain the historical quantity correction"></label><p id="poImportReasonError" role="alert" class="opening-message is-error" hidden></p>
     <div class="form-actions"><button id="poImportConfirmBack" class="btn btn-ghost" type="button" autofocus>Cancel</button><button id="poImportConfirmApply" class="btn btn-primary" type="button">Confirm Update</button></div>
   </dialog>
 </div>
 {% if can_reconcile %}{% include 'historical_openings/_business_opening_review.html' %}{% endif %}
 {% endblock %}
 {% block extra_scripts %}
-<script src="{{ url_for('static', filename='js/sales_po_smart_import.js') }}?v=0156" defer></script>
+<script src="{{ url_for('static', filename='js/sales_po_smart_import.js') }}?v=0239" defer></script>
 {% if can_reconcile %}<script src="{{ url_for('static', filename='js/historical_opening_review.js') }}?v=0156" defer></script>{% endif %}
 {% endblock %}

@@ -270,7 +270,7 @@ def _operation_event(user, spec, key, *, trend=False):
         stmt = (select().select_from(OperationsBooking)
                 .join(OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id)
                 .join(Item, Item.id == identity)
-                .where(OperationsBooking.status == "DELIVERED", OperationsBooking.delivered_at.is_not(None)))
+                .where(OperationsBooking.status.in_(("DELIVERED", "RETURNED")), OperationsBooking.delivered_at.is_not(None)))
     stmt = _date_filters(_scope(stmt, user, spec), column, spec)
     if trend:
         period, unit = _period(spec, column)

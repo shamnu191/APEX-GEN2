@@ -1573,6 +1573,9 @@ def _fulfill_private_offer(*, request_row: DeliveryRequest, offer: DeliveryReque
         source_type="Other",
         source_record_id=int(request_row.id),
     )
+    transfer.delivery_request_id = request_row.id
+    db.session.flush()
+
     request_row.status = DELIVERY_REQUEST_ACCEPTED
     request_row.updated_at = now
     accepted_ids = {int(row.delivery_request_line_id) for row in stock_offer_lines}
@@ -1641,6 +1644,10 @@ def _require_full_request_scope(actor_user, request_row):
         DeliveryRequest.id == request_row.id, request_cost_visibility_predicate(actor_user)
     )) is None:
         raise DeliveryRequestOfferError("This request requires authorized Staff access.")
+
+    from SIERRA_LIFE.app.modules.operations.stock_lifecycle import lifecycle
+    try:lifecycle.guard_request(request_row)
+    except ValueError as exc:raise DeliveryRequestOfferError(str(exc)) from exc
 
 
 def respond_to_warehouse_offer(*, request_id: int, actor_user, action: str, rejection_reason: str | None = None, expected_version=None) -> DeliveryRequestOffer:

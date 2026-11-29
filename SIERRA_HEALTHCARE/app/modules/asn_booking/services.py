@@ -1,4 +1,4 @@
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date,datetime
 import re
 from sqlalchemy import select,func
@@ -6,13 +6,14 @@ from sqlalchemy.orm import selectinload
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.core.workflow_actions import authorize,begin_action
 from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
-from SIERRA_HEALTHCARE.app.core.timezone import utcnow
+from SIERRA_HEALTHCARE.app.core.timezone import utcnow, to_business_tz
 from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.accounting import whole,required_text
 from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrder,OperationsOrderLine,OperationsBooking,OperationsBatchAllocation,OperationsBatchAllocationLine
 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import operations_line_scope_predicate,can_access_operations_line
 from SIERRA_HEALTHCARE.app.modules.operations import booking_services as canonical
 from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
-from .models import ASNBooking,STATUSES
+from .models import ASNBooking,STATUSES,MANUAL_STATUSES,INITIAL_STATUSES,UNSUCCESSFUL,CLOSED_MESSAGE
+from SIERRA_HEALTHCARE.app.modules.operations.stock_lifecycle import lifecycle as stock_lifecycle, RETURNED_MESSAGE
 from .access import require_action, line_visibility_predicate
 
 
@@ -22,20 +23,19 @@ def normalize_number(value):
     return value
 
 def optional_date(value):
-    if value in (None,''):return None
-    if isinstance(value,datetime):return value.date()
-    if isinstance(value,date):return value
-    try:return date.fromisoformat(str(value))
-    except ValueError:raise ValueError('Delivery Date must be YYYY-MM-DD or blank.') from None
+    from apex_runtime.business_dates import planned
+    return planned(value)
 
-def status_value(value):
-    matches={s.casefold():s for s in STATUSES}
+def status_value(value, *, allow_returned=False):
+    if str(value or "").strip().casefold()=="returned" and not allow_returned:
+        raise ValueError("Returned is set only by a confirmed Warehouse Transfer Return.")
+    matches={s.casefold():s for s in (STATUSES if allow_returned else MANUAL_STATUSES)}
     result=matches.get(' '.join(str(value or '').split()).casefold())
-    if result is None:raise ValueError('Choose Approved, Rejected, Not Delivered, Cancelled or Delivered.')
+    if result is None:raise ValueError('Choose New, Approved, Cancelled, Not Delivered or Rejected. Delivered is set only by confirmed Transfer Out.')
     return result
 
 def visible_bookings(user,asn_id,*,fresh=False):
-    stmt=select(OperationsBooking).join(OperationsOrderLine,OperationsOrderLine.id==OperationsBooking.operations_entry_id).where(OperationsBooking.booking_header_id==asn_id)
+    stmt=select(OperationsBooking).join(OperationsOrderLine,OperationsOrderLine.id==OperationsBooking.operations_entry_id).where(OperationsBooking.booking_header_id.in_(asn_id) if isinstance(asn_id,(list,tuple)) else OperationsBooking.booking_header_id==asn_id)
     scope=line_visibility_predicate(user)
     if scope is not None:stmt=stmt.where(scope)
     stmt=stmt.options(selectinload(OperationsBooking.operations_entry).joinedload(OperationsOrderLine.item),selectinload(OperationsBooking.operations_entry).joinedload(OperationsOrderLine.order),selectinload(OperationsBooking.batch_allocations).selectinload(OperationsBatchAllocation.lines).joinedload(OperationsBatchAllocationLine.inventory_receipt),selectinload(OperationsBooking.batch_allocations).selectinload(OperationsBatchAllocation.lines).joinedload(OperationsBatchAllocationLine.location))
@@ -45,12 +45,12 @@ def visible_header_statement(user):
     stmt=select(OperationsBooking.booking_header_id).join(OperationsOrderLine,OperationsOrderLine.id==OperationsBooking.operations_entry_id)
     scope=line_visibility_predicate(user)
     if scope is not None:stmt=stmt.where(scope)
-    return select(ASNBooking).where(ASNBooking.id.in_(stmt))
+    return select(ASNBooking).where(ASNBooking.id.in_(stmt)).options(selectinload(ASNBooking.header))
 
 def get_header(user,asn_id,*,manage=False,lock=False):
     asn_id=whole(asn_id,'ASN identity')
     stmt=visible_header_statement(user).where(ASNBooking.id==asn_id)
-    if lock:stmt=stmt.with_for_update(of=ASNBooking)
+    if lock:stmt=stmt.with_for_update(of=ASNBooking).execution_options(populate_existing=True)
     row=db.session.scalar(stmt)
     if row is None:raise PermissionError('ASN Booking is unavailable in your authorized scope.')
     if manage:
@@ -58,20 +58,44 @@ def get_header(user,asn_id,*,manage=False,lock=False):
         if len(visible_bookings(user,row.id))!=total:raise PermissionError('Changing an ASN header requires access to all its PO lines.')
     return row
 
-def allocation_total(booking):return sum(int(a.allocated_qty) for a in booking.batch_allocations if a.status in ('ACTIVE','CONSUMED'))
+def allocation_totals(bookings):
+    from SIERRA_HEALTHCARE.app.modules.inventory.booked_positions import booking_positions_statement
+    ids=[b.id for b in bookings]
+    if not ids:return {}
+    positions=booking_positions_statement().where(OperationsBooking.id.in_(ids)).subquery()
+    return dict(db.session.execute(select(positions.c.booking_id,func.sum(positions.c.quantity)).group_by(positions.c.booking_id)).all())
+
+def allocation_total(booking):return int(allocation_totals([booking]).get(booking.id,0))
+
+def issued_total(booking):return sum(int(line.allocated_qty) for a in booking.batch_allocations if a.status=='CONSUMED' for line in a.lines)
 
 def effective_status(asn,bookings):
     # Do not derive status or totals from hidden children for a restricted viewer.
+    if asn.status in UNSUCCESSFUL:return asn.status
+    if asn.status=="Returned" or any(stock_lifecycle.booking_returned(b) for b in bookings):return "Returned"
     if bookings and all(b.status=='DELIVERED' and b.transfer_out_id and b.transfer_out and b.transfer_out.status=='Confirmed' for b in bookings):return 'Delivered'
     return asn.status if asn.status!='Delivered' else 'Not Delivered'
 
-def payload(user,asn):
-    rows=visible_bookings(user,asn.id);lines=[]
+def payload(user,asn,*,rows=None,totals=None):
+    from .lifecycle import closure_information
+    rows=visible_bookings(user,asn.id) if rows is None else rows
+    totals=allocation_totals(rows) if totals is None else totals
+    lines=[]
     for b in rows:
-        line=b.operations_entry
+        line=b.operations_entry;allocated=int(totals.get(b.id,0))
         sources=[{'batch':l.inventory_receipt.batch,'mfg':l.inventory_receipt.mfg_date.isoformat(),'exp':l.inventory_receipt.exp_date.isoformat(),'location':l.location.display_name,'quantity':int(l.allocated_qty),'status':a.status} for a in b.batch_allocations for l in a.lines]
-        lines.append({'id':str(b.id),'entry_id':str(line.id),'po_number':line.order.external_po_number,'line_number':line.line_number,'item':f'{line.item.item_name} - {line.item.item_code}','item_id':str(line.item_id),'area':line.area,'booked':int(b.booked_qty),'allocated':allocation_total(b),'remaining':max(0,int(b.booked_qty)-allocation_total(b)) if b.status=='AWAITING_DELIVERY' else 0,'status':b.status,'sources':sources,'delivery_date':b.delivery_date.isoformat() if b.delivery_date else None})
-    return {'id':str(asn.id),'asn_number':asn.asn_number,'status':asn.status,'delivery_date':lines[0]['delivery_date'] if lines else None,'item_count':len({b.item_id for b in rows}),'line_count':len(lines),'booked':sum(x['booked'] for x in lines),'allocated':sum(x['allocated'] for x in lines),'po_references':sorted({x['po_number'] for x in lines}),'lines':lines,'created_at':asn.header.created_at.isoformat()}
+        lines.append({'id':str(b.id),'entry_id':str(line.id),'po_number':line.order.external_po_number,'line_number':line.line_number,'item':f'{line.item.item_name} - {line.item.item_code}','item_id':str(line.item_id),'area':line.area,'item_name':line.item.item_name,'item_code':line.item.item_code,'nupco':line.item.nupco_code,'schedule_date':line.schedule_date.isoformat() if line.schedule_date else None,'facility_name':line.facility_name,'facility_type':getattr(line.facility_type,'name',None),'booking_ref':b.booking_ref,'asn_qty':int(b.booked_qty),'booked':allocated,'allocated':allocated,'issued':issued_total(b),'unallocated':max(0,int(b.booked_qty)-allocated-issued_total(b)),'remaining':max(0,int(b.booked_qty)-allocated) if b.status=='AWAITING_DELIVERY' else 0,'status':b.status,'sources':sources,'delivery_date':b.delivery_date.isoformat() if b.delivery_date else None})
+    card={k:(lines[0].get(k) or '—') for k in ('schedule_date','po_number','line_number','item_name','item_code','nupco','area','facility_name','facility_type','booking_ref')} if lines else {}
+    card.update(created_date=to_business_tz(asn.header.created_at).date().isoformat(),created_by=asn.header.creator.username if asn.header.creator else '—',allocation_status='Closed' if asn.status in UNSUCCESSFUL+('Returned',) else 'Delivered' if effective_status(asn,rows)=='Delivered' else 'Fully Allocated' if lines and all(x['unallocated']==0 for x in lines) else 'Allocation Required')
+    return {'card_metadata':card,'id':str(asn.id),'asn_number':asn.asn_number,'status':effective_status(asn,rows),'readonly':effective_status(asn,rows) in UNSUCCESSFUL+('Returned',),'closed':asn.status in UNSUCCESSFUL,'closure_information':closure_information(asn,rows),'original_remarks':asn.header.remarks,'return_information':stock_lifecycle.history(rows,user=user),'delivery_date':lines[0]['delivery_date'] if lines else None,'item_count':len({b.item_id for b in rows}),'line_count':len(lines),'asn_qty':sum(x['asn_qty'] for x in lines),'unallocated':sum(x['unallocated'] for x in lines),'issued':sum(x['issued'] for x in lines),'booked':sum(x['booked'] for x in lines),'allocated':sum(x['allocated'] for x in lines),'po_references':sorted({x['po_number'] for x in lines}),'lines':lines,'created_at':asn.header.created_at.isoformat()}
+
+def payloads(user,headers):
+    headers=list(headers)
+    rows=visible_bookings(user,[h.id for h in headers]) if headers else []
+    totals=allocation_totals(rows);grouped=defaultdict(list)
+    for row in rows:grouped[row.booking_header_id].append(row)
+    return [payload(user,h,rows=grouped[h.id],totals=totals) for h in headers]
+
 
 def validate_asn_line(line):
     # Area and Type are resolved metadata, never additional ASN entry requirements.
@@ -97,12 +121,24 @@ def validate_rows(user,rows,*,lock=False,action='create'):
     require_action(user, action)
     if not isinstance(rows,list) or not 1<=len(rows)<=5000:raise ValueError('Provide between 1 and 5,000 ASN lines.')
     groups={};seen=set();requested=defaultdict(int);results=[];resolved=[]
+    # An ASN identifies one PO line/item. Multiple physical batches belong to
+    # that line's allocation, never extra ASN creation rows.
+    references=Counter()
+    for row in rows:
+        if isinstance(row,dict):
+            try:references[normalize_number(row.get('asn_number'))]+=1
+            except ValueError:pass
     for index,row in enumerate(rows,2):
         if isinstance(row,dict) and type(row.get('_excel_row')) is int:index=row['_excel_row']
         try:
             if not isinstance(row,dict):raise ValueError('Invalid ASN row.')
-            asn=normalize_number(row.get('asn_number'));state=status_value(row.get('status'));when=optional_date(row.get('delivery_date'))
-            if state=='Delivered':raise ValueError('Delivered requires existing verified delivery evidence; create an Approved ASN and complete delivery through the authorized workflow.')
+            asn=normalize_number(row.get('asn_number'))
+            if references[asn]!=1:raise ValueError('Each ASN must contain exactly one PO line and one item. Use a different ASN Number for each line.')
+            try:state=status_value(row.get('status'))
+            except ValueError:raise ValueError('Initial ASN status must be New or Approved.') from None
+            when=optional_date(row.get('delivery_date'))
+            if state not in INITIAL_STATUSES:raise ValueError('Initial ASN status must be New or Approved.')
+            if state=='Approved':require_action(user,'status')
             line=resolve_line(user,row.get('po_number'),row.get('line_number'),action=action);qty=whole(row.get('quantity'),'Booked Quantity')
             key=(asn,line.id)
             if key in seen:raise ValueError('Duplicate ASN Number / PO Line entry detected.')
@@ -112,7 +148,7 @@ def validate_rows(user,rows,*,lock=False,action='create'):
             group['lines'].append({'operations_entry_id':line.id,'booked_qty':qty,'remarks':asn,'delivery_date':group['delivery_date']})
             requested[line.id]+=qty
             resolved.append(line.id);results.append({'row':index,'_line_id':line.id,'ok':True,'message':'Ready','asn_number':asn,'po_number':line.order.external_po_number,'line_number':line.line_number,'item':line.item.item_name,'area':line.area,'quantity':qty})
-        except (ValueError,canonical.BookingValidationError) as exc:results.append({'row':index,'ok':False,'message':str(exc)})
+        except (ValueError,PermissionError,canonical.BookingValidationError) as exc:results.append({'row':index,'ok':False,'message':str(exc)})
     if lock and resolved:
         list(db.session.scalars(select(OperationsOrderLine).where(OperationsOrderLine.id.in_(resolved)).order_by(OperationsOrderLine.id).with_for_update()))
     snapshots=tracking_quantity_snapshots_by_line_ids(resolved)
@@ -120,7 +156,11 @@ def validate_rows(user,rows,*,lock=False,action='create'):
     for asn,group in groups.items():
         exists=db.session.scalar(select(ASNBooking.id).where(ASNBooking.asn_number==asn))
         errors=[]
-        if exists:errors.append('ASN Number already exists. Existing ASN records are never silently overwritten.')
+        if exists:
+            existing=db.session.get(ASNBooking,exists)
+            try:stock_lifecycle.guard_asn(existing)
+            except ValueError as error:errors.append(str(error))
+            else:errors.append('ASN Number already exists. Existing ASN records are never silently overwritten.')
         
         if errors:
             for result in results:
@@ -149,8 +189,6 @@ def create_asns(user,payload,*,imported=False):
         bookings=canonical.create_bookings_bulk(po_number=first.order.external_po_number,remarks='ASN '+group['asn_number'],lines=group['lines'],actor_id=user.id,allow_mixed_po=True,asn_action='upload' if imported else 'create')
         row=ASNBooking(id=bookings[0].booking_header_id,asn_number=group['asn_number'],status=group['status'])
         db.session.add(row);db.session.flush()
-        if row.status in ('Rejected','Cancelled'):
-            for booking in bookings:canonical._cancel_single_booking(booking_id=booking.id,reason=f'ASN created as {row.status}',actor_id=user.id)
         audit(user,row,'created',None,{'status':row.status,'date':group['delivery_date'],'lines':group['lines'],'imported':imported})
         ids.append(str(row.id))
     action.result={'ids':ids,'count':len(ids)};return action.result
@@ -159,34 +197,34 @@ def audit(user,asn,kind,before,after):
     add_audit_event(module='asn_booking',action='asn_'+kind,summary=f'ASN {asn.asn_number}: {kind}.',entity_type='asn_booking',entity_id=asn.id,reference=asn.asn_number,actor_id=user.id,metadata={'before':before,'after':after})
 
 def change(user,asn_id,data,kind):
-    state = status_value(data.get('status')) if kind != 'date' else None
-    require_action(user,'date' if kind=='date' else ('cancel' if state in ('Cancelled','Rejected') else 'status'))
+    raw_state=' '.join(str(data.get('status') or '').split()).casefold()
+    require_action(user,'date' if kind=='date' else ('cancel' if raw_state in ('cancelled','rejected') else 'status'))
     action,replay=begin_action(user,'asn_'+kind,{**data,'asn_id':str(asn_id)})
-    if replay:return action.result
     asn=get_header(user,asn_id,manage=True,lock=True)
-    bookings=visible_bookings(user,asn.id)
-    list(db.session.scalars(select(OperationsBooking).where(OperationsBooking.booking_header_id==asn.id).order_by(OperationsBooking.id).with_for_update()))
+    if replay and action.result.get('terminal_status')==asn.status:return action.result
+    stock_lifecycle.guard_asn(asn)
+    if replay:return action.result
+    state=status_value(data.get('status')) if kind!='date' else None
+    from .lifecycle import locked_bookings
+    bookings=locked_bookings(asn.id)
     reason=str(data.get('reason') or '').strip() or 'ASN header changed by authorized user through ASN Update'
-    apply_header_change(user,asn,bookings,data,kind,reason,system_generated=not bool(str(data.get('reason') or '').strip()))
-    action.result={'id':str(asn.id)};return action.result
+    impact=apply_header_change(user,asn,bookings,data,kind,reason,system_generated=not bool(str(data.get('reason') or '').strip()))
+    from .lifecycle import success_message
+    action.result={'id':str(asn.id)}
+    if state in UNSUCCESSFUL:action.result.update(terminal_status=state,message=success_message(state,impact))
+    return action.result
 
 def apply_header_change(user,asn,bookings,data,kind,reason,*,system_generated=False):
+    stock_lifecycle.guard_asn(asn)
     if kind=='date':
         if any(b.status!='AWAITING_DELIVERY' for b in bookings):raise ValueError('Only an open ASN can change its Delivery Date.')
         before=[b.delivery_date.isoformat() if b.delivery_date else None for b in bookings];when=optional_date(data.get('delivery_date'))
         for b in bookings:b.delivery_date=when;b.updated_at=utcnow()
         after={'date':when.isoformat() if when else None,'reason':reason}
     else:
-        state=status_value(data.get('status'));before=effective_status(asn,bookings)
-        if state=='Delivered':
-            authorize(user,'asn_deliver',True)
-            if effective_status(asn,bookings)!='Delivered':raise ValueError('Complete every line through verified Transfer Out before marking Delivered.')
-        elif asn.status in ('Rejected','Cancelled','Delivered'):raise ValueError('This terminal ASN cannot be changed by this action.')
-        elif any(b.status=='DELIVERED' for b in bookings) and state!='Cancelled':raise ValueError('A partly delivered ASN can only cancel its remaining commitments; completed deliveries remain unchanged.')
-        if state in ('Rejected','Cancelled'):
-            for b in bookings:
-                if b.status=='AWAITING_DELIVERY':canonical._cancel_single_booking(booking_id=b.id,reason=reason,actor_id=user.id)
-        asn.status=state;after={'status':state,'reason':reason}
+        from .lifecycle import transition
+        state=status_value(data.get('status'))
+        return transition(asn,bookings,state,actor=user,description=reason,system_generated=system_generated,confirmation=data)
     if system_generated:
         after['system_description']=after.pop('reason')
     audit(user,asn,kind,before,after)
@@ -196,9 +234,10 @@ def allocate(user,asn_id,data):
     from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.rules import normalize_draft,validate_fefo
     require_action(user,'allocate')
     action,replay=begin_action(user,'asn_allocate',{**data,'asn_id':str(asn_id)})
-    if replay:return action.result
     asn=get_header(user,asn_id,lock=True)
-    if asn.status not in ('Approved','Not Delivered'):raise ValueError('Only Approved or Not Delivered ASNs may be allocated.')
+    stock_lifecycle.guard_asn(asn)
+    if replay:return action.result
+    if asn.status!='Approved':raise ValueError('Approve the ASN before selecting new stock. Previously released allocations are not restored.')
     booking_id=whole(data.get('booking_id'),'Booking line')
     booking=next((b for b in visible_bookings(user,asn.id) if b.id==booking_id),None)
     if booking is None:raise PermissionError('Booking line is outside your authorized scope.')
@@ -218,6 +257,7 @@ def allocate(user,asn_id,data):
     action.result={'id':str(asn.id),'allocation_id':str(allocation.id),'quantity':qty};return action.result
 
 def guard_booking_action(booking,user,kind):
+    stock_lifecycle.guard_booking(booking)
     asn=db.session.get(ASNBooking,booking.booking_header_id)
     if asn is None:return None
     if kind!='deliver':raise canonical.BookingValidationError('Manage this Booking through Operations → ASN Booking to preserve its shared header and commitments.')
@@ -225,13 +265,14 @@ def guard_booking_action(booking,user,kind):
     from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.services import exact_transfer_allowed
     if not exact_transfer_allowed(user):raise PermissionError('Explicit Transfer Out permission is required.')
     if booking.status=='DELIVERED' and booking.transfer_out and booking.transfer_out.status=='Confirmed':return asn
-    if asn.status not in ('Approved','Not Delivered'):raise canonical.BookingValidationError('This ASN is not authorized for delivery.')
+    if asn.status!='Approved':raise canonical.BookingValidationError('Only an Approved ASN is authorized for delivery.')
     if booking.status=='AWAITING_DELIVERY' and allocation_total(booking)!=int(booking.booked_qty):raise canonical.BookingValidationError('Fully allocate this ASN line before completing delivery.')
     return asn
 
 def sync_delivery(asn,user):
-    from SIERRA_HEALTHCARE.app.modules.transfer_out.models import TransferOut
-    total=db.session.scalar(select(func.count()).select_from(OperationsBooking).where(OperationsBooking.booking_header_id==asn.id))
-    completed=db.session.scalar(select(func.count()).select_from(OperationsBooking).join(TransferOut,TransferOut.id==OperationsBooking.transfer_out_id).where(OperationsBooking.booking_header_id==asn.id,OperationsBooking.status=='DELIVERED',TransferOut.status=='Confirmed'))
-    if total and completed==total and asn.status!='Delivered':
-        before=asn.status;asn.status='Delivered';audit(user,asn,'delivered',before,{'status':'Delivered','evidence':'Canonical confirmed Transfer Out for every Booking line'})
+    from .lifecycle import evidence,locked_bookings,transition
+    bookings=locked_bookings(asn.id)
+    if asn.status=='Returned' or any(stock_lifecycle.booking_returned(b) for b in bookings):return
+    if bookings and all(evidence(b) for b in bookings):
+        transition(asn,bookings,'Delivered',actor=user,
+            description='Every ASN line completed through confirmed canonical Transfer Out',system_generated=True)

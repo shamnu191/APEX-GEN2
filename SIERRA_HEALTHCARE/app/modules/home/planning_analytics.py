@@ -57,7 +57,7 @@ def _active_demand_statement(user, spec: dict):
 
     from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import remaining_qty_expression
     from SIERRA_HEALTHCARE.app.modules.operations.closure import open_po_predicate
-    remaining = case((open_po_predicate(), remaining_qty_expression(invoiced=invoiced.c.invoiced_qty, booked=booked.c.booked_qty, held=held.c.on_hold_qty, doe=doe.c.doe_qty)), else_=0)
+    remaining = case((open_po_predicate(), remaining_qty_expression(invoiced=invoiced.c.invoiced_qty, historical_invoiced=invoiced.c.historical_invoiced_qty, booked=booked.c.booked_qty, held=held.c.on_hold_qty, doe=doe.c.doe_qty)), else_=0)
     stmt = (
         select(
             OperationsOrderLine.id.label("line_id"), OperationsOrderLine.item_id,

@@ -61,6 +61,7 @@
 
   <form method="post" action="{{ url_for('delivery_requests.request_from_sales_po',po_id=direct.po_id|int) if direct else url_for('delivery_requests.create_request') }}" id="deliveryRequestForm" novalidate>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if direct %}<input type="hidden" name="return_to" value="{{ sales_return_url|default(return_url) }}">{% endif %}
     <input type="hidden" name="po_number" id="deliveryRequestPoNumber" value="">
     <input type="hidden" name="request_mode" id="deliveryRequestMode" value="" autocomplete="off">
 

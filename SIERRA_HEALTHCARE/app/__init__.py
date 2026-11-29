@@ -161,6 +161,8 @@ def create_app(config_class=Config):
     from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.routes import bp as warehouse_stock_holdings_bp
 
     app.register_blueprint(auth_bp)
+    from .core.list_pagination import install as install_list_pagination
+    install_list_pagination(app)
     app.register_blueprint(home_bp)
     app.register_blueprint(email_connections_bp)
     app.register_blueprint(admin_bp)
@@ -254,6 +256,14 @@ def create_app(config_class=Config):
     init_worker(app)
     from SIERRA_HEALTHCARE.app.core.module_loading import register_module_loading
     register_module_loading(app)
+
+    @app.context_processor
+    def stock_return_context():
+        def stock_return_information(row):
+            from flask_login import current_user
+            from SIERRA_HEALTHCARE.app.modules.operations.stock_lifecycle import lifecycle
+            return lifecycle.request_history(row, current_user)
+        return {'stock_return_information': stock_return_information}
 
     @app.context_processor
     def inject_table_layout_permissions():
@@ -373,6 +383,11 @@ def create_app(config_class=Config):
     @app.template_filter("business_datetime")
     def business_datetime_filter(value):
         return format_business_datetime(value)
+
+    @app.template_filter("upload_date")
+    def upload_date_filter(value):
+        from apex_runtime.date_formats import display_date
+        return display_date(value)
 
     @app.template_filter("business_date")
     def business_date_filter(value):

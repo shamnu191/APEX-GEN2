@@ -14,6 +14,12 @@
     const controls = root.querySelector('[data-pagination-controls]');
     const choices = [...root.querySelectorAll('[data-page-number]')];
     if (!controls || !choices.length) return;
+    // Compact list footers own their numeric rail; legacy fitting must not
+    // enlarge buttons, hide links or count only First/Last against its width.
+    if(root.classList.contains('apex-list-footer')){
+      root.classList.remove('apex-pagination-compact');choices.forEach(choice=>{choice.hidden=false;});
+      root.dataset.visiblePages=String(choices.length);return;
+    }
     const width = controls.clientWidth;
     if (!width) return;
     root.classList.toggle('apex-pagination-compact', width < 460);

@@ -112,8 +112,7 @@ def _bookings(row, user, *, lock=False):
 
 def _private_transfers(row):
     from SIERRA_HEALTHCARE.app.modules.transfer_out.models import TransferOut
-    return list(db.session.scalars(select(TransferOut).where(TransferOut.source_type == 'Other',
-        TransferOut.source_record_id == row.id, TransferOut.external_reference == row.request_ref,
+    return list(db.session.scalars(select(TransferOut).where(TransferOut.delivery_request_id == row.id,
         TransferOut.status == 'Confirmed').order_by(TransferOut.id))) if row.is_private else []
 
 
@@ -137,6 +136,9 @@ def delivery_action_state(row, user):
     ready = bool(row.status == 'ACCEPTED' and row.offer and row.offer.status in {'ACCEPTED', 'CONVERTED_TO_BOOKING'}
         and bookings and any(b.status == 'AWAITING_DELIVERY' for b in bookings)
         and all(b.status in {'AWAITING_DELIVERY', 'DELIVERED'} for b in bookings))
+    from .stock_lifecycle import lifecycle, RETURNED_MESSAGE
+    returned=lifecycle.request_returned(row)
+    ready=ready and not returned
     if ready:
         try:
             assert_warehouse_approved(row)
@@ -154,10 +156,15 @@ def delivery_action_state(row, user):
         'cancel_url': url_for('operations.cancel_request_delivery', request_id=row.id),
         'view_request_url': url_for(endpoint, request_id=row.id, return_to=back, origin_workspace='healthcare') if endpoint else None,
         'status_label': canonical_delivery_status(row, bookings),
-        'reason': '' if ready else 'Delivery actions require an approved, accepted Warehouse response with active Bookings.'}
+        'reason': RETURNED_MESSAGE if returned else '' if ready else 'Delivery actions require an approved, accepted Warehouse response with active Bookings.'}
 
 
 def _ready(row, bookings, *, require_timing=True):
+    from .stock_lifecycle import lifecycle
+    try:
+        lifecycle.guard_request(row)
+    except ValueError as exc:
+        raise DeliveryActionError(str(exc)) from exc
     try:
         assert_warehouse_approved(row)
     except ValueError as exc:

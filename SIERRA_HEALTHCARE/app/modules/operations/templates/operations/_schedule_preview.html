@@ -22,4 +22,5 @@
       {% if booking_permissions.edit and detail.can_allocate %}<a class="btn btn-secondary btn-small" href="{{ url_for('operations.allocate_booking_page',booking_id=booking.id) }}">Allocate Stock</a>{% endif %}
     </footer>
   </section>
+{% with return_information=detail.return_information %}{% include "components/stock_return_information.html" %}{% endwith %}
 </article>

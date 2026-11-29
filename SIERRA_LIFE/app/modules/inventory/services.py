@@ -196,24 +196,11 @@ def _text(value) -> str:
 
 
 def _parse_date(value, label: str) -> date:
-    if isinstance(value, datetime):
-        return value.date()
-    if isinstance(value, date):
-        return value
-    text = str(value or "").strip()
-    if not text:
-        raise InventoryValidationError(f"{label} is required.")
-    # Generated Excel templates use real Excel dates displayed as DD-MM-YYYY.
-    # ISO is retained as an internal compatibility format for validated preview payloads.
-    for parser in (
-        lambda value: datetime.strptime(value, "%d-%m-%Y").date(),
-        date.fromisoformat,
-    ):
-        try:
-            return parser(text)
-        except ValueError:
-            pass
-    raise InventoryValidationError(f'{label} "{text}" is invalid. Expected DD-MM-YYYY.')
+    from apex_runtime.date_formats import parse_date
+    try:
+        return parse_date(value, label)
+    except ValueError as exc:
+        raise InventoryValidationError(str(exc)) from exc
 
 
 def _parse_integer_quantity(value, label: str) -> int:
@@ -257,17 +244,13 @@ def _parse_nonnegative_integer_quantity(value, label: str) -> int:
         raise InventoryValidationError(f"{label} is invalid.")
     return qty
 
-def _validate_business_dates(mfg: date, exp: date) -> None:
-    today = business_today()
-    if mfg >= today:
-        raise InventoryValidationError("MFG Date must be a past date (before today in Asia/Riyadh).")
-    if exp <= today:
-        raise InventoryValidationError("EXP Date must be a future date (after today in Asia/Riyadh).")
-    if mfg >= exp:
-        raise InventoryValidationError("MFG Date must be before EXP Date.")
+def _validate_business_dates(mfg: date, exp: date, *, existing=None) -> None:
+    from apex_runtime.business_dates import batch_dates
+    try:batch_dates(mfg,exp,old_mfg=getattr(existing,'mfg_date',None),old_exp=getattr(existing,'exp_date',None))
+    except ValueError as error:raise InventoryValidationError(str(error)) from None
 
 
-def normalize_receipt_values(*, batch, received_qty, mfg_date, exp_date) -> dict:
+def normalize_receipt_values(*, batch, received_qty, mfg_date, exp_date, _existing=None) -> dict:
     batch_value = str(batch or "").strip()
     if not batch_value:
         raise InventoryValidationError("Batch is required.")
@@ -276,7 +259,7 @@ def normalize_receipt_values(*, batch, received_qty, mfg_date, exp_date) -> dict
     qty = _parse_qty(received_qty)
     mfg = _parse_date(mfg_date, "MFG Date")
     exp = _parse_date(exp_date, "EXP Date")
-    _validate_business_dates(mfg, exp)
+    _validate_business_dates(mfg, exp, existing=_existing)
     return {"batch": batch_value, "received_qty": qty, "mfg_date": mfg, "exp_date": exp}
 
 
@@ -2281,6 +2264,7 @@ def update_receipt(
         received_qty=int(receipt.received_qty),
         mfg_date=mfg_date,
         exp_date=exp_date,
+        _existing=receipt,
     )
     metadata_values = {key: values[key] for key in ("batch", "mfg_date", "exp_date")}
     changes: dict[str, dict] = {}

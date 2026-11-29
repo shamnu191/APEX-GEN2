@@ -1,9 +1,9 @@
-(() => {
+window.ApexASNEditorMount=function(root){
   'use strict';
-  const root=document.querySelector('[data-asn-editor]');if(!root)return;
-  const $=id=>document.getElementById(id),data=JSON.parse($('asnData').textContent),base=root.dataset.base;
+  if(!root||root.dataset.ApexASNEditorMount)return;root.dataset.ApexASNEditorMount='1';if(!root.querySelector('#asnUpdate'))return;
+  const $=id=>root.querySelector('#'+id),data=JSON.parse(root.dataset.asnData),base=root.dataset.base;
   const csrf=document.querySelector('meta[name="csrf-token"]')?.content;
-  const states=new Map(),byId=new Map(data.lines.map(l=>[String(l.id),l]));
+  const capacities=new Map(),states=new Map(),byId=new Map(data.lines.map(l=>[String(l.id),l]));
   const storage=`apex:asn-update:${root.dataset.actor}:${data.id}`;
   let current=null,busy=false,pending=null,proposal=[],page=1,leaving=false;
   const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=String(text);if(cls)n.className=cls;return n;};
@@ -14,7 +14,7 @@
   const total=state=>[...state.selected.values()].reduce((n,s)=>n+number(s.quantity),0n);
   const changedState=state=>state.release||state.selected.size>0;
   const changed=()=>($('asnEditDate').value!==(data.delivery_date||''))||$('asnEditStatus').value!==data.status||[...states.values()].some(changedState);
-  const remaining=state=>number(byId.get(state.id).booked,true)-(state.release?0n:number(byId.get(state.id).allocated,true));
+  const remaining=state=>number(byId.get(state.id).asn_qty,true)-(state.release?0n:number(byId.get(state.id).allocated,true));
   const getState=id=>{if(!states.has(id))states.set(id,{id,release:false,selected:new Map()});return states.get(id);};
   const openLines=data.lines.filter(l=>l.status==='AWAITING_DELIVERY');
   for(const line of openLines){const option=el('option',`${line.po_number} / ${line.line_number} · ${line.item}`);option.value=line.id;$('asnDeliveryChoice').append(option);}
@@ -43,7 +43,7 @@
       const hint=root.querySelector(`[data-planned-allocation="${line.id}"]`);
       if(hint)hint.textContent=state&&changedState(state)?'After Update: '+fmt((state.release?0n:number(line.allocated,true))+total(state)):'';
     }
-    if(current){const state=getState(current),line=byId.get(current);$('asnBooked').textContent=fmt(line.booked);$('asnAllocated').textContent=fmt(line.allocated);$('asnDraft').textContent=fmt(total(state));$('asnRemaining').textContent=fmt(remaining(state)-total(state));}
+    if(current){const state=getState(current),line=byId.get(current);$('asnBooked').textContent=fmt(line.asn_qty);$('asnAllocated').textContent=fmt(line.allocated);$('asnDraft').textContent=fmt(total(state));$('asnRemaining').textContent=fmt(remaining(state)-total(state));}
     delivery();
   }
   async function api(url,body){
@@ -53,41 +53,81 @@
   }
   async function run(fn){if(busy||pending)return;busy=true;refresh();$('asnError').hidden=true;try{await fn();}catch(e){error(e);}finally{busy=false;refresh();}}
   const button=(label,fn)=>{const b=el('button',label,'btn btn-ghost btn-small');b.type='button';b.onclick=()=>run(fn);return b;};
+  const sourceOwners=new Map();
+  for(const line of data.lines)for(const source of line.sources)if(source.status==='ACTIVE'){
+    const id=String(source.allocation_id);if(!sourceOwners.has(id))sourceOwners.set(id,new Map());
+    const owners=sourceOwners.get(id);owners.set(line.id,(owners.get(line.id)||0n)+number(source.quantity,true));
+  }
+  function committed(id,reservedOnly=false){
+    let quantity=0n;
+    for(const [owner,amount] of sourceOwners.get(id)||[])if(!reservedOnly||!states.get(owner)?.release)quantity+=amount;
+    return quantity;
+  }
+  function available(row,owner){
+    const id=String(row.allocation_id),saved=committed(id);
+    // Cache capacity independent of staged releases. Undo immediately restores
+    // the still-committed owners to this same source's physical budget.
+    let free=(capacities.get(id)??(saved||number(row.available_qty??row.quantity,true)))-committed(id,true);
+    for(const state of states.values())if(state.id!==owner){const selected=state.selected.get(id);if(selected)free-=number(selected.quantity,true);}
+    return free>0n?free:0n;
+  }
+  function sourceStates(){
+    if(!current)return;const state=getState(current);
+    for(const tr of $('asnSources').children){
+      const id=tr.dataset.sourceId,selected=state.selected.has(id),row=tr._source;
+      tr.classList.toggle('asn-source-selected',selected);tr.setAttribute('aria-selected',String(selected));
+      tr.querySelector('input').disabled=selected;const button=tr.querySelector('button');button.disabled=selected;button.textContent=selected?'Added':'Add';
+      if(row)tr.querySelector('[data-source-available]').textContent=fmt(available(row,current));
+    }
+  }
   function selection(){
     $('asnSelected').replaceChildren();if(!current)return;
     const state=getState(current);
     for(const [id,row] of state.selected){
       const tr=el('tr');cell(tr,row.warehouse_code+' · '+row.location);cell(tr,row.batch);cell(tr,(row.mfg_date||'—')+' / '+(row.exp_date||'—'));
       const input=el('input');input.type='number';input.min='1';input.step='1';input.value=row.quantity;input.setAttribute('aria-label','Selected Quantity '+row.batch);
-      input.oninput=()=>{try{const qty=number(input.value);if(qty>number(row.available_qty,true)||total(state)-number(row.quantity)+qty>remaining(state))throw Error('Selected quantity exceeds eligible stock or Remaining to Allocate.');row.quantity=String(qty);input.setCustomValidity('');$('asnError').hidden=true;}catch(e){input.setCustomValidity(e.message);error(e);}refresh();};
+      input.oninput=()=>{try{const qty=number(input.value);if(qty>available(row,state.id)||total(state)-number(row.quantity)+qty>remaining(state))throw Error('Selected quantity exceeds eligible stock or Remaining to Allocate.');row.quantity=String(qty);input.setCustomValidity('');$('asnError').hidden=true;}catch(e){input.setCustomValidity(e.message);error(e);}sourceStates();refresh();};
       cell(tr,input,'num');cell(tr,button('Remove',()=>{state.selected.delete(id);selection();refresh();}));$('asnSelected').append(tr);
     }
-    refresh();
+    sourceStates();refresh();
   }
   function draftRows(state){return [...state.selected.values()].map(r=>({warehouse_id:r.warehouse_id,allocation_id:r.allocation_id,inventory_id:r.inventory_id,location_id:r.location_id,item_id:r.item_id,quantity:r.quantity}));}
   async function loadSources(next=1){
     const warehouse=$('asnWarehouse').value;if(!current||!warehouse)throw Error('Choose a Warehouse.');
-    const value=await api(base+'/edit-sources',{snapshot:data.snapshot,booking_id:current,warehouse_id:warehouse,page:next,
+    const value=await api(base+'/edit-sources',{snapshot:data.snapshot,booking_id:current,warehouse_id:warehouse,page:next,q:$('asnSourceSearch').value,
       release_booking_ids:[...states.values()].filter(s=>s.release).map(s=>s.id),
       drafts:[...states.values()].map(s=>({booking_id:s.id,lines:draftRows(s)}))});
-    page=value.page;proposal=value.proposal;
+    page=value.page;proposal=value.proposal;for(const row of [...value.rows,...proposal])capacities.set(String(row.allocation_id),number(row.capacity_qty??row.available_qty,true)+committed(String(row.allocation_id),true));
     $('asnStockMessage').textContent=`Eligible Available: ${fmt(value.available)} · ${number(value.shortfall,true)>0n?'Shortfall: '+fmt(value.shortfall):'FEFO sources ready'}`;
     $('asnSources').replaceChildren();const state=getState(current);
     for(const row of value.rows){
-      const tr=el('tr');tr.dataset.sourceId=row.allocation_id;
-      [row.location,row.batch,row.mfg_date||'—',row.exp_date||'—',fmt(row.available_qty)].forEach((x,i)=>cell(tr,x,i===4?'num':null));
+      const tr=el('tr');tr.dataset.sourceId=row.allocation_id;tr._source=row;
+      [row.location,row.batch,row.mfg_date||'—',row.exp_date||'—'].forEach(x=>cell(tr,x));cell(tr,fmt(available(row,current)),'num').dataset.sourceAvailable='';
       const input=el('input');input.type='number';input.min='1';input.step='1';input.setAttribute('aria-label','Quantity to Allocate '+row.batch);cell(tr,input,'num');
-      cell(tr,button('Add',()=>{const qty=number(input.value);if(state.selected.has(row.allocation_id))throw Error('This source is already selected. Edit its pending quantity below.');if(qty>number(row.available_qty,true)||total(state)+qty>remaining(state))throw Error('Quantity exceeds eligible stock or Remaining to Allocate.');state.selected.set(row.allocation_id,{...row,quantity:String(qty)});selection();}));$('asnSources').append(tr);
+      cell(tr,button('Add',()=>{const qty=number(input.value);if(state.selected.has(row.allocation_id))throw Error('This source is already selected. Edit its pending quantity below.');if(qty>available(row,state.id)||total(state)+qty>remaining(state))throw Error('Quantity exceeds eligible stock or Remaining to Allocate.');state.selected.set(row.allocation_id,{...row,quantity:String(qty)});selection();}));$('asnSources').append(tr);
     }
-    $('asnSourcePages').replaceChildren();if(page>1)$('asnSourcePages').append(button('Previous',()=>loadSources(page-1)));$('asnSourcePages').append(el('span',`Page ${page} / ${value.pages}`));if(page<value.pages)$('asnSourcePages').append(button('Next',()=>loadSources(page+1)));
+    sourceStates();$('asnSourcePages').replaceChildren();if(page>1)$('asnSourcePages').append(button('Previous',()=>loadSources(page-1)));$('asnSourcePages').append(el('span',`Page ${page} / ${value.pages}`));if(page<value.pages)$('asnSourcePages').append(button('Next',()=>loadSources(page+1)));
   }
-  function showSelector(id){current=id;getState(id);$('asnWarehouse').value='';$('asnSources').replaceChildren();$('asnSourcePages').replaceChildren();$('asnStockMessage').textContent='';$('asnAllocation').hidden=false;const line=byId.get(id);$('asnAllocationTitle').textContent=`${line.item} · ${line.po_number} / ${line.line_number}`;selection();$('asnAllocation').scrollIntoView({behavior:'smooth',block:'nearest'});}
+  function showSelector(id){current=id;getState(id);$('asnWarehouse').value='';$('asnSourceSearch').value='';$('asnSources').replaceChildren();$('asnSourcePages').replaceChildren();$('asnStockMessage').textContent='';$('asnAllocation').hidden=false;const line=byId.get(id);$('asnAllocationTitle').textContent=`${line.item} · ${line.po_number} / ${line.line_number}`;selection();$('asnAllocation').scrollIntoView({behavior:'smooth',block:'nearest'});}
   root.querySelectorAll('[data-allocation-action]').forEach(b=>b.onclick=()=>run(()=>{const id=b.dataset.allocationAction,line=byId.get(id),state=getState(id);if(number(line.allocated,true)>0n&&!state.release){state.release=true;state.selected.clear();if(current===id){current=null;$('asnAllocation').hidden=true;}}else showSelector(id);refresh();}));
-  root.querySelectorAll('[data-undo-allocation]').forEach(b=>b.onclick=()=>run(()=>{states.delete(b.dataset.undoAllocation);if(current===b.dataset.undoAllocation){current=null;$('asnAllocation').hidden=true;}refresh();}));
+  root.querySelectorAll('[data-edit-allocation]').forEach(button=>button.onclick=()=>run(()=>{
+    const id=button.dataset.editAllocation,line=byId.get(id),state=getState(id);
+    if(!changedState(state)){
+      state.release=true;
+      for(const source of line.sources.filter(s=>s.status==='ACTIVE')){
+        const id=String(source.allocation_id),previous=state.selected.get(id);
+        if(previous)previous.quantity=String(number(previous.quantity)+number(source.quantity));
+        else state.selected.set(id,{...source,mfg_date:source.mfg,exp_date:source.exp,available_qty:source.quantity});
+      }
+    }
+    showSelector(id);
+  }));
+  root.querySelectorAll('[data-undo-allocation]').forEach(b=>b.onclick=()=>run(()=>{states.delete(b.dataset.undoAllocation);if(current===b.dataset.undoAllocation){current=null;$('asnAllocation').hidden=true;}sourceStates();refresh();}));
   $('asnCloseSelector').onclick=()=>{current=null;$('asnAllocation').hidden=true;refresh();};
   $('asnWarehouse').onchange=()=>run(()=>loadSources());$('asnRefresh').onclick=()=>run(()=>loadSources(page));
   $('asnAuto').onclick=()=>run(async()=>{await loadSources();const state=getState(current),wid=$('asnWarehouse').value;for(const [id,row] of state.selected)if(row.warehouse_id===wid)state.selected.delete(id);for(const row of proposal)state.selected.set(row.allocation_id,{...row,quantity:String(row.quantity)});selection();});
-  $('asnEditDate').oninput=refresh;$('asnEditStatus').onchange=refresh;$('asnDeliveryChoice').onchange=delivery;
+  $('asnSourceSearch').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();run(()=>loadSources());}};
+  $('asnEditDate').oninput=refresh;$('asnEditStatus').onchange=()=>{const status=$('asnEditStatus').value;if(['Cancelled','Not Delivered','Rejected'].includes(status)){$('asnEditStatus').value=data.status;refresh();window.apexASNClosure.open(status);}else refresh();};$('asnDeliveryChoice').onchange=delivery;
   $('asnCompleteDelivery').onclick=()=>{if($('asnCompleteDelivery').disabled)return;const line=byId.get($('asnDeliveryChoice').value);if(line?.delivery_url){leaving=true;location.assign(line.delivery_url);}};
   function newKey(){const bytes=crypto.getRandomValues(new Uint8Array(16));bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;const text=[...bytes].map(b=>b.toString(16).padStart(2,'0')).join('');return `${text.slice(0,8)}-${text.slice(8,12)}-${text.slice(12,16)}-${text.slice(16,20)}-${text.slice(20)}`;}
   function requestBody(){
@@ -101,11 +141,13 @@
     if(busy||$('asnUpdate').disabled)return;
     if(!pending){pending=requestBody();sessionStorage.setItem(storage,JSON.stringify(pending));}
     busy=true;refresh();$('asnError').hidden=true;
-    try{const result=await api(base+'/update',pending);sessionStorage.removeItem(storage);sessionStorage.setItem(storage+':notice',result.result.message);pending=null;leaving=true;location.reload();}
+    try{const result=await api(base+'/update',pending);sessionStorage.removeItem(storage);sessionStorage.setItem(storage+':notice',result.result.message);pending=null;leaving=true;await window.ApexASNRefresh(root);}
     catch(e){if(e.notApplied){pending=null;sessionStorage.removeItem(storage);}error(e);}
     finally{busy=false;refresh();}
   };
   try{pending=JSON.parse(sessionStorage.getItem(storage)||'null');const notice=sessionStorage.getItem(storage+':notice');if(notice){$('asnNotice').textContent=notice;$('asnNotice').hidden=false;sessionStorage.removeItem(storage+':notice');}}catch(_){}
-  window.addEventListener('beforeunload',e=>{if(!leaving&&(changed()||pending)){e.preventDefault();e.returnValue='';}});
+  root._asnAbort=new AbortController();
+  window.addEventListener('apex:asn-closed',()=>{leaving=true;},{signal:root._asnAbort.signal});
+  window.addEventListener('beforeunload',e=>{if(root.isConnected&&!leaving&&(changed()||pending)){e.preventDefault();e.returnValue='';}},{signal:root._asnAbort.signal});
   refresh();
-})();
+};

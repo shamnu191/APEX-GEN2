@@ -31,7 +31,7 @@
         <td>{{ row.salesman_display }}</td><td>{{ row.supervisor_display }}</td>
         <td class="quantity-cell"><strong>{{ '{:,}'.format(row.total_requested_qty) }}</strong></td>
         <td class="date-cell">{{ row.created_at|business_date }}</td>
-        <td><span class="status-badge {{ row.status|delivery_status_class }}">{{ row.status_label }}</span></td>
+        <td><span class="status-badge {{ delivery_lifecycle(row).code|delivery_status_class }}">{{ delivery_lifecycle(row).label }}</span></td>
         <td class="action-cell"><a class="btn btn-row-action" href="{{ url_for('delivery_requests.operations_request_details', request_id=row.request.id) }}">View Request</a></td>
       </tr>
     {% else %}<tr><td colspan="12"><div class="empty-state"><strong>No Delivery Requests found</strong><span>Your authorized PO, Celiac and Private Delivery Requests will appear here automatically.</span></div></td></tr>{% endfor %}

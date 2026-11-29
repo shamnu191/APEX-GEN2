@@ -80,6 +80,17 @@
       if (state.syncValue !== null && Math.abs(value - state.syncValue) <= 1) {state.syncValue = null;return;}
       state.syncValue = null;move(state, max ? value * state.max / max : 0);
     }, {passive:true});
+    // The floating horizontal bar is portalled outside its table. Preserve the
+    // table's vertical wheel chain while leaving horizontal/Shift gestures native.
+    bar.addEventListener('wheel', event => {
+      if(event.ctrlKey || event.shiftKey || Math.abs(event.deltaX)>Math.abs(event.deltaY) || !event.deltaY)return;
+      for(let box=state.node;box && box!==document.body;box=box.parentElement){
+        if(!/auto|scroll|overlay/.test(getComputedStyle(box).overflowY) || box.scrollHeight<=box.clientHeight+1)continue;
+        const delta=event.deltaY*(event.deltaMode===1?16:event.deltaMode===2?box.clientHeight:1);
+        const next=Math.max(0,Math.min(box.scrollHeight-box.clientHeight,box.scrollTop+delta));
+        if(next!==box.scrollTop){box.scrollTop=next;event.preventDefault();break;}
+      }
+    },{passive:false});
     bar.addEventListener('keydown', event => {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       const current = logicalScroll(node,state.direction,state.max);

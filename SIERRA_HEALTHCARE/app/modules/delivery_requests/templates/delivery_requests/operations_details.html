@@ -52,5 +52,6 @@
 
 </div>
 {% endif %}
+{% if delivery_request %}{% with return_information=stock_return_information(delivery_request) %}{% include 'components/stock_return_information.html' %}{% endwith %}{% endif %}
 {% endblock %}
 {% block extra_scripts %}{% if can_respond or can_cancel or can_request_changes %}<script>window.DELIVERY_HAS_SUGGESTIONS={{ (has_suggestions|default(false))|tojson }};window.DELIVERY_OFFER_VERSION={{ delivery_request.offer.version if delivery_request.offer else 0 }};window.DELIVERY_CHANGES_URL={{ (url_for('delivery_requests.request_changes',request_id=delivery_request.request.id) if can_request_changes else '')|tojson }};window.DELIVERY_OFFER_RESPONSE_URL={{ (url_for('delivery_requests.respond_offer', request_id=delivery_request.request.id) if can_respond else '')|tojson }};window.DELIVERY_REQUEST_CANCEL_URL={{ (url_for('delivery_requests.cancel_requester_delivery_request', request_id=delivery_request.request.id) if can_cancel else '')|tojson }};</script><script src="{{ url_for('static', filename='js/delivery_request_response.js') }}?v=0132" defer></script>{% endif %}{% endblock %}

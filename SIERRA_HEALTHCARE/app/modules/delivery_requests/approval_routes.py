@@ -72,15 +72,17 @@ def _error(exc):
 
 
 def _paged_mappings(stmt):
+    from SIERRA_HEALTHCARE.app.core.list_pagination import list_size
+    per_page = list_size()
     from SIERRA_HEALTHCARE.app.core.queue_sort import chronological
     stmt = chronological(stmt, DeliveryRequest.created_at, DeliveryRequest.id)
     total = db.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery()))
-    pages = max(1, (total + 9) // 10)
+    pages = max(1, (total + per_page - 1) // per_page)
     page = max(1, request.args.get('page', 1, type=int) or 1)
     if page > pages:
         page = 1
-    rows = list(db.session.execute(stmt.limit(10).offset((page - 1) * 10)).mappings())
-    return rows, Page(items=rows, page=page, per_page=10, total=total)
+    rows = list(db.session.execute(stmt.limit(per_page).offset((page - 1) * per_page)).mappings())
+    return rows, Page(items=rows, page=page, per_page=per_page, total=total)
 
 
 def approval_filtered_statement(user, filters):

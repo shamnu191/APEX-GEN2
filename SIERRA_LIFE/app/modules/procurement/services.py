@@ -182,6 +182,10 @@ def _nonnegative_qty(value, label: str) -> int:
 
 
 def _parse_date(value, label: str) -> date:
+    if label in ('Dispatch Date',):
+        from apex_runtime.business_dates import actual
+        try:return actual(value,label)
+        except ValueError as error:raise ProcurementValidationError(str(error)) from None
     if isinstance(value, datetime):
         return value.date()
     if isinstance(value, date):

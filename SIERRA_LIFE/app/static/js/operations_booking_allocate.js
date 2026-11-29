@@ -96,7 +96,7 @@
       syncCounter();
       return;
     }
-    stockStatus.textContent = `${sources.length} available Batch / Location source${sources.length === 1 ? '' : 's'} · FEFO batch order preserved.`;
+    stockStatus.textContent = `${sources.length} available Batch / Location source${sources.length === 1 ? '' : 's'} · FEFO Preferred · Choose any eligible batch.`;
     sources.forEach((source) => {
       const remembered = draftSelection.get(Number(source.allocation_id));
       const quantity = remembered ? Number(remembered.quantity) : 0;

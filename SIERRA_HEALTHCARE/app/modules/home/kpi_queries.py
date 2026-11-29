@@ -73,7 +73,8 @@ def kpi_payload(user, key):
         from SIERRA_HEALTHCARE.app.modules.operations.booking_queries import booking_list_statement
         from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBooking
         params = {'status': 'AWAITING_DELIVERY'}
-        value = _sum(booking_list_statement(user=user, **params), OperationsBooking.booked_qty)
+        from SIERRA_HEALTHCARE.app.modules.inventory.booked_positions import physical_booked_total
+        value = physical_booked_total(user)
         endpoint = 'operations.booked_qty'
         params['home'] = '1'
     elif key.startswith('invoice_'):

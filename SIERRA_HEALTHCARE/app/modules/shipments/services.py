@@ -38,6 +38,10 @@ class ShipmentValidationError(ValueError):
 
 
 def _parse_date(value, label: str) -> date:
+    if label in ('Dispatch Date', 'Port Arrival Date', 'Cleared from Port Date'):
+        from apex_runtime.business_dates import actual
+        try:return actual(value,label)
+        except ValueError as error:raise ShipmentValidationError(str(error)) from None
     if isinstance(value, datetime):
         return value.date()
     if isinstance(value, date):
@@ -95,7 +99,7 @@ def _shipment_qty(value, label: str = "Shipment Quantity") -> int:
     return int(raw)
 
 
-def _normalized_batches(rows, *, shipment_qty: int) -> list[dict]:
+def _normalized_batches(rows, *, shipment_qty: int, existing=()) -> list[dict]:
     normalized = []
     for index, raw in enumerate(list(rows or []), start=1):
         batch_number = str(raw.get("batch_number") or raw.get("batch") or "").strip()
@@ -106,13 +110,10 @@ def _normalized_batches(rows, *, shipment_qty: int) -> list[dict]:
         qty = _shipment_qty(raw.get("qty"), f"Batch {index} Quantity")
         mfg = _parse_date(raw.get("mfg_date"), f"Batch {index} Mfg Date")
         exp = _parse_date(raw.get("exp_date"), f"Batch {index} Exp Date")
-        today = business_today()
-        if mfg >= today:
-            raise ShipmentValidationError(f"Batch {index}: MFG Date must be a past date (before today in Asia/Riyadh).")
-        if exp <= today:
-            raise ShipmentValidationError(f"Batch {index}: EXP Date must be a future date (after today in Asia/Riyadh).")
-        if exp <= mfg:
-            raise ShipmentValidationError(f"Batch {index}: Expiry Date must be after Mfg Date.")
+        from apex_runtime.business_dates import batch_dates
+        old=next((b for b in existing if b.batch_number==batch_number),None)
+        try:batch_dates(mfg,exp,old_mfg=getattr(old,'mfg_date',None),old_exp=getattr(old,'exp_date',None))
+        except ValueError as error:raise ShipmentValidationError(f"Batch {index}: {error}") from None
         normalized.append({"batch_number": batch_number, "qty": qty, "mfg_date": mfg, "exp_date": exp})
     if normalized:
         total = sum(row["qty"] for row in normalized)
@@ -341,10 +342,10 @@ def update_shipment(
                 raise ShipmentValidationError(
                     f"Maximum quantity for PO {line.purchase_order.po_ref if line.purchase_order else line.purchase_order_id} / Product is {maximum:,}."
                 )
-            batches = _normalized_batches(raw.get("batches"), shipment_qty=new_qty)
             old_batches = list(db.session.execute(
                 select(ShipmentLineBatch).where(ShipmentLineBatch.shipment_line_id == line.id).order_by(ShipmentLineBatch.id).with_for_update()
             ).scalars())
+            batches = _normalized_batches(raw.get("batches"), shipment_qty=new_qty,existing=old_batches)
             old_batch_payload = [{"batch_number": b.batch_number, "qty": int(b.qty), "mfg_date": b.mfg_date.isoformat(), "exp_date": b.exp_date.isoformat()} for b in old_batches]
             new_batch_payload = [{"batch_number": b["batch_number"], "qty": b["qty"], "mfg_date": b["mfg_date"].isoformat(), "exp_date": b["exp_date"].isoformat()} for b in batches]
             if any(batch.ready_dispatch_allocation_id is not None for batch in old_batches) and old_batch_payload != new_batch_payload:

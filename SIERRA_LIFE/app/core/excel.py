@@ -12,6 +12,7 @@ from tempfile import SpooledTemporaryFile
 import re
 from typing import BinaryIO, Iterable, Mapping, Sequence
 from zoneinfo import ZoneInfo
+from apex_runtime.date_formats import EXCEL_DATE_FORMAT, EXCEL_DATETIME_FORMAT, DATE_INPUT_HELP, parse_date
 
 from SIERRA_LIFE.app.core.quantity_labels import quantity_label
 
@@ -202,7 +203,7 @@ ALIGN_HEADER_RIGHT = Alignment(horizontal="right", vertical="center", wrap_text=
 
 _QUANTITY_RE = re.compile(r"\b(qty|quantity|quantities)\b", re.I)
 _LONG_TEXT_RE = re.compile(r"remarks?|reasons?|summary|details?|locations?|destination|description", re.I)
-_DATE_RE = re.compile(r"date|eta|expiry|\bexp\b", re.I)
+_DATE_RE = re.compile(r"date|eta|expiry|\bmfg\b|\bexp\b", re.I)
 _REFERENCE_RE = re.compile(r"\b(id|ref|reference|po number|po id|shipment id|dispatch id|receipt id|item code|nupco|batch|rack)\b", re.I)
 
 
@@ -295,12 +296,10 @@ def _normalize_date_value(header: str, value):
     if not _is_date_header(header) or not isinstance(value, str):
         return value
     text = value.strip()
-    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
-        try:
-            return date.fromisoformat(text)
-        except ValueError:
-            return value
-    return value
+    try:
+        return parse_date(text)
+    except ValueError:
+        return value
 
 
 def _status_style(value: object):
@@ -473,7 +472,7 @@ def _build_xlsx_response_bytes(
         if idx in {0, 2}:
             meta_row.append(_styled_cell(ws, value, font=FONT_META_LABEL, fill=FILL_WHITE, alignment=ALIGN_LEFT, border=Border()))
         elif idx == 1:
-            meta_row.append(_styled_cell(ws, value, font=FONT_META_VALUE, fill=FILL_WHITE, alignment=ALIGN_LEFT, border=Border(), number_format="dd mmm yyyy"))
+            meta_row.append(_styled_cell(ws, value, font=FONT_META_VALUE, fill=FILL_WHITE, alignment=ALIGN_LEFT, border=Border(), number_format=EXCEL_DATE_FORMAT))
         elif idx == 3:
             meta_row.append(_styled_cell(ws, value, font=FONT_KPI_VALUE, fill=FILL_WHITE, alignment=ALIGN_LEFT, border=Border(), number_format="#,##0"))
         else:
@@ -594,7 +593,7 @@ def _build_xlsx_response_bytes(
                 alignment = ALIGN_LEFT_WRAP
                 row_needs_wrap = row_needs_wrap or bool(str(normalized))
             elif isinstance(normalized, (date, datetime)):
-                number_format = "dd mmm yyyy" if not isinstance(normalized, datetime) else "dd mmm yyyy hh:mm"
+                number_format = EXCEL_DATE_FORMAT if not isinstance(normalized, datetime) else EXCEL_DATETIME_FORMAT
 
             status_style = _status_style(normalized) if _is_status_header(header) else None
             quantity_style = _special_quantity_style(header, normalized) if _is_quantity_header(header) else None
@@ -746,7 +745,7 @@ def xlsx_multi_sheet_response_bytes(
                 if _is_quantity_header(header):
                     dimension.number_format = "#,##0"
                 elif _is_date_header(header):
-                    dimension.number_format = "dd mmm yyyy"
+                    dimension.number_format = EXCEL_DATE_FORMAT
                 if header in (spec.get("text_columns") or ()):
                     dimension.number_format = "@"
 
@@ -773,7 +772,7 @@ def xlsx_multi_sheet_response_bytes(
                 if idx in {0, 2}:
                     meta_row.append(_styled_cell(ws, value, font=FONT_META_LABEL, fill=FILL_WHITE, alignment=ALIGN_LEFT, border=Border()))
                 elif idx == 1:
-                    meta_row.append(_styled_cell(ws, value, font=FONT_META_VALUE, fill=FILL_WHITE, alignment=ALIGN_LEFT, border=Border(), number_format="dd mmm yyyy"))
+                    meta_row.append(_styled_cell(ws, value, font=FONT_META_VALUE, fill=FILL_WHITE, alignment=ALIGN_LEFT, border=Border(), number_format=EXCEL_DATE_FORMAT))
                 elif idx == 3:
                     meta_row.append(_styled_cell(ws, value, font=FONT_KPI_VALUE, fill=FILL_WHITE, alignment=ALIGN_LEFT, border=Border(), number_format="#,##0"))
                 else:
@@ -867,8 +866,12 @@ def xlsx_multi_sheet_response_bytes(
                     # borders/banding. Avoid per-cell style allocation here so
                     # 100k+/200k row exports retain the existing scale profile.
                     value = _normalize_date_value(header, _safe(raw_value))
-                    if spec.get("typed_value_formats"):
-                        fmt = "dd mmm yyyy" if isinstance(value, (date, datetime)) else "#,##0.###" if isinstance(value, (Decimal, float)) else "#,##0" if isinstance(value, int) and not isinstance(value, bool) else "@" if isinstance(value, str) and header in (spec.get("text_columns") or ()) else None
+                    if isinstance(value, (date, datetime)):
+                        value = _styled_cell(ws, value,
+                            number_format=EXCEL_DATETIME_FORMAT if isinstance(value, datetime) else EXCEL_DATE_FORMAT,
+                            alignment=ALIGN_LEFT, border=Border())
+                    elif spec.get("typed_value_formats"):
+                        fmt = EXCEL_DATE_FORMAT if isinstance(value, (date, datetime)) else "#,##0.###" if isinstance(value, (Decimal, float)) else "#,##0" if isinstance(value, int) and not isinstance(value, bool) else "@" if isinstance(value, str) and header in (spec.get("text_columns") or ()) else None
                         wrap = header in (spec.get("wrap_columns") or ())
                         if fmt or wrap:
                             value = _styled_cell(ws, value, number_format=fmt,
@@ -995,7 +998,12 @@ def _list_validation(ws, target: str, formula1: str, *, title: str, message: str
 
 
 def _date_validation(ws, target: str, *, operator: str, formula1: str, title: str, message: str) -> None:
-    validation = DataValidation(type="date", operator=operator, formula1=formula1, allow_blank=False)
+    cell = target.split(":", 1)[0]
+    comparator = {"lessThan": "<", "greaterThan": ">"}[operator]
+    text_date = (f'AND(ISTEXT({cell}),OR(LEN({cell})=8,LEN({cell})=10),'
+                 f'MID({cell},3,1)="-",MID({cell},6,1)="-")')
+    check = f'OR(AND(ISNUMBER({cell}),{cell}{comparator}{formula1}),{text_date})'
+    validation = DataValidation(type="custom", formula1=check, allow_blank=False)
     validation.errorTitle = title
     validation.error = message
     validation.promptTitle = title
@@ -1132,11 +1140,11 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
     )
     _date_validation(
         ws, f"G2:G{TEMPLATE_INPUT_ROWS + 1}", operator="lessThan", formula1="TODAY()",
-        title="MFG Date", message="Enter a real Excel date before today. Display format is DD-MM-YYYY.",
+        title="MFG Date", message="MFG must be before today. Use DD-MM-YYYY or DD-MM-YY (20YY), or a real Excel date. Text dates are checked on upload.",
     )
     _date_validation(
         ws, f"H2:H{TEMPLATE_INPUT_ROWS + 1}", operator="greaterThan", formula1="TODAY()",
-        title="EXP Date", message="Enter a real Excel future date. Display format is DD-MM-YYYY.",
+        title="EXP Date", message="EXP must be after today and MFG. Use DD-MM-YYYY or DD-MM-YY (20YY), or a real Excel date. Text dates are checked on upload.",
     )
     _positive_integer_validation(
         ws, f"J2:J{TEMPLATE_INPUT_ROWS + 1}",
@@ -1157,8 +1165,8 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
         ws.cell(row=row, column=3).number_format = "@"
         ws.cell(row=row, column=4).number_format = "@"
         ws.cell(row=row, column=6).number_format = "@"
-        ws.cell(row=row, column=7).number_format = "dd-mm-yyyy"
-        ws.cell(row=row, column=8).number_format = "dd-mm-yyyy"
+        ws.cell(row=row, column=7).number_format = EXCEL_DATE_FORMAT
+        ws.cell(row=row, column=8).number_format = EXCEL_DATE_FORMAT
 
         code_formula = (
             f'=IF($B{row}="","",IF($A{row}="Item Code",$B{row},'

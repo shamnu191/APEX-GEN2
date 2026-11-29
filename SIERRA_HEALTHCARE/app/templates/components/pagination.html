@@ -1,27 +1,36 @@
+{% from 'components/list_size.html' import list_size_control %}
 {% macro render_pagination(page_obj, label='records', endpoint=None, page_param='page', fragment='', page_window=None, query_args=None, boundary_links=False) -%}
 {# Legacy sizing arguments remain accepted; every ERP pager now uses one ten-page standard. #}
-<div class="pagination-row pagination-with-boundaries" data-apex-pagination data-page="{{ page_obj.page }}" data-pages="{{ page_obj.pages }}">
-  <span>Page {{ page_obj.page }} of {{ page_obj.pages }} · {{ page_obj.total }} {{ label }}</span>
+{% set size_config=list_pagination_settings(page_param) %}
+<div class="pagination-row pagination-with-boundaries{{ ' apex-list-footer' if size_config }}" data-apex-pagination data-page="{{ page_obj.page }}" data-pages="{{ page_obj.pages }}">
+  {% if size_config %}<span class="apex-list-range" data-list-range>{{ ((page_obj.page-1)*page_obj.per_page+1) if page_obj.total else 0 }}–{{ [page_obj.page*page_obj.per_page,page_obj.total]|min }} of {{ page_obj.total }}</span>{% else %}<span>Page {{ page_obj.page }} of {{ page_obj.pages }} · {{ page_obj.total }} {{ label }}</span>{% endif %}
   <nav class="pagination-actions" data-pagination-controls aria-label="{{ label }} pagination">
     {% set route = endpoint or request.endpoint %}
-    {% set args = query_args.copy() if query_args is not none else request.args.to_dict(flat=False) %}{% set _ = args.update({page_param: 1}) %}
+    {% set args = query_args.copy() if query_args is not none else request.args.to_dict(flat=False) %}{% set _ = args.update({page_param: 1}) %}{% if list_pagination_settings(page_param) %}{% set _ = args.update({'per_page':page_obj.per_page}) %}{% endif %}
     {% if page_obj.has_prev %}
       <a class="btn btn-ghost pagination-nav" data-page-boundary="first" data-target-page="1" href="{{ url_for(route, **args) }}{{ fragment }}" aria-label="First page" title="First page"><span class="pagination-edge-label">First</span><span class="pagination-edge-icon" aria-hidden="true">«</span></a>
     {% else %}
       <span class="btn btn-ghost pagination-nav pagination-disabled" data-page-boundary="first" data-target-page="1" aria-label="First page" aria-disabled="true" title="First page"><span class="pagination-edge-label">First</span><span class="pagination-edge-icon" aria-hidden="true">«</span></span>
     {% endif %}
+    {% set _ = args.update({page_param: page_obj.page-1}) %}
+    {% if page_obj.has_prev %}<a class="btn btn-ghost pagination-nav" href="{{ url_for(route, **args) }}{{ fragment }}" aria-label="Previous page"><span class="pagination-word">Prev</span><span class="pagination-arrow" aria-hidden="true">‹</span></a>{% else %}<span class="btn btn-ghost pagination-nav pagination-disabled" aria-disabled="true"><span class="pagination-word">Prev</span><span class="pagination-arrow" aria-hidden="true">‹</span></span>{% endif %}
     <span class="pagination-numbers">
       {% for page_no in page_obj.windowed_page_numbers(10) %}
-        {% set args = query_args.copy() if query_args is not none else request.args.to_dict(flat=False) %}{% set _ = args.update({page_param: page_no}) %}
+        {% set args = query_args.copy() if query_args is not none else request.args.to_dict(flat=False) %}{% set _ = args.update({page_param: page_no}) %}{% if list_pagination_settings(page_param) %}{% set _ = args.update({'per_page':page_obj.per_page}) %}{% endif %}
         <a class="pagination-page{% if page_no == page_obj.page %} is-active{% endif %}" data-page-number="{{ page_no }}" aria-label="Page {{ page_no }}"{% if page_no == page_obj.page %} aria-current="page"{% endif %} href="{{ url_for(route, **args) }}{{ fragment }}">{{ page_no }}</a>
       {% endfor %}
     </span>
     {% set args = query_args.copy() if query_args is not none else request.args.to_dict(flat=False) %}{% set _ = args.update({page_param: page_obj.pages}) %}
+    {% if list_pagination_settings(page_param) %}{% set _ = args.update({'per_page':page_obj.per_page}) %}{% endif %}
+    {% set _ = args.update({page_param:page_obj.page+1}) %}
+    {% if page_obj.has_next %}<a class="btn btn-ghost pagination-nav" href="{{ url_for(route, **args) }}{{ fragment }}" aria-label="Next page"><span class="pagination-word">Next</span><span class="pagination-arrow" aria-hidden="true">›</span></a>{% else %}<span class="btn btn-ghost pagination-nav pagination-disabled" aria-disabled="true"><span class="pagination-word">Next</span><span class="pagination-arrow" aria-hidden="true">›</span></span>{% endif %}
+    {% set _ = args.update({page_param:page_obj.pages}) %}
     {% if page_obj.has_next %}
       <a class="btn btn-ghost pagination-nav" data-page-boundary="last" data-target-page="{{ page_obj.pages }}" href="{{ url_for(route, **args) }}{{ fragment }}" aria-label="Last page" title="Last page"><span class="pagination-edge-label">Last</span><span class="pagination-edge-icon" aria-hidden="true">»</span></a>
     {% else %}
       <span class="btn btn-ghost pagination-nav pagination-disabled" data-page-boundary="last" data-target-page="{{ page_obj.pages }}" aria-label="Last page" aria-disabled="true" title="Last page"><span class="pagination-edge-label">Last</span><span class="pagination-edge-icon" aria-hidden="true">»</span></span>
     {% endif %}
   </nav>
+  {{ list_size_control(page_obj, page_param) }}
 </div>
 {%- endmacro %}

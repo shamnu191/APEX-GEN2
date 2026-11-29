@@ -88,15 +88,9 @@ def _clean_text(value, label: str, *, required: bool = False, max_length: int = 
 
 
 def _parse_transfer_date(value) -> date:
-    if isinstance(value, date):
-        return value
-    raw = str(value or "").strip()
-    if not raw:
-        raise TransferOutValidationError("Transfer Date is required.")
-    try:
-        return date.fromisoformat(raw)
-    except ValueError:
-        raise TransferOutValidationError("Transfer Date is invalid.") from None
+    from apex_runtime.business_dates import actual
+    try:return actual(value,"Transfer Date")
+    except ValueError as error:raise TransferOutValidationError(str(error)) from None
 
 
 def _parse_positive_integer(value, label: str) -> int:
@@ -699,8 +693,10 @@ def confirm_transfer_return(
                 raise TransferOutValidationError("This Return request was already confirmed with different details. Review its existing Return reference before creating another request.")
             db.session.commit()
             return previous
+        from SIERRA_LIFE.app.modules.operations.stock_lifecycle import lifecycle
+        lifecycle.lock_transfer_context(int(transfer_out_id))
         transfer = db.session.execute(
-            select(TransferOut).where(TransferOut.id == int(transfer_out_id)).with_for_update()
+            select(TransferOut).where(TransferOut.id == int(transfer_out_id)).with_for_update().execution_options(populate_existing=True)
         ).scalar_one_or_none()
         if transfer is None:
             raise TransferOutValidationError("The original Transfer Out no longer exists.")
@@ -984,6 +980,11 @@ def confirm_transfer_return(
                 new_quantity=after,
                 metadata=metadata,
             )
+
+        try:
+            lifecycle.synchronize(transfer, actor_id=actor_id, return_txn=return_txn)
+        except ValueError as exc:
+            raise TransferOutValidationError(str(exc)) from exc
 
         total_returned = sum(group.return_qty for group in parsed)
         add_audit_event(

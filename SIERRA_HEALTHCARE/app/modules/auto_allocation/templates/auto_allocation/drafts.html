@@ -1,5 +1,6 @@
 {% extends 'layouts/base.html' %}
 {% block title %}Auto Allocation Drafts | APEX GEN2{% endblock %}
+{% from 'components/list_size.html' import list_size_control %}
 {% block content %}
 <section id="aaWorkspace" class="aa-workspace internal-detail-page" data-mode="drafts">
   <div class="aa-topline"><a class="btn btn-secondary" href="{{ url_for('auth.module_hub',module_key='operations') }}">← Back to Operations Modules</a>{% if aa.can_edit %}<a class="btn btn-primary" href="{{ aa.create_url }}">Create Auto Allocation</a>{% endif %}</div>
@@ -9,7 +10,7 @@
   <p class="aa-notice">Only your own active drafts are shown by default. Completed allocations remain in Booked History. Validation labels describe the saved check; opening a draft rechecks live stock.</p>
   <section class="panel"><form id="aaDraftSearch" class="aa-filters"><label class="form-field aa-search">Search drafts<input name="q" type="search" maxlength="80" autocomplete="off" placeholder="Draft reference, PO number or item"></label><label class="form-field">Show<select name="scope"><option value="active">Active Drafts</option><option value="history">Booked History</option></select></label><label class="form-field">Saved validation<select name="validation"><option value="">All active drafts</option><option value="valid">Saved checks passed</option><option value="attention">Saved checks need attention</option><option value="unavailable">Saved stock unavailable</option></select></label><button class="btn btn-primary">Apply Filters</button><button id="aaDraftClear" type="button" class="btn btn-secondary">Clear Filters</button><button id="aaDraftRefresh" type="button" class="btn btn-secondary">Refresh Drafts</button></form>
     <div class="aa-scroll"><table class="table aa-table"><thead><tr><th>Draft Reference</th><th>Created By</th><th>Created Date</th><th>Last Modified</th><th>Lines</th><th>Validation / Status</th><th>Actions</th></tr></thead><tbody id="aaDraftRows"><tr><td colspan="7">Loading active drafts…</td></tr></tbody></table></div>
-    <p id="aaRecordCount" class="text-muted"></p><nav id="aaPager" class="aa-pager" aria-label="Draft pages"></nav>
+<div class="pagination-row apex-list-footer"><span class="apex-list-range" data-list-range>0–0 of 0</span><nav id="aaPager" data-pagination-controls class="aa-pager" aria-label="Draft pages"></nav>{{ list_size_control(list_pagination_page(1,0)) }}</div><p id="aaRecordCount" hidden></p>
   </section>
 </section>
 {% include 'auto_allocation/_dialog.html' %}

@@ -1,4 +1,4 @@
-"""The revised 39-column Sales PO workbook.
+"""The revised 38-column Sales PO workbook.
 
 This report reads the same quantities used by Sales/Booking/Delivery Requests.
 It deliberately does not reuse the generic decorated report envelope: the
@@ -37,7 +37,7 @@ def _cols(*headings):
 
 MONEY_COLUMNS = _cols("Price", "Price With VAT", "DOE Unit Price Deffernce", "DOE Value",
     "Total PO Price", "Total Delivered Price", "Total Remaining Price")
-QUANTITY_COLUMNS = _cols("QTY", "Delivered", "REMAINING QTY", "ON HOLD QTY", "BOOKED QTY",
+QUANTITY_COLUMNS = _cols("QTY", "REMAINING QTY", "ON HOLD QTY", "BOOKED QTY",
     "INVOICED QTY", "DOE Quantity")
 DATE_COLUMNS = _cols("Schedule Date", "Update Date")
 VAT_COLUMN = HEADERS.index("VAT %") + 1
@@ -45,8 +45,8 @@ UPDATE_DATE_COLUMN = HEADERS.index("Update Date") + 1
 FINANCIAL_COLUMNS = MONEY_COLUMNS | {VAT_COLUMN}
 TEXT_COLUMNS = frozenset(set(range(1, len(HEADERS) + 1)) - MONEY_COLUMNS - QUANTITY_COLUMNS - DATE_COLUMNS - {VAT_COLUMN})
 WIDTHS = (20, 14, 20, 23, 17, 23, 18, 44, 20, 20, 18, 28, 22, 17, 16, 12, 18, 16,
-          16, 19, 18, 18, 19, 18, 25, 19, 32, 21, 23, 23, 18, 18, 23, 48, 24, 24, 54, 18, 15)
-assert len(WIDTHS) == len(HEADERS) == 39
+          19, 18, 18, 19, 18, 25, 19, 32, 21, 23, 23, 18, 18, 23, 48, 24, 24, 54, 18, 15)
+assert len(WIDTHS) == len(HEADERS) == 38
 
 
 def business_update_timestamps(line_ids):
@@ -113,7 +113,7 @@ def sales_po_row(line, snapshot, fulfillment, *, related_at=None, financial_visi
         value("item_type"), value("nupco_code"), value("item_code"), value("product_description"),
         line.area, value("po_type"), getattr(line, "delivery_mode", None), line.facility_name, facility.name if facility else None,
         line.schedule_date, line.price_wo_vat, Decimal(vat) / Decimal(100) if vat is not None else None,
-        line.price_w_vat, snapshot.quantity, value("delivered"), snapshot.remaining_qty,
+        line.price_w_vat, snapshot.quantity, snapshot.remaining_qty,
         snapshot.on_hold_qty, snapshot.booked_qty, snapshot.invoiced_qty, fulfillment.doe_qty,
         fulfillment.doe_unit_price_difference, fulfillment.doe_value, value("stock_availability_qty"),
         value("total_price"), value("total_price_delivered"), value("total_price_remaining"),
@@ -184,7 +184,7 @@ def sales_po_workbook(rows):
             if count >= XLSX_MAX_ROWS:
                 raise ExcelExportError("This export exceeds Excel's row limit. Narrow the Sales PO filters and export again.")
             if len(values) != len(HEADERS):
-                raise ExcelExportError("The Sales PO export row does not match the revised 39-column format.")
+                raise ExcelExportError("The Sales PO export row does not match the revised 38-column format.")
             cells = []
             for column, raw in enumerate(values, 1):
                 cell = WriteOnlyCell(ws)
@@ -204,9 +204,9 @@ def sales_po_workbook(rows):
                     elif column == VAT_COLUMN:
                         cell.number_format = '0%'
                     elif column == UPDATE_DATE_COLUMN and isinstance(raw, datetime):
-                        cell.number_format = 'dd mmm yyyy hh:mm'
+                        cell.number_format = 'dd-mm-yyyy hh:mm'
                     elif column in DATE_COLUMNS:
-                        cell.number_format = 'dd mmm yyyy'
+                        cell.number_format = 'dd-mm-yyyy'
                 cells.append(cell)
             ws.append(cells)
         ws.auto_filter.ref = f"A1:AM{count + 1}"

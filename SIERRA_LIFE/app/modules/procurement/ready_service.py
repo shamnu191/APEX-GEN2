@@ -229,13 +229,15 @@ def _snapshot(rows):
 
 
 def _page(statement, page=1):
+    from SIERRA_LIFE.app.core.list_pagination import list_size
+    per_page = list_size()
     try: number = max(1, int(page))
     except (TypeError, ValueError): number = 1
     total = int(db.session.scalar(select(func.count()).select_from(statement.order_by(None).subquery())))
-    pages = max(1, ceil(total / 10))
+    pages = max(1, ceil(total / per_page))
     if number > pages: number = 1
-    return {'rows': [dict(row) for row in db.session.execute(statement.limit(10).offset((number - 1) * 10)).mappings()],
-        'page': number, 'pages': pages, 'total': total, 'has_next': number < pages, 'has_prev': number > 1}
+    return {'rows': [dict(row) for row in db.session.execute(statement.limit(per_page).offset((number - 1) * per_page)).mappings()],
+        'per_page': per_page, 'page': number, 'pages': pages, 'total': total, 'has_next': number < pages, 'has_prev': number > 1}
 
 
 def _serial_line(row):
@@ -814,9 +816,10 @@ def confirm_release(actor, state_token, *, delete_entry=False):
 def _dispatch_fields(values, dispatch_date, transport_mode, expected_arrival_date, bl_number, container_number, remarks):
     workflow = values[0]['workflow']
     try:
-        day = date.fromisoformat(str(dispatch_date or ''))
+        from apex_runtime.business_dates import actual
+        day = actual(dispatch_date,'Dispatch Date')
         if len(str(dispatch_date)) != 10: raise ValueError()
-    except ValueError: raise ReadyValidationError('Enter a valid Dispatch Date.') from None
+    except ValueError as error: raise ReadyValidationError(str(error)) from None
     if workflow == 'LOCAL':
         if str(transport_mode or 'LOCAL').upper() != 'LOCAL' or any(str(value or '').strip() for value in (expected_arrival_date, bl_number, container_number)):
             raise ReadyValidationError('Sierra local Dispatch does not use international transport, ETA, BL or container fields.')

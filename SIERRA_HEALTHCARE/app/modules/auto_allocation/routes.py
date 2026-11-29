@@ -247,6 +247,8 @@ def confirm():
 @login_required
 @view
 def draft_list():
+    from SIERRA_HEALTHCARE.app.core.list_pagination import list_size
+    per_page = list_size()
     q = str(request.args.get("q") or "").strip()[:80]
     validation = str(request.args.get("validation") or "")
     if validation not in {"", "draft", "valid", "attention", "unavailable", "booked"}:
@@ -299,12 +301,12 @@ def draft_list():
         func.count().filter((summary_source.c.status == "DRAFT") & summary_source.c.stock_unavailable).label("unavailable"))
         .select_from(summary_source)).mappings().one()
     total = int(summary["total"])
-    pages = max(1, (total + rules.PAGE_SIZE - 1) // rules.PAGE_SIZE)
+    pages = max(1, (total + per_page - 1) // per_page)
     page = min(_page(request.args.get("page")), pages)
     records = list(db.session.execute(stmt.add_columns(attention.label("needs_attention"), linked.label("has_booking_links"))
         .options(noload(AutoAllocationDraft.lines))
         .order_by(AutoAllocationDraft.updated_at.desc(), AutoAllocationDraft.id.desc())
-        .offset((page - 1) * rules.PAGE_SIZE).limit(rules.PAGE_SIZE)))
+        .offset((page - 1) * per_page).limit(per_page)))
     ids = [record[0].id for record in records]
     counts = dict(db.session.execute(select(AutoAllocationDraftLine.draft_id, func.count())
         .where(AutoAllocationDraftLine.draft_id.in_(ids)).group_by(AutoAllocationDraftLine.draft_id)).all()) if ids else {}
@@ -320,7 +322,7 @@ def draft_list():
             "continue_url": url_for("auto_allocation.draft_continue", draft_id=d.id)})
     return jsonify(ok=True, rows=rows, scope=scope, metrics={key: int(summary[key]) for key in ("drafts", "valid", "attention", "unavailable")},
         validation_basis="saved_snapshot_recheck_on_open",
-        pagination={"page": page, "pages": pages, "total": total, "per_page": rules.PAGE_SIZE})
+        pagination={"page": page, "pages": pages, "total": total, "per_page": per_page})
 
 
 @bp.post("/api/drafts/reconcile")

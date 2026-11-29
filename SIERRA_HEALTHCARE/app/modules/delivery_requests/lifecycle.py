@@ -69,6 +69,11 @@ def _booking_code(booking):
     raw = str(getattr(booking, "status", "") or "")
     if raw != "DELIVERED":
         return raw
+    if hasattr(booking, '_sa_instance_state'):
+        from ..operations.stock_lifecycle import lifecycle
+        lines = lifecycle.booking_lines([booking])
+        if not lifecycle._verified_delivery(lifecycle._owner(booking), lines):return "FULFILLMENT_REVIEW"
+        return "RETURNED" if lifecycle.return_rows(lines) else "DELIVERED"
     transfer = getattr(booking, "transfer_out", None)
     owner = getattr(booking, "fulfillment_owner_booking", None)
     if transfer is None and owner is not None:
@@ -81,7 +86,7 @@ def _booking_code(booking):
     if expected <= 0 or total != expected:
         return "FULFILLMENT_REVIEW"
     returned = int(getattr(transfer, "returned_quantity", 0) or 0)
-    return "RETURNED" if returned >= total else "PARTIALLY_RETURNED" if returned else "DELIVERED"
+    return "RETURNED" if returned else "DELIVERED"
 
 
 def booking_lifecycle(booking):
@@ -99,6 +104,7 @@ def aggregate_booking_code(bookings):
         return next(value for value in codes if value not in {"AWAITING_DELIVERY", "DELIVERED", "RETURNED", "PARTIALLY_RETURNED", "CANCELLED"})
     if len(values) == 1:
         return codes[0]
+    if values & {"RETURNED", "PARTIALLY_RETURNED"}:return "RETURNED"
     physically_moved = bool(values & {"DELIVERED", "RETURNED", "PARTIALLY_RETURNED"})
     if "AWAITING_DELIVERY" in values:
         return "PARTIALLY_DELIVERED" if physically_moved else "AWAITING_DELIVERY"
@@ -108,8 +114,7 @@ def aggregate_booking_code(bookings):
 
 
 def _private_code(parent, transfers):
-    transfers = [t for t in transfers if t.status == "Confirmed" and t.source_type == "Other"
-                 and int(t.source_record_id or 0) == int(parent.id) and t.external_reference == parent.request_ref]
+    transfers = [t for t in transfers if t.status == "Confirmed" and int(t.delivery_request_id or 0) == int(parent.id)]
     if not transfers:
         return None
     expected, actual = defaultdict(int), defaultdict(int)
@@ -127,7 +132,7 @@ def _private_code(parent, transfers):
         return "PARTIALLY_DELIVERED"
     total = sum(int(t.total_quantity or 0) for t in transfers)
     returned = sum(int(t.returned_quantity or 0) for t in transfers)
-    return "RETURNED" if total and returned >= total else "PARTIALLY_RETURNED" if returned else "DELIVERED"
+    return "RETURNED" if returned else "DELIVERED"
 
 
 def delivery_lifecycle(row, *, warehouse=False, bookings=None):
@@ -170,41 +175,29 @@ def booking_lifecycle_expression():
     """SQL presentation/filter state for a standalone canonical Booking."""
     from ..operations.models import OperationsBooking
     from ..operations.booking_queries import (
-        _effective_transfer_id_expr, _effective_physical_qty_expr, _effective_returned_qty_expr,
+        _effective_physical_qty_expr, _effective_returned_qty_expr,
     )
-    from ..transfer_out.models import TransferOut, TransferOutLine
-    transfer_id = _effective_transfer_id_expr()
-    confirmed = exists(select(1).select_from(TransferOut).where(
-        TransferOut.id == transfer_id, TransferOut.status == "Confirmed")).correlate(OperationsBooking)
-    quantity = select(func.coalesce(func.sum(TransferOutLine.quantity), 0)).where(
-        TransferOutLine.transfer_out_id == transfer_id).correlate(OperationsBooking).scalar_subquery()
+    from ..operations.stock_lifecycle import lifecycle
+    quantity = lifecycle.delivered_quantity_expression()
     returned = _effective_returned_qty_expr()
-    valid = and_(confirmed, quantity > 0, quantity == _effective_physical_qty_expr())
+    valid = and_(quantity > 0, quantity == _effective_physical_qty_expr())
     return case((OperationsBooking.status != "DELIVERED", OperationsBooking.status),
                 (~func.coalesce(valid, False), "FULFILLMENT_REVIEW"),
-                (returned >= quantity, "RETURNED"),
-                (returned > 0, "PARTIALLY_RETURNED"), else_="DELIVERED")
+                (returned > 0, "RETURNED"), else_="DELIVERED")
 
 
 def _booking_status_rows():
-    from .models import DeliveryRequestLine
+    from .models import DeliveryRequest, DeliveryRequestLine
     from ..operations.models import OperationsBooking, OperationsBookingHeader
-    from ..transfer_out.models import TransferOut, TransferOutLine, TransferOutReturn, TransferOutReturnLine
-    b = OperationsBooking.__table__.alias("lifecycle_booking")
-    owner = OperationsBooking.__table__.alias("lifecycle_owner")
-    h = OperationsBookingHeader.__table__.alias("lifecycle_header")
-    line = DeliveryRequestLine.__table__.alias("lifecycle_source")
-    transfer = TransferOut.__table__.alias("lifecycle_transfer")
-    totals = select(TransferOutLine.transfer_out_id.label("transfer_id"), func.sum(TransferOutLine.quantity).label("quantity")).group_by(TransferOutLine.transfer_out_id).subquery("lifecycle_transfer_qty")
-    returns = select(TransferOutReturn.transfer_out_id.label("transfer_id"), func.sum(TransferOutReturnLine.return_qty).label("quantity")).join(TransferOutReturnLine, TransferOutReturnLine.return_id == TransferOutReturn.id).where(TransferOutReturn.status == "Confirmed").group_by(TransferOutReturn.transfer_out_id).subquery("lifecycle_return_qty")
-    returned = func.coalesce(returns.c.quantity, 0)
-    physical = func.coalesce(owner.c.actual_fulfillment_qty, b.c.actual_fulfillment_qty, b.c.booked_qty)
-    valid = and_(transfer.c.status == "Confirmed", func.coalesce(totals.c.quantity, 0) > 0, totals.c.quantity == physical)
-    code = case((b.c.status != "DELIVERED", b.c.status),
-                (~func.coalesce(valid, False), "FULFILLMENT_REVIEW"),
-                (returned >= totals.c.quantity, "RETURNED"),
-                (returned > 0, "PARTIALLY_RETURNED"), else_="DELIVERED")
-    return select(func.coalesce(h.c.source_delivery_request_id, line.c.delivery_request_id).label("request_id"), code.label("code")).select_from(b).outerjoin(h, h.c.id == b.c.booking_header_id).outerjoin(line, line.c.id == b.c.source_delivery_request_line_id).outerjoin(owner, owner.c.id == b.c.fulfillment_owner_booking_id).outerjoin(transfer, transfer.c.id == func.coalesce(b.c.transfer_out_id, owner.c.transfer_out_id)).outerjoin(totals, totals.c.transfer_id == transfer.c.id).outerjoin(returns, returns.c.transfer_id == transfer.c.id).subquery("lifecycle_booking_states")
+    # Compute each source-backed child state once for this request. A materialized
+    # scoped CTE prevents status aggregates/facets from repeatedly expanding the
+    # correlated physical evidence expressions during PostgreSQL planning.
+    return (select(func.coalesce(OperationsBookingHeader.source_delivery_request_id, DeliveryRequestLine.delivery_request_id).label("request_id"),
+                   booking_lifecycle_expression().label("code")).select_from(OperationsBooking)
+            .outerjoin(OperationsBookingHeader, OperationsBookingHeader.id == OperationsBooking.booking_header_id)
+            .outerjoin(DeliveryRequestLine, DeliveryRequestLine.id == OperationsBooking.source_delivery_request_line_id)
+            .where(func.coalesce(OperationsBookingHeader.source_delivery_request_id, DeliveryRequestLine.delivery_request_id) == DeliveryRequest.id)
+            .correlate(DeliveryRequest).cte(nesting=True).prefix_with("MATERIALIZED"))
 
 
 def _booking_status_expression():
@@ -219,30 +212,28 @@ def _booking_status_expression():
     code = case((total == 0, DeliveryRequest.status),
                 (count_code("FULFILLMENT_REVIEW") > 0, "FULFILLMENT_REVIEW"),
                 (unknown.is_not(None), unknown),
+                (count_code("RETURNED", "PARTIALLY_RETURNED") > 0, "RETURNED"),
                 (and_(pending > 0, moved > 0), "PARTIALLY_DELIVERED"),
                 (pending > 0, "AWAITING_DELIVERY"),
                 (and_(cancelled > 0, moved > 0), "PARTIALLY_DELIVERED"),
                 (cancelled > 0, "CANCELLED"),
-                (count_code("RETURNED") == total, "RETURNED"),
-                (count_code("RETURNED", "PARTIALLY_RETURNED") > 0, "PARTIALLY_RETURNED"),
                 else_="DELIVERED")
-    return select(code).select_from(rows).where(rows.c.request_id == DeliveryRequest.id).correlate(DeliveryRequest).scalar_subquery()
+    return select(code).select_from(rows).correlate(DeliveryRequest).scalar_subquery()
 
 
 def _private_status_expression():
     from .models import DeliveryRequest, DeliveryRequestOffer, DeliveryRequestOfferLine, DeliveryRequestOfferAllocationLine
     from ..transfer_out.models import TransferOut, TransferOutLine, TransferOutReturn, TransferOutReturnLine
     expected = select(DeliveryRequestOffer.delivery_request_id.label("request_id"), DeliveryRequestOfferAllocationLine.inventory_allocation_id.label("allocation_id"), func.sum(DeliveryRequestOfferAllocationLine.allocated_qty).label("quantity")).join(DeliveryRequestOfferLine, DeliveryRequestOfferLine.offer_id == DeliveryRequestOffer.id).join(DeliveryRequestOfferAllocationLine, DeliveryRequestOfferAllocationLine.offer_line_id == DeliveryRequestOfferLine.id).where(DeliveryRequestOfferLine.disposition == "STOCK_PROPOSED").group_by(DeliveryRequestOffer.delivery_request_id, DeliveryRequestOfferAllocationLine.inventory_allocation_id).subquery("lifecycle_private_expected")
-    actual = select(TransferOut.source_record_id.label("request_id"), TransferOut.external_reference.label("reference"), TransferOutLine.inventory_receipt_location_id.label("allocation_id"), func.sum(TransferOutLine.quantity).label("quantity")).join(TransferOutLine, TransferOutLine.transfer_out_id == TransferOut.id).where(TransferOut.source_type == "Other", TransferOut.status == "Confirmed").group_by(TransferOut.source_record_id, TransferOut.external_reference, TransferOutLine.inventory_receipt_location_id).subquery("lifecycle_private_actual")
-    same = and_(actual.c.request_id == expected.c.request_id, actual.c.reference == DeliveryRequest.request_ref, actual.c.allocation_id == expected.c.allocation_id)
-    has_actual = exists(select(1).select_from(actual).where(actual.c.request_id == DeliveryRequest.id, actual.c.reference == DeliveryRequest.request_ref)).correlate(DeliveryRequest)
+    actual = select(TransferOut.delivery_request_id.label("request_id"), TransferOutLine.inventory_receipt_location_id.label("allocation_id"), func.sum(TransferOutLine.quantity).label("quantity")).join(TransferOutLine, TransferOutLine.transfer_out_id == TransferOut.id).where(TransferOut.delivery_request_id.is_not(None), TransferOut.status == "Confirmed").group_by(TransferOut.delivery_request_id, TransferOutLine.inventory_receipt_location_id).subquery("lifecycle_private_actual")
+    same = and_(actual.c.request_id == expected.c.request_id, actual.c.allocation_id == expected.c.allocation_id)
+    has_actual = exists(select(1).select_from(actual).where(actual.c.request_id == DeliveryRequest.id)).correlate(DeliveryRequest)
     missing = exists(select(1).select_from(expected.outerjoin(actual, same)).where(expected.c.request_id == DeliveryRequest.id, func.coalesce(actual.c.quantity, 0) < expected.c.quantity)).correlate(DeliveryRequest)
-    extra = exists(select(1).select_from(actual.outerjoin(expected, and_(actual.c.request_id == expected.c.request_id, actual.c.allocation_id == expected.c.allocation_id))).where(actual.c.request_id == DeliveryRequest.id, actual.c.reference == DeliveryRequest.request_ref, or_(expected.c.quantity.is_(None), actual.c.quantity > expected.c.quantity))).correlate(DeliveryRequest)
-    total = select(func.coalesce(func.sum(actual.c.quantity), 0)).where(actual.c.request_id == DeliveryRequest.id, actual.c.reference == DeliveryRequest.request_ref).correlate(DeliveryRequest).scalar_subquery()
-    returned = select(func.coalesce(func.sum(TransferOutReturnLine.return_qty), 0)).join(TransferOutReturn, TransferOutReturn.id == TransferOutReturnLine.return_id).join(TransferOut, TransferOut.id == TransferOutReturn.transfer_out_id).where(TransferOut.source_type == "Other", TransferOut.status == "Confirmed", TransferOutReturn.status == "Confirmed", TransferOut.source_record_id == DeliveryRequest.id, TransferOut.external_reference == DeliveryRequest.request_ref).correlate(DeliveryRequest).scalar_subquery()
+    extra = exists(select(1).select_from(actual.outerjoin(expected, and_(actual.c.request_id == expected.c.request_id, actual.c.allocation_id == expected.c.allocation_id))).where(actual.c.request_id == DeliveryRequest.id, or_(expected.c.quantity.is_(None), actual.c.quantity > expected.c.quantity))).correlate(DeliveryRequest)
+    returned = select(func.coalesce(func.sum(TransferOutReturnLine.return_qty), 0)).join(TransferOutReturn, TransferOutReturn.id == TransferOutReturnLine.return_id).join(TransferOut, TransferOut.id == TransferOutReturn.transfer_out_id).where(TransferOut.delivery_request_id.is_not(None), TransferOut.status == "Confirmed", TransferOutReturn.status == "Confirmed", TransferOut.delivery_request_id == DeliveryRequest.id).correlate(DeliveryRequest).scalar_subquery()
     return case((~has_actual, DeliveryRequest.status), (extra, "FULFILLMENT_REVIEW"),
-                (missing, "PARTIALLY_DELIVERED"), (and_(total > 0, returned >= total), "RETURNED"),
-                (returned > 0, "PARTIALLY_RETURNED"), else_="DELIVERED")
+                (missing, "PARTIALLY_DELIVERED"),
+                (returned > 0, "RETURNED"), else_="DELIVERED")
 
 
 def lifecycle_status_expression():

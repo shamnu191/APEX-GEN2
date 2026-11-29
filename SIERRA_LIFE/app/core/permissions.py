@@ -558,3 +558,6 @@ _policy('procurement_update.save', edit=('procurement_my_orders',))
 
 # Self-owned Item Analysis display state; operational writes retain their existing policies.
 _ENDPOINT_POLICIES["inventory.save_item_analysis_preferences"] = {"POST": (("inventory", "view"),)}
+
+# Own UI-only list preferences; does not grant access to list records.
+_ENDPOINT_POLICIES["list_pagination.save_preference"] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}

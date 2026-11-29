@@ -73,9 +73,7 @@
       if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     }
   });
-  document.querySelectorAll('.whh-modal').forEach(m => m.addEventListener('wheel', e => {
-    if (e.target.matches('[data-whh-qty]')) e.preventDefault();
-  }, {passive: false}));
+  // Quantities are text inputs; let native wheel events reach their scroll container.
   function qtyInput(value = '') { const i = node('input'); i.type = 'text'; i.inputMode = 'numeric'; i.pattern = '[0-9]*'; i.maxLength = 19; i.autocomplete = 'off'; i.value = value; i.dataset.whhQty = '1'; i.setAttribute('aria-label','Quantity'); return i; }
   function pager(id, data, load) {
     window.ApexPagination.mount($(id),{page:data.page,pages:data.pages,total:data.total,onPageChange:load});

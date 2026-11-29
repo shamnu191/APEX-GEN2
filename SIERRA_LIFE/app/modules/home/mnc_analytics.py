@@ -406,7 +406,7 @@ def item_requirement_payload(user, spec: dict, mode: str):
 
 def top_delivered_payload(user, spec: dict):
     item_identity = func.coalesce(OperationsBooking.replacement_item_id, OperationsBooking.item_id)
-    stmt = select(Item.item_code, Item.item_name, func.sum(OperationsBooking.actual_fulfillment_qty).label("value")).select_from(OperationsBooking).join(OperationsOrderLine,OperationsOrderLine.id==OperationsBooking.operations_entry_id).join(Item,Item.id==item_identity).where(OperationsBooking.status=="DELIVERED")
+    stmt = select(Item.item_code, Item.item_name, func.sum(OperationsBooking.actual_fulfillment_qty).label("value")).select_from(OperationsBooking).join(OperationsOrderLine,OperationsOrderLine.id==OperationsBooking.operations_entry_id).join(Item,Item.id==item_identity).where(OperationsBooking.status.in_(("DELIVERED", "RETURNED")))
     predicate=operations_line_scope_predicate(user)
     if predicate is not None: stmt=stmt.where(predicate)
     if spec.get("sales_rep_user_id"): stmt=stmt.where(OperationsOrderLine.salesman_user_id==int(spec["sales_rep_user_id"]))
@@ -689,7 +689,7 @@ def delivered_detail_statement(user, spec: dict):
         OperationsBooking.booking_ref.label("BOOKING"),OperationsOrder.external_po_number.label("PO"),OperationsOrderLine.line_number.label("LINE"),
         Item.item_code.label("ITEM CODE"),Item.nupco_code.label("NUPCO"),Item.item_name.label("ITEM"),OperationsBooking.actual_fulfillment_qty.label("DELIVERED QUANTITY"),
         OperationsBooking.delivered_at.label("DELIVERED AT"),OperationsOrderLine.med_rep.label("SALES REP"),OperationsOrderLine.tender.label("TENDER"),OperationsOrderLine.hospital.label("DELIVERY TYPE"),OperationsOrderLine.delivery_location.label("DELIVERY LOCATION")
-    ).select_from(OperationsBooking).join(OperationsOrderLine,OperationsOrderLine.id==OperationsBooking.operations_entry_id).join(OperationsOrder,OperationsOrder.id==OperationsOrderLine.operations_order_id).join(Item,Item.id==item_identity).where(OperationsBooking.status=="DELIVERED"))
+    ).select_from(OperationsBooking).join(OperationsOrderLine,OperationsOrderLine.id==OperationsBooking.operations_entry_id).join(OperationsOrder,OperationsOrder.id==OperationsOrderLine.operations_order_id).join(Item,Item.id==item_identity).where(OperationsBooking.status.in_(("DELIVERED", "RETURNED"))))
     pred=operations_line_scope_predicate(user)
     if pred is not None: stmt=stmt.where(pred)
     if spec.get("sales_rep_user_id"): stmt=stmt.where(OperationsOrderLine.salesman_user_id==int(spec["sales_rep_user_id"]))

@@ -125,29 +125,12 @@ def correct_opening(*, opening_id, imported_remaining_qty, expected_version, act
         .where(OpeningInvoiceMatch.opening_id == opening.id)).scalar_one())
     if new_hist < all_matches:
         raise OpeningValidationError('Corrected historical Quantity cannot be less than existing reconciled Invoice Quantity, including cancelled-invoice links.')
-    from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
-    snap = tracking_quantity_snapshots_by_line_ids([line_id])[int(line_id)]
-    resulting = snap.invoiced_qty - opening.historical_invoiced_qty + new_hist
-    if snap.doe_qty and resulting + snap.doe_qty + snap.booked_qty + snap.on_hold_qty > int(line.quantity or 0):
-        raise OpeningValidationError('This correction conflicts with posted DOE and active commitments. Reverse the incorrect DOE or reconcile the opening through its authorized workflow first.')
+    from SIERRA_HEALTHCARE.app.modules.operations.quantity_corrections import (
+        correction_context, apply_popup_correction)
+    context=correction_context([line_id],lock=True)[int(line_id)]
+    snap=context['snapshot']
+    resulting=snap.invoiced_qty-opening.historical_invoiced_qty+new_hist
     if (snap.booked_qty or snap.on_hold_qty) and acknowledge_commitments is not True:
         raise OpeningValidationError(f'Active Booked {snap.booked_qty} / Operations On Hold {snap.on_hold_qty}: acknowledge the projected live Remaining difference before correcting this opening.')
-    # Signed historical over-invoicing is valid. Real matched-invoice dependency
-    # checks above remain enforced; this does not authorize a NEW invoice.
-    if new_hist == opening.historical_invoiced_qty:
-        return {'unchanged': True, 'version': opening.version}
-    version = opening.version + 1
-    db.session.add(OpeningCorrection(opening_id=opening.id, version=version,
-        old_remaining_qty=opening.imported_remaining_qty, new_remaining_qty=opening.original_po_qty - new_hist,
-        old_historical_qty=opening.historical_invoiced_qty, new_historical_qty=new_hist,
-        reason=reason, created_by=actor.id))
-    opening.imported_remaining_qty = opening.original_po_qty - new_hist
-    opening.historical_invoiced_qty = new_hist
-    opening.updated_by = actor.id; opening.updated_at = utcnow(); opening.version = version
-    add_audit_event(module='operations', action='historical_opening_corrected', entity_type='HistoricalOpening',
-        entity_id=opening.id, actor_id=actor.id, summary='Historical opening corrected with dependency validation.',
-        metadata={'version': version, 'historical_qty': new_hist, 'reason': reason,
-            'effective_invoiced_qty':resulting, 'booked_qty':snap.booked_qty,'on_hold_qty':snap.on_hold_qty,
-            'projected_remaining_qty':int(line.quantity or 0)-resulting-snap.booked_qty-snap.on_hold_qty-snap.doe_qty,
-            'acknowledge_commitments':bool(acknowledge_commitments)})
-    return {'unchanged': False, 'version': version, 'effective_invoiced_qty': resulting}
+    plan=apply_popup_correction(line,{'invoiced_qty':resulting},actor=actor,reason=reason,source='Historical Opening Correction')
+    return {'unchanged':not plan.changed,'version':opening.version,'effective_invoiced_qty':resulting}

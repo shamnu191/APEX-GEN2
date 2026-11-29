@@ -272,7 +272,7 @@ def _allowed_demand_bases(perms: dict[str, bool]) -> tuple[tuple[str, str], ...]
     if perms.get("invoices"):
         rows.append(("INVOICED_QTY", "Invoiced Quantity"))
     if perms.get("operations_booked_qty") or perms.get("operations_order_tracking"):
-        rows.append(("BOOKED_QTY", "Booked Quantity"))
+        rows.append(("BOOKED_QTY", "Physical Booked Quantity"))
     if perms.get("operations_delivery_request") or perms.get("warehouse_delivery_requests"):
         rows.append(("DELIVERY_REQUESTED_QTY", "Delivery Requested Quantity"))
     if perms.get("transfer_out"):
@@ -589,7 +589,7 @@ class DashboardDataService:
 
             from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import remaining_qty_expression
             from SIERRA_HEALTHCARE.app.modules.operations.closure import open_po_predicate
-            remaining = case((open_po_predicate(), remaining_qty_expression(invoiced=inv.c.invoiced_qty, booked=bookings.c.booked_qty, held=holds.c.on_hold_qty, doe=doe.c.doe_qty)), else_=0)
+            remaining = case((open_po_predicate(), remaining_qty_expression(invoiced=inv.c.invoiced_qty, historical_invoiced=inv.c.historical_invoiced_qty, booked=bookings.c.booked_qty, held=holds.c.on_hold_qty, doe=doe.c.doe_qty)), else_=0)
             row = db.session.execute(
                 select(
                     func.count(OperationsOrderLine.id).filter(remaining > 0).label("open"),
@@ -604,7 +604,8 @@ class DashboardDataService:
             ).one()
             dr_stmt = select(func.count(distinct(DeliveryRequest.id))).join(DeliveryRequestLine, DeliveryRequestLine.delivery_request_id == DeliveryRequest.id).join(OperationsOrderLine, OperationsOrderLine.id == DeliveryRequestLine.operations_entry_id).where(DeliveryRequest.status.in_((DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_AWAITING_RESPONSE)), OperationsOrderLine.is_active.is_(True))
             if predicate is not None: dr_stmt = dr_stmt.where(predicate)
-            return {"ops_open":int(row.open or 0), "ops_booked":int(row.booked or 0), "ops_due":int(row.due or 0), "ops_requests":int(db.session.execute(dr_stmt).scalar_one() or 0)}
+            from SIERRA_HEALTHCARE.app.modules.inventory.booked_positions import physical_booked_total
+            return {"ops_open":int(row.open or 0), "ops_booked":physical_booked_total(self.user), "ops_due":int(row.due or 0), "ops_requests":int(db.session.execute(dr_stmt).scalar_one() or 0)}
         return self._cached("operations", load)
 
     def invoices(self):
@@ -871,12 +872,14 @@ def _received_qty_by_item(spec: dict):
 def _operations_metric_trend(user, spec: dict, metric_key: str):
     pred = operations_line_scope_predicate(user)
     if metric_key == "BOOKED":
-        period, unit = _trend_period(spec, OperationsBooking.created_at); value = func.coalesce(func.sum(OperationsBooking.booked_qty), 0).label("qty")
-        stmt = select(period, value).select_from(OperationsBooking).join(OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id).join(Item, Item.id == OperationsBooking.item_id).where(OperationsBooking.status != "CANCELLED")
-        date_col = OperationsBooking.created_at; label = "Booked Quantity"
+        from SIERRA_HEALTHCARE.app.modules.inventory.booked_positions import physical_booked_positions
+        positions=physical_booked_positions(user,'home_booked_trend')
+        period, unit = _trend_period(spec, positions.c.created_at); value = func.coalesce(func.sum(positions.c.quantity), 0).label("qty")
+        stmt = select(period, value).select_from(positions).outerjoin(OperationsOrderLine, OperationsOrderLine.id == positions.c.operations_entry_id).join(Item, Item.id == positions.c.item_id)
+        date_col = positions.c.created_at; label = "Physical Booked Quantity"
     elif metric_key == "DELIVERED":
         period, unit = _trend_period(spec, OperationsBooking.delivered_at); value = func.coalesce(func.sum(OperationsBooking.actual_fulfillment_qty), 0).label("qty")
-        stmt = select(period, value).select_from(OperationsBooking).join(OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id).join(Item, Item.id == OperationsBooking.item_id).where(OperationsBooking.status == "DELIVERED", OperationsBooking.delivered_at.is_not(None))
+        stmt = select(period, value).select_from(OperationsBooking).join(OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id).join(Item, Item.id == OperationsBooking.item_id).where(OperationsBooking.status.in_(("DELIVERED", "RETURNED")), OperationsBooking.delivered_at.is_not(None))
         date_col = OperationsBooking.delivered_at; label = "Delivered Quantity"
     else:
         period, unit = _trend_period(spec, OperationsOrderLine.created_at); value = func.coalesce(func.sum(OperationsOrderLine.quantity), 0).label("qty")
@@ -973,13 +976,15 @@ def _item_demand(user, spec):
         stmt = _apply_date_range(stmt, TransferOut.created_at, spec)
         stmt = _apply_item_filters(stmt, spec, item_col=TransferOutLine.item_id)
     elif basis == "BOOKED_QTY":
-        metric = func.coalesce(func.sum(OperationsBooking.booked_qty), 0); stmt = select(Item.item_code.label("label"), metric.label("primary")).select_from(OperationsBooking).join(OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id).join(Item, Item.id == OperationsBooking.item_id).where(OperationsBooking.status != "CANCELLED")
-        if pred is not None: stmt = stmt.where(pred)
-        stmt = _apply_date_range(stmt, OperationsBooking.created_at, spec)
+        from SIERRA_HEALTHCARE.app.modules.inventory.booked_positions import physical_booked_positions
+        positions=physical_booked_positions(user,'home_booked_items')
+        metric = func.coalesce(func.sum(positions.c.quantity), 0)
+        stmt = select(Item.item_code.label("label"), metric.label("primary")).select_from(positions).outerjoin(OperationsOrderLine, OperationsOrderLine.id == positions.c.operations_entry_id).join(Item, Item.id == positions.c.item_id)
+        stmt = _apply_date_range(stmt, positions.c.created_at, spec)
         if spec.get("sales_rep_user_id"): stmt = stmt.where(OperationsOrderLine.salesman_user_id == int(spec["sales_rep_user_id"]))
-        stmt = _apply_item_filters(stmt, spec, item_col=OperationsBooking.item_id)
+        stmt = _apply_item_filters(stmt, spec, item_col=positions.c.item_id)
     elif basis == "DELIVERED_QTY":
-        metric = func.coalesce(func.sum(OperationsBooking.actual_fulfillment_qty), 0); stmt = select(Item.item_code.label("label"), metric.label("primary")).select_from(OperationsBooking).join(OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id).join(Item, Item.id == OperationsBooking.item_id).where(OperationsBooking.status == "DELIVERED")
+        metric = func.coalesce(func.sum(OperationsBooking.actual_fulfillment_qty), 0); stmt = select(Item.item_code.label("label"), metric.label("primary")).select_from(OperationsBooking).join(OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id).join(Item, Item.id == OperationsBooking.item_id).where(OperationsBooking.status.in_(("DELIVERED", "RETURNED")))
         if pred is not None: stmt = stmt.where(pred)
         stmt = _apply_date_range(stmt, OperationsBooking.delivered_at, spec)
         if spec.get("sales_rep_user_id"): stmt = stmt.where(OperationsOrderLine.salesman_user_id == int(spec["sales_rep_user_id"]))
@@ -1019,12 +1024,13 @@ def _operations_multi(user, spec):
     if spec.get("sales_rep_user_id"): invoiced_stmt = invoiced_stmt.where(OperationsOrderLine.salesman_user_id == int(spec["sales_rep_user_id"]))
     invoiced_stmt = _apply_item_filters(invoiced_stmt, spec, item_col=OperationsOrderLine.item_id).group_by(op_period).order_by(op_period)
 
-    book_period = func.date_trunc(unit, func.timezone("Asia/Riyadh", OperationsBooking.created_at)).label("period")
-    booked_stmt = select(book_period, func.coalesce(func.sum(OperationsBooking.booked_qty), 0).label("value")).select_from(OperationsBooking).join(OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id).join(Item, Item.id == OperationsBooking.item_id).where(OperationsBooking.status != "CANCELLED")
-    if pred is not None: booked_stmt = booked_stmt.where(pred)
-    booked_stmt = _apply_date_range(booked_stmt, OperationsBooking.created_at, spec)
+    from SIERRA_HEALTHCARE.app.modules.inventory.booked_positions import physical_booked_positions
+    positions=physical_booked_positions(user,'home_booked_comparison')
+    book_period = func.date_trunc(unit, func.timezone("Asia/Riyadh", positions.c.created_at)).label("period")
+    booked_stmt = select(book_period, func.coalesce(func.sum(positions.c.quantity), 0).label("value")).select_from(positions).outerjoin(OperationsOrderLine, OperationsOrderLine.id == positions.c.operations_entry_id).join(Item, Item.id == positions.c.item_id)
+    booked_stmt = _apply_date_range(booked_stmt, positions.c.created_at, spec)
     if spec.get("sales_rep_user_id"): booked_stmt = booked_stmt.where(OperationsOrderLine.salesman_user_id == int(spec["sales_rep_user_id"]))
-    booked_stmt = _apply_item_filters(booked_stmt, spec, item_col=OperationsBooking.item_id).group_by(book_period).order_by(book_period)
+    booked_stmt = _apply_item_filters(booked_stmt, spec, item_col=positions.c.item_id).group_by(book_period).order_by(book_period)
 
     ordered = _aggregate_period_map(ordered_stmt, "value"); invoiced = _aggregate_period_map(invoiced_stmt, "value"); booked = _aggregate_period_map(booked_stmt, "value")
     periods = sorted(set(ordered) | set(invoiced) | set(booked)); maxv = max([*(ordered.values()), *(invoiced.values()), *(booked.values())], default=0); points = []
@@ -1032,7 +1038,7 @@ def _operations_multi(user, spec):
         label = period.strftime("%d %b") if unit == "day" else (f"Wk {period.strftime('%d %b')}" if unit == "week" else period.strftime("%b %y"))
         a, b, c = ordered.get(period, 0), invoiced.get(period, 0), booked.get(period, 0)
         points.append({"label": label, "primary": a, "secondary": b, "tertiary": c, "height": 0 if maxv <= 0 else max(5, round(a / maxv * 100)), "secondary_height": 0 if maxv <= 0 else max(5, round(b / maxv * 100)), "tertiary_height": 0 if maxv <= 0 else max(5, round(c / maxv * 100))})
-    return {"kind": "chart", "series_labels": ["Ordered Quantity", "Invoiced Quantity", "Booked Quantity"], "points": points, "subtitle": f"{_period_label(spec)} · {unit} · Invoiced: current effective quantity by PO-line creation; Booked: booking creation", "title_override": "Ordered vs Invoiced vs Booked Quantity"}
+    return {"kind": "chart", "series_labels": ["Ordered Quantity", "Invoiced Quantity", "Physical Booked Quantity"], "points": points, "subtitle": f"{_period_label(spec)} · {unit} · Invoiced: current effective quantity by PO-line creation; Physical Booked: active reservations by booking creation", "title_override": "Ordered vs Invoiced vs Booked Quantity"}
 
 
 def _prepare_chart_style(data: dict, spec: dict) -> dict:

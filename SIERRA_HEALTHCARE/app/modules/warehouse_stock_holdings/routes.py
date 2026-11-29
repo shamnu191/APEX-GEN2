@@ -44,13 +44,15 @@ def _rights():
 
 
 def _page_rows(stmt):
+    from SIERRA_HEALTHCARE.app.core.list_pagination import list_size
+    per_page = list_size()
     """One count + one bounded query, including joined/grouped read-only rows."""
     total = int(db.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
     page = max(1, request.args.get("page", 1, type=int) or 1)
-    if page > max(1, ceil(total / 10)):
+    if page > max(1, ceil(total / per_page)):
         page = 1
-    rows = list(db.session.execute(stmt.limit(10).offset((page - 1) * 10)).mappings())
-    return Page(rows, page, 10, total)
+    rows = list(db.session.execute(stmt.limit(per_page).offset((page - 1) * per_page)).mappings())
+    return Page(rows, page, per_page, total)
 
 
 def _page_json(page, rows):

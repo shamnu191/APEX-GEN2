@@ -1,6 +1,6 @@
 from sqlalchemy import String, cast
 from SIERRA_HEALTHCARE.app.core.reference_presentation import inventory_search
-from sqlalchemy import and_, case, exists, func, or_, select
+from sqlalchemy import and_, case, exists, func, or_, select, literal
 from sqlalchemy.orm import joinedload, selectinload
 
 from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_location_balance_subquery, operational_location_balance_subquery, operational_receipt_balance_subquery
@@ -372,11 +372,11 @@ def _inventory_summary_conditions(
 
 
 def _inventory_summary_operations_qty_by_item_subquery(user, *, kind: str, name: str):
-    """Canonical, permission-scoped Operations commitment, grouped by Item.
+    """Permission-scoped physical Booked and separate Sales PO On Hold totals.
 
-    Each source is first aggregated by Operations line by the same effective
-    Booking/Hold services used by Item Analysis/Sales Orders. Booked and Hold
-    never share an unaggregated join with Inventory locations or each other.
+    Physical bookings aggregate canonical active source positions. Sales PO
+    response commitments continue using the established effective Hold service.
+    Neither source multiplies stock rows through an unaggregated join.
     """
     from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrderLine
     from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import operations_line_scope_predicate
@@ -385,9 +385,8 @@ def _inventory_summary_operations_qty_by_item_subquery(user, *, kind: str, name:
     )
 
     if kind == "booked":
-        effective = active_booked_qty_subquery(f"{name}_by_line")
-        field = effective.c.booked_qty
-        label = "booked_qty"
+        from .booked_positions import booked_by_item
+        return booked_by_item(user,name=name)
     elif kind == "hold":
         effective = active_on_hold_qty_subquery(f"{name}_by_line")
         field = effective.c.on_hold_qty
@@ -440,34 +439,8 @@ def _inventory_summary_position_commitments(item_id: int, user):
 
     item_id = int(item_id)
     scope = operations_line_scope_predicate(user)
-    booked_stmt = (
-        select(
-            OperationsBatchAllocationLine.inventory_allocation_id.label("allocation_id"),
-            func.sum(OperationsBatchAllocationLine.allocated_qty).label("booked_qty"),
-        )
-        .select_from(OperationsBatchAllocationLine)
-        .join(OperationsBatchAllocation, OperationsBatchAllocation.id == OperationsBatchAllocationLine.allocation_id)
-        .join(OperationsBooking, OperationsBooking.id == OperationsBatchAllocation.operations_booking_id)
-        .join(OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id)
-        .join(InventoryReceipt, InventoryReceipt.id == OperationsBatchAllocationLine.inventory_receipt_id)
-        .join(InventoryReceiptLocation, InventoryReceiptLocation.id == OperationsBatchAllocationLine.inventory_allocation_id)
-        .where(
-            OperationsBatchAllocation.status == "ACTIVE",
-            OperationsBooking.status == ACTIVE_BOOKING_STATUS,
-            OperationsOrderLine.is_active.is_(True),
-            OperationsBatchAllocation.operations_entry_id == OperationsOrderLine.id,
-            OperationsBatchAllocation.item_id == InventoryReceipt.item_id,
-            OperationsBatchAllocationLine.inventory_receipt_id == InventoryReceipt.id,
-            InventoryReceiptLocation.receipt_id == InventoryReceipt.id,
-            InventoryReceiptLocation.location_id == OperationsBatchAllocationLine.location_id,
-            OperationsBooking.item_id == OperationsOrderLine.item_id,
-            OperationsOrderLine.item_id == InventoryReceipt.item_id,
-            InventoryReceipt.item_id == item_id,
-        )
-    )
-    if scope is not None:
-        booked_stmt = booked_stmt.where(scope)
-    booked = booked_stmt.group_by(OperationsBatchAllocationLine.inventory_allocation_id).subquery("summary_position_booked")
+    from .booked_positions import booked_by_source
+    booked = booked_by_source(user,item_id=item_id,name='summary_position_booked')
 
     held_stmt = (
         select(
@@ -557,9 +530,9 @@ def inventory_summary_statement(
 ):
     """One Item per row, with independent Inventory, Booking and Hold totals.
 
-    Inventory Available remains the unchanged canonical balance. Operations
-    Booked/Hold are effective, independently aggregated at the Item level;
-    Warehouse/Batch/Location/Expiry only scope the Inventory positions.
+    Inventory Available uses canonical stock eligibility. Physical Booked uses
+    active source reservations within the same Warehouse/Batch/Location filters.
+    Sales PO On Hold remains a separate authorized business commitment.
     """
     balances = operational_location_balance_subquery("inventory_summary_balance")
     conditions = _inventory_summary_conditions(
@@ -567,6 +540,8 @@ def inventory_summary_statement(
         item_type_id=item_type_id, batch=batch, sfda_status=sfda_status, flag_status=flag_status,
         location=location, expiry_operator=expiry_operator, expiry_from=expiry_from, expiry_to=expiry_to,
     )
+    from .booked_positions import booked_by_source
+    physical_booked = booked_by_source(booked_user,name='summary_physical_bookings')
     stock = (
         select(
             Item.id.label("item_id"),
@@ -578,6 +553,7 @@ def inventory_summary_statement(
             func.coalesce(func.sum(balances.c.remaining_qty), 0).label("total_qty"),
             func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
             func.coalesce(func.sum(balances.c.held_stock_qty), 0).label("held_stock"),
+            (func.coalesce(func.sum(physical_booked.c.booked_qty),0) if include_booked else literal(0)).label("physical_booked"),
         )
         .select_from(InventoryReceipt)
         .join(Item, Item.id == InventoryReceipt.item_id)
@@ -585,6 +561,7 @@ def inventory_summary_statement(
         .join(ItemType, ItemType.id == Item.item_type_id)
         .join(balances, balances.c.receipt_id == InventoryReceipt.id)
         .join(Location, Location.id == balances.c.location_id)
+        .outerjoin(physical_booked,physical_booked.c.allocation_id==balances.c.allocation_id)
         .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id)
         .where(*conditions)
         .group_by(Item.id, Item.item_code, Item.nupco_code, Item.item_name, Supplier.name, ItemType.name)
@@ -595,22 +572,17 @@ def inventory_summary_statement(
     if include_booked:
         if booked_user is None:
             raise ValueError("booked_user is required when including Operations Booked Quantity")
-        booked = _inventory_summary_operations_qty_by_item_subquery(
-            booked_user, kind="booked", name="inventory_summary_booked_by_item"
-        )
         held = _inventory_summary_operations_qty_by_item_subquery(
             booked_user, kind="hold", name="inventory_summary_hold_by_item"
         )
-        booked_qty = func.coalesce(booked.c.booked_qty, 0)
+        booked_qty = stock.c.physical_booked
         on_hold_qty = func.coalesce(held.c.on_hold_qty, 0)
         stmt = (
             select(*stock.c, booked_qty.label("booked_qty"), on_hold_qty.label("on_hold_qty"))
             .select_from(stock)
-            .outerjoin(booked, booked.c.item_id == stock.c.item_id)
             .outerjoin(held, held.c.item_id == stock.c.item_id)
         )
     else:
-        from sqlalchemy import literal
         booked_qty = literal(0)
         on_hold_qty = literal(0)
         stmt = select(
@@ -650,7 +622,6 @@ def inventory_summary_detail_statement(
         booked_qty = func.coalesce(func.sum(booked.c.booked_qty), 0)
         on_hold_qty = func.coalesce(func.sum(held.c.on_hold_qty), 0)
     else:
-        from sqlalchemy import literal
         booked = held = None
         booked_qty = literal(0)
         on_hold_qty = literal(0)

@@ -211,6 +211,10 @@
       };
     };
 
+    // The server supplies validated committed sources. Starting at Transfer
+    // Details is a navigation choice, independent of their complete quantity.
+    const approvedAllocationComplete = () => cart.size > 0 && totals().total === bookingDeliveryQty;
+
     const bookingDraftSelectedQty = () => {
       if (!bookingDeliveryMode) return totals().total;
       if (!selectedItem) return totals().total;
@@ -691,7 +695,7 @@
     const syncStep2Actions = () => {
       const hasDraftItems = cart.size > 0;
       const hasUnfinishedItem = Boolean(selectedItem);
-      const bookingDraftComplete = !bookingDeliveryMode || totals().total === bookingDeliveryQty;
+      const bookingDraftComplete = !bookingDeliveryMode || approvedAllocationComplete();
       if (addAnother) addAnother.hidden = bookingDeliveryMode || !hasDraftItems || hasUnfinishedItem;
       if (continueReview) continueReview.disabled = !hasDraftItems || hasUnfinishedItem || !bookingDraftComplete;
       syncBookingDeliveryCounter();
@@ -1444,7 +1448,7 @@
       validatedHeaderSignature = headerSignature();
       form.dataset.step1Complete = 'true';
       if (bookingPreallocated) {
-        if (!cart.size || totals().total !== bookingDeliveryQty) { if (detailsMessage) { detailsMessage.textContent = 'The linked Batch Allocation is incomplete. Return to the request and review its approved stock allocation.'; detailsMessage.hidden = false; detailsMessage.classList.add('error'); } return; }
+        if (!approvedAllocationComplete()) { if (detailsMessage) { detailsMessage.textContent = 'The linked Batch Allocation is incomplete. Return to the request and review its approved stock allocation.'; detailsMessage.hidden = false; detailsMessage.classList.add('error'); } return; }
         selectedReviewItemId = String(Array.from(groupsByItem().keys())[0]);
         goToWorkflowStep(2);
       } else if (isReplacementMode()) {
@@ -1558,12 +1562,12 @@
       if (destinationNameField) destinationNameField.readOnly = form.dataset.deliveryDestinationLocked !== 'false';
       const reference = form.querySelector('[name="external_reference"]'); if (reference) reference.readOnly=true;
       const selector = document.getElementById('transferThreeColumnSelector'); if (selector) selector.hidden=true;
-      if (detailsAreValid() && cart.size && totals().total === bookingDeliveryQty && form.dataset.bookingInitialStep === '2') {
+      if (detailsAreValid() && approvedAllocationComplete() && form.dataset.bookingInitialStep === '2') {
         validatedHeaderSignature = headerSignature(); form.dataset.step1Complete = 'true'; goToWorkflowStep(2, { scroll: false });
       } else {
         goToWorkflowStep(1, { scroll: false });
         if (!detailsAreValid()) validateDetails({ focus:false });
-        else if (detailsMessage) { detailsMessage.hidden=false; detailsMessage.classList.add('error'); detailsMessage.textContent='The approved stock allocation is incomplete. Return to the request to correct its stock allocation.'; }
+        else if (!approvedAllocationComplete() && detailsMessage) { detailsMessage.hidden=false; detailsMessage.classList.add('error'); detailsMessage.textContent='The approved stock allocation is incomplete. Return to the request to correct its stock allocation.'; }
       }
     }
     else if (cart.size && detailsAreValid() && (!isReplacementMode() || originalSelectionValid())) goToWorkflowStep(logicalConfirmStep(), { scroll: false });
@@ -2042,7 +2046,7 @@
     });
     document.addEventListener('click', (event) => {
       form.querySelectorAll('.return-location-results').forEach((box) => {
-        if (!box.closest('.return-location-search-shell')?.contains(event.target)) box.hidden = true;
+        if (!box.closest('.return-location-add')?.contains(event.target)) box.hidden = true;
       });
     });
 

@@ -11,7 +11,7 @@ from SIERRA_HEALTHCARE.app.core.security import module_permissions
 from SIERRA_HEALTHCARE.app.core.excel import xlsx_multi_sheet_response_bytes
 from SIERRA_HEALTHCARE.app.core import presentation_preferences as preferences
 from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
-from .models import ASNBooking,STATUSES
+from .models import ASNBooking,STATUSES,MANUAL_STATUSES,INITIAL_STATUSES
 from . import services,excel,editor
 from .access import require_action
 bp=Blueprint('asn_booking',__name__,url_prefix='/operations/asn-booking',template_folder='templates');install_errors(bp)
@@ -40,19 +40,21 @@ def signer():return URLSafeTimedSerializer(current_app.secret_key,salt='asn-prev
 def listing():
     stmt=services.visible_header_statement(current_user)
     if request.args.get('q'):stmt=stmt.where(ASNBooking.asn_number.ilike('%'+request.args['q']+'%'))
-    if request.args.get('status'):stmt=stmt.where(ASNBooking.status==services.status_value(request.args['status']))
+    if request.args.get('status'):stmt=stmt.where(ASNBooking.status==services.status_value(request.args['status'],allow_returned=True))
     return stmt.order_by(ASNBooking.id.asc() if request.args.get('order')=='oldest' else ASNBooking.id.desc())
 @bp.get('/')
 def index():
+    from SIERRA_HEALTHCARE.app.core.list_pagination import list_size
+    per_page = list_size()
     stmt=listing();total=int(db.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())))
-    pages=max(1,ceil(total/10));page=min(pages,max(1,request.args.get('page',1,type=int) or 1))
-    rows=[services.payload(current_user,r) for r in db.session.scalars(stmt.limit(10).offset((page-1)*10))]
+    pages=max(1,ceil(total/per_page));page=min(pages,max(1,request.args.get('page',1,type=int) or 1))
+    rows=services.payloads(current_user,db.session.scalars(stmt.limit(per_page).offset((page-1)*per_page)))
     prefs=preferences.read(current_user,'cards','operations.asn_booking')
     return render_template('asn_booking/index.html',rows=rows,page=page,pages=pages,total=total,statuses=STATUSES,rights=rights(),prefs=prefs)
 @bp.get('/new')
 def new():
     require_action(current_user,'create')
-    return render_template('asn_booking/new.html',statuses=STATUSES)
+    return render_template('asn_booking/new.html',statuses=INITIAL_STATUSES)
 @bp.get('/lookup')
 def lookup():
     require_action(current_user,'create')
@@ -65,6 +67,11 @@ def detail(asn_id):
     row=editor.view(current_user,services.get_header(current_user,asn_id),permissions)
     return render_template('asn_booking/detail.html',row=row,rights=permissions,statuses=STATUSES,page_navigation=None,warehouses=db.session.scalars(select(Warehouse).where(Warehouse.is_active.is_(True)).order_by(Warehouse.warehouse_code)))
 
+@bp.post('/<int:asn_id>/reopen')
+def reopen(asn_id):
+    from .reopening import reopen as perform_reopen
+    return commit_result(perform_reopen(current_user,asn_id,body()))
+
 @bp.post('/<int:asn_id>/update')
 def update(asn_id):return commit_result(editor.update(current_user,asn_id,body()))
 
@@ -72,12 +79,18 @@ def update(asn_id):return commit_result(editor.update(current_user,asn_id,body()
 def edit_sources(asn_id):return jsonify(ok=True,**editor.preview_sources(current_user,asn_id,body()))
 @bp.get('/<int:asn_id>/preview')
 def preview(asn_id):
-    row=services.payload(current_user,services.get_header(current_user,asn_id));response=current_app.make_response(render_template('asn_booking/preview.html',row=row))
+    permissions=rights();row=editor.view(current_user,services.get_header(current_user,asn_id),permissions)
+    response=current_app.make_response(render_template('asn_booking/preview.html',row=row,rights=permissions,warehouses=list(db.session.scalars(select(Warehouse).where(Warehouse.is_active.is_(True)).order_by(Warehouse.warehouse_code)))))
     response.headers['X-APEX-Preview-Record']='asn:'+str(asn_id);response.headers['X-APEX-Workspace']='healthcare';return response
 @bp.post('/create')
 def create():return commit_result(services.create_asns(current_user,body()))
 @bp.post('/<int:asn_id>/date')
 def date(asn_id):return commit_result(services.change(current_user,asn_id,body(),'date'))
+@bp.post('/<int:asn_id>/closure-preview')
+def closure_preview(asn_id):
+    from .lifecycle import preview_closure
+    return jsonify(ok=True,**preview_closure(current_user,asn_id,body()))
+
 @bp.post('/<int:asn_id>/status')
 def status(asn_id):return commit_result(services.change(current_user,asn_id,body(),'status'))
 @bp.post('/<int:asn_id>/allocate')
@@ -85,9 +98,10 @@ def allocate(asn_id):return commit_result(services.allocate(current_user,asn_id,
 @bp.get('/<int:asn_id>/sources')
 def sources(asn_id):
     require_action(current_user,'allocate');asn=services.get_header(current_user,asn_id)
+    services.stock_lifecycle.guard_asn(asn)
     bid=request.args.get('booking_id',type=int);booking=next((b for b in services.visible_bookings(current_user,asn.id) if b.id==bid),None)
     if booking is None:raise PermissionError('Booking line is outside your authorized scope.')
-    if asn.status not in ('Approved','Not Delivered') or booking.status!='AWAITING_DELIVERY':raise ValueError('Only an open ASN line may select stock.')
+    if asn.status!='Approved' or booking.status!='AWAITING_DELIVERY':raise ValueError('Approve the ASN before selecting stock.')
     services.validate_asn_line(booking.operations_entry)
     from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.queries import source_rows,serialize_source
     from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.rules import fefo_proposal
@@ -127,16 +141,11 @@ def upload_apply():
     return commit_result(services.create_asns(current_user,{'rows':saved['rows'],'request_key':data.get('request_key')},imported=True))
 @bp.post('/preferences')
 def save_preferences():
-    data=body();fields=data.get('fields',[]);widths=data.get('widths',[])
-    if not isinstance(fields,list) or len(fields)>3 or len(set(fields))!=len(fields) or not set(fields)<={'delivery_date','item_count','po_references','booked','allocated'}:raise ValueError('Choose up to three distinct card fields.')
-    if len(widths)!=len(fields) or any(type(w) is not int or not 70<=w<=300 for w in widths):raise ValueError('Field widths must be 70–300 pixels.')
-    result=preferences.save(current_user,'cards','operations.asn_booking',{'fields':fields,'widths':widths,'reference':bool(data.get('reference'))},data.get('version',0))
-    return commit_result(result)
+    from SIERRA_HEALTHCARE.app.core.side_cards import save_configuration
+    return commit_result(save_configuration(current_user,'asn_booking.index',body()))
 @bp.get('/export.xlsx')
 def export():
-    rows=[]
-    for asn in db.session.scalars(listing()):
-        p=services.payload(current_user,asn)
-        for l in p['lines']:rows.append((p['asn_number'],p['status'],l['po_number'],l['line_number'],l['item'],l['area'],l['booked'],l['allocated'],l['remaining'],p['delivery_date'] or 'Not Scheduled'))
-    content=xlsx_multi_sheet_response_bytes([{'name':'ASN Booking','headers':['ASN Number','ASN Status','PO Number','Line Number','Item','Area','Booked Quantity','Allocated','Remaining to Allocate','Delivery Date'],'rows':rows}],report_name='ASN Booking',filters=dict(request.args))
-    return send_file(content,as_attachment=True,download_name='ASN_Bookings.xlsx')
+    from .export import workbook
+    from SIERRA_HEALTHCARE.app.core.timezone import business_now
+    content=workbook(current_user,listing())
+    return send_file(content,as_attachment=True,download_name='ASN_Export_'+business_now().strftime('%Y%m%d_%H%M%S')+'.xlsx')

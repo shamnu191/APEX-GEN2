@@ -28,13 +28,49 @@ def run_cycle(app, *, now=None, limit=100):
                 db.session.rollback()
                 return 0
             count = expire_delivery_request_offers(now=now, limit=limit)
+            from SIERRA_HEALTHCARE.app.modules.operations.stock_lifecycle import lifecycle
+            stock_cursor=app.extensions.get('stock_reconcile_cursor_0232',0)
+            stock_repaired=lifecycle.reconcile_batch(limit=limit,after_id=stock_cursor)
+            from SIERRA_HEALTHCARE.app.modules.asn_booking.lifecycle import reconcile_batch
+            cursor=app.extensions.get('asn_reconcile_cursor_0229',0)
+            repaired=reconcile_batch(limit=limit,after_id=cursor)
             db.session.commit()
+            app.extensions['asn_reconcile_cursor_0229']=repaired['next_id']
+            app.extensions['stock_reconcile_cursor_0232']=stock_repaired['next_id']
+            if stock_repaired['needs_review']:
+                _LOG.warning('Healthcare stock lifecycle requires review for transfer IDs: %s', ', '.join(stock_repaired['needs_review']))
+            if repaired['needs_review']:
+                _LOG.warning('ASN reconciliation requires review for canonical header IDs: %s', ', '.join(repaired['needs_review']))
+            from SIERRA_HEALTHCARE.app.modules.asn_booking.overdue import run as close_overdue
+            close_overdue(app,now=now,limit=limit)
             return count
         except Exception:
             db.session.rollback()
             raise
         finally:
             db.session.remove()
+
+
+def run_life_stock_cycle(app, *, limit=100):
+    """Equivalent existing Life bookings; independent session, identity and lock."""
+    with app.app_context():
+        from sqlalchemy import select, func, text
+        from SIERRA_LIFE.app.extensions import db
+        from SIERRA_LIFE.app.modules.operations.stock_lifecycle import lifecycle
+        try:
+            identity=db.session.scalar(text('SELECT workspace FROM public.apex_database_identity WHERE id=1'))
+            if identity!='life':raise RuntimeError('Life stock maintenance requires its identified database.')
+            if not db.session.scalar(select(func.pg_try_advisory_xact_lock(232012))):
+                db.session.rollback();return None
+            result=lifecycle.reconcile_batch(limit=limit,after_id=app.extensions.get('stock_reconcile_cursor_0232',0))
+            db.session.commit()
+            app.extensions['stock_reconcile_cursor_0232']=result['next_id']
+            if result['needs_review']:
+                _LOG.warning('Life stock lifecycle requires review for transfer IDs: %s', ', '.join(result['needs_review']))
+            return result
+        except Exception:
+            db.session.rollback();raise
+        finally:db.session.remove()
 
 
 def start(application):
@@ -56,7 +92,13 @@ def start(application):
             except Exception as error:
                 # Never log connection strings or SQL parameter values.
                 _LOG.warning('Healthcare response maintenance deferred (%s); will retry.', type(error).__name__)
-            stop.wait(interval)
+            life = application.applications.get('life') if hasattr(application, 'applications') else None
+            if life is not None and not life.config.get('TESTING'):
+                try:run_life_stock_cycle(life)
+                except Exception as error:
+                    _LOG.warning('Life stock maintenance deferred (%s); will retry.', type(error).__name__)
+            from apex_runtime.business_dates import seconds_to_midnight
+            stop.wait(min(1 if app.extensions.get('asn_overdue_backlog_0235') else interval,seconds_to_midnight()))
     thread = threading.Thread(target=work, name='apex-healthcare-response-expiry', daemon=True)
     app.extensions['response_maintenance_0216'] = {'thread': thread, 'stop': stop}
     thread.start()

@@ -32,7 +32,7 @@
       const fragment=document.createElement('template');fragment.innerHTML=html;
       const article=fragment.content.querySelector('[data-schedule-record]');
       if(!article||article.dataset.scheduleRecord!==selected||article.dataset.workspace!=='healthcare'||fragment.content.querySelector('script'))throw Error('The preview did not match the selected booking.');
-      panel.replaceChildren(fragment.content);panel.scrollTop=0;
+      panel.replaceChildren(fragment.content);panel.scrollTop=0;document.dispatchEvent(new Event('apex:asn-preview-ready'));
     }catch(error){
       if(now!==ticket||error.name==='AbortError')return;
       const box=document.createElement('div');box.className='schedule-error';box.setAttribute('role','alert');

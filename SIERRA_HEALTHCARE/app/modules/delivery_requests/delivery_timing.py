@@ -34,8 +34,11 @@ def parse_delivery_window(value, *, label="Requested Delivery"):
         raise DeliveryTimingError(f"{label} Single Date cannot contain a different end date.")
     if first > last:
         raise DeliveryTimingError(f"{label} From must not be after To.")
-    # No new past-date/lead-time restriction is invented. The baseline DRQ had
-    # no such rule; dates are date-only values, never UTC-midnight timestamps.
+    if label == "Requested Delivery":
+        from apex_runtime.business_dates import planned
+        try:
+            planned(first,label,optional=False);planned(last,label,optional=False)
+        except ValueError as error:raise DeliveryTimingError(str(error)) from None
     return {"mode": mode, "from": first, "to": last}
 
 

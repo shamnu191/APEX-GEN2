@@ -272,7 +272,7 @@ class OperationsBooking(db.Model):
         CheckConstraint("booked_qty > 0", name="ck_operations_bookings_qty_positive"),
         CheckConstraint("(fulfillment_owner_booking_id IS NULL AND actual_fulfillment_qty > 0) OR (fulfillment_owner_booking_id IS NOT NULL AND actual_fulfillment_qty = 0 AND fulfillment_mode = 'REPLACEMENT' AND transfer_out_id IS NULL)", name="ck_operations_bookings_actual_fulfillment_qty_positive"),
         CheckConstraint("fulfillment_owner_booking_id IS NULL OR fulfillment_owner_booking_id <> id", name="ck_operations_booking_owner_not_self"),
-        CheckConstraint("status IN ('AWAITING_DELIVERY','DELIVERED','CANCELLED')", name="ck_operations_bookings_status"),
+        CheckConstraint("status IN ('AWAITING_DELIVERY','DELIVERED','RETURNED','CANCELLED')", name="ck_operations_bookings_status"),
         CheckConstraint("fulfillment_mode IN ('NORMAL','REPLACEMENT')", name="ck_operations_bookings_fulfillment_mode"),
         CheckConstraint(
             "(fulfillment_mode = 'NORMAL' AND replacement_item_id IS NULL) OR "
@@ -384,25 +384,13 @@ class OperationsBooking(db.Model):
 
     @property
     def effective_status(self) -> str:
-        """User-facing Booking state including exact linked Transfer Return history.
-
-        The persisted booking status remains DELIVERED after physical delivery.
-        Return state is derived from the existing Transfer Return records linked
-        through this Booking's exact transfer_out_id; no duplicate return table is
-        created and no Operations accounting reversal policy is invented here.
-        """
+        """Any confirmed physical return closes the exact original booking."""
+        if self.status == "RETURNED":
+            return "RETURNED"
         if self.status != "DELIVERED":
             return self.status
-        transfer = self.transfer_out or (self.fulfillment_owner_booking.transfer_out if self.fulfillment_owner_booking_id and self.fulfillment_owner_booking else None)
-        if transfer is None:
-            return "DELIVERED"
-        returned = int(transfer.returned_quantity or 0)
-        transferred = int(transfer.total_quantity or self.physical_delivery_qty or 0)
-        if transferred > 0 and returned >= transferred:
-            return "RETURNED"
-        if returned > 0:
-            return "PARTIALLY_RETURNED"
-        return "DELIVERED"
+        from .stock_lifecycle import lifecycle
+        return "RETURNED" if lifecycle.booking_returned(self) else "DELIVERED"
 
     @property
     def effective_status_label(self) -> str:

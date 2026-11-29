@@ -1,0 +1,13 @@
+{% if row.closure_information %}{% set closure=row.closure_information %}
+<section class="stock-return-information asn-closure-information" aria-label="Status Closure Information">
+<header><h3>Status Closure Information</h3><span class="stock-return-badge">{{ closure.final_status }} · Reference Only</span></header>
+<article class="stock-return-entry"><dl class="stock-return-details">
+<div><dt>Previous Status</dt><dd>{{ closure.previous_status }}</dd></div>
+<div><dt>Final Status</dt><dd>{{ closure.final_status }}</dd></div>
+<div><dt>Closed By</dt><dd>{{ closure.closed_by }}</dd></div>
+<div><dt>Closed Date</dt><dd>{{ closure.closed_date }}</dd></div>
+<div><dt>Closed Time</dt><dd>{{ closure.closed_time }}</dd></div>
+<div><dt>Released Physical Stock Qty</dt><dd>{{ '{:,}'.format(closure.physical_qty) if closure.physical_qty is not none else '—' }}</dd></div>
+<div><dt>Released Sales PO Commitment Qty</dt><dd>{{ '{:,}'.format(closure.commitment_qty) if closure.commitment_qty is not none else '—' }}</dd></div>
+</dl><section class="stock-return-remarks asn-closure-reason"><h4>{{ closure.reason_title }}</h4><p>{{ closure.reason }}</p></section></article>
+</section>{% endif %}

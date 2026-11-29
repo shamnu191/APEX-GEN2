@@ -875,7 +875,7 @@ def _operations_metric_trend(user, spec: dict, metric_key: str):
         date_col = OperationsBooking.created_at; label = "Booked Quantity"
     elif metric_key == "DELIVERED":
         period, unit = _trend_period(spec, OperationsBooking.delivered_at); value = func.coalesce(func.sum(OperationsBooking.actual_fulfillment_qty), 0).label("qty")
-        stmt = select(period, value).select_from(OperationsBooking).join(OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id).join(Item, Item.id == OperationsBooking.item_id).where(OperationsBooking.status == "DELIVERED", OperationsBooking.delivered_at.is_not(None))
+        stmt = select(period, value).select_from(OperationsBooking).join(OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id).join(Item, Item.id == OperationsBooking.item_id).where(OperationsBooking.status.in_(("DELIVERED", "RETURNED")), OperationsBooking.delivered_at.is_not(None))
         date_col = OperationsBooking.delivered_at; label = "Delivered Quantity"
     else:
         period, unit = _trend_period(spec, OperationsOrderLine.created_at); value = func.coalesce(func.sum(OperationsOrderLine.quantity), 0).label("qty")
@@ -978,7 +978,7 @@ def _item_demand(user, spec):
         if spec.get("sales_rep_user_id"): stmt = stmt.where(OperationsOrderLine.salesman_user_id == int(spec["sales_rep_user_id"]))
         stmt = _apply_item_filters(stmt, spec, item_col=OperationsBooking.item_id)
     elif basis == "DELIVERED_QTY":
-        metric = func.coalesce(func.sum(OperationsBooking.actual_fulfillment_qty), 0); stmt = select(Item.item_code.label("label"), metric.label("primary")).select_from(OperationsBooking).join(OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id).join(Item, Item.id == OperationsBooking.item_id).where(OperationsBooking.status == "DELIVERED")
+        metric = func.coalesce(func.sum(OperationsBooking.actual_fulfillment_qty), 0); stmt = select(Item.item_code.label("label"), metric.label("primary")).select_from(OperationsBooking).join(OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id).join(Item, Item.id == OperationsBooking.item_id).where(OperationsBooking.status.in_(("DELIVERED", "RETURNED")))
         if pred is not None: stmt = stmt.where(pred)
         stmt = _apply_date_range(stmt, OperationsBooking.delivered_at, spec)
         if spec.get("sales_rep_user_id"): stmt = stmt.where(OperationsOrderLine.salesman_user_id == int(spec["sales_rep_user_id"]))

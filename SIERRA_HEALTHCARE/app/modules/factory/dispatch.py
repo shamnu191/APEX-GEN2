@@ -270,7 +270,8 @@ def create_factory_dispatch(*, po_id, actor_id, lines, dispatch_date, remarks, r
         key = idempotency_key(request_key)
         if not isinstance(dispatch_date, str) or len(dispatch_date) != 10:
             raise ValueError("Dispatch Date must be a valid date.")
-        day = date.fromisoformat(dispatch_date)
+        from apex_runtime.business_dates import actual
+        day = actual(dispatch_date,"Dispatch Date")
     except ValueError as exc:
         raise FactoryDispatchValidationError(str(exc)) from exc
     note = str(remarks or "").strip()

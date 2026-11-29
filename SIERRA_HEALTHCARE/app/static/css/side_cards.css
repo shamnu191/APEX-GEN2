@@ -1,34 +1,66 @@
-/* UI-only shared record grid. Every row in one queue inherits identical tracks. */
-body.apex-ref-ui .sc-list>.sc-record{display:grid!important;grid-template-columns:var(--sc-columns);align-items:center;column-gap:7px;height:44px;min-height:44px;max-height:44px;padding:6px 9px;box-sizing:border-box;width:100%;max-width:100%;min-width:0;overflow:hidden;text-align:left}
-body.apex-ref-ui .sc-record>.sc-cell{display:block;position:relative;min-width:0;max-width:none!important;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:1.5;color:var(--apex-text);border:0;padding:0}
-body.apex-ref-ui .sc-record>.sc-cell+.sc-cell{border-left:1px solid var(--apex-border-strong);padding-left:7px}
-body.apex-ref-ui .sc-record>.sc-cell:before{content:none!important}
-body.apex-ref-ui .sc-record>.sc-identity{font-size:12px;font-weight:700}
-body.apex-ref-ui .sc-record>.sc-item-name{font-size:15px;font-weight:600}
-body.apex-ref-ui .sc-record>.sc-status{display:block!important;justify-self:end;width:auto;max-width:100%!important;min-width:0;overflow:hidden;white-space:nowrap!important;text-overflow:ellipsis;font-size:10px!important;line-height:1.5!important;margin:0;padding:4px 6px!important}
+/* Shared compact record cards and explicit, per-list preferences. */
 body.apex-ref-ui .sc-list[data-has-status=false] .sc-status{display:none!important}
 @media(min-width:761px){body.apex-ref-ui .sc-personal-split{grid-template-columns:minmax(260px,var(--sc-left)) minmax(0,1fr)!important}}
 @media(max-width:760px){body.apex-ref-ui .sc-personal-split{grid-template-columns:minmax(0,1fr)!important}}
-.sc-controls{min-width:0;margin:0;padding:20px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}.sc-controls>label{display:flex;flex-direction:column;gap:8px}.sc-field-picker,.sc-width-picker{grid-column:1/-1;min-width:0}.sc-field-picker p,.sc-preview-heading p{font-size:12px;color:var(--apex-text-muted)}
-#scFields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:8px}.sc-field-choice{min-width:0;display:flex;gap:5px;align-items:center;padding:8px;border:1px solid var(--apex-border);border-radius:9px}.sc-field-choice label{min-width:0;overflow-wrap:anywhere;display:flex;flex:1;align-items:center;gap:8px;font-size:12px}.sc-field-choice input{flex-shrink:0;width:16px;height:16px}.sc-field-choice .btn{padding:4px 8px;min-height:30px}
-.sc-preview-heading{margin:20px 0 12px}.sc-preview-heading h2{font-size:18px;margin:0}.sc-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px;align-items:center;margin:16px 0}.sc-actions [role=status]{margin-right:auto;font-size:13px}
-#scPreview .ar-split>.ar-queue,#scPreview .ar-split>.ar-detail{height:440px;min-height:0}#scPreview .ar-detail{overflow-y:auto}#scPreview .ar-detail>*{flex-shrink:0}#scPreview .ar-metadata{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
-@media(max-width:760px){.sc-controls{grid-template-columns:1fr}.sc-controls>label{grid-column:1}.sc-field-picker{grid-column:1}#scPreview .ar-split>.ar-queue,#scPreview .ar-split>.ar-detail{height:auto;max-height:480px;overflow:auto}}
+.sc-native-list{display:grid;gap:8px;align-content:start;min-width:0}
+.sc-asn-card:focus-visible{outline:2px solid var(--apex-primary,#279bba);outline-offset:2px}
+/* Preserve Aurora backgrounds, status tones and accessible record content. */
+.sc-asn-top{display:flex;justify-content:space-between;align-items:center;gap:12px;min-width:0;width:100%}
+.sc-asn-reference{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:18px;font-weight:750;line-height:1.4;color:var(--apex-text)}
+.sc-asn-prefix{font-size:.85em;font-weight:500;color:var(--apex-text-secondary);margin-right:4px}
+.sc-asn-top>.sc-status{flex:0 0 auto;max-width:50%;margin-left:auto;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sc-asn-field{display:flex;align-items:center;gap:6px;min-width:0;padding:0 10px;font-size:12px;line-height:1.6;color:var(--apex-text-secondary);font-variant-numeric:tabular-nums}
+.sc-asn-field:first-child{padding-left:0}.sc-asn-field:last-child{padding-right:0}
+.sc-asn-field+.sc-asn-field{border-left:1px solid var(--apex-border-strong)}
+.sc-asn-field>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.sc-calendar{width:17px;height:17px;flex:0 0 17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+body.apex-ref-ui .sc-asn-card[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--apex-primary,#3194cf)}
+@media(max-width:900px){body.apex-ref-ui .wf-grid.sc-personal-split{grid-template-columns:minmax(0,1fr)!important}}
+@media(max-width:420px){body.apex-ref-ui .sc-asn-list>.sc-asn-card{padding:12px;gap:12px}.sc-asn-field{padding:0 6px;font-size:11px}.sc-calendar{width:15px;height:15px;flex-basis:15px}.sc-asn-reference{font-size:17px}}
+.sc-native-heading{color:var(--apex-text);padding:10px 12px}
+body.apex-ref-ui .wf-queue>.sc-record{background:var(--apex-surface-soft);color:var(--apex-text);border-color:var(--apex-border-strong)}
+body.apex-ref-ui .wf-queue>.sc-record[aria-pressed=true]{background:var(--apex-info-soft);border-color:var(--apex-cyan)}
+body.apex-ref-ui .sc-asn-info .sc-asn-field{color:var(--apex-text-secondary)}
+.sc-asn-card .wf-badge{border:1px solid var(--apex-border-strong);border-radius:6px;padding:5px 8px;background:var(--apex-surface-muted);color:var(--apex-text-secondary)}
+.sc-asn-card .wf-badge:is([data-status=Approved],[data-status=Delivered]){background:var(--apex-success-soft);color:var(--apex-success);border-color:color-mix(in srgb,var(--apex-success) 35%,var(--apex-border))}
+.sc-asn-card .wf-badge:is([data-status=Cancelled],[data-status=Rejected]){background:var(--apex-danger-soft);color:var(--apex-danger);border-color:color-mix(in srgb,var(--apex-danger) 35%,var(--apex-border))}
+.sc-asn-card .wf-badge[data-status="Not Delivered"]{background:var(--apex-warning-soft);color:var(--apex-warning);border-color:color-mix(in srgb,var(--apex-warning) 35%,var(--apex-border))}
+html[data-theme=dark] .wf-page[data-workflow=asn-list]{background:var(--apex-surface);color:var(--apex-text);border-color:var(--apex-border)}
+html[data-theme=dark] [data-workflow=asn-list] .wf-empty{color:var(--apex-text-muted);border-color:var(--apex-border-strong)}
 
-#scPreview .aw-split>.aw-panel{height:440px;min-height:0}#scPreview .aw-index{display:flex;flex-direction:column}#scPreview .aw-card-list{flex:1;align-content:start}#scPreview .aw-split>.ar-detail{padding:20px}
-@media(max-width:850px){#scPreview .aw-split>.aw-panel{height:auto;max-height:480px;overflow:auto}}
+/* Plain statuses need a visible pill even without a module-specific tone. */
+.sc-status.status-badge:not(.active,.success,.danger,.error,.warning,.neutral,.inactive){background:var(--apex-info-soft);color:var(--apex-text-secondary)}
 
-/* Only the card designer and shared card tracks are styled here; the Aurora
-   shell, queue proportions and workspace colors remain unchanged. */
-.sc-width-picker>p{font-size:12px;color:var(--apex-text-muted);margin:6px 0 12px}
-#scWidths{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-.sc-width-choice{display:flex;flex-direction:column;gap:7px;min-width:0;font-size:12px}
-.sc-width-choice>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sc-width-input{display:flex;gap:7px;align-items:center;min-width:0}
-.sc-width-input input{width:100%;max-width:150px;min-width:0;text-align:right}
-.sc-width-input input[aria-invalid=true]{border-color:var(--apex-danger,#b42318)}
-#scWidthStatus.sc-error{color:var(--apex-danger,#b42318)}
-#scPreview .ar-fact{min-width:0}#scPreview .ar-fact strong{overflow-wrap:anywhere}
-@media(max-width:760px){#scWidths{grid-template-columns:1fr}.sc-width-picker{grid-column:1}.sc-width-input input{max-width:none}}
-
-#scSettings>legend.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+/* 0237: one 44px row per record in every shared queue. The reserved badge
+   track aligns metadata across statuses; each pill keeps its natural width.
+   Saved field widths remain preferred widths and shrink only to fit the queue. */
+body.apex-ref-ui .sc-split .sc-list{display:flex!important;flex-direction:column;justify-content:flex-start!important;align-content:flex-start!important;align-items:stretch;gap:6px!important;min-height:0}
+body.apex-ref-ui .sc-split .sc-list>.sc-record{flex:0 0 auto!important;display:grid!important;grid-template-columns:clamp(84px,25%,152px) minmax(0,1fr) 86px!important;grid-template-rows:minmax(0,1fr)!important;align-items:center;justify-content:normal;width:100%;max-width:100%;min-width:0;text-align:left;height:44px!important;min-height:44px!important;max-height:44px!important;margin:0!important;padding:8px 10px!important;gap:0 8px!important;border-radius:13px!important;box-sizing:border-box;overflow:hidden}
+body.apex-ref-ui .sc-split .sc-list[data-has-status=false]>.sc-record{grid-template-columns:clamp(84px,25%,152px) minmax(0,1fr)!important}
+body.apex-ref-ui .sc-split .wf-queue-frame>.sc-list{padding:12px;box-sizing:border-box}
+@media(min-width:1100px){body.apex-ref-ui .osh-list-layout.sc-split:not(.sc-personal-split){grid-template-columns:minmax(420px,30%) minmax(0,1fr)}}
+body.apex-ref-ui .sc-split .sc-record>.sc-asn-top{display:contents!important}
+body.apex-ref-ui .sc-split .sc-record>.sc-asn-info{grid-column:2;grid-row:1;display:flex!important;align-items:center;min-width:0;min-height:0;height:18px;width:auto;margin:0;padding:0 0 0 8px;border-left:1px solid var(--apex-border-strong);overflow:hidden}
+body.apex-ref-ui .sc-split .sc-record>.sc-asn-top:before,body.apex-ref-ui .sc-split .sc-record>.sc-asn-info:before{content:none!important}
+body.apex-ref-ui .sc-split .sc-asn-reference{grid-column:1;grid-row:1;font-size:11px;font-weight:700;line-height:18px;color:var(--apex-text);margin:0;min-width:0}
+body.apex-ref-ui .sc-split .sc-asn-top>.sc-status{grid-column:3;grid-row:1;justify-self:end;align-self:center;display:block!important;width:max-content;min-width:0;max-width:100%!important;box-sizing:border-box;margin:0!important;padding:3px 6px!important;border-radius:999px!important;font-size:9.5px!important;font-weight:650;line-height:15px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.apex-ref-ui .sc-split .sc-asn-field{flex:0 1 var(--sc-field-width,100px);box-sizing:border-box;min-width:0;max-width:none;margin:0;padding:0 8px;gap:5px;font-size:11px;line-height:18px}
+body.apex-ref-ui .sc-split .sc-asn-field:first-child{padding-left:0}
+body.apex-ref-ui .sc-split .sc-asn-field:last-child{padding-right:0}
+body.apex-ref-ui .sc-split .sc-calendar{width:12px;height:12px;flex:0 0 12px}
+body.apex-ref-ui .sc-split .sc-record .sc-asn-field>span{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sc-customization{margin:12px 0 18px;min-width:0;width:100%;box-sizing:border-box;color:var(--apex-text)}
+.sc-customization>summary{cursor:pointer;width:fit-content;padding:6px 0;font-size:14px;line-height:1.5;font-weight:500;color:var(--apex-text)}
+.sc-customization>summary:focus-visible{outline:2px solid var(--apex-primary);outline-offset:4px;border-radius:3px}
+.sc-customization-panel{margin-top:16px;padding:22px 24px;border:1px solid var(--apex-border);border-radius:16px;background:var(--apex-surface);color:var(--apex-text)}
+.sc-customization .sc-reference-control{display:flex;align-items:center;gap:12px;width:fit-content;margin:0 0 26px;font-size:14px;font-weight:500}
+.sc-customization input[type=checkbox]{width:20px;height:20px;margin:0;accent-color:var(--apex-primary,#009b80);flex:none}
+.sc-customization-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+.sc-customization-column{min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:7px}
+.sc-customization .sc-customization-column>label{display:block;margin:0;font-size:14px;line-height:1.5;font-weight:500;color:var(--apex-text)}
+.sc-customization .sc-customization-column>:is(select,input){display:block;width:100%;min-width:0;height:46px;box-sizing:border-box;padding:10px 12px;margin:0;border:1px solid var(--apex-border-strong);border-radius:10px;background:var(--apex-surface-soft);color:var(--apex-text);font:inherit;font-size:14px}
+.sc-customization .sc-customization-column>:is(select,input):focus{outline:2px solid color-mix(in srgb,var(--apex-primary) 30%,transparent);border-color:var(--apex-primary)}
+.sc-customization-actions{display:flex;align-items:center;gap:14px;margin-top:22px;flex-wrap:wrap}
+.sc-customization-actions>.btn{min-height:42px;padding:10px 13px;font-size:14px}
+.sc-customization-message{font-size:12px;color:var(--apex-success,#00856f)}.sc-customization-message.is-error{color:var(--apex-danger,#c32d47)}
+@media(max-width:700px){.sc-customization-fields{grid-template-columns:1fr;gap:18px}.sc-customization-panel{padding:18px}.sc-customization .sc-reference-control{margin-bottom:18px}}

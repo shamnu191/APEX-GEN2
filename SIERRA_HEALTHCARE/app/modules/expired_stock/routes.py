@@ -30,11 +30,13 @@ def location_rows(rid):
 
 @bp.get('/')
 def index():
+    from SIERRA_HEALTHCARE.app.core.list_pagination import list_size
+    per_page = list_size()
     filters=request.args.to_dict();stmt=queries.lots(filters);all_rows=queries.lots(filters,status=False).order_by(None).subquery()
     counts=db.session.execute(select(func.count(),func.count().filter(all_rows.c.physical_qty>0),func.count().filter(all_rows.c.physical_qty==0)).select_from(all_rows)).one()
     total=int(db.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())))
-    pages=max(1,ceil(total/10));page=min(pages,max(1,request.args.get('page',1,type=int) or 1))
-    rows=[dict(r) for r in db.session.execute(stmt.limit(10).offset((page-1)*10)).mappings()]
+    pages=max(1,ceil(total/per_page));page=min(pages,max(1,request.args.get('page',1,type=int) or 1))
+    rows=[dict(r) for r in db.session.execute(stmt.limit(per_page).offset((page-1)*per_page)).mappings()]
     for row in rows:row['locations']=location_rows(row['id'])
     return render_template('expired_stock/index.html',rows=rows,filters=filters,counts=counts,page=page,pages=pages,total=total,warehouses=db.session.scalars(select(Warehouse).order_by(Warehouse.warehouse_code)),can_clear=module_permissions(current_user,'inventory_expired_clearance').edit)
 

@@ -68,7 +68,7 @@ def comparison_workbook(batch):
                       'MOH Code', 'Hospital Code', 'Hospital Internal PO', 'Tender'],
         wrap_columns=['Changed Column', 'Old Value', 'New Value', 'Validation Remarks', 'Remarks', 'Product Name', 'Delivery Type', 'Delivery Location'],
         status_colors={'Validation Status': COLORS, 'Status': COLORS})
-    when = batch.compared_at.astimezone(ZoneInfo('Asia/Riyadh')).strftime('%Y-%m-%d %H:%M:%S Asia/Riyadh')
+    when = batch.compared_at.astimezone(ZoneInfo('Asia/Riyadh')).strftime('%d-%m-%Y %H:%M:%S Asia/Riyadh')
     summary = batch.summary or {}
     summary_rows = [
         ('File Name', safe_text(batch.file_name)), ('Comparison Reference', batch.reference),
@@ -87,10 +87,10 @@ def comparison_workbook(batch):
             ('Update Columns Detected', safe_text(', '.join(summary.get('update_columns', [])) or 'None — identification check only')),
             ('Reference Columns', safe_text(', '.join(summary.get('reference_columns', [])) or 'None')),
             ('Header Issues', len(summary.get('header_errors', []))),
-            ('Partial Update Rules', 'Absent columns and blank optional cells mean no change. Zero is a submitted value. Delivered and Remaining are historical corrections. Ordered Qty is unchanged unless QTY is explicitly supplied.'),
+            ('Partial Update Rules', 'Absent columns and blank optional cells mean no change. Zero is a submitted value. Invoiced Qty is an absolute effective target; Remaining is an optional historical correction. Ordered Qty is unchanged unless QTY is explicitly supplied.'),
         ])
     if batch.committed_at:
-        summary_rows.extend([('Confirmation Date/Time', batch.committed_at.astimezone(ZoneInfo('Asia/Riyadh')).strftime('%Y-%m-%d %H:%M:%S Asia/Riyadh')),
+        summary_rows.extend([('Confirmation Date/Time', batch.committed_at.astimezone(ZoneInfo('Asia/Riyadh')).strftime('%d-%m-%Y %H:%M:%S Asia/Riyadh')),
                              ('Confirmed By User ID', str(batch.committed_by))])
     summary_rows.append(('Optional blanks', 'Blank optional cells preserve existing values. [CLEAR] deliberately clears a supported optional field.'))
     summary_rows.append(('Precision', 'Exact numeric values exceeding Excel 15-digit precision are preserved as text.'))

@@ -1,0 +1,21 @@
+{% if return_information and return_information.entries %}
+<section class="stock-return-information" aria-label="Return Information">
+  <header><h3>Return Information</h3><span class="stock-return-badge">Returned · Reference Only</span></header>
+  {% for entry in return_information.entries %}
+  <article class="stock-return-entry" data-return-id="{{ entry.id }}">
+    <dl class="stock-return-details">
+      <div><dt>Transfer Out Reference</dt><dd>{{ entry.transfer_ref }}</dd></div>
+      <div><dt>Transfer Return Reference</dt><dd>{{ entry.return_ref }}</dd></div>
+      <div><dt>Original Delivery Date</dt><dd>{{ entry.delivery_date }}</dd></div>
+      <div><dt>Return Date</dt><dd>{{ entry.return_date }}</dd></div>
+      <div><dt>Original Delivered Qty</dt><dd>{{ '{:,}'.format(entry.delivered_qty) }}</dd></div>
+      <div><dt>Returned Qty · This Return</dt><dd>{{ '{:,}'.format(entry.returned_qty) }}</dd></div>
+      <div><dt>Cumulative Returned Qty</dt><dd>{{ '{:,}'.format(entry.cumulative_returned_qty) }}</dd></div>
+      <div><dt>Remaining Delivered Qty</dt><dd>{{ '{:,}'.format(entry.remaining_delivered_qty) }}</dd></div>
+      <div><dt>Returned By</dt><dd>{{ entry.returned_by }}</dd></div>
+    </dl>
+    <section class="stock-return-remarks"><h4>Return Remarks</h4><p>{{ entry.remarks }}</p></section>
+  </article>
+  {% endfor %}
+</section>
+{% endif %}

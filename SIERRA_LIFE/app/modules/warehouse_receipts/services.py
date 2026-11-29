@@ -78,6 +78,10 @@ class WarehouseReceiptValidationError(ValueError):
 
 
 def _parse_business_date(value, label: str) -> date:
+    if label in ('Warehouse Arrival Date', 'Actual Warehouse Arrival Date'):
+        from apex_runtime.business_dates import actual
+        try:return actual(value,label)
+        except ValueError as error:raise WarehouseReceiptValidationError(str(error)) from None
     if isinstance(value, datetime):
         return value.date()
     if isinstance(value, date):
@@ -922,13 +926,9 @@ def correct_shipment_batch_for_warehouse(*, shipment_id: int, batch_id: int, act
         if not new_number:
             raise WarehouseReceiptValidationError("Batch Number is required.")
         new_mfg=_parse_business_date(mfg_date,"MFG Date"); new_exp=_parse_business_date(exp_date,"EXP Date")
-        today=business_today()
-        if new_mfg >= today:
-            raise WarehouseReceiptValidationError("MFG Date must be before today.")
-        if new_exp <= today:
-            raise WarehouseReceiptValidationError("EXP Date must be in the future.")
-        if new_exp <= new_mfg:
-            raise WarehouseReceiptValidationError("EXP Date must be after MFG Date.")
+        from apex_runtime.business_dates import batch_dates
+        try:batch_dates(new_mfg,new_exp,old_mfg=batch.mfg_date,old_exp=batch.exp_date)
+        except ValueError as error:raise WarehouseReceiptValidationError(str(error)) from None
         old={"batch_number":batch.batch_number,"mfg_date":batch.mfg_date.isoformat(),"exp_date":batch.exp_date.isoformat()}
         new={"batch_number":new_number,"mfg_date":new_mfg.isoformat(),"exp_date":new_exp.isoformat()}
         if old == new:

@@ -97,20 +97,11 @@ def _identifier(cell) -> str:
 
 
 def _optional_date(cell) -> tuple[date | None, str | None]:
-    value = cell.value
-    if value is None or (isinstance(value, str) and not value.strip()):
-        return None, None
-    if isinstance(value, datetime):
-        return value.date(), None
-    if isinstance(value, date):
-        return value, None
-    if isinstance(value, str):
-        raw = value.strip()
-        try:
-            return date.fromisoformat(raw), None
-        except ValueError:
-            return None, "Delivery Date must be a valid Excel date or YYYY-MM-DD value."
-    return None, "Delivery Date must be a valid Excel date or YYYY-MM-DD value."
+    from SIERRA_HEALTHCARE.app.core.upload_contracts import excel_date
+    try:
+        return excel_date(cell, "Delivery Date"), None
+    except ValueError as exc:
+        return None, str(exc)
 
 
 def _qty(cell) -> int | None:
@@ -165,6 +156,10 @@ def booking_template_bytes() -> BytesIO:
     ws = wb.active
     ws.title = "Delivery Schedule"
     ws.append(BOOKING_TEMPLATE_HEADERS)
+    from openpyxl.comments import Comment
+    from apex_runtime.date_formats import EXCEL_DATE_FORMAT, DATE_INPUT_HELP
+    ws['G1'].comment = Comment('Optional. ' + DATE_INPUT_HELP, 'APEX')
+    ws.column_dimensions['G'].number_format = EXCEL_DATE_FORMAT
     for cell in ws[1]:
         cell.font = Font(bold=True)
     ws.freeze_panes = "A2"
@@ -175,6 +170,7 @@ def booking_template_bytes() -> BytesIO:
         ws.cell(row=row, column=1).number_format = "@"
         ws.cell(row=row, column=2).number_format = "@"
         ws.cell(row=row, column=3).number_format = "@"
+        ws.cell(row=row, column=7).number_format = EXCEL_DATE_FORMAT
     out = BytesIO(); wb.save(out); out.seek(0); return out
 
 

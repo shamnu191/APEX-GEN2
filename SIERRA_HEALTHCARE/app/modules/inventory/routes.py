@@ -543,6 +543,8 @@ def _inventory_summary_filter_values(args=None) -> dict:
 @login_required
 @inventory_view_required
 def inventory_summary():
+    from SIERRA_HEALTHCARE.app.core.list_pagination import list_size
+    per_page = list_size()
     args = request.args
     if request.args.get("_facets") == "1":
         from SIERRA_HEALTHCARE.app.core.facets import inventory_summary_facets
@@ -581,11 +583,11 @@ def inventory_summary():
         "on_hold_qty": int(totals[4] or 0),
         "held_stock": int(totals[5] or 0),
     }
-    pages = max(1, ceil(total / 10)) if total else 1
+    pages = max(1, ceil(total / per_page)) if total else 1
     requested_page = max(1, args.get("page", 1, type=int) or 1)
     page_no = requested_page if requested_page <= pages else 1
-    rows = list(db.session.execute(stmt.limit(10).offset((page_no - 1) * 10)))
-    summary_page = Page(items=rows, page=page_no, per_page=10, total=total)
+    rows = list(db.session.execute(stmt.limit(per_page).offset((page_no - 1) * per_page)))
+    summary_page = Page(items=rows, page=page_no, per_page=per_page, total=total)
 
     warehouses = active_warehouses()
     suppliers = list(db.session.execute(select(Supplier).where(Supplier.is_active.is_(True)).order_by(Supplier.name.asc(), Supplier.id.asc())).scalars())
@@ -656,7 +658,7 @@ def export_inventory_summary():
             "Expiry": filters["expiry_operator"] or "All",
             "Expiry From": filters["expiry_from"] or "",
             "Expiry To": filters["expiry_to"] or "",
-            "Booked/Hold Scope": "Authorized Operations lines, item-level (not Warehouse/Batch/Location/SFDA/Expiry)" if can_view_booked else "Not authorized",
+            "Booked/Hold Scope": "Physical Booked: authorized committed sources within stock filters; Sales PO On Hold: authorized PO commitments" if can_view_booked else "Not authorized",
         },
         total_columns=["ON HAND QUANTITY", "AVAILABLE QUANTITY", "HELD STOCK"] + (["BOOKED QUANTITY", "SALES PO ON HOLD QUANTITY"] if can_view_booked else []),
     )
@@ -796,6 +798,8 @@ def _item_analysis_filter_values(args=None) -> dict:
 @login_required
 @inventory_view_required
 def item_analysis():
+    from SIERRA_HEALTHCARE.app.core.list_pagination import list_size
+    per_page = list_size()
     if request.args.get("_facets") == "1":
         from SIERRA_HEALTHCARE.app.core.facets import item_analysis_facets
         return item_analysis_facets(current_user)
@@ -845,11 +849,11 @@ def item_analysis():
         )
     ).one()
     total = int(totals[0] or 0)
-    pages = max(1, ceil(total / 10)) if total else 1
+    pages = max(1, ceil(total / per_page)) if total else 1
     requested_page = max(1, request.args.get("page", 1, type=int) or 1)
-    page_no = min(requested_page, pages)
-    rows = list(db.session.execute(stmt.limit(10).offset((page_no - 1) * 10)))
-    analysis_page = Page(items=rows, page=page_no, per_page=10, total=total)
+    page_no = requested_page if requested_page <= pages else 1
+    rows = list(db.session.execute(stmt.limit(per_page).offset((page_no - 1) * per_page)))
+    analysis_page = Page(items=rows, page=page_no, per_page=per_page, total=total)
     summary = {
         "total_items": total,
         "inventory_qty": int(totals[1] or 0),

@@ -51,6 +51,10 @@ class Page:
 
 
 def paginate(statement: Select, page: int, per_page: int = PAGE_SIZE, *, max_per_page: int = PAGE_SIZE) -> Page:
+    from .list_pagination import pagination
+    if pagination.identity():
+        per_page = pagination.size()
+        max_per_page = pagination.maximum()
     max_per_page = max(1, int(max_per_page))
     per_page = min(max(1, int(per_page)), max_per_page)
     try:

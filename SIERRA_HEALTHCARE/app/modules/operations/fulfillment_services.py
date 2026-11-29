@@ -196,8 +196,7 @@ def post_doe(actor, line_id, payload):
     # with an existing Warehouse hold, not their sum (which would count twice).
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.services import active_requested_qty_by_entry
     pending = int(active_requested_qty_by_entry([line.id]).get(line.id, 0))
-    protected = max(snap.invoiced_qty + snap.opening_delivered_qty, int(line.delivered or 0)) + snap.doe_qty + snap.booked_qty + max(snap.on_hold_qty, pending)
-    capacity = min(snap.remaining_qty, snap.quantity - protected)
+    capacity = snap.remaining_qty - max(0, pending - snap.on_hold_qty)
     if quantity > capacity:
         raise FulfillmentConflict(f"DOE Quantity exceeds the eligible fulfilment balance of {max(0, capacity):,}. "
             f"Effective invoiced: {snap.invoiced_qty:,}; delivered: {int(line.delivered or 0):,}; "

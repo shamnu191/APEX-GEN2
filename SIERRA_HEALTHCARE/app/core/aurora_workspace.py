@@ -16,13 +16,15 @@ def workspace_url(**changes):
 
 
 def _page(stmt, key, *, total=None, scalar=False, fallback=None):
+    from .list_pagination import list_size
+    per_page = list_size(key)
     if total is None:
         total = db.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery()))
     default_page = request.args.get(fallback, 1, type=int) if fallback else 1
     page = max(1, request.args.get(key, default_page, type=int) or 1)
-    if page > max(1, (total+9)//10): page=1
-    result = db.session.execute(stmt.limit(10).offset((page-1)*10))
-    return Page(list(result.scalars() if scalar else result.mappings()), page, 10, total)
+    if page > max(1, (total+per_page-1)//per_page): page=1
+    result = db.session.execute(stmt.limit(per_page).offset((page-1)*per_page))
+    return Page(list(result.scalars() if scalar else result.mappings()), page, per_page, total)
 
 
 def sales_workspace(state, user, summary=None, *, preview_only=False):

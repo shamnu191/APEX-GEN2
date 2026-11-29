@@ -155,7 +155,7 @@ def operations_requirement_subquery(user, spec: dict, name: str = "mnc_requireme
 
     from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import remaining_qty_expression
     from SIERRA_HEALTHCARE.app.modules.operations.closure import open_po_predicate
-    remaining = case((open_po_predicate(), remaining_qty_expression(invoiced=invoiced.c.invoiced_qty, booked=booked.c.booked_qty, held=held.c.on_hold_qty, doe=doe.c.doe_qty)), else_=0)
+    remaining = case((open_po_predicate(), remaining_qty_expression(invoiced=invoiced.c.invoiced_qty, historical_invoiced=invoiced.c.historical_invoiced_qty, booked=booked.c.booked_qty, held=held.c.on_hold_qty, doe=doe.c.doe_qty)), else_=0)
     stmt = (
         select(
             OperationsOrderLine.item_id.label("item_id"),
@@ -317,7 +317,7 @@ def top_due_pos_payload(user, spec: dict):
 
     from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import remaining_qty_expression
     from SIERRA_HEALTHCARE.app.modules.operations.closure import open_po_predicate
-    remaining = case((open_po_predicate(), remaining_qty_expression(invoiced=invoiced.c.invoiced_qty, booked=booked.c.booked_qty, held=held.c.on_hold_qty, doe=doe.c.doe_qty)), else_=0)
+    remaining = case((open_po_predicate(), remaining_qty_expression(invoiced=invoiced.c.invoiced_qty, historical_invoiced=invoiced.c.historical_invoiced_qty, booked=booked.c.booked_qty, held=held.c.on_hold_qty, doe=doe.c.doe_qty)), else_=0)
     stmt = (
         select(OperationsOrder.id, OperationsOrder.external_po_number.label("label"), func.sum(remaining).label("value"))
         .select_from(OperationsOrderLine).join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
@@ -413,7 +413,7 @@ def item_requirement_payload(user, spec: dict, mode: str):
 
 def top_delivered_payload(user, spec: dict):
     item_identity = func.coalesce(OperationsBooking.replacement_item_id, OperationsBooking.item_id)
-    stmt = select(Item.item_code, Item.item_name, func.sum(OperationsBooking.actual_fulfillment_qty).label("value")).select_from(OperationsBooking).join(OperationsOrderLine,OperationsOrderLine.id==OperationsBooking.operations_entry_id).join(Item,Item.id==item_identity).where(OperationsBooking.status=="DELIVERED")
+    stmt = select(Item.item_code, Item.item_name, func.sum(OperationsBooking.actual_fulfillment_qty).label("value")).select_from(OperationsBooking).join(OperationsOrderLine,OperationsOrderLine.id==OperationsBooking.operations_entry_id).join(Item,Item.id==item_identity).where(OperationsBooking.status.in_(("DELIVERED", "RETURNED")))
     predicate=operations_line_scope_predicate(user)
     if predicate is not None: stmt=stmt.where(predicate)
     if spec.get("sales_rep_user_id"): stmt=stmt.where(OperationsOrderLine.salesman_user_id==int(spec["sales_rep_user_id"]))
@@ -630,7 +630,7 @@ def requirement_detail_statement(user,spec:dict):
 
     from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import remaining_qty_expression
     from SIERRA_HEALTHCARE.app.modules.operations.closure import open_po_predicate
-    remaining = case((open_po_predicate(), remaining_qty_expression(invoiced=inv.c.invoiced_qty, booked=book.c.booked_qty, held=hold.c.on_hold_qty, doe=doe.c.doe_qty)), else_=0)
+    remaining = case((open_po_predicate(), remaining_qty_expression(invoiced=inv.c.invoiced_qty, historical_invoiced=inv.c.historical_invoiced_qty, booked=book.c.booked_qty, held=hold.c.on_hold_qty, doe=doe.c.doe_qty)), else_=0)
     stmt=select(OperationsOrderLine.id,OperationsOrder.external_po_number.label("po"),OperationsOrderLine.line_number,Item.item_code,Item.item_name,OperationsOrderLine.quantity.label("order_qty"),func.coalesce(inv.c.invoiced_qty,0).label("invoiced_qty"),func.coalesce(book.c.booked_qty,0).label("booked_qty"),func.coalesce(hold.c.on_hold_qty,0).label("on_hold_qty"),remaining.label("remaining_qty"),OperationsOrderLine.med_rep.label("sales_rep"),OperationsOrderLine.tender,OperationsOrderLine.hospital.label("delivery_type"),OperationsOrderLine.delivery_location.label("delivery_location")).select_from(OperationsOrderLine).join(OperationsOrder,OperationsOrder.id==OperationsOrderLine.operations_order_id).join(Item,Item.id==OperationsOrderLine.item_id).outerjoin(inv,inv.c.operations_order_line_id==OperationsOrderLine.id).outerjoin(book,book.c.operations_order_line_id==OperationsOrderLine.id).outerjoin(hold,hold.c.operations_order_line_id==OperationsOrderLine.id).outerjoin(doe,doe.c.operations_order_line_id==OperationsOrderLine.id).where(OperationsOrderLine.is_active.is_(True), open_po_predicate())
     pred=operations_line_scope_predicate(user)
     if pred is not None:stmt=stmt.where(pred)
@@ -700,7 +700,7 @@ def delivered_detail_statement(user, spec: dict):
         OperationsBooking.booking_ref.label("BOOKING"),OperationsOrder.external_po_number.label("PO"),OperationsOrderLine.line_number.label("LINE"),
         Item.item_code.label("ITEM CODE"),Item.nupco_code.label("NUPCO"),Item.item_name.label("ITEM"),OperationsBooking.actual_fulfillment_qty.label("DELIVERED QUANTITY"),
         OperationsBooking.delivered_at.label("DELIVERED AT"),OperationsOrderLine.med_rep.label("SALES REP"),OperationsOrderLine.tender.label("TENDER"),OperationsOrderLine.hospital.label("DELIVERY TYPE"),OperationsOrderLine.delivery_location.label("DELIVERY LOCATION")
-    ).select_from(OperationsBooking).join(OperationsOrderLine,OperationsOrderLine.id==OperationsBooking.operations_entry_id).join(OperationsOrder,OperationsOrder.id==OperationsOrderLine.operations_order_id).join(Item,Item.id==item_identity).where(OperationsBooking.status=="DELIVERED"))
+    ).select_from(OperationsBooking).join(OperationsOrderLine,OperationsOrderLine.id==OperationsBooking.operations_entry_id).join(OperationsOrder,OperationsOrder.id==OperationsOrderLine.operations_order_id).join(Item,Item.id==item_identity).where(OperationsBooking.status.in_(("DELIVERED", "RETURNED"))))
     pred=operations_line_scope_predicate(user)
     if pred is not None: stmt=stmt.where(pred)
     if spec.get("sales_rep_user_id"): stmt=stmt.where(OperationsOrderLine.salesman_user_id==int(spec["sales_rep_user_id"]))

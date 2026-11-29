@@ -93,6 +93,8 @@
       records.forEach((record) => record.addedNodes.forEach((node) => {
         if (node instanceof HTMLElement) discover(node);
       }));
+      // A modal removed by an AJAX refresh must release the same body lock.
+      sync();
     });
     observer.observe(document.body, { childList: true, subtree: true });
     window.addEventListener('pageshow', sync);

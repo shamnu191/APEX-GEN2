@@ -33,6 +33,8 @@ def private(response):
 
 @bp.get('/')
 def index():
+    from SIERRA_HEALTHCARE.app.core.list_pagination import list_size
+    per_page = list_size()
     balance = inventory_receipt_balance_subquery('expired_return_list_balance')
     totals = (select(ExpiredReturnLine.return_id, func.sum(InventoryReceipt.received_qty).label('received'),
         func.sum(balance.c.remaining_qty).label('remaining'), func.count().label('batch_count'))
@@ -49,8 +51,8 @@ def index():
     if status == 'pending': stmt = stmt.where(totals.c.remaining > 0)
     elif status == 'cleared': stmt = stmt.where(totals.c.remaining == 0)
     total = db.session.scalar(select(func.count()).select_from(stmt.subquery()))
-    pages = max(1, ceil(total / 10)); page = min(pages, max(1, request.args.get('page', 1, type=int) or 1))
-    rows = db.session.execute(stmt.options(joinedload(ExpiredReturn.area), joinedload(ExpiredReturn.receiver)).order_by(ExpiredReturn.received_at.desc(), ExpiredReturn.id.desc()).limit(10).offset((page-1)*10)).all()
+    pages = max(1, ceil(total / per_page)); page = min(pages, max(1, request.args.get('page', 1, type=int) or 1))
+    rows = db.session.execute(stmt.options(joinedload(ExpiredReturn.area), joinedload(ExpiredReturn.receiver)).order_by(ExpiredReturn.received_at.desc(), ExpiredReturn.id.desc()).limit(per_page).offset((page-1)*per_page)).all()
     return render_template('expired_return/index.html', page_navigation=None, rows=rows, total=total, page=page, pages=pages, filters=filters,
         areas=db.session.scalars(select(SalesArea).order_by(SalesArea.name)),
         can_create=module_permissions(current_user, 'inventory_expired_return_create').edit)

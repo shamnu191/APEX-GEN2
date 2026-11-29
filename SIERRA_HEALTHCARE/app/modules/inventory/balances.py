@@ -84,28 +84,20 @@ def active_operations_allocated_qty_by_source_subquery(name: str = "active_opera
     # explicit: Booking allocations + Delivery Request proposal holds.  We also
     # materialize each SELECT separately below so Inventory can explain the two
     # components without inventing another allocation/hold store.
-    booking_holds = (
-        select(
-            OperationsBatchAllocationLine.inventory_allocation_id.label("allocation_id"),
-            func.sum(OperationsBatchAllocationLine.allocated_qty).label("allocated_qty"),
-        )
-        .select_from(OperationsBatchAllocationLine)
-        .join(OperationsBatchAllocation, OperationsBatchAllocation.id == OperationsBatchAllocationLine.allocation_id)
-        .where(OperationsBatchAllocation.status == "ACTIVE")
-        .where(OperationsBatchAllocation.operations_booking_id.notin_(tuple(exclude_booking_ids)) if exclude_booking_ids else True)
-        .group_by(OperationsBatchAllocationLine.inventory_allocation_id)
-    )
+    from .booked_positions import booking_positions_statement, direct_positions_statement
+    positions = booking_positions_statement().subquery(name+'_booked_positions')
+    booking_holds = (select(positions.c.allocation_id,func.sum(positions.c.quantity).label('allocated_qty'))
+        .where(positions.c.booking_id.notin_(tuple(exclude_booking_ids)) if exclude_booking_ids else True)
+        .group_by(positions.c.allocation_id))
     from .reservations import sales_reservations_statement
     response_positions = sales_reservations_statement().subquery(name+'_response_owners')
     delivery_request_holds = (select(response_positions.c.allocation_id,
         func.sum(response_positions.c.quantity).label('allocated_qty'))
         .where(response_positions.c.owner_id != int(exclude_offer_id) if exclude_offer_id is not None else True)
         .group_by(response_positions.c.allocation_id))
-    from SIERRA_HEALTHCARE.app.modules.auto_allocation.direct_models import active_positions_statement, DirectAllocationPosition
-    direct_holds = (active_positions_statement().with_only_columns(
-        DirectAllocationPosition.inventory_allocation_id.label('allocation_id'),
-        func.sum(DirectAllocationPosition.allocated_qty).label('allocated_qty'))
-        .group_by(DirectAllocationPosition.inventory_allocation_id))
+    direct_positions = direct_positions_statement().subquery(name+'_direct_positions')
+    direct_holds = (select(direct_positions.c.allocation_id,func.sum(direct_positions.c.quantity).label('allocated_qty'))
+        .group_by(direct_positions.c.allocation_id))
     from hashlib import sha256
     direct_detail = direct_holds.subquery('direct_' + sha256(name.encode()).hexdigest()[:16])
     direct_qty = func.coalesce(direct_detail.c.allocated_qty, 0)

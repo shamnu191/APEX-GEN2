@@ -1808,6 +1808,8 @@ def shortfall_orders():
 @login_required
 @procurement_view_required
 def procurement_analytics():
+    from SIERRA_HEALTHCARE.app.core.list_pagination import list_size
+    per_page=list_size()
     """Authorized supply pipeline overview, bounded at 10 rows per page."""
     from SIERRA_HEALTHCARE.app.modules.home.customization import validate_widget_spec
     from SIERRA_HEALTHCARE.app.modules.home.services import _dashboard_permission_map
@@ -1827,14 +1829,14 @@ def procurement_analytics():
     source = stmt.subquery("procurement_page_source")
     sorted_stmt = select(source).order_by(source.c.procurement_gap.desc(), source.c.item_name.asc(), source.c.item_id.asc())
     total = int(db.session.execute(select(func.count()).select_from(source)).scalar_one())
-    pages = max(1, ceil(total / 10))
+    pages = max(1, ceil(total / per_page))
     try:
         page_no = max(1, int(request.args.get("page", 1)))
     except (ValueError, TypeError):
         page_no = 1
     page_no = min(page_no, pages)
-    rows = db.session.execute(sorted_stmt.limit(10).offset((page_no-1)*10)).all()
-    page = Page(items=rows, page=page_no, per_page=10, total=total)
+    rows = db.session.execute(sorted_stmt.limit(per_page).offset((page_no-1)*per_page)).all()
+    page = Page(items=rows, page=page_no, per_page=per_page, total=total)
     summary = procurement_payload(current_user, spec)
     return render_template("procurement/analytics.html", pipeline_page=page, pipeline_summary=summary,
                            pipeline_spec=spec)

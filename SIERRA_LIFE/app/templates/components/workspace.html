@@ -1,11 +1,16 @@
+{% from 'components/list_size.html' import list_size_control %}
 {% macro pager(page, key, label) %}
-<nav class="aw-pager" data-apex-pagination data-page="{{ page.page }}" data-pages="{{ page.pages }}" aria-label="{{ label }} pagination">
-  <small>{{ '{:,}'.format(page.total) }} {{ label }} · Page {{ page.page }} of {{ page.pages }}</small>
-  <div data-pagination-controls>
+{% set size_config=list_pagination_settings(key) %}
+<nav class="aw-pager{{ ' apex-list-footer' if size_config }}" data-apex-pagination data-page="{{ page.page }}" data-pages="{{ page.pages }}" aria-label="{{ label }} pagination">
+  {% if size_config %}<span class="apex-list-range" data-list-range>{{ ((page.page-1)*page.per_page+1) if page.total else 0 }}–{{ [page.page*page.per_page,page.total]|min }} of {{ page.total }}</span>{% else %}<small>{{ '{:,}'.format(page.total) }} {{ label }} · Page {{ page.page }} of {{ page.pages }}</small>{% endif %}
+  <div data-pagination-controls class="pagination-actions">
     {% if page.has_prev %}<a class="aw-page" data-page-boundary="first" data-target-page="1" href="{{ workspace_url(**{key:1}) }}" aria-label="First page" title="First page">{% else %}<span class="aw-page" data-page-boundary="first" data-target-page="1" aria-label="First page" aria-disabled="true" title="First page">{% endif %}<span class="pagination-edge-label">First</span><span class="pagination-edge-icon" aria-hidden="true">«</span>{% if page.has_prev %}</a>{% else %}</span>{% endif %}
-    {% for n in page.windowed_page_numbers(10) %}<a class="aw-page {{ 'is-current' if n==page.page }}" data-page-number="{{ n }}" href="{{ workspace_url(**{key:n}) }}" aria-label="Page {{ n }}" {% if n==page.page %}aria-current="page"{% endif %}>{{ n }}</a>{% endfor %}
+    {% if page.has_prev %}<a class="aw-page" href="{{ workspace_url(**{key:page.page-1}) }}" aria-label="Previous page">‹</a>{% else %}<span class="aw-page" aria-disabled="true" aria-label="Previous page">‹</span>{% endif %}
+    <span class="pagination-numbers">{% for n in page.windowed_page_numbers(10) %}<a class="aw-page {{ 'is-current' if n==page.page }}" data-page-number="{{ n }}" href="{{ workspace_url(**{key:n}) }}" aria-label="Page {{ n }}" {% if n==page.page %}aria-current="page"{% endif %}>{{ n }}</a>{% endfor %}</span>
+    {% if page.has_next %}<a class="aw-page" href="{{ workspace_url(**{key:page.page+1}) }}" aria-label="Next page">›</a>{% else %}<span class="aw-page" aria-disabled="true" aria-label="Next page">›</span>{% endif %}
     {% if page.has_next %}<a class="aw-page" data-page-boundary="last" data-target-page="{{ page.pages }}" href="{{ workspace_url(**{key:page.pages}) }}" aria-label="Last page" title="Last page">{% else %}<span class="aw-page" data-page-boundary="last" data-target-page="{{ page.pages }}" aria-label="Last page" aria-disabled="true" title="Last page">{% endif %}<span class="pagination-edge-label">Last</span><span class="pagination-edge-icon" aria-hidden="true">»</span>{% if page.has_next %}</a>{% else %}</span>{% endif %}
   </div>
+  {{ list_size_control(page, key) }}
 </nav>
 {% endmacro %}
 {% macro stat(label,value,icon) %}<article class="aw-stat"><div><span>{{ label }}</span><strong>{{ '{:,}'.format(value or 0) }}</strong></div><span class="aw-stat-icon" aria-hidden="true">{{ icon }}</span></article>{% endmacro %}

@@ -15,5 +15,5 @@ def queue_order(value):
     return "oldest" if value == "oldest" else "newest"
 
 def page_size(state):
-    # Retain the prior 50-row ordinary register and 10-row Home drilldown limits.
-    return 10 if state.get("home") == "1" else 50
+    from SIERRA_HEALTHCARE.app.core.list_pagination import list_size
+    return list_size()

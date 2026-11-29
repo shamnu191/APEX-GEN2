@@ -1,0 +1,27 @@
+/* One compact footer; scoped to registered lists, never stock pickers. */
+body .apex-list-footer.pagination-row,body .apex-list-footer.aw-pager{display:grid!important;grid-template-columns:minmax(38px,1fr) minmax(124px,auto) 100px;align-items:center;gap:8px!important;padding:10px 12px!important;min-height:54px;min-width:0;max-width:100%;border-top:1px solid var(--apex-border);background:var(--apex-surface-soft);flex-shrink:0}
+.apex-list-footer .apex-list-range{min-width:0;font-size:10px!important;font-variant-numeric:tabular-nums;color:var(--apex-text-muted);line-height:1.4}
+body .apex-list-footer [data-pagination-controls]{display:flex;align-items:center;justify-content:center;flex-wrap:nowrap!important;gap:3px!important;min-width:0;max-width:100%;margin:0!important;padding:0!important;overflow:hidden!important}
+body .apex-list-footer :is(.pagination-page,.pagination-nav,.aw-page){min-width:22px!important;width:auto!important;height:30px!important;min-height:30px!important;flex:0 0 auto;padding:0 5px!important;font-size:10px!important;border-radius:9px;display:inline-flex;justify-content:center;align-items:center}
+body .apex-list-footer .pagination-numbers{display:flex!important;flex:0 1 auto!important;flex-wrap:nowrap!important;min-width:24px;max-width:100%;overflow-x:auto;gap:3px;scrollbar-width:none}
+.apex-list-footer .pagination-numbers::-webkit-scrollbar{display:none}
+.apex-list-footer .pagination-word,.apex-list-footer .pagination-edge-label{display:none!important}
+.apex-list-footer .pagination-arrow,.apex-list-footer .pagination-edge-icon{display:inline!important}
+.pagination-arrow{display:none}
+.apex-list-size{display:block!important;position:relative;width:100px;min-width:0;justify-self:end;color:var(--apex-text);font-size:11px}
+.apex-list-size-box{display:flex;align-items:center;height:34px;gap:3px;border:1px solid var(--apex-border-strong,var(--apex-border));background:var(--apex-surface);border-radius:9px;padding:0 5px}
+.apex-list-size-box:focus-within{outline:2px solid var(--apex-primary,#009b80);outline-offset:1px}
+body .apex-list-size-box input{width:34px!important;min-width:0!important;height:30px!important;padding:0!important;border:0!important;background:transparent!important;box-shadow:none!important;outline:0!important;text-align:center;font:inherit;color:inherit;flex:0 0 34px;border-radius:0}
+.apex-list-size-box>span{white-space:nowrap;font-size:10px;color:var(--apex-text-muted)}
+.apex-list-size-box>button{display:flex;align-items:center;justify-content:center;width:18px;min-width:0;padding:0;border:0;background:transparent;color:inherit;cursor:pointer;font-size:15px}
+.apex-list-size-menu{position:fixed;inset:auto;margin:0;padding:5px;border:1px solid var(--apex-border-strong,var(--apex-border));border-radius:10px;background:var(--apex-surface);color:var(--apex-text);box-shadow:0 8px 28px #0003;z-index:10050;max-height:calc(100dvh - 24px);overflow:auto}
+.apex-list-size-menu[hidden]{display:none!important}
+.apex-list-size-menu>button{display:flex;justify-content:space-between;align-items:center;width:100%;padding:8px 10px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;font-size:12px;cursor:pointer}
+.apex-list-size-menu>button:is(:hover,:focus-visible),.apex-list-size-menu>button[aria-selected=true]{background:var(--apex-accent-soft,#dff7f0);color:var(--apex-primary,#008b72)}
+.apex-list-size-menu small{display:block;padding:7px 10px;font-size:10px;color:var(--apex-text-muted)}
+.apex-list-size-error{padding:7px;color:var(--danger,#b42338);font-size:11px}
+.apex-list-size[data-busy=true]{opacity:.65;pointer-events:none}
+.wf-queue-frame{display:flex;flex-direction:column;min-width:0;min-height:0;border:1px solid var(--apex-border);border-radius:14px;overflow:hidden;background:var(--apex-surface)}
+.wf-queue-frame>.wf-queue{flex:1;min-height:0;max-height:none;overflow:auto;border:0;border-radius:0}
+@media(max-width:420px){body .apex-list-footer.pagination-row,body .apex-list-footer.aw-pager{gap:3px!important;padding:8px 6px!important;grid-template-columns:minmax(28px,1fr) minmax(94px,auto) 90px}.apex-list-size{width:90px}body .apex-list-size-box input{width:28px!important;flex-basis:28px}.apex-list-size-box{gap:2px;padding:0 4px}.apex-list-size-box>button{width:14px;flex:0 0 14px}body .apex-list-footer [data-pagination-controls]{gap:2px!important}body .apex-list-footer :is(.pagination-page,.pagination-nav,.aw-page){min-width:17px!important;padding:0 2px!important}.apex-list-footer .pagination-numbers{min-width:18px;gap:2px}}
+@container(max-width:340px){body .apex-list-footer.pagination-row,body .apex-list-footer.aw-pager{gap:3px!important;padding:8px 6px!important;grid-template-columns:minmax(28px,1fr) minmax(94px,auto) 90px}.apex-list-size{width:90px}body .apex-list-size-box input{width:28px!important;flex-basis:28px}.apex-list-size-box{gap:2px;padding:0 4px}.apex-list-size-box>button{width:14px;flex:0 0 14px}body .apex-list-footer [data-pagination-controls]{gap:2px!important}body .apex-list-footer :is(.pagination-page,.pagination-nav,.aw-page){min-width:17px!important;padding:0 2px!important}.apex-list-footer .pagination-numbers{min-width:18px;gap:2px}}

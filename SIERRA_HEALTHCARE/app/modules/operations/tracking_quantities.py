@@ -32,6 +32,10 @@ class TrackingQuantitySnapshot:
     opening_delivered_qty: int = 0
     historical_remaining_qty: int = 0
     historical_remaining_adjustment: int = 0
+    opening_invoiced_overlap_qty: int = 0
+    delivered_qty: int = 0
+    delivered_uninvoiced_qty: int = 0
+    historical_invoiced_qty: int = 0
 
 
 def active_booked_qty_subquery(name: str = "active_booked_qty", *, line_ids=None):
@@ -77,25 +81,28 @@ def active_on_hold_qty_subquery(name: str = "active_on_hold_qty", *, line_ids=No
     return stmt.subquery(name)
 
 
-def remaining_qty_value(quantity, invoiced_qty=0, booked_qty=0, on_hold_qty=0, doe_qty=0, opening_delivered_qty=0, historical_remaining_adjustment=0) -> int:
-    """Final Operations Remaining rule; deliberately does not clamp negatives."""
-    return (
-        int(quantity or 0)
-        - int(invoiced_qty or 0)
-        - int(booked_qty or 0)
-        - int(on_hold_qty or 0)
-        - int(doe_qty or 0)
-        - int(opening_delivered_qty or 0)
-        + int(historical_remaining_adjustment or 0)
-    )
+def remaining_qty_value(quantity, invoiced_qty=0, booked_qty=0, on_hold_qty=0, doe_qty=0,
+                        opening_delivered_qty=0, historical_remaining_adjustment=0,
+                        opening_invoiced_overlap_qty=0, delivered_qty=0, historical_invoiced_qty=0) -> int:
+    """One signed balance; historical overlap is explicit, physical issues stay protected."""
+    fulfilled = max(int(invoiced_qty or 0) + int(opening_delivered_qty or 0)
+                    - int(opening_invoiced_overlap_qty or 0),
+                    int(historical_invoiced_qty or 0) + int(delivered_qty or 0) - int(opening_invoiced_overlap_qty or 0))
+    return (int(quantity or 0) - fulfilled - int(booked_qty or 0)
+            - int(on_hold_qty or 0) - int(doe_qty or 0) + int(historical_remaining_adjustment or 0))
 
 
-def remaining_qty_expression(*, invoiced=0, booked=0, held=0, doe=0, historical=False):
-    """Shared SQL balance. Cancellation masks demand without destroying its history."""
+def remaining_qty_expression(*, invoiced=0, booked=0, held=0, doe=0, historical=False, historical_invoiced=None):
+    """SQL equivalent of remaining_qty_value, including delivered/uninvoiced commitments."""
     line = OperationsOrderLine
-    balance = (func.coalesce(line.quantity, 0) - func.coalesce(invoiced, 0)
-        - func.coalesce(booked, 0) - func.coalesce(held, 0) - func.coalesce(doe, 0)
-        - func.coalesce(line.opening_delivered_qty, 0)
+    if historical_invoiced is None:
+        from SIERRA_HEALTHCARE.app.modules.historical_openings.models import HistoricalOpening
+        historical_invoiced = select(HistoricalOpening.historical_invoiced_qty).where(HistoricalOpening.operations_line_id == line.id).correlate(line).scalar_subquery()
+    fulfilled = func.greatest(func.coalesce(invoiced, 0)
+        + func.coalesce(line.opening_delivered_qty, 0) - func.coalesce(line.opening_invoiced_overlap_qty, 0),
+        func.coalesce(historical_invoiced, 0) + func.coalesce(line.delivered, 0) - func.coalesce(line.opening_invoiced_overlap_qty, 0))
+    balance = (func.coalesce(line.quantity, 0) - fulfilled - func.coalesce(booked, 0)
+        - func.coalesce(held, 0) - func.coalesce(doe, 0)
         + func.coalesce(line.historical_remaining_adjustment, 0))
     return balance if historical else case((line.is_cancelled.is_(True), 0), else_=balance)
 
@@ -122,7 +129,9 @@ def tracking_quantity_snapshots_by_line_ids(line_ids: Iterable[int], *, exclude_
             func.coalesce(OperationsOrderLine.quantity, 0).label("quantity"),
             func.coalesce(OperationsOrderLine.opening_delivered_qty, 0).label("opening_delivered_qty"),
             OperationsOrderLine.historical_remaining_adjustment, OperationsOrderLine.is_cancelled,
+            OperationsOrderLine.opening_invoiced_overlap_qty, OperationsOrderLine.delivered,
             func.coalesce(invoices.c.invoiced_qty, 0).label("invoiced_qty"),
+            func.coalesce(invoices.c.historical_invoiced_qty, 0).label("historical_invoiced_qty"),
             func.coalesce(bookings.c.booked_qty, 0).label("booked_qty"),
             func.coalesce(holds.c.on_hold_qty, 0).label("on_hold_qty"),
             func.coalesce(does.c.doe_qty, 0).label("doe_qty"),
@@ -145,10 +154,14 @@ def tracking_quantity_snapshots_by_line_ids(line_ids: Iterable[int], *, exclude_
             invoiced_qty=invoiced,
             booked_qty=booked,
             on_hold_qty=hold,
-            remaining_qty=0 if row.is_cancelled else remaining_qty_value(qty, invoiced, booked, hold, row.doe_qty, row.opening_delivered_qty, row.historical_remaining_adjustment),
-            historical_remaining_qty=remaining_qty_value(qty, invoiced, booked, hold, row.doe_qty, row.opening_delivered_qty, row.historical_remaining_adjustment),
+            remaining_qty=0 if row.is_cancelled else remaining_qty_value(qty, invoiced, booked, hold, row.doe_qty, row.opening_delivered_qty, row.historical_remaining_adjustment, row.opening_invoiced_overlap_qty, row.delivered, row.historical_invoiced_qty),
+            historical_remaining_qty=remaining_qty_value(qty, invoiced, booked, hold, row.doe_qty, row.opening_delivered_qty, row.historical_remaining_adjustment, row.opening_invoiced_overlap_qty, row.delivered, row.historical_invoiced_qty),
             historical_remaining_adjustment=int(row.historical_remaining_adjustment or 0),
             doe_qty=int(row.doe_qty or 0),
             opening_delivered_qty=int(row.opening_delivered_qty or 0),
+            opening_invoiced_overlap_qty=int(row.opening_invoiced_overlap_qty or 0),
+            delivered_qty=int(row.delivered or 0),
+            delivered_uninvoiced_qty=max(0, int(row.historical_invoiced_qty or 0) + int(row.delivered or 0) - invoiced - int(row.opening_delivered_qty or 0)),
+            historical_invoiced_qty=int(row.historical_invoiced_qty or 0),
         )
     return result

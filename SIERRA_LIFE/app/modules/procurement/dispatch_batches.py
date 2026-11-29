@@ -55,10 +55,9 @@ def normalize_dispatch_batches(rows, *, dispatch_qty, required=True):
                 days[field] = date.fromisoformat(value)
             except ValueError:
                 raise DispatchBatchValidationError(f"Batch {index}: enter a valid {label} Date.") from None
-        if days["mfg_date"] >= today:
-            raise DispatchBatchValidationError(f"Batch {index}: MFG Date must be before today in Asia/Riyadh.")
-        if days["exp_date"] <= today or days["exp_date"] <= days["mfg_date"]:
-            raise DispatchBatchValidationError(f"Batch {index}: EXP Date must be after today and after MFG Date.")
+        from apex_runtime.business_dates import batch_dates
+        try:batch_dates(days['mfg_date'],days['exp_date'])
+        except ValueError as error:raise DispatchBatchValidationError(f"Batch {index}: {error}") from None
         if number in seen:
             raise DispatchBatchValidationError(f"Batch {index}: combine repeated Batch Number {number} within this Ready entry.")
         seen.add(number)

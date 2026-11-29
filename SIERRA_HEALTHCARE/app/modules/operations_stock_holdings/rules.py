@@ -55,11 +55,10 @@ def fefo_proposal(sources, required):
 
 
 def validate_fefo(sources, targets, entries, *, complete):
-    """A manual draft may stop early, but may never bypass an earlier source."""
+    """Validate exact eligible sources and quantities; FEFO is a preference only."""
     known = set()
     selected = defaultdict(int)
     for iid, required in targets.items():
-        earlier_unfilled = False
         for row in sources.get(iid, []):
             aid = int(row["allocation_id"])
             entry = entries.get(aid)
@@ -71,11 +70,7 @@ def validate_fefo(sources, targets, entries, *, complete):
                     raise HoldingError("The selected Item, batch or location no longer matches this Inventory source.")
                 if amount > available:
                     raise HoldingError(f"Maximum eligible quantity from this location/batch is {available:,} units. Available stock changed. Review the selected batch quantities and try again.")
-                if earlier_unfilled:
-                    raise HoldingError("FEFO: use the earlier eligible stock first. Review the selected batch quantities or use Auto Select FEFO.")
                 selected[iid] += amount
-            if amount < available:
-                earlier_unfilled = True
         if complete and selected[iid] != required:
             raise HoldingError("Every Item must be fully selected before confirmation. Review Remaining to Fulfill.")
     if known != set(entries):

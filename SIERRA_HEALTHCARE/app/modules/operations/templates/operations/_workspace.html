@@ -3,7 +3,7 @@
 <div class="aw-split" data-aw-tabs data-record-preview="po_id" data-preview-page="item_page">
 <aside class="aw-panel aw-index" aria-label="Purchase Orders"><header class="aw-panel-head"><h3>Purchase Orders <span class="aw-badge">{{ w.cards.total }}</span></h3><small>{{ 'Newest first' if not state.sort else state.sort|replace('_',' ')|title ~ (' ↑' if state.dir=='asc' else ' ↓') }}</small></header><div class="aw-card-list">
 {% for po in w.cards.items %}
-<a data-card-values='{{ {"reference":"PO " ~ po.number,"po_type":po.po_type_summary,"delivery_mode":po.delivery_mode_summary,"facility_name":po.facility_name_summary,"area":po.area_summary,"schedule_date":po.schedule_date_label,"hospital":po.hospital_summary,"item_count":po.count|string ~ " lines","tender":po.tender_summary}|tojson }}'
+<a data-card-values='{{ dict(po.card_values, reference="PO " ~ po.number, po_date=(po.po_date.isoformat() if po.po_date else none), created_date=(po.created_at|business_date))|tojson }}'
    data-card-titles='{{ po.card_titles|tojson }}' data-po-id="{{ po.id }}"
    class="aw-record {{ 'is-selected' if selected and po.id==selected.id }}"
    href="{{ workspace_url(po_id=po.id,item_page=1) }}" {% if selected and po.id==selected.id %}aria-current="true"{% endif %}>

@@ -45,6 +45,7 @@ def summarize_po_lines(rows):
     for key, plural in (
         ("delivery_mode", "Multiple delivery modes"),
         ("facility_name", "Multiple facilities"),
+        ("facility_type", "Multiple facility types"),
         ("hospital", "Multiple destinations"),
         ("tender", "Multiple tenders"),
     ):
@@ -98,17 +99,48 @@ def metadata_for_orders(order_ids, user):
     from SIERRA_HEALTHCARE.app.core.delivery_cost_access import delivery_cost_operations_line_predicate
     from SIERRA_HEALTHCARE.app.modules.po_types.models import POType
     from .models import OperationsOrder, OperationsOrderLine as Line
-    from .queries import operations_line_statement, tracking_remaining_qty_expression
+    from .queries import operations_line_statement, tracking_remaining_qty_expression, tracking_invoiced_qty_expression, total_financial_value_expression
+    from SIERRA_HEALTHCARE.app.modules.facility_types.models import FacilityType
 
-    stmt = operations_line_statement({}, user=user).where(Line.operations_order_id.in_(ids)).with_only_columns(
+    from sqlalchemy import literal
+    from .sales_scope import scope_for_user
+    financial_visible = not scope_for_user(user).restricted
+    stmt = operations_line_statement({}, user=user).where(Line.operations_order_id.in_(ids)).outerjoin(FacilityType, FacilityType.id == Line.facility_type_id).with_only_columns(
         Line.operations_order_id.label("order_id"), Line.delivery_mode, Line.facility_name,
         Line.hospital, Line.area, Line.tender, Line.type.label("legacy_type"),
+        FacilityType.name.label("facility_type"), Line.quantity,
+        tracking_invoiced_qty_expression().label("invoiced_qty"),
+        (total_financial_value_expression() if financial_visible else literal(None)).label("po_value"),
         POType.name.label("po_type"), Line.schedule_date, Line.line_type, Line.item_id,
         Line.is_cancelled, OperationsOrder.is_closed,
         tracking_remaining_qty_expression().label("remaining"),
         delivery_cost_operations_line_predicate().label("cost_only"),
     ).order_by(None)
     grouped = defaultdict(list)
-    for row in db.session.execute(stmt).mappings():
+    all_rows = [dict(row) for row in db.session.execute(stmt).mappings()]
+    from SIERRA_HEALTHCARE.app.modules.inventory.availability import available_by_item_statement, stock_coverage
+    quantities = {row.item_id: row.available_qty for row in db.session.execute(available_by_item_statement({r["item_id"] for r in all_rows if r["item_id"] is not None}))}
+    for row in all_rows:
+        row["stock_status"] = ("Cancelled" if row["is_cancelled"] else "Closed" if row["is_closed"] else
+            stock_coverage(quantities.get(row["item_id"], 0), row["remaining"], stock_required=bool(row["item_id"] and row["line_type"] == "NORMAL" and not row["cost_only"])).label)
         grouped[row["order_id"]].append(row)
-    return {order_id: summarize_po_lines(grouped.get(order_id, ())) for order_id in ids}
+    result = {}
+    for order_id in ids:
+        rows = grouped.get(order_id, ())
+        metadata = summarize_po_lines(rows)
+        stock, hint = _classification(rows, "stock_status", "Multiple stock statuses")
+        metadata["card_titles"]["stock_availability"] = hint
+        values = {"po_type": metadata["po_type_summary"], "delivery_mode": metadata["delivery_mode_summary"],
+            "facility_name": metadata["facility_name_summary"], "facility_type": metadata["facility_type_summary"],
+            "hospital": metadata["hospital_summary"], "area": metadata["area_summary"], "tender": metadata["tender_summary"],
+            "schedule_date": metadata["schedule_date_label"], "stock_availability": stock,
+            "item_count": str(len(rows)) + (" line" if len(rows) == 1 else " lines"),
+            "ordered_qty": str(sum(r["quantity"] or 0 for r in rows)),
+            "invoiced_qty": str(sum(r["invoiced_qty"] or 0 for r in rows)),
+            "remaining_qty": str(sum(r["remaining"] or 0 for r in rows))}
+        if financial_visible:
+            priced = [r["po_value"] for r in rows if r["po_value"] is not None]
+            values["po_value"] = str(sum(priced)) if priced else None
+        metadata["card_values"] = values
+        result[order_id] = metadata
+    return result

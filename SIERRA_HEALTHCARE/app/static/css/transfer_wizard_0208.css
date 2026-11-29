@@ -8,3 +8,21 @@
 .transfer-out-workflow .transfer-details-grid .form-field {min-width:0;}
 .transfer-out-workflow .transfer-details-grid .form-field>input,
 .transfer-out-workflow .transfer-details-grid .form-field>select {max-width:100%;}
+
+/* Locked allocations render one source table, not the editable two-card grid. */
+.transfer-out-workflow[data-booking-preallocated="true"] #transferStep2Cart {
+  grid-template-columns:minmax(0,1fr);
+  width:100%;
+  min-width:0;
+}
+.transfer-out-workflow[data-booking-preallocated="true"] #transferStep2Cart>.table-wrap {
+  width:100%;
+  min-width:0;
+  max-width:100%;
+  overflow-x:auto;
+}
+.transfer-out-workflow[data-booking-preallocated="true"] #transferStep2Cart>.table-wrap>.erp-table {
+  width:100%;
+  min-width:100%;
+  table-layout:auto;
+}

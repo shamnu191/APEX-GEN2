@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Identity, Index, Integer, String, Text, UniqueConstraint
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, query_expression
 
 from SIERRA_LIFE.app.core.timezone import utcnow
 from SIERRA_LIFE.app.extensions import db
@@ -181,6 +181,8 @@ class DeliveryRequest(db.Model):
     )
     approval = relationship("DeliveryRequestApproval", back_populates="delivery_request", uselist=False,
                             passive_deletes=True)
+
+    lifecycle_status = query_expression()
 
     @property
     def status_label(self) -> str:

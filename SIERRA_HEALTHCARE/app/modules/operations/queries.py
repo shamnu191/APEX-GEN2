@@ -45,7 +45,7 @@ def tracking_doe_qty_expression():
 
 
 def tracking_remaining_qty_expression():
-    return remaining_qty_expression(invoiced=tracking_invoiced_qty_expression(),
+    return remaining_qty_expression(invoiced=tracking_invoiced_qty_expression(), historical_invoiced=_ACTIVE_INVOICE_TOTALS.c.historical_invoiced_qty,
         booked=tracking_booked_qty_expression(), held=tracking_on_hold_qty_expression(),
         doe=tracking_doe_qty_expression())
 
@@ -311,6 +311,7 @@ def operations_line_statement(args, *, user=None):
             joinedload(OperationsOrderLine.po_type),
             joinedload(OperationsOrderLine.facility_type),
             with_expression(OperationsOrderLine.tracking_invoiced_qty, tracking_invoiced_qty_expression()),
+            with_expression(OperationsOrderLine.tracking_historical_invoiced_qty, _ACTIVE_INVOICE_TOTALS.c.historical_invoiced_qty),
             with_expression(OperationsOrderLine.tracking_doe_qty, tracking_doe_qty_expression()),
             with_expression(OperationsOrderLine.tracking_booked_qty, tracking_booked_qty_expression()),
             with_expression(OperationsOrderLine.tracking_on_hold_qty, tracking_on_hold_qty_expression()),

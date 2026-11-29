@@ -26,14 +26,9 @@ def refresh():
         raise ValueError('Restore the approved current workbook before refreshing; no old-layout fallback is permitted.')
     if any(c.value is not None for row in ws.iter_rows(min_row=2) for c in row):
         raise ValueError('A blank template is required; business rows will never be overwritten.')
-    # Preserve all approved A:AK header styles, widths and sheet presentation.
-    # The appended status header inherits the existing header design.
-    ws['AL1']._style = copy(ws['AK1']._style)
-    ws['AL1'].number_format = '@'
-    ws['AM1']._style = copy(ws['AK1']._style)
-    ws['AM1'].number_format = '@'
+    # Preserve the approved 38-column design and derive its end from the contract.
     ws.freeze_panes = 'A2'
-    ws.auto_filter.ref = 'A1:AM101'
+    ws.auto_filter.ref = f'A1:{get_column_letter(CONTRACT["COLUMN_COUNT"])}101'
     ws.print_title_rows = '1:1'
     ws.sheet_view.showGridLines = False
     ws.sheet_properties.pageSetUpPr.fitToPage = True
@@ -43,10 +38,10 @@ def refresh():
 
     money = {'price_wo_vat', 'price_w_vat', 'doe_unit_price_difference', 'doe_value',
              'total_price', 'total_price_delivered', 'total_price_remaining'}
-    quantities = {'quantity', 'delivered', 'remaining', 'on_hold', 'booked', 'invoiced_qty', 'doe_qty'}
+    quantities = {'quantity', 'invoiced_qty', 'remaining', 'on_hold', 'booked', 'doe_qty'}
     dates = {'schedule_date', 'update_date'}
     reference = {'item_type', 'item_code', 'product_description', 'price_w_vat',
-                 'on_hold', 'booked', 'invoiced_qty', 'doe_qty', 'doe_unit_price_difference',
+                 'on_hold', 'booked', 'doe_qty', 'doe_unit_price_difference',
                  'doe_value', 'stock_availability_qty', 'total_price', 'total_price_delivered',
                  'total_price_remaining', 'update_date', 'penalty_report_description'}
     identifiers = {'po_number', 'line_number', 'nupco_code', 'item_code', 'moh_code', 'hospital_code',
@@ -55,11 +50,12 @@ def refresh():
         'delivery_mode': 'NUPCO WH or HOSPITAL WH; case and repeated whitespace are normalized.',
         'facility_name': 'Facility Name is independent text (up to 200 characters), separate from Area and Facility Type.',
         'facility_type': 'Use an assignable Master Data > Facility Types name, such as MODA. Matching ignores case and repeated whitespace.',
-        'schedule_date': 'Use an Excel date or YYYY-MM-DD. [CLEAR] deliberately clears the date.',
+        'schedule_date': 'Use DD-MM-YYYY or DD-MM-YY, for example 30-11-2026 or 30-11-26. [CLEAR] deliberately clears the date.',
+        'update_date': 'System-controlled date displayed as DD-MM-YYYY; DD-MM-YY is also accepted as a reference check.',
+        'invoiced_qty': 'Absolute effective Invoiced Qty target. Missing or blank = No Change. Zero = explicit correction. Real invoices, DOE and active commitments are protected. Existing opening corrections require Admin.',
         'vat_rate': 'Use 0% or 15%. New normal lines require an explicit rate. Existing-line blank means No Change.',
         'quantity': 'New normal lines require QTY. Existing-line changes must satisfy canonical commitments; zero is a value.',
-        'delivered': 'Historical correction on existing lines. If Remaining is not supplied, New Remaining = Current Remaining + Old Delivered - New Delivered. Does not change Ordered Qty or physical stock. New lines: optional opening Delivered; blank means zero.',
-        'remaining': 'Absolute historical Remaining target on existing lines. Ordered Qty is unchanged. Maximum = Ordered - active Booked - active Sales PO Holds. Blank means No Change; zero is an explicit value.',
+        'remaining': 'Optional absolute historical Remaining correction, validated against current invoices, physical delivery, DOE and active commitments. Leave blank for automatic recalculation.',
         'nupco_code': 'Optional for existing PO/Line updates. If supplied, must match the linked Item. New normal lines require a valid canonical Item.',
         'line_status': 'Active or Cancelled. New lines default to Active. Existing blank/omitted status means No Change. Release active Booking/Holding quantities before cancellation.',
         'po_status': 'Active or Inactive (case-insensitive). One header status for all PO lines; contradictory explicit values are rejected. Resolve Bookings/Holds/pending deliveries before inactivation. New POs default to Active; existing blank or absent means No Change. [CLEAR] is not allowed.',
@@ -70,7 +66,7 @@ def refresh():
     for col, (heading, field) in enumerate(CONTRACT['HEADER_FIELDS'], 1):
         fmt = ('#,##0.000;[Red](#,##0.000);0.000' if field in money else
                '#,##0;[Red](#,##0);0' if field in quantities else
-               'yyyy-mm-dd' if field in dates else '0%' if field == 'vat_rate' else '@')
+               'dd-mm-yyyy' if field in dates else '0%' if field == 'vat_rate' else '@')
         ws.column_dimensions[get_column_letter(col)].number_format = fmt
         note = ('Required identification. ' if field in {'po_number', 'line_number'} else
                 'Reference only: leave blank on upload; existing business values are not overwritten. ' if field in reference else
@@ -108,7 +104,7 @@ def refresh():
     CONTRACT['validate_template_workbook'](wb)
     wb.save(path)
     wb.close()
-    print(f'Updated {path.name}: one PO worksheet, {len(CONTRACT["HEADERS"])} columns, AK Penalty Description, AL Line Status, AM PO Status.')
+    print(f'Updated {path.name}: one PO worksheet, {len(CONTRACT["HEADERS"])} columns, AJ Penalty Description, AK Line Status, AL PO Status.')
 
 
 if __name__ == '__main__':

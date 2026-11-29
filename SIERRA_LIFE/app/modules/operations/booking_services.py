@@ -529,10 +529,12 @@ def update_booking(*, booking_id: int, booked_qty, remarks, delivery_date=None, 
     delivery_date_value = _optional_date(delivery_date)
 
     booking = db.session.execute(
-        select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update()
+        select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if booking is None:
         raise BookingValidationError("Booking not found.")
+    from .stock_lifecycle import lifecycle
+    lifecycle.guard_booking(booking)
     if booking.status != "AWAITING_DELIVERY":
         raise BookingValidationError("Only an Awaiting Delivery booking can be edited.")
 
@@ -620,10 +622,12 @@ def allocate_booking_stock(
     replacement_item_id=None,
 ) -> OperationsBatchAllocation:
     booking = db.session.execute(
-        select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update()
+        select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if booking is None:
         raise BookingValidationError("Booking not found.")
+    from .stock_lifecycle import lifecycle
+    lifecycle.guard_booking(booking)
     if booking.replacement_group is not None and booking.replacement_group.mapping_mode == 'COLLECTIVE':
         raise BookingValidationError('This collective proposal already owns its exact stock allocation. Do not allocate its member lines again.')
     if booking.status != "AWAITING_DELIVERY":
@@ -824,10 +828,12 @@ def release_active_booking_allocation(*, booking: OperationsBooking, reason: str
 def _cancel_single_booking(*, booking_id: int, reason, actor_id: int) -> OperationsBooking:
     reason_clean = _remarks(reason, label="Cancellation Reason")
     booking = db.session.execute(
-        select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update()
+        select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if booking is None:
         raise BookingValidationError("Booking not found.")
+    from .stock_lifecycle import lifecycle
+    lifecycle.guard_booking(booking)
     if booking.status != "AWAITING_DELIVERY":
         raise BookingValidationError("Only an Awaiting Delivery booking can be cancelled.")
     line = _load_locked_line(booking.operations_entry_id, require_open=False)
@@ -879,10 +885,12 @@ def _deliver_single_booking_with_transfer_out(
     collective_bookings: tuple = (),
 ):
     booking = db.session.execute(
-        select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update()
+        select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if booking is None:
         raise BookingValidationError("Booking not found.")
+    from .stock_lifecycle import lifecycle
+    lifecycle.guard_booking(booking)
     if booking.status == "DELIVERED":
         if booking.transfer_out_id is None or booking.transfer_out is None:
             raise BookingValidationError("This booking is already Delivered but its Transfer Out link is unavailable. Contact an administrator before retrying.")
@@ -1088,6 +1096,7 @@ def _deliver_single_booking_with_transfer_out(
     now = utcnow()
     booking.status = "DELIVERED"
     booking.transfer_out_id = transfer.id
+    lifecycle.bind_delivery(booking, transfer)
     booking.delivered_by = actor_id
     booking.delivered_at = now
     booking.updated_at = now
@@ -1197,6 +1206,9 @@ def _locked_booking_group(booking_id: int, actor_id: int):
         row.operations_entry = entries[int(row.operations_entry_id)]
         if not can_access_operations_line(actor, row.operations_entry):
             raise BookingValidationError('You must have authorized access to every original line in this collective proposal.')
+    from .stock_lifecycle import lifecycle
+    for row in rows:
+        lifecycle.guard_booking(row)
     return requested, owner, tuple(rows), collective
 
 
@@ -1253,4 +1265,6 @@ def deliver_booking_with_transfer_out(*, booking_id: int, actor_id: int, destina
             reference=member.booking_ref, metadata={'fulfillment_owner_booking_id':owner.id,
                 'transfer_out_id':transfer.id,'original_qty':member.booked_qty,'physical_qty':0})
     db.session.flush()
+    from .stock_lifecycle import lifecycle
+    lifecycle.synchronize(transfer, actor_id=actor_id)
     return requested, transfer

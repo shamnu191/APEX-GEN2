@@ -1,0 +1,6 @@
+/* Scoped queue and preview surfaces. The page, forms and modal owners keep native scrolling. */
+body .apex-bounded-queue{container-type:inline-size;display:flex!important;flex-direction:column;min-height:0!important;height:var(--apex-queue-height)!important;max-height:var(--apex-queue-height)!important;overflow:hidden;min-width:0}
+body .apex-bounded-queue>.apex-queue-scroll{flex:1 1 auto;min-height:0!important;max-height:none!important;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:auto;scrollbar-gutter:stable}
+body .apex-bounded-queue>:not(.apex-queue-scroll){flex-shrink:0}
+body .apex-bounded-preview{height:var(--apex-queue-height)!important;max-height:var(--apex-queue-height)!important;min-height:0;min-width:0;overflow-y:auto;overscroll-behavior-y:auto;scrollbar-gutter:stable}
+body .apex-bounded-queue .ar-record,body .apex-bounded-queue .aw-record{flex-shrink:0}

@@ -1937,7 +1937,7 @@
     });
     document.addEventListener('click', (event) => {
       form.querySelectorAll('.return-location-results').forEach((box) => {
-        if (!box.closest('.return-location-search-shell')?.contains(event.target)) box.hidden = true;
+        if (!box.closest('.return-location-add')?.contains(event.target)) box.hidden = true;
       });
     });
 

@@ -4,7 +4,8 @@ from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, case, distinct, exists, func, or_, select
-from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy.orm import joinedload, selectinload, with_expression
+from .lifecycle import apply_request_status_filter, lifecycle_status_expression
 from SIERRA_LIFE.app.core.workflow_actionability import filter_workflow_status, action_first_order
 
 from SIERRA_LIFE.app.core.models import User
@@ -117,6 +118,7 @@ def delivery_request_statement(
         .outerjoin(PurchaseOrder, PurchaseOrder.id == DeliveryRequest.source_order_id)
         .join(requester_user, requester_user.c.id == DeliveryRequest.requested_by_user_id)
         .options(
+            with_expression(DeliveryRequest.lifecycle_status, lifecycle_status_expression()),
             joinedload(DeliveryRequest.requested_by),
             selectinload(DeliveryRequest.approval),
             joinedload(DeliveryRequest.celiac_area),
@@ -217,7 +219,7 @@ def delivery_request_statement(
         stmt = stmt.where(DeliveryRequest.lines.any(
             DeliveryRequestLine.operations_entry.has(OperationsOrderLine.supervisor.ilike(pattern))
         ))
-    stmt = stmt.where(DeliveryRequest.status.in_((DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE))) if status == "HOME_PENDING" else filter_workflow_status(stmt, "delivery_requests", DeliveryRequest.status, status)
+    stmt = apply_request_status_filter(stmt, status)
     if request_type:
         stmt = stmt.where(DeliveryRequest.request_type == request_type)
     if requested_date:
@@ -239,6 +241,7 @@ def delivery_request_by_id_statement(request_id: int, *, user=None):
         .where(DeliveryRequest.id == int(request_id), warehouse_approved_predicate(),
                full_request_scope_predicate(user) if user is not None else true())
         .options(
+            with_expression(DeliveryRequest.lifecycle_status, lifecycle_status_expression()),
             joinedload(DeliveryRequest.requested_by),
             selectinload(DeliveryRequest.approval),
             joinedload(DeliveryRequest.celiac_area),
@@ -340,6 +343,7 @@ def operations_delivery_request_statement(
         .join(requester_user, requester_user.c.id == DeliveryRequest.requested_by_user_id)
         .where(_request_access_predicate(user))
         .options(
+            with_expression(DeliveryRequest.lifecycle_status, lifecycle_status_expression()),
             joinedload(DeliveryRequest.requested_by),
             selectinload(DeliveryRequest.approval),
             joinedload(DeliveryRequest.celiac_area),
@@ -413,7 +417,7 @@ def operations_delivery_request_statement(
         stmt = stmt.where(_operations_request_line_exists(
             user, OperationsOrderLine.supervisor.ilike(f"%{supervisor.strip()}%")
         ))
-    stmt = stmt.where(DeliveryRequest.status.in_((DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_AWAITING_RESPONSE))) if status == "HOME_PENDING" else filter_workflow_status(stmt, "delivery_requests", DeliveryRequest.status, status)
+    stmt = apply_request_status_filter(stmt, status)
     if request_type:
         stmt = stmt.where(DeliveryRequest.request_type == request_type)
     if requested_date:
@@ -435,6 +439,7 @@ def operations_delivery_request_by_id_statement(request_id: int, *, user):
             _request_access_predicate(user),
         )
         .options(
+            with_expression(DeliveryRequest.lifecycle_status, lifecycle_status_expression()),
             joinedload(DeliveryRequest.requested_by),
             selectinload(DeliveryRequest.approval),
             joinedload(DeliveryRequest.celiac_area),

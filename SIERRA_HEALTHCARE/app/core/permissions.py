@@ -667,3 +667,6 @@ _policy('expired_return.confirm', view=('inventory_expired_return',), edit=('inv
 
 # Upload is a step inside the existing Operations Booking permission boundary.
 _policy('auto_allocation.upload_page', get_edit=('operations_booked_qty',), edit=('operations_booked_qty',))
+
+# Own UI-only list preferences; does not grant access to list records.
+_ENDPOINT_POLICIES["list_pagination.save_preference"] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}

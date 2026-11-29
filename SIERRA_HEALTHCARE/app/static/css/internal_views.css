@@ -26,7 +26,7 @@ body.apex-ref-ui .erp-modal .detail-wide{grid-column:1/-1}
 body.apex-ref-ui .erp-modal :is(.system-detail,.detail-field) strong{overflow-wrap:break-word;word-break:normal}
 body.apex-ref-ui .erp-modal :is(input:not([type=checkbox]):not([type=radio]),select,textarea){min-width:0;max-width:100%;box-sizing:border-box}
 body.apex-ref-ui .erp-modal :is(input:not([type=checkbox]):not([type=radio]),select){min-height:36px}
-body.apex-ref-ui .erp-modal .table-wrap,.internal-table-scroll{overflow:auto;min-width:0;max-width:100%;overscroll-behavior:contain;scrollbar-gutter:stable}
+body.apex-ref-ui .erp-modal .table-wrap,.internal-table-scroll{overflow:auto;min-width:0;max-width:100%;overscroll-behavior-x:contain;overscroll-behavior-y:auto;scrollbar-gutter:stable}
 body.apex-ref-ui .erp-modal table:not(.apex-shared-layout):not([data-layout-key]){width:100%;min-width:600px;border-collapse:collapse;table-layout:auto}
 body.apex-ref-ui .erp-modal table:not(.apex-shared-layout):not([data-layout-key]) :is(th,td){padding:10px 12px;vertical-align:middle;line-height:1.5;border-bottom:1px solid var(--apex-border);height:auto}
 body.apex-ref-ui :is(.erp-modal,.internal-detail-page,.ar-detail-page) .internal-number{white-space:nowrap;word-break:normal;overflow-wrap:normal;font-variant-numeric:tabular-nums;text-align:right;min-width:100px}
@@ -77,18 +77,18 @@ body.apex-ref-ui table.apex-shared-layout [data-layout-data-alignment] :is(stron
 .content-wrap:has(.page-return-nav) :is(.ar-detail-nav,.internal-detail-nav):not(:has(>a:nth-child(2))){display:none}
 /* Keep the original panel proportions. No width change to .ar-split or .aw-split. */
 body.apex-ref-ui .ar-list{gap:5px}
-body.apex-ref-ui .ar-record{height:44px;min-height:44px;max-height:44px;padding:6px 9px;gap:7px;overflow:hidden}
+body.apex-ref-ui .ar-record:not(.sc-record){height:44px;min-height:44px;max-height:44px;padding:6px 9px;gap:7px;overflow:hidden}
 body.apex-ref-ui .ar-record-part{font-size:11px;line-height:1.4;flex:1 1 0}
 body.apex-ref-ui .ar-record-part:first-child{font-size:12px;flex:1.25 1 0}
 body.apex-ref-ui .ar-record-part+.ar-record-part{border-left:0;padding-left:0}
 body.apex-ref-ui .ar-record-part+.ar-record-part:before{content:'|';color:var(--apex-border-strong);margin-right:7px}
 body.apex-ref-ui .ar-record .ar-pill{display:block!important;white-space:nowrap!important;overflow:hidden;text-overflow:ellipsis;max-width:32%;min-width:0;line-height:1.5!important;padding:4px 6px!important;font-size:10px!important;margin-left:auto;flex:0 1 auto}
-body.apex-ref-ui .aw-index>.aw-card-list>.aw-record{display:flex;align-items:center;gap:7px;height:44px;min-height:44px;margin:0;padding:6px 10px;overflow:hidden;box-sizing:border-box}
+body.apex-ref-ui .aw-index>.aw-card-list>.aw-record:not(.sc-record){display:flex;align-items:center;gap:7px;height:44px;min-height:44px;margin:0;padding:6px 10px;overflow:hidden;box-sizing:border-box}
 body.apex-ref-ui .aw-index>.aw-card-list{gap:5px;padding:0 12px 12px}
-body.apex-ref-ui .aw-index>.aw-card-list>.aw-record>:not(.aw-badge){display:block;flex:1 1 0;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:11px;line-height:1.5}
-body.apex-ref-ui .aw-index>.aw-card-list>.aw-record>strong{flex:1.25 1 0;font-size:12px}
-body.apex-ref-ui .aw-index>.aw-card-list>.aw-record>span:not(.aw-badge):before{content:'|';color:var(--apex-border-strong);margin-right:7px}
-body.apex-ref-ui .aw-index>.aw-card-list>.aw-record>.aw-badge{display:block;flex:0 1 auto;min-width:0;max-width:32%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0;font-size:10px;padding:4px 6px}
+body.apex-ref-ui .aw-index>.aw-card-list>.aw-record:not(.sc-record)>:not(.aw-badge){display:block;flex:1 1 0;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:11px;line-height:1.5}
+body.apex-ref-ui .aw-index>.aw-card-list>.aw-record:not(.sc-record)>strong{flex:1.25 1 0;font-size:12px}
+body.apex-ref-ui .aw-index>.aw-card-list>.aw-record:not(.sc-record)>span:not(.aw-badge):before{content:'|';color:var(--apex-border-strong);margin-right:7px}
+body.apex-ref-ui .aw-index>.aw-card-list>.aw-record:not(.sc-record)>.aw-badge{display:block;flex:0 1 auto;min-width:0;max-width:32%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0;font-size:10px;padding:4px 6px}
 body.apex-ref-ui .ar-workspace[data-module=Inventory] .ar-record .ar-item-name{font-size:15px;font-weight:600;flex:1.8 1 0;color:var(--apex-text)}
 body.apex-ref-ui .ar-workspace[data-module=Inventory] .ar-detail-head h2{font-size:25px;line-height:1.3;font-weight:700}
 body.apex-ref-ui.module-inventory .ar-source-table :is(.item-name,.cell-primary){font-size:15px;font-weight:600;line-height:1.45}

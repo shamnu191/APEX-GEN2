@@ -52,7 +52,7 @@ def _nest_facet_ctes(statement, shared_ctes=()):
         pending.extend(node.get_children())
 
 
-def render_facets(builder, definitions, args=None, *, shared_ctes=()):
+def render_facets(builder, definitions, args=None, *, shared_ctes=(), disable_jit=False):
     args = dict(request.args if args is None else args)
     wanted = {k for k in str(args.pop('_facet_fields', '')).split(',') if k}
     args.pop('_facets', None)
@@ -90,7 +90,16 @@ def render_facets(builder, definitions, args=None, *, shared_ctes=()):
     statement = union_all(*parts) if len(parts) > 1 else parts[0]
     if shared_ctes:
         statement = statement.add_cte(*shared_ctes)
+    # Lifecycle facets combine many small, scoped existence checks. PostgreSQL
+    # JIT compilation of their evidence branches can dwarf execution time.
+    # Disable it only for this query and restore the connection's prior setting.
+    previous_jit = None
+    if disable_jit and db.session.get_bind().dialect.name == 'postgresql':
+        previous_jit = db.session.scalar(select(func.current_setting('jit')))
+        db.session.execute(select(func.set_config('jit', 'off', True)))
     rows = db.session.execute(statement).all()
+    if previous_jit is not None:
+        db.session.execute(select(func.set_config('jit', previous_jit, True)))
     options = {key: [] for key in included}
     matches = False
     for key, value, label in rows:
@@ -254,7 +263,7 @@ def delivery_facets(user, *, warehouse=False):
             **{key:a.get(key,'') for key in ('q','request_ref','order_ref','requester','salesman','supervisor','status','request_type')},
             requested_date=day,timezone_name=current_app.config['APP_TIMEZONE'])
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.lifecycle import request_status_options
-    return render_facets(builder, {'status':Facet(values=choices(request_status_options(warehouse=warehouse).items()), clear_value='ALL'),'request_type':Facet(D.request_type)})
+    return render_facets(builder, {'status':Facet(values=choices(request_status_options(warehouse=warehouse).items()), clear_value='ALL'),'request_type':Facet(D.request_type)}, disable_jit=True)
 
 
 def booking_facets(user):
@@ -264,7 +273,7 @@ def booking_facets(user):
     return render_facets(lambda a: delivery_schedule_statement(state=a,user=user), {
         'status': Facet(values=statuses,aliases=('cf_status',)),
         'cf_status': Facet(values=statuses,aliases=('status',)),
-        'cf_allocation_status':enum('ACTIVE','RELEASED','CONSUMED','NOT_ALLOCATED')})
+        'cf_allocation_status':enum('ACTIVE','RELEASED','CONSUMED','NOT_ALLOCATED')}, disable_jit=True)
 
 
 def inventory_summary_facets(user):

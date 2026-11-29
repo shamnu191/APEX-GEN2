@@ -17,7 +17,7 @@ from SIERRA_LIFE.app.modules.operations.tracking_quantities import active_booked
 from SIERRA_LIFE.app.modules.operations.sales_scope import apply_operations_scope
 from SIERRA_LIFE.app.modules.transfer_out.models import TransferOut, TransferOutReturn, TransferOutReturnLine
 
-PERSISTED_BOOKING_STATUSES = {"AWAITING_DELIVERY", "DELIVERED", "CANCELLED"}
+PERSISTED_BOOKING_STATUSES = {"AWAITING_DELIVERY", "DELIVERED", "RETURNED", "CANCELLED"}
 BOOKING_STATUSES = PERSISTED_BOOKING_STATUSES | {"PARTIALLY_RETURNED", "RETURNED"}
 
 _BOOKABLE_INVOICE_TOTALS = effective_invoiced_qty_subquery("bookable_invoice_totals")
@@ -117,17 +117,8 @@ def _effective_physical_qty_expr():
 
 
 def _effective_returned_qty_expr():
-    """Confirmed returned quantity for the exact Transfer Out linked to a Booking."""
-    return (
-        select(func.coalesce(func.sum(TransferOutReturnLine.return_qty), 0))
-        .join(TransferOutReturn, TransferOutReturn.id == TransferOutReturnLine.return_id)
-        .where(
-            TransferOutReturn.transfer_out_id == _effective_transfer_id_expr(),
-            TransferOutReturn.status == "Confirmed",
-        )
-        .correlate(OperationsBooking)
-        .scalar_subquery()
-    )
+    from .stock_lifecycle import lifecycle
+    return lifecycle.returned_quantity_expression()
 
 
 def _apply_effective_status_filter(stmt, normalized_status: str):
@@ -142,17 +133,8 @@ def _apply_effective_status_filter(stmt, normalized_status: str):
     returned_qty = _effective_returned_qty_expr()
     if normalized_status == "DELIVERED":
         return stmt.where(OperationsBooking.status == "DELIVERED", returned_qty == 0)
-    if normalized_status == "PARTIALLY_RETURNED":
-        return stmt.where(
-            OperationsBooking.status == "DELIVERED",
-            returned_qty > 0,
-            returned_qty < _effective_physical_qty_expr(),
-        )
-    if normalized_status == "RETURNED":
-        return stmt.where(
-            OperationsBooking.status == "DELIVERED",
-            returned_qty > 0, returned_qty >= _effective_physical_qty_expr(),
-        )
+    if normalized_status in ("PARTIALLY_RETURNED", "RETURNED"):
+        return stmt.where(or_(OperationsBooking.status == "RETURNED", and_(OperationsBooking.status == "DELIVERED", returned_qty > 0)))
     return stmt.where(OperationsBooking.id == -1)
 
 
@@ -422,5 +404,5 @@ def bookable_operations_lines_statement(search: str, *, po_number: str | None = 
 def booking_counts_for_entry(entry_id: int):
     return select(
         func.coalesce(func.sum(OperationsBooking.booked_qty).filter(OperationsBooking.status == "AWAITING_DELIVERY"), 0).label("active_booked"),
-        func.coalesce(func.sum(OperationsBooking.booked_qty).filter(OperationsBooking.status == "DELIVERED"), 0).label("delivered"),
+        func.coalesce(func.sum(OperationsBooking.booked_qty).filter(OperationsBooking.status.in_(("DELIVERED", "RETURNED"))), 0).label("delivered"),
     ).where(OperationsBooking.operations_entry_id == int(entry_id))

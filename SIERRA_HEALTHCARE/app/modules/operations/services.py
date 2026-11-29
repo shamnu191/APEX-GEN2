@@ -745,6 +745,11 @@ def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id
         raise OperationsValidationError("Remarks must be at most 1,000 characters.")
     if not line.is_active:
         raise OperationsValidationError("This Operations line has already been removed.")
+    if {'quantity','invoiced_qty'} & set(payload) and payload.get('quantity_version'):
+        from .quantity_corrections import correction_context,context_version
+        context=correction_context([line.id],lock=True)[int(line.id)]
+        if payload['quantity_version']!=context_version(line,context):
+            raise OperationsEditConflict('Quantities, invoices, DOE or commitments changed. Reload and review before saving.')
     if "quantity" in payload:
         from .editor_validation import normalize_quantity
         try:
@@ -788,11 +793,6 @@ def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id
         from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
         if payload.get('item_id') and int(payload['item_id']) != int(line.item_id or 0):
             raise OperationsValidationError('A line with historical invoicing cannot be reassigned to another Item.')
-        if 'quantity' in payload:
-            new_qty = parse_quantity(payload.get('quantity'), 'Quantity', required=True, positive=False)
-            snap = tracking_quantity_snapshots_by_line_ids([line.id])[int(line.id)]
-            if new_qty != line.quantity and new_qty < snap.invoiced_qty + snap.opening_delivered_qty + snap.booked_qty + snap.on_hold_qty + snap.doe_qty:
-                raise OperationsValidationError(f'Quantity cannot be less than protected commitments: opening delivered {snap.opening_delivered_qty:,} + effective invoiced {snap.invoiced_qty:,} + DOE {snap.doe_qty:,} + active booked {snap.booked_qty:,} + active on-hold {snap.on_hold_qty:,}.')
     po_number = required_text(payload.get("po_number", line.order.external_po_number), "PO Number", max_length=120)
     line_number = required_text(payload.get("line_number", line.line_number), "Line Number", max_length=80)
     order = db.session.execute(
@@ -898,25 +898,24 @@ def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id
             changes.append({"field": label, "old": _audit_value(old_value), "new": _audit_value(new_value)})
             setattr(line, field, new_value)
 
-    # From the Booked Qty phase onward, Booked / Delivered / Remaining
-    # and On Hold are system-controlled. Generic Sales Orders Edit may only
-    # correct the base ordered Quantity.
-    if "quantity" in payload:
-        new_value = parse_quantity(payload.get("quantity"), "Quantity", required=True, positive=False)
-        old_value = line.quantity
-        if old_value != new_value:
-            from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
-            snapshot = tracking_quantity_snapshots_by_line_ids([line.id])[int(line.id)]
-            from SIERRA_HEALTHCARE.app.modules.delivery_requests.services import active_requested_qty_by_entry
-            pending = active_requested_qty_by_entry([line.id]).get(line.id, 0)
-            if new_value < max(snapshot.invoiced_qty + snapshot.opening_delivered_qty, int(line.delivered or 0)) + snapshot.doe_qty + snapshot.booked_qty + max(snapshot.on_hold_qty, pending):
-                raise OperationsValidationError(f'Quantity cannot be less than the protected commitment of {max(snapshot.invoiced_qty + snapshot.opening_delivered_qty, int(line.delivered or 0)) + snapshot.doe_qty + snapshot.booked_qty + max(snapshot.on_hold_qty, pending):,}: effective invoiced {snapshot.invoiced_qty:,}, DOE {snapshot.doe_qty:,}, delivered {int(line.delivered or 0):,}, active booked {snapshot.booked_qty:,}, on-hold {snapshot.on_hold_qty:,}, pending delivery requests {pending:,}. Complete or adjust those commitments through their existing workflows first.')
-            line.quantity = new_value
-            try:
-                sync_operations_quantities(line)
-            except OperationsQuantityError as exc:
-                raise OperationsValidationError(str(exc)) from None
-            changes.append({"field": "Quantity", "old": old_value, "new": new_value})
+    if {'quantity','invoiced_qty'} & set(payload):
+        from .quantity_corrections import apply_popup_correction, QuantityCorrectionError
+        if 'invoiced_qty' in payload and 'imported_remaining_qty' in payload:
+            raise OperationsValidationError('Use one historical correction workflow at a time.')
+        try:
+            db.session.flush()
+            plan=apply_popup_correction(line,payload,actor=db.session.get(User,actor_id),reason=reason,
+                expected_version=None)
+        except ValueError as exc:
+            raise OperationsValidationError(str(exc)) from None
+        if plan.old_ordered!=plan.ordered:
+            changes.append({'field':'Ordered Qty','old':plan.old_ordered,'new':plan.ordered})
+        if plan.old_invoiced!=plan.invoiced or plan.old_overlap!=plan.overlap:
+            changes.append({'field':'Invoiced Qty','old':plan.old_invoiced,'new':plan.invoiced,
+                'historical_overlap':plan.overlap})
+        if plan.changed:
+            changes.append({'field':'Remaining Qty','old':plan.old_remaining,'new':plan.remaining})
+            sync_operations_quantities(line)
 
     if amounts is not None:
         for field, label, new_value in (

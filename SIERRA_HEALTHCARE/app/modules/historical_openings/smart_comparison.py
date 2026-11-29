@@ -38,8 +38,8 @@ CLEAR_MARKER = '[CLEAR]'
 TEXT_FIELDS = frozenset({'area', 'hospital', 'delivery_location', 'facility_name', 'moh_code', 'hospital_code',
                         'hospital_internal_po', 'tender', 'remarks'})
 CLEAR_FIELDS = TEXT_FIELDS | {'schedule_date', 'po_type', 'supervisor', 'med_rep', 'delivery_mode', 'facility_type'}
-CORRECTION_FIELDS = frozenset({'delivered', 'historical_remaining_adjustment', 'is_cancelled'})
-EDITABLE_FIELDS = TEXT_FIELDS | CORRECTION_FIELDS | {'delivery_mode', 'facility_type_id', 'quantity', 'price_wo_vat', 'vat_rate', 'schedule_date',
+CORRECTION_FIELDS = frozenset({'delivered', 'historical_remaining_adjustment', 'opening_invoiced_overlap_qty', 'is_cancelled'})
+EDITABLE_FIELDS = TEXT_FIELDS | CORRECTION_FIELDS | {'delivery_mode', 'facility_type_id', 'quantity', 'invoiced_qty', 'price_wo_vat', 'vat_rate', 'schedule_date',
     'po_type_id', 'supervisor_user_id', 'salesman_user_id', 'supervisor', 'med_rep',
     'adjustment_value', 'adjustment_description'}
 LABELS = {c.key: c.label for c in OPERATIONS_COLUMNS}
@@ -52,7 +52,7 @@ LABELS.update(historical_remaining_qty='Historical Remaining', is_cancelled='Lin
 REFERENCE_FIELDS = frozenset({'po_type_id', 'facility_type_id', 'supervisor_user_id', 'salesman_user_id'})
 DECIMAL_FIELDS = frozenset({'price_wo_vat', 'price_w_vat', 'adjustment_value', 'entry_value', 'vat_amount'})
 INTEGER_FIELDS = frozenset({'quantity', 'vat_rate', 'doe_qty', 'invoiced_qty', 'booked', 'on_hold', 'delivered', 'remaining'})
-READ_ONLY_FIELDS = frozenset(legacy.DERIVED_INPUT_KEYS) | {'remaining', 'stock_availability_qty', 'line_type', 'update_date'} | REFERENCE_ONLY_REVISED_FIELDS
+READ_ONLY_FIELDS = (frozenset(legacy.DERIVED_INPUT_KEYS) - {'invoiced_qty'}) | {'remaining', 'stock_availability_qty', 'line_type', 'update_date'} | REFERENCE_ONLY_REVISED_FIELDS
 DERIVED_FIELDS = frozenset({'historical_remaining_qty', 'remaining', 'price_w_vat', 'vat_amount', 'stock_availability_qty', 'product_description', *legacy.TOTAL_KEYS})
 
 
@@ -222,24 +222,27 @@ def _record_hash(line, po_number, snap, opening, parent_id=None):
 
 
 def _new_amounts(row):
-    opening = int(row.get('delivered') or 0)
-    ordered = row.get('quantity')
-    if row.get('line_type') == 'PENALTY' and opening:
-        raise OpeningValidationError('Delivered Quantity must be zero for a penalty line.')
-    if ordered is not None and opening > ordered:
-        raise OpeningValidationError('Delivered Quantity cannot exceed ordered QTY.')
-    if row.get('remaining') is not None and row.get('delivered') is not None and ordered is not None and row['remaining'] != ordered - opening:
-        raise OpeningValidationError('REMAINING QTY must equal QTY minus Delivered, or be left blank.')
-    amounts = validate_entry(kind=row.get('line_type'), qty=ordered,
-        remaining=None if row.get('delivered') is not None else row.get('remaining'), unit_price=row.get('price_wo_vat'), vat_rate=row.get('vat_rate'),
-        value=row.get('entry_value'), vat_amount=row.get('vat_amount'), description=row.get('adjustment_description'))
-    row.update(line_type=amounts.line_type, quantity=amounts.quantity,
-        opening_delivered_qty=opening, delivered=opening,
-        imported_remaining_qty=amounts.remaining_snapshot, historical_invoiced_qty=amounts.historical_invoiced,
-        remaining=amounts.quantity - opening if amounts.quantity is not None else None,
-        vat_rate=amounts.vat_rate, price_wo_vat=amounts.unit_price, price_w_vat=amounts.unit_price_with_vat,
-        adjustment_value=amounts.adjustment_value, adjustment_description=amounts.adjustment_description,
-        entry_value=amounts.value, vat_amount=amounts.vat_amount, entry_indicator=amounts.indicator)
+    if row.get('delivered') not in (None, 0):
+        raise OpeningValidationError('Delivered is obsolete for historical corrections. Use INVOICED QTY in the current 38-column template.')
+    target=row.get('invoiced_qty')
+    ordered=row.get('quantity')
+    historical_remaining=ordered-target if target is not None and ordered is not None else row.get('remaining')
+    amounts=validate_entry(kind=row.get('line_type'),qty=ordered,remaining=historical_remaining,
+        unit_price=row.get('price_wo_vat'),vat_rate=row.get('vat_rate'),value=row.get('entry_value'),
+        vat_amount=row.get('vat_amount'),description=row.get('adjustment_description'))
+    if target is not None and (target<0 or target>int(ordered or 0)):
+        raise OpeningValidationError('Invoiced Qty must be between zero and Ordered Qty.')
+    adjustment=0
+    if target is not None and row.get('remaining') is not None:
+        if not 0<=row['remaining']<=ordered:raise OpeningValidationError('Remaining Qty must be between zero and Ordered Qty.')
+        adjustment=row['remaining']-historical_remaining
+    row.update(line_type=amounts.line_type,quantity=amounts.quantity,opening_delivered_qty=0,delivered=0,
+        opening_invoiced_overlap_qty=0,historical_remaining_adjustment=adjustment,
+        imported_remaining_qty=amounts.remaining_snapshot,historical_invoiced_qty=amounts.historical_invoiced,
+        remaining=int(amounts.quantity or 0)-int(amounts.historical_invoiced or 0)+adjustment,
+        vat_rate=amounts.vat_rate,price_wo_vat=amounts.unit_price,price_w_vat=amounts.unit_price_with_vat,
+        adjustment_value=amounts.adjustment_value,adjustment_description=amounts.adjustment_description,
+        entry_value=amounts.value,vat_amount=amounts.vat_amount,entry_indicator=amounts.indicator)
     return amounts
 
 
@@ -272,35 +275,12 @@ def _change(field, old, new, *, old_label=None, new_label=None):
 
 def _proposed_remaining(proposed, snap, *, historical=False):
     from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import remaining_qty_value
-    balance = remaining_qty_value(proposed.get('quantity'), snap.invoiced_qty, snap.booked_qty,
-        snap.on_hold_qty, snap.doe_qty, snap.opening_delivered_qty,
-        proposed.get('historical_remaining_adjustment'))
+    plan=proposed.get('_quantity_correction')
+    if plan:return plan['historical_remaining'] if historical else plan['remaining']
+    balance=remaining_qty_value(proposed.get('quantity'),snap.invoiced_qty,snap.booked_qty,
+        snap.on_hold_qty,snap.doe_qty,snap.opening_delivered_qty,
+        proposed.get('historical_remaining_adjustment'),snap.opening_invoiced_overlap_qty,snap.delivered_qty,snap.historical_invoiced_qty)
     return balance if historical or not proposed.get('is_cancelled') else 0
-
-
-def _apply_remaining_target(source, proposed, line, snap):
-    """Absolute historical target / Delivered delta; Ordered changes only explicitly."""
-    if source.get('patch_version', 1) < 2:
-        return
-    has_remaining = source.get('remaining') is not None
-    has_delivered = source.get('delivered') is not None
-    if not (has_remaining or has_delivered):
-        return
-    target = source['remaining'] if has_remaining else (
-        snap.historical_remaining_qty + int(line.delivered or 0) - source['delivered'])
-    maximum = int(proposed.get('quantity') or 0) - snap.booked_qty - snap.on_hold_qty
-    if target < 0:
-        raise PatchConflict('Remaining cannot be negative after the Delivered correction. Supply a valid Remaining target or correct Delivered before Apply.')
-    if target > maximum:
-        raise PatchConflict(f'Maximum Remaining is {maximum:,} because {snap.booked_qty:,} units are actively Booked and {snap.on_hold_qty:,} units are actively Held.')
-    if line.line_type == 'PENALTY' and (target or source.get('delivered')):
-        raise PatchConflict('Penalty lines must retain zero Delivered and Remaining quantities.')
-    baseline = _proposed_remaining(proposed, snap, historical=True) - int(proposed.get('historical_remaining_adjustment') or 0)
-    adjustment = target - baseline
-    if not -9223372036854775808 <= adjustment <= 9223372036854775807:
-        raise PatchConflict('Historical Remaining Adjustment exceeds the supported BIGINT range.')
-    proposed['historical_remaining_adjustment'] = adjustment
-    proposed['_remaining_message'] = 'Remaining Corrected' if has_remaining else 'Remaining Automatically Recalculated'
 
 
 def _patch_physical_fields(source, line):
@@ -310,13 +290,13 @@ def _patch_physical_fields(source, line):
                             ('med_rep', 'salesman_user_id')):
         if entered in provided:
             allowed.add(actual)
-    if {'remaining', 'delivered'} & provided:
-        allowed.add('historical_remaining_adjustment')
+    if {'remaining', 'invoiced_qty'} & provided:
+        allowed.update({'historical_remaining_adjustment', 'opening_invoiced_overlap_qty'})
     if 'line_status' in provided:
         allowed.add('is_cancelled')
     if line.line_type == 'PENALTY' and 'entry_value' in provided:
         allowed.add('adjustment_value')
-    allowed -= {'supervisor', 'med_rep'}
+    allowed -= {'supervisor', 'med_rep', 'delivered'}
     # Historical imports can retain a name without a canonical assignment.
     # An explicit clear may remove that label; omitted/same-ID labels still
     # remain immutable. Do not invent an account solely to clear legacy text.
@@ -359,11 +339,11 @@ def _patch_effects(source, proposed, line, snap):
             return ((price - net) * int(qty or 0)).quantize(Decimal('0.001'))
         old_values['vat_amount'] = tax(old_price, line.price_wo_vat, old_qty)
         new_values['vat_amount'] = tax(new_price, proposed.get('price_wo_vat'), new_qty)
-    if old_qty != new_qty:
+    if old_values['remaining'] != new_values['remaining']:
         from SIERRA_HEALTHCARE.app.modules.inventory.availability import stock_coverage
         available = getattr(line, 'stock_availability_qty', None)
-        old_values['stock_availability_qty'] = stock_coverage(available, old_qty).label
-        new_values['stock_availability_qty'] = stock_coverage(available, new_qty).label
+        old_values['stock_availability_qty'] = stock_coverage(available, old_values['remaining']).label
+        new_values['stock_availability_qty'] = stock_coverage(available, new_values['remaining']).label
     effects = []
     for field in sorted(old_values):
         old, new = old_values[field], new_values[field]
@@ -391,7 +371,7 @@ def _compare_read_only(source, proposed, line, snap, opening, errors):
         'line_type': line.line_type or 'NORMAL', 'update_date': line_value(line, 'update_date'),
     }
     if 'stock_availability_qty' in source.get('provided_fields', []):
-        expected['stock_availability_qty'] = line_value(line, 'stock_availability_qty')
+        expected['stock_availability_qty'] = line_value(line, 'stock_availability_qty', quantity_snapshot=snap)
     price = proposed.get('price_w_vat')
     old_price = line.price_w_vat
     quantities = {'total_price': proposed.get('quantity'), 'total_price_on_hold': snap.on_hold_qty,
@@ -402,7 +382,7 @@ def _compare_read_only(source, proposed, line, snap, opening, errors):
     if line.line_type == 'PENALTY':
         expected['total_price'] = proposed.get('adjustment_value')
     for field, wanted in expected.items():
-        if field in {'remaining', 'delivered'} and source.get('patch_version', 1) >= 2:
+        if field in {'remaining', 'invoiced_qty'} and source.get('patch_version', 1) >= 2:
             continue  # Corrections are validated against active commitments, not historical evidence.
         actual = source.get(field)
         if actual is None:
@@ -437,6 +417,8 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
         .where(OperationsOrder.external_po_number.in_(po_numbers))).all()) if po_numbers else {}
     parent_statuses = dict(db.session.execute(select(OperationsOrder.external_po_number, OperationsOrder.po_status).where(OperationsOrder.id.in_(parents.values()))).all()) if parents else {}
     lines, snapshots, openings, _actual = _existing_context(rows, parent_ids=parents)
+    from SIERRA_HEALTHCARE.app.modules.operations.quantity_corrections import correction_context, plan_correction
+    correction_contexts=correction_context([line.id for line in lines.values()],lock=lock,snapshots=snapshots,states=openings,actual=_actual)
     if lock and locked_line_ids is not None and any(int(line.id) not in locked_line_ids for line in lines.values()):
         raise StaleComparison('A PO line was created after the locking snapshot. Compare the workbook again.')
     type_ids = {line.po_type_id for line in lines.values() if line.po_type_id}
@@ -458,8 +440,7 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
         provided = set(source.get('provided_fields', []))
         if line:
             row = {**source, **{field: getattr(line, field) for field in LINE_FIELDS | CORRECTION_FIELDS}}
-            if 'delivered' in provided:
-                row['delivered'] = source['delivered']
+            row['invoiced_qty'] = source.get('invoiced_qty') if source.get('invoiced_qty') is not None else snapshots[int(line.id)].invoiced_qty
             if 'line_status' in provided:
                 row['is_cancelled'] = source['line_status'] == 'Cancelled'
             row['po_status'] = source.get('po_status') if 'po_status' in provided else line.order.po_status
@@ -538,7 +519,7 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
                 errors_by_row[row['excel_row']].append(_error(row['excel_row'], 'PO Type', row.get('po_type'), 'PO Type changed or became inactive after comparison.'))
     stock_lines = [lines[(s.get('po_number'), s.get('line_number'))] for s in rows
                    if ('stock_availability_qty' in s.get('provided_fields', []) or
-                       s.get('patch_version', 1) >= 2 and {'quantity', 'remaining'} & set(s.get('provided_fields', [])))
+                       s.get('patch_version', 1) >= 2 and {'quantity', 'remaining', 'invoiced_qty'} & set(s.get('provided_fields', [])))
                    and (s.get('po_number'), s.get('line_number')) in lines]
     if stock_lines:
         from SIERRA_HEALTHCARE.app.modules.inventory.availability import attach_stock_availability
@@ -595,7 +576,7 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
                     if missing:
                         raise OpeningValidationError('NEW LINE / NOT FOUND: this PO/Line does not exist. New-line creation requires ' + ', '.join(missing) + '; a partial update cannot guess these values.')
                 amounts = _new_amounts(row)
-                derived = {field: source.get(field) for field in legacy.DERIVED_INPUT_KEYS if field not in {'remaining', 'delivered'}}
+                derived = {field: source.get(field) for field in legacy.DERIVED_INPUT_KEYS if field not in {'remaining', 'delivered', 'invoiced_qty'}}
                 validation = []
                 legacy._validate_derived_values(row, derived, n, validation)
                 errors.extend(e.as_dict() for e in validation)
@@ -608,15 +589,16 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
             else:
                 if line.line_type == 'NORMAL' and source.get('adjustment_description') not in (None, ''):
                     raise OpeningValidationError('Penalty Description for a normal Sales PO line must be recorded through Add Penalty. Excel cannot overwrite its audited penalty history.')
-                _apply_remaining_target(source, row, line, snap)
+                if source.get('delivered') is not None and source['delivered']!=int(line.delivered or 0):
+                    raise OpeningValidationError('Delivered is read-only history. Use INVOICED QTY in the current template for historical fulfilment corrections.')
+                if {'quantity','invoiced_qty','remaining'} & provided:
+                    plan=plan_correction(line,source,actor=actor,context=correction_contexts[int(line.id)],cancelled=row['is_cancelled'])
+                    row.update(_quantity_correction=plan.as_dict(),invoiced_qty=plan.invoiced,
+                        historical_remaining_adjustment=plan.adjustment,opening_invoiced_overlap_qty=plan.overlap)
+                    row['_remaining_message']='Explicit Remaining override' if plan.explicit_remaining else 'Remaining Automatically Recalculated'
                 if row['is_cancelled'] != line.is_cancelled:
                     from SIERRA_HEALTHCARE.app.modules.operations.line_cancellation import validate_line_cancellation
                     validate_line_cancellation(line, row['is_cancelled'], actor_id=actor.id, actor=actor, snapshot=snap)
-                if row.get('quantity') != line.quantity:
-                    if row['quantity'] is None or row['quantity'] < snap.invoiced_qty + snap.booked_qty + snap.on_hold_qty + snap.doe_qty + snap.opening_delivered_qty:
-                        raise OpeningValidationError('PO Quantity cannot be less than effective invoiced + active booked + active on-hold quantities.')
-                    if row['quantity'] < int(line.booked or 0) + int(line.on_hold or 0):
-                        raise OpeningValidationError('PO Quantity conflicts with existing synchronized booking/hold commitments. Review those records before reducing it.')
                 provided = set(source.get('provided_fields', []))
                 pricing_changed = any(row.get(field) != getattr(line, field) for field in ('price_wo_vat', 'vat_rate'))
                 if pricing_changed or (row.get('quantity') != line.quantity and row.get('vat_rate') is not None) or line.line_type == 'PENALTY' or 'entry_value' in provided or 'vat_amount' in provided:
@@ -634,7 +616,7 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
                 _compare_read_only(source, row, line, snap, opening, errors)
                 allowed_fields = _patch_physical_fields(source, line) if partial else EDITABLE_FIELDS - {'supervisor', 'med_rep'}
                 for field in sorted(allowed_fields):
-                    old, new = getattr(line, field), row.get(field)
+                    old, new = (snap.invoiced_qty if field=='invoiced_qty' else getattr(line, field)), row.get(field)
                     if old == new:
                         continue
                     if field == 'po_type_id':
@@ -681,9 +663,13 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
                 conflict = True
         has_changes = bool(physical_changes if partial else changes)
         expected_hash = _record_hash(line, source.get('po_number'), snap, opening, parents.get(source.get('po_number')))
+        if line:
+            from SIERRA_HEALTHCARE.app.modules.operations.quantity_corrections import context_version
+            expected_hash=digest([expected_hash,context_version(line,correction_contexts[int(line.id)])])
         row['line_status'] = 'Cancelled' if row.get('is_cancelled') else 'Active'
         proposal = {field: row.get(field) for field in LINE_FIELDS | CORRECTION_FIELDS}
         proposal['po_status'] = row.get('po_status')
+        proposal['quantity_correction']=row.get('_quantity_correction')
         proposal.update(imported_remaining_qty=row.get('imported_remaining_qty'), historical_invoiced_qty=row.get('historical_invoiced_qty'), changes=changes)
         proposal_hash = digest(proposal)
         if expected is not None and lock:
@@ -691,8 +677,8 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
             if (old.expected_record_hash != expected_hash or old.proposal_hash != proposal_hash
                     or old.operations_line_id != (line.id if line else None)):
                 raise StaleComparison(f'Excel row {n}: the PO line, commitments, or canonical master data changed after comparison. Compare again to review current old/new values.')
-        row['_review'] = dict(ordered_qty=line.quantity if line else row.get('quantity'),
-            proposed_ordered_qty=row.get('quantity'), ordered_changed='quantity' in provided,
+        row['_review'] = dict(old_invoiced=snap.invoiced_qty if snap else 0, new_invoiced=row.get('invoiced_qty',snap.invoiced_qty if snap else 0), doe_qty=snap.doe_qty if snap else 0, quantity_correction=row.get('_quantity_correction'), ordered_qty=line.quantity if line else row.get('quantity'),
+            proposed_ordered_qty=row.get('quantity'), ordered_changed=line is None or line.quantity!=row.get('quantity'),
             old_delivered=int(line.delivered or 0) if line else 0, new_delivered=int(row.get('delivered') or 0),
             old_remaining=snap.historical_remaining_qty if snap else 0,
             new_remaining=_proposed_remaining(row, snap, historical=True) if snap else row.get('remaining'),
@@ -709,7 +695,7 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
             historical_invoiced_qty=row.get('historical_invoiced_qty'), existing_effective_qty=snap.invoiced_qty if snap else 0,
             current_remaining_qty=snap.remaining_qty if snap else int(row.get('quantity') or 0) - int(row.get('opening_delivered_qty') or 0),
             projected_remaining_qty=_proposed_remaining(row, snap) if snap else (row.get('imported_remaining_qty') if row.get('imported_remaining_qty') is not None else int(row.get('quantity') or 0) - int(row.get('opening_delivered_qty') or 0)),
-            projected_effective_qty=snap.invoiced_qty if snap else row.get('historical_invoiced_qty') or 0,
+            projected_effective_qty=row.get('invoiced_qty',snap.invoiced_qty) if snap else row.get('historical_invoiced_qty') or 0,
             booked_qty=snap.booked_qty if snap else 0, on_hold_qty=snap.on_hold_qty if snap else 0,
             status='CONFLICT' if conflict else 'INVALID' if errors else 'VALID' if not line or has_changes else 'UNCHANGED',
             action='NEW_LINE' if not line else 'UPDATE_LINE' if has_changes else 'UNCHANGED',
@@ -784,7 +770,7 @@ def public_status(row):
 
 def public_changes(change_rows):
     return [dict(field=c.field_name, label=c.column_label, old_value=c.old_value,
-                 new_value=c.new_value, value_type=c.value_type, change_type=c.change_type) for c in change_rows if c.field_name != 'historical_remaining_adjustment']
+                 new_value=c.new_value, value_type=c.value_type, change_type=c.change_type) for c in change_rows if c.field_name not in {'historical_remaining_adjustment','opening_invoiced_overlap_qty'}]
 
 
 def new_line_values(row):

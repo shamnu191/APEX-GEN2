@@ -18,7 +18,7 @@ from SIERRA_HEALTHCARE.app.modules.operations.fulfillment_aggregates import effe
 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import apply_operations_scope
 from SIERRA_HEALTHCARE.app.modules.transfer_out.models import TransferOut, TransferOutReturn, TransferOutReturnLine
 
-PERSISTED_BOOKING_STATUSES = {"AWAITING_DELIVERY", "DELIVERED", "CANCELLED"}
+PERSISTED_BOOKING_STATUSES = {"AWAITING_DELIVERY", "DELIVERED", "RETURNED", "CANCELLED"}
 BOOKING_STATUSES = PERSISTED_BOOKING_STATUSES | {"PARTIALLY_RETURNED", "RETURNED"}
 
 _BOOKABLE_DOE_TOTALS = effective_doe_qty_subquery("bookable_doe_totals")
@@ -28,7 +28,7 @@ _BOOKABLE_HOLD_TOTALS = active_on_hold_qty_subquery("bookable_hold_totals")
 
 
 def _bookable_remaining_expression():
-    return remaining_qty_expression(invoiced=_BOOKABLE_INVOICE_TOTALS.c.invoiced_qty,
+    return remaining_qty_expression(invoiced=_BOOKABLE_INVOICE_TOTALS.c.invoiced_qty, historical_invoiced=_BOOKABLE_INVOICE_TOTALS.c.historical_invoiced_qty,
         booked=_BOOKABLE_BOOKING_TOTALS.c.booked_qty, held=_BOOKABLE_HOLD_TOTALS.c.on_hold_qty,
         doe=_BOOKABLE_DOE_TOTALS.c.doe_qty)
 
@@ -154,21 +154,12 @@ def _effective_physical_qty_expr():
 
 
 def _effective_returned_qty_expr():
-    """Confirmed returned quantity for the exact Transfer Out linked to a Booking."""
-    return (
-        select(func.coalesce(func.sum(TransferOutReturnLine.return_qty), 0))
-        .join(TransferOutReturn, TransferOutReturn.id == TransferOutReturnLine.return_id)
-        .where(
-            TransferOutReturn.transfer_out_id == _effective_transfer_id_expr(),
-            TransferOutReturn.status == "Confirmed",
-        )
-        .correlate(OperationsBooking)
-        .scalar_subquery()
-    )
+    from .stock_lifecycle import lifecycle
+    return lifecycle.returned_quantity_expression()
 
 
 def _apply_effective_status_filter(stmt, normalized_status: str):
-    if not normalized_status:
+    if not normalized_status or normalized_status == 'ALL':
         return stmt
     # Saved links keep their intended Pending meaning without a second filter.
     if normalized_status in {"ACTION_REQUIRED", "PENDING"}:
@@ -405,6 +396,7 @@ def _bookable_line_base():
         )
         .options(
             with_expression(OperationsOrderLine.tracking_invoiced_qty, _bookable_invoiced_expression()),
+            with_expression(OperationsOrderLine.tracking_historical_invoiced_qty, _BOOKABLE_INVOICE_TOTALS.c.historical_invoiced_qty),
             with_expression(OperationsOrderLine.tracking_doe_qty, func.coalesce(_BOOKABLE_DOE_TOTALS.c.doe_qty, 0)),
             with_expression(OperationsOrderLine.tracking_booked_qty, _bookable_booked_expression()),
             with_expression(OperationsOrderLine.tracking_on_hold_qty, _bookable_hold_expression()),
@@ -472,5 +464,5 @@ def bookable_operations_lines_statement(search: str, *, po_number: str | None = 
 def booking_counts_for_entry(entry_id: int):
     return select(
         func.coalesce(func.sum(OperationsBooking.booked_qty).filter(OperationsBooking.status == "AWAITING_DELIVERY"), 0).label("active_booked"),
-        func.coalesce(func.sum(OperationsBooking.booked_qty).filter(OperationsBooking.status == "DELIVERED"), 0).label("delivered"),
+        func.coalesce(func.sum(OperationsBooking.booked_qty).filter(OperationsBooking.status.in_(("DELIVERED", "RETURNED"))), 0).label("delivered"),
     ).where(OperationsBooking.operations_entry_id == int(entry_id))

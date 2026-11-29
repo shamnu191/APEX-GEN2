@@ -65,6 +65,25 @@ from .stock_visibility import can_view_request_stock
 bp = Blueprint("delivery_requests", __name__, url_prefix="/delivery-requests", template_folder="templates")
 
 
+@bp.before_request
+def returned_request_read_only():
+    # Scope and module access precede status disclosure. The canonical mutation
+    # services recheck under their locks; this also covers stale auxiliary forms.
+    identity=(request.view_args or {}).get('request_id')
+    if request.method not in ('POST','PUT','PATCH','DELETE') or not identity or not current_user.is_authenticated:return
+    if request.endpoint in ('delivery_requests.warehouse_draft_summary_pdf',):return
+    warehouse=module_permissions(current_user,'warehouse_delivery_requests')
+    requester=module_permissions(current_user,'operations_delivery_request')
+    if not (warehouse.view or requester.view):return
+    query=delivery_request_by_id_statement(identity,user=current_user) if warehouse.view else operations_delivery_request_by_id_statement(identity,user=current_user)
+    row=db.session.scalars(query).unique().one_or_none()
+    if row is not None:
+        from SIERRA_HEALTHCARE.app.modules.operations.stock_lifecycle import lifecycle, RETURNED_MESSAGE
+        if lifecycle.request_returned(row):
+            db.session.rollback()
+            return jsonify(ok=False,error=RETURNED_MESSAGE,message=RETURNED_MESSAGE),409
+
+
 @bp.after_request
 def private_request_preview_response(response):
     if request.endpoint in {
@@ -174,6 +193,8 @@ def request_from_sales_po(po_id):
     from .direct_po import direct_po_context, resolve_sales_po
     from .services import _normalize_requested_lines
     order, lines, is_celiac = resolve_sales_po(po_id, current_user)
+    from .return_navigation import sales_return_url
+    return_url = sales_return_url(po_id)
     if is_celiac:
         # The dedicated intake owns Celiac fields and optional item selection.
         # Old links are safe; forged ordinary POSTs never create a request.
@@ -198,8 +219,7 @@ def request_from_sales_po(po_id):
                 delivery_location=request.form.get('delivery_location'),
                 requested_delivery=requested_delivery_input(request.form))
             flash(f'Delivery Request {created.request_ref} submitted for Delivery Request Approval.','success')
-            return redirect(url_for('delivery_requests.operations_request_details',request_id=created.id)
-                if module_permissions(current_user,'operations_delivery_request').view else url_for('operations.order_tracking',po_id=po_id))
+            return redirect(return_url)
         except DeliveryRequestValidationError as exc:
             db.session.rollback()
             flash(str(exc),'error')
@@ -207,13 +227,13 @@ def request_from_sales_po(po_id):
             form_values['line_ids'] = request.form.getlist('line_ids')
             form_values['restored_po_number'] = order.external_po_number
             return render_template('delivery_requests/request.html', direct_po=direct_po_context(po_id,current_user),
-                form_values=form_values, return_url=url_for('operations.order_tracking',po_id=po_id)), 400
+                form_values=form_values, return_url=return_url, sales_return_url=return_url), 400
         except Exception:
             db.session.rollback()
             raise
     context = direct_po_context(po_id,current_user)
     return render_template('delivery_requests/request.html',direct_po=context,
-        return_url=url_for('operations.order_tracking',po_id=po_id))
+        return_url=return_url, sales_return_url=return_url)
 
 
 def _celiac_form_token():

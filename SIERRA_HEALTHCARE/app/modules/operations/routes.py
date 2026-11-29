@@ -106,13 +106,22 @@ def _serialize_operations_line_for_current_user(line, *, include_opening=False) 
     quantities = tracking_quantity_snapshots_by_line_ids([line.id])
     data = serialize_line(line, quantity_snapshot=quantities[int(line.id)])
     data["stock_status"] = line_value(line, "stock_availability_qty", quantity_snapshot=quantities[int(line.id)])
-    if include_opening and not _sales_order_view():
-        from SIERRA_HEALTHCARE.app.modules.historical_openings.services import opening_states
-        state = opening_states([int(line.id)]).get(int(line.id))
-        data.update(adjustment_value=str(line.adjustment_value) if line.adjustment_value is not None else None,
-                    imported_remaining_qty=state.opening.imported_remaining_qty if state else None,
-                    opening_version=state.opening.version if state else None,
-                    can_correct_opening=bool(current_user.is_admin))
+    if include_opening:
+        from .fulfillment_services import line_history
+        history=line_history(current_user,line.id)
+        data['doe_details']={'summary':history['line'],'entries':history['doe_entries'],'financial_visible':history['permissions']['view_doe_money']}
+        if not _sales_order_view():
+            from .quantity_corrections import correction_context,context_version
+            context=correction_context([line.id])[int(line.id)]
+            state=context['state']
+            data.update(adjustment_value=str(line.adjustment_value) if line.adjustment_value is not None else None,
+                can_correct_invoiced=bool(current_user.is_admin or state is None),
+                quantity_version=context_version(line,context),
+                quantity_basis={'opening_delivered':quantities[int(line.id)].opening_delivered_qty,
+                    'overlap':line.opening_invoiced_overlap_qty,'adjustment':line.historical_remaining_adjustment,
+                    'delivered':int(line.delivered or 0),'actual_invoiced':context['actual'],
+                    'matched':state.active_matched_qty if state else 0,'historical_invoiced':context['snapshot'].historical_invoiced_qty},
+                preview_url=url_for('operations.quantity_preview',line_id=line.id))
     if _sales_order_view():
         for key in SALES_HIDDEN_OPERATION_KEYS:
             data.pop(key, None)
@@ -755,6 +764,8 @@ def update_line(line_id: int):
     payload = request.get_json(silent=True) or request.form.to_dict()
     if _sales_order_view():
         return _error("Submit Sales edits for Staff approval using the existing PO popup.", 403)
+    if {'quantity','invoiced_qty'} & set(payload) and not payload.get('quantity_version'):
+        return _error('Reload the PO line to review current quantities before saving.',409)
     from .closure import lock_order_for_line
     lock_order_for_line(line_id)
     # Lock only the target line here. Reusing the list statement would also carry
@@ -790,6 +801,30 @@ def update_line(line_id: int):
     except IntegrityError:
         db.session.rollback()
         return _error("This PO Number + Line Number already exists.", 409)
+
+
+@bp.post('/lines/<int:line_id>/quantity-preview')
+@login_required
+@operations_edit_required
+def quantity_preview(line_id):
+    from .quantity_corrections import require_actor,correction_context,plan_correction,context_version
+    payload=request.get_json(silent=True) or {}
+    try:
+        require_actor(current_user)
+        line=db.session.scalar(select(OperationsOrderLine).where(OperationsOrderLine.id==line_id))
+        if line is None:return _error('Operations record not found.',404)
+        require_operations_line_access(current_user,line)
+        context=correction_context([line_id])[line_id]
+        if payload.get('quantity_version')!=context_version(line,context):
+            return _error('Quantities or commitments changed. Reload and review this PO line.',409)
+        plan=plan_correction(line,payload,actor=current_user,context=context)
+        price=line.price_w_vat
+        from SIERRA_HEALTHCARE.app.modules.inventory.availability import attach_stock_availability,stock_coverage
+        attach_stock_availability([line])
+        return jsonify(ok=True,quantities=plan.as_dict(),stock_status=stock_coverage(line.stock_availability_qty,plan.remaining).label,
+            total_po_price=str(line._total(price,plan.ordered)),total_remaining_price=str(line._total(price,plan.remaining)))
+    except (ValueError,PermissionError) as exc:
+        return _error(str(exc),403 if isinstance(exc,PermissionError) else 400)
 
 
 @bp.post("/lines/<int:line_id>/transfer-sales")
@@ -903,6 +938,7 @@ def download_template():
     try:
         output = template_bytes()
     except (OSError, ValueError):
+        current_app.logger.exception("Sales PO template asset failed integrity validation: %s", TEMPLATE_FILENAME)
         return _error("The current Sales PO template is unavailable or invalid. Restore the complete current application package.", 503)
     response = send_file(
         output,
@@ -1042,7 +1078,10 @@ def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool 
     from .booking_services import inventory_removal_reallocation_groups
     line = booking.operations_entry
     item = booking.item or line.item
+    from .stock_lifecycle import lifecycle as stock_lifecycle
+    owned_lines = stock_lifecycle.booking_lines([booking])
     transfer = booking.transfer_out or (booking.fulfillment_owner_booking.transfer_out if booking.fulfillment_owner_booking_id and booking.fulfillment_owner_booking else None)
+    transfer = transfer or (owned_lines[0].transfer_out if owned_lines else None)
     collective = booking.replacement_group is not None and booking.replacement_group.mapping_mode == "COLLECTIVE"
     quantities = canonical_quantities(line)
     tracking = tracking_quantity_snapshots_by_line_ids([line.id]).get(int(line.id)) if include_line_tracking else None
@@ -1060,22 +1099,14 @@ def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool 
         for row in (active_allocations or booking.physical_fulfillment_groups)
         if row.item is not None
     )
-    transfer_returns = []
-    transferred_qty = int(transfer.total_quantity) if transfer else 0
-    returned_qty = 0
-    if transfer:
-        for return_txn in transfer.returns:
-            if return_txn.status != "Confirmed":
-                continue
-            qty = int(return_txn.total_quantity or 0)
-            returned_qty += qty
-            transfer_returns.append({
-                "id": int(return_txn.id),
-                "return_ref": return_txn.return_ref,
-                "returned_qty": qty,
-                "return_date": format_business_datetime(return_txn.confirmed_at or return_txn.created_at),
-                "status": return_txn.status,
-            })
+    from .stock_lifecycle import lifecycle as stock_lifecycle
+    return_information = stock_lifecycle.history([booking], user=current_user)
+    transfer_returns = return_information['entries']
+    transferred_qty = sum(int(row.quantity) for row in stock_lifecycle.booking_lines([booking]))
+    returned_qty = return_information['returned_qty']
+    from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking, UNSUCCESSFUL
+    asn_status = db.session.scalar(select(ASNBooking.status).where(ASNBooking.id == booking.booking_header_id)) if booking.booking_header_id else None
+    readonly = asn_status in UNSUCCESSFUL or stock_lifecycle.booking_returned(booking)
     effective_status = booking.effective_status
     effective_status_label = booking.effective_status_label
     batch_summary = _booking_batch_summary(booking)
@@ -1153,7 +1184,7 @@ def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool 
             else (format_business_date(booking.delivery_date) if booking.delivery_date else "Not scheduled"),
         # Backward-compatible per-booking delivered value for older callers.
         # The current Booking Status UI uses line_delivered_qty instead.
-        "delivered_qty": int(booking.booked_qty) if booking.status == "DELIVERED" else 0,
+        "delivered_qty": int(booking.booked_qty) if booking.status in ("DELIVERED", "RETURNED") else 0,
         "allocated_qty": sum(int(row.allocated_qty) for row in active_allocations),
         "allocation_status": ("Stock reselection required" if reallocation_groups else "Collective allocation" if booking.fulfillment_owner_booking_id else "Batch Allocated" if active_allocations else (allocation_data["status_label"] if allocation_data else "Not Allocated")),
         "allocation": allocation_data,
@@ -1181,7 +1212,10 @@ def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool 
         ),
         "return_refs": [row["return_ref"] for row in transfer_returns],
         "returns": transfer_returns,
-        "can_allocate": booking.status == "AWAITING_DELIVERY" and not booking.batch_allocations and not collective,
+        "readonly": readonly,
+        "return_information": return_information,
+        "return_information_html": render_template("components/stock_return_information.html", return_information=return_information),
+        "can_allocate": not readonly and booking.status == "AWAITING_DELIVERY" and not booking.batch_allocations and not collective,
         "reallocation_groups": [{
             "allocation_id": str(group.id), "allocation_ref": group.allocation_ref,
             "item_name": group.item.item_name if group.item else "Item",
@@ -1190,8 +1224,8 @@ def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool 
             "url": url_for("operations.allocate_booking_page", booking_id=group.operations_booking_id,
                            replacement_allocation_id=group.id),
         } for group in reallocation_groups],
-        "can_cancel": booking.status == "AWAITING_DELIVERY",
-        "can_deliver": booking.status == "AWAITING_DELIVERY" and not reallocation_groups and module_permissions(current_user, "transfer_out").edit,
+        "can_cancel": not readonly and booking.status == "AWAITING_DELIVERY",
+        "can_deliver": not readonly and booking.status == "AWAITING_DELIVERY" and not reallocation_groups and module_permissions(current_user, "transfer_out").edit,
     }
 
 
@@ -1527,10 +1561,11 @@ def booking_details(booking_id: int):
     booking = db.session.execute(booking_by_id_statement(booking_id, user=current_user)).scalar_one_or_none()
     if booking is None:
         return _error("Booking not found.", 404)
+    data = _booking_payload(booking)
     return jsonify({
         "ok": True,
-        "booking": _booking_payload(booking),
-        "can_edit": module_permissions(current_user, BOOKING_PERMISSION_KEY).edit,
+        "booking": data,
+        "can_edit": module_permissions(current_user, BOOKING_PERMISSION_KEY).edit and not data["readonly"],
     })
 
 
@@ -1578,6 +1613,9 @@ def update_booking_route(booking_id: int):
 def allocate_booking_page(booking_id: int):
     from .booking_services import inventory_removal_reallocation_groups
     booking = _require_booking_scope(booking_id)
+    from .stock_lifecycle import lifecycle as stock_lifecycle
+    try:stock_lifecycle.guard_booking(booking)
+    except BookingValidationError as exc:return _error(str(exc),409)
     if booking.status != "AWAITING_DELIVERY":
         return render_template("errors/403.html", default_landing_endpoint="operations.booked_qty"), 403
     reallocation_group = None
@@ -1824,7 +1862,7 @@ def export_bookings():
             "wrap_columns": ["Requested Delivery", "Warehouse Confirmed Delivery", "PO References", "Booking References", "Transfer Out References"],
         },{
             "name": "ASN Booking Parents",
-            "headers": ["ASN Number","ASN Status","Delivery Date","Item Count","Line Count","PO References","Booked Quantity","Allocated Quantity","Remaining to Allocate"],
+            "headers": ["ASN Number","ASN Status","Delivery Date","Item Count","Line Count","PO References","ASN Quantity","Physical Booked Quantity","Allocated Quantity","Unallocated Quantity"],
             "rows": schedule_asn_export_rows(state=state,user=current_user),
             "text_columns": ["ASN Number","PO References"],
             "note": "One canonical ASN Booking parent; totals and PO references contain only authorized Sales-area lines.",
@@ -1856,6 +1894,8 @@ def _load_delivery_booking(booking_id: int) -> OperationsBooking:
         if owner is None:
             raise BookingValidationError('The collective stock owner is not available to your account.')
         booking = owner
+    from .stock_lifecycle import lifecycle as stock_lifecycle
+    stock_lifecycle.guard_booking(booking)
     if booking.status != "AWAITING_DELIVERY":
         raise BookingValidationError("Only an Awaiting Delivery booking can be delivered.")
     return booking
@@ -1875,7 +1915,7 @@ def booking_delivery(booking_id: int):
     try:
         booking = _load_delivery_booking(booking_id)
     except BookingValidationError as exc:
-        return render_template("errors/403.html", default_landing_endpoint="operations.booked_qty"), 403
+        return _error(str(exc),409)
     from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import can_access_operations_line
     collective = booking.replacement_group is not None and booking.replacement_group.mapping_mode == 'COLLECTIVE'
     collective_members = [booking, *booking.fulfillment_members] if collective else [booking]

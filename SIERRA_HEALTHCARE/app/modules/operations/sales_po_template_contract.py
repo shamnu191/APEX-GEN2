@@ -1,22 +1,22 @@
-"""Canonical Sales PO upload/download/export format (APEX 0226).
+"""Canonical Sales PO upload/download/export format (APEX 0239).
 
 The matching export supplies read-only business values. The downloadable blank
 upload template shares its exact headers but cannot directly post DOE/penalties,
-booking/invoice/stock fields. Delivery Mode and Facility Type are valid
+booking/stock fields. INVOICED QTY is an authorized absolute historical correction. Delivery Mode and Facility Type are valid
 Excel inputs, resolved using the existing canonical line fields and Facility Types Master Data.
 """
 from io import BytesIO
 from pathlib import Path
 
-TEMPLATE_VERSION = "0226"
-TEMPLATE_FILENAME = "Sales_PO_39_Column_Template.xlsx"
+TEMPLATE_VERSION = "0239"
+TEMPLATE_FILENAME = "Sales_PO_38_Column_Template.xlsx"
 SHEET_NAME = "PO"
 
 # Exact additional/renamed column headings accepted by the established
 # partial-update upload parser; all older official headings remain valid.
 # The Penalty Description heading needs special revised-layout disambiguation:
 # legacy PENALTY lines have an editable adjustment_description, while the
-# revised report's column AK is a history summary that must never post one.
+# revised report's column AJ is a history summary that must never post one.
 HEADER_FIELDS = (
     ("PO Number", "po_number"), ("Line Number", "line_number"),
     ("Tender", "tender"), ("Hospital Internal PO", "hospital_internal_po"),
@@ -26,7 +26,7 @@ HEADER_FIELDS = (
     ("Delivery Mode", "delivery_mode"), ("Facility Name", "facility_name"), ("Facility Type", "facility_type"),
     ("Schedule Date", "schedule_date"), ("Price", "price_wo_vat"),
     ("VAT %", "vat_rate"), ("Price With VAT", "price_w_vat"),
-    ("QTY", "quantity"), ("Delivered", "delivered"),
+    ("QTY", "quantity"),
     ("REMAINING QTY", "remaining"), ("ON HOLD QTY", "on_hold"),
     ("BOOKED QTY", "booked"), ("INVOICED QTY", "invoiced_qty"),
     ("DOE Quantity", "doe_qty"),
@@ -46,8 +46,8 @@ HEADER_FIELDS = (
 HEADERS = tuple(name for name, _ in HEADER_FIELDS)
 FIELD_KEYS = tuple(key for _, key in HEADER_FIELDS)
 COLUMN_COUNT = len(HEADERS)
-EXPORT_FORMAT = "sales_po_39_columns_0226"
-assert len(HEADERS) == 39 and len({name.casefold() for name in HEADERS}) == 39
+EXPORT_FORMAT = "sales_po_38_columns_0239"
+assert len(HEADERS) == 38 and len({name.casefold() for name in HEADERS}) == 38
 assert len(set(FIELD_KEYS)) == COLUMN_COUNT
 
 REFERENCE_ONLY_REVISED_FIELDS = frozenset({
@@ -69,8 +69,8 @@ def validate_template_workbook(workbook):
         raise ValueError("The Sales PO template must contain exactly one PO worksheet.")
     sheet = workbook[SHEET_NAME]
     if sheet.max_column != COLUMN_COUNT or tuple(cell.value for cell in sheet[1]) != HEADERS:
-        raise ValueError("The Sales PO template does not match the approved 39-column contract.")
-    if sheet.freeze_panes != "A2" or sheet.auto_filter.ref != "A1:AM101":
+        raise ValueError("The Sales PO template does not match the approved 38-column contract.")
+    if sheet.freeze_panes != "A2" or sheet.auto_filter.ref != "A1:AL101":
         raise ValueError("The Sales PO template is missing the current freeze panes or filter.")
     return sheet
 

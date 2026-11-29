@@ -260,6 +260,9 @@ def _load_request_lines_locked(request_id: int, *, actor_user) -> tuple[Delivery
     from .approval_services import has_full_request_scope
     if not has_full_request_scope(actor_user, request_row):
         raise DeliveryRequestOfferError("This Delivery Request is outside your authorized Warehouse scope.", status_code=403)
+    from SIERRA_HEALTHCARE.app.modules.operations.stock_lifecycle import lifecycle
+    try:lifecycle.guard_request(request_row)
+    except ValueError as exc:raise DeliveryRequestOfferError(str(exc)) from exc
     if request_row.is_celiac and request_row.operations_order_id is not None:
         # Match PO editing/closure's header -> source-line order. The complete
         # Celiac calculation also takes this header lock, preventing its source
@@ -1733,6 +1736,9 @@ def _fulfill_private_offer(*, request_row: DeliveryRequest, offer: DeliveryReque
         source_type="Other",
         source_record_id=int(request_row.id),
     )
+    transfer.delivery_request_id = request_row.id
+    db.session.flush()
+
     request_row.status = DELIVERY_REQUEST_ACCEPTED
     request_row.updated_at = now
     accepted_ids = {int(row.delivery_request_line_id) for row in stock_offer_lines}
@@ -1801,6 +1807,10 @@ def _require_full_request_scope(actor_user, request_row):
         DeliveryRequest.id == request_row.id, request_cost_visibility_predicate(actor_user)
     )) is None:
         raise DeliveryRequestOfferError("This request requires authorized Staff access.")
+
+    from SIERRA_HEALTHCARE.app.modules.operations.stock_lifecycle import lifecycle
+    try:lifecycle.guard_request(request_row)
+    except ValueError as exc:raise DeliveryRequestOfferError(str(exc)) from exc
 
 
 def respond_to_warehouse_offer(*, request_id: int, actor_user, action: str, rejection_reason: str | None = None, expected_version=None) -> DeliveryRequestOffer:

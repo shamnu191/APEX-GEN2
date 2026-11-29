@@ -28,7 +28,7 @@
       catch (_) { if (remaining) remaining.textContent = '—'; input.setAttribute('aria-invalid', 'true'); }
     };
     input.addEventListener('input', paint); // Never rebuild or reset a live input.
-    input.addEventListener('wheel', event => { if (document.activeElement === input) event.preventDefault(); }, {passive: false});
+    input.addEventListener('wheel', () => { if (input.type === 'number') input.blur(); }, {passive: true});
     return {
       setSource(raw) {
         if (typeof raw === 'number' && !Number.isSafeInteger(raw)) throw new Error('Stock quantity needs an exact server refresh.');

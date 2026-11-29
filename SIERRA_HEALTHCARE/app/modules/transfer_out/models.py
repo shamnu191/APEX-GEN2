@@ -36,6 +36,7 @@ class TransferOut(db.Model):
     # Generic nullable source key makes this engine future-compatible with an Invoice
     # or another upstream module without rebuilding the Transfer Out tables.
     source_record_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    delivery_request_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("delivery_requests.id", ondelete="RESTRICT"), nullable=True, index=True)
     replacement_mode: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     destination_type: Mapped[str] = mapped_column(String(32), nullable=False)
     destination_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -242,6 +243,7 @@ class TransferOutLine(db.Model):
     item_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=False)
     location_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("locations.id", ondelete="RESTRICT"), nullable=False)
     replacement_pair_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("transfer_out_replacement_original_lines.id", ondelete="RESTRICT"), nullable=True)
+    operations_booking_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("operations_bookings.id", ondelete="RESTRICT"), nullable=True, index=True)
     quantity: Mapped[int] = mapped_column(BigInteger, nullable=False)
     batch: Mapped[str] = mapped_column(String(128), nullable=False)
     mfg_date: Mapped[object] = mapped_column(Date, nullable=False)

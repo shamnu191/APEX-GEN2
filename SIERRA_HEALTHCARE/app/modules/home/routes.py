@@ -218,6 +218,8 @@ def display_preferences():
 @bp.get('/attention')
 @login_required
 def attention_queue():
+    from SIERRA_HEALTHCARE.app.core.list_pagination import list_size
+    per_page=list_size()
     category=str(request.args.get("category") or "")
     from flask import abort
     from SIERRA_HEALTHCARE.app.core.pagination import Page
@@ -228,7 +230,7 @@ def attention_queue():
     from sqlalchemy import select,func
     total=db.session.execute(select(func.count()).select_from(stmt)).scalar_one()
     page_number=max(1,request.args.get('page',1,type=int) or 1)
-    if page_number > max(1,(total+9)//10):page_number=1
-    rows=list(db.session.execute(select(stmt).order_by(stmt.c.id.desc()).limit(10).offset((page_number-1)*10)).mappings())
-    page=Page(items=rows,page=page_number,per_page=10,total=total)
+    if page_number > max(1,(total+per_page-1)//per_page):page_number=1
+    rows=list(db.session.execute(select(stmt).order_by(stmt.c.id.desc()).limit(per_page).offset((page_number-1)*per_page)).mappings())
+    page=Page(items=rows,page=page_number,per_page=per_page,total=total)
     return render_template('home/attention_queue.html',definition=definition,queue_page=page,record_url=lambda row:record_url(current_user,category,row.id))

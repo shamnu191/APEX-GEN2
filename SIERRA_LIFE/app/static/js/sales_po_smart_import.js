@@ -173,11 +173,13 @@
       'Invalid or conflicting lines block the entire update. No rows are silently skipped.';
     rememberLocation(); sync();
   }
-  function valueHtml(value) {
+  function valueHtml(value, field) {
     if (value === null || value === '') return '<span class="po-import-blank">Blank</span>';
     if (value === undefined) return '<span class="po-import-blank">—</span>';
-    const text = String(value);
-    if (text.length > 180 || text.split('\n').length > 3) {
+    const raw = String(value);
+const parts = field === 'schedule_date' && /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+const text = parts ? `${parts[3]}-${parts[2]}-${parts[1]}` : raw;
+if (text.length > 180 || text.split('\n').length > 3) {
       return `<details class="po-import-value-details"><summary><b class="po-import-value-preview">${esc(text.slice(0, 135))}${text.length > 135 ? '…' : ''}</b><span>Show full value (${count(text.length)} characters)</span></summary><div class="po-import-value">${esc(text)}</div></details>`;
     }
     return `<div class="po-import-value">${esc(text)}</div>`;
@@ -196,7 +198,7 @@
         const help = changeHelp[change.change_type];
         return `<tr data-source-row="${esc(row.id)}" data-field="${esc(change.field || '')}" data-change-type="${esc(change.change_type || '')}"${first ? ' class="po-import-source-start"' : ''}>` +
           (first ? `<td rowspan="${span}">${esc(count(row.excel_row))}</td><td rowspan="${span}"><strong class="mono">${esc(row.po_number)}</strong><small class="mono">Line ${esc(row.line_number)}</small></td><td rowspan="${span}">${esc(row.item_code || '—')}<small class="mono">${esc(row.nupco_code || '—')}</small><small>${esc(row.item_name || '')}</small></td>` : '') +
-          `<td class="po-import-change-type"><span>${esc(type)}</span>${help ? `<small>${esc(help)}</small>` : ''}</td><td>${esc(change.label || change.field || '—')}</td><td class="po-import-old">${valueHtml(change.old_value)}</td><td class="po-import-new">${valueHtml(change.new_value)}</td>` +
+          `<td class="po-import-change-type"><span>${esc(type)}</span>${help ? `<small>${esc(help)}</small>` : ''}</td><td>${esc(change.label || change.field || '—')}</td><td class="po-import-old">${valueHtml(change.old_value, change.field)}</td><td class="po-import-new">${valueHtml(change.new_value, change.field)}</td>` +
           (first ? `<td rowspan="${span}">${rowStatus(row.status)}${errors.map(error => `<p class="po-import-validation-issue">${esc(error)}</p>`).join('')}</td>` : '') + '</tr>';
       }).join('');
     }).join('') || '<tr><td colspan="8"><div class="empty-state"><strong>No matching comparison rows</strong><span>Change the current search or result filter.</span></div></td></tr>';

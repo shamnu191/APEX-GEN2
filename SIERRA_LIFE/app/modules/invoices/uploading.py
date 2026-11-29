@@ -5,6 +5,7 @@ A workbook is bounded to 10MB/10,000 rows; previews expose at most 100 rows.
 """
 from __future__ import annotations
 from io import BytesIO
+from apex_runtime.date_formats import EXCEL_DATE_FORMAT, DATE_INPUT_HELP
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.comments import Comment
@@ -166,14 +167,14 @@ def invoice_template_bytes():
         elif key == 'reconciliation_reason': comment += 'Required (5–2000 characters) for HISTORICAL mode. Never inferred from a date.'
         elif key == 'value': comment += 'Line value, not entire invoice total. Blank is calculated; supplied value must equal the current PO line price including VAT × invoice quantity, at 3 decimals.'
         elif key in {'tender', 'hospital_store', 'sales_rep'}: comment += 'Blank uses the matched Sales Orders line. A supplied value is validated against that same line, never used to change it.'
-        elif key == 'payment_date': comment += 'Required when the invoice group is Paid = Yes. Use an Excel date or YYYY-MM-DD.'
+        elif key == 'payment_date': comment += 'Required when the invoice group is Paid = Yes. ' + DATE_INPUT_HELP
         elif key in {'receipt', 'paid'}: comment += 'Yes/No. Blank inherits an explicit sibling-row value for this invoice; otherwise defaults to No.'
         elif key == 'nupco_code': comment += 'Text identifier. Must match PO + Line and the existing canonical Item Master item. Preserve leading zeros.'
         elif kind == 'text': comment += 'Use Text for identifiers and preserve leading zeros.'
         cell.comment = Comment(comment, 'APEX')
         col = get_column_letter(index)
         ws.column_dimensions[col].width = 32 if kind in {'note','context'} else 23 if kind == 'text' else 18
-        ws.column_dimensions[col].number_format = '@' if kind == 'text' else '0.000' if kind == 'money' else 'yyyy-mm-dd' if kind == 'date' else 'General'
+        ws.column_dimensions[col].number_format = '@' if kind == 'text' else '0.000' if kind == 'money' else EXCEL_DATE_FORMAT if kind == 'date' else 'General'
         # Bound formatting to the starter input rows; validation range has no cells.
         for r in range(2, 102):
             ws.cell(r,index).number_format = ws.column_dimensions[col].number_format
@@ -198,7 +199,7 @@ def invoice_template_bytes():
         ('Payment', 'Paid Yes requires Payment Date. Paid No cannot carry a Payment Date in this workbook.'),
         ('Receipt', 'Invoice Yes/No status, not a Warehouse Receipt identifier. ASN / GR / SUS are existing text references.'),
         ('Quantities', 'Aggregate uploaded quantities per exact Operations line; canonical Remaining is checked under locks at save.'),
-        ('Safety', 'No formulas, macros or external workbook links. Use Text for identifiers, actual Excel dates or YYYY-MM-DD.'),
+        ('Safety', 'No formulas, macros or external workbook links. Use Text for identifiers. ' + DATE_INPUT_HELP),
         ('Limit', '10 MB and 10,000 rows per upload. All-or-nothing import; 50,000+ stored records still use server-side pagination.'),
         ('Legacy workbooks', 'Optional old Item Code/Name columns are ignored; they never identify or override an item.'),
     ]

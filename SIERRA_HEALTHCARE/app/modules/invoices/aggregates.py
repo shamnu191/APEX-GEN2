@@ -1,6 +1,6 @@
 from __future__ import annotations
 from collections.abc import Iterable
-from sqlalchemy import func, select, union_all
+from sqlalchemy import func, select, union_all, literal
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.invoices.models import INVOICE_STATUS_ACTIVE, Invoice, InvoiceLine
 from SIERRA_HEALTHCARE.app.modules.historical_openings.models import HistoricalOpening, OpeningInvoiceMatch
@@ -26,13 +26,13 @@ def effective_invoiced_qty_subquery(name: str = 'effective_invoice_qty', *, line
     Optional line_ids bounds write-validation/import aggregates to their chunk.
     """
     actual = (select(InvoiceLine.operations_order_line_id.label('line_id'),
-                     InvoiceLine.invoice_qty.label('qty'))
+                     InvoiceLine.invoice_qty.label('qty'), literal(0).label('historical_qty'))
               .join(Invoice, Invoice.id == InvoiceLine.invoice_id)
               .where(Invoice.status == INVOICE_STATUS_ACTIVE))
     opening = select(HistoricalOpening.operations_line_id.label('line_id'),
-                     HistoricalOpening.historical_invoiced_qty.label('qty'))
+                     HistoricalOpening.historical_invoiced_qty.label('qty'), HistoricalOpening.historical_invoiced_qty.label('historical_qty'))
     matched = (select(HistoricalOpening.operations_line_id.label('line_id'),
-                      (-OpeningInvoiceMatch.matched_qty).label('qty'))
+                      (-OpeningInvoiceMatch.matched_qty).label('qty'), literal(0).label('historical_qty'))
                .select_from(OpeningInvoiceMatch)
                .join(HistoricalOpening, HistoricalOpening.id == OpeningInvoiceMatch.opening_id)
                .join(InvoiceLine, InvoiceLine.id == OpeningInvoiceMatch.invoice_line_id)
@@ -46,7 +46,7 @@ def effective_invoiced_qty_subquery(name: str = 'effective_invoice_qty', *, line
         matched = matched.where(HistoricalOpening.operations_line_id.in_(ids))
     legs = union_all(actual, opening, matched).subquery(name + '_legs')
     return (select(legs.c.line_id.label('operations_order_line_id'),
-                   func.sum(legs.c.qty).label('invoiced_qty'))
+                   func.sum(legs.c.qty).label('invoiced_qty'), func.sum(legs.c.historical_qty).label('historical_invoiced_qty'))
             .group_by(legs.c.line_id).subquery(name))
 
 

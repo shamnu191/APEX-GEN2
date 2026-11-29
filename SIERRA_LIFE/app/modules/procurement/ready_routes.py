@@ -66,7 +66,7 @@ def _header_actions(rows):
 
 def _page(data, rows=None):
     return Page(items=rows if rows is not None else data.get('rows', data.get('lines', [])),
-                page=int(data.get('page', 1)), per_page=10, total=int(data.get('total', 0)))
+                page=int(data.get('page', 1)), per_page=int(data.get('per_page',10)), total=int(data.get('total', 0)))
 
 
 def _ids(value):

@@ -2,6 +2,8 @@ from io import BytesIO
 from zipfile import ZipFile
 from datetime import date,datetime
 import re
+from apex_runtime.date_formats import EXCEL_DATE_FORMAT, DATE_INPUT_HELP
+from openpyxl.comments import Comment
 from openpyxl import Workbook,load_workbook
 from openpyxl.worksheet.datavalidation import DataValidation
 HEADERS=('PO Number','Line Number','Booked Quantity','ASN Number','Delivery Date','ASN Status')
@@ -11,8 +13,10 @@ def template():
     for col,width in zip('ABCDEF',[25,20,22,28,20,22]):ws.column_dimensions[col].width=width
     for row in ws.iter_rows(min_row=2,max_row=5001):
         for c in row:c.number_format='@'
-        row[2].number_format='0';row[4].number_format='yyyy-mm-dd'
-    dv=DataValidation(type='list',formula1='"Approved,Rejected,Not Delivered,Cancelled,Delivered"',allow_blank=False);ws.add_data_validation(dv);dv.add('F2:F5001')
+        row[2].number_format='0';row[4].number_format=EXCEL_DATE_FORMAT
+    ws['E1'].comment=Comment('Optional. ' + DATE_INPUT_HELP, 'APEX')
+    ws.column_dimensions['E'].number_format=EXCEL_DATE_FORMAT
+    dv=DataValidation(type='list',formula1='"New,Approved"',allow_blank=False);ws.add_data_validation(dv);dv.add('F2:F5001')
     from openpyxl.styles import Font,PatternFill
     for c in ws[1]:c.font=Font(bold=True,color='FFFFFF');c.fill=PatternFill('solid',fgColor='245677')
     out=BytesIO();wb.save(out);return out.getvalue()

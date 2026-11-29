@@ -45,4 +45,5 @@
 <script src="{{ url_for('static',filename='js/delivery_actions_0202.js') }}?v=0208" defer></script>
 </div>
 {% endif %}
+{% if delivery_request %}{% with return_information=stock_return_information(delivery_request) %}{% include 'components/stock_return_information.html' %}{% endwith %}{% endif %}
 {% endblock %}

@@ -159,6 +159,8 @@ def create_app(config_class=Config):
     from SIERRA_LIFE.app.modules.warehouse_stock_holdings.routes import bp as warehouse_stock_holdings_bp
 
     app.register_blueprint(auth_bp)
+    from .core.list_pagination import install as install_list_pagination
+    install_list_pagination(app)
     app.register_blueprint(home_bp)
     app.register_blueprint(email_connections_bp)
     app.register_blueprint(admin_bp)
@@ -230,6 +232,15 @@ def create_app(config_class=Config):
     init_worker(app)
     from SIERRA_LIFE.app.core.module_loading import register_module_loading
     register_module_loading(app)
+
+    @app.context_processor
+    def stock_return_context():
+        def stock_return_information(row):
+            from flask_login import current_user
+            from SIERRA_LIFE.app.modules.operations.stock_lifecycle import lifecycle
+            return lifecycle.request_history(row, current_user)
+        from SIERRA_LIFE.app.modules.delivery_requests.lifecycle import delivery_lifecycle
+        return {'stock_return_information': stock_return_information, 'delivery_lifecycle': delivery_lifecycle}
 
     @app.context_processor
     def inject_table_layout_permissions():
@@ -343,6 +354,11 @@ def create_app(config_class=Config):
     def business_datetime_filter(value):
         return format_business_datetime(value)
 
+    @app.template_filter("upload_date")
+    def upload_date_filter(value):
+        from apex_runtime.date_formats import display_date
+        return display_date(value)
+
     @app.template_filter("business_date")
     def business_date_filter(value):
         return format_business_date(value)
@@ -362,10 +378,11 @@ def create_app(config_class=Config):
     @app.template_filter("delivery_status_class")
     def delivery_status_class_filter(value):
         code = str(value or "").strip().upper()
-        if code in {"ACCEPTED", "AUTO_APPROVED", "CONVERTED_TO_BOOKING"}:
+        if code in {"ACCEPTED", "AUTO_APPROVED", "CONVERTED_TO_BOOKING", "DELIVERED"}:
             return "status-tone-success"
         if code in {"PENDING", "PENDING_WAREHOUSE_REVIEW", "AWAITING_REQUESTER_RESPONSE", "AWAITING_RESPONSE", "PENDING_WAREHOUSE", "PENDING_RESPONSE"}:
             return "status-tone-warning"
+        if code in {"RETURNED", "PARTIALLY_RETURNED"}:return "status-tone-warning"
         if code in {"REJECTED"}:
             return "status-tone-danger"
         if code in {"UNABLE_TO_SUPPLY"}:

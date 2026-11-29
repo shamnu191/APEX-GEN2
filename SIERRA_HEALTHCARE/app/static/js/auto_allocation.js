@@ -135,11 +135,12 @@
   function showPager(pagination, callback) {
     const node = $('aaPager'); if (!node) return;
     node.replaceChildren();
+    const range=root.querySelector('[data-list-range]');if(range)range.textContent=`${pagination.total?(pagination.page-1)*pagination.per_page+1:0}–${Math.min(pagination.page*pagination.per_page,pagination.total)} of ${pagination.total}`;
     $('aaRecordCount').textContent = `${num(pagination.total)} records · Page ${pagination.page} of ${pagination.pages}`;
     const count = Math.min(pagination.pages,window.innerWidth < 540 ? 3 : window.innerWidth < 900 ? 6 : 10);
     const start = Math.max(1,Math.min(pagination.page-Math.floor(count/2),pagination.pages-count+1));
     function button(text,page,disabled,current=false) {
-      const btn=document.createElement('button'); btn.type='button'; btn.className='btn btn-secondary';btn.textContent=text;btn.disabled=disabled;
+      const btn=document.createElement('button'); btn.type='button'; btn.className='btn btn-secondary pagination-page';btn.textContent=root.dataset.mode==='drafts'?({'First':'«','Previous':'‹','Next':'›','Last':'»'}[text]||text):text;btn.setAttribute('aria-label',text);btn.disabled=disabled;
       if(current) btn.setAttribute('aria-current','page');
       btn.addEventListener('click',()=>callback(page)); node.append(btn);
     }
@@ -480,6 +481,7 @@
     draftController?.abort();draftController=new AbortController();const ticket=++draftTicket;
     const form=$('aaDraftSearch'),context=candidate||appliedDraftFilters||Object.fromEntries(new FormData(form));
     const params=new URLSearchParams(context);params.set('page',String(page));
+    const size=root.querySelector('[data-list-size] input');if(size)params.set('per_page',size.value);
     const result=await api('/api/drafts?'+params,{signal:draftController.signal});if(ticket!==draftTicket)return;
     appliedDraftFilters={...context};
     const m=result.metrics||{},history=result.scope==='history';
@@ -488,6 +490,7 @@
     $('aaDraftRows').innerHTML=result.rows.length?result.rows.map(d=>`<tr><td><strong>${esc(d.draft_ref)}</strong></td><td>${esc(d.creator)}</td><td>${esc(d.created)}</td><td>${esc(d.modified)}</td><td class="num">${num(d.line_count)}</td><td><span class="aa-tag">${esc(d.validation||d.status)}</span><small>${d.status==='DRAFT'?'Live recheck on open · No stock reserved':'Committed snapshot'}</small></td><td><div class="aa-actions"><a class="btn btn-secondary" href="${esc(d.view_url)}">${history?'View Booking History':'View Draft'}</a>${config.can_edit&&d.status==='DRAFT'&&!d.has_booking_links?`<a class="btn btn-secondary" href="${esc(d.continue_url)}">Continue Draft</a><button class="btn btn-secondary" data-delete="${esc(d.id)}" data-ref-label="${esc(d.draft_ref)}" data-version="${d.version}" type="button">Delete Draft</button>`:''}</div></td></tr>`).join(''):`<tr><td colspan="7">${history?'No completed allocations match these filters.':'No active drafts match these filters.'}</td></tr>`;
     showPager(result.pagination,p=>loadDrafts(p).catch(e=>{if(e.name!=='AbortError')notify(e.message,true);}));
   }
+  root.addEventListener('apex:list-size',event=>{if(event.detail.identity==='auto_allocation.drafts'){event.preventDefault();loadDrafts(1).catch(e=>notify(e.message,true));}});
   let refreshBusy=false,reconcileCursor=null;
   async function refreshDrafts(){
     if(refreshBusy||transactionBusy)return;refreshBusy=true;

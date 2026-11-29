@@ -78,7 +78,7 @@ def _operations_by_item_subquery(user, *, include_operations: bool = True, name:
     held = active_on_hold_qty_subquery(f"{name}_hold")
     doe = effective_doe_qty_subquery(f"{name}_doe")
     from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import remaining_qty_expression
-    remaining = remaining_qty_expression(invoiced=invoiced.c.invoiced_qty, booked=booked.c.booked_qty,
+    remaining = remaining_qty_expression(invoiced=invoiced.c.invoiced_qty, historical_invoiced=invoiced.c.historical_invoiced_qty, booked=booked.c.booked_qty,
         held=held.c.on_hold_qty, doe=doe.c.doe_qty)
     stmt = (
         select(
@@ -133,6 +133,9 @@ def item_analysis_statement(user, *, filters: dict, include_operations: bool = T
     stock = _stock_by_item_subquery(warehouse_id=warehouse_id)
     operations = _operations_by_item_subquery(user, include_operations=include_operations)
     x = _analysis_expressions(stock, operations)
+    from .booked_positions import booked_by_item
+    physical_booked = booked_by_item(user,name='analysis_physical_booked',warehouse_id=warehouse_id)
+    x['booked_qty'] = func.coalesce(physical_booked.c.booked_qty,0) if include_operations else literal(0)
     cycle = None
     cycle_column_lookup = {}
     if lifecycle_columns:
@@ -169,6 +172,7 @@ def item_analysis_statement(user, *, filters: dict, include_operations: bool = T
         .outerjoin(ItemType, ItemType.id == Item.item_type_id)
         .outerjoin(stock, stock.c.item_id == Item.id)
         .outerjoin(operations, operations.c.item_id == Item.id)
+        .outerjoin(physical_booked, physical_booked.c.item_id == Item.id)
         .where(item_cost_visibility_predicate(user))
     )
     if cycle is not None:
@@ -260,7 +264,7 @@ def item_analysis_detail_statement(item_id: int, *, warehouse_id: int | None = N
             func.coalesce(func.sum(balances.c.remaining_qty), 0).label("on_hand_qty"),
             func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
             func.coalesce(func.sum(balances.c.held_stock_qty), 0).label("held_stock"),
-            func.coalesce(func.sum(balances.c.booking_allocated_qty), 0).label("booked_qty"),
+            func.coalesce(func.sum(balances.c.booking_allocated_qty + balances.c.direct_allocated_qty), 0).label("booked_qty"),
             func.coalesce(func.sum(balances.c.on_hold_qty), 0).label("on_hold_qty"),
             InventoryReceipt.sfda_status.label("sfda_status"),
             InventoryReceipt.stock_issue_status.label("flag_status"),
@@ -325,7 +329,7 @@ def item_analysis_detail_for_items_statement(item_ids_subquery, *, warehouse_id:
             func.coalesce(func.sum(balances.c.remaining_qty), 0).label("on_hand_qty"),
             func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
             func.coalesce(func.sum(balances.c.held_stock_qty), 0).label("held_stock"),
-            func.coalesce(func.sum(balances.c.booking_allocated_qty), 0).label("booked_qty"),
+            func.coalesce(func.sum(balances.c.booking_allocated_qty + balances.c.direct_allocated_qty), 0).label("booked_qty"),
             func.coalesce(func.sum(balances.c.on_hold_qty), 0).label("on_hold_qty"),
             InventoryReceipt.sfda_status,
             InventoryReceipt.stock_issue_status.label("flag_status"),

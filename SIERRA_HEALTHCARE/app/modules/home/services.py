@@ -448,7 +448,7 @@ def _operations_metrics(user, perms: dict[str, bool]) -> list[dict]:
 
         from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import remaining_qty_expression
         from SIERRA_HEALTHCARE.app.modules.operations.closure import open_po_predicate
-        remaining = case((open_po_predicate(), remaining_qty_expression(invoiced=inv.c.invoiced_qty, booked=bookings.c.booked_qty, held=holds.c.on_hold_qty, doe=doe.c.doe_qty)), else_=0)
+        remaining = case((open_po_predicate(), remaining_qty_expression(invoiced=inv.c.invoiced_qty, historical_invoiced=inv.c.historical_invoiced_qty, booked=bookings.c.booked_qty, held=holds.c.on_hold_qty, doe=doe.c.doe_qty)), else_=0)
         stmt = (
             select(func.count(OperationsOrderLine.id))
             .select_from(OperationsOrderLine)
@@ -474,13 +474,9 @@ def _operations_metrics(user, perms: dict[str, bool]) -> list[dict]:
             _metric("scheduled_week", "Scheduled Next 7 Days", due_soon, icon="◷", tone="indigo", endpoint="operations.order_tracking", caption="Upcoming scheduled work"),
         ))
     if perms.get("operations_booked_qty"):
-        stmt = select(func.count(OperationsBooking.id)).join(OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id).where(
-            OperationsBooking.status == "AWAITING_DELIVERY",
-            OperationsOrderLine.is_active.is_(True),
-        )
-        if predicate is not None:
-            stmt = stmt.where(predicate)
-        pending_bookings = _scalar_count(stmt)
+        from SIERRA_HEALTHCARE.app.modules.operations.schedule_queries import delivery_schedule_statement
+        schedules = delivery_schedule_statement(state={'status':'AWAITING_DELIVERY'},user=user).subquery()
+        pending_bookings = int(db.session.scalar(select(func.count()).select_from(schedules)) or 0)
         rows.append(_metric("booked_pending", "Delivery Schedule Pending", pending_bookings, icon="▣", tone="warning", endpoint="operations.booked_qty", caption="Awaiting delivery"))
     if perms.get("operations_delivery_request"):
         stmt = (
@@ -655,7 +651,7 @@ def _operations_home_metrics(user, perms: dict[str, bool]) -> list[dict]:
 
     from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import remaining_qty_expression
     from SIERRA_HEALTHCARE.app.modules.operations.closure import open_po_predicate
-    remaining = case((open_po_predicate(), remaining_qty_expression(invoiced=inv.c.invoiced_qty, booked=bookings.c.booked_qty, held=holds.c.on_hold_qty, doe=doe.c.doe_qty)), else_=0)
+    remaining = case((open_po_predicate(), remaining_qty_expression(invoiced=inv.c.invoiced_qty, historical_invoiced=inv.c.historical_invoiced_qty, booked=bookings.c.booked_qty, held=holds.c.on_hold_qty, doe=doe.c.doe_qty)), else_=0)
     row = db.session.execute(
         select(
             func.count(OperationsOrderLine.id).filter(remaining > 0).label("open_lines"),
@@ -681,8 +677,9 @@ def _operations_home_metrics(user, perms: dict[str, bool]) -> list[dict]:
                          endpoint="operations.order_tracking", caption="Scheduled within one week"),
         ))
     if perms.get("operations_booked_qty"):
-        cards.append(_home_metric("ops_booked", "Booked Quantity", row.booked_qty, icon="booked", tone="success",
-                                  endpoint="operations.booked_qty", caption="Current authorized bookings"))
+        from SIERRA_HEALTHCARE.app.modules.inventory.booked_positions import physical_booked_total
+        cards.append(_home_metric("ops_booked", "Physical Booked Quantity", physical_booked_total(user), icon="booked", tone="success",
+                                  endpoint="operations.booked_qty", caption="Active physical stock reservations"))
     if perms.get("operations_delivery_request"):
         dr_stmt = (
             select(func.count(distinct(DeliveryRequest.id)))

@@ -546,10 +546,12 @@ def update_booking(*, booking_id: int, booked_qty, remarks, delivery_date=None, 
     delivery_date_value = _optional_date(delivery_date)
 
     booking = db.session.execute(
-        select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update()
+        select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if booking is None:
         raise BookingValidationError("Booking not found.")
+    from .stock_lifecycle import lifecycle
+    lifecycle.guard_booking(booking)
     if booking.status != "AWAITING_DELIVERY":
         raise BookingValidationError("Only an Awaiting Delivery booking can be edited.")
 
@@ -673,13 +675,22 @@ def allocate_booking_stock(
     allow_partial: bool = False,
 ) -> OperationsBatchAllocation:
     booking = db.session.execute(
-        select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update()
+        select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if booking is None:
         raise BookingValidationError("Booking not found.")
+    from .stock_lifecycle import lifecycle
+    lifecycle.guard_booking(booking)
     if not allow_partial:
         from SIERRA_HEALTHCARE.app.modules.asn_booking.services import guard_booking_action
         guard_booking_action(booking, db.session.get(User, actor_id), 'allocate')
+    if allow_partial:
+        from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
+        from SIERRA_HEALTHCARE.app.modules.asn_booking.access import require_action
+        asn=db.session.get(ASNBooking,booking.booking_header_id) if booking.booking_header_id else None
+        if asn is not None:
+            require_action(db.session.get(User,actor_id),'allocate')
+            if asn.status!='Approved':raise BookingValidationError('Only an Approved ASN may reserve stock.')
     reallocate = replacement_allocation_id not in (None, "")
     if not reallocate and booking.replacement_group is not None and booking.replacement_group.mapping_mode == 'COLLECTIVE':
         raise BookingValidationError('This collective proposal already owns its exact stock allocation. Do not allocate its member lines again.')
@@ -764,6 +775,9 @@ def allocate_booking_stock(
         asn = db.session.get(ASNBooking, booking.booking_header_id)
         if asn is None or asn.status not in ('Approved','Not Delivered') or reallocate:
             raise BookingValidationError('Incremental allocation requires an open ASN Booking.')
+        active_source_ids = {int(line.inventory_allocation_id) for group in existing_rows if group.status == 'ACTIVE' for line in group.lines}
+        if active_source_ids.intersection(source_id for source_id, _ in parsed):
+            raise BookingValidationError('This stock source is already allocated to this ASN line. Edit its existing allocation instead of adding it again.')
         already = sum(int(row.allocated_qty) for row in existing_rows if row.status in ('ACTIVE','CONSUMED'))
         proposed = sum(qty for _, qty in parsed)
         if proposed <= 0 or proposed + already > physical_qty:
@@ -926,13 +940,16 @@ def release_active_booking_allocation(*, booking: OperationsBooking, reason: str
         )
     return allocations[0]
 
-def _cancel_single_booking(*, booking_id: int, reason, actor_id: int) -> OperationsBooking:
+def _cancel_single_booking(*, booking_id: int, reason, actor_id: int, _closure_capability=None) -> OperationsBooking:
     reason_clean = _remarks(reason, label="Cancellation Reason")
     booking = db.session.execute(
-        select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update()
+        select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if booking is None:
         raise BookingValidationError("Booking not found.")
+    from .stock_lifecycle import lifecycle
+    from SIERRA_HEALTHCARE.app.modules.asn_booking.lifecycle import _RECONCILE_CAPABILITY
+    if _closure_capability is not _RECONCILE_CAPABILITY:lifecycle.guard_booking(booking)
     if booking.status != "AWAITING_DELIVERY":
         raise BookingValidationError("Only an Awaiting Delivery booking can be cancelled.")
     from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
@@ -986,10 +1003,12 @@ def _deliver_single_booking_with_transfer_out(
     collective_bookings: tuple = (),
 ):
     booking = db.session.execute(
-        select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update()
+        select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if booking is None:
         raise BookingValidationError("Booking not found.")
+    from .stock_lifecycle import lifecycle
+    lifecycle.guard_booking(booking)
     if booking.status == "DELIVERED":
         if booking.transfer_out_id is None or booking.transfer_out is None:
             raise BookingValidationError("This booking is already Delivered but its Transfer Out link is unavailable. Contact an administrator before retrying.")
@@ -1197,6 +1216,7 @@ def _deliver_single_booking_with_transfer_out(
     now = utcnow()
     booking.status = "DELIVERED"
     booking.transfer_out_id = transfer.id
+    lifecycle.bind_delivery(booking, transfer)
     booking.delivered_by = actor_id
     booking.delivered_at = now
     booking.updated_at = now
@@ -1306,6 +1326,9 @@ def _locked_booking_group(booking_id: int, actor_id: int):
         row.operations_entry = entries[int(row.operations_entry_id)]
         if not can_access_operations_line(actor, row.operations_entry):
             raise BookingValidationError('You must have authorized access to every original line in this collective proposal.')
+    from .stock_lifecycle import lifecycle
+    for row in rows:
+        lifecycle.guard_booking(row)
     return requested, owner, tuple(rows), collective
 
 
@@ -1336,7 +1359,7 @@ def deliver_booking_with_transfer_out(*, booking_id: int, actor_id: int, destina
     from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
     from SIERRA_HEALTHCARE.app.modules.asn_booking.services import guard_booking_action, sync_delivery
     candidate = db.session.get(OperationsBooking, int(booking_id))
-    asn = db.session.scalar(select(ASNBooking).where(ASNBooking.id == candidate.booking_header_id).with_for_update()) if candidate else None
+    asn = db.session.scalar(select(ASNBooking).where(ASNBooking.id == candidate.booking_header_id).with_for_update().execution_options(populate_existing=True)) if candidate else None
     actor = db.session.get(User, actor_id)
     if asn is not None:guard_booking_action(candidate, actor, 'deliver')
     requested, owner, members, collective = _locked_booking_group(booking_id, actor_id)
@@ -1372,6 +1395,6 @@ def deliver_booking_with_transfer_out(*, booking_id: int, actor_id: int, destina
             reference=member.booking_ref, metadata={'fulfillment_owner_booking_id':owner.id,
                 'transfer_out_id':transfer.id,'original_qty':member.booked_qty,'physical_qty':0})
     db.session.flush()
-    if asn is not None:
-        db.session.flush();sync_delivery(asn, actor)
+    from .stock_lifecycle import lifecycle
+    lifecycle.synchronize(transfer, actor_id=actor_id)
     return requested, transfer

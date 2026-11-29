@@ -579,6 +579,7 @@ def operations_template_columns():
 
 
 def operations_template_bytes() -> BytesIO:
+    from apex_runtime.date_formats import EXCEL_DATE_FORMAT, DATE_INPUT_HELP
     wb = Workbook()
     configure_report_calculation(wb)
     ws = wb.active
@@ -625,13 +626,13 @@ def operations_template_bytes() -> BytesIO:
              'Delivery Type preserves the former Hospital field. Older official Hospital headings remain accepted; include only one of Hospital or Delivery Type. Blank means no change for an existing line; [CLEAR] deliberately clears it.' if key == 'hospital' else
              'Optional delivery destination, up to 300 characters, independent of Delivery Type. Existing-line omitted/blank means no change; [CLEAR] deliberately clears it. Historical blanks are not copied from another field.' if key == 'delivery_location' else
              'Identifier: use Text and preserve leading zeros.' if key in CODE_KEYS else
-             'Use an Excel date or YYYY-MM-DD. Existing-line blank means no change; [CLEAR] deliberately clears it.' if key in DATE_KEYS else
+             DATE_INPUT_HELP + ' Existing-line blank means no change; [CLEAR] deliberately clears it.' if key in DATE_KEYS else
              'Select an active canonical Sales account. Med Rep accepts Salesmen and Supervisors; the relationship must match. For existing lines, omitted/blank counterparts retain their canonical IDs; include both columns to change teams. [CLEAR] is deliberate and must leave a valid pair. New-line assignment inference remains supported.' if key in {'supervisor','med_rep'} else
              'Existing-line blank means no change; [CLEAR] removes the assignment. New-line blank leaves PO Type unassigned. Supplied names must match active PO Type Master.' if key=='po_type' else
              'Item Master controls Item Type; a supplied mismatch is rejected.' if key=='item_type' else
              'Signed unit prices are permitted, with existing Decimal precision and normal VAT calculation.' if key == 'price_wo_vat' else
              'Use current ERP units and precision; derived values are not manual inputs.'), 'APEX')
-        fmt = '@' if key in CODE_KEYS else 'yyyy-mm-dd' if key in DATE_KEYS else '0.000' if key in {'price_wo_vat','entry_value','vat_amount'} else '0' if key in {'quantity','vat_rate','remaining'} else 'General'
+        fmt = '@' if key in CODE_KEYS else EXCEL_DATE_FORMAT if key in DATE_KEYS else '0.000' if key in {'price_wo_vat','entry_value','vat_amount'} else '0' if key in {'quantity','vat_rate','remaining'} else 'General'
         for r in range(2,102): ws.cell(r,index).number_format = fmt
     lookup = wb.create_sheet("_POTypeLookups")
     lookup.append(["Active PO Type Names"])

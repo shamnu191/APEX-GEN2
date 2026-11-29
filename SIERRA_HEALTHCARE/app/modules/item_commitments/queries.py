@@ -43,19 +43,21 @@ def dated(stmt,column,f):
     if f.get('date_to'):stmt=stmt.where(column<datetime.combine(date.fromisoformat(f['date_to'])+timedelta(days=1),time.min,tz))
     return stmt
 
+def position_statement(user,f):
+    from SIERRA_HEALTHCARE.app.modules.inventory.booked_positions import physical_booked_positions
+    p=physical_booked_positions(user,'report_booked_positions')
+    stmt=select(p)
+    if f.get('warehouse_id'):stmt=stmt.join(Location,Location.id==p.c.location_id).where(Location.warehouse_id==int(f['warehouse_id']))
+    if f['status']!='All Active':stmt=stmt.where(p.c.display_status==f['status'])
+    return dated(stmt,p.c.created_at,f)
+
+
 def booking_statement(user,f):
-    stmt=(select(B.id,B.item_id,B.booking_header_id,B.booking_ref,B.operations_entry_id,B.booked_qty,B.created_by,B.created_at,B.delivery_date,
-        O.external_po_number.label('po_number'),L.line_number,ASNBooking.asn_number,
-        func.coalesce(ASNBooking.status,'Awaiting Delivery').label('display_status'))
-        .join(L,L.id==B.operations_entry_id).join(O,O.id==L.operations_order_id)
-        .outerjoin(ASNBooking,ASNBooking.id==B.booking_header_id).where(B.status=='AWAITING_DELIVERY'))
-    scope=operations_line_scope_predicate(user)
-    if scope is not None:stmt=stmt.where(scope)
-    if f.get('warehouse_id'):
-        stmt=stmt.where(select(A.id).join(P,P.allocation_id==A.id).join(Location,Location.id==P.location_id)
-            .where(A.operations_booking_id==B.id,A.status=='ACTIVE',Location.warehouse_id==int(f['warehouse_id'])).exists())
-    if f['status']!='All Active':stmt=stmt.where(func.coalesce(ASNBooking.status,'Awaiting Delivery')==f['status'])
-    return dated(stmt,B.created_at,f)
+    p=position_statement(user,f).subquery('report_scoped_positions')
+    columns=[p.c.kind,p.c.booking_id.label('id'),p.c.item_id,p.c.parent_id.label('booking_header_id'),
+        p.c.booking_ref,p.c.operations_entry_id,p.c.created_by,p.c.created_at,p.c.delivery_date,
+        p.c.po_number,p.c.line_number,p.c.asn_number,p.c.display_status,p.c.committed_qty]
+    return select(*columns,func.sum(p.c.quantity).label('booked_qty')).group_by(*columns)
 
 def holding_statement(user,f):
     h=held_positions_subquery('report_holding_owners');totals=holding_totals_subquery('report_manual_status')
@@ -109,7 +111,8 @@ def details(user,item_id,f,*,session=None):
     item_id=whole(item_id,'Item')
     summary=session.execute(item_statement(user,f).where(Item.id==item_id)).mappings().first()
     if summary is None:raise PermissionError('Item has no active references in your authorized report scope.')
-    bookings=list(session.execute(booking_statement(user,f).where(B.item_id==item_id).order_by(B.created_at.desc(),B.id)).mappings())
+    booking_query=booking_statement(user,f).subquery('report_item_bookings')
+    bookings=list(session.execute(select(booking_query).where(booking_query.c.item_id==item_id).order_by(booking_query.c.created_at.desc(),booking_query.c.id)).mappings())
     hs=holding_statement(user,f).subquery('report_detail_holds')
     old_location=aliased(Location)
     holds=list(session.execute(select(hs,InventoryReceipt.batch,InventoryReceipt.mfg_date,InventoryReceipt.exp_date,
@@ -122,24 +125,23 @@ def details(user,item_id,f,*,session=None):
     physical=select(func.coalesce(func.sum(b.c.remaining_qty),0),func.coalesce(func.sum(b.c.available_qty),0)).join(InventoryReceipt,InventoryReceipt.id==b.c.receipt_id).where(InventoryReceipt.item_id==item_id)
     if f.get('warehouse_id'):physical=physical.join(Location,Location.id==b.c.location_id).where(Location.warehouse_id==int(f['warehouse_id']))
     onhand,available=session.execute(physical).one()
-    source_stmt=(select(A.operations_booking_id,P,InventoryReceipt,Location,Item.item_name.label('source_item'),Item.item_code.label('source_code'))
-        .join(P,P.allocation_id==A.id).join(InventoryReceipt,InventoryReceipt.id==P.inventory_receipt_id)
-        .join(Item,Item.id==InventoryReceipt.item_id).join(Location,Location.id==P.location_id)
-        .where(A.status=='ACTIVE',A.operations_booking_id.in_([r.id for r in bookings])).order_by(P.id))
-    if f.get('warehouse_id'):source_stmt=source_stmt.where(Location.warehouse_id==int(f['warehouse_id']))
+    positions=position_statement(user,f).subquery('report_detail_positions')
     sources=defaultdict(list)
-    for bid,pos,lot,loc,name,code in session.execute(source_stmt):
-        sources[bid].append({'source_id':str(pos.inventory_allocation_id),'quantity':int(pos.allocated_qty),
+    for row in session.execute(select(positions,InventoryReceipt,Location,Item.item_name.label('source_item'),Item.item_code.label('source_code'))
+        .join(InventoryReceipt,InventoryReceipt.id==positions.c.receipt_id).join(Item,Item.id==positions.c.item_id)
+        .join(Location,Location.id==positions.c.location_id).where(positions.c.item_id==item_id).order_by(positions.c.position_id)):
+        lot,loc=row._mapping[InventoryReceipt],row._mapping[Location]
+        sources[(row.kind,row.booking_id)].append({'source_id':str(row.allocation_id),'quantity':int(row.quantity),
             'batch':lot.batch,'mfg':lot.mfg_date,'exp':lot.exp_date,'location':loc.display_name,
-            'item':name+' - '+code,'expired':lot.exp_date<business_today()})
+            'item':row.source_item+' - '+row.source_code,'expired':lot.exp_date<business_today()})
     grouped={}
     for row in bookings:
-        key=('asn' if row.asn_number else 'booking',row.booking_header_id)
-        group=grouped.setdefault(key,{'id':str(row.booking_header_id),'reference':row.asn_number or row.booking_ref,
+        key=('asn' if row.asn_number else row.kind,row.booking_header_id or row.id)
+        group=grouped.setdefault(key,{'id':str(row.booking_header_id or row.id),'reference':row.asn_number or row.booking_ref,
             'booked':0,'allocated':0,'status':row.display_status,'creators':set(),'dates':[], 'lines':[]})
         child={'booking_id':str(row.id),'booking_reference':row.booking_ref,'po':row.po_number,'line':row.line_number,
-            'booked':int(row.booked_qty),'allocated':sum(s['quantity'] for s in sources[row.id]),
-            'sources':sources[row.id],'delivery_date':row.delivery_date,'status':row.display_status,
+            'booked':int(row.booked_qty),'allocated':sum(s['quantity'] for s in sources[(row.kind,row.id)]),
+            'sources':sources[(row.kind,row.id)],'delivery_date':row.delivery_date,'status':row.display_status,
             'creator':identity_name(users,row.created_by),'created_at':format_business_datetime(row.created_at)}
         group['lines'].append(child);group['booked']+=child['booked'];group['allocated']+=child['allocated']
         group['creators'].add(child['creator']);group['dates'].append(row.created_at)
