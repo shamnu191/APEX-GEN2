@@ -13,7 +13,7 @@ from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import DeliveryRequest, DeliveryRequestLine, DeliveryRequestOffer
 from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBatchAllocation, OperationsBatchAllocationLine, OperationsBooking, OperationsBookingHeader, OperationsOrder, OperationsOrderLine
 from SIERRA_HEALTHCARE.app.modules.invoices.aggregates import effective_invoiced_qty_subquery
-from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import active_booked_qty_subquery, active_on_hold_qty_subquery, remaining_qty_expression
+from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import active_booked_qty_subquery, active_on_hold_qty_subquery, bookable_qty_expression
 from SIERRA_HEALTHCARE.app.modules.operations.fulfillment_aggregates import effective_doe_qty_subquery
 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import apply_operations_scope
 from SIERRA_HEALTHCARE.app.modules.transfer_out.models import TransferOut, TransferOutReturn, TransferOutReturnLine
@@ -28,7 +28,7 @@ _BOOKABLE_HOLD_TOTALS = active_on_hold_qty_subquery("bookable_hold_totals")
 
 
 def _bookable_remaining_expression():
-    return remaining_qty_expression(invoiced=_BOOKABLE_INVOICE_TOTALS.c.invoiced_qty, historical_invoiced=_BOOKABLE_INVOICE_TOTALS.c.historical_invoiced_qty,
+    return bookable_qty_expression(invoiced=_BOOKABLE_INVOICE_TOTALS.c.invoiced_qty, historical_invoiced=_BOOKABLE_INVOICE_TOTALS.c.historical_invoiced_qty,
         booked=_BOOKABLE_BOOKING_TOTALS.c.booked_qty, held=_BOOKABLE_HOLD_TOTALS.c.on_hold_qty,
         doe=_BOOKABLE_DOE_TOTALS.c.doe_qty)
 

@@ -1,6 +1,6 @@
 {% macro date_range(prefix, label, state, column='', kind='') -%}
 <div class="apex-date-range" data-date-range="{{ prefix }}" data-date-label="{{ label }}">
-  <button type="button" class="apex-range-trigger" aria-haspopup="dialog" aria-expanded="false" aria-label="{{ label }} date range"><span data-range-display>Any date</span><span aria-hidden="true">▾</span></button>
+  <button type="button" class="apex-range-trigger" aria-haspopup="dialog" aria-expanded="false" aria-label="{{ label }}"><span data-range-display>Select Date</span><span aria-hidden="true">▾</span></button>
   {% for bound in ('from','to') %}<input type="hidden" name="{{ prefix }}_{{ bound }}" value="{{ state[prefix ~ '_' ~ bound] or '' }}" data-range-bound="{{ bound }}"{% if kind == 'sales' %} class="ops-column-filter-control" data-ops-column-filter="{{ column }}" data-query-param="{{ prefix }}_{{ bound }}"{% elif kind == 'booking' %} class="ops-booking-column-filter" data-booking-column-filter="{{ column }}" data-query-param="{{ prefix }}_{{ bound }}"{% endif %}>{% endfor %}
   {% if kind %}<button type="button" class="btn btn-ghost btn-small apex-range-apply" data-apply-date-range>Apply</button>{% endif %}
 </div>

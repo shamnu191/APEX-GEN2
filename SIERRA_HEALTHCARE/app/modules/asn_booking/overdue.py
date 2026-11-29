@@ -11,7 +11,7 @@ LOG=logging.getLogger(__name__)
 
 def run(app, *, now=None, limit=100):
     with app.app_context():
-        result={'closed':0,'delivered':0,'needs_review':[]}
+        result={'closed':0,'review':0,'delivered':0,'needs_review':[]}
         try:
             if db.session.scalar(text('SELECT workspace FROM public.apex_database_identity WHERE id=1'))!='healthcare':
                 raise RuntimeError('ASN maintenance requires the Healthcare database.')
@@ -44,11 +44,12 @@ def run(app, *, now=None, limit=100):
                         transition(asn,bookings,'Delivered',actor=None,description='Confirmed physical delivery synchronized before overdue processing.',system_generated=True)
                         outcome='delivered'
                     else:
-                        dates=', '.join(sorted({b.delivery_date.isoformat() for b in bookings}))
-                        reason=f'Automatically marked Not Delivered: delivery date {dates} passed before {day.isoformat()} (Asia/Riyadh) without completed delivery. Outstanding reservations and PO commitments released.'
-                        transition(asn,bookings,'Not Delivered',actor=None,description=reason,system_generated=True,_overdue=True)
-                        outcome='closed'
+                        dates=', '.join(sorted({b.delivery_date.strftime('%d-%m-%Y') for b in bookings}))
+                        reason=f'Automatically moved to Review because the scheduled Delivery Date of {dates} passed without successful delivery completion (Asia/Riyadh). Applicable stock reservations and Sales PO commitments released.'
+                        transition(asn,bookings,'Review',actor=None,description=reason,system_generated=True,_overdue=True)
+                        outcome='review'
                     db.session.commit();result[outcome]+=1
+                    if outcome=='review':result['closed']+=1
                 except ValueError:
                     db.session.rollback();result['needs_review'].append(str(identity))
                 except Exception:

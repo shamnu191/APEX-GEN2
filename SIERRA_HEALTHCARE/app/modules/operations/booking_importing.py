@@ -247,7 +247,7 @@ def validate_booking_workbook(file_bytes: bytes) -> BookingImportValidation:
         if str(op.type or "").strip().casefold() != row["type"].strip().casefold():
             errors.append(RowError(row["excel_row"], "Type", row["type"], "Type does not match the Operations line.")); continue
         tracking = tracking_map.get(int(op.id))
-        available = int(tracking.remaining_qty if tracking is not None else 0)
+        available = int(tracking.bookable_qty if tracking is not None else 0)
         cumulative[int(op.id)] += int(row["booked_qty"])
         if cumulative[int(op.id)] > available:
             errors.append(RowError(row["excel_row"], "Booked Quantity", str(row["booked_qty"]), f"Cumulative workbook booking exceeds current Available to Book Quantity ({available:,}).")); continue
@@ -287,13 +287,13 @@ def import_booking_rows(rows: list[dict], *, actor_id: int, filename: str) -> di
     for row in rows:
         requested_by_entry[int(row["operations_entry_id"])] += int(row["booked_qty"])
     tracking_map = tracking_quantity_snapshots_by_line_ids(entry_ids)
-    pre_remaining_by_id = {entry_id: int(snapshot.remaining_qty) for entry_id, snapshot in tracking_map.items()}
+    pre_remaining_by_id = {entry_id: int(snapshot.bookable_qty) for entry_id, snapshot in tracking_map.items()}
     for entry_id, requested in requested_by_entry.items():
         line = by_id[entry_id]
         if not line.is_active or line.item_id is None:
             raise BookingImportError("One or more Operations lines are no longer bookable.")
         tracking = tracking_map.get(entry_id)
-        available = int(tracking.remaining_qty if tracking is not None else 0)
+        available = int(tracking.bookable_qty if tracking is not None else 0)
         if requested > available:
             raise BookingImportError(f"Operations ID {entry_id} now has only {available:,} quantity available to book.")
 

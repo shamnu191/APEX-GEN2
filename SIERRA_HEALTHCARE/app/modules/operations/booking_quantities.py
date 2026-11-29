@@ -39,7 +39,6 @@ def canonical_remaining_expression():
         func.coalesce(OperationsOrderLine.quantity, 0)
         - func.coalesce(OperationsOrderLine.on_hold, 0)
         - func.coalesce(OperationsOrderLine.booked, 0)
-        - func.coalesce(OperationsOrderLine.opening_delivered_qty, 0)
         + func.coalesce(OperationsOrderLine.historical_remaining_adjustment, 0)
         + func.coalesce(OperationsOrderLine.opening_invoiced_overlap_qty, 0),
     )
@@ -52,7 +51,7 @@ def canonical_quantities(line: OperationsOrderLine) -> OperationsQuantitySnapsho
     # Legacy synchronized workflow balance deliberately excludes Delivered.
     # The authoritative Sales Orders Remaining also subtracts ACTIVE Invoice
     # Qty through the normalized tracking aggregate service.
-    remaining = quantity - on_hold - booked - _whole(getattr(line, "opening_delivered_qty", 0)) + int(getattr(line, "historical_remaining_adjustment", 0) or 0) + int(getattr(line, "opening_invoiced_overlap_qty", 0) or 0)
+    remaining = quantity - on_hold - booked + int(getattr(line, "historical_remaining_adjustment", 0) or 0)
     return OperationsQuantitySnapshot(
         quantity=quantity,
         on_hold=on_hold,

@@ -70,9 +70,13 @@ def view(user,asn,rights):
     total=db.session.scalar(select(func.count()).select_from(OperationsBooking).where(OperationsBooking.booking_header_id==asn.id))
     full=len(bookings)==total
     from .reopening import eligible
-    result['can_reopen']=full and all(rights[k] for k in ('create','status','date','cancel')) and eligible(asn,bookings)
+    result['can_reopen']=full and all(rights[k] for k in ('create','date','cancel')) and eligible(asn,bookings)
     from .history import status_history
     result['status_history']=status_history(asn,bookings)
+    from .review import review_information
+    result['review_information']=review_information(asn,bookings)
+    result['can_review']=full and rights['status'] and asn.status=='Review'
+    result['can_reopen_approved']=rights['status']
     result['snapshot']=snapshot(asn,bookings)
     result['can_date']=not result['readonly'] and full and rights['date'] and all(b.status=='AWAITING_DELIVERY' for b in bookings)
     allowed={asn.status}
@@ -158,6 +162,12 @@ def update(user,asn_id,data):
         from .lifecycle import success_message
         action.result={'id':str(asn.id),'terminal_status':asn.status,'message':success_message(asn.status,impact)}
         return action.result
+    # Validate date and status before any staged reservation changes. An existing
+    # Approved ASN on its scheduled day remains valid when allocation alone changes.
+    final=services.status_value(data['status']) if 'status' in data else asn.status
+    if 'delivery_date' in data or ('status' in data and final=='Approved'):
+        from .lifecycle import approval_date
+        approval_date(final,data.get('delivery_date',bookings[0].delivery_date))
     changes=normalize_changes(asn,bookings,data.get('allocations',[]))
     final_status=services.status_value(data['status']) if 'status' in data else asn.status
     if final_status not in ALLOCATABLE and any(c['mode']!='remove' for c in changes.values()):raise ValueError('Approve the ASN before saving new stock. Unsuccessful statuses release allocations and cannot save new ones.')

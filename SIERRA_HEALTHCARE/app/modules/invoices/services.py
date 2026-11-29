@@ -157,7 +157,7 @@ def canonical_invoiced_qty(operations_line_id: int) -> int:
 def remaining_to_invoice(line: OperationsOrderLine) -> int:
     """Current invoiceable balance using the final Operations Remaining rule."""
     snap = tracking_quantity_snapshots_by_line_ids([int(line.id)]).get(int(line.id))
-    return max(0, int(snap.remaining_qty + snap.delivered_uninvoiced_qty if snap is not None else 0))
+    return max(0, int(snap.remaining_qty if snap is not None else 0))
 
 
 def line_state(
@@ -170,7 +170,7 @@ def line_state(
     effective = _effective_qty(line)
     invoiced = max(0, int(invoiced_qty or 0))
     remaining = (
-        int(tracking_snapshot.remaining_qty + tracking_snapshot.delivered_uninvoiced_qty)
+        int(tracking_snapshot.remaining_qty)
         if tracking_snapshot is not None
         else effective - invoiced
     )
@@ -441,7 +441,7 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
         effective = _effective_qty(line)
         current = existing_qty.get(line_id, 0)
         tracking = tracking_map.get(line_id)
-        remaining = max(0, int(tracking.remaining_qty + tracking.delivered_uninvoiced_qty if tracking is not None else (effective - current)))
+        remaining = max(0, int(tracking.remaining_qty if tracking is not None else (effective - current)))
         if requested > remaining:
             raise InvoiceValidationError(
                 f"PO {line.order.external_po_number} / Line {line.line_number}: Remaining Quantity is {remaining:,}; requested Invoice Quantity is {requested:,}."
@@ -813,7 +813,7 @@ def resolve_bulk_rows(rows: list[dict], *, actor_user, include_money: bool = Tru
             continue
         current = invoice_map.get(line_id, 0)
         tracking = tracking_map.get(line_id)
-        remaining = max(0, int(tracking.remaining_qty + tracking.delivered_uninvoiced_qty if tracking is not None else (_effective_qty(line) - current)))
+        remaining = max(0, int(tracking.remaining_qty if tracking is not None else (_effective_qty(line) - current)))
         if requested > remaining:
             aggregate_errors[line_id] = (
                 f"PO {line.order.external_po_number} / Line {line.line_number}: Remaining Quantity {remaining:,}; "

@@ -21,7 +21,7 @@ from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt
 from SIERRA_HEALTHCARE.app.modules.locations.models import Location
 from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBookingHeader, OperationsOrder, OperationsOrderLine, SalesArea
 from SIERRA_HEALTHCARE.app.modules.invoices.aggregates import effective_invoiced_qty_subquery
-from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import active_booked_qty_subquery, active_on_hold_qty_subquery, remaining_qty_expression
+from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import active_booked_qty_subquery, active_on_hold_qty_subquery, bookable_qty_expression
 from SIERRA_HEALTHCARE.app.modules.operations.fulfillment_aggregates import effective_doe_qty_subquery
 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import operations_line_scope_predicate
 from SIERRA_HEALTHCARE.app.modules.procurement.models import PurchaseOrder, PurchaseOrderLine
@@ -41,7 +41,7 @@ def available_delivery_request_pos_statement(*, user, search: str = ""):
     booking_totals = active_booked_qty_subquery("drq_po_selector_booking_totals")
     hold_totals = active_on_hold_qty_subquery("drq_po_selector_hold_totals")
     doe_totals = effective_doe_qty_subquery("drq_po_selector_doe_totals")
-    remaining_expr = remaining_qty_expression(invoiced=invoice_totals.c.invoiced_qty, historical_invoiced=invoice_totals.c.historical_invoiced_qty,
+    remaining_expr = bookable_qty_expression(invoiced=invoice_totals.c.invoiced_qty, historical_invoiced=invoice_totals.c.historical_invoiced_qty,
         booked=booking_totals.c.booked_qty, held=hold_totals.c.on_hold_qty, doe=doe_totals.c.doe_qty)
     requestable_expr = case(
         (OperationsOrderLine.item_id.is_not(None), func.greatest(0, remaining_expr)),
@@ -106,6 +106,7 @@ def delivery_request_statement(
     status: str = "",
     request_type: str = "",
     requested_date: date | None = None,
+    requested_date_to: date | None = None,
     timezone_name: str = "Asia/Riyadh",
 ):
     from .approval_services import warehouse_approved_predicate, full_request_scope_predicate
@@ -223,8 +224,9 @@ def delivery_request_statement(
         stmt = stmt.where(DeliveryRequest.request_type == request_type)
     if requested_date:
         local_tz = ZoneInfo(timezone_name)
-        start_local = datetime.combine(requested_date, time.min, tzinfo=local_tz)
-        end_local = start_local + timedelta(days=1)
+        first,last=sorted((requested_date,requested_date_to or requested_date))
+        start_local = datetime.combine(first, time.min, tzinfo=local_tz)
+        end_local = datetime.combine(last+timedelta(days=1),time.min,tzinfo=local_tz)
         stmt = stmt.where(
             DeliveryRequest.created_at >= start_local.astimezone(timezone.utc),
             DeliveryRequest.created_at < end_local.astimezone(timezone.utc),
@@ -327,6 +329,7 @@ def operations_delivery_request_statement(
     status: str = "",
     request_type: str = "",
     requested_date: date | None = None,
+    requested_date_to: date | None = None,
     timezone_name: str = "Asia/Riyadh",
 ):
     """Requester-facing DRQ query with Operations Sales scope applied before filters.
@@ -421,8 +424,9 @@ def operations_delivery_request_statement(
         stmt = stmt.where(DeliveryRequest.request_type == request_type)
     if requested_date:
         local_tz = ZoneInfo(timezone_name)
-        start_local = datetime.combine(requested_date, time.min, tzinfo=local_tz)
-        end_local = start_local + timedelta(days=1)
+        first,last=sorted((requested_date,requested_date_to or requested_date))
+        start_local = datetime.combine(first, time.min, tzinfo=local_tz)
+        end_local = datetime.combine(last+timedelta(days=1),time.min,tzinfo=local_tz)
         stmt = stmt.where(
             DeliveryRequest.created_at >= start_local.astimezone(timezone.utc),
             DeliveryRequest.created_at < end_local.astimezone(timezone.utc),

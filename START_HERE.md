@@ -1,4 +1,4 @@
-# Local setup and update — APEX GEN2 0239
+# Local setup and update — APEX GEN2 0240
 
 Use this complete application in a clean folder. Preserve your existing local configuration and user uploads. Apply pending migrations using the existing independent database histories. No production deployment is included.
 
@@ -21,16 +21,16 @@ Stop the local APEX process. From the extracted `APEX_GEN2` folder in Windows Co
 .venv\Scripts\python.exe -m apex_runtime.migration_integrity
 .venv\Scripts\python.exe tools\database.py healthcare status
 .venv\Scripts\python.exe tools\database.py life status
-.venv\Scripts\python.exe tools\database.py healthcare preview --file healthcare-0239-preview.json
+.venv\Scripts\python.exe tools\database.py healthcare preview --file healthcare-0240-preview.json
 .venv\Scripts\python.exe tools\database.py life preview --file life-0012-preview.json
 ```
 
-Review each local database identity, pending revisions and its returned `sha256`. Healthcare head is `20261129_0239_po_quantity`, after `20261128_0235_asn_due_index`. Life head is `life_0012_stock_lifecycle`, after `life_0011_proposal_terms`. Keep the existing Healthcare local/cloud migration profile; never switch an applied lineage.
+Review each local database identity, pending revisions and its returned `sha256`. Healthcare head is `20261129_0240_asn_review`, after `20261129_0239_po_quantity`. Life head is `life_0012_stock_lifecycle`, after `life_0011_proposal_terms`. Keep the existing Healthcare local/cloud migration profile; never switch an applied lineage.
 
 Replace each confirmation placeholder with that workspace preview’s exact hash:
 
 ```bat
-.venv\Scripts\python.exe tools\database.py healthcare apply --file healthcare-0239-preview.json --confirm HEALTHCARE_PREVIEW_SHA256 --expected-database defaultdb
+.venv\Scripts\python.exe tools\database.py healthcare apply --file healthcare-0240-preview.json --confirm HEALTHCARE_PREVIEW_SHA256 --expected-database defaultdb
 .venv\Scripts\python.exe tools\database.py life apply --file life-0012-preview.json --confirm LIFE_PREVIEW_SHA256 --expected-database apex_sierra_life
 .venv\Scripts\python.exe tools\database.py healthcare verify
 .venv\Scripts\python.exe tools\database.py life verify
@@ -38,4 +38,4 @@ RUN_APEX.bat
 ```
 
 
-The new Healthcare migration adds a zero-default historical delivery/invoice overlap column and its validation constraint. Existing quantities are preserved until an authorized correction. Life has no new migration. No data reset or stock adjustment is performed by this revision. Start locally with RUN_APEX.bat or python launch_apex.py. See README.md for operational behavior.
+The new Healthcare migration expands the ASN status constraint to include Review. It does not rewrite existing business data. Historical status audits, quantity corrections and physical movements remain intact. Life has no new migration. No data reset or stock adjustment is performed by this revision. Start locally with RUN_APEX.bat or python launch_apex.py. See README.md for operational behavior.

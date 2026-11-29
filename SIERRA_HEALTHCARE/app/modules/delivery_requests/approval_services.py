@@ -371,7 +371,7 @@ def _validate_po_values(row, actor, *, selected_po, requested, mode):
             raise DeliveryRequestValidationError('Every requested line must belong to the selected PO Number.')
         if line.item is None or not line.item.is_active:
             raise DeliveryRequestValidationError('Every requested line requires an active canonical Item.')
-        remaining = max(0, int(quantities[line.id].remaining_qty)) if line.id in quantities else 0
+        remaining = max(0, int(quantities[line.id].bookable_qty)) if line.id in quantities else 0
         if requested[line.id] > remaining:
             raise DeliveryRequestValidationError(f'PO Line {line.line_number}: Required Quantity exceeds current Remaining Quantity ({remaining:,}).')
     return lines

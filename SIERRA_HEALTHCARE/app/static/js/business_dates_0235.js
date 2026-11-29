@@ -23,7 +23,7 @@
       if(rule==='mfg'&&(!input.value||input.value<=past))input.max=past;
       if((rule==='actual'||rule==='ready')&&!initialized.has(input)&&!input.value&&!input.disabled&&input.getClientRects().length){input.value=day;initialized.add(input);}
       if(input.dataset.businessReady)continue;input.dataset.businessReady='1';
-      input.addEventListener('input',()=>{initialized.add(input);const value=input.value;let error='';if(value){if(!/^\d{4}-\d{2}-\d{2}$/.test(value))error='Use YYYY-MM-DD.';else if((rule==='planned'&&value<today())||(['future','exp'].includes(rule)&&value<=today()))error=rule==='planned'?'Choose today or a future date (Saudi time).':'Choose a date after today (Saudi time).';else if(rule==='actual'&&value>today())error='Actual event dates cannot be in the future (Saudi time).';else if(rule==='mfg'&&value>=today())error='MFG must be before today (Saudi time).';}input.setCustomValidity(error);});
+      input.addEventListener('input',()=>{initialized.add(input);const rule=input.dataset.businessDate,value=input.value;let error='';if(value){if(!/^\d{4}-\d{2}-\d{2}$/.test(value))error='Use YYYY-MM-DD.';else if((rule==='planned'&&value<today())||(['future','exp'].includes(rule)&&value<=today()))error=rule==='planned'?'Choose today or a future date (Saudi time).':'Choose a date after today (Saudi time).';else if(rule==='actual'&&value>today())error='Actual event dates cannot be in the future (Saudi time).';else if(rule==='mfg'&&value>=today())error='MFG must be before today (Saudi time).';}input.setCustomValidity(error);});
       if(input.hasAttribute('data-saudi-calendar'))calendar(input);
     }
   }
@@ -42,7 +42,7 @@
       for(let d=1;d<=new Date(Date.UTC(year,month+1,0)).getUTCDate();d++){
         const value=`${year}-${String(month+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`,day=new Date(value+'T12:00:00Z').getUTCDay();
         const b=button(String(d),()=>{input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));modal.close();input.focus();});
-        b.dataset.date=value;b.disabled=value<today();b.classList.toggle('weekend',day===5||day===6);b.classList.toggle('selected',value===input.value);b.setAttribute('aria-label',value);b.setAttribute('aria-pressed',String(value===input.value));grid.append(b);
+        b.dataset.date=value;b.disabled=!!input.min&&value<input.min||!!input.max&&value>input.max;b.classList.toggle('weekend',day===5||day===6);b.classList.toggle('selected',value===input.value);b.setAttribute('aria-label',value);b.setAttribute('aria-pressed',String(value===input.value));grid.append(b);
       }
       modal.append(grid,button('Close',()=>modal.close()));
     }

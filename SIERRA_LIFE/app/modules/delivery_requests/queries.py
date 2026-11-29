@@ -107,6 +107,7 @@ def delivery_request_statement(
     status: str = "",
     request_type: str = "",
     requested_date: date | None = None,
+    requested_date_to: date | None = None,
     timezone_name: str = "Asia/Riyadh",
 ):
     from .approval_services import warehouse_approved_predicate, full_request_scope_predicate
@@ -224,8 +225,9 @@ def delivery_request_statement(
         stmt = stmt.where(DeliveryRequest.request_type == request_type)
     if requested_date:
         local_tz = ZoneInfo(timezone_name)
-        start_local = datetime.combine(requested_date, time.min, tzinfo=local_tz)
-        end_local = start_local + timedelta(days=1)
+        first,last=sorted((requested_date,requested_date_to or requested_date))
+        start_local = datetime.combine(first, time.min, tzinfo=local_tz)
+        end_local = datetime.combine(last+timedelta(days=1),time.min,tzinfo=local_tz)
         stmt = stmt.where(
             DeliveryRequest.created_at >= start_local.astimezone(timezone.utc),
             DeliveryRequest.created_at < end_local.astimezone(timezone.utc),
@@ -328,6 +330,7 @@ def operations_delivery_request_statement(
     status: str = "",
     request_type: str = "",
     requested_date: date | None = None,
+    requested_date_to: date | None = None,
     timezone_name: str = "Asia/Riyadh",
 ):
     """Requester-facing DRQ query with Operations Sales scope applied before filters.
@@ -422,8 +425,9 @@ def operations_delivery_request_statement(
         stmt = stmt.where(DeliveryRequest.request_type == request_type)
     if requested_date:
         local_tz = ZoneInfo(timezone_name)
-        start_local = datetime.combine(requested_date, time.min, tzinfo=local_tz)
-        end_local = start_local + timedelta(days=1)
+        first,last=sorted((requested_date,requested_date_to or requested_date))
+        start_local = datetime.combine(first, time.min, tzinfo=local_tz)
+        end_local = datetime.combine(last+timedelta(days=1),time.min,tzinfo=local_tz)
         stmt = stmt.where(
             DeliveryRequest.created_at >= start_local.astimezone(timezone.utc),
             DeliveryRequest.created_at < end_local.astimezone(timezone.utc),

@@ -136,7 +136,7 @@ class StockBookingLifecycle:
         parent_status = self.db.session.scalar(select(A.status).where(A.id == booking.booking_header_id)) if A is not None else None
         if A is not None:
             model = self.module('modules.asn_booking.models')
-            if parent_status in model.UNSUCCESSFUL:
+            if parent_status in model.RELEASED_STATES:
                 raise self.module('modules.operations.booking_services').BookingValidationError(model.CLOSED_MESSAGE)
         parent_returned = parent_status == 'Returned'
         if parent_returned or self.booking_returned(booking):
@@ -145,7 +145,7 @@ class StockBookingLifecycle:
     def guard_asn(self, asn):
         if self.asn_model is not None:
             model = self.module('modules.asn_booking.models')
-            if asn.status in model.UNSUCCESSFUL:raise ValueError(model.CLOSED_MESSAGE)
+            if asn.status in model.RELEASED_STATES:raise ValueError(model.CLOSED_MESSAGE)
         B = self.operations.OperationsBooking
         rows = self.db.session.scalars(select(B).where(B.booking_header_id == asn.id))
         if asn.status == "Returned" or any(self.booking_returned(b) for b in rows):
@@ -215,7 +215,7 @@ class StockBookingLifecycle:
         # Maintenance never reopens an unsuccessful historical ASN. An actual
         # authorized return can still synchronize Returned on a legacy partial
         # delivery; both states stay read-only and the closure audit is retained.
-        if previous in self.module('modules.asn_booking.models').UNSUCCESSFUL and return_txn is None:return False
+        if previous in self.module('modules.asn_booking.models').RELEASED_STATES and return_txn is None:return False
         if any(self.booking_returned(b) for b in rows):
             # A returned ASN is closed. Cancel only its own unissued commitments;
             # confirmed issues and independent booking/holding owners remain intact.

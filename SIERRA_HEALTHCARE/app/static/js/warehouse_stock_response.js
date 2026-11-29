@@ -1833,7 +1833,7 @@
       throw Error(
         deliveryTiming.choice === "CONFIRM"
           ? "This legacy request has no requested timing to confirm. Choose Change Delivery Date and enter the agreed timing."
-          : "Please choose Single Date or Date Range for the Warehouse delivery timing.",
+          : "Please choose the Warehouse delivery date or range.",
       );
     if (!validDate(source.from))
       throw Error("Enter a valid Warehouse delivery date / From date.");
@@ -1870,22 +1870,13 @@
       '[name="warehouse_delivery_choice"]',
     ))
       radio.checked = radio.value === deliveryTiming.choice;
-    for (const radio of host.querySelectorAll(
-      '[name="warehouse_delivery_mode"]',
-    ))
-      radio.checked = radio.value === deliveryTiming.mode;
-    $("warehouseTimingChange").hidden = deliveryTiming.choice !== "CHANGE";
-    $("warehouseTimingDates").hidden = !["SINGLE", "RANGE"].includes(
-      deliveryTiming.mode,
-    );
-    $("warehouseDateToField").hidden = deliveryTiming.mode !== "RANGE";
-    $("warehouseDateFromLabel").textContent =
-      deliveryTiming.mode === "RANGE"
-        ? "Warehouse Delivery From"
-        : "Warehouse Delivery Date";
+    host.querySelector('[name="warehouse_delivery_mode"]').value=deliveryTiming.mode;
+    $("warehouseTimingChange").hidden=deliveryTiming.choice!=="CHANGE";
+    $("warehouseTimingDates").dataset.minDate=window.ApexBusinessDates?.today()||'';
     $("warehouseDateFrom").value = deliveryTiming.from;
     $("warehouseDateTo").value = deliveryTiming.to;
     $("warehouseDateReason").value = deliveryTiming.reason;
+    window.apexDateRanges?.refresh($("warehouseTimingDates"));
   }
   function timingChanged() {
     $("deliveryTimingError").hidden = true;
@@ -1919,6 +1910,7 @@
         timingChanged();
       };
   }
+  $("warehouseTimingDates")?.addEventListener('apex:date-selected',e=>{deliveryTiming.from=e.detail.from;deliveryTiming.to=e.detail.to;deliveryTiming.mode=e.detail.from?(e.detail.from===e.detail.to?'SINGLE':'RANGE'):'';renderTiming();timingChanged();});
   renderTiming();
   function validateAll() {
     showErrors = true;

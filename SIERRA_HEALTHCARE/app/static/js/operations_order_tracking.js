@@ -127,16 +127,12 @@
     if(!detailForm||!currentLine)return;
     const val=k=>Number(String(detailForm.querySelector(`[data-ops-detail-field="${k}"]`)?.value||0).replaceAll(',',''));
     const basis=currentLine.quantity_basis||{};
-    const invoiceChanged=val('invoiced_qty')!==Number(currentLine.invoiced_qty||0);
-    const overlap=invoiceChanged?Math.min(Number(basis.opening_delivered||0),Math.max(0,val('invoiced_qty')-Number(basis.actual_invoiced||0)+Number(basis.matched||0))):Number(basis.overlap||0);
-    const historical=invoiceChanged?val('invoiced_qty')-Number(basis.actual_invoiced||0)+Number(basis.matched||0):Number(basis.historical_invoiced||0);
-    const fulfilled=Math.max(val('invoiced_qty')+Number(basis.opening_delivered||0)-overlap,historical+Number(basis.delivered||0)-overlap);
-    const remaining=currentLine.line_status==='Cancelled'?0:currentLine.quantity_basis?val('quantity')-fulfilled-val('booked')-val('on_hold')-Number(currentLine.doe_qty||0)+Number(basis.adjustment||0):Number(currentLine.remaining||0)+val('quantity')-Number(currentLine.quantity||0);
+    const remaining=currentLine.line_status==='Cancelled'?0:currentLine.quantity_basis?val('quantity')-val('invoiced_qty')-val('booked')-val('on_hold')-Number(currentLine.doe_qty||0)+Number(basis.adjustment||0):Number(currentLine.remaining||0)+val('quantity')-Number(currentLine.quantity||0);
     detailForm.querySelector('[data-ops-detail-field="remaining"]').value=remaining;
     const warning=document.getElementById('opsInvoiceOverageWarning');if(warning)warning.hidden=remaining>=0;
     const priceWo=val('price_wo_vat'),vat=String(detailForm.querySelector('[data-ops-detail-field="vat_rate"]')?.value||''),price=vat==='15'?priceWo*1.15:vat==='0'?priceWo:val('price_w_vat');
     const priceEl=detailForm.querySelector('[data-ops-detail-field="price_w_vat"]');if(priceEl&&vat)priceEl.value=money(price);
-    [['total_price','quantity'],['total_price_on_hold','on_hold'],['total_price_booked','booked'],['total_price_delivered','delivered'],['total_price_remaining','remaining']].forEach(([total,qty])=>{const el=detailForm.querySelector(`[data-ops-detail-field="${total}"]`);if(el)el.value=money(total==='total_price'&&currentLine.line_type==='PENALTY'?val('adjustment_value'):price*val(qty));});
+    [['total_price','quantity'],['total_price_on_hold','on_hold'],['total_price_booked','booked'],['total_price_remaining','remaining']].forEach(([total,qty])=>{const el=detailForm.querySelector(`[data-ops-detail-field="${total}"]`);if(el)el.value=money(total==='total_price'&&currentLine.line_type==='PENALTY'?val('adjustment_value'):price*val(qty));});
     refreshQuantityPreview();
   };
   const renderDoe=details=>{

@@ -32,9 +32,13 @@ window.ApexASNEditorMount=function(root){
     const dirty=changed();if(dirty||pending)$('asnNotice').hidden=true;$('asnUnsaved').hidden=!dirty&&!pending;
     $('asnUnsaved').textContent=pending?'Update awaiting confirmation':'Unsaved Changes';
     $('asnUpdate').textContent=busy?(pending?'Updating…':'Update'):pending?'Retry Update':'Update';
-    $('asnUpdate').disabled=busy||(!pending&&(!dirty||!!root.querySelector('#asnSelected input:invalid')));
+    const dateInput=$('asnEditDate'),approving=$('asnEditStatus').value==='Approved',dateChanged=dateInput.value!==(data.delivery_date||''),needsFuture=approving&&(dateChanged||data.status!=='Approved');
+    dateInput.required=approving;dateInput.dataset.businessDate=approving?'future':'planned';
+    if(needsFuture||dateChanged)window.ApexBusinessDates?.mount(root);else dateInput.removeAttribute('min');
+    dateInput.setCustomValidity(needsFuture&&(!dateInput.value||dateInput.value<=window.ApexBusinessDates.today())?'Approved requires a Delivery Date after today (Saudi time).':'');
+    $('asnUpdate').disabled=busy||(!pending&&(!dirty||!!root.querySelector('#asnSelected input:invalid')||!dateInput.checkValidity()));
     $('asnFields').disabled=busy||!!pending;
-    $('asnDateLabel').textContent=$('asnEditDate').value?'Optional':'Optional · Not Scheduled';
+    $('asnDateLabel').textContent=approving?(needsFuture?'Required · After today (Saudi time)':'Scheduled · Rescheduling requires a future date'):'Optional · Today or later';
     for(const line of data.lines){
       const state=states.get(line.id),button=root.querySelector(`[data-allocation-action="${line.id}"]`);
       if(button)button.textContent=number(line.allocated,true)>0n&&!state?.release?'Remove Allocation':'Allocate Batch';
@@ -133,7 +137,7 @@ window.ApexASNEditorMount=function(root){
   function requestBody(){
     const result={request_key:newKey(),snapshot:data.snapshot,allocations:[]};
     if($('asnEditDate').value!==(data.delivery_date||''))result.delivery_date=$('asnEditDate').value;
-    if($('asnEditStatus').value!==data.status)result.status=$('asnEditStatus').value;
+    if($('asnEditStatus').value!==data.status){result.status=$('asnEditStatus').value;if(result.status==='Approved')result.delivery_date=$('asnEditDate').value;}
     for(const state of states.values())if(changedState(state))result.allocations.push({booking_id:state.id,mode:state.release?(state.selected.size?'replace':'remove'):'add',lines:draftRows(state)});
     return result;
   }

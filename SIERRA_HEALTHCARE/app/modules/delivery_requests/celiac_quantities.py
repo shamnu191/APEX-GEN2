@@ -99,7 +99,7 @@ def celiac_po_plan(request_row, po_id, actor_user=None, *, lock=False, include_s
                         is_required=required, unit_of_measure=denomination.unit_of_measure)
                 except ValueError as exc:
                     errors.append(f"{label}: {exc}")
-        remaining = max(0, quantities[entry.id].remaining_qty) if entry.id in quantities else 0
+        remaining = max(0, quantities[entry.id].bookable_qty) if entry.id in quantities else 0
         if amount is not None and amount > remaining:
             errors.append(f"Requested Quantity {amount:,} exceeds Remaining Eligible Quantity {remaining:,} by {amount-remaining:,}.")
         result.append({"id": str(entry.id), "entry": entry,
@@ -161,7 +161,7 @@ def _sent_request_validation(request_row, selected, actor_user, *, lock):
                     errors.append("The saved Number of Meals or Requested Quantity does not match the sent denomination snapshot. Restore the sent request values or cancel and create a new request.")
             except ValueError as exc:
                 errors.append(f"The sent denomination snapshot is invalid: {exc}")
-        remaining = max(0, quantities[line.operations_entry_id].remaining_qty) if line.operations_entry_id in quantities else 0
+        remaining = max(0, quantities[line.operations_entry_id].bookable_qty) if line.operations_entry_id in quantities else 0
         if line.requested_qty > remaining:
             errors.append(f"Requested Quantity {line.requested_qty:,} exceeds Remaining Eligible Quantity {remaining:,} by {line.requested_qty-remaining:,}.")
         errors = list(dict.fromkeys(errors))

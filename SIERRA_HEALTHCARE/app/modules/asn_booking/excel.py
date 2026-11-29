@@ -14,7 +14,7 @@ def template():
     for row in ws.iter_rows(min_row=2,max_row=5001):
         for c in row:c.number_format='@'
         row[2].number_format='0';row[4].number_format=EXCEL_DATE_FORMAT
-    ws['E1'].comment=Comment('Optional. ' + DATE_INPUT_HELP, 'APEX')
+    ws['E1'].comment=Comment('Optional for New. Approved requires a date strictly after today (Saudi time). ' + DATE_INPUT_HELP, 'APEX')
     ws.column_dimensions['E'].number_format=EXCEL_DATE_FORMAT
     dv=DataValidation(type='list',formula1='"New,Approved"',allow_blank=False);ws.add_data_validation(dv);dv.add('F2:F5001')
     from openpyxl.styles import Font,PatternFill

@@ -573,6 +573,13 @@ def create_request():
     return redirect(url_for("operations.order_tracking"))
 
 
+def _requested_date_end():
+    raw=str(request.args.get('requested_date_to') or request.args.get('requested_date') or '').strip()
+    if not raw:return None
+    try:return date.fromisoformat(raw)
+    except ValueError:abort(400,description='Choose a valid requested date range.')
+
+
 def _operations_request_filters():
     raw_date = str(request.args.get("requested_date", "") or "").strip()
     requested_date = None
@@ -591,6 +598,7 @@ def _operations_request_filters():
         "status": str(request.args.get("status", "") or "").strip().upper(),
         "request_type": str(request.args.get("request_type", "") or "").strip().upper(),
         "requested_date": raw_date,
+        "requested_date_to": request.args.get("requested_date_to",raw_date),
         "requested_date_value": requested_date,
     }
 
@@ -617,6 +625,7 @@ def operations_requests():
         status=filters["status"],
         request_type=filters["request_type"],
         requested_date=filters["requested_date_value"],
+        requested_date_to=_requested_date_end(),
         timezone_name=current_app.config["APP_TIMEZONE"],
     )
     page_obj = paginate(stmt, page=page, per_page=10)
@@ -863,6 +872,7 @@ def list_requests():
         status=status,
         request_type=request_type,
         requested_date=requested_date,
+        requested_date_to=_requested_date_end(),
         timezone_name=current_app.config["APP_TIMEZONE"],
     )
     request_page_obj = paginate(stmt, page=page, per_page=10)
@@ -879,6 +889,7 @@ def list_requests():
             "status": status,
             "request_type": request_type,
             "requested_date": raw_date,
+        "requested_date_to": request.args.get("requested_date_to",raw_date),
         },
         status_options={**WAREHOUSE_REQUEST_STATUS_LABELS,"DELIVERED":"Delivered","RETURNED":"Returned"},
         delivery_request_permissions=module_permissions(current_user, "warehouse_delivery_requests"),

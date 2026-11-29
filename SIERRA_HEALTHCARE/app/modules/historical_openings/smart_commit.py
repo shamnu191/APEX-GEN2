@@ -114,7 +114,7 @@ def _update_existing(batch_id, actor_id, budget):
         # Remaining calculation continues to use canonical invoice/booking/hold
         # aggregates; historical openings and stock transactions are untouched.
         db.session.execute(text('''UPDATE operations_order_lines l
-          SET remaining=greatest(0,l.quantity-coalesce(l.on_hold,0)-coalesce(l.booked,0)-l.opening_delivered_qty+l.historical_remaining_adjustment)
+          SET remaining=greatest(0,l.quantity-coalesce(l.on_hold,0)-coalesce(l.booked,0)+l.historical_remaining_adjustment)
           WHERE EXISTS (SELECT 1 FROM operations_po_import_changes c WHERE c.batch_id=:batch
             AND c.operations_line_id=l.id AND c.field_name IN ('quantity','historical_remaining_adjustment'))'''), {'batch': batch_id})
     budget.check(database=True)

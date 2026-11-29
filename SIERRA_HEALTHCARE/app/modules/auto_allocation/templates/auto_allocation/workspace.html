@@ -12,7 +12,7 @@
       <label class="form-field aa-search">Search<input name="q" type="search" maxlength="200" placeholder="PO, line, item, NUPCO, hospital or area" autocomplete="off"></label>
       <label class="form-field">PO Type<select name="po_type_id"><option value="">All</option>{% for type in po_types %}<option value="{{ type.id }}">{{ type.name }}</option>{% endfor %}</select></label>
       <label class="form-field">Item Type<select name="item_type_id"><option value="">All</option>{% for type in item_types %}<option value="{{ type.id }}">{{ type.name }}</option>{% endfor %}</select></label>
-      <label class="form-field">Schedule Date<select name="date_mode"><option value="all">All</option><option value="before">Before</option><option value="after">After</option><option value="between">Between</option></select></label>
+      <input type="hidden" name="date_mode" value="all">
       <label class="form-field" id="aaFromWrap" hidden><span id="aaFromLabel">Schedule Date</span><input name="date_from" type="date"></label>
       <label class="form-field" id="aaToWrap" hidden>To Date<input name="date_to" type="date"></label>
       <label class="form-field aa-coverage-filter"><span>Minimum PO Coverage (%)</span><input id="aaMinimumCoverage" name="minimum_coverage" type="number" min="0.01" max="100" step="0.01" value="" placeholder="Optional" aria-describedby="aaCoverageError aaStrategyError"><small id="aaCoverageError" class="aa-invalid" role="alert" hidden></small></label>

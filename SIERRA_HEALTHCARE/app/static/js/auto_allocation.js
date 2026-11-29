@@ -155,12 +155,14 @@
   }
   function dateControls() {
     const form=$('aaFilters'); if(!form) return;
-    const mode=form.elements.date_mode.value;
-    $('aaFromWrap').hidden=mode==='all';$('aaToWrap').hidden=mode!=='between';
-    $('aaFromLabel').textContent=mode==='between'?'From Date':'Schedule Date';
-    form.elements.date_from.required=mode!=='all';form.elements.date_to.required=mode==='between';
-    form.elements.date_from.disabled=mode==='all';form.elements.date_to.disabled=mode!=='between';
+    const from=form.elements.date_from,to=form.elements.date_to;
+    const legacyBoundary=from.value&&!to.value&&['before','after'].includes(form.elements.date_mode.value);
+    if(!legacyBoundary){form.elements.date_mode.value=from.value?'between':'all';if(from.value&&!to.value)to.value=from.value;}
+    $('aaFromWrap').hidden=false;$('aaToWrap').hidden=!!to.closest('.apex-date-range');$('aaFromLabel').textContent=legacyBoundary?`Schedule Date (${form.elements.date_mode.value})`:'Schedule Date';
+    from.required=false;to.required=false;from.disabled=false;to.disabled=false;
+    window.apexDateRanges?.mount();
   }
+
   const percentageOrderWarning='Distribution (%) must be equal to or greater than Minimum PO Coverage (%).';
   function typedPercent(value){
     const raw=String(value??'').trim();
@@ -525,7 +527,7 @@
       chooseLines(currentEligibleRows().map(row=>String(row.id)),target.checked);syncSelections();return;
     }
     if(target.matches('[data-auto-qty]')){commitQty(target);return;}
-    if(target.name==='date_mode') dateControls();
+    if(['date_mode','date_from','date_to'].includes(target.name))dateControls();
     if(target.form?.id==='aaFilters'){state.pendingFilters=Object.fromEntries(new FormData(target.form));persist();}
   });
   root.addEventListener('input',event=>{

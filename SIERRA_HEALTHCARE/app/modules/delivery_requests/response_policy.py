@@ -248,7 +248,7 @@ def preview_response_policy(request_row, payload, actor):
                 if entry is None or not entry.is_active or int(entry.item_id) != int(original.item_id):
                     raise line_validation_error('An original Sales Order line is no longer active or has changed item.', [original.id], kind='item')
                 snapshot = tracking.get(int(entry.id))
-                remaining = int(snapshot.remaining_qty) if snapshot is not None else int(entry.quantity or 0)
+                remaining = int(snapshot.bookable_qty) if snapshot is not None else int(entry.quantity or 0)
                 if int(row['original_qty_consumed']) > remaining:
                     raise line_validation_error(f'Current Remaining Eligible Quantity {max(0, remaining):,} no longer covers the proposed response.', [original.id], kind='remaining')
             actual_items = {int(child['item_id']) for child in row['fulfillments']}
@@ -272,7 +272,7 @@ def preview_response_policy(request_row, payload, actor):
     for suggestion in suggestions:
         original = by_id[int(suggestion['request_line_id'])]
         snapshot = tracking.get(int(original.operations_entry_id)) if original.operations_entry_id is not None else None
-        if snapshot is not None and int(snapshot.remaining_qty) <= 0:
+        if snapshot is not None and int(snapshot.bookable_qty) <= 0:
             raise ValueError('The suggested alternative has no remaining original requirement.')
     sources = {int(source) for child in physical for source, _qty in child['allocations']}
     item_ids = {int(child['item_id']) for child in physical} | {int(s['item_id']) for s in suggestions}
@@ -329,7 +329,7 @@ def preview_response_policy(request_row, payload, actor):
             remaining = int(original.requested_qty)
             if original.operations_entry_id is not None:
                 snapshot = outstanding.get(int(original.operations_entry_id))
-                remaining = min(remaining, max(0, int(snapshot.remaining_qty))) if snapshot is not None else 0
+                remaining = min(remaining, max(0, int(snapshot.bookable_qty))) if snapshot is not None else 0
             if not original_only_suggestion_eligible(request_row.request_mode, request_row.request_type,
                     original_available.get(int(original.item_id), 0), remaining):
                 raise ValueError('An Original Only alternative requires a current eligible original-stock shortage.')

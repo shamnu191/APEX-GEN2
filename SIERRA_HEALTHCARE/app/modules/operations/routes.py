@@ -107,6 +107,7 @@ def _serialize_operations_line_for_current_user(line, *, include_opening=False) 
     data = serialize_line(line, quantity_snapshot=quantities[int(line.id)])
     data["stock_status"] = line_value(line, "stock_availability_qty", quantity_snapshot=quantities[int(line.id)])
     if include_opening:
+        data.pop("delivered",None)
         from .fulfillment_services import line_history
         history=line_history(current_user,line.id)
         data['doe_details']={'summary':history['line'],'entries':history['doe_entries'],'financial_visible':history['permissions']['view_doe_money']}
@@ -117,10 +118,7 @@ def _serialize_operations_line_for_current_user(line, *, include_opening=False) 
             data.update(adjustment_value=str(line.adjustment_value) if line.adjustment_value is not None else None,
                 can_correct_invoiced=bool(current_user.is_admin or state is None),
                 quantity_version=context_version(line,context),
-                quantity_basis={'opening_delivered':quantities[int(line.id)].opening_delivered_qty,
-                    'overlap':line.opening_invoiced_overlap_qty,'adjustment':line.historical_remaining_adjustment,
-                    'delivered':int(line.delivered or 0),'actual_invoiced':context['actual'],
-                    'matched':state.active_matched_qty if state else 0,'historical_invoiced':context['snapshot'].historical_invoiced_qty},
+                quantity_basis={'adjustment':line.historical_remaining_adjustment},
                 preview_url=url_for('operations.quantity_preview',line_id=line.id))
     if _sales_order_view():
         for key in SALES_HIDDEN_OPERATION_KEYS:
@@ -933,13 +931,12 @@ def download_template():
     from SIERRA_HEALTHCARE.app.modules.operations.sales_po_template_contract import (
         TEMPLATE_FILENAME, TEMPLATE_VERSION, template_bytes,
     )
-    # Validate the actual bundled bytes, not just the Python header constant.
-    # A stale asset is a packaging error, never a reason to serve an older file.
+    # Generate and validate the actual response bytes; no deployed XLSX is required.
     try:
         output = template_bytes()
-    except (OSError, ValueError):
-        current_app.logger.exception("Sales PO template asset failed integrity validation: %s", TEMPLATE_FILENAME)
-        return _error("The current Sales PO template is unavailable or invalid. Restore the complete current application package.", 503)
+    except Exception:
+        current_app.logger.exception("Sales PO template generation/integrity failed: version=%s file=%s", TEMPLATE_VERSION, TEMPLATE_FILENAME)
+        return _error("The Sales PO template could not be generated. Please retry; the error has been recorded for your administrator.", 503)
     response = send_file(
         output,
         as_attachment=True,

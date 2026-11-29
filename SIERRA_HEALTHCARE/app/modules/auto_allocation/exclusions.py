@@ -135,8 +135,8 @@ def _open_lines(actor, po_id):
     if len(rows) > MAX_PICKER_LINES:
         raise AllocationError(f'This PO has more than {MAX_PICKER_LINES:,} open lines; no truncated selection was used.')
     tracking = tracking_quantity_snapshots_by_line_ids(line.id for line in rows)
-    return [(line, tracking[line.id].remaining_qty) for line in rows
-            if line.id in tracking and tracking[line.id].remaining_qty > 0]
+    return [(line, tracking[line.id].bookable_qty) for line in rows
+            if line.id in tracking and tracking[line.id].bookable_qty > 0]
 
 
 def po_lines(actor, po_id):

@@ -310,7 +310,7 @@ def _patch_effects(source, proposed, line, snap):
     """Report actual calculated consequences without making them SQL inputs."""
     old_qty, new_qty = line.quantity, proposed.get('quantity')
     old_price, new_price = line.price_w_vat, proposed.get('price_w_vat')
-    commitments = snap.invoiced_qty + snap.booked_qty + snap.on_hold_qty + snap.doe_qty + snap.opening_delivered_qty
+    commitments = snap.invoiced_qty + snap.booked_qty + snap.on_hold_qty + snap.doe_qty
     old_values = {'remaining': snap.remaining_qty, 'price_w_vat': old_price}
     new_values = {'remaining': _proposed_remaining(proposed, snap), 'price_w_vat': new_price}
     if line.is_cancelled or proposed.get('is_cancelled'):

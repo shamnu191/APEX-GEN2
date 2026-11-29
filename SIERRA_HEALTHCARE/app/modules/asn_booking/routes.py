@@ -40,6 +40,14 @@ def signer():return URLSafeTimedSerializer(current_app.secret_key,salt='asn-prev
 def listing():
     stmt=services.visible_header_statement(current_user)
     if request.args.get('q'):stmt=stmt.where(ASNBooking.asn_number.ilike('%'+request.args['q']+'%'))
+    from SIERRA_HEALTHCARE.app.modules.operations.date_ranges import date_window
+    from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBooking
+    start,end=date_window(request.args,'delivery','Delivery Date')
+    if start or end:
+        dates=select(OperationsBooking.booking_header_id)
+        if start:dates=dates.where(OperationsBooking.delivery_date>=start)
+        if end:dates=dates.where(OperationsBooking.delivery_date<=end)
+        stmt=stmt.where(ASNBooking.id.in_(dates))
     if request.args.get('status'):stmt=stmt.where(ASNBooking.status==services.status_value(request.args['status'],allow_returned=True))
     return stmt.order_by(ASNBooking.id.asc() if request.args.get('order')=='oldest' else ASNBooking.id.desc())
 @bp.get('/')
@@ -49,8 +57,10 @@ def index():
     stmt=listing();total=int(db.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())))
     pages=max(1,ceil(total/per_page));page=min(pages,max(1,request.args.get('page',1,type=int) or 1))
     rows=services.payloads(current_user,db.session.scalars(stmt.limit(per_page).offset((page-1)*per_page)))
+    count_base=services.visible_header_statement(current_user).order_by(None).subquery()
+    counts=dict(db.session.execute(select(count_base.c.status,func.count()).group_by(count_base.c.status)).all())
     prefs=preferences.read(current_user,'cards','operations.asn_booking')
-    return render_template('asn_booking/index.html',rows=rows,page=page,pages=pages,total=total,statuses=STATUSES,rights=rights(),prefs=prefs)
+    return render_template('asn_booking/index.html',rows=rows,page=page,pages=pages,total=total,statuses=STATUSES,rights=rights(),prefs=prefs,status_counts=counts)
 @bp.get('/new')
 def new():
     require_action(current_user,'create')
@@ -66,6 +76,11 @@ def detail(asn_id):
     permissions=rights()
     row=editor.view(current_user,services.get_header(current_user,asn_id),permissions)
     return render_template('asn_booking/detail.html',row=row,rights=permissions,statuses=STATUSES,page_navigation=None,warehouses=db.session.scalars(select(Warehouse).where(Warehouse.is_active.is_(True)).order_by(Warehouse.warehouse_code)))
+
+@bp.post('/<int:asn_id>/review')
+def review(asn_id):
+    from .review import confirm_review
+    return commit_result(confirm_review(current_user,asn_id,body()))
 
 @bp.post('/<int:asn_id>/reopen')
 def reopen(asn_id):

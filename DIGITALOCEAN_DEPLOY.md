@@ -1,4 +1,4 @@
-# APEX GEN2 0239 — DigitalOcean configuration
+# APEX GEN2 0240 — DigitalOcean configuration
 
 The root run:app serves both independently configured workspaces. Preserve the existing App Platform application, web service, apex-db-migrations PRE_DEPLOY job, PostgreSQL cluster, encrypted variables, Gunicorn settings and connection pools. This package is prepared locally; no deployment is included.
 
@@ -11,11 +11,11 @@ conflicting historical scripts in one Alembic tree.
 
 | Target | Profile and directory | Current source head |
 | --- | --- | --- |
-| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261129_0239_po_quantity` |
-| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261129_0239_po_quantity` |
+| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261129_0240_asn_review` |
+| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261129_0240_asn_review` |
 | Independent Sierra Life | `SIERRA_LIFE/migrations_life`; separate `alembic_version_life` table | `life_0012_stock_lifecycle` |
 
-The Healthcare 0239 revision follows 20261128_0235_asn_due_index and adds a zero-default historical delivery/invoice overlap column with a validation constraint. Existing quantities are preserved until a reviewed correction. Existing local and cloud lineages remain independent. Life stays at life_0012_stock_lifecycle. Historical migrations and data are unchanged.
+The Healthcare 0240 revision follows 20261129_0239_po_quantity and expands the ASN status constraint to include Review. It does not rewrite existing business records or repeat historical stock releases. Existing local and cloud lineages remain independent. Life stays at life_0012_stock_lifecycle. Historical migrations and data are unchanged.
 Migration checks verify file hashes, dependency graphs, revision/ownership,
 schema contracts and review fingerprints. Do not stamp, reset, downgrade, or
 delete migration records to bypass a stop.
@@ -234,4 +234,4 @@ existing image files into a bucket.
 
 The existing root run:app starts the Healthcare maintenance thread after worker startup. Keep preload_app=False and the existing single Gunicorn worker/four-thread configuration for the current 1 GB instance. Per-database and per-ASN PostgreSQL locks coordinate additional workers safely. The same loop processes Sales response deadlines and overdue ASNs, wakes at the next Asia/Riyadh midnight, and catches up immediately after restart. A bounded backlog drains between normal cycles. APEX_RESPONSE_MAINTENANCE_SECONDS retains its existing default of 60 seconds and range 10–300. Manual physical Holdings are never expired. No separate scheduler, database or resource is needed.
 
-Healthcare overdue processing commits each ASN independently; ambiguous physical evidence is left unchanged for review and its canonical ID is logged without credentials. Routine closure releases reservations and PO commitments only, never creates inventory movements. Reopening is restricted to the dedicated authorized action; Returned remains permanently closed.
+Healthcare overdue processing commits each ASN independently; ambiguous physical evidence is left unchanged for review and its canonical ID is logged without credentials. Automatic Review releases reservations and PO commitments only, never creates inventory movements. Reopening is restricted to the dedicated authorized action; Returned remains permanently closed.

@@ -37,6 +37,11 @@ class TrackingQuantitySnapshot:
     delivered_uninvoiced_qty: int = 0
     historical_invoiced_qty: int = 0
 
+    @property
+    def bookable_qty(self):
+        """Unissued requirement; physical evidence is a fulfilment guard, not a second Sales PO deduction."""
+        return self.remaining_qty - self.delivered_uninvoiced_qty
+
 
 def active_booked_qty_subquery(name: str = "active_booked_qty", *, line_ids=None):
     """One row per Operations line with effective ACTIVE Booking Quantity."""
@@ -84,27 +89,31 @@ def active_on_hold_qty_subquery(name: str = "active_on_hold_qty", *, line_ids=No
 def remaining_qty_value(quantity, invoiced_qty=0, booked_qty=0, on_hold_qty=0, doe_qty=0,
                         opening_delivered_qty=0, historical_remaining_adjustment=0,
                         opening_invoiced_overlap_qty=0, delivered_qty=0, historical_invoiced_qty=0) -> int:
-    """One signed balance; historical overlap is explicit, physical issues stay protected."""
-    fulfilled = max(int(invoiced_qty or 0) + int(opening_delivered_qty or 0)
-                    - int(opening_invoiced_overlap_qty or 0),
-                    int(historical_invoiced_qty or 0) + int(delivered_qty or 0) - int(opening_invoiced_overlap_qty or 0))
-    return (int(quantity or 0) - fulfilled - int(booked_qty or 0)
+    """Sales PO balance: effective invoices, active commitments, DOE and authorized adjustment.
+
+    Legacy delivery arguments remain accepted for callers projecting history;
+    physical delivery is protected separately by bookable_qty, never deducted twice.
+    """
+    return (int(quantity or 0) - int(invoiced_qty or 0) - int(booked_qty or 0)
             - int(on_hold_qty or 0) - int(doe_qty or 0) + int(historical_remaining_adjustment or 0))
 
 
 def remaining_qty_expression(*, invoiced=0, booked=0, held=0, doe=0, historical=False, historical_invoiced=None):
-    """SQL equivalent of remaining_qty_value, including delivered/uninvoiced commitments."""
+    """SQL equivalent of the authoritative Sales PO balance."""
     line = OperationsOrderLine
-    if historical_invoiced is None:
-        from SIERRA_HEALTHCARE.app.modules.historical_openings.models import HistoricalOpening
-        historical_invoiced = select(HistoricalOpening.historical_invoiced_qty).where(HistoricalOpening.operations_line_id == line.id).correlate(line).scalar_subquery()
-    fulfilled = func.greatest(func.coalesce(invoiced, 0)
-        + func.coalesce(line.opening_delivered_qty, 0) - func.coalesce(line.opening_invoiced_overlap_qty, 0),
-        func.coalesce(historical_invoiced, 0) + func.coalesce(line.delivered, 0) - func.coalesce(line.opening_invoiced_overlap_qty, 0))
-    balance = (func.coalesce(line.quantity, 0) - fulfilled - func.coalesce(booked, 0)
-        - func.coalesce(held, 0) - func.coalesce(doe, 0)
+    balance = (func.coalesce(line.quantity, 0) - func.coalesce(invoiced, 0)
+        - func.coalesce(booked, 0) - func.coalesce(held, 0) - func.coalesce(doe, 0)
         + func.coalesce(line.historical_remaining_adjustment, 0))
     return balance if historical else case((line.is_cancelled.is_(True), 0), else_=balance)
+
+
+def bookable_qty_expression(*, invoiced=0, historical_invoiced=0, **kwargs):
+    """Protect committed physical issues pending invoicing at every fulfilment entry point."""
+    line = OperationsOrderLine
+    uninvoiced = func.greatest(0, func.coalesce(line.delivered, 0)
+        - func.coalesce(line.opening_delivered_qty, 0)
+        - func.coalesce(invoiced, 0) + func.coalesce(historical_invoiced, 0))
+    return remaining_qty_expression(invoiced=invoiced, **kwargs) - uninvoiced
 
 
 def tracking_quantity_snapshots_by_line_ids(line_ids: Iterable[int], *, exclude_offer_id=None) -> dict[int, TrackingQuantitySnapshot]:

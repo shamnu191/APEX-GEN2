@@ -116,9 +116,8 @@ def plan_correction(line, values, *, actor, context, cancelled=None):
         if line.is_cancelled and cancelled is not False:
             raise QuantityCorrectionError('This PO line is cancelled. Reactivate it through the existing workflow before changing Ordered Qty.')
     old_overlap=int(line.opening_invoiced_overlap_qty or 0)
-    # Imported Delivered is identifiable historical evidence. A reviewed absolute
-    # invoiced target reconciles only its historical contribution, never a new
-    # physical delivery. Unresolved delivery remains protected in the balance.
+    # Retain explicit historical matching evidence for audit. It no longer
+    # overrides the Sales PO balance; physical issues are validated independently.
     overlap=min(int(line.opening_delivered_qty or 0),historical) if invoice_supplied else old_overlap
     adjustment=int(line.historical_remaining_adjustment or 0)
     automatic=remaining_qty_value(ordered,invoiced,snap.booked_qty,snap.on_hold_qty,snap.doe_qty,
@@ -138,8 +137,9 @@ def plan_correction(line, values, *, actor, context, cancelled=None):
     changed=(ordered,invoiced,overlap,adjustment)!=(snap.quantity,snap.invoiced_qty,old_overlap,int(line.historical_remaining_adjustment or 0))
     if changed:
         protected_request=max(0,context['pending']-snap.on_hold_qty)
-        if resulting<0 or ordered<snap.opening_delivered_qty or resulting<protected_request:
-            minimum_order=max(snap.opening_delivered_qty,ordered-resulting+protected_request)
+        physical_uninvoiced=max(0,int(line.delivered or 0)-snap.opening_delivered_qty-actual+matched)
+        if resulting<physical_uninvoiced+protected_request:
+            minimum_order=ordered-resulting+protected_request+physical_uninvoiced
             maximum_invoice=ordered-snap.booked_qty-snap.on_hold_qty-snap.doe_qty+adjustment-protected_request-max(0,int(line.delivered or 0)-snap.opening_delivered_qty-actual+matched)
             raise QuantityCorrectionError(f'Quantity correction exceeds active commitments. Minimum Ordered Qty is {minimum_order:,}; maximum permissible Invoiced Qty is {max(0,maximum_invoice):,}. Active Booked {snap.booked_qty:,}, Hold {snap.on_hold_qty:,}, DOE {snap.doe_qty:,}, pending requests {context["pending"]:,}, delivered {int(line.delivered or 0):,}. No bookings or holdings were released.')
     return CorrectionPlan(int(line.id),snap.quantity,ordered,snap.invoiced_qty,invoiced,snap.remaining_qty,

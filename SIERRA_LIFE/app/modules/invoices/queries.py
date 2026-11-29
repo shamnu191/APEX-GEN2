@@ -120,7 +120,10 @@ def _apply_line_filters(stmt, user, filters: dict):
     payment_date = str(filters.get("payment_date") or "").strip()
     if payment_date:
         try:
-            stmt = stmt.where(Invoice.payment_date == datetime.strptime(payment_date, "%Y-%m-%d").date())
+            first=datetime.strptime(payment_date, "%Y-%m-%d").date()
+            last=datetime.strptime(str(filters.get('payment_date_to') or payment_date), "%Y-%m-%d").date()
+            first,last=sorted((first,last))
+            stmt = stmt.where(Invoice.payment_date.between(first,last))
         except ValueError:
             pass
     start = _date_bound(filters.get("date_from"))

@@ -10,7 +10,7 @@ def status_history(asn,bookings):
         AuditEvent.action.in_(('asn_status','asn_reopened'))).order_by(AuditEvent.id))
     for e in events:
         meta=e.event_metadata or {};before=meta.get('before',{});after=meta.get('after',{})
-        reason=after.get('reason')
+        reason=after.get('reason') or after.get('system_description')
         if not reason:continue
         # No raw audit payload or hidden quantities cross the Sales boundary.
         actor=db.session.get(User,e.actor_id) if e.actor_id else None

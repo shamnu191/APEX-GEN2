@@ -42,7 +42,7 @@ def _money_hidden() -> bool:
 def _filters() -> dict:
     return {
         key: request.args.get(key, "")
-        for key in ("missing", "q", "po", "line", "item", "receipt", "paid", "payment_date", "asn", "gr", "sus", "tender", "hospital", "sales_rep", "date_from", "date_to", "status", "po_type_id", "sort", "dir", "invoice_qty", "qty_op")
+        for key in ("missing", "q", "po", "line", "item", "receipt", "paid", "payment_date", "payment_date_to", "asn", "gr", "sus", "tender", "hospital", "sales_rep", "date_from", "date_to", "status", "po_type_id", "sort", "dir", "invoice_qty", "qty_op")
     }
 
 

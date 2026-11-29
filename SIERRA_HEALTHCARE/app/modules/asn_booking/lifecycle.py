@@ -11,7 +11,7 @@ from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
 from SIERRA_HEALTHCARE.app.core.timezone import utcnow, to_business_tz
 from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBooking as B, OperationsBookingHeader as H, OperationsBatchAllocation as A, OperationsOrderLine as L
 from SIERRA_HEALTHCARE.app.modules.operations import booking_services as canonical
-from .models import ASNBooking, UNSUCCESSFUL, CLOSED_MESSAGE
+from .models import ASNBooking, UNSUCCESSFUL, RELEASED_STATES, CLOSED_MESSAGE
 from .access import require_action
 
 ALLOCATABLE=('Approved',)
@@ -22,7 +22,7 @@ STALE_MESSAGE='This ASN changed after confirmation was opened. Review the refres
 
 
 def schedule_state(status):
-    return 'Returned' if status=='Returned' else 'Completed' if status=='Delivered' else 'Inactive' if status in UNSUCCESSFUL else 'Active'
+    return 'Returned' if status=='Returned' else 'Completed' if status=='Delivered' else 'Inactive' if status in RELEASED_STATES else 'Active'
 
 
 def evidence(booking):
@@ -48,7 +48,7 @@ def reason_value(value):
 def impact(asn,bookings,state,*,repair=False,overdue=False):
     """Exact source and PO identities; issued or contradictory rows never release."""
     from SIERRA_HEALTHCARE.app.modules.operations.stock_lifecycle import lifecycle
-    if state not in UNSUCCESSFUL:raise ValueError('Choose a permanent closure status.')
+    if state not in RELEASED_STATES:raise ValueError('Choose a permanent closure status.')
     if not bookings:raise ValueError('ASN has no canonical Booking line. Reconcile its history before closing.')
     ids={b.id for b in bookings}
     external=db.session.scalar(select(B.id).where(B.fulfillment_owner_booking_id.in_(ids),B.id.not_in(ids)).limit(1))
@@ -125,11 +125,13 @@ def transition(asn,bookings,state,*,actor,description,system_generated=False,rep
     # Reload under the same ASN -> header -> bookings -> PO lock order as delivery.
     asn=db.session.scalar(select(ASNBooking).where(ASNBooking.id==asn.id).with_for_update().execution_options(populate_existing=True))
     bookings=locked_bookings(asn.id);previous=asn.status
+    previous_delivery_date=bookings[0].delivery_date.isoformat() if bookings and bookings[0].delivery_date else None
     if repair:
-        if state!=previous and not (state=='Delivered' and previous not in UNSUCCESSFUL):raise ValueError(CLOSED_MESSAGE)
+        if state!=previous and not (state=='Delivered' and previous not in RELEASED_STATES):raise ValueError(CLOSED_MESSAGE)
     else:lifecycle.guard_asn(asn)
+    if state=='Review' and not (_overdue or repair):raise ValueError('Review is assigned only by overdue processing.')
     actor_id=actor.id if actor is not None else None
-    if state not in UNSUCCESSFUL:
+    if state not in RELEASED_STATES:
         if state=='Delivered':
             if not system_generated or not bookings or not all(evidence(b) for b in bookings):raise ValueError('Delivered is set only by confirmed Warehouse Transfer Out.')
         elif state not in ('New','Approved'):raise ValueError('Unsupported ASN status.')
@@ -137,14 +139,21 @@ def transition(asn,bookings,state,*,actor,description,system_generated=False,rep
             require_action(actor,'status')
             if previous not in ('New','Approved') or any(b.status!='AWAITING_DELIVERY' or b.transfer_out_id for b in bookings):raise ValueError('Only an open, unissued ASN can change this status.')
             if state=='New' and any(a.status=='ACTIVE' for b in bookings for a in b.batch_allocations):raise ValueError('An allocated ASN must remain Approved until stock is removed or the ASN is closed.')
+        old_dates=[b.delivery_date.isoformat() if b.delivery_date else None for b in bookings]
         changed=previous!=state
+        if state=='Approved':
+            when=approval_date(state,(confirmation or {}).get('delivery_date',bookings[0].delivery_date))
+            if any(b.delivery_date!=when for b in bookings):require_action(actor,'date')
+            for b in bookings:
+                if b.delivery_date!=when:changed=True
+                b.delivery_date=when
         if state=='Delivered':
             for b in bookings:
                 for a in b.batch_allocations:
                     if a.status=='ACTIVE':a.status='CONSUMED';changed=True
         if not changed:return False
         asn.status=state
-        after={'status':state,'schedule_status':schedule_state(state),'system_description':description,'repair':repair}
+        after={'status':state,'schedule_status':schedule_state(state),'system_description':description,'repair':repair,'delivery_date':bookings[0].delivery_date.isoformat() if bookings and bookings[0].delivery_date else None,'previous_delivery_dates':old_dates}
     else:
         if not repair and not _overdue:require_action(actor,'cancel' if state in ('Cancelled','Rejected') else 'status')
         list(db.session.scalars(select(L).where(L.id.in_({b.operations_entry_id for b in bookings})).order_by(L.id).with_for_update().execution_options(populate_existing=True)))
@@ -169,15 +178,15 @@ def transition(asn,bookings,state,*,actor,description,system_generated=False,rep
             'released_commitment_qty':values['commitment_qty'],'release_lines':values['lines'],
             'released_allocations':[a for row in values['lines'] for a in row['allocations']],
             'closed_po_commitments':closed,'consumed_allocations':consumed,'repair':repair,
-            ('system_description' if repair else 'reason'):reason, 'system_generated':bool(_overdue),
+            ('system_description' if repair or _overdue else 'reason'):reason, 'system_generated':bool(_overdue),
             'delivery_date':bookings[0].delivery_date.isoformat() if bookings and bookings[0].delivery_date else None}
     for b in bookings:b.updated_at=utcnow()
     add_audit_event(module='asn_booking',action='asn_reconciled' if repair else 'asn_status',
         summary=f'ASN {asn.asn_number}: {previous} → {state}.',entity_type='asn_booking',entity_id=asn.id,
         reference=asn.asn_number,actor_id=actor_id,
-        metadata={'before':{'status':previous,'schedule_status':schedule_state(previous),'delivery_date':bookings[0].delivery_date.isoformat() if bookings and bookings[0].delivery_date else None},'after':after})
+        metadata={'before':{'status':previous,'schedule_status':schedule_state(previous),'delivery_date':previous_delivery_date},'after':after})
     db.session.flush()
-    return values if state in UNSUCCESSFUL else True
+    return values if state in RELEASED_STATES else True
 
 
 def success_message(state,values):
@@ -188,6 +197,7 @@ def success_message(state,values):
 
 def closure_information(asn,bookings):
     """Read existing status audit; scope every quantity to authorized child IDs."""
+    if asn.status=='Review':return None
     if asn.status not in UNSUCCESSFUL+('Returned',):return None
     from SIERRA_HEALTHCARE.app.core.models import AuditEvent,User
     events=list(db.session.scalars(select(AuditEvent).where(AuditEvent.entity_type=='asn_booking',AuditEvent.entity_id==asn.id,
@@ -240,7 +250,7 @@ def reconcile_batch(*,limit=100,after_id=0):
                 bookings=locked_bookings(asn.id)
                 from SIERRA_HEALTHCARE.app.modules.operations.stock_lifecycle import lifecycle
                 if asn.status=='Returned':continue
-                if asn.status in UNSUCCESSFUL:state=asn.status
+                if asn.status in RELEASED_STATES:state=asn.status
                 elif any(lifecycle.booking_returned(b) for b in bookings):continue
                 elif bookings and all(evidence(b) for b in bookings):state='Delivered'
                 elif asn.status=='Delivered':raise ValueError('Delivered ASN lacks complete confirmed physical evidence.')
@@ -248,3 +258,9 @@ def reconcile_batch(*,limit=100,after_id=0):
                 if transition(asn,bookings,state,actor=None,description='Canonical outstanding ASN reservation and PO commitment reconciliation',system_generated=True,repair=True):result['corrected']+=1
         except (ValueError,canonical.BookingValidationError):result['needs_review'].append(str(identity))
     return result
+
+
+def approval_date(status,value,*,now=None):
+    """Same date policy for creation, upload, approval and rescheduling."""
+    from apex_runtime.business_dates import planned
+    return planned(value, future=status=='Approved', optional=status!='Approved', now=now)

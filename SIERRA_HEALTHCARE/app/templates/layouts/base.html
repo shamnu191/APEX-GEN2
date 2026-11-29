@@ -111,12 +111,12 @@
   {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/table_viewport.js') }}?v=0122" defer></script>{% endif %}
   <script src="{{ url_for('static', filename='js/upload_error_downloads.js') }}?v=20261024" defer></script>
 {% if current_user.is_authenticated %}<span id="displayPreferences" hidden data-endpoint="{{ request.endpoint }}" data-url="{{ url_for('home.display_preferences') }}"></span><script src="{{ url_for('static',filename='js/controlled_display.js') }}?v=20261027-flow" defer></script>{% endif %}
-{% if request.blueprint in ('operations','invoices') %}<script src="{{ url_for('static',filename='js/business_date_ranges.js') }}?v=0108-ui" defer></script>{% endif %}
+<script src="{{ url_for('static',filename='js/business_date_ranges.js') }}?v=0240" defer></script>
 <script src="{{ url_for('static',filename='js/preview_loading.js') }}?v=0158"></script>
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/empty_previews.js') }}" data-empty-preview-assets="{{ url_for('static',filename='img/empty/shipments.svg') }}" defer></script>{% endif %}
 <script src="{{ url_for('static', filename='js/launcher_customization.js') }}?v=0181-compact-panel" defer></script>
-{% if request.blueprint in ('asn_booking','operations') %}<link rel="stylesheet" href="{{ url_for('static',filename='css/asn_detail_0228.css') }}"><script src="{{ url_for('static',filename='js/asn_closure_0233.js') }}?v=0235" defer></script><script src="{{ url_for('static',filename='js/asn_detail_0228.js') }}?v=0235" defer></script><script src="{{ url_for('static',filename='js/asn_preview_0235.js') }}?v=0235" defer></script>{% endif %}
-<link rel="stylesheet" href="{{ url_for('static',filename='css/business_dates_0235.css') }}"><script src="{{ url_for('static',filename='js/business_dates_0235.js') }}?v=0235" defer></script>
+{% if request.blueprint in ('asn_booking','operations') %}<link rel="stylesheet" href="{{ url_for('static',filename='css/asn_detail_0228.css') }}"><script src="{{ url_for('static',filename='js/asn_closure_0233.js') }}?v=0235" defer></script><script src="{{ url_for('static',filename='js/asn_detail_0228.js') }}?v=0240" defer></script><script src="{{ url_for('static',filename='js/asn_review_0240.js') }}?v=0240" defer></script><script src="{{ url_for('static',filename='js/asn_preview_0235.js') }}?v=0240" defer></script>{% endif %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/business_dates_0235.css') }}"><script src="{{ url_for('static',filename='js/business_dates_0235.js') }}?v=0240" defer></script>
 {% block extra_scripts %}{% endblock %}
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/faceted_filters.js') }}?v=0164" defer></script>{% endif %}
 {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/keyboard_navigation.js') }}?v=0130" defer></script>{% endif %}

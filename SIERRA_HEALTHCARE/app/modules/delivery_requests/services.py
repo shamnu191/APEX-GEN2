@@ -174,7 +174,7 @@ def delivery_line_availability(lines: list[OperationsOrderLine] | tuple[Operatio
         if line.item_id is None:
             continue
         tracking = tracking_map.get(int(line.id))
-        remaining_qty = int(tracking.remaining_qty if tracking is not None else int(line.quantity or 0))
+        remaining_qty = int(tracking.bookable_qty if tracking is not None else int(line.quantity or 0))
         active_qty = max(0, int(active_map.get(int(line.id), 0)))
         # Pending Delivery Request Quantity is not a fourth subtraction from Operations
         # Remaining. Only ACTIVE Warehouse holds consume the On Hold component.
@@ -296,7 +296,7 @@ def create_delivery_request(
     payloads: list[tuple[OperationsOrderLine, int]] = []
     for line in locked_lines:
         tracking = tracking_map.get(int(line.id))
-        remaining_qty = int(tracking.remaining_qty if tracking is not None else int(line.quantity or 0))
+        remaining_qty = int(tracking.bookable_qty if tracking is not None else int(line.quantity or 0))
         # Pending Delivery Request Quantity is not a fourth subtraction from Operations
         # Remaining. Only ACTIVE Warehouse holds consume the On Hold component.
         requestable = max(0, int(remaining_qty))

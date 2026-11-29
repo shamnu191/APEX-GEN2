@@ -142,7 +142,7 @@ def _calculation_data(user, ids, *, lines=None, raw_sources=None):
     payloads = []
     for line in lines:
         q = quantities.get(int(line.id))
-        row = line_payload(line, remaining=q.remaining_qty if q else None,
+        row = line_payload(line, remaining=q.bookable_qty if q else None,
                            available=totals.get(line.item_id, 0))
         row["assigned_user"] = assigned_names.get(line.salesman_user_id or line.supervisor_user_id) or row["assigned_user"]
         if line.id not in ordinary_ids:

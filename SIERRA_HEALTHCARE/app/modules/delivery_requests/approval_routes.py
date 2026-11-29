@@ -105,11 +105,13 @@ def approval_filtered_statement(user, filters):
     if filters.get('requested_date', ''):
         try:
             day = date.fromisoformat(filters.get('requested_date', ''))
+            last=date.fromisoformat(filters.get('requested_date_to') or filters['requested_date'])
+            day,last=sorted((day,last))
         except ValueError:
             abort(400, description='Use a valid request date.')
         start = datetime.combine(day, time.min, tzinfo=ZoneInfo(current_app.config.get('APP_TIMEZONE', 'Asia/Riyadh')))
         stmt = stmt.where(DeliveryRequest.created_at >= start.astimezone(timezone.utc),
-            DeliveryRequest.created_at < (start + timedelta(days=1)).astimezone(timezone.utc))
+            DeliveryRequest.created_at < (start + timedelta(days=(last-day).days+1)).astimezone(timezone.utc))
     stmt = stmt.order_by(case((DeliveryRequest.status == DELIVERY_REQUEST_PENDING_APPROVAL, 0), else_=1),
         DeliveryRequest.created_at.desc(), DeliveryRequest.id.desc())
     return stmt
@@ -122,7 +124,7 @@ def register_approval_routes(bp):
         if not approval_permissions(current_user)['view']:
             abort(403)
         filters = {key: str(request.args.get(key, '') or '').strip()[:200]
-                   for key in ('q', 'status', 'request_type', 'requested_date')}
+                   for key in ('q', 'status', 'request_type', 'requested_date', 'requested_date_to')}
         if request.args.get('_facets') == '1':
             from SIERRA_HEALTHCARE.app.core.facets import delivery_approval_facets
             return delivery_approval_facets(current_user)

@@ -483,7 +483,7 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
             remaining = int(original.requested_qty)
             if original.operations_entry_id is not None:
                 snapshot = outstanding.get(int(original.operations_entry_id))
-                remaining = min(remaining, max(0, int(snapshot.remaining_qty))) if snapshot is not None else 0
+                remaining = min(remaining, max(0, int(snapshot.bookable_qty))) if snapshot is not None else 0
             if not original_only_suggestion_eligible(request_row.request_mode, request_row.request_type,
                                                     stock_available.get(int(original.item_id), 0), remaining):
                 raise DeliveryRequestOfferError('Original Only stock-backed alternatives require a current eligible original-stock shortage.')
@@ -585,7 +585,7 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
     for suggestion in suggestions:
         op = by_id[suggestion['request_line_id']].operations_entry
         snapshot = tracking_map.get(int(op.id)) if op is not None else None
-        if snapshot is not None and int(snapshot.remaining_qty) <= 0:
+        if snapshot is not None and int(snapshot.bookable_qty) <= 0:
             raise DeliveryRequestOfferError('The suggested alternative has no remaining original requirement.')
     for row in normalized:
         request_line = by_id[row["request_line_id"]]
@@ -617,7 +617,7 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
             )
         if not is_private:
             tracking = tracking_map.get(int(op_line.id))
-            remaining = int(tracking.remaining_qty if tracking is not None else int(op_line.quantity or 0))
+            remaining = int(tracking.bookable_qty if tracking is not None else int(op_line.quantity or 0))
             if business_qty > remaining:
                 error = line_validation_error(
                     f"{line_label}: current Remaining Eligible Quantity {max(0, remaining):,} no longer covers proposed quantity {business_qty:,}.",
@@ -1407,7 +1407,7 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
         # The offer's own ACTIVE hold has already reduced Remaining. Acceptance is
         # a conversion of that same business Quantity from Hold -> Booking, so the Quantity
         # must be covered by current Hold, not by Remaining a second time.
-        if int(tracking.remaining_qty) < 0:
+        if int(tracking.bookable_qty) < 0:
             raise DeliveryRequestOfferError(
                 f"Line {op_line.line_number}: Invoice + Booking + On Hold exceeds Order Quantity; acceptance cannot continue."
             )
@@ -1564,7 +1564,7 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
                     {"item_id": int(row["item_id"]), "physical_qty": int(row["quantity"])}
                     for row in groups
                 ],
-                "remaining_after": int(tracking.remaining_qty),
+                "remaining_after": int(tracking.bookable_qty),
             },
         )
 
