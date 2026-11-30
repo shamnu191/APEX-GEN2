@@ -2,7 +2,7 @@
 {% block title %}3D Warehouse Map · {{ app_name }}{% endblock %}
 {% block page_heading %}3D Warehouse Map{% endblock %}
 {% block extra_head %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_3d.css') }}?v=0241">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_3d.css') }}?v=0242">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_management_areas.css') }}?v=20261022-areas-v1">
 <script type="importmap">
 {
@@ -156,8 +156,8 @@
       <div class="warehouse-stock-panel" id="warehouseStockPanel" hidden>
         <div class="warehouse-stock-head"><strong>Live Inventory</strong><span id="warehouseStockSummary"></span></div>
         <div class="warehouse-stock-table-wrap">
-          <table class="warehouse-stock-table warehouse-item-table" data-no-auto-pagination="true">
-            <thead><tr><th>ITEM NAME</th></tr></thead>
+          <table aria-label="Items at selected location" class="warehouse-stock-table warehouse-item-table" data-no-auto-pagination="true">
+            
             <tbody id="warehouseStockRows"></tbody>
           </table>
         </div>
@@ -234,6 +234,6 @@
 {% block extra_scripts %}
 {% if selected_warehouse.is_3d_enabled and selected_warehouse.is_rack_based %}
 <script src="{{ url_for('static', filename='js/warehouse_management_areas.js') }}?v=0156"></script>
-<script type="module" src="{{ url_for('static', filename='js/warehouse_3d.js') }}?v=0241"></script>
+<script type="module" src="{{ url_for('static', filename='js/warehouse_3d.js') }}?v=0242"></script>
 {% endif %}
 {% endblock %}

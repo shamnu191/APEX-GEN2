@@ -1,6 +1,27 @@
-/* Scoped queue and preview surfaces. The page, forms and modal owners keep native scrolling. */
-body .apex-bounded-queue{container-type:inline-size;display:flex!important;flex-direction:column;min-height:0!important;height:var(--apex-queue-height)!important;max-height:var(--apex-queue-height)!important;overflow:hidden;min-width:0}
-body .apex-bounded-queue>.apex-queue-scroll{flex:1 1 auto;min-height:0!important;max-height:none!important;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:auto;scrollbar-gutter:stable}
+/* Registered lists/previews only: no global overflow or wheel override. */
+body .apex-bounded-queue{container-type:inline-size;display:flex!important;flex-direction:column;min-height:0!important;height:var(--apex-queue-height)!important;max-height:var(--apex-queue-height)!important;overflow:hidden;min-width:0;box-sizing:border-box}
+body .apex-bounded-queue>.apex-queue-scroll{flex:1 1 auto;min-height:0!important;max-height:none!important;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;scrollbar-gutter:stable;align-content:start;justify-content:flex-start}
 body .apex-bounded-queue>:not(.apex-queue-scroll){flex-shrink:0}
-body .apex-bounded-preview{height:var(--apex-queue-height)!important;max-height:var(--apex-queue-height)!important;min-height:0;min-width:0;overflow-y:auto;overscroll-behavior-y:auto;scrollbar-gutter:stable}
+body .apex-bounded-preview{height:var(--apex-queue-height)!important;max-height:var(--apex-queue-height)!important;min-height:0!important;min-width:0;overflow-y:auto!important;overflow-x:auto!important;overscroll-behavior-y:contain;scrollbar-gutter:stable;box-sizing:border-box}
+body .apex-bounded-preview>*{flex-shrink:0}
 body .apex-bounded-queue .ar-record,body .apex-bounded-queue .aw-record{flex-shrink:0}
+body .apex-desktop-split{min-height:0;min-width:0;margin-bottom:0}
+body .apex-bounded-preview :is(.table-wrap,.table-scroll,.wf-scroll,.ar-table-wrap,.commercial-table-wrap){min-width:0;max-width:100%;overflow-x:auto;overscroll-behavior-y:auto}
+body .apex-bounded-preview .ar-detail-body{flex:0 0 auto;min-height:0;overflow:visible}
+body .apex-bounded-preview .aw-items{align-content:start}
+@media print{body .apex-bounded-queue,body .apex-bounded-preview{height:auto!important;max-height:none!important;overflow:visible!important}}
+
+body.apex-ref-ui.aurora-ui .content-wrap:has(.apex-desktop-split){padding-bottom:8px!important}
+
+body .wf-page:has(>.apex-desktop-split),body .osh-panel:has(>.apex-desktop-split){margin-bottom:0;padding-bottom:12px}
+
+/* Keep the existing Holding heading/actions compact above its record surfaces. */
+body .osh-panel:has(>.osh-list-layout)>.panel-head{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:0;margin:0 0 12px}
+body .osh-panel:has(>.osh-list-layout)>.panel-head>div:first-child{flex:1;min-width:0}
+body .osh-panel:has(>.osh-list-layout)>.panel-head p{margin:4px 0;font-size:12px;line-height:1.5}
+body .osh-panel:has(>.osh-list-layout)>.panel-head h2{margin:0;font-size:21px}
+body .osh-panel:has(>.osh-list-layout)>.panel-head>.osh-actions{flex:none;display:flex;gap:8px}
+@media(max-width:900px){body .osh-panel:has(>.osh-list-layout)>.panel-head{flex-wrap:wrap}}
+
+/* Wide record content scrolls inside its owning preview, never the page. */
+body .apex-bounded-preview :is(.apex-workflow-track,.apex-workflow-table){max-width:100%;min-width:0;overscroll-behavior-x:contain}

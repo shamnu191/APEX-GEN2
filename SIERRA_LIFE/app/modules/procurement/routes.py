@@ -1456,7 +1456,7 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
         shortfall_page = paginate(shortfall_stmt, page=shortfall_number)
 
     from .open_order_view import open_order_totals, operational_label
-    operational_totals = open_order_totals(po.id for po in po_page.items) if page_mode == "open" and po_page else {}
+    operational_totals = open_order_totals(po.id for po in po_page.items) if page_mode in {"open", "all", "pending"} and po_page else {}
     po_summaries = {}
     if po_page is not None:
         page_aggregates = _po_list_aggregate_map(po_page.items)
@@ -1488,6 +1488,13 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
                 is_sierra_local=is_sierra_supplier(po.supplier),
                 display_confirmed_qty=aggregate.get("display_confirmed_qty"),
                 display_confirmed_qty_exact=aggregate.get("display_confirmed_qty_exact"))
+            progress_values = operational_totals.get(int(po.id), {})
+            po_summaries[po.id]['card_values'] = {
+                'confirmed_qty': aggregate.get('display_confirmed_qty_exact'),
+                **{field: str(progress_values.get(source, 0)) for field, source in (
+                    ('under_production_qty', 'under_production'), ('ready_qty', 'ready'),
+                    ('in_transit_qty', 'dispatched'), ('received_qty', 'received'), ('remaining_qty', 'remaining'))},
+            }
             if page_mode == 'open':
                 po_summaries[po.id]['open_operational'] = operational_totals.get(int(po.id), {})
                 progress = operational_totals.get(int(po.id), {})

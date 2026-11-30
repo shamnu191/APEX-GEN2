@@ -13,7 +13,6 @@
     <div><p class="eyebrow">{{ 'Complete History' if page_mode == 'all' else 'PO Register' }}</p><h2>{{ workspace_title|default("Purchase Orders") }}</h2><p>{{ workspace_description|default("Open a PO for details and operational actions.") }}</p></div>
     <div class="toolbar-actions">
       
-      {% if page_mode in ['pending','all'] %}<a class="btn btn-secondary" href="{{ url_for('procurement.supplier_confirmation_diagnostic_excel', q=q, supplier=supplier_filter) }}">Confirmation Diagnostic</a>{% endif %}
       <a data-excel-export-choice class="btn btn-secondary" data-full-export-url="{{ url_for('procurement.export_purchase_orders', view=page_mode) }}" href="{{ url_for('procurement.export_purchase_orders', view=page_mode, q=q, status=status_filter, supplier=supplier_filter) }}">Export Excel</a>
     </div>
   </div>
@@ -37,7 +36,7 @@
   <div class="table-wrap commercial-table-wrap"><table data-layout-key="{{ 'procurement.pending_orders' if page_mode == 'pending' else 'procurement.open_orders' if page_mode == 'open' else 'procurement.purchase_orders.purchaseorderspanel' }}" class="erp-table po-table procurement-compact-table commercial-table po-table-{{ page_mode }} {% if page_mode == 'all' %}purchase-history-table{% endif %}">
     {% if page_mode == 'all' %}
     <thead><tr><th data-layout-column="po_id">PO ID</th><th data-layout-column="supplier">Supplier</th><th data-layout-column="products">Products</th><th data-layout-column="total_qty" class="quantity-head">Supplier Confirmed Quantity</th><th data-layout-column="current_status">Current Status</th><th data-layout-column="created_date">Created Date</th><th data-layout-column="planned_etd">Planned ETD</th><th data-layout-column="action" class="action-head">Action</th></tr></thead><tbody>
-      {% for po in po_page.items %}{% set summary=po_summaries.get(po.id, {}) %}<tr data-po-row="{{ po.id }}">
+      {% for po in po_page.items %}{% set summary=po_summaries.get(po.id, {}) %}<tr data-po-row="{{ po.id }}" data-card-values='{{ summary.get("card_values",{})|tojson }}' >
         <td class="reference-cell"><span class="reference-chip table-reference mono">{{ po.po_ref }}</span></td>
         <td><span class="cell-primary table-clamp" title="{{ po.supplier.name }}">{{ po.supplier.name or '—' }}</span><small class="cell-secondary table-subline table-clamp" title="{{ po.supplier.email }}">{{ po.supplier.email or '—' }}</small></td>
         {% set product_count=summary.get('product_count',0) %}<td class="product-count-cell"><span class="cell-primary">{{ product_count }} Product{{ '' if product_count == 1 else 's' }}</span></td>
@@ -49,7 +48,7 @@
     </tbody>
     {% elif page_mode == 'open' %}
     <thead><tr><th data-layout-column="po_id">PO ID</th><th data-layout-column="supplier">Supplier</th><th data-layout-column="products">Products</th><th data-layout-column="total_qty" class="quantity-head">Supplier Confirmed Quantity</th><th data-layout-column="dispatched_qty" class="quantity-head">Dispatched Quantity</th><th data-layout-column="remaining_qty" class="quantity-head">Remaining to Dispatch</th><th data-layout-column="current_status">Current Status</th><th data-layout-column="created_date">Requested Date</th><th data-layout-column="planned_etd">Planned ETD</th><th data-layout-column="action" class="action-head">Action</th></tr></thead><tbody>
-      {% for po in po_page.items %}{% set summary=po_summaries.get(po.id, {}) %}<tr data-po-row="{{ po.id }}">
+      {% for po in po_page.items %}{% set summary=po_summaries.get(po.id, {}) %}<tr data-po-row="{{ po.id }}" data-card-values='{{ summary.get("card_values",{})|tojson }}' >
         <td class="reference-cell"><span class="reference-chip table-reference mono">{{ po.po_ref }}</span></td>
         <td><span class="cell-primary table-clamp" title="{{ po.supplier.name }}">{{ po.supplier.name or '—' }}</span></td>
         {% set product_count=summary.get('product_count',0) %}<td class="product-count-cell"><span class="cell-primary">{{ product_count }} Product{{ '' if product_count == 1 else 's' }}</span></td>
@@ -61,7 +60,7 @@
     </tbody>
     {% else %}
     <thead><tr><th data-layout-column="po_id">PO ID</th><th data-layout-column="supplier">Supplier</th><th data-layout-column="products">Products</th><th data-layout-column="total_qty" class="quantity-head">Total Quantity</th><th data-layout-column="current_status">Current Status</th><th data-layout-column="created_date">Requested Date</th><th data-layout-column="planned_etd">Planned ETD</th><th data-layout-column="action" class="action-head">Action</th></tr></thead><tbody>
-      {% for po in po_page.items %}{% set summary=po_summaries.get(po.id, {}) %}{% set product_count=summary.get('product_count',0) %}<tr data-po-row="{{ po.id }}">
+      {% for po in po_page.items %}{% set summary=po_summaries.get(po.id, {}) %}{% set product_count=summary.get('product_count',0) %}<tr data-po-row="{{ po.id }}" data-card-values='{{ summary.get("card_values",{})|tojson }}' >
         <td class="reference-cell"><span class="reference-chip table-reference mono">{{ po.po_ref }}</span></td><td><span class="cell-primary table-clamp" title="{{ po.supplier.name }}">{{ po.supplier.name or '—' }}</span></td><td class="product-count-cell"><span class="cell-primary">{{ product_count }} Product{{ '' if product_count == 1 else 's' }}</span></td><td class="quantity-cell"><strong>{{ '{:,}'.format(summary.get('ordered_qty',0)) }}</strong></td><td class="po-list-status"><span class="status-badge phase4-status status-{{ summary.get('status_code', po.status)|lower|replace('_','-') }}">{{ summary.get("display_status",po.status_label) }}</span></td><td class="date-cell">{{ po.created_at|business_date }}</td><td class="date-cell" data-order-etd-cell="{{ po.id }}" title="{{ po.order_planned_etd_source|default('Order-level Planned ETD') }}">{{ po.order_planned_etd|default(po.planned_etd, true)|business_date }}</td><td class="action-cell"><button class="btn btn-row-action po-details-trigger" type="button" data-details-url="{{ url_for('procurement.po_details', po_id=po.id, context=page_mode if page_mode in ['pending','open'] else '') }}" data-update-url="{{ url_for('procurement.update_po', po_id=po.id) }}"{% if page_mode != 'pending' %} data-dispatch-url="{{ url_for('procurement.add_dispatch', po_id=po.id) }}"{% endif %}>{{ 'View' if page_mode == 'pending' else ('View / Edit' if procurement_permissions.edit else 'View') }}</button></td>
       </tr>{% else %}<tr><td colspan="8"><div class="empty-state"><strong>No Purchase Orders found</strong><span>No records match the current workspace and search.</span></div></td></tr>{% endfor %}
     </tbody>

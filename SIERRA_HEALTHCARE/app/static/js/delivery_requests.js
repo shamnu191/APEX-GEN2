@@ -32,7 +32,7 @@
   // This controller is new-request intake only; the saved-request editor owns its saved choice.
   const resetNewChoice=()=>{const mode=restorePending?String(restored.request_mode||''):'';if(modeHidden)modeHidden.value=mode;modeButtons.forEach(b=>{b.checked=b.dataset.deliveryRequestMode===mode;b.classList.toggle('is-active',b.checked);b.setAttribute('aria-pressed',String(b.checked));});};
   resetNewChoice();
-  if(!restorePending)window.addEventListener('pageshow',resetNewChoice);
+  // Fresh intake initializes above; a restored page keeps the explicit choice.
   form.addEventListener('reset',()=>queueMicrotask(resetNewChoice));
   const remarks=document.getElementById('deliveryRequestRemarks');
   const deliveryLocation=document.getElementById('deliveryRequestLocation');

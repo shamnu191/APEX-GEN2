@@ -256,6 +256,10 @@ def create_app(config_class=Config):
     init_worker(app)
     from SIERRA_HEALTHCARE.app.core.module_loading import register_module_loading
     register_module_loading(app)
+    from SIERRA_HEALTHCARE.app.core.layout_sections import install as install_layout_sections
+    install_layout_sections(app)
+    from SIERRA_HEALTHCARE.app.core.workflow_tracker import install as install_workflow_tracker
+    install_workflow_tracker(app)
 
     @app.context_processor
     def stock_return_context():

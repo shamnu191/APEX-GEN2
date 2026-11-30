@@ -31,36 +31,55 @@ html[data-theme=dark] [data-workflow=asn-list] .wf-empty{color:var(--apex-text-m
 /* Plain statuses need a visible pill even without a module-specific tone. */
 .sc-status.status-badge:not(.active,.success,.danger,.error,.warning,.neutral,.inactive){background:var(--apex-info-soft);color:var(--apex-text-secondary)}
 
-/* 0237: one 44px row per record in every shared queue. The reserved badge
-   track aligns metadata across statuses; each pill keeps its natural width.
-   Saved field widths remain preferred widths and shrink only to fit the queue. */
-body.apex-ref-ui .sc-split .sc-list{display:flex!important;flex-direction:column;justify-content:flex-start!important;align-content:flex-start!important;align-items:stretch;gap:6px!important;min-height:0}
-body.apex-ref-ui .sc-split .sc-list>.sc-record{flex:0 0 auto!important;display:grid!important;grid-template-columns:clamp(84px,25%,152px) minmax(0,1fr) 86px!important;grid-template-rows:minmax(0,1fr)!important;align-items:center;justify-content:normal;width:100%;max-width:100%;min-width:0;text-align:left;height:44px!important;min-height:44px!important;max-height:44px!important;margin:0!important;padding:8px 10px!important;gap:0 8px!important;border-radius:13px!important;box-sizing:border-box;overflow:hidden}
-body.apex-ref-ui .sc-split .sc-list[data-has-status=false]>.sc-record{grid-template-columns:clamp(84px,25%,152px) minmax(0,1fr)!important}
+/* A fixed 44px row. Pixel widths are exact, independent of available queue
+   space. Only the information viewport scrolls; status remains visible. */
+body.apex-ref-ui .sc-split .sc-list{display:flex!important;flex-direction:column;justify-content:flex-start!important;align-content:flex-start!important;align-items:stretch;gap:6px!important;min-height:0;min-width:0;overflow-x:hidden}
+body.apex-ref-ui .sc-split .sc-list>.sc-record{flex:0 0 auto!important;display:grid!important;grid-template-columns:minmax(0,1fr) 86px!important;grid-template-rows:minmax(0,1fr)!important;align-items:center;justify-content:normal;width:100%;max-width:100%;min-width:0;text-align:left;height:44px!important;min-height:44px!important;max-height:44px!important;margin:0!important;padding:8px 10px!important;gap:0 8px!important;border-radius:13px!important;box-sizing:border-box;overflow:hidden}
+body.apex-ref-ui .sc-split .sc-list[data-has-status=false]>.sc-record{grid-template-columns:minmax(0,1fr)!important}
 body.apex-ref-ui .sc-split .wf-queue-frame>.sc-list{padding:12px;box-sizing:border-box}
 @media(min-width:1100px){body.apex-ref-ui .osh-list-layout.sc-split:not(.sc-personal-split){grid-template-columns:minmax(420px,30%) minmax(0,1fr)}}
-body.apex-ref-ui .sc-split .sc-record>.sc-asn-top{display:contents!important}
-body.apex-ref-ui .sc-split .sc-record>.sc-asn-info{grid-column:2;grid-row:1;display:flex!important;align-items:center;min-width:0;min-height:0;height:18px;width:auto;margin:0;padding:0 0 0 8px;border-left:1px solid var(--apex-border-strong);overflow:hidden}
-body.apex-ref-ui .sc-split .sc-record>.sc-asn-top:before,body.apex-ref-ui .sc-split .sc-record>.sc-asn-info:before{content:none!important}
-body.apex-ref-ui .sc-split .sc-asn-reference{grid-column:1;grid-row:1;font-size:11px;font-weight:700;line-height:18px;color:var(--apex-text);margin:0;min-width:0}
-body.apex-ref-ui .sc-split .sc-asn-top>.sc-status{grid-column:3;grid-row:1;justify-self:end;align-self:center;display:block!important;width:max-content;min-width:0;max-width:100%!important;box-sizing:border-box;margin:0!important;padding:3px 6px!important;border-radius:999px!important;font-size:9.5px!important;font-weight:650;line-height:15px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-body.apex-ref-ui .sc-split .sc-asn-field{flex:0 1 var(--sc-field-width,100px);box-sizing:border-box;min-width:0;max-width:none;margin:0;padding:0 8px;gap:5px;font-size:11px;line-height:18px}
-body.apex-ref-ui .sc-split .sc-asn-field:first-child{padding-left:0}
-body.apex-ref-ui .sc-split .sc-asn-field:last-child{padding-right:0}
+body.apex-ref-ui .sc-split .sc-fields-viewport{grid-column:1;grid-row:1;display:block;min-width:0;width:100%;height:18px;overflow:hidden;overscroll-behavior-x:contain}
+body.apex-ref-ui .sc-split .sc-asn-info{display:flex!important;align-items:center;width:max-content;min-width:0;height:18px;margin:0;padding:0;border:0;gap:0;overflow:visible}
+body.apex-ref-ui .sc-split .sc-asn-info:before{content:none!important}
+body.apex-ref-ui .sc-split .sc-record>.sc-status{grid-column:2;grid-row:1;justify-self:end;align-self:center;display:block;width:max-content;min-width:0;max-width:100%!important;box-sizing:border-box;margin:0!important;padding:3px 6px!important;border-radius:999px!important;font-size:9.5px!important;font-weight:650;line-height:15px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.apex-ref-ui .sc-split .sc-asn-field{display:flex;flex:0 0 var(--sc-field-width,100px)!important;width:var(--sc-field-width,100px)!important;min-width:var(--sc-field-width,100px)!important;max-width:var(--sc-field-width,100px)!important;box-sizing:border-box;margin:0;padding:0 8px;gap:5px;font-size:11px;font-weight:400;line-height:18px;overflow:hidden}
+body.apex-ref-ui .sc-split .sc-asn-field:first-child{padding-left:0;font-weight:700;color:var(--apex-text)}
+body.apex-ref-ui .sc-split .sc-asn-field+.sc-asn-field{border-left:1px solid var(--apex-border-strong)}
 body.apex-ref-ui .sc-split .sc-calendar{width:12px;height:12px;flex:0 0 12px}
 body.apex-ref-ui .sc-split .sc-record .sc-asn-field>span{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sc-horizontal{height:16px;min-height:16px;flex:none;overflow-x:auto;overflow-y:hidden;max-width:100%;overscroll-behavior-x:contain;box-sizing:border-box;scrollbar-width:thin;margin-top:3px;margin-bottom:3px}
+.sc-horizontal[hidden]{display:none!important}
+.sc-horizontal-track{height:1px;min-height:1px;pointer-events:none}
+.sc-horizontal:focus-visible{outline:2px solid var(--apex-primary);outline-offset:1px}
 .sc-customization{margin:12px 0 18px;min-width:0;width:100%;box-sizing:border-box;color:var(--apex-text)}
 .sc-customization>summary{cursor:pointer;width:fit-content;padding:6px 0;font-size:14px;line-height:1.5;font-weight:500;color:var(--apex-text)}
 .sc-customization>summary:focus-visible{outline:2px solid var(--apex-primary);outline-offset:4px;border-radius:3px}
 .sc-customization-panel{margin-top:16px;padding:22px 24px;border:1px solid var(--apex-border);border-radius:16px;background:var(--apex-surface);color:var(--apex-text)}
 .sc-customization .sc-reference-control{display:flex;align-items:center;gap:12px;width:fit-content;margin:0 0 26px;font-size:14px;font-weight:500}
 .sc-customization input[type=checkbox]{width:20px;height:20px;margin:0;accent-color:var(--apex-primary,#009b80);flex:none}
-.sc-customization-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+.sc-customization-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px}
 .sc-customization-column{min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:7px}
-.sc-customization .sc-customization-column>label{display:block;margin:0;font-size:14px;line-height:1.5;font-weight:500;color:var(--apex-text)}
+.sc-customization .sc-customization-column>label,.sc-field-heading>label{display:block;margin:0;font-size:14px;line-height:1.5;font-weight:500;color:var(--apex-text)}
 .sc-customization .sc-customization-column>:is(select,input){display:block;width:100%;min-width:0;height:46px;box-sizing:border-box;padding:10px 12px;margin:0;border:1px solid var(--apex-border-strong);border-radius:10px;background:var(--apex-surface-soft);color:var(--apex-text);font:inherit;font-size:14px}
 .sc-customization .sc-customization-column>:is(select,input):focus{outline:2px solid color-mix(in srgb,var(--apex-primary) 30%,transparent);border-color:var(--apex-primary)}
 .sc-customization-actions{display:flex;align-items:center;gap:14px;margin-top:22px;flex-wrap:wrap}
 .sc-customization-actions>.btn{min-height:42px;padding:10px 13px;font-size:14px}
 .sc-customization-message{font-size:12px;color:var(--apex-success,#00856f)}.sc-customization-message.is-error{color:var(--apex-danger,#c32d47)}
 @media(max-width:700px){.sc-customization-fields{grid-template-columns:1fr;gap:18px}.sc-customization-panel{padding:18px}.sc-customization .sc-reference-control{margin-bottom:18px}}
+
+.sc-field-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+.sc-field-heading>label{font-weight:650}
+.sc-customization .sc-remove-field{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;flex:0 0 26px;margin:0;padding:0;border:0;border-radius:5px;background:transparent;color:var(--apex-danger,#c32d47);font-size:25px;line-height:1;cursor:pointer}
+.sc-customization .sc-remove-field:hover:not(:disabled){background:var(--apex-danger-soft)}
+.sc-customization .sc-remove-field:disabled{opacity:.35;cursor:not-allowed}
+.sc-customization .sc-remove-field:focus-visible{outline:2px solid var(--apex-primary);outline-offset:2px}
+.sc-customization-limits{margin-left:auto;display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:12px;font-size:13px;color:var(--apex-text-secondary)}
+.sc-customization-limits>span+span{border-left:1px solid var(--apex-border-strong);padding-left:12px}
+.sc-customization-limits .sc-field-count{border:0;border-radius:999px;padding:5px 13px;background:var(--apex-success-soft);color:var(--apex-success);font-weight:700}
+@media(min-width:701px) and (max-width:1000px){.sc-customization-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){.sc-customization-limits{width:100%;justify-content:flex-start;margin-left:0}}
+
+.sc-horizontal{scrollbar-color:var(--apex-text-muted,#8a9dab) var(--apex-surface-soft,#edf3f8)}
+.sc-horizontal::-webkit-scrollbar{height:10px}
+.sc-horizontal::-webkit-scrollbar-track{background:var(--apex-surface-soft,#edf3f8);border-radius:8px}
+.sc-horizontal::-webkit-scrollbar-thumb{background:var(--apex-text-muted,#8a9dab);border:2px solid var(--apex-surface-soft,#edf3f8);border-radius:8px}

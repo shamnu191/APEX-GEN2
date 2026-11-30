@@ -154,7 +154,7 @@
   }
   async function prepare(target) {
     const response = await fetch(root.dataset.prepareUrl, {
-      method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: controller.signal,
+      method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: controller.signal, erpSkipLoading: true,
       headers: {'Content-Type': 'application/json', Accept: 'application/json',
         'X-CSRFToken': document.querySelector('meta[name="csrf-token"]')?.content || '',
         'X-APEX-Workspace': here() || state.sourceWorkspace || 'healthcare'},

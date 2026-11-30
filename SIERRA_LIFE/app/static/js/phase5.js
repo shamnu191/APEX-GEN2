@@ -269,7 +269,7 @@
   }
   async function open(button) {
     setModal(modal,true); loading.hidden=false; content.hidden=true; showError(''); confirm.hidden=true; confirmArrival.hidden=true; confirm.disabled=true; arrivalSection.hidden=true;
-    try { const data=await fetchJson(button.dataset.detailsUrl); fill(data.shipment); content.hidden=false; }
+    try { const data=await fetchJson(button.dataset.detailsUrl); fill(data.shipment);content.querySelectorAll('.apex-workflow').forEach(n=>n.remove());window.ApexWorkflow?.mount(content,data.workflow); content.hidden=false; }
     catch(err) { showError(err.message||'Unable to load Shipment.'); } finally { loading.hidden=true; }
   }
   document.addEventListener('click',event=>{const button=event.target.closest('.warehouse-receipt-trigger');if(button){event.preventDefault();open(button);}});

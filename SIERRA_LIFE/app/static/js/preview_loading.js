@@ -108,20 +108,9 @@
   }, true);
   document.addEventListener('submit', () => cancelAll(), true);
   window.addEventListener('popstate', () => cancelAll());
-  window.addEventListener('pagehide', () => cancelAll(true));
-  window.addEventListener('pageshow', event => {
-    if (event.persisted) document.querySelectorAll('[data-record-preview]').forEach(root => {
-      const card=root.querySelector('.aw-card-list .aw-record[aria-current="true"]');
-      if (card) load(root, card.href);
-    });
-  });
-  for (const name of ['apex:workspace-transition-start', 'apex:workspace-access-revoked']) window.addEventListener(name, () => cancelAll(true));
-  for (const name of ['apex:workspace-transition-return', 'apex:workspace-transition-complete']) window.addEventListener(name, () => {
-    document.querySelectorAll('[data-record-preview]').forEach(root => {
-      const card = root.querySelector('.aw-card-list .aw-record[aria-current="true"]');
-      if (card) load(root, card.href);
-    });
-  });
+  // BFCache, tab focus and workspace animation do not invalidate the record.
+  window.addEventListener('pagehide', () => cancelAll(false));
+  window.addEventListener('apex:workspace-access-revoked', () => cancelAll(true));
   document.addEventListener('apex:invoice-results-updated', () => {
     for (const root of active) if (!root.isConnected) { const state=states.get(root); state.serial++;state.controller?.abort();active.delete(root); }
   });

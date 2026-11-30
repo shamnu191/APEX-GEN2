@@ -2188,6 +2188,7 @@
         const data = await response.json();
         if (!response.ok || !data.ok) throw new Error(data.message || `Unable to load Transfer Out details (HTTP ${response.status}).`);
         const t = data.transfer;
+        content.querySelectorAll('.apex-workflow').forEach(el=>el.remove());window.ApexWorkflow?.mount(content,data.workflow);
         setText('troViewRef', t.transfer_ref);
         setText('troViewStatus', t.status);
         const statusBadge = document.getElementById('troViewStatus');

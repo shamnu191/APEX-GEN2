@@ -34,7 +34,7 @@ envs:
   - key: GUNICORN_TIMEOUT
     scope: RUN_TIME
     value: "600"
-  # APEX 0241: preserve reviewed bounded upload and database timeout defaults.
+  # APEX 0244: preserve reviewed bounded upload and database timeout defaults.
   - key: DB_POOL_TIMEOUT
     scope: RUN_TIME
     value: "30"

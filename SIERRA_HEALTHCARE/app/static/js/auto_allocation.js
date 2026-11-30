@@ -456,6 +456,7 @@
   root.addEventListener('click',event=>{const button=event.target.closest('[data-guarantee]');if(button){event.preventDefault();downloadGuarantee(button.dataset.guarantee);}});
   async function openDraft() {
     const result=await api(`/api/drafts/${config.draft_id}`);const d=result.draft;
+    if(!root.querySelector('.apex-workflow'))window.ApexWorkflow?.mount(root,result.workflow);
     state={...state,ids:d.ids,entries:d.entries,manual_quantities:d.manual_quantities||d.filters?.manual_quantities||{},filters:{...defaultFilters(),...(d.filters||{})},pendingFilters:null,session_token:d.session_token,version:d.version,draft_id:d.id,initialHandled:true};
     filtersToForm();validDistribution($('aaGlobalDistribution'));
     if(d.legacy_distribution_warning){notify(d.legacy_distribution_warning,true);state.legacyDistributionWarning=true;}

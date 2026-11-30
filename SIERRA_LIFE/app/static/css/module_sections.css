@@ -1,0 +1,29 @@
+.apex-collapsible{margin:4px 0 6px;min-width:0;width:100%;grid-column:1/-1;color:var(--apex-text)}
+.apex-collapsible>summary{cursor:pointer;padding:6px 0;font-size:12px;font-weight:600;line-height:1.5;width:100%}
+.apex-collapsible>summary:focus-visible{outline:2px solid var(--apex-primary);outline-offset:2px}
+.apex-collapsible-body{margin:5px 0 8px;min-width:0}
+.apex-collapsible:not([open])>.apex-collapsible-body{display:none!important}
+.apex-collapsible-body>.ar-filter,.apex-collapsible-body>.ar-kpis{margin:0}
+.apex-section-clear{border:0;background:none;color:var(--apex-primary);font:inherit;font-size:11px;cursor:pointer;margin-left:12px;text-decoration:underline}
+.apex-section-clear[hidden]{display:none}
+.apex-visible-actions{display:flex;justify-content:flex-end;gap:8px}
+body.apex-ref-ui .sc-customization{margin:4px 0 8px}
+body.apex-ref-ui .sc-customization>summary{font-size:12px;padding:6px 0}
+/* One compact control row; expanded content keeps the full module width. */
+.apex-section-strip{width:100%;min-width:0;grid-column:1/-1;border:1px solid var(--apex-border);border-radius:12px;background:var(--apex-surface);margin:0 0 12px;box-sizing:border-box}
+.apex-section-controls{display:flex;align-items:center;flex-wrap:wrap;gap:0 18px;padding:4px 12px;min-height:38px}
+.apex-section-control{display:flex;align-items:center;min-width:0}
+body.apex-ref-ui .apex-section-toggle{display:inline-flex;align-items:center;gap:8px;padding:7px 8px;border:0;background:transparent;color:var(--apex-text);box-shadow:none;font:inherit;font-size:12px;font-weight:650;cursor:pointer;text-align:left;min-height:30px;white-space:normal}
+.apex-section-toggle:focus-visible{outline:2px solid var(--apex-primary);outline-offset:1px;border-radius:5px}
+.apex-section-chevron{display:inline-block;transition:transform .12s;flex:none}
+.apex-section-toggle[aria-expanded=true] .apex-section-chevron{transform:rotate(90deg)}
+.apex-section-toggle [data-active-filter-count]{color:var(--apex-text-muted);font-size:10px;font-weight:400}
+.apex-section-panels{display:flex;flex-direction:column;min-width:0}
+body.apex-ref-ui .apex-section-panel{width:100%;min-width:0;margin:0!important;border:0!important;border-radius:0;background:transparent;box-sizing:border-box}
+.apex-section-panel>summary{display:none!important}
+.apex-section-panel:not([open]){display:none!important}
+.apex-section-panel[open]{padding:12px;border-top:1px solid var(--apex-border)!important}
+.apex-section-panel .apex-collapsible-body{margin:0}
+body.apex-ref-ui .apex-section-panel>.sc-customization-panel{margin:0}
+.apex-section-strip .apex-section-clear{margin:0 6px}
+@media(max-width:640px){.apex-section-controls{gap:2px 6px;padding:4px 6px}.apex-section-panel[open]{padding:9px}}

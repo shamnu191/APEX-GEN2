@@ -68,15 +68,16 @@
       const labels={inventory_ref:'Inventory',po:'PO',po_ref:'PO',item_code:'Item Code',nupco:'NUPCO',item_name:'Item',batch:'Batch',movement_type:'Movement Type',current_state:'Current State',date:'Event Date',from:'From',to:'To',move_qty:'Move Quantity',qty_in:'Quantity In',qty_out:'Quantity Out',reference:'Reference',done_by:'Done By',remark:'Remark / Reason',related_tro:'Related Transfer'};
       detail=table('Recorded movement',Object.entries(labels).filter(([k])=>d[k]!==undefined).map(([k,label])=>({label,value:d[k]})),[['Field','label'],['Value','value']]);
     }
-    return {summary,detail};
+    return {summary,detail,workflow:data.workflow};
   }
   function renderPage(html,kind) {
     const doc=new DOMParser().parseFromString(html,'text/html');let summary='',detail='';
     const scope=doc.querySelector('#apexMainContent')||doc;
+    const source=doc.querySelector('[data-apex-workflow]');let workflow;try{workflow=JSON.parse(source?.dataset.apexWorkflow||'null');}catch(_){}
     // Request previews have a compact, permission-filtered server presenter.
     // Do not flatten their full comparison tables or duplicate request metadata.
     const compact=kind==='requests'&&scope.querySelector('[data-drq-compact-preview]');
-    if(compact)return {compact:compact.outerHTML,summary:'',detail:''};
+    if(compact)return {compact:compact.outerHTML,summary:'',detail:'',workflow};
     const values=[...scope.querySelectorAll('.readonly-value,.system-detail,.drq-context-grid>div')].map(n=>[text(n.querySelector('span,dt')),text(n.querySelector('strong,dd'))]).filter(r=>r[0]&&r[1]).filter((r,i,a)=>a.findIndex(v=>v[0]===r[0]&&v[1]===r[1])===i);
     const approval=scope.querySelector('#deliveryApprovalReview');
     if(approval){
@@ -84,7 +85,7 @@
       const remarks=approval.querySelector('.controlled-request-note');if(remarks){const copy=remarks.cloneNode(true);copy.querySelector('strong')?.remove();values.push(['Requester Remarks',text(copy)]);}
     }
     if(values.length)summary=`<div class="ar-metadata">${values.map(r=>fact(...r)).join('')}</div>`;
-    const progress=scope.querySelector('.aw-progress');if(progress)summary=steps([...progress.children].map(n=>({label:text(n.querySelector('strong')),detail:text(n.querySelector('small')),completed:n.classList.contains('done'),current:n.classList.contains('current')})))+summary;
+    const progress=scope.querySelector('.aw-progress');if(progress&&!workflow)summary=steps([...progress.children].map(n=>({label:text(n.querySelector('strong')),detail:text(n.querySelector('small')),completed:n.classList.contains('done'),current:n.classList.contains('current')})))+summary;
     [...scope.querySelectorAll(approval?'.drq-approval-items':'table')].filter(t=>!t.closest('.erp-modal,dialog')).forEach((t,i)=>{
       const heads=[...t.querySelectorAll('thead tr:last-child th')].map(text);
       const rows=[...t.querySelectorAll('tbody>tr')].map(tr=>[...tr.children].map(text));
@@ -103,7 +104,7 @@
     const batches=[...doc.querySelectorAll('.pending-batch-card')].map(b=>{const o={};b.querySelectorAll('.pending-batch-fields label').forEach(l=>o[text(l.querySelector('span'))]=l.querySelector('input')?.getAttribute('value')||'—');return o;});
     if(batches.length)detail+=table('Batches awaiting physical placement',batches,Object.keys(batches[0]).map(k=>[k,k]));
     if(!summary&&!detail)throw Error('The record summary is unavailable. Open the full record to continue.');
-    return {summary,detail,approval:approval?{url:approval.dataset.actionUrl,version:approval.dataset.version,
+    return {summary,detail,workflow,approval:approval?{url:approval.dataset.actionUrl,version:approval.dataset.version,
       actions:[...approval.querySelectorAll('[data-drq-approval-action]')].map(n=>n.dataset.drqApprovalAction)}:null};
   }
   function contextToFacts(node){return `<div class="ar-metadata">${[...node.querySelectorAll('dl>div')].map(n=>fact(text(n.querySelector('dt')),text(n.querySelector('dd')))).join('')}</div>`;}
@@ -161,8 +162,8 @@
     const split=document.createElement('div');split.className='ar-split';split.innerHTML=`<section class="ar-queue" aria-label="${esc(config.title)} queue"><div class="ar-queue-head"><h2>${esc(config.queueTitle)}</h2><small>${esc(config.total)} records</small></div><div class="ar-list" role="group" aria-label="Select a record"></div></section><section class="ar-detail" aria-label="Selected record details"><div class="ar-empty">Select a record to view its details.</div></section>`;workspace.insertBefore(split,panel);
     const queue=split.querySelector('.ar-queue'),list=split.querySelector('.ar-list'),detail=split.querySelector('.ar-detail');
     const pager=panel.querySelector(':scope>.pagination-row');if(pager)queue.append(pager);
-    const toggle=document.createElement('button');toggle.type='button';toggle.className='btn btn-secondary ar-table-toggle';toggle.textContent='Table View';toggle.setAttribute('aria-expanded','false');heading.lastElementChild.append(toggle);
-    wrap.classList.add('ar-source-table');wrap.hidden=true;panel.hidden=true;toggle.addEventListener('click',()=>{wrap.hidden=!wrap.hidden;panel.hidden=wrap.hidden;toggle.setAttribute('aria-expanded',String(!wrap.hidden));toggle.textContent=wrap.hidden?'Table View':'Hide Table';});
+    // Keep the source table for existing table/export handlers; omit its toolbar toggle.
+    wrap.classList.add('ar-source-table');wrap.hidden=true;panel.hidden=true;
     const notes=[...panel.querySelectorAll(':scope>p')];notes.forEach(n=>{n.classList.add('ar-note');workspace.append(n);});
     let current=-1,controller,revision=0;
     function renderActions(rec){const footer=document.createElement('footer');footer.className='ar-detail-footer';
@@ -171,7 +172,7 @@
         button.onclick=()=>{const section=detail.querySelector('.ar-stock-details');if(section){section.open=!section.open;section.querySelector('summary').focus({preventScroll:true});}};
         footer.append(button);return footer;
       }
-      const originals=[...rec.row.querySelectorAll('a.btn,button')];originals.forEach(original=>{if(original.disabled)return;const reject=config.kind==='requests'&&original.matches('[data-drq-reject-trigger]');const btn=document.createElement(original.tagName==='A'?'a':'button');btn.className=reject?'btn btn-danger drq-reject-outline':'btn btn-primary';if(btn.tagName==='A'){btn.href=original.href;btn.addEventListener('click',()=>remember(rec));}else{btn.type='button';btn.addEventListener('click',()=>{if(config.kind==='summary'||config.kind==='analysis'){panel.hidden=false;wrap.hidden=false;toggle.textContent='Hide Table';toggle.setAttribute('aria-expanded','true');}original.click();if(config.kind==='summary'||config.kind==='analysis')wrap.scrollIntoView({block:'nearest'});});}btn.textContent=reject?'Reject Request':config.actionLabel||text(original)||'Open Full Details';footer.append(btn);});if(!originals.length)footer.innerHTML='<span class="ar-note">Read-only record</span>';return footer;}
+      const originals=[...rec.row.querySelectorAll('a.btn,button')];originals.forEach(original=>{if(original.disabled)return;const reject=config.kind==='requests'&&original.matches('[data-drq-reject-trigger]');const btn=document.createElement(original.tagName==='A'?'a':'button');btn.className=reject?'btn btn-danger drq-reject-outline':'btn btn-primary';if(btn.tagName==='A'){btn.href=original.href;btn.addEventListener('click',()=>remember(rec));}else{btn.type='button';btn.addEventListener('click',()=>{if(config.kind==='summary'||config.kind==='analysis'){panel.hidden=false;wrap.hidden=false;}original.click();if(config.kind==='summary'||config.kind==='analysis')wrap.scrollIntoView({block:'nearest'});});}btn.textContent=reject?'Reject Request':config.actionLabel||text(original)||'Open Full Details';footer.append(btn);});if(!originals.length)footer.innerHTML='<span class="ar-note">Read-only record</span>';return footer;}
     function remember(rec){try{window.ApexWorkspaceStorage.session.setItem('apex139RecordNavigation',JSON.stringify({actor:config.actor,workspace:document.querySelector('[data-page-navigation]')?.dataset.workspace||'',time:Date.now(),list:location.pathname+location.search,label:config.title,urls:records.filter(r=>r.action?.tagName==='A').map(r=>({url:new URL(r.action.href).pathname+new URL(r.action.href).search})),current:rec.action?.href}));}catch{}}
     async function select(index){
       const selectedRecord=records[index];
@@ -200,7 +201,7 @@
           navigation.children[0].onclick=()=>select(index-1);navigation.children[1].onclick=()=>select(index+1);
           article.prepend(navigation);
           article.querySelectorAll('a').forEach(link=>link.addEventListener('click',()=>remember(rec)));
-          detail.classList.add('drq-compact-host-0202');detail.replaceChildren(fragment.content);
+          detail.classList.add('drq-compact-host-0202');detail.replaceChildren(fragment.content);window.ApexWorkflow?.mount(article,rendered.workflow);
           return;
         }
         if(config.kind==='summary'||config.kind==='analysis'){
@@ -210,6 +211,7 @@
           section.id='arStockDetails-'+itemId;button.disabled=false;button.setAttribute('aria-controls',section.id);button.setAttribute('aria-expanded','false');
           section.addEventListener('toggle',()=>{button.textContent=section.open?'Collapse Stock Details':'Expand Stock Details';button.setAttribute('aria-expanded',String(section.open));});
         }else host.innerHTML=rendered.summary+rendered.detail;
+        if(rendered.workflow){host.querySelectorAll('.ar-timeline').forEach(n=>n.remove());window.ApexWorkflow?.mount(host,rendered.workflow);}
         if(config.approvalPreview&&rendered.approval){
           window.ApexDeliveryApprovalPreview?.mount(detail,rendered.approval,()=>ticket===revision);
         }
@@ -235,9 +237,10 @@
       }catch(e){if(ticket!==revision||(e.name==='AbortError'&&!timedOut))return;if(timedOut)e=new Error('This record took too long to load. Check the connection and retry.');host.innerHTML=`<div class="ar-error" role="alert">${esc(e.message)} <button type="button" class="btn btn-secondary" data-preview-retry>Retry</button></div>`;host.querySelector('[data-preview-retry]').onclick=()=>select(index);}finally{clearTimeout(timeout);if(ticket===revision)detail.setAttribute('aria-busy','false');}
     }
     const invalidatePreview=()=>{revision++;controller?.abort();detail.replaceChildren();detail.setAttribute('aria-busy','false');};
-    for(const name of ['apex:workspace-transition-start','apex:workspace-access-revoked','pagehide'])window.addEventListener(name,invalidatePreview);
-    for(const name of ['apex:workspace-transition-return','apex:workspace-transition-complete'])window.addEventListener(name,()=>{if(current>=0&&detail.isConnected)select(current);});
-    window.addEventListener('pageshow',event=>{if(event.persisted&&current>=0&&detail.isConnected)select(current);});
+    window.addEventListener('apex:workspace-access-revoked',invalidatePreview);
+    window.addEventListener('pagehide',()=>{revision++;controller?.abort();detail.setAttribute('aria-busy','false');});
+    // Returning from a transition keeps the selected preview and draft controls.
+    // Back/forward cache restores the existing preview and unsaved controls intact.
     window.ApexSideCards.apply(split,list,cardConfig,records.some(r=>r.statusText));
     function drawRecords(){list.replaceChildren();
     records.forEach((rec,i)=>{const button=window.ApexSideCards.render(rec,cardConfig);button.classList.add('ar-record');button.setAttribute('aria-pressed','false');button.onclick=()=>select(i);button.onkeydown=e=>{if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();const n=e.key==='Home'?0:e.key==='End'?records.length-1:Math.max(0,Math.min(records.length-1,i+(e.key==='ArrowDown'?1:-1)));list.children[n].focus();select(n);}};list.append(button);});
@@ -311,7 +314,7 @@
     if(config.kind==='open_orders'){
       let refreshing=false;
       const refreshProgress=async()=>{
-        if(refreshing||document.hidden||!workspace.isConnected||document.querySelector('.erp-modal.open,.erp-modal.is-open,.erp-modal[aria-hidden="false"],dialog[open]')||queue.getAttribute('aria-busy')==='true')return;
+        if(refreshing||document.hidden||!workspace.isConnected||document.querySelector('[data-workspace-dirty="true"]')||detail.querySelector('input,textarea,select,[contenteditable="true"]')||document.querySelector('.erp-modal.open,.erp-modal.is-open,.erp-modal[aria-hidden="false"],dialog[open]')||queue.getAttribute('aria-busy')==='true')return;
         refreshing=true;progressRefresh=true;
         try{await window.ApexResults?.refresh(location.href,{historyMode:'none'});}finally{progressRefresh=false;refreshing=false;}
       };
@@ -327,9 +330,9 @@
       const startTimers=()=>{stopTimers();interval=setInterval(refreshProgress,60000);midnight=atSaudiMidnight();};
       startTimers();
       window.addEventListener('pagehide',stopTimers);
-      window.addEventListener('pageshow',event=>{if(event.persisted){startTimers();void refreshProgress();}});
-      window.addEventListener('focus',refreshProgress);
-      document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshProgress();});
+      window.addEventListener('pageshow',event=>{if(event.persisted)startTimers();});
+      // Returning focus is not a data-change event. The visible-page timer and
+      // Saudi midnight refresh keep derived statuses current without a tab reset.
       document.addEventListener('apex:procurement-etd-saved',refreshProgress);
     }
     const registerResults=()=>window.ApexResults?.register({active:()=>workspace.isConnected,host:queue,prepare(doc){

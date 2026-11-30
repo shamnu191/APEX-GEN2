@@ -613,6 +613,22 @@
     const getPreset = name => {
       const center = contentCenter.clone();
       const size = contentSize.clone();
+      if (name === 'front-overview') {
+        // Fit all eight actual model corners in a front perspective, including
+        // depth foreshortening. This works for wide and deep warehouse layouts.
+        const direction=new THREE.Vector3(0,.42,-1).normalize();
+        const right=new THREE.Vector3(1,0,0),up=new THREE.Vector3().crossVectors(direction,right).normalize();
+        const tanH=Math.tan(horizontalFov()/2),tanV=Math.tan(THREE.MathUtils.degToRad(camera.fov)/2);
+        let distance=6;
+        for(const x of [-1,1])for(const y of [-1,1])for(const z of [-1,1]){
+          const corner=new THREE.Vector3(x*size.x/2,y*size.y/2,z*size.z/2);
+          distance=Math.max(distance,corner.dot(direction)+Math.abs(corner.dot(right))*1.12/tanH,
+            corner.dot(direction)+Math.abs(corner.dot(up))*1.12/tanV);
+        }
+        controls.maxDistance=Math.max(controls.maxDistance,distance*1.2);
+        camera.far=Math.max(camera.far,distance+size.length()*2+20);camera.updateProjectionMatrix();
+        return {position:center.clone().addScaledVector(direction,distance),target:center,wall:{top:false,hidden:'front'}};
+      }
       if (name === 'top') {
         const distance = fitDistance(warehouse.width + 1.2, warehouse.depth + 1.2, 1.04);
         return {
@@ -718,7 +734,7 @@
     });
     document.querySelector('[data-camera-reset]')?.addEventListener('click', () => {
       clearSearchState({clearInput:true, clearSelection:true});
-      animateCameraTo('overview');
+      animateCameraTo('front-overview');
     });
 
     controls.addEventListener('start', () => {
@@ -1453,9 +1469,10 @@
     });
     stockNext?.addEventListener('click', () => renderStock(selectedStockPage + 1, {previewQuery:activePreviewQuery}));
 
-    window.addEventListener('pagehide', () => {
+    window.addEventListener('pagehide', event => {
       pageDisposed = true;
       if (animationFrameId) cancelAnimationFrame(animationFrameId);
+      if(event.persisted)return; // Keep the same scene and camera in BFCache.
       workerSystem.dispose();
       ceilingLightGroup.removeFromParent();
       ceilingStripGeometry.dispose?.();
@@ -1463,7 +1480,8 @@
       observer.disconnect();
       controls.dispose?.();
       renderer.dispose?.();
-    }, {once:true});
+    });
+    window.addEventListener('pageshow',event=>{if(event.persisted&&pageDisposed){pageDisposed=false;lastFrameAt=performance.now();resize();animate(lastFrameAt);}});
 
     const renderSearchState = () => {
       if (!searchState) return;
@@ -1554,7 +1572,7 @@
         runSearch();
       }
     });
-    searchClear?.addEventListener('click', () => clearSearchState({clearInput:true, clearSelection:true}));
+    searchClear?.addEventListener('click', () => {clearSearchState({clearInput:true, clearSelection:true});animateCameraTo('front-overview');});
     searchPrev?.addEventListener('click', () => {
       if (!searchBusy && searchIndex > 0) focusSearchResult(searchIndex - 1);
     });

@@ -199,7 +199,7 @@
   async function loadHolding(id){
     error('whhViewError');
     try{
-      const data=await api(`${id}/details`);state.holding=data.holding;renderHolding();open('whhView');loadHistory(1);
+      const data=await api(`${id}/details`);state.holding=data.holding;renderHolding();const workflowHost=$('whhView').querySelector('.erp-modal-body');workflowHost?.querySelectorAll('.apex-workflow').forEach(n=>n.remove());window.ApexWorkflow?.mount(workflowHost,data.workflow);open('whhView');loadHistory(1);
     }catch(e){notice(e.message);}
   }
   root.addEventListener('click',event=>{const b=event.target.closest('[data-whh-view]');if(b&&root.contains(b)){event.preventDefault();loadHolding(b.dataset.whhView);}});

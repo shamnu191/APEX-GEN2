@@ -40,9 +40,9 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/launcher_customization.css') }}?v=0185-thin-header">{% endif %}
   {% if current_user.is_authenticated %}<link rel="stylesheet" href="{{ url_for('static', filename='css/personal_table_designer.css') }}?v=0131">{% endif %}
   {% if current_user.is_authenticated %}
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/side_cards.css') }}?v=0237">
-  <script src="{{ url_for('static', filename='js/side_cards.js') }}?v=0236" defer></script>
-  <script src="{{ url_for('static', filename='js/side_card_quick.js') }}?v=0236" defer></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/side_cards.css') }}?v=0244">
+  <script src="{{ url_for('static', filename='js/side_cards.js') }}?v=0244" defer></script>
+  <script src="{{ url_for('static', filename='js/side_card_quick.js') }}?v=0244" defer></script>
   {% endif %}
   {% include 'components/module_loading_bootstrap.html' %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/internal_views.css') }}?v=0236">
@@ -117,6 +117,9 @@
 <script src="{{ url_for('static', filename='js/launcher_customization.js') }}?v=0181-compact-panel" defer></script>
 {% if request.blueprint in ('asn_booking','operations') %}<link rel="stylesheet" href="{{ url_for('static',filename='css/asn_detail_0228.css') }}"><script src="{{ url_for('static',filename='js/asn_closure_0233.js') }}?v=0235" defer></script><script src="{{ url_for('static',filename='js/asn_detail_0228.js') }}?v=0240" defer></script><script src="{{ url_for('static',filename='js/asn_review_0240.js') }}?v=0240" defer></script><script src="{{ url_for('static',filename='js/asn_preview_0235.js') }}?v=0240" defer></script>{% endif %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/business_dates_0235.css') }}"><script src="{{ url_for('static',filename='js/business_dates_0235.js') }}?v=0240" defer></script>
+{% if module_section_configuration %}<script id="moduleSectionConfiguration" type="application/json">{{ module_section_configuration|tojson }}</script><link rel="stylesheet" href="{{ url_for('static',filename='css/module_sections.css') }}"><script src="{{ url_for('static',filename='js/module_sections.js') }}" defer></script>{% endif %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/workflow_tracker.css') }}">
+<script src="{{ url_for('static',filename='js/workflow_tracker.js') }}" defer></script>
 {% block extra_scripts %}{% endblock %}
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/faceted_filters.js') }}?v=0164" defer></script>{% endif %}
 {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/keyboard_navigation.js') }}?v=0130" defer></script>{% endif %}

@@ -1,4 +1,4 @@
-/* Full-width, explicit-save card preferences. No business pane is replaced. */
+/* Explicit-save, variable-length presentation preferences; business panes stay mounted. */
 (() => {
  'use strict';
  function mount(){
@@ -6,39 +6,77 @@
   if(!config||!split||document.querySelector('[data-card-customization]'))return;
   const box=document.createElement('details');box.className='sc-customization';box.dataset.cardCustomization=config.key;
   const heading=document.createElement('summary');heading.textContent='Card Customization';box.append(heading);
-  const form=document.createElement('form');form.className='sc-customization-panel';form.method='post';form.action=config.save_url;form.noValidate=false;
-  const referenceLabel=document.createElement('label');referenceLabel.className='sc-reference-control';
-  const reference=document.createElement('input');reference.type='checkbox';reference.name='reference_visible';reference.checked=config.reference_visible!==false;
-  referenceLabel.append(reference,document.createTextNode(config.reference_label||'Show Reference'));form.append(referenceLabel);
-  const grid=document.createElement('div');grid.className='sc-customization-fields';const selects=[],widths=[];
-  let fieldOrder=config.fields.slice();
-  function distinct(changed){
-   if(Number.isInteger(changed)){const duplicate=selects.findIndex((s,i)=>i!==changed&&s.value===selects[changed].value);if(duplicate>=0)selects[duplicate].value=fieldOrder[changed];}
-   fieldOrder=selects.map(s=>s.value);
+  const nested=!!split.closest('form'),form=document.createElement(nested?'div':'form');
+  form.className='sc-customization-panel';if(!nested){form.method='post';form.action=config.save_url;}
+  const grid=document.createElement('div');grid.className='sc-customization-fields';
+  const actions=document.createElement('div');actions.className='sc-customization-actions';
+  const add=document.createElement('button');add.type='button';add.className='btn btn-secondary sc-add-field';add.textContent='+ Add Field';
+  const save=document.createElement('button');save.type=nested?'button':'submit';save.className='btn btn-secondary';save.textContent='Save My Cards';
+  const message=document.createElement('span');message.className='sc-customization-message';message.setAttribute('role','status');message.setAttribute('aria-live','polite');
+  const limits=document.createElement('div');limits.className='sc-customization-limits';
+  const maximum=Math.min(10,config.max_fields||10,config.fields_available.length);
+  const maxLabel=document.createElement('span');maxLabel.textContent='Up to '+maximum+' fields';
+  const minLabel=document.createElement('span');minLabel.textContent='Minimum width: '+(config.min_column_width||30)+' px';
+  const count=document.createElement('span');count.className='sc-field-count';count.setAttribute('aria-live','polite');limits.append(maxLabel,minLabel,count);
+  actions.append(add,save,message,limits);form.append(grid,actions);box.append(form);split.before(box);
+  let entries=[],sequence=0,busy=false;
+  const clearMessage=()=>{message.textContent='';message.classList.remove('is-error');};
+  function sync(){
+   const chosen=new Set(entries.map(e=>e.select.value));
+   entries.forEach((entry,index)=>{
+    entry.label.textContent='Field '+(index+1);entry.width.setAttribute('aria-label','Field '+(index+1)+' width (pixels)');
+    entry.remove.setAttribute('aria-label','Remove Field '+(index+1));entry.remove.title=entries.length===1?'At least one field is required':'Remove Field '+(index+1);
+    entry.remove.disabled=busy||entries.length===1;entry.select.disabled=entry.width.disabled=busy;
+    for(const option of entry.select.options)option.disabled=option.value!==entry.select.value&&chosen.has(option.value);
+   });
+   add.disabled=busy||entries.length>=maximum||chosen.size>=config.fields_available.length;
+   add.title=entries.length>=maximum?'Maximum number of fields reached':'Add an unused field';
+   save.disabled=busy;count.textContent=entries.length+' / '+maximum+' fields';
   }
-  for(let i=0;i<3;i++){
-   const column=document.createElement('div'),label=document.createElement('label'),select=document.createElement('select');column.className='sc-customization-column';
-   label.textContent='Field '+(i+1);select.name='field_'+i;select.id='cardField'+i;label.htmlFor=select.id;select.required=true;
-   for(const field of config.fields_available){const option=document.createElement('option');option.value=field.id;option.textContent=field.label;select.append(option);}select.value=config.fields[i];select.addEventListener('change',()=>distinct(i));selects.push(select);
-   const widthLabel=document.createElement('label');widthLabel.textContent='Width (pixels)';const width=document.createElement('input');width.id='cardWidth'+i;widthLabel.htmlFor=width.id;width.name='width_'+i;width.type='number';width.step='1';width.min=config.min_column_width||60;width.max=config.max_column_width||360;width.required=true;width.value=config.column_widths[i];width.setAttribute('aria-label','Field '+(i+1)+' width (pixels)');widths.push(width);
-   column.append(label,select,widthLabel,width);grid.append(column);
+  function append(field,pixels){
+   const key=++sequence,column=document.createElement('div');column.className='sc-customization-column';column.dataset.fieldKey=String(key);
+   const head=document.createElement('div');head.className='sc-field-heading';
+   const label=document.createElement('label'),select=document.createElement('select'),remove=document.createElement('button');
+   select.id='cardField'+key;label.htmlFor=select.id;select.required=true;remove.type='button';remove.className='sc-remove-field';remove.textContent='×';
+   if(nested)select.setAttribute('form','apex-card-preferences');else select.name='field_'+key;
+   for(const f of config.fields_available)select.append(new Option(f.label,f.id));select.value=field;
+   const widthLabel=document.createElement('label');widthLabel.textContent='Width (pixels)';
+   const width=document.createElement('input');width.id='cardWidth'+key;widthLabel.htmlFor=width.id;
+   if(nested)width.setAttribute('form','apex-card-preferences');else width.name='width_'+key;
+   width.type='number';width.step='1';width.min=config.min_column_width||30;width.max=config.max_column_width||360;width.required=true;width.value=pixels;
+   const entry={key,column,label,select,width,remove,previous:field};entries.push(entry);
+   select.addEventListener('change',()=>{
+    if(entries.some(e=>e!==entry&&e.select.value===select.value))select.value=entry.previous;
+    entry.previous=select.value;clearMessage();sync();
+   });
+   remove.addEventListener('click',()=>{
+    if(busy||entries.length===1)return;
+    const index=entries.indexOf(entry);entries=entries.filter(e=>e!==entry);column.remove();clearMessage();sync();entries[Math.min(index,entries.length-1)].select.focus();
+   });
+   head.append(label,remove);column.append(head,select,widthLabel,width);grid.append(column);sync();return entry;
   }
-  form.append(grid);const actions=document.createElement('div');actions.className='sc-customization-actions';const save=document.createElement('button');save.type='submit';save.className='btn btn-secondary';save.textContent='Save My Cards';
-  const message=document.createElement('span');message.className='sc-customization-message';message.setAttribute('role','status');message.setAttribute('aria-live','polite');actions.append(save,message);form.append(actions);box.append(form);split.before(box);distinct();
-  let busy=false;
-  form.addEventListener('input',()=>{message.textContent='';message.classList.remove('is-error');});
-  form.addEventListener('submit',async event=>{
-   event.preventDefault();if(busy||!form.reportValidity())return;
-   const fields=selects.map(s=>s.value),column_widths=widths.map(w=>Number(w.value));
-   if(new Set(fields).size!==3||!api.validWidths(column_widths)){message.textContent='Choose three distinct fields and valid pixel widths.';message.classList.add('is-error');return;}
-   busy=true;save.disabled=true;message.textContent='Saving…';
+  config.fields.forEach((field,index)=>append(field,config.column_widths[index]));
+  add.addEventListener('click',()=>{
+   if(busy||entries.length>=maximum)return;
+   const next=config.fields_available.find(f=>!entries.some(e=>e.select.value===f.id));if(!next)return;
+   clearMessage();append(next.id,100).select.focus();
+  });
+  form.addEventListener('input',clearMessage);
+  const savePreferences=async event=>{
+   event.preventDefault();event.stopPropagation();if(busy||!entries.every(e=>e.select.reportValidity()&&e.width.reportValidity()))return;
+   const fields=entries.map(e=>e.select.value),column_widths=entries.map(e=>Number(e.width.value));
+   if(!fields.length||fields.length>maximum||new Set(fields).size!==fields.length||!api.validWidths(column_widths,fields.length)){message.textContent='Choose different fields and valid whole-number pixel widths.';message.classList.add('is-error');return;}
+   busy=true;sync();message.textContent='Saving…';
    try{
-    const response=await fetch(config.save_url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json','X-CSRFToken':document.querySelector('meta[name="csrf-token"]')?.content},body:JSON.stringify({fields,column_widths,reference_visible:reference.checked,version:config.version})});
+    const response=await fetch(config.save_url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json','X-CSRFToken':document.querySelector('meta[name="csrf-token"]')?.content},body:JSON.stringify({fields,column_widths,version:config.version})});
     const result=await response.json();if(!response.ok||result.ok===false)throw Error(result.message||result.error||'Your preferences could not be saved. Please try again.');
     api.refresh(result.configuration||result.result||result);message.classList.remove('is-error');message.textContent='Your card preferences have been saved.';
    }catch(error){message.classList.add('is-error');message.textContent=error.message;}
-   finally{busy=false;save.disabled=false;}
-  });
+   finally{busy=false;sync();}
+  };
+  if(nested){save.addEventListener('click',savePreferences);form.addEventListener('keydown',event=>{if(event.key==='Enter'&&event.target.matches('input'))void savePreferences(event);});}
+  else form.addEventListener('submit',savePreferences);
+  document.dispatchEvent(new Event('apex:card-customization-ready'));
  }
  for(const event of ['DOMContentLoaded','apex:side-cards-ready','apex:queue-ready','apex:results-updated','apex:invoice-results-updated'])document.addEventListener(event,mount);
  mount();

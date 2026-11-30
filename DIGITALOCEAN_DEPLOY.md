@@ -1,7 +1,9 @@
-# APEX GEN2 0241 — DigitalOcean configuration
+# APEX GEN2 0244 — DigitalOcean configuration
 
-This 0241 release adds the 3D Warehouse map enhancements and Procurement Open Orders
-progress/reporting updates in both workspaces. It introduces no new Alembic
+This 0244 release includes the shared read-only workflow tracker, collapsible
+module sections, compact side-card presentation updates, and Procurement card
+progress improvements across the supported workspaces. It preserves the earlier
+3D Warehouse and Open Orders changes. Release 0244 adds no new Alembic
 revisions; the included Healthcare head remains `20261129_0240_asn_review` in
 both local/cloud histories and Sierra Life remains `life_0012_stock_lifecycle`.
 Preserve the existing DigitalOcean pre-deploy job and its currently approved

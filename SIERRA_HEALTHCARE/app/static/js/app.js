@@ -1011,6 +1011,7 @@
       if (!response.ok) throw new Error(data.message || `Unable to load Inventory details (HTTP ${response.status}).`);
       if (!data?.ok || !data?.inventory) throw new Error(data?.message || 'Unable to load Inventory details.');
       original = structuredClone(data.inventory); fill(original);
+      modal.querySelectorAll('.apex-workflow').forEach(el=>el.remove());window.ApexWorkflow?.mount(form,data.workflow);
       if (editControls) {
         editControls.hidden = !original.can_edit;
         editControls.title = original.can_edit ? '' : (original.edit_unavailable_reason || '');

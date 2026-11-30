@@ -80,7 +80,7 @@
     document.querySelectorAll('[data-holding-id]').forEach(b => b.addEventListener('click', async () => {
       const epoch = ++version; clearError(); $('oshPreview').replaceChildren(node('p','Loading Holding…'));
       document.querySelectorAll('[data-holding-id]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
-      try { const data = await api(`/${b.dataset.holdingId}/details`); if (epoch === version) renderHolding(data.holding,$('oshPreview'),true); }
+      try { const data = await api(`/${b.dataset.holdingId}/details`); if (epoch === version) {renderHolding(data.holding,$('oshPreview'),true);window.ApexWorkflow?.mount($('oshPreview'),data.workflow);} }
       catch(e) { if (epoch === version) { error(e); $('oshPreview').replaceChildren(node('p','Unable to load this Holding. Select it to retry.')); } }
     }));
   }
@@ -277,7 +277,7 @@
     let holding=null,kind='',historyKind='actions',busy=false,pending=null;const actionRows=[];
     const pendingKey=`pending-action:${cfg.holding_id}`;
     function disable(value){busy=value;$('oshActionFields').disabled=value||!!pending;$('oshRetry').disabled=value;$('oshPending').hidden=!pending;document.querySelectorAll('#oshLifecycleActions button').forEach(b=>b.disabled=value||!!pending);}
-    async function load(){const data=await api(`/${cfg.holding_id}/details`);holding=data.holding;$('oshDetailTitle').textContent=holding.holding_ref;renderHolding(holding,$('oshDetail'));
+    async function load(){const data=await api(`/${cfg.holding_id}/details`);holding=data.holding;$('oshDetailTitle').textContent=holding.holding_ref;renderHolding(holding,$('oshDetail'));window.ApexWorkflow?.mount($('oshDetail'),data.workflow);
       $('oshLifecycleActions').replaceChildren();for(const [k,label] of [['release','Release to Inventory'],['cancel','Cancel Holding'],['transfer','Transfer Out']])if(holding.rights[k])$('oshLifecycleActions').append(button(label,()=>openAction(k),'btn '+(k==='release'?'btn-primary':'btn-secondary')));
       if($('oshReviewReconcile'))$('oshReviewReconcile').hidden=!(holding.reservation_mode==='PHYSICAL'&&cfg.rights.reconcile&&BigInt(holding.remaining)>0n);disable(false);}
     async function history(page=1){const data=await api(`/${cfg.holding_id}/history?`+new URLSearchParams({page,kind:historyKind}));$('oshHistory').replaceChildren();

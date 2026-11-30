@@ -145,7 +145,7 @@
   async function fetchBounded(url, headers = {}) {
     const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 7000);
     try {
-      const response = await fetch(url, {credentials:'same-origin',cache:'no-store',
+      const response = await fetch(url, {credentials:'same-origin',cache:'no-store',erpSkipLoading:true,
         headers:{Accept:'application/json',...headers,'X-APEX-Workspace':workspace}, signal:controller.signal});
       if (response.status === 304) return {response,data:null};
       const type = response.headers.get('content-type') || '';

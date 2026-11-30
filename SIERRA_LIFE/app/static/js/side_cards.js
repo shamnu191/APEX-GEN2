@@ -26,8 +26,8 @@
     }catch{return [];}
   });}
   function targets(){const main=document.getElementById('apexMainContent')||document;const split=main.querySelector('.aw-split,.wf-grid,.osh-list-layout,.ar-split');const list=split?.querySelector('.aw-index>.aw-card-list,.wf-queue,.sc-native-list,.ar-list');return {split,list};}
-  const validWidths=(values,count=3)=>Array.isArray(values)&&values.length===count&&count===3&&values.every(v=>Number.isInteger(v)&&v>=60&&v<=360);
-  const normalizedWidths=c=>validWidths(c.column_widths)?c.column_widths:[140,100,100];
+  const validWidths=(values,count=values?.length)=>Array.isArray(values)&&values.length===count&&Number.isInteger(count)&&count>=1&&count<=10&&values.every(v=>Number.isInteger(v)&&v>=30&&v<=360);
+  const normalizedWidths=c=>validWidths(c.column_widths,c.fields.length)?c.column_widths:c.fields.map((_,i)=>i?100:140);
   function apply(split,list,config,hasStatus=true){
     if(config.left_percent){split.style.setProperty('--sc-left',config.left_percent+'%');split.classList.add('sc-personal-split');}
     else{split.style.removeProperty('--sc-left');split.classList.remove('sc-personal-split');}
@@ -46,39 +46,69 @@
     const shown=format==='number'||format==='money'?number(raw):String(raw);
     return label?label+' '+shown:shown;
   }
-  function identity(record,config){
-    const reference=record.val(config.reference)??record.ref;
-    if(config.reference_visible!==false)return present(reference)?String(reference):'—';
-    // Hiding an optional reference must leave an authorized business title.
-    for(const key of ['item_name','item','facility_name','hospital','supplier','held_for','po_number','po','summary','customer_po_reference']){
-      const title=record.val(key);if(present(title)&&title!=='—'&&String(title)!==String(reference))return String(title);
-    }
-    // Some registers have no separate title; their sole identity stays readable.
-    return present(reference)?String(reference):'—';
-  }
   function render(record,config,element=document.createElement('button')){
     records.set(element,record);element.classList.add('sc-record','sc-asn-card');if(element.tagName==='BUTTON')element.type='button';
-    const top=document.createElement('span');top.className='sc-asn-top';
-    const reference=document.createElement('strong');reference.className='sc-asn-reference';reference.textContent=identity(record,config);reference.title=reference.textContent;
-    reference.dataset.referenceVisible=String(config.reference_visible!==false);
-    if(config.layout==='asn'&&config.reference_visible!==false&&!/^asn(?:[\s-]|$)/i.test(reference.textContent)){const prefix=document.createElement('span');prefix.className='sc-asn-prefix';prefix.textContent='ASN ';reference.prepend(prefix);}
-    top.append(reference);
-    if(record.statusText){const badge=document.createElement('span');badge.className='sc-status '+(record.statusClass||'wf-badge');badge.dataset.status=record.statusValue||record.statusText;badge.textContent=record.statusText;badge.title=record.statusText;top.append(badge);}
-    const info=document.createElement('span');info.className='sc-asn-info';const widths=normalizedWidths(config);
-    config.fields.forEach((key,i)=>{
-      const field=document.createElement('span');field.dataset.cardField=key;field.className='sc-asn-field';field.style.setProperty('--sc-field-width',widths[i]+'px');
-      const label=config.fields_available?.find(f=>f.id===key)?.label||key;
-      field.title=label+': '+(record.title?.(key)??value(record,key,config));
+    const viewport=document.createElement('span');viewport.className='sc-fields-viewport';
+    const info=document.createElement('span');info.className='sc-asn-info';
+    const widths=normalizedWidths(config);
+    config.fields.forEach((key,index)=>{
+      const field=document.createElement('span');field.dataset.cardField=key;field.className='sc-asn-field'+(index===0?' sc-asn-reference':'');field.style.setProperty('--sc-field-width',widths[index]+'px');
+      const shown=value(record,key,config),label=config.fields_available?.find(f=>f.id===key)?.label||key;
+      field.title=label+': '+(record.title?.(key)??shown);
+      const content=document.createElement('span');content.textContent=shown;
+      if(config.layout==='asn'&&key===config.reference&&!/^asn(?:[\s-]|$)/i.test(shown))content.textContent='ASN '+shown;
       if(key==='delivery_date'){
         const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('aria-hidden','true');icon.classList.add('sc-calendar');
-        const path=document.createElementNS(icon.namespaceURI,'path');path.setAttribute('d','M8 2v4m8-4v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm2 10h2m4 0h2m-8 4h2m4 0h2');icon.append(path);field.append(icon);
+        const path=document.createElementNS(icon.namespaceURI,'path');path.setAttribute('d','M8 2v4m8-4v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zm2 10h2m4 0h2m-8 4h2m4 0h2');icon.append(path);field.append(icon);
       }
-      const content=document.createElement('span');content.textContent=value(record,key,config);field.append(content);info.append(field);
+      field.append(content);info.append(field);
     });
-    element.replaceChildren(top,info);element.setAttribute('aria-label',[reference.textContent,record.statusText,...config.fields.map(k=>value(record,k,config))].filter(Boolean).join(', '));return element;
+    viewport.append(info);element.replaceChildren(viewport);
+    if(record.statusText){const badge=document.createElement('span');badge.className='sc-status '+(record.statusClass||'wf-badge');badge.dataset.status=record.statusValue||record.statusText;badge.textContent=record.statusText;badge.title=record.statusText;element.append(badge);}
+    element.setAttribute('aria-label',[...config.fields.map(key=>value(record,key,config)),record.statusText].filter(Boolean).join(', '));
+    scheduleScroll();return element;
   }
+  // One horizontal scrollbar controls the information columns across the queue.
+  // The status track and vertical queue position never scroll horizontally.
+  const scrollers=new WeakMap();let scrollFrame=0,activeList=null;
+  function scheduleScroll(){if(!scrollFrame)scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;setupScroll();});}
+  function setupScroll(){
+    const {list}=targets();
+    if(activeList&&activeList!==list){const old=scrollers.get(activeList);old?.observer?.disconnect();old?.rail.remove();}
+    activeList=list;if(!list)return;
+    let state=scrollers.get(list);
+    if(!state){
+      const rail=document.createElement('div');rail.className='sc-horizontal';rail.tabIndex=0;rail.setAttribute('role','region');rail.setAttribute('aria-label','Scroll card information horizontally');
+      const track=document.createElement('div');track.className='sc-horizontal-track';rail.append(track);list.after(rail);
+      state={rail,track,offset:0};scrollers.set(list,state);
+      const move=()=>{state.offset=rail.scrollLeft;list.querySelectorAll('.sc-fields-viewport').forEach(e=>{e.scrollLeft=state.offset;});};
+      rail.addEventListener('scroll',move,{passive:true});
+      list.addEventListener('wheel',event=>{
+        const dx=event.shiftKey?(event.deltaY||event.deltaX):event.deltaX;
+        if(!dx||rail.hidden||(!event.shiftKey&&Math.abs(dx)<=Math.abs(event.deltaY)))return;
+        const next=Math.max(0,Math.min(rail.scrollWidth-rail.clientWidth,state.offset+dx*(event.deltaMode===1?16:event.deltaMode===2?rail.clientWidth:1)));
+        if(next!==state.offset){rail.scrollLeft=next;move();event.preventDefault();}
+      },{passive:false});
+      rail.addEventListener('keydown',event=>{
+        if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+        event.preventDefault();rail.scrollLeft=event.key==='Home'?0:event.key==='End'?rail.scrollWidth:state.offset+(event.key==='ArrowRight'?60:-60);move();
+      });
+      state.observer=new ResizeObserver(scheduleScroll);state.observer.observe(list);
+    }
+    const viewport=list.querySelector('.sc-fields-viewport'),{rail,track}=state;
+    if(!rail.isConnected)list.after(rail);
+    const width=viewport?.clientWidth||0,total=viewport?.scrollWidth||0;
+    const visible=width>0&&total>width+1;rail.hidden=!visible;
+    if(visible){
+      const parent=rail.parentElement.getBoundingClientRect(),rect=viewport.getBoundingClientRect();
+      rail.style.width=width+'px';rail.style.marginLeft=Math.max(0,rect.left-parent.left)+'px';track.style.width=total+'px';
+    }
+    state.offset=Math.max(0,Math.min(state.offset,Math.max(0,total-width)));rail.scrollLeft=state.offset;
+    list.querySelectorAll('.sc-fields-viewport').forEach(e=>{e.scrollLeft=state.offset;});
+  }
+
   function init(){const config=readConfig(document);if(!config)return;const {split,list}=targets();if(!list)return;const fresh=nativeRecords(list);apply(split,list,config,fresh.some(r=>r.statusText)||list.dataset.hasStatus==='true');fresh.forEach(r=>render(r,config,r.element));document.dispatchEvent(new Event('apex:side-cards-ready'));}
-  function refresh(settings){const config=readConfig(document);if(!config)return;Object.assign(config,settings);const {split,list}=targets();if(!list)return;const scroll=list.scrollTop;const children=[...list.children].filter(e=>records.has(e));apply(split,list,config,children.some(e=>records.get(e).statusText));children.forEach(e=>render(records.get(e),config,e));list.scrollTop=scroll;}
+  function refresh(settings){const config=readConfig(document);if(!config)return;Object.assign(config,settings);const {split,list}=targets();if(!list)return;const scroll=list.scrollTop;const children=[...list.children].filter(e=>records.has(e));apply(split,list,config,children.some(e=>records.get(e).statusText));children.forEach(e=>render(records.get(e),config,e));list.scrollTop=scroll;scheduleScroll();}
   window.ApexSideCards={apply,render,tableRecords,nativeRecords,readConfig,validWidths,normalizedWidths,refresh,targets,value};
   for(const event of ['apex:results-updated','apex:queue-ready','apex:invoice-results-updated'])document.addEventListener(event,init);
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();

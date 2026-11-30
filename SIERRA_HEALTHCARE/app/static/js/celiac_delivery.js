@@ -117,7 +117,7 @@
     const choices = ['replacement_allowed', 'box_size'];
     const resetChoices = () => choices.forEach(name => requestForm.querySelectorAll(`[name="${name}"]`).forEach(input => { input.checked = input.value === String(restored[name] || ''); }));
     resetChoices();
-    window.addEventListener('pageshow', event => { if (event.persisted) resetChoices(); });
+    // BFCache restoration preserves the user's unfinished choices.
     for (const name of ['hospital_name', 'delivery_location', 'number_of_meals', 'remarks']) {
       const input = requestForm.elements.namedItem(name);
       if (input && Object.prototype.hasOwnProperty.call(restored, name)) input.value = String(restored[name] ?? '');
