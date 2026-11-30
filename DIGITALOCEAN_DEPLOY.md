@@ -1,4 +1,12 @@
-# APEX GEN2 0240 — DigitalOcean configuration
+# APEX GEN2 0241 — DigitalOcean configuration
+
+This 0241 release adds the 3D Warehouse map enhancements and Procurement Open Orders
+progress/reporting updates in both workspaces. It introduces no new Alembic
+revisions; the included Healthcare head remains `20261129_0240_asn_review` in
+both local/cloud histories and Sierra Life remains `life_0012_stock_lifecycle`.
+Preserve the existing DigitalOcean pre-deploy job and its currently approved
+`--migrate` command; do not replace the running App Platform specification
+with the example file below.
 
 The root run:app serves both independently configured workspaces. Preserve the existing App Platform application, web service, apex-db-migrations PRE_DEPLOY job, PostgreSQL cluster, encrypted variables, Gunicorn settings and connection pools. This package is prepared locally; no deployment is included.
 

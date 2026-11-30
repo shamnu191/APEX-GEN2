@@ -360,14 +360,37 @@ def location_stock_api(location_id: int):
         abort(404)
     page = max(1, request.args.get("page", 1, type=int) or 1)
     preview_query = str(request.args.get("preview_q") or "").strip()[:120]
-    stmt = stock_details_statement(location.id, preview_query)
+    view = request.args.get("view", "")
+    stmt = stock_details_statement(location.id, preview_query, physical=view in {"items", "batches"})
+    if view == "batches":
+        raw_id = request.args.get("item_id", "")
+        if not raw_id.isascii() or not raw_id.isdecimal() or not 0 < int(raw_id) <= 9223372036854775807:
+            abort(400, description="Choose a valid item at this location.")
+        from SIERRA_LIFE.app.modules.items.models import Item
+        stmt = stmt.where(Item.id == int(raw_id))
     detail_rows = stmt.order_by(None).subquery("warehouse_map_location_detail_rows")
-    stats = db.session.execute(select(func.count().label("row_count"), func.coalesce(func.sum(detail_rows.c.remaining_qty), 0).label("total_qty")).select_from(detail_rows)).one()
+    stats = db.session.execute(select(func.count().label("row_count"),
+        func.count(func.distinct(detail_rows.c.item_id)).label("item_count"),
+        func.coalesce(func.sum(detail_rows.c.remaining_qty), 0).label("total_qty")).select_from(detail_rows)).one()
+    if view == "items":
+        # One row per actual Item PK. Names and batch strings are not identities.
+        total = int(stats.item_count or 0)
+        pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
+        page = min(page, pages)
+        grouped = (select(detail_rows.c.item_id, detail_rows.c.item_name)
+            .group_by(detail_rows.c.item_id, detail_rows.c.item_name)
+            .order_by(detail_rows.c.item_name, detail_rows.c.item_id))
+        rows = db.session.execute(grouped.limit(PAGE_SIZE).offset((page - 1) * PAGE_SIZE))
+        return jsonify(ok=True, view="items", location={"id": str(location.id)},
+            status="STOCK_EXISTS" if stats.total_qty > 0 else "EMPTY",
+            total_qty=str(stats.total_qty), item_count=total, total_rows=total,
+            page=page, pages=pages, page_size=PAGE_SIZE,
+            rows=[{"item_id": str(row.item_id), "item_name": row.item_name} for row in rows])
     total, total_qty = int(stats.row_count or 0), int(stats.total_qty or 0)
     pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE); page = min(page, pages)
     rows = list(db.session.execute(stmt.limit(PAGE_SIZE).offset((page - 1) * PAGE_SIZE)).mappings())
     can_relocate = bool(module_permissions(current_user, "inventory").edit)
-    return jsonify({"ok": True, "position": {"position_code": position_code}, "location": {"id": location.id, "location_ref": location.location_ref, "label": _combined_location_label(location), "active": True}, "status": "STOCK_EXISTS" if total_qty > 0 else "EMPTY", "total_qty": total_qty, "page": page, "pages": pages, "page_size": PAGE_SIZE, "total_rows": total, "can_relocate": can_relocate, "rows": [{"inventory_allocation_id": int(row["inventory_allocation_id"]), "inventory_receipt_id": int(row["inventory_receipt_id"]), "inventory_ref": row["inventory_ref"], "item_id": int(row["item_id"]), "item_code": row["item_code"], "nupco_code": row["nupco_code"], "item_name": row["item_name"], "product_image_url": (url_for("items.product_image_file", image_key=image_key(row["product_image_path"])) if image_key(row["product_image_path"]) else None), "batch": row["batch"], "remaining_qty": int(row["remaining_qty"] or 0), "booking_allocated_qty": int(row["booking_allocated_qty"] or 0), "on_hold_qty": int(row["on_hold_qty"] or 0), "warehouse_held_qty": int(row["warehouse_held_qty"] or 0), "available_qty": int(row["available_qty"] or 0), "mfg_date": format_business_date(row["mfg_date"]), "exp_date": format_business_date(row["exp_date"]), "po_ref": row["po_ref"]} for row in rows]})
+    return jsonify({"ok": True, "position": {"position_code": position_code}, "location": {"id": location.id, "location_ref": location.location_ref, "label": _combined_location_label(location), "active": True}, "status": "STOCK_EXISTS" if total_qty > 0 else "EMPTY", "total_qty": total_qty, "page": page, "pages": pages, "page_size": PAGE_SIZE, "total_rows": total, "can_relocate": can_relocate, "rows": [{"inventory_allocation_id": int(row["inventory_allocation_id"]), "inventory_receipt_id": int(row["inventory_receipt_id"]), "inventory_ref": row["inventory_ref"], "item_id": int(row["item_id"]), "item_code": row["item_code"], "nupco_code": row["nupco_code"], "item_name": row["item_name"], "product_image_url": (url_for("items.product_image_file", image_key=image_key(row["product_image_path"])) if image_key(row["product_image_path"]) else None), "batch": row["batch"], "remaining_qty": int(row["remaining_qty"] or 0), "booking_allocated_qty": int(row["booking_allocated_qty"] or 0), "on_hold_qty": int(row["on_hold_qty"] or 0), "warehouse_held_qty": int(row["warehouse_held_qty"] or 0), "available_qty": int(row["available_qty"] or 0), "mfg_date": format_business_date(row["mfg_date"]), "exp_date": format_business_date(row["exp_date"]), "mfg_iso": row["mfg_date"].isoformat() if row["mfg_date"] else None, "exp_iso": row["exp_date"].isoformat() if row["exp_date"] else None, "allocation_id_exact": str(row["inventory_allocation_id"]), "receipt_id_exact": str(row["inventory_receipt_id"]), "po_ref": row["po_ref"]} for row in rows]})
 
 
 @bp.get("/relocation-destinations")

@@ -210,13 +210,16 @@ def procurement_facets(user, *, mode='all'):
     from SIERRA_LIFE.app.modules.procurement.models import PurchaseOrder
     from SIERRA_LIFE.app.modules.factory.current_status import current_status_statement
     def builder(a):
-        if mode == 'open': return open_purchase_orders_statement(a.get('q',''))
+        if mode == 'open': return open_purchase_orders_statement(a.get('q',''), status=a.get('status',''), supplier=a.get('supplier',''))
         if mode == 'pending': return pending_purchase_orders_statement(a.get('q',''))
         return purchase_orders_statement(a.get('q',''), status=a.get('status',''), supplier=a.get('supplier',''))
     # Current lifecycle status is the same canonical predicate as the table.
     from SIERRA_LIFE.app.modules.procurement.routes import PO_FILTER_STATUSES
     codes = sorted(set(PO_FILTER_STATUSES) - {'','ALL'})
     defs = {'status': enum(*codes, clear_value='ALL')} if mode == 'all' else {}
+    if mode == 'open':
+        from SIERRA_LIFE.app.modules.procurement.open_progress import STATUS_LABELS
+        defs = {'status': Facet(values=choices(STATUS_LABELS.items()), clear_value='')}
     return render_facets(builder, defs)
 
 

@@ -74,7 +74,7 @@ def direct_location_stock_statement(location_ids):
     return select(stock.c.location_id, stock.c.remaining_qty)
 
 
-def stock_details_statement(location_id: int, search_text: str | None = None):
+def stock_details_statement(location_id: int, search_text: str | None = None, *, physical=False):
     balances = inventory_location_balance_subquery("warehouse_map_location_detail_balance")
     removed = exists(
         select(1)

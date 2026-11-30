@@ -221,3 +221,22 @@ html[data-theme="dark"] .warehouse-search-message.is-warning,
 html[data-theme="dark"] .warehouse-search-message.is-error{
   background:var(--surface-muted);
 }
+
+/* 0241 selected-location inventory: item identities above exact physical lots. */
+.warehouse-item-table th:first-child{width:100%}.warehouse-item-table th,.warehouse-item-table td{font-size:11px!important;padding:9px 10px!important;text-align:left!important;line-height:1.4;white-space:normal;overflow-wrap:anywhere;color:var(--text)}
+.warehouse-item-table .is-item-selectable{cursor:pointer}.warehouse-item-table .is-item-selectable:hover td{background:var(--hover)}.warehouse-item-table .is-selected-item td{background:var(--accent-soft);box-shadow:inset 3px 0 var(--accent,#009b80)}
+.warehouse-item-table tr:focus-visible,.warehouse-batch-table tr:focus-visible{outline:2px solid var(--accent,#009b80);outline-offset:-2px}
+.warehouse-stock-head{flex-wrap:wrap}.warehouse-stock-head strong{font-size:11px}.warehouse-stock-head span{font-size:10px}.warehouse-stock-table-wrap:has(.warehouse-item-table){max-height:205px;overflow-x:hidden}
+.warehouse-item-batches{border-top:1px solid var(--line)}#warehouseBatchItem{margin:0;padding:8px 10px 4px;font-size:11px;font-weight:600;color:var(--text);overflow-wrap:anywhere}
+.warehouse-batch-table{width:100%;border-collapse:collapse;table-layout:fixed;color:var(--text);font-size:10px}
+.warehouse-batch-table th,.warehouse-batch-table td{padding:8px 6px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);text-align:center;vertical-align:middle;overflow-wrap:anywhere}
+.warehouse-batch-table thead th{position:sticky;top:0;z-index:1;background:var(--surface-raised);color:var(--text-muted);font-size:10px}
+.warehouse-batch-table th:last-child,.warehouse-batch-table td:last-child{text-align:right;font-variant-numeric:tabular-nums;padding-right:12px;border-right:0}
+.warehouse-batch-table td:nth-child(2),.warehouse-batch-table td:nth-child(3){white-space:nowrap;font-size:9px}
+.warehouse-batch-table tfoot th{text-align:right;font-weight:600;padding-right:12px;background:var(--surface-raised)}.warehouse-batch-table tfoot td{font-weight:700;background:var(--surface-raised)}
+.warehouse-batch-table .is-stock-selectable{cursor:pointer}.warehouse-batch-table .is-stock-selectable:hover td{background:var(--hover)}.warehouse-batch-table .is-selected-stock td{background:var(--accent-soft)}
+.warehouse-batch-table .is-selected-stock td:first-child{box-shadow:inset 3px 0 var(--accent,#009b80)}
+.warehouse-item-batches .warehouse-stock-empty{font-size:11px}.warehouse-map-inspector{min-width:0}
+
+.warehouse-item-table thead th{background:var(--surface-raised);color:var(--text-muted)}
+.warehouse-stock-pagination[hidden],.warehouse-stock-table-wrap[hidden],.warehouse-stock-empty[hidden],#warehouseBatchItem[hidden]{display:none!important}

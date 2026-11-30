@@ -216,7 +216,10 @@ def procurement_facets(user, *, mode='all'):
     # Current lifecycle status is the same canonical predicate as the table.
     from SIERRA_HEALTHCARE.app.modules.procurement.routes import PO_FILTER_STATUSES
     codes = sorted(set(PO_FILTER_STATUSES) - {'','ALL'})
-    if mode in {'pending', 'open'}:
+    if mode == 'open':
+        from SIERRA_HEALTHCARE.app.modules.procurement.open_progress import STATUS_LABELS
+        defs = {'status': Facet(values=choices(STATUS_LABELS.items()), clear_value='')}
+    elif mode == 'pending':
         from SIERRA_HEALTHCARE.app.modules.procurement.confirmation_queries import STAGE_LABELS
         values = ('WAITING', 'PARTIALLY_CONFIRMED', 'AWAITING_REQUESTER_APPROVAL', 'REVISION_REQUIRED', 'CONFIRMED', 'SHORTFALL', 'UNABLE_TO_SUPPLY')
         defs = {'status': Facet(values=choices((code, STAGE_LABELS[code]) for code in values), clear_value='')}

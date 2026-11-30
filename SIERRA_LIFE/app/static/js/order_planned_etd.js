@@ -71,6 +71,7 @@
       });
       setModal(modal, false);
       toast(result.message || 'Order-level Planned ETD saved.');
+      document.dispatchEvent(new CustomEvent('apex:procurement-etd-saved',{detail:{id:target.id}}));
     } catch (err) {
       error.textContent = err.message || 'Planned ETD was not saved.';
       error.hidden = false;

@@ -27,6 +27,8 @@
   const stockPrev = document.getElementById('warehouseStockPrev');
   const stockNext = document.getElementById('warehouseStockNext');
   const stockPage = document.getElementById('warehouseStockPage');
+  const batchRows=document.getElementById('warehouseBatchRows'),batchWrap=document.getElementById('warehouseBatchTableWrap'),batchHint=document.getElementById('warehouseBatchHint'),batchSummary=document.getElementById('warehouseBatchSummary'),batchItem=document.getElementById('warehouseBatchItem'),batchTotal=document.getElementById('warehouseBatchTotal');
+  const batchPagination=document.getElementById('warehouseBatchPagination'),batchPage=document.getElementById('warehouseBatchPage'),batchPrev=document.getElementById('warehouseBatchPrev'),batchNext=document.getElementById('warehouseBatchNext');
   const relocateAction = document.getElementById('warehouseRelocateAction');
   const relocateSelectedText = document.getElementById('warehouseRelocateSelectedText');
   const relocateEligibility = document.getElementById('warehouseRelocateEligibility');
@@ -92,7 +94,7 @@
   const escapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, ch => ({
     '&':'&amp;', '<':'&lt;', '>':'&gt;', "'":'&#39;', '"':'&quot;'
   }[ch]));
-  const qty = value => Number(value || 0).toLocaleString('en-US');
+  const qty = value => /^-?\d+$/.test(String(value??''))?BigInt(value).toLocaleString('en-US'):Number(value||0).toLocaleString('en-US');
 
   const fail = (message, empty = false, error = null) => {
     clearTimeout(viewerDeadline);
@@ -498,6 +500,7 @@
     let activePreviewQuery = '';
     let stockRequestVersion = 0;
     let selectedStock = null;
+    let selectedItem=null,selectedBatchPage=1,batchRequestVersion=0;
     let relocationState = null;
     let relocationBusy = false;
     let smartFocusRowKey = null;
@@ -734,8 +737,8 @@
     const stockCommitmentText = () => ''; // Physical relocation retains active reservation links.
 
     const refreshStockRowSelectionStyles = () => {
-      stockRows?.querySelectorAll('tr[data-inventory-allocation-id]').forEach(tr => {
-        const active = selectedStock && Number(tr.dataset.inventoryAllocationId) === Number(selectedStock.inventory_allocation_id);
+      batchRows?.querySelectorAll('tr[data-inventory-allocation-id]').forEach(tr => {
+        const active = selectedStock && String(tr.dataset.inventoryAllocationId) === String(selectedStock.inventory_allocation_id);
         tr.classList.toggle('is-selected-stock', Boolean(active));
         tr.setAttribute('aria-selected', active ? 'true' : 'false');
       });
@@ -765,6 +768,7 @@
     };
 
     const clearStockPanel = () => {
+      ++stockRequestVersion;resetBatchPanel();
       selectedStock = null;
       if (stockRows) stockRows.innerHTML = '';
       if (stockPanel) stockPanel.hidden = true;
@@ -796,57 +800,73 @@
       clearStockPanel();
     };
 
+    const resetBatchPanel = () => {
+      ++batchRequestVersion; selectedItem=null; selectedBatchPage=1; selectedStock=null;
+      batchRows.replaceChildren(); batchWrap.hidden=true; batchPagination.hidden=true;
+      batchSummary.textContent='';batchItem.hidden=true;batchItem.textContent='';
+      batchHint.hidden=false;batchHint.textContent='Select an item to view its batch details.';
+      updateRelocateAction();
+    };
+    const batchDate = value => {
+      const match=/^(\d{4})-(\d{2})-(\d{2})$/.exec(value||'');
+      return match?`<span title="${match[3]}-${match[2]}-${match[1]}">${match[3]}-${match[2]}-${match[1].slice(2)}</span>`:'—';
+    };
+    const renderBatches = async page => {
+      if(!selectedItem||!selected?.userData.locationId)return;
+      const itemId=String(selectedItem.item_id),locationId=String(selected.userData.locationId);
+      const ticket=++batchRequestVersion;selectedBatchPage=page;
+      batchRows.replaceChildren();batchSummary.textContent='Loading…';batchItem.textContent=selectedItem.item_name;
+      batchHint.hidden=false;batchHint.textContent='Loading batch details…';batchWrap.hidden=true;
+      batchPagination.hidden=true;selectedStock=null;updateRelocateAction();
+      const url=stockUrlTemplate.replace('__LOCATION_ID__',encodeURIComponent(locationId));
+      try{
+        const data=await fetchJson(withQuery(url,new URLSearchParams({view:'batches',item_id:itemId,page:String(page)}).toString()));
+        if(ticket!==batchRequestVersion||String(selected?.userData.locationId)!==locationId||String(selectedItem?.item_id)!==itemId)return;
+        batchRows.replaceChildren();batchItem.hidden=false;batchItem.textContent=selectedItem.item_name;
+        batchSummary.textContent=`${data.total_rows} batch${Number(data.total_rows)===1?'':'es'} · ${qty(data.total_qty)} pcs`;
+        batchTotal.textContent=qty(data.total_qty);
+        const rows=data.rows||[];
+        rows.forEach(row=>{
+          row={...row,inventory_allocation_id:row.allocation_id_exact||String(row.inventory_allocation_id),inventory_receipt_id:row.receipt_id_exact||String(row.inventory_receipt_id),location_id:locationId,location_label:data.location?.label||''};
+          const tr=document.createElement('tr');tr.dataset.inventoryAllocationId=row.inventory_allocation_id;tr.dataset.inventoryReceiptId=row.inventory_receipt_id;
+          tr.innerHTML=`<td title="${escapeHtml(row.batch||'—')}">${escapeHtml(row.batch||'—')}</td><td>${batchDate(row.mfg_iso)}</td><td>${batchDate(row.exp_iso)}</td><td>${qty(row.remaining_qty)}</td>`;
+          if(canRelocate){tr.className='is-stock-selectable';tr.tabIndex=0;tr.setAttribute('role','button');tr.setAttribute('aria-label',`Select batch ${row.batch||'—'}, ${qty(row.remaining_qty)} pcs for relocation`);tr.onclick=()=>setSelectedStock(row);tr.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();setSelectedStock(row);}};}
+          batchRows.append(tr);
+        });
+        batchHint.hidden=rows.length>0;batchHint.textContent='No current stock for this item at this location.';batchWrap.hidden=!rows.length;
+        if(Number(data.pages)>1){batchPagination.hidden=false;batchPage.textContent=`Page ${data.page} of ${data.pages}`;batchPrev.disabled=data.page<=1;batchNext.disabled=data.page>=data.pages;}
+      }catch(error){if(ticket!==batchRequestVersion)return;batchHint.hidden=false;batchHint.textContent='Unable to load batch details. Select the item to retry.';}
+    };
+    batchPrev?.addEventListener('click',()=>renderBatches(Math.max(1,selectedBatchPage-1)));
+    batchNext?.addEventListener('click',()=>renderBatches(selectedBatchPage+1));
+    const chooseItem = row => {
+      if(relocationState)return;
+      selectedItem=row;selectedStock=null;updateRelocateAction();
+      stockRows.querySelectorAll('[data-item-id]').forEach(tr=>{const active=tr.dataset.itemId===String(row.item_id);tr.classList.toggle('is-selected-item',active);tr.setAttribute('aria-selected',String(active));});
+      void renderBatches(1);
+    };
     const renderStock = async (page, options = {}) => {
       if (!selected?.userData.locationId) return;
       selectedStockPage = page;
-      const requestedLocationId = Number(selected.userData.locationId);
+      const requestedLocationId = String(selected.userData.locationId);
       const requestVersion = ++stockRequestVersion;
       const url = stockUrlTemplate.replace('__LOCATION_ID__', encodeURIComponent(requestedLocationId));
       const previewQuery = String(options.previewQuery ?? activePreviewQuery ?? '').trim();
-      const query = new URLSearchParams({page:String(page)});
+      const query = new URLSearchParams({view:'items',page:String(page)});
       if (previewQuery) query.set('preview_q', previewQuery);
       try {
         const data = await fetchJson(withQuery(url, query.toString()));
-        if (requestVersion !== stockRequestVersion || !selected || Number(selected.userData.locationId) !== requestedLocationId) return;
-        if (stockPanel) stockPanel.hidden = false;
+        if (requestVersion !== stockRequestVersion || String(selected?.userData.locationId) !== requestedLocationId) return;
+        stockPanel.hidden = false;
         if (selectedQty) selectedQty.textContent = data.status === 'STOCK_EXISTS' ? `${qty(data.total_qty)} pcs` : 'Empty';
-        if (stockSummary) stockSummary.textContent = `${data.total_rows} row${Number(data.total_rows) === 1 ? '' : 's'} · ${qty(data.total_qty)} pcs${canRelocate && Number(data.total_rows) > 1 ? ' · Select one stock row' : ''}`;
-        const currentSelectedId = Number(selectedStock?.inventory_allocation_id || 0);
-        let refreshedSelection = null;
-        const pageRows = (data.rows || []).map(row => ({...row, location_id:Number(data.location?.id || requestedLocationId), location_label:data.location?.label || selected?.userData?.locationLabel || ''}));
-        if (stockRows) {
-          stockRows.innerHTML = '';
-          pageRows.forEach(row => {
-            const tr = document.createElement('tr');
-            tr.dataset.inventoryAllocationId = String(row.inventory_allocation_id || '');
-            if (canRelocate) {
-              tr.classList.add('is-stock-selectable');
-              tr.tabIndex = 0;
-              tr.setAttribute('role', 'button');
-              tr.setAttribute('aria-label', `Select ${row.item_code || row.item_name}, batch ${row.batch}, ${qty(row.remaining_qty)} pcs for relocation`);
-            }
-            tr.innerHTML = `<td>${canRelocate ? '<span class="warehouse-stock-select-dot" aria-hidden="true"></span>' : ''}<strong>${escapeHtml(row.item_name || row.item_code)}</strong><small>${escapeHtml(row.item_code || '')}${row.nupco_code ? ` · NUPCO ${escapeHtml(row.nupco_code)}` : ''}</small></td><td class="mono">${escapeHtml(row.batch || '—')}</td><td class="numeric-cell">${qty(row.remaining_qty)}</td><td>${escapeHtml(row.mfg_date || '—')}</td><td>${escapeHtml(row.exp_date || '—')}</td>`;
-            if (canRelocate) {
-              const choose = () => setSelectedStock(row);
-              tr.addEventListener('click', choose);
-              tr.addEventListener('keydown', event => {
-                if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(); }
-              });
-            }
-            if (currentSelectedId && Number(row.inventory_allocation_id) === currentSelectedId) refreshedSelection = row;
-            stockRows.append(tr);
-          });
-        }
-        if (canRelocate) {
-          if (Number(data.total_rows) === 1 && pageRows.length === 1) selectedStock = pageRows[0];
-          else if (refreshedSelection) selectedStock = refreshedSelection;
-          else if (!relocationState) selectedStock = null;
-          updateRelocateAction();
-        }
-        if (stockEmpty) {
-          stockEmpty.hidden = Boolean(data.rows?.length);
-          stockEmpty.textContent = 'No current stock at this exact Location.';
-        }
+        stockSummary.textContent = `${data.item_count} item${Number(data.item_count) === 1 ? '' : 's'} · ${qty(data.total_qty)} pcs`;
+        stockRows.replaceChildren();
+        (data.rows||[]).forEach(row=>{
+          const tr=document.createElement('tr');tr.dataset.itemId=String(row.item_id);tr.className='is-item-selectable';tr.tabIndex=0;tr.setAttribute('role','button');
+          const active=String(selectedItem?.item_id)===String(row.item_id);tr.classList.toggle('is-selected-item',active);tr.setAttribute('aria-selected',String(active));
+          tr.innerHTML=`<td>${escapeHtml(row.item_name)}</td>`;tr.onclick=()=>chooseItem(row);tr.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();chooseItem(row);}};stockRows.append(tr);
+        });
+        if (stockEmpty) {stockEmpty.hidden = Boolean(data.rows?.length);stockEmpty.textContent = 'No current stock at this exact Location.';}
         if (stockPagination) {
           stockPagination.hidden = Number(data.pages) <= 1;
           if (stockPage) stockPage.textContent = `Page ${data.page} of ${data.pages}`;
@@ -855,14 +875,11 @@
           window.ApexPagination.enhance(stockPagination,{page:data.page,pages:data.pages,label:false,onPageChange:target=>renderStock(target,{previewQuery:activePreviewQuery})});
         }
         setStatusPill(data.status === 'STOCK_EXISTS' ? 'Stock Present' : 'Empty', data.status === 'STOCK_EXISTS' ? 'stock' : 'empty');
+        if(selectedItem)void renderBatches(selectedBatchPage);
       } catch (error) {
         if (requestVersion !== stockRequestVersion) return;
-        console.error('Warehouse live Inventory detail failed:', error);
-        if (stockPanel) stockPanel.hidden = false;
-        if (stockEmpty) {
-          stockEmpty.hidden = false;
-          stockEmpty.textContent = 'Unable to load live Inventory details.';
-        }
+        stockRows.replaceChildren();resetBatchPanel();stockPanel.hidden = false;
+        if (stockEmpty) {stockEmpty.hidden = false;stockEmpty.textContent = 'Unable to load live Inventory details.';}
       }
     };
 
@@ -889,6 +906,7 @@
     });
     const selectMesh = (mesh, options = {}) => {
       if (!mesh?.userData?.active || !mesh.userData.locationId) return;
+      clearStockPanel();
       selected = mesh;
       activePreviewQuery = String(options.previewQuery || '').trim();
       selectedStockPage = 1;

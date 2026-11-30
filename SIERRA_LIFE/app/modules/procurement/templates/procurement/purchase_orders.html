@@ -1,7 +1,7 @@
 {% extends 'layouts/base.html' %}
 {% from 'components/pagination.html' import render_pagination %}
 {% block title %}{{ workspace_title|default("Purchase Orders") }} · {{ app_name }}{% endblock %}
-{% block extra_head %}{{ super() }}<script src="{{ url_for('static',filename='js/open_order_view.js') }}?v=0143" defer></script><script src="{{ url_for('static',filename='js/factory_proposal_review.js') }}?v=0122" defer></script><link rel="stylesheet" href="{{ url_for('static',filename='css/supplier_confirmation.css') }}?v=0107-response"><link rel="stylesheet" href="{{ url_for('static',filename='css/procurement_workflow_layout.css') }}?v=0120"><script src="{{ url_for('static',filename='js/supplier_confirmation.js') }}?v=0156" defer></script><link rel="stylesheet" href="{{ url_for('static',filename='css/local_factory_status.css') }}?v=0122"><script src="{{ url_for('static',filename='js/local_factory_status.js') }}?v=0156" defer></script>{% endblock %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/open_order_progress.css') }}?v=0241"><script src="{{ url_for('static',filename='js/open_order_view.js') }}?v=0143" defer></script><script src="{{ url_for('static',filename='js/factory_proposal_review.js') }}?v=0122" defer></script><link rel="stylesheet" href="{{ url_for('static',filename='css/supplier_confirmation.css') }}?v=0107-response"><link rel="stylesheet" href="{{ url_for('static',filename='css/procurement_workflow_layout.css') }}?v=0120"><script src="{{ url_for('static',filename='js/supplier_confirmation.js') }}?v=0156" defer></script><link rel="stylesheet" href="{{ url_for('static',filename='css/local_factory_status.css') }}?v=0122"><script src="{{ url_for('static',filename='js/local_factory_status.js') }}?v=0156" defer></script>{% endblock %}
 {% block content %}
 <section class="hero-strip phase4-hero">
   <div><span class="phase-tag">PROCUREMENT</span><div><h2>{{ workspace_title|default("Purchase Orders") }}</h2><p>{{ workspace_description|default("Authorized Procurement processing for Purchase Orders.") }}</p></div></div>
@@ -21,6 +21,10 @@
     {% if page_mode == "all" %}
       <select class="filter-select" name="status"><option value="">All Statuses</option><option value="ACTION_REQUIRED" {% if status_filter == "ACTION_REQUIRED" %}selected{% endif %}>Action Required</option>{% for code, label in status_options.items() %}<option value="{{ code }}" {% if status_filter == code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
       <input class="filter-select supplier-filter-input" type="search" name="supplier" value="{{ supplier_filter }}" placeholder="Supplier filter">
+    {% elif page_mode == 'open' %}
+      <select class="filter-select" name="status" aria-label="Order progress status"><option value="">All Statuses</option>{% for code,label in status_options.items() %}<option value="{{ code }}" {% if status_filter == code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+      <input class="filter-select supplier-filter-input" type="search" name="supplier" value="{{ supplier_filter }}" placeholder="Supplier filter" aria-label="Supplier">
+      <select class="filter-select" name="sort" aria-label="Sort purchase orders"><option value="newest" {% if request.args.get('sort','newest') != 'oldest' %}selected{% endif %}>Newest First</option><option value="oldest" {% if request.args.get('sort') == 'oldest' %}selected{% endif %}>Oldest First</option></select>
     {% endif %}
     <button class="btn btn-primary" type="submit">Search</button><a class="btn btn-ghost" href="{{ url_for(workspace_endpoint) }}">Clear</a>
   </form>

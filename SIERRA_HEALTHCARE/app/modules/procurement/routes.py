@@ -1509,7 +1509,8 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
         return procurement_facets(current_user, mode=page_mode)
     q = request.args.get("q", "").strip()
     page = request.args.get("page", 1, type=int)
-    status_filter = _filter_value("status", CONFIRMATION_FILTER_STATUSES if page_mode in {"pending", "open"} else PO_FILTER_STATUSES)
+    from .open_progress import STATUS_LABELS as OPEN_PROGRESS_STATUSES
+    status_filter = _filter_value("status", tuple(OPEN_PROGRESS_STATUSES) if page_mode == "open" else CONFIRMATION_FILTER_STATUSES if page_mode == "pending" else PO_FILTER_STATUSES)
     supplier_filter = request.args.get("supplier", "").strip()
     sort_filter = request.args.get("sort", "").strip().lower()
     if sort_filter not in {"newest", "oldest"}:
@@ -1582,7 +1583,9 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
                     status_code=confirmation.get("status", po.status))
             if page_mode == 'open':
                 po_summaries[po.id]['open_operational'] = operational_totals.get(int(po.id), {})
-                po_summaries[po.id]['open_status'] = operational_label(state)
+                progress = operational_totals.get(int(po.id), {})
+                po_summaries[po.id]['open_status'] = progress.get('status_label', operational_label(state))
+                po_summaries[po.id]['status_code'] = progress.get('status', state.get('status', po.status))
                 po_summaries[po.id]['total_product_count'] = product_count
                 po_summaries[po.id]['product_count'] = int(operational_totals.get(int(po.id), {}).get('line_count', 0))
             if is_sierra_supplier(po.supplier):
@@ -1598,7 +1601,7 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
     return render_template(
         "procurement/purchase_orders.html",
         po_page=po_page, shortfall_page=shortfall_page, po_summaries=po_summaries,
-        q=q, status_filter=status_filter, status_options=CURRENT_STATUS_LABELS, supplier_filter=supplier_filter, sort_filter=sort_filter,
+        q=q, status_filter=status_filter, status_options=OPEN_PROGRESS_STATUSES if page_mode == "open" else CURRENT_STATUS_LABELS, supplier_filter=supplier_filter, sort_filter=sort_filter,
         shortfall_q=shortfall_q, shortfall_status=shortfall_status,
         procurement_permissions=permissions,
         page_mode=page_mode, workspace_title=title, workspace_description=description,
@@ -2532,6 +2535,9 @@ def order_status(po_id: int):
 @login_required
 @procurement_view_required
 def export_purchase_orders():
+    if request.args.get("view") == "open":
+        from SIERRA_HEALTHCARE.app.modules.procurement.open_progress_report import export_open_orders
+        return export_open_orders()
     q = request.args.get("q", "").strip()
     status_filter = _filter_value("status", PO_FILTER_STATUSES)
     email_filter = _filter_value("email", PO_EMAIL_FILTERS)
@@ -2541,7 +2547,9 @@ def export_purchase_orders():
     if view not in {"all", "open", "pending"}:
         abort(400, description="Choose a valid Procurement report scope.")
     if view == "open":
-        visible = open_purchase_orders_statement(q, status=_filter_value("status", CONFIRMATION_FILTER_STATUSES), supplier=supplier_filter)
+        from .open_progress import STATUS_LABELS as OPEN_PROGRESS_STATUSES
+        status_filter = _filter_value("status", tuple(OPEN_PROGRESS_STATUSES))
+        visible = open_purchase_orders_statement(q, status=status_filter, supplier=supplier_filter)
     elif view == "pending":
         visible = pending_purchase_orders_statement(q, status=_filter_value("status", CONFIRMATION_FILTER_STATUSES), supplier=supplier_filter)
     else:
