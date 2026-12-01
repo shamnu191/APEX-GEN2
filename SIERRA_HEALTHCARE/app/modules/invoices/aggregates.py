@@ -9,7 +9,7 @@ from SIERRA_HEALTHCARE.app.modules.historical_openings.models import HistoricalO
 def actual_invoiced_qty_subquery(name='actual_invoice_qty', *, line_ids=None):
     """Real ACTIVE Invoice Lines only. Counts/money must never use openings."""
     stmt = (select(InvoiceLine.operations_order_line_id.label('operations_order_line_id'),
-                   func.sum(InvoiceLine.invoice_qty).label('invoiced_qty'))
+                   func.sum(InvoiceLine.effective_qty).label('invoiced_qty'))
             .join(Invoice, Invoice.id == InvoiceLine.invoice_id)
             .where(Invoice.status == INVOICE_STATUS_ACTIVE))
     if line_ids is not None:
@@ -26,13 +26,13 @@ def effective_invoiced_qty_subquery(name: str = 'effective_invoice_qty', *, line
     Optional line_ids bounds write-validation/import aggregates to their chunk.
     """
     actual = (select(InvoiceLine.operations_order_line_id.label('line_id'),
-                     InvoiceLine.invoice_qty.label('qty'), literal(0).label('historical_qty'))
+                     InvoiceLine.effective_qty.label('qty'), literal(0).label('historical_qty'))
               .join(Invoice, Invoice.id == InvoiceLine.invoice_id)
               .where(Invoice.status == INVOICE_STATUS_ACTIVE))
     opening = select(HistoricalOpening.operations_line_id.label('line_id'),
                      HistoricalOpening.historical_invoiced_qty.label('qty'), HistoricalOpening.historical_invoiced_qty.label('historical_qty'))
     matched = (select(HistoricalOpening.operations_line_id.label('line_id'),
-                      (-OpeningInvoiceMatch.matched_qty).label('qty'), literal(0).label('historical_qty'))
+                      (-func.least(OpeningInvoiceMatch.matched_qty, InvoiceLine.effective_qty)).label('qty'), literal(0).label('historical_qty'))
                .select_from(OpeningInvoiceMatch)
                .join(HistoricalOpening, HistoricalOpening.id == OpeningInvoiceMatch.opening_id)
                .join(InvoiceLine, InvoiceLine.id == OpeningInvoiceMatch.invoice_line_id)

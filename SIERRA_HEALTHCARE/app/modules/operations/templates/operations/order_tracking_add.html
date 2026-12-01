@@ -46,9 +46,9 @@
     <button class="btn btn-secondary btn-small" type="button" id="opsMultiAddLine">+ Add Line</button>
   </div>
   <div class="ops-entry-grid-wrap">
-    <table class="ops-entry-grid ops-order-entry-grid ops-po-editor-grid" aria-label="Editable PO lines">
+    <table class="ops-entry-grid ops-order-entry-grid ops-po-editor-grid" aria-label="Editable PO lines" data-layout-key="operations.order_entry_lines" data-layout-defaults="source" data-layout-module="Sales Orders" data-layout-label="Sales Orders · Entry Lines" data-layout-permissions="operations_order_tracking" data-layout-workspaces="healthcare">
       <colgroup><col class="col-line"><col class="col-product"><col class="col-date"><col class="col-qty"><col class="col-cancel"></colgroup>
-      <thead><tr><th>PO Line</th><th>Product / NUPCO</th><th>Schedule Date</th><th class="quantity-head">Ordered Quantity</th><th>Line Status</th></tr></thead>
+      <thead><tr><th data-layout-column="po_line" data-layout-label="PO Line" data-layout-required="true" data-layout-fixed="true">PO Line</th><th data-layout-column="product_nupco" data-layout-label="Product / NUPCO" data-layout-required="true" data-layout-fixed="true">Product / NUPCO</th><th data-layout-column="schedule_date" data-layout-label="Schedule Date" data-layout-required="true" data-layout-fixed="true">Schedule Date</th><th class="quantity-head" data-layout-column="ordered_qty" data-layout-label="Ordered Quantity" data-layout-required="true" data-layout-fixed="true">Ordered Quantity</th><th data-layout-column="line_status" data-layout-label="Line Status" data-layout-required="true" data-layout-fixed="true">Line Status</th></tr></thead>
       <tbody id="opsMultiLineBody"></tbody>
     </table>
   </div>

@@ -3,25 +3,24 @@
   const qty = (value) => Number(value || 0).toLocaleString();
   const detailTable = (rows) => {
     if (!rows.length) {
-      return '<div class="item-analysis-detail-empty"><strong>No current inventory batches/locations for this item.</strong><span>The Item remains visible because Item Analysis is driven by Item Master.</span></div>';
+      return '<div class="item-analysis-detail-empty"><strong>No current non-expired stock.</strong><span>The Item remains visible because Item Analysis is driven by Item Master.</span></div>';
     }
     const body = rows.map(row => `<tr>
-      <td><strong class="mono">${escapeHtml(row.batch || '—')}</strong></td>
+      <td><strong class="mono">${escapeHtml(row.batch || '—')}</strong>${(row.inventory_lots||[]).map(lot=>`<small class="cell-secondary">${escapeHtml(lot.reference)} · Record #${escapeHtml(lot.id)}</small>`).join('')}</td>
       <td>${escapeHtml(row.mfg_date || '—')}</td>
       <td>${escapeHtml(row.exp_date || '—')}</td>
       <td>${escapeHtml(row.warehouse || '—')}</td>
       <td>${escapeHtml(row.location || '—')}</td>
       <td class="quantity-cell">${qty(row.on_hand_qty)}</td>
       <td class="quantity-cell">${qty(row.booked_qty)}</td>
-      <td class="quantity-cell">${qty(row.on_hold_qty)}</td>
-      <td class="quantity-cell">${qty(row.available_qty)}</td>
+      <td class="quantity-cell">${qty(row.held_stock)}</td><td class="quantity-cell">${qty(row.available_qty)}</td>
       <td>${escapeHtml(row.sfda_status || '—')}</td>
       <td>${escapeHtml(row.flag_status || '—')}</td>
     </tr>`).join('');
     return `<div class="item-analysis-detail-card">
       <div class="item-analysis-detail-title"><div><strong>Batch / Location Detail</strong><small>Current canonical stock positions only</small></div></div>
-      <div class="table-wrap"><table data-layout-key="inventory.item_analysis_positions" class="erp-table item-analysis-detail-table">
-        <thead><tr><th data-layout-column="batch">Batch</th><th data-layout-column="mfg">MFG</th><th data-layout-column="exp">EXP</th><th data-layout-column="warehouse">Warehouse</th><th data-layout-column="location">Location</th><th class="quantity-cell" data-layout-column="on_hand_qty">On Hand Quantity</th><th class="quantity-cell" data-layout-column="booked_qty">Booked Quantity</th><th class="quantity-cell" data-layout-column="on_hold_qty">On Hold Quantity</th><th class="quantity-cell" data-layout-column="available_qty">Available Quantity</th><th data-layout-column="sfda_status">SFDA Status</th><th data-layout-column="flag_status">Flag Status</th></tr></thead>
+      <div class="table-wrap"><table data-layout-key="inventory.item_analysis_positions" data-layout-context="{&quot;kind&quot;:&quot;nested&quot;,&quot;label&quot;:&quot;Expanded item positions&quot;,&quot;template&quot;:&quot;inventory/item_analysis.html&quot;,&quot;blueprint&quot;:&quot;inventory&quot;,&quot;endpoint&quot;:&quot;inventory.item_analysis&quot;,&quot;mount&quot;:&quot;[data-detail-host]&quot;}" class="erp-table item-analysis-detail-table" data-layout-module="Inventory" data-layout-label="Item Analysis Positions" data-layout-permissions="inventory" data-layout-workspaces="life">
+        <thead><tr><th data-layout-column="batch" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Batch</th><th data-layout-column="mfg" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">MFG</th><th data-layout-column="exp" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">EXP</th><th data-layout-column="warehouse" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Warehouse</th><th data-layout-column="location" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Location</th><th class="quantity-cell" data-layout-column="on_hand_qty" data-layout-min-width="72" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">On Hand Quantity</th><th class="quantity-cell" data-layout-column="booked_qty" data-layout-min-width="72" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false" data-layout-permissions="operations_order_tracking">Booked Quantity</th><th class="quantity-cell" data-layout-column="held_stock">Held Stock</th><th class="quantity-cell" data-layout-column="available_qty" data-layout-min-width="72" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Available Quantity</th><th data-layout-column="sfda_status" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">SFDA Status</th><th data-layout-column="flag_status" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Flag Status</th></tr></thead>
         <tbody>${body}</tbody>
       </table></div>
     </div>`;

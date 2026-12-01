@@ -6,7 +6,7 @@ from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
 from SIERRA_HEALTHCARE.app.core.models import User, UserQuickModule
 from SIERRA_HEALTHCARE.app.core.navigation import (
     NAVIGATION_MODES, NAV_MODE_SIDEBAR, authorized_quick_destinations, launcher_modules,
-    normalize_navigation_mode, normalize_sidebar_structure, SIDEBAR_STRUCTURES, quick_destination_groups,
+    normalize_navigation_mode, normalize_sidebar_structure, SIDEBAR_STRUCTURES, quick_destination_groups, canonical_quick_destination_key,
 )
 from SIERRA_HEALTHCARE.app.core.preferences import APPEARANCE_THEMES, APPEARANCE_LIGHT, normalize_appearance_theme
 from SIERRA_HEALTHCARE.app.core.security import default_landing_endpoint, password_strength_error
@@ -155,6 +155,46 @@ def my_profile():
     return render_template("auth/my_profile.html", **_profile_context())
 
 
+@bp.post('/my-profile/delivery-request-alert')
+@login_required
+def update_delivery_request_alert():
+    from flask import jsonify
+    from SIERRA_HEALTHCARE.app.core.presentation_preferences import PreferenceConflict
+    from SIERRA_HEALTHCARE.app.modules.delivery_requests.attention import save_alert_settings
+    payload = request.get_json(silent=True) if request.is_json else request.form
+    try:
+        if payload is None or not {'minutes', 'expected_version'} <= set(payload) or set(payload) - {'minutes', 'expected_version', 'csrf_token'}:
+            raise ValueError('Only your own Delivery Request alert interval may be changed here.')
+        raw = payload.get('minutes')
+        if request.is_json:
+            minutes = raw
+            version = payload.get('expected_version')
+        else:
+            if raw == 'never':
+                minutes = None
+            elif isinstance(raw, str) and raw.isascii() and raw.isdecimal():
+                minutes = int(raw)
+            else:
+                raise ValueError('Choose a valid Delivery Request alert interval.')
+            raw_version = str(payload.get('expected_version', ''))
+            if not raw_version.isascii() or not raw_version.isdecimal():
+                raise ValueError('Reload My Profile before saving this setting.')
+            version = int(raw_version)
+        stored = save_alert_settings(current_user, minutes=minutes, expected_version=version)
+        db.session.commit()
+    except (PermissionError, ValueError) as exc:
+        db.session.rollback()
+        status = 403 if isinstance(exc, PermissionError) else 409 if isinstance(exc, PreferenceConflict) else 400
+        if request.is_json:
+            return jsonify(ok=False, error=str(exc)), status
+        flash(str(exc), 'error')
+        return render_template('auth/my_profile.html', **_profile_context()), status
+    if request.is_json:
+        return jsonify(ok=True, minutes=stored['minutes'], version=stored['version'])
+    flash('Delivery Request Alert Interval saved.', 'success')
+    return redirect(workspace_url_for('auth.my_profile') + '#deliveryRequestAlertPreferences')
+
+
 def _profile_context(*, appearance_theme=None, navigation_mode=None, sidebar_structure=None):
     # Self-service profile identity is always the authenticated User. No user ID
     # from request data participates in preference lookup or mutation.
@@ -174,12 +214,14 @@ def _profile_context(*, appearance_theme=None, navigation_mode=None, sidebar_str
     authorized_rows = list(authorized_quick_destinations(current_user))
     authorized_keys = {row["key"] for row in authorized_rows}
     if current_user.quick_modules:
-        selected_count = sum(1 for row in current_user.quick_modules if str(row.module_key) in authorized_keys)
+        selected_count = len({canonical_quick_destination_key(row.module_key) for row in current_user.quick_modules if canonical_quick_destination_key(row.module_key) in authorized_keys})
     else:
         selected_count = min(5, len(launcher_modules(current_user)))
     quick_limit = max(1, min(int(getattr(current_user, "quick_module_limit", 5) or 5), max(1, len(authorized_rows))))
 
+    from SIERRA_HEALTHCARE.app.modules.delivery_requests.attention import alert_settings
     return {
+        "delivery_alert_preference": alert_settings(current_user) if current_workspace() == 'healthcare' else None,
         "connection": connection,
         "providers": providers,
         "role_label": role_label,
@@ -198,9 +240,9 @@ def _quick_modules_context(*, selected_order=None, requested_limit=None):
     authorized_rows = [destination for group in groups for destination in group["destinations"]]
     authorized = {row["key"]: row for row in authorized_rows}
     saved = [
-        str(row.module_key)
+        canonical_quick_destination_key(row.module_key)
         for row in sorted(current_user.quick_modules, key=lambda row: (int(row.position), int(row.id or 0)))
-        if str(row.module_key) in authorized
+        if canonical_quick_destination_key(row.module_key) in authorized
     ]
     if selected_order is None:
         if saved:
@@ -390,7 +432,7 @@ def quick_modules_page():
 def update_quick_modules():
     if current_user.must_change_password:
         return redirect(workspace_url_for("auth.change_password"))
-    requested = [str(value or "").strip() for value in request.form.getlist("quick_module_key") if str(value or "").strip()]
+    requested = [canonical_quick_destination_key(str(value or "").strip()) for value in request.form.getlist("quick_module_key") if str(value or "").strip()]
     try:
         requested_limit = int(str(request.form.get("quick_module_limit", "") or "").strip())
     except (TypeError, ValueError):
@@ -461,6 +503,9 @@ def module_hub(module_key):
         abort(403)
     if current_user.must_change_password:
         return redirect(workspace_url_for("auth.change_password"))
+    if module_key == "invoices":
+        # Existing bookmarks retain the canonical permission-checked entry point.
+        return redirect(workspace_url_for("invoices.list_invoices"))
     from SIERRA_HEALTHCARE.app.core.navigation import authorized_navigation
     modules = {row["key"]: row for row in authorized_navigation(current_user, request.endpoint)}
     module = modules.get(module_key)

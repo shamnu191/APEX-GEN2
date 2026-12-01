@@ -112,9 +112,9 @@ def _apply_line_filters(stmt, user, filters: dict):
     if quantity_error:
         stmt = stmt.where(false())
     elif quantity is not None:
-        predicate = (InvoiceLine.invoice_qty >= quantity if quantity_operator == "gte"
-                     else InvoiceLine.invoice_qty <= quantity if quantity_operator == "lte"
-                     else InvoiceLine.invoice_qty == quantity)
+        predicate = (InvoiceLine.effective_qty >= quantity if quantity_operator == "gte"
+                     else InvoiceLine.effective_qty <= quantity if quantity_operator == "lte"
+                     else InvoiceLine.effective_qty == quantity)
         stmt = stmt.where(predicate)
 
     payment_date = str(filters.get("payment_date") or "").strip()
@@ -154,7 +154,7 @@ def invoice_line_list_statement(user, filters: dict):
     stmt = _apply_line_filters(stmt, user, filters)
     columns = {"created": Invoice.created_at, "po": OperationsOrder.external_po_number,
                "line": OperationsOrderLine.line_number, "po_type": POType.name,
-               "invoice_number": Invoice.invoice_number, "invoice_qty": InvoiceLine.invoice_qty,
+               "invoice_number": Invoice.invoice_number, "invoice_qty": InvoiceLine.effective_qty,
                "item": Item.item_name, "paid": Invoice.paid, "receipt": Invoice.receipt}
     column = columns.get(str(filters.get("sort") or ""), Invoice.created_at)
     ordered = column.asc() if filters.get("dir") == "asc" else column.desc()

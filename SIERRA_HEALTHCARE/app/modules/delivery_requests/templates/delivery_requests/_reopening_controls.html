@@ -1,0 +1,39 @@
+{% set reopen_request_row = delivery_request.request if delivery_request.request is defined else delivery_request %}
+{% if reopen_history|default([]) %}
+<details class="internal-secondary drq-reopen-history" id="deliveryRequestReopeningHistory">
+  <summary>Reopening history · {{ reopen_history|length }}</summary>
+  {% for event in reopen_history %}
+  <article class="drq-reopen-event" data-reopening-id="{{ event.id }}">
+    <header><strong>{{ event.reopen_ref }} · Reopened</strong><small>{{ event.actor.username }} · {{ event.created_at|business_datetime }}</small></header>
+    <p>{{ event.previous_status|replace('_',' ')|title }} → Pending Delivery Request Approval · Cycle {{ event.workflow_cycle }}</p>
+    {% if event.previous_rejection_reason %}<p><strong>Previous rejection reason</strong><br>{{ event.previous_rejection_reason }}</p>{% endif %}
+    {% set previous_warehouse = event.previous_snapshot.get('warehouse_rejection', {}) %}{% if previous_warehouse.get('actor_name') %}<small>Rejected by {{ previous_warehouse.actor_name }} · {{ previous_warehouse.business_time }}</small>{% endif %}
+    <p><strong>Reopening reason</strong><br>{{ event.reason }}</p>
+  </article>
+  {% endfor %}
+</details>
+{% endif %}
+{% if can_reopen|default(false) %}
+<footer class="drq-reopen-actions" id="reopenDeliveryRequest">
+  <button class="btn btn-secondary btn-small" type="button" data-drq-reopen-open="drqReopenDialog">Re-Open Delivery Request</button>
+</footer>
+<dialog id="drqReopenDialog" class="drq-reopen-dialog" aria-labelledby="drqReopenTitle"
+    data-request-id="{{ reopen_request_row.id }}" data-cycle="{{ reopen_request_row.workflow_cycle }}"
+    data-url="{{ url_for('delivery_requests.reopen_request', request_id=reopen_request_row.id) }}">
+  <header class="drq-action-dialog-head"><h3 id="drqReopenTitle">Re-Open Delivery Request</h3><button type="button" class="btn btn-ghost btn-small" data-drq-reopen-close aria-label="Close reopening dialog">×</button></header>
+  <p><strong>{{ reopen_request_row.request_ref }}</strong> · {{ reopen_request_row.status_label }}</p>
+  {% if reopening_reason_previous %}<div class="drq-reopen-previous"><strong>Previous rejection reason</strong><p>{{ reopening_reason_previous }}</p></div>{% endif %}
+  <p>A fresh approval and Warehouse review will be required. Previous decisions and stock responses remain in history.</p>
+  {% if reopening_timing and reopening_timing.required %}
+  <fieldset class="drq-reopen-dates" data-drq-reopen-dates><legend>Updated requested delivery date *</legend>
+    <p>{{ reopening_timing.error }}</p>
+    <label class="form-field"><span>Delivery timing</span><select data-drq-reopen-date-mode><option value="SINGLE">Single Date</option><option value="RANGE"{% if reopening_timing.current and reopening_timing.current.mode == 'RANGE' %} selected{% endif %}>Date Range</option></select></label>
+    <label class="form-field"><span>Requested date / From *</span><input type="date" data-drq-reopen-date-from required></label>
+    <label class="form-field" data-drq-reopen-to-label><span>To *</span><input type="date" data-drq-reopen-date-to></label>
+  </fieldset>
+  {% endif %}
+  <label class="form-field"><span>Reopening Reason *</span><textarea id="drqReopeningReason" data-drq-reopen-reason rows="3" maxlength="2000" required placeholder="Explain why this rejected request should be reviewed again"></textarea></label>
+  <p class="modal-error" data-drq-reopen-error role="alert" hidden></p>
+  <div class="controlled-actions"><button class="btn btn-ghost" type="button" data-drq-reopen-close>Back</button><button class="btn btn-primary" type="button" data-drq-reopen-confirm disabled>Confirm Re-Open</button></div>
+</dialog>
+{% endif %}

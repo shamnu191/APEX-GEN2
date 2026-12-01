@@ -17,7 +17,7 @@ def _sum(statement, column):
     return db.session.scalar(select(func.coalesce(func.sum(values.c.amount), 0))) or 0
 
 
-def kpi_payload(user, key):
+def kpi_payload(user, key, *, destination=None):
     params = {}
     if key.startswith('inventory_'):
         from SIERRA_LIFE.app.modules.inventory.queries import inventory_list_statement
@@ -96,5 +96,14 @@ def kpi_payload(user, key):
         params, endpoint = {'state': 'UNREAD'}, 'notifications.list_notifications'
     else:
         raise ValueError('Unknown Home metric.')
+    # Query/filter semantics stay with the actual provider; the destination is
+    # resolved by the shared current module registration, including route changes.
+    target = None
+    if destination is None:
+        target = url_for(endpoint, **params)
+    elif destination.target_endpoint:
+        target = url_for(destination.target_endpoint, **{**dict(destination.target_kwargs), **params})
+        if destination.target_fragment:
+            target += '#' + destination.target_fragment
     return {'kind': 'kpi', 'value': value, 'display': f'SAR {Decimal(value):,.0f}' if key == 'invoice_value' else f'{int(value):,}',
-        'target_url': url_for(endpoint, **params)}
+        'target_url': target}

@@ -6,11 +6,35 @@
   <button type="button" class="warehouse-view-btn" id="warehouseAreasRefresh">Refresh Areas</button>
   <small id="warehouseAreasNotice" role="status">Holding Area shows restricted warehouse stock; damaged quantities are recorded history, not current physical stock.</small>
 </div>
-<dialog class="warehouse-area-dialog" id="warehouseAreaDialog" aria-labelledby="warehouseAreaTitle">
+<dialog class="warehouse-area-dialog" id="warehouseAreaDialog" aria-labelledby="warehouseAreaTitle" data-view="{{ management_preview_kind|default('') }}">
   <header><div><span class="eyebrow">{{ map_scope }} · MANAGEMENT AREA</span><h3 id="warehouseAreaTitle">Warehouse area</h3></div><button type="button" class="btn btn-ghost" id="warehouseAreaClose" aria-label="Close area details">Close</button></header>
   <p id="warehouseAreaScope" class="warehouse-area-scope"></p>
   <form id="warehouseAreaSearchForm" class="warehouse-area-search apex-filterbar"><input id="warehouseAreaSearch" type="search" maxlength="120" placeholder="Item, NUPCO, Batch, Reference…" aria-label="Search area details"><button class="btn btn-primary" type="submit">Search</button><button class="btn btn-ghost" type="button" id="warehouseAreaClear">Clear</button></form>
   <div id="warehouseAreaState" role="status" aria-live="polite"></div>
-  <div class="warehouse-area-table-wrap"><table class="data-table"><thead id="warehouseAreaHead"></thead><tbody id="warehouseAreaBody"></tbody></table></div>
+  <div class="warehouse-area-table-wrap" id="warehouseAreaTableWrap"><table class="data-table" id="warehouseAreaTable" data-layout-eligible="false"><thead id="warehouseAreaHead"></thead><tbody id="warehouseAreaBody"></tbody></table></div>
   <footer id="warehouseAreaFooter"><span id="warehouseAreaTotals"></span><div><button type="button" class="btn btn-secondary" id="warehouseAisleOpenStock" hidden>Open stock selection</button><button class="btn btn-ghost" type="button" id="warehouseAreaPrev">Previous</button><span id="warehouseAreaPage"></span><button class="btn btn-ghost" type="button" id="warehouseAreaNext">Next</button></div></footer>
 </dialog>
+
+{# Each inert source table owns the headings and row cells cloned by the area inspector. #}
+{% set management_holding_columns = [('reference', 'Holding', false), ('held_for', 'Held For', false), ('item_code', 'Item Code', false), ('nupco', 'NUPCO', false), ('item_name', 'Item', false), ('batch', 'Batch', false), ('location', 'Current Location', false), ('original', 'Original', true), ('released', 'Released', true), ('transferred', 'Transferred', true), ('cancelled', 'Cancelled', true), ('remaining', 'Remaining Held', true), ('status', 'Status', false), ('date', 'Created', false), ('remarks', 'Remarks', false)] %}
+<template data-management-area-schema="holding">
+  <table id="warehouseAreaTable" class="data-table" data-layout-key="warehouse_map.management_holdings" data-layout-defaults="source" data-layout-module="Warehouse Map" data-layout-label="Holding Area · Held Stock" data-layout-permissions="warehouse_map" data-layout-workspaces="life" data-layout-context='{"kind":"modal","label":"Holding Area · Held Stock","template":"warehouse_map/_management_areas.html","templates":["warehouse_map/map.html"],"blueprint":"warehouse_map","endpoint":"warehouse_map.warehouse_map","mount":"#warehouseAreaTableWrap","values":{"management_preview_kind":"holding"}}'>
+    <thead id="warehouseAreaHead"><tr>{% for key, label, numeric in management_holding_columns %}<th scope="col" data-field="{{ key }}" data-layout-column="{{ key }}" data-layout-format="{{ 'number' if numeric else 'text' }}">{{ label }}</th>{% endfor %}</tr></thead>
+    <tbody id="warehouseAreaBody"><tr>{% for key, label, numeric in management_holding_columns %}<td data-field="{{ key }}" data-layout-column="{{ key }}"{% if numeric %} data-numeric="1"{% endif %}></td>{% endfor %}</tr></tbody>
+  </table>
+</template>
+{% set management_damage_columns = [('reference', 'Damage Ref', false), ('item_code', 'Item Code', false), ('nupco', 'NUPCO', false), ('item_name', 'Item', false), ('batch', 'Receipt Batch(es)', false), ('quantity', 'Recorded Damage Quantity', true), ('reason', 'Reason', false), ('receipt', 'Receipt', false), ('date', 'Date', false), ('recorded_by', 'Recorded By', false), ('location', 'Damage Location', false)] %}
+<template data-management-area-schema="damage">
+  <table id="warehouseAreaTable" class="data-table" data-layout-key="warehouse_map.management_damage" data-layout-defaults="source" data-layout-module="Warehouse Map" data-layout-label="Damage Area · Recorded History" data-layout-permissions="warehouse_map" data-layout-workspaces="life" data-layout-context='{"kind":"modal","label":"Damage Area · Recorded History","template":"warehouse_map/_management_areas.html","templates":["warehouse_map/map.html"],"blueprint":"warehouse_map","endpoint":"warehouse_map.warehouse_map","mount":"#warehouseAreaTableWrap","values":{"management_preview_kind":"damage"}}'>
+    <thead id="warehouseAreaHead"><tr>{% for key, label, numeric in management_damage_columns %}<th scope="col" data-field="{{ key }}" data-layout-column="{{ key }}" data-layout-format="{{ 'number' if numeric else 'text' }}">{{ label }}</th>{% endfor %}</tr></thead>
+    <tbody id="warehouseAreaBody"><tr>{% for key, label, numeric in management_damage_columns %}<td data-field="{{ key }}" data-layout-column="{{ key }}"{% if numeric %} data-numeric="1"{% endif %}></td>{% endfor %}</tr></tbody>
+  </table>
+</template>
+{% set management_aisle_columns = [('item_code', 'Item Code', false), ('nupco', 'NUPCO', false), ('item_name', 'Item', false), ('batch', 'Batch', false), ('mfg', 'MFG', false), ('exp', 'EXP', false), ('quantity', 'Physical On Hand', true), ('booked', 'Booked', true), ('on_hold', 'Operations On Hold', true), ('warehouse_held', 'Warehouse Held', true), ('available', 'Available', true)] %}
+<template data-management-area-schema="aisle">
+  <table id="warehouseAreaTable" class="data-table" data-layout-key="warehouse_map.management_aisle" data-layout-defaults="source" data-layout-module="Warehouse Map" data-layout-label="Named Aisle · Stock" data-layout-permissions="warehouse_map" data-layout-workspaces="life" data-layout-context='{"kind":"modal","label":"Named Aisle · Stock","template":"warehouse_map/_management_areas.html","templates":["warehouse_map/map.html"],"blueprint":"warehouse_map","endpoint":"warehouse_map.warehouse_map","mount":"#warehouseAreaTableWrap","values":{"management_preview_kind":"aisle"}}'>
+    <thead id="warehouseAreaHead"><tr>{% for key, label, numeric in management_aisle_columns %}<th scope="col" data-field="{{ key }}" data-layout-column="{{ key }}" data-layout-format="{{ 'number' if numeric else 'text' }}">{{ label }}</th>{% endfor %}</tr></thead>
+    <tbody id="warehouseAreaBody"><tr>{% for key, label, numeric in management_aisle_columns %}<td data-field="{{ key }}" data-layout-column="{{ key }}"{% if numeric %} data-numeric="1"{% endif %}></td>{% endfor %}</tr></tbody>
+  </table>
+</template>
+

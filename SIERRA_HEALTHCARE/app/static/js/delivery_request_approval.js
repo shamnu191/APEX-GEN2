@@ -122,14 +122,16 @@
     if($('drqBackToLines'))$('drqBackToLines').hidden=kind!=='pos'||!poNumber;
   };
   const renderCandidates=items=>{
-    const head=$('drqCandidateHead'),body=$('drqCandidateBody');head.replaceChildren();body.replaceChildren();
-    const labels=kind==='pos'?['PO Number','Area','Hospital','Action']:kind==='areas'?['Area','Action']:kind==='lines'?['PO Line','Item Code / NUPCO','Item Name','Requestable Quantity','Action']:['Item Code / NUPCO','Item Name','Action'];
-    const hr=el('tr');for(const label of labels)hr.append(el('th',label==='Action'?'action-head':'',label));head.append(hr);
+    // Each current schema owns its real headings and row structure. A fresh
+    // table keeps saved settings bound to this schema across search modes.
+    const table=$('drqCandidates-'+kind+'-template').content.querySelector('table').cloneNode(true);
+    const body=table.tBodies[0],rowTemplate=body.firstElementChild;body.replaceChildren();
+    $('drqCandidateResults').replaceChildren(table);
     for(const row of items){
-      const tr=el('tr'),action=el('td','action-cell'),button=el('button','btn btn-row-action');
-      button.type='button';
+      const tr=rowTemplate.cloneNode(true),button=tr.querySelector('[data-drq-candidate-action]');
+      const field=(key,text)=>{const node=tr.querySelector('[data-drq-candidate-field="'+key+'"]');if(node)node.textContent=String(text??'');};
       if(kind==='pos'){
-        tr.append(el('td','mono',row.po_number),el('td','',row.area||'—'),el('td','',row.hospital||'—'));button.textContent='Select PO';
+        field('po_number',row.po_number);field('area',row.area||'—');field('hospital',row.hospital||'—');button.textContent='Select PO';
         button.addEventListener('click',async()=>{
           const chosen=String(row.po_number||'');if(!chosen)return;
           if(chosen!==poNumber&&lines.length&&!await confirmDiscard('Changing the PO removes the unsaved item selection. The existing DRQ is not changed until you save.'))return;
@@ -137,15 +139,15 @@
           $('drqEditorPoNumber').textContent=poNumber;kind='lines';$('drqCandidateSearch').value='';committedSearch='';searchLabels();loadCandidates(1);
         });
       }else if(kind==='areas'){
-        tr.append(el('td','',row.area_name||'—'));button.textContent=String(row.area_id)===areaId?'Selected':'Select Area';button.disabled=String(row.area_id)===areaId;
+        field('area',row.area_name||'—');button.textContent=String(row.area_id)===areaId?'Selected':'Select Area';button.disabled=String(row.area_id)===areaId;
         button.addEventListener('click',()=>{areaId=String(row.area_id);fieldValue('drqEditorAreaName',row.area_name);mark();renderCandidates(items);});
       }else{
-        if(kind==='lines')tr.append(el('td','mono',row.line_number||'—'));
-        const code=el('td');code.append(el('strong','mono',row.item_code||'—'),el('span','cell-secondary mono',row.nupco_code||'—'));tr.append(code,el('td','',row.item_name||'—'));
-        if(kind==='lines')tr.append(el('td','quantity-cell',quantity(row.requestable_qty??'—')));
+        if(kind==='lines')field('po_line',row.line_number||'—');
+        field('item_code',row.item_code||'—');field('nupco_code',row.nupco_code||'—');field('item',row.item_name||'—');
+        if(kind==='lines')field('requestable_qty',quantity(row.requestable_qty??'—'));
         button.dataset.drqCandidateItem=candidateKey(row);button.addEventListener('click',()=>addItem(row));
       }
-      action.append(button);tr.append(action);body.append(tr);
+      body.append(tr);
     }
     refreshCandidateButtons();$('drqCandidateResults').hidden=!items.length;
     window.ApexTableViewport?.refresh?.();

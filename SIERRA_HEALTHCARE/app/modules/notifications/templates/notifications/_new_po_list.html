@@ -2,8 +2,8 @@
 <div class="new-po-list-caption"><strong>Your new POs</strong><span>Newest first · Opening this list keeps each PO unviewed.</span></div>
 {% if new_po_page.items %}
 <div class="table-wrap new-po-list-table-wrap">
-  <table class="erp-table new-po-list-table" id="newPoTable">
-    <thead><tr><th>PO Number</th><th>Area</th><th>Customer / Hospital</th><th>Added Date</th><th class="action-head">Action</th></tr></thead>
+  <table class="erp-table new-po-list-table" id="newPoTable" data-layout-key="notifications.new_purchase_orders" data-layout-defaults="source" data-layout-module="My Profile" data-layout-label="Notifications · New Sales Orders" data-layout-permissions="" data-layout-workspaces="healthcare" data-layout-self-service="true">
+    <thead><tr><th data-layout-column="po_number" data-layout-label="PO Number" data-layout-required="false" data-layout-fixed="false">PO Number</th><th data-layout-column="area" data-layout-label="Area" data-layout-required="false" data-layout-fixed="false">Area</th><th data-layout-column="customer_hospital" data-layout-label="Customer / Hospital" data-layout-required="false" data-layout-fixed="false">Customer / Hospital</th><th data-layout-column="added_date" data-layout-label="Added Date" data-layout-required="false" data-layout-fixed="false">Added Date</th><th class="action-head" data-layout-column="action" data-layout-label="Action" data-layout-required="true" data-layout-fixed="true">Action</th></tr></thead>
     <tbody>{% for row in new_po_page.items %}
       <tr data-new-po-notification="{{ row.notification_id }}">
         <td><strong class="new-po-reference">{{ row.po_number }}</strong></td><td>{{ row.area or '—' }}</td><td>{{ row.hospital or '—' }}</td><td class="new-po-date">{{ row.created_at|business_datetime }}</td>

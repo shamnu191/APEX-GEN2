@@ -423,12 +423,13 @@ def open_purchase_orders_statement(search: str = "", *, status: str = "", suppli
     An unanswered sibling or an explicit zero response cannot create Open
     eligibility. Completed orders remain accessible in Purchase Orders history.
     """
-    from .open_progress import filter_progress, STATUS_LABELS
+    from .open_progress import filter_progress, STATUS_LABELS, outstanding_dispatch_orders
     stmt = select(PurchaseOrder).where(~PurchaseOrder.status.in_(("CANCELLED", "CLOSED")))
     # Stage searches include committed history; the unfiltered queue retains
-    # its established active scope without reactivating completed orders.
+    # active scope through physical receipt without reactivating completed orders.
     if status not in STATUS_LABELS:
-        stmt = stmt.where(or_(_dispatchable_open_line_exists(), _local_receivable_open_line_exists()))
+        stmt = stmt.where(or_(_dispatchable_open_line_exists(), _local_receivable_open_line_exists(),
+            PurchaseOrder.id.in_(outstanding_dispatch_orders())))
     stmt = filter_progress(stmt, status)
     return _confirmation_queue_filters(stmt, search, status="", supplier=supplier, sort=sort)
 

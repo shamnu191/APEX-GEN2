@@ -8,7 +8,8 @@ from SIERRA_HEALTHCARE.app.extensions import db
 APPROVAL_LABELS = {'PENDING': 'Pending Delivery Request Approval', 'APPROVED': 'Approved for Warehouse',
                    'REJECTED': 'Rejected', 'RETURNED': 'Returned for Edit'}
 ACTION_LABELS = {'SUBMITTED': 'Submitted for Approval', 'APPROVED': 'Approved', 'REJECTED': 'Rejected',
-                 'RETURNED': 'Sent Back for Edit', 'EDITED': 'Request Edited', 'RESUBMITTED': 'Resubmitted for Approval'}
+                 'RETURNED': 'Sent Back for Edit', 'EDITED': 'Request Edited', 'RESUBMITTED': 'Resubmitted for Approval',
+                 'REOPENED': 'Reopened for Approval'}
 
 
 class DeliveryRequestApproval(db.Model):
@@ -57,7 +58,7 @@ class DeliveryRequestApprovalEvent(db.Model):
         UniqueConstraint('approval_id', 'version', name='uq_drq_approval_event_version'),
         UniqueConstraint('audit_event_id', name='uq_drq_approval_event_audit'),
         CheckConstraint('version >= 1', name='ck_drq_approval_event_version'),
-        CheckConstraint("action IN ('SUBMITTED','APPROVED','REJECTED','RETURNED','EDITED','RESUBMITTED')", name='ck_drq_approval_event_action'),
+        CheckConstraint("action IN ('SUBMITTED','APPROVED','REJECTED','RETURNED','EDITED','RESUBMITTED','REOPENED')", name='ck_drq_approval_event_action'),
         CheckConstraint("from_status IS NULL OR from_status IN ('PENDING','APPROVED','REJECTED','RETURNED')", name='ck_drq_approval_event_from'),
         CheckConstraint("to_status IN ('PENDING','APPROVED','REJECTED','RETURNED')", name='ck_drq_approval_event_to'),
         Index('ix_drq_approval_event_actor', 'actor_id', 'created_at', 'id'),

@@ -1,7 +1,9 @@
 {% extends 'layouts/base.html' %}
+{% set show_request_stock = request_stock_visible(current_user) %}
 {% block title %}Request for Delivery · Operations · {{ app_name }}{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_request_approval.css') }}?v=0136"><link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}?v=0136">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_coverage.css') }}?v=0202"><link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_request_approval.css') }}?v=0136"><link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}?v=0136">{% endblock %}
 {% block content %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_comparison_0195.css') }}?v=0195">
 {% include 'delivery_requests/_workspace_identity.html' %}
 {% set direct=direct_po|default(none) %}
 <section class="hero-strip phase4-hero delivery-request-hero">
@@ -32,15 +34,15 @@
     </div>
 
     <div class="table-wrap delivery-request-available-po-wrap">
-      <table data-layout-key="delivery_requests.request.deliveryrequestporesultcount" class="erp-table commercial-table delivery-request-available-po-table">
+      <table data-layout-key="delivery_requests.request.deliveryrequestporesultcount" class="erp-table commercial-table delivery-request-available-po-table" data-layout-module="Delivery Requests" data-layout-label="Sales PO Selection" data-layout-permissions="operations_delivery_request,operations_order_tracking" data-layout-workspaces="life" data-layout-access-rules="[[&quot;operations_order_tracking&quot;,&quot;edit&quot;],[&quot;operations_delivery_request&quot;,&quot;edit&quot;]]">
         <thead><tr>
-          <th data-layout-column="select" class="delivery-po-select-column">SELECT</th>
-          <th data-layout-column="po_number">PO NUMBER</th>
-          <th data-layout-column="area">AREA</th>
-          <th data-layout-column="hospital_name">HOSPITAL NAME</th>
-          <th data-layout-column="type">TYPE</th>
-          <th data-layout-column="total_qty" class="quantity-head">TOTAL QUANTITY</th>
-          <th data-layout-column="remaining_qty" class="quantity-head">REMAINING QUANTITY</th>
+          <th data-layout-column="select" class="delivery-po-select-column" data-layout-min-width="100" data-layout-width="145" data-layout-required="true" data-layout-fixed="true" data-layout-visible="true" data-layout-wrap="false">SELECT</th>
+          <th data-layout-column="po_number" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">PO NUMBER</th>
+          <th data-layout-column="area" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">AREA</th>
+          <th data-layout-column="hospital_name" data-layout-min-width="100" data-layout-width="260" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">HOSPITAL NAME</th>
+          <th data-layout-column="type" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">TYPE</th>
+          <th data-layout-column="total_qty" class="quantity-head" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">TOTAL QUANTITY</th>
+          <th data-layout-column="remaining_qty" class="quantity-head" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">REMAINING QUANTITY</th>
         </tr></thead>
         <tbody id="deliveryRequestPoTableBody"></tbody>
       </table>
@@ -59,9 +61,11 @@
 
   <form method="post" action="{{ url_for('delivery_requests.request_from_sales_po',po_id=direct.po_id|int) if direct else url_for('delivery_requests.create_request') }}" id="deliveryRequestForm" novalidate>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if direct %}<input type="hidden" name="return_to" value="{{ sales_return_url|default(return_url) }}">{% endif %}
     <input type="hidden" name="po_number" id="deliveryRequestPoNumber" value="">
     <input type="hidden" name="request_mode" id="deliveryRequestMode" value="" autocomplete="off">
 
+{% if show_request_stock %}<div id="deliveryRequestCoverage" aria-live="polite"></div>{% endif %}
     <section class="detail-section delivery-request-selected-po" id="deliveryRequestSelectedPo" hidden>
       <div class="detail-section-heading"><span>02</span><div><strong>Selected PO</strong><small>The summary remains derived from your authorized Operations lines.</small></div><button class="btn btn-ghost btn-small" type="button" id="deliveryRequestBackToPos"{% if direct %} hidden{% endif %}>← Available POs</button></div>
       <div class="delivery-request-selected-po-grid">
@@ -81,14 +85,14 @@
         <span class="muted-text" id="deliveryRequestSelectionSummary">0 selected</span>
       </div>
       <div class="table-wrap delivery-request-lines-wrap delivery-request-po-lines-wrap">
-        <table data-layout-key="delivery_requests.request.deliveryrequestselectionsummary" class="erp-table commercial-table delivery-request-lines-table delivery-request-po-lines">
+        <table data-layout-key="delivery_requests.request.deliveryrequestselectionsummary" class="erp-table commercial-table delivery-request-lines-table delivery-request-po-lines" data-layout-module="Delivery Requests" data-layout-label="Request PO Lines" data-layout-permissions="operations_delivery_request,operations_order_tracking" data-layout-workspaces="life" data-layout-access-rules="[[&quot;operations_order_tracking&quot;,&quot;edit&quot;],[&quot;operations_delivery_request&quot;,&quot;edit&quot;]]">
           <thead><tr>
-            <th data-layout-column="select" class="delivery-select-column">SELECT</th>
-            <th data-layout-column="po_line">PO LINE</th>
-            <th data-layout-column="item_name">ITEM NAME</th>
-            <th data-layout-column="remaining_qty" class="quantity-head">REMAINING QUANTITY</th>
-            <th data-layout-column="requested" class="quantity-head">REQUESTED</th>
-            <th data-layout-column="required_qty" class="quantity-head required-qty-head">REQUIRED QUANTITY</th>
+            <th data-layout-column="select" class="delivery-select-column" data-layout-min-width="100" data-layout-width="145" data-layout-required="true" data-layout-fixed="true" data-layout-visible="true" data-layout-wrap="false">SELECT</th>
+            <th data-layout-column="po_line" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">PO LINE</th>
+            <th data-layout-column="item_name" data-layout-min-width="240" data-layout-width="260" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">ITEM NAME</th>
+            <th data-layout-column="remaining_qty" class="quantity-head" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">REMAINING QUANTITY</th>
+            <th data-layout-column="requested" class="quantity-head" data-layout-min-width="95" data-layout-width="120" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">REQUESTED</th>
+            <th data-layout-column="required_qty" class="quantity-head required-qty-head" data-layout-min-width="100" data-layout-width="145" data-layout-required="true" data-layout-fixed="true" data-layout-visible="true" data-layout-wrap="false">REQUIRED QUANTITY</th>
           </tr></thead>
           <tbody id="deliveryRequestLineBody"></tbody>
         </table>
@@ -106,6 +110,8 @@
         <label class="form-field"><span>Number of Meals *</span><input name="number_of_meals" id="directCeliacMeals" type="text" inputmode="numeric" pattern="[0-9]+" required></label>
       </div>
       {% endif %}
+      {% include 'delivery_requests/_delivery_location_field_0206.html' %}
+      {% include 'delivery_requests/_requested_delivery_timing.html' %}
       <label class="form-field delivery-request-remarks"><span>Request Remarks</span><textarea name="remarks" id="deliveryRequestRemarks" rows="4" maxlength="2000" placeholder="Request instructions (optional)"></textarea></label>
     </section>
 
@@ -118,6 +124,8 @@
 {% if direct %}<dialog id="deliveryRequestReview" class="group-picker-dialog"><div class="panel-head"><h3>Review Delivery Request</h3><button type="button" class="btn btn-ghost" id="deliveryReviewBack">Back to Edit</button></div><p id="deliveryReviewContext"></p><div id="deliveryReviewItems" class="table-wrap"></div><p id="deliveryReviewDetails" class="aw-preserve"></p><p>The request will go to first-stage approval before Warehouse processing.</p><button type="button" class="btn btn-primary" id="deliveryReviewConfirm">Submit for Approval</button></dialog>{% endif %}
 {% endblock %}
 {% block extra_scripts %}
-<script>window.DELIVERY_REQUEST_PO_FIRST_CONFIG={{ {'poLookupUrl':url_for('delivery_requests.lookup_operations_pos'),'lineLookupUrl':url_for('delivery_requests.lookup_operations_po_lines'),'initial':direct_po|default(none)}|tojson }};</script>
-<script src="{{ url_for('static', filename='js/delivery_requests.js') }}?v=0156" defer></script>
+{% if show_request_stock %}<script src="{{ url_for('static',filename='js/delivery_coverage.js') }}?v=0202" defer></script>{% endif %}
+<script src="{{ url_for('static',filename='js/delivery_request_timing.js') }}?v=0195" defer></script>
+<script>window.DELIVERY_REQUEST_PO_FIRST_CONFIG={{ {'stockVisible':show_request_stock,'poLookupUrl':url_for('delivery_requests.lookup_operations_pos'),'lineLookupUrl':url_for('delivery_requests.lookup_operations_po_lines'),'initial':direct_po|default(none),'restore':form_values|default({})}|tojson }};</script>
+<script src="{{ url_for('static', filename='js/delivery_requests.js') }}?v=0227" defer></script>
 {% endblock %}

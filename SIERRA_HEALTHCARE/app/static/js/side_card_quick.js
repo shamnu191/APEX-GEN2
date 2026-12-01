@@ -3,7 +3,7 @@
  'use strict';
  function mount(){
   const api=window.ApexSideCards,config=api?.readConfig(document),split=api?.targets().split;
-  if(!config||!split||document.querySelector('[data-card-customization]'))return;
+  if(!config||!split||document.querySelector('[data-card-customization],[data-invoice-card-customization]'))return;
   const box=document.createElement('details');box.className='sc-customization';box.dataset.cardCustomization=config.key;
   const heading=document.createElement('summary');heading.textContent='Card Customization';box.append(heading);
   const nested=!!split.closest('form'),form=document.createElement(nested?'div':'form');

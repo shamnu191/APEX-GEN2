@@ -40,9 +40,15 @@
   const options = cfg.options || {};
 
   const escapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[ch]));
-  const definitionForSpec = spec => catalogByKey.get(spec?.widget_key || '');
+  const legacyInvoiceWidgetKeys = new Set(['nav:invoices', ...[
+    'bags_tender','direct_purchase','formula_tender','celiac_tender',
+    'low_protein_tender','gluten_free_tender','marketplace','hospital_po',
+    'add_invoice','bulk_entry'
+  ].map(key => 'nav:invoices::invoices.' + key)]);
+  const currentWidgetKey = key => legacyInvoiceWidgetKeys.has(key) ? 'nav:invoices::invoices.list_invoices' : key;
+  const definitionForSpec = spec => catalogByKey.get(currentWidgetKey(spec?.widget_key || ''));
   const findSpec = instance => specs.find(row => row.instance_key === instance);
-  const findInstancesByKey = key => specs.filter(row => row.widget_key === key);
+  const findInstancesByKey = key => specs.filter(row => currentWidgetKey(row.widget_key) === currentWidgetKey(key));
   const dataWidgetCount = () => specs.filter(row => definitionForSpec(row)?.widget_type !== 'QUICK_LINK').length;
   const canAddAnyWidget = () => {
     if (dataWidgetCount() < Number(cfg.maxWidgets || 12)) return true;
@@ -100,6 +106,45 @@
     return data;
   };
 
+  let catalogRequest = null;
+  const refreshCatalog = () => {
+    if (!cfg.catalogUrl) return Promise.resolve();
+    if (catalogRequest) return catalogRequest;
+    catalogRequest = api(cfg.catalogUrl).then(data => {
+      if (!Array.isArray(data.catalog)) throw new Error('The current widget catalog could not be loaded.');
+      cfg.catalog = data.catalog;
+      cfg.catalogVersion = data.catalog_version;
+      catalogByKey.clear();
+      data.catalog.forEach(def => catalogByKey.set(def.key, def));
+      // Only navigation presentation changes here: retain widget IDs, order,
+      // geometry and filters, and do not re-query any metric or reload Home.
+      specs.forEach(spec => {
+        const node = widgetNode(spec.instance_key);
+        const link = node?.querySelector('[data-module-widget-link]');
+        if (!link) return;
+        const def = definitionForSpec(spec);
+        if (!def?.target_url) {
+          link.removeAttribute('href');
+          link.setAttribute('aria-disabled', 'true');
+          const description = link.querySelector('[data-module-widget-description]');
+          if (description) description.textContent = 'This module is no longer available in your workspace.';
+          return;
+        }
+        link.href = def.target_url;
+        link.removeAttribute('aria-disabled');
+        const title = link.querySelector('[data-module-widget-title]');
+        const description = link.querySelector('[data-module-widget-description]');
+        const parent = link.querySelector('[data-module-widget-parent]');
+        const icon = link.querySelector('[data-module-widget-icon]');
+        if (title) title.textContent = def.title;
+        if (description) description.textContent = def.description || '';
+        if (parent) parent.textContent = String(def.category || '').replace(/ · Modules$/, '');
+        if (icon && typeof def.icon_html === 'string') icon.innerHTML = def.icon_html;
+      });
+    }).finally(() => { catalogRequest = null; });
+    return catalogRequest;
+  };
+
   const normalizePositions = () => specs.forEach((row, index) => { row.position = index + 1; });
   const syncGridOrder = () => {
     normalizePositions();
@@ -141,7 +186,7 @@
   const addWidget = async key => {
     const def = catalogByKey.get(key);
     if (!def) return showMessage('That widget is no longer available for your account.', 'error');
-    if (def.widget_type !== 'QUICK_LINK' && dataWidgetCount() >= Number(cfg.maxWidgets || 12)) return showMessage(`Home supports a maximum of ${cfg.maxWidgets || 12} active data widgets. Quick Links does not count toward this limit.`, 'error');
+    if (def.widget_type !== 'QUICK_LINK' && dataWidgetCount() >= Number(cfg.maxWidgets || 12)) return showMessage(`Home supports a maximum of ${cfg.maxWidgets || 12} active widgets. Quick Links does not count toward this limit.`, 'error');
     if (!def.allow_multiple && findInstancesByKey(key).length) return showMessage('That widget is already on your Home.', 'error');
     const spec = {
       id: null,
@@ -577,8 +622,18 @@
     saveButton.disabled = true; saveButton.textContent = 'Saving…';
     try {
       const data = await api(cfg.saveUrl, {method: 'POST', body: JSON.stringify({widgets: specs})});
+      if (Array.isArray(data.widgets)) {
+        data.widgets.forEach((saved, index) => {
+          const previous = specs[index];
+          const node = previous && widgetNode(previous.instance_key);
+          if (node) node.dataset.widgetInstance = saved.instance_key;
+        });
+        specs = deepCopy(data.widgets);
+        initialSpecs.splice(0, initialSpecs.length, ...deepCopy(specs));
+        syncGridOrder();
+      }
+      setEditMode(false);
       showMessage(data.message || 'Home saved.', 'success');
-      window.location.reload();
     } catch (error) {
       showMessage(error.message || 'Unable to save Home.', 'error');
     } finally {
@@ -658,7 +713,17 @@
   cancelButton?.addEventListener('click', () => { specs = deepCopy(initialSpecs); window.location.reload(); });
   saveButton?.addEventListener('click', saveLayout);
   resetButton?.addEventListener('click', resetLayout);
-  addButton?.addEventListener('click', () => { renderCatalog(catalogSearch?.value || ''); openModal(catalogModal); catalogSearch?.focus(); });
+  addButton?.addEventListener('click', async () => {
+    openModal(catalogModal);
+    catalogGroups.innerHTML = '<div class="smart-empty-state compact" role="status"><strong>Loading available widgets…</strong></div>';
+    try {
+      await refreshCatalog();
+      renderCatalog(catalogSearch?.value || '');
+      catalogSearch?.focus();
+    } catch (error) {
+      catalogGroups.innerHTML = `<div class="smart-empty-state compact" role="alert"><strong>Unable to load available widgets</strong><small>${escapeHtml(error.message)}</small></div>`;
+    }
+  });
   addSlot?.addEventListener('click', () => addButton?.click());
   catalogSearch?.addEventListener('input', () => renderCatalog(catalogSearch.value));
   catalogGroups?.addEventListener('click', event => { const button = event.target.closest('[data-add-widget]'); if (button) addWidget(button.dataset.addWidget); });

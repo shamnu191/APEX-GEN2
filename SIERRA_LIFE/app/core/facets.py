@@ -245,8 +245,8 @@ def shipment_facets(user):
 
 
 def receiving_facets(user):
-    from SIERRA_LIFE.app.modules.warehouse_receipts.queries import warehouse_receipt_queue_statement
-    return render_facets(lambda a: warehouse_receipt_queue_statement(a.get('q',''),status=a.get('status','')),
+    from SIERRA_LIFE.app.modules.warehouse_receipts.queue import receiving_queue_match_statement
+    return render_facets(lambda a: receiving_queue_match_statement(a.get('q',''),status=a.get('status','')),
         {'status': enum('ACTION_REQUIRED','AWAITING_WAREHOUSE_ARRIVAL','AWAITING_RECEIPT','AWAITING_ALLOCATION','ALLOCATED')})
 
 

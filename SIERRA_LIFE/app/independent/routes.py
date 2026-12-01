@@ -160,7 +160,7 @@ def life_tables():
     central()
     try:
         result=remote_call('control/tables/catalog',{'admin_id':current_user.id})
-        return render_template('table_layouts/manager.html',catalog=result['catalog'],settings_workspace='Sierra Life',central_table_config_url=url_for('independent.life_tables_read'),central_table_save_base=url_for('independent.life_tables'))
+        return render_template('table_layouts/manager.html',catalog=result['catalog'],catalog_status=result.get('catalog_status'),settings_workspace='Sierra Life',central_table_config_url=url_for('independent.life_tables_read'),central_table_save_base=url_for('independent.life_tables'))
     except RemoteError as exc:abort(exc.status,description=str(exc))
 
 @bp.get('/tables/config')

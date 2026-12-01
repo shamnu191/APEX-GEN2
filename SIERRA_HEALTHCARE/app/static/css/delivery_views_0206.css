@@ -45,17 +45,17 @@
   table-layout: auto;
   font-size: 12px;
 }
-/* Keep each name/code identity on one physical line. The table's intrinsic
-   width expands inside its existing keyboard-accessible horizontal scroller. */
+/* Item identities follow their column's wrapping preference. Their nested
+   presentation must not force a max-content width outside the fitted grid. */
 :is(.drq-preview-0206,.drq-details-0206,.warehouse-response-page) .drq-comparison-minimal-0196 .drq-item-inline {
   display: inline;
-  white-space: nowrap;
+  white-space: inherit;
   word-break: normal;
-  overflow-wrap: normal;
+  overflow-wrap: inherit;
 }
 :is(.drq-preview-0206,.drq-details-0206,.warehouse-response-page) .drq-comparison-minimal-0196 .drq-comparison-item {
   display: block;
-  min-width: max-content;
+  min-width: 0;
 }
 :is(.drq-preview-0206,.drq-details-0206,.warehouse-response-page) .drq-comparison-minimal-0196 .quantity-cell { white-space: nowrap; }
 .drq-preview-0206 .drq-comparison-minimal-0196 .drq-requested-item-col,
@@ -79,7 +79,7 @@
 :is(.drq-preview-0206,.drq-details-0206,.warehouse-response-page) .drq-comparison-minimal-0196 :is(.drq-group-requested-row,.drq-group-proposed-row) { display: contents; }
 :is(.drq-preview-0206,.drq-details-0206,.warehouse-response-page) .drq-comparison-minimal-0196 :is(.drq-group-requested-row,.drq-group-proposed-row) > div { border-bottom: 1px solid var(--drq-comparison-border); }
 :is(.drq-preview-0206,.drq-details-0206,.warehouse-response-page) .drq-comparison-minimal-0196 :is(.drq-group-requested-row,.drq-group-proposed-row):last-child > div { border-bottom: 0; }
-:is(.drq-preview-0206,.drq-details-0206,.warehouse-response-page) .drq-comparison-minimal-0196 .drq-group-item { min-width: max-content; }
+:is(.drq-preview-0206,.drq-details-0206,.warehouse-response-page) .drq-comparison-minimal-0196 .drq-group-item { min-width: 0; }
 .drq-preview-0206 .drq-comparison-minimal-0196 .drq-comparison-table > thead > tr > th,
 .drq-preview-0206 .drq-comparison-minimal-0196 .drq-comparison-table > tbody > tr:not(.drq-independent-group) > td,
 .drq-preview-0206 .drq-comparison-minimal-0196 :is(.drq-group-requested-row,.drq-group-proposed-row) > div {

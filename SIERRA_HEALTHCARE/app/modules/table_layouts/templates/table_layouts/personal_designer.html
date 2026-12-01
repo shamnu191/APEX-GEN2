@@ -3,8 +3,12 @@
 {% block page_heading %}Table Designer{% endblock %}
 {% block content %}
 <section class="hero-strip designer-page-heading"><div><span class="phase-tag">MY PROFILE</span><div><h2>Table Designer</h2><p>{{ definition.module }} / {{ definition.label }} · {{ workspace_name }}</p></div></div><a class="btn btn-secondary" href="{{ workspace_url_for('table_layouts.personal_manager') }}" data-designer-cancel>Choose another table</a></section>
-<section class="panel personal-table-designer" id="personalTableDesigner" data-table-key="{{ table_key }}" data-personal-base="{{ url_for('table_layouts.personal_manager') }}" data-return-url="{{ workspace_url_for('table_layouts.personal_manager') }}" aria-busy="true">
+<section class="panel personal-table-designer" id="personalTableDesigner" data-table-key="{{ table_key }}" data-invoice-view="{{ invoice_view or '' }}" data-personal-base="{{ url_for('table_layouts.personal_manager') }}" data-return-url="{{ workspace_url_for('table_layouts.personal_manager') }}" aria-busy="true">
   <div class="designer-heading"><div><h3>{{ definition.label }}</h3><p>Click a heading or data column to format it. Ctrl/Cmd-click selects more; Shift-click selects a range.</p></div><span class="designer-save-status" id="designerSaveStatus">Loading…</span></div>
+  {% if definition.invoice_views %}<div class="designer-invoice-context" id="designerInvoiceContext">
+    <label for="designerInvoiceView"><span>Invoice View</span><select id="designerInvoiceView" aria-label="Invoice View">{% for view in definition.invoice_views %}<option value="{{ view.id }}"{% if view.id == (invoice_view or '') %} selected{% endif %}>{{ view.label }}</option>{% endfor %}</select></label>
+    <p id="designerInvoicePreferenceHint">Each invoice view can keep its own table design.</p>
+  </div>{% endif %}
   <div class="designer-editing-area" id="designerEditingArea" hidden>
     <div class="designer-command-bar" aria-label="Table selection and history">
       <div class="designer-scope-buttons" role="group" aria-label="Select formatting area"><button type="button" class="btn btn-secondary btn-small" data-designer-scope="table" aria-pressed="true">▦ Entire Table</button><button type="button" class="btn btn-secondary btn-small" data-designer-scope="header" aria-pressed="false">Heading Row</button><button type="button" class="btn btn-secondary btn-small" data-designer-scope="body" aria-pressed="false">Data Columns</button></div>
@@ -28,12 +32,17 @@
     </div>
     <div class="designer-workarea">
       <aside class="designer-column-panel" aria-label="Show, hide and arrange columns"><div class="designer-columns-head"><strong>Columns</strong><span>Show / Hide</span></div><input id="designerColumnSearch" type="search" aria-label="Find a column" placeholder="Find a column" autocomplete="off"><p class="designer-columns-hint">Drag to arrange. Required controls stay visible.</p><div id="designerColumnList" class="designer-column-list"></div></aside>
-      <div class="designer-preview-area"><div class="designer-preview-caption"><strong>Live Preview</strong><span>Sample values · {{ definition.columns|length }} authorized columns</span></div><div id="designerPreview" class="table-wrap designer-preview" data-table-viewport="off" data-keyboard-navigation="off" aria-label="Table design live preview"></div><p class="designer-preview-note">Headings and data are formatted independently. Number display keeps every decimal digit. Drag headings to reorder columns.</p></div>
+      <div class="designer-preview-area"><div class="designer-preview-caption"><strong>Live Preview</strong><div class="designer-preview-actions"><select id="designerPreviewContext" aria-label="Operational table context"></select><button type="button" class="btn btn-secondary btn-small" id="designerScreenPreview">Screen Preview ↗</button></div></div><p id="designerContextSize" class="designer-context-size" aria-live="polite">Loading the operational table context…</p><div id="designerPreview" class="designer-preview" data-table-viewport="off" data-keyboard-navigation="off" aria-label="Table design live preview"></div><p class="designer-preview-note">Representative values in the table’s actual layout. Column widths are shown at their configured size; wide tables scroll as they do in the module. Unsaved changes apply only to these previews.</p></div>
     </div>
-    <div class="designer-footer"><span class="cell-secondary">Your design applies only to this table in your current workspace.</span><div class="form-actions"><button type="button" class="btn btn-secondary" id="designerRestoreDefault">Restore Default</button><button type="button" class="btn btn-ghost" id="designerCancel">Cancel</button><button type="button" class="btn btn-primary" id="designerSave">Save Design</button></div></div>
+    <div class="designer-footer"><span class="cell-secondary" id="designerScopeDescription">Your design applies only to this table in your current workspace.</span><div class="form-actions"><button type="button" class="btn btn-secondary" id="designerRestoreDefault">Restore Default</button><button type="button" class="btn btn-ghost" id="designerCancel">Cancel</button><button type="button" class="btn btn-primary" id="designerSave">Save Design</button></div></div>
   </div>
-  <div class="designer-message-row"><p class="apex-layout-message" id="designerMessage" role="status" aria-live="polite">Loading your saved table design…</p><button type="button" class="btn btn-secondary btn-small" id="designerReload" hidden>Reload Saved Design</button></div>
+  <div class="designer-catalog-status" id="designerCatalogStatus" role="status" hidden>
+    <p class="apex-layout-message is-error" data-catalog-message></p>
+    <ul class="designer-catalog-issues" data-catalog-issues hidden></ul>
+  </div>
+  <div class="designer-message-row"><p class="apex-layout-message" id="designerMessage" role="status" aria-live="polite">Loading your saved table design…</p><button type="button" class="btn btn-secondary btn-small" id="designerRetryAccess" hidden>Retry Loading</button><button type="button" class="btn btn-secondary btn-small" id="designerRetryPreview" hidden>Retry Preview</button><button type="button" class="btn btn-secondary btn-small" id="designerReload" hidden>Reload Saved Design</button></div>
 </section>
+<div id="designerScreenToolbar" class="designer-screen-toolbar" hidden><div><strong>Screen Preview</strong><span>Representative values · Current unsaved design</span></div><button type="button" class="btn btn-secondary" id="designerScreenClose">Close Preview</button></div>
 <script id="personalDesignerDefinition" type="application/json">{{ definition|tojson }}</script>
 {% endblock %}
 {% block extra_scripts %}{{ super() }}<script src="{{ url_for('static', filename='js/personal_table_designer.js') }}?v=0136" defer></script>{% endblock %}

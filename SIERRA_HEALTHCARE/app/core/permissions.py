@@ -99,6 +99,14 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("delivery_request_approval_edit", "Delivery Request Approval — Edit Request", "OPERATIONS"),
     PermissionDefinition("delivery_request_approval_history", "Delivery Request Approval — View History", "OPERATIONS"),
     PermissionDefinition("invoices", "Invoices", "OPERATIONS", "View Invoices; Edit allows Add Invoice and Bulk Invoice Entry."),
+    PermissionDefinition("invoices_gr", "Invoicing — Update GR / POD", "OPERATIONS"),
+    PermissionDefinition("invoices_workflow", "Invoicing — Update Workflow References", "OPERATIONS"),
+    PermissionDefinition("invoices_payment", "Invoicing — Record Payment", "OPERATIONS"),
+    PermissionDefinition("invoices_remarks", "Invoicing — Add Remarks", "OPERATIONS"),
+    PermissionDefinition("invoices_cancel_partial", "Invoicing — Partial Cancellation", "OPERATIONS"),
+    PermissionDefinition("invoices_cancel_full", "Invoicing — Full Cancellation", "OPERATIONS"),
+    PermissionDefinition("invoices_reconcile", "Invoicing — External / Financial Reconciliation", "OPERATIONS"),
+    PermissionDefinition("invoices_export", "Invoicing — Export Reports", "OPERATIONS"),
     PermissionDefinition("tasks_team", "Tasks — Team View / Supervision", "COLLABORATION", "View all Tasks; Edit allows team reassignment and closure."),
 )
 
@@ -154,7 +162,7 @@ def _policy(endpoint: str, *, view: Iterable[str] = (), get_edit: Iterable[str] 
 _ENDPOINT_POLICIES["home.dashboard"] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),)}
 for ep in ("home.save_layout", "home.reset_layout", "home.widget_preview", "home.widget_configure"):
     _ENDPOINT_POLICIES[ep] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
-for ep in ("home.item_lookup",):
+for ep in ("home.item_lookup", "home.widget_catalog"):
     _ENDPOINT_POLICIES[ep] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),)}
 
 # Authenticated self-service account pages. These routes never accept another
@@ -548,7 +556,7 @@ _policy("sales_fulfillment.correct_penalty", edit=("sales_penalty_manage",))
 _policy("table_layouts.manager", get_edit=("admin_table_layouts",))
 _policy("table_layouts.update", edit=("admin_table_layouts",))
 _ENDPOINT_POLICIES["table_layouts.configuration"]={"GET":((AUTHENTICATED_SELF_SERVICE,"view"),)}
-for _ep in ("personal_manager", "personal_catalog_api", "personal_configuration"):
+for _ep in ("personal_manager", "personal_catalog_api", "personal_configuration", "personal_designer", "personal_preview"):
     _ENDPOINT_POLICIES["table_layouts." + _ep] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),)}
 for _ep in ("personal_update", "personal_reset"):
     _ENDPOINT_POLICIES["table_layouts." + _ep] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
@@ -670,3 +678,17 @@ _policy('auto_allocation.upload_page', get_edit=('operations_booked_qty',), edit
 
 # Own UI-only list preferences; does not grant access to list records.
 _ENDPOINT_POLICIES["list_pagination.save_preference"] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
+
+# Healthcare Operations invoice-specific capabilities; each service also checks scope.
+for _ep in ('api_list','api_detail','bags_tender','direct_purchase','formula_tender','celiac_tender','low_protein_tender','gluten_free_tender','marketplace','hospital_po'):
+    _policy('invoices.'+_ep,view=('invoices',))
+_ENDPOINT_POLICIES['invoices.api_preferences']={'GET':(('invoices','view'),),'POST':(('invoices','view'),)}
+for _ep,_key in (('api_gr','invoices_gr'),('api_workflow','invoices_workflow'),('api_remarks','invoices_remarks'),('api_review','invoices_workflow')):
+    _policy('invoices.'+_ep,edit=(_key,))
+_policy('invoices.api_cancellations',edit=('invoices_cancel_partial','invoices_cancel_full'))
+_policy('invoices.export_invoices',view=('invoices_export',))
+_policy('delivery_requests.reopen_request',edit=('operations_delivery_request','operations_order_tracking'))
+_ENDPOINT_POLICIES['delivery_requests.attention_required']={'GET':((AUTHENTICATED_SELF_SERVICE,'view'),)}
+_ENDPOINT_POLICIES['auth.update_delivery_request_alert']={'POST':((AUTHENTICATED_SELF_SERVICE,'edit'),)}
+
+_policy('invoices.api_workflow',edit=('invoices_workflow','invoices_payment'))

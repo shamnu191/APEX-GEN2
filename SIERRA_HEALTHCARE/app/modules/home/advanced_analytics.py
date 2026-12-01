@@ -339,7 +339,7 @@ def _invoice_metric(user, spec, key, *, trend=False):
     if key.endswith("count"):
         aggregate = func.count(func.distinct(Invoice.id))
     else:
-        aggregate = _sum(InvoiceLine.invoice_qty if key == "effective_invoiced" else InvoiceLine.line_value)
+        aggregate = _sum(InvoiceLine.effective_qty if key == "effective_invoiced" else InvoiceLine.effective_value)
     column, date_column = Invoice.created_at, False
     if trend and key == "cancelled_count":
         column = Invoice.cancelled_at
@@ -348,6 +348,10 @@ def _invoice_metric(user, spec, key, *, trend=False):
     stmt = (select().select_from(InvoiceLine).join(Invoice, Invoice.id == InvoiceLine.invoice_id)
             .join(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id)
             .join(Item, Item.id == InvoiceLine.item_id).where(predicates[key]))
+    if key in {'invoice_value', 'paid_value', 'unpaid_value'}:
+        # Existing financial charts are denominated in SAR; currencies cannot
+        # be combined without an explicit, dated exchange-rate source.
+        stmt = stmt.where(Invoice.currency == 'SAR')
     stmt = _date_filters(_scope(stmt, user, spec, invoice=True), column, spec, date_column=date_column)
     if trend:
         period, unit = _period(spec, column, date_column=date_column)

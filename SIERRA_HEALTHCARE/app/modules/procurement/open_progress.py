@@ -13,22 +13,54 @@ from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.suppliers.models import Supplier
 from .confirmation_queries import confirmation_stage_lines_statement
 from .local_routing import sierra_supplier_condition
-from .models import PurchaseOrder, PurchaseOrderLine, SupplierResponse, SupplierResponseLine
+from .models import PurchaseOrder, PurchaseOrderLine, PurchaseOrderDispatch, SupplierResponse, SupplierResponseLine
 from .ready_models import ReadyToShip
 from .ready_queries import ready_line_balances
-from .receiving_balance import commitment_totals_by_po_line
+from .receiving_balance import commitment_projection_by_po_line
+from SIERRA_HEALTHCARE.app.modules.shipments.models import (Shipment, SHIPMENT_IN_TRANSIT,
+    SHIPMENT_ARRIVED, SHIPMENT_CLEARED_PORT, SHIPMENT_ARRIVED_WAREHOUSE,
+    SHIPMENT_RECEIVED_WAREHOUSE)
 
 
-STAGES = ('under_production', 'ready', 'dispatched', 'received')
+STAGES = ('under_production', 'ready', 'dispatched', 'in_transit', 'received')
 QUANTITIES = ('confirmed', *STAGES, 'remaining')
-STAGE_LABELS = dict(zip(STAGES, ('Under Production', 'Ready to Dispatch', 'Dispatched', 'Received')))
+STAGE_LABELS = dict(zip(STAGES, ('Under Production', 'Ready to Dispatch', 'Dispatched', 'In Transit', 'Received')))
 STATUS_LABELS = {
     'REVIEW': 'Review', 'UNDER_PRODUCTION': 'Under Production',
     'READY_TO_DISPATCH': 'Ready to Dispatch', 'DISPATCHED': 'Dispatched',
-    'RECEIVED': 'Received', 'MIXED_PROGRESS': 'Mixed Progress',
+    'IN_TRANSIT': 'In Transit', 'RECEIVED': 'Received', 'MIXED_PROGRESS': 'Mixed Progress',
     'FULLY_RECEIVED': 'Fully Received',
 }
 CLOSED = ('CANCELLED', 'CLOSED')
+
+
+def dispatch_positions(committed, capacity):
+    """Split canonical outstanding obligations using each Dispatch's lifecycle.
+
+    Explicit receipts have already reduced their own Dispatch capacity. Apply
+    the canonical chronological direct-receipt match to the remaining FIFO
+    capacities, without persisting an invented receipt/Dispatch relationship.
+    Shipment is unique by Dispatch ID: batches and receipt rows cannot multiply
+    this projection. Local transport enters transit at committed dispatch.
+    """
+    prior = func.coalesce(func.sum(capacity.c.quantity).over(
+        partition_by=capacity.c.line_id,
+        order_by=(capacity.c.occurred_at, capacity.c.dispatch_id), rows=(None, -1)), 0)
+    queued = select(capacity, prior.label('prior_capacity')).subquery('progress_dispatch_queue')
+    matched = committed.c.direct_local_received - committed.c.unpaired_local
+    outstanding = func.greatest(queued.c.quantity - func.greatest(matched - queued.c.prior_capacity, 0), 0)
+    transit = or_(PurchaseOrderDispatch.transport_mode == 'LOCAL',
+        and_(Shipment.is_active.is_(True), Shipment.status.in_(
+            (SHIPMENT_IN_TRANSIT, SHIPMENT_ARRIVED, SHIPMENT_CLEARED_PORT,
+             SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_RECEIVED_WAREHOUSE))))
+    return (select(queued.c.line_id,
+        func.sum(case((transit, outstanding), else_=0)).label('in_transit'),
+        func.sum(case((transit, 0), else_=outstanding)).label('dispatched'),
+        func.sum(case((and_(Shipment.id.is_not(None), Shipment.is_active.is_(False)), 1), else_=0)).label('errors'))
+        .join(committed, committed.c.line_id == queued.c.line_id)
+        .join(PurchaseOrderDispatch, PurchaseOrderDispatch.id == queued.c.dispatch_id)
+        .outerjoin(Shipment, Shipment.dispatch_id == queued.c.dispatch_id)
+        .group_by(queued.c.line_id).subquery('progress_dispatch_positions'))
 
 
 def progress_lines_statement(po_ids=None, *, today=None, cte_prefix='progress_'):
@@ -40,7 +72,8 @@ def progress_lines_statement(po_ids=None, *, today=None, cte_prefix='progress_')
     if ids is not None:
         selected = selected.where(PurchaseOrderLine.purchase_order_id.in_(ids))
     answers = confirmation_stage_lines_statement(ids).subquery('progress_answers')
-    committed = commitment_totals_by_po_line(selected, ids, cte_prefix=cte_prefix)
+    committed, capacity = commitment_projection_by_po_line(selected, ids, cte_prefix=cte_prefix)
+    positions = dispatch_positions(committed, capacity)
     balances = ready_line_balances(po_line_ids=selected).subquery('progress_ready_balances')
     # Preserve raw ledger discrepancies rather than silently clamping them away.
     raw = balances.c.staged_qty - balances.c.released_qty - balances.c.dispatched_qty
@@ -61,6 +94,8 @@ def progress_lines_statement(po_ids=None, *, today=None, cte_prefix='progress_')
     commitment = func.coalesce(committed.c.committed, 0)
     received = func.coalesce(committed.c.physical_received, 0)
     remaining = authority - commitment
+    dispatched = func.coalesce(positions.c.dispatched, 0)
+    in_transit = func.coalesce(positions.c.in_transit, 0)
     # Active staging is bounded by the existing accepted/cancelled/received
     # capacity. Historical ready entries themselves are never changed.
     active_ready = func.least(func.greatest(func.coalesce(ready.c.quantity, 0), 0),
@@ -69,10 +104,11 @@ def progress_lines_statement(po_ids=None, *, today=None, cte_prefix='progress_')
         PurchaseOrderLine.item_id, PurchaseOrderLine.line_number,
         answers.c.confirmed.label('response_confirmed'), authority.label('confirmed'),
         (remaining - active_ready).label('under_production'), active_ready.label('ready'),
-        (commitment - received).label('dispatched'), received.label('received'), remaining.label('remaining'),
+        dispatched.label('dispatched'), in_transit.label('in_transit'), received.label('received'), remaining.label('remaining'),
         func.coalesce(PurchaseOrder.planned_etd, SupplierResponse.etd).label('etd'),
         PurchaseOrder.status.label('stored_status'),
         or_(remaining < 0, commitment < received, func.coalesce(ready.c.errors, 0) > 0,
+            func.coalesce(positions.c.errors, 0) > 0, dispatched + in_transit != commitment - received,
             ~resolved_receipt_scope(PurchaseOrder.id)).label('discrepancy'))
         .select_from(answers).join(PurchaseOrderLine, PurchaseOrderLine.id == answers.c.line_id)
         .join(PurchaseOrder, PurchaseOrder.id == answers.c.po_id)
@@ -81,6 +117,7 @@ def progress_lines_statement(po_ids=None, *, today=None, cte_prefix='progress_')
         .join(SupplierResponseLine, and_(SupplierResponseLine.supplier_response_id == SupplierResponse.id,
                                         SupplierResponseLine.purchase_order_line_id == answers.c.line_id))
         .outerjoin(committed, committed.c.line_id == answers.c.line_id)
+        .outerjoin(positions, positions.c.line_id == answers.c.line_id)
         .outerjoin(ready, ready.c.line_id == answers.c.line_id)
         .where(answers.c.accepted.is_(True), authority > 0).subquery('progress_values'))
     review = and_(values.c.etd.is_not(None), values.c.etd <= (today or business_today()),
@@ -99,16 +136,22 @@ def progress_totals_statement(po_ids=None, *, today=None, lines=None, cte_prefix
         .group_by(rows.c.po_id).subquery('progress_totals'))
     stage_count = sum(case((totals.c[k] > 0, 1), else_=0) for k in STAGES)
     fully_received = and_(totals.c.confirmed > 0, totals.c.received == totals.c.confirmed,
-        totals.c.under_production == 0, totals.c.ready == 0, totals.c.dispatched == 0,
+        totals.c.under_production == 0, totals.c.ready == 0, totals.c.dispatched == 0, totals.c.in_transit == 0,
         totals.c.discrepancies == 0)
     status = case((totals.c.stored_status.in_(CLOSED), totals.c.stored_status),
         (totals.c.review_lines > 0, 'REVIEW'),
         (or_(stage_count > 1, totals.c.discrepancies > 0), 'MIXED_PROGRESS'),
         *[(totals.c[k] == totals.c.confirmed, code) for k, code in
           (('under_production', 'UNDER_PRODUCTION'), ('ready', 'READY_TO_DISPATCH'),
-           ('dispatched', 'DISPATCHED'), ('received', 'RECEIVED'))], else_='MIXED_PROGRESS')
+           ('dispatched', 'DISPATCHED'), ('in_transit', 'IN_TRANSIT'), ('received', 'RECEIVED'))], else_='MIXED_PROGRESS')
     return select(totals, stage_count.label('stage_count'),
                   fully_received.label('fully_received'), status.label('status'))
+
+
+def outstanding_dispatch_orders():
+    """Keep dispatched and transporting goods visible until physical receipt."""
+    rows = progress_lines_statement(cte_prefix='progress_queue_').subquery('open_receiving_positions')
+    return select(rows.c.po_id).where(or_(rows.c.dispatched > 0, rows.c.in_transit > 0))
 
 
 def filter_progress(stmt, status):
@@ -116,7 +159,7 @@ def filter_progress(stmt, status):
     condition = {
         'REVIEW': rows.c.review_lines > 0, 'UNDER_PRODUCTION': rows.c.under_production > 0,
         'READY_TO_DISPATCH': rows.c.ready > 0, 'DISPATCHED': rows.c.dispatched > 0,
-        'RECEIVED': rows.c.received > 0, 'MIXED_PROGRESS': rows.c.stage_count > 1,
+        'IN_TRANSIT': rows.c.in_transit > 0, 'RECEIVED': rows.c.received > 0, 'MIXED_PROGRESS': rows.c.stage_count > 1,
         'FULLY_RECEIVED': rows.c.fully_received,
     }.get(status)
     if condition is None:

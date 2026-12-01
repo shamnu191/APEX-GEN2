@@ -48,7 +48,8 @@
       if(nav.dataset.kind==='detail'&&nav.children.length===1){
         try{const saved=JSON.parse(window.ApexWorkspaceStorage.session.getItem('apex139RecordNavigation')||'null');
           if(saved&&saved.actor===nav.dataset.actor&&saved.workspace===nav.dataset.workspace&&Date.now()-saved.time<1800000&&new URL(saved.list,location.origin).pathname===new URL(nav.dataset.listUrl,location.origin).pathname){
-            const i=saved.urls.findIndex(r=>new URL(r.url,location.origin).pathname===location.pathname);
+            const here=new URL(location.href);
+            const i=saved.urls.findIndex(r=>{const candidate=new URL(r.url,location.origin);return candidate.pathname===here.pathname&&candidate.searchParams.get('dispatch_line_id')===here.searchParams.get('dispatch_line_id');});
             if(i>=0)for(const [n,label] of [[i-1,'← Previous'],[i+1,'Next →']]){const row=saved.urls[n];if(!row)continue;const url=new URL(row.url,location.origin);if(url.origin!==location.origin)continue;const a=document.createElement('a');a.className='btn btn-secondary';a.href=url.href;a.textContent=label;nav.append(a);}
           }
         }catch{}

@@ -34,17 +34,25 @@ def operate_settings(operation,payload):
         return update_navigation(MultiDict((k,x) for k,v in values.items() for x in v),actor)
     from SIERRA_LIFE.app.modules.table_layouts.registry import TABLE_REGISTRY
     from SIERRA_LIFE.app.modules.table_layouts.services import can_read,read_layouts,save_layout
-    from SIERRA_LIFE.app.modules.table_layouts.policy import LayoutError,LayoutConflict
-    if operation=='control/tables/catalog':return {'catalog':[d for d in TABLE_REGISTRY.values() if can_read(actor,d)]}
+    from SIERRA_LIFE.app.modules.table_layouts.policy import DefinitionUnavailable,LayoutError,LayoutConflict
+    from SIERRA_LIFE.app.modules.table_layouts.personal_services import personal_catalog,permitted_definition,catalog_status
+    if operation=='control/tables/catalog':
+        try:return {'catalog':personal_catalog(actor),'catalog_status':catalog_status()}
+        except LayoutError as exc:raise RemoteError(str(exc),503)
     if operation=='control/tables/read':
         keys=payload.get('keys',[])
         if not isinstance(keys,list) or len(keys)>150 or any(not isinstance(k,str) or len(k)>190 for k in keys):raise RemoteError('Invalid table keys.',400)
         layouts=read_layouts(keys,actor)
-        return {'ok':True,'layouts':layouts,'definitions':{k:TABLE_REGISTRY[k] for k in layouts},'can_edit':True}
+        status=catalog_status()
+        unavailable=[issue['table_key'] for issue in status['issues'] if issue['table_key'] in keys]
+        if not layouts and unavailable:raise RemoteError('The requested table definitions are temporarily unavailable.',503)
+        return {'ok':True,'layouts':layouts,'definitions':{k:permitted_definition(k,actor) for k in layouts},
+                'can_edit':True,'catalog_status':status,'unavailable_keys':unavailable}
     if operation=='control/tables/write':
         try:result=save_layout(payload.get('key'),payload.get('layout'),actor);db.session.commit();return {'ok':True,'layout':result,'message':'Sierra Life global table layout saved.'}
         except PermissionError:raise RemoteError('This table is not available for Sierra Life.',403)
         except LayoutConflict as exc:raise RemoteError(str(exc),409)
+        except DefinitionUnavailable as exc:raise RemoteError(str(exc),503)
         except LayoutError as exc:raise RemoteError(str(exc),400)
     raise RemoteError('Unknown central settings operation.',404)
 
@@ -57,7 +65,7 @@ def update_navigation(form, actor):
     key = form.get("key", "").strip()
     main_defs = {m.key: m for m in definitions}
     # The internal shortcut key is generated only from immutable registry metadata.
-    sub_defs = {f"{m.key}::{l.candidates[0][1]}": (m, l) for m in definitions for l in m.links}
+    sub_defs = {f"{m.key}::{l.key or l.candidates[0][1]}": (m, l) for m in definitions for l in m.links}
     selected = form.get("selected_module", "inventory")
     try:
         # Serialize competing Admin edits; PostgreSQL transaction-scoped advisory lock.

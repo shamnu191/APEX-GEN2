@@ -17,7 +17,7 @@ def _sum(statement, column):
     return db.session.scalar(select(func.coalesce(func.sum(values.c.amount), 0))) or 0
 
 
-def kpi_payload(user, key):
+def kpi_payload(user, key, *, destination=None):
     params = {}
     if key.startswith('inventory_'):
         from SIERRA_HEALTHCARE.app.modules.inventory.queries import inventory_list_statement
@@ -78,14 +78,14 @@ def kpi_payload(user, key):
         endpoint = 'operations.booked_qty'
         params['home'] = '1'
     elif key.startswith('invoice_'):
-        from SIERRA_HEALTHCARE.app.modules.invoices.queries import invoice_line_list_statement
-        from SIERRA_HEALTHCARE.app.modules.invoices.models import Invoice, InvoiceLine
+        from SIERRA_HEALTHCARE.app.modules.invoices.operations_services import _base_register,_filters_query
         params = {'status': 'ACTIVE'}
-        if key in {'invoice_paid', 'invoice_unpaid'}: params['paid'] = 'yes' if key == 'invoice_paid' else 'no'
+        if key in {'invoice_paid', 'invoice_unpaid'}: params['payment_status'] = 'PAID' if key == 'invoice_paid' else 'UNPAID'
         if key.startswith('invoice_missing_'): params['missing'] = key.removeprefix('invoice_missing_')
         if key == 'invoice_receipt_pending': params['receipt'] = 'no'
-        stmt = invoice_line_list_statement(user, params)
-        value = _sum(stmt, InvoiceLine.line_value) if key == 'invoice_value' else _count(stmt, Invoice.id)
+        if key == 'invoice_value': params['currency']='SAR'
+        register=_base_register(user);stmt=_filters_query(register,params)
+        value = _sum(stmt, register.c.invoice_value) if key == 'invoice_value' else _count(stmt, register.c.id)
         endpoint = 'invoices.list_invoices'
     elif key == 'open_tasks':
         from SIERRA_HEALTHCARE.app.modules.home.services import _home_task_counts
@@ -97,5 +97,14 @@ def kpi_payload(user, key):
         params, endpoint = {'state': 'UNREAD'}, 'notifications.list_notifications'
     else:
         raise ValueError('Unknown Home metric.')
+    # Query/filter semantics stay with the actual provider; the destination is
+    # resolved by the shared current module registration, including route changes.
+    target = None
+    if destination is None:
+        target = url_for(endpoint, **params)
+    elif destination.target_endpoint:
+        target = url_for(destination.target_endpoint, **{**dict(destination.target_kwargs), **params})
+        if destination.target_fragment:
+            target += '#' + destination.target_fragment
     return {'kind': 'kpi', 'value': value, 'display': f'SAR {Decimal(value):,.0f}' if key == 'invoice_value' else f'{int(value):,}',
-        'target_url': url_for(endpoint, **params)}
+        'target_url': target}

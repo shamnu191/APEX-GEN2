@@ -1,11 +1,11 @@
-# APEX GEN2 0244 — DigitalOcean configuration
+# APEX GEN2 0251 — DigitalOcean configuration
 
-This 0244 release includes the shared read-only workflow tracker, collapsible
-module sections, compact side-card presentation updates, and Procurement card
-progress improvements across the supported workspaces. It preserves the earlier
-3D Warehouse and Open Orders changes. Release 0244 adds no new Alembic
-revisions; the included Healthcare head remains `20261129_0240_asn_review` in
-both local/cloud histories and Sierra Life remains `life_0012_stock_lifecycle`.
+This 0251 application release includes Operations Invoicing updates and Delivery
+Request reopening/response cycles, plus Invoice VAT review and remark-removal
+audit safeguards. Its Healthcare migration chain includes later numbered 0252
+and 0253 revisions even though the application ZIP is named 0251. The actual
+Healthcare head is `20261201_0253_invoice_remarks` in both the cloud and local
+histories. Sierra Life remains at `life_0012_stock_lifecycle`.
 Preserve the existing DigitalOcean pre-deploy job and its currently approved
 `--migrate` command; do not replace the running App Platform specification
 with the example file below.
@@ -21,11 +21,11 @@ conflicting historical scripts in one Alembic tree.
 
 | Target | Profile and directory | Current source head |
 | --- | --- | --- |
-| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261129_0240_asn_review` |
-| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261129_0240_asn_review` |
+| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261201_0253_invoice_remarks` |
+| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261201_0253_invoice_remarks` |
 | Independent Sierra Life | `SIERRA_LIFE/migrations_life`; separate `alembic_version_life` table | `life_0012_stock_lifecycle` |
 
-The Healthcare 0240 revision follows 20261129_0239_po_quantity and expands the ASN status constraint to include Review. It does not rewrite existing business records or repeat historical stock releases. Existing local and cloud lineages remain independent. Life stays at life_0012_stock_lifecycle. Historical migrations and data are unchanged.
+The Healthcare revisions after `20261129_0240_asn_review` introduce the persistent Operations Invoicing workflow (`0249`), Delivery Request reopening and response cycles (`0249`/`0250`/`0251`), conservative historical invoice VAT review flags (`0252`), and audited logical invoice remark removal (`0253`). These are forward-only schema/data changes. In particular the VAT review revision can take bounded locks on invoice lines and history. Rehearse all pending migrations against separately restored production data before approving the pre-deploy job. Existing local and cloud histories remain independent; Sierra Life stays at `life_0012_stock_lifecycle`.
 Migration checks verify file hashes, dependency graphs, revision/ownership,
 schema contracts and review fingerprints. Do not stamp, reset, downgrade, or
 delete migration records to bypass a stop.

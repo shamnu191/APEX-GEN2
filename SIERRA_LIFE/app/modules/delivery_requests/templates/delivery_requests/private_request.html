@@ -1,6 +1,9 @@
 {% extends 'layouts/base.html' %}
+{% set show_request_stock = request_stock_visible(current_user) %}
 {% block title %}New Private / Cash Delivery Request · {{ app_name }}{% endblock %}
 {% block content %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_coverage.css') }}?v=0202">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_comparison_0195.css') }}?v=0195">
 {% include 'delivery_requests/_workspace_identity.html' %}
 <section class="hero-strip phase4-hero delivery-request-hero"><div><span class="phase-tag">OPERATIONS · PRIVATE / CASH</span><div><h2>New Private / Cash Delivery Request</h2><p>Add one or more Items and quantities to one Delivery Request. No PO, PO Line or sales-side fulfillment mode is required.</p></div></div></section>
 <section class="panel private-delivery-page" id="privateDeliveryPage">
@@ -17,7 +20,7 @@
     </div>
     <div class="private-item-search-status" id="privateItemStatus">Choose a filter or enter Item Search, then press Search.</div>
     <div class="table-wrap private-item-results-wrap" id="privateItemResultsWrap" hidden>
-      <table data-layout-key="delivery_requests.private_request.privateitemresultswrap" class="erp-table commercial-table private-item-results"><thead><tr><th data-layout-column="item_code">ITEM CODE</th><th data-layout-column="nupco">NUPCO</th><th data-layout-column="item_name">ITEM NAME</th><th data-layout-column="supplier">SUPPLIER</th><th data-layout-column="item_type">ITEM TYPE</th><th data-layout-column="action" class="action-head">ACTION</th></tr></thead><tbody id="privateItemResults"></tbody></table>
+      <table data-layout-key="delivery_requests.private_request.privateitemresultswrap" class="erp-table commercial-table private-item-results" data-layout-module="Delivery Requests" data-layout-label="Private Item Results" data-layout-permissions="operations_delivery_request,operations_order_tracking" data-layout-workspaces="life" data-layout-access-rules="[[&quot;operations_order_tracking&quot;,&quot;edit&quot;],[&quot;operations_delivery_request&quot;,&quot;edit&quot;]]"><thead><tr><th data-layout-column="item_code" data-layout-min-width="100" data-layout-width="260" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">ITEM CODE</th><th data-layout-column="nupco" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">NUPCO</th><th data-layout-column="item_name" data-layout-min-width="240" data-layout-width="260" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">ITEM NAME</th><th data-layout-column="supplier" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">SUPPLIER</th><th data-layout-column="item_type" data-layout-min-width="100" data-layout-width="260" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">ITEM TYPE</th><th data-layout-column="action" class="action-head" data-layout-min-width="150" data-layout-width="150" data-layout-required="true" data-layout-fixed="true" data-layout-visible="true" data-layout-wrap="false">ACTION</th></tr></thead><tbody id="privateItemResults"></tbody></table>
     </div>
     <div class="private-item-pagination" id="privateItemPagination" hidden></div>
   </section>
@@ -38,20 +41,25 @@
       <div class="detail-section-heading"><span>03</span><div><strong>Request Items</strong><small>One DRQ header will contain all Items below. Duplicate Items are not allowed.</small></div></div>
       <div class="private-draft-empty" id="privateDraftEmpty"><strong>No Items added yet.</strong><span>Search for an Item above, enter Quantity and choose Add Item.</span></div>
       <div class="table-wrap private-request-draft-wrap" id="privateDraftWrap" hidden>
-        <table data-layout-key="delivery_requests.private_request.privatedraftwrap" class="erp-table commercial-table private-request-draft-table">
-          <thead><tr><th data-layout-column="item_code">ITEM CODE</th><th data-layout-column="nupco">NUPCO</th><th data-layout-column="item_name">ITEM NAME</th><th data-layout-column="supplier">SUPPLIER</th><th data-layout-column="qty" class="quantity-head">QUANTITY</th><th data-layout-column="action" class="action-head">ACTION</th></tr></thead>
+        <table data-layout-key="delivery_requests.private_request.privatedraftwrap" class="erp-table commercial-table private-request-draft-table" data-layout-module="Delivery Requests" data-layout-label="Private Draft Lines" data-layout-permissions="operations_delivery_request,operations_order_tracking" data-layout-workspaces="life" data-layout-access-rules="[[&quot;operations_order_tracking&quot;,&quot;edit&quot;],[&quot;operations_delivery_request&quot;,&quot;edit&quot;]]">
+          <thead><tr><th data-layout-column="item_code" data-layout-min-width="100" data-layout-width="260" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">ITEM CODE</th><th data-layout-column="nupco" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">NUPCO</th><th data-layout-column="item_name" data-layout-min-width="240" data-layout-width="260" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">ITEM NAME</th><th data-layout-column="supplier" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">SUPPLIER</th><th data-layout-column="qty" class="quantity-head" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">QUANTITY</th><th data-layout-column="action" class="action-head" data-layout-min-width="150" data-layout-width="150" data-layout-required="true" data-layout-fixed="true" data-layout-visible="true" data-layout-wrap="false">ACTION</th></tr></thead>
           <tbody id="privateDraftBody"></tbody>
         </table>
       </div>
+{% if show_request_stock %}<div id="privateRequestCoverage" aria-live="polite"></div>{% endif %}
       <div class="private-draft-summary" id="privateDraftSummary" hidden><span><strong id="privateDraftItemCount">0</strong> Items</span><span><strong id="privateDraftQtyTotal">0</strong> Total Quantity</span></div>
       <fieldset class="drq-replacement-choice"><legend>Replacement Allowed *</legend><div><label><input type="radio" name="replacement_allowed" value="yes" required autocomplete="off"> Yes</label><label><input type="radio" name="replacement_allowed" value="no" required autocomplete="off"> No</label></div><small class="drq-inline-error" data-replacement-error role="alert" hidden>Please choose Yes or No.</small></fieldset>
-      <label class="form-field private-request-remarks"><span>Remarks</span><textarea name="remarks" rows="4" maxlength="2000" placeholder="Request instructions (optional)"></textarea></label>
+      {% with delivery_location_input_id='privateDeliveryLocation' %}{% include 'delivery_requests/_delivery_location_field_0206.html' %}{% endwith %}
+      {% include 'delivery_requests/_requested_delivery_timing.html' %}
+      <label class="form-field private-request-remarks"><span>Remarks</span><textarea name="remarks" rows="4" maxlength="2000" placeholder="Request instructions (optional)">{{ (form_values|default({})).get('remarks','') }}</textarea></label>
     </section>
     <div class="form-actions" id="privateDeliveryActions"><a class="btn btn-ghost" href="{{ return_url }}">Cancel</a><button class="btn btn-primary" type="submit" id="privateSubmit" disabled>Submit for Approval</button></div>
   </form>
 </section>
 {% endblock %}
 {% block extra_scripts %}
-<script>window.PRIVATE_DELIVERY_CONFIG={{ {'itemLookupUrl':url_for('delivery_requests.lookup_private_items')}|tojson }};</script>
-<script src="{{ url_for('static', filename='js/private_delivery_request.js') }}?v=0156" defer></script>
+{% if show_request_stock %}<script src="{{ url_for('static',filename='js/delivery_coverage.js') }}?v=0202" defer></script>{% endif %}
+<script src="{{ url_for('static',filename='js/delivery_request_timing.js') }}?v=0195" defer></script>
+<script>window.PRIVATE_DELIVERY_CONFIG={{ {'stockVisible':show_request_stock,'itemLookupUrl':url_for('delivery_requests.lookup_private_items'),'initialItems':initial_private_items|default([]),'formValues':form_values|default({})}|tojson }};</script>
+<script src="{{ url_for('static', filename='js/private_delivery_request.js') }}?v=0227" defer></script>
 {% endblock %}

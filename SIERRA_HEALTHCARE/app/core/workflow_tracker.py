@@ -45,7 +45,8 @@ ROUTES={
     'inventory.inventory_details':('inventory','receipt_id'),
     'inventory.allocate_pending_line':('inbound_line','line_id'),
     'expired_stock.details':('expired','receipt_id'),
-    'invoices.list_invoices':('invoice','?selected_invoice'),
+    # The Operations invoice register mounts its committed API lifecycle itself.
+    # Never inject the old receipt-only tracker for legacy selected_invoice links.
     'invoices.invoice_details':('invoice','invoice_id'),
     'invoices.invoice_quick_view':('invoice','invoice_id'),
     'auto_allocation.draft_view':('auto_allocation','draft_id'),
@@ -65,7 +66,23 @@ def install(app):
         identity=request.args.get(key[1:],type=int) if key.startswith('?') else (request.view_args or {}).get(key)
         if not identity or not 0<int(identity)<=9223372036854775807:return response
         provider=WorkflowProvider('SIERRA_HEALTHCARE.app',current_user)
-        if kind=='factory':value=provider.procurement(identity,factory=True)
+        if kind=='invoice':
+            from SIERRA_HEALTHCARE.app.modules.invoices.operations_services import detail_data
+            try:detail=detail_data(current_user,identity)
+            except PermissionError:return response
+            lifecycle=detail['lifecycle']
+            stages=[dict(s,rows=[],quantities=[],completed_lines=0,total_lines=0,partial_lines=0,
+                excluded_lines=0,show_quantities=False,note=s.get('detail')) for s in lifecycle['stages']]
+            cancellation=lifecycle.get('cancellation')
+            if cancellation and cancellation['status']=='FULL':
+                stages.append(dict(key='cancelled',label='Cancelled',state='cancelled',rows=[],quantities=[],
+                    completed_lines=0,total_lines=0,partial_lines=0,excluded_lines=0,show_quantities=False,
+                    note=cancellation.get('reason'),evidence={k:v for k,v in {
+                        'reference':cancellation.get('reference'),'date':cancellation.get('date_display'),
+                        'reason':cancellation.get('reason')}.items() if v}))
+            value=dict(schema=1,kind='invoice',id=str(identity),reference=detail['invoice_number'],stages=stages,
+                note='Partially Cancelled' if lifecycle['partially_cancelled'] else None)
+        elif kind=='factory':value=provider.procurement(identity,factory=True)
         elif kind=='procurement':value=provider.procurement(identity,open_orders=request.args.get('context','').strip().lower()=='open',pending_orders=request.args.get('context','').strip().lower()=='pending')
         elif kind=='receiving':value=provider.shipment(identity,receiving=True)
         else:value=getattr(provider,kind)(identity)
@@ -89,7 +106,7 @@ def install(app):
             marker='<div class="apex-workflow-source" data-apex-workflow="'+escape(json.dumps(value,separators=(',',':')),quote=True)+'"></div>'
             # Preview extraction keeps only its selected-record subtree. Place
             # the source INSIDE that subtree, never in the left record queue.
-            match=re.search(r'<(?:article|section|div)\b[^>]*(?:class="[^"]*\baw-detail\b[^"]*"|data-schedule-record="[^"]*"|data-asn-editor(?:[ =]))[^>]*>',html)
+            match=re.search(r'<(?:article|section|div)\b[^>]*(?:class="[^"]*\baw-detail\b[^"]*"|data-schedule-record="[^"]*"|data-asn-editor(?:[ =])|data-invoice-quick-view-content)[^>]*>',html)
             if not match:match=re.search(r'<section\b[^>]*id="apexMainContent"[^>]*>',html)
             if not match:match=re.search(r'<main\b[^>]*>',html)
             if match:html=html[:match.end()]+marker+html[match.end():]

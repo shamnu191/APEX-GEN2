@@ -123,6 +123,7 @@ body.apex-ref-ui table.apex-shared-layout{border-collapse:separate!important;bor
 body.apex-ref-ui table.apex-shared-layout> :is(thead,tbody,tfoot)>tr> :is(th,td){box-sizing:border-box!important;vertical-align:middle!important;word-break:normal!important;overflow-wrap:normal}
 body.apex-ref-ui table.apex-shared-layout .apex-layout-atomic{white-space:nowrap!important;font-variant-numeric:tabular-nums}
 body.apex-ref-ui table.apex-shared-layout .apex-layout-atomic :is(strong,.mono,.ops-quantity,.ops-money,.cell-primary){white-space:nowrap!important;overflow-wrap:normal!important;word-break:normal!important}
+body.apex-ref-ui table.apex-shared-layout> :is(thead,tbody,tfoot)>tr>.apex-layout-wrap-allowed{white-space:normal!important;overflow-wrap:break-word!important}
 body.apex-ref-ui table.apex-shared-layout :is(input,select,textarea){box-sizing:border-box!important;min-width:0!important;max-width:100%!important}
 body.apex-ref-ui table.apex-shared-layout [data-layout-heading-alignment] :is(.ops-sort-link,.designer-heading-label){display:block!important;text-align:inherit!important}
 body.apex-ref-ui table.apex-shared-layout [data-layout-data-alignment] :is(.cell-primary,.cell-secondary,.table-clamp,.ops-product-description,.ops-quantity,.ops-money){text-align:inherit!important}
@@ -136,6 +137,12 @@ body.apex-ref-ui .table-wrap{min-width:0;max-width:100%;box-sizing:border-box}
 
 /* Labels and business controls may wrap; numeric data and IDs remain atomic.
    Beat legacy module rules that forced long status actions outside fixed cells. */
-body.apex-ref-ui table.apex-shared-layout th.apex-layout-atomic{white-space:normal!important;overflow-wrap:normal!important}
+body.apex-ref-ui table.apex-shared-layout th.apex-layout-atomic{white-space:normal!important;overflow-wrap:break-word!important}
 body.apex-ref-ui table.apex-shared-layout [data-layout-column] :is(.btn-row-action,.status-badge){box-sizing:border-box;min-width:0!important;max-width:100%!important;white-space:normal!important;overflow-wrap:break-word!important;word-break:normal!important}
 body.apex-ref-ui table.apex-shared-layout td.quantity-cell strong{font-size:inherit!important;line-height:inherit!important}
+
+/* A failed appearance read does not hide usable operational data. */
+.apex-layout-read-notice{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:6px 0;padding:8px 10px;border:1px solid var(--apex-border-strong,var(--line));border-radius:8px;background:var(--apex-surface-2,var(--surface));color:var(--apex-text-muted,var(--muted));font-size:11px;line-height:1.45}
+.apex-layout-read-notice>span{flex:1;min-width:160px}
+.apex-layout-read-notice>.btn{font-size:11px;min-height:27px;padding:3px 8px}
+.apex-layout-read-notice>[hidden]{display:none!important}

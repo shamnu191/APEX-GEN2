@@ -597,37 +597,27 @@ def _invoice_home_metrics(user, *, allow_money: bool) -> list[dict]:
     from SIERRA_HEALTHCARE.app.modules.invoices.models import INVOICE_STATUS_ACTIVE, Invoice, InvoiceLine
     from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrderLine
 
-    stmt = (
-        select(
-            func.count(distinct(Invoice.id)).label("total_count"),
-            func.count(distinct(Invoice.id)).filter(Invoice.paid.is_(True)).label("paid_count"),
-            func.count(distinct(Invoice.id)).filter(Invoice.paid.is_(False)).label("unpaid_count"),
-            func.coalesce(func.sum(InvoiceLine.invoice_qty), 0).label("total_qty"),
-            func.coalesce(func.sum(InvoiceLine.line_value), 0).label("total_value"),
-        )
-        .select_from(InvoiceLine)
-        .join(Invoice, Invoice.id == InvoiceLine.invoice_id)
-        .join(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id)
-        .where(Invoice.status == INVOICE_STATUS_ACTIVE)
-    )
-    predicate = operations_line_scope_predicate(user)
-    if predicate is not None:
-        stmt = stmt.where(predicate)
-    row = db.session.execute(stmt).one()
+    from SIERRA_HEALTHCARE.app.modules.invoices.operations_services import _base_register,_filters_query
+    base=_base_register(user)
+    active=_filters_query(base,{'status':'ACTIVE'}).subquery('home_active_invoices')
+    row=db.session.execute(select(func.count().label('total_count'),
+        func.count().filter(active.c.paid.is_(True)).label('paid_count'),func.count().filter(active.c.paid.is_(False)).label('unpaid_count'),
+        func.coalesce(func.sum(active.c.total_qty),0).label('total_qty'),
+        func.coalesce(func.sum(active.c.invoice_value).filter(active.c.currency=='SAR'),0).label('total_value')).select_from(active)).one()
     cards = [
         _home_metric("invoice_total", "Total Invoices", row.total_count, icon="invoice", tone="blue",
-                     endpoint="invoices.list_invoices", caption="Active invoices"),
+                     endpoint="invoices.list_invoices", params={"status":"ACTIVE"}, caption="Active invoices"),
         _home_metric("invoice_paid", "Paid Invoices", row.paid_count, icon="invoice", tone="success",
-                     endpoint="invoices.list_invoices", params={"paid": "yes"}, caption="Payment completed"),
+                     endpoint="invoices.list_invoices", params={"payment_status": "PAID", "status":"ACTIVE"}, caption="Payment completed"),
         _home_metric("invoice_unpaid", "Unpaid Invoices", row.unpaid_count, icon="warning", tone="danger",
-                     endpoint="invoices.list_invoices", params={"paid": "no"}, caption="Payment outstanding"),
+                     endpoint="invoices.list_invoices", params={"payment_status": "UNPAID", "status":"ACTIVE"}, caption="Payment outstanding"),
     ]
     if allow_money:
         from decimal import Decimal
         value = Decimal(row.total_value or 0)
         cards.append(_home_metric(
             "invoice_value", "Invoice Value", value, icon="reports", tone="indigo", endpoint="invoices.list_invoices",
-            caption="Authorized active value", display=f"SAR {value:,.0f}",
+            params={"status":"ACTIVE","currency":"SAR"}, caption="Authorized active SAR value", display=f"SAR {value:,.0f}",
         ))
     else:
         cards.append(_home_metric(
@@ -904,24 +894,13 @@ def smart_home_attention(user, perms: dict[str, bool]) -> tuple[dict, ...]:
             rows.append({"label": "Shipments past ETA", "count": overdue_shipments, "detail": "In-transit shipments require follow-up.", "tone": "danger", "icon": "shipment", "endpoint": endpoint, "params": {}})
 
     if perms.get("invoices"):
-        from SIERRA_HEALTHCARE.app.modules.invoices.models import INVOICE_STATUS_ACTIVE, Invoice, InvoiceLine
-        from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrderLine
-        stmt = (
-            select(func.count(distinct(Invoice.id)))
-            .select_from(InvoiceLine)
-            .join(Invoice, Invoice.id == InvoiceLine.invoice_id)
-            .join(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id)
-            .where(
-                Invoice.status == INVOICE_STATUS_ACTIVE,
-                func.coalesce(func.btrim(Invoice.asn_number), "") == "",
-            )
-        )
-        predicate = operations_line_scope_predicate(user)
-        if predicate is not None:
-            stmt = stmt.where(predicate)
-        count = _scalar_count(stmt)
+        from SIERRA_HEALTHCARE.app.modules.invoices.operations_services import _base_register,_filters_query
+        base=_base_register(user)
+        query=_filters_query(base,{'status':'ACTIVE','missing':'asn'}).subquery()
+        count=int(db.session.scalar(select(func.count()).select_from(query)) or 0)
         if count:
-            rows.append({"label": "Invoices missing ASN", "count": count, "detail": "Active invoices need ASN follow-up.", "tone": "warning", "icon": "invoice", "endpoint": "invoices.list_invoices", "params": {"asn": ""}})
+            rows.append({'label':'Invoices missing ASN','count':count,'detail':'Active ASN-workflow invoices need follow-up.','tone':'warning','icon':'invoice',
+                'endpoint':'invoices.list_invoices','params':{'status':'ACTIVE','missing':'asn'}})
 
     if perms.get("pending_allocation"):
         count = _count_actual_pending_placement()
@@ -1049,7 +1028,7 @@ def smart_home_trend(user, perms: dict[str, bool], identity: DashboardIdentity, 
             select(
                 month,
                 func.count(distinct(Invoice.id)).label("primary"),
-                (func.coalesce(func.sum(InvoiceLine.line_value), 0) if money_allowed else func.coalesce(func.sum(InvoiceLine.invoice_qty), 0)).label("secondary"),
+                (func.coalesce(func.sum(case((Invoice.currency == 'SAR', InvoiceLine.effective_value), else_=0)), 0) if money_allowed else func.coalesce(func.sum(InvoiceLine.effective_qty), 0)).label("secondary"),
             )
             .select_from(InvoiceLine)
             .join(Invoice, Invoice.id == InvoiceLine.invoice_id)
@@ -1061,7 +1040,7 @@ def smart_home_trend(user, perms: dict[str, bool], identity: DashboardIdentity, 
             stmt = stmt.where(predicate)
         stmt = stmt.group_by(month).order_by(month)
         data = {(r.month.year, r.month.month): (r.primary, r.secondary) for r in db.session.execute(stmt)}
-        return _trend_payload("Invoice Quantity Trend", "Invoices", "Value" if money_allowed else "Invoice Quantity", data, starts, money=money_allowed)
+        return _trend_payload("Invoice Quantity Trend", "Invoices", "Value (SAR)" if money_allowed else "Invoice Quantity", data, starts, money=money_allowed)
 
     if identity.role_label == "Warehouse" and perms.get("warehouse_receipt"):
         month = func.date_trunc("month", WarehouseReceipt.created_at).label("month")

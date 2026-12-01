@@ -31,19 +31,21 @@ html[data-theme=dark] [data-workflow=asn-list] .wf-empty{color:var(--apex-text-m
 /* Plain statuses need a visible pill even without a module-specific tone. */
 .sc-status.status-badge:not(.active,.success,.danger,.error,.warning,.neutral,.inactive){background:var(--apex-info-soft);color:var(--apex-text-secondary)}
 
-/* A fixed 44px row. Pixel widths are exact, independent of available queue
-   space. Only the information viewport scrolls; status remains visible. */
+/* Keep the 44px Aurora row. Every card inherits one queue grid, including the
+   measured status track. A badge stays intrinsic and aligns to its right edge. */
 body.apex-ref-ui .sc-split .sc-list{display:flex!important;flex-direction:column;justify-content:flex-start!important;align-content:flex-start!important;align-items:stretch;gap:6px!important;min-height:0;min-width:0;overflow-x:hidden}
-body.apex-ref-ui .sc-split .sc-list>.sc-record{flex:0 0 auto!important;display:grid!important;grid-template-columns:minmax(0,1fr) 86px!important;grid-template-rows:minmax(0,1fr)!important;align-items:center;justify-content:normal;width:100%;max-width:100%;min-width:0;text-align:left;height:44px!important;min-height:44px!important;max-height:44px!important;margin:0!important;padding:8px 10px!important;gap:0 8px!important;border-radius:13px!important;box-sizing:border-box;overflow:hidden}
+body.apex-ref-ui .sc-split .sc-list>.sc-record{flex:0 0 auto!important;display:grid!important;grid-template-columns:minmax(0,1fr) var(--sc-status-track,0px)!important;grid-template-rows:minmax(0,1fr)!important;align-items:center;justify-content:normal;width:100%;max-width:100%;min-width:0;text-align:left;height:44px!important;min-height:44px!important;max-height:44px!important;margin:0!important;padding:5px 10px!important;gap:0 var(--sc-card-gap,6px)!important;border-width:1px!important;border-style:solid!important;border-radius:13px!important;box-sizing:border-box;overflow:hidden}
+body.apex-ref-ui .sc-split .sc-list>.sc-record[hidden]{display:none!important}
 body.apex-ref-ui .sc-split .sc-list[data-has-status=false]>.sc-record{grid-template-columns:minmax(0,1fr)!important}
 body.apex-ref-ui .sc-split .wf-queue-frame>.sc-list{padding:12px;box-sizing:border-box}
 @media(min-width:1100px){body.apex-ref-ui .osh-list-layout.sc-split:not(.sc-personal-split){grid-template-columns:minmax(420px,30%) minmax(0,1fr)}}
 body.apex-ref-ui .sc-split .sc-fields-viewport{grid-column:1;grid-row:1;display:block;min-width:0;width:100%;height:18px;overflow:hidden;overscroll-behavior-x:contain}
-body.apex-ref-ui .sc-split .sc-asn-info{display:flex!important;align-items:center;width:max-content;min-width:0;height:18px;margin:0;padding:0;border:0;gap:0;overflow:visible}
+body.apex-ref-ui .sc-split .sc-asn-info{display:grid!important;grid-template-columns:var(--sc-field-columns,var(--sc-preferred-columns));grid-auto-flow:column;align-items:center;width:max-content;min-width:0;height:18px;margin:0;padding:0;border:0;gap:0;overflow:visible}
 body.apex-ref-ui .sc-split .sc-asn-info:before{content:none!important}
-body.apex-ref-ui .sc-split .sc-record>.sc-status{grid-column:2;grid-row:1;justify-self:end;align-self:center;display:block;width:max-content;min-width:0;max-width:100%!important;box-sizing:border-box;margin:0!important;padding:3px 6px!important;border-radius:999px!important;font-size:9.5px!important;font-weight:650;line-height:15px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-body.apex-ref-ui .sc-split .sc-asn-field{display:flex;flex:0 0 var(--sc-field-width,100px)!important;width:var(--sc-field-width,100px)!important;min-width:var(--sc-field-width,100px)!important;max-width:var(--sc-field-width,100px)!important;box-sizing:border-box;margin:0;padding:0 8px;gap:5px;font-size:11px;font-weight:400;line-height:18px;overflow:hidden}
+body.apex-ref-ui .sc-split .sc-record>.sc-status{grid-column:2;grid-row:1;justify-self:end;align-self:center;display:-webkit-box;width:max-content;min-width:0;max-width:var(--sc-status-limit,120px)!important;box-sizing:border-box;margin:0!important;padding:3px 6px!important;border-radius:999px!important;font-size:9.5px!important;font-weight:650;line-height:11.5px!important;height:auto!important;min-height:22px!important;max-height:31px!important;white-space:pre-line!important;text-align:center;overflow:hidden;text-overflow:ellipsis;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+body.apex-ref-ui .sc-split .sc-asn-field{display:flex;width:auto!important;min-width:0!important;max-width:none!important;box-sizing:border-box;margin:0;padding:0 var(--sc-own-field-padding,var(--sc-field-padding,8px));gap:5px;font-size:var(--sc-card-font,11px);font-weight:400;line-height:18px;overflow:hidden}
 body.apex-ref-ui .sc-split .sc-asn-field:first-child{padding-left:0;font-weight:700;color:var(--apex-text)}
+body.apex-ref-ui .sc-split .sc-asn-field:last-child{padding-right:0}
 body.apex-ref-ui .sc-split .sc-asn-field+.sc-asn-field{border-left:1px solid var(--apex-border-strong)}
 body.apex-ref-ui .sc-split .sc-calendar{width:12px;height:12px;flex:0 0 12px}
 body.apex-ref-ui .sc-split .sc-record .sc-asn-field>span{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -83,3 +85,8 @@ body.apex-ref-ui .sc-split .sc-record .sc-asn-field>span{display:block;min-width
 .sc-horizontal::-webkit-scrollbar{height:10px}
 .sc-horizontal::-webkit-scrollbar-track{background:var(--apex-surface-soft,#edf3f8);border-radius:8px}
 .sc-horizontal::-webkit-scrollbar-thumb{background:var(--apex-text-muted,#8a9dab);border:2px solid var(--apex-surface-soft,#edf3f8);border-radius:8px}
+
+/* Shared compact presentation is applied only to record-queue status badges.
+   Detail views, filter labels and exported canonical statuses remain unchanged. */
+body.apex-ref-ui :is(.sc-record,.ar-record,.aw-record,.wf-card,.osh-queue-card,.schedule-record) .apex-compact-status{display:-webkit-box;flex:0 0 auto;width:max-content;min-width:0;max-width:var(--sc-status-limit,120px)!important;box-sizing:border-box;padding:3px 6px!important;font-size:9.5px!important;line-height:11.5px!important;white-space:pre-line!important;overflow:hidden!important;text-overflow:ellipsis!important;overflow-wrap:normal!important;word-break:normal!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;max-height:31px!important;text-align:center;vertical-align:middle}
+body.apex-ref-ui .sc-split .sc-record>.apex-compact-status{height:auto!important;min-height:22px!important;max-height:31px!important;max-width:var(--sc-status-limit,120px)!important}

@@ -40,13 +40,13 @@ def export_open_orders():
                 'Reconciliation required' if row['discrepancy'] else '',
                 str(row['po_id']), str(row['line_id']))
     headers = ['PO Number', 'PO Line', 'Supplier', 'Item Name', 'Item Code', 'NUPCO Code',
-        'Supplier Confirmed', 'Under Production', 'Ready to Dispatch', 'Dispatched',
+        'Supplier Confirmed', 'Under Production', 'Ready to Dispatch', 'Dispatched', 'In Transit',
         'Received', 'Remaining to Dispatch', 'Status', 'ETD', 'ETD Review', 'Unready Review Qty',
         'Recorded Supplier Response', 'Reconciliation', 'PO ID', 'PO Line ID']
     output = xlsx_response_bytes(headers, values(), report_name='Open Orders Progress',
         sheet_name='Open Orders', filters={'Status': STATUS_LABELS.get(status, 'All Statuses'),
             'Supplier': supplier or None, 'Search': query or None},
-        total_columns=headers[6:12])
+        total_columns=headers[6:13])
     response = send_file(output, as_attachment=True, download_name=excel_report_filename('Open_Orders'),
         mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     response.headers['Cache-Control'] = 'private, no-store'

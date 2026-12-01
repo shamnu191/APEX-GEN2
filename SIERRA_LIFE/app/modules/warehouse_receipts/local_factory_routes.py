@@ -1,6 +1,6 @@
 from __future__ import annotations
 from uuid import uuid4
-from flask import Blueprint, abort, jsonify, render_template, request
+from flask import Blueprint, abort, jsonify, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import joinedload
@@ -151,8 +151,13 @@ def local_order_details(po_id):
         "dispatch_has_next":len(dispatch_options.get(line.id,[]))>10} for line in page.items]
     eligible=local_receiving_lines_statement(po_ids=(po.id,)).with_only_columns(PurchaseOrderLine.id)
     receipt_lineage=receipt_lineage_statement(po_ids=(po.id,)).subquery("local_receipt_history_lineage")
-    history=paginate(select(WarehouseReceipt).where(WarehouseReceipt.purchase_order_id==po.id,
+    history_stmt=select(WarehouseReceipt).where(WarehouseReceipt.purchase_order_id==po.id,
         WarehouseReceipt.id.in_(select(receipt_lineage.c.receipt_id).where(receipt_lineage.c.line_id.in_(eligible))))
+    if selected_dispatch_id is not None:
+        # Scope before pagination so receipts from other dispatches cannot hide
+        # this canonical dispatch's partial receiving history.
+        history_stmt=history_stmt.where(WarehouseReceipt.dispatch_line_id==selected_dispatch_id)
+    history=paginate(history_stmt
         .options(joinedload(WarehouseReceipt.dispatch))
         .order_by(WarehouseReceipt.created_at.desc(),WarehouseReceipt.id.desc()),
         request.args.get("history_page",1),per_page=10)
@@ -162,6 +167,11 @@ def local_order_details(po_id):
             .where(receipt_lineage.c.receipt_id.in_([receipt.id for receipt in history.items])))} if history.items else {}
         return jsonify(ok=True,po={"id":str(po.id),"po_ref":po.po_ref,"can_receive":can_receive},lines=rows,
             page=page.page,pages=page.pages,total=page.total,per_page=10,
+            receipt_history={"page":history.page,"pages":history.pages,"total":history.total,
+                "per_page":history.per_page,"has_next":history.has_next,"has_prev":history.has_prev,
+                "full_details_url":url_for("local_factory_receiving.local_order_details",po_id=po.id,
+                    q=q or None,page=page.page,history_page=history.page,dispatch_line_id=selected_dispatch_id,
+                    _anchor="localReceiptHistory")},
             receipts=[{"id":str(row.id),"receipt_ref":row.receipt_ref,"purchase_order_line_id":str(receipt_line_map[row.id]),
                 "dispatch_id":str(row.dispatch_id) if row.dispatch_id else None,
                 "dispatch_line_id":str(row.dispatch_line_id) if row.dispatch_line_id else None,

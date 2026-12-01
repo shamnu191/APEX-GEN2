@@ -52,31 +52,40 @@ def record_revision(offer, event, actor_id, remarks=None, *, original_sources=No
     return rev
 
 
-def revision_history(offer,request_line_ids=None, *, public_only=False):
-    if offer is None:return []
+def revision_history(offer,request_line_ids=None, *, public_only=False, request_id=None):
+    if offer is None and request_id is None:return []
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import DeliveryRequestLine
     from .suggestion_models import DeliveryOfferSuggestion
     scope_options=[] if request_line_ids is None else [with_loader_criteria(DeliveryOfferRevisionLine,DeliveryOfferRevisionLine.request_line_id.in_(request_line_ids))]
     if request_line_ids is not None:
         scope_options.append(with_loader_criteria(DeliveryOfferSuggestion,DeliveryOfferSuggestion.request_line_id.in_(request_line_ids)))
-    statement = select(DeliveryOfferRevision).where(DeliveryOfferRevision.offer_id==offer.id)
+    from .models import DeliveryRequestOffer
+    identity = (DeliveryOfferRevision.offer_id.in_(select(DeliveryRequestOffer.id).where(
+        DeliveryRequestOffer.delivery_request_id == request_id)) if request_id is not None
+        else DeliveryOfferRevision.offer_id==offer.id)
+    statement = select(DeliveryOfferRevision).where(identity)
     if public_only:
         from .presentation import PUBLIC_RESPONSE_STATUSES
         statement = statement.where(DeliveryOfferRevision.status.in_(PUBLIC_RESPONSE_STATUSES))
     return list(db.session.execute(statement
         .execution_options(populate_existing=True)
-        .options(*scope_options,joinedload(DeliveryOfferRevision.actor),
+        .options(*scope_options,joinedload(DeliveryOfferRevision.actor),joinedload(DeliveryOfferRevision.offer),
             selectinload(DeliveryOfferRevision.suggestions).options(joinedload(DeliveryOfferSuggestion.original_item),joinedload(DeliveryOfferSuggestion.replacement_item)),
             selectinload(DeliveryOfferRevision.lines).joinedload(DeliveryOfferRevisionLine.request_line).joinedload(DeliveryRequestLine.item),
             selectinload(DeliveryOfferRevision.lines)
             .selectinload(DeliveryOfferRevisionLine.allocations).options(joinedload(DeliveryOfferRevisionAllocation.item),joinedload(DeliveryOfferRevisionAllocation.receipt),joinedload(DeliveryOfferRevisionAllocation.location)))
-        .order_by(DeliveryOfferRevision.version)).scalars())
+        .order_by(DeliveryOfferRevision.offer_id, DeliveryOfferRevision.version)).scalars())
 
 
 def editor_payload(request_row):
     offer=request_row.offer
     from .delivery_timing import delivery_timing_payload
     if offer is None:return {'version':0,'lines':[],'groups':[],'warehouse_reply_remarks':'','delivery_timing':delivery_timing_payload(request_row),'stock_response':{'original_stock':[],'groups':[],'unable':[],'warnings':[]}}
+    from .models import current_cycle_offer
+    if current_cycle_offer(request_row) is None:
+        return {'version':offer.version,'lines':[],'groups':[],'warehouse_reply_remarks':'',
+            'delivery_timing':delivery_timing_payload(request_row),
+            'stock_response':{'original_stock':[],'groups':[],'unable':[],'warnings':[]}}
     lines=[]
     for row in offer.lines:
         fulfillments=[]

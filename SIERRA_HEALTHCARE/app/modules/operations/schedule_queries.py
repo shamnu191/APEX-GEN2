@@ -59,6 +59,7 @@ def _private_schedule_statement(*, state, user):
     stmt = (select(DeliveryRequest.id.label("identity"), DeliveryRequest.created_at.label("created_at"))
             .join(DeliveryRequestOffer, DeliveryRequestOffer.delivery_request_id == DeliveryRequest.id)
             .where(DeliveryRequest.request_type == "PRIVATE", _request_access_predicate(user),
+                   DeliveryRequestOffer.workflow_cycle == DeliveryRequest.workflow_cycle,
                    DeliveryRequest.status.in_(("ACCEPTED", "COMPLETED")),
                    DeliveryRequestOffer.status.in_(("ACCEPTED", "CONVERTED_TO_BOOKING")),
                    exists(select(1).select_from(TransferOut).where(*private_transfer_conditions()))))

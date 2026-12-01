@@ -30,7 +30,7 @@ from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import (
     DELIVERY_REQUEST_STATUS_LABELS, OFFER_STATUS_AWAITING_RESPONSE, OFFER_STATUS_ACCEPTED, OFFER_STATUS_REJECTED,
     OFFER_STATUS_UNABLE_TO_SUPPLY, REQUEST_MODE_ORIGINAL_ONLY,
     REQUEST_MODE_REPLACEMENT_ALLOWED, REQUEST_TYPE_PO_DELIVERY, REQUEST_TYPE_PRIVATE, REQUEST_TYPE_CELIAC,
-    DeliveryRequest, DeliveryRequestLine,
+    DeliveryRequest, DeliveryRequestLine, current_cycle_offer,
 )
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.queries import (
     available_delivery_request_pos_statement,
@@ -111,7 +111,10 @@ from .lifecycle import delivery_lifecycle, delivery_status_presentation, request
 
 @bp.app_context_processor
 def delivery_timing_template_context():
+    from .attention import client_config
     return {"request_stock_visible": can_view_request_stock,
+            "delivery_attention_config": client_config(current_user),
+            "current_cycle_offer": current_cycle_offer,
             "delivery_timing_payload": delivery_timing_payload,
             "finalized_delivery_window": finalized_delivery_window,
             "delivery_response_coverage": delivery_response_coverage,
@@ -155,7 +158,7 @@ def _warehouse_edit_required() -> None:
 
 
 def _offer_line_map(row) -> dict[int, object]:
-    if row is None or row.offer is None:
+    if row is None or current_cycle_offer(row) is None:
         return {}
     return {int(line.delivery_request_line_id): line for line in row.offer.lines}
 
@@ -730,6 +733,9 @@ def operations_requests():
         requested_date_to=_requested_date_end(),
         timezone_name=current_app.config["APP_TIMEZONE"],
     )
+    if request.args.get('attention') == 'sales':
+        from .attention import actionable_predicate
+        stmt = stmt.where(actionable_predicate(current_user, 'sales'))
     page_obj = paginate(stmt, page=page, per_page=10)
     sales_scope = scope_for_user(current_user)
     rows = [operations_delivery_request_view(current_user, row, scope=sales_scope) for row in page_obj.items]
@@ -780,17 +786,22 @@ def operations_request_details(request_id: int):
     can_edit_returned = requester_edit_allowed(current_user, row)
     from .response_policy import requester_review_summary, original_requester_identity
     comparisons = requester_comparison(public_request_comparison(scoped, suggestions=suggestions))
+    from .reopening import can_reopen_request, rejection_reason, reopening_timing, reopen_history
+    reopen_allowed = can_reopen_request(current_user, row)
     return render_template(
         "delivery_requests/operations_details.html",
         return_to=_request_return_url(warehouse=False),
         requester_review_summary=requester_review_summary(comparisons, has_response=response_is_public(row)),
         original_requester=original_requester_identity(row),
+        can_reopen=reopen_allowed, reopening_reason_previous=rejection_reason(row) if reopen_allowed else None,
+        reopening_timing=reopening_timing(row) if reopen_allowed else None,
+        reopen_history=reopen_history(row, current_user),
         approval=row.approval, approval_history=approval_history_for_user(current_user, row),
         approval_permissions=approval_permissions(current_user), can_edit_returned=can_edit_returned,
         requester_edit_url=url_for('delivery_requests.requester_edit', request_id=row.id) if can_edit_returned else None,
         delivery_request=scoped, offer_by_line=offer_map, comparison_groups=comparisons, has_suggestions=bool(suggestions), can_respond=can_respond, can_cancel=can_cancel,
         can_request_changes=bool(row.offer and row.offer.status in {OFFER_STATUS_AWAITING_RESPONSE,OFFER_STATUS_UNABLE_TO_SUPPLY} and can_respond_to_warehouse_request(current_user, row) and not row.booking_header and (row.offer.expires_at is None or row.offer.expires_at > utcnow())),
-        revisions=__import__('SIERRA_HEALTHCARE.app.modules.delivery_requests.revisions',fromlist=['revision_history']).revision_history(row.offer,request_line_ids=[line.id for line in scoped.lines],public_only=True),
+        revisions=__import__('SIERRA_HEALTHCARE.app.modules.delivery_requests.revisions',fromlist=['revision_history']).revision_history(row.offer,request_line_ids=[line.id for line in scoped.lines],public_only=True,request_id=row.id),
     )
 
 
@@ -984,6 +995,9 @@ def list_requests():
         requested_date_to=_requested_date_end(),
         timezone_name=current_app.config["APP_TIMEZONE"],
     )
+    if request.args.get('attention') == 'warehouse':
+        from .attention import actionable_predicate
+        stmt = stmt.where(actionable_predicate(current_user, 'warehouse'))
     request_page_obj = paginate(stmt, page=page, per_page=10)
     return render_template(
         "delivery_requests/list.html",
@@ -1059,15 +1073,20 @@ def request_details(request_id: int):
     row = db.session.execute(delivery_request_by_id_statement(request_id, user=current_user)).scalar_one_or_none()
     if row is None:
         abort(404)
+    from .reopening import can_reopen_request, rejection_reason, reopening_timing, reopen_history
+    reopen_allowed = can_reopen_request(current_user, row)
     return render_template(
         "delivery_requests/details.html", delivery_request=row, offer_by_line=_offer_line_map(row),
+        can_reopen=reopen_allowed, reopening_reason_previous=rejection_reason(row) if reopen_allowed else None,
+        reopening_timing=reopening_timing(row) if reopen_allowed else None,
+        reopen_history=reopen_history(row, current_user),
         celiac_po_locked=__import__("SIERRA_HEALTHCARE.app.modules.delivery_requests.celiac",fromlist=["requester_bound_celiac"]).requester_bound_celiac(row),
         remaining_by_line=_remaining_for_request(row),
-        comparison_groups=proposal_comparison(row.lines, _offer_line_map(row), current_suggestions(row.offer)),
+        comparison_groups=proposal_comparison(row.lines, _offer_line_map(row), current_suggestions(current_cycle_offer(row))),
         return_to=_warehouse_return_url(),
         delivery_request_permissions=module_permissions(current_user, "warehouse_delivery_requests"),
         can_warehouse_reject=can_warehouse_reject(row, current_user),
-        revisions=__import__("SIERRA_HEALTHCARE.app.modules.delivery_requests.revisions",fromlist=["revision_history"]).revision_history(row.offer),
+        revisions=__import__("SIERRA_HEALTHCARE.app.modules.delivery_requests.revisions",fromlist=["revision_history"]).revision_history(row.offer,request_id=row.id),
     )
 
 
@@ -1088,6 +1107,7 @@ def reject_warehouse_request(request_id: int):
         row, changed = reject_warehouse_delivery_request(
             request_id=request_id, actor_user=current_user,
             reason=request.get_json().get("rejection_reason"),
+            expected_cycle=request.get_json().get("workflow_cycle", 1),
         )
         db.session.commit()
         return jsonify(ok=True, request_id=str(row.id), request_ref=row.request_ref,
@@ -1157,7 +1177,7 @@ def edit_stock_response(request_id: int):
     row = db.session.execute(delivery_request_by_id_statement(request_id, user=current_user)).scalar_one_or_none()
     if row is None:
         abort(404)
-    if row.status not in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_REVISION} or (row.offer is not None and row.status != DELIVERY_REQUEST_REVISION):
+    if row.status not in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_REVISION} or (current_cycle_offer(row) is not None and row.status != DELIVERY_REQUEST_REVISION):
         flash("This Delivery Request is no longer pending Warehouse review.", "warning")
         return redirect(url_for("delivery_requests.request_details", request_id=request_id))
     if row.is_celiac:
@@ -1171,6 +1191,7 @@ def edit_stock_response(request_id: int):
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.revisions import editor_payload
     try:
         editor_data = editor_payload(row)
+        editor_data['workflow_cycle'] = row.workflow_cycle
     except ValueError as exc:
         current_app.logger.exception("Warehouse revision prefill failed request_id=%s", request_id)
         flash(str(exc), "error")
@@ -1540,12 +1561,13 @@ def cancel_requester_delivery_request(request_id: int):
             request_id=request_id,
             actor_user=current_user,
             cancellation_reason=payload.get("cancellation_reason"),
+            expected_cycle=payload.get("workflow_cycle", 1),
         )
         db.session.commit()
         return jsonify({"ok": True, "message": f"Delivery Request {row.request_ref} cancelled successfully."})
     except DeliveryRequestOfferError as exc:
         db.session.rollback()
-        return jsonify({"ok": False, "error": str(exc)}), 400
+        return jsonify({"ok": False, "error": str(exc)}), getattr(exc, 'status_code', 400)
     except Exception:
         db.session.rollback()
         current_app.logger.exception("Delivery Request cancellation failed request_id=%s", request_id)
@@ -1575,6 +1597,7 @@ def respond_offer(request_id: int):
         offer = respond_to_warehouse_offer(
             request_id=request_id, actor_user=current_user, action=payload.get("action"),
             rejection_reason=payload.get("rejection_reason"), expected_version=payload.get("version"),
+            expected_cycle=payload.get("workflow_cycle", 1),
         )
         response_data = {"ok": True, "offer_id": str(offer.id), "request_id": str(offer.delivery_request_id),
             "status": offer.status, "request_status": offer.delivery_request.status, "version": offer.version,
@@ -1697,7 +1720,7 @@ def request_changes(request_id):
     if not module_permissions(current_user,'operations_delivery_request').edit:abort(403)
     data=request.get_json(silent=True) or {}
     try:
-        offer=request_warehouse_changes(request_id=request_id,actor_user=current_user,remarks=data.get('remarks'),expected_version=data.get('version'))
+        offer=request_warehouse_changes(request_id=request_id,actor_user=current_user,remarks=data.get('remarks'),expected_version=data.get('version'),expected_cycle=data.get('workflow_cycle',1))
         values=dict(event_code='DELIVERY_REQUEST_CHANGES',message=f'{offer.delivery_request.request_ref}: {offer.change_request_remarks}',
             source_type='DELIVERY_REQUEST',source_id=request_id,target_action='DELIVERY_WAREHOUSE_REVISION',
             event_key=f'delivery-changes:{offer.id}:{offer.version}',reference=offer.delivery_request.request_ref)
@@ -1709,7 +1732,49 @@ def request_changes(request_id):
         db.session.commit()
         return jsonify(response)
     except DeliveryRequestOfferError as exc:
-        db.session.rollback();return jsonify(ok=False,error=str(exc)),409 if 'another session' in str(exc) else 400
+        db.session.rollback();return jsonify(ok=False,error=str(exc)),409 if 'another session' in str(exc) else getattr(exc,'status_code',400)
+
+
+@bp.post('/operations/status/<int:request_id>/reopen')
+@login_required
+def reopen_request(request_id):
+    from .reopening import reopen_request as reopen
+    from .approval_services import ApprovalConflict, ApprovalNotFound, ApprovalPermissionError
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or set(payload) - {'reason', 'cycle', 'requested_delivery'}:
+        return jsonify(ok=False, error='Submit only the current request cycle, Reopening Reason and any required delivery date.'), 400
+    try:
+        row, event = reopen(request_id=request_id, actor_user=current_user,
+            reason=payload.get('reason'), expected_cycle=payload.get('cycle'),
+            requested_delivery=payload.get('requested_delivery'))
+        result = {'ok': True, 'id': str(row.id), 'reference': row.request_ref,
+            'status': row.status, 'status_label': row.status_label, 'cycle': row.workflow_cycle,
+            'reopen_reference': event.reopen_ref,
+            'redirect': url_for('delivery_requests.operations_request_details', request_id=row.id),
+            'message': f'{row.request_ref} reopened for fresh Delivery Request Approval.'}
+        db.session.commit()
+        return jsonify(result)
+    except (ApprovalConflict, ApprovalNotFound, ApprovalPermissionError, DeliveryRequestValidationError) as exc:
+        db.session.rollback()
+        status = 403 if isinstance(exc, ApprovalPermissionError) else 404 if isinstance(exc, ApprovalNotFound) else 409 if isinstance(exc, ApprovalConflict) else 400
+        return jsonify(ok=False, error=str(exc)), status
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception('Delivery Request reopening failed request_id=%s', request_id)
+        return jsonify(ok=False, error='The Delivery Request could not be reopened. Its rejected record was kept unchanged.'), 500
+
+
+@bp.get('/attention-required')
+@login_required
+def attention_required():
+    from SIERRA_HEALTHCARE.app.independent.database import target
+    from .attention import attention_payload
+    if target() != 'healthcare' or not current_user.is_active or current_user.access_status != 'ACTIVE' or current_user.must_change_password:
+        abort(403)
+    response = jsonify(attention_payload(current_user))
+    response.headers['Cache-Control'] = 'private, no-store'
+    response.vary.add('Cookie')
+    return response
 
 
 from .approval_routes import register_approval_routes

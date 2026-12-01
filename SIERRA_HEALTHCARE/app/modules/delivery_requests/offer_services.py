@@ -378,7 +378,7 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
         raise DeliveryRequestOfferError(str(exc)) from exc
     revising = request_row.status == DELIVERY_REQUEST_REVISION
     existing = db.session.execute(
-        select(DeliveryRequestOffer).where(DeliveryRequestOffer.delivery_request_id == request_row.id).with_for_update().execution_options(populate_existing=True)
+        select(DeliveryRequestOffer).where(DeliveryRequestOffer.delivery_request_id == request_row.id, DeliveryRequestOffer.workflow_cycle == request_row.workflow_cycle).with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
     # The header lock serializes first Send and all retries. The existing audit
     # row is committed atomically with the response; no parallel response table,
@@ -731,6 +731,7 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
     offer.inventory_removal_run_id = None
     if revising:
         offer.version += 1
+    offer.workflow_cycle = request_row.workflow_cycle
     # Inability without any proposed supply is a terminal Warehouse outcome,
     # never an approval of stock and never a pending requester decision.
     unable_only = bool(unable_rows) and len(unable_rows) == len(normalized) and not has_response
@@ -745,6 +746,7 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
     apply_delivery_confirmation(offer, confirmed_timing, actor_id=actor_id, now=now)
     db.session.add(offer)
     db.session.flush()
+    db.session.expire(request_row, ["offer"])
     group_by_request = persist_groups(offer, replacement_groups, int(actor_id))
     old_lines = {int(row.delivery_request_line_id):row for row in offer.lines} if revising else {}
     # Assemble all values and owner links before flushing. In a revision the
@@ -1139,6 +1141,7 @@ def expire_delivery_request_offers(*, now=None, request_id: int | None = None, l
             select(DeliveryRequestOffer.id).where(
                 DeliveryRequestOffer.id == offer_id,
                 DeliveryRequestOffer.delivery_request_id == parent_request_id,
+                DeliveryRequestOffer.workflow_cycle == parent.workflow_cycle,
                 active_offer_header_predicate(),
                 DeliveryRequestOffer.expires_at <= cutoff,
             ).with_for_update(skip_locked=True)
@@ -1618,7 +1621,7 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
         )
     return header
 
-def cancel_delivery_request(*, request_id: int, actor_user, cancellation_reason: str) -> DeliveryRequest:
+def cancel_delivery_request(*, request_id: int, actor_user, cancellation_reason: str, expected_cycle=1) -> DeliveryRequest:
     """Requester cancellation before acceptance/Booking only."""
     reason = " ".join(str(cancellation_reason or "").strip().split())
     if not reason:
@@ -1634,6 +1637,7 @@ def cancel_delivery_request(*, request_id: int, actor_user, cancellation_reason:
     if int(actor_user.id) != int(request_row.requested_by_user_id) and not bool(getattr(actor_user, "is_admin", False)):
         raise DeliveryRequestOfferError("Only the actual requester may cancel this Delivery Request.")
     _require_full_request_scope(actor_user, request_row)
+    require_request_cycle(request_row, expected_cycle)
     if request_row.status not in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_AWAITING_RESPONSE,
                                   "PENDING_DELIVERY_APPROVAL", "RETURNED_FOR_EDIT"}:
         raise DeliveryRequestOfferError("This Delivery Request can no longer be cancelled here. Use the current downstream workflow.")
@@ -1650,7 +1654,7 @@ def cancel_delivery_request(*, request_id: int, actor_user, cancellation_reason:
     now = utcnow()
     offer_id = db.session.execute(
         select(DeliveryRequestOffer.id)
-        .where(DeliveryRequestOffer.delivery_request_id == int(request_row.id))
+        .where(DeliveryRequestOffer.delivery_request_id == int(request_row.id), DeliveryRequestOffer.workflow_cycle == request_row.workflow_cycle)
         .with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if request_row.status == DELIVERY_REQUEST_AWAITING_RESPONSE:
@@ -1813,7 +1817,7 @@ def _require_full_request_scope(actor_user, request_row):
     except ValueError as exc:raise DeliveryRequestOfferError(str(exc)) from exc
 
 
-def respond_to_warehouse_offer(*, request_id: int, actor_user, action: str, rejection_reason: str | None = None, expected_version=None) -> DeliveryRequestOffer:
+def respond_to_warehouse_offer(*, request_id: int, actor_user, action: str, rejection_reason: str | None = None, expected_version=None, expected_cycle=1) -> DeliveryRequestOffer:
     request_row = db.session.execute(
         select(DeliveryRequest).where(DeliveryRequest.id == int(request_id)).with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
@@ -1821,8 +1825,9 @@ def respond_to_warehouse_offer(*, request_id: int, actor_user, action: str, reje
         raise DeliveryRequestOfferError("Delivery Request not found.")
     if not can_respond_to_warehouse_request(actor_user, request_row):
         raise PermissionError("Only the original Delivery Request requester may Accept or Reject the Warehouse response.")
+    require_request_cycle(request_row, expected_cycle)
     offer_id = db.session.execute(
-        select(DeliveryRequestOffer.id).where(DeliveryRequestOffer.delivery_request_id == request_row.id).with_for_update().execution_options(populate_existing=True)
+        select(DeliveryRequestOffer.id).where(DeliveryRequestOffer.delivery_request_id == request_row.id, DeliveryRequestOffer.workflow_cycle == request_row.workflow_cycle).with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if offer_id is None:
         raise DeliveryRequestOfferError("Warehouse has not sent a stock proposal for this request.")
@@ -1989,6 +1994,12 @@ def respond_to_warehouse_offer(*, request_id: int, actor_user, action: str, reje
     return offer
 
 
+def require_request_cycle(request_row, expected_cycle):
+    """An old tab cannot act on a newer response that happens to share a version."""
+    if type(expected_cycle) is not int or expected_cycle != request_row.workflow_cycle:
+        raise DeliveryRequestOfferError("This Delivery Request was reopened. Reload its current cycle before taking action.", status_code=409)
+
+
 def require_offer_version(offer, expected_version):
     try:
         version = int(str(expected_version))
@@ -1998,7 +2009,7 @@ def require_offer_version(offer, expected_version):
         raise DeliveryRequestOfferError("This response changed in another session. Reload before continuing.")
 
 
-def request_warehouse_changes(*, request_id, actor_user, remarks, expected_version):
+def request_warehouse_changes(*, request_id, actor_user, remarks, expected_version, expected_cycle=1):
     reason = str(remarks or '').strip()
     if not reason or len(reason) > 2000:
         raise DeliveryRequestOfferError("Explain the changes required (up to 2,000 characters).")
@@ -2013,12 +2024,13 @@ def request_warehouse_changes(*, request_id, actor_user, remarks, expected_versi
     _require_full_request_scope(actor_user, request_row)
     if not can_respond_to_warehouse_request(actor_user, request_row):
         raise DeliveryRequestOfferError("Only the original authenticated requester may request changes.")
+    require_request_cycle(request_row, expected_cycle)
     from .approval_services import assert_warehouse_approved
     try:
         assert_warehouse_approved(request_row)
     except ValueError as exc:
         raise DeliveryRequestOfferError(str(exc)) from exc
-    offer_id = db.session.execute(select(DeliveryRequestOffer.id).where(DeliveryRequestOffer.delivery_request_id==request_id)).scalar_one_or_none()
+    offer_id = db.session.execute(select(DeliveryRequestOffer.id).where(DeliveryRequestOffer.delivery_request_id==request_id, DeliveryRequestOffer.workflow_cycle==request_row.workflow_cycle)).scalar_one_or_none()
     offer = _lock_offer_graph(offer_id) if offer_id else None
     if offer is None:
         raise DeliveryRequestOfferError("Warehouse has not replied yet.")

@@ -19,7 +19,7 @@ from .approval_services import (
     edit_original_request, full_request_scope_predicate, get_approval_request,
     requester_edit_allowed, resubmit_original_request,
 )
-from .models import DeliveryRequest, DeliveryRequestLine, DELIVERY_REQUEST_PENDING_APPROVAL, DELIVERY_REQUEST_RETURNED
+from .models import DeliveryRequest, DeliveryRequestLine, DELIVERY_REQUEST_PENDING_APPROVAL, DELIVERY_REQUEST_RETURNED, current_cycle_offer
 
 
 def _load(request_id):
@@ -36,7 +36,7 @@ def _editable(row, *, requester):
     elif not approval_permissions(current_user)['edit']:
         abort(403)
     if row.approval.status not in ('PENDING', 'RETURNED') or row.status not in (
-            DELIVERY_REQUEST_PENDING_APPROVAL, DELIVERY_REQUEST_RETURNED) or row.offer or row.booking_header:
+            DELIVERY_REQUEST_PENDING_APPROVAL, DELIVERY_REQUEST_RETURNED) or current_cycle_offer(row) or row.booking_header:
         abort(409, description='Only an original request awaiting approval or correction can be edited.')
 
 
@@ -129,6 +129,9 @@ def register_approval_routes(bp):
             from SIERRA_HEALTHCARE.app.core.facets import delivery_approval_facets
             return delivery_approval_facets(current_user)
         stmt = approval_filtered_statement(current_user, filters)
+        if request.args.get('attention') == 'approval':
+            from .attention import actionable_predicate
+            stmt = stmt.where(actionable_predicate(current_user, 'approval'))
         page = paginate(stmt, request.args.get('page', 1, type=int))
         return render_template('delivery_requests/approval_list.html', request_page=page, rows=page.items, filters=filters)
 

@@ -295,7 +295,7 @@ def _evaluate_chunk(rows_with_errors, batch, *, lock=False, expected=None, locke
     stage_ids = [v['id'] for v in (expected or {}).values() if v.get('id')]
     if stage_ids:
         selections = db.session.execute(select(Selection.stage_row_id, Selection.matched_qty,
-            InvoiceLine.operations_order_line_id, InvoiceLine.invoice_qty, Invoice.status)
+            InvoiceLine.operations_order_line_id, InvoiceLine.effective_qty, Invoice.status)
             .join(InvoiceLine, InvoiceLine.id == Selection.invoice_line_id)
             .join(Invoice, Invoice.id == InvoiceLine.invoice_id).where(Selection.stage_row_id.in_(stage_ids)))
         for stage_id, matched, line_id, invoice_qty, status in selections:
@@ -657,9 +657,9 @@ def commit_batch(batch, *, actor, expected_version, progress=None):
                     included[record['operations_line_id']] = original.reconciliation_reason or batch.reconciliation_reason
             if included:
                 require_admin(actor)
-                inv_rows = db.session.execute(select(InvoiceLine.id, InvoiceLine.operations_order_line_id, InvoiceLine.invoice_qty)
+                inv_rows = db.session.execute(select(InvoiceLine.id, InvoiceLine.operations_order_line_id, InvoiceLine.effective_qty)
                     .join(Invoice, Invoice.id == InvoiceLine.invoice_id)
-                    .where(InvoiceLine.operations_order_line_id.in_(list(included)), Invoice.status == INVOICE_STATUS_ACTIVE)
+                    .where(InvoiceLine.operations_order_line_id.in_(list(included)), Invoice.status == INVOICE_STATUS_ACTIVE, InvoiceLine.effective_qty > 0)
                     .order_by(InvoiceLine.id).execution_options(yield_per=CHUNK_SIZE))
                 for inv_chunk in chunks_iter(inv_rows):
                     db.session.execute(insert(OpeningInvoiceMatch), [dict(opening_id=opening_ids[line_id], invoice_line_id=invoice_line_id,

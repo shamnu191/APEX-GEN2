@@ -19,7 +19,7 @@
     const buttons=[...document.querySelectorAll('.request-response-section button,.request-cancel-section button,#requestWarehouseChanges,#warehouseChangesForm button')];
     const previous=buttons.map(b=>b.disabled);buttons.forEach(b=>b.disabled=true);
     try{
-      const r=await fetch(url,{method:'POST',headers,credentials:'same-origin',body:JSON.stringify({...payload,version:window.DELIVERY_OFFER_VERSION})});
+      const r=await fetch(url,{method:'POST',headers,credentials:'same-origin',body:JSON.stringify({...payload,version:window.DELIVERY_OFFER_VERSION,workflow_cycle:Number(window.DELIVERY_REQUEST_CYCLE||1)})});
       const data=await r.json().catch(()=>null);
       if(!data||!r.ok||data.ok===false)throw new Error(data?.error||'Unable to save this action. Reload to check your session and the current response.');
       window.erpPhase4?.toast?.(data.message||successFallback);

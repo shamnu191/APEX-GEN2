@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship, query_expression
+from sqlalchemy.dialects.postgresql import JSONB
 
 from SIERRA_HEALTHCARE.app.core.timezone import utcnow
 from SIERRA_HEALTHCARE.app.extensions import db
@@ -144,6 +145,8 @@ class DeliveryRequest(db.Model):
     __tablename__ = "delivery_requests"
     __table_args__ = (
         UniqueConstraint("request_ref", name="uq_delivery_requests_ref"),
+        CheckConstraint("workflow_cycle >= 1", name="ck_drq_workflow_cycle"),
+        Index("ix_drq_action_owner_status", "requested_by_user_id", "status", "id"),
         CheckConstraint(_delivery_window_constraint("requested_delivery"), name="ck_drq_requested_delivery_window"),
         CheckConstraint("request_type IN ('PO_DELIVERY','PRIVATE','CELIAC')", name="ck_delivery_requests_request_type"),
         CheckConstraint(
@@ -195,6 +198,9 @@ class DeliveryRequest(db.Model):
     status: Mapped[str] = mapped_column(
         String(32), nullable=False, default=DELIVERY_REQUEST_PENDING_WAREHOUSE, server_default=DELIVERY_REQUEST_PENDING_WAREHOUSE
     )
+    # A reopened request keeps its identity while starting a fresh approval and
+    # stock-response cycle. Old responses remain historical, never active holds.
+    workflow_cycle: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1, server_default="1")
     # The migration exempts historical requests; all new requests need approval.
     approval_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     request_type: Mapped[str] = mapped_column(
@@ -252,7 +258,8 @@ class DeliveryRequest(db.Model):
         order_by="DeliveryRequestLine.id",
     )
     offer: Mapped["DeliveryRequestOffer"] = relationship(
-        "DeliveryRequestOffer", back_populates="delivery_request", uselist=False, passive_deletes=True
+        "DeliveryRequestOffer", uselist=False, viewonly=True,
+        primaryjoin="and_(DeliveryRequest.id == DeliveryRequestOffer.delivery_request_id, DeliveryRequest.workflow_cycle == DeliveryRequestOffer.workflow_cycle)"
     )
     approval = relationship("DeliveryRequestApproval", back_populates="delivery_request", uselist=False,
                             passive_deletes=True)
@@ -432,7 +439,8 @@ class DeliveryRequestOffer(db.Model):
     __tablename__ = "delivery_request_offers"
     __table_args__ = (
         UniqueConstraint("offer_ref", name="uq_delivery_request_offers_ref"),
-        UniqueConstraint("delivery_request_id", name="uq_delivery_request_offers_request"),
+        CheckConstraint("workflow_cycle >= 1", name="ck_drq_offer_workflow_cycle"),
+        UniqueConstraint("delivery_request_id", "workflow_cycle", name="uq_delivery_request_offers_request_cycle"),
         CheckConstraint(_delivery_window_constraint("requested_delivery"), name="ck_dro_requested_delivery_window"),
         CheckConstraint(_delivery_window_constraint("confirmed_delivery"), name="ck_dro_confirmed_delivery_window"),
         CheckConstraint(
@@ -458,6 +466,7 @@ class DeliveryRequestOffer(db.Model):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     offer_ref: Mapped[str] = mapped_column(String(32), nullable=False)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    workflow_cycle: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1, server_default="1")
     change_request_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
     delivery_request_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("delivery_requests.id", ondelete="RESTRICT"), nullable=False
@@ -491,7 +500,7 @@ class DeliveryRequestOffer(db.Model):
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
-    delivery_request: Mapped[DeliveryRequest] = relationship("DeliveryRequest", back_populates="offer")
+    delivery_request: Mapped[DeliveryRequest] = relationship("DeliveryRequest")
     creator = relationship("User", foreign_keys=[created_by_user_id])
     responder = relationship("User", foreign_keys=[responded_by_user_id])
     lines: Mapped[list["DeliveryRequestOfferLine"]] = relationship(
@@ -723,4 +732,45 @@ class DeliveryRequestOfferAllocationLine(db.Model):
     inventory_receipt = relationship("InventoryReceipt")
     inventory_allocation = relationship("InventoryReceiptLocation")
     location = relationship("Location")
+
+
+def current_cycle_offer(request_row):
+    """The active-cycle response; earlier cycles remain available in history."""
+    row = getattr(request_row, "request", request_row)
+    offer = getattr(row, "offer", None)
+    if offer is None:
+        return None
+    return offer if int(getattr(offer, "workflow_cycle", 1) or 1) == int(getattr(row, "workflow_cycle", 1) or 1) else None
+
+
+class DeliveryRequestReopening(db.Model):
+    """Append-only rejection/reopening evidence on the original request ID."""
+    __tablename__ = "delivery_request_reopenings"
+    __table_args__ = (
+        UniqueConstraint("reopen_ref", name="uq_drq_reopening_ref"),
+        UniqueConstraint("delivery_request_id", "workflow_cycle", name="uq_drq_reopening_cycle"),
+        UniqueConstraint("audit_event_id", name="uq_drq_reopening_audit"),
+        CheckConstraint("workflow_cycle > 1", name="ck_drq_reopening_cycle"),
+        CheckConstraint("previous_status IN ('REJECTED','REJECTED_BY_WAREHOUSE')", name="ck_drq_reopening_previous_status"),
+        CheckConstraint("new_status = 'PENDING_DELIVERY_APPROVAL'", name="ck_drq_reopening_new_status"),
+        CheckConstraint("length(btrim(reason)) > 0", name="ck_drq_reopening_reason"),
+        Index("ix_drq_reopening_request_created", "delivery_request_id", "created_at", "id"),
+        Index("ix_drq_reopening_ref", "reopen_ref"),
+    )
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    reopen_ref: Mapped[str] = mapped_column(String(32), nullable=False)
+    delivery_request_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("delivery_requests.id", ondelete="RESTRICT"), nullable=False)
+    workflow_cycle: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    previous_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    new_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    previous_rejection_reason: Mapped[str | None] = mapped_column(Text)
+    previous_offer_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("delivery_request_offers.id", ondelete="RESTRICT"))
+    previous_offer_version: Mapped[int | None] = mapped_column(BigInteger)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    actor_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    audit_event_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("audit_events.id", ondelete="RESTRICT"), nullable=False)
+    previous_snapshot: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    actor = relationship("User")
+    request = relationship("DeliveryRequest")
 

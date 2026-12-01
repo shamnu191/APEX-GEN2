@@ -18,6 +18,7 @@ from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import (
     DELIVERY_REQUEST_PENDING_WAREHOUSE,
     DELIVERY_REQUEST_REJECTED_BY_WAREHOUSE,
     DeliveryRequest,
+    current_cycle_offer,
 )
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.workflow_notifications import emit_event
 
@@ -45,14 +46,14 @@ def can_warehouse_reject(row, actor_user) -> bool:
     if (not actor_user.is_active or actor_user.access_status != "ACTIVE"
             or not permissions.view or not permissions.edit):
         return False
-    if row.status not in ELIGIBLE_STATES or row.offer is not None or row.booking_header is not None:
+    if row.status not in ELIGIBLE_STATES or current_cycle_offer(row) is not None or row.booking_header is not None:
         return False
     if row.approval_required is not False and (row.approval is None or row.approval.status != "APPROVED"):
         return False
     return True
 
 
-def reject_warehouse_delivery_request(*, request_id: int, actor_user, reason: str):
+def reject_warehouse_delivery_request(*, request_id: int, actor_user, reason: str, expected_cycle=1):
     """Return (canonical row, changed). Identical committed retries are read-only.
 
     Lock ordering begins with the DRQ header, matching Warehouse response,
@@ -85,11 +86,13 @@ def reject_warehouse_delivery_request(*, request_id: int, actor_user, reason: st
     from .approval_services import has_full_request_scope
     if not has_full_request_scope(actor, row):
         raise PermissionError("This Delivery Request is outside your authorized Warehouse scope.")
+    if type(expected_cycle) is not int or expected_cycle != row.workflow_cycle:
+        raise WarehouseRejectionConflict('This Delivery Request was reopened. Reload its current cycle before rejecting it.')
     if row.status == DELIVERY_REQUEST_REJECTED_BY_WAREHOUSE:
         if row.warehouse_rejected_by_user_id == actor.id and row.warehouse_rejection_reason == reason:
             return row, False
         raise WarehouseRejectionConflict("This request has already been rejected by Warehouse. Reload its history.")
-    if row.status not in ELIGIBLE_STATES or row.offer is not None or row.booking_header is not None:
+    if row.status not in ELIGIBLE_STATES or current_cycle_offer(row) is not None or row.booking_header is not None:
         raise WarehouseRejectionConflict("This Delivery Request is no longer eligible for Warehouse rejection. Reload its current status.")
     from .approval_services import assert_warehouse_approved
     try:
@@ -120,6 +123,6 @@ def reject_warehouse_delivery_request(*, request_id: int, actor_user, reason: st
         capability="view", message=f"Delivery Request {row.request_ref} was rejected by Warehouse. Reason: {reason}",
         source_type="DELIVERY_REQUEST", source_id=int(row.id),
         target_action="DELIVERY_REQUESTER_REVIEW",
-        event_key=f"delivery-request-warehouse-rejected:{row.id}", reference=row.request_ref,
+        event_key=f"delivery-request-warehouse-rejected:{row.id}:{row.workflow_cycle}", reference=row.request_ref,
     )
     return row, True

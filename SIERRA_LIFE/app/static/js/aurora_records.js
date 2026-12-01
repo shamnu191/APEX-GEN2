@@ -12,61 +12,90 @@
   const fact = (label,value) => `<div class="ar-fact"><small>${esc(label)}</small><strong>${esc(/qty|quantity|received|^available$|^booked|^on hold|held|^released$|^transferred$|^returned$|^still out$/i.test(label)?fmt(value):display(value))}</strong></div>`;
   const facts = rows => `<div class="ar-facts">${rows.map(r=>fact(...r)).join('')}</div>`;
   const cell = (r,k) => typeof k === 'function' ? k(r) : r[k];
-  function table(title,rows,cols) {
+  // These objects are consumed by this renderer and the server catalog compiler.
+  const previewDefinitions = /* apex-table-definitions */ [{"key":"inventory.summary_preview_positions","module":"Inventory","label":"Stock by batch and location","permissions":["inventory"],"workspaces":["life"],"columns":[{"key":"batch","label":"Batch"},{"key":"mfg","label":"MFG","field":"mfg_date"},{"key":"exp","label":"EXP","field":"exp_date"},{"key":"warehouse","label":"Warehouse"},{"key":"location","label":"Location","default_width":240,"wrap_allowed":true},{"key":"on_hand_qty","label":"On Hand","format":"number","default_alignment":"right","min_width":72},{"key":"booked_qty","label":"Booked","format":"number","default_alignment":"right","min_width":72,"permissions":["operations_order_tracking"]},{"key":"held_stock","label":"Held Stock","format":"number","default_alignment":"right","min_width":72},{"key":"available_qty","label":"Available","format":"number","default_alignment":"right","min_width":72}],"render_context":{"kind":"right-panel","label":"Record preview","host":"aurora","record_kind":"summary","renderer":"record-table","blueprint":"inventory","endpoint":"inventory.inventory_summary","template":"inventory/summary.html","scripts":["js/aurora_records.js"]},"submodule_id":"inventory.summary","submodule":"Inventory Summary"},{"key":"inventory.analysis_preview_positions","module":"Inventory","label":"Stock by batch and location","permissions":["inventory"],"workspaces":["life"],"columns":[{"key":"batch","label":"Batch"},{"key":"mfg","label":"MFG","field":"mfg_date"},{"key":"exp","label":"EXP","field":"exp_date"},{"key":"warehouse","label":"Warehouse"},{"key":"location","label":"Location","default_width":240,"wrap_allowed":true},{"key":"on_hand_qty","label":"On Hand","format":"number","default_alignment":"right","min_width":72},{"key":"booked_qty","label":"Booked","format":"number","default_alignment":"right","min_width":72,"permissions":["operations_order_tracking"]},{"key":"held_stock","label":"Held Stock","format":"number","default_alignment":"right","min_width":72},{"key":"available_qty","label":"Available","format":"number","default_alignment":"right","min_width":72},{"key":"sfda_status","label":"SFDA"},{"key":"flag_status","label":"Flag"}],"render_context":{"kind":"right-panel","label":"Record preview","host":"aurora","record_kind":"analysis","renderer":"record-table","blueprint":"inventory","endpoint":"inventory.item_analysis","template":"inventory/item_analysis.html","scripts":["js/aurora_records.js"]},"submodule_id":"inventory.item_analysis","submodule":"Item Analysis"},{"key":"inventory.preview_commitments","module":"Inventory","label":"Commitments outside these positions","permissions":["inventory"],"workspaces":["life"],"columns":[{"key":"label","label":"Scope"},{"key":"booked_qty","label":"Booked","format":"number","default_alignment":"right","min_width":72,"permissions":["operations_order_tracking"]},{"key":"on_hold_qty","label":"Sales PO On Hold","format":"number","default_alignment":"right","min_width":72,"permissions":["operations_order_tracking"]}],"render_context":{"kind":"right-panel","label":"Item Analysis — Record preview","host":"aurora","record_kind":"analysis","renderer":"record-table","blueprint":"inventory","endpoint":"inventory.item_analysis","template":"inventory/item_analysis.html","scripts":["js/aurora_records.js"],"alternates":[{"kind":"right-panel","label":"Inventory Summary — Record preview","host":"aurora","record_kind":"summary","renderer":"record-table","blueprint":"inventory","endpoint":"inventory.inventory_summary","template":"inventory/summary.html","scripts":["js/aurora_records.js"],"id":"inventory-summary"}]},"submodule_id":"inventory.commitments","submodule":"Inventory Summary / Item Analysis"},{"key":"inventory.preview_positions","module":"Inventory","label":"Exact warehouse positions","permissions":["inventory"],"workspaces":["life"],"columns":[{"key":"location_label","label":"Location"},{"key":"quantity","label":"On Hand","format":"number","default_alignment":"right","min_width":72},{"key":"booking_allocated_quantity","label":"Booked","format":"number","default_alignment":"right","min_width":72,"permissions":["operations_order_tracking"]},{"key":"held_stock_quantity","label":"Held Stock","format":"number","default_alignment":"right","min_width":72},{"key":"available_quantity","label":"Available","format":"number","default_alignment":"right","min_width":72}],"render_context":{"kind":"right-panel","label":"Record preview","host":"aurora","record_kind":"inventory","renderer":"record-table","blueprint":"inventory","endpoint":"inventory.list_inventory","template":"inventory/list.html","scripts":["js/aurora_records.js"]},"submodule_id":"inventory.active_inventory","submodule":"Active Inventory"},{"key":"inventory.movement_preview","module":"Inventory","module_id":"inventory","submodule_id":"inventory.movement_history","label":"Recorded movement","permissions":["inventory"],"workspaces":["life"],"columns":[{"key":"field","field":"label","label":"Field","default_width":180,"min_width":120,"required":true,"wrap_allowed":false},{"key":"details","field":"value","label":"Value","default_width":420,"min_width":180,"wrap_allowed":true}],"render_context":{"kind":"right-panel","label":"Record preview","host":"aurora","record_kind":"movement","renderer":"record-table","blueprint":"inventory","endpoint":"inventory.movement_history","template":"inventory/movement_history.html","scripts":["js/aurora_records.js"]},"submodule":"Movement History"},{"key":"warehouse.factory_preview_batches","module":"Warehouse","label":"Factory dispatch items and recorded batches","permissions":["warehouse_receipt"],"workspaces":["life"],"columns":[{"key":"po_line","label":"PO Line"},{"key":"item","label":"Item","default_width":240,"wrap_allowed":true},{"key":"dispatch","label":"Factory Dispatch"},{"key":"batch","label":"Batch"},{"key":"mfg_date","label":"MFG"},{"key":"exp_date","label":"EXP"},{"key":"qty","label":"Dispatched Quantity","format":"number","default_alignment":"right","min_width":72}],"render_context":{"kind":"right-panel","label":"Record preview","host":"aurora","record_kind":"receipts","renderer":"record-table","blueprint":"warehouse_receipts","endpoint":"warehouse_receipts.list_receipts","template":"warehouse_receipts/list.html","scripts":["js/aurora_records.js"]}},{"key":"warehouse.factory_preview_quantities","module":"Warehouse","label":"Current receiving quantities","permissions":["warehouse_receipt"],"workspaces":["life"],"columns":[{"key":"line_number","label":"PO Line"},{"key":"item","label":"Item","default_width":240,"wrap_allowed":true},{"key":"confirmed_qty","label":"Confirmed Quantity","format":"number","default_alignment":"right","min_width":72},{"key":"received_qty","label":"Received Quantity","format":"number","default_alignment":"right","min_width":72},{"key":"remaining_qty","label":"Remaining Quantity","format":"number","default_alignment":"right","min_width":72}],"render_context":{"kind":"right-panel","label":"Record preview","host":"aurora","record_kind":"receipts","renderer":"record-table","blueprint":"warehouse_receipts","endpoint":"warehouse_receipts.list_receipts","template":"warehouse_receipts/list.html","scripts":["js/aurora_records.js"]}},{"key":"warehouse.factory_preview_history","module":"Warehouse","label":"Receipt history","permissions":["warehouse_receipt"],"workspaces":["life"],"columns":[{"key":"receipt_ref","label":"Receipt"},{"key":"batch","label":"Batch"},{"key":"mfg_date","label":"MFG"},{"key":"exp_date","label":"EXP"},{"key":"good_qty","label":"Good Quantity","format":"number","default_alignment":"right","min_width":72},{"key":"damage_qty","label":"Damaged Quantity","format":"number","default_alignment":"right","min_width":72}],"render_context":{"kind":"right-panel","label":"Record preview","host":"aurora","record_kind":"receipts","renderer":"record-table","blueprint":"warehouse_receipts","endpoint":"warehouse_receipts.list_receipts","template":"warehouse_receipts/list.html","scripts":["js/aurora_records.js"]}},{"key":"warehouse.receipt_preview_batches","module":"Warehouse","label":"Shipment items and recorded batches","permissions":["warehouse_receipt"],"workspaces":["life"],"columns":[{"key":"item","label":"Item","default_width":240,"wrap_allowed":true},{"key":"batch","label":"Batch"},{"key":"mfg_date","label":"MFG"},{"key":"exp_date","label":"EXP"},{"key":"expected","label":"Expected","format":"number","default_alignment":"right","min_width":72},{"key":"status","label":"Status"}],"render_context":{"kind":"right-panel","label":"Record preview","host":"aurora","record_kind":"receipts","renderer":"record-table","blueprint":"warehouse_receipts","endpoint":"warehouse_receipts.list_receipts","template":"warehouse_receipts/list.html","scripts":["js/aurora_records.js"]}},{"key":"transfer_out.preview_batches","module":"Warehouse","label":"Transferred stock and exact batches","permissions":["transfer_out","transfer_return"],"workspaces":["life"],"columns":[{"key":"item","label":"Item / NUPCO","default_width":240,"wrap_allowed":true},{"key":"batch","label":"Batch"},{"key":"mfg_date","label":"MFG"},{"key":"exp_date","label":"EXP"},{"key":"location","label":"Location","default_width":240,"wrap_allowed":true},{"key":"quantity","label":"Quantity","format":"number","default_alignment":"right","min_width":72},{"key":"returned_qty","label":"Returned","format":"number","default_alignment":"right","min_width":72}],"render_context":{"kind":"right-panel","label":"Record preview","host":"aurora","record_kind":"transfer","renderer":"record-table","blueprint":"transfer_out","endpoint":"transfer_out.list_transfers","template":"transfer_out/list.html","scripts":["js/aurora_records.js"]}},{"key":"transfer_out.preview_returns","module":"Warehouse","label":"Recorded returns","permissions":["transfer_out","transfer_return"],"workspaces":["life"],"columns":[{"key":"return_ref","label":"Reference"},{"key":"quantity","label":"Quantity","format":"number","default_alignment":"right","min_width":72},{"key":"date","label":"Date"},{"key":"reason","label":"Reason","default_width":240,"wrap_allowed":true}],"render_context":{"kind":"right-panel","label":"Record preview","host":"aurora","record_kind":"transfer","renderer":"record-table","blueprint":"transfer_out","endpoint":"transfer_out.list_transfers","template":"transfer_out/list.html","scripts":["js/aurora_records.js"]}},{"key":"warehouse.holdings_preview_positions","module":"Warehouse","label":"Held batches and current physical positions","permissions":["warehouse_stock_holdings"],"workspaces":["life"],"columns":[{"key":"item","label":"Item","default_width":240,"wrap_allowed":true},{"key":"batch","label":"Batch"},{"key":"mfg_date","label":"MFG"},{"key":"exp_date","label":"EXP"},{"key":"current_location","label":"Current Location"},{"key":"position_qty","label":"Quantity at Location","format":"number","default_alignment":"right","min_width":72},{"key":"remaining","label":"Line Remaining","format":"number","default_alignment":"right","min_width":72}],"render_context":{"kind":"right-panel","label":"Record preview","host":"aurora","record_kind":"holdings","renderer":"record-table","blueprint":"warehouse_stock_holdings","endpoint":"warehouse_stock_holdings.list_holdings","template":"warehouse_stock_holdings/list.html","scripts":["js/aurora_records.js"]}},{"key":"procurement.request_preview_lines","module":"Procurement","label":"Requested products and current response","permissions":["procurement_my_orders"],"workspaces":["life"],"columns":[{"key":"po_line","label":"PO Line"},{"key":"product","label":"Product / NUPCO","default_width":240,"wrap_allowed":true},{"key":"ordered_qty","label":"Ordered","format":"number","default_alignment":"right","min_width":72},{"key":"confirmed_qty","label":"Confirmed","format":"number","default_alignment":"right","min_width":72},{"key":"waiting_qty","label":"Waiting","format":"number","default_alignment":"right","min_width":72},{"key":"confirmation_status_label","label":"Status"}],"render_context":{"kind":"right-panel","label":"Record preview","host":"aurora","record_kind":"order_requests","renderer":"record-table","blueprint":"procurement","endpoint":"procurement.my_orders","template":"procurement/my_orders.html","scripts":["js/aurora_records.js"]}},{"key":"shipments.preview_lines","module":"Procurement","label":"Shipment products","permissions":["procurement_upcoming_shipments"],"workspaces":["life"],"columns":[{"key":"po_ref","label":"PO"},{"key":"product","label":"Product / NUPCO","default_width":240,"wrap_allowed":true},{"key":"shipped_qty","label":"Shipped Quantity","format":"number","default_alignment":"right","min_width":72}],"render_context":{"kind":"right-panel","label":"Record preview","host":"aurora","record_kind":"shipments","renderer":"record-table","blueprint":"shipments","endpoint":"shipments.upcoming_shipments","template":"shipments/upcoming.html","scripts":["js/aurora_records.js"]}}];
+  const previewSchemas = new Map(previewDefinitions.map(definition=>[definition.key,definition]));
+  function table(title,rows,cols,tableKey='') {
     if (!rows?.length) return `<section class="ar-section"><h3>${esc(title)}</h3><p class="ar-note">No records in this view.</p></section>`;
-    return `<section class="ar-section"><h3>${esc(title)}</h3><div class="ar-table-wrap"><table class="ar-table"><thead><tr>${cols.map(c=>`<th${c[2]?' class="ar-number"':''}>${esc(c[0])}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${cols.map(c=>`<td${c[2]?' class="ar-number"':''}>${esc((c[2]?fmt:display)(cell(r,c[1])))}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`;
+    const identity=tableKey?` data-layout-key="${esc(tableKey)}"`:'';
+    const columnKey=c=>c[3]||(typeof c[1]==='string'?c[1]:'');
+    return `<section class="ar-section"><h3>${esc(title)}</h3><div class="ar-table-wrap"><table class="ar-table"${identity}><thead><tr>${cols.map(c=>`<th${columnKey(c)?` data-layout-column="${esc(columnKey(c))}"`:''}${c[2]?' class="ar-number"':''}>${esc(c[0])}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${cols.map(c=>`<td${columnKey(c)?` data-layout-column="${esc(columnKey(c))}"`:''}${c[2]?' class="ar-number"':''}>${esc((c[2]?fmt:display)(cell(r,c[1])))}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`;
+  }
+  function previewTable(key,rows,values={}) {
+    const definition=previewSchemas.get(key);
+    return table(definition.label,rows,definition.columns.map(column=>[column.label,values[column.key]||column.field||column.key,column.format==='number',column.key]),key);
   }
   function steps(rows) {
     return `<div class="ar-timeline" aria-label="Recorded progress">${rows.map((s,i)=>`<div class="ar-step ${s.completed||s.done?'done':s.current||s.active?'current':''}"><b>${s.completed||s.done?'✓':i+1}</b><strong>${esc(s.label||s.title||s.name)}</strong><small>${esc(s.date_display||s.date||s.detail||'')}</small></div>`).join('')}</div>`;
   }
-  const batchCols=[['Batch','batch'],['MFG','mfg_date'],['EXP','exp_date'],['Warehouse','warehouse'],['Location','location'],['On Hand',r=>r.on_hand_qty??r.qty,true],['Booked','booked_qty',true],['On Hold','on_hold_qty',true],['Available','available_qty',true]];
   const product = r => [r.item_name,r.item_code,r.nupco_code].filter(Boolean).join(' · ');
   function renderJSON(kind,data) {
     let summary='',detail='';const d=data.shipment||data.transfer||data.holding||data.inventory||data.po||data.movement||data.status||data;
     if (kind==='summary'||kind==='analysis') {
-      detail=table('Stock by batch and location',data.rows,kind==='analysis'?[...batchCols,['SFDA','sfda_status'],['Flag','flag_status']]:batchCols);
+      detail=(data.rows||[]).length?previewTable(kind==='analysis'?'inventory.analysis_preview_positions':'inventory.summary_preview_positions',data.rows,{on_hand_qty:r=>r.on_hand_qty??r.qty}):'<h3>Stock by batch and location</h3><p class="ar-note">No current non-expired stock.</p>';
       if(kind==='analysis'&&data.overview_metrics){summary=`<div class="ar-facts ia-overview-metrics">${data.overview_metrics.map(m=>`<div class="ar-fact" data-analysis-metric="${esc(m.key)}"><small>${esc(m.label)}</small><strong>${esc(m.value)}</strong></div>`).join('')}</div><p class="ar-note">${esc(data.scope_note)}</p>${data.cycle_scope_note?`<p class="ar-note">${esc(data.cycle_scope_note)}</p>`:''}`;}
-      if(data.metrics?.visible) summary+=facts([['Booked Quantity',data.metrics.booked_qty],['On Hold Quantity',data.metrics.on_hold_qty]]);
-      if(data.summary_rows?.length)detail+=table('Commitments outside these positions',data.summary_rows,[['Scope','label'],['Booked','booked_qty',true],['On Hold','on_hold_qty',true]]);
+      if(data.metrics?.visible) summary+=facts([['Booked Quantity',data.metrics.booked_qty],['Sales PO On Hold',data.metrics.on_hold_qty]]);
+      if(data.summary_rows?.length)detail+=previewTable('inventory.preview_commitments',data.summary_rows);
       if(data.metrics?.reconciliation_issue)summary+='<p class="ar-error">Commitments require reconciliation. Review the full stock record.</p>';
     } else if(kind==='inventory') {
       summary=facts([['Batch',d.batch],['MFG',d.mfg_date],['EXP',d.exp_date],['SFDA',d.sfda_status_label]]);
-      detail=table('Exact warehouse positions',d.allocations,[['Location','location_label'],['On Hand','quantity',true],['Booked','booking_allocated_quantity',true],['On Hold','on_hold_quantity',true],['Warehouse Held','warehouse_held_quantity',true],['Available','available_quantity',true]]);
+      detail=previewTable('inventory.preview_positions',d.allocations);
       summary+=facts([['Received',d.received_qty],['Transferred Out',d.transferred_out_qty],['Returned',d.returned_qty],['Issue',d.stock_issue_label]]);
+    } else if(kind==='factory_receipts') {
+      const lines=data.lines||[];
+      const sources=lines.flatMap(line=>(line.dispatch_options||[])
+        .filter(source=>!line.selected_dispatch_id||String(source.id)===String(line.selected_dispatch_id))
+        .map(source=>({...source,line})));
+      summary=facts([['PO Reference',d.po_ref],['Factory Dispatch',sources.map(source=>source.dispatch_ref).join(' · ')],
+        ['Awaiting Receipt',sources.reduce((total,source)=>total+BigInt(source.remaining_qty||0),0n).toString()]]);
+      const batches=sources.flatMap(source=>(source.batches?.length?source.batches:[{}]).map(batch=>({
+        ...batch,dispatch:source.dispatch_ref,item:product(source.line),po_line:source.line.line_number,
+        batch:batch.batch_number||'Not recorded in historical Dispatch'})));
+      detail=previewTable('warehouse.factory_preview_batches',batches);
+      detail+=previewTable('warehouse.factory_preview_quantities',lines,{item:product});
+      const selectedSources=new Set(sources.map(source=>String(source.id)));
+      const receiptHistory=(data.receipts||[]).filter(receipt=>selectedSources.has(String(receipt.dispatch_line_id)));
+      if(receiptHistory.length)detail+=previewTable('warehouse.factory_preview_history',receiptHistory);
+      const receiptHistoryPage=data.receipt_history;
+      if(receiptHistoryPage&&receiptHistoryPage.total>receiptHistory.length){
+        const historyUrl=safe(receiptHistoryPage.full_details_url);
+        detail+=`<p class="ar-note">Showing ${fmt(receiptHistory.length)} of ${fmt(receiptHistoryPage.total)} receipts.${historyUrl?` <a href="${esc(historyUrl)}">View complete receipt history</a>`:''}</p>`;
+      }
+      if(d.can_receive)detail+='<p class="ar-note">Use Confirm Received to enter the actual good and damaged quantities, verify batches, and allocate stock.</p>';
     } else if(kind==='receipts') {
       summary=steps(d.steps||[])+facts([['Shipment Quantity',d.shipment_qty],['Good Received',d.good_received_qty],['Damage / Missing',`${fmt(d.damage_qty)} / ${fmt(d.missing_qty)}`],['Remaining',d.remaining_qty]]);
       const batches=(d.lines||[]).flatMap(l=>(l.batches?.length?l.batches:[{}]).map(b=>({...b,item:product(l),batch:b.batch_number||'Not recorded',expected:b.qty??l.shipment_qty,good:l.good_received_qty,status:l.receiving_status_label})));
-      detail=table('Shipment items and recorded batches',batches,[['Item','item'],['Batch','batch'],['MFG','mfg_date'],['EXP','exp_date'],['Expected','expected',true],['Status','status']]);
+      detail=previewTable('warehouse.receipt_preview_batches',batches);
       summary+=facts([['Supplier',d.supplier],['Arrival',d.warehouse_arrival_date],['BL Number',d.bl_number],['SFDA',d.sfda_status_label]]);
     } else if(kind==='transfer') {
       summary=facts([['Transferred',d.total_quantity],['Returned',d.returned_quantity],['Still Out',d.still_out_quantity],['Date',d.transfer_date]]);
-      detail=table('Transferred stock and exact batches',(d.batches||[]).flatMap(b=>(b.sources?.length?b.sources:[{}]).map(s=>({...b,...s,item:product(b)}))),[['Item / NUPCO','item'],['Batch','batch'],['MFG','mfg_date'],['EXP','exp_date'],['Location','location'],['Quantity','quantity',true],['Returned','returned_qty',true]]);
-      if(d.returns?.length)detail+=table('Recorded returns',d.returns,[['Reference','return_ref'],['Quantity','quantity',true],['Date','date'],['Reason','reason']]);
+      detail=previewTable('transfer_out.preview_batches',(d.batches||[]).flatMap(b=>(b.sources?.length?b.sources:[{}]).map(s=>({...b,...s,item:product(b)}))));
+      if(d.returns?.length)detail+=previewTable('transfer_out.preview_returns',d.returns);
       summary+=facts([['Destination',d.destination_display],['Confirmed By',d.confirmed_by],['Confirmed At',d.confirmed_at],['Remarks',d.remarks]]);
     } else if(kind==='holdings') {
       summary=facts([['Original Held',d.original],['Released',d.released],['Transferred',d.transferred],['Remaining Held',d.remaining]]);
-      detail=table('Held batches and current physical positions',(d.lines||[]).flatMap(l=>(l.positions?.length?l.positions:[{}]).map(p=>({...l,current_location:p.location||'—',position_qty:p.quantity,item:product(l)}))),[['Item','item'],['Batch','batch'],['MFG','mfg_date'],['EXP','exp_date'],['Current Location','current_location'],['Quantity at Location','position_qty',true],['Line Remaining','remaining',true]]);
+      detail=previewTable('warehouse.holdings_preview_positions',(d.lines||[]).flatMap(l=>(l.positions?.length?l.positions:[{}]).map(p=>({...l,current_location:p.location||'—',position_qty:p.quantity,item:product(l)}))));
       summary+=facts([['Warehouse',d.warehouse],['Held For',d.held_for],['Created',d.created_at],['Created By',d.created_by]]);
     } else if(kind==='open_orders') {
-      summary=window.ApexOpenOrderView?.metrics(d.operational_view)||'';
+      summary=(window.ApexSupplierConfirmation?.summaryMarkup({...d.supplier_review,hide_status_badge:true})||'')+(window.ApexOpenOrderView?.metrics(d.operational_view)||'');
       detail=window.ApexOpenOrderView?.items(d.operational_view)||'';
     } else if(kind==='order_requests') {
       summary=steps([{label:'Requested',completed:true,date:d.request_date},{label:d.status,current:true,detail:d.order_etd_display?'ETD '+d.order_etd_display:''}]);
-      detail=table('Requested products and current response',d.lines,[['PO Line','po_line'],['Product / NUPCO',product],['Ordered',r=>r.ordered_qty_exact??r.ordered_qty,true],['Confirmed',r=>r.confirmed_qty_exact??r.confirmed_qty,true],['Waiting',r=>r.waiting_qty_exact??r.waiting_qty,true],['Status','confirmation_status_label']]);
+      detail=previewTable('procurement.request_preview_lines',d.lines,{product,ordered_qty:r=>r.ordered_qty_exact??r.ordered_qty,confirmed_qty:r=>r.confirmed_qty_exact??r.confirmed_qty,waiting_qty:r=>r.waiting_qty_exact??r.waiting_qty});
 
     } else if(kind==='shipments') {
       summary=steps(d.steps||[])+facts([['BL Number',d.bl_number],['Transport',d.transport_mode||d.mode],['ETD',d.dispatch_date],['ETA',d.expected_arrival_date||d.eta]]);
-      detail=table('Shipment products',d.lines,[['PO','po_ref'],['Product / NUPCO',product],['Shipped Quantity',r=>r.shipped_qty??r.quantity,true]]);
+      detail=previewTable('shipments.preview_lines',d.lines,{product,shipped_qty:r=>r.shipped_qty??r.quantity});
     } else if(kind==='procurement') {
-      summary='';
-      const review=d.supplier_review||{};
-      summary+=steps([{label:'Created',completed:true,date:d.created_at},{label:'Supplier response',completed:!!review.has_response,current:false,detail:review.has_response?'Recorded':'Awaiting response'},{label:'Current order status',current:true,detail:d.status_label}]);
-      detail=table('Products and supplier confirmation',d.lines,[['Product / NUPCO',product],['Ordered',r=>r.ordered_qty_exact??r.ordered_qty??r.quantity,true],['Confirmed',r=>r.supplier_approved_qty_exact??r.supplier_approved_qty,true],['Remaining Dispatch','remaining_dispatch',true],['Local Receipt Remaining','remaining_receipt',true],['Route','procurement_route']]);
-      if(d.dispatches?.length) detail+=table('Recorded dispatches',d.dispatches,[['Reference','dispatch_ref'],['Quantity',r=>r.quantity??r.dispatched_qty,true],['Status',r=>r.status_label??r.status],['Date',r=>r.dispatch_date??r.etd]]);
+      const review=d.supplier_review||{},lines=review.lines||[];
+      summary=window.ApexSupplierConfirmation?.summaryMarkup({...review,hide_status_badge:true})||'';
+      detail='<div data-procurement-line-actions></div>';
+      if(lines.length>10)detail+=`<p class="ar-note">${esc(lines.length)} PO lines · Pending lines are shown first. Open View for all lines and history.</p>`;
+      if(!review.visible)detail+=`<p class="ar-note">${esc(review.status_label||'Place the Purchase Order before recording supplier responses.')}</p>`;
     } else if(kind==='movement') {
       // Only actual movement fields returned by the canonical ledger endpoint.
       const labels={inventory_ref:'Inventory',po:'PO',po_ref:'PO',item_code:'Item Code',nupco:'NUPCO',item_name:'Item',batch:'Batch',movement_type:'Movement Type',current_state:'Current State',date:'Event Date',from:'From',to:'To',move_qty:'Move Quantity',qty_in:'Quantity In',qty_out:'Quantity Out',reference:'Reference',done_by:'Done By',remark:'Remark / Reason',related_tro:'Related Transfer'};
-      detail=table('Recorded movement',Object.entries(labels).filter(([k])=>d[k]!==undefined).map(([k,label])=>({label,value:d[k]})),[['Field','label'],['Value','value']]);
+      detail=previewTable('inventory.movement_preview',Object.entries(labels).filter(([k])=>d[k]!==undefined).map(([k,label])=>({label,value:d[k]})));
     }
     return {summary,detail,workflow:data.workflow};
   }
@@ -74,6 +103,10 @@
     const doc=new DOMParser().parseFromString(html,'text/html');let summary='',detail='';
     const scope=doc.querySelector('#apexMainContent')||doc;
     const source=doc.querySelector('[data-apex-workflow]');let workflow;try{workflow=JSON.parse(source?.dataset.apexWorkflow||'null');}catch(_){}
+    // Request previews have a compact, permission-filtered server presenter.
+    // Do not flatten their full comparison tables or duplicate request metadata.
+    const compact=kind==='requests'&&scope.querySelector('[data-drq-compact-preview]');
+    if(compact)return {compact:compact.outerHTML,summary:'',detail:'',workflow};
     const values=[...scope.querySelectorAll('.readonly-value,.system-detail,.drq-context-grid>div')].map(n=>[text(n.querySelector('span,dt')),text(n.querySelector('strong,dd'))]).filter(r=>r[0]&&r[1]).filter((r,i,a)=>a.findIndex(v=>v[0]===r[0]&&v[1]===r[1])===i);
     const approval=scope.querySelector('#deliveryApprovalReview');
     if(approval){
@@ -83,9 +116,10 @@
     if(values.length)summary=`<div class="ar-metadata">${values.map(r=>fact(...r)).join('')}</div>`;
     const progress=scope.querySelector('.aw-progress');if(progress&&!workflow)summary=steps([...progress.children].map(n=>({label:text(n.querySelector('strong')),detail:text(n.querySelector('small')),completed:n.classList.contains('done'),current:n.classList.contains('current')})))+summary;
     [...scope.querySelectorAll(approval?'.drq-approval-items':'table')].filter(t=>!t.closest('.erp-modal,dialog')).forEach((t,i)=>{
-      const heads=[...t.querySelectorAll('thead tr:last-child th')].map(text);
+      const headingNodes=[...t.querySelectorAll('thead tr:last-child th')].filter(h=>h.closest('table')===t);
+      const heads=headingNodes.map(text);
       const rows=[...t.querySelectorAll('tbody>tr')].map(tr=>[...tr.children].map(text));
-      if(heads.length&&rows.length)detail+=table(kind==='requests'?(i?'Warehouse proposal':'Original requested items'):'Record details',rows,heads.map((h,j)=>[h,r=>r[j]]));
+      if(heads.length&&rows.length)detail+=table(kind==='requests'?(i?'Warehouse proposal':'Original requested items'):'Record details',rows,heads.map((h,j)=>[h,r=>r[j],false,headingNodes[j].dataset.layoutColumn||'']),t.dataset.layoutKey||'');
     });
     const proposals=[...scope.querySelectorAll('.aw-proposal')];
     if(proposals.length){
@@ -121,6 +155,9 @@
     if(more.children.length){more.id='arMoreFilters';more.hidden=true;const toggle=document.createElement('button');toggle.type='button';toggle.className='btn btn-secondary';toggle.textContent='All Filters';toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-controls',more.id);toggle.addEventListener('click',()=>{more.hidden=!more.hidden;toggle.setAttribute('aria-expanded',String(!more.hidden));});form.append(toggle,more);const params=new URLSearchParams(location.search);const active=[...more.querySelectorAll('input,select')].filter(i=>i.name&&params.has(i.name)&&params.get(i.name)&&i.type!=='hidden'&&!['sort','direction'].includes(i.name));if(active.length){toggle.textContent=`All Filters (${active.length})`;more.hidden=false;toggle.setAttribute('aria-expanded','true');}}
     return host;
   }
+  function recordSplit(config){
+    const split=document.createElement('div');split.className='ar-split';split.innerHTML=`<section class="ar-queue" aria-label="${esc(config.title)} queue"><div class="ar-queue-head"><h2>${esc(config.queueTitle)}</h2><small>${esc(config.total)} records</small></div><div class="ar-list" role="group" aria-label="Select a record"></div></section><section class="ar-detail" aria-label="Selected record details"><div class="ar-empty">Select a record to view its details.</div></section>`;return split;
+  }
   function setup(config){
     const source=document.querySelector(config.table);if(!source)return;
     const panel=source.closest('.panel'),wrap=source.closest('.table-wrap'),form=panel?.querySelector('form[method=get]');if(!panel||!wrap)return;
@@ -135,16 +172,13 @@
     const oldhead=panel.querySelector(':scope>.panel-head');if(oldhead)oldhead.hidden=true;
     workspace.append(panel);panel.classList.add('ar-source-panel');
     const legacySummary=document.querySelector('#itemAnalysisSummary');if(legacySummary){legacySummary.classList.add('ar-legacy-summary');workspace.append(legacySummary);}
-    if(config.kind==='receipts'){
-      const factory=document.querySelector('[data-incoming-dispatch]')?.closest('.panel')||[...document.querySelectorAll('.panel')].find(e=>e.querySelector('h2')?.textContent==='Factory Dispatches Awaiting Receipt');
-      if(factory){const tray=document.createElement('details');tray.className='ar-local-receipts';const summary=document.createElement('summary');const count=factory.querySelectorAll('[data-incoming-dispatch]').length;summary.textContent=`Factory Dispatches Awaiting Receipt (${count} on this page)`;tray.append(summary,factory);workspace.append(tray);tray.open=count>0;}
-    }
     if(form){const fhost=setupFilters(form,config);workspace.insertBefore(fhost,panel);}
     const headers=[...source.querySelectorAll('thead tr:last-child th')].map((th,i)=>({key:th.dataset.layoutColumn||String(i),label:text(th)}));
     const readRecords=()=>window.ApexSideCards.tableRecords(source,config).map(record=>{
       const {row,fields,val}=record;
-      const action=row.querySelector('button[data-details-url],a[href],button[data-whh-view]');
-      let url=action?.dataset.detailsUrl;if(!url&&action?.dataset.whhView)url=document.querySelector('#whhPanel').dataset.baseUrl.replace(/\/$/,'')+'/'+encodeURIComponent(action.dataset.whhView)+'/details';
+      // A linked field can precede the record action in the source row.
+      const action=row.querySelector('button[data-details-url]')||row.querySelector('button[data-whh-view]')||row.querySelector('a[href]');
+      let url=action?.dataset.previewUrl||action?.dataset.detailsUrl;if(!url&&action?.dataset.whhView)url=document.querySelector('#whhPanel').dataset.baseUrl.replace(/\/$/,'')+'/'+encodeURIComponent(action.dataset.whhView)+'/details';
       if(!url&&action?.tagName==='A')url=action.href;
       const status=fields[config.status]?.node.querySelector('.status-badge,.whh-status,.movement-state-badge')||fields[config.status]?.node;
       return {row,fields,val,action,url,status,statusText:text(status),statusClass:(status?.className||'').split(/\s+/).filter(c=>c==='status-badge'||c==='whh-status'||c.startsWith('status-')||['active','warning','inactive','success','danger','neutral','movement-state-badge'].includes(c)).join(' '),ref:val(config.queue[0])};
@@ -155,10 +189,12 @@
     const metrics=config.metrics||[{label:'Matching records',value:config.total},...(config.kind==='open_orders'?[]:[{label:'Records on this page',value:records.length}]),...config.sums.map(s=>({label:s[0]+' · this page',value:records.reduce((n,r)=>{const v=r.val(s[1]).replace(/,/g,'');return /^-?\d+$/.test(v)?n+BigInt(v):n;},0n).toString()}))];
     if(metrics.length<4)metrics.push({label:(config.kind==='procurement'?'Suppliers':config.kind==='receipts'?'PO groups':config.kind==='transfer'?'Destinations':config.kind==='damage'?'Affected Items':'Status groups')+' · this page',value:new Set(records.map(r=>r.val(config.kind==='procurement'?'supplier':config.kind==='receipts'?'po_dispatch':config.kind==='transfer'?'destination':config.kind==='damage'?'item':config.status)).filter(Boolean)).size});
     kpis.innerHTML=metrics.slice(0,4).map((m,i)=>`<article class="ar-kpi"><div><small>${esc(m.label)}</small><strong>${esc(fmt(m.value))}</strong></div><span class="ar-kpi-icon" aria-hidden="true">${['▤','◷','✓','◇'][i]}</span></article>`).join('');workspace.insertBefore(kpis,workspace.children[1]);
-    const split=document.createElement('div');split.className='ar-split';split.innerHTML=`<section class="ar-queue" aria-label="${esc(config.title)} queue"><div class="ar-queue-head"><h2>${esc(config.queueTitle)}</h2><small>${esc(config.total)} records</small></div><div class="ar-list" role="group" aria-label="Select a record"></div></section><section class="ar-detail" aria-label="Selected record details"><div class="ar-empty">Select a record to view its details.</div></section>`;workspace.insertBefore(split,panel);
+    const split=recordSplit(config);workspace.insertBefore(split,panel);
     const queue=split.querySelector('.ar-queue'),list=split.querySelector('.ar-list'),detail=split.querySelector('.ar-detail');
     const pager=panel.querySelector(':scope>.pagination-row');if(pager)queue.append(pager);
-    // Keep the source table for existing table/export handlers; omit its toolbar toggle.
+    // Retain the authorized page's action backing nodes for the existing handlers.
+    // They are not a second operational table or a Table Customization target.
+    source.dataset.recordSource='true';source.dataset.layoutEligible='false';
     wrap.classList.add('ar-source-table');wrap.hidden=true;panel.hidden=true;
     const notes=[...panel.querySelectorAll(':scope>p')];notes.forEach(n=>{n.classList.add('ar-note');workspace.append(n);});
     let current=-1,controller,revision=0;
@@ -168,13 +204,13 @@
         button.onclick=()=>{const section=detail.querySelector('.ar-stock-details');if(section){section.open=!section.open;section.querySelector('summary').focus({preventScroll:true});}};
         footer.append(button);return footer;
       }
-      const originals=[...rec.row.querySelectorAll('a.btn,button')];originals.forEach(original=>{if(original.disabled)return;const btn=document.createElement(original.tagName==='A'?'a':'button');btn.className='btn btn-primary';if(btn.tagName==='A'){btn.href=original.href;btn.addEventListener('click',()=>remember(rec));}else{btn.type='button';btn.addEventListener('click',()=>{if(config.kind==='summary'||config.kind==='analysis'){panel.hidden=false;wrap.hidden=false;}original.click();if(config.kind==='summary'||config.kind==='analysis')wrap.scrollIntoView({block:'nearest'});});}btn.textContent=config.actionLabel||text(original)||'Open Full Details';footer.append(btn);});if(!originals.length)footer.innerHTML='<span class="ar-note">Read-only record</span>';return footer;}
+      const originals=[...rec.row.querySelectorAll('a.btn,button')];originals.forEach(original=>{if(original.disabled)return;const reject=config.kind==='requests'&&original.matches('[data-drq-reject-trigger]');const btn=document.createElement(original.tagName==='A'?'a':'button');btn.className=reject?'btn btn-danger drq-reject-outline':'btn btn-primary';if(btn.tagName==='A'){btn.href=original.href;btn.addEventListener('click',()=>remember(rec));}else{btn.type='button';btn.addEventListener('click',()=>{if(config.kind==='summary'||config.kind==='analysis'){panel.hidden=false;wrap.hidden=false;}original.click();if(config.kind==='summary'||config.kind==='analysis')wrap.scrollIntoView({block:'nearest'});});}btn.textContent=reject?'Reject Request':config.actionLabel||text(original)||'Open Full Details';footer.append(btn);});if(!originals.length)footer.innerHTML='<span class="ar-note">Read-only record</span>';return footer;}
     function remember(rec){try{window.ApexWorkspaceStorage.session.setItem('apex139RecordNavigation',JSON.stringify({actor:config.actor,workspace:document.querySelector('[data-page-navigation]')?.dataset.workspace||'',time:Date.now(),list:location.pathname+location.search,label:config.title,urls:records.filter(r=>r.action?.tagName==='A').map(r=>({url:new URL(r.action.href).pathname+new URL(r.action.href).search})),current:rec.action?.href}));}catch{}}
     async function select(index){
       const selectedRecord=records[index];
       if(selectedRecord?.url){const selectedURL=new URL(selectedRecord.url,location.href),pageURL=new URL(location.href);pageURL.searchParams.set('queue_selected',selectedURL.pathname+selectedURL.search);history.replaceState(history.state,'',pageURL.pathname+pageURL.search);
         const nav=document.querySelector('[data-page-navigation]');if(nav){try{const key='apex141ListState:'+nav.dataset.actor+':'+nav.dataset.workspace;const saved=JSON.parse(window.ApexWorkspaceStorage.session.getItem(key)||'{}');saved[location.pathname]={url:location.pathname+location.search,time:Date.now()};window.ApexWorkspaceStorage.session.setItem(key,JSON.stringify(saved));}catch(_){}}}
-      current=index;detail.setAttribute('aria-busy','true');detail.scrollTop=0;controller?.abort();controller=new AbortController();const ticket=++revision,rec=records[index];Object.values(rec.fields).forEach(f=>f.value=text(f.node));rec.statusText=text(rec.fields[config.status]?.node.querySelector('.status-badge,.whh-status,.movement-state-badge')||rec.fields[config.status]?.node);
+      current=index;detail.classList.remove('drq-compact-host-0202');detail.setAttribute('aria-busy','true');detail.scrollTop=0;controller?.abort();controller=new AbortController();const ticket=++revision,rec=records[index];Object.values(rec.fields).forEach(f=>f.value=text(f.node));rec.statusText=text(rec.fields[config.status]?.node.querySelector('.status-badge,.whh-status,.movement-state-badge')||rec.fields[config.status]?.node);
       list.querySelectorAll('.ar-record').forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
       detail.innerHTML=`<header class="ar-detail-head"><div><span class="ar-eyebrow">${esc(config.title)} · Record Details</span><h2>${esc(config.name?rec.val(config.name):rec.ref)}</h2><p class="ar-detail-subtitle">${esc(config.queue.map(rec.val).join(' · '))}</p></div><div class="ar-navigation"><button type="button" data-prev aria-label="Previous record" ${index===0?'disabled':''}>‹</button><button type="button" data-next aria-label="Next record" ${index===records.length-1?'disabled':''}>›</button></div></header>${rec.statusText?`<p><span class="ar-pill ${esc(rec.statusClass)}">${esc(rec.statusText)}</span></p>`:''}${config.facts.length?facts(config.facts.filter(k=>rec.fields[k]).map(k=>[rec.fields[k].label,rec.fields[k].value])):''}<div class="ar-tabs" role="tablist" aria-label="Record sections"><button type="button" role="tab" id="arOverviewTab" aria-selected="true" aria-controls="arOverview">Overview</button><button type="button" role="tab" id="arMetadataTab" aria-selected="false" aria-controls="arMetadata">All Record Fields</button></div><div class="ar-detail-body"><div role="tabpanel" id="arOverview" aria-labelledby="arOverviewTab">${window.ApexPreview?.skeletonHTML()||'<div class="ar-loading" role="status">Loading record details…</div>'}</div><div role="tabpanel" id="arMetadata" aria-labelledby="arMetadataTab" hidden><div class="ar-metadata">${Object.entries(rec.fields).filter(([k])=>k!=='action').map(([,f])=>fact(f.label,f.value)).join('')}</div></div></div>`;
       detail.querySelector('[data-prev]').onclick=()=>select(index-1);detail.querySelector('[data-next]').onclick=()=>select(index+1);detail.append(renderActions(rec));
@@ -184,8 +220,22 @@
         if(!rec.url){detail.setAttribute('aria-busy','false');host.innerHTML='<p class="ar-note">Use the record fields above to review this entry.</p>';return;}
         const url=new URL(safe(rec.url));if(config.kind==='summary'||config.kind==='analysis')new URLSearchParams(location.search).forEach((v,k)=>url.searchParams.set(k,v));
         const response=await fetch(url,{credentials:'same-origin',cache:'no-store',redirect:'error',erpSkipLoading:true,signal:controller.signal,headers:{'X-Requested-With':'XMLHttpRequest','X-APEX-Preview':'record'}});if(!response.ok)throw Error(`Record details could not be loaded (HTTP ${response.status}). Retry or open the full record.`);if(response.redirected)throw Error('Your session has expired. Sign in again to view this record.');
-        let previewData;let rendered;if(response.headers.get('content-type')?.includes('application/json')){const data=parseExactJSON(await response.text());previewData=data;if(data.ok===false)throw Error(data.message||'Unable to load this record.');rendered=renderJSON(config.kind,data);}else{const html=await response.text();rendered=renderPage(html,config.kind);}
+        let previewData;let rendered;if(response.headers.get('content-type')?.includes('application/json')){const data=parseExactJSON(await response.text());previewData=data;if(data.ok===false)throw Error(data.message||'Unable to load this record.');rendered=renderJSON(rec.row.dataset.factoryReceipt==='true'?'factory_receipts':config.kind,data);}else{const html=await response.text();rendered=renderPage(html,config.kind);}
         if(ticket!==revision)return;
+        if(rendered.compact){
+          const fragment=document.createElement('template');fragment.innerHTML=rendered.compact;
+          const article=fragment.content.querySelector('[data-drq-compact-preview]');
+          if(!article||article.querySelector('script'))throw Error('The request preview could not be verified. Open View Request.');
+          const expected=String(rec.row.dataset.drqRequestId||'');
+          if(expected&&article.dataset.requestId!==expected)throw Error('The preview did not match the selected request.');
+          const navigation=document.createElement('nav');navigation.className='drq-preview-navigation-0202';navigation.setAttribute('aria-label','Request navigation');
+          navigation.innerHTML=`<button type="button" aria-label="Previous request" ${index===0?'disabled':''}>‹</button><button type="button" aria-label="Next request" ${index===records.length-1?'disabled':''}>›</button>`;
+          navigation.children[0].onclick=()=>select(index-1);navigation.children[1].onclick=()=>select(index+1);
+          article.prepend(navigation);
+          article.querySelectorAll('a').forEach(link=>link.addEventListener('click',()=>remember(rec)));
+          detail.classList.add('drq-compact-host-0202');detail.replaceChildren(fragment.content);window.ApexWorkflow?.mount(article,rendered.workflow);
+          return;
+        }
         if(config.kind==='summary'||config.kind==='analysis'){
           const itemId=rec.action.dataset.itemId;
           host.innerHTML=rendered.summary+`<details class="ar-stock-details" data-item-id="${esc(itemId)}"><summary>Stock details · ${esc(rec.val(config.name))}</summary><div>${rendered.detail}</div></details>`;
@@ -197,11 +247,23 @@
         if(config.approvalPreview&&rendered.approval){
           window.ApexDeliveryApprovalPreview?.mount(detail,rendered.approval,()=>ticket===revision);
         }
+        if(config.kind==='procurement'&&previewData?.po){
+          const po=previewData.po,status=detail.querySelector(':scope>p>.ar-pill');
+          if(status){status.textContent=po.confirmation_summary?.status_label||po.supplier_review?.confirmation_summary?.status_label||po.status_label;}
+          const actions=host.querySelector('[data-procurement-line-actions]');
+          if(actions&&window.ApexSupplierConfirmation){
+            const review=po.supplier_review||{};
+            const lines=[...(review.lines||[])].sort((a,b)=>Number(Boolean(b.can_confirm||b.confirmation_blocker))-Number(Boolean(a.can_confirm||a.confirmation_blocker))).slice(0,10);
+            window.ApexSupplierConfirmation.lineTable(actions,{...review,lines},po.lines||[],{onConfirm:lineId=>{
+              document.dispatchEvent(new CustomEvent('apex:procurement-confirm-line',{detail:{poId:String(po.id_exact??po.id),lineId:String(lineId),url:po.confirmation_details_url}}));
+            }});
+          }
+        }
         if(config.kind==='open_orders'&&previewData?.po){
           const po=previewData.po,footer=detail.querySelector('.ar-detail-footer');
           const status=detail.querySelector(':scope>p>.ar-pill');if(status)status.textContent=po.operational_view?.status_label||po.open_order_status_label;
           const subtitle=detail.querySelector('.ar-detail-subtitle');if(subtitle)subtitle.textContent=[po.supplier_name,po.order_etd_display||po.planned_etd_display].filter(Boolean).join(' · ');
-          for(const [label,url,primary] of [['View Full PO',po.full_po_url,false],['Add to Ready to Ship',po.can_stage_ready&&po.ready_stage_url,true]]){if(url&&safe(url)){const a=document.createElement('a');a.className='btn '+(primary?'btn-primary':'btn-secondary');a.href=url;a.textContent=label;footer.append(a);}}
+          for(const [label,url,primary] of [['View Full PO',po.full_po_url,false],['Continue Line Confirmation',po.can_view_pending&&po.confirmation_action_url,false],['Add to Ready to Ship',po.can_stage_ready&&po.ready_stage_url,true]]){if(url&&safe(url)){const a=document.createElement('a');a.className='btn '+(primary?'btn-primary':'btn-secondary');a.href=url;a.textContent=label;footer.append(a);}}
         }
         if(!host.textContent.trim())host.innerHTML='<p class="ar-note">Open full details for this record.</p>';
       }catch(e){if(ticket!==revision||(e.name==='AbortError'&&!timedOut))return;if(timedOut)e=new Error('This record took too long to load. Check the connection and retry.');host.innerHTML=`<div class="ar-error" role="alert">${esc(e.message)} <button type="button" class="btn btn-secondary" data-preview-retry>Retry</button></div>`;host.querySelector('[data-preview-retry]').onclick=()=>select(index);}finally{clearTimeout(timeout);if(ticket===revision)detail.setAttribute('aria-busy','false');}
@@ -217,6 +279,56 @@
       if(!records.length)list.innerHTML='<p class="ar-empty">No matching records.</p>';
     }
     drawRecords();
+    // Warehouse rejection changes the canonical source-row status in place;
+    // refresh just its queue badge without losing filters or scroll position.
+    document.addEventListener('apex:warehouse-request-rejected',event=>{
+      if(config.kind!=='requests'||config.module!=='Warehouse')return;
+      const i=records.findIndex(rec=>rec.row.dataset.drqRequestId===String(event.detail?.request_id));
+      if(i<0)return;
+      const rec=records[i],badge=list.children[i]?.querySelector('.sc-status');
+      const state=window.ApexDeliveryStatus0208?.presentation(event.detail,'Rejected by Warehouse');
+      rec.statusText=state?.label||String(event.detail.status_label||'Rejected by Warehouse');
+      rec.statusClass='status-delivery-badge '+(state?.css_class||'status-delivery-neutral');
+      if(badge){badge.className='ar-pill sc-status '+rec.statusClass;window.ApexDeliveryStatus0208?.apply(badge,event.detail,rec.statusText);}
+      list.children[i]?.setAttribute('aria-label',config.queue.map(rec.val).join(', ')+', '+rec.statusText);
+      // The observer ignores Action cells to avoid rerendering during button
+      // changes. Explicitly refetch only the selected preview after commit.
+      if(current===i){const offset=detail.scrollTop;void select(i).then(()=>{detail.scrollTop=offset;});}
+    });
+    document.addEventListener('apex:delivery-action-updated',event=>{
+      if(config.kind!=='requests')return;
+      const i=records.findIndex(rec=>rec.row.dataset.drqRequestId===String(event.detail?.request_id));
+      if(i<0)return;
+      const rec=records[i],state=window.ApexDeliveryStatus0208?.presentation(event.detail,'Cancelled');
+      rec.statusText=state?.label||String(event.detail.status_label||'Cancelled');
+      rec.statusClass='status-delivery-badge '+(state?.css_class||'status-delivery-neutral');
+      const sourceBadge=rec.fields[config.status]?.node.querySelector('.status-badge');
+      if(sourceBadge){window.ApexDeliveryStatus0208?.apply(sourceBadge,event.detail,'Cancelled');sourceBadge.dataset.requestStatus=String(event.detail.status||'CANCELLED');}
+      const badge=list.children[i]?.querySelector('.sc-status');if(badge)window.ApexDeliveryStatus0208?.apply(badge,event.detail,'Cancelled');
+      list.children[i]?.setAttribute('aria-label',config.queue.map(rec.val).join(', ')+', '+rec.statusText);
+      if(current===i){const offset=detail.scrollTop;void select(i).then(()=>{detail.scrollTop=offset;});}
+    });
+    document.addEventListener('apex:procurement-confirmation-saved',event=>{
+      if(!['procurement','open_orders'].includes(config.kind)||!event.detail?.po)return;
+      const id=String(event.detail.po.id_exact??event.detail.po.id);
+      const affected=records.findIndex(rec=>String(rec.row.dataset.poRow)===id);if(affected<0)return;
+      const selectedId=current>=0?String(records[current]?.row.dataset.poRow||''):'';
+      const offset=detail.scrollTop,listOffset=list.scrollTop;
+      const removed=event.detail.removed===true&&event.detail.page_mode==='pending';
+      if(removed)config.total=Math.max(0,Number(config.total)-1);
+      records=readRecords();drawRecords();list.scrollTop=listOffset;
+      queue.querySelector('.ar-queue-head small').textContent=String(config.total)+' records';
+      const cards=kpis.querySelectorAll('.ar-kpi');if(cards[0])cards[0].querySelector('strong').textContent=fmt(config.total);
+      if(config.kind==='procurement'&&cards[1])cards[1].querySelector('strong').textContent=fmt(records.length);
+      const next=records.findIndex(rec=>String(rec.row.dataset.poRow)===selectedId);
+      if(next>=0){current=next;if(selectedId===id)void select(next).then(()=>{detail.scrollTop=offset;});else list.children[next]?.setAttribute('aria-pressed','true');}
+      else if(selectedId===id){invalidatePreview();current=-1;detail.innerHTML='<div class="ar-empty">All required confirmations for this PO are resolved. Select another pending order.</div>';const url=new URL(location.href);url.searchParams.delete('queue_selected');if(url.searchParams.get('open')===id)url.searchParams.delete('open');history.replaceState(history.state,'',url.pathname+url.search);}
+      // Update the visible record count; the existing server pager remains the
+      // authority on the next navigation, which refills this page normally.
+      const pageSummary=queue.querySelector('[data-apex-pagination] > span');
+      if(pageSummary&&removed)pageSummary.textContent=pageSummary.textContent.replace(/·\s*\d+\s+POs?/,`· ${config.total} POs`);
+      lastSource=sourceSignature();
+    });
     // Ordinary visits intentionally stay empty. Only explicit deep links or
     // a selected-record URL retained by Back navigation restore a preview.
     const selectionParams=new URLSearchParams(location.search);
@@ -284,7 +396,8 @@
   function detailNavigation(){
     document.querySelectorAll('[data-ar-detail-back]').forEach(nav=>{
       const container=nav.parentElement;container.classList.add('ar-detail-page');
-      try{const state=JSON.parse(window.ApexWorkspaceStorage.session.getItem('apex139RecordNavigation')||'null');if(!state||state.actor!==nav.dataset.arActor||state.workspace!==(document.querySelector('[data-page-navigation]')?.dataset.workspace||'')||Date.now()-state.time>1800000)return;const here=location.pathname;const index=state.urls.findIndex(r=>new URL(r.url,location.origin).pathname===here);if(index<0)return;const back=nav.querySelector('a');if(safe(state.list)){back.href=state.list;back.textContent='← Back to '+state.label;}
+      if(nav.dataset.arReturnExplicit==='true')return;
+      try{const state=JSON.parse(window.ApexWorkspaceStorage.session.getItem('apex139RecordNavigation')||'null');if(!state||state.actor!==nav.dataset.arActor||state.workspace!==(document.querySelector('[data-page-navigation]')?.dataset.workspace||'')||Date.now()-state.time>1800000)return;const here=new URL(location.href);const index=state.urls.findIndex(r=>{const candidate=new URL(r.url,location.origin);return candidate.pathname===here.pathname&&candidate.searchParams.get('dispatch_line_id')===here.searchParams.get('dispatch_line_id');});if(index<0)return;const back=nav.querySelector('a');if(safe(state.list)){back.href=state.list;back.textContent='← Back to '+state.label;}
         [[index-1,'← Previous'],[index+1,'Next →']].forEach(([n,label])=>{const r=state.urls[n];if(r&&safe(r.url)){const a=document.createElement('a');a.className='btn btn-secondary';a.href=r.url;a.textContent=label;nav.append(a);}});
       }catch{}
     });
@@ -294,6 +407,7 @@
     const select=id=>{buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.arRequestSelect===id)));rows.forEach(r=>r.hidden=!!id&&r.dataset.arRequestRow!==id);};
     buttons.forEach(b=>b.addEventListener('click',()=>select(b.dataset.arRequestSelect)));document.querySelector('[data-ar-request-all]')?.addEventListener('click',()=>select(''));if(buttons.length)select(buttons[0].dataset.arRequestSelect);
   }
+  window.ApexRecordTables={createSplit:recordSplit,render:previewTable,page:renderPage};
   function init(){requestItems();document.querySelectorAll('[data-ar-config]').forEach(node=>{try{setup(parseExactJSON(node.textContent));}catch(error){console.error('Record workspace:',error);}});detailNavigation();}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();

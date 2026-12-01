@@ -8,7 +8,7 @@ from SIERRA_LIFE.app.core.security import module_permissions
 from SIERRA_LIFE.app.core.timezone import utcnow
 from SIERRA_LIFE.app.core.workspaces import access_state, current_workspace, workspace_entitled
 from .models import TableLayout, TableLayoutColumn
-from .policy import LayoutError, LayoutConflict, validate_configuration
+from .policy import DefinitionUnavailable, LayoutError, LayoutConflict, validate_configuration
 from .registry import TABLE_REGISTRY
 from .workspace_scope import workspace_can_read_table
 
@@ -25,6 +25,58 @@ def can_manage(user):
 def can_read(user, definition):
     # Admin authority applies within an entitled workspace, never before it.
     if not workspace_can_read_table(user, definition.get('key')): return False
+    if definition.get('key') in {'operations.opening_reconciliation', 'operations.opening_invoice_matches',
+                                'operations.import_comparison', 'operations.import_history'}:
+        # These tools share the operational import/reconciliation route's
+        # edit capability and its explicit exclusion of restricted Sales roles.
+        from SIERRA_LIFE.app.modules.operations.sales_scope import scope_for_user
+        if not module_permissions(user, 'operations_order_tracking').edit or scope_for_user(user).restricted:
+            return False
+    if definition.get('key') == 'auto_allocation.direct_allocations':
+        from SIERRA_LIFE.app.modules.operations.sales_scope import scope_for_user
+        if scope_for_user(user).restricted or not module_permissions(user, 'operations_booked_qty').view:
+            return False
+    if definition.get('key') == 'delivery_requests.approval_changes':
+        # The shared history component can be reached by its requester or by
+        # an approver with both approval and history access. Per-request row
+        # ownership and scope remain enforced by the operational service.
+        requester = module_permissions(user, 'operations_delivery_request').view
+        approver = (module_permissions(user, 'delivery_request_approval').view
+                    and module_permissions(user, 'delivery_request_approval_history').view)
+        if not (requester or approver):
+            return False
+    if definition.get('key') in {'delivery_requests.approval_editor_lines', 'delivery_requests.candidate_pos',
+                                'delivery_requests.candidate_areas', 'delivery_requests.candidate_lines',
+                                'delivery_requests.candidate_items'}:
+        approver = (module_permissions(user, 'delivery_request_approval').view
+                    and module_permissions(user, 'delivery_request_approval_edit').edit)
+        requester = (module_permissions(user, 'operations_order_tracking').view
+                     and (module_permissions(user, 'operations_delivery_request').edit
+                          or module_permissions(user, 'operations_order_tracking').edit))
+        if not (requester or approver):
+            return False
+    if definition.get('key') == 'delivery_requests.request_review':
+        if not (module_permissions(user, 'operations_order_tracking').view
+                and (module_permissions(user, 'operations_order_tracking').edit
+                     or module_permissions(user, 'operations_delivery_request').edit)):
+            return False
+    if definition.get('key') in {'warehouse_map.management_holdings', 'warehouse_map.management_damage',
+                                'warehouse_map.management_aisle'}:
+        if not module_permissions(user, 'warehouse_map').view:
+            return False
+        capability = {'warehouse_map.management_holdings': 'warehouse_stock_holdings',
+                      'warehouse_map.management_damage': 'damage_reports'}.get(definition['key'])
+        if capability and not module_permissions(user, capability).view:
+            return False
+    if definition.get('key') == 'procurement.ready_order_selection':
+        if not (module_permissions(user, 'procurement_ready_to_ship').view
+                and module_permissions(user, 'procurement_ready_stage').edit):
+            return False
+        from SIERRA_LIFE.app.modules.procurement.ready_service import require_actor
+        try:
+            require_actor(user, 'stage')
+        except PermissionError:
+            return False
     if current_workspace() == 'healthcare' and access_state(user)['admin']: return True
     if definition.get('admin_only') and not (current_workspace() == 'life' and user.is_admin):return False
     if str(definition.get('key', '')).startswith('procurement.ready_'):
@@ -42,7 +94,7 @@ def can_read(user, definition):
         return any(getattr(module_permissions(user, key), capability, False)
                    for key, capability in definition['access_rules'])
     keys=definition.get('permissions') or []
-    return not keys or any(module_permissions(user,key).view for key in keys)
+    return bool(definition.get('self_service')) if not keys else any(module_permissions(user,key).view for key in keys)
 
 
 def serialize(layout, table_key=None):
@@ -53,16 +105,27 @@ def serialize(layout, table_key=None):
 
 def read_layouts(keys,user):
     authorized=[key for key in keys if key in TABLE_REGISTRY and can_read(user,TABLE_REGISTRY[key])]
+    from .personal_services import permitted_definition
+    definitions = {}
+    for key in authorized:
+        try:
+            definitions[key] = permitted_definition(key, user)
+        except DefinitionUnavailable:
+            continue
+    authorized = list(definitions)
     rows=db.session.execute(select(TableLayout).options(selectinload(TableLayout.columns))
         .where(TableLayout.table_key.in_(authorized))).scalars() if authorized else []
     by_key={row.table_key:row for row in rows}
     result = {key:serialize(by_key.get(key),key) for key in authorized}
+    for key, layout in result.items():
+        current_columns = {column['key'] for column in definitions[key]['columns']}
+        layout['columns'] = {column: settings for column, settings in layout['columns'].items() if column in current_columns}
+        layout['registry_revision'] = TABLE_REGISTRY.revision
     # The legacy global-default read endpoint remains available, but it cannot
     # disclose forbidden column settings when called directly by a Sales user.
     if not can_manage(user):
-        from .personal_services import permitted_definition
         for key, layout in result.items():
-            permitted = {column['key'] for column in permitted_definition(key, user)['columns']}
+            permitted = {column['key'] for column in definitions[key]['columns']}
             layout['columns'] = {column: values for column, values in layout['columns'].items() if column in permitted}
     return result
 
@@ -72,6 +135,10 @@ def save_layout(table_key,payload,actor):
     definition = TABLE_REGISTRY.get(table_key)
     if definition is None:raise LayoutError('Unknown table identity.')
     if not can_read(actor, definition):raise PermissionError('This table is not available in the current workspace.')
+    # Reject the same unavailable current definition as catalog/config reads
+    # before acquiring a write lock or changing any saved global preference.
+    from .personal_services import permitted_definition
+    permitted_definition(table_key, actor)
     expected,columns=validate_configuration(table_key,payload)
     lock_key=int.from_bytes(hashlib.sha256(('apex.table-layout:'+table_key).encode()).digest()[:8],'big',signed=True)
     db.session.execute(text('SELECT pg_advisory_xact_lock(:key)'),{'key':lock_key})

@@ -83,6 +83,10 @@ def validate_editor_input(payload, request_row):
     if not isinstance(payload, dict):
         raise ValueError("A complete Warehouse response is required.")
     response_version(payload)
+    cycle = int(getattr(request_row, 'workflow_cycle', 1) or 1)
+    supplied_cycle = payload.get('workflow_cycle', 1)
+    if type(supplied_cycle) is not int or supplied_cycle != cycle:
+        raise _error('This request was reopened. Reload and prepare a fresh Warehouse response for its current cycle.', [], status=409)
     submission_identity(payload)
     by_id = {int(line.id): line for line in request_row.lines}
     valid = set(by_id)

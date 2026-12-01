@@ -8,4 +8,3 @@
 /* 0216: aligned physical Holding tables. */
 .osh-table th,.osh-table td{border:1px solid #d4e1ec;padding:11px 12px;vertical-align:middle;}
 .osh-table{border-collapse:collapse;table-layout:auto;}
-.osh-list-table{margin:12px 0}.osh-list-table summary{cursor:pointer;padding:10px;font-weight:700}.osh-list-table .osh-table-wrap{overflow:auto;max-width:100%}.osh-list-table .osh-number{text-align:right;font-variant-numeric:tabular-nums}.osh-list-table th{white-space:nowrap}

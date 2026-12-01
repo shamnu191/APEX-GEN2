@@ -291,25 +291,14 @@ def list_receipts():
     if status not in VALID_FILTERS and status != "ACTION_REQUIRED":
         status = ""
     page = request.args.get("page", 1, type=int)
-    stmt = warehouse_receipt_queue_statement(q, status=status)
-    open_id = request.args.get("open_shipment", type=int)
-    if open_id:
-        stmt = stmt.where(Shipment.id == open_id)
-        page = 1
-    receipt_page = paginate(stmt, page=page)
+    from .queue import receiving_queue_page
+    receipt_page = receiving_queue_page(q, status=status, page=page,
+                                       open_shipment=request.args.get("open_shipment", type=int))
     permissions = module_permissions(current_user, "warehouse_receipt")
-    from .local_factory import incoming_dispatch_statement
-    from SIERRA_LIFE.app.modules.procurement.ready_service import _page as mapping_page
-    from SIERRA_LIFE.app.modules.procurement.ready_routes import _page as presentation_page
-    from SIERRA_LIFE.app.modules.procurement.dispatch_batches import local_batch_payloads
-    incoming = mapping_page(incoming_dispatch_statement(q), request.args.get('local_page', 1))
-    incoming_page = presentation_page(incoming)
-    incoming_batches = local_batch_payloads(row['dispatch_line_id'] for row in incoming['rows'])
     _, yesterday, tomorrow = business_date_bounds()
     return render_template(
         "warehouse_receipts/list.html",
         receipt_page=receipt_page,
-        incoming_page=incoming_page, incoming_batches=incoming_batches,
         q=q,
         status=status,
         status_options=[

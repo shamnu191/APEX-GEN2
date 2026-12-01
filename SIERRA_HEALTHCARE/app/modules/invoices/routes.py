@@ -76,8 +76,8 @@ def _invoice_summary(invoice: Invoice, lines: list, *, include_money: bool) -> d
             text = str(raw or "").strip()
             if text and text not in collection:
                 collection.append(text)
-        qty += int(line.invoice_qty or 0)
-        value += Decimal(line.line_value or 0)
+        qty += line.effective_qty
+        value += line.effective_value
     def compact(values, singular="Multiple"):
         if not values:
             return "—"
@@ -102,48 +102,19 @@ def _invoice_summary(invoice: Invoice, lines: list, *, include_money: bool) -> d
 @login_required
 @invoices_view_required
 def list_invoices():
-    if request.args.get("_facets") == "1":
-        from SIERRA_HEALTHCARE.app.core.facets import invoice_facets
-        return invoice_facets(current_user)
-    full_view = getattr(request, "endpoint", None) == "invoices.full_view"
-    filters = _filters()
-    if not full_view and request.headers.get("X-APEX-Preview") == "record":
-        from SIERRA_HEALTHCARE.app.core.aurora_workspace import invoice_workspace, workspace_url
-        workspace = invoice_workspace(filters, current_user, preview_only=True)
-        html = render_template("invoices/_preview.html", workspace=workspace,
-            workspace_url=workspace_url, filters=filters,
-            invoice_permissions=module_permissions(current_user, PERMISSION_KEY), money_hidden=_money_hidden())
-        return html, 200, {"Cache-Control":"no-store, private", "Vary":"X-APEX-Preview, Cookie", "X-APEX-Preview":"record"}
-    # Operational Invoice List is intentionally line-level: one row per Invoice
-    # Line while Header normalization remains one Invoice -> many Lines.
-    page = (paginate(
-        invoice_line_list_statement(current_user, filters),
-        request.args.get("page", 1),
-        per_page=10,
-        max_per_page=10,
-    ) if full_view else None)
-    include_money = not _money_hidden()
-    partial = request.headers.get("X-Invoice-Fragment") == "results"
-    context = dict(page=page, rows=page.items if page else [], filters=filters, full_view=full_view,
-                   view_endpoint="invoices.full_view" if full_view else "invoices.list_invoices",
-                   invoice_filter_error=invoice_quantity_filter(filters)[2],
-                   invoice_permissions=module_permissions(current_user, PERMISSION_KEY), money_hidden=not include_money)
-    from SIERRA_HEALTHCARE.app.core.aurora_workspace import invoice_workspace, workspace_url
-    context.update(workspace=None if full_view else invoice_workspace(filters,current_user), workspace_url=workspace_url)
-    if not partial or not full_view:
-        context["po_type_options"] = type_options(active_only=False)
-    # Same authorized query/sort/pagination for both full page and compact refresh.
-    html = render_template("invoices/_list_results.html" if partial else "invoices/list.html", **context)
-    return html, 200, {"Cache-Control": "no-store, private", "Vary": "X-Invoice-Fragment, Cookie"}
+    from .operations_routes import render_register
+    return render_register()
 
 
 @bp.get("/add")
 @login_required
 @invoices_edit_required
 def add_invoice():
+    from SIERRA_HEALTHCARE.app.core.timezone import business_today
+    from .operations_services import permissions
     return render_template(
         "invoices/add.html", invoice_permissions=module_permissions(current_user, PERMISSION_KEY),
-        money_hidden=_money_hidden(),
+        money_hidden=_money_hidden(), invoice_business_date=business_today().isoformat(), invoice_action_permissions=permissions(current_user),
     )
 
 
@@ -197,6 +168,8 @@ def create_invoice():
     try:
         groups = [{
             "invoice_number": payload.get("invoice_number"),
+            "invoice_date": payload.get("invoice_date"),
+            "currency": payload.get("currency"),
             "receipt": payload.get("receipt"),
             "asn_number": payload.get("asn_number"),
             "gr_number": payload.get("gr_number"),
@@ -271,41 +244,22 @@ def save_bulk():
 @login_required
 @invoices_view_required
 def invoice_details(invoice_id: int):
-    invoice = db.session.get(Invoice, invoice_id)
-    if invoice is None:
-        return render_template("errors/404.html"), 404
-    lines = list(db.session.execute(visible_lines_statement(current_user, [invoice_id])).unique().scalars())
-    if not lines:
-        return render_template("errors/403.html", default_landing_endpoint="invoices.list_invoices"), 403
-    include_money = not _money_hidden()
-    line_ids = sorted({int(row.operations_order_line_id) for row in lines})
-    previous_qty = {}
-    if line_ids:
-        previous_qty = {int(line_id): int(qty or 0) for line_id, qty in db.session.execute(
-            select(InvoiceLine.operations_order_line_id, func.coalesce(func.sum(InvoiceLine.invoice_qty), 0))
-            .join(Invoice, Invoice.id == InvoiceLine.invoice_id)
-            .where(
-                Invoice.status == INVOICE_STATUS_ACTIVE,
-                Invoice.id < int(invoice.id),
-                InvoiceLine.operations_order_line_id.in_(line_ids),
-            )
-            .group_by(InvoiceLine.operations_order_line_id)
-        ).all()}
-    return render_template(
-        "invoices/details.html", invoice=invoice, lines=lines, money_hidden=not include_money,
-        previous_qty=previous_qty,
-        total_qty=sum(int(row.invoice_qty or 0) for row in lines),
-        total_value=sum((Decimal(row.line_value or 0) for row in lines), Decimal("0.000")) if include_money else None,
-        invoice_permissions=module_permissions(current_user, PERMISSION_KEY),
-    )
-
-
+    from .operations_services import register_row
+    from flask import redirect
+    try:
+        register_row(current_user,invoice_id)
+    except PermissionError:
+        return "Invoice is outside your authorized scope.",403
+    return redirect(url_for("invoices.list_invoices",selected=str(invoice_id)))
 
 
 @bp.get("/<int:invoice_id>/quick-view")
 @login_required
 @invoices_view_required
 def invoice_quick_view(invoice_id: int):
+    from .operations_services import detail_data
+    try:canonical=detail_data(current_user,invoice_id)
+    except PermissionError:return "Invoice is outside your authorized scope.",403
     invoice = db.session.get(Invoice, invoice_id)
     if invoice is None:
         return "Invoice not found.", 404
@@ -313,28 +267,24 @@ def invoice_quick_view(invoice_id: int):
     if not lines:
         return "Invoice is outside your authorized scope.", 403
     include_money = not _money_hidden()
+    class EffectiveLine:
+        def __init__(self,line):self.line=line
+        def __getattr__(self,key):
+            if key=='invoice_qty':return self.line.effective_qty
+            if key=='line_value':return self.line.effective_value
+            return getattr(self.line,key)
     return render_template(
-        "invoices/_quick_view.html", invoice=invoice, lines=lines, money_hidden=not include_money,
-        total_qty=sum(int(row.invoice_qty or 0) for row in lines),
-        total_value=sum((Decimal(row.line_value or 0) for row in lines), Decimal("0.000")) if include_money else None,
+        "invoices/_quick_view.html", invoice=invoice, lines=[EffectiveLine(line) for line in lines], money_hidden=not include_money,
+        active_invoice_remarks=canonical['remarks'],
+        total_qty=sum(row.effective_qty for row in lines),
+        total_value=sum((row.effective_value for row in lines), Decimal("0.000")) if include_money else None,
     )
 
 @bp.post("/<int:invoice_id>/header")
 @login_required
 @invoices_edit_required
 def update_invoice_header(invoice_id: int):
-    # Visibility is re-checked on the deep link before allowing edits.
-    visible = list(db.session.execute(visible_lines_statement(current_user, [invoice_id]).limit(1)).scalars())
-    if not visible:
-        return jsonify(ok=False, error="Invoice is outside your authorized scope."), 403
-    payload = request.get_json(silent=True) or {}
-    try:
-        invoice = update_invoice_header_service(invoice_id=invoice_id, actor_id=current_user.id, payload=payload)
-        db.session.commit()
-        return jsonify(ok=True, message=f"Invoice {invoice.invoice_number} updated successfully.")
-    except InvoiceValidationError as exc:
-        db.session.rollback()
-        return jsonify(ok=False, error=str(exc)), 400
+    return jsonify(ok=False,error="Open the invoice under Operations > Invoicing and use its authorized GR, Status Updates or Remarks controls."),409
 
 
 def _excel_invoice_rows(upload) -> list[dict]:
@@ -430,38 +380,16 @@ def excel_template():
 @login_required
 @invoices_view_required
 def export_invoices():
-    filters = _filters()
-    include_money = not _money_hidden()
-    lines = db.session.execute(invoice_export_lines_statement(current_user, filters)).unique().scalars()
-    headers = [
-        "PO", "LINE", "PO TYPE", "INVOICE NUMBER", "ITEM CODE", "NUPCO", "ITEM NAME", "INVOICE QUANTITY",
-        "RECEIPT", "ASN", "GR", "SUS", "VALUE", "PAID", "PAYMENT DATE", "TENDER",
-        "HOSPITAL / NUPCO STORE", "SALES REP", "CREATED", "REMARKS", "STATUS",
-    ]
-
-    def rows():
-        for line in lines:
-            invoice = line.invoice
-            item = line.item
-            value = Decimal(line.line_value or 0) if include_money else "Restricted"
-            yield ColoredRow([
-                line.operations_order.external_po_number if line.operations_order else "",
-                line.operations_line.line_number if line.operations_line else "",
-                line.operations_line.po_type.name if line.operations_line and line.operations_line.po_type else "",
-                invoice.invoice_number,
-                item.item_code if item else "", item.nupco_code if item else "", item.item_name if item else "",
-                int(line.invoice_qty or 0), "Yes" if invoice.receipt else "No", invoice.asn_number or "",
-                invoice.gr_number or "", invoice.sus_number or "", value, "Yes" if invoice.paid else "No",
-                invoice.payment_date.isoformat() if invoice.payment_date else "", line.tender_snapshot or "",
-                line.hospital_store_snapshot or "", line.sales_rep_name_snapshot or (line.sales_rep.username if line.sales_rep else ""),
-                format_business_datetime(invoice.created_at), invoice.remarks or "", invoice.status,
-            ], line.operations_line.po_type if line.operations_line else None)
-
-    output = xlsx_response_bytes(
-        headers, rows(), report_name="Invoice Detail Report", sheet_name="Invoices", filters={k: v for k, v in filters.items() if v},
-        total_columns=["INVOICE QUANTITY"] + (["VALUE"] if include_money else []),
-    )
-    return send_file(output, as_attachment=True, download_name=excel_report_filename("Invoice_Detail_Report"), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", max_age=0)
+    from .operations_services import export_data
+    from .operations_routes import filters
+    try:
+        output=export_data(current_user,filters())
+    except PermissionError as exc:
+        return jsonify(ok=False,error=str(exc)),403
+    except InvoiceValidationError as exc:
+        return jsonify(ok=False,error=str(exc)),400
+    return send_file(output,as_attachment=True,download_name=excel_report_filename("Operations_Invoices"),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",max_age=0)
 
 
 @bp.get("/bulk-template.xlsx")
@@ -471,3 +399,7 @@ def bulk_template():
     headers = ["PO NUMBER *", "PO LINE *"]
     output = xlsx_response_bytes(headers, [], report_name="Invoice Bulk Entry Template", sheet_name="Bulk Invoices")
     return send_file(output, as_attachment=True, download_name="APEX_Invoice_Bulk_Entry_Template.xlsx", mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", max_age=0)
+
+
+from .operations_routes import register_routes
+register_routes(bp)

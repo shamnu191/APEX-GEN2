@@ -23,6 +23,7 @@ from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import (
     DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_REJECTED,
     REQUEST_TYPE_PO_DELIVERY, REQUEST_TYPE_PRIVATE, REQUEST_TYPE_CELIAC,
     REQUEST_MODE_ORIGINAL_ONLY, REQUEST_MODE_REPLACEMENT_ALLOWED,
+    current_cycle_offer,
 )
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.services import DeliveryRequestValidationError, _normalize_requested_lines
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.workflow_notifications import emit_event, emit_permission_event
@@ -238,6 +239,8 @@ def request_snapshot(row):
             'from': row.requested_delivery_from.isoformat(),
             'to': row.requested_delivery_to.isoformat(),
         }
+    if int(getattr(row, 'workflow_cycle', 1) or 1) > 1:
+        snapshot['workflow_cycle'] = int(row.workflow_cycle)
     return snapshot
 
 
@@ -329,7 +332,7 @@ def _fresh(row, version):
 
 
 def _require_uncommitted(row):
-    if row.offer is not None or row.booking_header is not None:
+    if current_cycle_offer(row) is not None or row.booking_header is not None:
         raise ApprovalConflict('The request already has Warehouse response or fulfillment history and cannot be edited in first approval.')
 
 
@@ -339,7 +342,7 @@ def requester_edit_allowed(user, row):
     permitted = module_permissions(user, 'operations_order_tracking').view and (
         module_permissions(user, 'operations_delivery_request').edit or module_permissions(user, 'operations_order_tracking').edit)
     return bool(permitted and row.status == DELIVERY_REQUEST_RETURNED and row.approval.status == 'RETURNED'
-                and row.offer is None and row.booking_header is None and has_full_request_scope(user, row))
+                and current_cycle_offer(row) is None and row.booking_header is None and has_full_request_scope(user, row))
 
 
 def _validate_po_values(row, actor, *, selected_po, requested, mode):
@@ -513,6 +516,9 @@ def edit_original_request(*, request_id, actor_user, expected_version, payload, 
     reason = _remarks(payload.get('edit_reason'), required=not requester, label='Edit remarks')
     clean_remarks = _remarks(payload.get('remarks'))
     before = request_snapshot(row)
+    from .models import DeliveryRequestOffer
+    has_response_history = bool(row.workflow_cycle > 1 and db.session.scalar(select(DeliveryRequestOffer.id)
+        .where(DeliveryRequestOffer.delivery_request_id == row.id).limit(1)) is not None)
     if 'delivery_location' in payload:
         from .presentation import clean_delivery_location
         try:
@@ -528,6 +534,8 @@ def edit_original_request(*, request_id, actor_user, expected_version, payload, 
         apply_requested_delivery(row, timing)
     if row.is_po_delivery:
         wanted = _normalize_requested_lines(payload.get('lines'))
+        if has_response_history and set(wanted) != {line.operations_entry_id for line in row.lines}:
+            raise DeliveryRequestValidationError('Earlier response history requires retaining the same request-line identities. Existing line quantities and permitted request fields can still be corrected.')
         mode = str(payload.get('request_mode') or '').upper()
         entries = _validate_po_values(row, actor_user, selected_po=str(payload.get('po_number') or '').strip(), requested=wanted, mode=mode)
         existing = {line.operations_entry_id: line for line in row.lines}
@@ -546,6 +554,8 @@ def edit_original_request(*, request_id, actor_user, expected_version, payload, 
             from .services import explicit_replacement_choice
             row.replacement_allowed = explicit_replacement_choice(payload.get('replacement_allowed'))
         wanted, items = _validate_private_values(row, actor_user, payload.get('items'))
+        if has_response_history and set(wanted) != {line.item_id for line in row.lines}:
+            raise DeliveryRequestValidationError('Earlier response history requires retaining the same requested Items. Correct their quantities without removing historical request lines.')
         existing = {line.item_id: line for line in row.lines}
         selected = []
         for item in items:
@@ -556,6 +566,8 @@ def edit_original_request(*, request_id, actor_user, expected_version, payload, 
         row.lines[:] = selected
     else:
         area, meals, hospital, replacement, selected_box = _validate_celiac_values(row, actor_user, payload, validate_lines=False)
+        if has_response_history and (area != row.celiac_area_id or meals != row.number_of_meals or selected_box != row.box_size):
+            raise DeliveryRequestValidationError('Earlier Celiac response history fixes the original Area, meal count and box choice. Use the existing authorized correction workflow to reconcile those historical lines.')
         if row.operations_order_id and area != row.celiac_area_id:
             # The edit is still inside the existing uncommitted first-approval
             # workflow. A different Area needs Warehouse to choose its own PO.

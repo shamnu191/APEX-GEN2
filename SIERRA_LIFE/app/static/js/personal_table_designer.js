@@ -11,9 +11,31 @@
   const colors=[['','Existing / Inherit'],['surface','Surface'],['muted','Muted'],['accent','ERP Accent'],['info','Blue'],['success','Green'],['warning','Amber'],['danger','Red']];
   root.querySelectorAll('[data-designer-color]').forEach(select=>colors.forEach(([value,label])=>{const option=element('option','',label);option.value=value;select.append(option);}));
   let current=null,busy=false,dirty=false,generation=0,dragKey=null,coalesce=null,authReading=false;
+  let previewFrame=null,previewSignature='',previewMetrics=null,previewContext='',previewResizeQueued=false,previewHandles=[];
+  let previewState='idle',previewPending=null,previewCompletion=Promise.resolve(),previewTimer=null;
+  const screenToolbar=$('designerScreenToolbar');let screenOpen=false;
+  const previewTable=()=>previewFrame?.contentWindow?.ApexTablePreview?.table||null;
+  const previewNodes=selector=>previewTable()?.querySelectorAll(selector)||[];
   let selection={kind:'table',all:true,keys:[],anchor:null},undo=[],redo=[];
   const scoped=url=>{const result=new URL(url,location.href);const workspace=document.documentElement.dataset.workspace;if(workspace)result.searchParams.set('workspace',workspace);return result;};
   function notice(text,error=false){$('designerMessage').textContent=text;$('designerMessage').classList.toggle('is-error',error);}
+  function showCatalogStatus(value){
+    const status=$('designerCatalogStatus');if(!status)return;
+    const copy=status.querySelector('[data-catalog-message]'),list=status.querySelector('[data-catalog-issues]');
+    const issues=Array.isArray(value?.issues)?value.issues:[];
+    copy.textContent=value?.message||'';list.replaceChildren();
+    for(const issue of issues){
+      const row=element('li'),name=element('strong','',[issue.module,issue.label||issue.table_key].filter(Boolean).join(' · '));
+      row.dataset.tableKey=issue.table_key||'';
+      row.append(name,element('span','',issue.reason||'This table is temporarily unavailable. Retry after its configuration is corrected.'));list.append(row);
+    }
+    list.hidden=!issues.length;status.hidden=!copy.textContent&&!issues.length;
+  }
+  function tableUnavailableText(data){
+    const issue=data.catalog_status?.issues?.find(item=>item.table_key===key);
+    if(!issue&&!data.unavailable_keys?.includes(key))return '';
+    return [issue?.label||current?.definition?.label||'This table',issue?.reason||'The current table configuration could not be loaded. Retry Loading when ready.'].join(' · ');
+  }
   const column=columnKey=>current?.definition.columns.find(item=>item.key===columnKey);
   function setBusy(value){busy=value;editing.inert=value;root.setAttribute('aria-busy',String(value));$('designerReload').disabled=value;if(current)syncControls();}
   const blankDraft=()=>({columns:{},appearance:{borders:null,density:null,wrap_text:null}});
@@ -23,12 +45,13 @@
     root.dataset.workspaceDirty=String(dirty);
     if(!dirty)window.ApexWorkspaceSwitch?.markClean();
     const status=$('designerSaveStatus');status.textContent=busy?'Saving…':dirty?'Unsaved changes':'Saved design';status.classList.toggle('is-dirty',dirty);
-    $('designerUndo').disabled=busy||!undo.length;$('designerRedo').disabled=busy||!redo.length;$('designerSave').disabled=busy||!current;
+    $('designerUndo').disabled=busy||!undo.length;$('designerRedo').disabled=busy||!redo.length;$('designerSave').disabled=busy||!current||previewState!=='ready';$('designerScreenPreview').disabled=previewState!=='ready';
   }
   function effective(){
     if(!current)return {columns:{},appearance:{}};
     const result=clone(current.defaults),cols=result.columns||(result.columns={});
-    result.has_personal=true;result.personal_columns=clone(current.draft.columns);
+    result.has_personal=Boolean(Object.keys(current.draft.columns).length||Object.values(current.draft.appearance||{}).some(value=>value!==null&&value!==undefined&&(typeof value!=='object'||Object.keys(value).length)));
+    result.personal_columns=clone(current.draft.columns);
     current.definition.columns.forEach((c,i)=>{cols[c.key]={visible:c.default_visible!==false,position:i,...(cols[c.key]||{}),...(current.draft.columns[c.key]||{})};});
     const movable=current.definition.columns.filter(c=>!c.fixed_position).sort((a,b)=>{
       const ar=Number.isInteger(current.draft.columns[a.key]?.position)?0:1,br=Number.isInteger(current.draft.columns[b.key]?.position)?0:1;
@@ -125,7 +148,7 @@
   }
   function markSelection(){
     if(!current)return;const keys=new Set(selectedKeys());
-    preview.querySelectorAll('[data-layout-column]').forEach(cell=>{
+    previewNodes('[data-layout-column]').forEach(cell=>{
       const selected=keys.has(cell.dataset.layoutColumn)&&(selection.kind==='table'||(cell.tagName==='TH'?'header':'body')===selection.kind);
       cell.classList.toggle('designer-selected',selected);cell.setAttribute('aria-selected',String(selected));
       cell.tabIndex=selected&&cell.dataset.layoutColumn===(selection.anchor||selectedKeys()[0])&&(cell.tagName==='TH'||cell.parentElement?.rowIndex===1)?0:-1;
@@ -164,26 +187,10 @@
         if(!check.checked&&order().filter(value=>values[value.key]?.visible!==false||value.required).length<=1){check.checked=true;notice('Keep at least one column visible.',true);return;}
         mutate(()=>{current.draft.columns[c.key]={...(current.draft.columns[c.key]||{}),visible:check.checked};},null,{list:true});
       });
-      const label=element('button','',c.label);label.type='button';label.addEventListener('click',event=>{select(selection.kind==='header'?'header':'body',c.key,event);const cell=preview.querySelector(`${selection.kind==='header'?'th':'td'}[data-layout-column="${CSS.escape(c.key)}"]`);cell?.scrollIntoView({block:'nearest',inline:'nearest'});});if(c.required)label.append(element('small','','Required'));
+      const label=element('button','',c.label);label.type='button';label.addEventListener('click',event=>{select(selection.kind==='header'?'header':'body',c.key,event);const cell=previewTable()?.querySelector(`${selection.kind==='header'?'th':'td'}[data-layout-column="${CSS.escape(c.key)}"]`);cell?.scrollIntoView({block:'nearest',inline:'nearest'});});if(c.required)label.append(element('small','','Required'));
       row.append(handle,check,label);dragHandlers(row,c);columnList.append(row);
     }
     markSelection();
-  }
-  function sample(c,index){
-    const value=c.key;
-    if(/^(action|actions|edit_line|select)$/.test(value))return value==='select'?'☐':'View';
-    if(/eta|date|mfg|exp|created|updated/.test(value))return ['15-Nov-2026','18-Nov-2026','22-Nov-2026','25-Nov-2026'][index];
-    if(/^(po|po_id|po_number|original_po)$/.test(value))return 'PO-100'+(index+1);
-    if(/^(line|line_number|po_line)$/.test(value))return '000'+(index+1)+'0';
-    if(/nupco/.test(value))return '0501800000030'+index;
-    if(/item_code/.test(value))return 'ITM-00'+(index+1);
-    if(/(^|_)(qty|quantity|price|value|amount|remaining|ordered|booked|invoiced|requested|hold|count|total|shortfall|surplus|received|delivered|available|balance|meals|vat)(_|$)/.test(value))return ['1,500.000','750.125','1,250.500','2,075.250'][index];
-    if(/status/.test(value))return index===1?'Awaiting Response':'Confirmed';
-    if(/item|product|description/.test(value))return 'Example item '+(index+1)+' — product description for checking readable column widths and wrapping';
-    if(/remarks|note|reason|title/.test(value))return 'Delivery instructions and sample remarks to preview text wrapping.';
-    if(/supplier/.test(value))return 'Example supplier '+(index+1);
-    if(/receipt|paid/.test(value))return index===1?'No':'Yes';
-    return 'Sample '+(index+1);
   }
   function resizeHandle(th,c){
     const handle=element('button','designer-resize-handle');handle.type='button';handle.setAttribute('aria-label','Resize '+c.label);handle.title='Drag to resize. Double-click to fit. Arrow keys adjust width; Home restores Auto.';
@@ -191,7 +198,7 @@
     handle.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();});
     handle.addEventListener('dblclick',event=>{
       event.preventDefault();event.stopPropagation();const canvas=document.createElement('canvas'),context=canvas.getContext('2d');context.font=getComputedStyle(th).font;let width=c.min_width||48;
-      for(const cell of preview.querySelectorAll(`[data-layout-column="${CSS.escape(c.key)}"]`))width=Math.max(width,context.measureText((cell.innerText||'').trim().slice(0,220)).width+30);
+      for(const cell of previewNodes(`[data-layout-column="${CSS.escape(c.key)}"]`))width=Math.max(width,context.measureText((cell.innerText||'').trim().slice(0,220)).width+30);
       resize(width);select('header',c.key);
     });
     handle.addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home'].includes(event.key))return;event.preventDefault();event.stopPropagation();select('header',c.key);if(event.key==='Home')mutate(()=>{if(current.draft.columns[c.key])delete current.draft.columns[c.key].width;});else resize(th.getBoundingClientRect().width+(event.key==='ArrowRight'?10:-10));});
@@ -200,17 +207,26 @@
       const x=event.clientX,start=th.getBoundingClientRect().width,group={};handle.setPointerCapture(event.pointerId);
       const move=next=>resize(start+next.clientX-x,group),end=()=>{handle.removeEventListener('pointermove',move);handle.removeEventListener('pointerup',end);handle.removeEventListener('pointercancel',end);coalesce=null;};
       handle.addEventListener('pointermove',move);handle.addEventListener('pointerup',end);handle.addEventListener('pointercancel',end);
-    });th.append(handle);
+    });(th.closest('dialog')||th.ownerDocument.body).append(handle);previewHandles.push({th,handle});
   }
-  function buildPreview(){
-    preview.replaceChildren();const table=element('table','erp-table designer-sample-table');table.dataset.layoutKey=key;table.dataset.personalPreview='1';table.classList.add('apex-table-viewport');table.setAttribute('role','grid');table.setAttribute('aria-label',current.definition.label+' sample design');
-    const total=current.definition.columns.reduce((sum,c)=>sum+Math.max(c.min_width||48,c.default_width||140),0);table.style.width=total+'px';table.style.minWidth=total+'px';
-    const head=table.createTHead().insertRow(),body=table.createTBody();
-    for(const c of current.definition.columns){
-      const th=element('th');th.dataset.layoutColumn=c.key;th.scope='col';th.style.width=Math.max(c.min_width||48,c.default_width||140)+'px';th.tabIndex=0;th.append(element('span','designer-heading-label',c.label));th.addEventListener('click',event=>{if(!event.target.closest('.designer-resize-handle'))select('header',c.key,event);});head.append(th);dragHandlers(th,c);resizeHandle(th,c);
+  function positionResizeHandles(){
+    for(const {th,handle} of previewHandles){
+      const rect=th.getBoundingClientRect();handle.hidden=!rect.width||!rect.height;
+      handle.style.left=(rect.right-9)+'px';handle.style.top=rect.top+'px';handle.style.height=rect.height+'px';
     }
-    if(current.definition.filter_row){const filters=table.tHead.insertRow();filters.dataset.columnFilterRow='1';for(const c of current.definition.columns){const cell=filters.insertCell();cell.dataset.layoutColumn=c.key;if(!/^(action|actions|edit_line)$/.test(c.key)){const input=element('input');input.type='search';input.placeholder='Filter';input.disabled=true;input.setAttribute('aria-label',c.label+' filter preview');cell.append(input);}}}
-    for(let index=0;index<4;index++){const row=body.insertRow();for(const c of current.definition.columns){const td=row.insertCell();td.dataset.layoutColumn=c.key;if(/^(action|actions|edit_line)$/.test(c.key)){const button=element('button','btn btn-row-action','View');button.type='button';button.disabled=true;td.append(button);}else td.textContent=sample(c,index);td.setAttribute('role','gridcell');td.tabIndex=-1;td.addEventListener('click',event=>select('body',c.key,event));}}
+  }
+  function bindPreviewTable(table){
+    previewHandles=[];
+    table.setAttribute('role','grid');table.setAttribute('aria-label',current.definition.label+' sample design');
+    for(const th of previewFrame.contentWindow.ApexTableLayouts.headers(table)){
+      const c=column(th.dataset.layoutColumn);if(!c)continue;
+      th.tabIndex=0;th.addEventListener('click',event=>{if(!event.target.closest('.designer-resize-handle'))select('header',c.key,event);});
+      dragHandlers(th,c);resizeHandle(th,c);
+    }
+    for(const td of table.querySelectorAll('tbody [data-layout-column]')){
+      if(td.closest('table')!==table)continue;td.setAttribute('role','gridcell');td.tabIndex=-1;
+      td.addEventListener('click',event=>select('body',td.dataset.layoutColumn,event));
+    }
     table.addEventListener('keydown',event=>{
       if(event.target.closest('.designer-resize-handle'))return;
       const cell=event.target.closest('[data-layout-column]');if(!cell)return;
@@ -222,15 +238,93 @@
       const nextKind=event.key==='ArrowUp'?'header':event.key==='ArrowDown'?'body':kind;select(nextKind,next.key,event);
       table.querySelector(`${nextKind==='header'?'th':'td'}[data-layout-column="${CSS.escape(next.key)}"]`)?.focus({preventScroll:true});
       table.querySelector(`${nextKind==='header'?'th':'td'}[data-layout-column="${CSS.escape(next.key)}"]`)?.scrollIntoView({block:'nearest',inline:'nearest'});
-    });preview.append(table);
+    });
+    previewFrame.contentWindow.addEventListener('scroll',positionResizeHandles,true);
   }
-  function renderPreview(){if(current&&preview.querySelector('table')){window.ApexTableLayouts?.apply(preview.querySelector('table'),effective(),current.definition);markSelection();}}
+  function viewportPreview(){
+    previewResizeQueued=false;if(!previewFrame)return;
+    const width=document.documentElement.clientWidth,height=window.innerHeight;
+    if(previewFrame.style.width!==width+'px')previewFrame.style.width=width+'px';
+    if(previewFrame.style.height!==height+'px')previewFrame.style.height=height+'px';
+    cropPreview();
+  }
+  function cropPreview(){
+    if(!previewFrame||!previewMetrics)return;
+    const m=previewMetrics,screen=screenOpen;
+    previewFrame.style.transform=screen?'none':`translate(${-m.left}px,${-m.top}px)`;
+    const crop=$('designerPreviewCrop');if(crop){crop.style.width=Math.ceil(m.width)+'px';crop.style.height=Math.ceil(m.height)+'px';}
+    const names={'right-panel':'Right-side record preview','full-page':'Full-width page',modal:'Dialog',nested:'Nested table'};
+    $('designerContextSize').textContent=(names[m.kind]||'Operational table')+' · '+Math.round(m.available)+' px available · '+(m.scrollWidth>m.width+1?'horizontal scrolling':'fits available width');
+    previewFrame.contentWindow?.ApexTablePreview?.setMode(screen?'screen':'live');
+    positionResizeHandles();
+  }
+  function buildPreview(){
+    const context=current.definition.render_context||{},choices=[{id:'',label:context.label||({'right-panel':'Record preview','full-page':'Full-width page',modal:'Dialog',nested:'Nested table'}[context.kind]||'Operational table')},...(context.alternates||[])];
+    const selectContext=$('designerPreviewContext');selectContext.replaceChildren();
+    for(const choice of choices){const option=element('option','',choice.label||choice.kind);option.value=choice.id||'';selectContext.append(option);}
+    if(!choices.some(choice=>(choice.id||'')===previewContext))previewContext='';selectContext.value=previewContext;selectContext.hidden=choices.length<2;
+    const signature=JSON.stringify([current.definition.columns,context,previewContext]);
+    if(previewFrame&&signature===previewSignature&&previewState!=='failed'){renderPreview();return;}
+    if(screenOpen)closeScreen();
+    clearTimeout(previewTimer);if(previewPending){previewPending.reject(Object.assign(new Error('Preview changed.'),{name:'AbortError'}));previewPending=null;}
+    previewState='loading';$('designerRetryPreview').hidden=true;$('designerContextSize').textContent='Loading the operational table context…';
+    previewSignature=signature;previewMetrics=null;preview.replaceChildren(screenToolbar);
+    const crop=element('div','designer-preview-crop');crop.id='designerPreviewCrop';
+    previewFrame=element('iframe','designer-context-frame');previewFrame.title=current.definition.label+' operational sample';
+    previewFrame.setAttribute('sandbox','allow-scripts allow-same-origin');
+    const frame=previewFrame;
+    previewCompletion=new Promise((resolve,reject)=>{previewPending={frame,resolve,reject};});
+    // Context switches also load frames without load() awaiting them. Their
+    // failures are shown by failPreview; this observer prevents a second,
+    // unhandled promise error from incorrectly failing the whole module.
+    previewCompletion.catch(()=>{});
+    frame.addEventListener('load',()=>{if(frame===previewFrame&&previewState==='loading'&&!frame.contentWindow?.ApexTablePreview)failPreview(new Error('The operational preview could not load. Retry Preview to keep your current design.'));});
+    frame.addEventListener('error',()=>{if(frame===previewFrame)failPreview(new Error('The operational preview could not be downloaded. Retry Preview when the connection is restored.'));});
+    previewTimer=setTimeout(()=>{if(frame===previewFrame&&previewState==='loading')failPreview(new Error('The operational preview took too long to load. Retry Preview when ready.'));},30000);
+    const url=scoped(base+'/preview/'+encodeURIComponent(key));if(previewContext)url.searchParams.set('context',previewContext);
+    previewFrame.src=url;crop.append(previewFrame);preview.append(crop);viewportPreview();mark();
+  }
+  function failPreview(error){
+    if(previewState==='failed')return;clearTimeout(previewTimer);previewState='failed';
+    previewPending?.reject(error);previewPending=null;$('designerRetryPreview').hidden=false;
+    $('designerContextSize').textContent='Operational preview unavailable.';notice(error.message,true);mark();
+  }
+  function renderPreview(){const bridge=previewFrame?.contentWindow?.ApexTablePreview;if(current&&bridge){bridge.apply(effective());markSelection();}}
+  window.ApexTableDesignerBridge={
+    ready(source,tableKey){if(source!==previewFrame?.contentWindow||tableKey!==key||!current)return;try{bindPreviewTable(source.ApexTablePreview.table);renderPreview();clearTimeout(previewTimer);previewState='ready';$('designerRetryPreview').hidden=true;previewPending?.resolve();previewPending=null;syncControls();}catch(error){failPreview(error);}},
+    measure(source,tableKey,value){if(source!==previewFrame?.contentWindow||tableKey!==key)return;previewMetrics=value;cropPreview();},
+    close(source,tableKey){if(source===previewFrame?.contentWindow&&tableKey===key)closeScreen();}
+  };
+  $('designerPreviewContext').addEventListener('change',event=>{previewContext=event.target.value;buildPreview();});
+  $('designerRetryPreview').addEventListener('click',()=>{if(!current||busy)return;previewSignature='';buildPreview();notice('Reloading the operational preview. Your unsaved design is preserved.');});
+  function closeScreen(){
+    if(!screenOpen)return;screenOpen=false;if(preview.matches(':popover-open'))preview.hidePopover();preview.removeAttribute('popover');preview.classList.remove('is-screen');screenToolbar.hidden=true;cropPreview();$('designerScreenPreview').focus();
+  }
+  $('designerScreenPreview').addEventListener('click',()=>{
+    if(!previewFrame?.contentWindow?.ApexTablePreview)return;screenOpen=true;preview.classList.add('is-screen');screenToolbar.hidden=false;
+    if(preview.showPopover){preview.setAttribute('popover','manual');preview.showPopover();}cropPreview();$('designerScreenClose').focus();
+  });
+  $('designerScreenClose').addEventListener('click',closeScreen);
+  window.addEventListener('keydown',event=>{if(event.key==='Escape'&&screenOpen){event.preventDefault();closeScreen();}});
+  window.addEventListener('resize',()=>{if(!previewResizeQueued){previewResizeQueued=true;requestAnimationFrame(viewportPreview);}});
+  window.visualViewport?.addEventListener('resize',()=>{if(!previewResizeQueued){previewResizeQueued=true;requestAnimationFrame(viewportPreview);}});
   function rebuild(){buildPreview();renderColumns();renderPreview();syncControls();}
   async function json(url,options={}){
-    const response=await fetch(scoped(url),{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json',...(options.method?{'Content-Type':'application/json','X-CSRFToken':csrf}:{})},...options});
-    if(response.status===401||response.status===403||response.redirected){editing.hidden=true;throw Object.assign(new Error('Your session or table access changed. Refresh this page to continue.'),{status:response.status||401});}
-    if(!(response.headers.get('Content-Type')||'').includes('application/json'))throw Object.assign(new Error('The server could not load your table design. Please retry.'),{status:response.status});
-    const data=await response.json();if(!response.ok||!data.ok)throw Object.assign(new Error(data.error||'Unable to save your table design.'),{status:response.status});return data;
+    // Bound safe reads so a stalled connection leaves a usable Retry action.
+    // Saves remain explicit transactions and are never aborted or replayed here.
+    const reading=!options.method||options.method.toUpperCase()==='GET';
+    const controller=reading&&!options.signal?new AbortController():null;
+    const timer=controller?setTimeout(()=>controller.abort(),30000):null;
+    try{
+      const response=await fetch(scoped(url),{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json',...(options.method?{'Content-Type':'application/json','X-CSRFToken':csrf}:{})},...options,...(controller?{signal:controller.signal}:{})});
+      if(response.status===401||response.status===403||response.redirected){editing.hidden=true;closeScreen();throw Object.assign(new Error('Your session or table access changed. Refresh this page to continue.'),{status:response.redirected?401:response.status});}
+      if(!(response.headers.get('Content-Type')||'').includes('application/json'))throw Object.assign(new Error('The server could not load your table design. Please retry.'),{status:response.status});
+      const data=await response.json();if(data.catalog_status)showCatalogStatus(data.catalog_status);
+      if(!response.ok||!data.ok)throw Object.assign(new Error(data.error||(reading?'Unable to load your table design. Retry Loading when ready.':'Unable to save your table design.')),{status:response.status});return data;
+    }catch(error){
+      if(controller?.signal.aborted)throw new Error('Loading your table settings took too long. Retry Loading when the connection is ready.');
+      throw error;
+    }finally{if(timer)clearTimeout(timer);}
   }
   async function load(){
     const token=++generation;setBusy(true);notice('Loading your saved table design…');$('designerReload').hidden=true;
@@ -238,10 +332,18 @@
     try{
       const url=new URL(base+'/config',location.href);url.searchParams.append('key',key);const data=await json(url);
       if(token!==generation||(task&&!task.active()))return;
-      if(!data.definitions?.[key]||!data.layouts?.[key])throw new Error('This table is no longer in your authorized workspace.');
+      if(!data.definitions?.[key]||!data.layouts?.[key])throw Object.assign(new Error(tableUnavailableText(data)||'This table is no longer in your authorized workspace.'),{status:tableUnavailableText(data)?503:403});
       current={key,definition:data.definitions[key],defaults:clone(data.defaults?.[key]),saved:clone(data.personal_layouts?.[key]||{version:0,...blankDraft()})};current.version=current.saved.version||0;current.draft=draftFrom(current.saved);
-      selection={kind:'table',all:true,keys:[],anchor:null};undo=[];redo=[];coalesce=null;editing.hidden=false;rebuild();notice('Click a heading or a data column to format it. The preview contains sample values only.');task?.done();
-    }catch(error){notice(error.message,true);$('designerReload').hidden=false;task?.fail(error);}finally{if(token===generation)setBusy(false);}
+      selection={kind:'table',all:true,keys:[],anchor:null};undo=[];redo=[];coalesce=null;editing.hidden=false;rebuild();await previewCompletion;
+      if(token!==generation||(task&&!task.active()))return;
+      $('designerRetryAccess').hidden=true;notice('Click a heading or a data column to format it. The preview contains sample values only.');task?.done();
+    }catch(error){
+      if(token!==generation)return;
+      notice(error.message,true);$('designerReload').hidden=false;
+      // Keep the selected table's details and retry action visible. A failed
+      // read must not trap the whole customization page behind its loader.
+      task?.cancel();
+    }finally{if(token===generation)setBusy(false);}
   }
   function discard(){return !dirty||window.confirm('Discard the unsaved changes to this table design?');}
   function cancel(event){event?.preventDefault();if(busy||!discard())return;dirty=false;root.dataset.workspaceDirty='false';location.assign(root.dataset.returnUrl);}
@@ -288,11 +390,15 @@
   });
   async function revalidate(){
     if(document.hidden||busy||authReading||!current)return;authReading=true;
-    try{const data=await json(base+'/catalog'),definition=(data.catalog||[]).find(item=>item.key===key);if(!definition){editing.hidden=true;notice('This table is no longer available in your authorized workspace.',true);return;}
-      if(JSON.stringify(definition.columns)!==JSON.stringify(current.definition.columns)){current.definition=definition;prune();rebuild();notice('The authorized columns changed. The preview now uses your current permitted columns.');}
-    }catch(error){editing.hidden=true;notice(error.message,true);}finally{authReading=false;}
+    try{const data=await json(base+'/catalog');if(!Array.isArray(data.catalog))throw new Error('The current authorized table definitions could not be read. Retry Loading.');const definition=data.catalog.find(item=>item.key===key);if(!definition){editing.hidden=true;closeScreen();$('designerRetryAccess').hidden=false;notice(tableUnavailableText(data)||'This table is no longer available in your authorized workspace.',true);return;}
+      const changed=JSON.stringify([definition.columns,definition.render_context])!==JSON.stringify([current.definition.columns,current.definition.render_context]),recovering=editing.hidden;
+      if(changed){current.definition=definition;prune();}
+      editing.hidden=false;$('designerRetryAccess').hidden=true;
+      if(changed||recovering){rebuild();notice(changed?'The authorized columns changed. The preview now uses your current permitted columns.':'Table access refreshed. Your current design is preserved.');}
+    }catch(error){editing.hidden=true;closeScreen();$('designerRetryAccess').hidden=false;notice(error.message,true);}finally{authReading=false;}
   }
-  window.addEventListener('focus',revalidate);document.addEventListener('visibilitychange',revalidate);document.addEventListener('apex:authorization-changed',revalidate);
+  $('designerRetryAccess').addEventListener('click',revalidate);
+  window.addEventListener('focus',revalidate);window.addEventListener('online',revalidate);document.addEventListener('visibilitychange',revalidate);document.addEventListener('apex:authorization-changed',revalidate);
   window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue='';}});
   load();
 })();

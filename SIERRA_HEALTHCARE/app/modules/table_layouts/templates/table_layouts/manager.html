@@ -5,6 +5,7 @@
 <section class="panel apex-layout-manager">
   <div class="apex-layout-manager-selectors"><label><span>Module</span><select id="layoutModule" aria-label="Module"></select></label><label><span>Page / Table</span><select id="layoutTable" aria-label="Page / Table"></select></label></div>
   <p class="apex-layout-message" id="tableLayoutManagerMessage" role="status">Choose a table, click Table Layout, then drag a header edge or enter widths and alignments. Preview data below is illustrative only. Save applies to all authorized users.</p>
+  {% if catalog_status is defined and not catalog_status.complete %}<div class="designer-catalog-status" id="tableLayoutCatalogStatus" role="status"><p class="apex-layout-message is-error">{{ catalog_status.message }}</p><ul class="designer-catalog-issues">{% for issue in catalog_status.issues|default([]) %}<li data-table-key="{{ issue.table_key }}"><strong>{{ issue.module }} · {{ issue.label }}</strong><span>{{ issue.reason }}</span></li>{% endfor %}</ul></div>{% endif %}
   <div class="table-wrap" id="layoutSample" aria-label="Table layout preview"></div>
 </section>
 <script id="tableLayoutCatalog" type="application/json">{{ catalog|tojson }}</script>

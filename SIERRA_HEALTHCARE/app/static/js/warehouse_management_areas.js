@@ -3,10 +3,7 @@
   'use strict';
   const root=document.getElementById('warehouseMapApp');if(!root)return;
   const byId=id=>document.getElementById(id), dialog=byId('warehouseAreaDialog');if(!dialog)return;
-  const fields={holding:[['reference','Holding'],['held_for','Held For'],['item_code','Item Code'],['nupco','NUPCO'],['item_name','Item'],['batch','Batch'],['location','Current Location'],['original','Original'],['released','Released'],['transferred','Transferred'],['cancelled','Cancelled'],['remaining','Remaining Held'],['status','Status'],['date','Created'],['remarks','Remarks']],
-    damage:[['reference','Damage Ref'],['item_code','Item Code'],['nupco','NUPCO'],['item_name','Item'],['batch','Receipt Batch(es)'],['quantity','Recorded Damage Quantity'],['reason','Reason'],['receipt','Receipt'],['date','Date'],['recorded_by','Recorded By'],['location','Damage Location']]};
-  fields.aisle=[['item_code','Item Code'],['nupco','NUPCO'],['item_name','Item'],['batch','Batch'],['mfg','MFG'],['exp','EXP'],['quantity','Physical On Hand'],['booked','Booked'],['on_hold','Operations On Hold'],['warehouse_held','Warehouse Held'],['available','Available']];
-  const numeric=new Set(['original','released','transferred','cancelled','remaining','quantity','booked','on_hold','warehouse_held','available']);
+  const schemas=new Map([...root.querySelectorAll('template[data-management-area-schema]')].map(template=>[template.dataset.managementAreaSchema,template]));
   const number=v=>{try{return BigInt(String(v||0)).toLocaleString('en-US');}catch(_){return String(v??'—');}};
   let kind='',page=1,pages=1,query='',aisleLocationId=null,aisleLabel='',epoch=0,summaryEpoch=0,aisles=[],returnFocus=null,disposed=false,busy=false;
   const state=text=>byId('warehouseAreaState').textContent=text||'';
@@ -19,9 +16,13 @@
   byId('warehouseAreaClose').addEventListener('click',close);
   dialog.addEventListener('cancel',()=>{epoch++;kind='';selectVisual(null);});
   dialog.addEventListener('click',event=>{if(event.target===dialog){const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)close();}});
-  function cell(value,tag='td'){const node=document.createElement(tag);node.textContent=value==null||value===''?'—':String(value);return node;}
-  function renderRows(data){const head=byId('warehouseAreaHead'),body=byId('warehouseAreaBody');head.replaceChildren();body.replaceChildren();const tr=document.createElement('tr');fields[kind].forEach(([key,label])=>{const th=cell(label,'th');th.dataset.field=key;tr.append(th);});head.append(tr);
-    data.rows.forEach(row=>{const tr=document.createElement('tr');fields[kind].forEach(([key])=>{const td=cell(numeric.has(key)?number(row[key]):key==='status'?String(row[key]||'').replace(/_/g,' '):row[key]);td.dataset.field=key;if(numeric.has(key))td.dataset.numeric='1';tr.append(td);});body.append(tr);});
+  function renderRows(data){
+    // Clone the actual source schema for every render. A table layout remembers
+    // its original columns by element, so one element must never change schemas.
+    const table=schemas.get(kind).content.querySelector('table').cloneNode(true);
+    const body=table.tBodies[0],rowTemplate=body.rows[0];body.replaceChildren();
+    data.rows.forEach(row=>{const tr=rowTemplate.cloneNode(true);for(const td of tr.cells){const key=td.dataset.field;const value=td.hasAttribute('data-numeric')?number(row[key]):key==='status'?String(row[key]||'').replace(/_/g,' '):row[key];td.textContent=value==null||value===''?'—':String(value);}body.append(tr);});
+    byId('warehouseAreaTable').replaceWith(table);
     page=data.page;pages=data.pages;byId('warehouseAreaPage').textContent=`${page} / ${pages}`;byId('warehouseAreaPrev').disabled=page<=1;byId('warehouseAreaNext').disabled=page>=pages;
     window.ApexPagination.enhance(byId('warehouseAreaPrev').parentElement,{page,pages,label:false,legacy:[byId('warehouseAreaPrev'),byId('warehouseAreaNext'),byId('warehouseAreaPage')],onPageChange:target=>{page=target;load();}});
     byId('warehouseAreaTotals').textContent=kind==='aisle'
@@ -70,7 +71,7 @@
   byId('warehouseAisleView').addEventListener('click',()=>{const row=aisles.find(r=>r.key===byId('warehouseAisleSelect').value);if(row)showAisle(row);else byId('warehouseAreasNotice').textContent='Select a named aisle first. Add aisles through Layout Designer.';});
   root.addEventListener('apex:warehouse-visual-layout',event=>{const layout=event.detail||{};aisles=(layout.objects||[]).filter(r=>r.active!==false&&r.settings?.zone_kind==='AISLE');const select=byId('warehouseAisleSelect');select.replaceChildren();let option=document.createElement('option');option.value='';option.textContent=aisles.length?'Select an aisle…':'No named aisles configured';select.append(option);aisles.forEach(row=>{option=document.createElement('option');option.value=row.key;option.textContent=row.label||row.key;select.append(option);});if(layout.management_area_note)byId('warehouseAreasNotice').textContent=layout.management_area_note;});
   root.addEventListener('apex:warehouse-area-select',event=>{const row=event.detail||{};if(row.settings?.zone_kind==='AISLE')showAisle(row);else{const role=row.settings?.structural_role;if(role==='holding_area')showArea('holding');if(role==='damage_area')showArea('damage');}});
-  async function refresh(refreshDialog=false){if(disposed||document.hidden||busy)return;busy=true;const token=++summaryEpoch;try{const data=await get(root.dataset.areasSummaryUrl);if(token!==summaryEpoch)return;for(const [key,value]of Object.entries(data.areas||{})){const el=root.querySelector(`[data-area-summary="${key}"]`);if(el)el.textContent=`${number(value.quantity)} · ${number(value.items)} items${key==='damage'?' (history)':''}`;}if(refreshDialog===true&&dialog.open&&fields[kind])load();}catch(_){root.querySelectorAll('[data-area-summary]').forEach(el=>{el.textContent='Refresh unavailable';});}finally{busy=false;}}
+  async function refresh(refreshDialog=false){if(disposed||document.hidden||busy)return;busy=true;const token=++summaryEpoch;try{const data=await get(root.dataset.areasSummaryUrl);if(token!==summaryEpoch)return;for(const [key,value]of Object.entries(data.areas||{})){const el=root.querySelector(`[data-area-summary="${key}"]`);if(el)el.textContent=`${number(value.quantity)} · ${number(value.items)} items${key==='damage'?' (history)':''}`;}if(refreshDialog===true&&dialog.open&&schemas.has(kind))load();}catch(_){root.querySelectorAll('[data-area-summary]').forEach(el=>{el.textContent='Refresh unavailable';});}finally{busy=false;}}
   byId('warehouseAreasRefresh').addEventListener('click',()=>refresh(true));window.addEventListener('focus',refresh);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
   let timer=setInterval(refresh,30000);window.addEventListener('pagehide',()=>{disposed=true;epoch++;summaryEpoch++;clearInterval(timer);});window.addEventListener('pageshow',event=>{if(event.persisted){disposed=false;clearInterval(timer);timer=setInterval(refresh,30000);}});refresh();
 })();

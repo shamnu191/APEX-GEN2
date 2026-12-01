@@ -34,15 +34,15 @@
     </div>
 
     <div class="table-wrap delivery-request-available-po-wrap">
-      <table data-layout-key="delivery_requests.request.deliveryrequestporesultcount" class="erp-table commercial-table delivery-request-available-po-table">
+      <table data-layout-key="delivery_requests.request.deliveryrequestporesultcount" class="erp-table commercial-table delivery-request-available-po-table" data-layout-module="Delivery Requests" data-layout-label="Sales PO Selection" data-layout-permissions="operations_delivery_request,operations_order_tracking" data-layout-workspaces="healthcare" data-layout-access-rules="[[&quot;operations_order_tracking&quot;,&quot;edit&quot;],[&quot;operations_delivery_request&quot;,&quot;edit&quot;]]">
         <thead><tr>
-          <th data-layout-column="select" class="delivery-po-select-column">SELECT</th>
-          <th data-layout-column="po_number">PO NUMBER</th>
-          <th data-layout-column="area">AREA</th>
-          <th data-layout-column="hospital_name">HOSPITAL NAME</th>
-          <th data-layout-column="type">TYPE</th>
-          <th data-layout-column="total_qty" class="quantity-head">TOTAL QUANTITY</th>
-          <th data-layout-column="remaining_qty" class="quantity-head">REMAINING QUANTITY</th>
+          <th data-layout-column="select" class="delivery-po-select-column" data-layout-min-width="100" data-layout-width="145" data-layout-required="true" data-layout-fixed="true" data-layout-visible="true" data-layout-wrap="false">SELECT</th>
+          <th data-layout-column="po_number" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">PO NUMBER</th>
+          <th data-layout-column="area" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">AREA</th>
+          <th data-layout-column="hospital_name" data-layout-min-width="100" data-layout-width="260" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">HOSPITAL NAME</th>
+          <th data-layout-column="type" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">TYPE</th>
+          <th data-layout-column="total_qty" class="quantity-head" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">TOTAL QUANTITY</th>
+          <th data-layout-column="remaining_qty" class="quantity-head" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">REMAINING QUANTITY</th>
         </tr></thead>
         <tbody id="deliveryRequestPoTableBody"></tbody>
       </table>
@@ -85,14 +85,14 @@
         <span class="muted-text" id="deliveryRequestSelectionSummary">0 selected</span>
       </div>
       <div class="table-wrap delivery-request-lines-wrap delivery-request-po-lines-wrap">
-        <table data-layout-key="delivery_requests.request.deliveryrequestselectionsummary" class="erp-table commercial-table delivery-request-lines-table delivery-request-po-lines">
+        <table data-layout-key="delivery_requests.request.deliveryrequestselectionsummary" class="erp-table commercial-table delivery-request-lines-table delivery-request-po-lines" data-layout-module="Delivery Requests" data-layout-label="Request PO Lines" data-layout-permissions="operations_delivery_request,operations_order_tracking" data-layout-workspaces="healthcare" data-layout-access-rules="[[&quot;operations_order_tracking&quot;,&quot;edit&quot;],[&quot;operations_delivery_request&quot;,&quot;edit&quot;]]">
           <thead><tr>
-            <th data-layout-column="select" class="delivery-select-column">SELECT</th>
-            <th data-layout-column="po_line">PO LINE</th>
-            <th data-layout-column="item_name">ITEM NAME</th>
-            <th data-layout-column="remaining_qty" class="quantity-head">REMAINING QUANTITY</th>
-            <th data-layout-column="requested" class="quantity-head">REQUESTED</th>
-            <th data-layout-column="required_qty" class="quantity-head required-qty-head">REQUIRED QUANTITY</th>
+            <th data-layout-column="select" class="delivery-select-column" data-layout-min-width="100" data-layout-width="145" data-layout-required="true" data-layout-fixed="true" data-layout-visible="true" data-layout-wrap="false">SELECT</th>
+            <th data-layout-column="po_line" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">PO LINE</th>
+            <th data-layout-column="item_name" data-layout-min-width="240" data-layout-width="260" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">ITEM NAME</th>
+            <th data-layout-column="remaining_qty" class="quantity-head" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">REMAINING QUANTITY</th>
+            <th data-layout-column="requested" class="quantity-head" data-layout-min-width="95" data-layout-width="120" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">REQUESTED</th>
+            <th data-layout-column="required_qty" class="quantity-head required-qty-head" data-layout-min-width="100" data-layout-width="145" data-layout-required="true" data-layout-fixed="true" data-layout-visible="true" data-layout-wrap="false">REQUIRED QUANTITY</th>
           </tr></thead>
           <tbody id="deliveryRequestLineBody"></tbody>
         </table>

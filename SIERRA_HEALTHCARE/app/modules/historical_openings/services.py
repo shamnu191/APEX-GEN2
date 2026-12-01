@@ -45,7 +45,7 @@ def opening_states(line_ids, *, lock=False):
         openings = list(db.session.execute(stmt).scalars())
         if not openings:
             continue
-        matched = dict(db.session.execute(select(OpeningInvoiceMatch.opening_id, func.sum(OpeningInvoiceMatch.matched_qty))
+        matched = dict(db.session.execute(select(OpeningInvoiceMatch.opening_id, func.sum(func.least(OpeningInvoiceMatch.matched_qty,InvoiceLine.effective_qty)))
             .join(InvoiceLine, InvoiceLine.id == OpeningInvoiceMatch.invoice_line_id)
             .join(Invoice, Invoice.id == InvoiceLine.invoice_id)
             .where(OpeningInvoiceMatch.opening_id.in_([o.id for o in openings]), Invoice.status == INVOICE_STATUS_ACTIVE)
@@ -71,7 +71,7 @@ def add_invoice_matches(pairs, *, actor, reason, import_batch_id=None):
         if int(opening.operations_line_id) != int(line.operations_order_line_id):
             raise OpeningValidationError('Invoice Line and opening must refer to the same canonical PO Line.')
         qty = quantity(matched_qty, 'Matched Quantity', positive=True)
-        if qty > int(line.invoice_qty):
+        if qty > int(line.effective_qty):
             raise OpeningValidationError('Matched Quantity cannot exceed the actual Invoice Line quantity.')
         db.session.add(OpeningInvoiceMatch(opening_id=opening.id, invoice_line_id=line.id,
             matched_qty=qty, created_by=int(actor.id), reason=reason, import_batch_id=import_batch_id))

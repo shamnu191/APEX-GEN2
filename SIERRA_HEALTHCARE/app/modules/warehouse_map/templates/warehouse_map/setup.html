@@ -22,8 +22,8 @@
 <section class="panel warehouse-geometry-panel">
   <div class="panel-head"><div><p class="eyebrow">Detected geometry</p><h2>Rack / Level Structure</h2><p>The current geometry is derived only from ACTIVE, level-aware {{ map_scope }} Location Master records. Inactive and missing Rack + Level positions are not rendered.</p></div></div>
   <div class="table-wrap">
-    <table data-layout-key="warehouse_map.setup" class="data-table warehouse-geometry-table">
-      <thead><tr><th data-layout-column="physical_row">PHYSICAL ROW</th><th data-layout-column="face_1">FACE 1</th><th data-layout-column="face_2">FACE 2</th><th data-layout-column="racks">RACKS</th><th data-layout-column="levels">LEVELS</th></tr></thead>
+    <table data-layout-key="warehouse_map.setup" class="data-table warehouse-geometry-table" data-layout-module="Warehouse Map" data-layout-label="Layout Setup" data-layout-permissions="warehouse_3d" data-layout-workspaces="healthcare">
+      <thead><tr><th data-layout-column="physical_row" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">PHYSICAL ROW</th><th data-layout-column="face_1" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">FACE 1</th><th data-layout-column="face_2" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">FACE 2</th><th data-layout-column="racks" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">RACKS</th><th data-layout-column="levels" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">LEVELS</th></tr></thead>
       <tbody>
         {% for pair in geometry.row_pairs %}
         {% set left = pair[0] %}{% set right = pair[1] %}

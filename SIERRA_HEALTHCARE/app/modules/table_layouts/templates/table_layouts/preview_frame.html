@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en" data-theme="{{ appearance_theme|lower }}" data-workspace="{{ workspace_key }}">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{{ preview.definition.label }} · Screen Preview</title>
+  {% for asset in stylesheets %}<link rel="stylesheet" href="{{ url_for('static',filename=asset) }}">{% endfor %}
+  <link rel="stylesheet" href="{{ url_for('static',filename='css/table_preview_frame.css') }}">
+</head>
+<body class="apex-ref-ui aurora-ui navigation-mode-launcher module-{{ preview.context.blueprint }}{% if preview.context.endpoint in ('invoices.list_invoices','invoices.full_view') %} invoice-workspace-mode{% endif %}{% if preview.context.endpoint in ('operations.full_view','invoices.full_view') %} operations-fullscreen-mode{% endif %}{% if preview.context.endpoint == 'invoices.full_view' %} invoice-fullscreen-mode{% endif %}" data-table-preview-frame data-workspace="{{ workspace_key }}">
+  <div class="app-shell"><main class="main-area"><header class="topbar"><span class="table-preview-page-label">{{ preview.definition.module }} · {{ preview.definition.label }}</span></header><section class="content-wrap apex-table-preview-surface" id="apexMainContent" aria-label="Representative operational table context"></section></main></div>
+  <script id="tablePreviewDocument" type="application/json">{{ preview|tojson }}</script>
+  <span id="apexTableLayouts" hidden data-config-url="{{ url_for('table_layouts.configuration') }}" data-personal-config-url="{{ url_for('table_layouts.personal_configuration') }}" data-save-base="{{ url_for('table_layouts.manager') }}"></span>
+  <script src="{{ url_for('static',filename='js/table_layouts.js') }}" defer></script>
+  <script src="{{ url_for('static',filename='js/table_viewport.js') }}" defer></script>
+  <script src="{{ url_for('static',filename='js/table_actions.js') }}" defer></script>
+  {% for asset in component_scripts %}<script src="{{ url_for('static',filename=asset) }}" defer></script>{% endfor %}
+  <script src="{{ url_for('static',filename='js/side_cards.js') }}" defer></script>
+  <script src="{{ url_for('static',filename='js/scroll_layout.js') }}" defer></script>
+  <script src="{{ url_for('static',filename='js/data_table_borders.js') }}" defer></script>
+  <script src="{{ url_for('static',filename='js/table_preview_frame.js') }}" defer></script>
+</body></html>

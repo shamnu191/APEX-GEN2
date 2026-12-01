@@ -190,7 +190,8 @@ def offer_timing_snapshot(offer):
 
 def delivery_timing_payload(request_row):
     request_row = getattr(request_row, "request", request_row)
-    offer = getattr(request_row, "offer", None)
+    from .models import current_cycle_offer
+    offer = current_cycle_offer(request_row)
     data = offer_timing_snapshot(offer) if offer is not None else {
         "proposed": None, "choice": None, "reason": None,
         "confirmed_by_id": None, "confirmed_at": None, "changed": False}

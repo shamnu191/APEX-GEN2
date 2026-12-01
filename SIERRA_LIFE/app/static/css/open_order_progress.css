@@ -1,13 +1,13 @@
 /* Keep progress in the right preview; the shared compact cards keep their geometry. */
 body.apex-ref-ui .open-order-lines{width:100%;min-width:0;grid-column:1/-1}
 body.apex-ref-ui .op-lines-viewport{width:100%;max-width:100%;max-height:560px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:9px;scrollbar-gutter:stable}
-body.apex-ref-ui .open-order-lines .open-order-table{width:100%;min-width:820px;table-layout:fixed!important;border-collapse:collapse;font-size:11px}
-body.apex-ref-ui .open-order-lines .open-order-table .op-line-col{width:65px}
-body.apex-ref-ui .open-order-lines .open-order-table .op-item-col{width:25%}
-body.apex-ref-ui .open-order-lines .open-order-table .op-qty-col{width:auto}
-body.apex-ref-ui .open-order-lines .open-order-table th,body.apex-ref-ui .open-order-lines .open-order-table td{padding:9px 10px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);vertical-align:middle;min-width:0;max-width:none}
-body.apex-ref-ui .open-order-lines .open-order-table th{position:sticky;top:0;z-index:2;white-space:normal;line-height:1.3;background:var(--surface-raised);color:var(--text-muted);font-size:10px;letter-spacing:.02em}
-body.apex-ref-ui .open-order-lines .open-order-table td:nth-child(2){min-width:0;white-space:normal;overflow-wrap:anywhere}
+body.apex-ref-ui .open-order-lines .open-order-table{width:100%;min-width:920px;table-layout:auto!important;border-collapse:collapse;font-size:11px}
+body.apex-ref-ui .open-order-lines .open-order-table .op-line-col{width:88px}
+body.apex-ref-ui .open-order-lines .open-order-table .op-item-col{width:auto}
+body.apex-ref-ui .open-order-lines .open-order-table .op-qty-col{width:80px}
+body.apex-ref-ui .open-order-lines .open-order-table th,body.apex-ref-ui .open-order-lines .open-order-table td{padding:8px 7px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);vertical-align:middle;min-width:0;max-width:none}
+body.apex-ref-ui .open-order-lines .open-order-table th{position:sticky;top:0;z-index:2;white-space:normal;line-height:1.3;background:var(--surface-raised);color:var(--text-muted);font-size:11px;letter-spacing:0}
+body.apex-ref-ui .open-order-lines .open-order-table td:nth-child(2){min-width:240px;white-space:normal;overflow-wrap:break-word}
 body.apex-ref-ui .open-order-lines .open-order-table .number-cell{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 body.apex-ref-ui .open-order-lines .open-order-table th.number-cell{white-space:normal}
 body.apex-ref-ui .open-order-lines .open-order-table th:last-child,body.apex-ref-ui .open-order-lines .open-order-table td:last-child{border-right:0}
@@ -16,7 +16,7 @@ body.apex-ref-ui .open-order-lines .open-order-table .op-progress-row>td{padding
 .op-progress-heading>span{color:var(--text-muted);font-variant-numeric:tabular-nums}
 .op-progress-track{display:flex;width:100%;height:19px;border-radius:5px;overflow:hidden;background:var(--line)}
 .op-segment{display:flex;align-items:center;justify-content:center;min-width:0;flex-shrink:0;white-space:nowrap;overflow:hidden;font-size:9px;color:#fff;font-weight:650}
-.op-under_production{background:#b88932}.op-ready{background:#367fc3}.op-dispatched{background:#8d66bb}.op-received{background:#269c78}
+.op-under_production{background:#b88932}.op-ready{background:#367fc3}.op-dispatched{background:#65849e}.op-in_transit{background:#8d66bb}.op-received{background:#269c78}
 .op-progress-legend{display:flex;gap:8px 17px;flex-wrap:wrap;margin-top:7px;color:var(--text-muted);font-size:10px}
 .op-progress-legend>span{display:inline-flex;align-items:center;gap:5px}.op-progress-legend i{width:7px;height:7px;border-radius:2px;flex:none}.op-progress-legend strong{font-variant-numeric:tabular-nums;color:var(--text)}
 .op-review-note{display:flex;flex-direction:column;gap:4px;padding:10px 12px;border:1px solid color-mix(in srgb,#d75c67 45%,var(--line));background:color-mix(in srgb,#d75c67 8%,var(--surface-raised));border-radius:8px;font-size:11px;margin:9px 0}
@@ -30,3 +30,9 @@ html[data-theme="dark"] .op-review-note,html[data-theme="dark"] .op-line-review,
 body.apex-ref-ui .ar-workspace[data-kind="open_orders"] .sc-split .sc-list>.sc-record:has(.status-review){border-color:color-mix(in srgb,#d75c67 65%,var(--line))!important;background:color-mix(in srgb,#e16a76 9%,var(--surface-raised))!important}
 body.apex-ref-ui .ar-workspace[data-kind="open_orders"] .sc-record .sc-status.status-review{background:#fbe3e7!important;color:#b02f43!important}
 html[data-theme="dark"] body.apex-ref-ui .ar-workspace[data-kind="open_orders"] .sc-record .sc-status.status-review{background:#573b49!important;color:#ffb5be!important}
+
+/* Identity and description stay readable; quantities keep their intrinsic width. */
+body.apex-ref-ui .open-order-lines .open-order-table :is(th,td):first-child{min-width:88px;white-space:nowrap}
+body.apex-ref-ui .open-order-table td:nth-child(2) .supplier-item-inline{white-space:normal;overflow:visible;text-overflow:clip}
+body.apex-ref-ui .open-order-metrics{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media(max-width:1000px){body.apex-ref-ui .open-order-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}

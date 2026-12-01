@@ -2,7 +2,7 @@
   <div class="aa-dialog-head"><div><p class="aa-eyebrow">Sierra Healthcare · Auto Allocation</p><h2 id="aaBatchTitle">Allocation Batch Details</h2></div><button type="button" class="aa-dialog-close" id="aaBatchClose" aria-label="Close batch details">×</button></div>
   <p id="aaBatchContext"></p><div id="aaBatchIdentity" class="aa-batch-identity"></div>
   <div id="aaBatchScroll" class="aa-batch-scroll" tabindex="0" aria-label="Selected allocation batches">
-    <table class="table aa-table"><thead><tr><th>Batch Number</th><th>MFG</th><th>EXP</th><th class="num">Allocated Quantity</th></tr></thead><tbody id="aaBatchRows"></tbody></table>
+    <table class="table aa-table" data-layout-key="auto_allocation.batch_dialog.table" data-layout-module="Operations" data-layout-label="Auto Allocation · Batch Details" data-layout-permissions="operations_booked_qty" data-layout-workspaces="healthcare"><thead><tr><th data-layout-column="batch_number">Batch Number</th><th data-layout-column="mfg">MFG</th><th data-layout-column="exp">EXP</th><th class="num" data-layout-column="allocated_quantity">Allocated Quantity</th></tr></thead><tbody id="aaBatchRows"></tbody></table>
   </div><div class="aa-batch-total"><span>Total Selected Quantity</span><strong id="aaBatchTotal"></strong></div>
   <p class="aa-notice" id="aaBatchNotice"></p><div class="aa-dialog-actions"><button type="button" class="btn btn-secondary" id="aaBatchDone">Close</button></div>
 </dialog>

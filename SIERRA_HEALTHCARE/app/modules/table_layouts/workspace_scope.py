@@ -23,13 +23,7 @@ def table_workspace_keys(table_key):
     """Return code-owned scope; client payloads cannot change table ownership."""
     if table_key not in TABLE_REGISTRY:
         return frozenset()
-    if table_key in SHARED_TABLE_KEYS:
-        return frozenset((HEALTHCARE, LIFE))
-    if table_key.startswith("factory."):
-        return frozenset((LIFE,))
-    # Local Factory receiving is a Warehouse operation in Healthcare. Central
-    # email delivery, audit and stock activity also remain Healthcare-only.
-    return frozenset((HEALTHCARE,))
+    return frozenset(TABLE_REGISTRY[table_key].get('workspaces', (HEALTHCARE,)))
 
 
 def workspace_can_read_table(user, table_key):

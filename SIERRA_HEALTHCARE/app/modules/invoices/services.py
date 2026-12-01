@@ -13,6 +13,8 @@ from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
 from SIERRA_HEALTHCARE.app.core.import_identifiers import nupco_identifier
 from SIERRA_HEALTHCARE.app.core.change_control import ChangeReasonError, normalize_reason
 from SIERRA_HEALTHCARE.app.extensions import db
+from SIERRA_HEALTHCARE.app.core.references import reserve_serial_references
+from SIERRA_HEALTHCARE.app.core.timezone import business_today
 from SIERRA_HEALTHCARE.app.modules.invoices.models import INVOICE_STATUS_ACTIVE, Invoice, InvoiceLine
 from SIERRA_HEALTHCARE.app.modules.invoices.aggregates import effective_invoiced_qty_by_operations_line_ids
 from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrder, OperationsOrderLine
@@ -282,6 +284,9 @@ def _header_from_payload(payload: dict) -> dict:
     return {
         "invoice_number": number,
         "invoice_number_norm": norm,
+        "invoice_date": optional_date(payload.get("invoice_date"), "Invoice Date") or business_today(),
+        "currency": clean_text(payload.get("currency") or "SAR", max_length=3).upper(),
+        "gr_status": "REVIEW" if parse_bool(payload.get("receipt"), default=False) else "NO",
         "receipt": parse_bool(payload.get("receipt"), default=False),
         "asn_number": optional_text(payload.get("asn_number"), max_length=160),
         "gr_number": optional_text(payload.get("gr_number"), max_length=160),
@@ -332,6 +337,12 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
     normalized_group_lines: list[list[dict]] = []
     for group_index, group in enumerate(groups, start=1):
         header = _header_from_payload(group)
+        if bulk and not group.get('invoice_date'):
+            header['invoice_date'] = None
+        if bulk and not group.get('currency'):
+            header['currency'] = None
+        if header['currency'] is not None and (len(header['currency']) != 3 or not header['currency'].isascii() or not header['currency'].isalpha()):
+            raise InvoiceValidationError('Currency must be a three-letter currency code.')
         rows = group.get("lines") or []
         if not isinstance(rows, list) or not rows:
             raise InvoiceValidationError(f"Invoice {header['invoice_number']} has no lines.")
@@ -359,6 +370,17 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
                 normalized_line["uploaded_context"] = {key: (row.get("uploaded_context") or {}).get(key) for key in CONTEXT_KEYS}
             normalized_lines.append(normalized_line)
             all_line_ids.append(line_id)
+        # Creating/importing a header does not bypass independently granted
+        # receipt, workflow, payment or remark capabilities.
+        from SIERRA_HEALTHCARE.app.core.security import module_permissions
+        required=[]
+        if header['receipt']:required.append(('invoices_gr','record GR/POD receipt information'))
+        if any(header.get(key) for key in ('asn_number','gr_number','sus_number')):required.append(('invoices_workflow','record invoice workflow references'))
+        if header['paid']:required.append(('invoices_payment','record received payment'))
+        if header['remarks']:required.append(('invoices_remarks','add invoice remarks'))
+        for permission,action in required:
+            if not module_permissions(actor_user,permission).edit:
+                raise InvoiceValidationError(f'You do not have permission to {action}.')
         normalized_headers.append(header)
         normalized_group_lines.append(normalized_lines)
 
@@ -450,6 +472,7 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
         canonical_unit_price(line)
 
     created: list[Invoice] = []
+    line_references = iter(reserve_serial_references("INL", sum(len(rows) for rows in normalized_group_lines)))
     pending_matches = []
     for header, rows in zip(normalized_headers, normalized_group_lines):
         invoice = Invoice(
@@ -476,6 +499,11 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
                 purchase_order_id=None,
                 purchase_order_line_id=None,
                 invoice_qty=qty,
+                line_ref=next(line_references),
+                cancelled_qty=0,
+                net_unit_price=(price / (Decimal(1) + Decimal(line.vat_rate) / Decimal(100))).quantize(Decimal("0.000000001")) if line.vat_rate is not None else None,
+                vat_rate=Decimal(line.vat_rate) if line.vat_rate is not None else None,
+                financial_review=line.vat_rate is None,
                 unit_price=price,
                 line_value=value,
                 tender_snapshot=optional_text(line.tender, max_length=180),
@@ -502,6 +530,25 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
                           "reconciliation_reason": row.get("reconciliation_reason")} for row in rows]},
             actor_id=int(actor_user.id),
         )
+        from .operations_services import ensure_workflow, record_history
+        workflow = ensure_workflow(invoice, actor_user)
+        from SIERRA_HEALTHCARE.app.core.timezone import utcnow
+        if invoice.asn_number:workflow.asn_added_at=utcnow()
+        if invoice.gr_number:workflow.gr_added_at=utcnow()
+        if invoice.paid:workflow.payment_added_at=utcnow()
+        workflow.pending_since = invoice.created_at
+        workflow.last_status = 'gr_pending' if invoice.gr_status == 'NO' else 'review_required'
+        if invoice.remarks:
+            from .models import InvoiceRemark
+            from SIERRA_HEALTHCARE.app.core.references import next_serial_reference
+            db.session.add(InvoiceRemark(remark_ref=next_serial_reference('IRM'), invoice_id=invoice.id, text=invoice.remarks,
+                actor_user_id=actor_user.id, actor_name=actor_user.username))
+        if invoice.paid:
+            from .models import InvoicePayment
+            from SIERRA_HEALTHCARE.app.core.references import next_serial_reference
+            db.session.add(InvoicePayment(payment_ref=next_serial_reference('IPY'), invoice_id=invoice.id, status='PAID',
+                payment_date=invoice.payment_date, actor_user_id=actor_user.id, actor_name=actor_user.username))
+        record_history(invoice, actor_user, 'INVOICE_CREATED', {}, {'invoice_number':invoice.invoice_number,'line_count':len(rows)})
         created.append(invoice)
 
     if bulk:

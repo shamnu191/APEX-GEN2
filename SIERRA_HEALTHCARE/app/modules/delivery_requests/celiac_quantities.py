@@ -184,7 +184,7 @@ def celiac_request_validation(request_row, actor_user=None, *, lock=False, lines
     selected = list(lines if lines is not None else request_row.lines)
     from .models import DeliveryRequestOffer
     sent = getattr(request_row, "id", None) is not None and db.session.scalar(select(DeliveryRequestOffer.id).where(
-        DeliveryRequestOffer.delivery_request_id == request_row.id)) is not None
+        DeliveryRequestOffer.delivery_request_id == request_row.id, DeliveryRequestOffer.workflow_cycle == request_row.workflow_cycle)) is not None
     if sent:
         return _sent_request_validation(request_row, selected, actor_user, lock=lock)
     plan = celiac_po_plan(request_row, request_row.operations_order_id, actor_user,

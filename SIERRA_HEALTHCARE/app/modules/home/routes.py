@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from flask import Blueprint, jsonify, render_template, request, send_file
+from hashlib import sha256
+import json
 from flask_login import current_user, login_required
 
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.home.customization import (
+    authorized_catalog,
     build_custom_dashboard_context,
     configure_widget,
     dashboard_specs,
@@ -28,6 +31,18 @@ def dashboard():
     context["start_edit_mode"] = storage_ready and request.args.get("edit", "").strip().lower() in {"1", "true", "yes"}
     context["start_reset_prompt"] = storage_ready and request.args.get("reset", "").strip().lower() in {"1", "true", "yes"}
     return render_template("home/dashboard.html", **context)
+
+
+@bp.get("/widget/catalog")
+@login_required
+def widget_catalog():
+    # Metadata only: shared navigation/permissions, never operational row counts.
+    catalog = authorized_catalog(current_user)
+    version = sha256(json.dumps(catalog, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()[:20]
+    response = jsonify(ok=True, catalog=catalog, catalog_version=version)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Vary"] = "Cookie"
+    return response
 
 
 @bp.post("/layout/save")

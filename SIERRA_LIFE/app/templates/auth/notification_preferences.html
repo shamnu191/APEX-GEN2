@@ -32,8 +32,8 @@
 
     {% if notification_preferences %}
     <div class="notification-preference-table-wrap">
-      <table data-layout-key="auth.notification_preferences.notificationpreferenceform" class="notification-preference-table">
-        <thead><tr><th data-layout-column="module">Module</th><th data-layout-column="erp_system">ERP System</th><th data-layout-column="email">Email</th></tr></thead>
+      <table data-layout-key="auth.notification_preferences.notificationpreferenceform" class="notification-preference-table" data-layout-module="My Profile" data-layout-label="Notification Preferences" data-layout-permissions="" data-layout-workspaces="healthcare,life" data-layout-self-service="true">
+        <thead><tr><th data-layout-column="module" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Module</th><th data-layout-column="erp_system" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">ERP System</th><th data-layout-column="email" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Email</th></tr></thead>
         <tbody>
         {% for row in notification_preferences %}
           <tr data-notification-preference-row>

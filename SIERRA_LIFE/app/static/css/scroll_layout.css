@@ -14,6 +14,9 @@ body .apex-bounded-preview .aw-items{align-content:start}
 body.apex-ref-ui.aurora-ui .content-wrap:has(.apex-desktop-split){padding-bottom:8px!important}
 
 body .wf-page:has(>.apex-desktop-split),body .osh-panel:has(>.apex-desktop-split){margin-bottom:0;padding-bottom:12px}
+/* Record splits use the available workspace width; ordinary workflow forms
+   retain their existing reading width. */
+body .wf-page:has(>.apex-desktop-split){max-width:none}
 
 /* Keep the existing Holding heading/actions compact above its record surfaces. */
 body .osh-panel:has(>.osh-list-layout)>.panel-head{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:0;margin:0 0 12px}

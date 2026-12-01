@@ -1,0 +1,20 @@
+/* Data-column separators use the Open Orders 1px Aurora line. Painting the
+   line inside the existing cell box leaves column widths, padding, fonts,
+   row heights and table layout unchanged, including intrinsic-width tables. */
+body.apex-ref-ui.aurora-ui :is(#apexMainContent,.erp-modal,.apex-drawer,.apex-table-preview-surface) table[data-apex-column-borders] > :is(thead,tbody,tfoot) > tr > :is(th,td)[data-apex-column-paint] {
+  border-inline-end-color:transparent!important;
+  background-image:linear-gradient(var(--line,#d7e3ed),var(--line,#d7e3ed)),var(--apex-column-background-image,none)!important;
+  background-size:1px 100%,var(--apex-column-background-size,auto)!important;
+  background-repeat:no-repeat,var(--apex-column-background-repeat,repeat)!important;
+  background-position:right top,var(--apex-column-background-position,0% 0%)!important;
+  background-origin:border-box,var(--apex-column-background-origin,padding-box)!important;
+  background-clip:border-box,var(--apex-column-background-clip,border-box)!important;
+}
+body.apex-ref-ui.aurora-ui :is(#apexMainContent,.erp-modal,.apex-drawer,.apex-table-preview-surface) table[data-apex-column-borders] > :is(thead,tbody,tfoot) > tr > :is(th,td)[data-apex-column-paint="rtl"] {
+  background-position:left top,var(--apex-column-background-position,0% 0%)!important;
+}
+/* Keep pre-existing border widths in the box model, but paint each shared
+   boundary once. The outer table edges and horizontal rules stay untouched. */
+body.apex-ref-ui.aurora-ui :is(#apexMainContent,.erp-modal,.apex-drawer,.apex-table-preview-surface) table[data-apex-column-borders] > :is(thead,tbody,tfoot) > tr > :is(th,td)[data-apex-column-hide-start] {
+  border-inline-start-color:transparent!important;
+}

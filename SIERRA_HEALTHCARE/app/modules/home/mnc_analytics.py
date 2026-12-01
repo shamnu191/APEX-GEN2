@@ -682,7 +682,7 @@ def invoice_detail_statement(user, spec: dict):
         Invoice.invoice_number.label("INVOICE"),Invoice.status.label("STATUS"),Invoice.paid.label("PAID"),Invoice.receipt.label("RECEIPT"),
         Invoice.asn_number.label("ASN"),Invoice.gr_number.label("GR"),Invoice.sus_number.label("SUS"),Invoice.created_at.label("CREATED AT"),
         OperationsOrder.external_po_number.label("PO"),OperationsOrderLine.line_number.label("LINE"),Item.item_code.label("ITEM CODE"),Item.nupco_code.label("NUPCO"),Item.item_name.label("ITEM"),
-        InvoiceLine.invoice_qty.label("INVOICE QUANTITY"),InvoiceLine.sales_rep_name_snapshot.label("SALES REP"),InvoiceLine.tender_snapshot.label("TENDER"),InvoiceLine.hospital_store_snapshot.label("HOSPITAL / STORE")
+        InvoiceLine.effective_qty.label("INVOICE QUANTITY"),InvoiceLine.sales_rep_name_snapshot.label("SALES REP"),InvoiceLine.tender_snapshot.label("TENDER"),InvoiceLine.hospital_store_snapshot.label("HOSPITAL / STORE")
     ).select_from(InvoiceLine).join(Invoice,Invoice.id==InvoiceLine.invoice_id).join(OperationsOrderLine,OperationsOrderLine.id==InvoiceLine.operations_order_line_id).join(OperationsOrder,OperationsOrder.id==OperationsOrderLine.operations_order_id).join(Item,Item.id==InvoiceLine.item_id))
     pred=operations_line_scope_predicate(user)
     if pred is not None: stmt=stmt.where(pred)

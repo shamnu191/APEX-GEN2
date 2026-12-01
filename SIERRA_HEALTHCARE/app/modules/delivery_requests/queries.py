@@ -13,7 +13,7 @@ from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import (
     DELIVERY_REQUEST_ACCEPTED, DELIVERY_REQUEST_AWAITING_RESPONSE, DELIVERY_REQUEST_TERMINAL_STATUSES,
     DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE,
     OFFER_ACTIVE_ALLOCATION_STATUSES, REQUEST_TYPE_PRIVATE, REQUEST_TYPE_CELIAC, DeliveryRequest, DeliveryRequestLine, DeliveryRequestOffer,
-    DeliveryRequestOfferLine, DeliveryRequestOfferAllocationLine,
+    DeliveryRequestOfferLine, DeliveryRequestOfferAllocationLine, DeliveryRequestReopening,
 )
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.revision_models import DeliveryReplacementGroup, DeliveryReplacementItem, DeliveryReplacementMapping
 from SIERRA_HEALTHCARE.app.modules.items.models import Item
@@ -178,6 +178,7 @@ def delivery_request_statement(
         )
         stmt = stmt.where(or_(
             DeliveryRequest.request_ref.ilike(pattern),
+            DeliveryRequest.id.in_(select(DeliveryRequestReopening.delivery_request_id).where(DeliveryRequestReopening.reopen_ref.ilike(pattern))),
             DeliveryRequest.hospital_name.ilike(pattern),
             DeliveryRequest.celiac_area.has(SalesArea.name.ilike(pattern)),
             DeliveryRequest.lines.any(
@@ -394,6 +395,7 @@ def operations_delivery_request_statement(
         )
         stmt = stmt.where(or_(
             DeliveryRequest.request_ref.ilike(pattern),
+            DeliveryRequest.id.in_(select(DeliveryRequestReopening.delivery_request_id).where(DeliveryRequestReopening.reopen_ref.ilike(pattern))),
             DeliveryRequest.hospital_name.ilike(pattern),
             DeliveryRequest.celiac_area.has(SalesArea.name.ilike(pattern)),
             requester_user.c.username.ilike(pattern),

@@ -32,14 +32,29 @@ CATALOG = {
  "factory.order_requests": ("po_number", ["po_number","supplier","item_count"], "po_date eta"),
  "factory.confirmed_orders": ("po_number", ["po_number","supplier","confirmed_qty"], "ordered_qty eta"),
  "operations.order_tracking": ("reference", ["reference","item_count","po_type"], "po_type delivery_mode facility_name facility_type area schedule_date tender ordered_qty invoiced_qty remaining_qty po_date po_value created_date stock_availability"),
- "invoices.list_invoices": ("reference", ["reference","po","item_count"], "created_date hospital gr_number asn_number sus_number"),
 }
+INVOICE_KEYS = frozenset('invoices.' + key for key in (
+    'list_invoices', 'bags_tender', 'direct_purchase', 'formula_tender',
+    'celiac_tender', 'low_protein_tender', 'gluten_free_tender', 'marketplace', 'hospital_po'))
+INVOICE_FIELDS = ('invoice_number operation_type invoice_date gr_status po_number facility_name area item_count '
+                  'total_quantity invoice_value asn_proforma_number asn_delivery_date rgr_number '
+                  'marketplace_reference gr_number nupco_invoice_number payment_status next_action pending_days')
+for _invoice_key in INVOICE_KEYS:
+    CATALOG[_invoice_key] = ('invoice_number', ['operation_type', 'invoice_date', 'gr_status'], INVOICE_FIELDS)
+INVOICE_FIELD_ALIASES = {'reference': 'invoice_number', 'po': 'po_number', 'created_date': 'invoice_date',
+                         'hospital': 'facility_name', 'asn_number': 'asn_proforma_number', 'sus_number': 'nupco_invoice_number'}
 LABELS = {"reference":"Reference", "po_id":"PO Number", "po_number":"PO Number", "drq_number":"DRQ Number", "request_ref":"DRQ Number", "shipment":"Shipment", "shipment_id":"Shipment", "po_s":"PO(s)", "po_po_count":"PO(s)", "po":"PO Number", "products":"Products", "nupco":"NUPCO", "inventory_id":"Inventory Reference", "po_dispatch":"PO / Dispatch", "exp":"Expiry", "eta":"ETA", "hospital":"Destination / Hospital", "movement_amount":"Movement Quantity", "item_count":"Item Count", "po_type":"PO Type", "delivery_mode":"Delivery Mode", "facility_name":"Facility Name", "schedule_date":"Schedule Date"}
 LABELS.update({"asn_number":"ASN Number", "asn_qty":"ASN Qty", "booked":"Booked Qty", "allocated":"Allocated Qty", "unallocated":"Unallocated", "delivery_date":"Delivery Date", "po_references":"PO References", "held_stock":"Held Stock", "expired_held":"Expired Held Stock", "summary":"Schedule Summary", "count_label":"Item / Quantity Summary"})
 ASN_KEY = "asn_booking.index"
 SALES_KEY = "operations.order_tracking"
 SALES_FIELD_ALIASES = {"location": "facility_name", "delivery_type": "delivery_mode", "line_count": "item_count", "po_number": "reference"}
 LABELS.update({"item_count":"Line Count", "invoiced_qty":"Effective Invoiced Qty", "po_value":"PO Value", "stock_availability":"Stock Availability", "facility_type":"Facility Type", "hospital":"Customer / Destination"})
+LABELS.update({'invoice_number': 'Invoice Number', 'operation_type': 'Operation Type', 'invoice_date': 'Invoice Date',
+               'gr_status': 'GR Status', 'total_quantity': 'Total Quantity', 'invoice_value': 'Invoice Value',
+               'asn_proforma_number': 'ASN / Proforma Number', 'asn_delivery_date': 'ASN Delivery Date',
+               'rgr_number': 'RGR Number', 'marketplace_reference': 'Marketplace Reference',
+               'gr_number': 'GR Number', 'nupco_invoice_number': 'NUPCO Invoice Number',
+               'payment_status': 'Payment Status', 'next_action': 'Next Action', 'pending_days': 'Pending Days'})
 MIN_COLUMN_WIDTH = 30
 MAX_COLUMN_WIDTH = 360
 DEFAULT_WIDTHS = [140, 100, 100]
@@ -48,6 +63,8 @@ OPS_FIELDS = {"booked_qty","on_hold_qty","remaining_requirement","shortfall","su
 FIELD_FORMATS = {key: "number" for key in ("asn_qty", "booked", "allocated", "unallocated", "held_stock", "expired_held", "remaining_held_qty", "original_hold_qty", "total_items", "ordered_qty", "invoiced_qty", "remaining_qty", "confirmed_qty", "in_transit_qty", "dispatched_qty", "under_production_qty", "ready_qty", "received_qty", "total_qty", "available_qty", "on_hand_qty", "booked_qty", "on_hold_qty", "remaining_requirement", "shortfall", "surplus")}
 FIELD_FORMATS.update({key: "date" for key in ("delivery_date", "po_date", "created_date", "requested_date", "schedule_date", "planned_etd", "transfer_date")})
 FIELD_FORMATS["po_value"] = "money"
+FIELD_FORMATS.update({'invoice_value': 'money', 'total_quantity': 'number', 'pending_days': 'number',
+                      'invoice_date': 'date', 'asn_delivery_date': 'date'})
 
 def _reference_label(key, ref):
     if key == "asn_booking.index": return "Show ASN Reference"
@@ -77,6 +94,10 @@ def authorized_catalog(user, modules=None):
                 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import scope_for_user
                 if scope_for_user(user).restricted:
                     fields = [f for f in fields if f != "po_value"]
+            if key in INVOICE_KEYS:
+                from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import scope_for_user
+                if scope_for_user(user).restricted:
+                    fields = [f for f in fields if f != 'invoice_value']
             if key == "inventory.item_analysis" and not module_permissions(user,"operations_order_tracking").view:
                 fields = [f for f in fields if f not in OPS_FIELDS]
                 defaults = [ref,"item_name","available_qty"]
@@ -87,6 +108,17 @@ def authorized_catalog(user, modules=None):
             result[key] = dict(key=key, module=group["name"], label=link["label"], reference=ref,
                 default_fields=defaults, reference_label=_reference_label(key, ref), fields=[dict(id=f,label=LABELS.get(f,f.replace("_"," ").title()),format=FIELD_FORMATS.get(f,"text")) for f in fields],
                 url=workspace_url_for(key), workspace=current_workspace())
+    # Operation types are internal views of one Invoicing navigation entry.
+    # Their existing card preference keys remain independent and authorized by
+    # that same entry; removing launcher cards must not reset their settings.
+    invoice_base = result.get('invoices.list_invoices')
+    if invoice_base is not None:
+        from SIERRA_HEALTHCARE.app.modules.invoices.operations_services import OPERATIONS
+        for operation_key, operation_label, _family in OPERATIONS:
+            key = 'invoices.' + operation_key
+            result.setdefault(key, dict(invoice_base, key=key, label='Invoicing · ' + operation_label,
+                fields=[dict(field) for field in invoice_base['fields']],
+                default_fields=list(invoice_base['default_fields']), url=workspace_url_for(key)))
     for key, labels in {
         "item_commitments.index": {"booked":"Booked", "held_stock":"Held", "expired_held":"Expired held"},
         "operations_stock_holdings.list_holdings": {"remaining_held_qty":"Held", "original_hold_qty":"Original", "total_items":"Items"},
@@ -112,6 +144,10 @@ def authorized_catalog(user, modules=None):
             labels = {"requested_date": "Requested Delivery Date", "request_date": "Created Date", "po_po_count": "PO References", "po_s": "PO References", "products": "Item Count"}
         if key.startswith("factory."):
             labels = {"supplier": "Customer" if current_workspace() == "life" else "Supplier", "item_count": "Item Count"}
+        if key in INVOICE_KEYS:
+            labels = {'item_count': 'Item Count', 'facility_name': 'Facility'}
+            spec['max_fields'] = 7
+            spec['invoice_specific'] = True
         for field in spec["fields"]:
             field["label"] = labels.get(field["id"], field["label"])
     return result
@@ -169,6 +205,19 @@ def _display_positions(spec, stored):
     reference toggle. Retain their visible order and paired widths as displayed.
     """
     allowed = [field['id'] for field in spec['fields']]
+    if spec['key'] in INVOICE_KEYS:
+        fields, widths = [], []
+        saved = stored.get('fields')
+        pixels = stored.get('column_widths', stored.get('widths', []))
+        pixels = pixels if isinstance(pixels, list) else []
+        for index, old in enumerate(saved if isinstance(saved, list) else []):
+            field = INVOICE_FIELD_ALIASES.get(old, old) if isinstance(old, str) else None
+            if field not in allowed or field in fields or len(fields) >= 7:
+                continue
+            fields.append(field)
+            width = pixels[index] if index < len(pixels) else None
+            widths.append(width if type(width) is int and MIN_COLUMN_WIDTH <= width <= MAX_COLUMN_WIDTH else 140 if len(fields) == 1 else 100)
+        return (fields, widths) if fields else (spec['default_fields'][:3], DEFAULT_WIDTHS[:3])
     aliases = globals().get('SALES_FIELD_ALIASES', {}) if spec['key'] == 'operations.order_tracking' else {}
     saved = stored.get('fields')
     saved = saved if isinstance(saved, list) else []
@@ -208,30 +257,38 @@ def configuration(user, spec):
     stored = read(user, 'cards' if is_asn else 'side_cards', 'operations.asn_booking' if is_asn else spec['key'])
     fields, widths = _display_positions(spec, stored)
     version = stored.get('version', 0)
-    return dict(spec, fields_available=spec['fields'], fields=fields, field_count=len(fields), max_fields=min(10, len(spec['fields'])),
+    return dict(spec, fields_available=spec['fields'], fields=fields, field_count=len(fields), max_fields=min(spec.get('max_fields', 10), len(spec['fields'])),
         column_widths=widths, width_unit='px', min_column_width=MIN_COLUMN_WIDTH,
         max_column_width=MAX_COLUMN_WIDTH,
         left_percent=stored.get('left_percent') if stored.get('left_percent') in (30,35,40) else None,
         layout='asn' if is_asn else 'record', schema_version=5,
+        show_reference=stored.get('show_reference', stored.get('reference_visible', stored.get('reference', True))) is not False,
         version=version if type(version) is int and version >= 0 else 0,
         save_url=workspace_url_for('auth.save_side_card_customization', key=spec['key']))
 
 
 def save_configuration(user, key, payload):
     spec = definition(user, key)
-    if not isinstance(payload, dict) or set(payload) - {'fields','column_widths','version'}:
+    is_invoice = key in INVOICE_KEYS
+    accepted = {'fields','column_widths','version'} | ({'show_reference'} if is_invoice else set())
+    if not isinstance(payload, dict) or set(payload) - accepted:
         raise ValueError('Invalid card preferences.')
+    if is_invoice and 'show_reference' in payload and type(payload['show_reference']) is not bool:
+        raise ValueError('Show Invoice Reference must be true or false.')
     fields = payload.get('fields')
     allowed = {field['id'] for field in spec['fields']}
-    if (not isinstance(fields, list) or not 1 <= len(fields) <= min(10, len(allowed))
+    maximum = min(spec.get('max_fields', 10), len(allowed))
+    if (not isinstance(fields, list) or not 1 <= len(fields) <= maximum
         or any(not isinstance(f, str) or f not in allowed for f in fields)
         or len(fields) != len(set(fields))):
-        raise ValueError('Choose between 1 and 10 permitted fields, without repeating a field.')
+        raise ValueError(f'Choose between 1 and {maximum} permitted fields, without repeating a field.')
     widths = payload.get('column_widths')
     if not valid_widths(widths, len(fields)):
         raise ValueError(f'Each field width must be a whole number between {MIN_COLUMN_WIDTH} and {MAX_COLUMN_WIDTH} pixels.')
     current = configuration(user,spec)
     is_asn = key == 'asn_booking.index'
-    save(user, 'cards' if is_asn else 'side_cards', 'operations.asn_booking' if is_asn else key,
-        {'fields':fields,'column_widths':widths,'width_unit':'px','card_schema':5,'left_percent':current['left_percent']},payload.get('version'))
+    value = {'fields':fields,'column_widths':widths,'width_unit':'px','card_schema':5,'left_percent':current['left_percent']}
+    if is_invoice:
+        value['show_reference'] = payload.get('show_reference', current['show_reference'])
+    save(user, 'cards' if is_asn else 'side_cards', 'operations.asn_booking' if is_asn else key, value, payload.get('version'))
     return configuration(user,spec)

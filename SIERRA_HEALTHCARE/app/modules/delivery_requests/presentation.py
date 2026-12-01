@@ -41,7 +41,8 @@ def _unique(values):
 
 
 def response_is_public(row):
-    offer = getattr(row, "offer", None)
+    from .models import current_cycle_offer
+    offer = current_cycle_offer(row)
     return offer is not None and getattr(offer, "status", None) in PUBLIC_RESPONSE_STATUSES
 
 

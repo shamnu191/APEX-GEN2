@@ -19,6 +19,7 @@ class DeliveryOfferRevision(db.Model):
     delivery_timing_snapshot = db.Column(JSONB, nullable=True)
     created_at = db.Column(DateTime(timezone=True),nullable=False,default=utcnow)
     actor = db.relationship('User')
+    offer = db.relationship('DeliveryRequestOffer')
     lines = db.relationship('DeliveryOfferRevisionLine',back_populates='revision',lazy='selectin',order_by='DeliveryOfferRevisionLine.id')
 
 class DeliveryOfferRevisionLine(db.Model):

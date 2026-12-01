@@ -128,6 +128,7 @@ def booking_delivery_window_expressions():
         approved = (select(getattr(DeliveryRequestOffer, name))
                     .join(DeliveryRequest, DeliveryRequest.id == DeliveryRequestOffer.delivery_request_id)
                     .where(DeliveryRequest.id == request_id,
+                           DeliveryRequestOffer.workflow_cycle == DeliveryRequest.workflow_cycle,
                            or_(and_(DeliveryRequest.status.in_(("ACCEPTED", "COMPLETED")),
                                     DeliveryRequestOffer.status.in_(("ACCEPTED", "CONVERTED_TO_BOOKING"))),
                                and_(DeliveryRequest.status == "CANCELLED", DeliveryRequestOffer.status == "CANCELLED",

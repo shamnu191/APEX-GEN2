@@ -7,7 +7,7 @@
     <div>
       <span class="phase-tag">BOOK QUANTITY ALLOCATION</span>
       <div>
-        <h2>Allocate Batch</h2>
+        <h2>{{ 'Reselect Stock' if reallocation_group else 'Allocate Batch' }}</h2>
         <p>Select the exact available Batch / Location for this Booking line. Allocation changes Available stock only; physical On Hand stays unchanged until Delivery Confirmed.</p>
       </div>
     </div>
@@ -18,8 +18,8 @@
     <div><span>PO / Line</span><strong>{{ line.po_number }} · {{ line.line_number }}</strong></div>
     <div><span>Ordered Item</span><strong>{{ line.product_name }}</strong></div>
     <div><span>Item Code</span><strong>{{ line.item_code or '—' }}</strong></div>
-    <div><span>Booking Quantity</span><strong>{{ '{:,}'.format(target_qty) }} pcs</strong></div>
-    <p>Normal uses the ordered Item stock. Replacement keeps the ordered Item unchanged and allocates the actual replacement Item stock.</p>
+    <div><span>{{ 'Quantity to Reallocate' if reallocation_group else 'Booking Quantity' }}</span><strong>{{ '{:,}'.format(target_qty) }} pcs</strong></div>
+    {% if reallocation_group %}<p>The previous stock was removed by Admin. Reselect the same approved Item and quantity below; the other allocated Items remain unchanged.</p>{% else %}<p>Normal uses the ordered Item stock. Replacement keeps the ordered Item unchanged and allocates the actual replacement Item stock.</p>{% endif %}
   </section>
 
   <div class="modal-error ops-entry-page-error ops-allocation-page-error" id="opsDraftAllocationError" hidden></div>
@@ -32,6 +32,9 @@
     data-allocation-context="{{ allocation_context|default('draft') }}"
     data-booking-id="{{ booking_id|default('') }}"
     data-confirm-url="{{ confirm_url|default('') }}"
+    data-reallocation-id="{{ reallocation_group.id if reallocation_group else '' }}"
+    data-approved-item-id="{{ reallocation_group.item_id if reallocation_group else '' }}"
+    data-approved-item-name="{{ reallocation_group.item.item_name if reallocation_group and reallocation_group.item else '' }}"
     data-initial-mode="{{ initial_fulfillment_mode|default('NORMAL') }}"
     data-initial-replacement-id="{{ initial_replacement_item.item_id if initial_replacement_item else '' }}"
     data-initial-replacement-name="{{ initial_replacement_item.item_name if initial_replacement_item else '' }}"
@@ -41,7 +44,8 @@
     data-item-url="{{ url_for('operations.booking_draft_replacement_items', operations_entry_id=line.operations_id) }}"
     data-stock-url="{{ url_for('operations.booking_draft_stock_sources', operations_entry_id=line.operations_id, item_id=0) }}">
 
-    <div class="ops-allocation-block ops-allocation-delivery-block">
+    {% if reallocation_group %}<div class="ops-allocation-block"><div class="detail-section-heading"><span>01</span><div><strong>Approved Item</strong><small>Stock reselection keeps the approved fulfillment identity and quantity.</small></div></div><strong>{{ reallocation_group.item.item_name }} - {{ reallocation_group.item.item_code }}</strong><p>{{ reallocation_group.allocation_ref }} · {{ '{:,}'.format(target_qty) }} pcs</p></div>{% endif %}
+    <div class="ops-allocation-block ops-allocation-delivery-block" {% if reallocation_group %}hidden{% endif %}>
       <div class="detail-section-heading">
         <span>01</span>
         <div><strong>Delivery Type</strong><small>Select how this Booking line will be physically fulfilled.</small></div>
@@ -87,9 +91,9 @@
 
       <div class="ops-allocation-stock-status" id="opsDraftStockStatus">Loading available stock…</div>
       <div class="ops-allocation-source-scroll" role="region" aria-label="Available stock sources" tabindex="0">
-        <table data-layout-key="operations.booking_allocate.opsdraftstockstatus" class="ops-allocation-source-table">
+        <table data-layout-key="operations.booking_allocate.opsdraftstockstatus" class="ops-allocation-source-table" data-layout-module="Delivery Schedule" data-layout-label="Stock Allocation" data-layout-permissions="operations_booked_qty" data-layout-workspaces="life" data-layout-access-rules="[[&quot;operations_booked_qty&quot;,&quot;edit&quot;]]">
           <thead>
-            <tr><th data-layout-column="select" class="selection-head">SELECT</th><th data-layout-column="item">ITEM</th><th data-layout-column="batch">BATCH</th><th data-layout-column="location">LOCATION</th><th data-layout-column="expiry">EXPIRY</th><th data-layout-column="available">AVAILABLE</th><th data-layout-column="qty" class="quantity-head">QUANTITY</th></tr>
+            <tr><th data-layout-column="select" class="selection-head" data-layout-min-width="48" data-layout-width="64" data-layout-required="true" data-layout-fixed="true" data-layout-visible="true" data-layout-wrap="false" data-layout-align="center">SELECT</th><th data-layout-column="item" data-layout-min-width="140" data-layout-width="260" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">ITEM</th><th data-layout-column="batch" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">BATCH</th><th data-layout-column="location" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">LOCATION</th><th data-layout-column="expiry" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">EXPIRY</th><th data-layout-column="available" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">AVAILABLE</th><th data-layout-column="qty" class="quantity-head" data-layout-min-width="100" data-layout-width="145" data-layout-required="true" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">QUANTITY</th></tr>
           </thead>
           <tbody id="opsDraftStockBody"></tbody>
         </table>
@@ -105,5 +109,5 @@
 </div>
 </div>{% endblock %}
 {% block extra_scripts %}
-<script src="{{ url_for('static', filename='js/operations_booking_allocate.js') }}?v=20260915-allocation-ui-v2-20260916-unified-allocation-v1" defer></script>
+<script src="{{ url_for('static', filename='js/operations_booking_allocate.js') }}?v=0203" defer></script>
 {% endblock %}

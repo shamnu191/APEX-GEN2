@@ -1,14 +1,15 @@
 from __future__ import annotations
 from SIERRA_HEALTHCARE.app.modules.inventory.queries import _active_stock_predicate
 
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from flask import url_for
+from flask import current_app, g, has_request_context, url_for
+from hashlib import sha256
+from werkzeug.routing import BuildError
 from SIERRA_HEALTHCARE.app.modules.operations.fulfillment_aggregates import effective_doe_qty_subquery
 from sqlalchemy import case, distinct, func, inspect, literal, or_, select
 
-from SIERRA_HEALTHCARE.app.core.navigation import authorized_navigation
 from SIERRA_HEALTHCARE.app.core.timezone import business_now, business_today
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.home.models import UserDashboardLayout, UserDashboardWidget
@@ -95,6 +96,13 @@ class WidgetDefinition:
     financial: bool = False
     default_top_n: int | None = None
     allow_multiple: bool = False
+    description: str = ""
+    navigation_key: str | None = None
+    module_id: str | None = None
+    submodule_id: str | None = None
+    workspace: str | None = None
+    target_kwargs: tuple[tuple[str, str], ...] = ()
+    target_fragment: str = ""
 
 
 def _w(key, title, widget_type, category, icon, **kwargs):
@@ -124,7 +132,7 @@ def _layout_metrics(definition: WidgetDefinition) -> dict[str, int]:
     """
     widget_type = str(definition.widget_type or "").upper()
     default_width = _legacy_width_from_size(definition.default_size)
-    if widget_type == "KPI":
+    if widget_type in {"KPI", "SHORTCUT"}:
         return {"min_width_span": 2, "min_height_span": 3, "default_width_span": max(3, default_width), "default_height_span": 3}
     if widget_type == "QUICK_LINK":
         return {"min_width_span": 3, "min_height_span": 5, "default_width_span": max(4, default_width), "default_height_span": 6}
@@ -140,7 +148,7 @@ WIDGET_REGISTRY: dict[str, WidgetDefinition] = {row.key: row for row in (
     _w("shipment_analytics", "Shipment Analytics", "DISTRIBUTION", "SHIPMENTS", "shipment", required_any=("procurement_upcoming_shipments", "warehouse_receipt"), chart_types=("BAR", "DONUT", "STACKED_BAR"), default_chart="DONUT", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_12_MONTHS", filters=("supplier", "item_type", "item", "grouping"), default_size="LARGE", allow_multiple=True),
     _w("warehouse_analytics", "Warehouse Analytics", "COMPARISON", "WAREHOUSE", "warehouse", required_any=("inventory", "warehouse_receipt", "transfer_out", "transfer_return"), chart_types=("BAR", "GROUPED_BAR", "DONUT", "STACKED_BAR", "LINE", "MULTI_LINE"), default_chart="BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("warehouse", "supplier", "item_type", "item", "grouping"), default_size="LARGE", allow_multiple=True),
     _w("operations_analytics", "Operations Analytics", "COMPARISON", "OPERATIONS", "tracking", required_any=("operations_order_tracking",), chart_types=("BAR", "GROUPED_BAR", "DONUT", "STACKED_BAR", "LINE", "MULTI_LINE"), default_chart="BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("supplier", "item_type", "item", "sales_rep", "grouping"), default_size="LARGE", allow_multiple=True),
-    _w("invoice_analytics", "Invoice Analytics", "COMPARISON", "INVOICES", "invoice", required_any=("invoices",), chart_types=("BAR", "GROUPED_BAR", "DONUT", "STACKED_BAR", "LINE", "MULTI_LINE"), default_chart="DONUT", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("supplier", "item_type", "item", "sales_rep", "grouping"), default_size="LARGE", allow_multiple=True),
+    _w("invoice_analytics", "Invoice Analytics", "COMPARISON", "OPERATIONS / INVOICING", "invoice", required_any=("invoices",), chart_types=("BAR", "GROUPED_BAR", "DONUT", "STACKED_BAR", "LINE", "MULTI_LINE"), default_chart="DONUT", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("supplier", "item_type", "item", "sales_rep", "grouping"), default_size="LARGE", allow_multiple=True),
 
     # GENERAL / WORKSPACE
     _w("open_tasks", "My Open Tasks", "KPI", "GENERAL", "tasks", sizes=("SMALL",), default_size="SMALL", target_endpoint="tasks.list_tasks"),
@@ -162,14 +170,14 @@ WIDGET_REGISTRY: dict[str, WidgetDefinition] = {row.key: row for row in (
     _w("warehouse_delivery_requests", "Delivery Requests", "KPI", "WAREHOUSE", "delivery", required_any=("warehouse_delivery_requests",), sizes=("SMALL",), default_size="SMALL", target_endpoint="delivery_requests.list_requests"),
     _w("inventory_flagged", "Flagged Stock", "KPI", "INVENTORY", "warning", required_any=("inventory",), sizes=("SMALL",), default_size="SMALL", target_endpoint="inventory.list_inventory"),
     _w("inventory_sfda_pending", "SFDA Pending", "KPI", "INVENTORY", "clock-file", required_any=("inventory",), sizes=("SMALL",), default_size="SMALL", target_endpoint="inventory.list_inventory"),
-    _w("invoice_total", "Total Invoices", "KPI", "INVOICES", "invoice", required_any=("invoices",), sizes=("SMALL",), default_size="SMALL", target_endpoint="invoices.list_invoices"),
-    _w("invoice_paid", "Paid Invoices", "KPI", "INVOICES", "invoice", required_any=("invoices",), sizes=("SMALL",), default_size="SMALL", target_endpoint="invoices.list_invoices"),
-    _w("invoice_unpaid", "Unpaid Invoices", "KPI", "INVOICES", "warning", required_any=("invoices",), sizes=("SMALL",), default_size="SMALL", target_endpoint="invoices.list_invoices"),
-    _w("invoice_value", "Invoice Value", "KPI", "INVOICES", "reports", required_any=("invoices",), sizes=("SMALL",), default_size="SMALL", target_endpoint="invoices.list_invoices", financial=True),
-    _w("invoice_missing_asn", "Missing ASN", "KPI", "INVOICES", "warning", required_any=("invoices",), sizes=("SMALL",), default_size="SMALL", target_endpoint="invoices.list_invoices"),
-    _w("invoice_missing_gr", "Missing GR", "KPI", "INVOICES", "warning", required_any=("invoices",), sizes=("SMALL",), default_size="SMALL", target_endpoint="invoices.list_invoices"),
-    _w("invoice_missing_sus", "Missing SUS", "KPI", "INVOICES", "warning", required_any=("invoices",), sizes=("SMALL",), default_size="SMALL", target_endpoint="invoices.list_invoices"),
-    _w("invoice_receipt_pending", "Receipt Pending", "KPI", "INVOICES", "clock-file", required_any=("invoices",), sizes=("SMALL",), default_size="SMALL", target_endpoint="invoices.list_invoices"),
+    _w("invoice_total", "Total Invoices", "KPI", "OPERATIONS / INVOICING", "invoice", required_any=("invoices",), sizes=("SMALL",), default_size="SMALL", target_endpoint="invoices.list_invoices"),
+    _w("invoice_paid", "Paid Invoices", "KPI", "OPERATIONS / INVOICING", "invoice", required_any=("invoices",), sizes=("SMALL",), default_size="SMALL", target_endpoint="invoices.list_invoices"),
+    _w("invoice_unpaid", "Unpaid Invoices", "KPI", "OPERATIONS / INVOICING", "warning", required_any=("invoices",), sizes=("SMALL",), default_size="SMALL", target_endpoint="invoices.list_invoices"),
+    _w("invoice_value", "Invoice Value", "KPI", "OPERATIONS / INVOICING", "reports", required_any=("invoices",), sizes=("SMALL",), default_size="SMALL", target_endpoint="invoices.list_invoices", financial=True),
+    _w("invoice_missing_asn", "Missing ASN", "KPI", "OPERATIONS / INVOICING", "warning", required_any=("invoices",), sizes=("SMALL",), default_size="SMALL", target_endpoint="invoices.list_invoices"),
+    _w("invoice_missing_gr", "Missing GR", "KPI", "OPERATIONS / INVOICING", "warning", required_any=("invoices",), sizes=("SMALL",), default_size="SMALL", target_endpoint="invoices.list_invoices"),
+    _w("invoice_missing_sus", "Missing Invoice Submission", "KPI", "OPERATIONS / INVOICING", "warning", required_any=("invoices",), sizes=("SMALL",), default_size="SMALL", target_endpoint="invoices.list_invoices"),
+    _w("invoice_receipt_pending", "Receipt Pending", "KPI", "OPERATIONS / INVOICING", "clock-file", required_any=("invoices",), sizes=("SMALL",), default_size="SMALL", target_endpoint="invoices.list_invoices"),
     _w("ops_open", "Open Order Lines", "KPI", "OPERATIONS", "tracking", required_any=("operations_order_tracking",), sizes=("SMALL",), default_size="SMALL", target_endpoint="operations.order_tracking"),
     _w("ops_booked", "Booked Quantity", "KPI", "OPERATIONS", "booked", required_any=("operations_booked_qty",), sizes=("SMALL",), default_size="SMALL", target_endpoint="operations.booked_qty"),
     _w("ops_requests", "Pending Delivery Requests", "KPI", "OPERATIONS", "delivery", required_any=("operations_delivery_request",), sizes=("SMALL",), default_size="SMALL", target_endpoint="delivery_requests.operations_requests"),
@@ -203,17 +211,17 @@ WIDGET_REGISTRY: dict[str, WidgetDefinition] = {row.key: row for row in (
     _w("operations_multi_series", "Ordered vs Invoiced vs Booked Quantity", "MULTI", "SALES / OPERATIONS", "reports", required_all=("operations_order_tracking", "invoices", "operations_booked_qty"), chart_types=("MULTI_LINE", "BAR", "STACKED_BAR"), default_chart="MULTI_LINE", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("item_type", "item", "sales_rep", "grouping"), sizes=("LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
 
     # Keep the historic key so existing customized Homes migrate logically instead of breaking.
-    _w("invoice_trend", "Invoice Quantity Trend", "TREND", "INVOICES", "invoice", required_any=("invoices",), chart_types=("LINE", "BAR"), default_chart="LINE", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("item_type", "item", "sales_rep", "grouping"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
-    _w("invoice_value_trend", "Invoice Value Trend", "TREND", "INVOICES", "reports", required_any=("invoices",), chart_types=("LINE", "BAR"), default_chart="LINE", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("item_type", "item", "sales_rep", "grouping"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", financial=True, allow_multiple=True),
-    _w("invoice_paid_distribution", "Paid vs Unpaid", "DISTRIBUTION", "INVOICES", "invoice", required_any=("invoices",), chart_types=("DONUT", "BAR", "COMPARISON"), default_chart="DONUT", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("item_type", "item", "sales_rep"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
-    _w("top_invoiced_items", "Top Invoiced Items", "RANKING", "INVOICES", "invoice", required_any=("invoices",), chart_types=("HORIZONTAL_BAR", "RANKING", "BAR"), default_chart="HORIZONTAL_BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_3_MONTHS", filters=("item_type", "item", "sales_rep"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
+    _w("invoice_trend", "Invoice Quantity Trend", "TREND", "OPERATIONS / INVOICING", "invoice", required_any=("invoices",), chart_types=("LINE", "BAR"), default_chart="LINE", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("item_type", "item", "sales_rep", "grouping"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
+    _w("invoice_value_trend", "Invoice Value Trend", "TREND", "OPERATIONS / INVOICING", "reports", required_any=("invoices",), chart_types=("LINE", "BAR"), default_chart="LINE", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("item_type", "item", "sales_rep", "grouping"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", financial=True, allow_multiple=True),
+    _w("invoice_paid_distribution", "Paid vs Unpaid", "DISTRIBUTION", "OPERATIONS / INVOICING", "invoice", required_any=("invoices",), chart_types=("DONUT", "BAR", "COMPARISON"), default_chart="DONUT", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_6_MONTHS", filters=("item_type", "item", "sales_rep"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
+    _w("top_invoiced_items", "Top Invoiced Items", "RANKING", "OPERATIONS / INVOICING", "invoice", required_any=("invoices",), chart_types=("HORIZONTAL_BAR", "RANKING", "BAR"), default_chart="HORIZONTAL_BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_3_MONTHS", filters=("item_type", "item", "sales_rep"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
 
     # MNC BUSINESS-FIRST MANAGEMENT ANALYTICS
     _w("po_quantity_status", "PO / Order Quantity Status", "SUMMARY_CHART", "MANAGEMENT", "reports", required_any=("operations_order_tracking",), chart_types=("STACKED_BAR", "GROUPED_BAR", "DONUT", "BAR"), default_chart="STACKED_BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_12_MONTHS", filters=("supplier", "item_type", "item", "sales_rep"), sizes=("LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
     _w("top_due_pos", "Top POs by Due Quantity", "RANKING", "ORDERS / PO", "reports", required_any=("operations_order_tracking",), chart_types=("HORIZONTAL_BAR", "RANKING", "BAR"), default_chart="HORIZONTAL_BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_12_MONTHS", filters=("supplier", "item_type", "item", "sales_rep"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
     _w("due_by_supplier", "Due Quantity by Supplier", "RANKING", "ORDERS / PO", "reports", required_any=("operations_order_tracking",), chart_types=("HORIZONTAL_BAR", "RANKING", "BAR"), default_chart="HORIZONTAL_BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_12_MONTHS", filters=("supplier", "item_type", "item", "sales_rep"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
     _w("due_by_item", "Due Quantity by Item", "RANKING", "ITEM & DEMAND", "reports", required_any=("operations_order_tracking",), chart_types=("HORIZONTAL_BAR", "RANKING", "BAR"), default_chart="HORIZONTAL_BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_12_MONTHS", filters=("supplier", "item_type", "item", "sales_rep"), sizes=("MEDIUM", "LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
-    _w("invoice_business_summary", "Invoice Business Summary", "SUMMARY_CHART", "INVOICES", "invoice", required_any=("invoices",), chart_types=("BAR", "DONUT", "GROUPED_BAR"), default_chart="BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_12_MONTHS", filters=("supplier", "item_type", "item", "sales_rep"), sizes=("LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
+    _w("invoice_business_summary", "Invoice Business Summary", "SUMMARY_CHART", "OPERATIONS / INVOICING", "invoice", required_any=("invoices",), chart_types=("BAR", "DONUT", "GROUPED_BAR"), default_chart="BAR", date_ranges=DATE_RANGE_KEYS, default_date_range="LAST_12_MONTHS", filters=("supplier", "item_type", "item", "sales_rep"), sizes=("LARGE", "FULL"), default_size="LARGE", allow_multiple=True),
     _w("item_requirement_vs_available", "Item Requirement vs Available", "COMPARISON", "ITEM & DEMAND", "reports", required_all=("operations_order_tracking", "inventory"), chart_types=("GROUPED_BAR", "BAR", "HORIZONTAL_BAR", "COMPARISON"), default_chart="GROUPED_BAR", filters=("warehouse", "supplier", "item_type", "item", "sales_rep", "schedule_range"), sizes=("LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
     _w("high_requirement_low_stock", "High Requirement / Low Available", "RANKING", "ITEM & DEMAND", "warning", required_all=("operations_order_tracking", "inventory"), chart_types=("GROUPED_BAR", "HORIZONTAL_BAR", "RANKING"), default_chart="GROUPED_BAR", filters=("warehouse", "supplier", "item_type", "item", "sales_rep"), sizes=("LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
     _w("high_stock_low_requirement", "High Stock / Low Requirement", "RANKING", "ITEM & DEMAND", "inventory", required_all=("operations_order_tracking", "inventory"), chart_types=("GROUPED_BAR", "HORIZONTAL_BAR", "RANKING"), default_chart="GROUPED_BAR", filters=("warehouse", "supplier", "item_type", "item", "sales_rep"), sizes=("LARGE", "FULL"), default_size="LARGE", default_top_n=10, allow_multiple=True),
@@ -248,12 +256,110 @@ WIDGET_REGISTRY: dict[str, WidgetDefinition] = {row.key: row for row in (
 )}
 
 
+def _navigation_widget_key(destination_key: str) -> str:
+    # The existing VARCHAR(80) accepts normal technical IDs directly. A stable
+    # digest also supports arbitrarily long future route registration keys.
+    value = "nav:" + destination_key
+    return value if len(value) <= 80 else "nav:" + sha256(destination_key.encode("utf-8")).hexdigest()
+
+
+def widget_registry(user) -> dict[str, WidgetDefinition]:
+    """Current data providers plus automatically discovered navigation widgets.
+
+    WIDGET_REGISTRY contains real analytics/KPI providers, not a module list.
+    Every eligible module/submodule comes from the same effective registry used
+    by the launcher and hubs. Request-scoped caching cannot outlive a deployment,
+    workspace switch or permission change and never stores operational values.
+    """
+    from SIERRA_HEALTHCARE.app.core.navigation import (
+        widget_destinations, workspace_module_definitions,
+        INVOICING_DESTINATION_KEY, LEGACY_INVOICING_DESTINATIONS,
+    )
+    from SIERRA_HEALTHCARE.app.core.workspaces import current_workspace
+    scope = (str(getattr(user, "id", "")), current_workspace())
+    cache = getattr(g, "_apex_home_widget_catalog", None) if has_request_context() else None
+    if cache is not None and scope in cache:
+        return cache[scope]
+    destinations = widget_destinations(user)
+    by_target = {}
+    for destination in destinations:
+        if destination["kind"] == "submodule":
+            by_target[destination["key"].split("::", 1)[1]] = destination
+            by_target[destination["endpoint"]] = destination
+    registered_targets = {}
+    for module in workspace_module_definitions():
+        for link in module.links:
+            available = module.enabled and link.enabled and link.widget_eligible
+            if link.workspaces and current_workspace() not in link.workspaces:
+                available = False
+            for target in (link.key, *(endpoint for _, endpoint in link.candidates)):
+                if target:
+                    registered_targets[target] = bool(available or registered_targets.get(target, False))
+    definitions = {}
+    for key, definition in WIDGET_REGISTRY.items():
+        if definition.target_endpoint:
+            if not registered_targets.get(definition.target_endpoint, False):
+                continue
+            destination = by_target.get(definition.target_endpoint)
+            if destination:
+                definition = replace(definition, target_endpoint=destination["endpoint"],
+                    target_kwargs=tuple(destination["kwargs"].items()), target_fragment=destination["fragment"])
+            else:
+                # A valid legacy metric can be permitted through another source
+                # (e.g. Warehouse shipment counts). Preserve its value without
+                # sending the user to a page outside their navigation grant.
+                definition = replace(definition, target_endpoint=None)
+        definitions[key] = definition
+    for destination in destinations:
+        definition = _w(_navigation_widget_key(destination["key"]), destination["name"],
+            "SHORTCUT", destination["module_name"] + " · Modules", destination["icon"],
+            sizes=("SMALL", "MEDIUM", "LARGE"), default_size="SMALL",
+            target_endpoint=destination["endpoint"], target_kwargs=tuple(destination["kwargs"].items()),
+            target_fragment=destination["fragment"], description=destination["description"],
+            navigation_key=destination["key"], module_id=destination["module_id"],
+            submodule_id=destination["submodule_id"], workspace=destination["workspace"])
+        try:
+            _target_url(definition, definition.key)
+        except BuildError:
+            # Removed or incomplete route registrations are never broken links.
+            continue
+        definitions[definition.key] = definition
+    # Resolve saved old module shortcuts through the current authorized target.
+    # The alias is excluded from discovery; existing widget identities remain intact.
+    invoice_shortcut = definitions.get(_navigation_widget_key(INVOICING_DESTINATION_KEY))
+    if invoice_shortcut is not None:
+        for old_key, old_endpoint in LEGACY_INVOICING_DESTINATIONS.items():
+            # Existing widgets retain their persistent IDs and valid deep links.
+            # They represent the same submodule and cannot be newly discovered.
+            if old_endpoint not in current_app.view_functions:
+                continue
+            alias = _navigation_widget_key(old_key)
+            definitions[alias] = replace(invoice_shortcut, key=alias,
+                                         target_endpoint=old_endpoint)
+    if has_request_context():
+        if cache is None:
+            cache = g._apex_home_widget_catalog = {}
+        cache[scope] = definitions
+    return definitions
+
+
+def _ordered_widget_rows(layout) -> list:
+    order = (layout.ui_preferences or {}).get("_widget_order", [])
+    order = order if isinstance(order, list) else []
+    positions = {str(value): index for index, value in enumerate(order)}
+    return sorted(layout.widgets, key=lambda row: (positions.get(str(row.id), len(order) + int(row.position)), int(row.id)))
+
+
 def financial_values_allowed(user, perms: dict[str, bool] | None = None) -> bool:
     perms = perms or _dashboard_permission_map(user)
     return bool(perms.get("invoices") and (getattr(user, "is_admin", False) or sales_profile_for_user(user) is None))
 
 
 def widget_authorized(user, definition: WidgetDefinition, perms: dict[str, bool] | None = None) -> bool:
+    if definition.navigation_key:
+        current = widget_registry(user).get(definition.key)
+        return bool(current and current.navigation_key == definition.navigation_key
+                    and current.workspace == definition.workspace)
     perms = perms or _dashboard_permission_map(user)
     if definition.required_any and not any(perms.get(k) for k in definition.required_any):
         return False
@@ -282,14 +388,22 @@ def _allowed_demand_bases(perms: dict[str, bool]) -> tuple[tuple[str, str], ...]
     return tuple((key, label) for key, label in rows if not (key in seen or seen.add(key)))
 
 def authorized_catalog(user, perms: dict[str, bool] | None = None) -> list[dict]:
+    from SIERRA_HEALTHCARE.app.core.navigation import LEGACY_INVOICING_DESTINATIONS
+    legacy_invoice_keys = {_navigation_widget_key(key) for key in LEGACY_INVOICING_DESTINATIONS}
     perms = perms or _dashboard_permission_map(user)
     rows = []
-    for definition in WIDGET_REGISTRY.values():
+    for definition in widget_registry(user).values():
+        if definition.key in legacy_invoice_keys:
+            continue
         if not widget_authorized(user, definition, perms):
             continue
         row = asdict(definition)
         row["layout"] = _layout_metrics(definition)
-        row["target_url"] = url_for(definition.target_endpoint) if definition.target_endpoint else None
+        row["target_url"] = _target_url(definition, definition.key)
+        if definition.widget_type == "SHORTCUT":
+            # Reuse the actual Aurora icon renderer when live catalog metadata
+            # refreshes a saved shortcut's icon; no second icon mapping in JS.
+            row["icon_html"] = str(current_app.jinja_env.get_template("components/aurora_icons.html").module.aurora_icon(definition.icon))
         if definition.key == "item_demand":
             row["demand_bases"] = [{"key": key, "label": label} for key, label in _allowed_demand_bases(perms)]
         if definition.key in DOMAINS:
@@ -324,7 +438,7 @@ def _default_widget_keys(user, perms, identity) -> list[str]:
     else:
         candidates = ["open_tasks", "unread_notifications"]
 
-    keys = [key for key in candidates if key in WIDGET_REGISTRY and widget_authorized(user, WIDGET_REGISTRY[key], perms)]
+    keys = [key for key in candidates if key in widget_registry(user) and widget_authorized(user, widget_registry(user)[key], perms)]
 
     # Pick two authorized complementary analytics for the default Home only.
     analytics_candidates: list[str] = []
@@ -347,7 +461,7 @@ def _default_widget_keys(user, perms, identity) -> list[str]:
     # Prefer a graph plus a distribution where the user's permissions allow it.
     for prefer_distribution in (False, True):
         for key in analytics_candidates:
-            definition = WIDGET_REGISTRY.get(key)
+            definition = widget_registry(user).get(key)
             if not definition or key in keys or not widget_authorized(user, definition, perms):
                 continue
             is_distribution = definition.default_chart in {"DONUT", "PIE"}
@@ -361,15 +475,16 @@ def _default_widget_keys(user, perms, identity) -> list[str]:
             break
     if chart_count < 2:
         for key in analytics_candidates:
-            definition = WIDGET_REGISTRY.get(key)
+            definition = widget_registry(user).get(key)
             if definition and key not in keys and widget_authorized(user, definition, perms):
                 keys.append(key)
                 break
 
     for key in ("attention_required", "my_tasks"):
-        if key not in keys and widget_authorized(user, WIDGET_REGISTRY[key], perms):
+        definition = widget_registry(user).get(key)
+        if definition and key not in keys and widget_authorized(user, definition, perms):
             keys.append(key)
-    if "open_tasks" not in keys and len(keys) < 8:
+    if "open_tasks" not in keys and len(keys) < 8 and "open_tasks" in widget_registry(user):
         keys.append("open_tasks")
     return keys[:8]
 
@@ -417,22 +532,22 @@ def dashboard_specs(user, perms=None, identity=None, *, storage_ready: bool | No
     if storage_ready is None:
         storage_ready = dashboard_storage_ready()
     if not storage_ready:
-        specs = [_spec_from_definition(WIDGET_REGISTRY[key], position=i, perms=perms) for i, key in enumerate(_default_widget_keys(user, perms, identity), 1)]
+        specs = [_spec_from_definition(widget_registry(user)[key], position=i, perms=perms) for i, key in enumerate(_default_widget_keys(user, perms, identity), 1)]
         return specs, False
     layout = db.session.execute(select(UserDashboardLayout).where(UserDashboardLayout.user_id == int(user.id))).scalar_one_or_none()
     if layout is None or not layout.widgets:
-        specs = [_spec_from_definition(WIDGET_REGISTRY[key], position=i, perms=perms) for i, key in enumerate(_default_widget_keys(user, perms, identity), 1)]
+        specs = [_spec_from_definition(widget_registry(user)[key], position=i, perms=perms) for i, key in enumerate(_default_widget_keys(user, perms, identity), 1)]
         return specs, False
     specs = []
-    for row in sorted(layout.widgets, key=lambda r: (int(r.position), int(r.id))):
-        definition = WIDGET_REGISTRY.get(row.widget_key)
+    for row in _ordered_widget_rows(layout):
+        definition = widget_registry(user).get(row.widget_key)
         if not definition or not row.is_active or not widget_authorized(user, definition, perms):
             continue
         layout_metrics = _layout_metrics(definition)
         width_span = int(getattr(row, "width_span", 0) or _legacy_width_from_size(row.size_key))
         height_span = int(getattr(row, "height_span", 0) or layout_metrics["default_height_span"])
         specs.append({
-            "id": int(row.id), "instance_key": f"db-{int(row.id)}", "widget_key": row.widget_key, "position": int(row.position), "size_key": row.size_key,
+            "id": int(row.id), "instance_key": f"db-{int(row.id)}", "widget_key": row.widget_key, "position": len(specs) + 1, "size_key": row.size_key,
             "width_span": max(layout_metrics["min_width_span"], min(GRID_COLUMNS, width_span)),
             "height_span": max(layout_metrics["min_height_span"], min(MAX_HEIGHT_SPAN, height_span)),
             "min_width_span": layout_metrics["min_width_span"], "min_height_span": layout_metrics["min_height_span"],
@@ -610,37 +725,37 @@ class DashboardDataService:
 
     def invoices(self):
         def load():
-            from SIERRA_HEALTHCARE.app.modules.invoices.models import Invoice, InvoiceLine, INVOICE_STATUS_ACTIVE
-            value_expr = func.coalesce(func.sum(InvoiceLine.line_value), 0) if financial_values_allowed(self.user, self.perms) else literal(0)
-            stmt = select(
-                func.count(distinct(Invoice.id)).label("total"),
-                func.count(distinct(Invoice.id)).filter(Invoice.paid.is_(True)).label("paid"),
-                func.count(distinct(Invoice.id)).filter(Invoice.paid.is_(False)).label("unpaid"),
-                value_expr.label("value"),
-                func.count(distinct(Invoice.id)).filter(or_(Invoice.asn_number.is_(None), func.btrim(Invoice.asn_number)=="")).label("asn"),
-                func.count(distinct(Invoice.id)).filter(or_(Invoice.gr_number.is_(None), func.btrim(Invoice.gr_number)=="")).label("gr"),
-                func.count(distinct(Invoice.id)).filter(or_(Invoice.sus_number.is_(None), func.btrim(Invoice.sus_number)=="")).label("sus"),
-                func.count(distinct(Invoice.id)).filter(Invoice.receipt.is_(False)).label("receipt"),
-            ).select_from(InvoiceLine).join(Invoice, Invoice.id == InvoiceLine.invoice_id).join(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id).where(Invoice.status == INVOICE_STATUS_ACTIVE)
-            predicate = operations_line_scope_predicate(self.user)
-            if predicate is not None: stmt = stmt.where(predicate)
-            r = db.session.execute(stmt).one()
-            return {"invoice_total":int(r.total or 0), "invoice_paid":int(r.paid or 0), "invoice_unpaid":int(r.unpaid or 0), "invoice_value":Decimal(r.value or 0), "invoice_missing_asn":int(r.asn or 0), "invoice_missing_gr":int(r.gr or 0), "invoice_missing_sus":int(r.sus or 0), "invoice_receipt_pending":int(r.receipt or 0)}
-        return self._cached("invoices", load)
+            from SIERRA_HEALTHCARE.app.modules.invoices.operations_services import _base_register,_filters_query
+            base=_base_register(self.user)
+            active=_filters_query(base,{'status':'ACTIVE'}).subquery('home_invoice_register')
+            row=db.session.execute(select(func.count().label('total'),func.count().filter(active.c.paid.is_(True)).label('paid'),
+                func.count().filter(active.c.paid.is_(False)).label('unpaid'),
+                func.coalesce(func.sum(active.c.invoice_value).filter(active.c.currency=='SAR'),0).label('value'),
+                func.count().filter(active.c.gr_status!='GR').label('receipt')).select_from(active)).one()
+            missing={}
+            for key in ('asn','gr','sus'):
+                filtered=_filters_query(base,{'status':'ACTIVE','missing':key}).subquery()
+                missing[key]=int(db.session.scalar(select(func.count()).select_from(filtered)) or 0)
+            return {'invoice_total':int(row.total),'invoice_paid':int(row.paid),'invoice_unpaid':int(row.unpaid),
+                'invoice_value':Decimal(row.value) if financial_values_allowed(self.user,self.perms) else Decimal(0),
+                'invoice_missing_asn':missing['asn'],'invoice_missing_gr':missing['gr'],'invoice_missing_sus':missing['sus'],
+                'invoice_receipt_pending':int(row.receipt)}
+        return self._cached('invoices', load)
 
 
 def _target_url(definition: WidgetDefinition, key: str) -> str | None:
     if not definition.target_endpoint: return None
-    params = {}
+    params = dict(definition.target_kwargs)
     if key == "invoice_paid": params["paid"] = "yes"
     elif key == "invoice_unpaid": params["paid"] = "no"
     elif key == "invoice_missing_asn": params["asn"] = ""
-    return url_for(definition.target_endpoint, **params)
+    target = url_for(definition.target_endpoint, **params)
+    return target + ("#" + definition.target_fragment if definition.target_fragment else "")
 
 
 def _kpi_payload(service: DashboardDataService, definition: WidgetDefinition) -> dict:
     from .kpi_queries import kpi_payload
-    return kpi_payload(service.user, definition.key)
+    return kpi_payload(service.user, definition.key, destination=definition)
 
 
 
@@ -894,7 +1009,7 @@ def _operations_metric_trend(user, spec: dict, metric_key: str):
 
 def _invoice_trend(user, spec):
     from SIERRA_HEALTHCARE.app.modules.invoices.models import Invoice, InvoiceLine, INVOICE_STATUS_ACTIVE
-    period, unit = _trend_period(spec, Invoice.created_at); qty = func.coalesce(func.sum(InvoiceLine.invoice_qty), 0).label("qty")
+    period, unit = _trend_period(spec, Invoice.created_at); qty = func.coalesce(func.sum(InvoiceLine.effective_qty), 0).label("qty")
     stmt = select(period, qty).select_from(InvoiceLine).join(Invoice, Invoice.id == InvoiceLine.invoice_id).join(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id).join(Item, Item.id == InvoiceLine.item_id).where(Invoice.status == INVOICE_STATUS_ACTIVE)
     pred = operations_line_scope_predicate(user)
     if pred is not None: stmt = stmt.where(pred)
@@ -906,14 +1021,14 @@ def _invoice_trend(user, spec):
 
 def _invoice_value_trend(user, spec):
     from SIERRA_HEALTHCARE.app.modules.invoices.models import Invoice, InvoiceLine, INVOICE_STATUS_ACTIVE
-    period, unit = _trend_period(spec, Invoice.created_at); value = func.coalesce(func.sum(InvoiceLine.line_value), 0).label("value")
-    stmt = select(period, value).select_from(InvoiceLine).join(Invoice, Invoice.id == InvoiceLine.invoice_id).join(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id).join(Item, Item.id == InvoiceLine.item_id).where(Invoice.status == INVOICE_STATUS_ACTIVE)
+    period, unit = _trend_period(spec, Invoice.created_at); value = func.coalesce(func.sum(InvoiceLine.effective_value), 0).label("value")
+    stmt = select(period, value).select_from(InvoiceLine).join(Invoice, Invoice.id == InvoiceLine.invoice_id).join(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id).join(Item, Item.id == InvoiceLine.item_id).where(Invoice.status == INVOICE_STATUS_ACTIVE, Invoice.currency == 'SAR')
     pred = operations_line_scope_predicate(user)
     if pred is not None: stmt = stmt.where(pred)
     stmt = _apply_date_range(stmt, Invoice.created_at, spec)
     if spec.get("sales_rep_user_id"): stmt = stmt.where(InvoiceLine.sales_rep_user_id == int(spec["sales_rep_user_id"]))
     stmt = _apply_item_filters(stmt, spec, item_col=InvoiceLine.item_id).group_by(period).order_by(period)
-    return {"kind": "chart", "series_labels": ["Invoice Value (SAR)"], "points": _period_series(stmt, value_col="value", unit=unit), "subtitle": f"{_period_label(spec)} · grouped by {unit}", "title_override": "Invoice Value Trend"}
+    return {"kind": "chart", "series_labels": ["Invoice Value (SAR)"], "points": _period_series(stmt, value_col="value", unit=unit), "subtitle": f"{_period_label(spec)} · grouped by {unit} · recorded SAR invoices", "title_override": "Invoice Value Trend"}
 
 
 def _invoice_paid_distribution(user, spec):
@@ -1070,12 +1185,16 @@ def _prepare_chart_style(data: dict, spec: dict) -> dict:
 
 def widget_payload(user, spec: dict, *, perms=None, service=None) -> dict:
     perms = perms or _dashboard_permission_map(user)
-    definition = WIDGET_REGISTRY.get(str(spec.get("widget_key") or ""))
+    definition = widget_registry(user).get(str(spec.get("widget_key") or ""))
     if definition is None or not widget_authorized(user, definition, perms):
         raise ValueError("Widget is not authorized.")
     service = service or DashboardDataService(user, perms)
     key = definition.key
-    if key in DOMAINS:
+    if definition.widget_type == "SHORTCUT":
+        data = {"kind": "shortcut", "target_url": _target_url(definition, key),
+                "description": definition.description,
+                "module_name": definition.category.removesuffix(" · Modules")}
+    elif key in DOMAINS:
         from SIERRA_HEALTHCARE.app.modules.home.advanced_analytics import build_advanced_payload
         data = build_advanced_payload(user, spec, perms)
     elif definition.widget_type == "KPI": data = _kpi_payload(service, definition)
@@ -1138,7 +1257,7 @@ def build_custom_dashboard_context(user) -> dict:
         except Exception as exc:
             db.session.rollback()
             message = str(exc) if isinstance(exc, (ValueError, PermissionError)) else "Unable to load this widget."
-            widgets.append({"definition":asdict(WIDGET_REGISTRY[spec["widget_key"]]),"spec":spec,"data":{"kind":"error","message":message}})
+            widgets.append({"definition":asdict(widget_registry(user)[spec["widget_key"]]),"spec":spec,"data":{"kind":"error","message":message}})
     from SIERRA_HEALTHCARE.app.core.models import User, SalesProfile
     profile=sales_profile_for_user(user)
     sales_stmt=select(User.id, User.username, SalesProfile.display_name).join(SalesProfile, SalesProfile.user_id==User.id).where(User.is_active.is_(True), SalesProfile.active.is_(True))
@@ -1175,7 +1294,7 @@ def _validate_fk(model, value, *, active_attr="is_active"):
 
 
 def validate_widget_spec(user, raw: dict, position: int, perms=None) -> dict:
-    perms=perms or _dashboard_permission_map(user); key=str(raw.get("widget_key") or "").strip(); definition=WIDGET_REGISTRY.get(key)
+    perms=perms or _dashboard_permission_map(user); key=str(raw.get("widget_key") or "").strip(); definition=widget_registry(user).get(key)
     if definition is None: raise ValueError("Invalid widget key.")
     if not widget_authorized(user,definition,perms): raise PermissionError("This widget is outside your current permissions.")
     layout_metrics = _layout_metrics(definition)
@@ -1293,13 +1412,13 @@ def save_layout(user, widgets: list[dict]) -> list[dict]:
     if not widgets: raise ValueError("Keep at least one Home widget.")
     if len(widgets)>MAX_TOTAL_WIDGETS: raise ValueError("Dashboard layout contains too many widget entries.")
     keys=[str(row.get("widget_key") or "").strip() for row in widgets if isinstance(row,dict)]
-    data_widget_count=sum(1 for key in keys if key in WIDGET_REGISTRY and WIDGET_REGISTRY[key].widget_type != "QUICK_LINK")
-    if data_widget_count>MAX_ACTIVE_WIDGETS: raise ValueError(f"Home supports a maximum of {MAX_ACTIVE_WIDGETS} active data widgets. Quick Links does not count toward this limit.")
+    data_widget_count=sum(1 for key in keys if key in widget_registry(user) and widget_registry(user)[key].widget_type != "QUICK_LINK")
+    if data_widget_count>MAX_ACTIVE_WIDGETS: raise ValueError(f"Home supports a maximum of {MAX_ACTIVE_WIDGETS} active widgets. Quick Links does not count toward this limit.")
     counts: dict[str, int] = {}
     for key in keys:
         counts[key] = counts.get(key, 0) + 1
-    duplicated_singletons = [key for key, count in counts.items() if count > 1 and key in WIDGET_REGISTRY and not WIDGET_REGISTRY[key].allow_multiple]
-    if duplicated_singletons: raise ValueError("This Home widget supports only one instance: " + ", ".join(WIDGET_REGISTRY[key].title for key in duplicated_singletons))
+    duplicated_singletons = [key for key, count in counts.items() if count > 1 and key in widget_registry(user) and not widget_registry(user)[key].allow_multiple]
+    if duplicated_singletons: raise ValueError("This Home widget supports only one instance: " + ", ".join(widget_registry(user)[key].title for key in duplicated_singletons))
     perms=_dashboard_permission_map(user); validated=[validate_widget_spec(user,raw,i,perms) for i,raw in enumerate(widgets,1)]
     for spec in validated:
         if spec["widget_key"] not in DOMAINS and "selected_metrics" in spec["config"]:
@@ -1310,10 +1429,42 @@ def save_layout(user, widgets: list[dict]) -> list[dict]:
     layout=db.session.execute(select(UserDashboardLayout).where(UserDashboardLayout.user_id==int(user.id)).with_for_update()).scalar_one_or_none()
     if layout is None:
         layout=UserDashboardLayout(user_id=int(user.id)); db.session.add(layout); db.session.flush()
-    layout.widgets.clear(); db.session.flush()
-    persisted_fields = {"widget_key","position","size_key","width_span","height_span","chart_type","date_range_key","top_n","warehouse_id","supplier_id","item_type_id","item_id","sales_rep_user_id","status_key","config","is_active"}
+    # Keep persistent widget identities. Storage slots stay fixed; visual order
+    # is an ID list in the existing preference JSON, avoiding renumbering or a
+    # migration solely to swap rows covered by the unique position constraint.
+    existing = {f"db-{row.id}": row for row in layout.widgets}
+    retained = set()
     for spec in validated:
-        layout.widgets.append(UserDashboardWidget(**{key: value for key, value in spec.items() if key in persisted_fields}))
+        instance = spec["instance_key"]
+        if instance.startswith("db-"):
+            row = existing.get(instance)
+            if row is None or row.widget_key != spec["widget_key"]:
+                raise ValueError("A saved widget has changed. Refresh Home before saving.")
+            retained.add(instance)
+    for instance, row in existing.items():
+        if instance not in retained:
+            layout.widgets.remove(row)
+    db.session.flush()
+    used_slots = {int(row.position) for row in layout.widgets}
+    ordered = []
+    for spec in validated:
+        row = existing.get(spec["instance_key"])
+        values = {key: value for key, value in spec.items() if key in PERSISTED_WIDGET_FIELDS and key != "position"}
+        if row is None:
+            slot = next(number for number in range(1, MAX_TOTAL_WIDGETS + 1) if number not in used_slots)
+            used_slots.add(slot)
+            row = UserDashboardWidget(position=slot, **values)
+            layout.widgets.append(row)
+        else:
+            for key, value in values.items():
+                setattr(row, key, value)
+        ordered.append((row, spec))
+    db.session.flush()
+    preferences = dict(layout.ui_preferences or {})
+    preferences["_widget_order"] = [int(row.id) for row, _ in ordered]
+    layout.ui_preferences = preferences
+    for row, spec in ordered:
+        spec.update(id=int(row.id), instance_key=f"db-{row.id}")
     db.session.commit()
     return validated
 
@@ -1322,13 +1473,17 @@ def reset_layout(user) -> None:
     _lock_dashboard_user(user)
     layout=db.session.execute(select(UserDashboardLayout).where(UserDashboardLayout.user_id==int(user.id)).with_for_update()).scalar_one_or_none()
     if layout is not None:
-        if layout.ui_preferences: layout.widgets.clear()
+        preferences = dict(layout.ui_preferences or {})
+        preferences.pop("_widget_order", None)
+        if preferences:
+            layout.widgets.clear()
+            layout.ui_preferences = preferences
         else: db.session.delete(layout)
     db.session.commit()
 
 
 def item_lookup(user, q: str, page: int = 1, widget_key: str | None = None) -> dict:
-    definition = WIDGET_REGISTRY.get(str(widget_key or "").strip())
+    definition = widget_registry(user).get(str(widget_key or "").strip())
     if definition is None or "item" not in definition.filters or not widget_authorized(user, definition):
         raise PermissionError("Item search is not authorized for this widget.")
     q=str(q or "").strip(); page=max(1,int(page or 1)); stmt=select(Item).where(Item.is_active.is_(True))
@@ -1389,15 +1544,14 @@ def configure_widget(user, raw):
     else:
         all_rows = list(layout.widgets) if layout is not None else existing
         row_key = lambda row: row.widget_key if hasattr(row, "widget_key") else row["widget_key"]
-        row_pos = lambda row: row.position if hasattr(row, "position") else row["position"]
-        definition = WIDGET_REGISTRY.get(str(raw.get("widget_key") or ""))
+        definition = widget_registry(user).get(str(raw.get("widget_key") or ""))
         if definition is None or not widget_authorized(user, definition, perms):
             raise PermissionError("This widget is outside your current permissions.")
-        if len(all_rows) >= MAX_TOTAL_WIDGETS or (definition.widget_type != "QUICK_LINK" and sum(WIDGET_REGISTRY.get(row_key(row), definition).widget_type != "QUICK_LINK" for row in all_rows) >= MAX_ACTIVE_WIDGETS):
+        if len(all_rows) >= MAX_TOTAL_WIDGETS or (definition.widget_type != "QUICK_LINK" and sum(widget_registry(user).get(row_key(row), definition).widget_type != "QUICK_LINK" for row in all_rows) >= MAX_ACTIVE_WIDGETS):
             raise ValueError("Save your layout changes before adding another widget; Home has reached its widget limit.")
         if not definition.allow_multiple and any(row_key(row) == definition.key for row in all_rows):
             raise ValueError("This widget already exists in your saved Home.")
-        position = max((int(row_pos(row)) for row in all_rows), default=0) + 1
+        position = len(existing) + 1
         if position > MAX_TOTAL_WIDGETS:
             raise ValueError("Save your layout changes before adding another widget.")
         candidate = {**_spec_from_definition(definition, position=position, perms=perms), **raw}
@@ -1415,7 +1569,9 @@ def configure_widget(user, raw):
             identity_map[default["instance_key"]] = f"db-{row.id}"
     target_instance = identity_map.get(instance, instance)
     if is_new:
-        row = UserDashboardWidget(**{key: value for key, value in spec.items() if key in PERSISTED_WIDGET_FIELDS})
+        used_slots = {int(saved.position) for saved in layout.widgets}
+        slot = next(number for number in range(1, MAX_TOTAL_WIDGETS + 1) if number not in used_slots)
+        row = UserDashboardWidget(**{key: value for key, value in spec.items() if key in PERSISTED_WIDGET_FIELDS and key != "position"}, position=slot)
         layout.widgets.append(row)
     else:
         row = next((row for row in layout.widgets if f"db-{row.id}" == target_instance), None)
@@ -1424,6 +1580,10 @@ def configure_widget(user, raw):
         for key in CONFIG_WIDGET_FIELDS:
             setattr(row, key, spec.get(key))
     db.session.flush()
+    if is_new:
+        preferences = dict(layout.ui_preferences or {})
+        preferences["_widget_order"] = [int(saved.id) for saved in _ordered_widget_rows(layout) if saved.id != row.id] + [int(row.id)]
+        layout.ui_preferences = preferences
     identity_map[instance] = f"db-{row.id}"
     spec.update(id=int(row.id), instance_key=f"db-{row.id}")
     widget["spec"] = spec

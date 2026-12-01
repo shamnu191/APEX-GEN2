@@ -2,7 +2,7 @@
 .supplier-confirmation-table { width:100%; min-width:650px; }
 .supplier-confirmation-table td,.supplier-confirmation-table th { padding:8px 10px; font-size:13px; vertical-align:middle; }
 .supplier-confirmation-table tr.supplier-response-line { display:table-row; }
-.supplier-confirmation-table small { display:block; margin-top:3px; }
+.supplier-confirmation-table small { display:block; margin-top:3px; white-space:normal; overflow-wrap:anywhere; }
 .supplier-confirmation-table input { width:100px; max-width:100%; height:34px; color:var(--text); background:var(--input-bg,var(--surface)); }
 .supplier-confirmation-table tr.invalid input { border-color:#c94444; }
 .supplier-confirmation-summary { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:10px 0; font-size:13px; }

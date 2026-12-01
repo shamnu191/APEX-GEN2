@@ -3,6 +3,9 @@
 {% block title %}Admin Dashboard · {{ app_name }}{% endblock %}
 {% block page_heading %}Admin Dashboard{% endblock %}
 {% block content %}
+{% if current_user.is_admin and workspace_key == 'healthcare' %}
+<section class="panel"><div class="panel-head"><div><p class="eyebrow">Inventory maintenance</p><h2>Remove current stock by item</h2><p>Select Healthcare items and review their stock commitments before removal. Item masters and historical records remain intact.</p></div><a class="btn btn-danger" href="{{ url_for('admin_inventory_removal.index') }}">Remove Items from Inventory</a></div></section>
+{% endif %}
 <div class="hero-strip">
   <div><span class="status-dot"></span><strong>Phase 1 foundation is online</strong><p>Centralized PostgreSQL · Modular Flask architecture · Asia/Riyadh display timezone</p></div>
   <span class="phase-tag">PHASE 1</span>
@@ -27,8 +30,8 @@
     <a class="btn btn-ghost" href="{{ url_for('admin.dashboard') }}#activity">Reset</a>
   </form>
   <div class="table-wrap commercial-table-wrap">
-    <table data-layout-key="admin.dashboard.activity" class="erp-table commercial-table">
-      <thead><tr><th data-layout-column="date_time">Date & time</th><th data-layout-column="actor">Actor</th><th data-layout-column="module">Module</th><th data-layout-column="activity">Activity</th><th data-layout-column="reference">Reference</th><th data-layout-column="summary">Summary</th><th data-layout-column="remarks">Remarks</th></tr></thead>
+    <table data-layout-key="admin.dashboard.activity" class="erp-table commercial-table" data-layout-module="Admin" data-layout-label="Activity History" data-layout-permissions="admin" data-layout-workspaces="life" data-layout-admin="true">
+      <thead><tr><th data-layout-column="date_time" data-layout-min-width="90" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Date & time</th><th data-layout-column="actor" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Actor</th><th data-layout-column="module" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Module</th><th data-layout-column="activity" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Activity</th><th data-layout-column="reference" data-layout-min-width="90" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Reference</th><th data-layout-column="summary" data-layout-min-width="140" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Summary</th><th data-layout-column="remarks" data-layout-min-width="140" data-layout-width="260" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Remarks</th></tr></thead>
       <tbody>
       {% for event in activity_page.items %}
         <tr>
@@ -36,8 +39,8 @@
           <td><span class="cell-secondary table-clamp" title="{{ event.actor.username if event.actor else 'System' }}">{{ event.actor.username if event.actor else 'System' }}</span></td>
           <td><span class="badge neutral">{{ event.module }}</span></td>
           <td><span class="badge action">{{ audit_activity(event) }}</span></td>
-          <td class="reference-cell"><span class="reference-chip table-reference subtle mono">{{ event.reference or '—' }}</span></td>
-          <td><span class="cell-primary table-clamp" title="{{ event.summary }}">{{ event.summary }}</span></td><td><span class="cell-secondary audit-remarks-cell" title="{{ audit_remarks(event) }}">{{ audit_remarks(event) }}</span></td>
+          <td class="reference-cell"><span class="reference-chip table-reference subtle mono">{{ event.display_reference or '—' }}</span></td>
+          <td><span class="cell-primary table-clamp" title="{{ event.display_summary }}">{{ event.display_summary }}</span></td><td><span class="cell-secondary audit-remarks-cell" title="{{ audit_remarks(event) }}">{{ audit_remarks(event) }}</span></td>
         </tr>
       {% else %}
         <tr><td colspan="7"><div class="empty-state"><strong>No activity found</strong><span>Login activity and future ERP events will appear here.</span></div></td></tr>

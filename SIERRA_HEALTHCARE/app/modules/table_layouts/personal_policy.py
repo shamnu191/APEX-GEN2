@@ -1,7 +1,7 @@
 """Strict display-only inputs, validated against the user's current column scope."""
 from .policy import LayoutError
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 COLUMN_FIELDS = frozenset({'width', 'body_alignment', 'header_alignment', 'visible', 'position', 'formatting'})
 APPEARANCE_FIELDS = frozenset({'borders', 'density', 'wrap_text', 'formatting'})
 FORMAT_BORDER_MODES = frozenset({'none', 'all', 'outside', 'inside', 'horizontal', 'vertical', 'top', 'bottom', 'left', 'right'})

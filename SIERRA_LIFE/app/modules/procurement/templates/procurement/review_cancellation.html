@@ -24,15 +24,15 @@
   <div class="modal-error" id="procurementCancellationReviewError" hidden></div>
 
   <div class="table-wrap commercial-table-wrap procurement-review-table-wrap">
-    <table data-layout-key="procurement.review_cancellation.procurementcancellationreviewerror" class="erp-table cancellation-request-table procurement-review-request-table">
+    <table data-layout-key="procurement.review_cancellation.procurementcancellationreviewerror" class="erp-table cancellation-request-table procurement-review-request-table" data-layout-module="Procurement" data-layout-label="Cancellation Review Lines" data-layout-permissions="procurement_open_orders" data-layout-workspaces="life" data-layout-access-rules="[[&quot;procurement_open_orders&quot;,&quot;edit&quot;]]">
       <thead><tr>
-        <th data-layout-column="requested">Requested</th>
-        <th data-layout-column="item">Item</th>
-        <th data-layout-column="order_qty" class="quantity-head">Order Quantity</th>
-        <th data-layout-column="dispatched_qty" class="quantity-head">Dispatched Quantity</th>
-        <th data-layout-column="already_cancelled" class="quantity-head">Already Cancelled</th>
-        <th data-layout-column="current_available" class="quantity-head">Current Available</th>
-        <th data-layout-column="requested_cancel" class="quantity-head">Requested Cancel</th>
+        <th data-layout-column="requested" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Requested</th>
+        <th data-layout-column="item" data-layout-min-width="140" data-layout-width="260" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Item</th>
+        <th data-layout-column="order_qty" class="quantity-head" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Order Quantity</th>
+        <th data-layout-column="dispatched_qty" class="quantity-head" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Dispatched Quantity</th>
+        <th data-layout-column="already_cancelled" class="quantity-head" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Already Cancelled</th>
+        <th data-layout-column="current_available" class="quantity-head" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Current Available</th>
+        <th data-layout-column="requested_cancel" class="quantity-head" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Requested Cancel</th>
       </tr></thead>
       <tbody>
       {% for line in review.lines %}

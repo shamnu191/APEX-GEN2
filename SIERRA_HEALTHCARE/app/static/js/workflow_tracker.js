@@ -15,6 +15,16 @@
       if(aborter)aborter.abort();aborter=new AbortController();
       box.querySelectorAll('[data-stage]').forEach(b=>b.setAttribute('aria-expanded',String(b.dataset.stage===key)));
       detail.hidden=false;detail.innerHTML='<span role="status">Loading stage details…</span>';
+      // Invoice milestones are committed invoice-level facts already returned
+      // by the authorized detail API. Reuse this read-only component without
+      // inventing line-level events or issuing another request on each click.
+      if(data.inline_details===true){
+        const s=data.stages.find(stage=>stage.key===key);if(!s){detail.hidden=true;return;}
+        const evidence=Object.entries(s.evidence||{}).filter(([,value])=>value!==null&&value!==undefined&&value!=='');
+        detail.innerHTML=`<div class="apex-workflow-detail-heading"><strong>${esc(s.label)} · ${esc(labels[s.state]||s.state)}</strong><button type="button" data-close aria-label="Close stage details">×</button></div>${s.note?`<p>${esc(s.note)}</p>`:''}${evidence.map(([label,value])=>`<p><b>${esc(label.replaceAll('_',' '))}:</b> ${esc(value)}</p>`).join('')}`;
+        detail.querySelector('[data-close]').onclick=()=>{detail.hidden=true;box.querySelectorAll('[data-stage]').forEach(b=>b.setAttribute('aria-expanded','false'));};
+        return;
+      }
       const url=new URL(data.details_url,location.href);url.searchParams.set('workflow_stage',key);url.searchParams.set('workflow_page',String(page));
       try{
         const response=await fetch(url,{headers:{'X-APEX-Workflow':'stage'},credentials:'same-origin',cache:'no-store',signal:aborter.signal,erpSkipLoading:true});
@@ -34,11 +44,12 @@
     for(const marker of sources){
       if(!marker.isConnected)continue;
       let data;try{data=JSON.parse(marker.dataset.apexWorkflow);}catch(_){continue;}
-      if(!data?.stages||!data.details_url)continue;
+      if(!data?.stages||(!data.details_url&&data.inline_details!==true))continue;
       // Mount at the record's scroll surface, even when a renderer supplied the
       // source inside Overview or another inner component. Never mount in a queue.
       const host=marker.closest('.ar-detail,#asnPreview,#commitmentPreview,#icPreview,#schedulePreview,.osh-preview')
         ||marker.closest('.aw-detail,[data-schedule-record],[data-asn-editor],.erp-modal-body,.internal-detail-page,.order-request-record,.wf-page,#apexMainContent,main')||marker.parentElement;
+      host.classList.add('apex-workflow-host');
       const identity=`${data.kind}:${data.id}`;
       const existing=host.querySelector(`.apex-workflow[data-workflow-record="${identity}"]`);
       if(existing&&existing._workflowSnapshot===JSON.stringify(data)){if(host.firstElementChild!==existing)host.prepend(existing);marker.remove();continue;}

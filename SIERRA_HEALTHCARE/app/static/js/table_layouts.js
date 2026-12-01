@@ -5,9 +5,17 @@
   const config = document.getElementById('apexTableLayouts');
   if (!config) return;
   const state = new WeakMap(), layouts = new Map(), definitions = new Map(), requested = new Set(), pageVisibility = new Map(), renderings = new WeakMap();
+  const eligibleSelector='table[data-layout-key]:not([data-personal-preview]):not([data-layout-eligible="false"]):not([data-record-source="true"])';
   const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
   let canEdit = false, active = null, scheduled = false, reading = false, lastRead = 0;
   const globalManager = !!document.getElementById('tableLayoutCatalog');
+  const managerNotice=document.getElementById('tableLayoutManagerMessage'),managerNoticeDefault=managerNotice?.textContent||'';
+  const invoiceTables=new Set(['invoices.invoice_list','invoices.operations_items','invoices.cancellation_lines']);
+  const invoiceScope=table=>!globalManager&&invoiceTables.has(table.dataset.layoutKey)?table.dataset.invoiceView||'':'';
+  const layoutIdentity=(key,scope='')=>scope?key+'@invoice:'+scope:key;
+  const tableIdentity=table=>layoutIdentity(table.dataset.layoutKey,invoiceScope(table));
+  const invalidate=(key,scope)=>{for(const identity of requested)if(identity===layoutIdentity(key,scope)||(!scope&&identity.startsWith(key+'@invoice:')))requested.delete(identity);};
+  let rescanPending=false;
   let managerReady=false;
   function startManagerLoading(){return window.ApexModuleLoading?.begin({key:'table-layout-manager',label:'Table Layout Manager',essential:true,retry:()=>{managerLoading=startManagerLoading();scan(true);}});}
   let managerLoading=globalManager?startManagerLoading():null;
@@ -25,6 +33,34 @@
   function message(text, error = false) {
     const target = active?.message || document.getElementById('tableLayoutManagerMessage');
     if (target) { target.textContent = text; target.classList.toggle('is-error', error); }
+  }
+  const readNotices=new WeakMap();
+  function layoutReadNotice(table,text='',retryable=true){
+    let notice=readNotices.get(table);
+    if(!text){notice?.remove();readNotices.delete(table);table.dataset.layoutReadState='ready';return;}
+    table.dataset.layoutReadState='failed';
+    if(!notice){
+      notice=document.createElement('div');notice.className='apex-layout-read-notice';notice.setAttribute('role','status');notice._layoutTable=table;
+      const copy=document.createElement('span'),retry=document.createElement('button');
+      retry.type='button';retry.className='btn btn-secondary btn-small';retry.textContent='Retry Table Settings';
+      retry.dataset.layoutAction='retry';retry.dataset.tableKey=table.dataset.layoutKey;
+      if(table.dataset.invoiceView)retry.dataset.invoiceView=table.dataset.invoiceView;
+      retry.addEventListener('click',async()=>{retry.disabled=true;try{await scan(true);}finally{retry.disabled=false;}});
+      notice.append(copy,retry);readNotices.set(table,notice);
+      table.parentElement?.insertBefore(notice,table);
+    }
+    notice.firstElementChild.textContent=text;notice.lastElementChild.hidden=!retryable;
+  }
+  async function readConfiguration(url){
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);
+    try{
+      const response=await fetch(url,{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'},signal:controller.signal});
+      const isJson=(response.headers.get('Content-Type')||'').includes('application/json');
+      return {response,data:isJson&&!response.redirected&&![401,403].includes(response.status)?await response.json():null};
+    }catch(error){
+      if(controller.signal.aborted)throw new Error('Table settings took too long to load. Retry when the connection is ready.');
+      throw error;
+    }finally{clearTimeout(timer);}
   }
   function remember(table) {
     if (state.has(table)) return state.get(table);
@@ -58,11 +94,11 @@
     });
     return saved;
   }
-  function apply(table, settings) {
+  function apply(table, settings, preserveFormatting=false) {
     bindKeys(table);
     const saved = remember(table), hs = headers(table);
     if (!hs.length) return;
-    const hasWidths=Object.values(settings).some(spec=>Number.isInteger(spec.width));
+    const hasWidths=Object.values(settings).some(spec=>Number.isFinite(spec.width)&&spec.width>0);
     const widthFor=key=>settings[key]?.width||Math.max(columnDef(table,key).min_width||48,saved.width.get(key)||140);
     const cellsByKey = new Map(hs.map(h => [keyOf(h), []]));
     for (const row of ownedRows(table)) {
@@ -76,7 +112,7 @@
     for (const [key, cells] of cellsByKey) {
       const spec = settings[key] || {};
       for (const cell of cells) {
-        restore(saved.cells, cell);
+        if(!preserveFormatting)restore(saved.cells, cell);
         if (hasWidths) {
           const width=widthFor(key);
           for (const prop of ['width','min-width','max-width']) cell.style.setProperty(prop, width + 'px', 'important');
@@ -90,7 +126,7 @@
     }
     const cols = [...table.querySelectorAll(':scope > colgroup > col')];
     if (cols.length === hs.length) cols.forEach((col, i) => {
-      restore(saved.cols, col);
+      if(!preserveFormatting)restore(saved.cols, col);
       const spec = settings[keyOf(hs[i])] || {};
       if (hasWidths) for (const prop of ['width','min-width','max-width']) col.style.setProperty(prop, widthFor(keyOf(hs[i]))+'px','important');
     });
@@ -151,7 +187,9 @@
   // values originate in the validated preference schema; no CSS text is accepted.
   const numericText = new WeakMap();
   const numberColumn = key => /(^|_)(qty|quantity|price|value|amount|remaining|ordered|booked|invoiced|requested|hold|count|total|coverage|shortfall|surplus|received|delivered|available|balance|meals|vat)(_|$)/.test(key)
-    && !/(^|_)(id|number|code|ref|date|mfg|exp|eta)(_|$)/.test(key);
+    && !/(^|_)(id|number|code|ref|date|mfg|exp|eta)(_|$)/.test(key)
+    && (!/(^|_)(item|product|description|remarks|reason|supplier|customer|facility|warehouse|location|title|label|details|name)(_|$)/.test(key)
+      || /(^|_)(qty|quantity|count|amount|value|price|total)$/.test(key));
   const formatColor = (token, role) => {
     if (!token || token === 'default') return null;
     const backgrounds = {
@@ -232,8 +270,11 @@
         // Preview and production share a compact baseline. Module selectors
         // must not silently change the saved grid's text metrics or spacing.
         const compact=layout.appearance?.density==='compact';
-        cell.style.setProperty('padding',`${compact?6:11}px 12px`,'important');
-        cell.style.setProperty('font-size',isHeading?'11px':'12.5px','important');
+        const compactItems=table.dataset.layoutMetrics==='compact-items';
+        const blockPadding=compact?6:compactItems?10:11;
+        const inlinePadding=compactItems?(numberColumn(key)?6:7):12;
+        cell.style.setProperty('padding',`${blockPadding}px ${inlinePadding}px`,'important');
+        cell.style.setProperty('font-size',isHeading?(compactItems?'10px':'11px'):(compactItems?'11px':'12.5px'),'important');
         cell.style.setProperty('line-height',compact?'1.35':'1.45','important');
         cell.style.setProperty('height',isHeading?'40px':'auto','important');
       }
@@ -278,6 +319,50 @@
     if(def)definitions.set(table.dataset.layoutKey,def);
     const saved=bindKeys(table), settings=clone(layout.columns||{});
     renderings.set(table,{layout,def});
+    if(definition(table)?.default_sizing==='source'){
+      if(!saved.sourceBaseline)saved.sourceBaseline={style:table.getAttribute('style'),classes:new Set(table.classList),tableMinimum:getComputedStyle(table).minWidth,
+        widths:new Map(headers(table).map(head=>[keyOf(head),head.getBoundingClientRect().width])),
+        minima:new Map(headers(table).map(head=>[keyOf(head),parseFloat(getComputedStyle(head).minWidth)||0])),
+        nodes:new Map([...ownedRows(table).flatMap(row=>[...row.cells]),...table.querySelectorAll(':scope > colgroup > col')].map(node=>[node,node.getAttribute('style')]))};
+      const configured=layout.has_personal||Object.values(settings).some(spec=>Number.isInteger(spec.width)||spec.body_alignment||spec.header_alignment);
+      if(!configured){
+        // Source-owned tables keep their native column minima, typography and
+        // auto-layout algorithm. Explicit designs use the shared grid below.
+        if(saved.sourceCustomized){
+          reorder(table,{},false);
+          const baseline=saved.sourceBaseline;
+          if(baseline.style===null)table.removeAttribute('style');else table.setAttribute('style',baseline.style);
+          for(const name of ['apex-shared-layout','apex-personal-layout','apex-layout-configured'])if(!baseline.classes.has(name))table.classList.remove(name);
+          for(const [node,style] of baseline.nodes){
+            if(style===null)node.removeAttribute('style');else node.setAttribute('style',style);
+            node.classList.remove('apex-layout-wrap-allowed','apex-layout-atomic');
+            for(const name of ['layoutHeadingAlignment','layoutWrap','layoutTextWeight','layoutTextColor','layoutDataAlignment','layoutPinned'])delete node.dataset[name];
+            exactNumberDisplay(node,'source',keyOf(node));
+          }
+          for(const name of ['personalBorders','personalDensity','personalWrap'])delete table.dataset[name];
+          saved.sourceCustomized=false;
+        }
+        const restricted=new Set(definition(table)?.restricted_columns||[]);
+        for(const row of ownedRows(table))for(const cell of row.cells)if(restricted.has(keyOf(cell)))cell.style.setProperty('display','none','important');
+        // Fit the native grid to its actual container. max-content needlessly
+        // expands percentage filter controls; auto layout at 100% compresses
+        // that surplus while preserving authored minima and nowrap content.
+        const sourceMinimum=saved.sourceBaseline.tableMinimum;
+        table.style.setProperty('width','100%','important');
+        if(/^(?:\d+(?:\.\d+)?px|\d+(?:\.\d+)?%)$/.test(sourceMinimum))table.style.setProperty('min-width','max(100%, '+sourceMinimum+')','important');
+        observeContainer(table);
+        saved.sourceBaseline.widths=new Map(headers(table).map(head=>[keyOf(head),head.getBoundingClientRect().width]));
+        saved.sourceBaseline.minima=new Map(headers(table).map(head=>[keyOf(head),parseFloat(getComputedStyle(head).minWidth)||0]));
+        table.dataset.layoutVersion=String(layout.version||0);
+        window.ApexTableBorders?.scan(table);
+        return;
+      }
+      if(!saved.sourceCustomized){
+        saved.sourceBaseline.widths=new Map(headers(table).map(head=>[keyOf(head),head.getBoundingClientRect().width]));
+        saved.sourceBaseline.minima=new Map(headers(table).map(head=>[keyOf(head),parseFloat(getComputedStyle(head).minWidth)||0]));
+      }
+      saved.sourceCustomized=true;
+    }
     table.classList.add('apex-shared-layout');
     observeContainer(table);
     // Registry defaults, persisted preferences and preview all pass through the
@@ -286,12 +371,13 @@
       const current=settings[column.key]||{};
       const numeric=numberColumn(column.key), action=/^(action|actions|edit_line)$/.test(column.key);
       const baseline=column.default_alignment||(numeric?'right':action?'center':'left');
-      settings[column.key]={...current,width:Math.max(column.min_width||48,current.width||column.default_width||140),
+      const sourceWidth=saved.sourceBaseline?.widths.get(column.key),sourceMinimum=saved.sourceBaseline?.minima.get(column.key)||0;
+      settings[column.key]={...current,width:Math.max(column.min_width||48,sourceMinimum,current.width||sourceWidth||column.default_width||140),
         header_alignment:current.header_alignment||baseline,body_alignment:current.body_alignment||baseline};
     }
     table.classList.add('apex-table-viewport');
     const personal=layout.personal_columns||{};
-    const pageChoice=pageVisibility.get(table.dataset.layoutKey)||new Map();
+    const pageChoice=pageVisibility.get(tableIdentity(table))||new Map();
     reorder(table,settings,!!layout.has_personal || table.hasAttribute('data-personal-preview'));
     if(table.dataset.layoutKey==='operations.order_tracking'){
       for(const row of ownedRows(table)){
@@ -305,10 +391,11 @@
       if(value!==null && value!==undefined)table.dataset[attr]=String(value);else delete table.dataset[attr];
     }
     const preview=table.hasAttribute('data-personal-preview');
+    const restrictedKeys=new Set(definition(table)?.restricted_columns||[]);
     const byKey=new Map(headers(table).map(h=>[keyOf(h),h]));
     const protectedKeys=new Set();
     for(const row of ownedRows(table))if(row.parentElement?.tagName==='TBODY')for(const cell of row.cells){
-      if(cell.querySelector('input:not([type=hidden]):not(:disabled),select:not(:disabled),textarea:not(:disabled),button:not(:disabled)'))protectedKeys.add(keyOf(cell));
+      if(cell.querySelector('input:not([type=hidden]):not(:disabled),select:not(:disabled),textarea:not(:disabled),button:not(:disabled)') || (preview && cell.querySelector('[data-preview-active-control="true"]')))protectedKeys.add(keyOf(cell));
     }
     for(const row of ownedRows(table))for(const cell of row.cells){
       const key=keyOf(cell);if(!byKey.has(key))continue;
@@ -317,10 +404,11 @@
       if(old)cell.style.setProperty('display',old,priority);else cell.style.removeProperty('display');
       const spec=settings[key]||{}, own=personal[key]||{}, c=columnDef(table,key);
       const chosen=pageChoice.has(key)?pageChoice.get(key):spec.visible;
-      const visibilityRequested=preview || pageChoice.has(key) || (typeof own.visible==='boolean');
+      const visibilityRequested=preview || pageChoice.has(key) || (typeof own.visible==='boolean') || c.default_visible===false;
       if(visibilityRequested && typeof chosen==='boolean'){
         cell.style.setProperty('display',c.required || protectedKeys.has(key) || chosen?'table-cell':'none','important');
       }
+      if(restrictedKeys.has(key))cell.style.setProperty('display','none','important');
       cell.classList.toggle('apex-layout-wrap-allowed',!!c.wrap_allowed);
       cell.classList.toggle('apex-layout-atomic',!c.wrap_allowed);
       if(appearance.wrap_text===false && c.wrap_allowed && !cell.title && !cell.querySelector('input,select,textarea,button')){
@@ -339,39 +427,176 @@
     table.querySelectorAll(':scope > colgroup > col').forEach(col=>{
       const key=keyOf(col),own=personal[key]||{},spec=settings[key]||{};
       const chosen=pageChoice.has(key)?pageChoice.get(key):spec.visible;
-      if(preview || pageChoice.has(key) || typeof own.visible==='boolean')col.style.display=columnDef(table,key).required||protectedKeys.has(key)||chosen!==false?'':'none';
+      if(preview || pageChoice.has(key) || typeof own.visible==='boolean' || columnDef(table,key).default_visible===false)col.style.display=columnDef(table,key).required||protectedKeys.has(key)||chosen!==false?'':'none';
       else col.style.removeProperty('display');
+      if(restrictedKeys.has(key))col.style.display='none';
     });
-    table.classList.toggle('apex-personal-layout',!!layout.has_personal || preview);
-    // Untouched flexible columns absorb spare container width. Explicit saved
-    // widths are exact; when all columns have explicit widths, retain that grid.
-    const shown=headers(table).filter(visible), parent=table.parentElement;
-    const css=parent?getComputedStyle(parent):null;
-    const room=parent?parent.clientWidth-(parseFloat(css.paddingLeft)||0)-(parseFloat(css.paddingRight)||0):0;
-    const total=shown.reduce((sum,h)=>sum+(settings[keyOf(h)]?.width||140),0);
-    let flexible=shown.filter(h=>!Number.isInteger(layout.columns?.[keyOf(h)]?.width)&&columnDef(table,keyOf(h)).wrap_allowed&&!/date|action|select|edit_line/.test(keyOf(h)));
-    // Tasks fills its workspace even when all columns have saved widths.
-    // Spare space belongs to the title; configured widths remain minimums.
-    if(table.hasAttribute('data-fill-viewport')&&!flexible.length)flexible=shown.filter(h=>keyOf(h)==='title');
-    if(room>total&&flexible.length){
-      let extra=Math.floor(room-total);const weight=flexible.reduce((sum,h)=>sum+settings[keyOf(h)].width,0);
-      flexible.forEach((h,index)=>{const spec=settings[keyOf(h)],add=index===flexible.length-1?extra:Math.floor((room-total)*spec.width/weight);spec.width+=add;extra-=add;});
-    }
+    table.classList.toggle('apex-personal-layout',!!layout.has_personal);
     apply(table,settings);
     applyFormatting(table,{...layout,columns:settings});
+    // Measure the actual final font/padding, including personal formatting.
+    // The fitted pass changes dimensions only, so that presentation is retained.
+    if(fitColumns(table,settings,layout))apply(table,settings,true);
     table.dataset.layoutVersion=String(layout.version||0);
     requestAnimationFrame(()=>{syncWarehousePinnedColumns(table);syncPinnedColumns(table);window.ApexTableViewport?.refresh();});
   }
+  function availableWidth(container){
+    if(!container)return 0;
+    const css=getComputedStyle(container);
+    return Math.max(0,container.clientWidth-(parseFloat(css.paddingLeft)||0)-(parseFloat(css.paddingRight)||0));
+  }
+  function sizingRole(column){
+    const key=column.key;
+    if(/^(select|action|actions|edit_line)$/.test(key))return 'control';
+    if(['number','money'].includes(column.format)||numberColumn(key))return 'number';
+    if(column.format==='date'||/(^|_)(date|mfg|exp|eta)(_|$)|^(created|updated)$|_at$/.test(key))return 'date';
+    if(/(^|_)(status|state|flag|type)(_|$)/.test(key))return 'status';
+    // Short reference identities may support wrapping without being flexible
+    // descriptive fields. Keep their preferred widths when surplus is available.
+    if(/^(po|asn|gr|sus)$/.test(key))return 'reference';
+    if(/(^|_)(id|code|ref|reference|number|line|sku|nupco|batch)(_|$)/.test(key)&&!/(details|description|name|location)/.test(key))return 'reference';
+    if(column.wrap_allowed||/(item|product|description|remarks|reason|supplier|customer|facility|warehouse|location|title|label|details)/.test(key))return 'description';
+    return 'other';
+  }
+  let measureContext=null;
+  const measuredWords=new Map();
+  function textWidth(text,css){
+    const font=css.font||`${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+    const spacing=parseFloat(css.letterSpacing)||0,key=JSON.stringify([font,spacing,text]);
+    if(measuredWords.has(key))return measuredWords.get(key);
+    if(!measureContext)measureContext=document.createElement('canvas').getContext('2d');
+    measureContext.font=font;
+    const width=measureContext.measureText(text).width+Math.max(0,text.length-1)*spacing;
+    if(measuredWords.size>=512)measuredWords.delete(measuredWords.keys().next().value);
+    measuredWords.set(key,width);return width;
+  }
+  function numericMetrics(head,column,cells,preserveDigits=false){
+    const css=getComputedStyle(head);
+    let label=column.label||head.textContent||'';
+    if(css.textTransform==='uppercase')label=label.toUpperCase();
+    else if(css.textTransform==='lowercase')label=label.toLowerCase();
+    else if(css.textTransform==='capitalize')label=label.replace(/\b\p{L}/gu,letter=>letter.toUpperCase());
+    const word=Math.max(0,...label.trim().split(/[\s\u00ad]+/).map(value=>textWidth(value,css)));
+    const body=cells.find(cell=>cell.parentElement?.parentElement?.tagName==='TBODY');
+    const text=body?.querySelector('.ops-quantity,.ops-money,strong,input')||body||head;
+    const bodyCss=getComputedStyle(text);
+    // A stable number budget keeps actual and representative rows on one grid;
+    // exceptional longer values still retain their source-defined minima.
+    let digits=textWidth(column.format==='money'?'99,999.999':'999,999',bodyCss);
+    // A source may require every quantity digit to stay visible, including
+    // exceptional BIGINT values. This changes render minima, never saved widths.
+    if(preserveDigits)for(const cell of cells){
+      if(cell.parentElement?.parentElement?.tagName!=='TBODY')continue;
+      const value=cell.querySelector(':scope > strong')||cell;
+      const text=(value.textContent||'').trim();
+      if(/^-?[\d,]+(?:\.\d+)?$/.test(text))digits=Math.max(digits,textWidth(text,getComputedStyle(value)));
+    }
+    const content=Math.ceil(Math.max(word,digits))+1;
+    const border=(parseFloat(css.borderLeftWidth)||0)+(parseFloat(css.borderRightWidth)||0);
+    const left=parseFloat(css.paddingLeft)||0,right=parseFloat(css.paddingRight)||0;
+    const compactLeft=Math.min(left,6),compactRight=Math.min(right,6);
+    return {content,border,left,right,compactLeft,compactRight,min:content+border+compactLeft+compactRight};
+  }
+  function fitColumns(table,settings,layout={}){
+    const room=availableWidth(table.parentElement);
+    if(room<=0)return false; // Closed dialogs are fitted by the observer when opened.
+    const baseline=remember(table).sourceBaseline;
+    const shown=headers(table).filter(visible);
+    const preserveDigits=table.dataset.layoutPreserveDigits==='true';
+    let total=shown.reduce((sum,head)=>sum+(settings[keyOf(head)]?.width||0),0);
+    if(Math.abs(total-room)<.01&&!preserveDigits)return false;
+    const cellsByKey=new Map();
+    if(total>room||preserveDigits)for(const row of ownedRows(table))for(const cell of row.cells){
+      const key=keyOf(cell);if(!key||cell.colSpan!==1||cell.rowSpan!==1)continue;
+      if(!cellsByKey.has(key))cellsByKey.set(key,[]);cellsByKey.get(key).push(cell);
+    }
+    if(preserveDigits){
+      for(const head of shown){const key=keyOf(head),column=columnDef(table,key),spec=settings[key];
+        if(spec&&sizingRole(column)==='number')spec.width=Math.max(spec.width,numericMetrics(head,column,cellsByKey.get(key)||[],true).min);
+      }
+      total=shown.reduce((sum,head)=>sum+(settings[keyOf(head)]?.width||0),0);
+    }
+    const columns=shown.map(head=>{
+      const key=keyOf(head),column=columnDef(table,key),spec=settings[key];
+      if(!spec)return null;
+      const role=sizingRole(column),preferred=spec.width;
+      // An opt-in source default can reserve readable description space while
+      // preserving every valid narrower width an Admin or user explicitly saved.
+      const defaultMinimum=Number.isFinite(layout.columns?.[key]?.width)?0:(column.default_min_width||0);
+      const authoredMinimum=Math.max(column.min_width||48,baseline?.minima.get(key)||0,defaultMinimum);
+      // Source minima are authoritative. Generic definitions also retain a
+      // modest readable floor; an explicitly narrower preferred width remains
+      // valid. No cell text, progress row or record count controls this grid.
+      const numeric=role==='number'&&(total>room||preserveDigits)?numericMetrics(head,column,cellsByKey.get(key)||[],preserveDigits):null;
+      const readable=role==='description'?160:role==='date'?116:role==='reference'?96:numeric?numeric.min:role==='status'?84:role==='control'?preferred:96;
+      return {key,role,preferred,width:preferred,numeric,min:Math.max(authoredMinimum,Math.min(preferred,readable))};
+    }).filter(Boolean);
+    if(!columns.length)return false;
+    if(total<room){
+      // Preferred widths are the baseline, never overwritten. Descriptions get
+      // the surplus even when every column is personalized. Numeric-only grids
+      // fill proportionally to their own preferred widths rather than equally.
+      let grow=columns.filter(column=>column.role==='description');
+      if(!grow.length)grow=columns.filter(column=>column.role==='reference'||column.role==='other');
+      if(!grow.length)grow=columns.filter(column=>column.role!=='control');
+      if(!grow.length)grow=columns;
+      const weight=grow.reduce((sum,column)=>sum+column.preferred,0),extra=room-total;
+      for(const column of grow)column.width+=extra*column.preferred/weight;
+    }else if(total>room){
+      let excess=total-room;
+      // Compact quantities/references first. Item descriptions keep their
+      // authored priority and shrink only if that compact grid still cannot fit.
+      for(const group of [columns.filter(column=>column.role!=='description'),columns.filter(column=>column.role==='description')]){
+        const capacity=group.reduce((sum,column)=>sum+Math.max(0,column.width-column.min),0);
+        if(!capacity)continue;
+        const reduction=Math.min(excess,capacity);
+        for(const column of group)column.width-=reduction*Math.max(0,column.width-column.min)/capacity;
+        excess-=reduction;if(excess<.01)break;
+      }
+      // Remaining excess is real horizontal overflow at readable minima, owned
+      // by the existing local table viewport rather than the browser page.
+    }
+    const paddingWrites=[];
+    for(const column of columns){
+      settings[column.key].width=column.width;
+      if(!column.numeric||(!preserveDigits&&column.width>=column.preferred-.01))continue;
+      const measure=column.numeric;
+      const padding=Math.max(0,(column.width-measure.content-measure.border)/2);
+      // Only compressed numeric cells need less horizontal padding. Expansion
+      // starts from the unchanged source/personal formatting on the next pass.
+      for(const cell of cellsByKey.get(column.key)||[]){
+        const css=getComputedStyle(cell),left=parseFloat(css.paddingLeft)||0,right=parseFloat(css.paddingRight)||0;
+        const fittedLeft=Math.min(left,Math.max(Math.min(left,6),padding));
+        const fittedRight=Math.min(right,Math.max(Math.min(right,6),padding));
+        if(fittedLeft<left-.01||fittedRight<right-.01)paddingWrites.push([cell,`${css.paddingTop} ${fittedRight}px ${css.paddingBottom} ${fittedLeft}px`]);
+      }
+    }
+    for(const [cell,padding] of paddingWrites)cell.style.setProperty('padding',padding,'important');
+    return true;
+  }
   const containers=new WeakMap();
+  const pendingFits=new Set();let fitFrame=0;
+  function scheduleFit(table){
+    pendingFits.add(table);if(fitFrame)return;
+    fitFrame=requestAnimationFrame(()=>{fitFrame=0;const pending=[...pendingFits];pendingFits.clear();
+      for(const target of pending){if(!target.isConnected)continue;const saved=renderings.get(target);if(saved)applyLayout(target,saved.layout,saved.def);}
+    });
+  }
   const containerObserver=typeof ResizeObserver==='undefined'?null:new ResizeObserver(entries=>{
-    for(const entry of entries){const value=containers.get(entry.target);if(!value||Math.abs(value.width-entry.contentRect.width)<.5)continue;value.width=entry.contentRect.width;
-      requestAnimationFrame(()=>{for(const table of value.tables){if(!table.isConnected){value.tables.delete(table);continue;}const saved=renderings.get(table);if(saved)applyLayout(table,saved.layout,saved.def);}});
+    for(const entry of entries){const value=containers.get(entry.target),width=availableWidth(entry.target);if(!value||Math.abs(value.width-width)<.5)continue;value.width=width;
+      for(const table of value.tables){if(!table.isConnected){value.tables.delete(table);continue;}scheduleFit(table);}
     }
   });
   function observeContainer(table){
     const parent=table.parentElement;if(!parent)return;
-    let value=containers.get(parent);if(!value){value={width:parent.clientWidth,tables:new Set()};containers.set(parent,value);containerObserver?.observe(parent);}value.tables.add(table);
+    let value=containers.get(parent);if(!value){value={width:availableWidth(parent),tables:new Set()};containers.set(parent,value);containerObserver?.observe(parent);}value.tables.add(table);
   }
+  function refitLoadedFonts(){
+    measuredWords.clear();
+    document.querySelectorAll('table[data-layout-key]').forEach(table=>{if(renderings.has(table))scheduleFit(table);});
+  }
+  document.fonts?.ready.then(refitLoadedFonts);
+  document.fonts?.addEventListener('loadingdone',refitLoadedFonts);
   function syncPinnedColumns(table){
     let offset=0;
     const pinned=headers(table).filter(h=>visible(h)&&columnDef(table,keyOf(h)).sticky_right).reverse();
@@ -441,7 +666,7 @@
   function finish(saved=false) {
     if(!active)return;
     const {table,bar,trigger}=active;
-    if(!saved)applyLayout(table,layouts.get(table.dataset.layoutKey)||{});
+    if(!saved)applyLayout(table,layouts.get(tableIdentity(table))||{});
     removeHandles(table);bar.remove();active=null;trigger?.focus();
   }
   function syncControls() {
@@ -454,7 +679,7 @@
     if(!canEdit)return;
     if(active?.table===table){active.column.focus();return;}
     if(active){message('Save or Cancel the current table layout before editing another table.',true);return;}
-    const current=layouts.get(table.dataset.layoutKey)||{version:0,columns:{}};
+    const current=layouts.get(tableIdentity(table))||{version:0,columns:{}};
     const bar=document.createElement('section');bar.className='apex-layout-editor';bar.setAttribute('aria-label','Table Layout editing mode');
     const title=document.createElement('strong');title.textContent='Table Layout · '+(definition(table)?.label||table.dataset.layoutKey);
     bar.append(title);
@@ -503,7 +728,7 @@
     syncControls();addHandles(table);message('Display-only preview. Business values, filtering, column visibility and exports are unchanged.');column.focus();
   }
   function attach(table) {
-    const current=layouts.get(table.dataset.layoutKey);if(!current)return;
+    const current=layouts.get(tableIdentity(table));if(!current)return;
     const saved=remember(table);
     if(!active||active.table!==table)applyLayout(table,current);
     if(canEdit && globalManager && !saved.button){
@@ -514,39 +739,66 @@
     }
   }
   async function scan(force=false) {
-    if(reading)return;
+    if(reading){rescanPending=true;return;}
     if(active && !active.table.isConnected && !active.saving)finish(false);
     document.querySelectorAll('.apex-table-layout-toolbar').forEach(bar=>{if(bar._layoutTable&&!bar._layoutTable.isConnected)bar.remove();});
-    const tables=[...document.querySelectorAll('table[data-layout-key]:not([data-personal-preview])')];
-    const allKeys=[...new Set(tables.map(t=>t.dataset.layoutKey))];
-    const keys=allKeys.filter(k=>force||!requested.has(k));
-    if(keys.length){
-      reading=true;keys.forEach(k=>requested.add(k));
+    document.querySelectorAll('.apex-layout-read-notice').forEach(notice=>{if(!notice._layoutTable?.isConnected)notice.remove();});
+    const tables=[...document.querySelectorAll(eligibleSelector)];
+    const groups=new Map();
+    for(const table of tables){
+      const identity=tableIdentity(table);if(!force&&requested.has(identity))continue;
+      const scope=invoiceScope(table);if(!groups.has(scope))groups.set(scope,new Set());
+      groups.get(scope).add(table.dataset.layoutKey);
+    }
+    if(groups.size)reading=true;
+    for(const [scope,keySet] of groups){
+      const keys=[...keySet],scopedTables=tables.filter(table=>invoiceScope(table)===scope);
+      keys.forEach(key=>requested.add(layoutIdentity(key,scope)));
       const url=new URL(configUrl,location.href);keys.forEach(k=>url.searchParams.append('key',k));
+      if(scope)url.searchParams.set('invoice_view',scope);
       try{
-        const response=await fetch(url,{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});
+        const {response,data}=await readConfiguration(url);
         if(response.status===401 || response.status===403){tables.forEach(t=>{t.hidden=true;});throw Object.assign(new Error('Your session or table access changed. Sign in or refresh the page.'),{status:response.status});}
         if(!response.ok && !(response.headers.get('Content-Type')||'').includes('application/json'))throw Object.assign(new Error('The server could not load your table layout. Please retry.'),{status:response.status});
         if(response.redirected || !(response.headers.get('Content-Type')||'').includes('application/json')){tables.forEach(t=>{t.hidden=true;});throw Object.assign(new Error('Your authenticated session changed. Refresh the page to continue.'),{status:401});}
-        const data=await response.json();
-        if(!response.ok||!data.ok)throw Object.assign(new Error(data.error||'Unable to read your table layout.'),{status:response.status});
+        if(!response.ok||!data?.ok)throw Object.assign(new Error(data?.error||'Unable to read your table layout.'),{status:response.status});
         canEdit=globalManager&&!!data.can_edit;
-        Object.entries(data.layouts||{}).forEach(([k,v])=>layouts.set(k,v));
+        // Current server definitions always replace stale in-memory metadata.
+        // Retired tables remain ordinary operational markup, without a phantom
+        // customization entry or a stale saved layout applied to their columns.
+        for(const key of keys)if(!data.definitions?.[key]){layouts.delete(layoutIdentity(key,scope));definitions.delete(key);}
+        Object.entries(data.layouts||{}).forEach(([k,v])=>layouts.set(layoutIdentity(k,scope),v));
         Object.entries(data.definitions||{}).forEach(([k,v])=>definitions.set(k,v));
-        for(const key of data.denied_keys||[]){layouts.delete(key);definitions.delete(key);tables.filter(t=>t.dataset.layoutKey===key).forEach(t=>{t.hidden=true;t.dataset.layoutAccessRevoked='1';});}
-        tables.forEach(t=>{if(data.layouts?.[t.dataset.layoutKey] && t.dataset.layoutAccessRevoked==='1'){t.hidden=false;delete t.dataset.layoutAccessRevoked;}});
+        for(const key of data.denied_keys||[]){layouts.delete(layoutIdentity(key,scope));definitions.delete(key);scopedTables.filter(t=>t.dataset.layoutKey===key).forEach(t=>{t.hidden=true;t.dataset.layoutAccessRevoked='1';});}
+        scopedTables.forEach(t=>{if(data.layouts?.[t.dataset.layoutKey] && t.dataset.layoutAccessRevoked==='1'){t.hidden=false;delete t.dataset.layoutAccessRevoked;}});
+        const unavailable=new Set(data.unavailable_keys||[]);
+        scopedTables.forEach(table=>{
+          if(!keys.includes(table.dataset.layoutKey))return;
+          const issue=data.catalog_status?.issues?.find(item=>item.table_key===table.dataset.layoutKey);
+          if(unavailable.has(table.dataset.layoutKey))layoutReadNotice(table,'This table’s saved appearance is unavailable. '+(issue?.reason||'Its current definition needs attention.'));
+          else if(data.denied_keys?.includes(table.dataset.layoutKey)){layoutReadNotice(table,globalManager?'Your account no longer has access to this table.':'',false);table.dataset.layoutReadState='denied';}
+          else layoutReadNotice(table);
+        });
+        if(managerNotice&&!unavailable.size&&!data.denied_keys?.length){managerNotice.textContent=managerNoticeDefault;managerNotice.classList.remove('is-error');}
         lastRead=Date.now();
-      }catch(error){keys.forEach(k=>requested.delete(k));const notice=document.getElementById('tableLayoutManagerMessage');if(notice)notice.textContent=error.message;if(globalManager&&!managerReady)managerLoading?.fail(error);}
-      finally{reading=false;}
+      }catch(error){
+        keys.forEach(k=>requested.delete(layoutIdentity(k,scope)));
+        const text=[401,403].includes(error.status)?error.message:'Saved table settings could not load. '+(error.message||'Retry when ready.');
+        scopedTables.filter(table=>keys.includes(table.dataset.layoutKey)).forEach(table=>layoutReadNotice(table,text,![401,403].includes(error.status)));
+        const notice=document.getElementById('tableLayoutManagerMessage');if(notice){notice.textContent=text;notice.classList.add('is-error');}
+        if(globalManager&&!managerReady&&[401,403].includes(error.status))managerLoading?.fail(error);
+      }
     }
+    reading=false;
     tables.forEach(attach);
-    if(globalManager&&!managerReady&&(!allKeys.length||allKeys.every(key=>layouts.has(key)))){managerReady=true;managerLoading?.done();}
+    if(globalManager&&!managerReady){managerReady=true;managerLoading?.done();}
+    if(rescanPending){rescanPending=false;schedule();}
   }
   function schedule(){if(scheduled)return;scheduled=true;requestAnimationFrame(()=>{scheduled=false;scan();});}
   const observer=new MutationObserver(records=>{
-    if(records.some(r=>[...r.addedNodes].some(n=>n.nodeType===1&&(n.matches?.('table,tbody,tr,thead')||n.querySelector?.('table[data-layout-key]')))))schedule();
+    if(records.some(r=>r.type==='attributes'||[...r.addedNodes].some(n=>n.nodeType===1&&(n.matches?.('table,tbody,tr,thead')||n.querySelector?.('table[data-layout-key]')))))schedule();
   });
-  observer.observe(document.body,{childList:true,subtree:true});
+  observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-invoice-view']});
   document.addEventListener('apex:invoice-results-updated',schedule);
   // Existing page column choosers remain usable. Their explicit choices take
   // precedence for this page only; My Profile still owns the central layout.
@@ -571,7 +823,7 @@
         });
       });
       if(applying){
-        pageVisibility.set(table.dataset.layoutKey,new Map([...document.querySelectorAll(chooser.choices)].map(input=>[choiceKey(input),input.disabled||input.checked])));
+        pageVisibility.set(tableIdentity(table),new Map([...document.querySelectorAll(chooser.choices)].map(input=>[choiceKey(input),input.disabled||input.checked])));
         queueMicrotask(schedule);
       }
     }
@@ -579,20 +831,23 @@
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&active&&!active.saving){e.preventDefault();finish(false);}});
   window.addEventListener('beforeunload',e=>{if(active){e.preventDefault();e.returnValue='';}});
   let channel=null;
-  try{if('BroadcastChannel' in window){channel=new BroadcastChannel('apex-personal-layouts');channel.onmessage=event=>{if(event.data?.type==='layout-saved'){requested.delete(event.data.table_key);schedule();}};}}catch(_){/* Preferences remain on PostgreSQL. */}
-  const refresh=()=>{if(!document.hidden)scan(true);};
+  try{if('BroadcastChannel' in window){channel=new BroadcastChannel('apex-personal-layouts');channel.onmessage=event=>{if(event.data?.type==='layout-saved'){invalidate(event.data.table_key,event.data.invoice_view||'');schedule();}};}}catch(_){/* Preferences remain on PostgreSQL. */}
+  const refresh=()=>{if(!document.hidden&&Date.now()-lastRead>1000)scan(true);};
   window.addEventListener('focus',refresh);document.addEventListener('visibilitychange',refresh);
   window.addEventListener('pageshow',event=>{if(event.persisted)scan(true);});
   document.addEventListener('apex:authorization-changed',()=>scan(true));
   window.ApexTableLayouts=Object.freeze({
     apply:applyLayout,
+    headers,
     definition:key=>definitions.get(key),
     refresh:()=>scan(true),
     changed:(key,layout,def)=>{
-      if(def)definitions.set(key,def);layouts.set(key,layout);
-      document.querySelectorAll('table[data-layout-key]:not([data-personal-preview])').forEach(t=>{if(t.dataset.layoutKey===key)applyLayout(t,layout);});
-      try{channel?.postMessage({type:'layout-saved',table_key:key});}catch(_){}
-      document.dispatchEvent(new CustomEvent('apex:table-layout-saved',{detail:{table_key:key}}));
+      const scope=layout.invoice_view||'',identity=layoutIdentity(key,scope);
+      if(def)definitions.set(key,def);layouts.set(identity,layout);
+      document.querySelectorAll(eligibleSelector).forEach(t=>{if(tableIdentity(t)===identity)applyLayout(t,layout);});
+      invalidate(key,scope);schedule();
+      try{channel?.postMessage({type:'layout-saved',table_key:key,invoice_view:scope});}catch(_){}
+      document.dispatchEvent(new CustomEvent('apex:table-layout-saved',{detail:{table_key:key,invoice_view:scope}}));
     }
   });
   const catalogNode=document.getElementById('tableLayoutCatalog');

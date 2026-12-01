@@ -5,7 +5,7 @@
 {% block content %}
 {% include 'delivery_requests/_workspace_identity.html' %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0164" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0208" defer></script>
 <div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('delivery_requests.approval_list') }}">← Back to Delivery Request Approval</a></nav>
 
 {% include 'delivery_requests/_po_summary.html' %}
@@ -15,7 +15,7 @@
   {% include 'delivery_requests/_approval_status.html' %}
   <section class="detail-section">
     <div class="detail-section-heading"><span>01</span><div><strong>Requested Items</strong><small>Review PO identity, item and requested quantity within the permitted request scope.</small></div></div>
-    <div class="table-wrap"><table class="erp-table compact-table drq-approval-items"><thead><tr><th>PO / Line</th><th>Item Code / NUPCO</th><th>Requested Item</th><th>Area</th><th>Hospital / Delivery Information</th><th class="quantity-head">Requested Quantity</th></tr></thead>
+    <div class="table-wrap"><table class="erp-table compact-table drq-approval-items" data-layout-key="delivery_requests.approval_items" data-layout-module="Delivery Requests" data-layout-label="Delivery Approval · Requested Item Lines" data-layout-permissions="delivery_request_approval" data-layout-workspaces="life"><thead><tr><th data-layout-column="po_line">PO / Line</th><th data-layout-column="item_code_nupco" data-layout-wrap="true" data-layout-width="260">Item Code / NUPCO</th><th data-layout-column="requested_item" data-layout-wrap="true" data-layout-width="260">Requested Item</th><th data-layout-column="area">Area</th><th data-layout-column="hospital_delivery_information">Hospital / Delivery Information</th><th class="quantity-head" data-layout-column="requested_quantity">Requested Quantity</th></tr></thead>
       <tbody>{% for line in delivery_request.lines %}<tr>
         <td>{{ po_identity(line) }}</td><td><strong class="mono">{{ line.item.item_code }}</strong><span class="cell-secondary mono">{{ line.item.nupco_code or '—' }}</span></td><td><span class="cell-primary">{{ line.item.item_name }}</span></td>
         <td>{{ delivery_request.celiac_area_name if delivery_request.is_celiac else (line.operations_entry.area if line.operations_entry and line.operations_entry.area else '—') }}</td>

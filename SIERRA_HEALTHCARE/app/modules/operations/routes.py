@@ -108,6 +108,8 @@ def _serialize_operations_line_for_current_user(line, *, include_opening=False) 
     data["stock_status"] = line_value(line, "stock_availability_qty", quantity_snapshot=quantities[int(line.id)])
     if include_opening:
         data.pop("delivered",None)
+        from SIERRA_HEALTHCARE.app.modules.delivery_requests.services import active_requested_qty_by_entry
+        data["requested_qty"] = active_requested_qty_by_entry([line.id]).get(int(line.id), 0)
         from .fulfillment_services import line_history
         history=line_history(current_user,line.id)
         data['doe_details']={'summary':history['line'],'entries':history['doe_entries'],'financial_visible':history['permissions']['view_doe_money']}

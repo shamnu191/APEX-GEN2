@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Iterable
 
-from flask import g, has_app_context, has_request_context, request
+from flask import current_app, g, has_app_context, has_request_context, request
 from sqlalchemy import select
 
 from SIERRA_LIFE.app.extensions import db
@@ -33,6 +33,13 @@ class NavigationLink:
     css_class: str = "nav-child"
     fragment: str = ""
     description: str = ""
+    # Registration identity is independent of its current route or label. Existing
+    # values retain the original endpoint so saved navigation/preferences survive.
+    key: str = ""
+    enabled: bool = True
+    widget_eligible: bool = True
+    widget_types: tuple[str, ...] = ("SHORTCUT",)
+    workspaces: tuple[str, ...] = ()  # Empty means inherit the parent workspace.
 
 
 @dataclass(frozen=True)
@@ -52,6 +59,9 @@ class ModuleDefinition:
     # Immutable code-level ownership; presentation overrides cannot move a
     # business module across an authorized workspace boundary.
     workspaces: tuple[str, ...] = ("healthcare",)
+    enabled: bool = True
+    widget_eligible: bool = True
+    widget_types: tuple[str, ...] = ("SHORTCUT",)
 
 
 def _link(label: str, icon: str, permission_key: str | None, endpoint: str, **kwargs) -> NavigationLink:
@@ -64,15 +74,15 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         description="Approve original delivery requests before Warehouse review", group="OPERATIONS",
         launcher_order=15, sidebar_section="Operations", sidebar_section_icon="workflow", sidebar_order=15,
         links=(_link("Delivery Request Approval", "tasks", "delivery_request_approval", "delivery_requests.approval_list",
-                     active_prefixes=("delivery_requests.approval_",)),),
+                     active_prefixes=("delivery_requests.approval_",), key='delivery_requests.approval_list'),),
         active_prefixes=("delivery_requests.approval_",),
     ),
     ModuleDefinition(
         key="factory", name="Factory", icon="building", description="Sierra local Purchase Order requests and responses", group="PROCUREMENT",
         launcher_order=25, sidebar_section="Factory", sidebar_section_icon="building", sidebar_order=10,
         links=(
-            _link("Order Request", "procurement", "factory_order_requests", "factory.order_requests", active_endpoints=("factory.order_requests", "factory.order_details")),
-            _link("Confirmed Orders", "procurement", "factory_confirmed_orders", "factory.confirmed_orders", active_endpoints=("factory.confirmed_orders", "factory.confirmed_order_details"), active_prefixes=("factory_dispatch.",)),
+            _link("Order Request", "procurement", "factory_order_requests", "factory.order_requests", active_endpoints=("factory.order_requests", "factory.order_details"), key='factory.order_requests'),
+            _link("Confirmed Orders", "procurement", "factory_confirmed_orders", "factory.confirmed_orders", active_endpoints=("factory.confirmed_orders", "factory.confirmed_order_details"), active_prefixes=("factory_dispatch.",), key='factory.confirmed_orders'),
         ),
         active_prefixes=("factory.", "factory_dispatch.", "factory_documents.", "factory_departments."),
         workspaces=("life",),
@@ -80,14 +90,14 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
     ModuleDefinition(
         key="tasks", name="Tasks", icon="tasks", description="Tasks, assignments and team work", group="MANAGEMENT",
         launcher_order=90, sidebar_section="Work", sidebar_section_icon="tasks", sidebar_order=10,
-        links=(NavigationLink("Tasks", "tasks", ((None, "tasks.list_tasks"),), active_prefixes=("tasks.",), self_service=True),),
+        links=(NavigationLink("Tasks", "tasks", ((None, "tasks.list_tasks"),), active_prefixes=("tasks.",), self_service=True, key='tasks.list_tasks'),),
         active_prefixes=("tasks.",),
         workspaces=("healthcare", "life"),
     ),
     ModuleDefinition(
         key="notifications", name="Notifications", icon="bell", description="Alerts and recent ERP activity", group="MANAGEMENT",
         launcher_order=100, sidebar_section="Work", sidebar_section_icon="tasks", sidebar_order=20,
-        links=(NavigationLink("Notifications", "bell", ((None, "notifications.list_notifications"),), active_prefixes=("notifications.",), self_service=True),),
+        links=(NavigationLink("Notifications", "bell", ((None, "notifications.list_notifications"),), active_prefixes=("notifications.",), self_service=True, key='notifications.list_notifications'),),
         active_prefixes=("notifications.",),
         workspaces=("healthcare", "life"),
     ),
@@ -95,9 +105,9 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         key="admin", name="Admin Control", icon="users", description="Users, audit and stock activity", group="ADMINISTRATION",
         launcher_order=120, sidebar_section="Admin", sidebar_section_icon="users", sidebar_order=10,
         links=(
-            NavigationLink("Dashboard / Audit", "audit", (("admin_audit", "admin.dashboard"),), active_endpoints=("admin.dashboard",), fragment="activity"),
-            NavigationLink("Users", "users", ((None, "admin.users"),), active_prefixes=("admin.user",), admin_only=True),
-            NavigationLink("Stock Activity", "movement", (("admin_stock_activity", "admin.stock_activity"),), active_prefixes=("admin.stock_activity",)),
+            NavigationLink("Dashboard / Audit", "audit", (("admin_audit", "admin.dashboard"),), active_endpoints=("admin.dashboard",), fragment="activity", key='admin.dashboard'),
+            NavigationLink("Users", "users", ((None, "admin.users"),), active_prefixes=("admin.user",), admin_only=True, key='admin.users'),
+            NavigationLink("Stock Activity", "movement", (("admin_stock_activity", "admin.stock_activity"),), active_prefixes=("admin.stock_activity",), key='admin.stock_activity'),
         ),
         active_prefixes=("admin.",),
         workspaces=("healthcare", "life"),
@@ -106,15 +116,15 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         key="master_data", name="Master Data", icon="package", description="Items, suppliers, warehouses and locations", group="ADMINISTRATION",
         launcher_order=110, sidebar_section="Master Data", sidebar_section_icon="package", sidebar_order=10,
         links=(
-            _link("Minimum Stock Levels", "package", "minimum_stock", "minimum_stock.list_levels", active_prefixes=("minimum_stock.",)),
-            _link("Item Master", "package", "items", "items.list_items", active_prefixes=("items.",)),
-            _link("Supplier Master", "building", "suppliers", "suppliers.list_suppliers", active_prefixes=("suppliers.",)),
-            _link("PO Type", "tag", "po_types", "po_types.list_types", active_prefixes=("po_types.",)),
-            _link("Item Type Master", "tag", "item_types", "item_types.list_item_types", active_prefixes=("item_types.",)),
-            _link("Hospital List", "building", "hospital_list", "hospitals.list_hospitals", active_prefixes=("hospitals.",)),
-            _link("Hospital Codes", "tag", "hospital_codes", "hospital_codes.list_codes", active_prefixes=("hospital_codes.",)),
-            _link("Warehouse Master", "warehouse", "warehouses", "warehouses.list_warehouses", active_prefixes=("warehouses.",)),
-            _link("Location Master", "pin", "locations", "locations.list_locations", active_prefixes=("locations.",)),
+            _link("Minimum Stock Levels", "package", "minimum_stock", "minimum_stock.list_levels", active_prefixes=("minimum_stock.",), key='minimum_stock.list_levels'),
+            _link("Item Master", "package", "items", "items.list_items", active_prefixes=("items.",), key='items.list_items'),
+            _link("Supplier Master", "building", "suppliers", "suppliers.list_suppliers", active_prefixes=("suppliers.",), key='suppliers.list_suppliers'),
+            _link("PO Type", "tag", "po_types", "po_types.list_types", active_prefixes=("po_types.",), key='po_types.list_types'),
+            _link("Item Type Master", "tag", "item_types", "item_types.list_item_types", active_prefixes=("item_types.",), key='item_types.list_item_types'),
+            _link("Hospital List", "building", "hospital_list", "hospitals.list_hospitals", active_prefixes=("hospitals.",), key='hospitals.list_hospitals'),
+            _link("Hospital Codes", "tag", "hospital_codes", "hospital_codes.list_codes", active_prefixes=("hospital_codes.",), key='hospital_codes.list_codes'),
+            _link("Warehouse Master", "warehouse", "warehouses", "warehouses.list_warehouses", active_prefixes=("warehouses.",), key='warehouses.list_warehouses'),
+            _link("Location Master", "pin", "locations", "locations.list_locations", active_prefixes=("locations.",), key='locations.list_locations'),
         ),
         active_prefixes=("minimum_stock.", "items.", "suppliers.", "item_types.", "po_types.", "hospitals.", "hospital_codes.", "warehouses.", "locations."),
     ),
@@ -122,12 +132,12 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         key="inventory", name="Inventory", icon="inventory", description="Stock, batches, locations and movement history", group="OPERATIONS",
         launcher_order=60, sidebar_section="Warehouse", sidebar_section_icon="warehouse", sidebar_order=10,
         links=(
-            _link("Inventory", "inventory", "inventory", "inventory.list_inventory", description="Current stock by item, batch and location", active_endpoints=("inventory.list_inventory", "inventory.inventory_details")),
-            _link("Inventory Summary", "reports", "inventory", "inventory.inventory_summary", description="View consolidated stock quantities", active_endpoints=("inventory.inventory_summary", "inventory.inventory_summary_details", "inventory.export_inventory_summary")),
-            _link("Item Analysis", "analytics", "inventory", "inventory.item_analysis", description="Item-level stock and demand analysis", active_endpoints=("inventory.item_analysis", "inventory.item_analysis_details", "inventory.export_item_analysis")),
-            _link("Movement History", "movement", "inventory", "inventory.movement_history", description="Track all stock movements", active_endpoints=("inventory.movement_history", "inventory.movement_history_details", "inventory.export_movement_history")),
-            _link("Direct Inventory Entry", "box-plus", "direct_stock_entry", "inventory.add_receipt", description="Receive stock without a shipment", active_endpoints=("inventory.add_receipt",)),
-            _link("Pending Allocation", "allocation", "pending_allocation", "inventory.pending_allocation", description="Place unallocated stock in warehouse locations", active_prefixes=("inventory.pending_allocation",), active_endpoints=("inventory.allocate_pending_batch", "inventory.allocate_pending_line", "inventory.allocate_direct_batch_route")),
+            _link("Inventory", "inventory", "inventory", "inventory.list_inventory", description="Current stock by item, batch and location", active_endpoints=("inventory.list_inventory", "inventory.inventory_details"), key='inventory.list_inventory'),
+            _link("Inventory Summary", "reports", "inventory", "inventory.inventory_summary", description="View consolidated stock quantities", active_endpoints=("inventory.inventory_summary", "inventory.inventory_summary_details", "inventory.export_inventory_summary"), key='inventory.inventory_summary'),
+            _link("Item Analysis", "analytics", "inventory", "inventory.item_analysis", description="Item-level stock and demand analysis", active_endpoints=("inventory.item_analysis", "inventory.item_analysis_details", "inventory.export_item_analysis"), key='inventory.item_analysis'),
+            _link("Movement History", "movement", "inventory", "inventory.movement_history", description="Track all stock movements", active_endpoints=("inventory.movement_history", "inventory.movement_history_details", "inventory.export_movement_history"), key='inventory.movement_history'),
+            _link("Direct Inventory Entry", "box-plus", "direct_stock_entry", "inventory.add_receipt", description="Receive stock without a shipment", active_endpoints=("inventory.add_receipt",), key='inventory.add_receipt'),
+            _link("Pending Allocation", "allocation", "pending_allocation", "inventory.pending_allocation", description="Place unallocated stock in warehouse locations", active_prefixes=("inventory.pending_allocation",), active_endpoints=("inventory.allocate_pending_batch", "inventory.allocate_pending_line", "inventory.allocate_direct_batch_route"), key='inventory.pending_allocation'),
         ),
         active_prefixes=("inventory.",),
     ),
@@ -135,12 +145,12 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         key="warehouse", name="Warehouse", icon="warehouse", description="Receiving, allocation, delivery and transfers", group="OPERATIONS",
         launcher_order=50, sidebar_section="Warehouse", sidebar_section_icon="warehouse", sidebar_order=20,
         links=(
-            _link("Warehouse Receipt", "receiving", "warehouse_receipt", "warehouse_receipts.list_receipts", description="Confirm receipt of incoming shipments", active_prefixes=("warehouse_receipts.", "local_factory_receiving.")),
-            _link("Delivery Requests", "delivery", "warehouse_delivery_requests", "delivery_requests.list_requests", active_endpoints=("delivery_requests.list_requests", "delivery_requests.request_details", "delivery_requests.prepare_offer")),
-            _link("Damage Reports", "warning", "damage_reports", "damage_reports.list_reports", active_prefixes=("damage_reports.",)),
-            _link("Shortage Report", "shortage", "shortage_reports", "shortage_reports.list_reports", active_prefixes=("shortage_reports.",)),
-            _link("Holded Stock by Warehouse", "warehouse", "warehouse_stock_holdings", "warehouse_stock_holdings.list_holdings", description="Reserve, release and transfer existing stock", active_prefixes=("warehouse_stock_holdings.",)),
-            NavigationLink("Transfer Out", "transfer-out", (("transfer_out", "transfer_out.list_transfers"), ("transfer_return", "transfer_out.list_transfers")), active_prefixes=("transfer_out.",)),
+            _link("Warehouse Receipt", "receiving", "warehouse_receipt", "warehouse_receipts.list_receipts", description="Confirm receipt of incoming shipments", active_prefixes=("warehouse_receipts.", "local_factory_receiving."), key='warehouse_receipts.list_receipts'),
+            _link("Delivery Requests", "delivery", "warehouse_delivery_requests", "delivery_requests.list_requests", active_endpoints=("delivery_requests.list_requests", "delivery_requests.request_details", "delivery_requests.prepare_offer"), key='delivery_requests.list_requests'),
+            _link("Damage Reports", "warning", "damage_reports", "damage_reports.list_reports", active_prefixes=("damage_reports.",), key='damage_reports.list_reports'),
+            _link("Shortage Report", "shortage", "shortage_reports", "shortage_reports.list_reports", active_prefixes=("shortage_reports.",), key='shortage_reports.list_reports'),
+            _link("Holded Stock by Warehouse", "warehouse", "warehouse_stock_holdings", "warehouse_stock_holdings.list_holdings", description="Reserve, release and transfer existing stock", active_prefixes=("warehouse_stock_holdings.",), key='warehouse_stock_holdings.list_holdings'),
+            NavigationLink("Transfer Out", "transfer-out", (("transfer_out", "transfer_out.list_transfers"), ("transfer_return", "transfer_out.list_transfers")), active_prefixes=("transfer_out.",), key='transfer_out.list_transfers'),
         ),
         active_prefixes=("warehouse_receipts.", "local_factory_receiving.", "damage_reports.", "shortage_reports.", "transfer_out.", "warehouse_stock_holdings."),
         active_endpoints=("delivery_requests.list_requests", "delivery_requests.request_details", "delivery_requests.prepare_offer"),
@@ -149,14 +159,14 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         key="procurement", name="Procurement", icon="procurement", description="Orders, purchase orders and shipments", group="PROCUREMENT",
         launcher_order=20, sidebar_section="Procurement", sidebar_section_icon="procurement", sidebar_order=10,
         links=(
-            _link("Order Request", "order-request", "procurement_my_orders", "procurement.my_orders", active_prefixes=("procurement.my_orders", "procurement_update.",), active_endpoints=("procurement.request_cancellation_page", "procurement.my_order_details")),
-            _link("Create PO", "file-plus", "procurement_create_po", "procurement.new_order_request", active_endpoints=("procurement.new_order_request", "procurement.prepare_order_preview")),
-            _link("Pending Orders", "clock-file", "procurement_pending_orders", "procurement.pending_orders", active_endpoints=("procurement.pending_orders", "procurement.po_email", "procurement.email_preview")),
-            _link("Open Orders", "open-file", "procurement_open_orders", "procurement.open_orders", active_endpoints=("procurement.open_orders",)),
-            _link("Ready to Ship", "shipment", "procurement_ready_to_ship", "ready_to_ship.list_ready", active_prefixes=("ready_to_ship.",), active_endpoints=("procurement.multi_po_dispatch_page",)),
-            _link("Shortfall Orders", "shortage", "procurement_shortfall_orders", "procurement.shortfall_orders", active_endpoints=("procurement.shortfall_orders",)),
-            _link("Shipments", "shipment", "procurement_upcoming_shipments", "shipments.upcoming_shipments", description="Track shipment progress", active_prefixes=("shipments.",)),
-            _link("Purchase Orders", "purchase-order", "procurement_purchase_orders", "procurement.purchase_orders", active_endpoints=("procurement.purchase_orders",)),
+            _link("Order Request", "order-request", "procurement_my_orders", "procurement.my_orders", active_prefixes=("procurement.my_orders", "procurement_update.",), active_endpoints=("procurement.request_cancellation_page", "procurement.my_order_details"), key='procurement.my_orders'),
+            _link("Create PO", "file-plus", "procurement_create_po", "procurement.new_order_request", active_endpoints=("procurement.new_order_request", "procurement.prepare_order_preview"), key='procurement.new_order_request'),
+            _link("Pending Orders", "clock-file", "procurement_pending_orders", "procurement.pending_orders", active_endpoints=("procurement.pending_orders", "procurement.po_email", "procurement.email_preview"), key='procurement.pending_orders'),
+            _link("Open Orders", "open-file", "procurement_open_orders", "procurement.open_orders", active_endpoints=("procurement.open_orders",), key='procurement.open_orders'),
+            _link("Ready to Ship", "shipment", "procurement_ready_to_ship", "ready_to_ship.list_ready", active_prefixes=("ready_to_ship.",), active_endpoints=("procurement.multi_po_dispatch_page",), key='ready_to_ship.list_ready'),
+            _link("Shortfall Orders", "shortage", "procurement_shortfall_orders", "procurement.shortfall_orders", active_endpoints=("procurement.shortfall_orders",), key='procurement.shortfall_orders'),
+            _link("Shipments", "shipment", "procurement_upcoming_shipments", "shipments.upcoming_shipments", description="Track shipment progress", active_prefixes=("shipments.",), key='shipments.upcoming_shipments'),
+            _link("Purchase Orders", "purchase-order", "procurement_purchase_orders", "procurement.purchase_orders", active_endpoints=("procurement.purchase_orders",), key='procurement.purchase_orders'),
         ),
         active_prefixes=("procurement.", "shipments.", "ready_to_ship."),
     ),
@@ -164,9 +174,9 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         key="operations", name="Operations", icon="workflow", description="Order tracking, bookings and delivery requests", group="OPERATIONS",
         launcher_order=10, sidebar_section="Operations", sidebar_section_icon="workflow", sidebar_order=10,
         links=(
-            _link("Sales Orders", "tracking", "operations_order_tracking", "operations.order_tracking", active_prefixes=("operations.order_tracking", "operations.full_view", "operations.line_details"), active_endpoints=("delivery_requests.request_page", "delivery_requests.create_request")),
-            _link("Delivery Schedule", "booked", "operations_booked_qty", "operations.booked_qty", active_prefixes=("operations.booking_",), active_endpoints=("operations.booked_qty", "operations.lookup_bookable_lines", "operations.create_bookings_bulk_route", "operations.create_booking_route", "operations.cancel_booking_route", "operations.confirm_booking_delivery")),
-            _link("My Delivery Requests", "delivery", "operations_delivery_request", "delivery_requests.operations_requests", active_endpoints=("delivery_requests.operations_requests", "delivery_requests.operations_request_details", "delivery_requests.requester_edit")),
+            _link("Sales Orders", "tracking", "operations_order_tracking", "operations.order_tracking", active_prefixes=("operations.order_tracking", "operations.full_view", "operations.line_details"), active_endpoints=("delivery_requests.request_page", "delivery_requests.create_request"), key='operations.order_tracking'),
+            _link("Delivery Schedule", "booked", "operations_booked_qty", "operations.booked_qty", active_prefixes=("operations.booking_",), active_endpoints=("operations.booked_qty", "operations.lookup_bookable_lines", "operations.create_bookings_bulk_route", "operations.create_booking_route", "operations.cancel_booking_route", "operations.confirm_booking_delivery"), key='operations.booked_qty'),
+            _link("My Delivery Requests", "delivery", "operations_delivery_request", "delivery_requests.operations_requests", active_endpoints=("delivery_requests.operations_requests", "delivery_requests.operations_request_details", "delivery_requests.requester_edit"), key='delivery_requests.operations_requests'),
         ),
         active_prefixes=("operations.",),
         active_endpoints=("delivery_requests.request_page", "delivery_requests.create_request", "delivery_requests.operations_requests", "delivery_requests.operations_request_details"),
@@ -175,9 +185,9 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         key="invoices", name="Invoices", icon="invoice", description="Invoice entry, bulk processing and PO-line quantity control", group="OPERATIONS",
         launcher_order=30, sidebar_section="Operations", sidebar_section_icon="workflow", sidebar_order=20,
         links=(
-            _link("Invoice List", "invoice", "invoices", "invoices.list_invoices", active_endpoints=("invoices.list_invoices", "invoices.full_view", "invoices.invoice_details", "invoices.invoice_quick_view", "invoices.export_invoices")),
-            _link("Add Invoice", "file-plus", "invoices", "invoices.add_invoice", active_endpoints=("invoices.add_invoice",)),
-            _link("Bulk Invoice Entry", "bulk", "invoices", "invoices.bulk_entry", description="Enter multiple invoices efficiently", active_endpoints=("invoices.bulk_entry",)),
+            _link("Invoice List", "invoice", "invoices", "invoices.list_invoices", active_endpoints=("invoices.list_invoices", "invoices.full_view", "invoices.invoice_details", "invoices.invoice_quick_view", "invoices.export_invoices"), key='invoices.list_invoices'),
+            _link("Add Invoice", "file-plus", "invoices", "invoices.add_invoice", active_endpoints=("invoices.add_invoice",), key='invoices.add_invoice'),
+            _link("Bulk Invoice Entry", "bulk", "invoices", "invoices.bulk_entry", description="Enter multiple invoices efficiently", active_endpoints=("invoices.bulk_entry",), key='invoices.bulk_entry'),
         ),
         active_prefixes=("invoices.",),
     ),
@@ -189,13 +199,13 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         key="analytics", name="Analytics", icon="analytics", description="Operational analytics and exports", group="OPERATIONS",
         launcher_order=80, sidebar_section="Analytics", sidebar_section_icon="analytics", sidebar_order=10,
         links=(
-            _link("Procurement Analytics", "analytics", "procurement", "procurement.procurement_analytics", description="Analyze supply pipeline and purchase orders", active_endpoints=("procurement.procurement_analytics", "procurement.procurement_analytics_excel")),
+            _link("Procurement Analytics", "analytics", "procurement", "procurement.procurement_analytics", description="Analyze supply pipeline and purchase orders", active_endpoints=("procurement.procurement_analytics", "procurement.procurement_analytics_excel"), key='procurement.procurement_analytics'),
         ),
     ),
     ModuleDefinition(
         key="warehouse_3d", name="3D Warehouse", icon="cube", description="Visual warehouse, stock search and relocation", group="OPERATIONS",
         launcher_order=70, sidebar_section="Warehouse", sidebar_section_icon="warehouse", sidebar_order=30,
-        links=(_link("3D Warehouse Map", "cube", "warehouse_3d", "warehouse_map.warehouse_map", active_prefixes=("warehouse_map.",)),),
+        links=(_link("3D Warehouse Map", "cube", "warehouse_3d", "warehouse_map.warehouse_map", active_prefixes=("warehouse_map.",), key='warehouse_map.warehouse_map'),),
         active_prefixes=("warehouse_map.",),
     ),
 )
@@ -266,12 +276,18 @@ def normalize_navigation_mode(value: str | None) -> str:
 
 
 def _candidate_endpoint(user, link: NavigationLink, *, workspace=None) -> str | None:
+    if not link.enabled or (link.workspaces and workspace not in link.workspaces):
+        return None
+    candidates = tuple((permission, endpoint) for permission, endpoint in link.candidates
+                       if not has_app_context() or endpoint in current_app.view_functions)
+    if not candidates:
+        return None
     if link.admin_only:
         from SIERRA_LIFE.app.core.workspaces import access_state
-        return link.candidates[0][1] if access_state(user)["admin"] else None
+        return candidates[0][1] if access_state(user)["admin"] else None
     if link.self_service:
-        return link.candidates[0][1] if getattr(user, "is_authenticated", False) and getattr(user, "is_active", False) else None
-    for permission_key, endpoint in link.candidates:
+        return candidates[0][1] if getattr(user, "is_authenticated", False) and getattr(user, "is_active", False) else None
+    for permission_key, endpoint in candidates:
         if permission_key is None:
             if getattr(user, "is_authenticated", False) and getattr(user, "is_active", False):
                 return endpoint
@@ -345,7 +361,7 @@ def _build_effective_module_catalog(user, current_endpoint: str | None = None, *
     workspace_key = workspace or current_workspace()
     if not workspace_entitled(user, workspace_key):
         return tuple()
-    definitions = workspace_module_definitions(workspace_key)
+    definitions = tuple(module for module in workspace_module_definitions(workspace_key) if module.enabled)
     definitions_by_key = {module.key: module for module in definitions}
     main_overrides, sub_overrides = _nav_overrides()
     names = {m.key: ((main_overrides.get(m.key) or (None, None))[0] or m.name) for m in definitions}
@@ -356,7 +372,8 @@ def _build_effective_module_catalog(user, current_endpoint: str | None = None, *
         "sidebar_section": m.sidebar_section, "sidebar_section_icon": m.sidebar_section_icon,
         "sidebar_order": m.sidebar_order, "landing_endpoint": "auth.module_hub",
         "landing_kwargs": {"module_key": m.key, "workspace": workspace_key}, "fragment": "", "links": [], "active": False,
-        "workspace": workspace_key,
+        "workspace": workspace_key, "enabled": m.enabled,
+        "widget_eligible": m.widget_eligible, "widget_types": m.widget_types,
     } for m in definitions}
     endpoint = str(current_endpoint or "")
     for m in definitions:
@@ -364,19 +381,23 @@ def _build_effective_module_catalog(user, current_endpoint: str | None = None, *
             destination = _candidate_endpoint(user, link, workspace=workspace_key)
             if not destination or (workspace_key != "life" and endpoint_workspace(destination) not in (None, workspace_key)):
                 continue
-            key = _submodule_destination_key(m.key, link.candidates[0][1])
+            key = _submodule_destination_key(m.key, link.key or link.candidates[0][1])
             display_override, parent_override, order_override = sub_overrides.get(key, (None, None, None))
             # Shipments is now a distinct hub without changing its legacy pinned key.
-            default_parent = "shipments" if key == "procurement::shipments.upcoming_shipments" else m.key
+            default_parent = "shipments" if key == "procurement::shipments.upcoming_shipments" and "shipments" in modules else m.key
             valid_parent = (parent_override in modules and
                             frozenset(definitions_by_key[parent_override].workspaces) == module_workspace_keys(key))
             effective_parent = parent_override if valid_parent else default_parent
             modules[effective_parent]["links"].append({
                 "key": key, "label": display_override or link.label, "icon": link.icon,
-                "description": link.description or f"Open {link.label}",
+                "description": link.description or f"Open {display_override or link.label}",
                 "endpoint": destination, "fragment": link.fragment, "css_class": link.css_class,
                 "active": (endpoint != "home.dashboard" or m.key != "analytics") and (_endpoint_active(endpoint, link.active_prefixes, link.active_endpoints) or endpoint == destination),
                 "original_parent": m.key, "parent_key": effective_parent,
+                "enabled": link.enabled, "widget_eligible": link.widget_eligible,
+                "widget_types": link.widget_types, "workspace": workspace_key,
+                "permission_keys": tuple(permission for permission, _ in link.candidates if permission),
+                "admin_only": link.admin_only, "self_service": link.self_service,
                 "sort_order": int(order_override) if order_override is not None else (link_index * 10 if effective_parent == default_parent else 10000 + m.launcher_order * 100 + link_index),
             })
     # Admin configuration is intentionally fixed under Admin so it is always recoverable.
@@ -425,6 +446,34 @@ def effective_module_catalog(user, current_endpoint: str | None = None, *, works
 def authorized_navigation(user, current_endpoint: str | None = None) -> tuple[dict, ...]:
     return effective_module_catalog(user, current_endpoint)
 
+
+
+def widget_destinations(user) -> tuple[dict, ...]:
+    """Discover Home destinations from the current authorized navigation registry.
+
+    No visited-page registration, second module catalog or business-record scan
+    is involved. Disabled/removed routes and unauthorized links never enter the
+    effective catalog; labels, icons and parent overrides are resolved once.
+    """
+    result = []
+    for module in effective_module_catalog(user):
+        common = {"module_id": module["key"], "module_name": module["name"],
+                  "workspace": module["workspace"]}
+        if module.get("widget_eligible", True) and "SHORTCUT" in module.get("widget_types", ("SHORTCUT",)):
+            result.append({**common, "key": module["key"], "name": module["name"],
+                "icon": module["icon"], "description": module["description"],
+                "endpoint": module["landing_endpoint"], "kwargs": dict(module["landing_kwargs"]),
+                "fragment": module.get("fragment", ""), "kind": "module", "submodule_id": None})
+        for link in module["links"]:
+            if not link.get("widget_eligible", True) or "SHORTCUT" not in link.get("widget_types", ("SHORTCUT",)):
+                continue
+            if has_app_context() and link["endpoint"] not in current_app.view_functions:
+                continue
+            result.append({**common, "key": link["key"], "name": link["label"],
+                "icon": link["icon"], "description": link["description"],
+                "endpoint": link["endpoint"], "kwargs": {}, "fragment": link.get("fragment", ""),
+                "kind": "submodule", "submodule_id": link["key"]})
+    return tuple(result)
 
 def launcher_modules(user, current_endpoint: str | None = None, *, limit: int | None = None) -> tuple[dict, ...]:
     modules = sorted(authorized_navigation(user, current_endpoint), key=lambda row: (row["launcher_order"], row["name"]))

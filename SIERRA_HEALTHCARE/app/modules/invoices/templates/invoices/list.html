@@ -1,34 +1,95 @@
 {% extends 'layouts/base.html' %}
-{% from 'components/pagination.html' import render_pagination %}
-{% block title %}Invoices{% if full_view %} · Full View{% endif %} · {{ app_name }}{% endblock %}
-{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}">{% endblock %}
+{% block title %}Operations · Invoicing · {{ app_name }}{% endblock %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/operations_invoicing.css') }}">{% endblock %}
 {% block content %}
-{% set invoice_view_endpoint = view_endpoint|default('invoices.list_invoices') %}
-<section class="invoice-list-page invoice-workspace aurora-workspace{% if full_view %} operations-fullscreen-shell invoice-fullscreen-shell{% endif %}" id="invoiceWorkspace">
-  <div class="invoice-workspace-controls">
-  <header class="invoice-workspace-head{% if full_view %} ops-fullscreen-topbar{% endif %}">
-    <div class="invoice-workspace-title"><h1>Invoice List</h1><p>Track invoices, receipts, payments and supporting references · <span id="invoiceScopeLabel">Active invoices</span></p></div>
-    <div class="toolbar-actions invoice-list-actions">
-    {% if full_view %}<a class="btn btn-secondary ops-fullscreen-control" id="invoiceFullViewButton" data-invoice-view-switch href="{{ url_for('invoices.list_invoices', **request.args.to_dict()) }}" aria-label="Exit Full View" title="Exit Full View">← Back</a>{% else %}<a class="btn btn-secondary ops-title-action" id="invoiceFullViewButton" data-invoice-view-switch href="{{ url_for('invoices.full_view', **request.args.to_dict()) }}">Full View</a>{% endif %}
-    <div class="ops-popover-wrap"><button class="btn btn-secondary{% if full_view %} ops-fullscreen-control{% endif %}" type="button" id="invoiceColumnsButton">Columns</button><div class="ops-popover ops-columns-popover invoice-columns-popover" id="invoiceColumnsPanel" hidden><div class="ops-popover-head"><div><strong>Visible Columns</strong><span>Full View column preferences. Action always remains visible.</span></div></div><div class="ops-column-list" id="invoiceColumnList"></div><div class="ops-popover-actions"><button class="btn btn-ghost btn-small" type="button" id="invoiceColumnsShowAll">Show All</button><button class="btn btn-ghost btn-small" type="button" id="invoiceColumnsReset">Reset</button><button class="btn btn-primary btn-small" type="button" id="invoiceColumnsApply">Apply</button></div></div></div>
-    {% if invoice_permissions.edit %}<button class="btn btn-secondary" type="button" id="invoiceExcelUploadButton">Excel Upload</button><a class="btn btn-primary" href="{{ url_for('invoices.add_invoice') }}">＋ Add Invoice</a><a class="btn btn-secondary" href="{{ url_for('invoices.bulk_entry') }}">Bulk Invoice Entry</a>{% endif %}<a data-excel-export-choice class="btn btn-ghost" href="{{ url_for('invoices.export_invoices', **request.args.to_dict()) }}">Export Excel</a></div></header>
-  <p class="invoice-filter-error" id="invoiceFilterError" role="alert"{% if not invoice_filter_error %} hidden{% endif %}>{{ invoice_filter_error or '' }}</p>
+<section id="invoiceWorkspace" class="iv-workspace" data-unsaved-changes="false">
+  <header class="iv-heading">
+    <div><a class="iv-back" href="{{ workspace_url_for('auth.module_hub',module_key='operations') }}">← Back to Operations</a>
+      <h1>Invoicing <span id="invoicePageType">/ All Invoices</span></h1><p>Invoice register &amp; operation-specific processing</p></div>
+    <div class="iv-toolbar"><button type="button" class="btn btn-secondary" id="invoiceViewSwitch">Full View</button>
+      {% if invoice_permissions.edit %}<button class="btn btn-secondary" type="button" id="invoiceExcelUploadButton">Excel Upload</button><a class="btn btn-primary" href="{{ url_for('invoices.add_invoice') }}">＋ Add Invoice</a><a class="btn btn-secondary" href="{{ url_for('invoices.bulk_entry') }}">Bulk Invoice Entry</a>{% endif %}
+      <a class="btn btn-secondary" id="invoiceExport" href="{{ url_for('invoices.export_invoices') }}">↓ Export Excel</a>
+    </div>
+  </header>
+  <nav class="iv-navigation" id="invoiceNavigation" aria-label="Internal invoice views"></nav>
+  <section class="iv-tools" aria-label="Invoice tools">
+    <div class="iv-tools-bar">
+      <button type="button" id="invoiceSummaryToggle" data-iv-toggle="invoiceSummaryPanel" aria-expanded="false" aria-controls="invoiceSummaryPanel"><span aria-hidden="true">▸</span>Invoice Summary</button>
+      <button type="button" id="invoiceFiltersToggle" data-iv-toggle="invoiceFiltersPanel" aria-expanded="false" aria-controls="invoiceFiltersPanel"><span aria-hidden="true">▸</span>Search &amp; Filters</button>
+      <button type="button" id="invoiceCardsToggle" data-iv-toggle="invoiceCardsPanel" aria-expanded="false" aria-controls="invoiceCardsPanel"><span aria-hidden="true">▸</span>Card Customization</button>
+    </div>
+    <div class="iv-tool-panel" id="invoiceSummaryPanel" role="region" aria-labelledby="invoiceSummaryToggle" hidden><div id="invoiceSummary" class="iv-summary"></div></div>
+    <div class="iv-tool-panel" id="invoiceFiltersPanel" role="region" aria-labelledby="invoiceFiltersToggle" hidden>
+      <form id="invoiceQueryForm" class="iv-filters" autocomplete="off">
+        <label class="iv-search"><span>Search</span><input type="search" name="q" placeholder="Invoice, PO, facility, item, ASN, Proforma, RGR, Marketplace, GR…" aria-label="Search invoices and references"></label>
+        <label><span>Operation Type</span><select name="operation_type" id="invoiceOperationFilter"><option value="">All operations</option></select></label>
+        <label><span>Area</span><select name="area" id="invoiceAreaFilter"><option value="">All areas</option></select></label>
+        <label><span>Facility</span><select name="facility" id="invoiceFacilityFilter"><option value="">All facilities</option></select></label>
+        <label><span>Invoice date from</span><input name="date_from" class="apex-business-date" type="text" placeholder="DD-MM-YYYY" inputmode="numeric" data-business-date></label>
+        <label><span>Invoice date to</span><input name="date_to" class="apex-business-date" type="text" placeholder="DD-MM-YYYY" inputmode="numeric" data-business-date></label>
+        <label><span>GR Status</span><select name="gr_status"><option value="">All GR statuses</option><option value="NO">No GR / POD</option><option value="POD">POD</option><option value="GR">GR</option></select></label>
+        <label><span>Workflow Status</span><select name="workflow_status" id="invoiceWorkflowFilter"><option value="">All workflow statuses</option></select></label>
+        <label><span>Payment Status</span><select name="payment_status"><option value="">All payments</option><option value="PENDING">Pending</option><option value="UNPAID">Not Fully Paid</option><option value="PARTIAL">Partially Paid</option><option value="PAID">Paid</option></select></label>
+        <label><span>Cancellation Status</span><select name="cancellation_status"><option value="">All cancellation statuses</option><option value="NONE">Active</option><option value="PARTIAL">Partially Cancelled</option><option value="FULL">Cancelled</option></select></label>
+        <label><span>Sort</span><select name="sort"><option value="newest">Newest First</option><option value="oldest">Oldest First</option><option value="pending">Oldest Pending First</option></select></label>
+        <div class="iv-filter-actions"><button type="submit" class="btn btn-primary">Apply Filters</button><button type="button" class="btn btn-secondary" id="invoiceClearFilters">Clear Filters</button></div>
+      </form>
+    </div>
+    <div class="iv-tool-panel" id="invoiceCardsPanel" role="region" aria-labelledby="invoiceCardsToggle" hidden>
+      <form id="invoiceCardPreferences" class="iv-card-form" data-invoice-card-customization="invoices" autocomplete="off">
+        <div id="invoiceCardFields" class="iv-card-fields"></div>
+        <div class="iv-card-actions"><button type="button" class="btn btn-secondary" id="invoiceAddField">＋ Add Field</button><button type="submit" class="btn btn-secondary" id="invoiceSaveCards">Save My Cards</button><label class="iv-reference-check"><input type="checkbox" id="invoiceShowReference" checked>Show Invoice Reference</label><span id="invoiceCardMessage" role="status" aria-live="polite"></span><div class="iv-card-limits"><span>Up to 7 fields</span><span>Minimum width: 30 px</span><strong id="invoiceFieldCount">3 / 7 fields</strong></div></div>
+      </form>
+    </div>
+  </section>
+  <div id="invoicePageError" class="iv-error" role="alert" hidden></div>
+  <div id="invoiceSplit" class="iv-split aw-split" data-record-preview="selected_invoice">
+    <aside class="iv-panel iv-index" aria-label="Individual invoices">
+      <header class="iv-panel-header"><strong id="invoiceListTitle">All Invoices</strong><span id="invoiceCount"></span></header>
+      <div id="invoiceRecords" class="iv-records" aria-label="Invoice queue" aria-busy="true"></div>
+      <div class="iv-card-scroll" id="invoiceCardScroll" tabindex="0" aria-label="Scroll invoice metadata horizontally" hidden><div></div></div>
+      <footer class="iv-pagination" data-iv-pagination></footer>
+    </aside>
+    <section id="invoiceDetail" class="iv-panel iv-detail aw-detail" data-preview-record="" aria-label="Selected invoice" aria-live="polite"><p class="aw-empty">Select an invoice to view its documents and workflow.</p><div id="invoiceItems" class="iv-table-scroll" hidden></div></section>
   </div>
-  <form class="invoice-column-filters" id="invoiceFiltersForm" action="{{ url_for(invoice_view_endpoint) }}" method="get">
-
-    <input type="hidden" name="sort" value="{{ filters.sort or 'created' }}">
-    <input type="hidden" name="dir" value="{{ filters.dir or 'desc' }}">
-    {% include 'invoices/_list_results.html' %}
-  </form>
+  <section id="invoiceFullView" class="iv-panel iv-full" hidden><header class="iv-panel-header"><strong>Invoice Register</strong><span id="invoiceFullCount"></span></header><div id="invoiceFullTable" class="iv-table-scroll"></div><footer class="iv-pagination" data-iv-pagination></footer></section>
+  {% include 'invoices/_operations_tables.html' %}
 </section>
-<div class="apex-drawer-backdrop" id="invoiceQuickDrawerBackdrop" hidden></div><aside class="apex-drawer invoice-quick-drawer" id="invoiceQuickDrawer" aria-hidden="true" aria-label="Invoice quick view"><header class="apex-drawer-head"><div><p class="eyebrow">INVOICES</p><h2>Invoice Details</h2></div><button class="modal-close-button" type="button" data-invoice-drawer-close aria-label="Close invoice details">×</button></header><div class="apex-drawer-body" id="invoiceQuickDrawerBody"><div class="drawer-loading">Select an Invoice to view details.</div></div><footer class="apex-drawer-foot"><button class="btn btn-ghost" type="button" data-invoice-drawer-close>Close</button><a class="btn btn-primary" id="invoiceQuickDrawerFullPage" href="#">Open Full Page</a></footer></aside>
-{% if invoice_permissions.edit %}<div class="erp-modal" id="invoiceExcelModal" aria-hidden="true" role="dialog" aria-modal="true"><div class="erp-modal-backdrop" data-invoice-excel-close></div><div class="erp-modal-card phase4-wide-modal invoice-excel-modal-card"><header class="erp-modal-header"><div><p class="eyebrow">Invoices</p><h2>Excel Upload</h2></div><button class="modal-close-button" type="button" data-invoice-excel-close>×</button></header><div class="erp-modal-body"><div class="modal-error" id="invoiceExcelError" hidden></div><div class="invoice-excel-upload-row"><input id="invoiceExcelFile" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"><a class="btn btn-ghost" href="{{ url_for('invoices.excel_template') }}" data-excel-download>Download Template</a><button class="btn btn-primary" type="button" id="invoiceExcelValidate">Validate Upload</button></div><p class="muted-text">Required: PO Number, PO Line Number, Invoice Number, NUPCO Code and Invoice Quantity. NUPCO resolves Item Code/Name from the exact Sales Orders line. Receipt, ASN, GR, SUS, Value, Paid, Payment Date, Remarks, Tender, Hospital / NUPCO Store and Sales Representative are optional. Blank Value/context is derived from that line; supplied conflicting values are rejected. Paid Yes requires Payment Date. Dates: DD-MM-YYYY or DD-MM-YY (for example, 30-11-2026 or 30-11-26). Two-digit text years mean 2000–2099. No data is saved until all rows validate and you click Save All. Maximum 10 MB / 10,000 lines per workbook.</p>
-<div class="invoice-excel-preview-wrap" id="invoiceExcelPreviewWrap" hidden><div class="invoice-excel-summary" id="invoiceExcelSummary" role="status"></div>
-<div class="table-wrap"><table data-layout-key="invoices.list.invoiceexcelsummary" class="erp-table invoice-excel-preview"><thead><tr>
-<th data-layout-column="row">ROW</th><th data-layout-column="po">PO</th><th data-layout-column="line">LINE</th><th data-layout-column="nupco">NUPCO</th><th data-layout-column="item_code">ITEM CODE</th><th data-layout-column="item">ITEM NAME</th><th data-layout-column="remaining_qty" class="quantity-head">REMAINING QUANTITY</th><th data-layout-column="invoice_qty" class="quantity-head">INVOICE QUANTITY</th><th data-layout-column="invoice_number">INVOICE NUMBER</th><th data-layout-column="value">CALCULATED VALUE</th><th data-layout-column="status_error">STATUS / ERROR</th></tr></thead><tbody id="invoiceExcelPreviewBody"></tbody></table></div>
-<div id="invoiceExcelErrors" hidden><h3>Validation Errors</h3><div class="table-wrap"><table data-layout-key="invoices.upload_errors" class="erp-table"><thead><tr><th data-layout-column="row">Excel Row</th><th data-layout-column="field">Field</th><th data-layout-column="value">Entered Value</th><th data-layout-column="error">Error</th><th data-layout-column="expected">Expected / Correct Value</th></tr></thead><tbody id="invoiceExcelErrorBody"></tbody></table></div></div>
-<button id="invoiceExcelErrorDownload" class="btn btn-ghost btn-small" type="button" hidden>Download Validation Errors</button>
-</div></div><footer class="erp-modal-footer"><div></div><div class="modal-footer-actions"><button class="btn btn-primary" id="invoiceExcelSave" type="button" disabled>Save All</button><button class="btn btn-ghost" type="button" data-invoice-excel-close>Close</button></div></footer></div></div>{% endif %}
+<dialog class="iv-dialog iv-remark-dialog" id="invoiceRemarkDialog" aria-labelledby="invoiceRemarkTitle">
+  <form id="invoiceRemarkForm" novalidate>
+    <header class="iv-dialog-head"><div><h2 id="invoiceRemarkTitle">Add Invoice Remarks</h2><p id="invoiceRemarkReference"></p></div><button type="button" class="btn btn-secondary" id="invoiceCloseRemark" data-iv-remark-close aria-label="Close remarks popup">×</button></header>
+    <div class="iv-dialog-body"><label for="invoiceNewRemark">Remarks</label><textarea id="invoiceNewRemark" rows="4" maxlength="4000" required placeholder="Enter an invoice issue, discrepancy or follow-up remark…"></textarea><div id="invoiceRemarkError" class="iv-error" role="alert" hidden></div></div>
+    <footer class="iv-dialog-foot"><button type="button" class="btn btn-secondary" id="invoiceRemarkBack" data-iv-remark-close>Back</button><button type="submit" class="btn btn-primary" id="invoiceSaveRemark">Save Remarks</button></footer>
+  </form>
+</dialog>
+<dialog class="iv-dialog iv-remark-dialog iv-remark-confirm" id="invoiceRemoveRemarkDialog" aria-labelledby="invoiceRemoveRemarkTitle">
+  <form id="invoiceRemoveRemarkForm">
+    <header class="iv-dialog-head"><div><h2 id="invoiceRemoveRemarkTitle">Remove Remark</h2><p id="invoiceRemoveRemarkReference"></p></div><button type="button" class="btn btn-secondary" id="invoiceCloseRemarkRemoval" data-iv-remark-remove-close aria-label="Close remove remark popup">×</button></header>
+    <div class="iv-dialog-body"><p>Are you sure you want to remove this remark?</p><div id="invoiceRemoveRemarkError" class="iv-error" role="alert" hidden></div></div>
+    <footer class="iv-dialog-foot"><button type="button" class="btn btn-secondary" id="invoiceRemarkRemoveBack" data-iv-remark-remove-close>Back</button><button type="submit" class="btn iv-danger" id="invoiceConfirmRemarkRemoval">Remove Remark</button></footer>
+  </form>
+</dialog>
+<dialog class="iv-dialog" id="invoiceCancelDialog" aria-labelledby="invoiceCancelTitle">
+  <form id="invoiceCancelForm" novalidate>
+    <header class="iv-dialog-head"><div><h2 id="invoiceCancelTitle">Cancel Invoice</h2><p id="invoiceCancelSubtitle"></p></div><button type="button" class="btn btn-secondary" data-iv-cancel-close aria-label="Close cancellation popup">×</button></header>
+    <div class="iv-dialog-body">
+      <div class="iv-warning" id="invoiceCancelWarning"></div>
+      <div class="iv-cancel-modes" role="group" aria-label="Cancellation type"><label><input type="radio" name="cancel_mode" value="full" checked>Full Cancellation</label><label><input type="radio" name="cancel_mode" value="partial">Partial Cancellation</label></div>
+      <div class="iv-table-scroll" id="invoiceCancelTable"></div>
+      <div class="iv-cancel-totals"><div><small>Current Invoice Value including VAT</small><strong id="invoiceCancelCurrent"></strong></div><div><small>Cancellation Amount including VAT</small><strong id="invoiceCancelAmount"></strong></div><div><small>Remaining Invoice Value including VAT</small><strong id="invoiceCancelRemaining"></strong></div></div>
+      <label for="invoiceCancelReason">Cancellation Reason <span aria-hidden="true">*</span></label><textarea id="invoiceCancelReason" maxlength="4000" rows="3" required placeholder="Enter the reason for cancelling this invoice or selected quantities…"></textarea>
+      <label id="invoiceReconcileLabel" class="iv-reconcile" hidden><input type="checkbox" id="invoiceReconcileConfirm">I acknowledge that the recorded external or financial correction must be reconciled separately.</label>
+      <div id="invoiceCancelError" class="iv-error" role="alert" hidden></div>
+    </div>
+    <footer class="iv-dialog-foot"><button type="button" class="btn btn-secondary" data-iv-cancel-close>Back</button><button type="submit" class="btn iv-danger" id="invoiceCancelConfirm" disabled>Confirm Cancellation</button></footer>
+  </form>
+</dialog>
+<div id="invoiceToast" class="iv-toast" role="status" aria-live="polite" hidden></div>
+{% include 'invoices/_upload_modal.html' %}
 {% endblock %}
-
-{% block extra_scripts %}<script src="{{ url_for('static',filename='js/aurora_workspaces.js') }}?v=0164" defer></script><script>window.INVOICE_LIST_CONFIG={{ {"userId":current_user.id|string,"excelPreviewUrl":url_for("invoices.excel_preview"),"excelSaveUrl":url_for("invoices.excel_save"),"excelErrorsUrl":url_for("invoices.excel_errors")} | tojson }};</script><script src="{{ url_for('static', filename='js/invoices_list.js') }}?v=0168" defer></script><script src="{{ url_for('static', filename='js/invoice_filters.js') }}?v=0168" defer></script><script src="{{ url_for('static', filename='js/invoice_full_view.js') }}?v=0131" defer></script>{% endblock %}
+{% block extra_scripts %}
+<script id="invoiceOperationsConfig" type="application/json">{{ invoice_workspace_bootstrap|tojson }}</script>
+<script>window.INVOICE_LIST_CONFIG={{ {"userId":current_user.id|string,"excelPreviewUrl":url_for("invoices.excel_preview"),"excelSaveUrl":url_for("invoices.excel_save"),"excelErrorsUrl":url_for("invoices.excel_errors")} | tojson }};</script>
+<script src="{{ url_for('static',filename='js/invoices_list.js') }}" defer></script>
+<script src="{{ url_for('static',filename='js/operations_invoicing.js') }}" defer></script>
+{% endblock %}

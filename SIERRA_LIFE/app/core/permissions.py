@@ -125,7 +125,7 @@ def _policy(endpoint: str, *, view: Iterable[str] = (), get_edit: Iterable[str] 
 _ENDPOINT_POLICIES["home.dashboard"] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),)}
 for ep in ("home.save_layout", "home.reset_layout", "home.widget_preview", "home.widget_configure"):
     _ENDPOINT_POLICIES[ep] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
-for ep in ("home.item_lookup",):
+for ep in ("home.item_lookup", "home.widget_catalog"):
     _ENDPOINT_POLICIES[ep] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),)}
 
 # Authenticated self-service account pages. These routes never accept another
@@ -472,7 +472,7 @@ _policy("po_types.update_type", edit=("po_types_edit", "po_types_status"))
 _policy("table_layouts.manager", get_edit=("admin_table_layouts",))
 _policy("table_layouts.update", edit=("admin_table_layouts",))
 _ENDPOINT_POLICIES["table_layouts.configuration"]={"GET":((AUTHENTICATED_SELF_SERVICE,"view"),)}
-for _ep in ("personal_manager", "personal_catalog_api", "personal_configuration"):
+for _ep in ("personal_manager", "personal_catalog_api", "personal_configuration", "personal_designer", "personal_preview"):
     _ENDPOINT_POLICIES["table_layouts." + _ep] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),)}
 for _ep in ("personal_update", "personal_reset"):
     _ENDPOINT_POLICIES["table_layouts." + _ep] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}

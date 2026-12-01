@@ -1001,7 +1001,7 @@ def update_modules():
     key = request.form.get("key", "").strip()
     main_defs = {m.key: m for m in definitions}
     # The internal shortcut key is generated only from immutable registry metadata.
-    sub_defs = {f"{m.key}::{l.candidates[0][1]}": (m, l) for m in definitions for l in m.links}
+    sub_defs = {f"{m.key}::{l.key or l.candidates[0][1]}": (m, l) for m in definitions for l in m.links}
     selected = request.form.get("selected_module", "inventory")
     def back():
         return redirect(workspace_url_for("admin.modify_modules", module=selected if selected in main_defs else next(iter(main_defs))))

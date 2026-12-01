@@ -113,7 +113,7 @@ def invoice_workspace(filters,user, *, preview_only=False):
         if selected_id is None or not 0 < selected_id <= 9223372036854775807:
             abort(404)
         base=base.where(L.invoice_id==selected_id)
-    source=base.with_only_columns(L.id,L.invoice_id,L.line_value,L.invoice_qty,OperationsOrder.external_po_number.label('po'),L.hospital_store_snapshot.label('hospital'),L.tender_snapshot.label('tender'),
+    source=base.with_only_columns(L.id,L.invoice_id,L.effective_value.label("line_value"),L.effective_qty.label("invoice_qty"),OperationsOrder.external_po_number.label('po'),L.hospital_store_snapshot.label('hospital'),L.tender_snapshot.label('tender'),
         func.row_number().over(order_by=base._order_by_clauses).label('rank')).order_by(None).subquery()
     grouped=select(source.c.invoice_id,func.count().label('count'),func.sum(source.c.line_value).label('value'),func.sum(source.c.invoice_qty).label('quantity'),
         func.min(source.c.po).label('po'),func.count(func.distinct(source.c.po)).label('po_count'),func.min(source.c.hospital).label('hospital'),func.count(func.distinct(source.c.hospital)).label('destinations'),func.min(source.c.tender).label('tender'),func.count(func.distinct(source.c.tender)).label('tenders'),func.min(source.c.rank).label('rank')).group_by(source.c.invoice_id).subquery()

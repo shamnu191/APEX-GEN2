@@ -512,14 +512,7 @@
     if(openOrdersMode){box.innerHTML=window.ApexOpenOrderView?.items(current?.operational_view)||'';return;}
     if((pendingOrdersMode||pageMode==='all'||current?.internal_factory) && current?.supplier_review){
       window.ApexSupplierConfirmation.lineTable(box,current.supplier_review,source,{onConfirm:(pendingOrdersMode||pageMode==='all')?selectSupplierLine:null});
-      for(const line of source){const id=String(line.id_exact??line.id);const tr=[...box.querySelectorAll('[data-confirmation-line]')].find(row=>row.dataset.confirmationLine===id);
-        const itemCell=tr?.children[1];if(!itemCell)continue;
-        if(pageMode==='all'){
-          const action=document.createElement('button');action.type='button';action.className='btn btn-ghost btn-small';action.dataset.procLineComment=id;action.textContent='Line Comment';itemCell.append(action);
-          if(current?.can_qty_adjust){const adjust=document.createElement('button');adjust.type='button';adjust.className='btn btn-secondary btn-small apex-po-qty-action-btn';adjust.dataset.apexPoLineQty='';adjust.textContent='Update Quantity';adjust.addEventListener('click',()=>openLineAction(line));tr.lastElementChild.append(adjust);}
-        }
-        else if(line.comments_text){const note=document.createElement('details');const label=document.createElement('summary');label.textContent='Product comments';const text=document.createElement('p');text.className='proc-po-comment-text';text.textContent=line.comments_text;note.append(label,text);itemCell.append(note);}
-      }return;
+      window.ApexSupplierConfirmation.decorateReview(box,source,{pageMode,canQtyAdjust:current?.can_qty_adjust,onAdjust:openLineAction});return;
     }
     const rows=source;
     const pendingHasEffectiveCancellation=pendingOrdersMode&&source.some(line=>Number(line.cancelled_qty||0)>0);

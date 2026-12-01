@@ -15,6 +15,7 @@
   const showError = text => { error.textContent = text || ''; error.hidden = !text; };
   const makeKeys = info => {
     const actor = info.drqActor, id = info.drqId, version = info.drqVersion || '0';
+    if (Number(info.drqCycle || 1) > 1) return [`apexWarehouseDraft:healthcare:${actor}:${id}:${version}:cycle-${info.drqCycle}`];
     return [`apexWarehouseDraft:healthcare:${actor}:${id}:${version}`, `apexWarehouseDraft:${actor}:${id}:${version}`];
   };
   function open(trigger) {
@@ -58,7 +59,7 @@
       const response = await fetch(active.drqUrl, {
         method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
         headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRFToken': csrf },
-        body: JSON.stringify({ rejection_reason: message }),
+        body: JSON.stringify({ rejection_reason: message, workflow_cycle: Number(active.drqCycle || 1) }),
       });
       const type = response.headers.get('content-type') || '';
       const payload = type.includes('application/json') ? await response.json().catch(() => null) : null;

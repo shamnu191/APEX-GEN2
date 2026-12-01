@@ -4,6 +4,9 @@ from .registry import TABLE_REGISTRY
 class LayoutError(ValueError): pass
 class LayoutConflict(LayoutError): pass
 
+class DefinitionUnavailable(LayoutError):
+    """One authorized current table definition cannot be safely projected."""
+
 
 def validate_configuration(table_key, payload):
     table=TABLE_REGISTRY.get(table_key)

@@ -6,7 +6,7 @@
 #deliverySchedule .schedule-sort select{font:inherit;font-size:11px;min-height:30px;width:79px;padding:4px 7px;border:1px solid var(--apex-border);border-radius:7px;background:var(--apex-surface);color:inherit}
 #deliverySchedule .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
 #deliverySchedule .schedule-records{gap:5px;padding:0 8px 9px;max-height:580px}
-#deliverySchedule .schedule-record{display:grid;grid-template-columns:minmax(0,1fr) 7px minmax(0,1.2fr) 7px 42px 66px;align-items:center;gap:5px;width:100%;min-width:0;text-align:left;padding:10px 8px;border:1px solid var(--apex-border);border-radius:9px;color:inherit;background:var(--apex-surface);font:inherit;font-size:11px;cursor:pointer}
+#deliverySchedule .schedule-record{display:grid;grid-template-columns:minmax(0,1fr) 7px minmax(0,1.2fr) 7px 42px max-content;align-items:center;gap:5px;width:100%;min-width:0;text-align:left;height:44px;box-sizing:border-box;padding:5px 8px;border:1px solid var(--apex-border);border-radius:9px;color:inherit;background:var(--apex-surface);font:inherit;font-size:11px;cursor:pointer}
 #deliverySchedule .schedule-record>strong,#deliverySchedule .schedule-record>span:not(.schedule-status){overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 #deliverySchedule .schedule-record i{font-style:normal;text-align:center;color:var(--apex-text-muted)}
 #deliverySchedule .schedule-record .schedule-status{font-size:9px;padding:3px 5px;max-width:75px;overflow:hidden;text-overflow:ellipsis}

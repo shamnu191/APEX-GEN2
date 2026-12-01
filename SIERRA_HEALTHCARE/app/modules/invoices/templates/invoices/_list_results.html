@@ -7,7 +7,7 @@
   {% if not full_view %}{% include 'invoices/_workspace.html' %}{% else %}
   <div class="aw-advanced-filter">    <label class="form-field"><span>Missing reference</span><select name="missing"><option value="">Any</option>{% for code in ['asn','gr','sus'] %}<option value="{{ code }}" {% if filters.missing == code %}selected{% endif %}>Missing {{ code|upper }}</option>{% endfor %}</select></label></div>
   <div class="table-wrap commercial-table-wrap invoice-table-scroll{% if full_view %} operations-full-view-table-wrap{% endif %}" id="invoiceTableScroll" role="region" aria-label="Invoice list horizontal scroll">
-    <table data-layout-key="invoices.invoice_list" class="erp-table commercial-table invoice-list-table">
+    <table data-layout-key="invoices.invoice_list" data-layout-eligible="false" data-layout-defaults="source" data-layout-context="{&quot;kind&quot;:&quot;full-page&quot;,&quot;label&quot;:&quot;Invoice Full View&quot;,&quot;template&quot;:&quot;invoices/list.html&quot;,&quot;blueprint&quot;:&quot;invoices&quot;,&quot;endpoint&quot;:&quot;invoices.full_view&quot;,&quot;values&quot;:{&quot;full_view&quot;:true}}" class="erp-table commercial-table invoice-list-table" data-layout-module="Operations" data-layout-module-id="operations" data-layout-submodule-id="invoices" data-layout-submodule="Invoicing" data-layout-label="Main List" data-layout-permissions="invoices" data-layout-workspaces="healthcare">
       <thead>
         <tr class="invoice-label-row">
         {% for key,label in invoice_columns %}

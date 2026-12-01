@@ -39,6 +39,7 @@
       // source inside Overview or another inner component. Never mount in a queue.
       const host=marker.closest('.ar-detail,#asnPreview,#commitmentPreview,#icPreview,#schedulePreview,.osh-preview')
         ||marker.closest('.aw-detail,[data-schedule-record],[data-asn-editor],.erp-modal-body,.internal-detail-page,.order-request-record,.wf-page,#apexMainContent,main')||marker.parentElement;
+      host.classList.add('apex-workflow-host');
       const identity=`${data.kind}:${data.id}`;
       const existing=host.querySelector(`.apex-workflow[data-workflow-record="${identity}"]`);
       if(existing&&existing._workflowSnapshot===JSON.stringify(data)){if(host.firstElementChild!==existing)host.prepend(existing);marker.remove();continue;}

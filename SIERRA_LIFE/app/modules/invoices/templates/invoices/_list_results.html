@@ -4,10 +4,10 @@
 {% set invoice_columns = [('po','PO'),('line','LINE'),('po_type','PO TYPE'),('invoice_number','INVOICE NUMBER'),('item','ITEM'),('invoice_qty','INVOICE QUANTITY'),('receipt','RECEIPT'),('asn','ASN'),('gr','GR'),('sus','SUS'),('value','VALUE'),('paid','PAID'),('payment_date','PAYMENT DATE'),('tender','TENDER'),('hospital','HOSPITAL / NUPCO STORE'),('sales_rep','SALES REP'),('created','CREATED'),('remarks','REMARKS'),('status','STATUS'),('action','ACTION')] %}
 {% set sortable_columns = ['created','po','line','po_type','invoice_number','item','invoice_qty','paid','receipt'] %}
 <div id="invoiceListResults" data-invoice-filter-error="{{ invoice_filter_error or '' }}"{% if full_view %} class="panel operations-panel operations-full-view-panel"{% endif %}>
-  {% if not full_view %}{% include 'invoices/_workspace.html' %}<details id="invoiceAllFields" class="aw-all-fields"><summary>All fields, filters &amp; personal table layout</summary>{% endif %}
+  {% if not full_view %}{% include 'invoices/_workspace.html' %}{% else %}
   <div class="aw-advanced-filter">    <label class="form-field"><span>Missing reference</span><select name="missing"><option value="">Any</option>{% for code in ['asn','gr','sus'] %}<option value="{{ code }}" {% if filters.missing == code %}selected{% endif %}>Missing {{ code|upper }}</option>{% endfor %}</select></label></div>
   <div class="table-wrap commercial-table-wrap invoice-table-scroll{% if full_view %} operations-full-view-table-wrap{% endif %}" id="invoiceTableScroll" role="region" aria-label="Invoice list horizontal scroll">
-    <table data-layout-key="invoices.invoice_list" class="erp-table commercial-table invoice-list-table">
+    <table data-layout-key="invoices.invoice_list" data-layout-defaults="source" data-layout-context="{&quot;kind&quot;:&quot;full-page&quot;,&quot;label&quot;:&quot;Invoice Full View&quot;,&quot;template&quot;:&quot;invoices/list.html&quot;,&quot;blueprint&quot;:&quot;invoices&quot;,&quot;endpoint&quot;:&quot;invoices.full_view&quot;,&quot;values&quot;:{&quot;full_view&quot;:true}}" class="erp-table commercial-table invoice-list-table" data-layout-module="Invoices" data-layout-label="Main List" data-layout-permissions="invoices" data-layout-workspaces="life">
       <thead>
         <tr class="invoice-label-row">
         {% for key,label in invoice_columns %}
@@ -66,5 +66,5 @@
     </tbody></table>
   </div>
   {{ render_pagination(page, 'Invoice Lines', view_endpoint|default('invoices.list_invoices'), 'page', page_window=10, boundary_links=True) }}
-{% if not full_view %}</details>{% endif %}
+{% endif %}
 </div>

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import hashlib
+import logging
 
 from flask import g, has_request_context
 
@@ -22,12 +23,31 @@ from SIERRA_LIFE.app.extensions import db
 
 from .models import TableLayout, UserTableLayout, UserTableLayoutColumn
 from .personal_policy import SCHEMA_VERSION, COLUMN_FIELDS, expected_version, validate_personal_configuration, validated_formatting
-from .policy import LayoutConflict, LayoutError
-from .registry import TABLE_REGISTRY
+from .policy import DefinitionUnavailable, LayoutConflict, LayoutError
+from .registry import TABLE_REGISTRY, _normalize, display_metadata
 from .services import can_read, serialize as serialize_global
-from .workspace_scope import SHARED_TABLE_KEYS
+from .workspace_scope import SHARED_TABLE_KEYS, table_workspace_keys
 
 DEFAULT_APPEARANCE = {'borders': None, 'density': None, 'wrap_text': None}
+_LOG = logging.getLogger(__name__)
+_METADATA_ERRORS = (ValueError, TypeError, KeyError, AttributeError, ImportError)
+
+
+def _definition_issue(table_key, raw):
+    """Keep per-request, authorized diagnostics separate from private tracebacks."""
+    label = raw.get('label') if isinstance(raw.get('label'), str) else table_key
+    module = raw.get('module') if isinstance(raw.get('module'), str) else ''
+    issue = {'table_key': table_key, 'label': label or table_key, 'module': module,
+             'reason': 'The current column or preview definition could not be loaded. Other tables remain available.'}
+    if has_request_context():
+        issues = getattr(g, 'table_layout_definition_issues', None)
+        if issues is None:
+            issues = []
+            g.table_layout_definition_issues = issues
+        if any(value['table_key'] == table_key for value in issues):
+            return
+        issues.append(issue)
+    _LOG.warning('Current table definition could not be projected: %s', table_key, exc_info=True)
 
 
 def personal_storage_key(table_key, workspace=None):
@@ -38,7 +58,8 @@ def personal_storage_key(table_key, workspace=None):
     so changing Tasks there cannot alter the same user's Healthcare design.
     """
     workspace = workspace or current_workspace()
-    return 'life:' + table_key if workspace == 'life' and table_key in SHARED_TABLE_KEYS else table_key
+    shared = table_key in SHARED_TABLE_KEYS or len(table_workspace_keys(table_key)) > 1
+    return 'life:' + table_key if workspace == 'life' and shared else table_key
 
 
 def _restricted_financial_scope(user):
@@ -72,12 +93,26 @@ def permitted_definition(table_key, user):
         raise LayoutError('Unknown table identity.')
     if not can_read(user, raw):
         raise PermissionError('You do not have access to this ERP table.')
-    definition = deepcopy(raw)
+    try:
+        return _project_definition(table_key, user, raw)
+    except _METADATA_ERRORS as exc:
+        # Authentication, entitlement and table authorization occur above.
+        # SQLAlchemy/database exceptions are deliberately not caught here.
+        _definition_issue(table_key, raw)
+        raise DefinitionUnavailable('This table definition is temporarily unavailable. Retry after its configuration is corrected.') from exc
+
+
+def _project_definition(table_key, user, raw):
+    definition = display_metadata(deepcopy(raw))
     # Source filenames are build metadata, not part of a user's profile API.
     definition.pop('source', None)
+    if definition.get('render_context'):
+        from .preview_context import public_context
+        definition['render_context'] = public_context(definition['render_context'])
     definition['schema_version'] = SCHEMA_VERSION
     definition['workspace'] = current_workspace()
-    if table_key.startswith(('operations.order_tracking', 'invoices.')):
+    if (table_key.startswith(('operations.order_tracking', 'invoices.'))
+            or table_key in {'operations.doe_history', 'operations.doe_entries', 'operations.order_entry_lines'}):
         restricted = _restricted_financial_scope(user)
     else:
         restricted = False
@@ -90,6 +125,15 @@ def permitted_definition(table_key, user):
         # The same monetary boundary as Invoice UI/serializers. Validation Issue
         # 'value' means submitted text, but conservatively omit that metadata too.
         hidden.update({'value', 'unit_price', 'line_value'})
+    if table_key in {'operations.doe_history', 'operations.doe_entries'} and restricted:
+        # Match the owning DOE workflow's explicit financial capability.
+        if not (module_permissions(user, 'sales_doe_post').edit
+                or module_permissions(user, 'sales_doe_reverse').edit):
+            hidden.update({'unit_price_difference', 'doe_value', 'value'})
+    if table_key == 'operations.approval_lines' and not user.is_admin:
+        hidden.update({'unit_price_w_o_vat', 'vat'})
+    if table_key == 'operations.order_entry_lines' and restricted:
+        hidden.update({'price_w_o_vat', 'vat', 'historical_opening', 'price_w_vat'})
     if table_key == 'operations.order_tracking' and not module_permissions(user, 'operations_order_tracking').edit:
         hidden.add('edit_line')
     if table_key in ('factory.order_lines', 'factory.confirmed_lines'):
@@ -141,6 +185,19 @@ def permitted_definition(table_key, user):
                           default_alignment='right' if typed.numeric else 'left')
             current.append(column)
         definition['columns'] = current
+    # Current component metadata may protect any future column using the same
+    # canonical capability checks as the owning workflow. No client-supplied
+    # declaration can relax these restrictions.
+    def column_allowed(column):
+        if column.get('permissions') and not any(module_permissions(user, key).view for key in column['permissions']):
+            return False
+        if column.get('access_rules') and not any(getattr(module_permissions(user, key), capability, False)
+                                                  for key, capability in column['access_rules']):
+            return False
+        return True
+    definition['columns'] = [column for column in definition['columns'] if column_allowed(column)]
+    definition['restricted_columns'] = [column['key'] for column in raw['columns']
+                                        if column['key'] not in {c['key'] for c in definition['columns']}]
     definition['filter_row'] = table_key in {'operations.order_tracking','invoices.invoice_list','operations.booked_qty.opsbookingtable'}
     for index, column in enumerate(definition['columns']):
         column['position'] = index
@@ -150,13 +207,41 @@ def permitted_definition(table_key, user):
         column.setdefault('wrap_allowed', False)
         column.setdefault('default_alignment', None)
         column['sticky_right'] = column['key'] in {'action','actions','edit_line'}
+    # Dynamic providers and permission-specific projections run after source
+    # compilation. Validate their result before exposing it to the renderer.
+    if definition['columns']:
+        definition = _normalize(definition, raw.get('source', ''))
+        definition.pop('source', None)
     return definition
 
 
 def personal_catalog(user):
     require_active_user(user)
-    return sorted((permitted_definition(key, user) for key, value in TABLE_REGISTRY.items()
-                   if can_read(user, value)), key=lambda value: (value['module'].casefold(), value['label'].casefold(), value['key']))
+    if not TABLE_REGISTRY and TABLE_REGISTRY.issues:
+        raise LayoutError('Current table definitions could not be loaded. Contact an administrator and retry.')
+    catalog = []
+    for key, value in TABLE_REGISTRY.items():
+        if not can_read(user, value):
+            continue
+        try:
+            definition = permitted_definition(key, user)
+        except DefinitionUnavailable:
+            continue
+        if definition['columns']:
+            catalog.append(definition)
+    if not catalog and catalog_status()['issues']:
+        raise LayoutError('Current table definitions could not be loaded. Contact an administrator and retry.')
+    return sorted(catalog, key=lambda value: (value['module'].casefold(), value['label'].casefold(), value['key']))
+
+
+def catalog_status():
+    issues = deepcopy(getattr(g, 'table_layout_definition_issues', [])) if has_request_context() else []
+    # A compiler failure may not have verifiable authorization metadata. Its
+    # identity/source is logged server-side, never disclosed through this API.
+    unavailable = len(issues) + len(TABLE_REGISTRY.issues)
+    return {'complete': not unavailable, 'unavailable_count': unavailable, 'issues': issues,
+            'message': (f'{unavailable} table definition' + ('s need' if unavailable != 1 else ' needs') +
+                        ' administrator attention. Available tables can still be customized.') if unavailable else ''}
 
 
 def serialize_personal(row, table_key, definition=None):
@@ -218,22 +303,27 @@ def effective_layout(definition, global_layout, personal):
         target = column if column.get('fixed_position') else next(iterator)
         columns[target['key']]['position'] = position
     return {**personal, 'columns': columns, 'personal_columns': personal_columns,
+            'registry_revision': definition.get('registry_revision'),
             'global_version': int((global_layout or {}).get('version', 0))}
 
 
 def read_personal_layouts(keys, user):
     require_active_user(user)
-    definitions, denied = {}, []
+    definitions, denied, unavailable = {}, [], []
     for key in dict.fromkeys(keys):
         if key not in TABLE_REGISTRY:
             continue
         if not can_read(user, TABLE_REGISTRY[key]):
             denied.append(key)
             continue
-        definitions[key] = permitted_definition(key, user)
+        try:
+            definitions[key] = permitted_definition(key, user)
+        except DefinitionUnavailable:
+            unavailable.append(key)
     if not definitions:
         return {'layouts': {}, 'personal_layouts': {}, 'defaults': {}, 'definitions': {}, 'denied_keys': denied,
-                'schema_version': SCHEMA_VERSION, 'can_edit': False}
+                'unavailable_keys': unavailable, 'catalog_status': catalog_status(),
+                'schema_version': SCHEMA_VERSION, 'registry_revision': TABLE_REGISTRY.revision, 'can_edit': False}
     global_keys = set(definitions)
     global_keys.update(value.get('global_fallback') for value in definitions.values() if value.get('global_fallback'))
     global_rows = db.session.execute(select(TableLayout).options(selectinload(TableLayout.columns))
@@ -251,7 +341,8 @@ def read_personal_layouts(keys, user):
         defaults[key] = effective_layout(definition, global_config, serialize_personal(None, key, definition))
         effective[key] = effective_layout(definition, global_config, own[key])
     return {'layouts': effective, 'personal_layouts': own, 'defaults': defaults, 'definitions': definitions,
-            'denied_keys': denied, 'schema_version': SCHEMA_VERSION, 'can_edit': False}
+            'denied_keys': denied, 'unavailable_keys': unavailable, 'catalog_status': catalog_status(),
+            'schema_version': SCHEMA_VERSION, 'registry_revision': TABLE_REGISTRY.revision, 'can_edit': False}
 
 
 def save_personal_layout(table_key, payload, actor, *, reset=False):
@@ -297,8 +388,10 @@ def save_personal_layout(table_key, payload, actor, *, reset=False):
     row.formatting = appearance.get('formatting')
     row.updated_at = utcnow()
     existing = {column.column_key: column for column in row.columns}
+    current_keys = {column['key'] for column in TABLE_REGISTRY[table_key]['columns']}
+    permitted_keys = {column['key'] for column in definition['columns']}
     for key, column in list(existing.items()):
-        if key not in columns:
+        if key not in columns and (reset or key in permitted_keys or key not in current_keys):
             row.columns.remove(column)
     for key, values in columns.items():
         child = existing.get(key)

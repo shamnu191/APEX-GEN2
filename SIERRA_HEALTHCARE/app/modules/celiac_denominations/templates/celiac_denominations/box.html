@@ -11,7 +11,7 @@
   <form method="post" id="celiacDenominationForm">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="table-wrap celiac-denomination-wrap" tabindex="0" role="region" aria-label="{{ box_label }} item denominations">
-      <table class="erp-table compact-table celiac-denomination-table" data-layout-key="celiac_denominations.{{ selected_box }}">
+      <table class="erp-table compact-table celiac-denomination-table" data-layout-key="celiac_denominations.items" data-layout-module="Master Data" data-layout-label="Celiac Item Denominations" data-layout-permissions="celiac_denominations" data-layout-workspaces="healthcare">
         <colgroup><col class="denom-code"><col class="denom-nupco"><col class="denom-name"><col class="denom-uom"><col class="denom-updated"><col class="denom-value"></colgroup>
         <thead><tr><th scope="col" data-layout-column="item_code">Item Code</th><th scope="col" data-layout-column="nupco">NUPCO Code</th><th scope="col" data-layout-column="name">Item Name</th><th scope="col" data-layout-column="uom">Unit of Measure</th><th scope="col" data-layout-column="updated">Last Updated</th><th scope="col" class="quantity-head" data-layout-column="denomination">Denomination</th></tr></thead>
         <tbody>{% for item in page.items %}{% set denomination=values.get(item.id) %}<tr>

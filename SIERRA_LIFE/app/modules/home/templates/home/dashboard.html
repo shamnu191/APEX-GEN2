@@ -2,7 +2,7 @@
 {% from 'components/aurora_icons.html' import aurora_icon %}
 {% block title %}Home · {{ app_name }}{% endblock %}
 {% block page_heading %}Home{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}?v=20261022-saved-parameters-v2"><link rel="stylesheet" href="{{ url_for('static',filename='css/home_metric_parameters.css') }}?v=20261022-release-v1">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}?v=20261201-0246-dynamic"><link rel="stylesheet" href="{{ url_for('static',filename='css/home_metric_parameters.css') }}?v=20261022-release-v1">{% endblock %}
 {% block content %}
 <div class="smart-home" id="smartHomeRoot" data-workspace-home="{{ workspace_key }}" data-start-edit="{{ '1' if start_edit_mode else '0' }}" data-start-reset="{{ '1' if start_reset_prompt else '0' }}">
   <section class="smart-home-welcome" aria-labelledby="smartHomeWelcome">
@@ -38,7 +38,7 @@
   <div class="erp-modal-backdrop" data-widget-catalog-close></div><div class="erp-modal-card smart-catalog-card">
     <header class="erp-modal-header"><div><p class="eyebrow">CUSTOMIZE HOME</p><h2 id="widgetCatalogTitle">Add Widget</h2><p>Only widgets inside your current permission scope are shown.</p></div><button class="modal-close-button" type="button" data-widget-catalog-close aria-label="Close">×</button></header>
     <div class="erp-modal-body smart-catalog-body"><label class="smart-catalog-search"><span>⌕</span><input id="widgetCatalogSearch" type="search" placeholder="Search widgets or modules" autocomplete="off"></label><div id="widgetCatalogGroups"></div></div>
-    <footer class="erp-modal-footer"><div class="smart-catalog-limit">Maximum {{ dashboard_max_widgets }} active data widgets.</div><button class="btn btn-secondary" type="button" data-widget-catalog-close>Close</button></footer>
+    <footer class="erp-modal-footer"><div class="smart-catalog-limit">Maximum {{ dashboard_max_widgets }} active widgets, plus Quick Links.</div><button class="btn btn-secondary" type="button" data-widget-catalog-close>Close</button></footer>
   </div>
 </div>
 
@@ -63,6 +63,7 @@
 window.APEX_DASHBOARD_CONFIG={{ {
   'specs': widget_specs,
   'catalog': widget_catalog,
+  'catalogUrl': url_for('home.widget_catalog'),
   'options': dashboard_options,
   'maxWidgets': dashboard_max_widgets,
   'customized': dashboard_customized,
@@ -78,6 +79,6 @@ window.APEX_DASHBOARD_CONFIG={{ {
 }|tojson }};
 </script>
 <script src="{{ url_for('static',filename='js/attention_configure.js') }}?v=20261027" defer></script>
-<script src="{{ url_for('static', filename='js/dashboard_analytics.js') }}?v=20261022-saved-parameters-v2" defer></script>
-<script src="{{ url_for('static', filename='js/dashboard_customizer.js') }}?v=20261022-saved-parameters-v2" defer></script>
+<script src="{{ url_for('static', filename='js/dashboard_analytics.js') }}?v=20261201-0246-dynamic" defer></script>
+<script src="{{ url_for('static', filename='js/dashboard_customizer.js') }}?v=20261201-0246-dynamic" defer></script>
 {% endblock %}

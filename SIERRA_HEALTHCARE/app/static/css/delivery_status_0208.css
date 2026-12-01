@@ -38,11 +38,13 @@ html[data-theme="dark"] .status-delivery-indigo { --delivery-status-text: #c2b6f
 html[data-theme="dark"] .status-delivery-green { --delivery-status-text: #a3dfa9; --delivery-status-background: #1d3724; --delivery-status-border: #436d4c; }
 html[data-theme="dark"] .status-delivery-red { --delivery-status-text: #ffabb4; --delivery-status-background: #3a1d25; --delivery-status-border: #74404b; }
 html[data-theme="dark"] .status-delivery-coral { --delivery-status-text: #ffb3a6; --delivery-status-background: #3b2421; --delivery-status-border: #795047; }
-/* Keep the approved queue width; permit the full status to wrap within its track. */
+/* Compact queue badges use the shared two-line display. Full details retain
+   the canonical label and their existing presentation. */
 #deliverySchedule .schedule-record .schedule-status.status-delivery-badge,
 body.apex-ref-ui .sc-record > .sc-status.status-delivery-badge {
   max-width: 100%;
-  white-space: normal !important;
-  text-overflow: clip;
+  white-space: pre-line !important;
+  text-overflow: ellipsis;
+  overflow: hidden;
   overflow-wrap: normal;
 }

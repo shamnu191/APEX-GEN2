@@ -23,6 +23,7 @@
     node.textContent = state.label;
     node.title = state.label;
     node.dataset.deliveryStatusCode = state.code;
+    window.ApexCompactStatus?.set(node, state.label);
     return state;
   };
   window.ApexDeliveryStatus0208 = Object.freeze({presentation, apply});

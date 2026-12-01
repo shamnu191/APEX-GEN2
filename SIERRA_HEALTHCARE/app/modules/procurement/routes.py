@@ -1581,7 +1581,7 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
                 'confirmed_qty': aggregate.get('display_confirmed_qty_exact'),
                 **{field: str(progress_values.get(source, 0)) for field, source in (
                     ('under_production_qty', 'under_production'), ('ready_qty', 'ready'),
-                    ('in_transit_qty', 'dispatched'), ('received_qty', 'received'), ('remaining_qty', 'remaining'))},
+                    ('in_transit_qty', 'in_transit'), ('received_qty', 'received'), ('remaining_qty', 'remaining'))},
             }
             confirmation = confirmation_summaries.get(int(po.id), {})
             po_summaries[po.id]["confirmation"] = confirmation

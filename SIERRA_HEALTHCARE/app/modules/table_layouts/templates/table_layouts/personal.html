@@ -18,7 +18,15 @@
     </div>
     <button class="btn btn-primary" id="personalCustomizeTable" type="button" disabled>Customize Table</button>
   </div>
-  <p class="apex-layout-message designer-picker-message" id="personalLayoutMessage" role="status" aria-live="polite">Your designs are personal to your account and workspace, and follow you across authorized devices.</p>
+  <div class="designer-invoice-context" id="personalInvoiceContext" hidden>
+    <label for="personalInvoiceView"><span>Invoice View</span><select id="personalInvoiceView" aria-label="Invoice View"></select></label>
+    <p>Choose which invoice view this table design applies to.</p>
+  </div>
+  <div class="designer-message-row"><p class="apex-layout-message designer-picker-message" id="personalLayoutMessage" role="status" aria-live="polite">Your designs are personal to your account and workspace, and follow you across authorized devices.</p><button type="button" class="btn btn-secondary btn-small" id="personalReloadTables" hidden>Retry Loading Tables</button></div>
+  <div class="designer-catalog-status" id="personalCatalogStatus" role="status"{% if catalog_status.complete %} hidden{% endif %}>
+    <p class="apex-layout-message is-error" data-catalog-message>{{ catalog_status.message }}</p>
+    <ul class="designer-catalog-issues" data-catalog-issues{% if not catalog_status.issues %} hidden{% endif %}>{% for issue in catalog_status.issues|default([]) %}<li data-table-key="{{ issue.table_key }}"><strong>{{ issue.module }} · {{ issue.label }}</strong><span>{{ issue.reason }}</span></li>{% endfor %}</ul>
+  </div>
   <div class="designer-picker-guide"><span class="designer-guide-icon" aria-hidden="true">▦</span><div><strong>Format by clicking the table</strong><p>Align headings and data separately, drag column edges to resize, choose borders, and arrange the columns. The designer opens on its own page with a live sample preview.</p></div></div>
 </section>
 <script id="personalTableCatalog" type="application/json">{{ catalog|tojson }}</script>

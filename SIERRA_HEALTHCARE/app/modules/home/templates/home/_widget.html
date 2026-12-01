@@ -21,7 +21,13 @@
   <span class="smart-resize-dimensions" data-widget-resize-dimensions aria-hidden="true"></span>
 
   {% if definition.chart_types %}<script type="application/json" data-widget-metric-options>{{ {'options': data.metric_options|default([]), 'selected': data.selected_metrics|default(none)}|tojson }}</script>{% endif %}
-  {% if data.kind == 'kpi' %}
+  {% if data.kind == 'shortcut' %}
+    <a class="smart-module-shortcut" href="{{ data.target_url }}" data-module-widget-link>
+      <span class="smart-module-shortcut-icon" aria-hidden="true" data-module-widget-icon>{{ aurora_icon(definition.icon) }}</span>
+      <span class="smart-module-shortcut-copy"><small data-module-widget-parent>{{ data.module_name }}</small><strong data-module-widget-title>{{ title }}</strong><span data-module-widget-description>{{ data.description }}</span></span>
+      <span class="smart-module-shortcut-arrow" aria-hidden="true">›</span>
+    </a>
+  {% elif data.kind == 'kpi' %}
     {% if data.target_url %}<a class="smart-kpi smart-tone-{{ data.tone|default('blue') }}" href="{{ data.target_url }}">{% else %}<div class="smart-kpi smart-tone-{{ data.tone|default('blue') }}">{% endif %}
       <span class="smart-kpi-icon" aria-hidden="true">{{ aurora_icon(definition.icon) }}</span>
       <span class="smart-kpi-body"><span class="smart-kpi-label">{{ title }}</span><strong data-analytics-counter="{{ data.value|default(0) }}" data-counter-decimals="0">{{ data.display }}</strong><small>{{ data.caption or 'Live authorized ERP data' }}</small></span>

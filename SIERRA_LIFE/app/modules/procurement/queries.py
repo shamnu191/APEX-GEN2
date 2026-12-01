@@ -400,13 +400,14 @@ def open_purchase_orders_statement(search: str = "", *, status="", supplier="", 
     )
     # Open Orders is an operational queue, not PO history. Reuse the same
     # canonical effective-quantity + active-dispatch eligibility used by the
-    # Multi-PO dispatch picker so fully shipped POs disappear here while
-    # remaining available in Purchase Orders history.
+    # Multi-PO dispatch picker while dispatched goods remain visible until receipt.
+    # Completed quantities remain available in Purchase Orders history.
     from .confirmation_queries import waiting_confirmation_exists, shortfall_confirmation_exists
-    from .open_progress import filter_progress, STATUS_LABELS
+    from .open_progress import filter_progress, STATUS_LABELS, outstanding_dispatch_orders
     stmt = select(PurchaseOrder).where(positive, ~PurchaseOrder.status.in_(("CANCELLED", "CLOSED")))
     if status not in STATUS_LABELS:
         stmt = stmt.where(or_(_dispatchable_open_line_exists(), _local_receivable_open_line_exists(),
+            PurchaseOrder.id.in_(outstanding_dispatch_orders()),
             waiting_confirmation_exists(), shortfall_confirmation_exists()))
     stmt = filter_progress(stmt, status)
     q = (search or "").strip()

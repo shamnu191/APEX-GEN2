@@ -147,8 +147,8 @@
     return;
   }
 
-  Promise.all([import('three'), import('three/addons/controls/OrbitControls.js')])
-    .then(async ([THREE, controlsModule]) => {
+  Promise.all([import('three'), import('three/addons/controls/OrbitControls.js'), import('./warehouse_rack_camera.js')])
+    .then(async ([THREE, controlsModule, rackCamera]) => {
       if(initialLoading&&!initialLoading.active())return;
       let layout;
       try {
@@ -163,14 +163,14 @@
         fail('No active level-aware MW Locations are available. Activate/create Rack + Level records in Location Master first.', true);
         return;
       }
-      initWarehouse(THREE, controlsModule.OrbitControls, layout);
+      initWarehouse(THREE, controlsModule.OrbitControls, layout, rackCamera);
     })
     .catch(error => {
       console.error('3D Warehouse Map failed to load:', error);
       fail('Unable to load the 3D rendering library. Check network access for this page and try again. The rest of the ERP is unaffected.');
     });
 
-  function initWarehouse(THREE, OrbitControls, initialLayout) {
+  function initWarehouse(THREE, OrbitControls, initialLayout, rackCamera) {
     const geometry = initialLayout.geometry;
     const visualLayout = initialLayout.visual_layout || {objects:[], floor_width:null, floor_depth:null};
     const config = Object.freeze({
@@ -701,9 +701,16 @@
         toPosition:toPosition.clone(),
         toTarget:toTarget.clone(),
         onDone:typeof options.onDone === 'function' ? options.onDone : null,
+        arc:Boolean(options.arc),
       };
+      if (cameraTween.arc) {
+        cameraTween.fromOrbit = new THREE.Spherical().setFromVector3(cameraTween.fromPosition.clone().sub(cameraTween.fromTarget));
+        cameraTween.toOrbit = new THREE.Spherical().setFromVector3(cameraTween.toPosition.clone().sub(cameraTween.toTarget));
+        const delta = cameraTween.toOrbit.theta - cameraTween.fromOrbit.theta;
+        cameraTween.toOrbit.theta = cameraTween.fromOrbit.theta + Math.atan2(Math.sin(delta), Math.cos(delta));
+      }
       if (options.wall) setWallPolicy(options.wall.hidden, options.wall.top, 'fixed');
-      if (options.searchTransition) setSearchNavBusy(true);
+      setSearchNavBusy(Boolean(options.searchTransition));
     };
 
     const animateCameraTo = name => {
@@ -1342,33 +1349,28 @@
       focusLabelMode = true;
       if (!relocationState) applySmartFocus(mesh);
 
-      const selectedWorld = new THREE.Vector3();
-      mesh.getWorldPosition(selectedWorld);
-      const rackObject = mesh.parent?.userData?.visualRack ? mesh.parent : mesh;
-      const rackBounds = new THREE.Box3().setFromObject(rackObject);
-      const rackCenter = rackBounds.getCenter(new THREE.Vector3());
-      const rackSize = rackBounds.getSize(new THREE.Vector3());
-      const target = rackCenter.clone();
-      // Keep the chosen level visually relevant without clipping the rest of the rack.
-      target.y = THREE.MathUtils.lerp(rackCenter.y, selectedWorld.y, .28);
-
-      const faceNormal = new THREE.Vector3(mesh.userData.faceSide || 1, 0, 0);
-      const worldQuat = new THREE.Quaternion();
-      mesh.getWorldQuaternion(worldQuat);
-      faceNormal.applyQuaternion(worldQuat).normalize();
-      const currentZSign = camera.position.z >= target.z ? 1 : -1;
-      const horizontalSpan = Math.max(rackSize.x, rackSize.z) + 2.2;
-      const verticalSpan = Math.max(3.5, rackSize.y + 1.4);
-      const focusDistance = THREE.MathUtils.clamp(fitDistance(horizontalSpan, verticalSpan, 1.10), 7.2, 15.5);
-      const cameraPosition = target.clone()
-        .add(faceNormal.multiplyScalar(focusDistance))
-        .add(new THREE.Vector3(0, THREE.MathUtils.clamp(verticalSpan * .16, 1.8, 3.4), currentZSign * 1.35));
+      const focus = rackCamera.resolveRackFocus(THREE, {
+        mesh, camera, racks:rackGroup.children, structures:structureGroup.children,
+        hit:options.hit || null, minDistance:controls.minDistance,
+      });
+      if (!focus) return;
+      const cameraPosition = focus.position, target = focus.target;
+      controls.maxDistance = Math.max(controls.maxDistance, focus.distance * 1.2);
+      camera.far = Math.max(camera.far, focus.distance + contentSize.length() + 20);
+      camera.updateProjectionMatrix();
+      // Keep the exact selected Location and its high-priority label on the
+      // same resolved aisle face, including mirrored and rotated rack rows.
+      const labelWorld = mesh.getWorldPosition(new THREE.Vector3())
+        .addScaledVector(focus.normal, 1.48)
+        .add(new THREE.Vector3(0, Math.max(.62, levelStep * .40), 0));
+      selectedFocusLabel.position.copy(rackGroup.worldToLocal(labelWorld));
       const hiddenWall = wallSideFromPosition(cameraPosition);
       const fromSearch = options.source === 'search';
       startCameraTween(cameraPosition, target.clone(), {
         duration:options.duration || 560,
         wall:{hidden:hiddenWall, top:false},
         searchTransition:fromSearch,
+        arc:true,
         onDone:fromSearch ? () => setSearchNavBusy(false) : null,
       });
       activateViewButton(null);
@@ -1461,7 +1463,7 @@
       if (searchResults.length) clearSearchState({clearInput:false, clearSelection:false});
       selectMesh(hit.object, {previewQuery:''});
       // Manual click uses the exact same safe focus path as search navigation.
-      focusCameraOnMesh(hit.object, {source:'click'});
+      focusCameraOnMesh(hit.object, {source:'click', hit});
     });
 
     stockPrev?.addEventListener('click', () => {
@@ -1588,7 +1590,7 @@
 
     const clampNavigation = () => {
       controls.target.x = THREE.MathUtils.clamp(controls.target.x, -warehouse.width / 2 - 7, warehouse.width / 2 + 7);
-      controls.target.y = THREE.MathUtils.clamp(controls.target.y, 0, warehouse.rackHeight + 4);
+      controls.target.y = THREE.MathUtils.clamp(controls.target.y, 0, Math.max(warehouse.rackHeight, contentBounds.max.y) + 4);
       controls.target.z = THREE.MathUtils.clamp(controls.target.z, -warehouse.depth / 2 - 8, warehouse.depth / 2 + 8);
       camera.position.y = Math.max(1.15, camera.position.y);
     };
@@ -1630,8 +1632,16 @@
       if (cameraTween) {
         const t = Math.min(1, (now - cameraTween.started) / cameraTween.duration);
         const eased = smoothstep(t);
-        camera.position.lerpVectors(cameraTween.fromPosition, cameraTween.toPosition, eased);
         controls.target.lerpVectors(cameraTween.fromTarget, cameraTween.toTarget, eased);
+        if (cameraTween.arc) {
+          const from = cameraTween.fromOrbit, to = cameraTween.toOrbit;
+          const orbit = new THREE.Spherical(
+            THREE.MathUtils.lerp(from.radius, to.radius, eased),
+            THREE.MathUtils.lerp(from.phi, to.phi, eased),
+            THREE.MathUtils.lerp(from.theta, to.theta, eased),
+          );
+          camera.position.copy(controls.target).add(new THREE.Vector3().setFromSpherical(orbit));
+        } else camera.position.lerpVectors(cameraTween.fromPosition, cameraTween.toPosition, eased);
         if (t >= 1) {
           const done = cameraTween.onDone;
           cameraTween = null;
@@ -2009,7 +2019,7 @@
       rack.name = `VisualRack_${rackCode}`;
       rack.position.set(Number(row.x || 0), Number(row.y || 0), Number(row.z || 0));
       rack.rotation.y = THREE.MathUtils.degToRad(Number(row.rotation_y || 0));
-      rack.userData = {visualRack:true, rackCode, rowKey};
+      rack.userData = {visualRack:true, rackCode, rowKey, layoutObjectId:row.id, objectKey:row.key, physicalDimensions:{width, depth, height}};
       group.add(rack);
 
       const uprightGeo = new THREE.BoxGeometry(.17, height, .17);
@@ -2032,7 +2042,7 @@
         const hit = new THREE.Mesh(hitGeo, levelMaterial);
         hit.position.set(0,y+levelStep*.28,0);
         const positionCode = `${rackCode}-${levelCode}`;
-        hit.userData={type:'warehouse-level',rackCode,rowKey,levelCode,positionCode,faceSide:side,shelfY:y,cartonAnchorLocal:{x:0,y:y+.31,z:0},active:true,smartFocusHidden:false};
+        hit.userData={type:'warehouse-level',rackCode,rowKey,levelCode,positionCode,faceSide:side,faceSideExplicit:row.settings?.default_side!==undefined,shelfY:y,cartonAnchorLocal:{x:0,y:y+.31,z:0},active:true,smartFocusHidden:false};
         rack.add(hit); clickableLevels.push(hit); byCode.set(positionCode,hit);
         const levelLabel=makeTextSprite(THREE,levelCode,{fontSize:32,background:'rgba(34,52,78,.88)',foreground:'#f8fbff',padding:10});
         levelLabel.position.set(side*(width/2+.62),y+.28,-depth*.30);levelLabel.scale.set(.58,.24,1);

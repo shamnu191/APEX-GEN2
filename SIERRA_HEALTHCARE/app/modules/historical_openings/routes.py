@@ -447,7 +447,7 @@ def row_invoices(batch_id, row_id):
 
 def _invoice_page(line_id, *, stage_row_id=None):
     page,size=_page()
-    stmt=select(InvoiceLine.id, Invoice.invoice_number, Invoice.status, InvoiceLine.invoice_qty,
+    stmt=select(InvoiceLine.id, Invoice.invoice_number, Invoice.status, InvoiceLine.effective_qty.label("invoice_qty"),
                 OpeningInvoiceMatch.matched_qty.label('matched_qty'))
     stmt=stmt.join(Invoice, Invoice.id==InvoiceLine.invoice_id).outerjoin(OpeningInvoiceMatch, OpeningInvoiceMatch.invoice_line_id==InvoiceLine.id)
     stmt=stmt.where(InvoiceLine.operations_order_line_id==line_id)
@@ -497,7 +497,7 @@ def row_policy(batch_id,row_id):
         pair=found.get(invoice_id)
         if pair is None or pair[0].operations_order_line_id!=row.operations_line_id:
             raise OpeningValidationError('Invoice selection does not belong to this exact PO Line.')
-        if qty and (pair[1]!=INVOICE_STATUS_ACTIVE or qty>pair[0].invoice_qty):
+        if qty and (pair[1]!=INVOICE_STATUS_ACTIVE or qty>pair[0].effective_qty):
             raise OpeningValidationError('Selected quantity exceeds an active actual Invoice Line.')
     if desired:
         db.session.execute(delete(Selection).where(Selection.stage_row_id==row.id,Selection.invoice_line_id.in_(ids)))
