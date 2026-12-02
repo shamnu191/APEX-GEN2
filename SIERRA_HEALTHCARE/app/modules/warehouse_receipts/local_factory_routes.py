@@ -48,6 +48,8 @@ def filtered_local_orders(args):
         matching=local_receiving_lines_statement().with_only_columns(PurchaseOrderLine.purchase_order_id).where(or_(
             Item.item_code.ilike(needle,escape="\\"),Item.item_name.ilike(needle,escape="\\"),Item.nupco_code.ilike(needle,escape="\\")))
         stmt=stmt.where(or_(PurchaseOrder.po_ref.ilike(needle,escape="\\"),PurchaseOrder.id.in_(matching)))
+    from apex_runtime.action_registry import destination
+    stmt = destination(stmt, "local_receiving_order", PurchaseOrder.id, current_user)
     return stmt,summary,q,status
 
 @bp.get("/")

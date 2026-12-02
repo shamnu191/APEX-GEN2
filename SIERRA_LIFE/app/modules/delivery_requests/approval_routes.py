@@ -1,4 +1,5 @@
 """First approval screens on the existing Delivery Requests blueprint."""
+from apex_runtime.action_registry import destination as action_destination
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -113,7 +114,7 @@ def approval_filtered_statement(user, filters):
             DeliveryRequest.created_at < (start + timedelta(days=(last-day).days+1)).astimezone(timezone.utc))
     stmt = stmt.order_by(case((DeliveryRequest.status == DELIVERY_REQUEST_PENDING_APPROVAL, 0), else_=1),
         DeliveryRequest.created_at.desc(), DeliveryRequest.id.desc())
-    return stmt
+    return action_destination((stmt), 'delivery_request', DeliveryRequest.id, user=user)
 
 
 def register_approval_routes(bp):

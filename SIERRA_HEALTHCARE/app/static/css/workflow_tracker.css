@@ -30,3 +30,12 @@
 .shipment-horizontal-timeline>.shipment-step:not(:last-child)::after{left:calc(50% + 8px);right:calc(-50% + 8px);width:auto;top:5px}
 .shipment-horizontal-timeline .shipment-step-dot{box-sizing:border-box}
 .shipment-horizontal-timeline .shipment-step-copy{min-width:0;overflow-wrap:anywhere}
+
+/* Open Orders schedule evidence is attached only to its existing two stages. */
+.apex-workflow-stage .apex-workflow-plan-date{margin-top:3px;color:var(--text-secondary,#415b73);font-size:10px;line-height:1.4}
+.apex-workflow-plan-date b{font-weight:650}
+.apex-workflow-plan-date span{font-size:9px;color:var(--muted,#677e94)}
+.apex-workflow-date-evidence{display:block;margin-top:5px;line-height:1.5}
+.apex-workflow-date-evidence>span{display:block;color:var(--muted,#677e94);font-size:10px}
+.apex-workflow-stage.is-review .apex-workflow-plan-date{color:var(--danger,#bc3f58)}
+[data-theme=dark] .apex-workflow-plan-date{color:var(--text-secondary,#c2d8e6)}

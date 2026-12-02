@@ -1,4 +1,5 @@
 from __future__ import annotations
+from apex_runtime.action_registry import destination as action_destination
 
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -158,7 +159,7 @@ def invoice_line_list_statement(user, filters: dict):
                "item": Item.item_name, "paid": Invoice.paid, "receipt": Invoice.receipt}
     column = columns.get(str(filters.get("sort") or ""), Invoice.created_at)
     ordered = column.asc() if filters.get("dir") == "asc" else column.desc()
-    return stmt.order_by(ordered, Invoice.id.desc(), InvoiceLine.id.asc())
+    return action_destination((stmt.order_by(ordered, Invoice.id.desc(), InvoiceLine.id.asc())), 'invoice', Invoice.id, user=user)
 
 
 def invoice_list_statement(user, filters: dict):

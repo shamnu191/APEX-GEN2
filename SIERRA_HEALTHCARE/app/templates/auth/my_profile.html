@@ -86,20 +86,7 @@
     </div>
   </section>
 
-  {% if workspace_key == 'healthcare' and delivery_alert_preference %}
-  <section class="panel profile-section-card" id="deliveryRequestAlertPreferences" aria-labelledby="deliveryRequestAlertHeading">
-    <div class="profile-section-head"><div><p class="eyebrow">WORKFLOW REMINDERS</p><h3 id="deliveryRequestAlertHeading">Delivery Request Alert Interval</h3><p>Remind me when a Delivery Request currently requires my action.</p></div></div>
-    <form method="post" action="{{ url_for('auth.update_delivery_request_alert') }}">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <input type="hidden" name="expected_version" value="{{ delivery_alert_preference.version }}">
-      <label class="form-field" for="deliveryRequestAlertInterval"><span>Alert interval</span><select id="deliveryRequestAlertInterval" name="minutes">
-        {% for minutes in range(1, 11) %}<option value="{{ minutes }}"{% if delivery_alert_preference.minutes == minutes %} selected{% endif %}>{{ minutes }} {{ 'minute' if minutes == 1 else 'minutes' }}</option>{% endfor %}
-        {% if delivery_alert_preference.can_disable %}<option value="never"{% if delivery_alert_preference.minutes is none %} selected{% endif %}>Never</option>{% endif %}
-      </select></label>
-      <div class="profile-navigation-actions"><button class="btn btn-primary" type="submit">Save Alert Interval</button></div>
-    </form>
-  </section>
-  {% endif %}
+  {% include 'auth/activity_reminder_preferences.html' %}
 
   <section class="panel profile-section-card apex-launcher-settings" id="moduleLauncherCustomization" aria-labelledby="moduleLauncherPreferencesHeading">
     <div class="profile-section-head"><div><p class="eyebrow">PERSONAL PREFERENCES</p><h3 id="moduleLauncherPreferencesHeading">Module Launcher Customization</h3><p>Choose where your Modules trigger sits and how it looks. This changes the top control only—not the Module Launcher or its permissions.</p></div></div>

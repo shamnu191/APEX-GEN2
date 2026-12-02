@@ -481,8 +481,8 @@ def update_shipment(
                                           source_type="SHIPMENT", source_id=shipment.id,
                                           target_action="SHIPMENT_STATUS", event_key=event_key,
                                           reference=shipment.shipment_ref, actor_user_id=actor_id)
-            except Exception:
-                logger.exception("Shipment dates saved but email intent could not be queued shipment_id=%s", shipment_id)
+            except Exception as exc:
+                logger.warning("Shipment date notification could not be prepared shipment_id=%s exception_type=%s", shipment_id, type(exc).__name__)
         db.session.commit()
         return shipment
     except IntegrityError:

@@ -484,6 +484,8 @@
     draftController?.abort();draftController=new AbortController();const ticket=++draftTicket;
     const form=$('aaDraftSearch'),context=candidate||appliedDraftFilters||Object.fromEntries(new FormData(form));
     const params=new URLSearchParams(context);params.set('page',String(page));
+    const actionRequired=new URL(location.href).searchParams.get('action_required');
+    if(actionRequired)params.set('action_required',actionRequired);
     const size=root.querySelector('[data-list-size] input');if(size)params.set('per_page',size.value);
     const result=await api('/api/drafts?'+params,{signal:draftController.signal});if(ticket!==draftTicket)return;
     appliedDraftFilters={...context};

@@ -17,8 +17,8 @@ def is_sierra_supplier(supplier) -> bool:
 def sierra_supplier_condition(name_column=None):
     """SQL equivalent for bounded, permission-scoped PostgreSQL queries."""
     from SIERRA_LIFE.app.independent.database import target
-    from SIERRA_LIFE.app.independent.ownership import factory_context
-    if target() == "life" and not factory_context():
+    from SIERRA_LIFE.app.independent.ownership import factory_context, factory_projection_active
+    if target() == "life" and not (factory_context() or factory_projection_active()):
         from sqlalchemy import false
         return false()
     if name_column is None:

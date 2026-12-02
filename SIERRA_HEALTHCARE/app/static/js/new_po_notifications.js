@@ -146,9 +146,7 @@
     }
   });
   document.addEventListener('focusin', event => { if (isOpen() && !modal.contains(event.target)) focusable()[0]?.focus({preventScroll: true}); });
-  window.addEventListener('pageshow', event => { if (event.persisted) { leaving = false; close({restore: false}); void refreshList(); } });
-  window.addEventListener('focus', () => { if (!isOpen() && !document.hidden) void refreshList(); });
-  window.setInterval(() => { if (!isOpen() && !document.hidden) void refreshList(); }, 45000);
+  window.addEventListener('pageshow', event => { if (event.persisted) leaving = false; });
   const clear = () => { leaving = true; listGeneration += 1; listController?.abort(); close({restore: false}); panel.replaceChildren(); viewed.clear(); };
   window.addEventListener('apex:workspace-transition-start', clear);
   window.addEventListener('apex:workspace-access-revoked', clear);

@@ -54,6 +54,10 @@ def load_life_user(user_id):
 
 
 def canonical_access_state(actor):
+    from apex_runtime.notification_projection import permission_cache
+    projection_cache = permission_cache(actor)
+    if projection_cache is not None and 'identity_access' in projection_cache:
+        return projection_cache['identity_access']
     if has_request_context() and getattr(g,'life_actor_id',None)==getattr(actor,'id',None):
         return g.shared_identity_access
     identity=db.session.scalar(select(LifeIdentity.healthcare_identity_id).where(LifeIdentity.user_id==actor.id))
@@ -63,6 +67,7 @@ def canonical_access_state(actor):
     p=remote_identities([identity]).get(identity)
     value=state(p) if p else {'active':False,'admin':False,'healthcare':False,'life':False}
     if has_request_context():setattr(g,key,value)
+    if projection_cache is not None:projection_cache['identity_access']=value
     return value
 
 

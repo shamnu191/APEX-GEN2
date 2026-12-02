@@ -28,12 +28,7 @@
       </div>
     </div>
     <div class="notification-bell-wrap">
-      <button class="btn btn-ghost notification-bell-button" id="notificationBell" type="button" aria-label="Notifications" aria-expanded="false">{{ nav_icon('bell') }}<span class="notification-bell-count" id="notificationBellCount" hidden>0</span></button>
-      <div class="notification-panel" id="notificationPanel" hidden>
-        <div class="notification-panel-head"><strong>Notifications</strong><span class="cell-secondary">{{ workspace_name }}</span></div>
-        <div class="notification-panel-list" id="notificationPanelList"><div class="notification-panel-empty">Loading…</div></div>
-        <div class="notification-panel-foot"><a class="btn btn-ghost" id="notificationViewAll" href="{{ workspace_url_for('notifications.list_notifications') }}">View All Notifications</a></div>
-      </div>
+      <button class="btn btn-ghost notification-bell-button" id="notificationBell" type="button" aria-label="Notifications" aria-haspopup="dialog" aria-expanded="false" aria-controls="notificationPanel">{{ nav_icon('bell') }}<span class="notification-bell-count" id="notificationBellCount" hidden>0</span></button>
     </div>
     <a class="profile-chip profile-chip-link" href="{{ workspace_url_for('auth.my_profile') }}" aria-label="Open My Profile">
       <div class="avatar">{{ shared_login_display_name[:1]|upper }}</div>

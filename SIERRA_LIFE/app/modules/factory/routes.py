@@ -108,14 +108,16 @@ def _detail(po_id, *, confirmed=False):
                 if request.args.get("format") == "json":
                     confirmed = False
                 else:
-                    return redirect(url_for("factory.order_details", po_id=po.id))
+                    return redirect(url_for("factory.order_details", po_id=po.id,
+                        **{key: request.args[key] for key in ('mode','action_required') if key in request.args}))
             else:
                 abort(403)
         if not confirmed and summary.get("confirmed_queue") and module_permissions(current_user, CONFIRMED_PERMISSION).view:
             if request.args.get("format") == "json":
                 confirmed = True
             else:
-                return redirect(url_for("factory.confirmed_order_details", po_id=po.id, **({"mode": "revision"} if request.args.get("mode") == "revision" else {})))
+                return redirect(url_for("factory.confirmed_order_details", po_id=po.id,
+                    **{key: request.args[key] for key in ('mode','action_required') if key in request.args}))
         if not confirmed and not summary.get("confirmed_queue") and not module_permissions(current_user, FACTORY_PERMISSION).view:
             abort(403)
         q = request.args.get("q", "").strip()[:300]

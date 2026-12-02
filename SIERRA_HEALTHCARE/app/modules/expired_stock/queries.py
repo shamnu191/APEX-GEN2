@@ -1,3 +1,4 @@
+from apex_runtime.action_registry import destination as action_destination
 from SIERRA_HEALTHCARE.app.core.reference_presentation import inventory_search
 from sqlalchemy import select,func,or_,exists
 from SIERRA_HEALTHCARE.app.extensions import db
@@ -24,7 +25,7 @@ def lots(filters,*,status=True):
     state = filters.get('status') or 'all'
     if state not in ('all','pending','cleared'):raise ValueError('Choose All, Pending to Clear or Cleared from Warehouse.')
     if status and state != 'all':q=q.where(totals.c.physical_qty==0 if state=='cleared' else totals.c.physical_qty>0)
-    return q.order_by(Lot.exp_date,Lot.id)
+    return action_destination((q.order_by(Lot.exp_date,Lot.id)), 'inventory_receipt', Lot.id)
 
 def locations(receipt_id):
     b=inventory_location_balance_subquery('expired_location_stock')

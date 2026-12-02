@@ -1,4 +1,5 @@
 from __future__ import annotations
+from apex_runtime.action_registry import destination as action_destination
 
 from sqlalchemy import case, exists, func, literal, or_, select
 from sqlalchemy.orm import joinedload, selectinload
@@ -189,7 +190,7 @@ def purchase_orders_statement(search: str = "", *, status: str = "", email_statu
             Supplier.name.ilike(supplier_pattern), Supplier.email.ilike(supplier_pattern)
         )))
     stmt = _apply_cancellation_filter(stmt, cancellation)
-    return _with_po_relations(stmt).order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))
+    return action_destination((_with_po_relations(stmt).order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))), 'purchase_order', PurchaseOrder.id)
 
 
 def accessible_requester_orders_statement(user, search: str = "", *, status: str = "", cancellation: str = "", summary_only: bool = False):
@@ -235,7 +236,7 @@ def accessible_requester_orders_statement(user, search: str = "", *, status: str
                             joinedload(PurchaseOrder.supplier_response), selectinload(PurchaseOrder.cancellation_requests))
     else:
         stmt = _with_po_relations(stmt)
-    return stmt.order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))
+    return action_destination((stmt.order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))), 'purchase_order', PurchaseOrder.id)
 
 
 def requester_orders_statement(requester_id: int, search: str = "", *, status: str = "", cancellation: str = ""):
@@ -383,7 +384,7 @@ def purchase_order_shortfalls_statement(search: str = "", *, status: str = "OPEN
         ))
     if status:
         stmt = stmt.where(PurchaseOrderShortfall.status == status)
-    return stmt.order_by(*action_first_order("purchase_order_shortfalls", PurchaseOrderShortfall.status, PurchaseOrderShortfall.created_at, PurchaseOrderShortfall.id))
+    return action_destination((stmt.order_by(*action_first_order("purchase_order_shortfalls", PurchaseOrderShortfall.status, PurchaseOrderShortfall.created_at, PurchaseOrderShortfall.id))), 'shortfall', PurchaseOrderShortfall.id)
 
 
 
@@ -423,6 +424,9 @@ def open_purchase_orders_statement(search: str = "", *, status: str = "", suppli
     An unanswered sibling or an explicit zero response cannot create Open
     eligibility. Completed orders remain accessible in Purchase Orders history.
     """
+    from flask import has_request_context, request
+    if has_request_context() and request.args.get('action_required'):
+        return purchase_orders_statement(search, status=status, supplier=supplier)
     from .open_progress import filter_progress, STATUS_LABELS, outstanding_dispatch_orders
     stmt = select(PurchaseOrder).where(~PurchaseOrder.status.in_(("CANCELLED", "CLOSED")))
     # Stage searches include committed history; the unfiltered queue retains
@@ -431,7 +435,7 @@ def open_purchase_orders_statement(search: str = "", *, status: str = "", suppli
         stmt = stmt.where(or_(_dispatchable_open_line_exists(), _local_receivable_open_line_exists(),
             PurchaseOrder.id.in_(outstanding_dispatch_orders())))
     stmt = filter_progress(stmt, status)
-    return _confirmation_queue_filters(stmt, search, status="", supplier=supplier, sort=sort)
+    return action_destination((_confirmation_queue_filters(stmt, search, status="", supplier=supplier, sort=sort)), 'purchase_order', PurchaseOrder.id)
 
 
 def pending_purchase_orders_statement(search: str = "", *, status: str = "", supplier: str = "", sort: str = ""):
@@ -440,9 +444,12 @@ def pending_purchase_orders_statement(search: str = "", *, status: str = "", sup
     This projection immediately restores affected historical headers without
     rewriting an old confirmation, shipment, receipt, or stored approval status.
     """
+    from flask import has_request_context, request
+    if has_request_context() and request.args.get('action_required'):
+        return purchase_orders_statement(search, status=status, supplier=supplier)
     from .confirmation_queries import waiting_confirmation_exists
     stmt = select(PurchaseOrder).where(PurchaseOrder.status != "CANCELLED", waiting_confirmation_exists())
-    return _confirmation_queue_filters(stmt, search, status=status, supplier=supplier, sort=sort)
+    return action_destination((_confirmation_queue_filters(stmt, search, status=status, supplier=supplier, sort=sort)), 'purchase_order', PurchaseOrder.id)
 
 
 def _local_receivable_open_line_exists():

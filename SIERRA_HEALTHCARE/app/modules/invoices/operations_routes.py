@@ -8,7 +8,7 @@ from SIERRA_HEALTHCARE.app.extensions import db
 from . import operations_services as service
 from .services import InvoiceValidationError
 
-FILTER_KEYS=('sublist','q','operation_type','area','facility','date_from','date_to','gr_status','workflow_status','payment_status','cancellation_status','queue','sort','page','per_page','status','missing','receipt','currency','selected')
+FILTER_KEYS=('action_required','sublist','q','operation_type','area','facility','date_from','date_to','gr_status','workflow_status','payment_status','cancellation_status','queue','sort','page','per_page','status','missing','receipt','currency','selected')
 
 
 def filters():

@@ -91,7 +91,7 @@
 
 {% endif %}
 
-<div class="erp-modal" id="poDetailsModal" data-open-orders-mode="{{ '1' if page_mode == 'open' else '0' }}" data-page-mode="{{ page_mode }}" aria-hidden="true" role="dialog" aria-modal="true"><div class="erp-modal-backdrop" data-po-modal-close></div><div class="erp-modal-card phase4-wide-modal"><header class="erp-modal-header"><div><p class="eyebrow">Purchase Order</p><div class="modal-title-line"><h2>PO Details</h2><span class="reference-chip mono" id="modalPoRef">—</span></div></div><div class="proc-po-comment-actions"><button class="btn btn-secondary btn-small" id="procPoCommentOpen" type="button">Add Comment</button></div><button class="modal-close-button" type="button" data-po-modal-close>×</button></header>
+<div class="erp-modal" id="poDetailsModal" data-open-orders-mode="{{ '1' if page_mode == 'open' else '0' }}" data-page-mode="{{ page_mode }}" aria-hidden="true" role="dialog" aria-modal="true"><div class="erp-modal-backdrop" data-po-modal-close></div><div class="erp-modal-card phase4-wide-modal"><header class="erp-modal-header"><div><p class="eyebrow">Purchase Order</p><div class="modal-title-line"><h2>PO Details</h2><span class="reference-chip mono" id="modalPoRef">—</span></div></div><button class="modal-close-button" type="button" data-po-modal-close>×</button></header>
   {% if procurement_permissions.edit and page_mode not in ['open','pending'] %}<div class="modal-mode-bar" id="poEditControls"><label class="edit-enable-control"><input type="checkbox" id="enablePoEdit"><span class="edit-switch"></span><span><strong>Enable Edit</strong><small>Unlock safe PO fields</small></span></label><span class="edit-mode-badge" id="poEditBadge" hidden>Editing Enabled</span></div>{% endif %}
   <div class="erp-modal-body item-modal-scroll"><div class="modal-error" id="poModalError" hidden></div><div class="modal-loading" id="poModalLoading"><span class="loading-ring"></span><span>Loading PO details…</span></div><div id="poModalContent" hidden>
     {% if page_mode == 'open' %}
@@ -194,7 +194,6 @@
   </div></div><footer class="erp-modal-footer"><div class="modal-footer-actions">{% if procurement_permissions.edit %}<button class="btn btn-primary" id="saveDispatchChanges" type="button" hidden>Save Changes</button><button class="btn btn-secondary" id="cancelDispatchEdit" type="button" hidden>Cancel</button>{% endif %}<button class="btn btn-ghost" type="button" data-dispatch-modal-close>Close</button></div></footer>
 </div></div>
 {% endif %}
-{% include 'procurement/_po_comments_dialog.html' %}
 {% include 'procurement/_order_etd_editor.html' %}
 
 {% if po_page is defined and po_page and show_po_table|default(true) %}
@@ -203,5 +202,5 @@
 <script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0210" defer></script>
 {% endif %}
 {% endblock %}
-{% block extra_scripts %}{{ super() }}<script src="{{ url_for('static',filename='js/po_placement.js') }}?v=0127" defer></script><script src="{{ url_for('static',filename='js/procurement_po_comments.js') }}?v=0187" defer></script><link rel="stylesheet" href="{{ url_for('static',filename='css/po_comments_exclusions.css') }}?v=0187"><script src="{{ url_for('static', filename='js/order_planned_etd.js') }}?v=0122" defer></script><script src="{{ url_for('static',filename='js/po_email_dialog.js') }}?v=0119" defer></script>{% endblock %}
+{% block extra_scripts %}{{ super() }}<script src="{{ url_for('static',filename='js/po_placement.js') }}?v=0127" defer></script><script src="{{ url_for('static', filename='js/order_planned_etd.js') }}?v=0122" defer></script><script src="{{ url_for('static',filename='js/po_email_dialog.js') }}?v=0119" defer></script>{% endblock %}
 

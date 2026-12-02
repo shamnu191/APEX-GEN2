@@ -17,6 +17,10 @@ def access_state(user):
     if WORKSPACE==LIFE:
         from SIERRA_LIFE.app.federation.identity import canonical_access_state
         return canonical_access_state(user)
+    from apex_runtime.notification_projection import permission_cache
+    projection_cache = permission_cache(user)
+    if projection_cache is not None and 'workspace_access' in projection_cache:
+        return projection_cache['workspace_access']
     key='workspace_access_'+str(user.id)
     if has_request_context() and hasattr(g,key):return getattr(g,key)
     from SIERRA_LIFE.app.core.models import User,SalesProfile
@@ -27,6 +31,7 @@ def access_state(user):
         HEALTHCARE:bool(active and (row.is_admin or row.staff_access or (row.enabled and row.active))),
         LIFE:bool(active and row.is_factory_account)}
     if has_request_context():setattr(g,key,result)
+    if projection_cache is not None:projection_cache['workspace_access']=result
     return result
 
 def invalidate_access_state(user_id):

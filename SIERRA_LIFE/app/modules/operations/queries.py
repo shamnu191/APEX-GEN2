@@ -1,4 +1,5 @@
 from __future__ import annotations
+from apex_runtime.action_registry import destination as action_destination
 
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -315,7 +316,7 @@ def operations_line_statement(args, *, user=None):
         stmt = stmt.order_by(OperationsOrderLine.created_at.desc(), OperationsOrderLine.id.desc())
     # Ensure query_expression values refresh even if the same Operations line was
     # already present in the request's identity map (for example after hold expiry).
-    return stmt.execution_options(populate_existing=True)
+    return action_destination((stmt.execution_options(populate_existing=True)), 'operations_line', OperationsOrderLine.id, user=user)
 
 
 def operations_export_statement(args, *, user=None):

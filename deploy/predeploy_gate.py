@@ -93,6 +93,27 @@ def _require_ready(reports):
             )
 
 
+def _reconcile_notifications(workspace):
+    process = subprocess.run(
+        [sys.executable, str(ROOT / 'tools' / 'reconcile_notifications.py'), workspace],
+        cwd=ROOT, capture_output=True, text=True, timeout=1800,
+        env={**os.environ, 'INTERCOMPANY_AUTODELIVER': 'false'},
+    )
+    if process.returncode:
+        raise GateError(
+            f'{workspace} notification reconciliation stopped. Its committed checkpoints '
+            'are preserved; rerun the authorized pre-deploy job after resolving the failure. '
+            'No historical notification email is sent by reconciliation.'
+        )
+    try:
+        result = json.loads(process.stdout)
+    except (ValueError, TypeError):
+        raise GateError(f'{workspace} returned an invalid notification reconciliation result.') from None
+    if result.get('workspace') != workspace or result.get('complete') is not True:
+        raise GateError(f'{workspace} notification reconciliation did not complete.')
+    return result
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -108,7 +129,7 @@ def main(argv=None):
 
         sources = {workspace: validate_source_integrity(workspace) for workspace in WORKSPACES}
         if args.source_only:
-            print(json.dumps({"build": "0253", "sources": sources}, indent=2))
+            print(json.dumps({"build": "0255", "sources": sources}, indent=2))
             return 0
         validate_targets()
         if args.migrate and not boolean_setting("APEX_AUTO_MIGRATE", False):
@@ -142,8 +163,11 @@ def main(argv=None):
             _validate_pair(reports, require_expected_names=True)
         if not args.audit:
             _require_ready(reports)
-        result = {"build": "0253", "mode": "migrate" if args.migrate else "audit" if args.audit else "check",
+        reconciliation = {workspace: _reconcile_notifications(workspace) for workspace in WORKSPACES} if args.migrate else None
+        result = {"build": "0255", "mode": "migrate" if args.migrate else "audit" if args.audit else "check",
                   "sources": sources, "databases": reports}
+        if reconciliation is not None:
+            result['notification_reconciliation'] = reconciliation
         print(json.dumps(result, indent=2))
         if not reports["life"].get("factory_cutover_verified"):
             print("Life Factory history transition is not verified. Its business pages remain blocked; "

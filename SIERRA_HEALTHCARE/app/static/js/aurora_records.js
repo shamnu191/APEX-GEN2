@@ -308,6 +308,16 @@
       list.children[i]?.setAttribute('aria-label',config.queue.map(rec.val).join(', ')+', '+rec.statusText);
       if(current===i){const offset=detail.scrollTop;void select(i).then(()=>{detail.scrollTop=offset;});}
     });
+    document.addEventListener('apex:shipment-saved',event=>{
+      if(config.kind!=='shipments'||!event.detail?.shipment_id)return;
+      const selectedId=current>=0?String(records[current]?.row.dataset.shipmentRow||''):'';
+      const affected=records.findIndex(record=>String(record.row.dataset.shipmentRow)===String(event.detail.shipment_id));if(affected<0)return;
+      const offset=detail.scrollTop,listOffset=list.scrollTop;
+      records=readRecords();drawRecords();list.scrollTop=listOffset;
+      const selected=records.findIndex(record=>String(record.row.dataset.shipmentRow)===selectedId);
+      if(selected>=0){current=selected;list.children[selected]?.setAttribute('aria-pressed','true');if(selected===affected)void select(selected).then(()=>{detail.scrollTop=offset;});}
+      lastSource=sourceSignature();
+    });
     document.addEventListener('apex:procurement-confirmation-saved',event=>{
       if(!['procurement','open_orders'].includes(config.kind)||!event.detail?.po)return;
       const id=String(event.detail.po.id_exact??event.detail.po.id);
@@ -329,6 +339,38 @@
       if(pageSummary&&removed)pageSummary.textContent=pageSummary.textContent.replace(/·\s*\d+\s+POs?/,`· ${config.total} POs`);
       lastSource=sourceSignature();
     });
+    document.addEventListener('apex:procurement-etd-saved',event=>{
+      if(config.kind!=='open_orders')return;
+      const i=records.findIndex(rec=>String(rec.row.dataset.poRow)===String(event.detail?.id));if(i<0)return;
+      const rec=records[i],card=list.children[i],offset=list.scrollTop;
+      if(rec.fields.planned_etd)rec.fields.planned_etd.value=text(rec.fields.planned_etd.node);
+      if(card)window.ApexSideCards.render(rec,cardConfig,card);
+      list.scrollTop=offset;
+      if(current===i){
+        const subtitle=detail.querySelector('.ar-detail-subtitle');if(subtitle)subtitle.textContent=[rec.val('supplier'),rec.val('planned_etd')].filter(Boolean).join(' · ');
+        const field=rec.fields.planned_etd;
+        if(field)detail.querySelectorAll('.ar-fact').forEach(node=>{if(text(node.querySelector('small'))===field.label)node.querySelector('strong').textContent=field.value;});
+      }
+      // The original ETD editor already changed its source cell. Acknowledge
+      // that exact mutation before the legacy modal observer can reload the
+      // selected preview; the workflow event updates its read-only status.
+      lastSource=sourceSignature();
+    });
+    document.addEventListener('apex:procurement-lifecycle-updated',event=>{
+      if(config.kind!=='open_orders'||!event.detail?.status_label)return;
+      const i=records.findIndex(rec=>String(rec.row.dataset.poRow)===String(event.detail.id));if(i<0)return;
+      const rec=records[i],label=String(event.detail.status_label),code=String(event.detail.status||'').toLowerCase().replace(/_/g,'-');
+      rec.statusText=label;rec.statusClass='status-badge phase4-status status-'+code;
+      const field=rec.fields[config.status];if(field)field.value=label;
+      if(current===i&&field)detail.querySelectorAll('.ar-fact').forEach(node=>{if(text(node.querySelector('small'))===field.label)node.querySelector('strong').textContent=label;});
+      const badge=list.children[i]?.querySelector('.sc-status'),sourceBadge=rec.fields[config.status]?.node.querySelector('.status-badge');
+      const previewBadge=current===i?detail.querySelector(':scope>p>.ar-pill'):null;
+      for(const node of [badge,sourceBadge,previewBadge])if(node){node.className=(node===badge?'ar-pill sc-status ':node===previewBadge?'ar-pill ':'')+rec.statusClass;node.textContent=label;node.title=label;}
+      if(badge){badge.dataset.status=label;window.ApexCompactStatus?.set(badge,label);}
+      const view=event.detail.operational_view;
+      if(current===i&&view)window.ApexOpenOrderView?.update(detail,view);
+      lastSource=sourceSignature();
+    });
     // Ordinary visits intentionally stay empty. Only explicit deep links or
     // a selected-record URL retained by Back navigation restore a preview.
     const selectionParams=new URLSearchParams(location.search);
@@ -342,37 +384,10 @@
     // Refresh read-only preview after the original modal saves/updates canonical data.
     const sourceSignature=()=>JSON.stringify(records.map(rec=>Object.keys(rec.fields).filter(k=>k!=='action').sort().map(k=>text(rec.fields[k].node))));let timer,lastSource=sourceSignature();const observer=new MutationObserver(()=>{clearTimeout(timer);timer=setTimeout(()=>{const now=sourceSignature();if(now===lastSource)return;lastSource=now;if(current>=0)select(current);},180);});observer.observe(source.tBodies[0],{childList:true,subtree:true,characterData:true});
     document.querySelectorAll('.erp-modal').forEach(modal=>{const header=modal.querySelector('.erp-modal-header'),close=header?.querySelector('.modal-close-button');if(!header||!close||header.querySelector('.ar-modal-back'))return;const b=document.createElement('button');b.type='button';b.className='btn btn-secondary ar-modal-back';b.textContent='← Back to '+config.title;b.addEventListener('click',()=>close.click());header.prepend(b);});
-    let progressRefresh=false;
-    if(config.kind==='open_orders'){
-      let refreshing=false;
-      const refreshProgress=async()=>{
-        if(refreshing||document.hidden||!workspace.isConnected||document.querySelector('[data-workspace-dirty="true"]')||detail.querySelector('input,textarea,select,[contenteditable="true"]')||document.querySelector('.erp-modal.open,.erp-modal.is-open,.erp-modal[aria-hidden="false"],dialog[open]')||queue.getAttribute('aria-busy')==='true')return;
-        refreshing=true;progressRefresh=true;
-        try{await window.ApexResults?.refresh(location.href,{historyMode:'none'});}finally{progressRefresh=false;refreshing=false;}
-      };
-      // One visible-page refresh through the existing result adapter. No job,
-      // stock mutation or per-card request is introduced for this derived status.
-      let interval,midnight;
-      const atSaudiMidnight=()=>{
-        const now=new Date(),next=new Date(now);next.setUTCHours(21,0,0,100);
-        if(next<=now)next.setUTCDate(next.getUTCDate()+1);
-        return setTimeout(()=>{void refreshProgress();midnight=atSaudiMidnight();},next-now);
-      };
-      const stopTimers=()=>{clearInterval(interval);clearTimeout(midnight);};
-      const startTimers=()=>{stopTimers();interval=setInterval(refreshProgress,60000);midnight=atSaudiMidnight();};
-      startTimers();
-      window.addEventListener('pagehide',stopTimers);
-      window.addEventListener('pageshow',event=>{if(event.persisted)startTimers();});
-      // Returning focus is not a data-change event. The visible-page timer and
-      // Saudi midnight refresh keep derived statuses current without a tab reset.
-      document.addEventListener('apex:procurement-etd-saved',refreshProgress);
-    }
     const registerResults=()=>window.ApexResults?.register({active:()=>workspace.isConnected,host:queue,prepare(doc){
       const next=doc.querySelector(config.table);
       const data=[...doc.querySelectorAll('[data-ar-config]')].map(node=>{try{return parseExactJSON(node.textContent);}catch(_){return null;}}).find(value=>value?.table===config.table);
       if(!next?.tBodies[0]||!data)throw Error('The returned queue does not match this module. Your results were not changed.');
-      const keepId=progressRefresh&&current>=0?String(records[current]?.row.dataset.poRow||''):'';
-      const keepDetailScroll=detail.scrollTop,keepListScroll=list.scrollTop;
       return()=>{
         invalidatePreview();current=-1;Object.assign(config,data);observer.disconnect();
         source.tBodies[0].replaceChildren(...Array.from(next.tBodies[0].children));records=readRecords();drawRecords();
@@ -384,7 +399,6 @@
         detail.innerHTML='<div class="ar-empty">Select a record to view its details.</div>';list.scrollTop=0;
         lastSource=sourceSignature();observer.observe(source.tBodies[0],{childList:true,subtree:true,characterData:true});
         window.ApexSideCards.apply(split,list,cardConfig,records.some(row=>row.statusText));
-        if(progressRefresh){list.scrollTop=keepListScroll;const retained=records.findIndex(rec=>String(rec.row.dataset.poRow)===keepId);if(retained>=0)void select(retained).then(()=>{detail.scrollTop=keepDetailScroll;});}
       };
     }});
     // This module's deferred script precedes the shared results adapter in the

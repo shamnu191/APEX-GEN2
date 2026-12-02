@@ -5,6 +5,7 @@ balances. Existing Factory/international services own actual Dispatch creation;
 this module owns the outer transaction and exact source allocations.
 """
 from __future__ import annotations
+from apex_runtime.action_registry import destination as action_destination
 
 from SIERRA_LIFE.app.independent.tokens import business_signing_key
 
@@ -505,7 +506,7 @@ def list_statement(actor, q='', status='ACTIVE', supplier_id=None, *, po_line_id
         try: supplier = exact_qty(supplier_id, 'Supplier', positive=True)
         except ValueError as exc: raise ReadyValidationError(str(exc)) from exc
         stmt = stmt.where(source.c.supplier_id == supplier)
-    return stmt.order_by(source.c.staged_at.desc(), source.c.ready_line_id.desc())
+    return action_destination((stmt.order_by(source.c.staged_at.desc(), source.c.ready_line_id.desc())), 'ready_line', source.c.ready_line_id, user=actor)
 
 
 def _item_summary(row):

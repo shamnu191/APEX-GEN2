@@ -26,19 +26,15 @@ def _bool(value) -> bool:
 
 def send_email(*, recipient: str, subject: str, text_body: str, html_body: str | None = None,
                attachments=None, cc=None, actor_id=None, idempotency_key=None) -> EmailSendResult:
-    """Legacy system entry point. Invoke only after the business commit."""
-    from uuid import uuid4
-    from SIERRA_LIFE.app.extensions import db
-    from SIERRA_LIFE.app.modules.email_connections.erp_service import enqueue_message,dispatch_message
-    if db.session.new or db.session.dirty or db.session.deleted:
-        return EmailSendResult(False,"Commit business changes before dispatching an optional system email.")
-    try:
-        row=enqueue_message(actor_id=actor_id,purpose="SYSTEM",idempotency_key=idempotency_key or "system:"+uuid4().hex,
-            to=recipient,cc=cc,subject=subject,text_body=text_body,html_body=html_body,attachments=attachments or ())
-        mid=int(row.id);db.session.commit()
-        result=dispatch_message(mid)
-        return EmailSendResult(result.success,result.error)
-    except ValueError as exc:
-        db.session.rollback();return EmailSendResult(False,str(exc))
-    except Exception:
-        db.session.rollback();return EmailSendResult(False,"ERP email could not be queued. No personal mailbox fallback was used.")
+    """Stage system notification email; the caller must commit its business event.
+
+    Success means prepared for after-commit execution, not SMTP acceptance or
+    delivery. No queue/history row or independent transaction is created here.
+    """
+    from SIERRA_LIFE.app.modules.notifications.email_service import stage_system_email
+    if not str(idempotency_key or '').strip():
+        return EmailSendResult(False, 'A stable business-event idempotency key is required.')
+    identity = stage_system_email(recipient=recipient, subject=subject, text_body=text_body,
+        html_body=html_body, attachments=attachments or (), cc=cc or (), actor_id=actor_id,
+        idempotency_key=idempotency_key)
+    return EmailSendResult(bool(identity), None if identity else 'System email was not staged. Review the application log; no queue or retry was created.')

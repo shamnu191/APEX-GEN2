@@ -1,9 +1,13 @@
-# APEX GEN2 0253 — DigitalOcean configuration
+# APEX GEN2 0255 — DigitalOcean configuration
 
-This complete release preserves the existing independent workspaces and adds
-the authorized Shipment Batch correction and universal Healthcare Invoice
-upload workflows. The Healthcare head is `20261202_0254_ship_invoice` in both
-local/cloud histories. Sierra Life remains `life_0012_stock_lifecycle`.
+This complete release preserves the independent workspaces, Shipment Batch
+corrections, immediate notification SMTP and approved universal Healthcare Invoice
+workbook. One Notification bell now reads indexed pending state from existing
+Notification records. The separate Action Required panel and its repeated global
+scans are removed; fading reminders share the lightweight count coordinator.
+Operational browser results remain stable until a deliberate user action.
+The additive Healthcare head is `20261202_0255_notice_state` in both local/cloud
+histories. The independent Sierra Life head is `life_0013_notice_state`.
 Preserve the existing DigitalOcean pre-deploy job and its currently approved
 `--migrate` command; do not replace the running App Platform specification
 with the example file below.
@@ -19,11 +23,11 @@ conflicting historical scripts in one Alembic tree.
 
 | Target | Profile and directory | Current source head |
 | --- | --- | --- |
-| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261202_0254_ship_invoice` |
-| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261202_0254_ship_invoice` |
-| Independent Sierra Life | `SIERRA_LIFE/migrations_life`; separate `alembic_version_life` table | `life_0012_stock_lifecycle` |
+| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261202_0255_notice_state` |
+| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261202_0255_notice_state` |
+| Independent Sierra Life | `SIERRA_LIFE/migrations_life`; separate `alembic_version_life` table | `life_0013_notice_state` |
 
-The Healthcare 0254 revision follows `20261201_0253_invoice_remarks`. It adds permanent Shipment Batch references and retained version lineage, replaces the Shipment total trigger with a version-aware check, and adds nullable Sales PO currency without guessing historical values. Existing Ready and Factory lineage checks remain intact. Local and cloud histories remain independent; all previously shipped migration files are unchanged. Life stays at `life_0012_stock_lifecycle`.
+The previously shipped Healthcare `20261202_0254_ship_invoice` revision follows `20261201_0253_invoice_remarks`. It adds permanent Shipment Batch references and retained version lineage, replaces the Shipment total trigger with a version-aware check, and adds nullable Sales PO currency without guessing historical values. Existing Ready and Factory lineage checks remain intact. Local and cloud histories remain independent; all previously shipped migration files are unchanged. Build 0254 used Life head `life_0012_stock_lifecycle`; this build adds `life_0013_notice_state` after that revision.
 Migration checks verify file hashes, dependency graphs, revision/ownership,
 schema contracts and review fingerprints. Do not stamp, reset, downgrade, or
 delete migration records to bypass a stop.
@@ -106,6 +110,29 @@ existing mailbox settings, redirects and encryption keys unchanged. Do not
 regenerate established keys as part of copying the code. Production enables
 Secure session and remember cookies; local development retains HTTP support.
 
+### Notification SMTP
+
+Notification emails are prepared within the business transaction and submitted
+only after its outer commit. Submission starts immediately when one of the two
+process-local SMTP slots is available. Capacity exhaustion or an SMTP failure is
+logged without undoing the business operation. No waiting queue, delivery-history
+record or automatic retry is created. Historical notification email queues remain
+retained and inactive; the retained `email-outbox-dispatch` command does not send
+them. Business integration delivery and explicitly initiated supplier PO document
+email workflows retain their existing separate behavior.
+
+Keep the existing Gmail SMTP host, port, sender credentials and TLS settings.
+No credentials or provider settings are embedded in this release. Provider
+acceptance does not establish inbox delivery, and ambiguous submission outcomes
+are not automatically retried. The application does not claim that an email was
+delivered merely because the business operation succeeded.
+
+SMTP access from the actual DigitalOcean service remains unverified for this
+locally prepared build. Local TLS/AUTH acceptance cannot establish production
+egress reachability. Any later authorized environment verification must check DNS,
+connection, TLS and authentication from that service using its existing approved
+configuration; retain transport failures in application logs for diagnosis.
+
 `postgres://`, `postgresql://` and `postgresql+psycopg://` are accepted and routed
 through psycopg 3. Remote production connections must retain `sslmode=require`,
 `verify-ca` or `verify-full` (including the provider's certificate configuration
@@ -181,7 +208,12 @@ automatically before new web workers start. Both database targets are checked
 before either is written. Each upgrade uses a separate process, fresh matching
 review, exact expected database name and per-database advisory lock. Missing
 connections, unknown revisions, mismatched files, schema drift, wrong ownership
-or a migration failure stop the deployment. Already-current targets are no-ops.
+or a migration failure stop the deployment. Already-current schemas are no-ops.
+After both schema checks pass, the same `--migrate` job prepares existing pending
+notification state in bounded, independently committed batches. It writes only
+existing Notification state and User checkpoints in the owning workspace, and
+does not send historical email. An interrupted run resumes from its committed
+checkpoint; a failure stops the job. Normal `--check` startup remains read-only.
 The production job refuses to initialize an empty Healthcare database: this is
 an upgrade of the existing ERP. Initializing an empty, separately verified Life
 database is supported. Fresh isolated Healthcare test databases use the explicit

@@ -84,6 +84,10 @@ def create_app(config_class=Config):
     install_asset_cache(app)
 
     db.init_app(app)
+    from SIERRA_LIFE.app.modules.notifications.email_service import install_immediate_email
+    install_immediate_email(app)
+    from apex_runtime.notification_state import install_pending_notifications
+    install_pending_notifications(app)
     from SIERRA_LIFE.app.independent.database import init_databases
     from SIERRA_LIFE.app.independent import models as independent_models
     init_databases(app)
@@ -332,28 +336,6 @@ def create_app(config_class=Config):
         return response
 
 
-    @app.after_request
-    def schedule_event_email_dispatch(response):
-        """Dispatch only email rows queued by this successful request, after response close.
-
-        Ordinary page loads never scan/process the global email queue. Provider
-        failures are isolated from the already committed business response.
-        """
-        delivery_ids = tuple(dict.fromkeys(int(value) for value in (getattr(g, "apex_email_delivery_ids", []) or [])))
-        if delivery_ids and 200 <= int(response.status_code) < 400:
-            flask_app = app
-            def _deliver_after_response():
-                try:
-                    with flask_app.app_context():
-                        from SIERRA_LIFE.app.modules.notifications.email_service import dispatch_delivery_ids
-                        dispatch_delivery_ids(delivery_ids)
-                except Exception:
-                    # The PostgreSQL outbox remains authoritative; Admin/CLI retry
-                    # can process the same rows later without affecting business success.
-                    pass
-            response.call_on_close(_deliver_after_response)
-        return response
-
     @app.template_filter("business_datetime")
     def business_datetime_filter(value):
         return format_business_datetime(value)
@@ -590,14 +572,6 @@ def register_cli(app: Flask):
     @click.option("--limit", default=20, type=click.IntRange(1, 100), show_default=True)
     @click.option("--workspace", type=click.Choice(["life"]), default="life", show_default=True)
     def email_outbox_dispatch(limit: int, workspace: str):
-        """Process pending/retryable APEX workflow email deliveries."""
-        from SIERRA_LIFE.app.modules.notifications.email_service import dispatch_due_deliveries
-        from SIERRA_LIFE.app.independent.database import business_context, verify_pair
-        try:
-            with business_context(workspace):
-                sent = dispatch_due_deliveries(limit=limit)
-        except Exception as exc:
-            db.session.rollback()
-            raise click.ClickException(str(exc)) from exc
-        click.echo(f"APEX email deliveries sent: {sent}")
-
+        """Compatibility command: historical email delivery is disabled."""
+        click.echo("Email queue processing is disabled. Historical queued emails were not sent. "
+                   "New notification emails are submitted immediately after business commit.")

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from apex_runtime.action_registry import destination as action_destination
 
 from sqlalchemy import case, exists, func, literal, or_, select
 from sqlalchemy.orm import joinedload, selectinload
@@ -189,7 +190,7 @@ def purchase_orders_statement(search: str = "", *, status: str = "", email_statu
             Supplier.name.ilike(supplier_pattern), Supplier.email.ilike(supplier_pattern)
         )))
     stmt = _apply_cancellation_filter(stmt, cancellation)
-    return _with_po_relations(stmt).order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))
+    return action_destination((_with_po_relations(stmt).order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))), 'purchase_order', PurchaseOrder.id)
 
 
 def accessible_requester_orders_statement(user, search: str = "", *, status: str = "", cancellation: str = "", summary_only: bool = False):
@@ -235,7 +236,7 @@ def accessible_requester_orders_statement(user, search: str = "", *, status: str
                             joinedload(PurchaseOrder.supplier_response), selectinload(PurchaseOrder.cancellation_requests))
     else:
         stmt = _with_po_relations(stmt)
-    return stmt.order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))
+    return action_destination((stmt.order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))), 'purchase_order', PurchaseOrder.id)
 
 
 def requester_orders_statement(requester_id: int, search: str = "", *, status: str = "", cancellation: str = ""):
@@ -383,12 +384,15 @@ def purchase_order_shortfalls_statement(search: str = "", *, status: str = "OPEN
         ))
     if status:
         stmt = stmt.where(PurchaseOrderShortfall.status == status)
-    return stmt.order_by(*action_first_order("purchase_order_shortfalls", PurchaseOrderShortfall.status, PurchaseOrderShortfall.created_at, PurchaseOrderShortfall.id))
+    return action_destination((stmt.order_by(*action_first_order("purchase_order_shortfalls", PurchaseOrderShortfall.status, PurchaseOrderShortfall.created_at, PurchaseOrderShortfall.id))), 'shortfall', PurchaseOrderShortfall.id)
 
 
 
 def open_purchase_orders_statement(search: str = "", *, status="", supplier="", sort=""):
     """POs with at least one explicit supplier answer, including zero."""
+    from flask import has_request_context, request
+    if has_request_context() and request.args.get('action_required'):
+        return purchase_orders_statement(search, status=status, supplier=supplier)
     positive = exists(
         select(1)
         .select_from(SupplierResponseLine)
@@ -428,12 +432,15 @@ def open_purchase_orders_statement(search: str = "", *, status="", supplier="", 
         pattern = f"%{str(supplier).strip()}%"
         stmt = stmt.where(PurchaseOrder.supplier.has(or_(Supplier.name.ilike(pattern), Supplier.email.ilike(pattern))))
     order = (PurchaseOrder.created_at.asc(), PurchaseOrder.id.asc()) if sort == 'oldest' else (PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc())
-    return _with_po_relations(stmt).order_by(*order)
+    return action_destination((_with_po_relations(stmt).order_by(*order)), 'purchase_order', PurchaseOrder.id)
 
 
 
 def pending_purchase_orders_statement(search: str = ""):
     """Pre-confirmation Procurement queue; positive Supplier Review belongs in Open Orders."""
+    from flask import has_request_context, request
+    if has_request_context() and request.args.get('action_required'):
+        return purchase_orders_statement(search)
     positive = exists(
         select(1).select_from(SupplierResponseLine)
         .join(SupplierResponse, SupplierResponse.id == SupplierResponseLine.supplier_response_id)
@@ -454,7 +461,7 @@ def pending_purchase_orders_statement(search: str = ""):
             PurchaseOrder.supplier.has(or_(Supplier.name.ilike(pattern), Supplier.email.ilike(pattern))),
             line_match,
         ))
-    return _with_po_relations(stmt).order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))
+    return action_destination((_with_po_relations(stmt).order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))), 'purchase_order', PurchaseOrder.id)
 
 
 def _local_receivable_open_line_exists():

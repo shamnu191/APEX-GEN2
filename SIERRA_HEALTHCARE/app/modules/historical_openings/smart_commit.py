@@ -291,4 +291,9 @@ def commit_smart_comparison(batch, *, actor, expected_version, correction_reason
         metadata={**result, 'sha256': batch.file_sha256, 'comparison_version': batch.version,
                   'file_name': batch.file_name, 'protocol': 'REQUEST_XLSX'})
     budget.check()
+    from apex_runtime.notification_changes import touch_sources
+    changed_source_ids = db.session.scalars(select(Stage.operations_line_id).where(
+        Stage.batch_id == batch.id, Stage.status == 'VALID',
+        Stage.action.in_(('NEW_LINE', 'UPDATE_LINE')), Stage.operations_line_id.is_not(None)))
+    touch_sources(db.session(), sales_change=changed_source_ids)
     return dict(result, replayed=False, batch_id=str(batch.id), reference=batch.reference)

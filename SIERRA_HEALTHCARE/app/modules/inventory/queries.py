@@ -1,3 +1,4 @@
+from apex_runtime.action_registry import destination as action_destination
 from sqlalchemy import String, cast
 from SIERRA_HEALTHCARE.app.core.reference_presentation import inventory_search
 from sqlalchemy import and_, case, exists, func, or_, select, literal
@@ -107,7 +108,7 @@ def inventory_list_statement(search: str = "", *, sfda_status: str = "", flag_st
                 location_match,
             )
         )
-    return _with_list_relations(stmt).order_by(InventoryReceipt.created_at.desc(), InventoryReceipt.id.desc())
+    return action_destination((_with_list_relations(stmt).order_by(InventoryReceipt.created_at.desc(), InventoryReceipt.id.desc())), 'inventory_receipt', InventoryReceipt.id)
 
 
 def inventory_by_id_statement(receipt_id: int):
@@ -823,7 +824,7 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
             PurchaseOrder.po_ref.ilike(pattern), Shipment.shipment_ref.ilike(pattern),
             batch_search(pattern),
         ))
-    return stmt.order_by(InboundReceipt.created_at.desc(), InboundReceiptLine.id.desc())
+    return action_destination((stmt.order_by(InboundReceipt.created_at.desc(), InboundReceiptLine.id.desc())), 'inbound_receipt_line', InboundReceiptLine.id)
 
 
 

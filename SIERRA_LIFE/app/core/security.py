@@ -35,6 +35,10 @@ def _coerce_permissions(value) -> ModulePermissions:
 
 
 def _permission_map(user) -> dict[str, ModulePermissions]:
+    from apex_runtime.notification_projection import permission_cache
+    projection_cache = permission_cache(user)
+    if projection_cache is not None and 'permissions' in projection_cache:
+        return projection_cache['permissions']
     cache_key = f"user_permission_map_{getattr(user, 'id', 'none')}"
     if has_request_context() and hasattr(g, cache_key):
         return getattr(g, cache_key)
@@ -52,6 +56,8 @@ def _permission_map(user) -> dict[str, ModulePermissions]:
     }
     if has_request_context():
         setattr(g, cache_key, result)
+    if projection_cache is not None:
+        projection_cache['permissions'] = result
     return result
 
 

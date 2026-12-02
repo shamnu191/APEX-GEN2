@@ -263,7 +263,11 @@ def users():
         tab = "staff"
     page_number = request.args.get("page", 1, type=int)
     stmt = select(User).outerjoin(SalesProfile, SalesProfile.user_id == User.id).options(selectinload(User.module_permissions), selectinload(User.sales_profile).selectinload(SalesProfile.supervisor_user).selectinload(User.sales_profile)).order_by(User.is_admin.desc(), User.username.asc(), User.id.asc())
-    if tab == "staff":
+    if request.args.get("action_required") == "admin.access_requests":
+        # The registered reset work includes eligible blocked and Sales users;
+        # the ordinary initial Staff tab must not hide part of that work set.
+        pass
+    elif tab == "staff":
         stmt = stmt.where(or_(User.staff_access.is_(True), User.is_factory_account.is_(True), User.is_admin.is_(True)))
     elif tab == "sales":
         stmt = stmt.where(SalesProfile.id.is_not(None))
@@ -272,6 +276,8 @@ def users():
     if q:
         pattern = f"%{q}%"
         stmt = stmt.where(or_(User.username.ilike(pattern), User.email.ilike(pattern), SalesProfile.display_name.ilike(pattern)))
+    from apex_runtime.action_registry import destination
+    stmt = destination(stmt, "managed_user", User.id, current_user)
     user_page = paginate(stmt, page=page_number)
     summaries = {}
     permission_snapshots = {}

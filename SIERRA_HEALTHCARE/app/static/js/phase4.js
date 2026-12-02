@@ -601,6 +601,14 @@
     if(srReason)srReason.value='';srSetEditable(true);srClear();srRecalc();
   };
   let current=null,currentDetailsUrl='',currentUpdateUrl='',currentDispatchUrl='',historyReadOnly=false;
+  document.addEventListener('apex:procurement-lifecycle-updated',event=>{
+    const change=event.detail;
+    if(!openOrdersMode||!current||!change?.operational_view||String(current.id_exact??current.id)!==String(change.id))return;
+    current.operational_view=change.operational_view;
+    current.open_order_status_label=change.status_label;
+    setText('poProgressStatus',change.status_label);
+    window.ApexOpenOrderView?.update(content,change.operational_view);
+  });
   const showError=m=>{error.textContent=m;error.hidden=false;}; const clearError=()=>{error.hidden=true;error.textContent='';};
   const closePo=()=>{setModal(poModal,false);poModal.classList.remove('cancellation-review-active');content.hidden=true;loading.hidden=true;clearError();current=null;};
   const setPoEdit=on=>{const editing=Boolean(on&&current?.can_edit);if(enablePo)enablePo.checked=editing;if(ordered)ordered.readOnly=true;if(supplier)supplier.readOnly=true;if(poEditBadge)poEditBadge.hidden=!editing;if(poEditReasonSection)poEditReasonSection.hidden=!editing;if(savePo)savePo.hidden=!editing;if(cancelPo)cancelPo.hidden=!editing;if(multiEditNote)multiEditNote.hidden=Number(current?.line_count||0)<=1;};
@@ -878,6 +886,25 @@
   const etaOpen=document.getElementById('shipmentOpenEtaUpdate');
   const etaOld=document.getElementById('shipmentEtaOld'),etaNew=document.getElementById('shipmentEtaNew'),etaRemarks=document.getElementById('shipmentEtaRemarks');
   const etaError=document.getElementById('shipmentEtaUpdateError'),etaSubmit=document.getElementById('shipmentEtaUpdateSubmit');
+  const notifyShipmentSaved=(shipment,message,previousId)=>{
+    const id=String(detailsUrl.match(/\/shipments\/(\d+)\/details(?:[?#]|$)/)?.[1]??shipment?.id_exact??shipment?.id??previousId??'');
+    if(shipment){
+      fill(shipment);
+      const row=document.querySelector(`tr[data-shipment-row="${CSS.escape(id)}"]`);
+      if(row){
+        const table=row.closest('table'),cells=new Map([...table.tHead.rows[0].cells].map(header=>[header.dataset.layoutColumn,row.cells[header.cellIndex]]));
+        const put=(key,selector,value)=>{const node=cells.get(key)?.querySelector(selector);if(node){node.textContent=value;node.title=value;}};
+        const day=value=>String(value||'').replace(/^(\d{4})-(\d{2})-(\d{2})$/,'$3-$2-$1')||'—';
+        put('bl_no','.cell-primary',shipment.bl_number||'Not Recorded');
+        put('transport','.category-chip',shipment.transport_mode==='AIR'?'Air':'Sea');
+        put('eta','.cell-primary',day(shipment.expected_arrival_date));
+        put('eta','.cell-secondary','Dispatched '+day(shipment.dispatch_date));
+        put('products','.cell-secondary',formatQty(shipment.shipped_qty)+' qty');
+      }
+    }
+    toast(message||'Shipment details saved.');
+    document.dispatchEvent(new CustomEvent('apex:shipment-saved',{detail:{shipment_id:id,po_ids:[...new Set((shipment?.lines||[]).map(line=>String(line.purchase_order_id||line.po_id||'')).filter(Boolean))]}}));
+  };
   const closeEta=()=>setModal(etaModal,false);
   etaModal?.querySelectorAll('[data-eta-modal-close]').forEach(button=>button.addEventListener('click',closeEta));
   etaOpen?.addEventListener('click',()=>{
@@ -899,7 +926,10 @@
         method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({old_eta:etaOld.value,new_eta:etaNew.value,remarks:etaRemarks.value.trim()})
       });
-      closeEta();close();successReload(result.message);
+      const previousId=current?.id_exact??current?.id;
+      closeEta();
+      if(!result.shipment)await loadDetails();
+      notifyShipmentSaved(result.shipment||(content.hidden?null:current),result.message,previousId);
     }catch(e){etaError.textContent=e.message||'Unable to update ETA.';etaError.hidden=false;}
     finally{etaSubmit.disabled=false;}
   });
@@ -960,7 +990,7 @@
   async function open(button){updateUrl=button.dataset.updateUrl;detailsUrl=button.dataset.detailsUrl;setModal(modal,true);await loadDetails();}
   document.addEventListener('click',event=>{const b=event.target.closest('.shipment-details-trigger');if(b){event.preventDefault();open(b);}});
   const collectLines=()=>[...modal.querySelectorAll('[data-shipment-line-editor]')].map(editor=>({shipment_line_id:Number(editor.dataset.lineId),shipped_qty:editor.querySelector('[data-shipment-line-qty]').value.trim(),batches:cloneBatches(shipmentBatchDrafts.get(Number(editor.dataset.lineId))||[])}));
-  save?.addEventListener('click',async()=>{error.hidden=true;save.disabled=true;try{const data=await fetchJson(updateUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({transport_mode:mode.value,dispatch_date:dispatchDate.value,expected_arrival_date:eta.value,old_etd:current.dispatch_date,old_eta:current.expected_arrival_date,bl_number:blNumber?blNumber.value.trim():'',container_number:containerNumber?containerNumber.value.trim():'',edit_reason:document.getElementById('shipmentEditReason').value,manifest_version:current.manifest_version,lines:collectLines()})});close();successReload(data.message);}catch(e){showError(e.message);save.disabled=false;}});
+  save?.addEventListener('click',async()=>{error.hidden=true;save.disabled=true;try{const data=await fetchJson(updateUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({transport_mode:mode.value,dispatch_date:dispatchDate.value,expected_arrival_date:eta.value,old_etd:current.dispatch_date,old_eta:current.expected_arrival_date,bl_number:blNumber?blNumber.value.trim():'',container_number:containerNumber?containerNumber.value.trim():'',edit_reason:document.getElementById('shipmentEditReason').value,manifest_version:current.manifest_version,lines:collectLines()})});const previousId=current?.id_exact??current?.id;if(!data.shipment)await loadDetails();notifyShipmentSaved(data.shipment||(content.hidden?null:current),data.message,previousId);}catch(e){showError(e.message);}finally{save.disabled=false;}});
   const openId=new URLSearchParams(window.location.search).get('open');if(openId){const row=document.querySelector(`[data-shipment-row="${CSS.escape(openId)}"] .shipment-details-trigger`);if(row)setTimeout(()=>open(row),100);}
 })();
 

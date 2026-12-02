@@ -196,4 +196,9 @@ def commit_request(batch, *, actor, expected_version):
     budget.check()
     LOG.info('confirm_prepared rows=%s imported=%s openings=%s seconds=%s',
         seen, result['imported_lines'], result['openings_created'], budget.elapsed)
+    from apex_runtime.notification_changes import touch_sources
+    changed_source_ids = db.session.scalars(select(Stage.operations_line_id).where(
+        Stage.batch_id == batch.id, Stage.status == 'VALID',
+        Stage.action.in_(('NEW_LINE', 'UPDATE_LINE')), Stage.operations_line_id.is_not(None)))
+    touch_sources(db.session(), sales_change=changed_source_ids)
     return dict(result, replayed=False, batch_id=batch.id, reference=batch.reference)

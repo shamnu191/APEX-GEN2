@@ -155,6 +155,16 @@ def parse_invoice_workbook(data):
         wb.close()
 
 
+_INVOICE_TEMPLATE_PATH = (
+    Path(__file__).resolve().parent / 'assets' / 'APEX_GEN2_Invoice_Upload_Template_Updated.xlsx'
+)
+
+
+def invoice_template_path() -> Path:
+    """Locate the packaged approved workbook independently of the working directory."""
+    return _INVOICE_TEMPLATE_PATH
+
+
 def invoice_template_bytes():
-    """Return the approved workbook unchanged, including its Field Guide."""
-    return BytesIO((Path(__file__).parent / 'assets' / 'APEX_GEN2_Invoice_Upload_Template_Updated.xlsx').read_bytes())
+    """Return an independent byte stream for callers that require in-memory content."""
+    return BytesIO(invoice_template_path().read_bytes())

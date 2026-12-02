@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Identity, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Identity, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from SIERRA_LIFE.app.core.timezone import utcnow
@@ -32,6 +32,9 @@ class Notification(db.Model):
         CheckConstraint(f"source_type IN ({_SOURCE_TYPES_SQL})", name="ck_notifications_source_type"),
         CheckConstraint(f"category IN ({_CATEGORY_SQL})", name="ck_notifications_category"),
         CheckConstraint(f"presentation_type IN ({_PRESENTATION_SQL})", name="ck_notifications_presentation_type"),
+        Index("uq_notifications_action_identity", "recipient_user_id", "action_identity", unique=True, postgresql_where=text("action_identity IS NOT NULL")),
+        Index("ix_notifications_pending_recipient", "recipient_user_id", "action_provider", "id", postgresql_where=text("action_pending = true")),
+        Index("ix_notifications_pending_source", "action_provider", "action_parent_id", postgresql_where=text("action_pending = true")),
         Index("ix_notifications_recipient_read_created", "recipient_user_id", "is_read", "created_at", "id"),
         Index("ix_notifications_recipient_created", "recipient_user_id", "created_at", "id"),
         Index("ix_notifications_recipient_category_created", "recipient_user_id", "category", "created_at", "id"),
@@ -56,6 +59,16 @@ class Notification(db.Model):
     is_read: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     read_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+    # Notification lifecycle is independent of the acknowledgement/read flag.
+    # These references contain no copied business quantities or transactions.
+    action_identity: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    action_provider: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    action_unit_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    action_parent_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    action_pending: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    action_updated_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    action_resolved_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     recipient = relationship("User", foreign_keys=[recipient_user_id])
     task = relationship("Task", foreign_keys=[task_id])

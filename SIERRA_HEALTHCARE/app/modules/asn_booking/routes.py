@@ -1,3 +1,4 @@
+from apex_runtime.action_registry import destination as action_destination
 from io import BytesIO
 from math import ceil
 from flask import Blueprint,render_template,request,jsonify,send_file,current_app,abort,url_for
@@ -49,7 +50,7 @@ def listing():
         if end:dates=dates.where(OperationsBooking.delivery_date<=end)
         stmt=stmt.where(ASNBooking.id.in_(dates))
     if request.args.get('status'):stmt=stmt.where(ASNBooking.status==services.status_value(request.args['status'],allow_returned=True))
-    return stmt.order_by(ASNBooking.id.asc() if request.args.get('order')=='oldest' else ASNBooking.id.desc())
+    return action_destination((stmt.order_by(ASNBooking.id.asc() if request.args.get('order')=='oldest' else ASNBooking.id.desc())), 'asn', ASNBooking.id)
 @bp.get('/')
 def index():
     from SIERRA_HEALTHCARE.app.core.list_pagination import list_size

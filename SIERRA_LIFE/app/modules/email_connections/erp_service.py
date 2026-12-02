@@ -1,4 +1,6 @@
-"""Durable centralized ERP email service using the existing shared db session.
+"""Explicit supplier-document email service using the existing shared db session.
+
+Notification/system mail bypasses this historical outbox completely.
 
 Call enqueue_message inside a business transaction, commit it, then dispatch.
 A durable SENDING claim precedes any external request. Unknown submissions are
@@ -77,6 +79,8 @@ def save_sender(*, actor, provider, sender_email, display_name, enabled):
 def enqueue_message(*, actor_id, purpose, idempotency_key, to, cc=None, subject, text_body,
                     html_body=None, attachments=(), purchase_order_id=None,
                     notification_delivery_id=None, source_state_token=None):
+    if purpose != 'PURCHASE_ORDER':
+        raise ValueError('Notification/system email queues are disabled. Emit the new event in its owning transaction for immediate after-commit SMTP.')
     primary, copies = normalize_recipients(to, cc)
     subject = validate_content(subject,text_body,html_body,attachments)
     if purpose not in {'PURCHASE_ORDER','NOTIFICATION','SYSTEM'}: raise ValueError('Invalid email business purpose.')
@@ -197,6 +201,10 @@ def dispatch_message(message_id, *, retry_failed=False):
     row = db.session.execute(_message_query(message_id)).scalar_one_or_none()
     if row is None:
         db.session.rollback(); return DispatchResult(int(message_id),'SENDING','Message is unavailable or another sender is processing it.')
+    if row.purpose != 'PURCHASE_ORDER' or row.notification_delivery_id is not None:
+        db.session.rollback()
+        return DispatchResult(int(message_id), 'DISABLED',
+            'Historical notification/system email delivery is disabled. No replay or retry was performed.')
     if row.status == 'SUBMITTED':
         db.session.rollback(); return DispatchResult(int(message_id),'SUBMITTED')
     if row.status in {'SENDING','UNKNOWN'}:

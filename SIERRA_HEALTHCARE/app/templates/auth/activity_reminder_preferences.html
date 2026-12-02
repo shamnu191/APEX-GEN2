@@ -1,0 +1,10 @@
+<section class="panel profile-section-card" id="activityReminderPreferences" aria-labelledby="activityReminderHeading">
+  <div class="profile-section-head"><div><p class="eyebrow">WORKFLOW REMINDERS</p><h3 id="activityReminderHeading">Action Reminder Interval</h3><p>Remind me about activities that currently require my action. Each compact reminder stays visible for six seconds.</p></div></div>
+  <form id="activityReminderPreferenceForm" method="post" action="{{ workspace_url_for('notifications.reminder_preferences_api') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="expected_version" id="activityReminderPreferenceVersion" value="">
+    <label class="form-field" for="activityReminderInterval"><span>Reminder interval</span><select id="activityReminderInterval" name="minutes" disabled><option value="">Loading saved preference…</option></select></label>
+    <p class="apex-reminder-preference-status" id="activityReminderPreferenceStatus" role="status" aria-live="polite"></p>
+    <div class="profile-navigation-actions"><button type="button" class="btn btn-secondary" id="activityReminderPreferenceReload" hidden>Reload Saved Preference</button><button class="btn btn-primary" id="activityReminderPreferenceSave" type="submit" disabled>Save Reminder Interval</button></div>
+  </form>
+</section>

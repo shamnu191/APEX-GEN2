@@ -4,6 +4,7 @@ The legacy issued header/lines remain the financial source. New rows describe
 workflow and correction history; none creates stock or another invoice master.
 """
 from __future__ import annotations
+from apex_runtime.action_registry import destination as action_destination
 
 from collections import defaultdict
 from datetime import date, datetime, timezone
@@ -293,30 +294,53 @@ def ensure_workflow(invoice,user=None):
     return workflow
 
 
-def _po_completion_subquery(name='invoice_po_completion'):
+def _invoice_doe_subquery(name, *, line_ids=None):
+    """Reuse canonical DOE arithmetic, optionally restricting its aggregate input."""
     from SIERRA_HEALTHCARE.app.modules.operations.fulfillment_aggregates import effective_doe_qty_subquery
-    doe=effective_doe_qty_subquery(name+'_doe')
-    return (select(OperationsOrderLine.operations_order_id.label('order_id'),
+    aggregate=effective_doe_qty_subquery(name)
+    if line_ids is None:return aggregate
+    from SIERRA_HEALTHCARE.app.modules.operations.fulfillment_models import SalesDOEEntry
+    return aggregate.element.where(SalesDOEEntry.operations_order_line_id.in_(line_ids)).subquery(name)
+
+
+def _po_completion_subquery(name='invoice_po_completion', *, order_ids=None):
+    # Completion needs every line of the affected PO, including uninvoiced lines.
+    line_ids=None if order_ids is None else select(OperationsOrderLine.id).where(OperationsOrderLine.operations_order_id.in_(order_ids))
+    doe=_invoice_doe_subquery(name+'_doe',line_ids=line_ids)
+    stmt=(select(OperationsOrderLine.operations_order_id.label('order_id'),
         func.bool_and(or_(OperationsOrderLine.is_active.is_(False),OperationsOrderLine.is_cancelled.is_(True),
             OperationsOrderLine.line_type=='PENALTY',func.coalesce(OperationsOrderLine.delivered,0)+func.coalesce(doe.c.doe_qty,0)>=func.coalesce(OperationsOrderLine.quantity,0))).label('complete'))
-        .outerjoin(doe,doe.c.operations_order_line_id==OperationsOrderLine.id).group_by(OperationsOrderLine.operations_order_id).subquery(name))
+        .outerjoin(doe,doe.c.operations_order_line_id==OperationsOrderLine.id))
+    if order_ids is not None:stmt=stmt.where(OperationsOrderLine.operations_order_id.in_(order_ids))
+    return stmt.group_by(OperationsOrderLine.operations_order_id).subquery(name)
 
 
 def _base_register(user, *, invoice_ids=None):
     """One SQL row per fully authorized invoice, with no multiplicative history join."""
     op=_operation_expr()
-    from SIERRA_HEALTHCARE.app.modules.operations.fulfillment_aggregates import effective_doe_qty_subquery
-    doe=effective_doe_qty_subquery('invoice_po_doe')
-    completion=_po_completion_subquery()
-    delivered_at=(select(OperationsBooking.operations_entry_id.label('line_id'),func.max(OperationsBooking.delivered_at).label('at'))
-        .where(OperationsBooking.status=='DELIVERED').group_by(OperationsBooking.operations_entry_id).subquery('invoice_delivery_time'))
+    line_ids=order_ids=None
+    if invoice_ids is not None:
+        invoice_ids=tuple(invoice_ids)
+        targets=(select(InvoiceLine.operations_order_line_id,InvoiceLine.operations_order_id)
+            .where(InvoiceLine.invoice_id.in_(invoice_ids)).distinct().cte('invoice_register_targets'))
+        line_ids=select(targets.c.operations_order_line_id)
+        order_ids=select(targets.c.operations_order_id)
+    doe=_invoice_doe_subquery('invoice_po_doe',line_ids=line_ids)
+    completion=_po_completion_subquery(order_ids=order_ids)
+    delivered_stmt=(select(OperationsBooking.operations_entry_id.label('line_id'),func.max(OperationsBooking.delivered_at).label('at'))
+        .where(OperationsBooking.status=='DELIVERED'))
+    if line_ids is not None:delivered_stmt=delivered_stmt.where(OperationsBooking.operations_entry_id.in_(line_ids))
+    delivered_at=delivered_stmt.group_by(OperationsBooking.operations_entry_id).subquery('invoice_delivery_time')
     # Delivery coverage follows the canonical invoice issue sequence for each exact
     # Operations line. Earlier partial invoices retain coverage; a later invoice
     # cannot reuse their delivered quantity. This creates no inventory movement.
-    coverage=(select(InvoiceLine.id.label('invoice_line_id'),
+    coverage_stmt=(select(InvoiceLine.id.label('invoice_line_id'),
         func.sum(InvoiceLine.effective_qty).over(partition_by=InvoiceLine.operations_order_line_id,
             order_by=(Invoice.created_at,Invoice.id,InvoiceLine.id),rows=(None,0)).label('required_delivery_qty'))
-        .join(Invoice,Invoice.id==InvoiceLine.invoice_id).where(Invoice.status=='ACTIVE').subquery('invoice_delivery_coverage'))
+        .join(Invoice,Invoice.id==InvoiceLine.invoice_id).where(Invoice.status=='ACTIVE'))
+    # Keep the entire selected line's issue sequence, not just changed invoices.
+    if line_ids is not None:coverage_stmt=coverage_stmt.where(InvoiceLine.operations_order_line_id.in_(line_ids))
+    coverage=coverage_stmt.subquery('invoice_delivery_coverage')
     line_stmt=(select(InvoiceLine.invoice_id.label('invoice_id'),func.count(InvoiceLine.id).label('item_count'),
         func.sum(InvoiceLine.invoice_qty).label('original_qty'),func.sum(InvoiceLine.effective_qty).label('total_qty'),
         func.sum(InvoiceLine.cancelled_qty).label('cancelled_qty'),func.sum(InvoiceLine.line_value).label('issued_value'),
@@ -340,20 +364,24 @@ def _base_register(user, *, invoice_ids=None):
     if invoice_ids is not None:line_stmt=line_stmt.where(InvoiceLine.invoice_id.in_(invoice_ids))
     line_stmt=line_stmt.group_by(InvoiceLine.invoice_id).having(func.bool_and(allowed))
     lines=line_stmt.subquery('invoice_register_lines')
-    submission_evidence=(select(MarketplaceSubmission.id.label('submission_id'),
+    evidence_stmt=(select(MarketplaceSubmission.id.label('submission_id'),
         func.bool_or(InvoiceWorkflow.nupco_gr_number.is_not(None)).label('has_nupco_gr'))
         .outerjoin(InvoiceMarketplaceLink,InvoiceMarketplaceLink.submission_id==MarketplaceSubmission.id)
-        .outerjoin(InvoiceWorkflow,InvoiceWorkflow.invoice_id==InvoiceMarketplaceLink.invoice_id)
-        .group_by(MarketplaceSubmission.id).subquery('invoice_marketplace_evidence'))
-    slots=(select(MarketplaceSubmission.operations_order_id.label('po_id'),func.count(MarketplaceSubmission.id).label('used'),
+        .outerjoin(InvoiceWorkflow,InvoiceWorkflow.invoice_id==InvoiceMarketplaceLink.invoice_id))
+    if order_ids is not None:
+        linked_submissions=select(InvoiceMarketplaceLink.submission_id).where(InvoiceMarketplaceLink.invoice_id.in_(invoice_ids))
+        evidence_stmt=evidence_stmt.where(or_(MarketplaceSubmission.operations_order_id.in_(order_ids),MarketplaceSubmission.id.in_(linked_submissions)))
+    submission_evidence=evidence_stmt.group_by(MarketplaceSubmission.id).subquery('invoice_marketplace_evidence')
+    slots_stmt=(select(MarketplaceSubmission.operations_order_id.label('po_id'),func.count(MarketplaceSubmission.id).label('used'),
         func.bool_and(submission_evidence.c.has_nupco_gr).label('all_approved'),
         func.count(MarketplaceSubmission.id).label('joinable'))
-        .join(submission_evidence,submission_evidence.c.submission_id==MarketplaceSubmission.id)
-        .group_by(MarketplaceSubmission.operations_order_id).subquery('invoice_marketplace_slots'))
+        .join(submission_evidence,submission_evidence.c.submission_id==MarketplaceSubmission.id))
+    if order_ids is not None:slots_stmt=slots_stmt.where(MarketplaceSubmission.operations_order_id.in_(order_ids))
+    slots=slots_stmt.group_by(MarketplaceSubmission.operations_order_id).subquery('invoice_marketplace_slots')
     effective_operation=case((InvoiceWorkflow.resolved_operation_type.is_not(None),InvoiceWorkflow.resolved_operation_type),
         (and_(lines.c.operation_count==1,lines.c.operation_candidate!='review'),lines.c.operation_candidate),else_='review')
     # Required sibling invoice stages are evaluated against real canonical IDs.
-    sibling=(select(InvoiceLine.operations_order_id.label('po_id'),
+    sibling_stmt=(select(InvoiceLine.operations_order_id.label('po_id'),
         func.bool_and(or_(Invoice.status=='CANCELLED',and_(InvoiceMarketplaceLink.id.is_not(None),
             MarketplaceSubmission.external_reference.is_not(None),InvoiceWorkflow.nupco_gr_number.is_not(None),
             Invoice.gr_status=='GR',InvoiceLine.financial_review_required.is_(False),Invoice.external_reconciliation_required.is_(False)))).label('all_ready'))
@@ -361,10 +389,13 @@ def _base_register(user, *, invoice_ids=None):
         .outerjoin(InvoiceMarketplaceLink,InvoiceMarketplaceLink.invoice_id==Invoice.id)
         .outerjoin(MarketplaceSubmission,MarketplaceSubmission.id==InvoiceMarketplaceLink.submission_id)
         .join(OperationsOrderLine,OperationsOrderLine.id==InvoiceLine.operations_order_line_id)
-        .outerjoin(POType,POType.id==OperationsOrderLine.po_type_id).where(op=='marketplace')
-        .group_by(InvoiceLine.operations_order_id).subquery('invoice_marketplace_siblings'))
-    last_paid_date=(select(InvoicePayment.invoice_id.label('invoice_id'),func.max(InvoicePayment.id).label('payment_id'))
-        .where(InvoicePayment.status=='PAID',InvoicePayment.payment_date.is_not(None)).group_by(InvoicePayment.invoice_id).subquery('invoice_actual_payment_date'))
+        .outerjoin(POType,POType.id==OperationsOrderLine.po_type_id).where(op=='marketplace'))
+    if order_ids is not None:sibling_stmt=sibling_stmt.where(InvoiceLine.operations_order_id.in_(order_ids))
+    sibling=sibling_stmt.group_by(InvoiceLine.operations_order_id).subquery('invoice_marketplace_siblings')
+    paid_stmt=(select(InvoicePayment.invoice_id.label('invoice_id'),func.max(InvoicePayment.id).label('payment_id'))
+        .where(InvoicePayment.status=='PAID',InvoicePayment.payment_date.is_not(None)))
+    if invoice_ids is not None:paid_stmt=paid_stmt.where(InvoicePayment.invoice_id.in_(invoice_ids))
+    last_paid_date=paid_stmt.group_by(InvoicePayment.invoice_id).subquery('invoice_actual_payment_date')
     paid_record=aliased(InvoicePayment,name='invoice_paid_date_record')
     base=(select(Invoice.id.label('id'),Invoice.invoice_number,Invoice.invoice_date,Invoice.currency,Invoice.created_at,
         Invoice.gr_status,Invoice.gr_received_at,or_(Invoice.paid,func.coalesce(InvoiceWorkflow.payment_status=='PAID',False)).label('paid'),
@@ -462,7 +493,7 @@ def _filters_query(register,filters,*,include_queue=True):
     elif cancellation:raise InvoiceValidationError('Choose a valid cancellation status.')
     if include_queue and filters.get('queue'):
         stmt=stmt.where(queue_predicate(register,str(filters['queue'])))
-    return stmt
+    return action_destination((stmt), 'invoice', register.c.id)
 
 
 def queue_predicate(r,key):

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from apex_runtime.action_registry import destination as action_destination
 
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import joinedload, selectinload
@@ -49,7 +50,7 @@ def upcoming_shipments_statement(search: str = "", *, status: str = "", transpor
     stmt = filter_workflow_status(stmt, "shipments", Shipment.status, status)
     if transport:
         stmt = stmt.where(Shipment.transport_mode == transport)
-    return _with_relations(stmt).order_by(*action_first_order("shipments", Shipment.status, Shipment.created_at, Shipment.id))
+    return action_destination((_with_relations(stmt).order_by(*action_first_order("shipments", Shipment.status, Shipment.created_at, Shipment.id))), 'shipment', Shipment.id)
 
 
 def shipment_by_id_statement(shipment_id: int):

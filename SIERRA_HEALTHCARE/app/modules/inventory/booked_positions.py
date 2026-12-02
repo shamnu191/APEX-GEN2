@@ -13,11 +13,13 @@ from SIERRA_HEALTHCARE.app.modules.locations.models import Location
 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import operations_line_scope_predicate, scope_for_user
 
 
-def booking_positions_statement(user=None):
+def booking_positions_statement(user=None, *, booking_ids=None):
     from SIERRA_HEALTHCARE.app.modules.transfer_out.models import TransferOut, TransferOutLine
     issued=(select(TransferOutLine.transfer_out_id, TransferOutLine.inventory_receipt_location_id.label('source_id'),
         func.sum(TransferOutLine.quantity).label('quantity')).join(TransferOut,TransferOut.id==TransferOutLine.transfer_out_id)
-        .where(TransferOut.status=='Confirmed').group_by(TransferOutLine.transfer_out_id,TransferOutLine.inventory_receipt_location_id).subquery())
+        .where(TransferOut.status=='Confirmed',
+            TransferOutLine.transfer_out_id.in_(select(B.transfer_out_id).where(B.id.in_(booking_ids))) if booking_ids is not None else True)
+        .group_by(TransferOutLine.transfer_out_id,TransferOutLine.inventory_receipt_location_id).subquery())
     quantity=func.greatest(0,P.allocated_qty-func.coalesce(issued.c.quantity,0))
     stmt=(select(literal('booking').label('kind'),P.id.label('position_id'),B.booking_header_id.label('parent_id'),
         B.id.label('booking_id'),B.operations_entry_id,L.line_number,O.external_po_number.label('po_number'),
@@ -32,6 +34,7 @@ def booking_positions_statement(user=None):
         .outerjoin(InventoryStockRemoval,InventoryStockRemoval.inventory_receipt_id==I.id)
         .outerjoin(issued,(issued.c.transfer_out_id==B.transfer_out_id)&(issued.c.source_id==P.inventory_allocation_id))
         .where(A.status=='ACTIVE',quantity>0,InventoryStockRemoval.id.is_(None),I.inventory_reset_run_id.is_(None)))
+    if booking_ids is not None:stmt=stmt.where(B.id.in_(booking_ids))
     scope=operations_line_scope_predicate(user) if user is not None else None
     return stmt.where(scope) if scope is not None else stmt
 

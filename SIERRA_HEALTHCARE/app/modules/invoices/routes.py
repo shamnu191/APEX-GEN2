@@ -24,7 +24,7 @@ from SIERRA_HEALTHCARE.app.modules.invoices.services import (
 )
 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import scope_for_user
 from SIERRA_HEALTHCARE.app.core.upload_contracts import MAX_XLSX_ROWS
-from SIERRA_HEALTHCARE.app.modules.invoices.uploading import upload_bytes, parse_invoice_workbook, invoice_template_bytes
+from SIERRA_HEALTHCARE.app.modules.invoices.uploading import upload_bytes, parse_invoice_workbook, invoice_template_path
 from SIERRA_HEALTHCARE.app.modules.invoices.upload_flow import (preview_token, checked_preview, begin_idempotent_import, record_import)
 from SIERRA_HEALTHCARE.app.modules.invoices.universal_upload import (
     build_preview as universal_preview, public_preview as public_universal_preview,
@@ -381,7 +381,12 @@ def excel_errors():
 @login_required
 @invoices_edit_required
 def excel_template():
-    return send_file(invoice_template_bytes(), as_attachment=True, download_name="APEX_GEN2_Invoice_Upload_Template_Updated.xlsx", mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", max_age=0)
+    template = invoice_template_path()
+    return send_file(
+        template, as_attachment=True, download_name=template.name,
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        conditional=True, max_age=0,
+    )
 
 
 @bp.get("/export.xlsx")

@@ -1,4 +1,5 @@
 """Sales-only submissions; approval is the only path into effective orders."""
+from apex_runtime.action_registry import destination as action_destination
 import hashlib,json,re
 from sqlalchemy import select,func
 from sqlalchemy.orm import selectinload,joinedload
@@ -24,7 +25,7 @@ def approval_statement(user):
         stmt=stmt.where(SalesOrderApproval.requester_id==user.id)
     if not delivery_cost_allowed(user):
         stmt=stmt.where(~SalesOrderApproval.lines.any(SalesOrderApprovalLine.item.has(delivery_cost_item_predicate())))
-    return stmt
+    return action_destination((stmt), 'sales_approval', SalesOrderApproval.id, user=user)
 
 
 def submit_sales_order(payload, actor):

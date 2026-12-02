@@ -113,7 +113,12 @@
     const form=link.closest('form[method=get]');
     if(form&&/^clear(?: filters)?$/i.test(link.textContent.trim())){event.preventDefault();event.stopImmediatePropagation();clear(form);return;}
     if(!adapter()||document.getElementById('invoiceWorkspace'))return;
-    if(link.closest('.pagination-row,.aw-index .aw-pager')){event.preventDefault();event.stopImmediatePropagation();refresh(link.href);}
+    if(link.closest('.pagination-row,.aw-index .aw-pager')){
+      event.preventDefault();event.stopImmediatePropagation();const target=ownURL(link.href);
+      const actionRequired=new URL(location.href).searchParams.get('action_required');
+      if(actionRequired&&!target.searchParams.has('action_required'))target.searchParams.set('action_required',actionRequired);
+      refresh(target);
+    }
   },true);
   // Back/Forward uses the applied URL; unsent edits never become request criteria.
   window.addEventListener('popstate',()=>{if(adapter())refresh(location.href,{historyMode:'none'});});

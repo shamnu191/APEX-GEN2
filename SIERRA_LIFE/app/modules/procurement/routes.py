@@ -6,7 +6,7 @@ import hashlib
 import re
 from uuid import uuid4
 
-from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, send_file, url_for
+from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, send_file, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import joinedload, selectinload
@@ -1571,6 +1571,13 @@ def my_orders():
         status_options=CURRENT_STATUS_LABELS,
         cancellation_filter=cancellation_filter,
         cancellation_options=CANCEL_STATE_LABELS,
+        # The requester-scoped export is optional in the independent Life app.
+        order_request_export_urls={
+            "full": url_for("procurement.export_order_requests"),
+            "filtered": url_for("procurement.export_order_requests", q=q,
+                                status=status_filter, cancellation=cancellation_filter),
+        } if ("procurement.export_order_requests" in current_app.view_functions
+              and module_permissions(current_user, "procurement_my_orders").view) else None,
     )
 
 

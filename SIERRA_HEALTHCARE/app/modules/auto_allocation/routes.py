@@ -289,6 +289,8 @@ def draft_list():
             AutoAllocationDraftLine.draft_id == AutoAllocationDraft.id,
             AutoAllocationDraftLine.operations_entry_id.in_(matching_lines)))
         stmt = stmt.where(or_(AutoAllocationDraft.draft_ref.ilike(needle, escape="\\"), matching_draft_line))
+    from apex_runtime.action_registry import destination
+    stmt = destination(stmt, "auto_allocation_draft", AutoAllocationDraft.id, current_user)
     if scope == "active":
         if validation == "valid": stmt = stmt.where(~attention)
         elif validation == "attention": stmt = stmt.where(attention)

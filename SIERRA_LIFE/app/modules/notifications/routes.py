@@ -3,6 +3,8 @@ from __future__ import annotations
 from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import func, select, update
+from apex_runtime.notification_feed import informational_predicate, module_url as notification_module_url
+from SIERRA_LIFE.app.modules.tasks.models import Task
 from sqlalchemy.orm import selectinload
 
 from SIERRA_LIFE.app.core.pagination import paginate
@@ -26,7 +28,6 @@ bp = Blueprint("notifications", __name__, url_prefix="/notifications", template_
 
 PRESENTATION_LABELS = {
     "ACTIVITY": "Activity",
-    "ACTION_REQUIRED": "Action Required",
     "WARNING": "Warning",
     "COMPLETED": "Completed",
 }
@@ -44,6 +45,12 @@ _SOURCE_TO_CATEGORY = {
 
 
 def _open_target(row: Notification) -> str:
+    if row.action_provider:
+        from apex_runtime.notification_state import notification_links
+        try:
+            return notification_links(row, current_user)[0]
+        except PermissionError:
+            abort(403)
     return notification_target_url(
         target_action=row.target_action, source_id=row.source_id, task_id=row.task_id, task_message_id=row.task_message_id,
         external=False, workspace=notification_destination_workspace(row) or current_workspace()
@@ -66,12 +73,15 @@ def _filtered_list_notifications(args):
         category = ""
 
     presentation_type = str(args.get("type") or "").strip().upper()
-    if presentation_type and presentation_type not in NOTIFICATION_PRESENTATION_TYPES:
+    if presentation_type and presentation_type not in PRESENTATION_LABELS:
         presentation_type = ""
 
     page = max(1, args.get("page", 1, type=int) or 1)
-    stmt = select(Notification).where(Notification.recipient_user_id == int(current_user.id),
-                                      notification_workspace_predicate(current_user))
+    from apex_runtime.notification_state import feed_statement
+    view = str(args.get("view") or "actions").lower()
+    if view not in {"actions", "activity"}:
+        view = "actions"
+    stmt, _, _ = feed_statement(current_user, view=view)
     if state == "UNREAD":
         stmt = stmt.where(Notification.is_read.is_(False))
     elif state == "READ":
@@ -80,7 +90,6 @@ def _filtered_list_notifications(args):
         stmt = stmt.where(Notification.category == category)
     if presentation_type:
         stmt = stmt.where(Notification.presentation_type == presentation_type)
-    stmt = stmt.order_by(Notification.created_at.desc(), Notification.id.desc())
     return stmt, state, category, presentation_type, page
 
 
@@ -95,6 +104,8 @@ def list_notifications():
     return render_template(
         "notifications/list.html",
         notification_page=page_obj,
+        notification_view="activity" if request.args.get("view") == "activity" else "actions",
+        notification_ready=current_user.notification_actions_reconciled_at is not None,
         state=state,
         category=category,
         presentation_type=presentation_type,
@@ -110,10 +121,10 @@ def recent_api():
     uid = int(current_user.id)
     unread = db.session.execute(
         select(func.count(Notification.id)).where(Notification.recipient_user_id == uid, Notification.is_read.is_(False),
-                                                  notification_workspace_predicate(current_user))
+                                                  notification_workspace_predicate(current_user), informational_predicate(Notification, Task))
     ).scalar_one()
     rows = list(db.session.execute(
-        select(Notification).where(Notification.recipient_user_id == uid, notification_workspace_predicate(current_user))
+        select(Notification).where(Notification.recipient_user_id == uid, notification_workspace_predicate(current_user), informational_predicate(Notification, Task))
         .order_by(Notification.created_at.desc(), Notification.id.desc()).limit(7)
     ).scalars())
     payload = []
@@ -121,7 +132,10 @@ def recent_api():
         presentation = notification_presentation(row.notification_type, row.presentation_type)
         event_status = task_status_from_event_key(row.event_key) if row.notification_type == "TASK_STATUS" else None
         payload.append({
-            "id": int(row.id),
+            "id": str(row.id),
+            "read_url": url_for("notifications.mark_read", notification_id=row.id),
+            "actor_name": None,
+            "module_url": notification_module_url(row, current_user),
             "type": row.notification_type,
             "title": row.title,
             "message": row.message,
@@ -259,33 +273,7 @@ def set_email_notification_sender():
 def retry_email_delivery(delivery_id: int):
     if not current_user.is_admin:
         abort(403)
-    row = db.session.execute(
-        select(NotificationEmailDelivery).where(NotificationEmailDelivery.id == int(delivery_id)).with_for_update()
-    ).scalar_one_or_none()
-    if row is None:
-        abort(404)
-    if row.status == STATUS_SENT:
-        flash("Submitted email is not retried automatically. Provider acceptance is recorded; recipient delivery is not independently verified.", "warning")
-        db.session.rollback()
-        return redirect(url_for("notifications.email_delivery_admin"))
-    if row.status == STATUS_NO_EMAIL:
-        row.status = STATUS_PENDING
-    elif row.status in {STATUS_FAILED_RETRYABLE, STATUS_FAILED_PERMANENT, STATUS_PENDING}:
-        row.status = STATUS_PENDING
-    else:
-        flash("This delivery is currently being processed.", "warning")
-        db.session.rollback()
-        return redirect(url_for("notifications.email_delivery_admin"))
-    # An explicit Admin retry can start a new bounded retry cycle. The central
-    # outbox still refuses any SENDING/SUBMITTED/UNKNOWN provider attempt.
-    row.attempt_count = 0
-    row.next_attempt_at = None
-    row.last_error_code = None
-    row.last_error_summary = None
-    db.session.commit()
-    sent = dispatch_delivery(int(row.id))
-    flash("Email submitted to the ERP provider." if sent else "Retry processed. Check the delivery status for details.", "success" if sent else "warning")
-    return redirect(url_for("notifications.email_delivery_admin"))
+    abort(410, description="Notification email history is read-only. New events send immediately after their transaction commits.")
 
 
 @bp.post("/email-delivery/dispatch")
@@ -293,9 +281,7 @@ def retry_email_delivery(delivery_id: int):
 def dispatch_email_delivery_queue():
     if not current_user.is_admin:
         abort(403)
-    sent = dispatch_due_deliveries(limit=20)
-    flash(f"Email delivery queue processed. {sent} message(s) submitted to the ERP provider.", "success")
-    return redirect(url_for("notifications.email_delivery_admin"))
+    abort(410, description="Notification email queues are retired. New events send immediately after their transaction commits.")
 
 
 @bp.post("/email-delivery/sender/verify")
@@ -335,24 +321,19 @@ def retry_erp_email(message_id):
     from SIERRA_LIFE.app.modules.email_connections.erp_service import dispatch_message
     row=db.session.execute(select(ERPEmailMessage).where(ERPEmailMessage.id==message_id).with_for_update()).scalar_one_or_none()
     if row is None:abort(404)
+    if row.purpose != "PURCHASE_ORDER" or row.notification_delivery_id is not None:
+        db.session.rollback()
+        abort(410, description="Notification email history is read-only.")
     if row.status!="FAILED":
         db.session.rollback();flash("Only definitively failed messages can be retried. Submitted or uncertain sends are not resent.","warning")
     else:
         from SIERRA_LIFE.app.core.audit import add_audit_event
         add_audit_event(module="notifications",action="erp_email_retry_requested",summary=f"Admin requested safe retry of ERP email {message_id}.",
             entity_type="erp_email_message",entity_id=message_id,actor_id=int(current_user.id))
-        notification_id=row.notification_delivery_id
         db.session.commit()
-        if notification_id:
-            delivery=db.session.get(NotificationEmailDelivery,notification_id)
-            if delivery and delivery.status!=STATUS_SENT:
-                delivery.status=STATUS_PENDING;delivery.attempt_count=0;db.session.commit()
-                ok=dispatch_delivery(notification_id)
-                flash("Email submitted to the ERP provider." if ok else "Retry processed; inspect the stored result.","success" if ok else "warning")
-        else:
-            result=dispatch_message(message_id,retry_failed=True)
-            flash("Email submitted to the ERP provider; recipient delivery is not verified." if result.success else result.error or result.status,
-                "success" if result.success else "warning")
+        result=dispatch_message(message_id,retry_failed=True)
+        flash("Email submitted to the ERP provider; recipient delivery is not verified." if result.success else result.error or result.status,
+            "success" if result.success else "warning")
     return redirect(url_for("notifications.erp_email_details",message_id=message_id))
 
 
@@ -370,3 +351,75 @@ def erp_email_attachment(message_id,attachment_id):
     response=send_file(BytesIO(attachment.content),mimetype="application/octet-stream",as_attachment=True,download_name=attachment.filename,max_age=0)
     response.headers["X-Content-Type-Options"]="nosniff"
     return response
+
+
+def _action_response(call):
+    from flask import current_app
+    from sqlalchemy.exc import SQLAlchemyError
+    from SIERRA_LIFE.app.core.presentation_preferences import PreferenceConflict
+    try:
+        return jsonify(call()), 200, {"Cache-Control": "no-store, private"}
+    except PreferenceConflict as exc:
+        db.session.rollback()
+        return jsonify(ok=False, error=str(exc), code="preference_conflict"), 409
+    except PermissionError as exc:
+        db.session.rollback()
+        return jsonify(ok=False, error=str(exc)), 403
+    except LookupError as exc:
+        return jsonify(ok=False, error=str(exc)), 404
+    except (TypeError, ValueError) as exc:
+        db.session.rollback()
+        return jsonify(ok=False, error=str(exc)), 400
+    except SQLAlchemyError as exc:
+        db.session.rollback()
+        current_app.logger.error("Authorized activity projection failed (%s)", type(exc).__name__)
+        return jsonify(ok=False, error="Action Required could not be refreshed. Retry to load the current work.", code="refresh_failed"), 503
+
+
+@bp.get("/api/actions")
+@login_required
+def actions_summary_api():
+    return jsonify(ok=False, code="endpoint_retired",
+        error="Use the notification count and on-demand feed endpoints.",
+        count_url=url_for("notifications.count_api"), feed_url=url_for("notifications.feed_api")), 410, {"Cache-Control": "no-store, private"}
+
+
+@bp.get("/api/count")
+@login_required
+def count_api():
+    from apex_runtime.notification_state import count_payload
+    return _action_response(lambda: count_payload(current_user, workspace="life"))
+
+
+@bp.get("/api/feed")
+@login_required
+def feed_api():
+    from apex_runtime.notification_state import feed_payload
+    return _action_response(lambda: feed_payload(current_user,
+        view=request.args.get("view", "actions"), group=request.args.get("group"),
+        page=request.args.get("page", 1), per_page=request.args.get("per_page", 10), workspace="life"))
+
+
+@bp.get("/api/actions/<action_id>/records")
+@login_required
+def action_records_api(action_id):
+    from apex_runtime.action_registry import records
+    return _action_response(lambda: records(current_user, action_id,
+        page=request.args.get("page", 1), per_page=request.args.get("per_page", 10), workspace="life"))
+
+
+@bp.route("/api/reminder-preferences", methods=["GET", "POST"])
+@login_required
+def reminder_preferences_api():
+    from apex_runtime.action_registry import reminder_settings, save_reminder_settings
+    def respond():
+        if request.method == "GET":
+            return reminder_settings(current_user, workspace="life")
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or "minutes" not in payload or "expected_version" not in payload:
+            raise ValueError("Send a reminder interval and its current preference version.")
+        result = save_reminder_settings(current_user, minutes=payload.get("minutes"),
+            expected_version=payload.get("expected_version"), workspace="life")
+        db.session.commit()
+        return result
+    return _action_response(respond)

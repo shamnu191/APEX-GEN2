@@ -313,6 +313,14 @@ class WorkflowProvider:
                    stage('dispatched','Dispatched',quantities('dispatched'),note='Cumulative valid dispatch quantity, including received dispatches.'),
                    stage('transit','In Transit',[self.row(r,progress.get(r.id,{}).get('confirmed',0),progress.get(r.id,{}).get('in_transit',0),applicable=progress.get(r.id,{}).get('confirmed',0)>0) for r in rows],state='current' if any(p.get('in_transit',0)>0 for p in progress.values()) else 'completed' if any(p.get('received',0)>0 for p in progress.values()) else 'pending',note='Current quantity in transportation, including port and customs stages, until physical receipt. Local dispatch enters transit immediately; international shipments follow their recorded status.'),
                    stage('received','Received',quantities('received'),note='Physical receipts include good and damaged quantities; missing stock is excluded.')]
+        if open_orders and self.package == 'SIERRA_HEALTHCARE.app' and po.status != 'CANCELLED':
+            schedules = self.mod('modules.procurement.open_schedule').open_order_schedule(po, progress)
+            for current in stages:
+                schedule = schedules.get(current['key'])
+                if schedule:
+                    current['schedule'] = schedule['summary']
+                    for row in current['rows']:
+                        row['schedule'] = schedule['lines'].get(row['id'], [])
         for current in stages:
             if current['key']=='received':
                 for r in current['rows']:

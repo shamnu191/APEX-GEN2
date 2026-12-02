@@ -1,4 +1,5 @@
 from __future__ import annotations
+from apex_runtime.action_registry import destination as action_destination
 
 from SIERRA_HEALTHCARE.app.core.reference_presentation import inventory_search
 from sqlalchemy import case, exists, func, literal, or_, select
@@ -121,9 +122,9 @@ def warehouse_receipt_queue_statement(search: str = "", *, status: str = ""):
             func.lower(Shipment.container_number).like(identifier_prefix),
         ))
     stmt = filter_workflow_status(stmt, "warehouse_receiving", status_expr, status)
-    return _with_receiving_relations(stmt).order_by(
+    return action_destination((_with_receiving_relations(stmt).order_by(
         *action_first_order("warehouse_receiving", status_expr, Shipment.created_at, Shipment.id),
-    )
+    )), 'shipment', Shipment.id)
 
 
 def warehouse_shipment_by_id_statement(shipment_id: int):

@@ -1318,15 +1318,21 @@
   // Every fetch represents real server work. This is a small non-blocking indicator,
   // never an artificial delay and always clears in finally.
   const nativeFetch=window.fetch.bind(window);
+  const committedFetch=(input,options)=>nativeFetch(input,options).then(response=>{
+    if(response.ok&&response.headers.get('X-APEX-Notifications-Changed')==='1'&&new URL(response.url,location.href).origin===location.origin){
+      window.dispatchEvent(new CustomEvent('apex:notifications-changed'));
+    }
+    return response;
+  });
   window.fetch=(input,init)=>{
     const options=init&&typeof init==='object'?{...init}:init;
     const skipLoading=Boolean(options&&options.erpSkipLoading);
     if(options&&Object.prototype.hasOwnProperty.call(options,'erpSkipLoading'))delete options.erpSkipLoading;
-    if(skipLoading)return nativeFetch(input,options);
+    if(skipLoading)return committedFetch(input,options);
     const active=document.activeElement instanceof Element?document.activeElement:null;
     const host=active?.closest('[data-erp-loading-host], .erp-modal-body')||null;
-    if(!host)return nativeFetch(input,options);
-    const stop=begin(host,'Loading…');return nativeFetch(input,options).finally(stop);
+    if(!host)return committedFetch(input,options);
+    const stop=begin(host,'Loading…');return committedFetch(input,options).finally(stop);
   };
 })();
 

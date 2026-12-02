@@ -1,4 +1,5 @@
 from __future__ import annotations
+from apex_runtime.action_registry import destination as action_destination
 
 from datetime import date
 
@@ -306,7 +307,7 @@ def booking_list_statement(*, state: dict | None = None, search: str = "", statu
     stmt = _apply_booking_state(stmt, effective_state)
     if user is not None:
         stmt = _booking_cost_scope(apply_operations_scope(stmt, user), user)
-    return _booking_relations(stmt.order_by(*action_first_order("operations_bookings", OperationsBooking.status, OperationsBooking.created_at, OperationsBooking.id)))
+    return action_destination((_booking_relations(stmt.order_by(*action_first_order("operations_bookings", OperationsBooking.status, OperationsBooking.created_at, OperationsBooking.id)))), 'booking', OperationsBooking.id, user=user)
 
 
 def booking_export_statement(*, state: dict | None = None, search: str = "", status: str = "", user=None):

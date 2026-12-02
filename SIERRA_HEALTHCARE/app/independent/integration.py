@@ -451,6 +451,8 @@ def _apply(envelope, signature):
             'order_references': order_references}))
     session.add(IntercompanyInbox(source_instance=envelope['source_instance'], event_id=envelope['event_id'],
         stream=envelope['stream'], revision=envelope['revision'], payload_sha256=digest))
+    from apex_runtime.notification_changes import touch_sources
+    touch_sources(session, po=[po_id])
     session.commit()
     return 'delivered'
 

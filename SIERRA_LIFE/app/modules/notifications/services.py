@@ -167,6 +167,8 @@ def create_notification(
     event. This function never commits; the owning business transaction remains
     authoritative and atomic.
     """
+    from apex_runtime.notification_changes import touch_event
+    touch_event(db.session(), source_type, source_id, target_action, notification_type)
     recipient_user_id = int(recipient_user_id)
     notification_type = str(notification_type).strip().upper()
     source_type = str(source_type).strip().upper()
@@ -230,7 +232,7 @@ def create_notification(
             ).scalar_one_or_none()
 
     email_created = False
-    if email_enabled and event_code:
+    if email_enabled and event_code and (not system_enabled or notification_created):
         delivery_id = queue_event_email(
             recipient_user_id=recipient_user_id, event_code=str(event_code).strip().upper(),
             event_key=event_key, actor_user_id=int(actor_user_id) if actor_user_id is not None else None,

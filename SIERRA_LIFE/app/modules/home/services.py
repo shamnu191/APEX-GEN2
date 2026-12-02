@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from apex_runtime.notification_feed import informational_predicate
+
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -191,7 +193,7 @@ def notification_summary(user) -> tuple[dict, ...]:
     uid = int(user.id)
     rows = list(db.session.execute(
         select(Notification)
-        .where(Notification.recipient_user_id == uid, notification_workspace_predicate(user))
+        .where(Notification.recipient_user_id == uid, notification_workspace_predicate(user), informational_predicate(Notification, Task))
         .order_by(Notification.is_read.asc(), Notification.created_at.desc(), Notification.id.desc())
         .limit(6)
     ).scalars())
@@ -286,9 +288,9 @@ def _task_notification_metrics(user) -> list[dict]:
             func.count(Notification.id).filter(Notification.is_read.is_(False)).label("unread_count"),
             func.count(Notification.id).filter(
                 Notification.is_read.is_(False),
-                Notification.presentation_type.in_(("ACTION_REQUIRED", "WARNING")),
+                Notification.presentation_type == "WARNING",
             ).label("action_count"),
-        ).where(Notification.recipient_user_id == uid, notification_workspace_predicate(user))
+        ).where(Notification.recipient_user_id == uid, notification_workspace_predicate(user), informational_predicate(Notification, Task))
     ).one()
     unread = int(notification_counts.unread_count or 0)
     action_needed = int(notification_counts.action_count or 0)
@@ -299,7 +301,7 @@ def _task_notification_metrics(user) -> list[dict]:
     if overdue:
         rows.append(_metric("overdue_tasks", "Overdue Tasks", overdue, icon="!", tone="danger", endpoint="tasks.list_tasks", params={"tab": "mine"}, caption="Needs attention"))
     if action_needed:
-        rows.append(_metric("action_notifications", "Action Needed", action_needed, icon="!", tone="warning", endpoint="notifications.list_notifications", params={"state": "UNREAD", "type": "ACTION_REQUIRED"}, caption="Unread actions"))
+        rows.append(_metric("action_notifications", "Unread Warnings", action_needed, icon="!", tone="warning", endpoint="notifications.list_notifications", params={"state": "UNREAD", "type": "WARNING"}, caption="Informational warnings"))
     return rows
 
 
@@ -815,7 +817,7 @@ def smart_home_metrics(user, perms: dict[str, bool], identity: DashboardIdentity
     if overdue_tasks:
         fallback.append(_home_metric("home_overdue", "Overdue Tasks", overdue_tasks, icon="warning", tone="danger", endpoint="tasks.list_tasks", params={"tab": "mine"}, caption="Past due date"))
     unread = _scalar_count(select(func.count(Notification.id)).where(
-        Notification.recipient_user_id == int(user.id), Notification.is_read.is_(False), notification_workspace_predicate(user)
+        Notification.recipient_user_id == int(user.id), Notification.is_read.is_(False), notification_workspace_predicate(user), informational_predicate(Notification, Task)
     ))
     fallback.append(_home_metric("home_notifications", "Unread Notifications", unread, icon="bell", tone="blue",
                                  endpoint="notifications.list_notifications", params={"state": "UNREAD"}, caption="Recent ERP activity"))

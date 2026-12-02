@@ -43,6 +43,8 @@ def run_cycle(app, *, now=None, limit=100):
                 _LOG.warning('ASN reconciliation requires review for canonical header IDs: %s', ', '.join(repaired['needs_review']))
             from SIERRA_HEALTHCARE.app.modules.asn_booking.overdue import run as close_overdue
             close_overdue(app,now=now,limit=limit)
+            from .notification_state import reconcile_pending_batch
+            reconcile_pending_batch(workspace='healthcare', source_limit=limit, user_limit=1, include_dates=True)
             return count
         except Exception:
             db.session.rollback()
@@ -67,6 +69,8 @@ def run_life_stock_cycle(app, *, limit=100):
             app.extensions['stock_reconcile_cursor_0232']=result['next_id']
             if result['needs_review']:
                 _LOG.warning('Life stock lifecycle requires review for transfer IDs: %s', ', '.join(result['needs_review']))
+            from .notification_state import reconcile_pending_batch
+            reconcile_pending_batch(workspace='life', source_limit=limit, user_limit=1, include_dates=True)
             return result
         except Exception:
             db.session.rollback();raise

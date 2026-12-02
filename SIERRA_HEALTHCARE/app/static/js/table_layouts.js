@@ -831,10 +831,8 @@
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&active&&!active.saving){e.preventDefault();finish(false);}});
   window.addEventListener('beforeunload',e=>{if(active){e.preventDefault();e.returnValue='';}});
   let channel=null;
-  try{if('BroadcastChannel' in window){channel=new BroadcastChannel('apex-personal-layouts');channel.onmessage=event=>{if(event.data?.type==='layout-saved'){invalidate(event.data.table_key,event.data.invoice_view||'');schedule();}};}}catch(_){/* Preferences remain on PostgreSQL. */}
-  const refresh=()=>{if(!document.hidden&&Date.now()-lastRead>1000)scan(true);};
-  window.addEventListener('focus',refresh);document.addEventListener('visibilitychange',refresh);
-  window.addEventListener('pageshow',event=>{if(event.persisted)scan(true);});
+  try{if('BroadcastChannel' in window){channel=new BroadcastChannel('apex-personal-layouts');channel.onmessage=event=>{if(event.data?.type==='layout-saved'){invalidate(event.data.table_key,event.data.invoice_view||'');}};}}catch(_){/* Preferences remain on PostgreSQL. */}
+  // An open table keeps its current layout until explicit navigation or a local edit.
   document.addEventListener('apex:authorization-changed',()=>scan(true));
   window.ApexTableLayouts=Object.freeze({
     apply:applyLayout,

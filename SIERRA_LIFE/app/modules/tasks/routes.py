@@ -104,6 +104,8 @@ def _filtered_list_tasks(args):
         stmt = stmt.join(creator_user, creator_user.id == Task.created_by_user_id).where(
             or_(creator_user.username.ilike(pattern), creator_user.email.ilike(pattern))
         )
+    from apex_runtime.action_registry import destination
+    stmt = destination(stmt, "task", Task.id, current_user)
     stmt = stmt.order_by(*action_first_order("tasks", Task.status, Task.created_at, Task.id))
     return stmt, tab, q, status, priority, assigned_to, assigned_by
 

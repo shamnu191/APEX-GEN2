@@ -3,19 +3,17 @@ from __future__ import annotations
 from datetime import date
 
 from dataclasses import dataclass
-from datetime import timedelta
 from html import escape
 from urllib.parse import urljoin
 
-from flask import current_app, g, has_request_context, url_for
-from sqlalchemy import or_, select, update
+from flask import current_app, has_request_context, url_for
 
 from SIERRA_LIFE.app.core.models import User
 from SIERRA_LIFE.app.core.timezone import format_business_date, format_business_datetime, utcnow
 from SIERRA_LIFE.app.extensions import db
 from SIERRA_LIFE.app.modules.email_connections.services import normalize_user_email
 from SIERRA_LIFE.app.modules.notifications.events import PRESENTATION_ACTION_REQUIRED, event_definition
-from SIERRA_LIFE.app.modules.notifications.models import Notification, NotificationEmailDelivery
+from SIERRA_LIFE.app.modules.notifications.models import Notification
 from SIERRA_LIFE.app.modules.notifications.targets import notification_target_url
 
 STATUS_PENDING = "PENDING"
@@ -24,7 +22,7 @@ STATUS_SENT = "SENT"
 STATUS_FAILED_RETRYABLE = "FAILED_RETRYABLE"
 STATUS_FAILED_PERMANENT = "FAILED_PERMANENT"
 STATUS_NO_EMAIL = "NO_EMAIL"
-MAX_ATTEMPTS = 5
+MAX_ATTEMPTS = 0  # Historical retry processing is permanently disabled.
 
 
 @dataclass(frozen=True)
@@ -84,7 +82,12 @@ def _qty(value) -> str:
 
 
 def _absolute_notification_url(notification_id: int) -> str:
-    path = url_for("notifications.open_notification", notification_id=int(notification_id), _external=False)
+    try:
+        path = url_for("notifications.open_notification", notification_id=int(notification_id), _external=False)
+    except RuntimeError:
+        # Scheduled business transactions have an app context, not a browser request.
+        prefix = str(current_app.config.get("APPLICATION_ROOT") or "/").rstrip("/")
+        path = f"{prefix}/notifications/{int(notification_id)}/open"
     base = str(current_app.config.get("APP_BASE_URL") or "").strip().rstrip("/")
     if base:
         return urljoin(base + "/", path.lstrip("/"))
@@ -102,7 +105,7 @@ def _absolute_target_url(snapshot: EventEmailSnapshot, *, notification_id: int |
             task_id=snapshot.task_id, task_message_id=snapshot.task_message_id, external=False,
         )
     except Exception:
-        path = "/notifications/"
+        path = str(current_app.config.get("APPLICATION_ROOT") or "/").rstrip("/") + "/notifications/"
     base = str(current_app.config.get("APP_BASE_URL") or "").strip().rstrip("/")
     if base:
         return urljoin(base + "/", str(path).lstrip("/"))
@@ -501,165 +504,149 @@ def build_event_email(*, notification_id: int, event_code: str, actor_user_id: i
     )
 
 
+def install_immediate_email(app):
+    """Install once for this workspace's independent SQLAlchemy session class."""
+    from SIERRA_LIFE.app.independent.database import IsolatedSession
+    from apex_runtime.immediate_email import install_session_hooks
+    install_session_hooks(IsolatedSession)
+    app.extensions['apex_notification_email_mode'] = 'immediate_after_outer_commit'
+
+
+def _preparation_failure(*, event_code, source_type, source_id, recipient_user_id, code, exception=None):
+    try:
+        current_app.logger.warning(
+            'Notification email not staged workspace=%s event=%s source_type=%s '
+            'source_id=%s recipient_id=%s error_code=%s exception_type=%s; '
+            'business changes and in-app notifications are unaffected; no queue or retry.',
+            current_app.config.get('APPLICATION_WORKSPACE'), event_code, source_type,
+            source_id, recipient_user_id, code, type(exception).__name__ if exception else None,
+        )
+    except Exception:
+        pass
+
+
+def _prepare_immediate_payload(*, recipient_user_id, event_code, event_key, source_type,
+                               source_id, payload, to=None, cc=(), attachments=()):
+    from SIERRA_LIFE.app.modules.email_connections.erp_service import current_sender
+    from SIERRA_LIFE.app.modules.email_connections.erp_transport import (
+        configuration_error, normalize_recipients, validate_content, submit_message,
+    )
+    from SIERRA_LIFE.app.core.email import EmailAttachment
+    from apex_runtime.immediate_email import PreparedEmail, SenderSnapshot, event_identity, stage_email
+    try:
+        if current_app.config.get('MAIL_SUPPRESS_SEND', False):
+            return None
+        if to is None:
+            recipient = db.session.get(User, int(recipient_user_id))
+            if recipient is None or not recipient.is_active or recipient.access_status != 'ACTIVE':
+                _preparation_failure(event_code=event_code, source_type=source_type, source_id=source_id,
+                    recipient_user_id=recipient_user_id, code='RECIPIENT_INACTIVE')
+                return None
+            to = normalize_user_email(recipient.email)
+        primary, copies = normalize_recipients(to, cc)
+        files = tuple(EmailAttachment(str(file.filename), bytes(file.content), str(file.mimetype))
+                      for file in attachments)
+        subject = validate_content(payload.subject, payload.text_body, payload.html_body, files)
+        sender = current_sender()
+        keys = ('MAIL_SERVER', 'MAIL_PORT', 'MAIL_USERNAME', 'MAIL_PASSWORD',
+                'MAIL_USE_TLS', 'ERP_MAIL_USE_SSL', 'MAIL_TIMEOUT')
+        settings = tuple((key, current_app.config.get(key)) for key in keys)
+        error = configuration_error(sender, dict(settings))
+        if error or sender.provider != 'SMTP':
+            _preparation_failure(event_code=event_code, source_type=source_type, source_id=source_id,
+                recipient_user_id=recipient_user_id, code='SMTP_SENDER_CONFIGURATION_INVALID')
+            return None
+        identity = event_identity(workspace=current_app.config['APPLICATION_WORKSPACE'],
+            event_code=event_code, event_key=event_key, source_type=source_type, source_id=source_id,
+            recipients=primary + copies)
+        prepared = PreparedEmail(
+            workspace=str(current_app.config['APPLICATION_WORKSPACE']), event_code=str(event_code),
+            source_type=str(source_type), source_id=str(source_id) if source_id is not None else None,
+            recipient_id=str(recipient_user_id) if recipient_user_id is not None else None,
+            identity=identity, sender=SenderSnapshot(bool(sender.enabled), str(sender.provider),
+                str(sender.sender_email), str(sender.display_name)), settings=settings,
+            to=tuple(primary), cc=tuple(copies), subject=subject, text_body=str(payload.text_body),
+            html_body=str(payload.html_body) if payload.html_body else None, attachments=files,
+            transport=submit_message, logger=current_app.logger,
+        )
+        return identity if stage_email(db.session(), prepared) else None
+    except Exception as exc:
+        _preparation_failure(event_code=event_code, source_type=source_type, source_id=source_id,
+            recipient_user_id=recipient_user_id, code='EMAIL_PREPARATION_FAILED', exception=exc)
+        return None
+
+
 def queue_event_email(
     *, recipient_user_id: int, event_code: str, event_key: str, actor_user_id: int | None,
     notification_id: int | None, notification_type: str, title: str, message: str,
     category: str, presentation_type: str, reference: str | None, source_type: str,
     source_id: int | None, target_action: str, task_id: int | None = None,
     task_message_id: int | None = None,
-) -> int | None:
-    """Queue one idempotent email channel delivery for a business event.
+) -> str | None:
+    """Compatibility name: prepare this new event for immediate outer-commit SMTP.
 
-    ``notification_id`` is deliberately optional so recipient Email-only
-    preferences never require a hidden in-app Notification row.
+    No email delivery/outbox/history record is inserted. The owning business
+    transaction controls sending; a returned identity means staged, never sent.
     """
     definition = event_definition(event_code)
     if not definition.email_enabled:
         return None
     snapshot = EventEmailSnapshot(
         recipient_user_id=int(recipient_user_id), notification_type=str(notification_type),
-        title=str(title or definition.title), message=str(message or ""), category=str(category),
-        presentation_type=str(presentation_type), reference=str(reference or "").strip()[:64] or None,
+        title=str(title or definition.title), message=str(message or ''), category=str(category),
+        presentation_type=str(presentation_type), reference=str(reference or '').strip()[:64] or None,
         source_type=str(source_type), source_id=int(source_id) if source_id is not None else None,
         target_action=str(target_action), event_key=str(event_key),
         task_id=int(task_id) if task_id is not None else None,
         task_message_id=int(task_message_id) if task_message_id is not None else None,
     )
     try:
-        payload = build_event_email_snapshot(
-            snapshot=snapshot, event_code=event_code, actor_user_id=actor_user_id,
-            notification_id=int(notification_id) if notification_id is not None else None,
-        )
+        payload = build_event_email_snapshot(snapshot=snapshot, event_code=event_code,
+            actor_user_id=actor_user_id, notification_id=int(notification_id) if notification_id is not None else None)
     except Exception:
         deep_link = _absolute_target_url(snapshot, notification_id=notification_id)
         payload = EventEmailPayload(
-            subject=f"[APEX Gen2] {snapshot.title}"[:255],
-            text_body=f"APEX Gen2\n{snapshot.title}\n\n{snapshot.message}\n\nView in APEX: {deep_link}",
-            html_body=(
-                '<!doctype html><html><body style="font-family:Segoe UI,Arial,sans-serif">'
+            subject=f'[APEX Gen2] {snapshot.title}'[:255],
+            text_body=f'APEX Gen2\n{snapshot.title}\n\n{snapshot.message}\n\nView in APEX: {deep_link}',
+            html_body=('<!doctype html><html><body style="font-family:Segoe UI,Arial,sans-serif">'
                 f'<h2>{escape(snapshot.title)}</h2><p>{escape(snapshot.message)}</p>'
-                f'<p><a href="{escape(deep_link, quote=True)}">View in APEX</a></p></body></html>'
-            ),
+                f'<p><a href="{escape(deep_link, quote=True)}">View in APEX</a></p></body></html>'),
             deep_link_url=deep_link,
         )
-    values = {
-        "notification_id": int(notification_id) if notification_id is not None else None,
-        "recipient_user_id": int(recipient_user_id),
-        "actor_user_id": int(actor_user_id) if actor_user_id else None,
-        "event_code": str(event_code).upper(), "event_key": str(event_key),
-        "status": STATUS_PENDING, "attempt_count": 0,
-        "subject": payload.subject, "text_body": payload.text_body,
-        "html_body": payload.html_body, "deep_link_url": payload.deep_link_url,
-    }
-    from sqlalchemy.dialects.postgresql import insert
-    stmt = insert(NotificationEmailDelivery).values(**values).on_conflict_do_nothing(
-        constraint="uq_notification_email_deliveries_recipient_event"
-    ).returning(NotificationEmailDelivery.id)
-    delivery_id = db.session.execute(stmt).scalar_one_or_none()
-    if delivery_id is None:
+    return _prepare_immediate_payload(recipient_user_id=recipient_user_id,
+        event_code=event_code, event_key=event_key, source_type=source_type,
+        source_id=source_id, payload=payload)
+
+
+def stage_system_email(*, recipient, subject, text_body, html_body=None, attachments=(), cc=(),
+                       actor_id=None, idempotency_key=None):
+    """Stage optional system mail in its caller's authoritative transaction."""
+    if not str(idempotency_key or '').strip():
         return None
-    if has_request_context():
-        ids = list(getattr(g, "apex_email_delivery_ids", []) or [])
-        ids.append(int(delivery_id))
-        g.apex_email_delivery_ids = ids
-    return int(delivery_id)
+    return _prepare_immediate_payload(recipient_user_id=None, event_code='SYSTEM',
+        event_key=str(idempotency_key), source_type='SYSTEM', source_id=actor_id,
+        payload=EventEmailPayload(str(subject), str(text_body), html_body, None),
+        to=recipient, cc=cc, attachments=attachments)
 
 
-def queue_notification_email(*, notification_id: int, event_code: str, actor_user_id: int | None) -> int | None:
-    notification = db.session.get(Notification, int(notification_id))
-    if notification is None:
-        return None
-    snapshot = _snapshot_from_notification(notification)
-    return queue_event_email(
-        recipient_user_id=snapshot.recipient_user_id, event_code=event_code,
-        event_key=snapshot.event_key, actor_user_id=actor_user_id, notification_id=int(notification.id),
-        notification_type=snapshot.notification_type, title=snapshot.title, message=snapshot.message,
-        category=snapshot.category, presentation_type=snapshot.presentation_type, reference=snapshot.reference,
-        source_type=snapshot.source_type, source_id=snapshot.source_id, target_action=snapshot.target_action,
-        task_id=snapshot.task_id, task_message_id=snapshot.task_message_id,
-    )
-
-def _sender_connection(actor_user_id):
-    """Deprecated personal-mailbox resolver: never used for ERP business mail."""
+def queue_notification_email(*, notification_id: int, event_code: str, actor_user_id: int | None):
+    """Old saved-notification replay is disabled; new events use create_notification."""
     return None
 
 
 def dispatch_delivery(delivery_id: int) -> bool:
-    """Existing notification queue, with central ERP outbox/transport only."""
-    from SIERRA_LIFE.app.modules.email_connections.erp_service import enqueue_message,dispatch_message
-    from SIERRA_LIFE.app.modules.email_connections.erp_models import ERPEmailMessage
-    row = db.session.execute(select(NotificationEmailDelivery).where(NotificationEmailDelivery.id==int(delivery_id))
-        .with_for_update(skip_locked=True)).scalar_one_or_none()
-    if row is None or row.status in {STATUS_SENT,STATUS_NO_EMAIL,STATUS_FAILED_PERMANENT,STATUS_SENDING}:
-        db.session.rollback(); return False
-    if row.attempt_count >= MAX_ATTEMPTS:
-        row.status=STATUS_FAILED_PERMANENT;row.last_error_code="MAX_ATTEMPTS";row.last_error_summary="Maximum email attempts reached. Review the saved ERP outbox record."
-        db.session.commit();return False
-    recipient=db.session.get(User,int(row.recipient_user_id))
-    if recipient is None or not recipient.is_active or recipient.access_status!="ACTIVE":
-        row.status=STATUS_FAILED_PERMANENT;row.last_error_code="RECIPIENT_INACTIVE";row.last_error_summary="Recipient is inactive or unavailable."
-        db.session.commit();return False
-    email=normalize_user_email(recipient.email)
-    if not email:
-        row.status=STATUS_NO_EMAIL;row.last_error_code="NO_EMAIL";row.last_error_summary="Recipient has no valid email address."
-        db.session.commit();return False
-    try:
-        message=enqueue_message(actor_id=row.actor_user_id,purpose="NOTIFICATION",idempotency_key=f"notification:{row.id}",
-            to=email,cc=[],subject=row.subject,text_body=row.text_body,html_body=row.html_body,notification_delivery_id=row.id)
-        mid=int(message.id)
-        row.status=STATUS_SENDING;row.sender_connection_id=None
-        row.last_attempt_at=utcnow();row.attempt_count=int(row.attempt_count or 0)+1
-        db.session.commit()
-        result=dispatch_message(mid,retry_failed=True)
-        fresh=db.session.execute(select(NotificationEmailDelivery).where(NotificationEmailDelivery.id==int(delivery_id)).with_for_update()).scalar_one_or_none()
-        if fresh is None:db.session.rollback();return False
-        if result.success:
-            fresh.status=STATUS_SENT;fresh.sent_at=utcnow();fresh.next_attempt_at=None
-            fresh.last_error_code=None;fresh.last_error_summary=None
-        elif result.status in {"SENDING","UNKNOWN"}:
-            fresh.status=STATUS_SENDING;fresh.next_attempt_at=None
-            fresh.last_error_code="SUBMISSION_UNCONFIRMED";fresh.last_error_summary=result.error
-        else:
-            fresh.status=STATUS_FAILED_RETRYABLE if fresh.attempt_count<MAX_ATTEMPTS else STATUS_FAILED_PERMANENT
-            fresh.last_error_code="ERP_SENDER_FAILURE";fresh.last_error_summary=result.error
-            fresh.next_attempt_at=utcnow()+timedelta(minutes=15) if fresh.status==STATUS_FAILED_RETRYABLE else None
-        db.session.commit();return result.success
-    except Exception:
-        db.session.rollback()
-        # A previous claim may already have reached the provider. Do not turn
-        # that unknown outcome into an automatically retryable message.
-        fresh=db.session.get(NotificationEmailDelivery,int(delivery_id))
-        if fresh is not None:
-            if fresh.status==STATUS_SENDING:
-                fresh.last_error_code="SUBMISSION_UNCONFIRMED";fresh.next_attempt_at=None
-                fresh.last_error_summary="The ERP outbox result needs review. Automatic resending is blocked."
-            else:
-                fresh.status=STATUS_FAILED_RETRYABLE;fresh.last_error_code="OUTBOX_QUEUE_ERROR"
-                fresh.last_error_summary="The optional email could not be queued. Business records and in-app notifications remain saved."
-                fresh.next_attempt_at=utcnow()+timedelta(minutes=15)
-            db.session.commit()
-        return False
+    """Historical notification email rows are retained, never replayed."""
+    return False
 
 
 def dispatch_delivery_ids(delivery_ids) -> int:
-    sent = 0
-    for delivery_id in tuple(dict.fromkeys(int(value) for value in delivery_ids if value is not None)):
-        if dispatch_delivery(delivery_id):
-            sent += 1
-    return sent
+    return 0
 
 
 def dispatch_due_deliveries(*, limit: int = 20) -> int:
-    now = utcnow()
-    ids = tuple(db.session.execute(
-        select(NotificationEmailDelivery.id).where(
-            NotificationEmailDelivery.status.in_((STATUS_PENDING, STATUS_FAILED_RETRYABLE)),
-            or_(NotificationEmailDelivery.next_attempt_at.is_(None), NotificationEmailDelivery.next_attempt_at <= now),
-        ).order_by(NotificationEmailDelivery.created_at.asc(), NotificationEmailDelivery.id.asc()).limit(max(1, min(int(limit), 100)))
-    ).scalars())
-    db.session.rollback()
-    return dispatch_delivery_ids(ids)
+    """Compatibility for old jobs: no scan, retry, mutation or SMTP submission."""
+    return 0
 
 
 def designate_notification_sender(*, connection_id: int | None) -> None:
-    raise ValueError("Personal mailbox designation is no longer used for ERP business email. Configure the central ERP Sender in Email Delivery.")
+    raise ValueError('Personal mailbox designation is no longer used for ERP business email. Configure the central ERP Sender in Email Delivery.')

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from apex_runtime.action_registry import destination as action_destination
 
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -232,7 +233,7 @@ def delivery_request_statement(
             DeliveryRequest.created_at >= start_local.astimezone(timezone.utc),
             DeliveryRequest.created_at < end_local.astimezone(timezone.utc),
         )
-    return stmt.order_by(*action_first_order("delivery_requests", DeliveryRequest.status, DeliveryRequest.created_at, DeliveryRequest.id))
+    return action_destination((stmt.order_by(*action_first_order("delivery_requests", DeliveryRequest.status, DeliveryRequest.created_at, DeliveryRequest.id))), 'delivery_request', DeliveryRequest.id, user=user)
 
 
 def delivery_request_by_id_statement(request_id: int, *, user=None):
@@ -432,7 +433,7 @@ def operations_delivery_request_statement(
             DeliveryRequest.created_at >= start_local.astimezone(timezone.utc),
             DeliveryRequest.created_at < end_local.astimezone(timezone.utc),
         )
-    return stmt.order_by(*action_first_order("delivery_requests", DeliveryRequest.status, DeliveryRequest.created_at, DeliveryRequest.id))
+    return action_destination((stmt.order_by(*action_first_order("delivery_requests", DeliveryRequest.status, DeliveryRequest.created_at, DeliveryRequest.id))), 'delivery_request', DeliveryRequest.id, user=user)
 
 
 def operations_delivery_request_by_id_statement(request_id: int, *, user):

@@ -34,6 +34,24 @@ STATUS_LABELS = {
 CLOSED = ('CANCELLED', 'CLOSED')
 
 
+def outstanding_dispatch_capacity(committed, capacity):
+    """Canonical FIFO remainder shared by stage quantities and date evidence."""
+    prior = func.coalesce(func.sum(capacity.c.quantity).over(
+        partition_by=capacity.c.line_id,
+        order_by=(capacity.c.occurred_at, capacity.c.dispatch_id), rows=(None, -1)), 0)
+    queued = select(capacity, prior.label('prior_capacity')).subquery('progress_dispatch_queue')
+    matched = committed.c.direct_local_received - committed.c.unpaired_local
+    outstanding = func.greatest(queued.c.quantity - func.greatest(matched - queued.c.prior_capacity, 0), 0)
+    return queued, outstanding
+
+
+def in_transit_condition():
+    return or_(PurchaseOrderDispatch.transport_mode == 'LOCAL',
+        and_(Shipment.is_active.is_(True), Shipment.status.in_(
+            (SHIPMENT_IN_TRANSIT, SHIPMENT_ARRIVED, SHIPMENT_CLEARED_PORT,
+             SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_RECEIVED_WAREHOUSE))))
+
+
 def dispatch_positions(committed, capacity):
     """Split canonical outstanding obligations using each Dispatch's lifecycle.
 
@@ -43,16 +61,8 @@ def dispatch_positions(committed, capacity):
     Shipment is unique by Dispatch ID: batches and receipt rows cannot multiply
     this projection. Local transport enters transit at committed dispatch.
     """
-    prior = func.coalesce(func.sum(capacity.c.quantity).over(
-        partition_by=capacity.c.line_id,
-        order_by=(capacity.c.occurred_at, capacity.c.dispatch_id), rows=(None, -1)), 0)
-    queued = select(capacity, prior.label('prior_capacity')).subquery('progress_dispatch_queue')
-    matched = committed.c.direct_local_received - committed.c.unpaired_local
-    outstanding = func.greatest(queued.c.quantity - func.greatest(matched - queued.c.prior_capacity, 0), 0)
-    transit = or_(PurchaseOrderDispatch.transport_mode == 'LOCAL',
-        and_(Shipment.is_active.is_(True), Shipment.status.in_(
-            (SHIPMENT_IN_TRANSIT, SHIPMENT_ARRIVED, SHIPMENT_CLEARED_PORT,
-             SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_RECEIVED_WAREHOUSE))))
+    queued, outstanding = outstanding_dispatch_capacity(committed, capacity)
+    transit = in_transit_condition()
     return (select(queued.c.line_id,
         func.sum(case((transit, outstanding), else_=0)).label('in_transit'),
         func.sum(case((transit, 0), else_=outstanding)).label('dispatched'),

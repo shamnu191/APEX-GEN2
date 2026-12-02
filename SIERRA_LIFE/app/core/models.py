@@ -38,6 +38,10 @@ class User(db.Model):
     quick_module_limit: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=5, server_default="5")
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+    # Progress for the explicit, resumable notification-history reconciliation.
+    # Login/page requests never advance this cursor or scan business modules.
+    notification_actions_cursor: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    notification_actions_reconciled_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_login_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
     access_status: Mapped[str] = mapped_column(String(16), nullable=False, default="ACTIVE", server_default="ACTIVE")
     blocked_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)

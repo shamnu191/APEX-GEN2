@@ -20,6 +20,7 @@
   const initial = new URLSearchParams(location.search), filters = $('invoiceQueryForm');
   for(const [key,value] of Object.entries(config.filters||{}))if(value!=null&&value!==''&&!initial.has(key))initial.set(key,String(value));
   const state = {sublist: config.sublist || initial.get('sublist') || 'all', full: config.full_view === true,
+    actionRequired: initial.get('action_required') || '',
     selected: config.selected_id == null ? (initial.get('selected') || initial.get('selected_invoice')) : String(config.selected_id),
     page: Number(initial.get('page') || 1), perPage: Number(initial.get('per_page') || 10), queue: initial.get('queue') || 'all',
     items:[], pagination:{page:1,per_page:10,total:0,pages:1}, preferences:null, cardDraft:null, invoice:null,
@@ -93,10 +94,11 @@
     const q=new URLSearchParams(new FormData(filters));
     for(const [k,v] of [...q]) if(!String(v).trim()) q.delete(k);
     q.set('sublist',state.sublist);q.set('queue',state.queue);q.set('page',String(state.page));q.set('per_page',String(state.perPage));
+    if(state.actionRequired)q.set('action_required',state.actionRequired);else q.delete('action_required');
     return q;
   }
   function viewSettings() {
-    return {filters:Object.fromEntries([...filters.elements].filter(el=>el.name&&el.value&&!el.disabled).map(el=>[el.name,el.value])),
+    return {filters:Object.fromEntries([...filters.elements].filter(el=>el.name&&el.name!=='action_required'&&el.value&&!el.disabled).map(el=>[el.name,el.value])),
       page:state.page,per_page:state.perPage,queue:state.queue,full:state.full,
       open_panels:[...root.querySelectorAll('[data-iv-toggle][aria-expanded="true"]')].map(el=>el.dataset.ivToggle)};
   }
@@ -137,6 +139,7 @@
     filters.reset();
     for(const field of filters.elements){
       if(!field.name)continue;
+      if(field.name==='action_required'){field.value=state.actionRequired;continue;}
       const value=settings.filters?.[field.name]??(field.name==='sort'?'newest':'');
       if(field.tagName==='SELECT'&&value&&![...field.options].some(o=>o.value===value))field.append(new Option(value,value));
       field.value=value;
@@ -585,7 +588,13 @@
     }
   });
   $('invoiceViewSwitch').addEventListener('click',()=>{if(state.busy)return;state.full=!state.full;setView();syncLocation();scheduleFit();rememberView();document.dispatchEvent(new Event('apex:results-updated'));});
-  $('invoiceClearFilters').addEventListener('click',()=>{if(!clearForNavigation())return;filters.reset();state.queue='all';state.page=1;emptyDetail();loadList();});
+  $('invoiceClearFilters').addEventListener('click',()=>{
+    if(!clearForNavigation())return;
+    filters.reset();state.actionRequired='';
+    const actionField=filters.elements.namedItem('action_required');if(actionField)actionField.value='';
+    state.queue='all';state.page=1;emptyDetail();
+    document.dispatchEvent(new Event('apex:action-filter-changed'));loadList();
+  });
   $('invoiceAddField').addEventListener('click',()=>{const p=state.cardDraft;if(!p||p.fields.length>=7)return;const next=p.fields_available.find(f=>!p.fields.includes(f.id));if(next){p.fields.push(next.id);p.column_widths.push(100);renderCardEditor();}});
   $('invoiceCardPreferences').addEventListener('submit',async event=>{
     event.preventDefault();const p=state.cardDraft,message=$('invoiceCardMessage');if(!p||!event.target.reportValidity())return;

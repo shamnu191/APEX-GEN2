@@ -187,7 +187,12 @@ def delivery_schedule_statement(*, state=None, user):
     private = _private_schedule_statement(state=state, user=user).subquery("qualified_private_schedules")
     private_rows = select(literal("drq").label("kind"), private.c.identity, private.c.created_at)
     union = union_all(grouped, standalone, private_rows, asn_rows).subquery("canonical_delivery_schedules")
-    return select(union.c.kind, union.c.identity, union.c.created_at)
+    result = select(union.c.kind, union.c.identity, union.c.created_at)
+    from flask import has_request_context, request
+    if has_request_context() and request.args.get('action_required') == 'bookings.delivery':
+        from apex_runtime.action_registry import destination
+        result = destination(result.where(union.c.kind == 'booking'), 'booking', union.c.identity, user)
+    return result
 
 
 def source_request(booking):

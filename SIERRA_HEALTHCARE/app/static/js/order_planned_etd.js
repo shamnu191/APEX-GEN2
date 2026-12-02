@@ -16,7 +16,7 @@
 
   window.ApexOrderEtd = {
     bind(record, valueId) {
-      bound = {record, valueId, id: String(record.id ?? record.po_id ?? '')};
+      bound = {record, valueId, id: String(record.id_exact ?? record.po_id_exact ?? record.id ?? record.po_id ?? '')};
       button.hidden = !(record.can_edit_planned_etd && record.planned_etd_update_url);
       const actions = document.getElementById('orderPlannedEtdActions');
       if (actions) actions.hidden = button.hidden;

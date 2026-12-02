@@ -1,5 +1,7 @@
 """Bounded Factory views of the canonical Procurement response projections."""
 from __future__ import annotations
+from apex_runtime.action_registry import destination as action_destination
+from flask import has_request_context, request
 
 from sqlalchemy import and_, case, exists, func, or_, select
 from sqlalchemy.orm import joinedload
@@ -55,10 +57,14 @@ def orders_statement(actor, *, search="", status="", sort="newest", queue="reque
     stmt = (select(PurchaseOrder).join(summary, summary.c.po_id == PurchaseOrder.id)
             .outerjoin(FactoryOrderRequest, FactoryOrderRequest.purchase_order_id == PurchaseOrder.id)
             .options(joinedload(PurchaseOrder.supplier)).where(PurchaseOrder.status != "CANCELLED", summary.c.active_ordered_qty > 0))
-    if queue == "confirmed":
-        stmt = stmt.where(complete)
-    elif queue == "requests":
-        stmt = stmt.where(~complete)
+    if not (has_request_context() and request.args.get('action_required')):
+        # The registered source also includes explicit revision responsibilities
+        # after a previously recorded response. Its exact parent/line set owns
+        # this action view; the ordinary tab gate remains unchanged otherwise.
+        if queue == "confirmed":
+            stmt = stmt.where(complete)
+        elif queue == "requests":
+            stmt = stmt.where(~complete)
     if search:
         needle = "%" + str(search).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         matching = factory_lines_statement(actor)
@@ -81,7 +87,7 @@ def orders_statement(actor, *, search="", status="", sort="newest", queue="reque
     ordering = {"oldest": (PurchaseOrder.created_at.asc(), PurchaseOrder.id.asc()),
                 "po": (PurchaseOrder.po_ref.asc(), PurchaseOrder.id.asc()),
                 "eta": (summary.c.earliest_eta.asc().nulls_last(), PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc())}
-    return stmt.order_by(*ordering.get(sort, (PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc())))
+    return action_destination((stmt.order_by(*ordering.get(sort, (PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc())))), 'factory_order', PurchaseOrder.id, user=actor)
 
 
 def order_summaries(actor, po_ids):
@@ -128,7 +134,7 @@ def line_statement(actor, po_id, *, search="", waiting_only=False):
             SupplierResponseLine.purchase_order_line_id == PurchaseOrderLine.id,
             SupplierResponseLine.response_recorded.is_(True)))
         stmt = stmt.where(~answered)
-    return stmt.order_by(PurchaseOrderLine.added_version.desc(), PurchaseOrderLine.id.asc())
+    return action_destination((stmt.order_by(PurchaseOrderLine.added_version.desc(), PurchaseOrderLine.id.asc())), 'factory_line', PurchaseOrderLine.id, user=actor)
 
 
 def line_payloads(actor, po, lines):

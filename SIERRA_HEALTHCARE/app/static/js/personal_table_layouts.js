@@ -90,6 +90,7 @@
     }finally{clearTimeout(timer);reading=false;update();updateInvoiceContext();}
   }
   retryButton?.addEventListener('click',revalidate);
-  window.addEventListener('focus',revalidate);window.addEventListener('online',revalidate);document.addEventListener('visibilitychange',revalidate);document.addEventListener('apex:authorization-changed',revalidate);
+  // Explicit permission changes still revoke access; tab focus never replaces the working draft.
+  document.addEventListener('apex:authorization-changed',revalidate);
   update();if(!catalogReady)revalidate();
 })();

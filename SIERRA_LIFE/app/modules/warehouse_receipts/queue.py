@@ -48,6 +48,8 @@ def receiving_queue_page(search='', *, status='', page=1, open_shipment=None, _r
             PurchaseOrderDispatch.created_at.label('created_at'), literal(0).label('priority'),
         ).select_from(incoming).join(PurchaseOrderDispatch, PurchaseOrderDispatch.id == incoming.c.dispatch_id))
     keys = (union_all(*projections) if len(projections) > 1 else projections[0]).subquery('receiving_queue_keys')
+    from apex_runtime.action_registry import destination_union
+    keys = destination_union(select(keys), {'shipment': 'shipment'}, keys.c.kind, keys.c.record_id).subquery('action_receiving_keys')
     total = int(db.session.scalar(select(func.count()).select_from(keys)) or 0)
     size = min(pagination.maximum(), max(1, pagination.size()))
     pages = max(1, ceil(total / size))

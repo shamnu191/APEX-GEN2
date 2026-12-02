@@ -271,7 +271,7 @@
     const checkAbort = () => { if (options.signal?.aborted) throw new DOMException('Lookup cancelled.','AbortError'); };
     try {
       checkAbort(); const params = safeParams(dataset,supplied);
-      // The boot/focus context only locates a private partition. It never grants
+      // The lazy context only locates a private partition. It never grants
       // permission to display it. EVERY result below must first pass the current
       // server authorization on /lookup (or its existing live workflow endpoint).
       const ctx = contextFlight ? await contextFlight : context || await getContext(); checkAbort();
@@ -381,26 +381,15 @@
     else if (!enabled) status.textContent='Private lookup storage is off on this browser. The ERP uses current online lookups.';
     else status.textContent='Enabled for this account on this browser. Saved lookups are checked online before use.';
   }
-  async function refreshVisible() {
-    if (endingSession || document.visibilityState==='hidden' || Date.now()-lastRefresh<1000) return;
-    lastRefresh=Date.now();
-    // Clear open cached options first. They must not remain selectable during a
-    // new permission check after an account/role change in another browser tab.
-    event('apex:lookup-cache-revalidating');
-    try {await getContext();event('apex:lookup-cache-refresh');}
-    catch (_) {event('apex:lookup-cache-invalidated',{reason:'connection'});}
-  }
   channel?.addEventListener('message',message=>{
     if (message.data?.type==='clear') {enabled=false;void clearData(false);}
     if (message.data?.type==='logout') {endingSession=true;enabled=false;void clearData(false);}
     if (message.data?.type==='invalidate') void invalidate(message.data.datasets||[],false);
   });
-  window.addEventListener('focus',refreshVisible);
+  // Every explicit lookup remains server-authorized; focus does not download or repaint results.
   document.addEventListener('visibilitychange',()=>{
-    if(document.visibilityState==='visible') void refreshVisible();
-    else event('apex:lookup-cache-revalidating');
+    if(document.visibilityState==='hidden')event('apex:lookup-cache-revalidating');
   });
-  window.addEventListener('online',refreshVisible);
   window.addEventListener('offline',()=>event('apex:lookup-cache-invalidated',{reason:'connection'}));
   window.addEventListener('apex:business-saved',ev=>{if(Array.isArray(ev.detail?.lookupDatasets)) void invalidate(ev.detail.lookupDatasets);});
   window.addEventListener('apex:workspace-access-revoked',ev=>{
@@ -421,7 +410,7 @@
   });
   window.addEventListener('apex:workspace-transition-return',()=>{
     context=null;contextFlight=null;lastRefresh=0;
-    void refreshVisible();
+    // The next explicit lookup obtains the destination context.
   });
   document.addEventListener('submit',ev=>{
     const form=ev.target;
@@ -443,7 +432,9 @@
     document.getElementById('browserCacheClear')?.addEventListener('click',async()=>{
       await clearData();const status=document.getElementById('browserCacheStatus');if(status)status.textContent='Saved lookup data cleared. Your server-stored table layouts are unchanged.';
     });
-    try{await getContext();}catch(error){const status=document.getElementById('browserCacheStatus');if(status)status.textContent='Lookup caching is unavailable. Normal online ERP access remains available.';}
+    if(document.getElementById('browserCacheTrusted')){
+      try{await getContext();}catch(error){const status=document.getElementById('browserCacheStatus');if(status)status.textContent='Lookup caching is unavailable. Normal online ERP access remains available.';}
+    }
   }
   window.ApexBrowserCache=Object.freeze({lookup,getContext,setEnabled,clear:clearData,invalidate,usage,
     diagnostics:()=>({...stats,enabled,storageFailed,schema:context?.schema,partition:context?partition(context):null,
