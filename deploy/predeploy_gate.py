@@ -100,8 +100,14 @@ def _reconcile_notifications(workspace):
         env={**os.environ, 'INTERCOMPANY_AUTODELIVER': 'false'},
     )
     if process.returncode:
+        # The notification CLI already sanitizes errors and writes a credential-
+        # free STOP line. Expose that precise reason instead of hiding it, while
+        # never copying arbitrary subprocess output into deployment logs.
+        safe = next((line.strip() for line in reversed(process.stderr.splitlines())
+                     if line.startswith('STOP:') and '://' not in line), '')
+        detail = (' ' + safe[:360]) if safe else ''
         raise GateError(
-            f'{workspace} notification reconciliation stopped. Its committed checkpoints '
+            f'{workspace} notification reconciliation stopped.{detail} Its committed checkpoints '
             'are preserved; rerun the authorized pre-deploy job after resolving the failure. '
             'No historical notification email is sent by reconciliation.'
         )

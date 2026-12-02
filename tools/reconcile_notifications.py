@@ -24,10 +24,19 @@ def main(argv=None):
     if not 1 <= args.batch_size <= 500:
         parser.error('--batch-size must be between 1 and 500.')
     try:
-        from apex_runtime.database import workspace_app, status
+        from apex_runtime.database import status
+        from apex_runtime.application import create_application
         from apex_runtime.notification_state import reconcile_pending_batch
 
-        app = workspace_app(args.workspace)
+        # Identity/authorization reconciliation must use the same signed,
+        # in-process Healthcare <-> Life transport as the web runtime.
+        # A standalone workspace_app has APEX_COMBINED enabled but no
+        # transport, so Life's central identity lookup fails offline.
+        combined = create_application(overrides={
+            'healthcare': {'INTERCOMPANY_AUTODELIVER': False},
+            'life': {'INTERCOMPANY_AUTODELIVER': False},
+        })
+        app = combined.applications[args.workspace]
         report = status(args.workspace, app=app)
         if not report.get('schema_ready'):
             raise RuntimeError('The selected workspace must pass its schema check before notification reconciliation.')
