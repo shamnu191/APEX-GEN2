@@ -48,3 +48,43 @@ body.invoice-fullscreen-mode:has(.iv-workspace) .app-shell,body.invoice-fullscre
 @media(max-width:1050px){.iv-filters{grid-template-columns:repeat(3,minmax(0,1fr))}.iv-card-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.iv-information{grid-template-columns:repeat(2,minmax(0,1fr))}.iv-detail.aw-detail{padding-inline:11px!important}.iv-detail-title h2{font-size:18px}.iv-total strong{font-size:20px}.iv-heading h1{font-size:22px}.iv-summary{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:740px){.iv-heading{display:block}.iv-toolbar{max-width:none;justify-content:flex-start;margin-top:10px}.iv-workspace .iv-split{display:flex!important;flex-direction:column;height:auto;gap:12px;min-height:0}.iv-index{height:310px;max-height:45dvh;flex:none}.iv-detail.aw-detail{max-height:none;overflow:visible!important;min-height:380px!important}.iv-detail>.aw-empty{min-height:340px}.iv-full{height:70dvh}.iv-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.iv-filters .iv-search{grid-column:span 2}.iv-tools-bar{gap:2px;padding:3px 6px}.iv-tools-bar button{font-size:11px;padding:5px 6px;gap:5px}.iv-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.iv-detail-title{align-items:flex-start}.iv-total strong{font-size:18px}.iv-card-limits{margin-left:0}.iv-dialog-head,.iv-dialog-body,.iv-dialog-foot{padding:12px}.iv-cancel-totals{grid-template-columns:1fr}.iv-receipt{gap:5px}.iv-tick{min-width:62px;padding:5px 8px}}
 @media(max-width:500px){.iv-card-fields{grid-template-columns:minmax(0,1fr)}.iv-card-form{padding:12px}.iv-heading h1 span{display:block;font-size:14px}.iv-total{max-width:48%}.iv-next{align-items:flex-start}.iv-workflow-actions{flex-wrap:wrap}}
+
+/* Universal Invoice upload: bounded preview, natural scrolling and precise widths. */
+#invoiceExcelModal .invoice-excel-modal-card{width:min(1540px,96vw);max-width:96vw;max-height:94vh;display:flex;flex-direction:column}
+#invoiceExcelModal .erp-modal-body{min-height:0;overflow:auto;padding:18px 22px;overscroll-behavior:contain}
+#invoiceExcelModal .erp-modal-header,#invoiceExcelModal .erp-modal-footer{flex:none}
+#invoiceExcelModal .invoice-excel-file-label{display:flex;flex-direction:column;gap:5px;flex:1;min-width:240px;font-size:11px;color:var(--apex-text-secondary)}
+#invoiceExcelModal .invoice-excel-file-label input{width:100%;min-width:0}
+#invoiceExcelModal .invoice-excel-help,#invoiceExcelModal .invoice-excel-guidance{font-size:12px;line-height:1.6;max-width:1180px}
+#invoiceExcelModal .invoice-excel-guidance summary{cursor:pointer;color:var(--apex-primary);font-weight:600}
+#invoiceExcelModal .invoice-excel-guidance p{margin:8px 0}
+#invoiceExcelModal .invoice-excel-summary{padding:12px 14px;line-height:1.6;border:1px solid var(--apex-border);font-size:12px}
+#invoiceExcelModal .invoice-excel-metrics{display:grid;grid-template-columns:repeat(8,minmax(90px,1fr));gap:8px;margin:12px 0}
+#invoiceExcelModal .invoice-excel-metrics>div{display:flex;flex-direction:column;gap:5px;padding:10px 12px;border:1px solid var(--apex-border);border-radius:9px;background:var(--apex-surface-soft)}
+#invoiceExcelModal .invoice-excel-metrics span{font-size:10px;color:var(--apex-text-secondary)}
+#invoiceExcelModal .invoice-excel-metrics strong{font-size:17px;font-variant-numeric:tabular-nums}
+#invoiceExcelModal .invoice-excel-totals{display:flex;flex-wrap:wrap;gap:8px 20px;margin:9px 0;font-size:12px;font-variant-numeric:tabular-nums}
+#invoiceExcelModal .invoice-excel-totals p{margin:0}
+#invoiceExcelModal .invoice-excel-preview-nav{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0 7px;font-size:11px;color:var(--apex-text-secondary)}
+#invoiceExcelModal .invoice-excel-preview-nav>div{display:flex;gap:6px}
+#invoiceExcelModal .invoice-excel-table-scroll{max-height:46vh;overflow:auto;scrollbar-gutter:stable;border:1px solid var(--apex-border);border-radius:9px}
+#invoiceExcelModal .invoice-excel-preview{width:max-content;min-width:3100px;table-layout:fixed}
+#invoiceExcelModal .invoice-excel-preview th{position:sticky;top:0;z-index:1;background:var(--apex-surface-soft);font-size:10px;white-space:normal;line-height:1.4}
+#invoiceExcelModal .invoice-excel-preview td{font-size:11px;line-height:1.55;vertical-align:top;padding:9px 10px;white-space:nowrap}
+#invoiceExcelModal .invoice-excel-preview td.invoice-excel-wrap{white-space:pre-line;overflow-wrap:anywhere}
+#invoiceExcelModal .invoice-excel-preview td.invoice-excel-number{text-align:right;font-variant-numeric:tabular-nums}
+#invoiceExcelModal tr[data-import-action="conflict"]{background:var(--apex-danger-soft)}
+#invoiceExcelModal tr[data-import-action="duplicate"]{color:var(--apex-text-secondary);background:var(--apex-surface-soft)}
+#invoiceExcelModal .invoice-excel-error-scroll{max-height:280px;overflow:auto;margin-bottom:10px}
+#invoiceExcelModal .invoice-excel-error-scroll td{white-space:normal;overflow-wrap:anywhere;font-size:11px;line-height:1.6;vertical-align:top}
+#invoiceExcelModal .invoice-excel-opening{padding:14px;border:1px solid var(--apex-border-strong);border-radius:10px;margin:12px 0;background:var(--apex-surface-soft)}
+#invoiceExcelModal .invoice-excel-opening h3{font-size:13px;margin:0 0 6px}
+#invoiceExcelModal .invoice-excel-opening p{font-size:11px;line-height:1.6;margin:5px 0 10px}
+#invoiceExcelModal .invoice-excel-opening-bulk{display:flex;align-items:end;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+#invoiceExcelModal .invoice-excel-opening label{display:flex;flex-direction:column;gap:4px;font-size:11px;flex:1;min-width:210px}
+#invoiceExcelModal .invoice-excel-opening input,#invoiceExcelModal .invoice-excel-opening select{font-size:12px;min-height:34px;border-radius:7px;border:1px solid var(--apex-border-strong);padding:7px 9px;background:var(--apex-input-bg);color:var(--apex-text)}
+#invoiceExcelModal .invoice-excel-opening-row{display:flex;align-items:end;gap:10px;padding-top:8px;max-width:1000px}
+#invoiceExcelModal .invoice-excel-opening-row>input{flex:1;min-width:220px}
+.iv-derived-indicator{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.iv-derived-indicator small{font-size:10px;color:var(--apex-text-secondary)}
+@media(max-width:900px){#invoiceExcelModal .invoice-excel-metrics{grid-template-columns:repeat(4,minmax(75px,1fr))}#invoiceExcelModal .erp-modal-body{padding:14px}#invoiceExcelModal .invoice-excel-preview-nav{align-items:flex-start;flex-direction:column}}
+@media(max-width:560px){#invoiceExcelModal .invoice-excel-metrics{grid-template-columns:repeat(2,minmax(75px,1fr))}#invoiceExcelModal .invoice-excel-opening-row{align-items:stretch;flex-direction:column}#invoiceExcelModal .invoice-excel-opening-row>input{width:100%}}

@@ -177,5 +177,6 @@
   "SIERRA_HEALTHCARE/migrations_cloud/versions/20261201_0250_drq_cycles.py": "96e98f894d02a5551d26102e425793b1e8757a7732ffb3f430500cb41e2096e0",
   "SIERRA_HEALTHCARE/migrations_cloud/versions/20261201_0251_drq_legacy_cycles.py": "fa8b8d31a3a767a801fa6442109b2d8ac50a62fd36b6d38b183e728aae65459b",
   "SIERRA_HEALTHCARE/migrations_cloud/versions/20261201_0252_invoice_vat_review.py": "e804cb528d928631aa9da13530e5af69af94653e09a0b6c6e61d930fa0f100ef",
-  "SIERRA_HEALTHCARE/migrations_cloud/versions/20261201_0253_invoice_remark_removal.py": "15f4b22b0690f757189e4937e59e1c005a560dcca5765692a1bead05d5a23661"
+  "SIERRA_HEALTHCARE/migrations_cloud/versions/20261201_0253_invoice_remark_removal.py": "15f4b22b0690f757189e4937e59e1c005a560dcca5765692a1bead05d5a23661",
+  "SIERRA_HEALTHCARE/migrations_cloud/versions/20261202_0254_shipment_invoice_sources.py": "912fcb2d78b07d96a81bf68d6f71879a82290a3fb60068f5096d50eb3642ec09"
 }

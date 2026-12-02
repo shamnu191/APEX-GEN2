@@ -24,15 +24,12 @@
   <p><strong>{{ reopen_request_row.request_ref }}</strong> · {{ reopen_request_row.status_label }}</p>
   {% if reopening_reason_previous %}<div class="drq-reopen-previous"><strong>Previous rejection reason</strong><p>{{ reopening_reason_previous }}</p></div>{% endif %}
   <p>A fresh approval and Warehouse review will be required. Previous decisions and stock responses remain in history.</p>
-  {% if reopening_timing and reopening_timing.required %}
-  <fieldset class="drq-reopen-dates" data-drq-reopen-dates><legend>Updated requested delivery date *</legend>
-    <p>{{ reopening_timing.error }}</p>
-    <label class="form-field"><span>Delivery timing</span><select data-drq-reopen-date-mode><option value="SINGLE">Single Date</option><option value="RANGE"{% if reopening_timing.current and reopening_timing.current.mode == 'RANGE' %} selected{% endif %}>Date Range</option></select></label>
-    <label class="form-field"><span>Requested date / From *</span><input type="date" data-drq-reopen-date-from required></label>
-    <label class="form-field" data-drq-reopen-to-label><span>To *</span><input type="date" data-drq-reopen-date-to></label>
-  </fieldset>
-  {% endif %}
-  <label class="form-field"><span>Reopening Reason *</span><textarea id="drqReopeningReason" data-drq-reopen-reason rows="3" maxlength="2000" required placeholder="Explain why this rejected request should be reviewed again"></textarea></label>
+  <div id="drqReopeningDates" data-drq-reopen-dates>
+    {% with form_values={}, requested_timing=(reopening_timing.current if reopening_timing and not reopening_timing.required else {}), timing_id_prefix='drqReopeningTiming', timing_range_key='reopen_requested_delivery_' ~ reopen_request_row.id, timing_placeholder='Select date or date range' %}
+      {% include 'delivery_requests/_requested_delivery_timing.html' %}
+    {% endwith %}
+  </div>
+  <label class="form-field"><span>Reason for Re-Opening *</span><textarea id="drqReopeningReason" data-drq-reopen-reason rows="3" maxlength="2000" required placeholder="Explain why this rejected request should be reviewed again"></textarea></label>
   <p class="modal-error" data-drq-reopen-error role="alert" hidden></p>
   <div class="controlled-actions"><button class="btn btn-ghost" type="button" data-drq-reopen-close>Back</button><button class="btn btn-primary" type="button" data-drq-reopen-confirm disabled>Confirm Re-Open</button></div>
 </dialog>

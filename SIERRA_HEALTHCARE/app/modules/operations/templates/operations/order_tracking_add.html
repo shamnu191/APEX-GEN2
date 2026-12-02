@@ -26,6 +26,7 @@
     <div class="ops-po-closure" id="opsPoClosure" hidden><label><input type="checkbox" id="opsPoClosed" disabled> <strong>PO Closed</strong></label><small>Stops new deliveries for the entire PO. {% if sales_restricted %}Staff approval required.{% endif %}</small></div>
     <details id="opsPoCommonDetails" class="ops-po-common"><summary>PO information &amp; defaults for new lines</summary><div class="ops-entry-common-grid">
     <label class="form-field"><span>PO Date</span><input id="opsMultiPoDate" type="date"></label>
+    {% if not sales_restricted %}<label class="form-field"><span>PO Currency</span><input id="opsMultiCurrency" type="text" maxlength="3" pattern="[A-Za-z]{3}" autocomplete="off" placeholder="Three-letter code"><small>Required for new invoice uploads. A change requires an update remark and preserves issued invoice values.</small></label>{% endif %}
     <label class="form-field"><span>Area</span><input id="opsMultiArea" type="text" maxlength="180"></label>
     <label class="form-field"><span>PO Type</span><select id="opsMultiPOType"><option value="">— Not Assigned —</option>{% for pt in po_type_options %}<option value="{{ pt.id }}">{{ pt.name }}</option>{% endfor %}</select><small>PO-level value. A Staff change applies consistently to all active lines when Save Changes is pressed.</small></label>
     <label class="form-field"><span>Facility Name</span><input id="opsMultiFacilityName" type="text" maxlength="200" placeholder="Facility name for new PO lines"></label>

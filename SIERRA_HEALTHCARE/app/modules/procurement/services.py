@@ -13,7 +13,7 @@ from sqlalchemy.orm import joinedload, selectinload
 from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
 from SIERRA_HEALTHCARE.app.core.change_control import ChangeReasonError, normalize_reason
 from SIERRA_HEALTHCARE.app.core.email import EmailAttachment
-from SIERRA_HEALTHCARE.app.core.references import next_serial_reference
+from SIERRA_HEALTHCARE.app.core.references import next_reference, next_serial_reference
 from SIERRA_HEALTHCARE.app.core.security import module_permissions, verify_current_password
 from SIERRA_HEALTHCARE.app.core.timezone import business_today, format_business_date, utcnow
 from SIERRA_HEALTHCARE.app.extensions import db
@@ -2163,7 +2163,7 @@ def create_dispatch(
         batch_count = 0
         for (_, _, _, batches), sline in zip(validated, shipment_lines):
             for batch in batches:
-                db.session.add(ShipmentLineBatch(shipment_line_id=sline.id, **batch))
+                db.session.add(ShipmentLineBatch(shipment_line_id=sline.id, batch_ref=next_reference("SBT"), **batch))
                 batch_count += 1
         if batch_count:
             db.session.flush()
@@ -2448,7 +2448,7 @@ def create_multi_po_dispatch(
         for sline in shipment_lines:
             row = validated_by_line[int(sline.purchase_order_line_id)]
             for batch in row[4]:
-                db.session.add(ShipmentLineBatch(shipment_line_id=sline.id, **batch))
+                db.session.add(ShipmentLineBatch(shipment_line_id=sline.id, batch_ref=next_reference("SBT"), **batch))
                 batch_count += 1
         if batch_count:
             db.session.flush()

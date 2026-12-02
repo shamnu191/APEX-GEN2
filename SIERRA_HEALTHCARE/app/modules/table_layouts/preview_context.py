@@ -15,6 +15,8 @@ from pathlib import Path
 import re
 from types import SimpleNamespace as Record
 
+from .source_text import SourceTextError, read_source_text
+
 _VOID = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'}
 _CONTAINERS = {'main', 'section', 'article', 'aside', 'div', 'form', 'fieldset', 'dialog', 'details', 'table', 'tbody', 'tr', 'td'}
 _INCLUDE = re.compile(r"{%[-\s]*(?:include|extends)\s+['\"]([^'\"]+)['\"]")
@@ -129,14 +131,21 @@ def _path(nodes):
 
 
 class ContextCompiler:
-    def __init__(self, root):
+    def __init__(self, root, *, on_error=None):
         self.root = Path(root)
         self.templates = {}
+        self.template_errors = {}
         for path in self.root.rglob('*.html'):
             parts = path.parts
             if 'templates' in parts:
                 name = '/'.join(parts[parts.index('templates') + 1:])
-                self.templates[name] = (path, path.read_text())
+                try:
+                    self.templates[name] = (path, read_source_text(path, self.root))
+                except SourceTextError as error:
+                    if on_error is None:
+                        raise
+                    self.template_errors[name] = error
+                    on_error(error.source, '', error)
         self.parents = {}
         for name, (_, source) in self.templates.items():
             if name == 'layouts/base.html':
@@ -144,6 +153,18 @@ class ContextCompiler:
             for match in _INCLUDE.finditer(source):
                 if match[1] != 'layouts/base.html':
                     self.parents.setdefault(match[1], []).append((name, match.start()))
+
+    def require_templates(self, names, seen=None):
+        """Do not compile a preview which depends on an unreadable template."""
+        seen = set() if seen is None else seen
+        for name in names:
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            if name in self.template_errors:
+                raise self.template_errors[name]
+            if name in self.templates:
+                self.require_templates((match[1] for match in _INCLUDE.finditer(self.templates[name][1])), seen)
 
     def name(self, path):
         parts = Path(path).parts
@@ -165,6 +186,8 @@ class ContextCompiler:
 
     def mounted(self, context):
         name, selector = context.get('template'), context.get('mount')
+        if name in self.template_errors:
+            raise self.template_errors[name]
         if name not in self.templates or not selector:
             return None
         from .registry import _project_markup
@@ -182,6 +205,8 @@ class ContextCompiler:
         return _path(tree.ancestors_at(node.start) + [node]) if node else None
 
     def chain(self, name, stop=None, seen=(), values=None):
+        if name in self.template_errors:
+            raise self.template_errors[name]
         if name == stop or name in seen or len(seen) > 7:
             return [], [name]
         parents = self.parents.get(name, [])
@@ -203,7 +228,7 @@ class ContextCompiler:
         context = deepcopy(explicit or {})
         if attrs.get('data-layout-context'):
             context.update(json.loads(attrs['data-layout-context']))
-        local = self.at(Path(path).read_text(), offset, context.get('values'))
+        local = self.at(read_source_text(path, self.root), offset, context.get('values'))
         ancestors, templates = self.chain(name, context.get('fragment') or context.get('template'), values=context.get('values')) if name else ([], [])
         ancestors += local
         mounted = self.mounted(context)
@@ -234,6 +259,7 @@ class ContextCompiler:
             # with its shared record table. Its queue owns the outer assets.
             ancestors = []
             context['templates'] = list(dict.fromkeys([context['template'], *context.get('asset_templates', [])]))
+        self.require_templates([*context['templates'], context.get('fragment'), context.get('source_template')])
         from .preview_routes import resolve
         owner = resolve(context['templates'], context.get('blueprint') or (name or path.parent.name).split('/')[0], context.get('endpoint'))
         context.update({key: value for key, value in owner.items() if value})
@@ -255,6 +281,7 @@ class ContextCompiler:
             context['ancestry'] = mounted
         context['templates'] = list(dict.fromkeys([name, *context.get('templates', [])]))
         context['templates'] = [name for name in context['templates'] if name]
+        self.require_templates(context['templates'])
         from .preview_routes import resolve
         context.update({key: value for key, value in resolve(context['templates'], context.get('blueprint'), context.get('endpoint')).items() if value})
         context['structure_revision'] = sha256(json.dumps(context, sort_keys=True).encode()).hexdigest()[:16]
@@ -499,7 +526,7 @@ def _preview_macros(definition):
         path = next((candidate for candidate in choices if candidate.is_file()), None)
         if path is None:
             continue
-        source = path.read_text()
+        source = read_source_text(path)
         pending.extend(re.findall(r"{%[-\s]*from\s+['\"]([^'\"]+)['\"]\s+import", source))
         for match in re.finditer(r'{%[-\s]*macro\s+(\w+)\((.*?)\)\s*-?%}(.*?){%[-\s]*endmacro\s*-?%}', source, re.S):
             node = next(Environment().parse(match.group()).find_all(nodes.Macro))

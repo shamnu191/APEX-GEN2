@@ -7,7 +7,21 @@ from SIERRA_HEALTHCARE.app.core.workflow_actionability import filter_workflow_st
 from SIERRA_HEALTHCARE.app.modules.items.models import Item
 from SIERRA_HEALTHCARE.app.modules.procurement.models import PurchaseOrder, PurchaseOrderDispatch
 from SIERRA_HEALTHCARE.app.modules.suppliers.models import Supplier
-from SIERRA_HEALTHCARE.app.modules.shipments.models import Shipment, ShipmentActivity, ShipmentLine
+from SIERRA_HEALTHCARE.app.modules.shipments.models import Shipment, ShipmentActivity, ShipmentLine, ShipmentLineBatch
+
+
+def _batch_reference_match(pattern):
+    # Permanent references remain searchable after a batch version is archived.
+    return exists(select(1).select_from(ShipmentLineBatch).join(ShipmentLine,
+        ShipmentLine.id == ShipmentLineBatch.shipment_line_id).where(
+        ShipmentLine.shipment_id == Shipment.id, ShipmentLineBatch.batch_ref.ilike(pattern)).correlate(Shipment))
+
+
+def _correction_reference_match(pattern):
+    return exists(select(1).select_from(ShipmentActivity).where(
+        ShipmentActivity.shipment_id == Shipment.id,
+        ShipmentActivity.activity_type == "BATCH_DETAILS_CORRECTED",
+        ShipmentActivity.activity_ref.ilike(pattern)).correlate(Shipment))
 
 
 def _with_relations(stmt):
@@ -18,6 +32,7 @@ def _with_relations(stmt):
         selectinload(Shipment.lines).joinedload(ShipmentLine.item),
         selectinload(Shipment.lines).joinedload(ShipmentLine.purchase_order).joinedload(PurchaseOrder.supplier),
         selectinload(Shipment.lines).selectinload(ShipmentLine.batches),
+        selectinload(Shipment.warehouse_receipts),
         selectinload(Shipment.activities).joinedload(ShipmentActivity.actor),
     )
 
@@ -42,7 +57,8 @@ def upcoming_shipments_statement(search: str = "", *, status: str = "", transpor
         )
         stmt = stmt.where(or_(
             Shipment.shipment_ref.ilike(pattern), PurchaseOrderDispatch.dispatch_ref.ilike(pattern),
-            Shipment.transport_mode.ilike(pattern), Shipment.status.ilike(pattern), line_match,
+            Shipment.transport_mode.ilike(pattern), Shipment.status.ilike(pattern), line_match, _batch_reference_match(pattern),
+            _correction_reference_match(pattern),
             func.lower(Shipment.bl_number).like(identifier_prefix),
             func.lower(Shipment.container_number).like(identifier_prefix),
         ))
@@ -84,7 +100,8 @@ def shipment_export_statement(search: str = "", *, status: str = "", transport: 
         identifier_prefix=q.casefold()+"%"
         stmt=stmt.where(or_(Shipment.shipment_ref.ilike(pattern),PurchaseOrder.po_ref.ilike(pattern),
             PurchaseOrderDispatch.dispatch_ref.ilike(pattern),Item.item_code.ilike(pattern),Item.item_name.ilike(pattern),
-            Item.nupco_code.ilike(pattern),Shipment.transport_mode.ilike(pattern),Shipment.status.ilike(pattern),
+            Item.nupco_code.ilike(pattern),Shipment.transport_mode.ilike(pattern),Shipment.status.ilike(pattern),_batch_reference_match(pattern),
+            _correction_reference_match(pattern),
             func.lower(Shipment.bl_number).like(identifier_prefix),func.lower(Shipment.container_number).like(identifier_prefix)))
     stmt = filter_workflow_status(stmt, "shipments", Shipment.status, status)
     if transport: stmt=stmt.where(Shipment.transport_mode==transport)

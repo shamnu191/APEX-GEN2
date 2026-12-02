@@ -50,6 +50,23 @@ def _date_bound(value: str | None, *, end: bool = False):
 
 
 def _apply_line_filters(stmt, user, filters: dict):
+    # Legacy line consumers (including Home attention) use the same authorized
+    # invoice/workflow register as the Operations screen and universal import.
+    # In particular, Hospital/RGR invoices must never appear as missing ASN,
+    # and POD is not a completed applicable GR.
+    from .operations_services import _base_register, _filters_query
+    canonical={key:filters.get(key) for key in ('sublist','q','operation_type','area','facility','date_from','date_to',
+        'gr_status','workflow_status','payment_status','cancellation_status','queue','missing','receipt','currency') if filters.get(key) not in (None,'')}
+    canonical['status']=filters.get('status') or 'ACTIVE'
+    receipt=str(filters.get('receipt') or '').strip().lower()
+    if receipt in ('yes','1','true'):canonical['receipt']='yes'
+    elif receipt in ('no','0','false'):canonical['receipt']='no'
+    paid=str(filters.get('paid') or '').strip().lower()
+    if paid in ('yes','1','true'):canonical['payment_status']='PAID'
+    elif paid in ('no','0','false'):canonical['payment_status']='UNPAID'
+    register=_base_register(user)
+    matching=_filters_query(register,canonical).with_only_columns(register.c.id).order_by(None)
+    stmt=stmt.where(Invoice.id.in_(matching))
     stmt = stmt.where(item_cost_visibility_predicate(user))
     predicate = operations_line_scope_predicate(user)
     if predicate is not None:
@@ -59,21 +76,6 @@ def _apply_line_filters(stmt, user, filters: dict):
     if status in {"ACTIVE", "CANCELLED"}:
         stmt = stmt.where(Invoice.status == status)
 
-    missing_column = {'asn': Invoice.asn_number, 'gr': Invoice.gr_number, 'sus': Invoice.sus_number}.get(str(filters.get('missing') or ''))
-    if missing_column is not None:
-        stmt = stmt.where(func.coalesce(func.btrim(missing_column), '') == '')
-    q = str(filters.get("q") or "").strip()
-    if q:
-        pattern = f"%{q}%"
-        stmt = stmt.where(or_(
-            Invoice.invoice_number.ilike(pattern),
-            OperationsOrder.external_po_number.ilike(pattern),
-            OperationsOrderLine.line_number.ilike(pattern),
-            Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern), Item.item_name.ilike(pattern),
-            Invoice.asn_number.ilike(pattern), Invoice.gr_number.ilike(pattern), Invoice.sus_number.ilike(pattern),
-            InvoiceLine.tender_snapshot.ilike(pattern), InvoiceLine.hospital_store_snapshot.ilike(pattern),
-            InvoiceLine.sales_rep_name_snapshot.ilike(pattern),
-        ))
     for key, column in (
         ("po", OperationsOrder.external_po_number),
         ("line", OperationsOrderLine.line_number),
@@ -97,16 +99,6 @@ def _apply_line_filters(stmt, user, filters: dict):
         stmt = stmt.where(OperationsOrderLine.po_type_id.is_(None))
     elif type_id:
         stmt = stmt.where(OperationsOrderLine.po_type_id == int(type_id)) if type_id.isascii() and type_id.isdigit() and len(type_id) <= 19 and 0 < int(type_id) <= 9223372036854775807 else stmt.where(false())
-    receipt = str(filters.get("receipt") or "").strip().lower()
-    if receipt in {"yes", "1", "true"}:
-        stmt = stmt.where(Invoice.receipt.is_(True))
-    elif receipt in {"no", "0", "false"}:
-        stmt = stmt.where(Invoice.receipt.is_(False))
-    paid = str(filters.get("paid") or "").strip().lower()
-    if paid in {"yes", "1", "true"}:
-        stmt = stmt.where(Invoice.paid.is_(True))
-    elif paid in {"no", "0", "false"}:
-        stmt = stmt.where(Invoice.paid.is_(False))
 
     quantity, quantity_operator, quantity_error = invoice_quantity_filter(filters)
     if quantity_error:
@@ -126,12 +118,6 @@ def _apply_line_filters(stmt, user, filters: dict):
             stmt = stmt.where(Invoice.payment_date.between(first,last))
         except ValueError:
             pass
-    start = _date_bound(filters.get("date_from"))
-    end = _date_bound(filters.get("date_to"), end=True)
-    if start is not None:
-        stmt = stmt.where(Invoice.created_at >= start)
-    if end is not None:
-        stmt = stmt.where(Invoice.created_at < end)
     return stmt
 
 

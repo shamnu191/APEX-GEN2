@@ -23,6 +23,8 @@ from threading import RLock
 
 from jinja2 import Environment, TemplateError, meta
 
+from .source_text import SourceTextError, read_source_text
+
 _APP = Path(__file__).resolve().parents[2]
 _DEFAULT_WORKSPACE = 'life' if _APP.parent.name == 'SIERRA_LIFE' else 'healthcare'
 _IDENTITY = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,189}$")
@@ -397,15 +399,17 @@ def compile_registry(app_root=None, *, diagnostics=None):
     from .preview_context import ContextCompiler
     from .preview_routes import clear_cache
     clear_cache()
-    contexts = ContextCompiler(root)
     registry, issues = {}, []
 
     def unavailable(source, key, error):
         issue = {'source': source, 'table_key': key if isinstance(key, str) else '',
                  'reason': str(error)[:300]}
+        if issue in issues:
+            return
         issues.append(issue)
         _LOG.error('Table definition unavailable: %s [%s]: %s', source, issue['table_key'], issue['reason'])
 
+    contexts = ContextCompiler(root, on_error=unavailable)
     metadata_errors = (ValueError, TypeError, KeyError, AttributeError, ImportError, TemplateError)
     files = sorted(path for path in root.rglob('*') if path.suffix == '.html' or
                    (path.suffix == '.js' and 'static/js' in path.as_posix()))
@@ -414,8 +418,8 @@ def compile_registry(app_root=None, *, diagnostics=None):
         if '/table_layouts/templates/' in relative:
             continue
         try:
-            source = path.read_text(encoding='utf-8')
-        except (OSError, UnicodeError) as error:
+            source = read_source_text(path, root)
+        except SourceTextError as error:
             unavailable(relative, '', error)
             continue
         if 'data-layout-key' not in source and 'apex-table-definition' not in source:

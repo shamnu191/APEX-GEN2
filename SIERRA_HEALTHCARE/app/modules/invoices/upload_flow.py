@@ -4,6 +4,7 @@ No persistent staging file or second database. Canonical service owns writes.
 
 from SIERRA_HEALTHCARE.app.independent.tokens import business_signing_key
 import hashlib
+import json
 import secrets
 from flask import current_app
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
@@ -16,18 +17,25 @@ from .services import InvoiceValidationError
 
 
 def _signer():
-    return URLSafeTimedSerializer(business_signing_key(), salt='apex.invoice.xlsx.preview.v2')
+    return URLSafeTimedSerializer(business_signing_key(), salt='apex.invoice.xlsx.preview.v3')
 
 
-def preview_token(data, actor_id):
-    return _signer().dumps({'actor':int(actor_id), 'digest':hashlib.sha256(data).hexdigest(), 'nonce':secrets.token_hex(16)})
+def _options_digest(options):
+    return hashlib.sha256(json.dumps(options or {}, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
-def checked_preview(token, data, actor_id):
+def preview_token(data, actor_id, *, fingerprint, options):
+    return _signer().dumps({'actor':int(actor_id), 'digest':hashlib.sha256(data).hexdigest(),
+        'nonce':secrets.token_hex(16), 'state':fingerprint, 'options':_options_digest(options)})
+
+
+def checked_preview(token, data, actor_id, *, options):
     try:
         claims=_signer().loads(str(token or ''), max_age=1800)
         if (claims.get('actor') != int(actor_id) or claims.get('digest') != hashlib.sha256(data).hexdigest()
-                or not isinstance(claims.get('nonce'),str) or len(claims['nonce']) != 32):
+                or not isinstance(claims.get('nonce'),str) or len(claims['nonce']) != 32
+                or claims.get('options') != _options_digest(options)
+                or not isinstance(claims.get('state'),str) or len(claims['state']) != 64):
             raise ValueError('mismatch')
         return claims
     except (BadSignature, SignatureExpired, ValueError, TypeError, AttributeError) as exc:
@@ -44,14 +52,18 @@ def begin_idempotent_import(claims):
         metadata=prior.event_metadata or {}
         if metadata.get('digest') != claims['digest']:
             raise InvoiceValidationError('Upload confirmation identity conflicts with the recorded import.')
-        return {'invoice_count':int(metadata.get('invoice_count',0)), 'line_count':int(metadata.get('line_count',0)), 'replayed':True}
+        return {'invoice_count':int(metadata.get('invoice_count',0)), 'line_count':int(metadata.get('line_count',0)),
+            'summary':metadata.get('summary') or {}, 'invoice_ids':metadata.get('invoice_ids') or [],
+            'upload_reference':metadata.get('upload_reference'), 'upload_id':str(metadata.get('upload_id') or prior.id), 'replayed':True}
     return None
 
 
-def record_import(claims, invoice_count, line_count):
-    add_audit_event(module='INVOICES',action='INVOICE_XLSX_IMPORTED',entity_type='InvoiceImport',
-        reference=claims['nonce'],actor_id=claims['actor'],summary=f'Imported {invoice_count} invoice headers and {line_count} lines from validated XLSX.',
-        metadata={'digest':claims['digest'],'invoice_count':invoice_count,'line_count':line_count})
+def record_import(claims, invoice_count, line_count, **result):
+    return add_audit_event(module='INVOICES',action='INVOICE_XLSX_IMPORTED',entity_type='InvoiceImport',
+        reference=claims['nonce'],actor_id=claims['actor'],
+        summary=f'{result.get("upload_reference", "Invoice upload")}: processed {invoice_count} invoice headers and {line_count} uploaded lines from {result.get("file_name", "validated XLSX")}.',
+        metadata={'digest':claims['digest'],'state':claims['state'],'invoice_count':invoice_count,'line_count':line_count,
+            **{key:result[key] for key in ('summary','invoice_ids','upload_reference','upload_id','file_name') if key in result}})
 
 
 def public_preview(result, raw_rows, *, error_limit=200):

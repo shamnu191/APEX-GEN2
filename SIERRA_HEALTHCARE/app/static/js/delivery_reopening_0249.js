@@ -3,23 +3,21 @@
   if (window.ApexDeliveryReopening) return;
   window.ApexDeliveryReopening = true;
   const find = (host, key) => host.querySelector(`[data-drq-reopen-${key}]`);
-  function valid(dialog) {
+  function valid(dialog, report = false) {
     const reason = find(dialog, 'reason');
     const dates = find(dialog, 'dates');
-    let ready = Boolean(reason?.value.trim());
+    let ready = Boolean(reason?.value.trim()) && reason.validity.valid;
     if (dates) {
-      const range = find(dialog, 'date-mode').value === 'RANGE';
-      const from = find(dialog, 'date-from');
-      const to = find(dialog, 'date-to');
-      find(dialog, 'to-label').hidden = !range;
-      to.required = range;
-      ready = ready && from.validity.valid && Boolean(from.value) && (!range || (to.validity.valid && Boolean(to.value) && to.value >= from.value));
+      try { window.ApexDeliveryTiming.collect(dates, {focus: false, report}); }
+      catch (_) { ready = false; }
     }
     find(dialog, 'confirm').disabled = !ready || dialog.dataset.saving === 'true';
     return ready;
   }
   function open(dialog) {
     if (!dialog || dialog.open) return;
+    window.ApexDeliveryTiming.init(dialog);
+    window.apexDateRanges.mount();
     find(dialog, 'error').hidden = true;
     valid(dialog);
     dialog.showModal();
@@ -37,9 +35,7 @@
     if (!event.target.closest('[data-drq-reopen-confirm]') || !valid(dialog) || dialog.dataset.saving === 'true') return;
     const payload = {reason: find(dialog, 'reason').value.trim(), cycle: Number(dialog.dataset.cycle)};
     if (find(dialog, 'dates')) {
-      const mode = find(dialog, 'date-mode').value;
-      const from = find(dialog, 'date-from').value;
-      payload.requested_delivery = {mode, from, to: mode === 'SINGLE' ? from : find(dialog, 'date-to').value};
+      payload.requested_delivery = window.ApexDeliveryTiming.collect(find(dialog, 'dates'));
     }
     dialog.dataset.saving = 'true'; valid(dialog);
     const error = find(dialog, 'error'); error.hidden = true;
@@ -56,8 +52,8 @@
       dialog.dataset.saving = 'false'; valid(dialog);
     }
   });
-  document.addEventListener('input', event => { const dialog = event.target.closest('.drq-reopen-dialog'); if (dialog) valid(dialog); });
-  document.addEventListener('change', event => { const dialog = event.target.closest('.drq-reopen-dialog'); if (dialog) valid(dialog); });
+  document.addEventListener('input', event => { const dialog = event.target.closest('.drq-reopen-dialog'); if (dialog) valid(dialog, Boolean(event.target.closest('[data-requested-delivery-timing]'))); });
+  document.addEventListener('change', event => { const dialog = event.target.closest('.drq-reopen-dialog'); if (dialog) valid(dialog, Boolean(event.target.closest('[data-requested-delivery-timing]'))); });
   document.addEventListener('cancel', event => { if (event.target.matches('.drq-reopen-dialog') && event.target.dataset.saving === 'true') event.preventDefault(); }, true);
   if (window.location.hash === '#reopenDeliveryRequest') open(document.getElementById('drqReopenDialog'));
 })();

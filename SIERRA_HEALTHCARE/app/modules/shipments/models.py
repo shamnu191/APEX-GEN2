@@ -133,10 +133,19 @@ class ShipmentLineBatch(db.Model):
         CheckConstraint("exp_date > mfg_date", name="ck_shipment_line_batches_dates"),
         Index("ix_shipment_line_batches_line_id", "shipment_line_id", "id"),
         Index("ix_shipment_line_batches_ready", "ready_dispatch_allocation_id", "id"),
+        UniqueConstraint("batch_ref", name="uq_shipment_line_batches_ref"),
+        Index("ix_shipment_line_batches_active", "shipment_line_id", "is_active", "id"),
+        Index("ix_shipment_line_batches_source", "source_batch_id"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    batch_ref: Mapped[str] = mapped_column(String(32), nullable=False)
     shipment_line_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("shipment_lines.id", ondelete="CASCADE"), nullable=False)
+    # Corrections version only the outstanding manifest. Receipt-linked source
+    # rows and their Ready allocation remain permanent historical identities.
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    source_batch_id: Mapped[int | None] = mapped_column(BigInteger,
+        ForeignKey("shipment_line_batches.id", name="fk_shipment_line_batches_source_batch_id", ondelete="RESTRICT"), nullable=True)
     # Exact source for new Ready-dispatched batches. Historical batch rows and
     # direct international Dispatch remain valid without an invented source.
     ready_dispatch_allocation_id: Mapped[int | None] = mapped_column(BigInteger,

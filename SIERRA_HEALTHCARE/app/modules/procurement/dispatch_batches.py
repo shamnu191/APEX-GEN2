@@ -10,6 +10,7 @@ from datetime import date
 from sqlalchemy import func, select
 
 from SIERRA_HEALTHCARE.app.core.timezone import business_today
+from SIERRA_HEALTHCARE.app.core.references import next_reference
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.procurement.confirmation_rules import exact_qty
 from SIERRA_HEALTHCARE.app.modules.procurement.models import PurchaseOrderDispatch, PurchaseOrderDispatchLine
@@ -105,7 +106,7 @@ def persist_dispatch_batch_groups(groups):
         .where(FactoryDispatchLineBatch.dispatch_line_id.in_(tuple(line_ids)))))
     shipment_ids = tuple(int(row.id) for row in shipment_lines.values())
     existing_ship = list(db.session.scalars(select(ShipmentLineBatch)
-        .where(ShipmentLineBatch.shipment_line_id.in_(shipment_ids)))) if shipment_ids else []
+        .where(ShipmentLineBatch.shipment_line_id.in_(shipment_ids), ShipmentLineBatch.is_active.is_(True)))) if shipment_ids else []
     ship_to_dispatch = {int(row.id): int(row.dispatch_line_id) for row in shipment_lines.values()}
     used_sources = set()
     totals = {}
@@ -153,6 +154,8 @@ def persist_dispatch_batch_groups(groups):
             model = ShipmentLineBatch
             parents = {"shipment_line_id": shipment_line.id}
         for values in clean:
+            if model is ShipmentLineBatch:
+                parents = dict(parents, batch_ref=next_reference("SBT"))
             batch = model(**parents, ready_dispatch_allocation_id=allocation_id,
                 batch_number=values["batch_number"], mfg_date=date.fromisoformat(values["mfg_date"]),
                 exp_date=date.fromisoformat(values["exp_date"]), qty=int(values["qty"]))

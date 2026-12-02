@@ -8,6 +8,8 @@ from pathlib import Path
 
 from flask import current_app, has_app_context
 
+from .source_text import read_source_text
+
 
 _APP = Path(__file__).resolve().parents[2]
 
@@ -70,7 +72,7 @@ def _catalog(root):
             parts.pop()
         module = '.'.join([package, *parts])
         package_name = module if is_package else module.rpartition('.')[0]
-        tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+        tree = ast.parse(read_source_text(path, root), filename=str(path))
         imports, values = {}, {}
         for node in tree.body:
             if isinstance(node, ast.ImportFrom):

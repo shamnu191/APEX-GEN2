@@ -6,7 +6,7 @@
     if ((options.method || 'GET').toUpperCase() !== 'GET') headers['X-CSRFToken'] = csrfToken;
     const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', ...options, headers });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok || data?.ok === false) throw new Error(data?.message || `Request failed (HTTP ${response.status}).`);
+    if (!response.ok || data?.ok === false) { const error=new Error(data?.message || `Request failed (HTTP ${response.status}).`);error.status=response.status;error.data=data;throw error; }
     return data;
   };
   const debounce = (fn, delay = 220) => { let timer; return (...args) => { clearTimeout(timer); timer = setTimeout(() => fn(...args), delay); }; };
@@ -131,15 +131,16 @@
   };
   const openShipmentBatchEditor = ({title='Batch Details', itemName='Shipment Item', shipmentQty=0, batches=[], editable=true, onSave=null}) => {
     let modal=document.getElementById('shipmentBatchEditorModal');
+    if(modal?.hasAttribute('data-correction-view')){modal.remove();modal=null;}
     if(!modal){
       modal=document.createElement('div');modal.id='shipmentBatchEditorModal';modal.className='erp-modal shipment-batch-modal';modal.setAttribute('aria-hidden','true');modal.setAttribute('role','dialog');modal.setAttribute('aria-modal','true');
       modal.innerHTML=`<div class="erp-modal-backdrop" data-batch-modal-close></div><div class="erp-modal-card"><header class="erp-modal-header"><div><p class="eyebrow">Shipment Batch</p><h2 data-batch-modal-title>Batch Details</h2></div><button class="modal-close-button" type="button" data-batch-modal-close>×</button></header><div class="erp-modal-body item-modal-scroll"><div class="modal-error" data-batch-modal-error hidden></div><div class="shipment-batch-modal-summary"><div><span>Shipment Item</span><strong data-batch-modal-item></strong></div><div><span>Shipment Quantity</span><strong data-batch-modal-qty></strong></div><div><span>Total Batch Quantity</span><strong data-batch-modal-total></strong></div></div><div class="shipment-batch-modal-columns"><span>Batch Number *</span><span>MFG Date *</span><span>EXP Date *</span><span>Batch Quantity *</span><span></span></div><div data-batch-modal-rows></div><button class="btn btn-secondary shipment-batch-add-another" type="button" data-batch-modal-add>＋ Add Another Batch</button></div><footer class="erp-modal-footer"><div class="modal-save-state" data-batch-modal-state></div><div class="modal-footer-actions"><button class="btn btn-secondary" type="button" data-batch-modal-close>Cancel</button><button class="btn btn-primary" type="button" data-batch-modal-save>Save Batches</button></div></footer></div>`;
       document.body.append(modal);
     }
     const rows=modal.querySelector('[data-batch-modal-rows]'),err=modal.querySelector('[data-batch-modal-error]'),saveBtn=modal.querySelector('[data-batch-modal-save]'),addBtn=modal.querySelector('[data-batch-modal-add]'),state=modal.querySelector('[data-batch-modal-state]');
-    const clone=(list)=>list.map(row=>({batch_number:String(row.batch_number||row.batch||''),mfg_date:String(row.mfg_date||''),exp_date:String(row.exp_date||''),qty:String(row.qty||'')}));let draft=clone(batches||[]);
-    const rowHtml=(row={})=>`<div class="shipment-batch-modal-row" data-batch-modal-row><input data-k="batch_number" type="text" maxlength="128" placeholder="Batch" value="${escapeHtml(row.batch_number||'')}" ${editable?'':'readonly'}><input data-k="mfg_date" type="date" value="${escapeHtml(row.mfg_date||'')}" ${editable?'':'readonly'}><input data-k="exp_date" type="date" value="${escapeHtml(row.exp_date||'')}" ${editable?'':'readonly'}><input data-k="qty" type="text" inputmode="numeric" pattern="[0-9]+" placeholder="Quantity" value="${escapeHtml(row.qty||'')}" ${editable?'':'readonly'}>${editable?'<button class="btn btn-row-action shipment-batch-modal-remove" type="button">Remove</button>':'<span></span>'}</div>`;
-    const collect=()=>[...rows.querySelectorAll('[data-batch-modal-row]')].map(r=>({batch_number:r.querySelector('[data-k="batch_number"]').value.trim(),mfg_date:r.querySelector('[data-k="mfg_date"]').value,exp_date:r.querySelector('[data-k="exp_date"]').value,qty:r.querySelector('[data-k="qty"]').value.trim()}));
+    const clone=(list)=>list.map(row=>({...(row.id?{id:String(row.id)}:{}),batch_number:String(row.batch_number||row.batch||''),mfg_date:String(row.mfg_date||''),exp_date:String(row.exp_date||''),qty:String(row.qty||'')}));let draft=clone(batches||[]);
+    const rowHtml=(row={})=>`<div class="shipment-batch-modal-row" data-batch-modal-row data-batch-id="${escapeHtml(row.id||'')}"><input data-k="batch_number" type="text" maxlength="128" placeholder="Batch" value="${escapeHtml(row.batch_number||'')}" ${editable?'':'readonly'}><input data-k="mfg_date" type="date" value="${escapeHtml(row.mfg_date||'')}" ${editable?'':'readonly'}><input data-k="exp_date" type="date" value="${escapeHtml(row.exp_date||'')}" ${editable?'':'readonly'}><input data-k="qty" type="text" inputmode="numeric" pattern="[0-9]+" placeholder="Quantity" value="${escapeHtml(row.qty||'')}" ${editable?'':'readonly'}>${editable?'<button class="btn btn-row-action shipment-batch-modal-remove" type="button">Remove</button>':'<span></span>'}</div>`;
+    const collect=()=>[...rows.querySelectorAll('[data-batch-modal-row]')].map(r=>({...(r.dataset.batchId?{id:r.dataset.batchId}:{}),batch_number:r.querySelector('[data-k="batch_number"]').value.trim(),mfg_date:r.querySelector('[data-k="mfg_date"]').value,exp_date:r.querySelector('[data-k="exp_date"]').value,qty:r.querySelector('[data-k="qty"]').value.trim()}));
     const paintTotal=()=>{const total=collect().reduce((sum,row)=>sum+(/^\d+$/.test(row.qty)?Number(row.qty):0),0);modal.querySelector('[data-batch-modal-total]').textContent=`${money(total)} / ${money(shipmentQty)} pcs`;state.textContent=total===0?'Batch entry is optional until Cleared from Port.':(total===Number(shipmentQty)?'Batch total matches Shipment Quantity.':'Batch total must match Shipment Quantity before saving batches.');state.className=`modal-save-state ${total===Number(shipmentQty)?'success':''}`;return total;};
     const wire=()=>{rows.querySelectorAll('.shipment-batch-modal-remove').forEach(b=>b.onclick=()=>{b.closest('[data-batch-modal-row]').remove();paintTotal();});rows.querySelectorAll('input').forEach(input=>input.oninput=()=>{if(input.dataset.k==='qty'){const clean=input.value.replace(/[^0-9]/g,'');if(input.value!==clean)input.value=clean;}paintTotal();});};
     const render=()=>{rows.innerHTML=(draft.length?draft:(editable?[{}]:[])).map(rowHtml).join('');wire();paintTotal();};
@@ -865,7 +866,8 @@
 })();
 
 
-// Shipments: Quantity + Batch Details remain editable until Cleared from Port; ETA is editable through In Transit.
+// Shipment amendments retain their stage protection. Batch correction separately
+// versions the outstanding manifest until physical Warehouse Receipt.
 (() => {
   const modal=document.getElementById('shipmentDetailsModal');if(!modal)return;
   const {fetchJson,setModal,escapeHtml,timelineHtml,successReload,setText,toast,openShipmentStatusConfirm,statusLabel,openShipmentBatchEditor,money:formatQty}=window.erpPhase4;
@@ -903,19 +905,31 @@
   });
   const showError=m=>{error.textContent=m;error.hidden=false;};const close=()=>{setModal(modal,false);content.hidden=true;loading.hidden=true;error.hidden=true;current=null;};
   modal.querySelectorAll('[data-shipment-modal-close]').forEach(b=>b.addEventListener('click',close));
-  const cloneBatches=(rows=[])=>rows.map(row=>({batch_number:String(row.batch_number||''),mfg_date:String(row.mfg_date||''),exp_date:String(row.exp_date||''),qty:String(row.qty||'')}));
+  const cloneBatches=(rows=[])=>rows.map(row=>({...(row.id?{id:String(row.id)}:{}),batch_number:String(row.batch_number||''),mfg_date:String(row.mfg_date||''),exp_date:String(row.exp_date||''),qty:String(row.qty||'')}));
   const batchSummary=(rows=[])=>rows.length?`${rows.length} Batch${rows.length===1?'':'es'} · ${formatQty(rows.reduce((sum,row)=>sum+Number(row.qty||0),0))} pcs`:'No Batches';
   function openLineBatches(line, editable){
     const rows=shipmentBatchDrafts.get(Number(line.id))||cloneBatches(line.batches||[]);
     const qtyInput=document.querySelector(`[data-shipment-line-editor][data-line-id="${line.id}"] [data-shipment-line-qty]`);
+    const quantityAmendment=editable&&enable?.checked&&Number(qtyInput?.value)!==Number(line.shipped_qty);
+    if(!quantityAmendment&&line.batch_correction&&window.ApexShipmentBatches){
+      window.ApexShipmentBatches.open(current,line,(fresh,lineId)=>{
+        const changed=fresh.lines.find(row=>String(row.id)===String(lineId));
+        if(!changed||!current)return;
+        current={...current,manifest_version:fresh.manifest_version,activities:fresh.activities,can_correct_batches:fresh.can_correct_batches,
+          lines:current.lines.map(row=>String(row.id)===String(lineId)?{...row,batches:changed.batches,batch_correction:changed.batch_correction}:row)};
+        shipmentBatchDrafts.set(Number(lineId),cloneBatches(changed.batches));
+        renderBatchActions(current);renderActivities(fresh.activities);
+        modal.dispatchEvent(new CustomEvent('apex:shipment-details',{bubbles:true,detail:current}));
+      });return;
+    }
     openShipmentBatchEditor({title:editable?(rows.length?'Edit Batch Details':'Add Batch Details'):'View Batch Details',itemName:line.item_name,shipmentQty:Number(qtyInput?.value||line.shipped_qty||0),batches:rows,editable,onSave:(next)=>{shipmentBatchDrafts.set(Number(line.id),cloneBatches(next));if(current)renderBatchActions(current);}});
   }
   function renderBatchActions(s){
     if(!batchActions)return;
     const lines=s.lines||[];
     if(!lines.length){batchActions.innerHTML='<span class="cell-secondary">No Shipment Products</span>';return;}
-    batchActions.innerHTML=lines.map(line=>{const rows=shipmentBatchDrafts.get(Number(line.id))||cloneBatches(line.batches||[]);const canMutate=Boolean(s.can_edit_qty_batches);const button=rows.length?(canMutate?'View / Edit':'View'):(canMutate?'＋ Add Batch':'View');return `<div class="shipment-batch-line-action" data-shipment-batch-line="${line.id}"><div><strong>${escapeHtml(line.item_name||line.item_code||'Shipment Item')}</strong><small>${escapeHtml(batchSummary(rows))}</small></div><button class="btn btn-secondary btn-small" type="button" data-shipment-detail-batch-action ${(!rows.length&&!canMutate)?'disabled':''}>${button}</button></div>`;}).join('');
-    batchActions.querySelectorAll('[data-shipment-batch-line]').forEach(row=>{const line=lines.find(item=>Number(item.id)===Number(row.dataset.shipmentBatchLine));row.querySelector('[data-shipment-detail-batch-action]')?.addEventListener('click',()=>{if(!line)return;const canMutate=Boolean(s.can_edit_qty_batches);if(canMutate&&enable&&!enable.checked)setEdit(true);openLineBatches(line,Boolean(canMutate&&(!enable||enable.checked)));});});
+    batchActions.innerHTML=lines.map(line=>{const rows=shipmentBatchDrafts.get(Number(line.id))||cloneBatches(line.batches||[]);return `<div class="shipment-batch-line-action" id="shipment-batch-action-${line.id}" data-shipment-batch-line="${line.id}"><div><strong>${escapeHtml(line.item_name||line.item_code||'Shipment Item')}</strong><small>${escapeHtml(batchSummary(rows))}</small></div><button id="shipment-batch-view-${line.id}" class="btn btn-secondary btn-small" type="button" data-shipment-detail-batch-action>View Batch Details</button></div>`;}).join('');
+    batchActions.querySelectorAll('[data-shipment-batch-line]').forEach(row=>{const line=lines.find(item=>String(item.id)===row.dataset.shipmentBatchLine);row.querySelector('[data-shipment-detail-batch-action]')?.addEventListener('click',()=>{if(line)openLineBatches(line,Boolean(s.can_edit_qty_batches&&enable?.checked));});});
   }
   function renderShipmentLines(s){
     const items=document.getElementById('shipmentItemsList');if(!items)return;
@@ -925,7 +939,7 @@
   }
   const setEdit=on=>{const editing=Boolean(on&&current?.can_edit);if(enable)enable.checked=editing;mode.disabled=!editing;dispatchDate.readOnly=!editing;eta.readOnly=!editing;if(blNumber)blNumber.readOnly=!editing;if(containerNumber)containerNumber.readOnly=!editing;status.disabled=true;port.readOnly=true;if(cleared)cleared.readOnly=true;warehouse.readOnly=true;modal.querySelectorAll('[data-shipment-line-editor]').forEach(editor=>{const lineEditing=editing&&current?.can_edit_qty_batches;const qtyInput=editor.querySelector('[data-shipment-line-qty]');if(qtyInput)qtyInput.readOnly=!lineEditing;});if(current)renderBatchActions(current);if(badge)badge.hidden=!editing;if(etaOpen)etaOpen.hidden=true;if(save)save.hidden=!editing;if(cancel)cancel.hidden=!editing;if(reasonSection)reasonSection.hidden=!editing;};
   enable?.addEventListener('change',()=>setEdit(enable.checked));cancel?.addEventListener('click',()=>{if(current)fill(current);});
-  function renderActivities(rows){const box=document.getElementById('shipmentActivityList');box.innerHTML='';(rows||[]).forEach(a=>{const el=document.createElement('div');el.className='timeline-entry';el.innerHTML=`<div class="timeline-dot"></div><div><div class="timeline-head"><strong>${escapeHtml(a.type)}</strong><span class="mono">${escapeHtml(a.activity_ref)}</span></div>${a.reason?`<p>${escapeHtml(a.reason)}</p>`:''}<small>${escapeHtml(a.created_at)} · ${escapeHtml(a.performed_by)}</small></div>`;box.append(el);});if(!rows?.length)box.innerHTML='<div class="stock-empty-note">No Shipment activity yet.</div>';}
+  function renderActivities(rows){const box=document.getElementById('shipmentActivityList');box.innerHTML='';(rows||[]).forEach(a=>{const el=document.createElement('div');el.className='timeline-entry';el.id=`shipment-activity-${a.id||a.activity_ref}`;el.innerHTML=`<div class="timeline-dot"></div><div><div class="timeline-head"><strong>${escapeHtml(a.type)}</strong><span class="mono">${escapeHtml(a.activity_ref)}</span></div>${a.reason?`<p>${escapeHtml(a.reason)}</p>`:''}<small>${escapeHtml(a.created_at)} · ${escapeHtml(a.performed_by)}</small>${window.ApexShipmentBatches?.historyHtml(a.batch_correction)||''}</div>`;box.append(el);});if(!rows?.length)box.innerHTML='<div class="stock-empty-note">No Shipment activity yet.</div>';}
   function localSteps(s){
     const activityBy={};(s.activities||[]).forEach(a=>{if(a.new_status)activityBy[a.new_status]=a.created_at;});
     const reachedPort=['ARRIVED_AT_PORT','CLEARED_FROM_PORT','ARRIVED_AT_WAREHOUSE','RECEIVED_IN_WAREHOUSE'].includes(s.status);
@@ -946,7 +960,7 @@
   async function open(button){updateUrl=button.dataset.updateUrl;detailsUrl=button.dataset.detailsUrl;setModal(modal,true);await loadDetails();}
   document.addEventListener('click',event=>{const b=event.target.closest('.shipment-details-trigger');if(b){event.preventDefault();open(b);}});
   const collectLines=()=>[...modal.querySelectorAll('[data-shipment-line-editor]')].map(editor=>({shipment_line_id:Number(editor.dataset.lineId),shipped_qty:editor.querySelector('[data-shipment-line-qty]').value.trim(),batches:cloneBatches(shipmentBatchDrafts.get(Number(editor.dataset.lineId))||[])}));
-  save?.addEventListener('click',async()=>{error.hidden=true;save.disabled=true;try{const data=await fetchJson(updateUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({transport_mode:mode.value,dispatch_date:dispatchDate.value,expected_arrival_date:eta.value,old_etd:current.dispatch_date,old_eta:current.expected_arrival_date,bl_number:blNumber?blNumber.value.trim():'',container_number:containerNumber?containerNumber.value.trim():'',edit_reason:document.getElementById('shipmentEditReason').value,lines:collectLines()})});close();successReload(data.message);}catch(e){showError(e.message);save.disabled=false;}});
+  save?.addEventListener('click',async()=>{error.hidden=true;save.disabled=true;try{const data=await fetchJson(updateUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({transport_mode:mode.value,dispatch_date:dispatchDate.value,expected_arrival_date:eta.value,old_etd:current.dispatch_date,old_eta:current.expected_arrival_date,bl_number:blNumber?blNumber.value.trim():'',container_number:containerNumber?containerNumber.value.trim():'',edit_reason:document.getElementById('shipmentEditReason').value,manifest_version:current.manifest_version,lines:collectLines()})});close();successReload(data.message);}catch(e){showError(e.message);save.disabled=false;}});
   const openId=new URLSearchParams(window.location.search).get('open');if(openId){const row=document.querySelector(`[data-shipment-row="${CSS.escape(openId)}"] .shipment-details-trigger`);if(row)setTimeout(()=>open(row),100);}
 })();
 

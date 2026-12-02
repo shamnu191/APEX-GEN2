@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 
 from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
 from SIERRA_HEALTHCARE.app.core.change_control import ChangeReasonError, normalize_reason
-from SIERRA_HEALTHCARE.app.core.references import next_serial_reference
+from SIERRA_HEALTHCARE.app.core.references import next_reference, next_serial_reference
 from SIERRA_HEALTHCARE.app.core.timezone import business_today, utcnow
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.inventory.sfda import normalize_sfda_status
@@ -111,10 +111,14 @@ def _normalized_batches(rows, *, shipment_qty: int, existing=()) -> list[dict]:
         mfg = _parse_date(raw.get("mfg_date"), f"Batch {index} Mfg Date")
         exp = _parse_date(raw.get("exp_date"), f"Batch {index} Exp Date")
         from apex_runtime.business_dates import batch_dates
-        old=next((b for b in existing if b.batch_number==batch_number),None)
+        raw_id = raw.get("id")
+        old = next((b for b in existing if str(b.id) == str(raw_id)), None) if raw_id is not None else None
+        if raw_id is not None and old is None:
+            raise ShipmentValidationError("A Batch ID does not belong to this current Shipment Line.")
         try:batch_dates(mfg,exp,old_mfg=getattr(old,'mfg_date',None),old_exp=getattr(old,'exp_date',None))
         except ValueError as error:raise ShipmentValidationError(f"Batch {index}: {error}") from None
-        normalized.append({"batch_number": batch_number, "qty": qty, "mfg_date": mfg, "exp_date": exp})
+        normalized.append({"batch_number": batch_number, "qty": qty, "mfg_date": mfg, "exp_date": exp,
+                           "source_batch_id": old.id if old else None})
     if normalized:
         total = sum(row["qty"] for row in normalized)
         if total != int(shipment_qty):
@@ -235,6 +239,7 @@ def update_shipment(
     line_updates=None,
     expected_old_etd=None,
     expected_old_eta=None,
+    expected_manifest_version=None,
 ) -> Shipment:
     """Edit stored Shipment/Dispatch data.
 
@@ -261,6 +266,12 @@ def update_shipment(
             raise ShipmentValidationError("Shipment was not found.")
         if shipment.status in {SHIPMENT_CLEARED_PORT, SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_RECEIVED_WAREHOUSE}:
             raise ShipmentValidationError("Shipment Quantity and Batch Details are read-only after Cleared from Port.")
+        if expected_manifest_version is not None:
+            from .batch_corrections import require_manifest_version, ManifestConflictError
+            try:
+                require_manifest_version(expected_manifest_version, shipment)
+            except ManifestConflictError as error:
+                raise ShipmentValidationError(str(error)) from None
         if expected_old_etd is not None and _parse_date(expected_old_etd, "Previous ETD") != shipment.dispatch_date:
             raise ShipmentValidationError("ETD has changed since opening Shipment View. Reload and try again.")
         if expected_old_eta is not None and _parse_date(expected_old_eta, "Previous ETA") != shipment.expected_arrival_date:
@@ -343,13 +354,15 @@ def update_shipment(
                     f"Maximum quantity for PO {line.purchase_order.po_ref if line.purchase_order else line.purchase_order_id} / Product is {maximum:,}."
                 )
             old_batches = list(db.session.execute(
-                select(ShipmentLineBatch).where(ShipmentLineBatch.shipment_line_id == line.id).order_by(ShipmentLineBatch.id).with_for_update()
+                select(ShipmentLineBatch).where(ShipmentLineBatch.shipment_line_id == line.id, ShipmentLineBatch.is_active.is_(True)).order_by(ShipmentLineBatch.id).with_for_update()
             ).scalars())
             batches = _normalized_batches(raw.get("batches"), shipment_qty=new_qty,existing=old_batches)
             old_batch_payload = [{"batch_number": b.batch_number, "qty": int(b.qty), "mfg_date": b.mfg_date.isoformat(), "exp_date": b.exp_date.isoformat()} for b in old_batches]
             new_batch_payload = [{"batch_number": b["batch_number"], "qty": b["qty"], "mfg_date": b["mfg_date"].isoformat(), "exp_date": b["exp_date"].isoformat()} for b in batches]
             if any(batch.ready_dispatch_allocation_id is not None for batch in old_batches) and old_batch_payload != new_batch_payload:
-                raise ShipmentValidationError('These Batch Details preserve reviewed Ready sources. Delete the eligible Dispatch to correct them; later actual-lot corrections use the controlled Warehouse process.')
+                raise ShipmentValidationError('Use View Batch Details → Edit Batch Details for a reasoned correction that preserves reviewed Ready sources.')
+            if int(line.shipped_qty) == new_qty and old_batch_payload != new_batch_payload:
+                raise ShipmentValidationError('Use View Batch Details → Edit Batch Details to correct the outstanding batch manifest.')
             if int(line.shipped_qty) != new_qty or old_batch_payload != new_batch_payload:
                 line_changes.append({
                     "shipment_line_id": int(line.id), "purchase_order_line_id": int(line.purchase_order_line_id),
@@ -359,21 +372,18 @@ def update_shipment(
                 })
                 line.shipped_qty = new_qty
                 dline.dispatched_qty = new_qty
-                # Preserve canonical ShipmentLineBatch BIGINT identities for
-                # surviving rows instead of deleting/recreating every Batch on
-                # each lifecycle edit. Rows are stable by current display order.
-                for index, batch_values in enumerate(batches):
-                    if index < len(old_batches):
-                        existing_batch = old_batches[index]
-                        existing_batch.batch_number = batch_values["batch_number"]
-                        existing_batch.qty = batch_values["qty"]
-                        existing_batch.mfg_date = batch_values["mfg_date"]
-                        existing_batch.exp_date = batch_values["exp_date"]
-                        existing_batch.updated_at = utcnow()
-                    else:
-                        db.session.add(ShipmentLineBatch(shipment_line_id=line.id, **batch_values))
-                for batch in old_batches[len(batches):]:
-                    db.session.delete(batch)
+                # The existing quantity-amendment workflow keeps its original
+                # authority. Preserve earlier batch identities and correction
+                # lineage instead of matching rows by visible table position.
+                from .models import WarehouseReceipt
+                if db.session.scalar(select(WarehouseReceipt.id).where(
+                        WarehouseReceipt.shipment_id == shipment.id).limit(1)):
+                    raise ShipmentValidationError("Shipment quantities cannot be amended after physical receipt.")
+                for old_batch in old_batches:
+                    old_batch.is_active = False
+                for batch_values in batches:
+                    db.session.add(ShipmentLineBatch(shipment_line_id=line.id,
+                        batch_ref=next_reference("SBT"), **batch_values))
         if line_changes:
             changes["shipment_lines"] = line_changes
         if not changes:
@@ -562,7 +572,7 @@ def progress_shipment_status(
             if not shipment_lines_for_clear:
                 raise ShipmentValidationError("Shipment Product lines were not found.")
             clear_batches = list(db.session.execute(
-                select(ShipmentLineBatch).where(ShipmentLineBatch.shipment_line_id.in_([row.id for row in shipment_lines_for_clear])).order_by(ShipmentLineBatch.shipment_line_id, ShipmentLineBatch.id).with_for_update()
+                select(ShipmentLineBatch).where(ShipmentLineBatch.shipment_line_id.in_([row.id for row in shipment_lines_for_clear]), ShipmentLineBatch.is_active.is_(True)).order_by(ShipmentLineBatch.shipment_line_id, ShipmentLineBatch.id).with_for_update()
             ).scalars())
             batch_map = {}
             for batch in clear_batches:

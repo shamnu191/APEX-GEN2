@@ -1,11 +1,9 @@
-# APEX GEN2 0251 — DigitalOcean configuration
+# APEX GEN2 0253 — DigitalOcean configuration
 
-This 0251 application release includes Operations Invoicing updates and Delivery
-Request reopening/response cycles, plus Invoice VAT review and remark-removal
-audit safeguards. Its Healthcare migration chain includes later numbered 0252
-and 0253 revisions even though the application ZIP is named 0251. The actual
-Healthcare head is `20261201_0253_invoice_remarks` in both the cloud and local
-histories. Sierra Life remains at `life_0012_stock_lifecycle`.
+This complete release preserves the existing independent workspaces and adds
+the authorized Shipment Batch correction and universal Healthcare Invoice
+upload workflows. The Healthcare head is `20261202_0254_ship_invoice` in both
+local/cloud histories. Sierra Life remains `life_0012_stock_lifecycle`.
 Preserve the existing DigitalOcean pre-deploy job and its currently approved
 `--migrate` command; do not replace the running App Platform specification
 with the example file below.
@@ -21,11 +19,11 @@ conflicting historical scripts in one Alembic tree.
 
 | Target | Profile and directory | Current source head |
 | --- | --- | --- |
-| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261201_0253_invoice_remarks` |
-| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261201_0253_invoice_remarks` |
+| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261202_0254_ship_invoice` |
+| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261202_0254_ship_invoice` |
 | Independent Sierra Life | `SIERRA_LIFE/migrations_life`; separate `alembic_version_life` table | `life_0012_stock_lifecycle` |
 
-The Healthcare revisions after `20261129_0240_asn_review` introduce the persistent Operations Invoicing workflow (`0249`), Delivery Request reopening and response cycles (`0249`/`0250`/`0251`), conservative historical invoice VAT review flags (`0252`), and audited logical invoice remark removal (`0253`). These are forward-only schema/data changes. In particular the VAT review revision can take bounded locks on invoice lines and history. Rehearse all pending migrations against separately restored production data before approving the pre-deploy job. Existing local and cloud histories remain independent; Sierra Life stays at `life_0012_stock_lifecycle`.
+The Healthcare 0254 revision follows `20261201_0253_invoice_remarks`. It adds permanent Shipment Batch references and retained version lineage, replaces the Shipment total trigger with a version-aware check, and adds nullable Sales PO currency without guessing historical values. Existing Ready and Factory lineage checks remain intact. Local and cloud histories remain independent; all previously shipped migration files are unchanged. Life stays at `life_0012_stock_lifecycle`.
 Migration checks verify file hashes, dependency graphs, revision/ownership,
 schema contracts and review fingerprints. Do not stamp, reset, downgrade, or
 delete migration records to bypass a stop.

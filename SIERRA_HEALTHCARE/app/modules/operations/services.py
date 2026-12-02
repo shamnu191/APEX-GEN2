@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import re
 
 from sqlalchemy import func, select
 
@@ -48,6 +49,15 @@ def required_text(value, label: str, *, max_length: int) -> str:
     if not text:
         raise OperationsValidationError(f"{label} is required.")
     return text
+
+
+def parse_po_currency(value) -> str | None:
+    currency = str(value or "").strip().upper()
+    if not currency:
+        return None
+    if re.fullmatch(r"[A-Z]{3}", currency) is None:
+        raise OperationsValidationError("PO Currency must be a three-letter currency code.")
+    return currency
 
 
 def parse_quantity(value, label: str, *, required: bool = False, positive: bool = False) -> int | None:
@@ -257,7 +267,8 @@ def create_operations_line(payload: dict, *, actor_id: int) -> OperationsOrderLi
         order = OperationsOrder(
             operations_ref=next_reference("OPS"),
             external_po_number=po_number,
-        po_date=parse_date(payload.get("po_date"), "PO Date"),
+            po_date=parse_date(payload.get("po_date"), "PO Date"),
+            currency=parse_po_currency(payload.get("currency")),
             created_by=actor_id,
             updated_by=actor_id,
         )
@@ -284,7 +295,7 @@ def create_operations_line(payload: dict, *, actor_id: int) -> OperationsOrderLi
         entity_type="operations_order_line",
         entity_id=line.id,
         reference=order.operations_ref,
-        metadata={"po_number": po_number, "line_number": line_number, "item_id": item.id if item else None, "vat_rate": vat_rate},
+        metadata={"po_number": po_number, "line_number": line_number, "item_id": item.id if item else None, "vat_rate": vat_rate, "currency": order.currency},
         actor_id=actor_id,
     )
     _manual_opening(line,payload,actor_id=actor_id)
@@ -382,6 +393,7 @@ def create_operations_order_with_lines(payload: dict, *, actor_id: int) -> list[
         operations_ref=next_reference("OPS"),
         external_po_number=po_number,
         po_date=parse_date(payload.get("po_date"), "PO Date"),
+        currency=parse_po_currency(payload.get("currency")),
         created_by=actor_id,
         updated_by=actor_id,
         created_at=now,
@@ -449,6 +461,7 @@ def create_operations_order_with_lines(payload: dict, *, actor_id: int) -> list[
                 "supervisor_user_id": common["supervisor_user_id"],
                 "salesman_user_id": common["salesman_user_id"],
                 "multi_line_submission": True,
+                "currency": order.currency,
             },
             actor_id=actor_id,
         )
@@ -495,7 +508,22 @@ def save_operations_order_add_or_edit(
     if type_change is not None and not isinstance(type_change, dict):
         raise OperationsValidationError("Invalid PO Type change.")
     closure_change = "po_closed" in payload and payload["po_closed"] != order.is_closed
-    if not raw_existing and not raw_new and not closure_change and type_change is None:
+    currency_change = payload.get("currency_change")
+    if currency_change is not None and not isinstance(currency_change, dict):
+        raise OperationsValidationError("Invalid PO Currency change.")
+    currency_changed = False
+    if currency_change is not None:
+        from .line_change_services import can_review
+        if actor_user is None or not can_review(actor_user):
+            raise OperationsValidationError("PO Currency changes require authorized Staff access.")
+        expected = str(currency_change.get("updated_at") or "")
+        if not expected or expected != (order.updated_at.isoformat() if order.updated_at else ""):
+            raise OperationsEditConflict("The PO changed after it was loaded. Reload before changing its currency.")
+        proposed_currency = parse_po_currency(currency_change.get("value"))
+        currency_changed = proposed_currency != order.currency
+        if currency_changed and not str(currency_change.get("reason") or "").strip():
+            raise OperationsValidationError("Enter an update remark explaining the PO Currency change.")
+    if not raw_existing and not raw_new and not closure_change and type_change is None and currency_change is None:
         raise OperationsValidationError("No Sales Orders changes were submitted.")
 
     # Lock submitted stored lines before validating optimistic timestamps or edits.
@@ -512,23 +540,24 @@ def save_operations_order_add_or_edit(
         submitted_ids.append(line_id)
 
     header_lines = []
-    if type_change is not None:
+    if type_change is not None or currency_changed:
         from .line_change_services import can_review
         if actor_user is None or not can_review(actor_user):
-            raise OperationsValidationError("PO Type changes require authorized Staff access.")
+            raise OperationsValidationError("PO header changes require authorized Staff access.")
         header_lines = list(db.session.scalars(select(OperationsOrderLine).where(
             OperationsOrderLine.operations_order_id == order.id,
             OperationsOrderLine.is_active.is_(True))
             .order_by(OperationsOrderLine.id).with_for_update()
             .execution_options(populate_existing=True)))
-        versions = type_change.get("versions")
-        if not isinstance(versions, dict) or set(versions) != {str(line.id) for line in header_lines}:
-            raise OperationsEditConflict("PO Lines changed. Reload the PO before changing its PO Type.")
         if any(not can_access_operations_line(actor_user, line) for line in header_lines):
-            raise OperationsValidationError("Changing PO Type requires access to every active PO Line.")
-        for line in header_lines:
-            if str(versions[str(line.id)]) != (line.updated_at.isoformat() if line.updated_at else ""):
-                raise OperationsEditConflict("Another user updated this PO. Reload before changing PO Type.")
+            raise OperationsValidationError("Changing the PO header requires access to every active PO Line.")
+        if type_change is not None:
+            versions = type_change.get("versions")
+            if not isinstance(versions, dict) or set(versions) != {str(line.id) for line in header_lines}:
+                raise OperationsEditConflict("PO Lines changed. Reload the PO before changing its PO Type.")
+            for line in header_lines:
+                if str(versions[str(line.id)]) != (line.updated_at.isoformat() if line.updated_at else ""):
+                    raise OperationsEditConflict("Another user updated this PO. Reload before changing PO Type.")
     locked_by_id: dict[int, OperationsOrderLine] = {int(line.id): line for line in header_lines}
     if submitted_ids and not header_lines:
         locked_rows = list(db.session.execute(select(OperationsOrderLine).where(
@@ -580,6 +609,19 @@ def save_operations_order_add_or_edit(
             if changes and line not in updated:
                 updated.append(line)
 
+    if currency_changed:
+        previous_currency = order.currency
+        order.currency = proposed_currency
+        add_audit_event(
+            module="operations", action="operations_po_currency_updated",
+            summary=f"PO {po_number} currency was updated.",
+            entity_type="operations_order", entity_id=order.id,
+            reference=order.operations_ref, actor_id=actor_id,
+            metadata={"before": previous_currency, "after": proposed_currency,
+                      "reason": str(currency_change["reason"]).strip(),
+                      "po_number": po_number},
+        )
+
     created: list[OperationsOrderLine] = []
     if raw_new:
         # Lock all existing line identities while deriving the next human sequence.
@@ -619,11 +661,11 @@ def save_operations_order_add_or_edit(
         actor = db.session.get(User, actor_id)
         closed_changed = set_po_closed(order, payload["po_closed"], actor=actor,
             expected_version=payload.get("closed_version"), reason=payload.get("closure_reason"))
-    if not updated and not created and not closed_changed:
+    if not updated and not created and not closed_changed and not currency_changed:
         return {"mode":"unchanged", "created":[], "updated":[], "order":order, "closed_changed":False}
     order.updated_by = actor_id
     order.updated_at = utcnow()
-    return {"mode": "updated", "created": created, "updated": updated, "order": order, "closed_changed": closed_changed}
+    return {"mode": "updated", "created": created, "updated": updated, "order": order, "closed_changed": closed_changed, "currency_changed": currency_changed}
 
 def transfer_operations_sales_assignment(
     line: OperationsOrderLine,

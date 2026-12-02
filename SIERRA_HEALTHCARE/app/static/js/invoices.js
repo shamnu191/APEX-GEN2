@@ -13,6 +13,7 @@
   const esc=v=>String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
   const fmt=v=>Number(v||0).toLocaleString();
   const moneyToMilli=value=>{const raw=String(value??'0').trim();const match=raw.match(/^(\d+)(?:\.(\d{0,3}))?$/);if(!match)return 0n;return BigInt(match[1])*1000n+BigInt((match[2]||'').padEnd(3,'0'));};
+  const invoiceValueMilli=(netPrice,vatRate,quantity)=>{const net=moneyToMilli(netPrice)*BigInt(quantity);const rate=moneyToMilli(vatRate);return net+(net*rate+50000n)/100000n;};
   const formatMilli=value=>{const milli=typeof value==='bigint'?value:moneyToMilli(value);const whole=milli/1000n,frac=String(milli%1000n).padStart(3,'0');return `${whole.toLocaleString()}.${frac}`;};
   const money=value=>formatMilli(moneyToMilli(value));
   const showError=msg=>{error.textContent=msg||'';error.hidden=!msg;};
@@ -43,7 +44,7 @@
         if(classification==='HISTORICAL'&&reason.value.trim().length<5){showError('Provide a reconciliation audit reason of at least 5 characters.');reason.focus();return;}
         const qty=Number(raw),available=availableFor(line,classification);
         if(qty>available){showError(`Line ${line.line_number}: maximum ${classification==='HISTORICAL'?'historical matching':'new invoice'} Quantity is ${fmt(available)}.`);return;}
-        draft.push({...line,invoice_qty:qty,invoice_mode:classification,reconciliation_reason:reason.value.trim(),line_value_milli:moneyToMilli(line.unit_price)*BigInt(qty)});
+        draft.push({...line,invoice_qty:qty,invoice_mode:classification,reconciliation_reason:reason.value.trim(),line_value_milli:invoiceValueMilli(line.net_unit_price,line.vat_rate,qty)});
         showError('');renderDraft();renderLines();
       });
       lineResults.appendChild(card);

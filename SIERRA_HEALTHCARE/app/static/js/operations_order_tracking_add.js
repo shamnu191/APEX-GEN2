@@ -25,6 +25,7 @@
   let loadedPo = null;
   const closedInput = document.getElementById('opsPoClosed');
   const headerTypeChanged = () => existingPo && !salesRestricted && field('opsMultiPOType')!==String(loadedPo?.common?.po_type_id||'');
+  const headerCurrencyChanged = () => existingPo && !salesRestricted && field('opsMultiCurrency').toUpperCase()!==String(loadedPo?.common?.currency||'');
   const closureChanged = () => existingPo && closedInput.checked !== Boolean(loadedPo?.po_closed);
   let rowSerial = 0;
   let dirty = false;
@@ -508,7 +509,7 @@
 
   const fillCommon = (common = {}) => {
     const mapping = {
-      opsMultiPoDate:'po_date', opsMultiArea:'area', opsMultiPOType:'po_type_id', opsMultiFacilityName:'facility_name', opsMultiFacilityType:'facility_type_id', opsMultiDeliveryMode:'delivery_mode', opsMultiHospital:'hospital', opsMultiDeliveryLocation:'delivery_location', opsMultiHospitalInternalPo:'hospital_internal_po', opsMultiTender:'tender',
+      opsMultiPoDate:'po_date', opsMultiCurrency:'currency', opsMultiArea:'area', opsMultiPOType:'po_type_id', opsMultiFacilityName:'facility_name', opsMultiFacilityType:'facility_type_id', opsMultiDeliveryMode:'delivery_mode', opsMultiHospital:'hospital', opsMultiDeliveryLocation:'delivery_location', opsMultiHospitalInternalPo:'hospital_internal_po', opsMultiTender:'tender',
       opsMultiMohCode:'moh_code', opsMultiHospitalCode:'hospital_code', opsMultiRemarks:'remarks', opsMultiSupervisorUser:'supervisor_user_id', opsMultiSalesmanUser:'salesman_user_id',
     };
     [['opsMultiSupervisorUser','supervisor_user_id','supervisor'],['opsMultiSalesmanUser','salesman_user_id','med_rep']].forEach(([id,key,label])=>{
@@ -860,7 +861,9 @@
       existing_lines = existingRows().map(collectExistingEdit).filter(Boolean);
       new_lines = newRows().map(collectNewLine);
     } catch (error) { return showError(error.message); }
-    if (existingPo && !existing_lines.length && !new_lines.length && !closureChanged() && !headerTypeChanged()) return showSuccess('No changes to save.');
+    if (existingPo && !existing_lines.length && !new_lines.length && !closureChanged() && !headerTypeChanged() && !headerCurrencyChanged()) return showSuccess('No changes to save.');
+    if(!salesRestricted && field('opsMultiCurrency') && !/^[A-Za-z]{3}$/.test(field('opsMultiCurrency')))return showError('PO Currency must be a three-letter currency code.');
+    if(headerCurrencyChanged() && !field('opsPoUpdateRemarks'))return showError('Enter an update remark explaining the PO Currency change.');
     if (!existingPo && !new_lines.length) return showError('Add at least one Product line before saving.');
     const payload = {
       po_number:poInput.value.trim(), po_date:field('opsMultiPoDate')||null, area:field('opsMultiArea')||null, po_type_id:field('opsMultiPOType')||null, facility_type_id:field('opsMultiFacilityType')||null, facility_name:field('opsMultiFacilityName')||null, delivery_mode:field('opsMultiDeliveryMode')||null,
@@ -871,6 +874,8 @@
       existing_lines, new_lines, submission_token:submissionToken, editor_response:true,
     };
     if(headerTypeChanged())payload.po_type_change={value:field('opsMultiPOType')||null,versions:Object.fromEntries(existingRows().map(row=>[row.dataset.operationsEntryId,row.dataset.updatedAt]))};
+    if(!salesRestricted && !existingPo)payload.currency=field('opsMultiCurrency').toUpperCase()||null;
+    if(headerCurrencyChanged())payload.currency_change={value:field('opsMultiCurrency').toUpperCase()||null,updated_at:loadedPo.order_updated_at,reason:field('opsPoUpdateRemarks')};
     if(closureChanged()) Object.assign(payload,{po_closed:closedInput.checked,closed_version:loadedPo.closed_version,
       closure_reason:field('opsPoUpdateRemarks'),anchor_updated_at:loadedPo.lines?.[0]?.updated_at});
     if(salesRestricted){delete payload.salesman_user_id;delete payload.supervisor_user_id;}
@@ -881,7 +886,7 @@
       const data=await api(cfg.createUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       if(!existingPo){dirty=false;location.assign(data.redirect_url || cfg.backUrl);return;}
       if(data.mode==='pending_approval'){existingRows().forEach(row=>setExistingEditable(row,false));showSuccess(data.message);}
-      else {newRows().forEach(row=>row.remove());acceptEditorRows(data);loadedPo.po_closed=data.po_closed;loadedPo.closed_version=data.closed_version;loadedPo.common.po_type_id=field('opsMultiPOType')||null;showSuccess(data.message||'PO updated successfully.');}
+      else {newRows().forEach(row=>row.remove());acceptEditorRows(data);loadedPo.po_closed=data.po_closed;loadedPo.closed_version=data.closed_version;loadedPo.order_updated_at=data.order_updated_at;loadedPo.common.currency=data.currency;loadedPo.common.po_type_id=field('opsMultiPOType')||null;showSuccess(data.message||'PO updated successfully.');}
       dirty=false;saving=false;syncSave();syncEmpty();
     } catch(error){saving=false;showError(error.message);syncSave();saveButtons.forEach((button)=>{button.textContent=button.dataset.originalText||'Save Entry';});}
     finally{document.getElementById('opsMultiProductSection').inert=false;}

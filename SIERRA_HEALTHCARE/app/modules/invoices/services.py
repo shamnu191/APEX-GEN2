@@ -123,16 +123,52 @@ def parse_positive_qty(value) -> int:
     return qty
 
 
+def _canonical_price_inputs(line: OperationsOrderLine) -> tuple[Decimal, Decimal]:
+    """Use the actual Sales price and VAT; an inclusive price is not a tax source."""
+    label = f"PO {line.order.external_po_number} / Line {line.line_number}"
+    if line.price_wo_vat is None or line.vat_rate is None:
+        raise InvoiceValidationError(f"{label} needs its canonical net Unit Price and VAT before invoicing.")
+    net, vat = Decimal(line.price_wo_vat), Decimal(line.vat_rate)
+    if not net.is_finite() or not vat.is_finite() or net < 0 or vat < 0 or vat > 100:
+        raise InvoiceValidationError(f"{label} has invalid canonical pricing or VAT; review Sales PO pricing.")
+    return net, vat
+
+
 def canonical_unit_price(line: OperationsOrderLine) -> Decimal:
-    if line.price_w_vat is not None:
-        return Decimal(line.price_w_vat).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
-    if line.price_wo_vat is not None and line.vat_rate in {0, 15}:
-        derived = calculate_price_w_vat(Decimal(line.price_wo_vat), int(line.vat_rate))
-        if derived is not None:
-            return Decimal(derived).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
-    raise InvoiceValidationError(
-        f"PO {line.order.external_po_number} / Line {line.line_number} has no canonical Price W VAT. Update Operations pricing before invoicing."
-    )
+    net, vat = _canonical_price_inputs(line)
+    return (net * (Decimal(1) + vat / Decimal(100))).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
+
+
+def canonical_line_amounts(line: OperationsOrderLine, qty: int) -> dict:
+    quantity = parse_positive_qty(qty)
+    net_unit, vat_rate = _canonical_price_inputs(line)
+    net_value = (Decimal(quantity) * net_unit).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
+    vat_value = (net_value * vat_rate / Decimal(100)).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
+    total_value = net_value + vat_value
+    if total_value >= Decimal('10000000000000000000'):
+        raise InvoiceValidationError('Invoice line amount exceeds the supported monetary range.')
+    return {'net_unit_price': net_unit, 'vat_rate': vat_rate, 'net_value': net_value,
+        'vat_value': vat_value, 'total_value': total_value, 'line_value': total_value,
+        'unit_price': canonical_unit_price(line)}
+
+
+def canonical_financial_snapshot(line: OperationsOrderLine, qty: int, *, currency=None) -> dict:
+    """A new issued line's immutable Decimal snapshot from its exact Sales line.
+
+    The caller may supply an established issued invoice currency. New invoices
+    require the authoritative Sales PO currency; it is never inferred from the
+    uploader or silently set to SAR.
+    """
+    amounts=canonical_line_amounts(line,qty)
+    source_currency = getattr(line, 'currency', None) or getattr(line.order, 'currency', None)
+    code = clean_text(source_currency or currency, max_length=3).upper()
+    if len(code) != 3 or not code.isascii() or not code.isalpha():
+        raise InvoiceValidationError('The canonical Sales PO currency is unrecorded. Record the actual currency on the Sales PO before importing a new invoice.')
+    if source_currency and currency and code != str(currency).strip().upper():
+        raise InvoiceValidationError('Invoice currency conflicts with its canonical Sales PO currency.')
+    return {**amounts, 'currency': code,
+        'sales_rep_user_id': line.salesman_user_id,
+        'sales_rep_name_snapshot': optional_text(line.med_rep or (line.salesman_user.username if line.salesman_user else None), max_length=200)}
 
 
 def calculate_line_value(qty: int, unit_price: Decimal) -> Decimal:
@@ -206,6 +242,8 @@ def serialize_line_state(state: InvoiceLineState, *, include_money: bool = True)
         "unmatched_historical_qty": state.unmatched_historical_qty,
         "remaining_qty": state.remaining_qty,
         "unit_price": f"{price:.3f}" if include_money else None,
+        "net_unit_price": str(line.price_wo_vat) if include_money else None,
+        "vat_rate": str(line.vat_rate) if line.vat_rate is not None else None,
         "tender": line.tender or "",
         "hospital_store": line.hospital or "",
         "sales_rep_user_id": int(line.salesman_user_id) if line.salesman_user_id else None,
@@ -307,6 +345,11 @@ def _can_access_line_with_scope(scope, line: OperationsOrderLine) -> bool:
 
 def _load_locked_lines(line_ids: Iterable[int]) -> dict[int, OperationsOrderLine]:
     ids = sorted({int(value) for value in line_ids})
+    # Use the same canonical parent-before-line order as workflow mutations and
+    # Marketplace slot allocation. Two import paths cannot invert these locks.
+    po_ids = sorted(set(db.session.scalars(select(OperationsOrderLine.operations_order_id).where(OperationsOrderLine.id.in_(ids)))))
+    for batch in chunks(po_ids):
+        list(db.session.scalars(select(OperationsOrder.id).where(OperationsOrder.id.in_(batch)).order_by(OperationsOrder.id).with_for_update()))
     locked_ids = set()
     for batch in chunks(ids):
         locked = db.session.execute(select(OperationsOrderLine).where(OperationsOrderLine.id.in_(batch))
@@ -486,8 +529,10 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
         for row in rows:
             line = line_map[row["operations_line_id"]]
             qty = int(row["invoice_qty"])
-            price = canonical_unit_price(line)
-            value = calculate_line_value(qty, price)
+            snapshot = canonical_financial_snapshot(line, qty, currency=invoice.currency)
+            if invoice.currency is None:invoice.currency=snapshot['currency']
+            price = snapshot['unit_price']
+            value = snapshot['total_value']
             total += value
             invoice_line = InvoiceLine(
                 invoice_id=invoice.id,
@@ -501,9 +546,9 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
                 invoice_qty=qty,
                 line_ref=next(line_references),
                 cancelled_qty=0,
-                net_unit_price=(price / (Decimal(1) + Decimal(line.vat_rate) / Decimal(100))).quantize(Decimal("0.000000001")) if line.vat_rate is not None else None,
-                vat_rate=Decimal(line.vat_rate) if line.vat_rate is not None else None,
-                financial_review=line.vat_rate is None,
+                net_unit_price=snapshot['net_unit_price'],
+                vat_rate=snapshot['vat_rate'],
+                financial_review=False,
                 unit_price=price,
                 line_value=value,
                 tender_snapshot=optional_text(line.tender, max_length=180),
@@ -846,7 +891,7 @@ def resolve_bulk_rows(rows: list[dict], *, actor_user, include_money: bool = Tru
             result.update(serialize_line_state(state, include_money=include_money))
             result["applied_defaults"] = "Receipt/paid: group value or No; optional references blank; context and Value from canonical PO line."
             result["line_value"] = (
-                f"{calculate_line_value(entry['invoice_qty'], state.unit_price):.3f}" if include_money else None
+                f"{canonical_line_amounts(line, entry['invoice_qty'])['total_value']:.3f}" if include_money else None
             )
 
     # Cross-row aggregate remaining check by exact canonical Operations line ID.

@@ -134,6 +134,8 @@ def _shipment_line_limits(shipment: Shipment) -> dict[int, dict]:
 def _payload(shipment: Shipment, *, can_edit: bool, line_limits: dict[int, dict] | None = None) -> dict:
     """Serialize one Shipment without assuming a single PO or populated legacy header fields."""
     line_rows = list(shipment.lines or [])
+    from SIERRA_HEALTHCARE.app.modules.shipments.batch_corrections import correction_payload
+    batch_version, corrections = correction_payload(shipment, can_edit=can_edit)
     from SIERRA_HEALTHCARE.app.modules.procurement.ready_models import ReadyDispatchAllocation, ReadyToShip, ReadyToShipLine
     from SIERRA_HEALTHCARE.app.modules.procurement.dispatch_cancellation import international_delete_state
     allocation_ids = {int(batch.ready_dispatch_allocation_id) for line in line_rows for batch in (line.batches or [])
@@ -162,15 +164,18 @@ def _payload(shipment: Shipment, *, can_edit: bool, line_limits: dict[int, dict]
             "effective_po_qty": int(limit.get("effective_po_qty", 0)),
             "other_shipped_qty": int(limit.get("other_shipped_qty", 0)),
             "max_shipped_qty": int(limit.get("max_shipped_qty", row.shipped_qty or 0)),
+            "batch_correction": corrections[int(row.id)],
             "batches": [{
-                "id": batch.id, "batch_number": batch.batch_number, "qty": int(batch.qty or 0),
+                "id": str(batch.id), "batch_ref": batch.batch_ref, "batch_number": batch.batch_number, "qty": int(batch.qty or 0),
+                "source_batch_id": str(batch.source_batch_id) if batch.source_batch_id else None,
+                "ready_dispatch_allocation_id": str(batch.ready_dispatch_allocation_id) if batch.ready_dispatch_allocation_id else None,
                 "mfg_date": batch.mfg_date.isoformat() if batch.mfg_date else "",
                 "exp_date": batch.exp_date.isoformat() if batch.exp_date else "",
                 "ready_ref": (ready_sources[batch.ready_dispatch_allocation_id].ready_ref
                     if batch.ready_dispatch_allocation_id in ready_sources else None),
                 "ready_line_id": (str(ready_sources[batch.ready_dispatch_allocation_id].ready_line_id)
                     if batch.ready_dispatch_allocation_id in ready_sources else None),
-            } for batch in (row.batches or [])],
+            } for batch in (row.batches or []) if batch.is_active],
         })
 
     po_refs = []
@@ -259,6 +264,8 @@ def _payload(shipment: Shipment, *, can_edit: bool, line_limits: dict[int, dict]
         "can_edit": bool(can_edit and shipment.status not in {SHIPMENT_CLEARED_PORT, SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_RECEIVED_WAREHOUSE}),
         "can_edit_eta": bool(can_edit and shipment.status == "IN_TRANSIT"),
         "can_edit_qty_batches": bool(can_edit and not allocation_ids and shipment.status in {"DISPATCHED", "IN_TRANSIT", "ARRIVED_AT_PORT"}),
+        "manifest_version": batch_version,
+        "can_correct_batches": any(row["can_correct"] for row in corrections.values()),
         "ready_batches_locked": bool(allocation_ids),
         "can_delete_dispatch": can_delete,
         "delete_dispatch_reason": delete_reason,
@@ -267,16 +274,18 @@ def _payload(shipment: Shipment, *, can_edit: bool, line_limits: dict[int, dict]
         "can_comment": bool(can_edit),
         "status_url": f"/shipments/{shipment.id}/status",
         "activities": [{
+            "id": str(activity.id),
             "activity_ref": activity.activity_ref,
             "type": str(activity.activity_type or "Activity").replace("_", " ").title(),
             "old_status": activity.old_status,
             "new_status": activity.new_status,
             "reason": activity.reason,
+            "batch_correction": activity.activity_metadata if activity.activity_type == "BATCH_DETAILS_CORRECTED" else None,
             "old_eta": (activity.activity_metadata or {}).get("old_eta") if activity.activity_type in {"ETA_UPDATED", "DATES_UPDATED"} else "",
             "old_etd": (activity.activity_metadata or {}).get("old_etd") if activity.activity_type == "DATES_UPDATED" else "",
             "new_etd": (activity.activity_metadata or {}).get("new_etd") if activity.activity_type == "DATES_UPDATED" else "",
             "new_eta": (activity.activity_metadata or {}).get("new_eta") if activity.activity_type in {"ETA_UPDATED", "DATES_UPDATED"} else "",
-            "performed_by": activity.actor.username if activity.actor else "System / former user",
+            "performed_by": (activity.activity_metadata or {}).get("actor_name") or (activity.actor.username if activity.actor else "System / former user"),
             "created_at": format_business_datetime(activity.created_at) if activity.created_at else "",
         } for activity in shipment.activities],
     }
@@ -398,6 +407,7 @@ def update_shipment_route(shipment_id: int):
             edit_reason=payload.get("edit_reason"),
             expected_old_etd=payload.get("old_etd"), expected_old_eta=payload.get("old_eta"),
             line_updates=payload.get("lines") or [],
+            expected_manifest_version=payload.get("manifest_version"),
         )
         # The service has committed the business change. A detail-render failure
         # must not report a false failed Save or provoke a duplicate attempt.
@@ -413,6 +423,42 @@ def update_shipment_route(shipment_id: int):
     except Exception:
         current_app.logger.exception("Shipment edit failed shipment_id=%s", shipment_id)
         return jsonify(ok=False, message="Unable to update the Shipment. No changes were saved."), 500
+
+
+@bp.post("/<int:shipment_id>/lines/<int:line_id>/batch-corrections")
+@login_required
+@shipment_edit_required
+def correct_batch_details(shipment_id: int, line_id: int):
+    from .batch_corrections import BatchCorrectionError, ManifestConflictError, correct_shipment_batches
+    values = request.get_json(silent=True)
+    if not isinstance(values, dict) or set(values) - {"batches", "reason", "manifest_version"}:
+        return jsonify(ok=False, message="Only Batch Details and a Correction Reason may be submitted."), 400
+    try:
+        shipment, activity = correct_shipment_batches(shipment_id=shipment_id,
+            shipment_line_id=line_id, actor_id=current_user.id, batches=values.get("batches"),
+            reason=values.get("reason"), expected_version=values.get("manifest_version"))
+    except PermissionError as error:
+        return jsonify(ok=False, message=str(error)), 403
+    except ManifestConflictError as error:
+        return jsonify(ok=False, message=str(error), manifest_conflict=True), 409
+    except (BatchCorrectionError, ValueError) as error:
+        return jsonify(ok=False, message=str(error)), 400
+    except Exception:
+        current_app.logger.exception("Shipment Batch correction failed shipment_id=%s line_id=%s", shipment_id, line_id)
+        return jsonify(ok=False, message="Unable to save Batch Details. No correction was saved."), 500
+    # The correction has committed. Do not report a false failure if rendering
+    # unrelated preview fields fails after a successful transaction.
+    reply = {"ok": True, "message": f"Batch Details saved. Correction {activity.activity_ref}.",
+        "correction_id": str(activity.id), "correction_ref": activity.activity_ref}
+    try:
+        db.session.expire_all()
+        fresh = db.session.execute(shipment_by_id_statement(shipment_id)).scalar_one()
+        reply["shipment"] = _payload(fresh, can_edit=shipment_workspace_permissions(current_user).edit,
+            line_limits=_shipment_line_limits(fresh))
+    except Exception:
+        current_app.logger.exception("Saved Shipment Batch correction could not refresh preview shipment_id=%s", shipment_id)
+        reply["refresh_required"] = True
+    return jsonify(reply)
 
 
 @bp.get("/<int:shipment_id>/comments")

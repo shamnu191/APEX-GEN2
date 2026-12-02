@@ -449,6 +449,8 @@ def order_tracking_check_po():
             common[key] = str(common[key]) if common[key] is not None else None
         common["facility_type"] = all_active[0].facility_type.name if all_active and common.get("facility_type_id") and all_active[0].facility_type else None
         common["po_date"] = order.po_date.isoformat() if order.po_date else None
+        if not _sales_order_view():
+            common["currency"] = order.currency
         common["supervisor"] = _consistent_line_value(all_active, "supervisor") if all_active else None
         common["med_rep"] = _consistent_line_value(all_active, "med_rep") if all_active else None
         return jsonify({
@@ -459,6 +461,7 @@ def order_tracking_check_po():
             "operations_order_id": str(order.id),
             "message": "Existing PO Loaded",
             "po_closed": order.is_closed, "closed_version": str(order.closed_version),
+            "order_updated_at": order.updated_at.isoformat() if order.updated_at else "",
             "common": common,
             "lines": [_entry_existing_line_payload(line, snapshot=quantities.get(int(line.id)), compact=compact) for line in all_active],
         })
@@ -495,6 +498,8 @@ def create_order_tracking_entry():
         po_number = str(payload.get("po_number") or "").strip()
         if _sales_order_view() and "po_type_change" in payload:
             return _error("PO Type changes require authorized Staff access.", 403)
+        if _sales_order_view() and ("currency_change" in payload or "currency" in payload):
+            return _error("PO Currency changes require authorized Staff access.", 403)
         if _sales_order_view() and (payload.get('existing_lines') or 'po_closed' in payload):
             from .line_change_services import submit_change
             if payload.get('new_lines') or payload.get('lines'):
@@ -576,6 +581,8 @@ def create_order_tracking_entry():
         )
         if result.get("closed_changed"):
             message = f"PO {po_number} {'closed' if result['order'].is_closed else 'reopened'} successfully."
+        if result.get("currency_changed"):
+            message += " PO Currency updated; issued invoice snapshots are preserved."
         editor_lines = []
         if payload.get("editor_response") is True:
             ids = [line.id for line in (*updated, *created)]
@@ -598,6 +605,8 @@ def create_order_tracking_entry():
             "editor_lines": editor_lines,
             "po_closed": bool(result["order"].is_closed),
             "closed_version": str(result["order"].closed_version),
+            "order_updated_at": result["order"].updated_at.isoformat() if result["order"].updated_at else "",
+            "currency": result["order"].currency if not _sales_order_view() else None,
             "ok": True, "message": message, "mode": mode,
             "created_line_ids": [int(line.id) for line in created],
             "updated_line_ids": [int(line.id) for line in updated],

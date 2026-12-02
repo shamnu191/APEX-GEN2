@@ -25,7 +25,11 @@ from SIERRA_HEALTHCARE.app.modules.invoices.services import (
 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import scope_for_user
 from SIERRA_HEALTHCARE.app.core.upload_contracts import MAX_XLSX_ROWS
 from SIERRA_HEALTHCARE.app.modules.invoices.uploading import upload_bytes, parse_invoice_workbook, invoice_template_bytes
-from SIERRA_HEALTHCARE.app.modules.invoices.upload_flow import (preview_token, checked_preview, begin_idempotent_import, record_import, public_preview)
+from SIERRA_HEALTHCARE.app.modules.invoices.upload_flow import (preview_token, checked_preview, begin_idempotent_import, record_import)
+from SIERRA_HEALTHCARE.app.modules.invoices.universal_upload import (
+    build_preview as universal_preview, public_preview as public_universal_preview,
+    apply_preview as apply_universal_preview, normalized_options,
+)
 from SIERRA_HEALTHCARE.app.modules.po_types.services import type_options
 from SIERRA_HEALTHCARE.app.modules.po_types.presentation import ColoredRow
 
@@ -291,25 +295,6 @@ def _excel_invoice_rows(upload) -> list[dict]:
     return parse_invoice_workbook(upload_bytes(upload))
 
 
-def _save_uploaded_invoice_rows(raw_rows: list[dict]):
-    preview = resolve_bulk_rows(raw_rows, actor_user=current_user, include_money=not _money_hidden(), require_nupco=True, max_rows=MAX_XLSX_ROWS)
-    if not preview.get("ok"):
-        raise InvoiceValidationError("Excel validation failed. Correct all rows before saving.", errors=preview.get("errors") or [])
-    resolved_by_row = {int(row["row"]): row for row in preview.get("rows") or []}
-    enriched=[]
-    for idx,row in enumerate(raw_rows,start=1):
-        merged=dict(row)
-        merged["operations_line_id"] = resolved_by_row[idx].get("operations_line_id")
-        merged["expected_item_id"] = resolved_by_row[idx].get("item_id")
-        merged["expected_nupco_code"] = nupco_identifier(row.get("nupco_code"))
-        merged["upload_identity"] = {"po_number":row.get("po_number"),"line_number":row.get("line_number")}
-        merged["uploaded_context"] = {key:row.get(key) for key in ("value","tender","hospital_store","sales_rep")}
-        enriched.append(merged)
-    groups=groups_from_bulk_rows(enriched)
-    created=save_invoice_groups(groups=groups, actor_user=current_user, bulk=True)
-    return created, groups, preview
-
-
 @bp.post("/excel/preview")
 @login_required
 @invoices_edit_required
@@ -317,11 +302,18 @@ def excel_preview():
     try:
         data=upload_bytes(request.files.get("file"))
         raw_rows=parse_invoice_workbook(data)
-        result=resolve_bulk_rows(raw_rows, actor_user=current_user, include_money=not _money_hidden(), require_nupco=True, max_rows=MAX_XLSX_ROWS)
-        public=public_preview(result, raw_rows)
+        options=normalized_options(request.form.get('options'))
+        result=universal_preview(raw_rows, current_user, options=options, include_money=not _money_hidden())
+        try:
+            offset=max(0,int(request.form.get('preview_offset') or 0))
+        except (TypeError,ValueError):
+            offset=0
+        public=public_universal_preview(result,row_offset=offset)
         if result.get("ok"):
-            public["preview_token"]=preview_token(data, current_user.id)
+            public["preview_token"]=preview_token(data, current_user.id, fingerprint=result['fingerprint'], options=options)
         return jsonify(public), (200 if result.get("ok") else 400)
+    except PermissionError as exc:
+        return jsonify(ok=False,error=str(exc)),403
     except InvoiceValidationError as exc:
         from .upload_flow import public_validation_failure
         return jsonify(public_validation_failure(exc)),400
@@ -333,17 +325,31 @@ def excel_preview():
 def excel_save():
     try:
         data=upload_bytes(request.files.get("file"))
-        claims=checked_preview(request.form.get("preview_token"),data,current_user.id)
+        options=normalized_options(request.form.get('options'))
+        claims=checked_preview(request.form.get("preview_token"),data,current_user.id,options=options)
         replay=begin_idempotent_import(claims)
         if replay is not None:
             db.session.rollback()
             return jsonify(ok=True, **replay, message="This confirmed workbook was already imported.", redirect=url_for("invoices.list_invoices"))
         raw_rows=parse_invoice_workbook(data)
-        created,groups,_preview=_save_uploaded_invoice_rows(raw_rows)
-        result={"invoice_count":len(created),"line_count":sum(len(g.get("lines") or []) for g in groups)}
-        record_import(claims,**result)
+        preview=universal_preview(raw_rows,current_user,options=options,include_money=not _money_hidden(),lock=True)
+        if not preview['ok']:
+            public=public_universal_preview(preview)
+            db.session.rollback()
+            return jsonify(public),400
+        if preview['fingerprint'] != claims['state']:
+            db.session.rollback()
+            return jsonify(ok=False,error='Sales PO information, quantities or invoice workflow changed after preview. Validate the workbook again to review the current result.'),409
+        from SIERRA_HEALTHCARE.app.core.references import next_serial_reference
+        result=apply_universal_preview(preview,current_user,upload_reference=next_serial_reference('IXU'))
+        filename=str(request.files['file'].filename or 'Invoice.xlsx').replace('\\','/').rsplit('/',1)[-1]
+        filename=''.join(c for c in filename if ord(c)>=32)[:240]
+        record_import(claims,**result,file_name=filename)
         db.session.commit()
-        return jsonify(ok=True, **result, message=f"{len(created)} Invoice(s) imported. All rows committed together.", redirect=url_for("invoices.list_invoices"))
+        return jsonify(ok=True, **result, message=f"{result['invoice_count']} invoice(s) processed. {result['summary']['new_lines']} new line(s), {result['summary']['proposed_updates']} update(s); duplicates preserved without additional quantity.", redirect=url_for("invoices.list_invoices"))
+    except PermissionError as exc:
+        db.session.rollback()
+        return jsonify(ok=False,error=str(exc)),403
     except InvoiceValidationError as exc:
         db.session.rollback()
         return jsonify(ok=False,error=str(exc),errors=exc.errors),400
@@ -362,8 +368,10 @@ def excel_errors():
     from SIERRA_HEALTHCARE.app.core.upload_errors import error_workbook_bytes
     try:
         raw_rows=_excel_invoice_rows(request.files.get("file"))
-        result=resolve_bulk_rows(raw_rows, actor_user=current_user, include_money=not _money_hidden(), require_nupco=True, max_rows=MAX_XLSX_ROWS)
-        errors=public_preview(result,raw_rows,error_limit=None)['errors']
+        result=universal_preview(raw_rows,current_user,options=normalized_options(request.form.get('options')),include_money=not _money_hidden())
+        errors=result['errors']
+    except PermissionError as exc:
+        return jsonify(ok=False,error=str(exc)),403
     except InvoiceValidationError as exc:
         errors=exc.errors or [{"row":1,"column":"Workbook","reason":str(exc)}]
     return send_file(error_workbook_bytes(errors),as_attachment=True,download_name="APEX_Invoice_Upload_Errors.xlsx",mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",max_age=0)
@@ -373,7 +381,7 @@ def excel_errors():
 @login_required
 @invoices_edit_required
 def excel_template():
-    return send_file(invoice_template_bytes(), as_attachment=True, download_name="APEX_Invoice_Excel_Upload_Template.xlsx", mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", max_age=0)
+    return send_file(invoice_template_bytes(), as_attachment=True, download_name="APEX_GEN2_Invoice_Upload_Template_Updated.xlsx", mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", max_age=0)
 
 
 @bp.get("/export.xlsx")

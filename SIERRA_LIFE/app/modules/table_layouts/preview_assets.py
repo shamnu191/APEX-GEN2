@@ -11,8 +11,10 @@ import re
 from pathlib import Path, PurePosixPath
 
 from flask import current_app
-from jinja2 import Environment, TemplateNotFound, nodes
+from jinja2 import BaseLoader, Environment, TemplateNotFound, nodes
 from jinja2.visitor import NodeTransformer
+
+from .source_text import SourceTextError, source_name
 
 
 _UNKNOWN = object()
@@ -178,9 +180,29 @@ class _StylesOnly(NodeTransformer):
         return None
 
 
+class _AssetLoader(BaseLoader):
+    """Retain Flask's explicit UTF-8 loader and tolerate a leading UTF-8 BOM."""
+    def __init__(self, app):
+        self.app = app
+
+    def get_source(self, environment, template):
+        try:
+            source, filename, uptodate = self.app.jinja_env.loader.get_source(environment, template)
+        except UnicodeDecodeError as error:
+            # Match Flask's application/blueprint search order to identify the
+            # unreadable file without revealing absolute installation paths.
+            loaders = [self.app.jinja_loader, *(blueprint.jinja_loader for blueprint in self.app.iter_blueprints())]
+            paths = (Path(directory) / template for loader in loaders
+                     for directory in getattr(loader, 'searchpath', ()))
+            path = next((path for path in paths if path.is_file()), None)
+            name = source_name(path, self.app.root_path) if path else 'templates/' + template
+            raise SourceTextError(name, f'Expected UTF-8 text (optional BOM); decoding failed at byte {error.start}.') from error
+        return source.removeprefix('\ufeff'), filename, uptodate
+
+
 class _AssetEnvironment(Environment):
     def __init__(self, app, context):
-        super().__init__(loader=app.jinja_env.loader, autoescape=False)
+        super().__init__(loader=_AssetLoader(app), autoescape=False)
         self.app = app
         self.context = context
         self.loaded = set()
@@ -238,7 +260,7 @@ def stylesheets(blueprint, endpoint, templates=()):
         if not name or name in names:
             continue
         try:
-            source, filename, _ = app.jinja_env.loader.get_source(app.jinja_env, name)
+            source, filename, _ = environment.loader.get_source(environment, name)
         except TemplateNotFound:
             continue
         names.append(name)

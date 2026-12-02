@@ -1,6 +1,7 @@
 /* Explicit business delivery dates; date-only strings never use timezone conversion. */
 (() => {
   'use strict';
+  if (window.ApexDeliveryTiming) { window.ApexDeliveryTiming.init(); return; }
   const find = root => root?.matches?.('[data-requested-delivery-timing]') ? root : root?.querySelector?.('[data-requested-delivery-timing]');
   const validDate = value => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -26,7 +27,7 @@
     displayError(host,'');
   }
 
-  function collect(root, {focus = true} = {}) {
+  function collect(root, {focus = true, report = true} = {}) {
     const host = find(root), value = raw(host);
     let message = '';
     if (!host) throw new Error('Requested delivery timing is unavailable. Reload the request form.');
@@ -34,7 +35,8 @@
     else if (!validDate(value.from)) message = value.mode === 'SINGLE' ? 'Enter a valid Requested Delivery Date.' : 'Enter a valid Requested Delivery From date.';
     else if (value.mode === 'RANGE' && !validDate(value.to)) message = 'Enter a valid Requested Delivery To date.';
     else if (value.mode === 'RANGE' && value.from > value.to) message = 'Requested Delivery From must not be after Requested Delivery To.';
-    displayError(host, message);
+    else if (value.from < (window.ApexBusinessDates?.today() || '')) message = 'Choose today or a future date (Saudi time).';
+    if (report) displayError(host, message);
     if (message) {
       if(focus)host.querySelector('.apex-range-trigger')?.focus();
       throw new Error(message);

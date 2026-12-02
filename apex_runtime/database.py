@@ -192,7 +192,7 @@ def preview(workspace, path):
 
 
 def apply(workspace,path,confirmation,expected_database,allow_remote=False):
-    manifest=json.loads(Path(path).read_text())
+    manifest=json.loads(Path(path).read_text(encoding='utf-8-sig'))
     report=manifest['review']
     if manifest.get('sha256')!=digest(report) or confirmation!=manifest['sha256']:
         raise ValueError('Confirmation must match the unmodified reviewed preview digest.')

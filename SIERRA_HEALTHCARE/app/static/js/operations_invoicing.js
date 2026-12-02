@@ -200,7 +200,7 @@
   }
   function renderSummary(summaries) {
     $('invoiceSummary').innerHTML=(summaries||[]).map(item=>{
-      const amounts=item.values_by_currency?Object.entries(item.values_by_currency).map(([currency,value])=>esc(currency||'Currency not recorded')+' '+money(value)).join(' · '):item.value!=null?esc(item.currency||'SAR')+' '+money(item.value):'';
+      const amounts=item.values_by_currency?Object.entries(item.values_by_currency).map(([currency,value])=>esc(currency||'Currency not recorded')+' '+money(value)).join(' · '):item.value!=null?esc(item.currency||'Currency not recorded')+' '+money(item.value):'';
       return '<button type="button" data-iv-queue="'+esc(item.key)+'" class="'+(state.queue===item.key?'active':'')+'" aria-pressed="'+(state.queue===item.key)+'"><span class="iv-summary-label">'+esc(item.label)+'</span><span class="iv-summary-values"><strong>'+number(item.count)+'</strong>'+(!allowed('money_hidden')&&amounts?'<small>'+amounts+'</small>':'')+'</span></button>';
     }).join('');
     $('invoiceListTitle').textContent=(summaries||[]).find(s=>s.key===state.queue)?.label||label();
@@ -320,7 +320,10 @@
     finally{if(serial===state.detailRequest)$('invoiceDetail').setAttribute('aria-busy','false');}
   }
   function fieldHTML(field, values) {
-    const value=values[field.key]??'', disabled=!isEditable()||field.readonly===true||(!allowed('payment')&&/^payment/.test(field.key))||(!allowed('workflow')&&!/^payment/.test(field.key));
+    const value=field.value??values[field.key]??'', disabled=!isEditable()||field.readonly===true||(!allowed('payment')&&/^payment/.test(field.key))||(!allowed('workflow')&&!/^payment/.test(field.key));
+    if(field.type==='indicator'||field.derived===true){
+      return '<span class="iv-derived-indicator">'+badge(field.value_label||field.display_value||value||'Pending')+'<small>'+esc(field.help||field.description||'Calculated from saved references and completed stages')+'</small></span>';
+    }
     if(!isEditable()){
       const choice=field.options?.find(o=>String(typeof o==='object'?(o.value??o.key):o)===String(value));
       const shown=typeof choice==='object'?choice.label:choice;
@@ -357,7 +360,7 @@
   }
   function cancellationHistory(invoice) {
     if(!invoice.cancellations?.length)return '';
-    return '<section class="iv-cancellation-history"><div class="iv-section-head"><span>Cancellation History</span><small>'+invoice.cancellations.length+' records</small></div>'+invoice.cancellations.map(c=>'<article class="iv-cancellation-entry" data-cancellation-id="'+esc(c.id)+'"><div><strong>'+esc(c.reference)+' · '+esc(c.mode==='FULL'?'Full Cancellation':'Partial Cancellation')+'</strong> '+(!allowed('money_hidden')?badge((invoice.currency||'SAR')+' '+money(c.amount),'danger'):'')+'</div><small>'+esc(c.actor_name)+' · '+esc(c.created_display)+'</small><p>'+esc(c.reason)+'</p><ul>'+c.lines.map(l=>'<li>'+esc(l.name)+' ('+esc(l.code)+'): '+number(quantity(l,'cancelled_qty'))+' cancelled · '+number(quantity(l,'remaining_qty'))+' remaining'+(!allowed('money_hidden')?' · '+esc(invoice.currency)+' '+money(l.amount):'')+'</li>').join('')+'</ul>'+(c.external_reconciliation_required?'<small>External / financial reconciliation required.</small>':'')+'</article>').join('')+'</section>';
+    return '<section class="iv-cancellation-history"><div class="iv-section-head"><span>Cancellation History</span><small>'+invoice.cancellations.length+' records</small></div>'+invoice.cancellations.map(c=>'<article class="iv-cancellation-entry" data-cancellation-id="'+esc(c.id)+'"><div><strong>'+esc(c.reference)+' · '+esc(c.mode==='FULL'?'Full Cancellation':'Partial Cancellation')+'</strong> '+(!allowed('money_hidden')?badge((invoice.currency||'Currency not recorded')+' '+money(c.amount),'danger'):'')+'</div><small>'+esc(c.actor_name)+' · '+esc(c.created_display)+'</small><p>'+esc(c.reason)+'</p><ul>'+c.lines.map(l=>'<li>'+esc(l.name)+' ('+esc(l.code)+'): '+number(quantity(l,'cancelled_qty'))+' cancelled · '+number(quantity(l,'remaining_qty'))+' remaining'+(!allowed('money_hidden')?' · '+esc(invoice.currency)+' '+money(l.amount):'')+'</li>').join('')+'</ul>'+(c.external_reconciliation_required?'<small>External / financial reconciliation required.</small>':'')+'</article>').join('')+'</section>';
   }
   function mountLifecycle(invoice) {
     const lifecycle=invoice.lifecycle;if(!lifecycle?.stages?.length||!window.ApexWorkflow)return;
@@ -418,14 +421,14 @@
     $('invoiceItems').replaceChildren(table);
     workflowBaseline.clear();$('invoiceDetail').querySelectorAll('[data-workflow-field]').forEach(el=>workflowBaseline.set(el.dataset.workflowField,el.value));
     reviewBaseline.clear();$('invoiceDetail').querySelectorAll('#invoiceReviewForm [name]').forEach(el=>reviewBaseline.set(el.name,el.value));
-    mountLifecycle(r);document.dispatchEvent(new Event('apex:results-updated'));markDirty();fitPanels();
+    mountLifecycle(r);document.dispatchEvent(new Event('apex:results-updated'));markDirty();correctionVisibility();fitPanels();
   }
   function correctionVisibility() {
     const el=$('invoiceCorrectionRow');if(!el)return;
     const old=state.invoice?.workflow?.values||{};
-    el.hidden=!state.dirty||![...$('invoiceDetail').querySelectorAll('[data-workflow-field]')].some(n=>{
+    el.hidden=!state.invoice?.workflow?.reconciliation_required&&(!state.dirty||![...$('invoiceDetail').querySelectorAll('[data-workflow-field]')].some(n=>{
       const previous=old[n.dataset.workflowField];return previous!=null&&String(previous)!==''&&!['PENDING','NO','0'].includes(String(previous))&&String(n.value)!==String(previous)&&date(previous)!==n.value;
-    });
+    }));
   }
   async function mutate(name,payload,{keepWorkflow=true,keepRemarks=true,keepReview=true,closeCancel=false,closeRemarks=false,closeRemoval=false,pathValues={}}={}) {
     if(state.busy)return false;state.busy=true;root.setAttribute('aria-busy','true');markDirty();
@@ -656,6 +659,17 @@
   });
   window.addEventListener('beforeunload',event=>{if(state.busy||hasDraft()){event.preventDefault();event.returnValue='';}});
   window.addEventListener('resize',scheduleFit);
+  document.addEventListener('apex:invoice-imported',async event=>{
+    const result=event.detail||{};
+    try{
+      await loadList({reconcileSelected:true});
+      if(!hasDraft()){
+        const selected=state.selected||(state.sublist==='all'?(result.invoice_ids||[])[0]:null);
+        if(selected)await selectInvoice(selected,{ask:false});
+      }
+      toast(result.message||'Invoice import completed.');
+    }catch(error){errorAt('invoicePageError','Import completed, but the register could not refresh: '+error.message);}
+  });
   new ResizeObserver(scheduleFit).observe($('invoiceRecords'));
   document.fonts?.ready.then(scheduleFit);
   window.addEventListener('pagehide',()=>{listController?.abort();detailController?.abort();clearTimeout(searchTimer);clearTimeout(viewSaveTimer);void flushViewPreferences();});

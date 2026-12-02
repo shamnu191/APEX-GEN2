@@ -1,8 +1,9 @@
-from flask import Blueprint, abort, jsonify, render_template, request
+from flask import Blueprint, abort, current_app, jsonify, render_template, request
 from flask_login import current_user, login_required
 from sqlalchemy.exc import ProgrammingError, IntegrityError
 from SIERRA_LIFE.app.extensions import db
 from .registry import TABLE_REGISTRY
+from .source_text import SourceTextError
 from .policy import DefinitionUnavailable, LayoutError, LayoutConflict
 from .services import can_manage, can_read, read_layouts, save_layout
 from .personal_services import catalog_status, personal_catalog, permitted_definition, read_personal_layouts, require_active_user, save_personal_layout
@@ -123,10 +124,13 @@ def personal_preview(table_key):
     from .preview_assets import stylesheets
     try:
         data = document_data(definition, request.args.get('context'))
+        context = data['context']
+        assets = stylesheets(context['blueprint'], context['endpoint'], context.get('templates', ()))
     except LayoutError:
         abort(404)
-    context = data['context']
-    assets = stylesheets(context['blueprint'], context['endpoint'], context.get('templates', ()))
+    except SourceTextError as error:
+        current_app.logger.error('Table preview source unavailable: %s', error)
+        abort(503, description='This table preview is temporarily unavailable because an application source could not be read.')
     return render_template('table_layouts/preview_frame.html', preview=data, stylesheets=assets,
                            component_scripts=context.get('scripts', ()))
 

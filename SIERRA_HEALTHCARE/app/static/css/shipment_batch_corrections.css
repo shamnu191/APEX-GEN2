@@ -1,0 +1,24 @@
+#shipmentBatchEditorModal.shipment-correction-modal>.erp-modal-card{width:min(900px,calc(100vw - 32px));max-width:900px}
+.shipment-correction-modal .erp-modal-body{padding:16px 20px;min-width:0}
+.shipment-correction-modal .sbc-item{display:flex;justify-content:space-between;gap:16px;align-items:baseline;margin-bottom:10px}
+.shipment-correction-modal .sbc-totals{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.sbc-table-wrap{margin:10px 0;width:100%}
+.sbc-table{width:100%;table-layout:fixed;border-collapse:collapse}
+.sbc-table th,.sbc-table td{border:1px solid var(--line,var(--border-color,#dbe4e9));padding:7px 9px;vertical-align:middle}
+.sbc-table th:first-child,.sbc-table td:first-child{width:30%}
+.sbc-table th:nth-child(2),.sbc-table th:nth-child(3){width:18%}
+.sbc-table th:nth-child(4){width:15%}
+.sbc-table th:last-child{width:19%}
+.sbc-table input{width:100%;min-width:0;box-sizing:border-box;padding:7px 6px}
+.sbc-table input[readonly]{border-color:transparent;background:transparent;box-shadow:none}
+.sbc-table .quantity-cell,.sbc-table .quantity-cell input{text-align:right;font-variant-numeric:tabular-nums}
+.sbc-table small{display:block;margin-top:2px;color:var(--text-muted,#64748b);overflow-wrap:anywhere}
+.sbc-protected{background:var(--surface-muted,rgba(120,140,150,.06))}
+.sbc-reason{margin-top:14px}
+.sbc-overage{color:var(--danger,#be3344)}
+.sbc-history{margin-top:8px;max-width:100%}
+.sbc-history summary{cursor:pointer;font-weight:600}
+.sbc-history>.table-wrap{margin-top:8px}
+.sbc-history .sbc-table th:first-child{width:12%}
+.sbc-history .sbc-table th:nth-child(2){width:34%}
+@media(max-width:640px){.shipment-correction-modal .sbc-totals{grid-template-columns:repeat(2,minmax(0,1fr))}.shipment-correction-modal .sbc-item{display:block}.sbc-table-wrap{overflow-x:auto}.sbc-table{min-width:550px}}

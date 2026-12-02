@@ -34,6 +34,7 @@ class OperationsOrder(db.Model):
         UniqueConstraint("external_po_number", name="uq_operations_orders_external_po"),
         CheckConstraint("closed_version > 0", name="ck_operations_order_closed_version"),
         CheckConstraint("po_status IN ('Active','Inactive')", name="ck_operations_order_po_status"),
+        CheckConstraint("currency IS NULL OR currency ~ '^[A-Z]{3}$'", name="ck_operations_order_currency"),
         Index("ix_operations_orders_po_status", "po_status", "id"),
         Index("ix_operations_orders_created_id", "created_at", "id"),
     )
@@ -45,6 +46,9 @@ class OperationsOrder(db.Model):
     po_status: Mapped[str] = mapped_column(String(8), nullable=False, default="Active", server_default="Active")
     closed_version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1, server_default="1")
     po_date: Mapped[object | None] = mapped_column(Date, nullable=True)
+    # Explicit PO source for future invoice snapshots. Legacy currency is unknown
+    # until authorized Staff records it; never infer from an invoice or default.
+    currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
     created_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     updated_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

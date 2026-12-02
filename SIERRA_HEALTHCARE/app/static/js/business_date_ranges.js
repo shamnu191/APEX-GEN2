@@ -7,7 +7,7 @@
   const display=v=>parse(v)?v.split('-').reverse().join('-'):'';
   const widgets=()=>[...document.querySelectorAll('.apex-date-range')];
   const bounds=w=>[w.querySelector('[data-range-bound="from"]'),w.querySelector('[data-range-bound="to"]')];
-  function refresh(w){const [a,b]=bounds(w),t=w.querySelector('[data-range-display]');if(!a||!b||!t)return;t.textContent=a.value&&b.value&&a.value!==b.value?`${display(a.value)} – ${display(b.value)}`:display(a.value||b.value)||'Select Date';}
+  function refresh(w){const [a,b]=bounds(w),t=w.querySelector('[data-range-display]');if(!a||!b||!t)return;t.textContent=a.value&&b.value&&a.value!==b.value?`${display(a.value)} – ${display(b.value)}`:display(a.value||b.value)||w.dataset.datePlaceholder||'Select Date';}
   function commit(w,a,b){
     const scope=w.closest('form')||document;
     for(const other of widgets().filter(x=>x.dataset.dateRange===w.dataset.dateRange&&(x.closest('form')||document)===scope)){

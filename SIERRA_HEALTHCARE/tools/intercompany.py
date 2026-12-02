@@ -17,10 +17,10 @@ with app.app_context():
     elif a.command=='pair-plan':
         if not a.file:p.error('--file is required')
         here=local_status();there=remote_call('status',{});plan={'source':here,'destination':there,'source_url':origin(target()),'destination_url':origin(there['workspace'])}
-        value={'plan':plan,'sha256':digest(plan)};Path(a.file).write_text(json.dumps(value,indent=2));print('Review file:',a.file,'| SHA256:',value['sha256'])
+        value={'plan':plan,'sha256':digest(plan)};Path(a.file).write_text(json.dumps(value,indent=2),encoding='utf-8');print('Review file:',a.file,'| SHA256:',value['sha256'])
     else:
         if not a.file or not a.confirm:p.error('--file and --confirm are required')
-        value=json.loads(Path(a.file).read_text());plan=value['plan']
+        value=json.loads(Path(a.file).read_text(encoding='utf-8-sig'));plan=value['plan']
         if value['sha256']!=digest(plan) or a.confirm!=value['sha256']:raise SystemExit('Review digest mismatch.')
         here=local_status();there=remote_call('status',{})
         if here!=plan['source'] or there!=plan['destination'] or origin(target())!=plan['source_url'] or origin(there['workspace'])!=plan['destination_url']:raise SystemExit('The reviewed connection or identity changed. Create a new plan.')

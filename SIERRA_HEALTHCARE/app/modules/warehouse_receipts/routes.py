@@ -18,6 +18,9 @@ from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
 from SIERRA_HEALTHCARE.app.modules.inventory.sfda import SFDA_CLEARED, SFDA_PENDING, sfda_status_label
 from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_location_balance_subquery
 from SIERRA_HEALTHCARE.app.modules.shipments.models import SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_CLEARED_PORT, SHIPMENT_RECEIVED_WAREHOUSE, ShipmentLine, ShipmentLineBatch, WarehouseReceipt
+from SIERRA_HEALTHCARE.app.modules.shipments.batch_corrections import (
+    BatchCorrectionError, ManifestConflictError, manifest_version, line_receipts,
+)
 from SIERRA_HEALTHCARE.app.modules.warehouse_receipts.queries import (
     warehouse_receipt_export_statement,
     warehouse_receipt_queue_statement,
@@ -87,7 +90,7 @@ def _receipt_history(receipts, *, can_allocate: bool = False, live_unallocated=N
             "damage_ref": damage.damage_ref if damage else None,
             "shortage_ref": row.shortage_report.shortage_ref if row.shortage_report else None,
             "damage_remarks": damage.remarks if damage else None,
-            "shipment_line_batch_id": row.shipment_line_batch_id,
+            "shipment_line_batch_id": str(row.shipment_line_batch_id) if row.shipment_line_batch_id else None,
             "batch": row.batch,
             "mfg_date": row.mfg_date.isoformat() if row.mfg_date else None,
             "exp_date": row.exp_date.isoformat() if row.exp_date else None,
@@ -139,7 +142,10 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
         po_ref = line.purchase_order.po_ref if line.purchase_order else "—"
         if po_ref != "—" and po_ref not in po_refs:
             po_refs.append(po_ref)
-        receipts = [row for row in all_receipts if row.shipment_line_id == line.id]
+        try:
+            receipts = line_receipts(line, ship_lines, all_receipts)
+        except BatchCorrectionError:
+            receipts = [row for row in all_receipts if row.shipment_line_id == line.id]
         lp = receiving_progress_for_line(line, receipts, live_unallocated=live_unallocated)
         line_rows.append({
             "id": line.id,
@@ -161,14 +167,15 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
             "can_receive": bool(can_receive and shipment.status == SHIPMENT_ARRIVED_WAREHOUSE and lp.remaining_qty > 0),
             "batches": [
                 {
-                    "id": batch.id,
+                    "id": str(batch.id),
+                    "batch_ref": batch.batch_ref,
                     "batch_number": batch.batch_number,
                     "mfg_date": batch.mfg_date.isoformat() if batch.mfg_date else "",
                     "exp_date": batch.exp_date.isoformat() if batch.exp_date else "",
                     "qty": int(batch.qty or 0),
                     "received": any(int(r.shipment_line_batch_id or 0) == int(batch.id) for r in receipts),
                 }
-                for batch in (line.batches or [])
+                for batch in (line.batches or []) if batch.is_active
             ],
             "batch_add_url": f"/warehouse-receipts/{shipment.id}/lines/{line.id}/batches",
             "receipts": _receipt_history(receipts, can_allocate=False, live_unallocated=live_unallocated),
@@ -235,6 +242,7 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
         receipt_sfda_label = "Not Recorded"
     return {
         "id": shipment.id,
+        "manifest_version": manifest_version(shipment, lines=ship_lines, receipts=all_receipts),
         "shipment_ref": shipment.shipment_ref,
         "dispatch_ref": shipment.dispatch.dispatch_ref,
         "po_ref": po_display,
@@ -380,9 +388,12 @@ def add_warehouse_shipment_batches(shipment_id: int, line_id: int):
         return jsonify({"ok": False, "message": "Batch rows are required."}), 400
     try:
         define_shipment_batches_for_warehouse(
-            shipment_id=shipment_id, shipment_line_id=line_id, actor_id=current_user.id, batches=rows
+            shipment_id=shipment_id, shipment_line_id=line_id, actor_id=current_user.id, batches=rows,
+            expected_version=data.get("manifest_version"),
         )
-    except WarehouseReceiptValidationError as exc:
+    except ManifestConflictError as exc:
+        return jsonify(ok=False, message=str(exc), manifest_conflict=True), 409
+    except (WarehouseReceiptValidationError, BatchCorrectionError) as exc:
         return jsonify({"ok": False, "message": str(exc)}), 400
     shipment = db.session.execute(warehouse_shipment_by_id_statement(shipment_id)).scalar_one()
     permissions = module_permissions(current_user, "warehouse_receipt")
@@ -399,8 +410,13 @@ def correct_warehouse_shipment_batch(shipment_id: int, batch_id: int):
             shipment_id=shipment_id, batch_id=batch_id, actor_id=current_user.id,
             batch_number=data.get("batch_number"), mfg_date=data.get("mfg_date"), exp_date=data.get("exp_date"),
             reason=data.get("reason"),
+            expected_version=data.get("manifest_version"),
         )
-    except WarehouseReceiptValidationError as exc:
+    except PermissionError as exc:
+        return jsonify(ok=False, message=str(exc)), 403
+    except ManifestConflictError as exc:
+        return jsonify(ok=False, message=str(exc), manifest_conflict=True), 409
+    except (WarehouseReceiptValidationError, BatchCorrectionError, ValueError) as exc:
         return jsonify({"ok": False, "message": str(exc)}), 400
     shipment = db.session.execute(warehouse_shipment_by_id_statement(shipment_id)).scalar_one()
     permissions = module_permissions(current_user, "warehouse_receipt")
@@ -422,8 +438,11 @@ def confirm_receipt(shipment_id: int):
             lines=lines,
             sfda_status=data.get("sfda_status"),
             warehouse_id=data.get("warehouse_id"),
+            expected_version=data.get("manifest_version"),
         )
-    except WarehouseReceiptValidationError as exc:
+    except ManifestConflictError as exc:
+        return jsonify(ok=False, message=str(exc), manifest_conflict=True), 409
+    except (WarehouseReceiptValidationError, BatchCorrectionError) as exc:
         return jsonify({"ok": False, "message": str(exc)}), 400
     except Exception:
         current_app.logger.exception("Atomic Warehouse physical receipt failed for shipment_id=%s", shipment_id)

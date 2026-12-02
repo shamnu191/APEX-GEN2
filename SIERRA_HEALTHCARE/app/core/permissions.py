@@ -430,7 +430,7 @@ _policy("procurement.update_po_shipment_status", edit=("procurement_upcoming_shi
 # Shipments is shipment-scoped and independent from other Procurement pages.
 for ep in ("shipments.upcoming_shipments", "shipments.shipment_details", "shipments.export_shipments", "shipments.shipment_comments_list"):
     _policy(ep, view=("procurement_upcoming_shipments",))
-for ep in ("shipments.update_shipment_route", "shipments.update_shipment_eta_route", "shipments.progress_shipment_status_route", "shipments.shipment_comments_add", "shipments.shipment_comments_edit", "shipments.shipment_comments_remove"):
+for ep in ("shipments.update_shipment_route", "shipments.update_shipment_eta_route", "shipments.progress_shipment_status_route", "shipments.shipment_comments_add", "shipments.shipment_comments_edit", "shipments.shipment_comments_remove", "shipments.correct_batch_details"):
     _policy(ep, edit=("procurement_upcoming_shipments",))
 
 # Operations Sales Orders. Export is a View capability; creation/update require Edit.

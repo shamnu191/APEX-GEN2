@@ -1,6 +1,7 @@
 {% if current_user.is_authenticated and workspace_key|default('healthcare') == 'healthcare' %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/delivery_attention_0249.css') }}">
-<script src="{{ url_for('static', filename='js/delivery_reopening_0249.js') }}" defer></script>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/delivery_attention_0249.css') }}?v=0252">
+<script src="{{ url_for('static', filename='js/delivery_request_timing.js') }}?v=0252" defer></script>
+<script src="{{ url_for('static', filename='js/delivery_reopening_0249.js') }}?v=0252" defer></script>
 {% if delivery_attention_config|default(none) %}
 <script type="application/json" id="deliveryRequestAttentionConfig">{{ delivery_attention_config|tojson }}</script>
 <script src="{{ url_for('static', filename='js/delivery_attention_0249.js') }}" defer></script>

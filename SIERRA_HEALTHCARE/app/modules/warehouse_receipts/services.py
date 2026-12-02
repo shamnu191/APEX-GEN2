@@ -8,7 +8,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 
 from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
-from SIERRA_HEALTHCARE.app.core.references import next_serial_reference
+from SIERRA_HEALTHCARE.app.core.references import next_reference, next_serial_reference
 from SIERRA_HEALTHCARE.app.core.timezone import business_today, utcnow
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.damage_reports.models import WarehouseDamageReport
@@ -48,6 +48,10 @@ from SIERRA_HEALTHCARE.app.modules.shipments.models import (
     ShipmentLine,
     ShipmentLineBatch,
     WarehouseReceipt,
+)
+from SIERRA_HEALTHCARE.app.modules.shipments.batch_corrections import (
+    BatchCorrectionError, ManifestConflictError, lock_manifest, require_manifest_version,
+    outstanding_manifest, correct_shipment_batches,
 )
 
 # Warehouse Receiving workflow state is intentionally separate from Shipment
@@ -853,7 +857,7 @@ def receive_shipment_lines(
 
 
 
-def define_shipment_batches_for_warehouse(*, shipment_id: int, shipment_line_id: int, actor_id: int, batches: Iterable[dict]) -> list[ShipmentLineBatch]:
+def define_shipment_batches_for_warehouse(*, shipment_id: int, shipment_line_id: int, actor_id: int, batches: Iterable[dict], expected_version=None) -> list[ShipmentLineBatch]:
     """Create canonical Shipment Batch rows from Warehouse when none were captured earlier."""
     raw = list(batches or [])
     if not raw:
@@ -862,10 +866,11 @@ def define_shipment_batches_for_warehouse(*, shipment_id: int, shipment_line_id:
         shipment = db.session.execute(select(Shipment).where(Shipment.id == int(shipment_id)).with_for_update()).scalar_one_or_none()
         if shipment is None or shipment.status != SHIPMENT_ARRIVED_WAREHOUSE:
             raise WarehouseReceiptValidationError("Warehouse Batch entry is available only after Shipment arrival and before receipt confirmation.")
+        require_manifest_version(expected_version, shipment)
         line = db.session.execute(select(ShipmentLine).where(ShipmentLine.id == int(shipment_line_id), ShipmentLine.shipment_id == shipment.id).with_for_update()).scalar_one_or_none()
         if line is None:
             raise WarehouseReceiptValidationError("Shipment Product line was not found.")
-        existing = list(db.session.execute(select(ShipmentLineBatch).where(ShipmentLineBatch.shipment_line_id == line.id).order_by(ShipmentLineBatch.id).with_for_update()).scalars())
+        existing = list(db.session.execute(select(ShipmentLineBatch).where(ShipmentLineBatch.shipment_line_id == line.id, ShipmentLineBatch.is_active.is_(True)).order_by(ShipmentLineBatch.id).with_for_update()).scalars())
         if existing:
             raise WarehouseReceiptValidationError("Batch Details already exist. Use Edit Batch for controlled corrections.")
         prior_receipt = db.session.execute(select(WarehouseReceipt.id).where(WarehouseReceipt.shipment_line_id == line.id).limit(1)).scalar_one_or_none()
@@ -894,7 +899,7 @@ def define_shipment_batches_for_warehouse(*, shipment_id: int, shipment_line_id:
             raise WarehouseReceiptValidationError(f"Batch quantities total {total:,} pcs. They must equal Shipment Quantity {int(line.shipped_qty or 0):,} pcs.")
         created=[]
         for row in normalized:
-            obj=ShipmentLineBatch(shipment_line_id=line.id, created_at=utcnow(), updated_at=utcnow(), **row)
+            obj=ShipmentLineBatch(shipment_line_id=line.id, batch_ref=next_reference("SBT"), created_at=utcnow(), updated_at=utcnow(), **row)
             db.session.add(obj); created.append(obj)
         db.session.flush()
         add_audit_event(module="warehouse_receipt", action="warehouse_shipment_batches_added", summary=f"Warehouse added {len(created)} Batch row(s) to Shipment {shipment.shipment_ref} before receipt.", entity_type="shipment_line", entity_id=line.id, reference=shipment.shipment_ref, metadata={"shipment_id":shipment.id,"shipment_line_id":line.id,"batches":[{"id":b.id,"batch_number":b.batch_number,"qty":int(b.qty),"mfg_date":b.mfg_date.isoformat(),"exp_date":b.exp_date.isoformat()} for b in created]}, actor_id=actor_id)
@@ -908,43 +913,35 @@ def define_shipment_batches_for_warehouse(*, shipment_id: int, shipment_line_id:
         db.session.rollback(); raise
 
 
-def correct_shipment_batch_for_warehouse(*, shipment_id: int, batch_id: int, actor_id: int, batch_number, mfg_date, exp_date, reason) -> ShipmentLineBatch:
-    reason_text=str(reason or "").strip()
-    if not reason_text:
-        raise WarehouseReceiptValidationError("Reason for Batch correction is required.")
+def correct_shipment_batch_for_warehouse(*, shipment_id: int, batch_id: int, actor_id: int,
+                                         batch_number, mfg_date, exp_date, reason, expected_version=None) -> ShipmentLineBatch:
+    """Use the same versioned manifest correction as Procurement before receipt."""
     try:
-        shipment=db.session.execute(select(Shipment).where(Shipment.id==int(shipment_id)).with_for_update()).scalar_one_or_none()
-        if shipment is None or shipment.status != SHIPMENT_ARRIVED_WAREHOUSE:
-            raise WarehouseReceiptValidationError("Warehouse Batch correction is available only before receipt confirmation.")
-        batch=db.session.execute(select(ShipmentLineBatch).join(ShipmentLine, ShipmentLine.id==ShipmentLineBatch.shipment_line_id).where(ShipmentLineBatch.id==int(batch_id), ShipmentLine.shipment_id==shipment.id).with_for_update()).scalar_one_or_none()
-        if batch is None:
-            raise WarehouseReceiptValidationError("Shipment Batch was not found.")
-        used=db.session.execute(select(WarehouseReceipt.id).where(WarehouseReceipt.shipment_line_batch_id==batch.id).limit(1)).scalar_one_or_none()
-        if used is not None:
-            raise WarehouseReceiptValidationError("Batch Details are locked after receipt confirmation.")
-        new_number=str(batch_number or "").strip()
-        if not new_number:
-            raise WarehouseReceiptValidationError("Batch Number is required.")
-        new_mfg=_parse_business_date(mfg_date,"MFG Date"); new_exp=_parse_business_date(exp_date,"EXP Date")
-        from apex_runtime.business_dates import batch_dates
-        try:batch_dates(new_mfg,new_exp,old_mfg=batch.mfg_date,old_exp=batch.exp_date)
-        except ValueError as error:raise WarehouseReceiptValidationError(str(error)) from None
-        old={"batch_number":batch.batch_number,"mfg_date":batch.mfg_date.isoformat(),"exp_date":batch.exp_date.isoformat()}
-        new={"batch_number":new_number,"mfg_date":new_mfg.isoformat(),"exp_date":new_exp.isoformat()}
-        if old == new:
-            raise WarehouseReceiptValidationError("No Batch changes to save.")
-        batch.batch_number=new_number; batch.mfg_date=new_mfg; batch.exp_date=new_exp; batch.updated_at=utcnow()
-        add_audit_event(module="warehouse_receipt", action="warehouse_shipment_batch_corrected", summary=f"Warehouse corrected Batch {old['batch_number']} for Shipment {shipment.shipment_ref}.", entity_type="shipment_line_batch", entity_id=batch.id, reference=shipment.shipment_ref, metadata={"shipment_id":shipment.id,"shipment_line_id":batch.shipment_line_id,"old":old,"new":new,"reason":reason_text}, actor_id=actor_id)
-        db.session.commit(); return batch
-    except IntegrityError:
-        db.session.rollback(); raise WarehouseReceiptValidationError("Warehouse Batch correction failed database validation. No changes were saved.") from None
-    except WarehouseReceiptValidationError:
-        db.session.rollback(); raise
+        shipment, lines, batches, receipts = lock_manifest(shipment_id)
+        require_manifest_version(expected_version, shipment, lines=lines, batches=batches, receipts=receipts)
+        original = next((row for row in batches if row.id == int(batch_id) and row.is_active), None)
+        if original is None:
+            raise WarehouseReceiptValidationError("Shipment Batch was not found in the current manifest.")
+        line = next(row for row in lines if row.id == original.shipment_line_id)
+        state = outstanding_manifest(line, lines=lines, batches=batches, receipts=receipts)
+        pending = next((row for row in state["batches"] if row["id"] == str(original.id)), None)
+        if pending is None or pending["received_qty"]:
+            raise WarehouseReceiptValidationError("Batch Details are protected after physical receipt.")
+        corrected = [{key: row[key] for key in ("id", "batch_number", "mfg_date", "exp_date", "qty")}
+                     for row in state["batches"]]
+        for row in corrected:
+            if row["id"] == str(original.id):
+                row.update(batch_number=batch_number, mfg_date=mfg_date, exp_date=exp_date)
+        correct_shipment_batches(shipment_id=shipment.id, shipment_line_id=line.id, actor_id=actor_id,
+            batches=corrected, reason=reason, expected_version=expected_version, permission_key="warehouse_receipt")
+        return db.session.scalar(select(ShipmentLineBatch).where(ShipmentLineBatch.source_batch_id == original.id,
+            ShipmentLineBatch.is_active.is_(True)).order_by(ShipmentLineBatch.id.desc()).limit(1))
     except Exception:
-        db.session.rollback(); raise
+        db.session.rollback()
+        raise
 
 
-def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iterable[dict], sfda_status=None, warehouse_id=None):
+def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iterable[dict], sfda_status=None, warehouse_id=None, expected_version=None):
     """Receive one Shipment atomically with one physical outcome row per canonical Shipment Batch."""
     submitted=list(lines or [])
     if not submitted:
@@ -979,29 +976,30 @@ def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iter
         if total>good: raise WarehouseReceiptValidationError(f"Batch line {index}: Allocated Quantity exceeds Good Quantity. Please update the allocation.")
         normalized.append({"shipment_line_batch_id":batch_id,"good_qty":good,"damage_qty":damage,"missing_qty":missing,"damage_remarks":reason,"allocations":clean})
     try:
-        shipment=db.session.execute(select(Shipment).where(Shipment.id==int(shipment_id)).with_for_update()).scalar_one_or_none()
-        if shipment is None: raise WarehouseReceiptValidationError("Shipment was not found.")
+        shipment, shipment_lines, batch_rows, existing = lock_manifest(shipment_id)
+        require_manifest_version(expected_version, shipment, lines=shipment_lines, batches=batch_rows, receipts=existing)
+        if not shipment.is_active or not shipment.dispatch or not shipment.dispatch.is_active:
+            raise WarehouseReceiptValidationError("Cancelled Shipments cannot be received.")
         if shipment.status != SHIPMENT_ARRIVED_WAREHOUSE: raise WarehouseReceiptValidationError("Physical Warehouse Receipt becomes available only after Warehouse confirms the Shipment Arrived in Warehouse.")
         try: receipt_sfda_status = shipment.sfda_status if shipment.sfda_status in {SFDA_CLEARED,SFDA_PENDING} else normalize_sfda_status(sfda_status)
         except ValueError: raise WarehouseReceiptValidationError("SFDA Status is required before final Warehouse Receipt. Select SFDA Cleared or SFDA Pending.") from None
-        shipment_lines=list(db.session.execute(select(ShipmentLine).where(ShipmentLine.shipment_id==shipment.id).order_by(ShipmentLine.id).with_for_update()).scalars())
         if not shipment_lines: raise WarehouseReceiptValidationError("Shipment Product lines could not be resolved.")
         line_map={int(line.id):line for line in shipment_lines}
-        batch_rows=list(db.session.execute(select(ShipmentLineBatch).where(ShipmentLineBatch.shipment_line_id.in_(list(line_map))).order_by(ShipmentLineBatch.shipment_line_id,ShipmentLineBatch.id).with_for_update()).scalars())
-        batches_by_line={}
-        for b in batch_rows: batches_by_line.setdefault(int(b.shipment_line_id),[]).append(b)
+        pending_ids=set()
         for line in shipment_lines:
-            rows=batches_by_line.get(int(line.id),[])
-            if not rows: raise WarehouseReceiptValidationError(f"Add Batch Details for {line.item.item_name if line.item else 'Shipment Product'} before confirming Warehouse Receipt.")
-            total=sum(int(b.qty or 0) for b in rows)
-            if total != int(line.shipped_qty or 0): raise WarehouseReceiptValidationError(f"Batch quantities total {total:,} pcs but Shipment Quantity is {int(line.shipped_qty or 0):,} pcs for one Product. Correct Batch Details first.")
+            state=outstanding_manifest(line, lines=shipment_lines, batches=batch_rows, receipts=existing)
+            rows=state["batches"]
+            if state["remaining_qty"] and not rows:
+                raise WarehouseReceiptValidationError(f"Add Batch Details for {line.item.item_name if line.item else 'Shipment Product'} before confirming Warehouse Receipt.")
+            if any(row["received_qty"] for row in rows):
+                raise WarehouseReceiptValidationError("A Batch has a historical partial receipt. Use Procurement Edit Batch Details to separate its outstanding quantity before receiving it.")
+            total=sum(int(row["qty"]) for row in rows)
+            if total != state["remaining_qty"]:
+                raise WarehouseReceiptValidationError(f"Outstanding Batch quantities total {total:,} pcs; unreceived Shipment Quantity is {state['remaining_qty']:,} pcs. Correct Batch Details first.")
+            pending_ids.update(int(row["id"]) for row in rows)
         batch_map={int(b.id):b for b in batch_rows}
-        existing=list(db.session.execute(select(WarehouseReceipt).where(WarehouseReceipt.shipment_id==shipment.id).order_by(WarehouseReceipt.id).with_for_update()).scalars())
-        legacy=[r for r in existing if r.shipment_line_batch_id is None]
-        if legacy and receiving_progress(shipment.id).remaining_qty>0: raise WarehouseReceiptValidationError("A legacy partial Warehouse Receipt exists for this Shipment and cannot be mixed with Batch-line receiving.")
-        received_ids={int(r.shipment_line_batch_id) for r in existing if r.shipment_line_batch_id is not None}
-        pending=[b for b in batch_rows if int(b.id) not in received_ids]
-        pending_ids={int(b.id) for b in pending}; submitted_ids={int(r["shipment_line_batch_id"]) for r in normalized}
+        pending=[b for b in batch_rows if int(b.id) in pending_ids]
+        submitted_ids={int(r["shipment_line_batch_id"]) for r in normalized}
         if pending_ids != submitted_ids:
             if pending_ids-submitted_ids: raise WarehouseReceiptValidationError("Warehouse Receipt must fully account for every remaining Shipment Batch in one confirmation.")
             raise WarehouseReceiptValidationError("One or more submitted Shipment Batches are already received or do not belong to this Shipment.")

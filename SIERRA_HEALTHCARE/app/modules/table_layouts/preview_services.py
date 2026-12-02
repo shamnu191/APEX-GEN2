@@ -6,6 +6,8 @@ from pathlib import Path
 from flask import current_app, render_template
 from flask_login import current_user
 
+from .source_text import read_source_text
+
 from .registry import TABLE_REGISTRY, _APP, _TableBlocks, _project_markup, _source_values
 from .preview_context import _alternate_contexts, generic_table, representative_context, sample_value, source_row_template
 
@@ -114,7 +116,7 @@ def document_data(definition, context_id=None):
                         row['segments'].append({'key':column['key'],'label':column['label'],'quantity':str(stage),'percent':20,'percent_label':'20.0%'})
             data['open_order'] = {'lines': data['rows']}
         return data
-    source = (_APP.parent / raw['source']).read_text()
+    source = read_source_text(_APP.parent / raw['source'])
     blocks = _TableBlocks(source).blocks
     selected = next((value for value in blocks if value[2].get('data-layout-key') == definition['key']
                   or definition['key'] in [v['key'] for v in json.loads(value[2].get('data-layout-variants') or '[]')]), None)
@@ -139,7 +141,7 @@ def document_data(definition, context_id=None):
                 path = (_APP.parent / context['row_source']).resolve()
                 if not path.is_relative_to(_APP.resolve()) or path.suffix != '.js' or not path.is_file():
                     raise DefinitionError('The preview row source must be current workspace JavaScript.')
-                row_source = path.read_text()
+                row_source = read_source_text(path)
             row = source_row_template(row_source, context['row_template'], context.get('row_fragments'))
             if re.search(r'<tbody\b', block, re.I):
                 block = re.sub(r'(<tbody\b[^>]*>).*?(</tbody>)', lambda match: match[1] + row + match[2],
