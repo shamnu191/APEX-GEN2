@@ -26,6 +26,7 @@ def proposal_comparison(visible_lines, offer_by_line, suggestions=()):
             full_scope = all(int(row.delivery_request_line_id) in visible_ids for row in members)
             owner = next((row for row in members if not row.fulfillment_owner_line_id), None)
             proposed_items = [dict(item) for item in owner.fulfillment_groups] if owner and full_scope else []
+            explicit_replacement = any(getattr(member, "preparation_method", None) == "REPLACEMENT" for member in members)
             exact, exact_items = defaultdict(int), defaultdict(int)
             if collective and full_scope:
                 group = proposed.replacement_group
@@ -37,7 +38,7 @@ def proposal_comparison(visible_lines, offer_by_line, suggestions=()):
                             exact[rid] += int(mapping.physical_qty)
                             exact_items[int(item.item_id)] += int(mapping.physical_qty)
                 # Historical exact-original groups created by the former UI.
-                if not exact:
+                if not exact and not explicit_replacement:
                     need = defaultdict(int)
                     for member in members:
                         original = request_by_id.get(int(member.delivery_request_line_id))
@@ -49,7 +50,7 @@ def proposal_comparison(visible_lines, offer_by_line, suggestions=()):
                             rid = int(member.delivery_request_line_id)
                             exact[rid] = int(member.original_qty_consumed)
                         exact_items.update(actual)
-            elif owner and not collective:
+            elif owner and not collective and not explicit_replacement:
                 for item in proposed_items:
                     if int(item["item_id"]) == int(line.item_id):
                         exact[int(line.id)] += int(item["quantity"])
@@ -59,24 +60,29 @@ def proposal_comparison(visible_lines, offer_by_line, suggestions=()):
                 item["original_stock_qty"] = original_qty
                 item["kind"] = "Original Stock" if original_qty == int(item["quantity"]) else "Original + Replacement Stock" if original_qty else "Replacement Proposed"
             unable = bool(proposed and proposed.is_unable_to_supply)
-            replacement = bool(collective and any(int(member.original_qty_consumed) > exact[int(member.delivery_request_line_id)] for member in members))
+            replacement = explicit_replacement or bool(collective and any(int(member.original_qty_consumed) > exact[int(member.delivery_request_line_id)] for member in members))
+            from .declared_coverage import group_coverage_is_declared
+            declared_coverage = bool(collective and full_scope and group_coverage_is_declared(
+                proposed.replacement_group, members, request_by_id, visible_ids))
             if unable:
-                status = "Unable to Supply"
+                status = ("Not selected" if proposed.unable_remark == "Not selected for this Warehouse response."
+                          else "Unable to Supply")
             elif not proposed:
                 status = "Awaiting Warehouse"
-            elif collective and replacement:
+            elif replacement:
                 status = "Collective Proposal" if len(members) > 1 else "Replacement Proposed"
             elif proposed_items and all(item["kind"] == "Original Stock" for item in proposed_items):
                 status = "Original Stock" if all(int(member.original_qty_consumed) == int(request_by_id[int(member.delivery_request_line_id)].requested_qty) for member in members) else "Partial Original Stock"
             else:
                 status = "Replacement Proposed"
             grouped[key] = {"originals": [], "items": proposed_items, "collective": collective,
-                "status": status, "status_class": "status-tone-unable" if unable else "",
+                "declared_coverage": declared_coverage,
+                "status": status, "status_class": "status-tone-unable" if unable and status != "Not selected" else "",
                 "remarks": proposed.unable_remark if unable else "", "partial_scope": not full_scope,
                 "exact_by_line": dict(exact),
                 "warning": "This collective proposal includes lines outside your current scope; its stock basket is not shown." if not full_scope else
                     "Replacement coverage is proposed collectively; no item-by-item conversion ratio is implied." if replacement else ""}
-        covered = int(proposed.original_qty_consumed) if proposed and proposed.is_stock_proposed else None
+        covered = int(proposed.original_qty_consumed) if proposed and proposed.is_stock_proposed else (0 if proposed and proposed.is_unable_to_supply else None)
         exact = grouped[key]["exact_by_line"].get(int(line.id), 0)
         grouped[key]["originals"].append({"line": line, "covered": covered,
             "original_stock_covered": exact, "substitution_proposed": max(0, covered - exact) if covered is not None else 0,

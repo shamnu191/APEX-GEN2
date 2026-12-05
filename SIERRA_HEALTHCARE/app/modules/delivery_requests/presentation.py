@@ -160,12 +160,15 @@ def delivery_request_presenter(request_row, comparison_groups=None, *, warehouse
         timing = {**timing, "proposed": None, "final": None, "choice": None, "reason": None,
                   "response_requested": None, "confirmed_by_id": None, "confirmed_at": None, "changed": False}
     lifecycle = delivery_lifecycle(request_row, warehouse=warehouse)
+    breads = getattr(parent, "number_of_breads", None)
+    bread_prefix = f"{int(breads):,} breads · " if request_type == "CELIAC" and not warehouse and breads is not None else ""
     return {"id": str(parent.id), "request_ref": parent.request_ref,
             "request_type": request_type, "request_type_label": parent.request_type_label,
             "status": parent.status, "status_label": lifecycle["label"],
             "lifecycle": lifecycle,
             "po_references": references, "po_number": po_number,
             **destination_context(request_row, lines), "timing": timing,
-            "meals_box_size": f"{int(parent.number_of_meals or 0):,} meals · {parent.box_size_label}" if request_type == "CELIAC" else None,
+            "meals_box_size": f"{bread_prefix}{int(parent.number_of_meals or 0):,} meals · {parent.box_size_label}" if request_type == "CELIAC" else None,
+            "meals_box_size_label": "Breads / Meals / Box Size" if bread_prefix else "Meals / Box Size",
             "comparisons": comparisons, "coverage": coverage,
             "quantity_summary": _quantity_summary(coverage, lines), "response_visible": public}

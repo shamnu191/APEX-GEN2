@@ -17,7 +17,7 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_views_0206.css') }}?v=0206">
 {% include 'delivery_requests/_workspace_identity.html' %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0208" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0267" defer></script>
 <div class="ar-detail-page response-review-page drq-details-0195 drq-details-0202 drq-details-0206"><nav class="ar-detail-nav" data-ar-detail-back data-ar-return-explicit="{{ 'true' if '/operations/booked-qty' in return_to|default('') else 'false' }}" data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ return_to|default(url_for('delivery_requests.operations_requests'),true) }}">← {{ 'Back to Delivery Schedule' if '/operations/booked-qty' in return_to|default('') else 'Back to My Delivery Requests' }}</a></nav>
 
 {% set offer=delivery_request.offer if request_summary.response_visible else none %}
@@ -47,6 +47,7 @@
   {% if delivery_request.cancellation_reason %}<section class="detail-section"><div class="detail-section-heading"><span>!</span><div><strong>Cancelled</strong><small>This request is read-only.</small></div></div><div class="request-rejection-note"><strong>Cancellation Reason</strong><p>{{ delivery_request.cancellation_reason }}</p></div></section>{% endif %}
   {% if can_cancel %}<section class="detail-section request-cancel-section"><div class="detail-section-heading"><span>×</span><div><strong>Cancel Request</strong><small>Before acceptance only. Any temporary Warehouse stock hold will be released; no Booking or Transfer Return is created.</small></div></div><div class="request-response-actions"><div><strong>Cancel this Delivery Request</strong><small>Cancellation Reason is mandatory.</small></div><div><button class="btn btn-danger" type="button" id="cancelDeliveryRequest">Cancel Request</button></div></div><div class="request-reject-form" id="deliveryRequestCancelForm" hidden><label class="form-field"><span>Cancellation Reason *</span><textarea id="deliveryRequestCancelReason" rows="3" maxlength="2000"></textarea></label><div class="form-actions"><button class="btn btn-ghost" type="button" id="closeCancelDeliveryRequest">Back</button><button class="btn btn-danger" type="button" id="confirmCancelDeliveryRequest">Confirm Cancellation</button></div></div></section>{% endif %}
   {% include 'delivery_requests/_reopening_controls.html' %}
+  {% include 'delivery_requests/_schedule_controls_0270.html' %}
   {% if can_respond or can_cancel or can_request_changes %}<div class="modal-error" id="deliveryOfferResponseError" hidden></div>{% endif %}
 
 </div>

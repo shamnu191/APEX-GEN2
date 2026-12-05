@@ -1,0 +1,33 @@
+{% extends 'layouts/base.html' %}
+{% from 'components/pagination.html' import render_pagination %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/workflow0216.css') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/inventory_entry_list0259.css') }}">
+<section class="wf-page entry-list-workspace" id="inventoryEntryList" data-entry-list>
+  <header class="wf-top"><div><p class="eyebrow">Inventory</p><h1>Entry List</h1></div><a class="btn btn-secondary" id="entryListExport" href="{{ url_for('inventory_entry_list.export',**request.args) }}">Export Excel</a></header>
+  <form class="wf-fields entry-list-filters" id="entryListFilters" method="get">
+    <label for="entryListSearch">Search<input id="entryListSearch" name="q" value="{{ filters.get('q','') }}" placeholder="Entry reference, item, NUPCO or batch"></label>
+    <label for="entryListWarehouse">Warehouse<select id="entryListWarehouse" name="warehouse_id"><option value="">All Warehouses</option>{% for warehouse in warehouses %}<option value="{{ warehouse.id }}"{% if filters.get('warehouse_id')==warehouse.id|string %} selected{% endif %}>{{ warehouse.warehouse_code }}</option>{% endfor %}</select></label>
+    <label for="entryListActor">Entered By<select id="entryListActor" name="entered_by"><option value="">All Users</option>{% for actor in actors %}<option value="{{ actor.id }}"{% if filters.get('entered_by')==actor.id|string %} selected{% endif %}>{{ actor.username }}</option>{% endfor %}</select></label>
+    <label for="entryListFrom">Entry Date From<input type="date" id="entryListFrom" name="date_from" value="{{ filters.get('date_from','') }}"></label>
+    <label for="entryListTo">Entry Date To<input type="date" id="entryListTo" name="date_to" value="{{ filters.get('date_to','') }}"></label>
+    <label for="entryListOrder">Order<select id="entryListOrder" name="order"><option value="newest">Newest</option><option value="oldest"{% if filters.get('order')=='oldest' %} selected{% endif %}>Oldest</option></select></label>
+    {% if request.args.get('per_page') %}<input type="hidden" name="per_page" value="{{ request.args.get('per_page') }}">{% endif %}
+    <button class="btn btn-primary" id="entryListApply" type="submit">Apply</button><a class="btn btn-ghost" id="entryListReset" href="{{ url_for('inventory_entry_list.index') }}">Reset</a>
+  </form>
+  <div class="wf-grid entry-list-split">
+    <aside class="wf-queue-frame entry-list-queue" aria-label="Direct Stock Entries">
+      <div class="entry-list-queue-heading"><strong>Direct Stock Entries</strong><small>{{ total }} records</small></div>
+      <div class="wf-queue" id="entryListQueue">
+        {% for row in rows %}<button type="button" class="wf-card" id="entry-card-{{ row.key }}" data-entry-key="{{ row.key }}" data-preview-url="{{ url_for('inventory_entry_list.preview',kind=row.kind,entry_id=row.id) }}" aria-pressed="false" aria-controls="entryListPreview" data-card-values='{{ row.card_values|tojson }}'><strong>{{ row.entry_reference }}</strong><span>{{ row.entry_date }}</span><span>{{ '{:,}'.format(row.entered_qty) }}</span><span class="wf-badge" data-status="{{ row.status }}">{{ row.status_label }}</span></button>
+        {% else %}<div class="entry-list-no-results"><h2>No entries found</h2><p>Adjust the filters to find a Direct Stock Entry.</p></div>{% endfor %}
+      </div>
+      {{ render_pagination(list_pagination_page(page,total), 'entries') }}
+    </aside>
+    <section id="entryListPreview" class="entry-list-preview" aria-label="Selected entry details" aria-live="polite" tabindex="-1">
+      <div class="wf-empty entry-list-empty"><span class="entry-list-empty-icon" aria-hidden="true">↳</span><h2>Select an entry</h2><p>Choose a card to view the original items, batches and placement quantities.</p></div>
+    </section>
+  </div>
+</section>
+<script src="{{ url_for('static',filename='js/inventory_entry_list0259.js') }}" defer></script>
+{% endblock %}

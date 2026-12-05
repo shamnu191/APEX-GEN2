@@ -45,11 +45,15 @@ class TrackingQuantitySnapshot:
 
 def active_booked_qty_subquery(name: str = "active_booked_qty", *, line_ids=None):
     """One row per Operations line with effective ACTIVE Booking Quantity."""
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import booking_invoiced_subquery
+    invoiced = booking_invoiced_subquery(name + '_invoice_overlap', operations_line_ids=line_ids, pending=True)
     stmt = (
         select(
             OperationsBooking.operations_entry_id.label("operations_order_line_id"),
-            func.coalesce(func.sum(OperationsBooking.booked_qty), 0).label("booked_qty"),
+            func.coalesce(func.sum(func.greatest(0, OperationsBooking.booked_qty
+                - OperationsBooking.delivered_coverage_qty - func.coalesce(invoiced.c.invoiced_qty, 0))), 0).label("booked_qty"),
         )
+        .outerjoin(invoiced, invoiced.c.booking_id == OperationsBooking.id)
         .where(OperationsBooking.status == ACTIVE_BOOKING_STATUS)
         .group_by(OperationsBooking.operations_entry_id)
     )
@@ -65,14 +69,28 @@ def active_on_hold_qty_subquery(name: str = "active_on_hold_qty", *, line_ids=No
     status and the Offer Line is a positive stock proposal. Accepted/auto-approved,
     rejected, cancelled, expired and unable offers therefore contribute zero.
     """
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import booking_invoice_allocation_subquery
+    selected_offer_lines = (select(DeliveryRequestOfferLine.id)
+        .join(DeliveryRequestOffer, DeliveryRequestOffer.id == DeliveryRequestOfferLine.offer_id)
+        .join(DeliveryRequestLine, DeliveryRequestLine.id == DeliveryRequestOfferLine.delivery_request_line_id)
+        .where(DeliveryRequestLine.operations_entry_id.is_not(None), active_offer_header_predicate()))
+    if line_ids is not None:
+        selected_offer_lines = selected_offer_lines.where(DeliveryRequestLine.operations_entry_id.in_(line_ids))
+    invoice_rows = booking_invoice_allocation_subquery(name + '_invoice_rows', offer_line_ids=selected_offer_lines)
+    overlap = (select(invoice_rows.c.delivery_request_offer_line_id.label('offer_line_id'),
+        func.sum(invoice_rows.c.effective_qty).label('quantity'))
+        .where(invoice_rows.c.delivery_request_offer_line_id.is_not(None))
+        .group_by(invoice_rows.c.delivery_request_offer_line_id)).subquery(name + '_invoice_overlap')
     stmt = (
         select(
             DeliveryRequestLine.operations_entry_id.label("operations_order_line_id"),
-            func.coalesce(func.sum(DeliveryRequestOfferLine.original_qty_consumed), 0).label("on_hold_qty"),
+            func.coalesce(func.sum(func.greatest(0, DeliveryRequestOfferLine.original_qty_consumed
+                - func.coalesce(overlap.c.quantity, 0))), 0).label("on_hold_qty"),
         )
         .select_from(DeliveryRequestOfferLine)
         .join(DeliveryRequestOffer, DeliveryRequestOffer.id == DeliveryRequestOfferLine.offer_id)
         .join(DeliveryRequestLine, DeliveryRequestLine.id == DeliveryRequestOfferLine.delivery_request_line_id)
+        .outerjoin(overlap, overlap.c.offer_line_id == DeliveryRequestOfferLine.id)
         .where(
             DeliveryRequestLine.operations_entry_id.is_not(None),
             active_offer_header_predicate(),

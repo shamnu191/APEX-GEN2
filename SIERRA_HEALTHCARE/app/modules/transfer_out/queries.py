@@ -147,7 +147,7 @@ def transferred_qty_by_allocation_subquery():
     )
 
 
-def _active_source_statement(*, today: date, allow_expired: bool = False, exclude_offer_id=None, exclude_booking_ids=()):
+def _active_source_statement(*, today: date, allow_expired: bool = False, exclude_offer_id=None, exclude_booking_ids=(), booked_holding_ids=()):
     """One row per currently transferable Inventory location allocation.
 
     Remaining quantity comes from the shared Inventory current-balance aggregate.
@@ -159,6 +159,15 @@ def _active_source_statement(*, today: date, allow_expired: bool = False, exclud
         .select_from(InventoryStockRemoval)
         .where(InventoryStockRemoval.inventory_receipt_id == InventoryReceipt.id)
     )
+    available = balances.c.available_qty
+    if booked_holding_ids:
+        from SIERRA_HEALTHCARE.app.modules.inventory.models import SFDA_CLEARED, STOCK_ISSUE_ACTIVE
+        from sqlalchemy import and_
+        available = case((and_(balances.c.allocation_id.in_(tuple(booked_holding_ids)),
+            Location.location_kind == 'WAREHOUSE_HOLDING', InventoryReceipt.sfda_status == SFDA_CLEARED,
+            InventoryReceipt.stock_issue_status != STOCK_ISSUE_ACTIVE),
+            func.greatest(0, balances.c.raw_remaining_qty-balances.c.allocated_qty-balances.c.warehouse_held_qty)),
+            else_=balances.c.available_qty)
     return (
         select(
             balances.c.allocation_id,
@@ -184,7 +193,8 @@ def _active_source_statement(*, today: date, allow_expired: bool = False, exclud
             Location.level,
             Location.location_kind,
             Location.aisle_name,
-            balances.c.available_qty.label("available_qty"),
+            Location.holding_name,
+            available.label("available_qty"),
         )
         .select_from(balances)
         .join(InventoryReceipt, InventoryReceipt.id == balances.c.receipt_id)
@@ -198,7 +208,7 @@ def _active_source_statement(*, today: date, allow_expired: bool = False, exclud
             Location.is_active.is_(True),
             (Warehouse.id.is_(None) | Warehouse.is_active.is_(True)),
             *(([]) if allow_expired else [InventoryReceipt.exp_date >= today]),
-            balances.c.available_qty > 0,
+            available > 0,
         )
     )
 

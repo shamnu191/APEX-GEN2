@@ -1,0 +1,5 @@
+{% macro show_transfer_out(navigation, technical_id) -%}
+  {% if navigation and navigation.count and navigation.url %}
+  <a id="{{ technical_id }}" class="btn btn-secondary btn-small" href="{{ navigation.url }}" data-transfer-out-navigation="true">Show Transfer Out</a>
+  {% endif %}
+{%- endmacro %}

@@ -127,7 +127,7 @@ def _parse_line_inputs(lines: Iterable[dict]) -> list[tuple[int, int]]:
     return parsed
 
 
-def _load_and_lock_sources(parsed: list[tuple[int, int]], *, transfer_date: date, allow_expired: bool = False, _holding_sources=None) -> list[NormalizedTransferLine]:
+def _load_and_lock_sources(parsed: list[tuple[int, int]], *, transfer_date: date, allow_expired: bool = False, _holding_sources=None, _booked_sources=None) -> list[NormalizedTransferLine]:
     source_ids = [source_id for source_id, _ in parsed]
 
     # All stock mutations serialize at canonical receipt roots first, then
@@ -138,6 +138,8 @@ def _load_and_lock_sources(parsed: list[tuple[int, int]], *, transfer_date: date
     _, locked = lock_inventory_receipts(receipt_ids)
     if not set(source_ids).issubset(locked):
         raise TransferOutValidationError("One or more selected stock sources no longer exist.")
+    if _booked_sources is not None and dict(parsed) != _booked_sources:
+        raise TransferOutValidationError("Booked source authorization does not match the confirmed quantities.")
     if _holding_sources is not None and dict(parsed) != _holding_sources:
         raise TransferOutValidationError("Holding transfer source authorization does not match the confirmed quantities.")
 
@@ -180,6 +182,20 @@ def _load_and_lock_sources(parsed: list[tuple[int, int]], *, transfer_date: date
                 raise TransferOutValidationError("Holding stock is blocked by SFDA or an active stock issue.")
             available_by_source[int(row.allocation_id)] = max(0, int(row.raw_remaining_qty or 0)
                 - int(row.allocated_qty or 0) - int(row.warehouse_held_qty or 0))
+
+    if _booked_sources is not None:
+        # Exact source authority comes from the validated booked delivery, after
+        # its selected allocation quantity was consumed in this transaction.
+        from SIERRA_HEALTHCARE.app.modules.inventory.models import SFDA_CLEARED, STOCK_ISSUE_ACTIVE
+        for row in db.session.execute(select(balances.c.allocation_id, balances.c.raw_remaining_qty,
+                balances.c.allocated_qty, balances.c.warehouse_held_qty)
+                .where(balances.c.allocation_id.in_(_booked_sources))):
+            source = sources[int(row.allocation_id)]
+            if source.location.location_kind == 'WAREHOUSE_HOLDING':
+                if source.receipt.sfda_status != SFDA_CLEARED or source.receipt.stock_issue_status == STOCK_ISSUE_ACTIVE:
+                    raise TransferOutValidationError('Booked Holding stock is blocked by SFDA or an active stock issue.')
+                available_by_source[int(row.allocation_id)] = max(0, int(row.raw_remaining_qty or 0)
+                    - int(row.allocated_qty or 0) - int(row.warehouse_held_qty or 0))
 
     requested_by_source = dict(parsed)
     validity_date = max(business_today(), transfer_date)
@@ -362,6 +378,55 @@ def _load_and_lock_replacement_pairs(pairs: Iterable[dict] | None, *, transfer_d
         ))
     return result
 
+def _lock_invoice_source(actor_id, invoice_id):
+    """Serialize an existing Invoice-source issue with invoice amendments.
+
+    Manual, booking, holding and other source workflows keep their own rules.
+    Canonical PO/line/invoice locks are taken before any stock-location lock.
+    """
+    from SIERRA_HEALTHCARE.app.core.models import User
+    from SIERRA_HEALTHCARE.app.modules.invoices.operations_services import _load_invoice
+    from SIERRA_HEALTHCARE.app.modules.invoices.services import InvoiceValidationError
+    try:
+        identity = _parse_positive_integer(invoice_id, 'Source Invoice ID')
+        actor = db.session.get(User, actor_id) if actor_id else None
+        if actor is None:
+            raise PermissionError('An authorized user is required to issue stock against an invoice.')
+        invoice, invoice_lines = _load_invoice(actor, identity, lock=True, active=True)
+    except (InvoiceValidationError, PermissionError, TypeError, ValueError) as exc:
+        raise TransferOutValidationError(str(exc)) from None
+    return invoice, invoice_lines
+
+
+def _validate_invoice_source_quantities(invoice, invoice_lines, requested):
+    """Exact item IDs only; never infer line lineage from an invoice number."""
+    limits = {}
+    for line in invoice_lines:
+        limits[line.item_id] = limits.get(line.item_id, 0) + line.effective_qty
+    returns = confirmed_return_qty_by_transfer_line_subquery()
+    # Ordinary issues have exact item quantities. For legacy replacement issues
+    # keep original business coverage until its existing reconciliation resolves
+    # a returned replacement; physical replacement units are not original units.
+    prior = dict(db.session.execute(select(TransferOutLine.item_id,
+        func.sum(TransferOutLine.quantity - func.coalesce(returns.c.returned_qty, 0)))
+        .join(TransferOut, TransferOut.id == TransferOutLine.transfer_out_id)
+        .outerjoin(returns, returns.c.transfer_out_line_id == TransferOutLine.id)
+        .where(TransferOut.source_type == 'Invoice', TransferOut.source_record_id == invoice.id,
+            TransferOut.status == 'Confirmed', TransferOut.replacement_mode.is_(False))
+        .group_by(TransferOutLine.item_id)).all())
+    for identity, qty in db.session.execute(select(TransferOutReplacementOriginalLine.item_id,
+            func.sum(TransferOutReplacementOriginalLine.reference_qty))
+            .join(TransferOut, TransferOut.id == TransferOutReplacementOriginalLine.transfer_out_id)
+            .where(TransferOut.source_type == 'Invoice', TransferOut.source_record_id == invoice.id,
+                TransferOut.status == 'Confirmed', TransferOut.replacement_mode.is_(True))
+            .group_by(TransferOutReplacementOriginalLine.item_id)):
+        prior[identity] = int(prior.get(identity, 0)) + int(qty)
+    for identity, qty in requested.items():
+        remaining = max(0, limits.get(identity, 0) - int(prior.get(identity, 0)))
+        if qty > remaining:
+            raise TransferOutValidationError('The source invoice no longer covers the selected item quantity. Review its current items and completed transfers before issuing stock.')
+
+
 def confirm_transfer_out(
     *,
     actor_id: int | None,
@@ -378,6 +443,8 @@ def confirm_transfer_out(
     source_type: str = "Manual",
     source_record_id: int | None = None,
     _holding_sources: dict[int, int] | None = None,
+    _customer_delivery=None,
+    _internal_destination_id=None,
 ) -> TransferOut:
     destination_type_clean = _clean_text(destination_type, "Destination Type", required=True, max_length=32)
     if destination_type_clean not in DESTINATION_TYPES:
@@ -385,26 +452,54 @@ def confirm_transfer_out(
     special_destination = destination_type_clean == EXPIRED_OR_DAMAGED_DESTINATION
     if special_destination and replacement_mode:
         raise TransferOutValidationError("Expired or Damaged Transfer Out does not use Replacement transfer type.")
-    destination_name_clean = None if special_destination else _clean_text(destination_name, "Destination Name", required=True, max_length=255)
+    destination_name_clean = None if special_destination else _clean_text(destination_name, "Destination Name", required=True, max_length=500)
     external_reference_clean = _clean_text(external_reference, "External Reference", max_length=255)
     remarks_clean = _clean_text(remarks, "Remarks", max_length=2000)
     transfer_date_value = _parse_transfer_date(transfer_date)
     direct_pairs_requested = bool(replacement_mode and replacement_pairs)
     parsed = [] if direct_pairs_requested else _parse_line_inputs(lines)
 
+    # Every customer entry point uses the same exact, server-validated source
+    # capability. A generic source label is never an exemption.
+    if _customer_delivery is not None:
+        from SIERRA_HEALTHCARE.app.modules.customer_delivery.services import validate_transfer_capability
+        if direct_pairs_requested or replacement_mode or commit:
+            raise TransferOutValidationError('Customer delivery posts its shared physical pool and source links in one transaction.')
+        validate_transfer_capability(_customer_delivery, actor_id, parsed)
+    elif not special_destination:
+        from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
+        from SIERRA_HEALTHCARE.app.core.models import User
+        from SIERRA_HEALTHCARE.app.core.workflow_actions import authorize
+        if _internal_destination_id is None or destination_type_clean not in {'Branch', 'Other Warehouse'}:
+            raise TransferOutValidationError('Connect an Invoice or Delivery Note through Customer Delivery before confirming customer stock.')
+        authorize(db.session.get(User, actor_id), 'transfer_out', edit=True)
+        warehouse = db.session.scalar(select(Warehouse).where(Warehouse.id == _parse_positive_integer(_internal_destination_id, 'Destination Warehouse'), Warehouse.is_active.is_(True)).with_for_update(read=True))
+        if warehouse is None:
+            raise TransferOutValidationError('Select an active destination Warehouse for this internal movement.')
+        destination_name_clean = warehouse.warehouse_code
+
     try:
+        source_type_clean = str(source_type or "Manual").strip()
+        if source_type_clean not in {"Manual", "Invoice", "Internal Transfer", "Return", "Other", "Customer Delivery", "Delivery Note"}:
+            raise TransferOutValidationError("Transfer Out Source Type is invalid.")
+        invoice_source = _lock_invoice_source(actor_id, source_record_id) if source_type_clean == 'Invoice' else None
         replacement_pairs_normalized = _load_and_lock_replacement_pairs(replacement_pairs, transfer_date=transfer_date_value) if direct_pairs_requested else []
         replacement_originals = _load_and_lock_replacement_original_lines(original_lines) if replacement_mode and not direct_pairs_requested else []
         normalized = (
             [line for pair in replacement_pairs_normalized for line in pair.physical_lines]
             if direct_pairs_requested else
-            _load_and_lock_sources(parsed, transfer_date=transfer_date_value, allow_expired=special_destination, _holding_sources=_holding_sources)
+            _load_and_lock_sources(parsed, transfer_date=transfer_date_value, allow_expired=special_destination, _holding_sources=_holding_sources,
+                _booked_sources=dict(parsed) if _customer_delivery is not None and (_customer_delivery.context.get("bookings") or _customer_delivery.context.get("request")) else None)
         )
         confirmed_total = sum(int(row.quantity) for row in normalized)
+        if invoice_source:
+            requested = {}
+            quantities = ((p.original_item.id, p.original_business_qty) for p in replacement_pairs_normalized) if direct_pairs_requested else (
+                ((p.item.id, p.reference_qty) for p in replacement_originals) if replacement_mode else
+                ((line.stock_source.receipt.item_id, line.quantity) for line in normalized))
+            for identity, qty in quantities: requested[identity] = requested.get(identity, 0) + int(qty)
+            _validate_invoice_source_quantities(*invoice_source, requested)
         now = utcnow()
-        source_type_clean = str(source_type or "Manual").strip()
-        if source_type_clean not in {"Manual", "Invoice", "Internal Transfer", "Return", "Other"}:
-            raise TransferOutValidationError("Transfer Out Source Type is invalid.")
         transfer = TransferOut(
             transfer_ref=next_serial_reference("TRO", pad=6),
             source_type=source_type_clean,
@@ -665,6 +760,8 @@ def confirm_transfer_return(
     reason,
     groups: Iterable[dict],
     idempotency_key: str | None = None,
+    coverage_adjustments=None,
+    coverage_reason=None,
 ) -> TransferOutReturn:
     """Create one auditable stock return linked to the immutable original TRO.
 
@@ -680,9 +777,23 @@ def confirm_transfer_return(
         token = request_token(idempotency_key)
     except ValueError as exc:
         raise TransferOutValidationError("A valid Return request identity is required. Reload the Return form.") from exc
-    digest = hashlib.sha256(json.dumps({"transfer_id": int(transfer_out_id), "reason": reason_clean,
-        "groups": sorted((g.inventory_receipt_id, g.return_qty, sorted(g.locations)) for g in parsed)},
-        sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    normalized_coverage = []
+    if coverage_adjustments:
+        if not isinstance(coverage_adjustments, list) or len(coverage_adjustments) > 500:
+            raise TransferOutValidationError("Select valid original coverage corrections.")
+        for row in coverage_adjustments:
+            if not isinstance(row, dict) or bool(row.get('coverage_id')) == bool(row.get('reconciliation_coverage_id')):
+                raise TransferOutValidationError("Each correction requires one exact original coverage identity.")
+            key = 'coverage_id' if row.get('coverage_id') else 'reconciliation_coverage_id'
+            normalized_coverage.append({key: _parse_positive_integer(row[key], 'Coverage ID'),
+                'released_qty': _parse_positive_integer(row.get('released_qty'), 'Released original quantity')})
+        normalized_coverage.sort(key=lambda row: (row.get('coverage_id', 0), row.get('reconciliation_coverage_id', 0)))
+    correction_reason = _clean_text(coverage_reason, "Original coverage correction reason", required=bool(normalized_coverage), max_length=2000)
+    signature = {"transfer_id": int(transfer_out_id), "reason": reason_clean,
+        "groups": sorted((g.inventory_receipt_id, g.return_qty, sorted(g.locations)) for g in parsed)}
+    # Preserve historical physical-only retry identities byte-for-byte.
+    if normalized_coverage:signature.update(coverage_adjustments=normalized_coverage, coverage_reason=correction_reason)
+    digest = hashlib.sha256(json.dumps(signature, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     try:
         lock = int.from_bytes(hashlib.sha256(f"apex-return:{actor_id}:{token}".encode()).digest()[:8], "big", signed=True)
         db.session.execute(select(func.pg_advisory_xact_lock(lock)))
@@ -693,6 +804,8 @@ def confirm_transfer_return(
                 raise TransferOutValidationError("This Return request was already confirmed with different details. Review its existing Return reference before creating another request.")
             db.session.commit()
             return previous
+        from SIERRA_HEALTHCARE.app.modules.customer_delivery.services import lock_transfer_sources
+        customer_source_context = lock_transfer_sources(int(transfer_out_id), actor_id)
         from SIERRA_HEALTHCARE.app.modules.operations.stock_lifecycle import lifecycle
         lifecycle.lock_transfer_context(int(transfer_out_id))
         transfer = db.session.execute(
@@ -986,6 +1099,19 @@ def confirm_transfer_return(
         except ValueError as exc:
             raise TransferOutValidationError(str(exc)) from exc
 
+        from SIERRA_HEALTHCARE.app.modules.customer_delivery.services import record_transfer_return
+        from SIERRA_HEALTHCARE.app.core.models import User
+        if normalized_coverage:
+            from uuid import uuid5, NAMESPACE_URL
+            from SIERRA_HEALTHCARE.app.modules.customer_delivery.services import adjust_replacement_return_coverage
+            try:
+                adjust_replacement_return_coverage(db.session.get(User, actor_id), {
+                    'request_key': str(uuid5(NAMESPACE_URL, f'customer-return-coverage:{actor_id}:{token}')),
+                    'transfer_return_id': str(return_txn.id), 'reason': correction_reason,
+                    'adjustments': normalized_coverage})
+            except (PermissionError, ValueError) as exc:
+                raise TransferOutValidationError(str(exc)) from exc
+        record_transfer_return(db.session.get(User, actor_id), transfer, return_txn, customer_source_context)
         total_returned = sum(group.return_qty for group in parsed)
         add_audit_event(
             module="transfer_out",

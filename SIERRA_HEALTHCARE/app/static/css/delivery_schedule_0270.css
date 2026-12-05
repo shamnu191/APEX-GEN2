@@ -1,0 +1,12 @@
+.drq-schedule-controls{margin-top:.7rem;min-width:0}
+.drq-schedule-dialog{width:min(35rem,calc(100vw - 2rem));max-height:90vh;overflow:auto;border:1px solid var(--border-color,#d8dfeb);border-radius:14px;padding:1.1rem;color:var(--text-color,inherit);background:var(--panel-bg,var(--surface,#fff))}
+.drq-schedule-dialog::backdrop{background:rgba(16,24,40,.4)}
+.drq-schedule-dialog form{display:grid;gap:.7rem}
+.drq-schedule-dialog .form-field{display:grid;gap:.35rem}
+.drq-schedule-dialog textarea{width:100%;resize:vertical;box-sizing:border-box}
+.drq-schedule-history article{padding:.7rem 0;border-bottom:1px solid var(--border-color,#d8dfeb)}
+.drq-schedule-history article:last-child{border-bottom:0}
+.drq-schedule-history p{margin:.3rem 0}
+.drq-schedule-history .table-responsive{overflow-x:auto}
+.drq-schedule-history table{width:100%;font-size:.82rem}
+.drq-schedule-history th,.drq-schedule-history td{padding:.35rem .5rem;text-align:right;white-space:nowrap;border-bottom:1px solid var(--border-color,#d8dfeb)}

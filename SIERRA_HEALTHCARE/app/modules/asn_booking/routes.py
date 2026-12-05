@@ -40,7 +40,12 @@ def rights():
 def signer():return URLSafeTimedSerializer(current_app.secret_key,salt='asn-preview-0216')
 def listing():
     stmt=services.visible_header_statement(current_user)
-    if request.args.get('q'):stmt=stmt.where(ASNBooking.asn_number.ilike('%'+request.args['q']+'%'))
+    if request.args.get('q'):
+        pattern='%'+request.args['q']+'%'
+        from SIERRA_HEALTHCARE.app.modules.customer_delivery.booking_connections import source_invoice_rows_subquery
+        invoices=source_invoice_rows_subquery('asn_invoice_search',user=current_user,invoice_pattern=pattern)
+        stmt=stmt.where(or_(ASNBooking.asn_number.ilike(pattern),ASNBooking.proforma_number.ilike(pattern),
+            ASNBooking.id.in_(select(invoices.c.header_id))))
     from SIERRA_HEALTHCARE.app.modules.operations.date_ranges import date_window
     from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBooking
     start,end=date_window(request.args,'delivery','Delivery Date')
@@ -49,7 +54,10 @@ def listing():
         if start:dates=dates.where(OperationsBooking.delivery_date>=start)
         if end:dates=dates.where(OperationsBooking.delivery_date<=end)
         stmt=stmt.where(ASNBooking.id.in_(dates))
-    if request.args.get('status'):stmt=stmt.where(ASNBooking.status==services.status_value(request.args['status'],allow_returned=True))
+    if request.args.get('status'):
+        from .status import status_rows,filter_value
+        states=status_rows(stmt.with_only_columns(ASNBooking.id).order_by(None))
+        stmt=stmt.where(ASNBooking.id.in_(select(states.c.id).where(states.c.status==filter_value(request.args['status']))))
     return action_destination((stmt.order_by(ASNBooking.id.asc() if request.args.get('order')=='oldest' else ASNBooking.id.desc())), 'asn', ASNBooking.id)
 @bp.get('/')
 def index():
@@ -58,10 +66,12 @@ def index():
     stmt=listing();total=int(db.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())))
     pages=max(1,ceil(total/per_page));page=min(pages,max(1,request.args.get('page',1,type=int) or 1))
     rows=services.payloads(current_user,db.session.scalars(stmt.limit(per_page).offset((page-1)*per_page)))
-    count_base=services.visible_header_statement(current_user).order_by(None).subquery()
+    from .status import status_rows
+    count_base=status_rows(services.visible_header_statement(current_user).with_only_columns(ASNBooking.id).order_by(None))
     counts=dict(db.session.execute(select(count_base.c.status,func.count()).group_by(count_base.c.status)).all())
     prefs=preferences.read(current_user,'cards','operations.asn_booking')
-    return render_template('asn_booking/index.html',rows=rows,page=page,pages=pages,total=total,statuses=STATUSES,rights=rights(),prefs=prefs,status_counts=counts)
+    display_statuses=tuple(value for state in STATUSES for value in (('Partially Delivered',state) if state=='Delivered' else (state,)))
+    return render_template('asn_booking/index.html',rows=rows,page=page,pages=pages,total=total,statuses=display_statuses,rights=rights(),prefs=prefs,status_counts=counts)
 @bp.get('/new')
 def new():
     require_action(current_user,'create')
@@ -96,7 +106,15 @@ def edit_sources(asn_id):return jsonify(ok=True,**editor.preview_sources(current
 @bp.get('/<int:asn_id>/preview')
 def preview(asn_id):
     permissions=rights();row=editor.view(current_user,services.get_header(current_user,asn_id),permissions)
-    response=current_app.make_response(render_template('asn_booking/preview.html',row=row,rights=permissions,warehouses=list(db.session.scalars(select(Warehouse).where(Warehouse.is_active.is_(True)).order_by(Warehouse.warehouse_code)))))
+    schedule_context = {}
+    if request.args.get('schedule') == '1':
+        authorize(current_user, 'operations_booked_qty')
+        from SIERRA_HEALTHCARE.app.modules.operations.schedule_lifecycle_projection import schedule_history
+        schedule_context = {'schedule_history': schedule_history(current_user, 'ASN', asn_id),
+                            'schedule_history_key': 'asn:' + str(asn_id)}
+    response=current_app.make_response(render_template('asn_booking/preview.html',row=row,rights=permissions,
+        warehouses=list(db.session.scalars(select(Warehouse).where(Warehouse.is_active.is_(True)).order_by(Warehouse.warehouse_code))),
+        **schedule_context))
     response.headers['X-APEX-Preview-Record']='asn:'+str(asn_id);response.headers['X-APEX-Workspace']='healthcare';return response
 @bp.post('/create')
 def create():return commit_result(services.create_asns(current_user,body()))
@@ -121,7 +139,7 @@ def sources(asn_id):
     services.validate_asn_line(booking.operations_entry)
     from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.queries import source_rows,serialize_source
     from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.rules import fefo_proposal
-    wid=services.whole(request.args.get('warehouse_id'),'Warehouse');rows=source_rows(wid,[booking.item_id]);remaining=int(booking.booked_qty)-services.allocation_total(booking)
+    wid=services.whole(request.args.get('warehouse_id'),'Warehouse');rows=source_rows(wid,[booking.item_id]);remaining=int(booking.physical_delivery_qty)-services.allocation_total(booking)
     proposed,shortfall=fefo_proposal(rows,remaining) if remaining>0 else ([],0)
     page=max(1,request.args.get('page',1,type=int) or 1)
     return jsonify(ok=True,rows=[serialize_source(r) for r in rows[(page-1)*10:page*10]],page=page,pages=max(1,ceil(len(rows)/10)),remaining=remaining,available=sum(int(r['available_qty']) for r in rows),proposal=[serialize_source(r) for r in proposed],shortfall=shortfall)

@@ -85,7 +85,8 @@ def normalize_collective_groups(raw_groups, request_lines) -> tuple[list[dict], 
             children.append({'item_id': iid, 'physical_qty': qty, 'allocations': allocations})
             items.append({'item_id': iid, 'quantity': qty, 'mappings': []})
         original_items = {int(by_id[rid].item_id) for rid in originals}
-        if len(original_items) == 1 and seen_items == original_items:
+        explicit_replacement = raw.get("preparation_method") == "REPLACEMENT"
+        if not explicit_replacement and len(original_items) == 1 and seen_items == original_items:
             # Identical canonical products have known identical units, unlike
             # arbitrary substitutes. Do not overstate coverage even in a group.
             if sum(c['physical_qty'] for c in children) != sum(originals.values()):
@@ -94,6 +95,7 @@ def normalize_collective_groups(raw_groups, request_lines) -> tuple[list[dict], 
             raise ValueError('The group physical quantity exceeds the supported range.')
         for rid, qty in sorted(originals.items()):
             decisions.append({'request_line_id': rid, 'original_qty_consumed': qty,
+                              'preparation_method': 'REPLACEMENT' if explicit_replacement else None,
                               'fulfillments': children if rid == owner else []})
         plans.append({'position': position, 'order_id': next(iter(order_ids)), 'originals': originals,
                       'items': items, 'mapping_mode': 'COLLECTIVE', 'owner_request_line_id': owner,

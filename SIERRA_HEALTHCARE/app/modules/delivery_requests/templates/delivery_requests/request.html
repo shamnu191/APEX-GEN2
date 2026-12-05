@@ -107,7 +107,8 @@
       <div class="drq-editor-fields">
         <label class="form-field"><span>Area *</span><select name="area_id" id="directCeliacArea" required><option value="">Select assigned area</option>{% for area in direct.areas %}<option value="{{ area.id }}"{% if direct.areas|length == 1 %} selected{% endif %}>{{ area.name }}</option>{% endfor %}</select></label>
         <label class="form-field"><span>Hospital Name *</span><input name="hospital_name" id="directCeliacHospital" maxlength="300" value="{{ direct.hospital_name }}" required></label>
-        <label class="form-field"><span>Number of Meals *</span><input name="number_of_meals" id="directCeliacMeals" type="text" inputmode="numeric" pattern="[0-9]+" required></label>
+        <label class="form-field" for="directCeliacBreads"><span>Number of Breads *</span><input name="number_of_breads" id="directCeliacBreads" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" required></label>
+        <label class="form-field" for="directCeliacMeals"><span>Number of Meals *</span><input name="number_of_meals" id="directCeliacMeals" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" required></label>
       </div>
       {% endif %}
       {% include 'delivery_requests/_delivery_location_field_0206.html' %}
@@ -127,5 +128,5 @@
 {% if show_request_stock %}<script src="{{ url_for('static',filename='js/delivery_coverage.js') }}?v=0202" defer></script>{% endif %}
 <script src="{{ url_for('static',filename='js/delivery_request_timing.js') }}?v=0195" defer></script>
 <script>window.DELIVERY_REQUEST_PO_FIRST_CONFIG={{ {'stockVisible':show_request_stock,'poLookupUrl':url_for('delivery_requests.lookup_operations_pos'),'lineLookupUrl':url_for('delivery_requests.lookup_operations_po_lines'),'initial':direct_po|default(none),'restore':form_values|default({})}|tojson }};</script>
-<script src="{{ url_for('static', filename='js/delivery_requests.js') }}?v=0227" defer></script>
+<script src="{{ url_for('static', filename='js/delivery_requests.js') }}?v=0256" defer></script>
 {% endblock %}

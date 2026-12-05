@@ -6,13 +6,13 @@
 {% set timing_id = timing_id_prefix|default('') %}
 {% set timing_placeholder = timing_placeholder|default('Select Date') %}
 <fieldset class="drq-timing-editor" data-requested-delivery-timing{% if timing_id %} id="{{ timing_id }}"{% endif %}>
-  <legend>Requested Delivery Date *</legend>
+  <legend>{{ timing_legend|default('Requested Delivery Date *') }}</legend>
   <input type="hidden" name="requested_delivery_mode" value="{{ timing_mode }}"{% if timing_id %} id="{{ timing_id }}Mode"{% endif %}>
   <div class="apex-date-range" data-date-range="{{ timing_range_key|default('requested_delivery') }}" data-date-label="Requested Delivery Date" data-date-rule="planned" data-requested-range{% if timing_id %} id="{{ timing_id }}Range"{% endif %}{% if timing_placeholder != 'Select Date' %} data-date-placeholder="{{ timing_placeholder }}"{% endif %}>
     <button type="button" class="apex-range-trigger" aria-haspopup="dialog" aria-expanded="false"{% if timing_id %} id="{{ timing_id }}Trigger" aria-describedby="{{ timing_id }}Help {{ timing_id }}Error"{% endif %}><span data-range-display>{{ timing_placeholder }}</span><span aria-hidden="true">▾</span></button>
     <input type="hidden" name="requested_delivery_from" value="{{ timing_from or '' }}" data-timing-from data-range-bound="from"{% if timing_id %} id="{{ timing_id }}From"{% endif %}>
     <input type="hidden" name="requested_delivery_to" value="{{ timing_to or timing_from or '' }}" data-timing-to data-range-bound="to"{% if timing_id %} id="{{ timing_id }}To"{% endif %}>
   </div>
-  <small class="drq-timing-help"{% if timing_id %} id="{{ timing_id }}Help"{% endif %}>Choose the delivery day or window you need. Warehouse will explicitly confirm it or propose a change.</small>
+  <small class="drq-timing-help"{% if timing_id %} id="{{ timing_id }}Help"{% endif %}>{{ timing_help|default('Choose the delivery day or window you need. Warehouse will explicitly confirm it or propose a change.') }}</small>
   <p class="drq-timing-error" data-timing-error role="alert" hidden{% if timing_id %} id="{{ timing_id }}Error"{% endif %}></p>
 </fieldset>

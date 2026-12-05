@@ -45,7 +45,9 @@ def editor_config(row, *, requester=False):
     from .delivery_timing import requested_delivery_payload
     initial = {'requested_delivery': requested_delivery_payload(row), 'remarks': row.remarks or '', 'po_number': row.po_references[0] if len(row.po_references) == 1 else '',
         'request_mode': row.request_mode, 'area_id': str(row.celiac_area_id or ''), 'area_name': row.celiac_area_name,
-        'hospital_name': row.hospital_name or '', 'delivery_location': row.delivery_location or '', 'number_of_meals': str(row.number_of_meals or ''), 'box_size': getattr(row, 'box_size', None) or '',
+        'hospital_name': row.hospital_name or '', 'delivery_location': row.delivery_location or '',
+        'number_of_breads': str(row.number_of_breads) if row.number_of_breads is not None else None,
+        'number_of_meals': str(row.number_of_meals) if row.number_of_meals is not None else '', 'box_size': getattr(row, 'box_size', None) or '',
         'replacement_allowed': '' if row.is_private and row.replacement_allowed is None else 'yes' if row.effective_replacement_allowed else 'no',
         'lines': [{'id': str(line.id), 'operations_entry_id': str(line.operations_entry_id or ''),
             'item_id': str(line.item_id), 'item_code': line.item.item_code, 'nupco_code': line.item.nupco_code or '',
@@ -55,6 +57,7 @@ def editor_config(row, *, requester=False):
         'mode': 'requester' if requester else 'approver', 'initial': initial,
         'saveUrl': url_for('delivery_requests.requester_edit' if requester else 'delivery_requests.approval_edit', request_id=row.id),
         'resubmitUrl': url_for('delivery_requests.requester_resubmit', request_id=row.id) if requester else None,
+        'celiacPreviewUrl': url_for('delivery_requests.requester_celiac_preview' if requester else 'delivery_requests.approval_celiac_preview', request_id=row.id) if row.is_celiac else None,
         'backUrl': url_for('delivery_requests.operations_request_details' if requester else 'delivery_requests.approval_details', request_id=row.id),
         'candidatesUrl': url_for('delivery_requests.approval_editor_candidates', request_id=row.id)}
 
@@ -192,6 +195,30 @@ def register_approval_routes(bp):
     @login_required
     def approval_edit(request_id):
         return _edit(request_id, requester=False)
+
+    def _celiac_preview(request_id, *, requester):
+        from .celiac_snapshots import preview_celiac_correction
+        try:
+            payload = _payload()
+            result = preview_celiac_correction(request_id=request_id, actor_user=current_user,
+                expected_version=payload.get('version'), payload=payload, requester=requester)
+            return jsonify(ok=True, **result)
+        except DeliveryRequestValidationError as exc:
+            return _error(exc)
+        except Exception:
+            db.session.rollback()
+            current_app.logger.exception('Celiac correction preview failed request_id=%s', request_id)
+            return jsonify(ok=False, error='The quantity review could not be prepared. Reload the request before retrying.'), 500
+
+    @bp.post('/approval/<int:request_id>/celiac-preview')
+    @login_required
+    def approval_celiac_preview(request_id):
+        return _celiac_preview(request_id, requester=False)
+
+    @bp.post('/operations/status/<int:request_id>/celiac-preview')
+    @login_required
+    def requester_celiac_preview(request_id):
+        return _celiac_preview(request_id, requester=True)
 
     @bp.route('/operations/status/<int:request_id>/edit', methods=['GET', 'POST'])
     @login_required

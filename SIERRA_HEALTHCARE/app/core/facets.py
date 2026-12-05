@@ -270,13 +270,39 @@ def delivery_facets(user, *, warehouse=False):
 
 
 def booking_facets(user):
-    from SIERRA_HEALTHCARE.app.modules.operations.schedule_queries import delivery_schedule_statement
-    statuses = choices((('AWAITING_DELIVERY','Pending'),('PARTIALLY_DELIVERED','Partially Delivered'),('DELIVERED','Delivered'),
-                        ('PARTIALLY_RETURNED','Partially Returned'),('RETURNED','Returned'),('CANCELLED','Cancelled')))
-    return render_facets(lambda a: delivery_schedule_statement(state=a,user=user), {
-        'status': Facet(values=statuses,aliases=('cf_status',)),
-        'cf_status': Facet(values=statuses,aliases=('status',)),
-        'cf_allocation_status':enum('ACTIVE','RELEASED','CONSUMED','NOT_ALLOCATED')}, disable_jit=True)
+    from SIERRA_HEALTHCARE.app.modules.operations.schedule_queries import (
+        schedule_facet_projection, schedule_facet_statement, normalize_schedule_tab,
+    )
+    args = dict(request.args)
+    args['tab'] = normalize_schedule_tab(args)
+    candidates = schedule_facet_projection(state=args, user=user)
+    # Share the bounded source/evidence graph across small status existence
+    # branches; never rebuild physical history for every dropdown option.
+    shared, seen, pending = [], set(), [candidates]
+    while pending:
+        node = pending.pop()
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        if isinstance(node, CTE):
+            # Request lifecycle evidence is correlated to the surrounding
+            # DeliveryRequest row. Its explicit nested scope must survive;
+            # moving it into the outer WITH loses that authoritative parent.
+            if node.nesting:
+                continue
+            shared.append(node)
+        pending.extend(node.get_children())
+    builder = lambda values: schedule_facet_statement(candidates, state=values, user=user)
+    statuses = choices((('PENDING_DELIVERY', 'Pending Delivery'),
+        ('PARTIALLY_DELIVERED', 'Partially Delivered'), ('DELIVERED', 'Delivered'),
+        ('PARTIALLY_RETURNED', 'Partially Returned'), ('RETURNED', 'Returned'),
+        ('CANCELLED', 'Cancelled'), ('NOT_DELIVERED', 'Not Delivered'),
+        ('REVIEW', 'Review'), ('REJECTED', 'Rejected')))
+    return render_facets(builder, {
+        'status': Facet(values=statuses, aliases=('cf_status',)),
+        'cf_status': Facet(values=statuses, aliases=('status',)),
+        'cf_allocation_status': enum('ACTIVE', 'RELEASED', 'CONSUMED', 'NOT_ALLOCATED'),
+    }, args=args, shared_ctes=shared, disable_jit=True)
 
 
 def inventory_summary_facets(user):

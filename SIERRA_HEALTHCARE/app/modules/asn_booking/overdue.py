@@ -26,6 +26,8 @@ def run(app, *, now=None, limit=100):
                     # A process that loses the per-ASN lock leaves work to the winner.
                     if not db.session.scalar(select(func.pg_try_advisory_xact_lock(235001,int(identity)%2147483647))):
                         db.session.rollback();continue
+                    from SIERRA_HEALTHCARE.app.modules.invoices.booking_locks import lock_booking_sources
+                    lock_booking_sources((('booking',int(identity)),))
                     asn=db.session.scalar(select(ASNBooking).where(ASNBooking.id==identity).with_for_update().execution_options(populate_existing=True))
                     bookings=locked_bookings(identity)
                     if asn.status not in ('New','Approved') or not bookings or not all(b.delivery_date and b.delivery_date<day for b in bookings):

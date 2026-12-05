@@ -1,7 +1,7 @@
-"""Direct Excel requirements and ownership of canonical Inventory positions.
+"""Saved direct availability plans and retained historical reservation lineage.
 
-These are reservation owners, not physical stock balances. Inventory's shared
-balance query subtracts active positions; receipts and movements stay unchanged.
+New PROPOSED plans store informational batch snapshots only. Historical ACTIVE
+positions remain authoritative until a proven, audited release corrects them.
 """
 from sqlalchemy import BigInteger, Identity, String, ForeignKey, CheckConstraint, UniqueConstraint, Index
 from sqlalchemy.dialects.postgresql import JSONB
@@ -16,8 +16,8 @@ class DirectAllocation(db.Model):
     mode = db.Column(String(24), nullable=False, default='DIRECT_ENTRY')
     submission_key = db.Column(String(80), nullable=False, unique=True)
     request_digest = db.Column(String(64), nullable=False)
-    status = db.Column(String(24), nullable=False, default='ACTIVE')
-    link_status = db.Column(String(24), nullable=False, default='PENDING_PO_LINK')
+    status = db.Column(String(24), nullable=False, default='PROPOSED')
+    link_status = db.Column(String(24), nullable=False, default='NOT_REQUIRED')
     created_by = db.Column(BigInteger, ForeignKey('users.id', ondelete='RESTRICT'), nullable=False)
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
     closed_by = db.Column(BigInteger, ForeignKey('users.id', ondelete='RESTRICT'))
@@ -26,8 +26,8 @@ class DirectAllocation(db.Model):
     lines = db.relationship('DirectAllocationLine', lazy='selectin', order_by='DirectAllocationLine.excel_row')
     __table_args__ = (
         CheckConstraint("mode = 'DIRECT_ENTRY'", name='ck_direct_excel_mode'),
-        CheckConstraint("status IN ('ACTIVE','UNALLOCATED','RELEASED','CANCELLED')", name='ck_direct_excel_status'),
-        CheckConstraint("link_status = 'PENDING_PO_LINK'", name='ck_direct_excel_link_status'),
+        CheckConstraint("status IN ('ACTIVE','UNALLOCATED','RELEASED','CANCELLED','PROPOSED')", name='ck_direct_excel_status'),
+        CheckConstraint("link_status IN ('PENDING_PO_LINK','NOT_REQUIRED')", name='ck_direct_excel_link_status'),
         Index('ix_direct_excel_created', 'created_at', 'id'),
     )
 

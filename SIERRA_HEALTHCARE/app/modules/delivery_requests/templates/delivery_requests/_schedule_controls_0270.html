@@ -1,0 +1,62 @@
+{% set schedule_request = delivery_request.request if delivery_request.request is defined else delivery_request %}
+{% set schedule_state = schedule_controls if schedule_controls is defined else delivery_schedule_controls(schedule_request, current_user) %}
+{% set schedule_prefix = 'drqSchedule' ~ schedule_request.id %}
+<section class="drq-schedule-controls" id="{{ schedule_prefix }}Controls" data-drq-schedule-controls data-request-id="{{ schedule_request.id }}">
+  {% if schedule_state.can_reschedule or schedule_state.can_review %}
+  <div class="controlled-actions" id="{{ schedule_prefix }}Actions">
+    {% if schedule_state.can_reschedule %}<button type="button" class="btn btn-secondary btn-small" id="{{ schedule_prefix }}Update" data-drq-schedule-open="{{ schedule_prefix }}DateDialog">Update Delivery Date</button>{% endif %}
+    {% if schedule_state.can_review %}<button type="button" class="btn btn-primary btn-small" id="{{ schedule_prefix }}Review" data-drq-schedule-open="{{ schedule_prefix }}ReviewDialog">Confirm Not Delivered</button>{% endif %}
+  </div>
+  {% endif %}
+  {% if schedule_state.can_reschedule %}
+  <dialog class="drq-schedule-dialog" id="{{ schedule_prefix }}DateDialog" aria-labelledby="{{ schedule_prefix }}DateTitle"
+      data-drq-schedule-dialog data-mode="date" data-cycle="{{ schedule_state.cycle }}" data-version="{{ schedule_state.version }}"
+      data-url="{{ url_for('operations.update_request_delivery_date',request_id=schedule_request.id) }}">
+    <form id="{{ schedule_prefix }}DateForm">
+      <header class="drq-action-dialog-head"><h3 id="{{ schedule_prefix }}DateTitle">Update Delivery Date</h3><button type="button" class="btn btn-ghost btn-small" id="{{ schedule_prefix }}DateClose" data-drq-schedule-close aria-label="Close delivery date update">×</button></header>
+      <p><strong>{{ schedule_request.request_ref }}</strong></p>
+      <p>Current scheduled delivery: <strong>{{ schedule_state.final.from|upload_date }}{% if schedule_state.final.mode == 'RANGE' %} – {{ schedule_state.final.to|upload_date }}{% endif %}</strong></p>
+      {% with form_values={}, requested_timing=schedule_state.final, timing_id_prefix=schedule_prefix ~ 'NewDate', timing_range_key='schedule_update_' ~ schedule_request.id, timing_legend='New Delivery Date *', timing_help='Select the new confirmed delivery day or date range.', timing_placeholder='Select date or date range' %}
+        {% include 'delivery_requests/_requested_delivery_timing.html' %}
+      {% endwith %}
+      <label class="form-field" for="{{ schedule_prefix }}DateReason"><span>Reason for Changing Delivery Date *</span><textarea id="{{ schedule_prefix }}DateReason" data-drq-schedule-reason rows="3" maxlength="2000" required></textarea></label>
+      <p class="modal-error" id="{{ schedule_prefix }}DateError" data-drq-schedule-error role="alert" hidden></p>
+      <footer class="controlled-actions"><button type="button" class="btn btn-ghost" id="{{ schedule_prefix }}DateBack" data-drq-schedule-close>Back</button><button type="submit" class="btn btn-primary" id="{{ schedule_prefix }}DateConfirm">Confirm Date Update</button></footer>
+    </form>
+  </dialog>
+  {% endif %}
+  {% if schedule_state.can_review %}
+  <dialog class="drq-schedule-dialog" id="{{ schedule_prefix }}ReviewDialog" aria-labelledby="{{ schedule_prefix }}ReviewTitle"
+      data-drq-schedule-dialog data-mode="review" data-cycle="{{ schedule_state.cycle }}" data-version="{{ schedule_state.version }}"
+      data-url="{{ url_for('operations.confirm_request_not_delivered',request_id=schedule_request.id) }}">
+    <form id="{{ schedule_prefix }}ReviewForm">
+      <header class="drq-action-dialog-head"><h3 id="{{ schedule_prefix }}ReviewTitle">Confirm Not Delivered</h3><button type="button" class="btn btn-ghost btn-small" id="{{ schedule_prefix }}ReviewClose" data-drq-schedule-close aria-label="Close non-delivery review">×</button></header>
+      <p><strong>{{ schedule_request.request_ref }}</strong></p>
+      <p>Record why the outstanding delivery did not take place. Its expired reservations have already been released.</p>
+      <label class="form-field" for="{{ schedule_prefix }}ReviewReason"><span>Non-Delivery Remarks *</span><textarea id="{{ schedule_prefix }}ReviewReason" data-drq-schedule-reason rows="4" maxlength="2000" required placeholder="Enter the actual operational reason"></textarea></label>
+      <p class="modal-error" id="{{ schedule_prefix }}ReviewError" data-drq-schedule-error role="alert" hidden></p>
+      <footer class="controlled-actions"><button type="button" class="btn btn-ghost" id="{{ schedule_prefix }}ReviewBack" data-drq-schedule-close>Back</button><button type="submit" class="btn btn-primary" id="{{ schedule_prefix }}ReviewConfirm">Confirm Not Delivered</button></footer>
+    </form>
+  </dialog>
+  {% endif %}
+  {% if schedule_state.history %}
+  <details class="internal-secondary drq-schedule-history" id="{{ schedule_prefix }}History"{% if schedule_request.status in ['REVIEW','NOT_DELIVERED'] %} open{% endif %}>
+    <summary>Delivery schedule and review history</summary>
+    {% for event in schedule_state.history %}{% set detail=event.event_metadata or {} %}
+    <article id="{{ schedule_prefix }}Event{{ event.id }}" data-audit-event-id="{{ event.id }}">
+      <p><strong>{{ event.reference }} · {{ 'Review' if event.action == 'delivery_request_delivery_expired' else 'Not Delivered' if event.action == 'delivery_request_not_delivered' else 'Delivery Date Updated' }}</strong><br><small>{{ event.actor.username if event.actor else 'System' }} · {{ event.created_at|business_datetime }}</small></p>
+      <p>{{ detail.reason }}</p>
+      {% set previous=detail.scheduled.proposed if detail.scheduled is defined else detail.before.proposed if detail.before is defined else none %}
+      {% if previous %}<p>Previous schedule: {{ previous.from|upload_date }}{% if previous.mode == 'RANGE' %} – {{ previous.to|upload_date }}{% endif %}</p>{% endif %}
+      {% if detail.after is defined and detail.after.proposed %}<p>Revised schedule: {{ detail.after.proposed.from|upload_date }}{% if detail.after.proposed.mode == 'RANGE' %} – {{ detail.after.proposed.to|upload_date }}{% endif %}</p>{% endif %}
+      {% if detail.progress is defined %}
+      <div class="table-responsive"><table class="data-table" id="{{ schedule_prefix }}Quantities{{ event.id }}"><thead><tr><th id="{{ schedule_prefix }}ItemHead{{ event.id }}">Item Name</th><th id="{{ schedule_prefix }}BookedHead{{ event.id }}">Booked Qty</th><th id="{{ schedule_prefix }}DeliveredHead{{ event.id }}">Delivered Coverage</th><th id="{{ schedule_prefix }}ReleasedHead{{ event.id }}">Released Coverage</th><th id="{{ schedule_prefix }}PhysicalHead{{ event.id }}">Released Physical Qty</th></tr></thead><tbody>
+      {% for line in detail.progress.bookings + detail.progress.private_lines %}<tr id="{{ schedule_prefix }}Progress{{ event.id }}Line{{ line.request_line_id }}" data-request-line-id="{{ line.request_line_id }}" data-item-id="{{ line.item_id|default('') }}"><td>{{ line.item_name|default('Original booked item') }}</td><td>{{ line.booked_qty }}</td><td>{{ line.delivered_qty }}</td><td>{{ line.outstanding_qty }}</td><td>{{ line.physical_outstanding_qty }}</td></tr>{% endfor %}
+      </tbody></table></div>
+      {% endif %}
+      {% if detail.documents is defined %}<p>Invoice Number: {{ detail.documents.invoices|map(attribute='reference')|join(', ') or 'Pending Invoicing' }}</p>{% if detail.documents.delivery_notes %}<p>Delivery Note: {{ detail.documents.delivery_notes|map(attribute='reference')|join(', ') }}</p>{% endif %}{% if detail.documents.transfer_outs %}<p>Transfer Out: {{ detail.documents.transfer_outs|map(attribute='reference')|join(', ') }}</p>{% endif %}{% endif %}
+    </article>
+    {% endfor %}
+  </details>
+  {% endif %}
+</section>

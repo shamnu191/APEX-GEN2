@@ -22,5 +22,6 @@
       {% elif can_respond|default(false) %}<a class="btn btn-secondary btn-small" href="{{ full_request_url }}#sales-response-approval">Review &amp; Decide</a>{% endif %}
       {% if can_reopen|default(false) %}<a class="btn btn-secondary btn-small" href="{{ full_request_url }}#reopenDeliveryRequest">Re-Open Delivery Request</a>{% endif %}
     </footer>
+    {% include 'delivery_requests/_schedule_controls_0270.html' %}
   </section>
 </article>

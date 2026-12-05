@@ -744,7 +744,17 @@ class WorkflowProvider:
         return result
 
     def direct_allocation(self,identity):
+        if self.package!='SIERRA_HEALTHCARE.app':return None
         r=self.mod('modules.auto_allocation.direct_services').get_record(self.user,identity)
-        stages=[self.event('created','Created',True,at=r.created_at,reference=r.reference),stage('allocated','Active Allocation',[line(l.id,str(l.po_number or 'Direct')+' / '+str(l.line_number or l.excel_row),l.requested_qty,sum(p.allocated_qty for p in l.positions) if r.status=='ACTIVE' else 0) for l in r.lines])]
+        stages=[self.event('created','Created',True,at=r.created_at,reference=r.reference)]
+        if r.link_status=='NOT_REQUIRED':
+            stages.append(stage('proposed','Proposed Quantities',[
+                line(l.id,str(l.po_number or 'Direct')+' / '+str(l.line_number or l.excel_row),
+                     l.requested_qty,int(l.snapshot.get('qty',0))) for l in r.lines],
+                note='Informational availability check. No stock is booked or reserved.'))
+        else:
+            stages.append(stage('allocated','Active Allocation',[
+                line(l.id,str(l.po_number or 'Direct')+' / '+str(l.line_number or l.excel_row),
+                     l.requested_qty,sum(p.allocated_qty for p in l.positions) if r.status=='ACTIVE' else 0) for l in r.lines]))
         if r.status in {'RELEASED','CANCELLED','UNALLOCATED'}:stages.append(self.event('closed',r.status.title(),True,state='cancelled' if r.status=='CANCELLED' else 'completed',at=r.closed_at,actor=self.actor(r.closed_by),reason=r.close_reason))
         return workflow('direct_allocation',identity,r.reference,stages)

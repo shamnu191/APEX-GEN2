@@ -2,8 +2,9 @@
 
 Stock availability is an estimate, never a Warehouse response or a reservation.
 Saved response coverage uses original requested units, not the sum of unrelated
-replacement units. This schema has no general UOM/conversion master: collective
-substitutions without an explicit mapping are deliberately non-percentage states.
+replacement units. Historical substitutions without an explicit mapping retain
+their original non-percentage state. New validated declarations use separately
+recorded original coverage, without inferring any physical conversion ratio.
 The pure arithmetic contract is mirrored and parity-tested in delivery_coverage.js.
 """
 from __future__ import annotations
@@ -124,6 +125,9 @@ def delivery_response_coverage(delivery_request, comparison_groups=None, *, ware
     visible_ids = {int(line.id) for line in visible_lines}
     offers = {int(line.delivery_request_line_id): line for line in offer.lines}
     proposed_items, collective_undefined, has_replacement, rows = set(), False, False, []
+    requested_by_id = {int(line.id): line for line in visible_lines}
+    from .declared_coverage import group_coverage_is_declared, private_coverage_is_declared
+    private_declared = private_coverage_is_declared(offer)
     groups_cache = {}
     for original in visible_lines:
         row = dict(_identity(original), covered="0")
@@ -151,7 +155,7 @@ def delivery_response_coverage(delivery_request, comparison_groups=None, *, ware
                             exact[int(mapped.request_line_id)] += int(mapping.satisfied_qty)
                 # Legacy original-only baskets have equal canonical products,
                 # so identical quantities can be verified without a conversion.
-                if not exact:
+                if not exact and getattr(proposed, "preparation_method", None) != "REPLACEMENT":
                     needed = defaultdict(int)
                     for member in group.originals:
                         needed[int(member.request_line.item_id)] += int(member.qty_to_satisfy)
@@ -160,9 +164,13 @@ def delivery_response_coverage(delivery_request, comparison_groups=None, *, ware
                         actual[int(item["item_id"])] += int(item["quantity"])
                     if dict(needed) == dict(actual):
                         exact.update({int(member.request_line_id): int(member.qty_to_satisfy) for member in group.originals})
-                groups_cache[gid] = (group_ids <= visible_ids, exact)
-            full_scope, exact = groups_cache[gid]
-            if not full_scope or exact.get(int(original.id), 0) != declared:
+                declared_group = group_coverage_is_declared(group,
+                    [value for value in offer.lines if value.replacement_group_id == group.id], requested_by_id, visible_ids)
+                groups_cache[gid] = (group_ids <= visible_ids, exact, declared_group)
+            full_scope, exact, declared_group = groups_cache[gid]
+            substituted = exact.get(int(original.id), 0) != declared
+            has_replacement |= substituted
+            if not full_scope or (substituted and not declared_group):
                 row.update(comparable=False, note="Collective replacement equivalence is not defined." if full_scope else "Group details are outside your authorized scope.")
                 collective_undefined = True
                 has_replacement = True
@@ -170,7 +178,8 @@ def delivery_response_coverage(delivery_request, comparison_groups=None, *, ware
                 proposed_items.update(int(item["item_id"]) for item in physical)
         else:
             proposed_items.update(int(item["item_id"]) for item in physical)
-            replacements = any(int(item["item_id"]) != int(original.item_id) for item in physical)
+            explicit_replacement = getattr(proposed, "preparation_method", None) == "REPLACEMENT"
+            replacements = explicit_replacement or any(int(item["item_id"]) != int(original.item_id) for item in physical)
             has_replacement |= replacements
             if group is not None:
                 # Explicit mappings record original satisfied units separately
@@ -179,8 +188,20 @@ def delivery_response_coverage(delivery_request, comparison_groups=None, *, ware
                              if int(mapping.original.request_line_id) == int(original.id))
                 if mapped != declared:
                     row["valid"] = False
+            elif explicit_replacement:
+                # New declared coverage is independent of all physical products,
+                # including original-only replacement. Legacy NULL retains its rules.
+                if declared > int(original.requested_qty):
+                    row["valid"] = False
             elif not replacements:
                 if sum(int(item["quantity"]) for item in physical) != declared:
+                    row["valid"] = False
+            elif replacements and private_declared:
+                # Private/Cash has a mandatory existing physical/fulfilled
+                # equality, checked at submission. Check its persisted values
+                # without changing any historical pre-V3 equivalence decision.
+                if (sum(int(item["quantity"]) for item in physical) != declared
+                        or declared > int(original.requested_qty)):
                     row["valid"] = False
             elif replacements:
                 # A legacy/plain-line proposal may record an intended original
@@ -215,7 +236,7 @@ def reviewed_response_coverage(request_row, normalized, plans):
             exact = sum(int(source["quantity"]) for source in plan.get("original_stock_sources", {}).get(rid, ()))
             has_exact_mapping = any(int(source["quantity"]) > 0
                 for entries in plan.get("original_stock_sources", {}).values() for source in entries)
-            if not exact and not has_exact_mapping:
+            if not exact and not has_exact_mapping and decision.get("preparation_method") != "REPLACEMENT":
                 needed, actual = defaultdict(int), defaultdict(int)
                 for member_id, amount in plan['originals'].items():
                     needed[int(by_id[int(member_id)].item_id)] += int(amount)
@@ -223,13 +244,17 @@ def reviewed_response_coverage(request_row, normalized, plans):
                     actual[int(child['item_id'])] += int(child['physical_qty'])
                 if dict(needed) == dict(actual):
                     exact = covered
+            from .declared_coverage import DECLARED_GROUP_REMARKS
             if exact != covered:
-                row.update(comparable=False, note="Collective replacement equivalence is not defined.")
-                collective = replacement = True
+                replacement = True
+                if plan.get("remarks") != DECLARED_GROUP_REMARKS:
+                    row.update(comparable=False, note="Collective replacement equivalence is not defined.")
+                    collective = True
         elif covered:
-            replaced = any(int(child["item_id"]) != int(original.item_id) for child in physical)
+            explicit_replacement = decision.get("preparation_method") == "REPLACEMENT"
+            replaced = explicit_replacement or any(int(child["item_id"]) != int(original.item_id) for child in physical)
             replacement |= replaced
-            if replaced and plan is None:
+            if replaced and plan is None and not explicit_replacement:
                 row.update(comparable=False, note="Replacement equivalence is not defined.")
         rows.append(row)
     return coverage_summary(rows, collective=collective, proposed_item_count=len(items), has_replacement=replacement)

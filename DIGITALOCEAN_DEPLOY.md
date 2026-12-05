@@ -1,13 +1,40 @@
-# APEX GEN2 0255 — DigitalOcean configuration
+# APEX GEN2 0271 — DigitalOcean configuration
 
-This complete release preserves the independent workspaces, Shipment Batch
-corrections, immediate notification SMTP and approved universal Healthcare Invoice
-workbook. One Notification bell now reads indexed pending state from existing
-Notification records. The separate Action Required panel and its repeated global
-scans are removed; fading reminders share the lightweight count coordinator.
-Operational browser results remain stable until a deliberate user action.
-The additive Healthcare head is `20261202_0255_notice_state` in both local/cloud
-histories. The independent Sierra Life head is `life_0013_notice_state`.
+This complete release preserves both independent workspaces, the existing
+approval and delivery workflows, indexed Notification state, immediate SMTP,
+Celiac denomination snapshots, ASN Proforma references, Direct Entry proposals
+and Inventory Entry List history. Warehouse Stock Response now uses the approved
+four-step interface with temporary page memory and final-submission-only stock
+commitments. Exact original responses retain automatic approval. New Private
+responses hold their accepted sources until explicit Delivered confirmation.
+New invoice snapshots default missing source currency to SAR; explicit source
+currency and historical snapshots remain authoritative. Invoice Number Check is
+on demand, with transactional uniqueness retained at final creation.
+
+Build 0264 keeps Add to Response on the current item or replacement group,
+supports repeated Add More Stock operations and restores an unsubmitted Summary
+PDF on final review. Preparation, navigation within a selection and PDF generation
+create no stock commitments or physical transfers. Only final Send commits the
+response; physical Transfer Out remains a separate authorized delivery action.
+It adds canonical Remaining Qty to applicable preparation views and permits
+partial Celiac coverage while preserving the full original denomination
+quantities, snapshots and partial-response approval rules. Replacement planning
+requires an explicit eligible choice; Small Box appears before Big Box.
+New customer deliveries require an Invoice or Delivery Note and use the same
+stock preparation interface. Replacement retains separate actual physical and
+original covered quantities. Delivery Notes support later PO/invoice connections
+and conversion through the existing invoice service. This update adds normalized
+Healthcare ledgers through additive migrations, without new runtime dependencies,
+databases, containers or background services.
+
+Build 0271 includes source-backed Delivery Schedule outcomes and movement history,
+plus the preceding booked-stock staging and partial-issue progress update. The
+Healthcare head is `20261205_0270_booked_staging` in both local/cloud
+histories. The independent Sierra Life head remains `life_0013_notice_state`.
+The existing Build 0260 Healthcare revision adds one default-false flag on the response
+header, preserving historical fulfillment behavior and all business identities.
+Retain the existing migration gate and apply only pending revisions from the
+correct history.
 Preserve the existing DigitalOcean pre-deploy job and its currently approved
 `--migrate` command; do not replace the running App Platform specification
 with the example file below.
@@ -23,11 +50,27 @@ conflicting historical scripts in one Alembic tree.
 
 | Target | Profile and directory | Current source head |
 | --- | --- | --- |
-| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261202_0255_notice_state` |
-| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261202_0255_notice_state` |
+| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261205_0270_booked_staging` |
+| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261205_0270_booked_staging` |
 | Independent Sierra Life | `SIERRA_LIFE/migrations_life`; separate `alembic_version_life` table | `life_0013_notice_state` |
 
-The previously shipped Healthcare `20261202_0254_ship_invoice` revision follows `20261201_0253_invoice_remarks`. It adds permanent Shipment Batch references and retained version lineage, replaces the Shipment total trigger with a version-aware check, and adds nullable Sales PO currency without guessing historical values. Existing Ready and Factory lineage checks remain intact. Local and cloud histories remain independent; all previously shipped migration files are unchanged. Build 0254 used Life head `life_0012_stock_lifecycle`; this build adds `life_0013_notice_state` after that revision.
+Build 0271 adds no revision beyond 0270. The included Healthcare `20261205_0270_booked_staging` follows `20261205_0268_booking_invoice`. It adds delivered coverage and issued quantities, workflow-cycle identity, booked staging relationships and named Warehouse Holding locations, and updates constraints and indexes. Existing records receive migration-defined defaults and workflow-cycle backfill. Rehearse this forward-only migration on a restored database before production deployment.
+
+The preceding Healthcare `20261205_0268_booking_invoice` revision follows `20261205_0267_invoice_links`. It adds nullable approved offer-line and correction references to the existing booking invoice allocation table, allowing either an existing Operations booking line or an approved Private/Cash offer line as its source. Unique active source/line indexes prevent duplicate live relationships while retaining superseded connection rows. Existing identities, values and stock allocations are preserved. The revision requires no new dependency, service, database or Life migration.
+
+The preceding Healthcare `20261205_0267_invoice_links` revision follows `20261205_0266_direct_customers`. It adds a correction audit table with permanent BIGINT identities, nullable revocation/creation references on existing reconciliation associations, invoice-line amendment provenance references and cancellation filter indexes. It retains original issued values, physical movements, all existing records and foreign keys. Earlier added invoice lines are linked only where existing amendment audit evidence proves their identity. Amend Invoice, Transfer Out connection correction and Delivery Note connection management share one validation service and preserve the physical stock ledger. Cancelled Invoices uses the existing application and database.
+
+The preceding Healthcare `20261205_0266_direct_customers` revision follows `20261205_0264_recon_cont`. It adds nullable customer name, city and reference fields with indexes; makes the existing PO foreign keys nullable as an exact pair for Direct Customers without a PO; and widens Transfer Out destination text to 500 characters. It preserves every existing row and foreign key, creates no extra database or service, and requires no Life migration. Retain current environment variables, signed intercompany settings and saved user preferences.
+
+The Healthcare `20261205_0264_delivery` revision follows `20261204_0263_invoice_amend`. It adds permanent BIGINT identities for Delivery Notes, arrangements, physical stock, coverage, reconciliation and explicit booking/invoice overlap. The following `20261205_0264_recon_cont` revision permits authorized additional Replacement stock to retain a connection with zero new invoice coverage. Existing financial quantities and stock movements remain unchanged. Delivery classification is backfilled only from unambiguous original upload evidence; dates and later opening-invoice matches do not create a historical exemption. These revisions add no Life migration.
+
+The preceding Healthcare `20261203_0260_private_delivery` revision follows `20261203_0259_direct_proposals`. It adds `requires_delivery_confirmation` to existing Warehouse response headers with a false default. Only newly submitted Private/Cash responses opt in; no historical response, physical stock, ID or relationship is rewritten. Accepted opt-in responses use their existing exact source allocations until the established Delivered or Cancelled action consumes or releases the commitment. No new table, database, booking stage or background service is introduced by that earlier revision.
+
+The preceding Healthcare `20261203_0259_direct_proposals` revision follows `20261203_0258_asn_proforma`. It expands the existing Direct Entry status constraints for informational proposals. It releases only active availability reservations whose original creation audit, actor, parent and inventory source relationships agree. Each correction retains the original parent, line and position IDs and snapshots, records a permanent audit event, and changes no physical stock, movement, ASN, Delivery Request or Sales PO rows. Reservations with ambiguous evidence remain active and visible for authorized reconciliation. Reapplying the correction cannot release a reservation twice. Entry List and manual invoice improvements use existing business tables; no extra database or background service is introduced.
+
+The preceding Healthcare `20261203_0258_asn_proforma` revision follows `20261203_0256_celiac_categories` and adds nullable `proforma_number` to the existing ASN parent. It performs no backfill or uniqueness change; existing ASNs retain their identities, relationships and lifecycle. Application validation requires the real text reference for new manual bookings and new Excel submissions.
+
+The preceding Healthcare `20261203_0256_celiac_categories` revision follows `20261202_0255_notice_state`. It adds Celiac configuration and revision identities, binds the canonical Celiac Tender type while retaining legacy references, and stores independent request counts and frozen calculations. It preserves existing denomination values and historical request quantities. Existing categories remain unassigned until an authorized user saves them in Celiac Denomination; complete this configuration before submitting affected new requests. Local and cloud histories remain independent; all previously shipped migration files are unchanged. This update adds no Life migration.
 Migration checks verify file hashes, dependency graphs, revision/ownership,
 schema contracts and review fingerprints. Do not stamp, reset, downgrade, or
 delete migration records to bypass a stop.

@@ -1,0 +1,26 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Prepare Customer Delivery · {{ app_name }}{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/stock_response_0260.css') }}?v=0264">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/customer_delivery_0264.css') }}?v=0264">
+{% endblock %}
+{% block content %}
+<div class="sr260 cd264" id="stockResponsePage" aria-busy="true">
+  <header class="sr-page-head">
+    <div><p class="sr-eyebrow">Warehouse · Customer Delivery</p><h1>Prepare Customer Delivery</h1><p class="sr-subtitle">Connect an Invoice or Delivery Note, review actual stock and confirm Transfer Out.</p></div>
+    <a class="sr-button sr-button-secondary" id="srLeave" href="{{ response_config.urls.details }}">Back</a>
+  </header>
+  <section class="sr-panel" id="cdSourcePanel" aria-label="Source document selection"></section>
+  {% include 'delivery_requests/_stock_preparation.html' %}
+</div>
+<dialog class="cd-source-dialog" id="cdSourceDialog" aria-labelledby="cdSourceTitle">
+  <header><div><p class="sr-eyebrow">Delivery source</p><h2 id="cdSourceTitle">Connect Invoice</h2></div><button id="cdClosePicker" type="button" class="sr-button sr-button-quiet" data-cd-action="close-picker" aria-label="Close source selection">×</button></header>
+  <div class="cd-dialog-body"><div id="cdSourceSearch" class="cd-source-search"><input id="cdSourceQuery" type="search" autocomplete="off" placeholder="Search Invoice Number" aria-label="Search Invoice Number"><button id="cdSearchSources" class="sr-button sr-button-secondary" type="button" data-cd-action="search">Search</button></div><div id="cdCandidateResults" aria-live="polite"></div></div>
+  <footer><span id="cdSourceCount">No documents selected</span><button type="button" class="sr-button sr-button-primary" data-cd-action="connect" id="cdConnectSources" disabled>Connect Selected Documents</button></footer>
+</dialog>
+<script type="application/json" id="stockResponseConfig">{{ response_config|tojson }}</script>
+{% endblock %}
+{% block extra_scripts %}
+<script src="{{ url_for('static', filename='js/customer_delivery_0264.js') }}?v=0269" defer></script>
+<script src="{{ url_for('static', filename='js/stock_response_0260.js') }}?v=0270" defer></script>
+{% endblock %}

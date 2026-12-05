@@ -4,7 +4,7 @@
 {% from 'components/pagination.html' import render_pagination %}
 {% block title %}Delivery Schedule · Operations · {{ app_name }}{% endblock %}
 {% block page_heading %}Delivery Schedule{% endblock %}
-{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_schedule.css') }}?v=0195"><link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_comparison_0195.css') }}?v=0195">{% endblock %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_schedule.css') }}?v=0271"><link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_comparison_0195.css') }}?v=0195">{% endblock %}
 {% block content %}
 {% include 'delivery_requests/_status_assets_0208.html' %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_previews_0202.css') }}?v=0202">
@@ -12,7 +12,7 @@
 {% include 'delivery_requests/_delivery_action_dialog_0202.html' %}
 <script src="{{ url_for('static',filename='js/delivery_actions_0202.js') }}?v=0208" defer></script>
 <section class="hero-strip phase4-hero ops-booking-hero">
-  <div><span class="phase-tag">OPERATIONS</span><div><h2>Delivery Schedule</h2><p>Review one schedule per Delivery Request and its related operational lines.</p></div></div>
+  <div><span class="phase-tag">OPERATIONS</span><div><h2>Delivery Schedule</h2><p>Track each scheduled delivery from preparation through delivery, return and closure.</p></div></div>
   <div class="ops-booking-actions">
     {% if booking_permissions.edit %}<a class="btn btn-primary ops-booking-action" href="{{ url_for('operations.booking_add_page') }}">+ Book Quantity</a><button class="btn btn-secondary ops-booking-action" type="button" id="opsBookingUploadButton">Upload Excel</button><a data-excel-download class="btn btn-secondary ops-booking-action" href="{{ url_for('operations.booking_download_template') }}">Download Template</a>{% endif %}
     <div class="ops-popover-wrap ops-booking-columns-wrap">
@@ -22,7 +22,7 @@
         <div class="ops-column-list ops-booking-column-list" id="opsBookingColumnList">
           {% for column in booking_chooser_columns %}
           <label>
-            <input type="checkbox" data-booking-column-choice="{{ column.key }}" value="{{ column.key }}"{% if column.always_visible %} checked disabled aria-disabled="true"{% endif %}>
+            <input id="bookingColumnChoice-{{ column.key }}" type="checkbox" data-booking-column-choice="{{ column.key }}" value="{{ column.key }}"{% if column.always_visible %} checked disabled aria-disabled="true"{% endif %}>
             <span>{{ column.label }}{% if column.always_visible %} <small>(required)</small>{% endif %}</span>
           </label>
           {% endfor %}
@@ -30,31 +30,32 @@
         <div class="ops-popover-actions ops-booking-columns-actions"><button class="btn btn-ghost btn-small" type="button" id="opsBookingColumnsDefault">Default</button><button class="btn btn-primary btn-small" type="button" id="opsBookingColumnsDone">Done</button></div>
       </div>
     </div>
-    <a class="btn btn-secondary ops-booking-action" data-excel-export-choice href="{{ url_for('operations.export_bookings', **request.args.to_dict()) }}">Export Excel</a>
+    <a class="btn btn-secondary ops-booking-action" data-excel-export-choice href="{{ url_for('operations.export_bookings', **schedule_query_args) }}">Export Excel</a>
   </div>
 </section>
 
 <section class="panel ops-booking-panel">
+  {% include 'operations/_schedule_tabs_0271.html' %}
   <div class="operations-toolbar ops-booking-toolbar ops-booking-filter-toolbar">
     <button class="btn btn-ghost" type="button" id="opsBookingFiltersButton">Filters{% if state.filter_po_number or state.filter_line_number or state.filter_item or state.filter_area or state.filter_type or state.status or state.created_from or state.created_to or state.delivery_from or state.delivery_to or state.schedule_from or state.schedule_to or state.no_delivery_date %}<span class="ops-filter-count">●</span>{% endif %}</button>
   </div>
 
-  <form class="operations-filter-panel" id="opsBookingFilterPanel" method="get" hidden><input type="hidden" name="queue_order" value="{{ state.queue_order }}">{% if state.home == '1' %}<input type="hidden" name="home" value="1">{% endif %}
-    {% for key in ['cf_asn_ref','cf_operations_id','cf_po_number','cf_line_number','cf_nupco_code','cf_item_code','cf_product_name','cf_area','cf_type','cf_booked_qty','cf_batch','cf_delivery_date','cf_remarks','cf_created_date','cf_allocation_status','cf_transfer_ref','cf_status'] %}{% if state[key] %}<input type="hidden" name="{{ key }}" value="{{ state[key] }}">{% endif %}{% endfor %}
-    <div class="operations-filter-grid ops-booking-filter-grid apex-filter-grid"><label class="form-field"><span>Search</span><input type="search" name="q" value="{{ state.q }}" placeholder="DRQ, booking, PO, item or area"></label>
+  <form class="operations-filter-panel" id="opsBookingFilterPanel" method="get" hidden><input id="scheduleFilterTab" type="hidden" name="tab" value="{{ state.tab }}"><input type="hidden" name="queue_order" value="{{ state.queue_order }}">{% if state.home == '1' %}<input type="hidden" name="home" value="1">{% endif %}
+    {% for key in ['cf_asn_ref','cf_operations_id','cf_po_number','cf_line_number','cf_nupco_code','cf_item_code','cf_product_name','cf_area','cf_type','cf_booked_qty','cf_batch','cf_delivery_date','cf_remarks','cf_created_date','cf_allocation_status','cf_transfer_ref','cf_invoice_number','cf_status'] %}{% if state[key] %}<input type="hidden" name="{{ key }}" value="{{ state[key] }}">{% endif %}{% endfor %}
+    <div class="operations-filter-grid ops-booking-filter-grid apex-filter-grid"><label class="form-field"><span>Search</span><input type="search" name="q" value="{{ state.q }}" placeholder="ASN, request, PO, item, customer, invoice or Transfer Out"></label>
       <label class="form-field"><span>PO Number</span><input type="search" name="filter_po_number" value="{{ state.filter_po_number }}" placeholder="PO Number"></label>
       <label class="form-field"><span>Line Number</span><input type="search" name="filter_line_number" value="{{ state.filter_line_number }}" placeholder="Line"></label>
       <label class="form-field"><span>Item</span><input type="search" name="filter_item" value="{{ state.filter_item }}" placeholder="NUPCO / Item / Product"></label>
       <label class="form-field"><span>Area</span><input type="search" name="filter_area" value="{{ state.filter_area }}" placeholder="Area"></label>
       <label class="form-field"><span>Type</span><input type="search" name="filter_type" value="{{ state.filter_type }}" placeholder="Type"></label>
-      <label class="form-field"><span>Status</span><select name="status" data-facet-fixed-options><option value="">Active Schedule</option><option value="ALL"{% if state.status=='ALL' %} selected{% endif %}>All including History</option><option value="NOT_DELIVERED"{% if state.status=='NOT_DELIVERED' %} selected{% endif %}>Not Delivered</option><option value="REJECTED"{% if state.status=='REJECTED' %} selected{% endif %}>Rejected</option><option value="AWAITING_DELIVERY"{% if state.status=='AWAITING_DELIVERY' %} selected{% endif %}>Pending</option><option value="PARTIALLY_DELIVERED"{% if state.status=='PARTIALLY_DELIVERED' %} selected{% endif %}>Partially Delivered</option><option value="DELIVERED"{% if state.status=='DELIVERED' %} selected{% endif %}>Delivered</option><option value="PARTIALLY_RETURNED"{% if state.status=='PARTIALLY_RETURNED' %} selected{% endif %}>Partially Returned</option><option value="RETURNED"{% if state.status=='RETURNED' %} selected{% endif %}>Returned</option><option value="CANCELLED"{% if state.status=='CANCELLED' %} selected{% endif %}>Cancelled</option></select></label>
+
       <div class="form-field"><span>Schedule Date</span>{{ date_range('schedule', 'Schedule Date', state) }}</div>
       <div class="form-field"><span>Delivery Date</span>{{ date_range('delivery', 'Delivery Date', state) }}</div>
       <label class="form-field"><span>Created Date From</span><input type="date" name="created_from" value="{{ state.created_from }}"></label>
       <label class="form-field"><span>Created Date To</span><input type="date" name="created_to" value="{{ state.created_to }}"></label>
       <label class="form-field ops-booking-check-field"><span>Planning</span><span class="ops-booking-check"><input type="checkbox" name="no_delivery_date" value="1"{% if state.no_delivery_date %} checked{% endif %}> No Delivery Date</span></label>
     </div>
-    <div class="operations-filter-actions apex-filter-actions"><a class="btn btn-ghost" href="{{ url_for('operations.booked_qty') }}">Clear Filters</a><button class="btn btn-primary" type="submit">Apply Filters</button></div>
+    <div class="operations-filter-actions apex-filter-actions"><a class="btn btn-ghost" href="{{ url_for('operations.booked_qty',tab=state.tab) }}">Clear Filters</a><button class="btn btn-primary" type="submit">Apply Filters</button></div>
   </form>
 
   {% include 'operations/_schedule_workspace.html' %}
@@ -64,16 +65,16 @@
     <table data-layout-key="operations.booked_qty.opsbookingtable" class="erp-table commercial-table ops-booking-table" id="opsBookingTable" data-layout-module="Delivery Schedule" data-layout-label="Main List" data-layout-permissions="operations_booked_qty" data-layout-workspaces="healthcare" data-layout-provider="SIERRA_HEALTHCARE.app.modules.operations.booking_columns:BOOKING_TABLE_COLUMNS">
       <thead>
         <tr class="ops-booking-label-row">
-          {% for column in booking_columns %}<th data-layout-column="{{ column.key }}" data-booking-column="{{ column.key }}"{% if column.numeric %} class="numeric-cell{% if column.key=='status' %} ops-booking-status-col{% endif %}"{% elif column.key=='status' %} class="ops-booking-status-col"{% endif %} style="--booking-col-width:{{ column.width_px }}px">{{ column.label }}</th>{% endfor %}
+          {% for column in booking_columns %}<th id="bookingColumnHeader-{{ column.key }}" data-layout-column="{{ column.key }}" data-booking-column="{{ column.key }}"{% if column.numeric %} class="numeric-cell{% if column.key=='status' %} ops-booking-status-col{% endif %}"{% elif column.key=='status' %} class="ops-booking-status-col"{% endif %} style="--booking-col-width:{{ column.width_px }}px">{{ column.label }}</th>{% endfor %}
         </tr>
         <tr class="ops-booking-column-filter-row" aria-label="ASN column filters">
-          {% for column in booking_columns %}<th data-layout-column="{{ column.key }}" data-booking-column="{{ column.key }}" style="--booking-col-width:{{ column.width_px }}px">
-            {% if column.filter_type == 'status' %}<select class="ops-booking-column-filter" data-booking-column-filter="status" data-facet-fixed-options><option value="">All</option><option value="AWAITING_DELIVERY"{% if state.cf_status=='AWAITING_DELIVERY' %} selected{% endif %}>Pending</option><option value="PARTIALLY_DELIVERED"{% if state.cf_status=='PARTIALLY_DELIVERED' %} selected{% endif %}>Partially Delivered</option><option value="DELIVERED"{% if state.cf_status=='DELIVERED' %} selected{% endif %}>Delivered</option><option value="PARTIALLY_RETURNED"{% if state.cf_status=='PARTIALLY_RETURNED' %} selected{% endif %}>Partially Returned</option><option value="RETURNED"{% if state.cf_status=='RETURNED' %} selected{% endif %}>Returned</option><option value="CANCELLED"{% if state.cf_status=='CANCELLED' %} selected{% endif %}>Cancelled</option></select>
-            {% elif column.filter_type == 'allocation_status' %}<select class="ops-booking-column-filter" data-booking-column-filter="allocation_status"><option value="">All</option><option value="NOT_ALLOCATED"{% if state.cf_allocation_status=='NOT_ALLOCATED' %} selected{% endif %}>Not Allocated</option><option value="ACTIVE"{% if state.cf_allocation_status=='ACTIVE' %} selected{% endif %}>Batch Allocated</option><option value="RELEASED"{% if state.cf_allocation_status=='RELEASED' %} selected{% endif %}>Released</option><option value="CONSUMED"{% if state.cf_allocation_status=='CONSUMED' %} selected{% endif %}>Consumed</option></select>
+          {% for column in booking_columns %}<th id="bookingColumnFilterHeader-{{ column.key }}" data-layout-column="{{ column.key }}" data-booking-column="{{ column.key }}" style="--booking-col-width:{{ column.width_px }}px">
+            {% if column.filter_type == 'status' %}<select id="bookingColumnFilter-status" class="ops-booking-column-filter" data-booking-column-filter="status" data-facet-fixed-options><option value="">All</option>{% for code,label in [('PENDING_DELIVERY','Pending Delivery'),('PARTIALLY_DELIVERED','Partially Delivered'),('DELIVERED','Delivered'),('PARTIALLY_RETURNED','Partially Returned'),('RETURNED','Returned'),('CANCELLED','Cancelled'),('NOT_DELIVERED','Not Delivered'),('REVIEW','Review'),('REJECTED','Rejected')] %}<option value="{{ code }}"{% if state.cf_status==code or (code=='PENDING_DELIVERY' and state.cf_status=='AWAITING_DELIVERY') %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+            {% elif column.filter_type == 'allocation_status' %}<select id="bookingColumnFilter-allocation_status" class="ops-booking-column-filter" data-booking-column-filter="allocation_status"><option value="">All</option><option value="NOT_ALLOCATED"{% if state.cf_allocation_status=='NOT_ALLOCATED' %} selected{% endif %}>Not Allocated</option><option value="ACTIVE"{% if state.cf_allocation_status=='ACTIVE' %} selected{% endif %}>Batch Allocated</option><option value="RELEASED"{% if state.cf_allocation_status=='RELEASED' %} selected{% endif %}>Released</option><option value="CONSUMED"{% if state.cf_allocation_status=='CONSUMED' %} selected{% endif %}>Consumed</option></select>
             {% elif column.key == 'delivery_date' %}{{ date_range('delivery', 'Delivery Date', state, 'delivery_date', 'booking') }}
             {% elif column.filter_type == 'date' %}<input class="ops-booking-column-filter" data-booking-column-filter="{{ column.key }}" type="date" value="{{ state['cf_' ~ column.key] }}">
             {% elif column.filter_type == 'number' %}<input class="ops-booking-column-filter numeric-cell" data-booking-column-filter="{{ column.key }}" type="number" min="{% if column.key=='booked_qty' %}1{% else %}0{% endif %}" step="1" value="{{ state['cf_' ~ column.key] }}" placeholder="{{ 'Quantity...' if column.key=='booked_qty' else 'ID...' }}">
-            {% else %}<input class="ops-booking-column-filter" data-booking-column-filter="{{ column.key }}" type="search" value="{{ state['cf_' ~ column.key] }}" placeholder="Search...">{% endif %}
+            {% else %}<input id="bookingColumnFilter-{{ column.key }}" class="ops-booking-column-filter" data-booking-column-filter="{{ column.key }}" type="search" value="{{ state['cf_' ~ column.key] }}" placeholder="Search...">{% endif %}
           </th>{% endfor %}
         </tr>
       </thead>
@@ -82,6 +83,7 @@
       <tr class="ops-booking-row" tabindex="0" data-booking-details-url="{{ url_for('operations.booking_details', booking_id=booking.id) }}">
         {% for column in booking_columns %}<td data-booking-column="{{ column.key }}" style="--booking-col-width:{{ column.width_px }}px"{% if column.numeric %} class="numeric-cell"{% elif column.key=='status' %} class="ops-booking-status-col"{% endif %}>
           {% if column.key=='asn_ref' %}<span class="reference-chip mono">{{ booking.booking_ref }}</span>
+          {% elif column.key=='invoice_number' %}<span id="scheduleTableInvoice-{{ booking.id }}" class="mono">{{ booking.report_invoice_summary.invoice_number }}</span>
           {% elif column.key=='operations_id' %}<span class="mono">{{ line.id }}</span>
           {% elif column.key=='po_number' %}<span class="mono">{{ line.order.external_po_number }}</span>
           {% elif column.key=='line_number' %}<span class="mono">{{ line.line_number }}</span>
@@ -97,7 +99,7 @@
           {% elif column.key=='created_date' %}{{ booking.created_at|business_date }}
           {% elif column.key=='allocation_status' %}{% if booking.fulfillment_owner_booking_id %}Collective allocation{% elif allocation %}{% if allocation.status=='ACTIVE' %}Batch Allocated{% elif allocation.status=='CONSUMED' %}Consumed{% elif allocation.status=='RELEASED' %}Released{% else %}{{ allocation.status }}{% endif %}{% else %}Not Allocated{% endif %}
           {% elif column.key=='transfer_ref' %}<span class="mono">{{ booking.transfer_out.transfer_ref if booking.transfer_out else (booking.fulfillment_owner_booking.transfer_out.transfer_ref if booking.fulfillment_owner_booking and booking.fulfillment_owner_booking.transfer_out else '—') }}</span>
-          {% elif column.key=='status' %}{{ lifecycle_badge(booking, extra_class="ops-booking-status-badge") }}{% endif %}
+          {% elif column.key=='status' %}{{ status_badge(booking.report_schedule_status_code,booking.report_schedule_status_label,extra_class="ops-booking-status-badge") }}{% endif %}
         </td>{% endfor %}
       </tr>
       {% else %}<tr><td colspan="{{ booking_columns|length }}"><div class="empty-state"><strong>No Delivery Schedule records found</strong><span>Create a booking or adjust the current filters.</span></div></td></tr>{% endfor %}
@@ -127,4 +129,4 @@
 <div class="erp-modal" id="opsBookingAllocationModal" aria-hidden="true" role="dialog" aria-modal="true"><div class="erp-modal-backdrop" data-booking-allocation-close></div><div class="erp-modal-card ops-booking-allocation-modal"><header class="erp-modal-header"><div><p class="eyebrow">OPERATIONS · DELIVERY SCHEDULE</p><h2 id="opsBookingAllocationTitle">Allocate Batch</h2><p class="cell-secondary">Select exact Batch / Location / Quantity. Final allocation must equal Booked Quantity.</p></div><button class="modal-close-button" type="button" data-booking-allocation-close>×</button></header><div class="erp-modal-body item-modal-scroll"><div class="modal-error" id="opsBookingAllocationError" hidden></div><div class="booking-delivery-live-counter ops-allocation-counter"><article><span>BOOKED QUANTITY</span><strong id="opsAllocationBookedQty">0</strong></article><article><span>BATCH ASSIGNED QUANTITY</span><strong id="opsAllocationSelectedQty">0</strong></article><article><span>REMAINING TO ALLOCATE</span><strong id="opsAllocationRemainingQty">0</strong></article></div><div class="ops-allocation-layout"><section><div class="ops-allocation-subhead"><strong>Available Batches</strong><small>Only current Available stock is offered.</small></div><div id="opsAllocationBatchList" class="ops-allocation-batch-list"></div></section><section><div class="ops-allocation-subhead"><strong>Selected Batch / Locations</strong><small>Use one or multiple sources.</small></div><div id="opsAllocationSelectionList" class="ops-allocation-selection-list"></div></section></div></div><footer class="erp-modal-footer"><div class="modal-save-state" id="opsBookingAllocationState"></div><div class="modal-footer-actions"><button class="btn btn-ghost" type="button" data-booking-allocation-close>Close</button><button class="btn btn-primary" type="button" id="opsBookingAllocationConfirm">Confirm Allocation</button></div></footer></div></div>
 {% endif %}
 {% endblock %}
-{% block extra_scripts %}<script src="{{ url_for('static',filename='js/delivery_schedule.js') }}?v=0208" defer></script><script>window.OPS_BOOKING_CONFIG={{ {'poLookupUrl':url_for('operations.lookup_bookable_pos'),'lineLookupUrl':url_for('operations.lookup_bookable_lines'),'createUrl':url_for('operations.create_booking_route'),'updateTemplate':url_for('operations.update_booking_route',booking_id=0),'allocateTemplate':url_for('operations.allocate_booking_route',booking_id=0),'allocatePageTemplate':url_for('operations.allocate_booking_page',booking_id=0),'cancelTemplate':url_for('operations.cancel_booking_route',booking_id=0),'deliveryTemplate':url_for('operations.booking_delivery',booking_id=0),'batchTemplate':url_for('operations.booking_stock_batches',booking_id=0,item_id=0),'locationTemplate':url_for('operations.booking_stock_locations',booking_id=0,inventory_id=0),'validateUploadUrl':url_for('operations.booking_upload_validate'),'importUploadUrl':url_for('operations.booking_upload_import'),'defaultColumns':booking_default_columns}|tojson }};</script><script src="{{ url_for('static', filename='js/operations_booked_qty.js') }}?v=0208" defer></script>{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static',filename='js/delivery_schedule.js') }}?v=0271" defer></script><script>window.OPS_BOOKING_CONFIG={{ {'poLookupUrl':url_for('operations.lookup_bookable_pos'),'lineLookupUrl':url_for('operations.lookup_bookable_lines'),'createUrl':url_for('operations.create_booking_route'),'updateTemplate':url_for('operations.update_booking_route',booking_id=0),'allocateTemplate':url_for('operations.allocate_booking_route',booking_id=0),'allocatePageTemplate':url_for('operations.allocate_booking_page',booking_id=0),'cancelTemplate':url_for('operations.cancel_booking_route',booking_id=0),'deliveryTemplate':url_for('operations.booking_delivery',booking_id=0),'batchTemplate':url_for('operations.booking_stock_batches',booking_id=0,item_id=0),'locationTemplate':url_for('operations.booking_stock_locations',booking_id=0,inventory_id=0),'validateUploadUrl':url_for('operations.booking_upload_validate'),'importUploadUrl':url_for('operations.booking_upload_import'),'defaultColumns':booking_default_columns}|tojson }};</script><script src="{{ url_for('static', filename='js/operations_booked_qty.js') }}?v=0208" defer></script>{% endblock %}

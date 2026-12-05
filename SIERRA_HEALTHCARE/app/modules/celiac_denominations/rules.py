@@ -40,13 +40,13 @@ def denomination_value(value, *, is_required=True, unit_of_measure=CANONICAL_UOM
     return number
 
 
-def requested_quantity(denomination, meals, *, is_required=True, unit_of_measure=CANONICAL_UOM):
+def requested_quantity(denomination, multiplier, *, is_required=True, unit_of_measure=CANONICAL_UOM):
     number = denomination_value(denomination, is_required=is_required, unit_of_measure=unit_of_measure)
     if number is None:
         raise ValueError("Denomination is not configured.")
-    if isinstance(meals, bool) or not str(meals or "").isdigit() or not 0 < int(meals) <= MAX_QUANTITY:
-        raise ValueError("Number of Meals must be a positive whole number within the supported range.")
-    result = number * int(meals)
+    if isinstance(multiplier, bool) or not str(multiplier).isdigit() or not 0 <= int(multiplier) <= MAX_QUANTITY:
+        raise ValueError("The requested category count must be a non-negative whole number within the supported range.")
+    result = number * int(multiplier)
     if result > MAX_QUANTITY:
         raise ValueError("Calculated Requested Quantity exceeds the supported quantity range.")
     # All checks occur before the exact conversion to the existing BIGINT engine.

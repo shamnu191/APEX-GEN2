@@ -44,3 +44,30 @@
 @media(prefers-reduced-motion:reduce){#deliverySchedule .schedule-truck,#deliverySchedule .schedule-skeleton span{animation:none}}
 @media(max-width:850px){#deliverySchedule .schedule-preview{max-height:none;overflow:visible}#deliverySchedule .schedule-records{max-height:300px}}
 @media(max-width:450px){#deliverySchedule .schedule-info{grid-template-columns:1fr}#deliverySchedule .schedule-record{gap:4px;font-size:10px;padding-inline:6px}#deliverySchedule .schedule-queue-head h3{font-size:12px}}
+
+/* One server-filtered lifecycle view; existing card and preview preferences stay shared. */
+.schedule-status-views{display:flex;align-items:center;flex-wrap:wrap;gap:9px;padding:4px 0 10px;border-bottom:1px solid var(--apex-border)}
+.schedule-status-tabs{display:flex;flex:1;min-width:0;gap:6px;flex-wrap:wrap}
+.schedule-status-tab{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:36px;flex:1 1 150px;padding:7px 10px;border:1px solid var(--apex-border);border-radius:9px;background:var(--apex-surface);color:var(--apex-text);text-decoration:none;font-size:12px;line-height:1.3;font-weight:600}
+.schedule-status-tab:last-child{flex-grow:1.5;flex-basis:235px}
+.schedule-status-tab:hover,.schedule-status-tab.is-active{border-color:var(--apex-primary,#00977c);background:var(--apex-surface-soft);color:var(--apex-primary,#00977c)}
+.schedule-status-tab:focus-visible{outline:2px solid var(--apex-primary,#00977c);outline-offset:2px}
+.schedule-tab-count{flex:none;min-width:25px;text-align:center;font-size:11px;font-variant-numeric:tabular-nums;border-radius:20px;padding:3px 6px;background:var(--apex-surface-soft);border:1px solid var(--apex-border)}
+.schedule-outcome-filter{display:flex;align-items:center;gap:7px;margin:0;font-size:11px;white-space:nowrap}
+.schedule-outcome-filter select{min-height:34px;max-width:155px;padding:5px 8px;border:1px solid var(--apex-border);border-radius:8px;background:var(--apex-surface);color:inherit;font-size:12px}
+#scheduleOutcomeFilter[hidden]{display:none}
+#deliverySchedule .schedule-record .schedule-status{max-width:108px;white-space:normal;line-height:1.25;text-align:center}
+#deliverySchedule [data-delivery-status-code="PENDING_DELIVERY"]{color:var(--apex-primary,#00977c);background:var(--apex-surface-soft);border-color:var(--apex-border)}
+#deliverySchedule .schedule-history-0271{border-top:1px solid var(--apex-border);padding:12px 0 2px;margin-top:12px}
+#deliverySchedule .schedule-history-0271 h3{font-size:13px;margin-bottom:9px}
+#deliverySchedule .schedule-progress-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:0}
+#deliverySchedule .schedule-progress-metrics>div{border:1px solid var(--apex-border);border-radius:8px;padding:7px 9px;background:var(--apex-surface-soft);min-width:0}
+#deliverySchedule .schedule-progress-metrics dt,#deliverySchedule .schedule-history-dates dt{font-size:10px;color:var(--apex-text-muted);line-height:1.35}
+#deliverySchedule .schedule-progress-metrics dd{margin:3px 0 0;font-size:15px;font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#deliverySchedule .schedule-history-dates{display:flex;gap:12px;flex-wrap:wrap;margin:10px 0}
+#deliverySchedule .schedule-history-dates dd{font-size:12px;margin:3px 0 0;font-variant-numeric:tabular-nums}
+#deliverySchedule .schedule-history-group{margin:10px 0;border:1px solid var(--apex-border);border-radius:8px;padding:8px}
+#deliverySchedule .schedule-history-group>summary{font-size:11px;font-weight:600;cursor:pointer}
+#deliverySchedule .schedule-history-table{font-size:11px;margin-top:8px;width:100%}
+#deliverySchedule .schedule-history-table th,#deliverySchedule .schedule-history-table td{padding:6px 8px;white-space:normal}
+@media(max-width:600px){.schedule-status-tab{flex-basis:42%;font-size:11px}.schedule-status-tab:last-child{flex-basis:42%}#deliverySchedule .schedule-progress-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}

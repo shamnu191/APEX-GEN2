@@ -82,6 +82,8 @@ def validate_editor_input(payload, request_row):
     """Annotate missing identity/quantity errors before stock compilation."""
     if not isinstance(payload, dict):
         raise ValueError("A complete Warehouse response is required.")
+    if any(field in payload for field in ('request_type', 'request_mode', 'replacement_allowed', 'allowed', 'type', 'group_allowed')):
+        raise ValueError('Request type and Replacement Allowed are fixed by the original Sales request.')
     response_version(payload)
     cycle = int(getattr(request_row, 'workflow_cycle', 1) or 1)
     supplied_cycle = payload.get('workflow_cycle', 1)
@@ -160,6 +162,10 @@ def review_summary(request_row, normalized, plans, sources):
     plan_by_line = {rid: plan for plan in plans for rid in plan["originals"]}
     result = []
     for rid, original in by_id.items():
+        if rid not in by_decision:
+            from .request_quantities import response_requested_quantity
+            if response_requested_quantity(original) == 0:
+                continue
         row = by_decision[rid]
         plan = plan_by_line.get(rid)
         owner = int(plan["owner_request_line_id"]) if plan and plan.get("mapping_mode") == "COLLECTIVE" else rid
@@ -167,6 +173,8 @@ def review_summary(request_row, normalized, plans, sources):
         exact = (sum(int(value["quantity"]) for value in plan.get("original_stock_sources", {}).get(rid, []))
                  if plan else sum(int(child["physical_qty"]) for child in row.get("fulfillments", [])
                                  if int(child["item_id"]) == int(original.item_id)))
+        if row.get("preparation_method") == "REPLACEMENT":
+            exact = 0
         entries = []
         for child in physical:
             for source_id, quantity in child["allocations"]:

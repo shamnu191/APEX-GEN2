@@ -110,7 +110,8 @@ def add_location():
     form=LocationForm(); form.warehouse_id.choices=_warehouse_choices()
     if form.validate_on_submit():
         try:
-            location=create_location(actor_id=current_user.id,warehouse_id=form.warehouse_id.data,rack=form.rack.data,level=form.level.data)
+            location=create_location(actor_id=current_user.id,warehouse_id=form.warehouse_id.data,rack=form.rack.data,level=form.level.data,
+                location_kind=form.location_kind.data,holding_name=form.holding_name.data)
             flash(f"Location {location.location_ref} created successfully.","success"); return redirect(url_for("locations.list_locations"))
         except (LocationValidationError,LocationDuplicateError) as exc: flash(str(exc),"error")
     warehouse_config={str(row.id):{"code":row.warehouse_code,"is_rack_based":bool(row.is_rack_based)} for row in active_warehouses()}

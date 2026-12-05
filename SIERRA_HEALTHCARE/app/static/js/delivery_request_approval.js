@@ -17,6 +17,7 @@
   const el=(tag,className,text)=>{const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=String(text);return node;};
   const quantity=value=>String(value??'').replace(/\B(?=(\d{3})+(?!\d))/g,',');
   const positiveInteger=value=>/^\d+$/.test(String(value||''))&&!/^0+$/.test(String(value));
+  const nonnegativeInteger=value=>/^\d+$/.test(String(value??''))&&BigInt(String(value))<=9223372036854775807n;
   const confirmDiscard=async text=>window.erpConfirm?
     Boolean(await window.erpConfirm({title:'Unsaved Delivery Request',message:text,confirmText:'Discard Changes',cancelText:'Keep Editing',danger:true})):
     window.confirm(text);
@@ -64,7 +65,7 @@
   let searchPage=1,searchPages=1,committedSearch='',searchController=null,searchSerial=0,busy=false,baseline='';
   const keyOf=row=>String(poLines?row.operations_entry_id:row.item_id);
   const value=id=>String($(id)?.value||'');
-  const current=()=>({po_number:poNumber,area_id:areaId,hospital_name:value('drqEditorHospital'),delivery_location:value('drqEditorDeliveryLocation'),number_of_meals:value('drqEditorMeals'),
+  const current=()=>({po_number:poNumber,area_id:areaId,hospital_name:value('drqEditorHospital'),delivery_location:value('drqEditorDeliveryLocation'),number_of_breads:value('drqEditorBreads'),number_of_meals:value('drqEditorMeals'),
     replacement_allowed:value('drqEditorReplacement'),box_size:value('drqEditorBox'),remarks:value('drqEditorRemarks'),edit_reason:value('drqEditorReason'),requested_delivery:window.ApexDeliveryTiming?.raw(form),
     lines:lines.map(row=>({key:keyOf(row),requested_qty:String(row.requested_qty)}))});
   const dirty=()=>JSON.stringify(current())!==baseline;
@@ -75,7 +76,7 @@
   const fieldValue=(id,text)=>{if($(id))$(id).value=String(text??'');};
   window.ApexDeliveryTiming?.set(form,initial.requested_delivery||{});
   fieldValue('drqEditorRemarks',initial.remarks);fieldValue('drqEditorAreaName',initial.area_name);
-  fieldValue('drqEditorHospital',initial.hospital_name);fieldValue('drqEditorMeals',initial.number_of_meals);
+  fieldValue('drqEditorHospital',initial.hospital_name);fieldValue('drqEditorBreads',initial.number_of_breads);fieldValue('drqEditorMeals',initial.number_of_meals);
   fieldValue('drqEditorDeliveryLocation',initial.delivery_location);
   fieldValue('drqEditorBox',initial.box_size);
   form.querySelectorAll('[name="box_size"]').forEach(input=>{input.checked=input.value===value('drqEditorBox');input.addEventListener('change',()=>{fieldValue('drqEditorBox',input.value);form.querySelector('[data-box-error]').hidden=true;mark();});});
@@ -186,10 +187,17 @@
     const payload={version,edit_reason:reason,remarks:state.remarks,delivery_location:state.delivery_location,requested_delivery:requestedDelivery};
     if(requestType==='CELIAC'){
       if(!positiveInteger(areaId)){message(error,'Select an authorized Celiac area.');$('drqCandidateSearch').focus();return null;}
-      if(!state.hospital_name.trim()||!positiveInteger(state.number_of_meals)){
-        message(error,'Enter a hospital name and a positive whole number of meals.');return null;
+      const legacyBreadUnrecorded=initial.number_of_breads===null&&state.number_of_breads==='';
+      if(!state.hospital_name.trim()){
+        message(error,'Hospital Name is required.');return null;
       }
-      Object.assign(payload,{area_id:areaId,hospital_name:state.hospital_name,number_of_meals:state.number_of_meals,box_size:state.box_size,replacement_allowed:state.replacement_allowed});
+      if((!legacyBreadUnrecorded&&!nonnegativeInteger(state.number_of_breads))||!nonnegativeInteger(state.number_of_meals)){
+        message(error,'Bread and meal counts must be whole numbers from 0 to 9,223,372,036,854,775,807.');return null;
+      }
+      if((legacyBreadUnrecorded||BigInt(state.number_of_breads)===0n)&&BigInt(state.number_of_meals)===0n){
+        message(error,'Enter a positive Number of Breads or Number of Meals.');return null;
+      }
+      Object.assign(payload,{area_id:areaId,hospital_name:state.hospital_name,number_of_breads:legacyBreadUnrecorded?null:state.number_of_breads,number_of_meals:state.number_of_meals,box_size:state.box_size,replacement_allowed:state.replacement_allowed});
     }
     if(requestType!=='CELIAC'||config.boundPo){
       if(!lines.length&&requestType!=='CELIAC'){message(error,'Add at least one requested item.');$('drqCandidateSearch').focus();return null;}
@@ -215,8 +223,35 @@
     }
     mark();
   };
+  const reviewCeliacCalculation=async payload=>{
+    if(requestType!=='CELIAC'||!config.celiacPreviewUrl)return payload;
+    const data=await api(config.celiacPreviewUrl,payload);
+    if(!data.required)return payload;
+    if(!data.token||!Array.isArray(data.rows))throw new Error('The quantity review is incomplete. Reload this request before saving.');
+    const dialog=$('drqCeliacCalculationReview'),body=$('drqCeliacCalculationRows');
+    if(!dialog||!body)throw new Error('Reload this request to review its calculated quantities.');
+    message($('drqCeliacCalculationMessage'),data.message||'These quantities use the denomination values saved with this request. Confirm the calculation before saving.');
+    $('drqCeliacCalculationCounts').textContent=[data.number_of_breads==null?'':quantity(data.number_of_breads)+' breads',quantity(data.number_of_meals)+' meals',data.box_size==='BIG_BOX'?'Big Box':'Small Box'].filter(Boolean).join(' · ');
+    body.replaceChildren();
+    for(const row of data.rows){
+      const tr=el('tr');tr.id='drq-celiac-calculation-item-'+String(row.item_id);tr.dataset.itemId=String(row.item_id);
+      const code=el('td','mono',row.item_code||'—');if(row.nupco_code)code.append(el('span','cell-secondary',row.nupco_code));
+      tr.append(code,el('td','',row.item_name||'—'),el('td','',row.item_category==='BREAD'?'Bread':row.item_category==='MEALS'?'Meals':'Historical'),el('td','quantity-cell',quantity(row.denomination??row.applied_denomination??'—')),el('td','quantity-cell',quantity(row.requested_qty)));
+      body.append(tr);
+    }
+    const accepted=await new Promise(resolve=>{
+      dialog.returnValue='';
+      dialog.addEventListener('close',()=>resolve(dialog.returnValue==='confirm'),{once:true});
+      $('drqCeliacCalculationBack').onclick=()=>dialog.close('cancel');
+      $('drqCeliacCalculationConfirm').onclick=()=>dialog.close('confirm');
+      dialog.showModal();
+    });
+    return accepted?{...payload,celiac_calculation_confirmation:data.token}:null;
+  };
   const saveChanges=async payload=>{
-    const result=await api(config.saveUrl,payload);
+    const reviewed=await reviewCeliacCalculation(payload);
+    if(!reviewed)return false;
+    const result=await api(config.saveUrl,reviewed);
     if(result.version===undefined&&result.editor_config?.version===undefined){
       message(notice,'Changes were saved. Reload this request to review the latest version before another action.');
       baseline=JSON.stringify(current());return false;

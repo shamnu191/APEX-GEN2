@@ -14,7 +14,7 @@ LISTS = {name: 'page' for name in (
     'procurement.purchase_orders', 'procurement.pending_orders', 'procurement.open_orders',
     'procurement.my_orders', 'procurement.procurement_analytics', 'ready_to_ship.list_ready', 'shipments.upcoming_shipments',
     'warehouse_receipts.list_receipts', 'inventory.list_inventory', 'inventory.pending_allocation',
-    'inventory.movement_history', 'inventory.inventory_summary', 'inventory.item_analysis',
+    'inventory_entry_list.index', 'inventory.movement_history', 'inventory.inventory_summary', 'inventory.item_analysis',
     'delivery_requests.operations_requests', 'delivery_requests.list_requests',
     'delivery_requests.approval_list', 'transfer_out.list_transfers',
     'warehouse_stock_holdings.list_holdings', 'operations_stock_holdings.list_holdings',

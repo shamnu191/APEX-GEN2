@@ -1,0 +1,151 @@
+#invoiceAddPage{gap:14px}
+#invoiceAddPage .invoice-header-grid{grid-template-columns:minmax(240px,1.4fr) minmax(190px,.7fr);max-width:850px;gap:16px}
+#invoiceAddPage .invoice-header-grid input{min-height:36px}
+#invoiceAddPage .invoice-number-label{font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted)}
+#invoiceAddPage .invoice-number-action{display:flex;align-items:center;gap:8px}
+#invoiceAddPage .invoice-number-action input{min-width:0;flex:1}
+#invoiceAddPage #invoiceNumberCheck{min-height:36px;flex:none;padding:7px 12px}
+#invoiceAddPage .invoice-number-result{margin:4px 0 0;font-size:12px;line-height:1.4;color:var(--muted)}
+#invoiceAddPage .invoice-number-result[data-state=available]{color:var(--success,var(--primary))}
+#invoiceAddPage .invoice-number-result[data-state=exists],#invoiceAddPage .invoice-number-result[data-state=error]{color:var(--danger)}
+#invoiceAddPage .invoice-number-result a{margin-left:6px;text-decoration:underline}
+#invoiceAddPage .panel-head{padding-bottom:12px}
+#invoiceAddPage .panel-head h2,#invoiceAddPage .invoice-manual-summary h2{font-size:16px}
+#invoiceAddPage .invoice-line-results{gap:14px}
+#invoiceAddPage .invoice-po-group{min-width:0;border:1px solid var(--apex-border,var(--line));border-radius:10px;overflow:hidden}
+#invoiceAddPage .invoice-po-group-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 14px;background:var(--apex-surface-soft,var(--surface-soft))}
+#invoiceAddPage .invoice-po-group-head h3{margin:0;font-size:14px}
+#invoiceAddPage .invoice-po-context{margin:4px 0 0;color:var(--muted);font-size:12px;line-height:1.5}
+#invoiceAddPage .invoice-source-errors{padding:9px 14px;color:var(--warning);font-size:12px}
+#invoiceAddPage .invoice-manual-items{table-layout:fixed;min-width:600px;width:100%;margin:0}
+#invoiceAddPage .invoice-manual-items th{white-space:normal;line-height:1.3}
+#invoiceAddPage .invoice-manual-items th:not(:last-child),#invoiceAddPage .invoice-manual-items td:not(:last-child){border-right:1px solid var(--apex-border,var(--line))}
+#invoiceAddPage .invoice-col-line{width:86px}
+#invoiceAddPage .invoice-col-remaining{width:120px}
+#invoiceAddPage .invoice-col-quantity{width:140px}
+#invoiceAddPage .invoice-manual-items td:nth-child(2){white-space:normal;overflow-wrap:anywhere}
+#invoiceAddPage .invoice-manual-items td:nth-child(n+3){text-align:right;font-variant-numeric:tabular-nums}
+#invoiceAddPage .invoice-manual-items input{width:100%;max-width:120px;min-height:34px;border:1px solid var(--apex-border,var(--line));border-radius:6px;background:var(--surface);color:var(--text);padding:6px 9px;text-align:right;font:inherit;font-variant-numeric:tabular-nums}
+#invoiceAddPage .invoice-manual-items input[aria-invalid=true]{border-color:var(--danger)}
+#invoiceAddPage .invoice-manual-summary{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;padding:16px 18px}
+#invoiceAddPage .invoice-manual-summary h2,#invoiceAddPage .invoice-manual-summary p{margin:0}
+#invoiceAddPage .invoice-manual-summary p{margin-top:5px;font-size:12px;color:var(--muted)}
+#invoiceAddPage .invoice-manual-totals{display:flex;gap:24px;margin:0;font-variant-numeric:tabular-nums}
+#invoiceAddPage .invoice-manual-totals div{text-align:right}
+#invoiceAddPage .invoice-manual-totals dt{font-size:11px;color:var(--muted);margin-bottom:4px}
+#invoiceAddPage .invoice-manual-totals dd{font-size:15px;font-weight:700;margin:0}
+#invoiceAddPage .invoice-manual-summary .form-actions{padding:0;margin:0;border:0}
+#invoiceAddPage [hidden]{display:none!important}
+@media(max-width:760px){#invoiceAddPage .invoice-header-grid{grid-template-columns:1fr}#invoiceAddPage .invoice-po-group-head{align-items:flex-start}#invoiceAddPage .invoice-manual-summary{align-items:flex-start}#invoiceAddPage .invoice-manual-totals{gap:14px}#invoiceAddPage .invoice-manual-summary .form-actions{width:100%;justify-content:flex-end}}
+/* 0263: compact steps, accumulated selections and server-reviewed totals. */
+#invoiceAddPage{display:grid;min-width:0}
+#invoiceAddPage .invoice-stepper{display:flex;align-items:center;gap:0;list-style:none;margin:0;padding:12px 16px;border:1px solid var(--apex-border,var(--line));border-radius:12px;background:var(--surface);color:var(--muted)}
+#invoiceAddPage .invoice-stepper li{display:flex;align-items:center;gap:9px;flex:1;font-size:13px;font-weight:600;position:relative}
+#invoiceAddPage .invoice-stepper li:not(:last-child)::after{content:"";height:1px;background:var(--apex-border,var(--line));flex:1;margin:0 18px}
+#invoiceAddPage .invoice-step-number{display:grid;place-items:center;width:28px;height:28px;flex:none;border:1px solid var(--apex-border,var(--line));border-radius:50%;font-size:12px}
+#invoiceAddPage .invoice-stepper .is-current{color:var(--primary)}
+#invoiceAddPage .invoice-stepper .is-current .invoice-step-number{background:var(--primary);border-color:var(--primary);color:var(--on-primary,#fff)}
+#invoiceAddPage .invoice-stepper .is-complete .invoice-step-number{border-color:var(--primary);color:var(--primary)}
+#invoiceAddPage .invoice-step-actions{display:flex;justify-content:flex-end;align-items:center;gap:10px;padding-top:16px;margin-top:16px;border-top:1px solid var(--apex-border,var(--line))}
+#invoiceAddPage .invoice-step-actions>:first-child:not(:only-child){margin-right:auto}
+#invoiceAddPage .invoice-line-builder,#invoiceAddPage .invoice-review-panel,#invoiceAddPage .invoice-entry-header{padding:18px;min-width:0}
+#invoiceAddPage .invoice-col-action{width:86px}
+#invoiceAddPage .invoice-col-edit{width:190px}
+#invoiceAddPage .invoice-line-results .invoice-manual-items{min-width:680px}
+#invoiceAddPage .invoice-manual-items td:last-child,#invoiceAddPage .invoice-manual-items th:last-child{text-align:left}
+#invoiceAddPage .invoice-row-actions{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
+#invoiceAddPage .invoice-row-actions .btn,#invoiceAddPage .invoice-line-results .btn-small{padding:5px 9px;min-height:30px;font-size:12px;white-space:nowrap}
+#invoiceAddPage .invoice-added-section{border:1px solid var(--apex-border,var(--line));border-radius:10px;margin-top:18px;overflow:hidden}
+#invoiceAddPage .invoice-added-section .panel-head{padding:12px 14px;background:var(--apex-surface-soft,var(--surface-soft))}
+#invoiceAddPage .invoice-added-section h3{font-size:14px;margin:0}
+#invoiceAddPage .invoice-added-section .panel-head p{font-size:12px;margin:4px 0 0;color:var(--muted)}
+#invoiceAddPage .invoice-prepared-qty{font-weight:700;font-variant-numeric:tabular-nums}
+#invoiceAddPage .invoice-removed-row{color:var(--muted)}
+#invoiceAddPage .invoice-removed-row .invoice-prepared-qty{text-decoration:line-through}
+#invoiceAddPage .invoice-row-state{display:block;font-size:11px;margin-top:3px;color:var(--muted);white-space:normal}
+#invoiceAddPage .invoice-quantity-help{font-size:11px;line-height:1.35;color:var(--muted);display:block;white-space:normal;margin-top:3px}
+#invoiceAddPage .invoice-entry-notice{font-size:13px;padding:10px 14px;border:1px solid var(--apex-border,var(--line));border-radius:8px;background:var(--apex-surface-soft,var(--surface-soft));color:var(--text)}
+#invoiceAddPage .invoice-amend-reason{margin-top:18px;max-width:760px;display:grid;gap:7px}
+#invoiceAddPage .invoice-amend-reason textarea{width:100%;resize:vertical;border:1px solid var(--apex-border,var(--line));border-radius:8px;background:var(--surface);color:var(--text);padding:10px;font:inherit}
+#invoiceAddPage .invoice-review-facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px 20px;margin:2px 0 20px;padding:14px;background:var(--apex-surface-soft,var(--surface-soft));border-radius:8px}
+#invoiceAddPage .invoice-review-facts dt{font-size:11px;color:var(--muted);margin-bottom:4px}
+#invoiceAddPage .invoice-review-facts dd{margin:0;font-size:13px;font-weight:600;overflow-wrap:anywhere}
+#invoiceAddPage .invoice-review-items{min-width:960px;width:100%;table-layout:fixed;font-variant-numeric:tabular-nums}
+#invoiceAddPage .invoice-review-items th{white-space:normal;line-height:1.35;font-size:11px}
+#invoiceAddPage .invoice-review-items th:first-child{width:65px}
+#invoiceAddPage .invoice-review-items th:nth-child(2){width:25%}
+#invoiceAddPage .invoice-review-items td:nth-child(2){white-space:normal;overflow-wrap:anywhere}
+#invoiceAddPage .invoice-review-items td:nth-child(n+3){text-align:right;white-space:nowrap}
+#invoiceAddPage .invoice-review-items th:not(:last-child),#invoiceAddPage .invoice-review-items td:not(:last-child){border-right:1px solid var(--apex-border,var(--line))}
+#invoiceAddPage .invoice-review-bottom{display:flex;justify-content:space-between;align-items:flex-start;gap:28px;margin-top:18px}
+#invoiceAddPage .invoice-review-note,#invoiceAddPage .invoice-review-reason{max-width:480px;font-size:12px;color:var(--muted);line-height:1.5}
+#invoiceAddPage .invoice-review-reason strong{color:var(--text)}
+#invoiceAddPage .invoice-review-reason p{white-space:pre-wrap;overflow-wrap:anywhere}
+#invoiceAddPage .invoice-financial-summary{margin-left:auto;min-width:300px;max-width:100%;font-variant-numeric:tabular-nums}
+#invoiceAddPage .invoice-financial-summary table{width:100%;border-collapse:collapse;font-size:13px}
+#invoiceAddPage .invoice-financial-summary th,#invoiceAddPage .invoice-financial-summary td{padding:8px 10px;text-align:right;white-space:nowrap}
+#invoiceAddPage .invoice-financial-summary th:first-child{text-align:left;font-weight:500;color:var(--muted)}
+#invoiceAddPage .invoice-financial-summary thead th{font-size:11px;color:var(--muted)}
+#invoiceAddPage .invoice-financial-summary .invoice-grand-total{border-top:2px solid var(--apex-border,var(--line));font-weight:750;font-size:15px}
+#invoiceAddPage .invoice-financial-summary .invoice-grand-total th{color:var(--text);font-weight:750}
+#invoiceAddPage .invoice-currency{font-size:12px;border:1px solid var(--apex-border,var(--line));border-radius:20px;padding:4px 10px;color:var(--muted);font-weight:600}
+#invoiceAddPage .invoice-changed{color:var(--primary);font-weight:600}
+#invoiceAddPage .invoice-line-builder .modal-error{margin-top:10px}
+@media(max-width:1050px){#invoiceAddPage .invoice-review-facts{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:760px){#invoiceAddPage .invoice-stepper{padding:10px;gap:8px}#invoiceAddPage .invoice-stepper li{font-size:11px;gap:5px}#invoiceAddPage .invoice-stepper li:not(:last-child)::after{margin:0 4px}#invoiceAddPage .invoice-step-number{width:23px;height:23px}#invoiceAddPage .invoice-review-facts{grid-template-columns:repeat(2,minmax(0,1fr))}#invoiceAddPage .invoice-review-bottom{display:block}#invoiceAddPage .invoice-financial-summary{margin-top:16px;min-width:0}#invoiceAddPage .invoice-line-builder,#invoiceAddPage .invoice-review-panel,#invoiceAddPage .invoice-entry-header{padding:12px}#invoiceAddPage .invoice-step-actions .btn{font-size:12px}}
+#invoiceAddPage .invoice-currency{align-self:flex-start;line-height:1.3}
+#invoiceAddPage .invoice-review-items th.quantity-head,#invoiceAddPage .invoice-manual-items th.quantity-head{text-align:right}
+
+/* 0266: retain the existing entry form and compact table styling. */
+#invoiceAddPage .invoice-type-field{grid-column:1/-1;max-width:400px}
+#invoiceAddPage .invoice-header-grid select{min-height:36px}
+#invoiceAddPage .invoice-direct-details{display:grid;grid-template-columns:repeat(2,minmax(180px,1fr));gap:16px;max-width:850px;margin-top:16px}
+#invoiceAddPage .invoice-direct-po{grid-column:1/-1}
+#invoiceAddPage .invoice-source-controls{display:grid;grid-template-columns:minmax(240px,1fr) minmax(260px,1fr);gap:16px;align-items:start;margin-bottom:14px}
+#invoiceAddPage .invoice-source-controls .invoice-po-search{margin:0;min-width:0}
+#invoiceAddPage .invoice-source-controls input{min-height:36px;width:100%;min-width:0}
+#invoiceAddPage .invoice-source-pagination{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0 0;font-size:12px}
+#invoiceAddPage .invoice-source-pages{display:flex;gap:4px}
+#invoiceAddPage .invoice-source-pages button{min-width:30px;min-height:28px;padding:3px 6px;font-size:12px}
+#invoiceAddPage .invoice-source-pages button[aria-current=page]{background:var(--primary);color:var(--on-primary,#fff)}
+#invoiceAddPage .invoice-source-size{margin-left:auto;display:flex;align-items:center;gap:7px;white-space:nowrap}
+#invoiceAddPage .invoice-source-size input{width:58px;padding:5px;min-height:30px;border:1px solid var(--apex-border,var(--line));border-radius:6px;background:var(--surface);color:var(--text)}
+#invoiceAddPage .invoice-price-controls{display:grid;gap:5px;justify-content:end;text-align:left}
+#invoiceAddPage .invoice-price-controls label{font-size:11px;color:var(--muted);display:flex;align-items:center;justify-content:space-between;gap:6px}
+#invoiceAddPage .invoice-price-controls select{max-width:90px;width:90px;min-height:28px;padding:3px 5px;border:1px solid var(--apex-border,var(--line));border-radius:6px;background:var(--surface);color:var(--text);font:inherit}
+#invoiceAddPage #invoiceDirectAddedTable td:first-child,#invoiceAddPage #invoiceDirectReviewTable td:first-child{white-space:normal;overflow-wrap:anywhere;text-align:left}
+#invoiceAddPage #invoiceDirectReviewTable th:first-child{width:32%}
+#invoiceAddPage #invoiceDirectReviewTable th:nth-child(2){width:auto}
+#invoiceAddPage #invoiceDirectReviewTable td:not(:first-child){text-align:right}
+@media(max-width:760px){#invoiceAddPage .invoice-direct-details,#invoiceAddPage .invoice-source-controls{grid-template-columns:minmax(0,1fr)}#invoiceAddPage .invoice-source-pagination{gap:8px}#invoiceAddPage .invoice-source-pages{flex-wrap:wrap}}
+
+/* Booking creation uses the existing invoice panels and financial review. */
+#invoiceAddPage .invoice-method-selection,#invoiceAddPage .invoice-booking-selection{padding:18px;min-width:0}
+#invoiceAddPage .invoice-method-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+#invoiceAddPage .invoice-method-card{display:flex;flex-direction:column;align-items:flex-start;gap:12px;min-height:180px;padding:22px;text-align:left;border:1px solid var(--apex-border,var(--line));border-radius:12px;background:var(--surface);color:var(--text);font:inherit;cursor:pointer}
+#invoiceAddPage .invoice-method-card:hover,#invoiceAddPage .invoice-method-card:focus-visible{border-color:var(--primary);box-shadow:0 0 0 2px color-mix(in srgb,var(--primary) 16%,transparent);outline:none}
+#invoiceAddPage .invoice-method-card[aria-pressed=true]{border-color:var(--primary)}
+#invoiceAddPage .invoice-method-title{font-size:16px;font-weight:700;line-height:1.4}
+#invoiceAddPage .invoice-method-description{font-size:13px;line-height:1.6;color:var(--muted);max-width:430px}
+#invoiceAddPage .invoice-method-next{font-size:12px;font-weight:650;color:var(--primary);margin-top:auto}
+#invoiceAddPage .invoice-booking-search{max-width:840px;margin-bottom:16px}
+#invoiceAddPage .invoice-booking-search input{width:100%;min-width:0;min-height:36px}
+#invoiceAddPage .invoice-booking-table{min-width:850px;width:100%;font-variant-numeric:tabular-nums}
+#invoiceAddPage .invoice-booking-table th,#invoiceAddPage .invoice-booking-table td{border-right:1px solid var(--apex-border,var(--line));vertical-align:top}
+#invoiceAddPage .invoice-booking-table th:last-child,#invoiceAddPage .invoice-booking-table td:last-child{border-right:0}
+#invoiceAddPage .invoice-booking-table th:nth-child(3){min-width:220px}
+#invoiceAddPage .invoice-booking-table .quantity-head,#invoiceAddPage .invoice-booking-table .quantity-cell{text-align:right}
+#invoiceAddPage .invoice-booking-reference{padding:0;min-height:25px;text-align:left;white-space:normal;color:var(--primary);font-weight:650}
+#invoiceAddPage .invoice-booking-empty{padding:24px;color:var(--muted);text-align:center}
+#invoiceAddPage .invoice-booking-prices{min-width:580px;width:100%;table-layout:fixed;font-variant-numeric:tabular-nums}
+#invoiceAddPage .invoice-booking-prices th:first-child{width:62%}
+#invoiceAddPage .invoice-booking-prices th:nth-child(2){width:120px}
+#invoiceAddPage .invoice-booking-prices th:nth-child(3){width:170px}
+#invoiceAddPage .invoice-booking-prices th,#invoiceAddPage .invoice-booking-prices td{border-right:1px solid var(--apex-border,var(--line))}
+#invoiceAddPage .invoice-booking-prices th:last-child,#invoiceAddPage .invoice-booking-prices td:last-child{border-right:0}
+#invoiceAddPage .invoice-booking-prices .quantity-cell,#invoiceAddPage .invoice-booking-prices .quantity-head{text-align:right}
+#invoiceAddPage .invoice-booking-prices input{width:100%;max-width:140px;min-height:34px;border:1px solid var(--apex-border,var(--line));border-radius:6px;background:var(--surface);color:var(--text);padding:6px 9px;text-align:right;font:inherit}
+#invoiceAddPage .invoice-booking-prices input:invalid[aria-invalid=true]{border-color:var(--danger)}
+#invoiceAddPage .invoice-booking-prices td:first-child{white-space:normal;overflow-wrap:anywhere}
+#invoiceAddPage #invoiceSelectedBooking .invoice-review-facts{margin-top:0}
+@media(max-width:760px){#invoiceAddPage .invoice-method-cards{grid-template-columns:minmax(0,1fr)}#invoiceAddPage .invoice-method-card{min-height:155px;padding:18px}#invoiceAddPage .invoice-method-selection,#invoiceAddPage .invoice-booking-selection{padding:12px}#invoiceAddPage .invoice-booking-selection .panel-head{align-items:flex-start;gap:12px;flex-wrap:wrap}}

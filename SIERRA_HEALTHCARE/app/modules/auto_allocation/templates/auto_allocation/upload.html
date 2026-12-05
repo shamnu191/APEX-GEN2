@@ -9,7 +9,7 @@
   <form id="aaUploadForm" novalidate>
     <fieldset class="panel aa-mode-choice"><legend>Choose Allocation Type</legend>
       <label><input type="radio" name="allocation_mode" value="SALES_PO_REFERENCE"><span><strong>Sales PO Reference</strong><small>Allocate against current Sales PO remaining quantities and create normal linked Bookings.</small></span></label>
-      <label><input type="radio" name="allocation_mode" value="DIRECT_ENTRY"><span><strong>Direct Entry</strong><small>Allocate directly from Inventory without checking Sales PO quantities.</small></span></label>
+      <label><input type="radio" name="allocation_mode" value="DIRECT_ENTRY"><span><strong>Direct Entry</strong><small>Check eligible Inventory and calculate proposed quantities without booking or reserving stock.</small></span></label>
     </fieldset>
     <p id="aaModeWarning" class="aa-notice" role="status" hidden></p>
     <div id="aaModeFields" hidden>
@@ -26,9 +26,9 @@
     <div class="aa-upload-actions"><button class="btn btn-primary" type="submit" id="aaUploadSubmit" disabled>Upload &amp; Auto Allocate</button><span class="aa-upload-info" id="aaActionHelp"></span></div>
     </div>
   </form>
-  <p><a href="{{ aa.direct_list_url }}">View Direct Stock Allocations</a></p>
+  <p><a href="{{ aa.direct_list_url }}">View Direct Entry Availability</a></p>
 </section>
 <script id="aaUploadConfig" type="application/json">{{ aa|tojson }}</script>
 <link rel="stylesheet" href="{{ url_for('static',filename='css/auto_allocation.css') }}?v=0225">
 {% endblock %}
-{% block extra_scripts %}<script src="{{ url_for('static',filename='js/auto_allocation_upload.js') }}?v=0225" defer></script>{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static',filename='js/auto_allocation_upload.js') }}?v=0259" defer></script>{% endblock %}

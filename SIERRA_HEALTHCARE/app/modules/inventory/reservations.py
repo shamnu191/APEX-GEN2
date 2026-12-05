@@ -21,7 +21,7 @@ def manual_reservations_statement():
         .select_from(P).join(L,L.id==P.holding_line_id).join(H,H.id==L.holding_id)
         .join(InventoryReceipt,InventoryReceipt.id==P.inventory_receipt_id)
         .outerjoin(InventoryStockRemoval,InventoryStockRemoval.inventory_receipt_id==InventoryReceipt.id)
-        .where(H.status.in_(ACTIVE_STATUSES),P.allocated_qty>0,InventoryStockRemoval.id.is_(None),
+        .where(H.status.in_(ACTIVE_STATUSES),H.reservation_mode != 'BOOKED',P.allocated_qty>0,InventoryStockRemoval.id.is_(None),
                InventoryReceipt.inventory_reset_run_id.is_(None)))
 
 
@@ -32,14 +32,14 @@ def sales_reservations_statement():
     return (select(literal('response').label('kind'),P.id.label('position_id'),O.id.label('owner_id'),
         L.id.label('line_id'),O.delivery_request_id.label('request_id'),
         P.inventory_allocation_id.label('allocation_id'),P.inventory_receipt_id.label('receipt_id'),
-        P.location_id,InventoryReceipt.item_id,P.allocated_qty.label('quantity'),
+        P.location_id,InventoryReceipt.item_id,(P.allocated_qty-P.issued_qty).label('quantity'),
         O.offer_ref.label('reference'),O.status,O.created_by_user_id.label('creator_id'),
         O.response_at.label('created_at'),P.location_id.label('original_location_id'),
         P.allocated_qty.label('original_quantity'),cast(literal('RESPONSE'),String(16)).label('reservation_mode'))
         .select_from(P).join(L,L.id==P.offer_line_id).join(O,O.id==L.offer_id)
         .join(InventoryReceipt,InventoryReceipt.id==P.inventory_receipt_id)
         .outerjoin(InventoryStockRemoval,InventoryStockRemoval.inventory_receipt_id==InventoryReceipt.id)
-        .where(active_offer_stock_predicate(),InventoryStockRemoval.id.is_(None),
+        .where(active_offer_stock_predicate(),P.allocated_qty>P.issued_qty,InventoryStockRemoval.id.is_(None),
                InventoryReceipt.inventory_reset_run_id.is_(None)))
 
 

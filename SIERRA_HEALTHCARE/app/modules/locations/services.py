@@ -14,7 +14,7 @@ from SIERRA_HEALTHCARE.app.core.change_control import ChangeReasonError, normali
 from SIERRA_HEALTHCARE.app.core.references import next_serial_reference, reserve_serial_references
 from SIERRA_HEALTHCARE.app.core.timezone import utcnow
 from SIERRA_HEALTHCARE.app.extensions import db
-from SIERRA_HEALTHCARE.app.modules.locations.models import Location, LOCATION_KIND_PHYSICAL, LOCATION_KIND_UNALLOCATED
+from SIERRA_HEALTHCARE.app.modules.locations.models import Location, LOCATION_KIND_PHYSICAL, LOCATION_KIND_UNALLOCATED, LOCATION_KIND_HOLDING
 from SIERRA_HEALTHCARE.app.modules.locations.display import format_location_display
 from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
 
@@ -162,7 +162,12 @@ def ensure_unallocated_location(*, warehouse_id: int, actor_id: int | None = Non
     db.session.flush()
     return row
 
-def create_location(*, actor_id: int | None, warehouse_id, rack=None, level=None) -> Location:
+def create_location(*, actor_id: int | None, warehouse_id, rack=None, level=None,
+                    location_kind=LOCATION_KIND_PHYSICAL, holding_name=None) -> Location:
+    if location_kind == LOCATION_KIND_HOLDING:
+        return create_holding_area(actor_id=actor_id, warehouse_id=warehouse_id, name=holding_name)
+    if location_kind != LOCATION_KIND_PHYSICAL:
+        raise LocationValidationError('Choose Storage Location or Holding Area.')
     warehouse = _warehouse_by_id(warehouse_id)
     values = normalize_location_values(warehouse=warehouse, rack=rack, level=level)
     try:
@@ -175,6 +180,40 @@ def create_location(*, actor_id: int | None, warehouse_id, rack=None, level=None
         db.session.rollback(); raise _friendly_integrity_error(exc) from None
     except Exception:
         db.session.rollback(); raise
+
+
+def create_holding_area(*, actor_id, warehouse_id, name):
+    """Explicit Location Master configuration; staging never creates locations."""
+    from SIERRA_HEALTHCARE.app.independent.database import target
+    if target() != 'healthcare':
+        raise LocationValidationError('Booked Holding Areas belong to Sierra Healthcare.')
+    warehouse = _warehouse_by_id(warehouse_id)
+    name = str(name or '').strip()
+    if not name or len(name) > 120:
+        raise LocationValidationError('Enter a Holding Area name of at most 120 characters, such as HA-01.')
+    try:
+        db.session.execute(select(func.pg_advisory_xact_lock(740021, int(warehouse.id) % 2147483647)))
+        if db.session.scalar(select(Location.id).where(Location.warehouse_id == warehouse.id,
+                Location.location_kind == LOCATION_KIND_HOLDING,
+                func.lower(func.btrim(Location.holding_name)) == name.casefold())):
+            raise LocationDuplicateError('This Warehouse already has a Holding Area with that name.')
+        location = Location(location_ref=next_serial_reference('LOC', pad=6), warehouse_id=warehouse.id,
+            main_location=warehouse.warehouse_code, rack=None, level=None, location_kind=LOCATION_KIND_HOLDING,
+            holding_name=name, is_system=True, allocation_eligible=False, is_active=True,
+            created_by=actor_id, updated_by=actor_id)
+        db.session.add(location); db.session.flush()
+        add_audit_event(module='locations', action='holding_area_created', entity_type='location',
+            entity_id=location.id, reference=location.location_ref, actor_id=actor_id,
+            summary=f'Holding Area {location.display_name} was configured.',
+            metadata={'warehouse_id': warehouse.id, 'location_id': location.id, 'holding_name': name})
+        db.session.commit()
+        return location
+    except IntegrityError as exc:
+        db.session.rollback()
+        raise _friendly_integrity_error(exc) from None
+    except Exception:
+        db.session.rollback()
+        raise
 
 
 def update_location(location: Location, *, actor_id: int | None, warehouse_id, rack=None, level=None, edit_reason=None, is_active: bool | None = None) -> Location:

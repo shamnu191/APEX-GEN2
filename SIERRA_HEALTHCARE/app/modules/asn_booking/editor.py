@@ -10,6 +10,7 @@ from SIERRA_HEALTHCARE.app.core.workflow_actions import begin_action,authorize
 from SIERRA_HEALTHCARE.app.core.security import module_permissions
 from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBooking,OperationsOrderLine,OperationsBatchAllocation
 from SIERRA_HEALTHCARE.app.modules.operations import booking_services as canonical
+from SIERRA_HEALTHCARE.app.modules.operations.delivery_progress import remaining_allocation, booking_physical_outstanding
 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import can_access_operations_line
 from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.queries import source_rows,serialize_source,lock_fefo_sources
 from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.rules import normalize_draft,validate_fefo,fefo_proposal
@@ -27,13 +28,15 @@ def sources(booking):
         'warehouse_code':s.location.warehouse_code,'batch':s.inventory_receipt.batch,
         'mfg':s.inventory_receipt.mfg_date.isoformat() if s.inventory_receipt.mfg_date else None,
         'exp':s.inventory_receipt.exp_date.isoformat() if s.inventory_receipt.exp_date else None,
-        'location':s.location.display_name,'quantity':int(s.allocated_qty),'status':a.status}
-        for a in sorted(booking.batch_allocations,key=lambda a:a.id) for s in sorted(a.lines,key=lambda s:s.id)]
+        'location':s.location.display_name,'quantity':remaining_allocation(s) if a.status=='ACTIVE' else int(s.allocated_qty),
+        'original_quantity':int(s.allocated_qty),'issued_quantity':int(s.issued_qty or 0),'status':a.status}
+        for a in sorted(booking.batch_allocations,key=lambda a:a.id) for s in sorted(a.lines,key=lambda s:s.id)
+        if (remaining_allocation(s) if a.status=='ACTIVE' else int(s.allocated_qty)) > 0]
 
 
 def snapshot(asn,bookings):
     # Opaque optimistic state: exact canonical IDs, versions, dates and sources.
-    value={'id':str(asn.id),'status':asn.status,'lines':[{'id':b.id,'qty':int(b.booked_qty),
+    value={'id':str(asn.id),'status':asn.status,'proforma_number':asn.proforma_number,'lines':[{'id':b.id,'qty':int(b.booked_qty),
         'status':b.status,'date':str(b.delivery_date),'updated':str(b.updated_at),'transfer':b.transfer_out_id,
         'sources':sources(b)} for b in bookings]}
     return sha256(json.dumps(value,sort_keys=True,separators=(',',':')).encode()).hexdigest()
@@ -47,19 +50,17 @@ def assert_snapshot(asn,bookings,data):
 
 def delivery_check(user,asn,b):
     from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.services import exact_transfer_allowed
-    from SIERRA_HEALTHCARE.app.modules.operations.delivery_actions import _stock_context
     if not (module_permissions(user,'asn_deliver').edit and module_permissions(user,'operations_booked_qty').edit and exact_transfer_allowed(user)):
         return 'Delivery / Transfer Out permission is required.'
     if asn.status=='Returned' or services.stock_lifecycle.booking_returned(b):return services.RETURNED_MESSAGE
     if asn.status not in ALLOCATABLE:return 'Approve the ASN and allocate stock before completing delivery.'
     if b.status!='AWAITING_DELIVERY':return 'This Booking is no longer open.'
     if not can_access_operations_line(user,b.operations_entry):return 'This Booking is outside your delivery scope.'
-    left=int(b.booked_qty)-sum(int(a.allocated_qty) for a in b.batch_allocations if a.status=='ACTIVE')
-    if left>0:return f'Allocate the remaining {left:,} units before completing delivery.'
     try:
         services.validate_asn_line(b.operations_entry)
-        services.guard_booking_action(b,user,'deliver')
-        _stock_context([b])
+        # Opening preparation never moves stock. Any missing batch allocation
+        # is completed in the common interface and revalidated on confirmation.
+        services.guard_booking_action(b,user,'deliver',preparing=True)
     except (ValueError,PermissionError) as error:return str(error)
     return None
 
@@ -67,6 +68,8 @@ def delivery_check(user,asn,b):
 def view(user,asn,rights):
     bookings=services.visible_bookings(user,asn.id)
     result=services.payload(user,asn)
+    from SIERRA_HEALTHCARE.app.modules.transfer_out.navigation import source_transfer_navigation
+    result['transfer_navigation']=source_transfer_navigation(user,'ASN',asn.id)
     total=db.session.scalar(select(func.count()).select_from(OperationsBooking).where(OperationsBooking.booking_header_id==asn.id))
     full=len(bookings)==total
     from .reopening import eligible
@@ -79,7 +82,12 @@ def view(user,asn,rights):
     result['can_reopen_approved']=rights['status']
     result['snapshot']=snapshot(asn,bookings)
     result['can_date']=not result['readonly'] and full and rights['date'] and all(b.status=='AWAITING_DELIVERY' for b in bookings)
-    allowed={asn.status}
+    result['can_proforma']=full and rights['create'] and services.can_update_proforma(asn,bookings)
+    # A historical header may still store Approved while the canonical physical
+    # projection is Delivered or Partially Delivered. Keep the current control
+    # aligned with that projection; otherwise the editor invents unsaved changes
+    # and prevents the remaining open lines from reaching delivery preparation.
+    allowed={result['status']}
     if full:
         if asn.status in OPEN:
             if rights['status'] and not any(b.status=='DELIVERED' for b in bookings):allowed.update(OPEN)
@@ -88,6 +96,8 @@ def view(user,asn,rights):
                 if not any(b.status=='DELIVERED' for b in bookings):allowed.add('Rejected')
         if asn.status in OPEN and rights['status'] and not any(b.transfer_out_id or b.status in ('DELIVERED','RETURNED') for b in bookings):allowed.add('Not Delivered')
     result['allowed_statuses']=[s for s in services.STATUSES if s in allowed]
+    if result['status'] not in result['allowed_statuses']:
+        result['allowed_statuses'].insert(0,result['status'])
     result['can_status']=not result['readonly'] and len(allowed)>1
     for line,b in zip(result['lines'],bookings):
         line['sources']=sources(b)
@@ -98,7 +108,7 @@ def view(user,asn,rights):
             entry=summary.setdefault(key,{'batch':source['batch'],'quantity':0})
             entry['quantity']+=source['quantity']
         line['batches']=[{**value,'quantity':str(value['quantity'])} for value in summary.values()]
-        for key in ('asn_qty','booked','allocated','remaining','issued','unallocated'):line[key]=str(line[key])
+        for key in ('asn_qty','physical_required_qty','physical_pending_qty','booked','allocated','remaining','issued','unallocated'):line[key]=str(line[key])
         for source in line['sources']:source['quantity']=str(source['quantity'])
         line['can_allocate']=not result['readonly'] and rights['allocate'] and asn.status in ALLOCATABLE and b.status=='AWAITING_DELIVERY'
         line['delivery_error']=delivery_check(user,asn,b)
@@ -118,7 +128,7 @@ def normalize_changes(asn,bookings,raw):
         if asn.status not in ALLOCATABLE or b.status!='AWAITING_DELIVERY':raise ValueError('Approve the ASN before changing its allocation.')
         mode=change.get('mode')
         if mode not in ('add','remove','replace'):raise ValueError('Choose a valid allocation action.')
-        active=sum(int(a.allocated_qty) for a in b.batch_allocations if a.status=='ACTIVE')
+        active=sum(remaining_allocation(s) for a in b.batch_allocations if a.status=='ACTIVE' for s in a.lines)
         if mode in ('remove','replace') and active<=0:raise ValueError('This line has no active allocation to remove. Reload the ASN.')
         raw_lines=change.get('lines',[])
         if not isinstance(raw_lines,list) or len(raw_lines)>500:raise ValueError('Select at most 500 sources per line.')
@@ -128,7 +138,7 @@ def normalize_changes(asn,bookings,raw):
         else:
             services.validate_asn_line(b.operations_entry)
             qty=sum(services.whole(r.get('quantity'),'Allocation Quantity') for r in raw_lines if isinstance(r,dict))
-            if qty<=0 or qty>int(b.booked_qty)-(active if mode=='add' else 0):raise ValueError('Allocation must be positive and cannot exceed Booked Quantity / Remaining to Allocate.')
+            if qty<=0 or qty>booking_physical_outstanding(b)-(active if mode=='add' else 0):raise ValueError('Allocation must be positive and cannot exceed the actual physical quantity remaining to allocate.')
             _,entries=normalize_draft([{'item_id':b.item_id,'required_qty':qty}],raw_lines)
             groups=defaultdict(dict)
             for r in raw_lines:
@@ -140,24 +150,28 @@ def normalize_changes(asn,bookings,raw):
 
 def update(user,asn_id,data):
     authorize(user,'operations_asn')
+    if 'proforma_number' in data:require_action(user,'create')
     if 'delivery_date' in data:require_action(user,'date')
     if 'status' in data:
         state=' '.join(str(data['status'] or '').split()).casefold()
         require_action(user,'cancel' if state in ('cancelled','rejected') else 'status')
     if data.get('allocations'):require_action(user,'allocate')
     action,replay=begin_action(user,'asn_update',{**data,'asn_id':str(asn_id)})
-    asn=services.get_header(user,asn_id,manage=any(k in data for k in ('delivery_date','status')),lock=True)
+    asn=services.get_header(user,asn_id,manage=any(k in data for k in ('delivery_date','status','proforma_number')),lock=True)
     if replay and action.result.get('terminal_status')==asn.status:return action.result
     services.stock_lifecycle.guard_asn(asn)
     if replay:return action.result
-    if not any(k in data for k in ('delivery_date','status')) and not data.get('allocations'):raise ValueError('There are no pending changes to update.')
+    if not any(k in data for k in ('delivery_date','status','proforma_number')) and not data.get('allocations'):raise ValueError('There are no pending changes to update.')
     if 'status' in data:services.status_value(data['status'])
     db.session.refresh(asn)
     list(db.session.scalars(select(OperationsBooking).where(OperationsBooking.booking_header_id==asn.id).order_by(OperationsBooking.id).with_for_update().execution_options(populate_existing=True)))
     bookings=services.visible_bookings(user,asn.id,fresh=True)
     assert_snapshot(asn,bookings,data)
+    proforma=services.normalize_proforma(data['proforma_number']) if 'proforma_number' in data else asn.proforma_number
+    if 'proforma_number' in data and not services.can_update_proforma(asn,bookings):
+        raise ValueError('Only an open ASN without issued stock can change its Proforma Number.')
     if 'status' in data and services.status_value(data['status']) in services.UNSUCCESSFUL:
-        if data.get('allocations') or 'delivery_date' in data:raise ValueError('Confirm closure separately from date or allocation edits.')
+        if data.get('allocations') or 'delivery_date' in data or 'proforma_number' in data:raise ValueError('Confirm closure separately from date, Proforma or allocation edits.')
         impact=services.apply_header_change(user,asn,bookings,data,'status',data.get('reason'))
         from .lifecycle import success_message
         action.result={'id':str(asn.id),'terminal_status':asn.status,'message':success_message(asn.status,impact)}
@@ -171,7 +185,7 @@ def update(user,asn_id,data):
     changes=normalize_changes(asn,bookings,data.get('allocations',[]))
     final_status=services.status_value(data['status']) if 'status' in data else asn.status
     if final_status not in ALLOCATABLE and any(c['mode']!='remove' for c in changes.values()):raise ValueError('Approve the ASN before saving new stock. Unsuccessful statuses release allocations and cannot save new ones.')
-    before={'status':asn.status,'lines':[{'booking_id':str(b.id),'date':str(b.delivery_date) if b.delivery_date else None,'booked':int(b.booked_qty),'sources':sources(b)} for b in bookings]}
+    before={'status':asn.status,'proforma_number':asn.proforma_number,'lines':[{'booking_id':str(b.id),'date':str(b.delivery_date) if b.delivery_date else None,'booked':int(b.booked_qty),'sources':sources(b)} for b in bookings]}
     # Match canonical booking/cancellation lock order; lock receipt/source roots
     # globally before releasing anything. Recheck stock after all staged releases.
     entries=sorted({b.operations_entry_id for b in bookings})
@@ -197,9 +211,10 @@ def update(user,asn_id,data):
         services.apply_header_change(user,asn,bookings,data,'date','ASN delivery date changed by authorized user through ASN Update',system_generated=True)
     if 'status' in data:
         services.apply_header_change(user,asn,bookings,data,'status','ASN status changed by authorized user through ASN Update',system_generated=True)
+    if 'proforma_number' in data:asn.proforma_number=proforma
     db.session.flush()
     bookings=services.visible_bookings(user,asn.id,fresh=True)
-    after={'status':asn.status,'lines':[{'booking_id':str(b.id),'date':str(b.delivery_date) if b.delivery_date else None,'booked':int(b.booked_qty),'sources':sources(b)} for b in bookings],
+    after={'status':asn.status,'proforma_number':asn.proforma_number,'lines':[{'booking_id':str(b.id),'date':str(b.delivery_date) if b.delivery_date else None,'booked':int(b.booked_qty),'sources':sources(b)} for b in bookings],
         'system_description':'Authorized ASN Update','allocation_actions':{str(i):c['mode'] for i,c in changes.items()}}
     services.audit(user,asn,'updated',before,after)
     message='ASN Updated Successfully.'
@@ -248,7 +263,7 @@ def preview_sources(user,asn_id,data):
     rows=[r for r in rows if r['available_qty']>0]
     search=str(data.get('q') or '').strip().casefold()[:160]
     if search:rows=[r for r in rows if search in (' '.join(str(serialize_source(r).get(k) or '') for k in ('batch','location','warehouse_code'))).casefold()]
-    remaining=int(b.booked_qty)-(0 if bid in released else services.allocation_total(b))
+    remaining=int(b.physical_delivery_qty)-(0 if bid in released else services.allocation_total(b))
     needed=max(0,remaining-other_warehouses)
     proposed,shortfall=fefo_proposal(rows,needed) if needed else ([],0)
     page=max(1,int(data.get('page') or 1));pages=max(1,(len(rows)+9)//10);page=min(page,pages)

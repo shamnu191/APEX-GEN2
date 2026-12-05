@@ -988,11 +988,11 @@ def import_upload():
 
 def _booking_query_state() -> dict:
     keys = (
-        "queue_order", "home", "q", "status", "filter_po_number", "filter_line_number", "filter_item", "filter_area", "filter_type",
+        "queue_order", "home", "q", "tab", "status", "filter_po_number", "filter_line_number", "filter_item", "filter_area", "filter_type",
         "created_from", "created_to", "delivery_from", "delivery_to", "schedule_from", "schedule_to", "no_delivery_date",
         "cf_asn_ref", "cf_operations_id", "cf_po_number", "cf_line_number", "cf_nupco_code", "cf_item_code",
         "cf_product_name", "cf_item", "cf_area", "cf_type", "cf_booked_qty", "cf_batch", "cf_delivery_date", "cf_remarks",
-        "cf_created_date", "cf_allocation_status", "cf_transfer_ref", "cf_status",
+        "cf_created_date", "cf_allocation_status", "cf_transfer_ref", "cf_invoice_number", "cf_status",
     )
     state = {key: request.args.get(key, "").strip() for key in keys}
     state["status"] = state["status"].upper()
@@ -1008,10 +1008,14 @@ def _booking_query_state() -> dict:
 
 
 def _allocation_payload(allocation: OperationsBatchAllocation | None) -> dict | None:
+    from .delivery_progress import remaining_allocation
     if allocation is None:
         return None
     lines = []
     for row in allocation.lines:
+        current_qty = remaining_allocation(row) if allocation.status == 'ACTIVE' else int(row.allocated_qty)
+        if current_qty <= 0:
+            continue
         receipt = row.inventory_receipt
         location = row.location
         lines.append({
@@ -1026,7 +1030,11 @@ def _allocation_payload(allocation: OperationsBatchAllocation | None) -> dict | 
             "exp_date": format_business_date(receipt.exp_date) if receipt else "",
             "main_location": location.main_location if location else "",
             "rack": location.rack if location else "",
-            "allocated_qty": int(row.allocated_qty),
+            "level": location.level if location else "",
+            "location": location.display_name if location else "",
+            "allocated_qty": current_qty,
+            "original_allocated_qty": int(row.allocated_qty),
+            "issued_qty": int(row.issued_qty or 0),
         })
     return {
         "id": int(allocation.id),
@@ -1034,7 +1042,9 @@ def _allocation_payload(allocation: OperationsBatchAllocation | None) -> dict | 
         "item_id": int(allocation.item_id),
         "item_code": allocation.item.item_code if allocation.item else "",
         "item_name": allocation.item.item_name if allocation.item else "",
-        "allocated_qty": int(allocation.allocated_qty),
+        "allocated_qty": sum(remaining_allocation(row) for row in allocation.lines) if allocation.status == 'ACTIVE' else int(allocation.allocated_qty),
+        "original_allocated_qty": int(allocation.allocated_qty),
+        "issued_qty": sum(int(row.issued_qty or 0) for row in allocation.lines),
         "status": allocation.status,
         "status_label": {"ACTIVE": "Batch Allocated", "RELEASED": "Released", "CONSUMED": "Consumed"}.get(allocation.status, allocation.status.title()),
         "created_by": allocation.creator.username if allocation.creator else "System",
@@ -1053,11 +1063,15 @@ def _booking_batch_summary(booking: OperationsBooking) -> dict:
     Location splits for the same InventoryReceipt are combined. Multi-item
     fulfillment prefixes the actual Item so repeated Batch text is unambiguous.
     """
+    from .delivery_progress import remaining_allocation
     allocations = list(booking.active_batch_allocations) or list(booking.physical_fulfillment_groups)
     grouped = {}
     distinct_item_ids = {int(row.item_id) for row in allocations if row.item_id}
     for allocation in allocations:
         for line in allocation.lines:
+            quantity = remaining_allocation(line) if allocation.status == 'ACTIVE' else int(line.allocated_qty or 0)
+            if quantity <= 0:
+                continue
             receipt = line.inventory_receipt
             if receipt is None:
                 continue
@@ -1069,7 +1083,7 @@ def _booking_batch_summary(booking: OperationsBooking) -> dict:
                 "batch": receipt.batch or "",
                 "qty": 0,
             })
-            entry["qty"] += int(line.allocated_qty or 0)
+            entry["qty"] += quantity
     rows = list(grouped.values())
     rows.sort(key=lambda row: (row["item_name"], row["batch"], row["inventory_receipt_id"]))
     multi_item = len(distinct_item_ids) > 1
@@ -1082,7 +1096,13 @@ def _booking_batch_summary(booking: OperationsBooking) -> dict:
     }
 
 
-def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool = True) -> dict:
+def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool = True, invoice_summary=None) -> dict:
+    from .delivery_progress import remaining_allocation, booking_delivered, booking_outstanding, booking_physical_outstanding
+    def physical_group_qty(row):
+        return sum(remaining_allocation(child) for child in row.lines) if row.status == 'ACTIVE' else int(row.allocated_qty)
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.booking_connections import invoice_reference_summaries,reference_summary
+    if invoice_summary is None:
+        invoice_summary=invoice_reference_summaries(current_user,booking_ids=[booking.id])['bookings'].get(booking.id,reference_summary([]))
     from .booking_services import inventory_removal_reallocation_groups
     line = booking.operations_entry
     item = booking.item or line.item
@@ -1103,7 +1123,7 @@ def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool 
     group_items = [row.item for row in (active_allocations or booking.physical_fulfillment_groups) if row.item is not None]
     actual_item = group_items[0] if len(group_items) == 1 else (replacement_item if booking.fulfillment_mode == "REPLACEMENT" else item)
     actual_items_summary = ", ".join(
-        f"{row.item.item_name} ({int(row.allocated_qty):,})"
+        f"{row.item.item_name} ({physical_group_qty(row):,})"
         for row in (active_allocations or booking.physical_fulfillment_groups)
         if row.item is not None
     )
@@ -1127,6 +1147,7 @@ def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool 
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.lifecycle import booking_lifecycle, delivery_lifecycle
     lifecycle = delivery_lifecycle(request_parent) if request_parent is not None else booking_lifecycle(booking)
     return {
+        **invoice_summary,
         "lifecycle": lifecycle,
         "id": int(booking.id),
         "booking_line_id": int(booking.id),
@@ -1159,7 +1180,8 @@ def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool 
                 "item_code": row.item.item_code if row.item else "",
                 "nupco_code": row.item.nupco_code if row.item else "",
                 "item_name": row.item.item_name if row.item else "",
-                "physical_qty": int(row.allocated_qty),
+                "physical_qty": physical_group_qty(row),
+                "original_physical_qty": int(row.allocated_qty),
                 "allocation_ref": row.allocation_ref,
                 "status": row.status,
             }
@@ -1176,6 +1198,8 @@ def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool 
         "batch_lines": batch_summary["rows"],
         "actual_fulfillment_qty": int(booking.physical_delivery_qty),
         "physical_delivery_qty": int(booking.physical_delivery_qty),
+        "physical_pending_qty": booking_physical_outstanding(booking),
+        "booked_pending_qty": booking_outstanding(booking),
         "collective_fulfillment": collective,
         "fulfillment_owner_booking_id": str(booking.fulfillment_owner_booking_id) if booking.fulfillment_owner_booking_id else None,
         "delivery_action_id": str(booking.fulfillment_owner_booking_id or booking.id),
@@ -1192,8 +1216,8 @@ def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool 
             else (format_business_date(booking.delivery_date) if booking.delivery_date else "Not scheduled"),
         # Backward-compatible per-booking delivered value for older callers.
         # The current Booking Status UI uses line_delivered_qty instead.
-        "delivered_qty": int(booking.booked_qty) if booking.status in ("DELIVERED", "RETURNED") else 0,
-        "allocated_qty": sum(int(row.allocated_qty) for row in active_allocations),
+        "delivered_qty": booking_delivered(booking),
+        "allocated_qty": sum(remaining_allocation(child) for row in active_allocations for child in row.lines),
         "allocation_status": ("Stock reselection required" if reallocation_groups else "Collective allocation" if booking.fulfillment_owner_booking_id else "Batch Allocated" if active_allocations else (allocation_data["status_label"] if allocation_data else "Not Allocated")),
         "allocation": allocation_data,
         "allocations": allocation_groups,
@@ -1228,7 +1252,7 @@ def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool 
             "allocation_id": str(group.id), "allocation_ref": group.allocation_ref,
             "item_name": group.item.item_name if group.item else "Item",
             "item_code": group.item.item_code if group.item else "",
-            "quantity": int(group.allocated_qty),
+            "quantity": max(0,int(group.allocated_qty)-sum(int(child.issued_qty or 0) for child in group.lines)),
             "url": url_for("operations.allocate_booking_page", booking_id=group.operations_booking_id,
                            replacement_allocation_id=group.id),
         } for group in reallocation_groups],
@@ -1264,7 +1288,8 @@ def booked_qty():
     state = _booking_query_state()
     open_id = request.args.get("open_booking", type=int)
     from .schedule_presentation import queue_order, page_size
-    from .schedule_queries import schedule_page, source_request
+    from .schedule_queries import (schedule_page, source_request, normalize_schedule_tab,
+                                   schedule_record_tab, schedule_tab_counts)
     state["queue_order"] = queue_order(state.get("queue_order"))
     selected = request.args.get("schedule_selected", "") or (str(open_id) if open_id else "")
     # Existing notification/bookmark URLs identify a child Booking. Resolve its
@@ -1279,12 +1304,41 @@ def booked_qty():
             if db.session.get(ASNBooking, selected_child.booking_header_id):selected=f"asn:{selected_child.booking_header_id}"
     elif not (selected.startswith(("drq:", "asn:")) and selected[4:].isdigit() and 0 < int(selected[4:]) <= 9223372036854775807):
         selected = ""
+    requested_tab = normalize_schedule_tab(state)
+    state["tab"] = schedule_record_tab(selected, user=current_user) if selected else requested_tab
+    state["tab"] = state["tab"] or requested_tab
+    # A direct source-record link takes precedence over a stale outcome filter
+    # from another lifecycle tab. Preserve all unrelated explicit filters.
+    if selected and state["tab"] != requested_tab:
+        state["status"] = state["cf_status"] = ""
     per_page = page_size(state)
     parent_page = schedule_page(state=state, user=current_user, page=request.args.get("page", 1, type=int),
-                                per_page=per_page, selected_key=selected if open_id else None)
+                                per_page=per_page, selected_key=selected or None)
+    tab_counts = schedule_tab_counts(state=state, user=current_user)
+    query_args = {key: value for key, value in request.args.items()
+                  if key not in {"schedule_selected", "open_booking"}}
+    query_args["tab"] = state["tab"]
+    for status_key in ("status", "cf_status"):
+        if not state[status_key]:
+            query_args.pop(status_key, None)
+    tab_labels = (("pending", "Pending Delivery"), ("delivered", "Delivered / Partial"),
+                  ("returned", "Returned / Partial"), ("closed", "Cancelled / Not Delivered / Review"))
+    schedule_tabs = []
+    for key, label in tab_labels:
+        args = {name: value for name, value in query_args.items()
+                if name not in {"page", "status", "cf_status", "action_required"}}
+        args["tab"] = key
+        schedule_tabs.append({"key": key, "label": label, "count": tab_counts.get(key, 0),
+                              "url": url_for("operations.booked_qty", **args)})
     children = [booking for record in parent_page.items for booking in record.bookings]
+    child_schedule_status = {booking.id: (record.status_code, record.status_label)
+                             for record in parent_page.items for booking in record.bookings}
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.booking_connections import invoice_reference_summaries,reference_summary
+    invoice_summaries=invoice_reference_summaries(current_user,booking_ids=[booking.id for booking in children])
     booking_page = Page(children, parent_page.page, parent_page.per_page, len(children))
     for booking in booking_page.items:
+        booking.report_schedule_status_code, booking.report_schedule_status_label = child_schedule_status[booking.id]
+        booking.report_invoice_summary=invoice_summaries['bookings'].get(booking.id,reference_summary([]))
         batch_summary = _booking_batch_summary(booking)
         booking.report_batch_lines = batch_summary["rows"]
         booking.report_batch_summary = batch_summary["display"]
@@ -1301,13 +1355,13 @@ def booked_qty():
         booking_page=booking_page,
         schedule_page=parent_page,
         state=state,
+        schedule_tabs=schedule_tabs,
         booking_permissions=permissions,
         booking_columns=BOOKING_TABLE_COLUMNS,
         booking_chooser_columns=BOOKING_CHOOSER_COLUMNS,
         booking_default_columns=BOOKING_DEFAULT_COLUMN_KEYS,
         selected_booking=selected,
-        schedule_query_args={key: value for key, value in request.args.items()
-                             if key not in {"schedule_selected", "open_booking"}},
+        schedule_query_args=query_args,
     )
 
 
@@ -1328,8 +1382,14 @@ def delivery_request_schedule_preview(request_id: int):
                       and not scope_for_user(current_user).restricted)
     scoped = OperationsDeliveryRequestView(row, tuple(record.visible_lines))
     request_summary = delivery_request_presenter(scoped, warehouse=warehouse_view)
+    from SIERRA_HEALTHCARE.app.modules.transfer_out.navigation import source_transfer_navigation
+    transfer_navigation = source_transfer_navigation(current_user, 'REQUEST', request_id)
+    from .schedule_lifecycle_projection import schedule_history
+    history = schedule_history(current_user, 'REQUEST', request_id)
     response = current_app.make_response(render_template("operations/_schedule_request_preview.html",
         schedule=record, delivery_request=scoped, comparison_groups=request_summary['comparisons'],
+        schedule_history=history, schedule_history_key=record.key,
+        transfer_navigation=transfer_navigation,
         request_summary=request_summary, requester_view=not warehouse_view, warehouse_view=warehouse_view,
         booking_permissions=module_permissions(current_user, BOOKING_PERMISSION_KEY),
         delivery_actions=__import__("SIERRA_HEALTHCARE.app.modules.operations.delivery_actions",fromlist=["delivery_action_state"]).delivery_action_state(row, current_user)))
@@ -1338,6 +1398,55 @@ def delivery_request_schedule_preview(request_id: int):
     response.headers["X-APEX-Workspace"] = "healthcare"
     response.vary.add("Cookie")
     return response
+
+
+def _delivery_schedule_correction(request_id, *, review=False):
+    from SIERRA_HEALTHCARE.app.modules.delivery_requests.schedule_lifecycle import (
+        ScheduleLifecycleError, confirm_not_delivered, reschedule_request, schedule_controls)
+    from SIERRA_HEALTHCARE.app.modules.delivery_requests.lifecycle import delivery_lifecycle
+    from SIERRA_HEALTHCARE.app.modules.delivery_requests.delivery_timing import finalized_delivery_window
+    payload = request.get_json(silent=True)
+    allowed = {'cycle', 'version', 'remarks'} if review else {'cycle', 'version', 'delivery', 'reason'}
+    if not isinstance(payload, dict) or set(payload) - allowed:
+        return jsonify(ok=False, error='Submit the current delivery version and the requested correction fields.'), 400
+    try:
+        shared = dict(request_id=request_id, actor_user=current_user,
+            expected_cycle=payload.get('cycle'), expected_version=payload.get('version'))
+        row = (confirm_not_delivered(**shared, remarks=payload.get('remarks')) if review else
+            reschedule_request(**shared, delivery=payload.get('delivery'), reason=payload.get('reason')))
+        controls = schedule_controls(row, current_user)
+        status = delivery_lifecycle(row)
+        result = {'ok': True, 'id': str(row.id), 'request_id': str(row.id),
+            'status': row.status, 'status_code': status['code'], 'status_label': status['label'],
+            'css_class': status['css_class'], 'version': controls['version'], 'cycle': controls['cycle'],
+            'timing': finalized_delivery_window(row),
+            'controls_html': render_template('delivery_requests/_schedule_controls_0270.html',
+                delivery_request=row, schedule_controls=controls),
+            'message': 'Not Delivered confirmed. Your remarks were recorded.' if review else 'Delivery date updated.'}
+        db.session.commit()
+        return jsonify(result)
+    except ScheduleLifecycleError as exc:
+        db.session.rollback()
+        return jsonify(ok=False, error=str(exc)), exc.status_code
+    except ValueError as exc:
+        db.session.rollback()
+        return jsonify(ok=False, error=str(exc)), 409
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception('Delivery Request schedule correction failed request_id=%s', request_id)
+        return jsonify(ok=False, error='The delivery update could not be saved. All existing records were preserved.'), 500
+
+
+@bp.post('/booked-qty/requests/<int:request_id>/delivery-date')
+@login_required
+def update_request_delivery_date(request_id):
+    return _delivery_schedule_correction(request_id)
+
+
+@bp.post('/booked-qty/requests/<int:request_id>/not-delivered')
+@login_required
+def confirm_request_not_delivered(request_id):
+    return _delivery_schedule_correction(request_id, review=True)
 
 
 @bp.get("/booked-qty/book")
@@ -1551,8 +1660,14 @@ def delivery_schedule_preview(booking_id: int):
         abort(404)
     # Use the same canonical booking serializer as the existing details modal.
     data = _booking_payload(booking)
+    from SIERRA_HEALTHCARE.app.modules.transfer_out.navigation import source_transfer_navigation
+    transfer_navigation = source_transfer_navigation(current_user, 'BOOKING', booking.id)
+    from .schedule_lifecycle_projection import schedule_history
+    history = schedule_history(current_user, 'BOOKING', booking.id)
     response = current_app.make_response(render_template(
         "operations/_schedule_preview.html", booking=booking, detail=data,
+        schedule_history=history, schedule_history_key=str(booking.id),
+        transfer_navigation=transfer_navigation,
         booking_permissions=module_permissions(current_user, BOOKING_PERMISSION_KEY),
         delivery_actions=_standalone_booking_actions(booking)))
     response.headers["Cache-Control"] = "private, no-store"
@@ -1789,7 +1904,7 @@ def _booking_excel_datetime(value):
 
 def _booking_export_status(status: str) -> str:
     return {
-        "AWAITING_DELIVERY": "Pending",
+        "AWAITING_DELIVERY": "Pending Delivery",
         "DELIVERED": "Delivered",
         "PARTIALLY_RETURNED": "Partially Returned",
         "RETURNED": "Returned",
@@ -1801,22 +1916,37 @@ def _booking_export_status(status: str) -> str:
 @login_required
 @booking_view_required
 def export_bookings():
-    from .schedule_queries import schedule_parent_export_rows, schedule_asn_export_rows, source_request
+    from .schedule_queries import (schedule_parent_export_rows, schedule_asn_export_rows,
+                                   schedule_booking_export_statement, source_request, normalize_schedule_tab)
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.delivery_timing import finalized_delivery_window
     state = _booking_query_state()
+    state['tab'] = normalize_schedule_tab(state)
     bookings = db.session.execute(
-        booking_export_statement(state=state, user=current_user).execution_options(stream_results=True, max_row_buffer=1000)
+        schedule_booking_export_statement(state=state, user=current_user).execution_options(stream_results=True, max_row_buffer=1000)
     ).scalars().unique().yield_per(1000)
 
     headers = [
         "Booking Ref", "Operations ID", "PO Number", "Line Number", "NUPCO Code", "Item Code", "Product Name",
         "Area", "Type", "Booked Quantity", "Batch", "Delivery Date", "Remarks", "Stock Allocation Status", "Status", "Created Date", "Delivered Date", "Cancelled Date",
-        "Cancellation Reason", "Transfer Out Ref", "Returned Quantity", "Return Status", "Return Ref(s)",
+        "Cancellation Reason", "Transfer Out Ref", "Returned Quantity", "Return Status", "Return Ref(s)", "Invoice Number",
     ]
 
     def rows():
-        for booking in bookings:
-            payload = _booking_payload(booking, include_line_tracking=False)
+      from SIERRA_HEALTHCARE.app.modules.customer_delivery.booking_connections import invoice_reference_summaries,reference_summary
+      from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
+      from .schedule_lifecycle_projection import evidence_by_keys
+      for batch in bookings.partitions(100):
+        summaries=invoice_reference_summaries(current_user,booking_ids=[booking.id for booking in batch])
+        asn_ids = set(db.session.scalars(select(ASNBooking.id).where(
+            ASNBooking.id.in_([booking.booking_header_id for booking in batch]))))
+        schedule_keys = {}
+        for booking in batch:
+            parent = source_request(booking)
+            schedule_keys[booking.id] = ('drq', parent.id) if parent is not None else (
+                ('asn', booking.booking_header_id) if booking.booking_header_id in asn_ids else ('booking', booking.id))
+        schedule_states = evidence_by_keys(list(set(schedule_keys.values())), user=current_user)
+        for booking in batch:
+            payload = _booking_payload(booking, include_line_tracking=False,invoice_summary=summaries['bookings'].get(booking.id,reference_summary([])))
             parent = source_request(booking)
             window = finalized_delivery_window(parent) if parent is not None else None
             # A DRQ date window stays one window, never daily booking rows. Keep
@@ -1825,9 +1955,10 @@ def export_bookings():
             yield (
                 payload["booking_ref"], payload["operations_id"], payload["po_number"], payload["line_number"],
                 payload["nupco_code"], payload["item_code"], payload["product_name"], payload["area"], payload["type"],
-                payload["booked_qty"], payload["batch"], delivery, payload["remarks"], payload["allocation_status"], _booking_export_status(payload["status"]),
+                payload["booked_qty"], payload["batch"], delivery, payload["remarks"], payload["allocation_status"],
+                schedule_states.get(schedule_keys[booking.id], {}).get('status_label', _booking_export_status(payload["status"])),
                 _booking_excel_datetime(booking.created_at), _booking_excel_datetime(booking.delivered_at), _booking_excel_datetime(booking.cancelled_at),
-                payload["cancellation_reason"], payload["transfer_ref"], payload["returned_qty"], payload["return_status"], ", ".join(payload["return_refs"]),
+                payload["cancellation_reason"], payload["transfer_ref"], payload["returned_qty"], payload["return_status"], ", ".join(payload["return_refs"]), payload['invoice_numbers'],
             )
 
     output = xlsx_response_bytes(
@@ -1836,6 +1967,8 @@ def export_bookings():
         report_name="Delivery Schedule Report",
         sheet_name="Delivery Schedule",
         filters={
+            "Delivery Schedule View": {"pending": "Pending Delivery", "delivered": "Delivered / Partial",
+                                       "returned": "Returned / Partial", "closed": "Cancelled / Not Delivered / Review"}[state['tab']],
             "PO Number": state["filter_po_number"] or state["cf_po_number"] or None,
             "Line Number": state["filter_line_number"] or state["cf_line_number"] or None,
             "Item": state["filter_item"] or state["cf_item"] or None,
@@ -1857,22 +1990,23 @@ def export_bookings():
             "Delivery Date": state["cf_delivery_date"] or None,
             "Stock Allocation Status": state["cf_allocation_status"] or None,
             "Transfer Out Ref": state["cf_transfer_ref"] or None,
+            "Invoice Number": state["cf_invoice_number"] or None,
         },
         total_columns=["Booked Quantity"],
         extra_sheets=[{
             "name": "Delivery Requests",
-            "headers": ["DRQ Reference", "Delivery Type", "Hospital / Destination", "Area", "Number of Meals", "Box Size",
+            "headers": ["DRQ Reference", "Delivery Type", "Hospital / Destination", "Area", "Number of Breads", "Number of Meals", "Box Size",
                         "Requested Delivery", "Warehouse Confirmed Delivery", "Status", "Requested Lines",
-                        "PO References", "Booking References", "Transfer Out References"],
+                        "PO References", "Booking References", "Transfer Out References", "Invoice Number"],
             "rows": schedule_parent_export_rows(state=state, user=current_user),
             "note": "One row per canonical Delivery Request. The Delivery Schedule sheet preserves its operational booking-line history. Delivery windows are not expanded into daily schedules.",
-            "text_columns": ["DRQ Reference", "PO References", "Booking References", "Transfer Out References"],
-            "wrap_columns": ["Requested Delivery", "Warehouse Confirmed Delivery", "PO References", "Booking References", "Transfer Out References"],
+            "text_columns": ["DRQ Reference", "PO References", "Booking References", "Transfer Out References", "Invoice Number"],
+            "wrap_columns": ["Requested Delivery", "Warehouse Confirmed Delivery", "PO References", "Booking References", "Transfer Out References", "Invoice Number"],
         },{
             "name": "ASN Booking Parents",
-            "headers": ["ASN Number","ASN Status","Delivery Date","Item Count","Line Count","PO References","ASN Quantity","Physical Booked Quantity","Allocated Quantity","Unallocated Quantity"],
+            "headers": ["ASN Number","ASN Status","Delivery Date","Item Count","Line Count","PO References","ASN Quantity","Physical Booked Quantity","Allocated Quantity","Unallocated Quantity","Invoice Number"],
             "rows": schedule_asn_export_rows(state=state,user=current_user),
-            "text_columns": ["ASN Number","PO References"],
+            "text_columns": ["ASN Number","PO References","Invoice Number"],
             "note": "One canonical ASN Booking parent; totals and PO references contain only authorized Sales-area lines.",
         }],
     )
@@ -1940,69 +2074,15 @@ def booking_delivery(booking_id: int):
         from SIERRA_HEALTHCARE.app.modules.asn_booking.services import guard_booking_action
         asn = db.session.get(ASNBooking, booking.booking_header_id)
         if asn is not None:
-            guard_booking_action(booking, current_user, 'deliver')
+            guard_booking_action(booking, current_user, 'deliver', preparing=True)
         validate_booking_line(line, require_descriptive_fields=asn is None)
-        if active_allocations:
-            _stock_context([booking])
     except PermissionError:
         abort(403)
     except BookingValidationError as exc:
         return _delivery_action_error(exc, page=True)
-    actual_replacement = collective or any(int(row.item_id) != int(booking.item_id) for row in active_allocations) if active_allocations else collective or booking.fulfillment_mode == "REPLACEMENT"
-    values = {
-        "destination_type": "Hospital" if str(line.hospital or "").strip() else "Customer",
-        "destination_name": str(line.hospital or f"Operations PO {line.order.external_po_number}").strip(),
-        "external_reference": asn.asn_number if asn else booking.booking_ref,
-        "transfer_date": business_today().isoformat(),
-        "remarks": (f"ASN {asn.asn_number} · " if asn else "") + f"Operations delivery · {booking.booking_ref} · PO {line.order.external_po_number} / Line {line.line_number}",
-        "replacement_mode": "replacement" if actual_replacement else "normal",
-    }
-    return render_template(
-        "transfer_out/new.html",
-        values=values,
-        line_rows=[{
-            "allocation_id": int(row.inventory_allocation_id),
-            "quantity": str(int(row.allocated_qty)),
-            "inventory_id": int(row.inventory_receipt_id),
-            "inventory_ref": row.inventory_receipt.display_reference,
-            "item_id": int(group.item_id),
-            "item_code": group.item.item_code if group.item else "",
-            "nupco_code": group.item.nupco_code if group.item else "",
-            "item_name": group.item.item_name if group.item else "",
-            "batch": row.inventory_receipt.batch,
-            "mfg_date": format_business_date(row.inventory_receipt.mfg_date),
-            "exp_date": format_business_date(row.inventory_receipt.exp_date),
-            "location_id": int(row.location_id),
-            "main_location": row.location.main_location,
-            "warehouse_code": row.location.warehouse_code,
-            "rack": row.location.rack,
-            "level": row.location.level,
-            "location": __import__("SIERRA_HEALTHCARE.app.modules.locations.display",fromlist=["location_display_name"]).location_display_name(row.location),
-            "available_qty": int(row.allocated_qty),
-        } for group in active_allocations for row in group.lines],
-        replacement_original_rows=([{
-            "item_id": str(member.item_id),
-            "item_code": member.item.item_code,
-            "nupco_code": member.item.nupco_code,
-            "item_name": member.item.item_name,
-            "reference_qty": int(member.booked_qty),
-            "po_ref": f"PO {line.order.external_po_number} / Line {member.operations_entry.line_number}",
-        } for member in collective_members] if actual_replacement else []),
-        booking_preallocated=bool(active_allocations),
-        booking_initial_step=1 if asn else 2,
-        asn_booking_context=asn,
-        destination_types=("Customer", "Hospital", "Branch", "Other Warehouse", "Other"),
-        booking_delivery_mode=True,
-        booking=booking,
-        booking_context=_booking_payload(booking),
-        booking_delivery_action=url_for("operations.confirm_booking_delivery", booking_id=booking.id),
-        booking_delivery_back_url=url_for("asn_booking.detail",asn_id=asn.id) if asn else url_for("operations.booked_qty"),
-        booking_item_lookup_url=url_for("operations.booking_stock_items", booking_id=booking.id),
-        booking_supplier_lookup_url=url_for("operations.booking_stock_suppliers", booking_id=booking.id),
-        booking_batch_lookup_url=url_for("operations.booking_stock_batches", booking_id=booking.id, item_id=0),
-        booking_location_lookup_url=url_for("operations.booking_stock_locations", booking_id=booking.id, inventory_id=0),
-        booking_batch_locations_url=url_for("operations.booking_stock_batch_locations", booking_id=booking.id),
-    )
+    return redirect(url_for('customer_delivery.prepare', booking_header_id=booking.booking_header_id,
+        booking_id=booking.id))
+
 
 
 def _submitted_booking_transfer_lines() -> list[dict]:
@@ -2280,6 +2360,12 @@ def review_line_change(line_id, proposal_id):
 
 # 0202: one canonical parent entry point shared by Warehouse and Delivery Schedule.
 @bp.app_template_global()
+def delivery_schedule_controls(row, user):
+    from SIERRA_HEALTHCARE.app.modules.delivery_requests.schedule_lifecycle import schedule_controls
+    return schedule_controls(row, user)
+
+
+@bp.app_template_global()
 def delivery_action_state(row, user):
     from .delivery_actions import delivery_action_state as present
     return present(row, user)
@@ -2317,46 +2403,9 @@ def _delivery_action_error(exc, *, page=False, request_id=None):
 @bp.get("/booked-qty/requests/<int:request_id>/delivery")
 @login_required
 def request_delivery(request_id: int):
-    from types import SimpleNamespace
-    from .delivery_actions import DeliveryActionError, prepare_request_delivery, delivery_return_url
-    try:
-        context = prepare_request_delivery(request_id=request_id, user=current_user)
-    except BookingValidationError as exc:
-        return _delivery_action_error(exc, page=True, request_id=request_id)
-    row = context["request"]
-    if context["completed"]:
-        if request.accept_mimetypes.best == "application/json":
-            return jsonify(ok=True, already_completed=True, request_id=str(row.id), status="DELIVERED",
-                message="This delivery is already complete. No additional Transfer Out was created.",
-                redirect_url=delivery_return_url(row, current_user))
-        return redirect(delivery_return_url(row, current_user))
-    bookings = context["bookings"]
-    model = SimpleNamespace(id=row.id, physical_delivery_qty=context["quantity"])
-    details = {"booking_ref": row.request_ref, "operations_id": "—",
-        "po_number": row.order_reference, "line_number": "Multiple lines" if len(row.lines)>1 else row.lines[0].operations_entry.line_number,
-        "product_name": f"{len(row.lines)} requested Items", "fulfillment_mode": "REPLACEMENT" if context["values"]["replacement_mode"] == "replacement" else "NORMAL",
-        "is_multi_item_fulfillment": len({line['item_id'] for line in context['lines']})>1,
-        "actual_delivery_items_summary": ", ".join(dict.fromkeys(line['item_name'] for line in context['lines'])),
-        "replacement_item_name": "", "booked_qty": sum(int(b.booked_qty) for b in bookings if b.status=='AWAITING_DELIVERY'),
-        "physical_delivery_qty": context["quantity"], "actual_delivery_item_id": context["lines"][0]["item_id"],
-        "actual_delivery_item_name": context["lines"][0]["item_name"], "item_code": "", "replacement_item_code": "", "nupco_code": "", "replacement_nupco_code": ""}
-    from SIERRA_HEALTHCARE.app.modules.delivery_requests.presentation import canonical_po_references
-    delivery_po_numbers = ", ".join(reference["number"] for reference in canonical_po_references(row))
-    return render_template("transfer_out/new.html", values=context["values"], line_rows=context["lines"],
-        replacement_original_rows=[{"item_id": str(b.item_id), "item_name": b.item.item_name, "item_code": b.item.item_code,
-            "nupco_code": b.item.nupco_code, "reference_qty": b.booked_qty,
-            "po_ref": b.operations_entry.order.external_po_number} for b in bookings if b.status=='AWAITING_DELIVERY'],
-        booking_preallocated=True, booking_initial_step=2 if context["details_complete"] else 1, booking_delivery_mode=True,
-        delivery_request_context=row, delivery_context_key=context["context_key"],
-        delivery_po_numbers=delivery_po_numbers or ("Awaiting Warehouse Assignment" if row.is_celiac else "Not Applicable"),
-        delivery_destination_locked=context["destination_locked"],
-        delivery_details_url=url_for("operations.request_delivery_details", request_id=row.id),
-        booking=model, booking_context=details, destination_types=("Hospital",),
-        booking_delivery_action=url_for("operations.confirm_request_delivery_route", request_id=row.id),
-        booking_delivery_back_url=delivery_return_url(row, current_user),
-        booking_delivery_back_label="Delivery Schedule" if module_permissions(current_user, BOOKING_PERMISSION_KEY).view else "View Request",
-        booking_item_lookup_url="", booking_supplier_lookup_url="", booking_batch_lookup_url="",
-        booking_location_lookup_url="", booking_batch_locations_url="")
+    # The shared source-first preparation page performs the canonical request
+    # scope checks. No header draft or physical action is created by this GET.
+    return redirect(url_for('customer_delivery.prepare', request_id=request_id))
 
 
 @bp.post("/booked-qty/requests/<int:request_id>/delivery/details")

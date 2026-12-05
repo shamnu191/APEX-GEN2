@@ -106,7 +106,7 @@
   {% if request.endpoint == 'inventory.add_receipt' %}<script src="{{ url_for('static', filename='js/direct_receipts.js') }}?v=0156" defer></script>{% endif %}
   {% if request.blueprint == 'inventory' %}<script src="{{ url_for('static', filename='js/pending_allocation.js') }}?v=20261023-existing-aisles-v1" defer></script>{% endif %}
   {% if request.blueprint in ('procurement','ready_to_ship') %}<script src="{{ url_for('static', filename='js/multi_po_dispatch.js') }}?v=0164" defer></script>{% endif %}
-  {% if request.blueprint == 'transfer_out' or booking_delivery_mode|default(false) %}<script src="{{ url_for('static', filename='js/phase6.js') }}?v=0208" defer></script>{% endif %}
+  {% if request.blueprint == 'transfer_out' or booking_delivery_mode|default(false) %}<script src="{{ url_for('static', filename='js/phase6.js') }}?v=0269" defer></script>{% endif %}
   {% if request.endpoint in ('procurement.my_orders','procurement.my_order_details') %}<script src="{{ url_for('static', filename='js/my_orders.js') }}?v=0141" defer></script>{% endif %}
   {% if request.endpoint == 'procurement.request_cancellation_page' %}<script src="{{ url_for('static', filename='js/request_cancellation.js') }}?v=0122" defer></script>{% endif %}
   {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/apex_reference_ui.js') }}?v=20261024-reference-1" defer></script>{% endif %}
@@ -119,8 +119,8 @@
 <script src="{{ url_for('static',filename='js/preview_loading.js') }}?v=0158"></script>
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/empty_previews.js') }}" data-empty-preview-assets="{{ url_for('static',filename='img/empty/shipments.svg') }}" defer></script>{% endif %}
 <script src="{{ url_for('static', filename='js/launcher_customization.js') }}?v=0181-compact-panel" defer></script>
-{% if request.blueprint in ('asn_booking','operations') %}<link rel="stylesheet" href="{{ url_for('static',filename='css/asn_detail_0228.css') }}"><script src="{{ url_for('static',filename='js/asn_closure_0233.js') }}?v=0235" defer></script><script src="{{ url_for('static',filename='js/asn_detail_0228.js') }}?v=0240" defer></script><script src="{{ url_for('static',filename='js/asn_review_0240.js') }}?v=0240" defer></script><script src="{{ url_for('static',filename='js/asn_preview_0235.js') }}?v=0240" defer></script>{% endif %}
-<link rel="stylesheet" href="{{ url_for('static',filename='css/business_dates_0235.css') }}"><script src="{{ url_for('static',filename='js/business_dates_0235.js') }}?v=0240" defer></script>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/business_dates_0235.css') }}"><script src="{{ url_for('static',filename='js/business_dates_0235.js') }}?v=0264" defer></script>
+{% if request.blueprint in ('asn_booking','operations') %}<link rel="stylesheet" href="{{ url_for('static',filename='css/asn_detail_0228.css') }}"><script src="{{ url_for('static',filename='js/asn_closure_0233.js') }}?v=0235" defer></script><script src="{{ url_for('static',filename='js/asn_detail_0228.js') }}?v=0268" defer></script><script src="{{ url_for('static',filename='js/asn_review_0240.js') }}?v=0240" defer></script><script src="{{ url_for('static',filename='js/asn_preview_0235.js') }}?v=0240" defer></script>{% endif %}
 {% if module_section_configuration %}<script id="moduleSectionConfiguration" type="application/json">{{ module_section_configuration|tojson }}</script><link rel="stylesheet" href="{{ url_for('static',filename='css/module_sections.css') }}"><script src="{{ url_for('static',filename='js/module_sections.js') }}" defer></script>{% endif %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/workflow_tracker.css') }}?v=0254">
 <script src="{{ url_for('static',filename='js/workflow_tracker.js') }}?v=0255" defer></script>

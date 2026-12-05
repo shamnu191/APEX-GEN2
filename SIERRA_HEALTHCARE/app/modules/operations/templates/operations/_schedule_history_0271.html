@@ -1,0 +1,24 @@
+{% set history_key = schedule_history_key|replace(':','-') %}
+<section id="scheduleDeliveryHistory-{{ history_key }}" class="schedule-history-0271" aria-label="Actual delivery and return history">
+  <h3>Delivery Progress</h3>
+  <dl class="schedule-progress-metrics">
+    {% for key,label in [('booked_qty','Original Booked Qty'),('delivered_coverage_qty','Delivered Coverage'),('outstanding_qty','Outstanding Delivery'),('transferred_qty','Physical Transferred'),('returned_qty','Physical Returned'),('net_coverage_qty','Net Delivery Coverage')] %}
+    <div id="scheduleMetric-{{ history_key }}-{{ key }}"><dt>{{ label }}</dt><dd data-schedule-metric="{{ key }}">{{ '{:,}'.format(schedule_history[key]) }}</dd></div>
+    {% endfor %}
+  </dl>
+  {% if schedule_history.transfers %}
+  <dl class="schedule-history-dates"><div id="scheduleActualDate-{{ history_key }}"><dt>Actual Transfer Out Date</dt><dd>{{ schedule_history.transfer_date }}{% if schedule_history.latest_transfer_date and schedule_history.latest_transfer_date != schedule_history.transfer_date %} – {{ schedule_history.latest_transfer_date }}{% endif %}</dd></div><div id="scheduleNetPhysical-{{ history_key }}"><dt>Net Physical Delivered</dt><dd>{{ '{:,}'.format(schedule_history.net_physical_qty) }}</dd></div></dl>
+  <details id="scheduleTransfers-{{ history_key }}" class="schedule-history-group"{% if schedule_history.tab in ('delivered','returned') %} open{% endif %}><summary id="scheduleTransfersSummary-{{ history_key }}">Transfer Out History ({{ schedule_history.transfers|length }})</summary>
+    <div class="table-wrap"><table id="scheduleTransferTable-{{ history_key }}" class="erp-table schedule-history-table" data-layout-key="operations.delivery_schedule.transfer_history" data-layout-module="Delivery Schedule" data-layout-label="Actual Transfer Out History" data-layout-permissions="operations_booked_qty" data-layout-workspaces="healthcare"><thead><tr><th id="scheduleTransferReferenceColumn-{{ history_key }}" data-layout-column="reference">Transfer Out Reference</th><th id="scheduleTransferDateColumn-{{ history_key }}" data-layout-column="transfer_date">Actual Transfer Out Date</th></tr></thead><tbody>
+    {% for transfer in schedule_history.transfers %}<tr id="scheduleTransfer-{{ history_key }}-{{ transfer.id }}"><td>{% if transfer.url %}<a id="scheduleTransferLink-{{ history_key }}-{{ transfer.id }}" href="{{ transfer.url }}">{{ transfer.reference }}</a>{% else %}{{ transfer.reference }}{% endif %}</td><td>{{ transfer.date }}</td></tr>{% endfor %}
+    </tbody></table></div>
+  </details>
+  {% endif %}
+  {% if schedule_history.returns %}
+  <details id="scheduleReturns-{{ history_key }}" class="schedule-history-group" open><summary id="scheduleReturnsSummary-{{ history_key }}">Transfer Return History ({{ schedule_history.returns|length }})</summary>
+    <div class="table-wrap"><table id="scheduleReturnTable-{{ history_key }}" class="erp-table schedule-history-table" data-layout-key="operations.delivery_schedule.return_history" data-layout-module="Delivery Schedule" data-layout-label="Actual Transfer Return History" data-layout-permissions="operations_booked_qty" data-layout-workspaces="healthcare"><thead><tr><th id="scheduleReturnReferenceColumn-{{ history_key }}" data-layout-column="reference">Transfer Return Reference</th><th id="scheduleReturnTransferColumn-{{ history_key }}" data-layout-column="transfer_reference">Transfer Out Reference</th><th id="scheduleReturnDateColumn-{{ history_key }}" data-layout-column="return_date">Return Date</th><th id="scheduleReturnQuantityColumn-{{ history_key }}" data-layout-column="returned_quantity">Physical Returned Qty</th></tr></thead><tbody>
+    {% for returned in schedule_history.returns %}<tr id="scheduleReturn-{{ history_key }}-{{ returned.id }}"><td>{% if returned.url %}<a id="scheduleReturnLink-{{ history_key }}-{{ returned.id }}" href="{{ returned.url }}">{{ returned.reference }}</a>{% else %}{{ returned.reference }}{% endif %}</td><td>{{ returned.transfer_reference }}</td><td>{{ returned.date }}</td><td>{{ '{:,}'.format(returned.quantity) }}</td></tr>{% endfor %}
+    </tbody></table></div>
+  </details>
+  {% endif %}
+</section>

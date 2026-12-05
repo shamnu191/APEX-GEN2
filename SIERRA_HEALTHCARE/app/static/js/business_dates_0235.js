@@ -1,7 +1,7 @@
 /* Date-only Saudi business rules. No UTC slicing and no changes to stored history. */
 (() => {
   'use strict';
-  const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  const today=()=>{const parts=new Intl.DateTimeFormat('en-GB-u-ca-gregory-nu-latn',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());const values=Object.fromEntries(parts.map(part=>[part.type,part.value]));return `${values.year}-${values.month}-${values.day}`;};
   const shift=(value,days)=>{const d=new Date(value+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10);};
   const actualIds=new Set(['newDispatchDate','statusConfirmDate','transfer_date','factoryDispatchDate','oshTransferDate','whhTransferDate','wrArrivalDate','wrClearedPortDate','mpdDispatchDate','readyDispatchDate','shipmentPortArrivalDate','shipmentClearedPortDate','shipmentWarehouseArrivalDate']);
   const readyIds=new Set(['readyCommonDate']);

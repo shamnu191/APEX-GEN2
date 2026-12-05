@@ -29,7 +29,7 @@ from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import (
 )
 from SIERRA_HEALTHCARE.app.modules.items.models import Item
 from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrderLine
-from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
+from .quantity_eligibility import preparation_quantity_snapshots_by_line_ids
 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import can_access_operations_line
 
 
@@ -168,17 +168,17 @@ def delivery_line_availability(lines: list[OperationsOrderLine] | tuple[Operatio
         return []
     line_ids = [int(line.id) for line in lines]
     active_map = active_requested_qty_by_entry(line_ids)
-    tracking_map = tracking_quantity_snapshots_by_line_ids(line_ids)
+    tracking_map = preparation_quantity_snapshots_by_line_ids(line_ids)
     result: list[DeliveryLineAvailability] = []
     for line in lines:
         if line.item_id is None:
             continue
         tracking = tracking_map.get(int(line.id))
-        remaining_qty = int(tracking.bookable_qty if tracking is not None else int(line.quantity or 0))
+        remaining_qty = int(tracking.canonical_bookable_qty if tracking is not None else int(line.quantity or 0))
         active_qty = max(0, int(active_map.get(int(line.id), 0)))
         # Pending Delivery Request Quantity is not a fourth subtraction from Operations
         # Remaining. Only ACTIVE Warehouse holds consume the On Hold component.
-        requestable = max(0, int(remaining_qty))
+        requestable = max(0, int(tracking.bookable_qty if tracking is not None else remaining_qty))
         result.append(DeliveryLineAvailability(
             operations_entry_id=int(line.id),
             item_id=int(line.item_id),
@@ -243,6 +243,8 @@ def create_delivery_request(
 
     from SIERRA_HEALTHCARE.app.core.delivery_cost_access import operations_cost_visibility_predicate
     entry_ids = tuple(sorted(requested.keys()))
+    from .locking import lock_request_po_scope
+    lock_request_po_scope([], extra_line_ids=entry_ids)
     locked_lines = list(db.session.execute(
         select(OperationsOrderLine)
         .where(
@@ -291,7 +293,7 @@ def create_delivery_request(
     from SIERRA_HEALTHCARE.app.modules.operations.closure import require_open_lines
     require_open_lines(locked_lines, DeliveryRequestValidationError)
     require_no_active_requests(locked_lines)
-    tracking_map = tracking_quantity_snapshots_by_line_ids(entry_ids)
+    tracking_map = preparation_quantity_snapshots_by_line_ids(entry_ids)
     failures: list[str] = []
     payloads: list[tuple[OperationsOrderLine, int]] = []
     for line in locked_lines:

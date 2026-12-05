@@ -61,7 +61,9 @@
       context.font=style.font||`${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
       const spacing=parseFloat(style.letterSpacing)||0,measure=text=>context.measureText(text).width+Math.max(0,text.length-1)*spacing;
       const cap=Math.min(120,Math.max(84,card.clientWidth*.27)),room=cap-chrome-2;
-      let shown=compact(state.full),result={lines:[shown],width:measure(shown)};
+      // Delivery Schedule keeps its canonical display wording across all lifecycle tabs.
+      const scheduleLabel=node.matches('.schedule-record .schedule-status')&&node.closest('#deliverySchedule');
+      let shown=scheduleLabel?state.full:compact(state.full),result={lines:[shown],width:measure(shown)};
       if(result.width+chrome>78){
         result=balanced(shown,measure);
         if(result.width>room){shown=abbreviate(shown);result=balanced(shown,measure);}

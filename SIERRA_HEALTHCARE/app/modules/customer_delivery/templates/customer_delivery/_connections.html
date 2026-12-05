@@ -1,0 +1,28 @@
+<dialog id="deliveryConnectionsDialog" class="iv-dialog dc-dialog" aria-labelledby="deliveryConnectionsTitle">
+  <header class="iv-dialog-head"><div><h2 id="deliveryConnectionsTitle">Manage Invoice Connections</h2><p id="deliveryConnectionsReference"></p></div><button id="deliveryConnectionsClose" type="button" class="btn btn-secondary">Close</button></header>
+  <div class="iv-dialog-body dc-body">
+    <div id="deliveryConnectionsError" class="iv-error" role="alert" hidden></div>
+    <div id="deliveryConnectionsLoading" role="status" hidden>Loading current connections…</div>
+    <div id="deliveryConnectionsEditor">
+      <dl id="deliveryConnectionsFacts" class="dn-facts"></dl>
+      <div class="dc-section-head"><h3>Connected Invoices</h3><button id="deliveryConnectionsAddGroup" type="button" class="btn btn-secondary">＋ Add Invoice Connection</button></div>
+      <p id="deliveryConnectionsHelp" class="dc-help">Choose a connection to update its invoice lines and coverage. Actual transferred products, quantities, batches and locations remain visible below.</p>
+      <div id="deliveryConnectionsGroups"></div>
+      <details id="deliveryConnectionsPhysicalDisclosure"><summary>Actual Physical Deliveries</summary><div id="deliveryConnectionsPhysical" class="table-wrap"></div></details>
+      <label class="dc-reason" for="deliveryConnectionsReason"><span>Correction Reason *</span><textarea id="deliveryConnectionsReason" rows="3" maxlength="4000" required placeholder="Explain the connection or coverage correction."></textarea></label>
+      <details id="deliveryConnectionsHistory"><summary>Connection History</summary><div id="deliveryConnectionsHistoryRows"></div></details>
+    </div>
+    <section id="deliveryConnectionsReview" hidden><h3>Review Connection Changes</h3><div id="deliveryConnectionsReviewRows"></div><p id="deliveryConnectionsReviewReason"></p></section>
+  </div>
+  <footer class="iv-dialog-foot"><button id="deliveryConnectionsBack" type="button" class="btn btn-secondary" hidden>← Back to Changes</button><button id="deliveryConnectionsPreview" type="button" class="btn btn-primary">Review Changes</button><button id="deliveryConnectionsConfirm" type="button" class="btn btn-primary" hidden>Confirm Connection Changes</button></footer>
+</dialog>
+<dialog id="deliveryInvoicePicker" class="iv-dialog dc-picker" aria-labelledby="deliveryInvoicePickerTitle">
+  <header class="iv-dialog-head"><h2 id="deliveryInvoicePickerTitle">Connect Invoice</h2><button id="deliveryInvoicePickerClose" type="button" class="btn btn-secondary">Close</button></header>
+  <div class="iv-dialog-body"><label class="dc-search" for="deliveryInvoiceSearch"><span>Search Invoice</span><input id="deliveryInvoiceSearch" type="search" maxlength="200" placeholder="Invoice number, customer or PO" autocomplete="off"></label><div id="deliveryInvoicePickerError" class="iv-error" role="alert" hidden></div>
+    <div class="table-wrap"><table id="deliveryInvoicePickerTable" class="erp-table iv-table" data-layout-eligible="false"><thead><tr><th id="deliveryInvoicePickerHead-number" scope="col">Invoice Number</th><th id="deliveryInvoicePickerHead-gr" scope="col">GR Status</th><th id="deliveryInvoicePickerHead-transfer" scope="col">Transfer Out Reference</th></tr></thead><tbody id="deliveryInvoicePickerRows"></tbody></table></div><div id="deliveryInvoicePickerPagination" class="dc-pagination"></div>
+    <section id="deliveryInvoiceLineSection" hidden><h3 id="deliveryInvoiceLineTitle">Invoice Lines</h3><div id="deliveryInvoiceLineRows" class="table-wrap"></div></section>
+  </div>
+</dialog>
+<script id="deliveryConnectionsConfig" type="application/json">{{ {'context':url_for('customer_delivery.connection_context'),'candidates':url_for('customer_delivery.connection_invoice_candidates'),'lines':url_for('customer_delivery.connection_invoice_lines',invoice_id=0),'preview':url_for('customer_delivery.connection_preview'),'confirm':url_for('customer_delivery.connection_confirm')}|tojson }}</script>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_connections_0267.css') }}">
+<script src="{{ url_for('static',filename='js/delivery_connections_0267.js') }}" defer></script>

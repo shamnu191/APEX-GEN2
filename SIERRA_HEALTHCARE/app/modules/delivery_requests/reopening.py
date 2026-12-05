@@ -24,7 +24,9 @@ from .approval_services import (ApprovalConflict, ApprovalNotFound, ApprovalPerm
     validate_original_request, _event, _notify_approvers)
 from .services import DeliveryRequestValidationError
 
-REOPENABLE = frozenset({DELIVERY_REQUEST_REJECTED, DELIVERY_REQUEST_REJECTED_BY_WAREHOUSE})
+REOPENABLE = frozenset({DELIVERY_REQUEST_REJECTED, DELIVERY_REQUEST_REJECTED_BY_WAREHOUSE,
+                      'REVIEW', 'NOT_DELIVERED'})
+EXPIRED_DELIVERIES = frozenset({'REVIEW', 'NOT_DELIVERED'})
 
 
 def _can_request(user):
@@ -37,17 +39,22 @@ def _can_request(user):
 def can_reopen_request(user, row):
     row = getattr(row, 'request', row)
     allowed = bool(row and row.status in REOPENABLE and row.requested_by_user_id == user.id
-                and _can_request(user) and row.booking_header is None
+                and _can_request(user) and (row.booking_header is None or row.status in EXPIRED_DELIVERIES or int(row.workflow_cycle) > 1)
                 and has_full_request_scope(user, row))
     if allowed:
         try:
-            _require_no_fulfillment(row)
+            _require_reopenable_fulfillment(row)
         except ApprovalConflict:
             return False
     return allowed
 
 
 def rejection_reason(row):
+    if row.status in EXPIRED_DELIVERIES:
+        from .schedule_lifecycle import schedule_history
+        event = next((event for event in schedule_history(row) if
+            event.action in {'delivery_request_delivery_expired', 'delivery_request_not_delivered'}), None)
+        return (event.event_metadata or {}).get('reason') if event else None
     if row.status == DELIVERY_REQUEST_REJECTED_BY_WAREHOUSE:
         return row.warehouse_rejection_reason
     if row.approval is not None and row.approval.status == 'REJECTED':
@@ -59,6 +66,8 @@ def reopening_timing(row):
     """Only ask for replacement dates when current canonical rules require it."""
     from .delivery_timing import requested_delivery_payload, parse_delivery_window
     saved = requested_delivery_payload(row)
+    if row.status in EXPIRED_DELIVERIES:
+        return {'required': True, 'error': 'Select a new future delivery date for the fresh allocation workflow.', 'current': saved}
     try:
         parse_delivery_window(saved)
     except ValueError as exc:
@@ -81,6 +90,27 @@ def _require_no_fulfillment(row):
     from SIERRA_HEALTHCARE.app.modules.transfer_out.models import TransferOut
     lines = select(DeliveryRequestLine.id).where(DeliveryRequestLine.delivery_request_id == row.id)
     headers = select(OperationsBookingHeader.id).where(OperationsBookingHeader.source_delivery_request_id == row.id)
+    # A fresh approval cycle may itself be rejected. Its already released,
+    # earlier expiry history must not make that new uncommitted cycle a dead
+    # end. Current-cycle fulfillment still blocks rejected-request reopening.
+    prior_expiry = int(row.workflow_cycle or 1) > 1 and db.session.scalar(select(DeliveryRequestReopening.id).where(
+        DeliveryRequestReopening.delivery_request_id == row.id,
+        DeliveryRequestReopening.previous_status.in_(EXPIRED_DELIVERIES)).limit(1)) is not None
+    if prior_expiry:
+        from .schedule_lifecycle import current_bookings
+        from SIERRA_HEALTHCARE.app.modules.customer_delivery.models import DeliveryShipment
+        from .models import DeliveryRequestOfferLine
+        current_offer_lines = select(DeliveryRequestOfferLine.id).join(DeliveryRequestOffer,
+            DeliveryRequestOffer.id == DeliveryRequestOfferLine.offer_id).where(
+            DeliveryRequestOffer.delivery_request_id == row.id, DeliveryRequestOffer.workflow_cycle == row.workflow_cycle)
+        if (current_bookings(row) or db.session.scalar(select(DeliveryShipment.id).where(
+                DeliveryShipment.delivery_request_offer_line_id.in_(current_offer_lines)).limit(1)) is not None
+                or db.session.scalar(select(OperationsBooking.id).where(or_(
+                    OperationsBooking.source_delivery_request_line_id.in_(lines),
+                    OperationsBooking.booking_header_id.in_(headers)),
+                    OperationsBooking.status == 'AWAITING_DELIVERY').limit(1)) is not None):
+            raise ApprovalConflict('The current cycle has fulfillment or an earlier booking is still active. Complete its authorized reconciliation before reopening.')
+        return
     # A confirmed physical movement is irreversible here, including legacy
     # child-level lineage. Remaining booking history requires its existing
     # reconciliation workflow and cannot be silently reused for a new cycle.
@@ -90,6 +120,27 @@ def _require_no_fulfillment(row):
         OperationsBooking.source_delivery_request_line_id.in_(lines),
         OperationsBooking.booking_header_id.in_(headers))).limit(1)) is not None or row.booking_header is not None:
         raise ApprovalConflict('This Delivery Request has Booking or delivery history. Reconcile it through the existing fulfillment workflow; reopening cannot recreate its commitments.')
+
+
+def _require_reopenable_fulfillment(row):
+    if row.status not in EXPIRED_DELIVERIES:
+        return _require_no_fulfillment(row)
+    from .schedule_lifecycle import current_bookings
+    from SIERRA_HEALTHCARE.app.modules.operations.delivery_progress import request_delivery_progress
+    from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBatchAllocation
+    bookings = current_bookings(row)
+    if any(value.status == 'AWAITING_DELIVERY' for value in bookings):
+        raise ApprovalConflict('Complete expiry of every outstanding booking before reopening this request.')
+    if db.session.scalar(select(OperationsBatchAllocation.id).where(
+        OperationsBatchAllocation.operations_booking_id.in_([value.id for value in bookings]),
+        OperationsBatchAllocation.status == 'ACTIVE').limit(1)) is not None:
+        raise ApprovalConflict('The old booking still has an active allocation. Complete its release before reopening.')
+    if row.offer is None or row.offer.status != 'EXPIRED':
+        raise ApprovalConflict('This request has no completed delivery expiry to reopen.')
+    progress = request_delivery_progress(row, bookings=bookings)
+    if progress['complete'] or not any(value['outstanding_qty'] > 0 for value in
+        (*progress['bookings'], *progress['private_lines'])):
+        raise ApprovalConflict('The original request has no outstanding undelivered quantity to reopen.')
 
 
 def reopen_request(*, request_id, actor_user, reason, expected_cycle, requested_delivery=None):
@@ -106,6 +157,10 @@ def reopen_request(*, request_id, actor_user, reason, expected_cycle, requested_
         raise DeliveryRequestValidationError('Reopening Reason must be 2,000 characters or fewer.')
     if type(expected_cycle) is not int or expected_cycle < 1:
         raise DeliveryRequestValidationError('Reload the current Delivery Request before reopening it.')
+    from .schedule_lifecycle import lock_schedule_sources
+    lock_schedule_sources(request_id)
+    from .locking import lock_request_po_scope
+    lock_request_po_scope(request_id)
     row = db.session.scalar(select(DeliveryRequest).where(DeliveryRequest.id == request_id)
         .options(*approval_load_options()).with_for_update(of=DeliveryRequest)
         .execution_options(populate_existing=True))
@@ -116,8 +171,8 @@ def reopen_request(*, request_id, actor_user, reason, expected_cycle, requested_
     if not has_full_request_scope(actor, row):
         raise ApprovalPermissionError('This Delivery Request is outside your current authorized scope.')
     if row.status not in REOPENABLE or row.workflow_cycle != expected_cycle:
-        raise ApprovalConflict('Only the current rejected Delivery Request can be reopened once. Reload its latest status.')
-    _require_no_fulfillment(row)
+        raise ApprovalConflict('Only the current rejected or expired Delivery Request can be reopened once. Reload its latest status.')
+    _require_reopenable_fulfillment(row)
     before = request_snapshot(row)
     previous = row.status
     previous_reason = rejection_reason(row)
@@ -139,7 +194,7 @@ def reopen_request(*, request_id, actor_user, reason, expected_cycle, requested_
     if offer is not None:
         if offer.status in {'ACCEPTED', 'CONVERTED_TO_BOOKING'}:
             raise ApprovalConflict('An accepted Warehouse response cannot be reopened through rejected-request recovery.')
-        if offer.status not in {'REJECTED', 'CANCELLED', 'AWAITING_RESPONSE', 'CHANGES_REQUESTED'}:
+        if offer.status not in {'REJECTED', 'CANCELLED', 'AWAITING_RESPONSE', 'CHANGES_REQUESTED', 'EXPIRED'}:
             raise ApprovalConflict('The earlier Warehouse outcome is inconsistent with a rejected request and requires review before reopening.')
         from .offer_services import _lock_offer_graph, _release_offer_holds
         offer = _lock_offer_graph(offer.id)
@@ -157,10 +212,16 @@ def reopen_request(*, request_id, actor_user, reason, expected_cycle, requested_
         timing = parse_delivery_window(requested_delivery if requested_delivery is not None else requested_delivery_payload(row))
     except ValueError as exc:
         raise DeliveryRequestValidationError(str(exc)) from exc
-    validate_original_request(row, actor)
+    if previous in EXPIRED_DELIVERIES:
+        from SIERRA_HEALTHCARE.app.core.timezone import business_today
+        if requested_delivery is None or timing['from'] <= business_today():
+            raise DeliveryRequestValidationError('Choose a future delivery date before reopening the expired request.')
+        from SIERRA_HEALTHCARE.app.modules.operations.delivery_progress import request_delivery_progress
+        snapshot['expired_delivery_progress'] = request_delivery_progress(row)
     now = utcnow()
     apply_requested_delivery(row, timing)
     row.workflow_cycle += 1
+    validate_original_request(row, actor)
     row.status = DELIVERY_REQUEST_PENDING_APPROVAL
     row.approval_required = True
     row.warehouse_rejection_reason = None

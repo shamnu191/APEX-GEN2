@@ -102,7 +102,7 @@
 {% if analysis_page is defined %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script type="application/json" data-ar-config>{"kind": "analysis", "title": "Item Analysis", "queueTitle": "Item Analysis Queue", "subtitle": "Review available stock, commitments and demand, including zero-stock items.", "table": "table[data-layout-key=\"inventory.item_analysis\"]", "queue": ["item_code", "item_name", "shortfall"], "status": null, "facts": ["on_hand_qty", "held_stock", "available_qty", "remaining_requirement", "shortfall"], "name": "item_name", "sums": [], "primaryFilters": ["stock_status", "requirement_status"], "actionLabel": "Expand Stock Details", "total": {{ analysis_page.total|tojson }}, "backUrl": {{ workspace_url_for("auth.module_hub",module_key="inventory")|tojson }}, "actor": {{ (current_user.id|string)|tojson }}, "module": "Inventory", "metrics": [{"label":"Held Stock","value":{{ summary.held_stock|tojson }}},{"label":"Matching Items","value":{{ summary.total_items|tojson }}},{"label":"On Hand Quantity","value":{{ summary.inventory_qty|tojson }}},{"label":"Available Quantity","value":{{ summary.available_qty|tojson }}},{"label":"Shortfall","value":{{ (summary.shortfall if operations_metrics_visible else none)|tojson }}}]}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0164" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0267" defer></script>
 {% endif %}
 {% endblock %}
 {% block extra_scripts %}

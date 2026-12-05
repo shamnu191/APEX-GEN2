@@ -43,6 +43,8 @@ def run_cycle(app, *, now=None, limit=100):
                 _LOG.warning('ASN reconciliation requires review for canonical header IDs: %s', ', '.join(repaired['needs_review']))
             from SIERRA_HEALTHCARE.app.modules.asn_booking.overdue import run as close_overdue
             close_overdue(app,now=now,limit=limit)
+            from SIERRA_HEALTHCARE.app.modules.delivery_requests.overdue import run as close_overdue_requests
+            close_overdue_requests(app,now=now,limit=limit)
             from .notification_state import reconcile_pending_batch
             reconcile_pending_batch(workspace='healthcare', source_limit=limit, user_limit=1, include_dates=True)
             return count
@@ -102,7 +104,8 @@ def start(application):
                 except Exception as error:
                     _LOG.warning('Life stock maintenance deferred (%s); will retry.', type(error).__name__)
             from apex_runtime.business_dates import seconds_to_midnight
-            stop.wait(min(1 if app.extensions.get('asn_overdue_backlog_0235') else interval,seconds_to_midnight()))
+            backlog = app.extensions.get('asn_overdue_backlog_0235') or app.extensions.get('drq_overdue_backlog_0270')
+            stop.wait(min(1 if backlog else interval,seconds_to_midnight()))
     thread = threading.Thread(target=work, name='apex-healthcare-response-expiry', daemon=True)
     app.extensions['response_maintenance_0216'] = {'thread': thread, 'stop': stop}
     thread.start()

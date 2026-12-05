@@ -22,7 +22,7 @@ class WarehouseStockHolding(db.Model):
     __table_args__ = (
         CheckConstraint("btrim(held_for) <> '' AND btrim(remarks) <> ''", name="ck_whh_required_text"),
         CheckConstraint("status IN ('ACTIVE','PARTIALLY TRANSFERRED','TRANSFERRED OUT','CANCELLED')", name="ck_whh_status"),
-        CheckConstraint("reservation_mode IN ('PHYSICAL','IN_PLACE')", name="ck_whh_reservation_mode"),
+        CheckConstraint("reservation_mode IN ('PHYSICAL','IN_PLACE','BOOKED')", name="ck_whh_reservation_mode"),
         CheckConstraint("status <> 'CANCELLED' OR (cancel_reason IS NOT NULL AND btrim(cancel_reason) <> '')", name="ck_whh_cancel_reason"),
         Index("ix_whh_warehouse_status_date", "warehouse_id", "status", "created_at", "id"),
         Index("ix_whh_created", "created_at", "id"),
@@ -53,7 +53,15 @@ class WarehouseStockHoldingLine(db.Model):
     __tablename__ = "warehouse_stock_holding_lines"
     __table_args__ = (
         CheckConstraint("held_qty > 0 AND transferred_qty >= 0 AND transferred_qty <= held_qty", name="ck_whhl_quantities"),
-        UniqueConstraint("holding_id", "original_allocation_id", name="uq_whhl_original_position"),
+        CheckConstraint("operations_booking_id IS NULL OR delivery_request_offer_line_id IS NULL", name="ck_whhl_booking_owner"),
+        Index("uq_whhl_legacy_position", "holding_id", "original_allocation_id", unique=True,
+              postgresql_where=text("operations_booking_id IS NULL AND delivery_request_offer_line_id IS NULL")),
+        Index("uq_whhl_booking_position", "holding_id", "original_allocation_id", "operations_booking_id", unique=True,
+              postgresql_where=text("operations_booking_id IS NOT NULL")),
+        Index("uq_whhl_offer_position", "holding_id", "original_allocation_id", "delivery_request_offer_line_id", unique=True,
+              postgresql_where=text("delivery_request_offer_line_id IS NOT NULL")),
+        Index("ix_whhl_booking", "operations_booking_id", "id"),
+        Index("ix_whhl_offer_line", "delivery_request_offer_line_id", "id"),
         Index("ix_whhl_holding", "holding_id"),
     )
     id = mapped_column(BigInteger, Identity(), primary_key=True)
@@ -62,6 +70,8 @@ class WarehouseStockHoldingLine(db.Model):
     inventory_receipt_id = mapped_column(BigInteger, ForeignKey("inventory_receipts.id", ondelete="RESTRICT"), nullable=False)
     original_allocation_id = mapped_column(BigInteger, ForeignKey("inventory_receipt_locations.id", ondelete="RESTRICT"), nullable=False)
     original_location_id = mapped_column(BigInteger, ForeignKey("locations.id", ondelete="RESTRICT"), nullable=False)
+    operations_booking_id = mapped_column(BigInteger, ForeignKey("operations_bookings.id", ondelete="RESTRICT"))
+    delivery_request_offer_line_id = mapped_column(BigInteger, ForeignKey("delivery_request_offer_lines.id", ondelete="RESTRICT"))
     held_qty = mapped_column(BigInteger, nullable=False)
     transferred_qty = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     holding = relationship("WarehouseStockHolding", back_populates="lines")
@@ -69,6 +79,22 @@ class WarehouseStockHoldingLine(db.Model):
     receipt = relationship("InventoryReceipt")
     original_location = relationship("Location")
     positions = relationship("WarehouseStockHoldingPosition", back_populates="line", order_by="WarehouseStockHoldingPosition.id")
+
+
+class WarehouseBookingStagingOrigin(db.Model):
+    """The original booking owns staging stock; this is not a reservation ledger."""
+    __tablename__ = "warehouse_booking_staging_origins"
+    __table_args__ = (
+        CheckConstraint("(source_kind = 'BOOKING' AND booking_header_id IS NOT NULL AND delivery_request_id IS NULL) OR "
+                        "(source_kind = 'REQUEST' AND delivery_request_id IS NOT NULL AND booking_header_id IS NULL)",
+                        name="ck_wbso_source"),
+        Index("ix_wbso_booking", "booking_header_id", "holding_id"),
+        Index("ix_wbso_request", "delivery_request_id", "holding_id"),
+    )
+    holding_id = mapped_column(BigInteger, ForeignKey("warehouse_stock_holdings.id", ondelete="RESTRICT"), primary_key=True)
+    source_kind = mapped_column(String(12), nullable=False)
+    booking_header_id = mapped_column(BigInteger, ForeignKey("operations_booking_headers.id", ondelete="RESTRICT"))
+    delivery_request_id = mapped_column(BigInteger, ForeignKey("delivery_requests.id", ondelete="RESTRICT"))
 
 
 class WarehouseStockHoldingPosition(db.Model):

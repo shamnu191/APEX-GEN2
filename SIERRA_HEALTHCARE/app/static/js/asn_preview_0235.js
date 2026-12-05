@@ -22,6 +22,10 @@
   window.ApexASNRefresh=async root=>{
     if(!root.hasAttribute('data-asn-quick')){location.reload();return;}
     const id=JSON.parse(root.dataset.asnData).id,container=root.closest('[data-schedule-record]').parentElement;
+    if(root.closest('#deliverySchedule')&&window.ApexSchedule0271){
+      if(!await window.ApexSchedule0271.refreshRecord('asn:'+id))throw Error('Saved successfully. Reload the selected schedule to see its current status.');
+      return;
+    }
     const response=await fetch(root.dataset.base+'/preview',{credentials:'same-origin',cache:'no-store'});
     if(!response.ok)throw Error('Saved successfully. Refresh the selected ASN to load its latest values.');
     const html=await response.text();if(!root.isConnected)return;

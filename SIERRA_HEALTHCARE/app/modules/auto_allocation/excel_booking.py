@@ -164,7 +164,7 @@ def register_excel(bp, config):
     @permission_required("operations_booked_qty", "edit")
     def excel_upload():
         if request.form.get("allocation_mode", "SALES_PO_REFERENCE") != "SALES_PO_REFERENCE":
-            raise rules.AllocationError("Choose Sales PO Reference for this upload. Direct Entry has its own Inventory reservation action.")
+            raise rules.AllocationError("Choose Sales PO Reference for this upload. Direct Entry has its own availability check action.")
         # Validate percentages before opening or resolving any workbook.
         strategy = rules.filters(request.form.to_dict())
         if strategy["minimum_coverage"] is None and strategy["distribution_percent"] is None:

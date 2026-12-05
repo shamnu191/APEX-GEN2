@@ -1,4 +1,5 @@
 from __future__ import annotations
+from collections import defaultdict
 
 from dataclasses import dataclass
 from datetime import date
@@ -174,6 +175,8 @@ def _line_context(line: OperationsOrderLine) -> dict:
 
 
 def _load_locked_line(entry_id: int, *, require_open=True, require_descriptive_fields=True) -> OperationsOrderLine:
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.services import _lock_po_lines
+    _lock_po_lines([entry_id])
     line = db.session.execute(
         select(OperationsOrderLine).where(OperationsOrderLine.id == int(entry_id)).with_for_update()
     ).scalar_one_or_none()
@@ -203,7 +206,9 @@ def validate_booking_line(line, *, require_open=True, require_descriptive_fields
 def booking_line_payload(line: OperationsOrderLine) -> dict:
     legacy = canonical_quantities(line)
     tracking = tracking_quantity_snapshots_by_line_ids([line.id])[int(line.id)]
-    invoiced, booked, on_hold, remaining = tracking.invoiced_qty, tracking.booked_qty, tracking.on_hold_qty, tracking.bookable_qty
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import additional_note_delivery_commitments_by_line_ids
+    note_commitment = additional_note_delivery_commitments_by_line_ids([line.id]).get(int(line.id), 0)
+    invoiced, booked, on_hold, remaining = tracking.invoiced_qty, tracking.booked_qty, tracking.on_hold_qty, tracking.bookable_qty - note_commitment
     payload = _line_context(line)
     payload.update({
         "quantity": legacy.quantity,
@@ -247,7 +252,9 @@ def create_booking(*, operations_entry_id, booked_qty, remarks, delivery_date=No
         if actor is None or not can_access_operations_line(actor, line):
             raise BookingValidationError("The selected Operations line is outside your authorized Sales scope.")
         tracking = tracking_quantity_snapshots_by_line_ids([line.id]).get(int(line.id))
-        available = int(tracking.bookable_qty if tracking is not None else 0)
+        from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import additional_note_delivery_commitments_by_line_ids
+        note_commitment = additional_note_delivery_commitments_by_line_ids([line.id]).get(int(line.id), 0)
+        available = int(tracking.bookable_qty if tracking is not None else 0) - note_commitment
         if qty > available:
             raise BookingValidationError(f"Book Quantity cannot exceed the current Available to Book Quantity of {available:,}.")
         now = utcnow()
@@ -355,6 +362,8 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
         })
 
     ids = sorted(seen)
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.services import _lock_po_lines
+    _lock_po_lines(ids)
     locked_lines = db.session.execute(
         select(OperationsOrderLine)
         .where(OperationsOrderLine.id.in_(ids))
@@ -397,6 +406,8 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
             raise BookingValidationError(f"PO {po_clean} / Line {line.line_number} is missing Type.")
 
     tracking_map = tracking_quantity_snapshots_by_line_ids(ids)
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import additional_note_delivery_commitments_by_line_ids
+    note_commitments = additional_note_delivery_commitments_by_line_ids(ids)
     for row in parsed:
         line = by_id[row["operations_entry_id"]]
         if row["fulfillment_mode"] == "REPLACEMENT":
@@ -405,7 +416,7 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
                     f"PO {po_clean} / Line {line.line_number}: Replacement Item must be different from the ordered Item."
                 )
         tracking = tracking_map.get(int(line.id))
-        available = int(tracking.bookable_qty if tracking is not None else 0)
+        available = int(tracking.bookable_qty if tracking is not None else 0) - note_commitments.get(int(line.id), 0)
         if row["booked_qty"] > available:
             raise BookingValidationError(
                 f"PO {po_clean} / Line {line.line_number}: requested Quantity {row['booked_qty']:,} exceeds current Available to Book Quantity {available:,}."
@@ -530,12 +541,23 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
         )
     return created
 
+def _lock_booking_po_context(booking_id):
+    """Canonical PO locks precede header/booking/allocation mutation locks."""
+    header_id = db.session.scalar(select(OperationsBooking.booking_header_id).where(OperationsBooking.id == int(booking_id)))
+    ids = list(db.session.scalars(select(OperationsBooking.operations_entry_id).where(
+        OperationsBooking.booking_header_id == header_id))) if header_id else []
+    if ids:
+        from SIERRA_HEALTHCARE.app.modules.customer_delivery.services import _lock_po_lines
+        _lock_po_lines(ids)
+
+
 def update_booking(*, booking_id: int, booked_qty, remarks, delivery_date=None, edit_reason=None, actor_id: int) -> OperationsBooking:
     """Correct an active booking while preserving any exact stock hold."""
     qty = _positive_int(booked_qty, "Booked Quantity")
     remarks_clean = _remarks(remarks, label="ASN / Remarks")
     delivery_date_value = _optional_date(delivery_date)
 
+    _lock_booking_po_context(booking_id)
     booking = db.session.execute(
         select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
@@ -553,6 +575,12 @@ def update_booking(*, booking_id: int, booked_qty, remarks, delivery_date=None, 
     old_remarks = booking.remarks
     old_delivery_date = booking.delivery_date
     qty_changed = qty != current_qty
+    if qty_changed:
+        from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import booking_invoiced_subquery
+        invoiced = booking_invoiced_subquery('edit_booking_invoice_overlap')
+        committed = int(db.session.scalar(select(invoiced.c.invoiced_qty).where(invoiced.c.booking_id == booking.id)) or 0)
+        if qty < committed:
+            raise BookingValidationError(f"Booked Quantity cannot be below its {committed:,} explicitly invoiced original units.")
     if qty_changed and booking.replacement_group is not None and booking.replacement_group.mapping_mode == 'COLLECTIVE':
         raise BookingValidationError('Collective coverage quantities cannot be edited independently. Cancel the group and submit a corrected Delivery Request.')
     remarks_changed = remarks_clean != old_remarks
@@ -571,8 +599,14 @@ def update_booking(*, booking_id: int, booked_qty, remarks, delivery_date=None, 
         raise BookingValidationError("Current Operations quantities could not be resolved.")
     final_remaining_after = int(tracking.bookable_qty)
     if qty_changed:
+        from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import additional_note_delivery_commitments_by_line_ids, booking_invoiced_subquery
+        invoiced = booking_invoiced_subquery('booking_edit_invoice_overlap')
+        allocated_invoice_qty = int(db.session.scalar(select(invoiced.c.invoiced_qty).where(invoiced.c.booking_id == booking.id)) or 0)
+        if qty < allocated_invoice_qty:
+            raise BookingValidationError('Booked Quantity cannot be reduced below the quantity already explicitly invoiced from this booking.')
         snap = canonical_quantities(line)
-        available_for_this_booking = int(tracking.bookable_qty if tracking is not None else 0) + current_qty
+        note_commitment = additional_note_delivery_commitments_by_line_ids([line.id]).get(int(line.id), 0)
+        available_for_this_booking = int(tracking.bookable_qty if tracking is not None else 0) + current_qty - note_commitment
         if qty > available_for_this_booking:
             raise BookingValidationError(
                 f"Booked Quantity cannot exceed the current available quantity of {available_for_this_booking:,} for this booking."
@@ -665,6 +699,7 @@ def allocate_booking_stock(
     replacement_allocation_id=None,
     allow_partial: bool = False,
 ) -> OperationsBatchAllocation:
+    _lock_booking_po_context(booking_id)
     booking = db.session.execute(
         select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
@@ -933,6 +968,7 @@ def release_active_booking_allocation(*, booking: OperationsBooking, reason: str
 
 def _cancel_single_booking(*, booking_id: int, reason, actor_id: int, _closure_capability=None) -> OperationsBooking:
     reason_clean = _remarks(reason, label="Cancellation Reason")
+    _lock_booking_po_context(booking_id)
     booking = db.session.execute(
         select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
@@ -943,6 +979,10 @@ def _cancel_single_booking(*, booking_id: int, reason, actor_id: int, _closure_c
     if _closure_capability is not _RECONCILE_CAPABILITY:lifecycle.guard_booking(booking)
     if booking.status != "AWAITING_DELIVERY":
         raise BookingValidationError("Only an Awaiting Delivery booking can be cancelled.")
+    if int(booking.delivered_coverage_qty or 0) or any(int(child.issued_qty or 0) for group in booking.batch_allocations for child in group.lines):
+        from .delivery_progress import cancel_outstanding_booking
+        return cancel_outstanding_booking(db.session.get(User, actor_id) if actor_id else None,
+            booking, reason_clean)
     from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
     is_asn = db.session.get(ASNBooking, booking.booking_header_id) is not None if booking.booking_header_id else False
     line = _load_locked_line(booking.operations_entry_id, require_open=False, require_descriptive_fields=not is_asn)
@@ -992,7 +1032,9 @@ def _deliver_single_booking_with_transfer_out(
     remarks,
     lines: Iterable[dict],
     collective_bookings: tuple = (),
+    _customer_delivery=None,
 ):
+    _lock_booking_po_context(booking_id)
     booking = db.session.execute(
         select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
@@ -1098,6 +1140,22 @@ def _deliver_single_booking_with_transfer_out(
                 "lines": group_transfer_lines,
             })
 
+        if physical_total < physical_qty and _customer_delivery is not None:
+            # Preserve the already reserved positions and consume only the
+            # validated missing physical selection in this same transaction.
+            existing_totals = {int(r["allocation_id"]): int(r["quantity"]) for g in fulfillment_groups for r in g["lines"]}
+            additions = defaultdict(list)
+            for identity, quantity in _customer_delivery.stock.items():
+                extra = int(quantity) - existing_totals.get(int(identity), 0)
+                if extra < 0:
+                    raise BookingValidationError("Existing stock allocations must be preserved.")
+                if extra:
+                    source = db.session.get(InventoryReceiptLocation, int(identity))
+                    additions[int(source.receipt.item_id)].append({"allocation_id": int(identity), "quantity": extra})
+            for item_id, extra_lines in additions.items():
+                quantity = sum(r["quantity"] for r in extra_lines)
+                fulfillment_groups.append({"allocation": None, "item_id": item_id, "quantity": quantity, "lines": extra_lines})
+                physical_total += quantity
         if physical_total != physical_qty:
             raise BookingValidationError(
                 f"Active physical fulfillment groups must total Actual Delivery Quantity exactly ({physical_qty:,}); currently {physical_total:,}."
@@ -1105,11 +1163,11 @@ def _deliver_single_booking_with_transfer_out(
 
         original_item_id = int(booking.item_id)
         group_item_ids = {int(group["item_id"]) for group in fulfillment_groups}
-        if not collective_bookings and original_item_id in group_item_ids and group_item_ids != {original_item_id}:
+        if _customer_delivery is None and not collective_bookings and original_item_id in group_item_ids and group_item_ids != {original_item_id}:
             raise BookingValidationError("A Booking cannot mix the Original Item with Replacement Items in one fulfillment line.")
-        actual_replacement = any(int(group["item_id"]) != original_item_id for group in fulfillment_groups)
+        actual_replacement = booking.fulfillment_mode == "REPLACEMENT" if _customer_delivery is not None else any(int(group["item_id"]) != original_item_id for group in fulfillment_groups)
         if not actual_replacement and not collective_bookings:
-            if len(fulfillment_groups) != 1 or int(fulfillment_groups[0]["quantity"]) != int(booking.booked_qty):
+            if (len(fulfillment_groups) != 1 and _customer_delivery is None) or sum(int(group["quantity"]) for group in fulfillment_groups) != int(booking.booked_qty):
                 raise BookingValidationError("Normal fulfillment must use the original Item and equal the original booked business Quantity.")
         elif (actual_replacement or collective_bookings) and booking.fulfillment_mode != "REPLACEMENT":
             raise BookingValidationError("Replacement physical fulfillment is not marked as Replacement on this Booking.")
@@ -1117,9 +1175,11 @@ def _deliver_single_booking_with_transfer_out(
         # Release the holds only inside this transaction so the existing Transfer
         # Out engine can consume those exact sources. A later failure rolls back all.
         for group in fulfillment_groups:
-            group["allocation"].status = "CONSUMED"
+            if group["allocation"] is not None:
+                group["allocation"].status = "CONSUMED"
         db.session.flush()
-        transfer_lines = [row for group in fulfillment_groups for row in group["lines"]]
+        transfer_lines = ([{"allocation_id": identity, "quantity": quantity} for identity, quantity in sorted(_customer_delivery.stock.items())]
+            if _customer_delivery is not None else [row for group in fulfillment_groups for row in group["lines"]])
         replacement_mode = actual_replacement
     else:
         if collective_bookings:
@@ -1137,9 +1197,17 @@ def _deliver_single_booking_with_transfer_out(
             "quantity": physical_qty,
             "lines": list(transfer_lines),
         }]
+        if _customer_delivery is not None:
+            missing_groups = defaultdict(list)
+            for identity, quantity in _customer_delivery.stock.items():
+                source = db.session.get(InventoryReceiptLocation, int(identity))
+                missing_groups[int(source.receipt.item_id)].append({"allocation_id": int(identity), "quantity": int(quantity)})
+            fulfillment_groups = [{"allocation": None, "item_id": item_id,
+                "quantity": sum(row["quantity"] for row in stock_lines), "lines": stock_lines}
+                for item_id, stock_lines in sorted(missing_groups.items())]
 
     replacement_pairs = None
-    if replacement_mode and not collective_bookings:
+    if replacement_mode and not collective_bookings and _customer_delivery is None:
         replacement_pairs = [
             {
                 "original_item_id": int(booking.item_id),
@@ -1165,17 +1233,20 @@ def _deliver_single_booking_with_transfer_out(
             transfer_date=transfer_date or business_today().isoformat(),
             remarks=remarks or f"Operations delivery for {booking.booking_ref}",
             lines=transfer_lines,
-            replacement_mode=replacement_mode and not collective_bookings,
+            replacement_mode=replacement_mode and not collective_bookings and _customer_delivery is None,
             original_lines=None,
             replacement_pairs=replacement_pairs,
             commit=False,
-            source_type="Internal Transfer",
+            source_type="Customer Delivery" if _customer_delivery is not None else "Internal Transfer",
             source_record_id=booking.id,
+            _customer_delivery=_customer_delivery,
         )
     except TransferOutValidationError as exc:
         raise BookingValidationError(str(exc)) from None
 
-    if collective_bookings:
+    if _customer_delivery is not None:
+        transfer.replacement_mode = any(g["method"] == "REPLACEMENT" for g in _customer_delivery.groups)
+    if collective_bookings and _customer_delivery is None:
         from SIERRA_HEALTHCARE.app.modules.transfer_out.models import TransferOutReplacementOriginalLine
         # One original coverage record per canonical booking, no guessed
         # Original->Replacement ratio and no duplication per physical item.
@@ -1198,6 +1269,28 @@ def _deliver_single_booking_with_transfer_out(
         actual_item_qty[item_id] = actual_item_qty.get(item_id, 0) + int(transfer_line.quantity)
     if actual_item_qty != expected_item_qty:
         raise BookingValidationError("Transfer Out stock does not exactly match the Booking's physical fulfillment Items and quantities.")
+
+    if _customer_delivery is not None:
+        # Missing stock is recorded in the established allocation history only
+        # when its canonical Transfer Out succeeds. It never creates a draft or
+        # a competing reservation, and existing allocations remain unchanged.
+        for group in fulfillment_groups:
+            if group["allocation"] is not None:
+                continue
+            allocation = OperationsBatchAllocation(allocation_ref=next_reference("OBA"),
+                operations_entry_id=booking.operations_entry_id, item_id=group["item_id"],
+                allocated_qty=group["quantity"], status="CONSUMED", created_by=actor_id,
+                consumed_transfer_out_id=transfer.id)
+            booking.batch_allocations.append(allocation)
+            db.session.add(allocation)
+            db.session.flush()
+            for selected in group["lines"]:
+                source = db.session.get(InventoryReceiptLocation, int(selected["allocation_id"]))
+                allocation.lines.append(OperationsBatchAllocationLine(inventory_receipt_id=source.receipt_id,
+                    inventory_allocation_id=source.id, location_id=source.location_id,
+                    allocated_qty=int(selected["quantity"])))
+            group["allocation"] = allocation
+        db.session.flush()
 
     try:
         snapshot = apply_delivery_quantity(line, int(booking.booked_qty))
@@ -1282,6 +1375,7 @@ def _locked_booking_group(booking_id: int, actor_id: int):
     This is not a reservation on reads. It runs only for mutation services.
     Authorization is rechecked for every original, not merely the clicked row.
     """
+    _lock_booking_po_context(booking_id)
     identity = db.session.execute(select(OperationsBooking.booking_header_id,
         OperationsBooking.fulfillment_owner_booking_id).where(OperationsBooking.id == int(booking_id))).one_or_none()
     if identity is None:
@@ -1324,6 +1418,7 @@ def _locked_booking_group(booking_id: int, actor_id: int):
 
 
 def cancel_booking(*, booking_id: int, reason, actor_id: int) -> OperationsBooking:
+    _lock_booking_po_context(booking_id)
     from SIERRA_HEALTHCARE.app.modules.asn_booking.services import guard_booking_action
     candidate = db.session.get(OperationsBooking, int(booking_id))
     if candidate is not None:guard_booking_action(candidate, db.session.get(User, actor_id), 'cancel')
@@ -1346,46 +1441,23 @@ def cancel_booking(*, booking_id: int, reason, actor_id: int) -> OperationsBooki
 
 
 def deliver_booking_with_transfer_out(*, booking_id: int, actor_id: int, destination_type,
-        destination_name, external_reference, transfer_date, remarks, lines: Iterable[dict]):
+        destination_name, external_reference, transfer_date, remarks, lines: Iterable[dict], _customer_delivery=None):
+    _lock_booking_po_context(booking_id)
+    if _customer_delivery is None:
+        raise BookingValidationError("Select an Invoice or Delivery Note through Customer Delivery before confirming this Booking.")
     from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
     from SIERRA_HEALTHCARE.app.modules.asn_booking.services import guard_booking_action, sync_delivery
     candidate = db.session.get(OperationsBooking, int(booking_id))
     asn = db.session.scalar(select(ASNBooking).where(ASNBooking.id == candidate.booking_header_id).with_for_update().execution_options(populate_existing=True)) if candidate else None
     actor = db.session.get(User, actor_id)
-    if asn is not None:guard_booking_action(candidate, actor, 'deliver')
+    if asn is not None:guard_booking_action(candidate, actor, 'deliver',prepared_delivery=_customer_delivery)
     requested, owner, members, collective = _locked_booking_group(booking_id, actor_id)
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.timing import validate_booking_delivery_window
+    validate_booking_delivery_window(bookings=members,error_type=BookingValidationError)
     if collective and any(row.status != owner.status for row in members):
         raise BookingValidationError('Collective group states differ; no physical stock was moved.')
-    _, transfer = _deliver_single_booking_with_transfer_out(booking_id=owner.id, actor_id=actor_id,
+    from .booking_issuance import deliver_validated_booking
+    transfer = deliver_validated_booking(owner, members, _customer_delivery, actor_id=actor_id,
         destination_type=destination_type, destination_name=destination_name,
-        external_reference=external_reference, transfer_date=transfer_date, remarks=remarks,
-        lines=lines, collective_bookings=members if collective else ())
-    if getattr(owner, '_delivery_already_completed', False):
-        setattr(requested, '_delivery_already_completed', True)
-        if asn is not None:sync_delivery(asn, actor)
-        return requested, transfer
-    for member in members:
-        if member.id == owner.id:
-            continue
-        line = member.operations_entry
-        saved_updated_at = line.updated_at
-        try:
-            apply_delivery_quantity(line, int(member.booked_qty))
-        except OperationsQuantityError as exc:
-            raise BookingValidationError(str(exc)) from exc
-        line.updated_at = saved_updated_at
-        member.status = 'DELIVERED'
-        member.delivered_by = actor_id
-        member.delivered_at = owner.delivered_at
-        member.updated_at = owner.updated_at
-        # transfer_out_id stays unique on the physical owner. The indexed owner
-        # FK is the exact relationship to that same Transfer Out / Return.
-        add_audit_event(module='operations', action='collective_booking_coverage_delivered',
-            summary=f'{member.booking_ref}: original Quantity {member.booked_qty:,} fulfilled through the shared proposal.',
-            entity_type='operations_booking', entity_id=member.id, actor_id=actor_id,
-            reference=member.booking_ref, metadata={'fulfillment_owner_booking_id':owner.id,
-                'transfer_out_id':transfer.id,'original_qty':member.booked_qty,'physical_qty':0})
-    db.session.flush()
-    from .stock_lifecycle import lifecycle
-    lifecycle.synchronize(transfer, actor_id=actor_id)
+        external_reference=external_reference, transfer_date=transfer_date, remarks=remarks)
     return requested, transfer

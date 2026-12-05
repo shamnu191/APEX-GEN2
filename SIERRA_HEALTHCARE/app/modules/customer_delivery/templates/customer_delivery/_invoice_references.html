@@ -1,0 +1,9 @@
+{% macro invoice_references(value, identity) -%}
+<span id="bookingInvoiceReference-{{ identity }}" data-booking-invoice-reference>{{ value.invoice_number or 'Pending Invoicing' }}</span>
+{% if value.invoices %}
+<details id="bookingInvoiceConnections-{{ identity }}" class="booking-invoice-connections">
+  <summary id="bookingInvoiceConnectionsToggle-{{ identity }}">View connected invoice{{ 's' if value.invoices|length > 1 else '' }}</summary>
+  {% for invoice in value.invoices %}<p id="bookingConnectedInvoice-{{ identity }}-{{ invoice.id }}"><a id="bookingInvoiceLink-{{ identity }}-{{ invoice.id }}" href="{{ url_for('invoices.list_invoices',selected=invoice.id) }}">{{ invoice.number }}</a></p>{% endfor %}
+</details>
+{% endif %}
+{%- endmacro %}

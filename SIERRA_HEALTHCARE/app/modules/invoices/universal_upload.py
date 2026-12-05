@@ -169,7 +169,8 @@ def _lock_plan(norms, lines, invoices):
             {'lock_keys': batch}).all()
     all_lines = {int(line.id): line for line in lines.values()}
     for invoice in invoices.values():
-        all_lines.update({int(line.operations_order_line_id): line.operations_line for line in invoice.lines})
+        all_lines.update({int(line.operations_order_line_id): line.operations_line for line in invoice.lines
+            if line.operations_order_line_id is not None and line.operations_line is not None})
     po_ids = sorted({int(line.operations_order_id) for line in all_lines.values()})
     for batch in chunks(po_ids):
         list(db.session.scalars(select(OperationsOrder.id).where(OperationsOrder.id.in_(batch)).order_by(OperationsOrder.id).with_for_update()))
@@ -259,6 +260,10 @@ def build_preview(raw_rows, user, *, options=None, include_money=True, lock=Fals
         invoice_lines = defaultdict(list)
         permitted = True
         if invoice:
+            if any(saved.operations_order_line_id is None for saved in invoice.lines):
+                for row_no in group['rows']:
+                    issue(row_no, 'invoice_number', 'This invoice contains actual Direct Customers items without a Sales PO. Use its reviewed manual item amendment or status editor; the Sales PO Excel template cannot replace its source identities.')
+                continue
             for saved in invoice.lines:
                 invoice_lines[int(saved.operations_order_line_id)].append(saved)
                 if (saved.operations_line is None or not _can_access_line_with_scope(scope, saved.operations_line)
@@ -351,7 +356,8 @@ def build_preview(raw_rows, user, *, options=None, include_money=True, lock=Fals
                 elif mode == 'NEW':
                     requested[line_id] += qty
                 try:
-                    finance = canonical_financial_snapshot(line, qty, currency=invoice.currency if invoice else None)
+                    finance = canonical_financial_snapshot(line, qty, currency=invoice.currency if invoice else None,
+                        default_missing=invoice is None)
                 except InvoiceValidationError as exc:
                     issue(row_no, 'Financial information', str(exc)); finance = {}
                 display.update(action='Add line to existing invoice' if invoice else 'New invoice / line',
@@ -456,12 +462,14 @@ def build_preview(raw_rows, user, *, options=None, include_money=True, lock=Fals
             'version': group['expected_version'], 'status': invoice.status if invoice else None,
             'currency': group['currency'], 'date': effective_date, 'workflow': workflow_preview,
             'line_ids': [str(l.id) for l in invoice.lines] if invoice else []})
+    from .commitments import source_capacity_by_line_ids
+    invoice_capacity = source_capacity_by_line_ids(user, tracking, lock=lock)
     for row_plan in unique_rows:
         line_id = int(row_plan['line'].id); row_no = row_plan['excel_row']
         if row_plan['saved']:
             continue
-        if row_plan['mode'] == 'NEW' and requested[line_id] > max(0, tracking[line_id].remaining_qty if line_id in tracking else 0):
-            issue(row_no, 'invoice_qty', f'Combined new Invoice Qty is {requested[line_id]:,}; canonical Remaining Qty is {max(0, tracking[line_id].remaining_qty if line_id in tracking else 0):,}.')
+        if row_plan['mode'] == 'NEW' and requested[line_id] > max(0, invoice_capacity.get(line_id, 0)):
+            issue(row_no, 'invoice_qty', f'Combined new Invoice Qty is {requested[line_id]:,}; available Invoice Qty after Delivery Note commitments is {max(0, invoice_capacity.get(line_id, 0)):,}.')
         if row_plan['mode'] == 'HISTORICAL' and historical_requested[line_id] > openings[line_id].unmatched_qty:
             issue(row_no, 'invoice_qty', f'Combined historical Invoice Qty is {historical_requested[line_id]:,}; unmatched opening quantity is {openings[line_id].unmatched_qty:,}.')
     # Repeated identical row values mirror the exact resolved first row, but are
@@ -563,6 +571,7 @@ def apply_preview(result, user, *, upload_reference):
             issued = InvoiceLine(invoice_id=invoice.id, operations_order_id=line.operations_order_id,
                 operations_order_line_id=line.id, item_id=line.item_id, purchase_order_id=None, purchase_order_line_id=None,
                 line_ref=next(line_refs), invoice_qty=row['quantity'], cancelled_qty=0,
+                delivery_classification=row['mode'],
                 net_unit_price=finance['net_unit_price'], vat_rate=finance['vat_rate'], financial_review=False,
                 unit_price=finance['unit_price'], line_value=finance['line_value'],
                 tender_snapshot=optional_text(line.tender, max_length=180),
@@ -577,11 +586,13 @@ def apply_preview(result, user, *, upload_reference):
             workflow.pending_since = invoice.created_at
             record_history(invoice, user, 'INVOICE_CREATED', {}, {'invoice_number': invoice.invoice_number,
                 'invoice_date': invoice.invoice_date, 'currency': invoice.currency,
-                'line_references': [l.line_ref for l in added], 'import_reference': upload_reference})
+                'line_references': [l.line_ref for l in added], 'import_reference': upload_reference,
+                'delivery_classifications': [{'invoice_line_id':str(l.id), 'classification':l.delivery_classification} for l in added]})
         elif added or group['date_changed']:
             record_history(invoice, user, 'INVOICE_IMPORTED_UPDATE', {'invoice_date': previous_date},
                 {'invoice_date': invoice.invoice_date, 'added_line_references': [l.line_ref for l in added],
-                 'import_reference': upload_reference}, 'Validated universal Excel import')
+                 'import_reference': upload_reference,
+                 'delivery_classifications': [{'invoice_line_id':str(l.id), 'classification':l.delivery_classification} for l in added]}, 'Validated universal Excel import')
             invoice.workflow_version = int(invoice.workflow_version) + 1
             invoice.updated_by_user_id = user.id; invoice.updated_at = utcnow()
         group['written_invoice'] = invoice; touched.append(str(invoice.id))

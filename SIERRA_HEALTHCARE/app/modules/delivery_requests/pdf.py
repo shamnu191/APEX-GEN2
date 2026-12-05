@@ -106,8 +106,8 @@ def _footer(c, doc):
 def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date,
                                   request_type, status, response_ref, response_date,
                                   remarks, comparisons, draft=False, revision=None, requester_remarks=None, hospital=None, include_internal_details=False,
-                                  celiac_area=None, number_of_meals=None, replacement_allowed=None, delivery_location=None, box_size=None,
-                                  request_type_code=None, po_context_rows=None, delivery_timing=None):
+                                  celiac_area=None, number_of_meals=None, number_of_breads=None, replacement_allowed=None, delivery_location=None, box_size=None,
+                                  request_type_code=None, po_context_rows=None, delivery_timing=None, preparation=False):
     """Render group-aware original requirements and exact selected batches.
 
     Every physical item is listed once, and its selected batch quantities must
@@ -132,12 +132,13 @@ def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date
             story.append(Spacer(1, 6))
         except Exception:
             pass
-    story.append(Paragraph('DRAFT — NOT SUBMITTED' if draft else 'DELIVERY REQUEST · WAREHOUSE RESPONSE', styles['title']))
+    unsent_label = 'UNSUBMITTED STOCK RESPONSE SUMMARY' if preparation else 'DRAFT — NOT SUBMITTED'
+    story.append(Paragraph(unsent_label if draft else 'DELIVERY REQUEST · WAREHOUSE RESPONSE', styles['title']))
     meta_rows = [
         ['Originating Workspace', WORKSPACE_LABEL, 'Application', 'APEX GEN2'],
         ['Delivery Request', request_ref, 'Request Type', request_type],
         ['Requester', requester, 'Request Date', _date(request_date)],
-        ['Status', 'DRAFT — NOT SUBMITTED' if draft else status, 'Response Ref', response_ref or '—'],
+        ['Status', 'Not submitted' if preparation else 'DRAFT — NOT SUBMITTED' if draft else status, 'Response Ref', response_ref or '—'],
         ['Response Revision', str(revision) if revision is not None else '—', 'Response Date', _date(response_date)],
     ]
     if delivery_timing:
@@ -164,12 +165,14 @@ def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date
             meta_rows.append(['Related PO', po_ref, '', ''])
         if hospital:
             meta_rows.append(['Hospital Name' if is_celiac else 'Delivery Type' if is_sales_po else 'Hospital / NUPCO Store', hospital, '', ''])
-        if delivery_location and is_sales_po:
+        if delivery_location and (is_sales_po or (preparation and request_type_code == 'PRIVATE')):
             meta_rows.append(['Delivery Location', delivery_location, '', ''])
         if is_celiac:
             meta_rows.append(['Celiac Area', celiac_area or '—', '', ''])
     if is_celiac:
-        meta_rows.append(['Number of Meals', _qty(number_of_meals), 'Box Size', {'BIG_BOX': 'Big Box', 'SMALL_BOX': 'Small Box'}.get(box_size, 'Not selected (legacy request)')])
+        count_label = 'Breads / Meals' if number_of_breads is not None else 'Number of Meals'
+        count_value = f'{_qty(number_of_breads)} / {_qty(number_of_meals)}' if number_of_breads is not None else _qty(number_of_meals)
+        meta_rows.append([count_label, count_value, 'Box Size', {'BIG_BOX': 'Big Box', 'SMALL_BOX': 'Small Box'}.get(box_size, 'Not selected (legacy request)')])
     if replacement_allowed is not None:
         meta_rows.append(['Replacement Allowed', 'Yes' if replacement_allowed else 'No', '', ''])
     meta = Table([[Paragraph(_html(v), styles['body']) for v in row] for row in meta_rows], colWidths=[92,168,92,167])
@@ -180,14 +183,32 @@ def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date
     for idx, group in enumerate(comparisons,1):
         for original in group['originals']:
             line = original['line']
+            denomination_note = ''
+            if is_celiac and getattr(line, 'celiac_denomination', None) is not None:
+                category = getattr(line, 'celiac_item_category', None)
+                if category == 'BREAD':
+                    label = 'bread'
+                    saved_count = getattr(line, 'celiac_number_of_breads', None)
+                    multiplier = saved_count if saved_count is not None else number_of_breads
+                else:
+                    label = 'meal'
+                    saved_count = getattr(line, 'celiac_number_of_meals', None)
+                    multiplier = saved_count if saved_count is not None else number_of_meals
+                denomination_note = (f"\nApplied denomination: {line.celiac_denomination} {getattr(line, 'celiac_uom', None) or 'PCS'} "
+                                     f"per {label} × {_qty(multiplier)} {label}s")
+            identity = f"{line.item.item_code}\nNUPCO: {_clean(getattr(line.item, 'nupco_code', None))}"
+            if not (preparation and request_type_code == 'PRIVATE'):
+                identity = (f"PO: {_clean(getattr(getattr(getattr(line, 'operations_entry', None), 'order', None), 'external_po_number', None))}\n"
+                            f"Line: {_clean(getattr(getattr(line, 'operations_entry', None), 'line_number', None))}\n" + identity)
             original_rows.append([
-                f"PO: {_clean(getattr(getattr(getattr(line, 'operations_entry', None), 'order', None), 'external_po_number', None))}\nLine: {_clean(getattr(getattr(line, 'operations_entry', None), 'line_number', None))}\n{line.item.item_code}\nNUPCO: {_clean(getattr(line.item, 'nupco_code', None))}", (line.item.item_name + (f"\nApplied denomination: {getattr(line, 'celiac_denomination', None)} {getattr(line, 'celiac_uom', None) or 'PCS'} per meal × {_qty(number_of_meals)} meals" if is_celiac and getattr(line, "celiac_denomination", None) is not None else "")),
+                identity, line.item.item_name + denomination_note,
                 _qty(line.requested_qty),
                 _qty(original.get('original_stock_covered')),
-                _qty(original.get('substitution_proposed')),
+                _qty(original.get('covered') if preparation else original.get('substitution_proposed')),
                 _qty(original.get('unsatisfied')) if original.get('unsatisfied') is not None else '—',
             ])
-    story.append(_table(['PO / Line / Item / NUPCO','Requested Item','Requested','Original Stock','Proposed Coverage','Uncovered'],original_rows,
+    story.append(_table(['Item / NUPCO' if preparation and request_type_code == 'PRIVATE' else 'PO / Line / Item / NUPCO',
+                        'Requested Item','Requested','Original Stock','Covered Qty' if preparation else 'Proposed Coverage','Uncovered'],original_rows,
                         [79,167,58,69,74,72],styles,num_cols={2,3,4,5}))
     _add_section(story, 'Warehouse proposal and selected batch details', styles, min_height=100)
     proposal_rows, batch_rows, public_batches = [], [], []
@@ -211,9 +232,19 @@ def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date
                 batch_rows.append([f'{index} · {code}','Not Allocated','—','—','No Batch Selected','—'])
             elif proposed:
                 raise ValueError('A stock-backed proposal has no selected batch records.')
-    story.append(_table(['Group','Item Code / NUPCO','Physical/Suggested Item','Quantity','Type'],proposal_rows,[40,85,181,57,156],styles,num_cols={3}))
+    story.append(_table(['Group','Item Code / NUPCO','Proposed Item' if preparation else 'Physical/Suggested Item',
+                        'Actual Delivery Qty' if preparation else 'Quantity','Type'],proposal_rows,[40,85,181,57,156],styles,num_cols={3}))
     story.append(Spacer(1,7))
-    if include_internal_details:
+    if preparation:
+        for label, details in public_batches:
+            _add_section(story, label, styles, min_height=90)
+            rows = [[_clean(b.get('batch')), _date(b.get('mfg_date')), _date(b.get('exp_date')),
+                     '\n'.join(dict.fromkeys((_clean(b.get('warehouse')), _clean(b.get('location'))))),
+                     _qty(b.get('selected_qty'))] for b in details]
+            rows.append(['Total Selected Quantity', '', '', '', _qty(sum(int(b['selected_qty']) for b in details))])
+            story.append(_table(['Batch Number', 'MFG', 'EXP', 'Warehouse / Location', 'Batch Qty'], rows,
+                                [113,62,62,196,86], styles, num_cols={4}))
+    elif include_internal_details:
         story.append(_table(['Item/Group','Selected Batch','MFG Date','EXP Date','Warehouse/Location','Selected Quantity'],batch_rows,
                             [83,97,67,67,130,75],styles,num_cols={5}))
     else:
@@ -242,6 +273,8 @@ def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date
         for note in notes:
             story.append(Paragraph(_html(note), styles['small']))
     story.append(Spacer(1,8))
+    if preparation:
+        story.append(Paragraph('This summary is unsubmitted preparation only. It creates no Warehouse response, stock hold, booking or physical delivery. Stock and PO availability will be checked again when Send Warehouse Response is confirmed.', styles['small']))
     story.append(Paragraph('Requested-item coverage and physical substitute quantities are not treated as interchangeable units. Stock remains subject to current eligibility and authorized approval.',styles['small']))
     doc.build(story, onFirstPage=_footer, onLaterPages=_footer)
     return buf.getvalue()
@@ -284,6 +317,7 @@ def build_delivery_request_summary_pdf(view, suggestions=()):
                       if line.operations_entry is not None and getattr(line.operations_entry, 'delivery_location', None))) or None),
         celiac_area=getattr(request_row, 'celiac_area_name', None) if is_celiac else None,
         number_of_meals=getattr(request_row, 'number_of_meals', None),
+        number_of_breads=getattr(request_row, 'number_of_breads', None),
         box_size=getattr(request_row, 'box_size', None) if is_celiac else None,
         replacement_allowed=request_row.effective_replacement_allowed if not (request_row.is_private and request_row.replacement_allowed is None) else None,
     )
@@ -334,7 +368,9 @@ def render_warehouse_rejection_pdf(row, *, visible_lines=None):
     if requested_timing:
         info.append(['Requested Delivery', requested_timing['label'], 'Warehouse Delivery', 'No delivery confirmed'])
     if row.is_celiac:
-        info.append(['Box Size', row.box_size_label, 'Number of Meals', _qty(row.number_of_meals)])
+        breads = getattr(row, 'number_of_breads', None)
+        info.append(['Box Size', row.box_size_label, 'Breads / Meals' if breads is not None else 'Number of Meals',
+                     f'{_qty(breads)} / {_qty(row.number_of_meals)}' if breads is not None else _qty(row.number_of_meals)])
         info.append(['Area', row.celiac_area_name, 'Hospital', row.hospital_name or '—'])
     table = Table([[Paragraph(_html(value), styles['body']) for value in cells] for cells in info],
                   colWidths=[92, 168, 92, 167])

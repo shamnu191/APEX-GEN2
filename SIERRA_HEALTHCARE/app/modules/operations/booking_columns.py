@@ -16,6 +16,7 @@ class BookingColumn:
 
 BOOKING_TABLE_COLUMNS: tuple[BookingColumn, ...] = (
     BookingColumn("asn_ref", "Booking Ref", True, width_px=155),
+    BookingColumn("invoice_number", "Invoice Number", True, width_px=180),
     BookingColumn("operations_id", "Operations ID", False, numeric=True, filter_type="number", width_px=120),
     BookingColumn("po_number", "PO Number", True, width_px=145),
     BookingColumn("line_number", "Line Number", True, width_px=110),

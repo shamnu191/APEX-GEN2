@@ -26,7 +26,9 @@ PRESERVED_GROUPS = {
         'users',
     )),
     'Master Data': frozenset((
+        'celiac_item_configurations',
         'celiac_item_denominations',
+        'celiac_denomination_revisions',
         'facility_types',
         'erp_email_sender',
         'factory_supplier_access',

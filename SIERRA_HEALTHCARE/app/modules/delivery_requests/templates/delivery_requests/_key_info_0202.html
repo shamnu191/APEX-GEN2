@@ -8,7 +8,7 @@
   {% if request_summary.area %}<div><dt>Area</dt><dd>{{ request_summary.area }}</dd></div>{% endif %}
   <div><dt>Requested Delivery</dt><dd data-requested-delivery-label>{{ timing.requested.label if timing.requested else 'Not Recorded' }}</dd></div>
   <div><dt>Warehouse Confirmed Delivery</dt><dd data-confirmed-delivery-label>{{ timing.final.label if timing.final else 'Awaiting Confirmation' }}{% if timing.proposed and not timing.final %}<small>Proposed: {{ timing.proposed.label }} · awaiting finalization</small>{% endif %}</dd></div>
-  {% if request_summary.meals_box_size %}<div><dt>Meals / Box Size</dt><dd>{{ request_summary.meals_box_size }}</dd></div>{% endif %}
+  {% if request_summary.meals_box_size %}<div><dt>{{ request_summary.meals_box_size_label|default('Meals / Box Size') }}</dt><dd>{{ request_summary.meals_box_size }}</dd></div>{% endif %}
   {% if not compact_preview|default(false) %}<div><dt>Requested By</dt><dd>{{ delivery_request.requested_by.username if delivery_request.requested_by else 'Not Recorded' }}</dd></div><div><dt>Replacement Allowed</dt><dd>{{ delivery_request.replacement_allowed_label }}</dd></div>{% endif %}
 </dl>
 {% if not compact_preview|default(false) and timing.reason %}<p class="drq-summary-note"><strong>Delivery timing change:</strong> {{ timing.reason }}</p>{% endif %}

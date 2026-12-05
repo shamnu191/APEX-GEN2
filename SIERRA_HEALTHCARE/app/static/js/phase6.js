@@ -1594,6 +1594,11 @@
     const reasonInput = document.getElementById('transferReturnReason');
     const passwordInput = document.getElementById('transferReturnPassword');
     const passwordError = document.getElementById('transferReturnPasswordError');
+    const coveragePayload = document.getElementById('transferReturnCoveragePayload');
+    const coverageReason = document.getElementById('transferReturnCoverageReason');
+    const coverageMessage = document.getElementById('transferReturnCoverageMessage');
+    const coverageConfirm = document.getElementById('transferReturnCoverageConfirm');
+    const coverageRows = [...form.querySelectorAll('[data-return-coverage-row]')];
     const continueLocations = document.getElementById('transferReturnContinueLocations');
     const locationsBack = document.getElementById('transferReturnLocationsBack');
     const continueReview = document.getElementById('transferReturnContinueReview');
@@ -1651,6 +1656,63 @@
 
     const csrfValue = () => form.querySelector('input[name="csrf_token"]')?.value || csrfToken || '';
 
+    // Optional original-coverage corrections are separate from physical return
+    // quantities. Nothing is preselected or inferred from a return ratio.
+    const coverageState = (report = false) => {
+      const selected = [], errors = [];
+      for (const row of coverageRows) {
+        const checked = row.querySelector('[data-return-coverage-select]').checked;
+        const input = row.querySelector('[data-return-coverage-qty]');
+        const hint = row.querySelector('[data-return-coverage-error]');
+        input.disabled = !checked;
+        let error = '';
+        if (checked) {
+          const raw = input.value.trim(), maximum = BigInt(row.dataset.remaining || '0');
+          if (!/^[0-9]+$/.test(raw) || BigInt(raw) < 1n || BigInt(raw) > maximum) {
+            error = `Enter a whole original quantity from 1 to ${maximum.toLocaleString('en-US')}.`;
+            errors.push(error);
+          } else selected.push({row, quantity: BigInt(raw).toString(), identity: row.dataset.coverageId
+              ? {coverage_id: row.dataset.coverageId} : {reconciliation_coverage_id: row.dataset.reconciliationCoverageId}});
+        }
+        input.setAttribute('aria-invalid', error ? 'true' : 'false');
+        hint.textContent = error; hint.hidden = !error || !report;
+      }
+      const anySelected = coverageRows.some(row => row.querySelector('[data-return-coverage-select]').checked);
+      if (coverageReason) coverageReason.required = anySelected;
+      if (anySelected && !coverageReason?.value.trim()) errors.push('Enter the reason for the authorized original coverage correction.');
+      if (coveragePayload) coveragePayload.value = JSON.stringify(selected.map(value => ({...value.identity, released_qty: value.quantity})));
+      if (report) message(coverageMessage, errors.length ? errors.join(' ') : '', errors.length > 0);
+      if (coverageConfirm) {
+        coverageConfirm.replaceChildren();
+        const title = document.createElement('strong');
+        title.textContent = anySelected ? 'Original coverage corrections' : 'Original coverage: unchanged.';
+        coverageConfirm.append(title);
+        for (const value of selected) {
+          const item = document.createElement('p');
+          item.textContent = `${value.row.dataset.sourceRef} · ${value.row.dataset.itemName}: release ${BigInt(value.quantity).toLocaleString('en-US')} original units.`;
+          coverageConfirm.append(item);
+        }
+        if (anySelected && coverageReason?.value.trim()) {
+          const reason = document.createElement('p');reason.textContent = `Correction reason: ${coverageReason.value.trim()}`;coverageConfirm.append(reason);
+        }
+      }
+      return errors.length === 0;
+    };
+    try {
+      const restored = JSON.parse(coveragePayload?.value || '[]');
+      for (const value of Array.isArray(restored) ? restored : []) {
+        const row = coverageRows.find(row => value.coverage_id ? row.dataset.coverageId === String(value.coverage_id)
+          : value.reconciliation_coverage_id && row.dataset.reconciliationCoverageId === String(value.reconciliation_coverage_id));
+        if (row) {row.querySelector('[data-return-coverage-select]').checked = true;row.querySelector('[data-return-coverage-qty]').value = String(value.released_qty || '');}
+      }
+    } catch (_) { /* Invalid submitted values must be selected again. */ }
+    for (const row of coverageRows) {
+      row.querySelector('[data-return-coverage-select]').addEventListener('change', () => {coverageState(false);message(coverageMessage, '');});
+      row.querySelector('[data-return-coverage-qty]').addEventListener('input', () => {coverageState(false);message(coverageMessage, '');});
+    }
+    coverageReason?.addEventListener('input', () => {coverageState(false);message(coverageMessage, '');});
+    coverageState(false);
+
     const selectedGroups = () => Array.from(selections.values()).filter((group) => intValue(group.return_qty) > 0);
     const totalReturnQty = () => selectedGroups().reduce((sum, group) => sum + intValue(group.return_qty), 0);
     const selectedLocationCount = () => selectedGroups().reduce((sum, group) => sum + (group.locations || []).filter((row) => intValue(row.quantity) > 0).length, 0);
@@ -1680,6 +1742,7 @@
       setText('transferReturnConfirmItems', selectedItemCount());
       setText('transferReturnConfirmLocations', locations);
       setText('transferReturnConfirmReason', reasonInput?.value.trim() || '—');
+      coverageState(false);
       syncPayload();
     };
 
@@ -1967,6 +2030,7 @@
     reviewBack?.addEventListener('click', () => { renderLocations(); goToStep(2); });
     continueConfirm?.addEventListener('click', async () => {
       if (authorizing) return;
+      if (!coverageState(true)) {coverageMessage?.scrollIntoView({behavior:'smooth',block:'center'});return;}
       const reason = reasonInput?.value.trim() || '';
       const password = passwordInput?.value || '';
       if (!reason) {
@@ -2053,6 +2117,7 @@
     form.addEventListener('submit', (event) => event.preventDefault());
     submit?.addEventListener('click', async () => {
       if (submitting) return;
+      if (!coverageState(true)) {goToStep(3);coverageMessage?.scrollIntoView({behavior:'smooth',block:'center'});return;}
       if (!stockSelectionValid() || !allocationsValid()) {
         message(formMessage, 'Return stock or Location allocation is no longer complete. Review the previous steps.', true);
         return;
@@ -2098,7 +2163,10 @@
         window.location.assign(payload.redirect_url || form.action);
       } catch (exc) {
         const targetStep = Number(exc.step) || (exc.field === 'current_password' ? 3 : 4);
-        if (targetStep === 3 || exc.field === 'current_password') {
+        if (targetStep === 3 && exc.field === 'coverage_adjustments') {
+          message(formMessage, '');message(coverageMessage, exc.message || 'Review the original coverage correction.', true);
+          goToStep(3, {scroll: false});coverageMessage?.scrollIntoView({behavior:'smooth',block:'center'});
+        } else if (targetStep === 3 || exc.field === 'current_password') {
           passwordAuthorized = false;
           message(formMessage, '');
           message(reviewMessage, '');
@@ -2188,6 +2256,7 @@
         const data = await response.json();
         if (!response.ok || !data.ok) throw new Error(data.message || `Unable to load Transfer Out details (HTTP ${response.status}).`);
         const t = data.transfer;
+        window.ApexInvoiceConnections?.mountTransfer(content,{...t,id:button.dataset.transferId});
         content.querySelectorAll('.apex-workflow').forEach(el=>el.remove());window.ApexWorkflow?.mount(content,data.workflow);
         setText('troViewRef', t.transfer_ref);
         setText('troViewStatus', t.status);
@@ -2199,18 +2268,15 @@
         const specialDestination = Boolean(t.is_expired_or_damaged);
         setText('troViewType', t.type_label || (t.replacement_mode ? 'Replacement' : 'Normal'));
         const typeField = document.getElementById('troViewTypeField');
-        const destinationNameFieldView = document.getElementById('troViewDestinationNameField');
-        const destinationTypeLabel = document.getElementById('troViewDestinationTypeLabel');
         if (typeField) typeField.hidden = specialDestination;
-        if (destinationNameFieldView) destinationNameFieldView.hidden = specialDestination;
-        if (destinationTypeLabel) destinationTypeLabel.textContent = specialDestination ? 'Destination' : 'Destination Type';
         const typeBadge = document.getElementById('troViewType');
         if (typeBadge) {
           typeBadge.classList.remove('active', 'warning');
           typeBadge.classList.add(t.replacement_mode ? 'warning' : 'active');
         }
-        setText('troViewDestinationType', t.destination_display || t.destination_type);
-        setText('troViewDestinationName', t.destination_name || '—');
+        setText('troViewArea', t.delivery_details?.area || '—');
+        setText('troViewFacilityName', t.delivery_details?.facility_name || '—');
+        setText('troViewDeliveryMode', t.delivery_details?.delivery_mode || '—');
         setText('troViewExternalRef', t.external_reference || '—');
         const opsBooking=t.operations_booking||null;
         const opsFields=['troViewOperationsIdField','troViewAsnField','troViewOperationsPoField'];
@@ -2288,7 +2354,7 @@
     document.querySelectorAll('.transfer-out-view-trigger').forEach((button) => button.addEventListener('click', () => openTransfer(button)));
     modal.querySelectorAll('[data-tro-view-close]').forEach((button) => button.addEventListener('click', () => closeModal(modal)));
     const autoId = document.getElementById('transferOutListPanel')?.dataset.autoOpen;
-    if (autoId) {
+    if (autoId && document.getElementById('transferOutListPanel')?.dataset.auroraHistory !== 'true') {
       const button = document.querySelector(`.transfer-out-view-trigger[data-transfer-id="${CSS.escape(autoId)}"]`);
       if (button) openTransfer(button);
     }

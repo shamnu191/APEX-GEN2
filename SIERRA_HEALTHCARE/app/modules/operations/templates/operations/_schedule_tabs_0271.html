@@ -1,0 +1,15 @@
+<div id="scheduleStatusViews" class="schedule-status-views" data-current-tab="{{ state.tab }}">
+  <nav id="scheduleStatusTabs" class="schedule-status-tabs" role="tablist" aria-label="Delivery Schedule status views">
+    {% for tab in schedule_tabs %}
+    <a id="deliveryScheduleTab-{{ tab.key }}" class="schedule-status-tab{% if state.tab == tab.key %} is-active{% endif %}" role="tab" href="{{ tab.url }}" data-schedule-tab="{{ tab.key }}" aria-selected="{{ 'true' if state.tab == tab.key else 'false' }}" aria-controls="deliverySchedule">
+      <span>{{ tab.label }}</span><span id="deliveryScheduleCount-{{ tab.key }}" class="schedule-tab-count" data-schedule-count="{{ tab.key }}">{{ '{:,}'.format(tab.count) }}</span>
+    </a>
+    {% endfor %}
+  </nav>
+  <label id="scheduleOutcomeFilter" class="schedule-outcome-filter"{% if state.tab != 'closed' %} hidden{% endif %} for="scheduleOutcomeStatus"><span>Status</span>
+    <select id="scheduleOutcomeStatus" name="status" form="opsBookingFilterPanel" data-facet-fixed-options>
+      <option value="">All</option>
+      {% for code,label in [('REVIEW','Review'),('CANCELLED','Cancelled'),('NOT_DELIVERED','Not Delivered'),('REJECTED','Rejected')] %}<option value="{{ code }}"{% if state.status == code %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </label>
+</div>

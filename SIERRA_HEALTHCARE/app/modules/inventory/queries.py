@@ -446,7 +446,7 @@ def _inventory_summary_position_commitments(item_id: int, user):
     held_stmt = (
         select(
             DeliveryRequestOfferAllocationLine.inventory_allocation_id.label("allocation_id"),
-            func.sum(DeliveryRequestOfferAllocationLine.allocated_qty).label("on_hold_qty"),
+            func.sum(DeliveryRequestOfferAllocationLine.allocated_qty-DeliveryRequestOfferAllocationLine.issued_qty).label("on_hold_qty"),
         )
         .select_from(DeliveryRequestOfferAllocationLine)
         .join(DeliveryRequestOfferLine, DeliveryRequestOfferLine.id == DeliveryRequestOfferAllocationLine.offer_line_id)

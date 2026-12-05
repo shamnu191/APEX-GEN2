@@ -41,13 +41,69 @@ from .models import OperationsBooking, OperationsBookingHeader
 from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
 
 
+SCHEDULE_TABS = (
+    ('pending', 'Pending Delivery'),
+    ('delivered', 'Delivered / Partial'),
+    ('returned', 'Returned / Partial'),
+    ('closed', 'Cancelled / Not Delivered / Review'),
+)
+SCHEDULE_STATUS_LABELS = {
+    'PENDING_DELIVERY': 'Pending Delivery', 'DELIVERED': 'Delivered',
+    'PARTIALLY_DELIVERED': 'Partially Delivered', 'RETURNED': 'Returned',
+    'PARTIALLY_RETURNED': 'Partially Returned', 'CANCELLED': 'Cancelled',
+    'NOT_DELIVERED': 'Not Delivered', 'REVIEW': 'Review', 'REJECTED': 'Rejected',
+    'FULFILLMENT_REVIEW': 'Review',
+}
+_TAB_CODES = {
+    'pending': ('PENDING_DELIVERY',),
+    'delivered': ('DELIVERED', 'PARTIALLY_DELIVERED'),
+    'returned': ('RETURNED', 'PARTIALLY_RETURNED'),
+}
+
+
 def normalized_schedule_status(value):
-    value = str(value or "").strip().upper()
-    return "AWAITING_DELIVERY" if value in {"ACTION_REQUIRED", "PENDING"} else value
+    value = str(value or '').strip().upper().replace(' ', '_')
+    aliases = {'ACTION_REQUIRED': 'PENDING_DELIVERY', 'PENDING': 'PENDING_DELIVERY',
+        'AWAITING_DELIVERY': 'PENDING_DELIVERY', 'APPROVED': 'PENDING_DELIVERY',
+        'COMPLETED': 'DELIVERED', 'FULFILLMENT_REVIEW': 'REVIEW',
+        'REJECTED_BY_WAREHOUSE': 'REJECTED'}
+    return aliases.get(value, value)
+
+
+def schedule_status_tab(code):
+    code = normalized_schedule_status(code)
+    for key, codes in _TAB_CODES.items():
+        if code in codes:
+            return key
+    return 'closed'
+
+
+def normalize_schedule_tab(state=None):
+    state = state or {}
+    explicit = str(state.get('tab') or '').strip().lower()
+    if explicit in dict(SCHEDULE_TABS):
+        return explicit
+    for key in ('status', 'cf_status'):
+        code = normalized_schedule_status(state.get(key))
+        if code and code != 'ALL':
+            return schedule_status_tab(code)
+    return 'pending'
+
+
+def _tab_expression(code):
+    return case(*[(code.in_(codes), key) for key, codes in _TAB_CODES.items()], else_='closed')
+
+
+def _status_label(code):
+    return SCHEDULE_STATUS_LABELS.get(code, delivery_status_presentation(code)['label'])
 
 
 def private_transfer_conditions():
-    return (TransferOut.delivery_request_id == DeliveryRequest.id, TransferOut.status == "Confirmed")
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.models import DeliveryShipment
+    mapped = exists(select(DeliveryShipment.id).where(
+        DeliveryShipment.delivery_request_id == DeliveryRequest.id,
+        DeliveryShipment.transfer_out_id == TransferOut.id)).correlate(DeliveryRequest, TransferOut)
+    return (or_(TransferOut.delivery_request_id == DeliveryRequest.id, mapped), TransferOut.status == 'Confirmed')
 
 
 def private_effective_status_expression():
@@ -55,14 +111,28 @@ def private_effective_status_expression():
     return lifecycle_status_expression()
 
 
-def _private_schedule_statement(*, state, user):
-    stmt = (select(DeliveryRequest.id.label("identity"), DeliveryRequest.created_at.label("created_at"))
-            .join(DeliveryRequestOffer, DeliveryRequestOffer.delivery_request_id == DeliveryRequest.id)
-            .where(DeliveryRequest.request_type == "PRIVATE", _request_access_predicate(user),
-                   DeliveryRequestOffer.workflow_cycle == DeliveryRequest.workflow_cycle,
-                   DeliveryRequest.status.in_(("ACCEPTED", "COMPLETED")),
-                   DeliveryRequestOffer.status.in_(("ACCEPTED", "CONVERTED_TO_BOOKING")),
-                   exists(select(1).select_from(TransferOut).where(*private_transfer_conditions()))))
+def _private_schedule_statement(*, state, user, effective_status=None):
+    from sqlalchemy.orm import aliased
+    from SIERRA_HEALTHCARE.app.core.models import AuditEvent
+    historical = aliased(DeliveryRequestOffer, name='schedule_private_offer')
+    booked_history = exists(select(AuditEvent.id).where(
+        AuditEvent.entity_type == 'delivery_request', AuditEvent.entity_id == DeliveryRequest.id,
+        AuditEvent.action.in_(('delivery_request_delivery_cancelled', 'delivery_request_delivery_expired'))))
+    historical_delivery = exists(select(1).select_from(TransferOut).where(*private_transfer_conditions()))
+    finalized = and_(historical.confirmed_delivery_from.is_not(None),
+        or_(historical.status.in_(('ACCEPTED', 'CONVERTED_TO_BOOKING')),
+            and_(historical.requires_delivery_confirmation.is_(True),
+                 historical.status.in_(('CANCELLED', 'EXPIRED', 'REJECTED')),
+                 or_(historical.delivery_confirmed_at.is_not(None), booked_history,
+                     DeliveryRequest.status.in_(('REVIEW', 'NOT_DELIVERED'))))))
+    offer_id = (select(historical.id).where(historical.delivery_request_id == DeliveryRequest.id,
+        finalized)
+        .order_by(historical.workflow_cycle.desc(), historical.id.desc()).limit(1)
+        .correlate(DeliveryRequest).scalar_subquery())
+    stmt = (select(DeliveryRequest.id.label('identity'), DeliveryRequest.created_at.label('created_at'))
+        .outerjoin(DeliveryRequestOffer, DeliveryRequestOffer.id == offer_id)
+        .where(DeliveryRequest.request_type == 'PRIVATE', _request_access_predicate(user),
+               or_(DeliveryRequestOffer.id.is_not(None), historical_delivery)))
     # Private/Cash has no Sales PO/line; a PO-only filter must not manufacture one.
     if any(str(state.get(key) or "").strip() for key in (
         "filter_po_number", "filter_line_number", "filter_area", "cf_po_number", "cf_line_number",
@@ -72,13 +142,17 @@ def _private_schedule_statement(*, state, user):
         value = str(state.get(key) or "").strip().casefold()
         if value and value not in "private / cash":
             stmt = stmt.where(false())
-    for key in ("status", "cf_status"):
-        value = normalized_schedule_status(state.get(key))
-        if value and value != 'ALL':
-            stmt = apply_request_status_filter(stmt, value)
     if state.get("q"):
         ids = operations_delivery_request_statement(user=user, q=state["q"]).with_only_columns(DeliveryRequest.id).order_by(None)
-        stmt = stmt.where(DeliveryRequest.id.in_(ids))
+        from SIERRA_HEALTHCARE.app.modules.customer_delivery.booking_connections import source_invoice_search_query
+        invoices=source_invoice_search_query(user,'%'+state['q']+'%')
+        stmt = stmt.where(or_(DeliveryRequest.id.in_(ids), DeliveryRequest.id.in_(select(invoices.c.request_id)),
+            exists(select(1).select_from(TransferOut).where(*private_transfer_conditions(),
+                TransferOut.transfer_ref.ilike('%' + state['q'] + '%')))))
+    if state.get('cf_invoice_number'):
+        from SIERRA_HEALTHCARE.app.modules.customer_delivery.booking_connections import source_invoice_search_query
+        invoices=source_invoice_search_query(user,'%'+state['cf_invoice_number']+'%')
+        stmt=stmt.where(DeliveryRequest.id.in_(select(invoices.c.request_id)))
     for key in ("filter_item", "cf_item", "cf_product_name", "cf_item_code", "cf_nupco_code"):
         value = str(state.get(key) or "").strip()
         if value:
@@ -102,8 +176,17 @@ def _private_schedule_statement(*, state, user):
     if state.get("cf_transfer_ref"):
         stmt = stmt.where(exists(select(1).select_from(TransferOut).where(
             *private_transfer_conditions(), TransferOut.transfer_ref.ilike("%" + state["cf_transfer_ref"] + "%"))))
-    if state.get("cf_allocation_status") and str(state["cf_allocation_status"]).upper() != "CONSUMED":
-        stmt = stmt.where(false())
+    if state.get("cf_allocation_status"):
+        allocation_status = str(state["cf_allocation_status"]).upper()
+        if allocation_status == 'CONSUMED':
+            stmt = stmt.where(exists(select(1).select_from(TransferOut).where(*private_transfer_conditions())))
+        elif allocation_status == 'ACTIVE':
+            stmt = stmt.where(DeliveryRequest.status == 'ACCEPTED', DeliveryRequestOffer.requires_delivery_confirmation.is_(True))
+        elif allocation_status == 'RELEASED':
+            stmt = stmt.where(DeliveryRequest.status.in_(('CANCELLED', 'REVIEW', 'NOT_DELIVERED')),
+                              DeliveryRequestOffer.requires_delivery_confirmation.is_(True))
+        else:
+            stmt = stmt.where(false())
     created = func.date(func.timezone(current_app.config.get("APP_TIMEZONE", "Asia/Riyadh"), DeliveryRequest.created_at))
     for key, operator in (("created_from", "ge"), ("created_to", "le"), ("cf_created_date", "eq")):
         value = _date_value(state.get(key))
@@ -126,73 +209,123 @@ def _private_schedule_statement(*, state, user):
     return stmt
 
 
-def delivery_schedule_statement(*, state=None, user):
-    """One SQL row per canonical DRQ, plus existing non-DRQ booking rows.
+def _schedule_candidates(*, state, user):
+    """One scoped existing schedule identity; no active-only booking condition.
 
-    Scope and stock/status/date filters qualify children first. Grouping and
-    pagination then operate on canonical identities, never visible text. A
-    matching child qualifies its parent without trimming other authorized child
-    details from that parent preview.
+    All old booking cycles remain eligible search evidence. Current lifecycle
+    classification happens after the canonical parent has been qualified.
     """
-    state = dict(state or {})
-    for key in ("status", "cf_status"):
-        state[key] = normalized_schedule_status(state.get(key))
-    # Item/date/search predicates qualify a canonical parent. Status is evaluated
-    # for the entire parent afterwards: one delivered child must never make a
-    # partially delivered request match the Delivered filter.
-    parent_state = {**state, "status": "", "cf_status": ""}
-    base = (booking_list_statement(state=parent_state, user=user, include_asn_management=True).order_by(None)
-            .with_only_columns(OperationsBooking.id.label("booking_id"),
-                               booking_request_id_expression().label("request_id"),
-                               OperationsBooking.created_at.label("created_at")))
-    source = base.subquery("qualified_schedule_children")
-    visible_requests = operations_delivery_request_statement(user=user)
-    for key in ("status", "cf_status"):
-        if state.get(key) != 'ALL':
-            visible_requests = apply_request_status_filter(visible_requests, state.get(key))
-    visible_requests = visible_requests.with_only_columns(DeliveryRequest.id).order_by(None)
-    grouped = (select(literal("drq").label("kind"), source.c.request_id.label("identity"),
-                      func.min(source.c.created_at).label("created_at"))
-               .where(source.c.request_id.is_not(None), source.c.request_id.in_(visible_requests))
-               .group_by(source.c.request_id))
-    standalone_source = (booking_list_statement(state=state, user=user, include_asn_management=True).order_by(None)
-        .with_only_columns(OperationsBooking.id.label("booking_id"),
-                           OperationsBooking.booking_header_id.label("header_id"),
-                           booking_request_id_expression().label("request_id"),
-                           OperationsBooking.created_at.label("created_at"))).subquery("standalone_schedule_children")
-    standalone = select(literal("booking").label("kind"), standalone_source.c.booking_id.label("identity"), standalone_source.c.created_at).where(standalone_source.c.request_id.is_(None), or_(standalone_source.c.header_id.is_(None), ~standalone_source.c.header_id.in_(select(ASNBooking.id))))
+    parent_state = {**state, 'status': '', 'cf_status': '', '_schedule_history': True}
+    base = (booking_list_statement(state=parent_state, user=user, include_asn_management=True)
+        .order_by(None).with_only_columns(OperationsBooking.id.label('booking_id'),
+            OperationsBooking.booking_header_id.label('header_id'),
+            booking_request_id_expression().label('request_id'),
+            OperationsBooking.created_at.label('created_at')))
+    selected = state.get('_schedule_identity')
+    if selected:
+        kind, identity = selected
+        source_identity = (OperationsBooking.booking_header_id if kind == 'asn' else
+            booking_request_id_expression() if kind == 'drq' else OperationsBooking.id)
+        base = base.where(source_identity == identity)
+    source = base.subquery()
     asn_ids = select(ASNBooking.id)
-    filters=[state.get(k) for k in ('status','cf_status') if state.get(k) and state.get(k)!='ALL']
-    if not filters and 'ALL' not in (state.get('status'),state.get('cf_status')):
-        asn_ids=asn_ids.where(ASNBooking.status.in_(('New','Approved')))
-    for status_filter in filters:
-        if status_filter == 'DELIVERED':asn_ids=asn_ids.where(ASNBooking.status=='Delivered')
-        elif status_filter == 'CANCELLED':asn_ids=asn_ids.where(ASNBooking.status.in_(('Cancelled','Rejected')))
-        elif status_filter == 'NOT_DELIVERED':asn_ids=asn_ids.where(ASNBooking.status=='Not Delivered')
-        elif status_filter == 'REJECTED':asn_ids=asn_ids.where(ASNBooking.status=='Rejected')
-        elif status_filter == 'AWAITING_DELIVERY':asn_ids=asn_ids.where(ASNBooking.status.in_(('New','Approved')))
-        elif status_filter == 'PARTIALLY_DELIVERED':
-            def children(status):
-                return booking_list_statement(state=parent_state,user=user,include_asn_management=True).order_by(None).where(
-                    OperationsBooking.status==status).with_only_columns(OperationsBooking.booking_header_id)
-            asn_ids=asn_ids.where(ASNBooking.status=='Approved',ASNBooking.id.in_(children('DELIVERED')),ASNBooking.id.in_(children('AWAITING_DELIVERY')))
-        elif status_filter in ('PARTIALLY_RETURNED','RETURNED'):
-            asn_ids=asn_ids.where(ASNBooking.status=='Returned')
-        else:asn_ids=asn_ids.where(false())
-    # ASN parent status owns scheduling. Child status filters must not hide
-    # inactive historical headers or show one delivered child as a whole ASN.
-    asn_source=(booking_list_statement(state=parent_state,user=user,include_asn_management=True).order_by(None)
-        .with_only_columns(OperationsBooking.booking_header_id.label('header_id'),OperationsBooking.created_at.label('created_at'))).subquery('asn_schedule_children')
-    asn_rows = select(literal('asn').label('kind'),asn_source.c.header_id.label('identity'),func.min(asn_source.c.created_at).label('created_at')).where(asn_source.c.header_id.in_(asn_ids)).group_by(asn_source.c.header_id)
-    private = _private_schedule_statement(state=state, user=user).subquery("qualified_private_schedules")
-    private_rows = select(literal("drq").label("kind"), private.c.identity, private.c.created_at)
-    union = union_all(grouped, standalone, private_rows, asn_rows).subquery("canonical_delivery_schedules")
+    visible_requests = select(DeliveryRequest.id).where(_request_access_predicate(user),
+        DeliveryRequest.request_type != 'PRIVATE')
+    grouped = (select(literal('drq').label('kind'), source.c.request_id.label('identity'),
+        func.min(source.c.created_at).label('created_at'))
+        .where(source.c.request_id.is_not(None), source.c.request_id.in_(visible_requests),
+            or_(source.c.header_id.is_(None), ~source.c.header_id.in_(asn_ids)))
+        .group_by(source.c.request_id))
+    standalone = (select(literal('booking').label('kind'), source.c.booking_id.label('identity'),
+        source.c.created_at).where(source.c.request_id.is_(None),
+            or_(source.c.header_id.is_(None), ~source.c.header_id.in_(asn_ids))))
+    asns = (select(literal('asn').label('kind'), source.c.header_id.label('identity'),
+        func.min(source.c.created_at).label('created_at'))
+        .where(source.c.header_id.in_(asn_ids)).group_by(source.c.header_id))
+    private = _private_schedule_statement(state=parent_state, user=user)
+    if selected:
+        private = private.where(DeliveryRequest.id == selected[1] if selected[0] == 'drq' else false())
+    private = private.subquery()
+    private_rows = select(literal('drq').label('kind'), private.c.identity, private.c.created_at)
+    union = union_all(grouped, standalone, private_rows, asns).subquery()
     result = select(union.c.kind, union.c.identity, union.c.created_at)
+    if selected:
+        result = result.where(union.c.kind == selected[0], union.c.identity == selected[1])
     from flask import has_request_context, request
     if has_request_context() and request.args.get('action_required') == 'bookings.delivery':
         from apex_runtime.action_registry import destination
         result = destination(result.where(union.c.kind == 'booking'), 'booking', union.c.identity, user)
     return result
+
+
+def _schedule_projection(*, state, user):
+    from .schedule_lifecycle_projection import schedule_evidence
+    candidates = _schedule_candidates(state=state, user=user).cte('schedule_lifecycle_candidates').prefix_with('MATERIALIZED')
+    evidence = schedule_evidence(candidates)
+    if not hasattr(evidence, 'c'):
+        evidence = evidence.cte()
+    return (select(candidates.c.kind, candidates.c.identity, candidates.c.created_at,
+        evidence.c.status_code, _tab_expression(evidence.c.status_code).label('tab'))
+        .join(evidence, and_(evidence.c.kind == candidates.c.kind,
+                            evidence.c.identity == candidates.c.identity)))
+
+
+def _filter_schedule_projection(stmt, state, *, include_tab=True, include_status=True):
+    columns = stmt.selected_columns
+    if include_tab and not state.get('_schedule_all'):
+        # ALL is retained for authorized internal source lookup and historical
+        # bookmarks. Normal entry explicitly supplies one of the four tabs.
+        all_statuses = any(normalized_schedule_status(state.get(k)) == 'ALL' for k in ('status', 'cf_status'))
+        if state.get('tab') in dict(SCHEDULE_TABS) or not all_statuses:
+            stmt = stmt.where(columns.tab == normalize_schedule_tab(state))
+    if include_status:
+        for key in ('status', 'cf_status'):
+            code = normalized_schedule_status(state.get(key))
+            if code and code != 'ALL':
+                stmt = stmt.where(columns.status_code == code)
+    return stmt
+
+
+def delivery_schedule_statement(*, state=None, user, request_status_rows=None, booking_status_rows=None, asn_status_rows=None):
+    """Authoritative status filtering occurs in SQL before count/pagination."""
+    state = dict(state or {})
+    return _filter_schedule_projection(_schedule_projection(state=state, user=user), state)
+
+
+def schedule_tab_counts(*, state=None, user):
+    state = {**(state or {}), 'status': '', 'cf_status': '', '_schedule_all': True}
+    source = _schedule_projection(state=state, user=user).subquery()
+    counts = dict(db.session.execute(select(source.c.tab, func.count())
+        .group_by(source.c.tab)).all())
+    return {key: int(counts.get(key, 0)) for key, _ in SCHEDULE_TABS}
+
+
+def schedule_facet_projection(*, state, user):
+    """Shared all-status graph for existing server-side field facets."""
+    all_state = {**state, 'status': '', 'cf_status': '', 'cf_allocation_status': '', '_schedule_all': True}
+    return _schedule_projection(state=all_state, user=user).cte('schedule_facet_candidates').prefix_with('MATERIALIZED')
+
+
+def schedule_facet_statement(candidates, *, state, user):
+    stmt = select(candidates)
+    value = str(state.get('cf_allocation_status') or '').strip()
+    if value:
+        matching = _schedule_candidates(state={**state, 'status': '', 'cf_status': ''}, user=user).subquery()
+        stmt = stmt.where(exists(select(1).select_from(matching).where(
+            matching.c.kind == candidates.c.kind, matching.c.identity == candidates.c.identity)))
+    return _filter_schedule_projection(stmt, state)
+
+
+def schedule_facet_status_rows(*, state, user, include_asn=False):
+    # Compatibility for any cached caller. The field-facet implementation now
+    # reuses the complete parent status projection directly.
+    candidates = schedule_facet_projection(state=state, user=user)
+    requests = select(candidates.c.identity.label('id'), candidates.c.status_code.label('code')).where(candidates.c.kind == 'drq').cte()
+    bookings = select(candidates.c.identity.label('id'), candidates.c.status_code.label('code')).where(candidates.c.kind == 'booking').cte()
+    if include_asn:
+        asns = select(candidates.c.identity.label('id'), candidates.c.status_code.label('status')).where(candidates.c.kind == 'asn').cte()
+        return candidates, requests, bookings, asns
+    return candidates, requests, bookings
 
 
 def source_request(booking):
@@ -219,6 +352,13 @@ class DeliveryScheduleRecord:
     visible_lines: tuple = ()
     timing: dict | None = None
     transfers: tuple = ()
+    invoice_info: dict | None = None
+    status_code: str = ""
+    tab: str = ""
+
+    @property
+    def invoice_number(self):
+        return (self.invoice_info or {}).get('invoice_number','Pending Invoicing')
 
 
 def load_schedule_records(identities, *, user):
@@ -226,6 +366,7 @@ def load_schedule_records(identities, *, user):
     request_ids = [int(row.identity) for row in identities if row.kind == "drq"]
     booking_ids = [int(row.identity) for row in identities if row.kind == "booking"]
     asn_ids = [int(row.identity) for row in identities if row.kind == "asn"]
+    from SIERRA_HEALTHCARE.app.core.timezone import format_business_date
     requests = {}
     if request_ids:
         requests = {row.id: row for row in db.session.scalars(
@@ -237,9 +378,11 @@ def load_schedule_records(identities, *, user):
     for child in children:
         by_id[int(child.id)] = child
         parent = source_request(child)
-        if parent is not None:
+        if parent is not None and int(child.source_workflow_cycle) == int(parent.workflow_cycle):
             grouped[int(parent.id)].append(child)
     private_ids = [key for key, row in requests.items() if row.is_private]
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.booking_connections import invoice_reference_summaries,reference_summary
+    invoice_summaries=invoice_reference_summaries(user,booking_ids=[row.id for row in children],request_ids=request_ids)
     transfers = defaultdict(list)
     if private_ids:
         rows = db.session.scalars(select(TransferOut).where(
@@ -251,13 +394,17 @@ def load_schedule_records(identities, *, user):
             transfers[parent.id].append(transfer)
     records = []
     for identity in identities:
+        code = normalized_schedule_status(getattr(identity, 'status_code', ''))
+        label = _status_label(code) if code else ''
+        tab = schedule_status_tab(code)
         if identity.kind == 'asn':
             asn=db.session.get(ASNBooking,int(identity.identity))
             bs=tuple(b for b in children if b.booking_header_id==asn.id)
             if not bs:continue
-            when=bs[0].delivery_date.isoformat() if bs[0].delivery_date else 'Not Scheduled'
+            when=format_business_date(bs[0].delivery_date) if bs[0].delivery_date else 'Not Scheduled'
             records.append(DeliveryScheduleRecord(f'asn:{asn.id}',asn.asn_number,when,
-                f'{len(bs)} authorized lines',asn.status,identity.created_at,bookings=bs))
+                f'{len(bs)} authorized lines',label or _status_label(normalized_schedule_status(asn.status)),identity.created_at,bookings=bs,
+                invoice_info=invoice_summaries['headers'].get(asn.id,reference_summary([])),status_code=code,tab=tab))
             continue
         if identity.kind == "booking":
             booking = by_id.get(int(identity.identity))
@@ -266,7 +413,8 @@ def load_schedule_records(identities, *, user):
             item = booking.item or booking.operations_entry.item
             records.append(DeliveryScheduleRecord(str(booking.id), booking.booking_ref,
                 item.item_name if item else "Item unavailable", f"{int(booking.booked_qty):,}",
-                booking_lifecycle(booking)["label"], identity.created_at, bookings=(booking,)))
+                label or booking_lifecycle(booking)["label"], identity.created_at, bookings=(booking,),
+                invoice_info=invoice_summaries['bookings'].get(booking.id,reference_summary([])),status_code=code,tab=tab))
             continue
         parent = requests.get(int(identity.identity))
         if parent is None:
@@ -274,38 +422,74 @@ def load_schedule_records(identities, *, user):
         lines = visible_operations_request_lines(user, parent)
         bookings = tuple(grouped[parent.id])
         actual_transfers = tuple(transfers[parent.id])
-        status = delivery_lifecycle(parent)["label"]
+        status = label or delivery_lifecycle(parent)["label"]
         summary = parent.hospital_name or parent.request_type_label
         records.append(DeliveryScheduleRecord(f"drq:{parent.id}", parent.request_ref, summary,
             f"{len(lines)} Item{'s' if len(lines) != 1 else ''}", status, identity.created_at,
             request=parent, bookings=bookings, visible_lines=lines,
-            timing=delivery_timing_payload(parent), transfers=actual_transfers))
+            timing=delivery_timing_payload(parent), transfers=actual_transfers,
+            invoice_info=invoice_summaries['requests'].get(parent.id,reference_summary([])),status_code=code,tab=tab))
     return records
+
+
+def _selected_identity(selected_key):
+    value = str(selected_key or '')
+    kind, identity = value.split(':', 1) if value.startswith(('drq:', 'asn:')) else ('booking', value)
+    if not identity.isdigit() or not 0 < int(identity) <= 9223372036854775807:
+        return None
+    return kind, int(identity)
+
+
+def schedule_record_tab(selected_key, *, user):
+    selected = _selected_identity(selected_key)
+    if not selected:
+        return None
+    # Authorize and scope the exact existing source before exposing its status.
+    source = delivery_schedule_statement(state={'_schedule_all': True, '_schedule_identity': selected}, user=user).subquery()
+    return db.session.scalar(select(source.c.tab).where(source.c.kind == selected[0], source.c.identity == selected[1]))
+
+
+selected_record_tab = schedule_record_tab
 
 
 def schedule_page(*, state, user, page=1, per_page=10, selected_key=None):
     stmt = delivery_schedule_statement(state=state, user=user)
-    if selected_key:
-        kind, identity = selected_key.split(":",1) if selected_key.startswith(("drq:","asn:")) else ("booking", selected_key)
-        stmt = stmt.where(stmt.selected_columns.kind == kind, stmt.selected_columns.identity == int(identity))
-    source = stmt.subquery("schedule_page_source")
+    source = stmt.subquery('schedule_page_source')
     total = int(db.session.scalar(select(func.count()).select_from(source)))
     per_page = min(1000, max(1, int(per_page)))
     pages = max(1, ceil(total / per_page))
     page = max(1, int(page or 1))
     if page > pages:
         page = 1
-    ordered = select(source)
-    if state.get("queue_order") == "oldest":
-        ordered = ordered.order_by(source.c.created_at.asc(), source.c.kind, source.c.identity.asc())
-    else:
-        ordered = ordered.order_by(source.c.created_at.desc(), source.c.kind, source.c.identity.desc())
-    identities = list(db.session.execute(ordered.limit(per_page).offset((page - 1) * per_page)))
+    ordering = (source.c.created_at.asc(), source.c.kind, source.c.identity.asc()) if state.get('queue_order') == 'oldest' else (
+        source.c.created_at.desc(), source.c.kind, source.c.identity.desc())
+    selected = _selected_identity(selected_key)
+    if selected:
+        ranked = select(source.c.kind, source.c.identity,
+            func.row_number().over(order_by=ordering).label('position')).subquery()
+        position = db.session.scalar(select(ranked.c.position).where(
+            ranked.c.kind == selected[0], ranked.c.identity == selected[1]))
+        if position:
+            page = (int(position) - 1) // per_page + 1
+    identities = list(db.session.execute(select(source).order_by(*ordering)
+        .limit(per_page).offset((page - 1) * per_page)))
     return Page(load_schedule_records(identities, user=user), page, per_page, total)
 
 
+def schedule_booking_export_statement(*, state, user):
+    """Keep detailed existing export rows within the selected canonical tab."""
+    schedules = delivery_schedule_statement(state=state, user=user).subquery()
+    requests = select(schedules.c.identity).where(schedules.c.kind == 'drq')
+    headers = select(schedules.c.identity).where(schedules.c.kind == 'asn')
+    bookings = select(schedules.c.identity).where(schedules.c.kind == 'booking')
+    return booking_list_statement(user=user, include_asn_management=True).where(or_(
+        OperationsBooking.id.in_(bookings), OperationsBooking.booking_header_id.in_(headers),
+        booking_request_id_expression().in_(requests)))
+
+
 def request_schedule_record(request_id, *, user):
-    stmt = delivery_schedule_statement(user=user)
+    stmt = delivery_schedule_statement(state={'_schedule_all': True,
+        '_schedule_identity': ('drq', int(request_id))}, user=user)
     identity = db.session.execute(stmt.where(stmt.selected_columns.kind == "drq", stmt.selected_columns.identity == int(request_id))).first()
     return next(iter(load_schedule_records([identity], user=user)), None) if identity else None
 
@@ -319,29 +503,35 @@ def schedule_parent_export_rows(*, state, user):
             .order_by(stmt.c.created_at.desc(), stmt.c.identity.desc()).limit(100).offset(offset)))
         if not identities:
             break
+        from .schedule_lifecycle_projection import evidence_by_keys
+        history = evidence_by_keys([('drq', int(row.identity)) for row in identities], user=user)
         for record in load_schedule_records(identities, user=user):
             timing = record.timing or {}
             requested, final = timing.get("requested") or {}, timing.get("final") or {}
             parent = record.request
             yield (parent.request_ref, parent.request_type_label, parent.hospital_name or "",
-                   parent.celiac_area_name or "", parent.number_of_meals if parent.is_celiac else None,
+                   parent.celiac_area_name or "", parent.number_of_breads if parent.is_celiac else None,
+                   parent.number_of_meals if parent.is_celiac else None,
                    parent.box_size_label if parent.is_celiac else "", requested.get("label", "Not recorded"),
                    final.get("label", "Not confirmed"), record.status_label, len(record.visible_lines),
                    ", ".join(dict.fromkeys(line.operations_entry.order.external_po_number for line in record.visible_lines if line.operations_entry)),
                    ", ".join(dict.fromkeys(booking.booking_ref for booking in record.bookings)),
-                   ", ".join(transfer.transfer_ref for transfer in record.transfers))
+                   ", ".join(row["reference"] for row in history.get(("drq", parent.id), {}).get("transfers", [])),
+                   record.invoice_info['invoice_numbers'])
         offset += len(identities)
 
 
 def schedule_asn_export_rows(*,state,user):
     """One scoped ASN parent row; no hidden area quantities or references."""
-    from SIERRA_HEALTHCARE.app.modules.asn_booking.services import payload
+    from SIERRA_HEALTHCARE.app.modules.asn_booking.services import payloads
     stmt=delivery_schedule_statement(state=state,user=user).subquery('asn_schedule_export')
     offset=0
     while True:
-        ids=list(db.session.scalars(select(stmt.c.identity).where(stmt.c.kind=='asn').order_by(stmt.c.created_at.desc(),stmt.c.identity.desc()).limit(100).offset(offset)))
+        rows=list(db.session.execute(select(stmt.c.identity,stmt.c.status_code).where(stmt.c.kind=='asn').order_by(stmt.c.created_at.desc(),stmt.c.identity.desc()).limit(100).offset(offset)))
+        ids=[row.identity for row in rows]
+        codes={row.identity:row.status_code for row in rows}
         if not ids:break
-        for identity in ids:
-            row=payload(user,db.session.get(ASNBooking,identity))
-            yield (row['asn_number'],row['status'],row['delivery_date'] or 'Not Scheduled',row['item_count'],row['line_count'],', '.join(row['po_references']),row['asn_qty'],row['booked'],row['allocated'],sum(x['remaining'] for x in row['lines']))
+        headers={row.id:row for row in db.session.scalars(select(ASNBooking).where(ASNBooking.id.in_(ids)))}
+        for row in payloads(user,[headers[identity] for identity in ids]):
+            yield (row['asn_number'],_status_label(codes[int(row['id'])]),row['delivery_date'] or 'Not Scheduled',row['item_count'],row['line_count'],', '.join(row['po_references']),row['asn_qty'],row['booked'],row['allocated'],sum(x['remaining'] for x in row['lines']),row['invoice_numbers'])
         offset+=len(ids)

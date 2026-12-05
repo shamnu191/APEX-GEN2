@@ -15,7 +15,7 @@ from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
 from SIERRA_HEALTHCARE.app.core.change_control import ChangeReasonError, normalize_reason
 from SIERRA_HEALTHCARE.app.core.timezone import utcnow
 from SIERRA_HEALTHCARE.app.extensions import db
-from SIERRA_HEALTHCARE.app.modules.locations.models import Location, LOCATION_KIND_AISLE, LOCATION_KIND_UNALLOCATED
+from SIERRA_HEALTHCARE.app.modules.locations.models import Location, LOCATION_KIND_AISLE, LOCATION_KIND_UNALLOCATED, LOCATION_KIND_HOLDING
 from SIERRA_HEALTHCARE.app.modules.locations.selection import PURPOSE_STORAGE, storage_eligible
 from SIERRA_HEALTHCARE.app.modules.locations.services import LocationValidationError
 from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
@@ -39,6 +39,9 @@ def storage_edit_version(location) -> str:
 
 def location_presentation(location) -> dict:
     """No queries; shared table/popup semantics, separate from active status."""
+    if location.location_kind == LOCATION_KIND_HOLDING:
+        return {'location_type_label': 'Holding Area', 'storage_use': 'BOOKED_STAGING',
+                'storage_use_label': 'Booked Stock Staging', 'storage_eligible': False}
     if location.location_kind == LOCATION_KIND_AISLE:
         purpose = str(location.aisle_purpose or "").strip().upper()
         approved = location.allocation_eligible is True and purpose in ("", PURPOSE_STORAGE)

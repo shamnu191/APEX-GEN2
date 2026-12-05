@@ -17,21 +17,48 @@ async function post(url,data){if(pending)throw Error('Resolve the pending reques
 try{pending=JSON.parse(sessionStorage.getItem(key+':pending')||'null');}catch(_){}if($('wfRetry'))$('wfRetry').onclick=()=>run(sendPending);state();
 if(mode==='expired'){$('clearConfirm')?.addEventListener('click',()=>run(async()=>{const lines=[];for(const tr of root.querySelectorAll('[data-clear-source]')){const input=tr.querySelector('input');if(!input.disabled&&integer(input.value,true)>0n)lines.push({allocation_id:tr.dataset.clearSource,quantity:input.value,expected_qty:tr.dataset.physical});}if(!lines.length)throw Error('Enter a quantity at an eligible location.');if(!$('clearRemarks').value.trim())throw Error('Clearance Remarks are required.');if(!$('clearVerified').checked)throw Error('Verify the physical clearance before confirming.');await post(root.dataset.action,{lines,remarks:$('clearRemarks').value,physical_clearance_verified:true});}));}
 if(mode==='asn-new'){
- function addRow(saved={}){const tr=el('tr'),po=el('input'),line=el('input'),qty=el('input');po.value=saved.po||'';line.value=saved.line||'';qty.type='number';qty.min='1';qty.step='1';qty.value=saved.qty||'';po.setAttribute('aria-label','PO Number');line.setAttribute('aria-label','Line Number');qty.setAttribute('aria-label','Booked Quantity');cell(tr,po);cell(tr,line);const item=cell(tr,'Resolve PO / Line'),area=cell(tr,'—'),available=cell(tr,'—','num');cell(tr,qty);const actions=cell(tr,'');tr.lookup=async()=>{const v=await api(root.dataset.base+'lookup?'+new URLSearchParams({po_number:po.value,line_number:line.value}));item.textContent=v.line.item;area.textContent=v.line.area;available.textContent=v.line.available;tr.resolved=v.line;return v.line;};actions.replaceChildren(button('Look Up',tr.lookup));tr.read=()=>({po:po.value,line:line.value,qty:qty.value});tr.oninput=()=>{tr.resolved=null;saveDraft();};$('asnLines').append(tr);}
- function saveDraft(){sessionStorage.setItem(key+':draft',JSON.stringify({asn:$('asnNumber').value,status:$('asnStatus').value,date:$('asnDate').value,lines:[...$('asnLines').children].map(tr=>tr.read())}));}
+ function addRow(saved={}){
+  const id=/^[0-9a-f-]{36}$/i.test(String(saved.id||''))?saved.id:requestKey();
+  const tr=el('tr'),po=el('input'),line=el('input'),qty=el('input');
+  tr.id='asnDraftLine-'+id;tr.dataset.draftLineId=id;
+  po.id='asnPO-'+id;line.id='asnPOLine-'+id;qty.id='asnQty-'+id;
+  po.type='text';line.type='text';po.value=saved.po||'';line.value=saved.line||'';
+  qty.type='number';qty.min='1';qty.step='1';qty.value=saved.qty||'';
+  po.required=true;line.required=true;qty.required=true;
+  po.setAttribute('aria-label','PO Number');line.setAttribute('aria-label','Line Number');qty.setAttribute('aria-label','Booked Quantity');
+  cell(tr,po);cell(tr,line);const item=cell(tr,'Resolve PO / Line'),area=cell(tr,'—'),available=cell(tr,'—','num');cell(tr,qty);const actions=cell(tr,'');
+  tr.lookup=async()=>{const v=await api(root.dataset.base+'lookup?'+new URLSearchParams({po_number:po.value,line_number:line.value}));item.textContent=v.line.item;area.textContent=v.line.area;available.textContent=v.line.available;tr.resolved=v.line;return v.line;};
+  const lookup=button('Look Up',tr.lookup);lookup.id='asnLookup-'+id;
+  const remove=button('Remove',()=>{tr.remove();if(!$('asnLines').children.length)addRow();saveDraft();});remove.id='asnRemove-'+id;
+  actions.replaceChildren(lookup,remove);
+  tr.read=()=>({id,po:po.value,line:line.value,qty:qty.value});
+  tr.oninput=()=>{tr.resolved=null;saveDraft();};$('asnLines').append(tr);
+ }
+ function saveDraft(){sessionStorage.setItem(key+':draft',JSON.stringify({asn:$('asnNumber').value,proforma:$('asnProformaNumber').value,status:$('asnStatus').value,date:$('asnDate').value,lines:[...$('asnLines').children].map(tr=>tr.read())}));}
  let draft;try{draft=JSON.parse(sessionStorage.getItem(key+':draft')||'null');}catch(_){}
- if(draft){$('asnNumber').value=draft.asn;$('asnStatus').value=draft.status;$('asnDate').value=draft.date;if((draft.lines||[]).length>1)error(Error('Each ASN contains one PO line. Select one line from your previous draft and use a different ASN Number for each additional line.'));else (draft.lines||[]).forEach(addRow);}if(!$('asnLines').children.length)addRow();
+ if(draft){$('asnNumber').value=draft.asn||'';$('asnProformaNumber').value=draft.proforma||'';$('asnStatus').value=draft.status;$('asnDate').value=draft.date;(draft.lines||[]).forEach(addRow);}if(!$('asnLines').children.length)addRow();
  function dateRule(){const approved=$('asnStatus').value==='Approved',input=$('asnDate');input.required=approved;input.dataset.businessDate=approved?'future':'planned';$('asnDateTitle').textContent=approved?'Delivery Date *':'Delivery Date — Optional';window.ApexBusinessDates?.mount(root);input.setCustomValidity('');}
- for(const id of ['asnNumber','asnStatus','asnDate'])$(id).oninput=()=>{dateRule();saveDraft();};
+ for(const id of ['asnNumber','asnProformaNumber','asnStatus','asnDate'])$(id).oninput=()=>{$('asnProformaNumber').setCustomValidity('');dateRule();saveDraft();};
  $('asnStatus').onchange=dateRule;dateRule();
- $('asnSave').onclick=()=>run(async()=>{const rows=[];dateRule();if(!$('asnDate').checkValidity()){ $('asnDate').reportValidity();throw Error('Approved requires a Delivery Date after today (Saudi time).'); }if(!$('asnNumber').value.trim())throw Error('ASN Number is required.');for(const tr of $('asnLines').children){const r=tr.read();integer(r.qty);await tr.lookup();rows.push({po_number:r.po,line_number:r.line,quantity:r.qty,asn_number:$('asnNumber').value,status:$('asnStatus').value,delivery_date:$('asnDate').value});}if(rows.length!==1)throw Error('Each ASN must contain exactly one PO line and one item.');await post(root.dataset.action,{rows});});
+ $('asnAddLine').onclick=()=>run(()=>{addRow();saveDraft();});
+ $('asnSave').onclick=()=>run(async()=>{
+  const rows=[];dateRule();
+  if(!$('asnDate').checkValidity()){$('asnDate').reportValidity();throw Error('Approved requires a Delivery Date after today (Saudi time).');}
+  if(!$('asnNumber').value.trim())throw Error('ASN Number is required.');
+  const proforma=$('asnProformaNumber').value.trim();
+  if(!proforma){$('asnProformaNumber').setCustomValidity('Proforma Number is required.');throw Error('Proforma Number is required.');}
+  if(proforma.length>200)throw Error('Proforma Number must be at most 200 characters.');
+  for(const tr of $('asnLines').children){const r=tr.read();integer(r.qty);await tr.lookup();rows.push({po_number:r.po,line_number:r.line,quantity:r.qty,asn_number:$('asnNumber').value,proforma_number:proforma,status:$('asnStatus').value,delivery_date:$('asnDate').value});}
+  if(!rows.length)throw Error('Add at least one PO line to this ASN.');
+  await post(root.dataset.action,{rows});
+ });
 }
 if(mode==='asn-list'){
  let ticket=0;root.querySelector('.wf-queue').addEventListener('click',e=>{const b=e.target.closest('[data-asn-id]');if(!b)return;run(async()=>{const epoch=++ticket;root.querySelectorAll('[data-asn-id]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));const r=await fetch(root.dataset.preview.replace('/0/','/'+b.dataset.asnId+'/'),{credentials:'same-origin',headers:{Accept:'text/html'}});if(!r.ok)throw Error('ASN preview could not be loaded.');const text=await r.text();if(epoch!==ticket)return;const t=el('template');t.innerHTML=text;if(t.content.querySelector('script')||t.content.querySelector('article')?.dataset.scheduleRecord!=='asn:'+b.dataset.asnId)throw Error('Unexpected preview response.');$('asnPreview').replaceChildren(t.content);document.dispatchEvent(new Event('apex:asn-preview-ready'));});});
 
 }
 if(mode==='asn-upload'){
- let token=null;$('asnUpload').onsubmit=e=>{e.preventDefault();const upload=new FormData(e.target);run(async()=>{token=null;$('asnApply').hidden=true;const data=await api(e.target.dataset.url,upload,true);$('asnUploadRows').replaceChildren();for(const row of data.rows){const tr=el('tr');[row.row,row.asn_number,[row.po_number,row.line_number].filter(Boolean).join(' / '),row.item,row.area,row.quantity,row.message].forEach(x=>cell(tr,x));if(!row.ok)tr.className='wf-error';$('asnUploadRows').append(tr);}$('asnUploadSummary').textContent=`${data.rows.length} rows · ${data.asn_count} ASNs · ${data.valid?'Ready to Apply':'Correct the reported rows and upload again.'}`;token=data.token;$('asnApply').hidden=!data.valid;});};$('asnApply').onclick=()=>run(async()=>{if(!token)throw Error('Validate the workbook first.');await post(root.dataset.action,{token});});
+ let token=null;$('asnUpload').onsubmit=e=>{e.preventDefault();const upload=new FormData(e.target);run(async()=>{token=null;$('asnApply').hidden=true;const data=await api(e.target.dataset.url,upload,true);$('asnUploadRows').replaceChildren();for(const row of data.rows){const tr=el('tr');tr.id='asnUploadRow-'+row.row;tr.dataset.excelRow=String(row.row);[row.row,row.asn_number,row.proforma_number,[row.po_number,row.line_number].filter(Boolean).join(' / '),row.item,row.area,row.quantity,row.message].forEach(x=>cell(tr,x));if(!row.ok)tr.className='wf-error';$('asnUploadRows').append(tr);}$('asnUploadSummary').textContent=`${data.rows.length} rows · ${data.asn_count} ASNs · ${data.valid?'Ready to Apply':'Correct the reported rows and upload again.'}`;token=data.token;$('asnApply').hidden=!data.valid;});};$('asnApply').onclick=()=>run(async()=>{if(!token)throw Error('Validate the workbook first.');await post(root.dataset.action,{token});});
 }
 
 })();

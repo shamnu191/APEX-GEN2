@@ -50,7 +50,13 @@ def holding_filter_values(args):
 def apply_holding_filters(stmt, totals, filters):
     if filters.get("q"):
         pattern = f"%{filters['q']}%"
-        stmt = stmt.where(or_(holding_search(Holding, pattern), Holding.held_for.ilike(pattern), Holding.remarks.ilike(pattern)))
+        stmt = stmt.where(or_(holding_search(Holding, pattern), Holding.held_for.ilike(pattern),
+                             Holding.remarks.ilike(pattern), _booking_reference_match(pattern),
+                             select(Line.id).join(Item, Item.id == Line.item_id)
+                             .join(InventoryReceipt, InventoryReceipt.id == Line.inventory_receipt_id)
+                             .where(Line.holding_id == Holding.id,
+                                    or_(Item.item_code.ilike(pattern), Item.item_name.ilike(pattern),
+                                        InventoryReceipt.batch.ilike(pattern))).exists()))
     for key, column in (("reference", Holding.holding_ref), ("held_for", Holding.held_for)):
         if filters.get(key):
             stmt = stmt.where(holding_search(Holding, f"%{filters[key]}%") if key == "reference" else column.ilike(f"%{filters[key]}%"))
@@ -67,6 +73,35 @@ def apply_holding_filters(stmt, totals, filters):
         end = date.fromisoformat(filters["date_to"]) + timedelta(days=1)
         stmt = stmt.where(Holding.created_at < datetime.combine(end, time.min, tz))
     return stmt
+
+
+def _booking_reference_match(pattern):
+    """Search authoritative source relationships before list pagination."""
+    from flask import has_request_context
+    from flask_login import current_user
+    from .models import WarehouseBookingStagingOrigin as Origin
+    from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBookingHeader as Header, OperationsBooking as Booking, OperationsOrderLine, OperationsOrder
+    from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
+    from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import DeliveryRequest
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.booking_connections import source_invoice_rows_subquery
+    user = current_user._get_current_object() if has_request_context() else None
+    invoices = source_invoice_rows_subquery("holding_search_invoice_refs", user=user, invoice_pattern=pattern)
+    po_headers = (select(Booking.booking_header_id)
+                  .join(OperationsOrderLine, OperationsOrderLine.id == Booking.operations_entry_id)
+                  .join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
+                  .where(OperationsOrder.external_po_number.ilike(pattern)))
+    return (select(Origin.holding_id)
+            .outerjoin(Header, Header.id == Origin.booking_header_id)
+            .outerjoin(ASNBooking, ASNBooking.id == Origin.booking_header_id)
+            .outerjoin(DeliveryRequest, or_(DeliveryRequest.id == Origin.delivery_request_id,
+                                           DeliveryRequest.id == Header.source_delivery_request_id))
+            .where(Origin.holding_id == Holding.id,
+                   or_(Header.booking_ref.ilike(pattern), ASNBooking.asn_number.ilike(pattern),
+                       DeliveryRequest.request_ref.ilike(pattern),
+                       Origin.booking_header_id.in_(po_headers),
+                       Origin.booking_header_id.in_(select(invoices.c.header_id).where(invoices.c.header_id.is_not(None))),
+                       Origin.delivery_request_id.in_(select(invoices.c.request_id).where(invoices.c.request_id.is_not(None)))))
+            .exists())
 
 
 def holding_order(totals, filters):
@@ -95,7 +130,8 @@ def active_positions_subquery(name="whh_report_positions", warehouse_id=None):
                    func.jsonb_agg(func.jsonb_build_object(
                        "location_id", cast(Position.location_id, String), "warehouse_id", cast(Location.warehouse_id, String),
                        "warehouse", Warehouse.warehouse_code, "rack", Location.rack, "level", Location.level,
-                       "kind", Location.location_kind, "aisle_name", Location.aisle_name, "quantity", cast(Position.allocated_qty, String))).label("locations"))
+                       "kind", Location.location_kind, "aisle_name", Location.aisle_name,
+                       "holding_name", Location.holding_name, "quantity", cast(Position.allocated_qty, String))).label("locations"))
             .join(Location, Location.id == Position.location_id).join(Warehouse, Warehouse.id == Location.warehouse_id)
             .where(Position.allocated_qty > 0))
     if warehouse_id is not None:
@@ -117,6 +153,7 @@ def holding_items_statement(filters, *, active_only=False):
                    Supplier.name.label("supplier"), InventoryReceipt.batch, InventoryReceipt.mfg_date, InventoryReceipt.exp_date,
                    Location.main_location.label("original_main"), Location.rack.label("original_rack"),
                    Location.level.label("original_level"), Location.location_kind.label("original_kind"), Location.aisle_name.label("original_aisle_name"),
+                   Location.holding_name.label("original_holding_name"),
                    positions.c.locations.label("current_locations"),
                    balances.c.original.label("line_original"), balances.c.released.label("line_released"),
                    balances.c.transferred.label("line_transferred"), balances.c.cancelled.label("line_cancelled"),
@@ -142,10 +179,10 @@ def line_location_label(row):
     current = row.get("current_locations") or []
     if int(row.get("line_remaining") or 0) > 0 and current:
         locations = sorted(current, key=lambda p: (p.get("warehouse") or "", p.get("rack") or "", p.get("level") or "", p.get("location_id") or ""))
-        labels = [format_location_display(p.get("warehouse"), p.get("rack"), p.get("level"), location_kind=p.get("kind"), aisle_name=p.get("aisle_name"))
+        labels = [format_location_display(p.get("warehouse"), p.get("rack"), p.get("level"), location_kind=p.get("kind"), aisle_name=p.get("aisle_name"), holding_name=p.get("holding_name"))
                   + (f" ({int(p['quantity']):,})" if len(locations) > 1 else "") for p in locations]
         return "; ".join(labels)
-    return format_location_display(row.get("warehouse_code") or row.get("original_main"), row.get("original_rack"), row.get("original_level"), location_kind=row.get("original_kind"), aisle_name=row.get("original_aisle_name")) + " (original; no active reservation)"
+    return format_location_display(row.get("warehouse_code") or row.get("original_main"), row.get("original_rack"), row.get("original_level"), location_kind=row.get("original_kind"), aisle_name=row.get("original_aisle_name"), holding_name=row.get("original_holding_name")) + " (original; no active reservation)"
 
 
 SUMMARY_HEADERS = ["HOLDING REFERENCE", "CREATED DATE", "WAREHOUSE", "HELD FOR", "REMARKS", "ORIGINAL TOTAL HELD QUANTITY", "TOTAL RELEASED QUANTITY", "TOTAL TRANSFERRED QUANTITY", "TOTAL CANCELLED QUANTITY", "REMAINING HELD QUANTITY", "STATUS", "CREATED BY", "HOLDING RECORD ID"]

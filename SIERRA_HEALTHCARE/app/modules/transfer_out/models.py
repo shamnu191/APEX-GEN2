@@ -19,7 +19,7 @@ class TransferOut(db.Model):
     __tablename__ = "transfer_outs"
     __table_args__ = (
         UniqueConstraint("transfer_ref", name="uq_transfer_outs_ref"),
-        CheckConstraint("source_type IN ('Manual','Invoice','Internal Transfer','Return','Other')", name="ck_transfer_outs_source_type"),
+        CheckConstraint("source_type IN ('Manual','Invoice','Internal Transfer','Return','Other','Customer Delivery','Delivery Note')", name="ck_transfer_outs_source_type"),
         CheckConstraint("destination_type IN ('Customer','Hospital','Branch','Other Warehouse','Other','Expired or Damaged')", name="ck_transfer_outs_destination_type"),
         CheckConstraint("status IN ('Confirmed')", name="ck_transfer_outs_status"),
         CheckConstraint("destination_type = 'Expired or Damaged' OR (destination_name IS NOT NULL AND btrim(destination_name) <> '')", name="ck_transfer_outs_destination_name_not_blank"),
@@ -39,7 +39,7 @@ class TransferOut(db.Model):
     delivery_request_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("delivery_requests.id", ondelete="RESTRICT"), nullable=True, index=True)
     replacement_mode: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     destination_type: Mapped[str] = mapped_column(String(32), nullable=False)
-    destination_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    destination_name: Mapped[str | None] = mapped_column(String(500), nullable=True)
     external_reference: Mapped[str | None] = mapped_column(String(255), nullable=True)
     transfer_date: Mapped[object] = mapped_column(Date, nullable=False)
     remarks: Mapped[str | None] = mapped_column(Text, nullable=True)

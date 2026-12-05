@@ -1,13 +1,13 @@
 {% extends 'layouts/base.html' %}
 {% block title %}Operations · Invoicing · {{ app_name }}{% endblock %}
-{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/operations_invoicing.css') }}">{% endblock %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/operations_invoicing.css') }}?v=0269">{% endblock %}
 {% block content %}
 <section id="invoiceWorkspace" class="iv-workspace" data-unsaved-changes="false">
   <header class="iv-heading">
     <div><a class="iv-back" href="{{ workspace_url_for('auth.module_hub',module_key='operations') }}">← Back to Operations</a>
       <h1>Invoicing <span id="invoicePageType">/ All Invoices</span></h1><p>Invoice register &amp; operation-specific processing</p></div>
     <div class="iv-toolbar"><button type="button" class="btn btn-secondary" id="invoiceViewSwitch">Full View</button>
-      {% if invoice_permissions.edit %}<button class="btn btn-secondary" type="button" id="invoiceExcelUploadButton">Excel Upload</button><a class="btn btn-primary" href="{{ url_for('invoices.add_invoice') }}">＋ Add Invoice</a><a class="btn btn-secondary" href="{{ url_for('invoices.bulk_entry') }}">Bulk Invoice Entry</a>{% endif %}
+      {% if invoice_permissions.edit %}<button class="btn btn-secondary" type="button" id="invoiceExcelUploadButton">Excel Upload</button><a id="invoiceAddInvoice" class="btn btn-primary" href="{{ url_for('invoices.add_invoice') }}">＋ Add Invoice</a><a class="btn btn-secondary" href="{{ url_for('invoices.bulk_entry') }}">Bulk Invoice Entry</a>{% endif %}
       <a class="btn btn-secondary" id="invoiceExport" href="{{ url_for('invoices.export_invoices') }}">↓ Export Excel</a>
     </div>
   </header>
@@ -21,18 +21,23 @@
     <div class="iv-tool-panel" id="invoiceSummaryPanel" role="region" aria-labelledby="invoiceSummaryToggle" hidden><div id="invoiceSummary" class="iv-summary"></div></div>
     <div class="iv-tool-panel" id="invoiceFiltersPanel" role="region" aria-labelledby="invoiceFiltersToggle" hidden>
       <form id="invoiceQueryForm" class="iv-filters" autocomplete="off">
-        <label class="iv-search"><span>Search</span><input type="search" name="q" placeholder="Invoice, PO, facility, item, ASN, Proforma, RGR, Marketplace, GR…" aria-label="Search invoices and references"></label>
+        <label class="iv-search"><span>Search</span><input type="search" name="q" id="invoiceSearch" placeholder="Invoice, PO, customer, city, reference, facility, item…" aria-label="Search invoices and references"></label>
         <label><span>Operation Type</span><select name="operation_type" id="invoiceOperationFilter"><option value="">All operations</option></select></label>
         <label><span>Area</span><select name="area" id="invoiceAreaFilter"><option value="">All areas</option></select></label>
         <label><span>Facility</span><select name="facility" id="invoiceFacilityFilter"><option value="">All facilities</option></select></label>
-        <label><span>Invoice date from</span><input name="date_from" class="apex-business-date" type="text" placeholder="DD-MM-YYYY" inputmode="numeric" data-business-date></label>
-        <label><span>Invoice date to</span><input name="date_to" class="apex-business-date" type="text" placeholder="DD-MM-YYYY" inputmode="numeric" data-business-date></label>
-        <label><span>GR Status</span><select name="gr_status"><option value="">All GR statuses</option><option value="NO">No GR / POD</option><option value="POD">POD</option><option value="GR">GR</option></select></label>
+        <label><span>Invoice date from</span><input id="invoiceFilter_date_from" name="date_from" class="apex-business-date" type="text" placeholder="DD-MM-YYYY" inputmode="numeric" data-business-date></label>
+        <label><span>Invoice date to</span><input id="invoiceFilter_date_to" name="date_to" class="apex-business-date" type="text" placeholder="DD-MM-YYYY" inputmode="numeric" data-business-date></label>
+        <label><span id="invoiceDocumentFilterLabel">GR Status</span><select id="invoiceDocumentFilter" name="gr_status"><option value="">All GR statuses</option><option value="NO">No GR / POD</option><option value="POD">POD</option><option value="GR">GR</option></select></label>
         <label><span>Workflow Status</span><select name="workflow_status" id="invoiceWorkflowFilter"><option value="">All workflow statuses</option></select></label>
-        <label><span>Payment Status</span><select name="payment_status"><option value="">All payments</option><option value="PENDING">Pending</option><option value="UNPAID">Not Fully Paid</option><option value="PARTIAL">Partially Paid</option><option value="PAID">Paid</option></select></label>
-        <label><span>Cancellation Status</span><select name="cancellation_status"><option value="">All cancellation statuses</option><option value="NONE">Active</option><option value="PARTIAL">Partially Cancelled</option><option value="FULL">Cancelled</option></select></label>
-        <label><span>Sort</span><select name="sort"><option value="newest">Newest First</option><option value="oldest">Oldest First</option><option value="pending">Oldest Pending First</option></select></label>
-        <div class="iv-filter-actions"><button type="submit" class="btn btn-primary">Apply Filters</button><button type="button" class="btn btn-secondary" id="invoiceClearFilters">Clear Filters</button></div>
+        <label><span id="invoicePaymentFilterLabel">Payment Status</span><select id="invoicePaymentFilter" name="payment_status"><option value="">All payments</option><option value="PENDING">Pending</option><option value="UNPAID">Not Fully Paid</option><option value="PARTIAL">Partially Paid</option><option value="PAID">Paid</option></select></label>
+        <label for="invoiceDeliveryFilter"><span>Physical Delivery</span><select id="invoiceDeliveryFilter" name="delivery_status"><option value="">All physical delivery statuses</option><option value="PENDING_TRANSFER_OUT">New invoices · Pending Transfer Out</option><option value="PARTIALLY_COVERED">Partially Covered</option><option value="FULLY_COVERED">Fully Covered</option><option value="HISTORICAL_EXEMPT">Historical Exempt</option><option value="REVIEW">Delivery Classification Review</option></select></label>
+        <label id="invoiceActiveCancellationFilter"><span>Cancellation Status</span><select id="invoiceFilter_cancellation_status" name="cancellation_status"><option value="">All active invoices</option><option value="NONE">Active</option><option value="PARTIAL">Partially Cancelled</option></select></label>
+        <label data-cancelled-filter hidden><span>Cancellation date from</span><input id="invoiceCancelledFrom" name="cancelled_from" class="apex-business-date" type="text" placeholder="DD-MM-YYYY" inputmode="numeric" data-business-date disabled></label>
+        <label data-cancelled-filter hidden><span>Cancellation date to</span><input id="invoiceCancelledTo" name="cancelled_to" class="apex-business-date" type="text" placeholder="DD-MM-YYYY" inputmode="numeric" data-business-date disabled></label>
+        <label data-cancelled-filter hidden><span>Cancelled By</span><input id="invoiceCancelledBy" name="cancelled_by" type="search" maxlength="200" placeholder="User name" disabled></label>
+        <label data-cancelled-filter hidden><span>PO Number</span><input id="invoiceCancelledPo" name="po_number" type="search" maxlength="160" placeholder="Sales PO Number" disabled></label>
+        <label><span>Sort</span><select id="invoiceFilter_sort" name="sort"><option value="newest">Newest First</option><option value="oldest">Oldest First</option><option value="pending">Oldest Pending First</option></select></label>
+        <div class="iv-filter-actions"><button id="invoiceApplyFilters" type="submit" class="btn btn-primary">Apply Filters</button><button type="button" class="btn btn-secondary" id="invoiceClearFilters">Clear Filters</button></div>
       </form>
     </div>
     <div class="iv-tool-panel" id="invoiceCardsPanel" role="region" aria-labelledby="invoiceCardsToggle" hidden>
@@ -85,11 +90,12 @@
   </form>
 </dialog>
 <div id="invoiceToast" class="iv-toast" role="status" aria-live="polite" hidden></div>
+<dialog id="invoiceAmendDialog" class="iv-dialog iv-amend-dialog" aria-labelledby="invoiceAmendDialogTitle"><header class="iv-dialog-head"><h2 id="invoiceAmendDialogTitle">Amend Invoice</h2><button id="invoiceAmendDialogClose" type="button" class="btn btn-secondary">Close</button></header><iframe id="invoiceAmendFrame" title="Amend selected invoice" src="about:blank"></iframe></dialog>
 {% include 'invoices/_upload_modal.html' %}
 {% endblock %}
 {% block extra_scripts %}
 <script id="invoiceOperationsConfig" type="application/json">{{ invoice_workspace_bootstrap|tojson }}</script>
 <script>window.INVOICE_LIST_CONFIG={{ {"userId":current_user.id|string,"excelPreviewUrl":url_for("invoices.excel_preview"),"excelSaveUrl":url_for("invoices.excel_save"),"excelErrorsUrl":url_for("invoices.excel_errors")} | tojson }};</script>
 <script src="{{ url_for('static',filename='js/invoices_list.js') }}" defer></script>
-<script src="{{ url_for('static',filename='js/operations_invoicing.js') }}?v=0255" defer></script>
+<script src="{{ url_for('static',filename='js/operations_invoicing.js') }}?v=0269" defer></script>
 {% endblock %}

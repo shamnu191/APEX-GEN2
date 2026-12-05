@@ -32,6 +32,7 @@ QUEUES = {
     "factory.confirmed_orders": ("purchase_orders",),
     "operations.order_tracking": ("operations_orders",),
     "invoices.list_invoices": ("invoices",),
+    "delivery_notes.list_notes": ("delivery_notes",),
 }
 
 def preference(endpoint=None):

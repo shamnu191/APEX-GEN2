@@ -3,7 +3,8 @@
 One row per committed source position. Bookings retain their independent Sales
 PO commitment even when this stream has no stock for them. No ledger is added.
 """
-from sqlalchemy import BigInteger, String, cast, false, func, literal, select, union_all
+from sqlalchemy import BigInteger, String, case, cast, false, func, literal, select, union_all
+from sqlalchemy.orm import aliased
 from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt as I, InventoryStockRemoval
 from SIERRA_HEALTHCARE.app.modules.operations.models import (
     OperationsBooking as B, OperationsBatchAllocation as A, OperationsBatchAllocationLine as P,
@@ -20,7 +21,17 @@ def booking_positions_statement(user=None, *, booking_ids=None):
         .where(TransferOut.status=='Confirmed',
             TransferOutLine.transfer_out_id.in_(select(B.transfer_out_id).where(B.id.in_(booking_ids))) if booking_ids is not None else True)
         .group_by(TransferOutLine.transfer_out_id,TransferOutLine.inventory_receipt_location_id).subquery())
-    quantity=func.greatest(0,P.allocated_qty-func.coalesce(issued.c.quantity,0))
+    # New partial issues are recorded per exact child position. The historical
+    # transfer fallback remains for legacy ACTIVE rows awaiting reconciliation.
+    progress_parent=aliased(A,name='booked_progress_parent')
+    progress_child=aliased(P,name='booked_progress_child')
+    has_progress=(select(progress_child.id).join(progress_parent,progress_parent.id==progress_child.allocation_id)
+        .where(progress_parent.operations_booking_id==B.id,progress_child.issued_qty>0).correlate(B).exists())
+    # Once an owner has exact issued evidence, that evidence also governs a
+    # later allocation at a previously used source. An old header Transfer Out
+    # must never be deducted from the new child's still-unissued reservation.
+    used=case((has_progress,P.issued_qty),else_=func.coalesce(issued.c.quantity,0))
+    quantity=func.greatest(0,P.allocated_qty-used)
     stmt=(select(literal('booking').label('kind'),P.id.label('position_id'),B.booking_header_id.label('parent_id'),
         B.id.label('booking_id'),B.operations_entry_id,L.line_number,O.external_po_number.label('po_number'),
         ASNBooking.asn_number,func.coalesce(ASNBooking.asn_number,B.booking_ref).label('reference'),B.booking_ref,

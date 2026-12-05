@@ -76,6 +76,8 @@ from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import (  # noqa: F4
     DeliveryRequest, DeliveryRequestLine, DeliveryRequestOffer, DeliveryRequestOfferLine, DeliveryRequestOfferAllocationLine,
 )
 from SIERRA_HEALTHCARE.app.modules.invoices.models import Invoice, InvoiceLine  # noqa: F401 - registers metadata
+from SIERRA_HEALTHCARE.app.modules.customer_delivery import models as customer_delivery_models  # noqa: F401
+from SIERRA_HEALTHCARE.app.modules.delivery_notes import models as delivery_note_models  # noqa: F401
 from SIERRA_HEALTHCARE.app.modules.historical_openings import models as historical_opening_models  # noqa: F401
 from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings import models as warehouse_stock_holding_models  # noqa: F401
 from SIERRA_HEALTHCARE.app.core import workflow_actions  # noqa: F401
@@ -149,6 +151,7 @@ def create_app(config_class=Config):
     from SIERRA_HEALTHCARE.app.modules.warehouses.routes import bp as warehouses_bp
     from SIERRA_HEALTHCARE.app.modules.locations.routes import bp as locations_bp
     from SIERRA_HEALTHCARE.app.modules.inventory.routes import bp as inventory_bp
+    from SIERRA_HEALTHCARE.app.modules.inventory_entry_list.routes import bp as inventory_entry_list_bp
     from SIERRA_HEALTHCARE.app.modules.procurement.routes import bp as procurement_bp
     from SIERRA_HEALTHCARE.app.modules.procurement.ready_routes import bp as ready_to_ship_bp
     from SIERRA_HEALTHCARE.app.modules.shipments.routes import bp as shipments_bp
@@ -186,6 +189,7 @@ def create_app(config_class=Config):
     app.register_blueprint(warehouses_bp)
     app.register_blueprint(locations_bp)
     app.register_blueprint(inventory_bp)
+    app.register_blueprint(inventory_entry_list_bp)
     app.register_blueprint(procurement_bp)
     from SIERRA_HEALTHCARE.app.modules.procurement.comments_routes import bp as po_comments_bp
     app.register_blueprint(po_comments_bp)
@@ -233,6 +237,10 @@ def create_app(config_class=Config):
     from SIERRA_HEALTHCARE.app.modules.compat_0102.routes import bp as compat_0102_bp
     app.register_blueprint(compat_0102_bp)
     app.register_blueprint(invoices_bp)
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.routes import bp as customer_delivery_bp
+    from SIERRA_HEALTHCARE.app.modules.delivery_notes.routes import bp as delivery_notes_bp
+    app.register_blueprint(customer_delivery_bp)
+    app.register_blueprint(delivery_notes_bp)
     app.register_blueprint(warehouse_stock_holdings_bp)
     from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.routes import bp as operations_stock_holdings_bp
     app.register_blueprint(operations_stock_holdings_bp)
@@ -402,7 +410,7 @@ def create_app(config_class=Config):
             perms = {
                 key: module_permissions(current_user, key)
                 for key in (
-                    "admin_audit", "admin_stock_activity", "items", "suppliers", "item_types", "po_types", "facility_types", "hospital_list", "hospital_codes", "hospital_codes_import", "hospital_codes_export", "warehouses", "locations", "inventory",
+                    "admin_audit", "admin_stock_activity", "items", "suppliers", "item_types", "po_types", "facility_types", "hospital_list", "hospital_codes", "hospital_codes_import", "hospital_codes_export", "warehouses", "locations", "inventory", "inventory_entry_list",
                     "direct_stock_entry", "pending_allocation", "warehouse_receipt", "warehouse_delivery_requests", "damage_reports",
                     "shortage_reports", "transfer_out", "transfer_return", "warehouse_3d",
                     "procurement_my_orders", "procurement_create_po", "procurement_pending_orders",
@@ -412,7 +420,7 @@ def create_app(config_class=Config):
             }
         else:
             perms = {key: ModulePermissions() for key in (
-                "admin_audit", "admin_stock_activity", "items", "suppliers", "item_types", "po_types", "facility_types", "hospital_list", "hospital_codes", "hospital_codes_import", "hospital_codes_export", "warehouses", "locations", "inventory",
+                "admin_audit", "admin_stock_activity", "items", "suppliers", "item_types", "po_types", "facility_types", "hospital_list", "hospital_codes", "hospital_codes_import", "hospital_codes_export", "warehouses", "locations", "inventory", "inventory_entry_list",
                 "direct_stock_entry", "pending_allocation", "warehouse_receipt", "warehouse_delivery_requests", "damage_reports",
                 "shortage_reports", "transfer_out", "transfer_return", "warehouse_3d",
                 "procurement_my_orders", "procurement_create_po", "procurement_pending_orders",
@@ -438,7 +446,7 @@ def create_app(config_class=Config):
         else:
             master_start_endpoint = "item_types.list_item_types"
         admin_nav_visible = bool(current_user.is_authenticated and (current_user.is_admin or perms["admin_audit"].view or perms["admin_stock_activity"].view))
-        warehouse_nav_visible = any(perms[key].view for key in ("inventory", "direct_stock_entry", "pending_allocation", "warehouse_receipt", "warehouse_delivery_requests", "damage_reports", "shortage_reports", "transfer_out", "transfer_return", "warehouse_3d"))
+        warehouse_nav_visible = any(perms[key].view for key in ("inventory", "inventory_entry_list", "direct_stock_entry", "pending_allocation", "warehouse_receipt", "warehouse_delivery_requests", "damage_reports", "shortage_reports", "transfer_out", "transfer_return", "warehouse_3d"))
         transfer_workspace_nav_visible = bool(perms["transfer_out"].view or perms["transfer_return"].view)
         procurement_nav_visible = any(perms[key].view for key in ("procurement_my_orders", "procurement_create_po", "procurement_pending_orders", "procurement_open_orders", "procurement_ready_to_ship", "procurement_shortfall_orders", "procurement_upcoming_shipments", "procurement_purchase_orders"))
         operations_nav_visible = bool(perms["operations_order_tracking"].view or perms["operations_booked_qty"].view or perms["operations_delivery_request"].view)

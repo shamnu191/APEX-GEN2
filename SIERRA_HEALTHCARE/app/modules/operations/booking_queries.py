@@ -113,7 +113,7 @@ def booking_request_id_expression():
     return func.coalesce(header_id, line_id)
 
 
-def booking_delivery_window_expressions():
+def booking_delivery_window_expressions(*, historical=False):
     """Finalized Warehouse timing for DRQs; legacy standalone booking date stays."""
     request_id = booking_request_id_expression()
     legacy_booking = aliased(OperationsBooking, name="finalized_legacy_booking")
@@ -125,6 +125,18 @@ def booking_delivery_window_expressions():
             legacy_line.id == legacy_booking.source_delivery_request_line_id
         ).where(legacy_line.delivery_request_id == DeliveryRequest.id)),
     )
+    if historical:
+        # A completed/expired source keeps the confirmed date of its actual
+        # booking cycle. Never substitute a newly reopened request's date.
+        def historic_part(name):
+            finalized = (select(getattr(DeliveryRequestOffer, name))
+                .where(DeliveryRequestOffer.delivery_request_id == request_id,
+                       DeliveryRequestOffer.workflow_cycle == OperationsBooking.source_workflow_cycle,
+                       DeliveryRequestOffer.confirmed_delivery_from.is_not(None))
+                .correlate(OperationsBooking).scalar_subquery())
+            return case((request_id.is_not(None), func.coalesce(finalized, OperationsBooking.delivery_date)),
+                        else_=OperationsBooking.delivery_date)
+        return historic_part('confirmed_delivery_from'), historic_part('confirmed_delivery_to')
     def part(name):
         approved = (select(getattr(DeliveryRequestOffer, name))
                     .join(DeliveryRequest, DeliveryRequest.id == DeliveryRequestOffer.delivery_request_id)
@@ -160,7 +172,7 @@ def _effective_returned_qty_expr():
     return lifecycle.returned_quantity_expression()
 
 
-def _apply_effective_status_filter(stmt, normalized_status: str):
+def _apply_effective_status_filter(stmt, normalized_status: str, *, effective=None):
     if not normalized_status or normalized_status == 'ALL':
         return stmt
     # Saved links keep their intended Pending meaning without a second filter.
@@ -170,13 +182,32 @@ def _apply_effective_status_filter(stmt, normalized_status: str):
         return stmt.where(OperationsBooking.status == "AWAITING_DELIVERY")
     if normalized_status == "CANCELLED":
         return stmt.where(OperationsBooking.status == "CANCELLED")
-    if normalized_status in {"DELIVERED", "PARTIALLY_RETURNED", "RETURNED"}:
+    if normalized_status in {"DELIVERED", "PARTIALLY_DELIVERED", "PARTIALLY_RETURNED", "RETURNED"}:
         from SIERRA_HEALTHCARE.app.modules.delivery_requests.lifecycle import booking_lifecycle_expression
-        return stmt.where(booking_lifecycle_expression() == normalized_status)
+        return stmt.where((booking_lifecycle_expression() if effective is None else effective) == normalized_status)
     return stmt.where(OperationsBooking.id == -1)
 
 
-def _apply_booking_state(stmt, state: dict | None):
+def _booking_transfer_reference_match(pattern):
+    from SIERRA_HEALTHCARE.app.modules.transfer_out.models import TransferOutLine, TransferOutReplacementOriginalLine
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.models import DeliveryShipment
+    physical = aliased(TransferOut, name='schedule_search_transfer')
+    owner = func.coalesce(OperationsBooking.fulfillment_owner_booking_id, OperationsBooking.id)
+    explicit_line = exists(select(TransferOutLine.id).where(
+        TransferOutLine.transfer_out_id == physical.id, TransferOutLine.operations_booking_id == owner)).correlate(physical, OperationsBooking)
+    original_line = exists(select(TransferOutReplacementOriginalLine.id).where(
+        TransferOutReplacementOriginalLine.transfer_out_id == physical.id,
+        TransferOutReplacementOriginalLine.operations_booking_id == owner)).correlate(physical, OperationsBooking)
+    shipment = exists(select(DeliveryShipment.id).where(
+        DeliveryShipment.transfer_out_id == physical.id, DeliveryShipment.operations_booking_id == owner)).correlate(physical, OperationsBooking)
+    allocation = exists(select(OperationsBatchAllocation.id).where(
+        OperationsBatchAllocation.consumed_transfer_out_id == physical.id,
+        OperationsBatchAllocation.operations_booking_id == owner)).correlate(physical, OperationsBooking)
+    return exists(select(physical.id).where(physical.status == 'Confirmed', physical.transfer_ref.ilike(pattern),
+        or_(physical.id == _effective_transfer_id_expr(), explicit_line, original_line, shipment, allocation))).correlate(OperationsBooking)
+
+
+def _apply_booking_state(stmt, state: dict | None, user=None):
     state = state or {}
 
     # Legacy q/status remain understood for old links/bookmarks, but the current UI
@@ -184,17 +215,25 @@ def _apply_booking_state(stmt, state: dict | None):
     q = str(state.get("q", "") or "").strip()
     if q:
         pattern = f"%{q}%"
+        from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
+        from SIERRA_HEALTHCARE.app.modules.customer_delivery.booking_connections import source_invoice_search_query
+        invoice_matches=source_invoice_search_query(user,pattern)
         stmt = stmt.where(or_(
             OperationsBooking.booking_ref.ilike(pattern),
+            OperationsBooking.booking_header_id.in_(select(ASNBooking.id).where(ASNBooking.asn_number.ilike(pattern))),
+            OperationsBooking.id.in_(select(invoice_matches.c.booking_id)),
             OperationsOrder.external_po_number.ilike(pattern),
             OperationsOrderLine.line_number.ilike(pattern),
             Item.nupco_code.ilike(pattern),
             Item.item_code.ilike(pattern),
             Item.item_name.ilike(pattern),
             OperationsOrderLine.area.ilike(pattern),
+            OperationsOrderLine.facility_name.ilike(pattern),
+            OperationsOrderLine.hospital.ilike(pattern),
+            OperationsOrderLine.delivery_location.ilike(pattern),
             OperationsOrderLine.type.ilike(pattern),
             OperationsBooking.remarks.ilike(pattern),
-            TransferOut.transfer_ref.ilike(pattern),
+            _booking_transfer_reference_match(pattern),
             OperationsBooking.booking_header.has(OperationsBookingHeader.source_delivery_request.has(or_(
                 DeliveryRequest.request_ref.ilike(pattern), DeliveryRequest.hospital_name.ilike(pattern),
                 DeliveryRequest.request_type.ilike(pattern)))),
@@ -234,7 +273,7 @@ def _apply_booking_state(stmt, state: dict | None):
     from .date_ranges import date_window
     delivery_from,delivery_to=date_window(state,"delivery","Delivery Date")
     schedule_from,schedule_to=date_window(state,"schedule","Schedule Date")
-    final_from, final_to = booking_delivery_window_expressions()
+    final_from, final_to = booking_delivery_window_expressions(historical=bool(state.get("_schedule_history")))
     if schedule_from:stmt=stmt.where(OperationsOrderLine.schedule_date>=schedule_from)
     if schedule_to:stmt=stmt.where(OperationsOrderLine.schedule_date<=schedule_to)
     if delivery_from:
@@ -250,7 +289,13 @@ def _apply_booking_state(stmt, state: dict | None):
     asn_ref = str(state.get("cf_asn_ref", "") or "").strip()
     if asn_ref:
         stmt = stmt.where(or_(_contains(OperationsBooking.booking_ref, asn_ref),
-            OperationsBooking.booking_header_id.in_(select(ASNBooking.id).where(_contains(ASNBooking.asn_number, asn_ref)))))
+            OperationsBooking.booking_header_id.in_(select(ASNBooking.id).where(_contains(ASNBooking.asn_number, asn_ref))),
+            booking_request_id_expression().in_(select(DeliveryRequest.id).where(_contains(DeliveryRequest.request_ref, asn_ref)))))
+    invoice_number=str(state.get('cf_invoice_number') or '').strip()
+    if invoice_number:
+        from SIERRA_HEALTHCARE.app.modules.customer_delivery.booking_connections import source_invoice_search_query
+        invoice_matches=source_invoice_search_query(user,'%'+invoice_number+'%')
+        stmt=stmt.where(OperationsBooking.id.in_(select(invoice_matches.c.booking_id)))
     text_filters = {
         "cf_po_number": OperationsOrder.external_po_number,
         "cf_line_number": OperationsOrderLine.line_number,
@@ -260,12 +305,15 @@ def _apply_booking_state(stmt, state: dict | None):
         "cf_area": OperationsOrderLine.area,
         "cf_type": OperationsOrderLine.type,
         "cf_remarks": OperationsBooking.remarks,
-        "cf_transfer_ref": TransferOut.transfer_ref,
     }
     for key, column in text_filters.items():
         value = str(state.get(key, "") or "").strip()
         if value:
             stmt = stmt.where(_contains(column, value))
+
+    transfer_reference = str(state.get('cf_transfer_ref') or '').strip()
+    if transfer_reference:
+        stmt = stmt.where(_booking_transfer_reference_match('%' + transfer_reference + '%'))
 
     operations_id = str(state.get("cf_operations_id", "") or "").strip()
     if operations_id:
@@ -352,7 +400,7 @@ def booking_list_statement(*, state: dict | None = None, search: str = "", statu
         effective_state["q"] = search
     if status and not effective_state.get("status"):
         effective_state["status"] = status
-    stmt = _apply_booking_state(stmt, effective_state)
+    stmt = _apply_booking_state(stmt, effective_state, user=user)
     if user is not None:
         if include_asn_management:
             from SIERRA_HEALTHCARE.app.modules.asn_booking.access import can_manage_asn

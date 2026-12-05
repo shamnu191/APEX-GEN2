@@ -450,6 +450,8 @@ def _allocation_metadata(allocations: Iterable[NormalizedAllocation]) -> list[di
         {
             "location_id": allocation.location.id,
             "location": location_display_name(allocation.location),
+            "warehouse_id": allocation.location.warehouse_id,
+            "warehouse": allocation.location.warehouse_code,
             "quantity": int(allocation.quantity),
         }
         for allocation in allocations
@@ -547,6 +549,8 @@ def _persist_validated_receipt(*, actor_id, item_id, allocations, values, purcha
             "item_id": item.id,
             "item_code": item.item_code,
             "batch": receipt.batch,
+            "mfg_date": receipt.mfg_date.isoformat(),
+            "exp_date": receipt.exp_date.isoformat(),
             "received_qty": int(receipt.received_qty),
             "allocations": _allocation_metadata(normalized_allocations),
             "purchase_order_id": purchase_order_id,
@@ -3002,6 +3006,9 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None) -> list[Inv
                     "item_id": item.id,
                     "item_code": item.item_code,
                     "batch": receipt.batch,
+                    "mfg_date": receipt.mfg_date.isoformat(),
+                    "exp_date": receipt.exp_date.isoformat(),
+                    "source_type": "DIRECT",
                     "received_qty": int(receipt.received_qty),
                     "allocations": _allocation_metadata(allocations),
                 },

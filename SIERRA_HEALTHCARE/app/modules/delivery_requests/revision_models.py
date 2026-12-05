@@ -24,10 +24,12 @@ class DeliveryOfferRevision(db.Model):
 
 class DeliveryOfferRevisionLine(db.Model):
     __tablename__ = 'delivery_offer_revision_lines'
-    __table_args__ = (UniqueConstraint('revision_id','request_line_id',name='uq_delivery_revision_line'),)
+    __table_args__ = (UniqueConstraint('revision_id','request_line_id',name='uq_delivery_revision_line'),
+        CheckConstraint("preparation_method IS NULL OR preparation_method IN ('ORIGINAL','REPLACEMENT')",name='ck_dr_revision_lines_preparation_method'))
     id = db.Column(BigInteger,Identity(),primary_key=True)
     revision_id = db.Column(BigInteger,ForeignKey('delivery_offer_revisions.id',ondelete='RESTRICT'),nullable=False,index=True)
     request_line_id = db.Column(BigInteger,ForeignKey('delivery_request_lines.id',ondelete='RESTRICT'),nullable=False,index=True)
+    preparation_method = db.Column(String(16),nullable=True)
     disposition = db.Column(String(24),nullable=False)
     original_qty = db.Column(BigInteger,nullable=False)
     physical_qty = db.Column(BigInteger,nullable=False)

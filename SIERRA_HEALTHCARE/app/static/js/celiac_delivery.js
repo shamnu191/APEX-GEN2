@@ -6,6 +6,7 @@
   const byId = id => document.getElementById(id);
   const error = byId('celiacError');
   const positiveWhole = value => /^[1-9]\d*$/.test(String(value ?? '').trim());
+  const nonnegativeWhole = value => /^\d+$/.test(String(value ?? '').trim()) && BigInt(String(value).trim()) <= 9223372036854775807n;
   const displayQty = value => {
     try { return BigInt(String(value ?? 0)).toLocaleString(); }
     catch (_) { return String(value ?? '—'); }
@@ -118,7 +119,7 @@
     const resetChoices = () => choices.forEach(name => requestForm.querySelectorAll(`[name="${name}"]`).forEach(input => { input.checked = input.value === String(restored[name] || ''); }));
     resetChoices();
     // BFCache restoration preserves the user's unfinished choices.
-    for (const name of ['hospital_name', 'delivery_location', 'number_of_meals', 'remarks']) {
+    for (const name of ['hospital_name', 'delivery_location', 'number_of_breads', 'number_of_meals', 'remarks']) {
       const input = requestForm.elements.namedItem(name);
       if (input && Object.prototype.hasOwnProperty.call(restored, name)) input.value = String(restored[name] ?? '');
     }
@@ -140,7 +141,9 @@
       let message = '';
       if (!positiveWhole(byId('celiacAreaId').value)) message = 'Choose an authorized Area from the search results.';
       else if (!byId('celiacHospital').value.trim()) message = 'Hospital Name is required.';
-      else if (!positiveWhole(byId('celiacMeals').value)) message = 'Number of Meals must be a positive whole number.';
+      else if (!nonnegativeWhole(byId('celiacBreads').value)) message = 'Number of Breads must be a whole number from 0 to 9,223,372,036,854,775,807.';
+      else if (!nonnegativeWhole(byId('celiacMeals').value)) message = 'Number of Meals must be a whole number from 0 to 9,223,372,036,854,775,807.';
+      else if (BigInt(byId('celiacBreads').value) === 0n && BigInt(byId('celiacMeals').value) === 0n) message = 'Enter a positive Number of Breads or Number of Meals.';
       else if (!requestForm.querySelector('input[name="box_size"]:checked')) message = 'Please select Big Box or Small Box.';
       else if (!requestForm.querySelector('input[name="replacement_allowed"]:checked')) message = 'Replacement Allowed is required. Choose Yes or No.';
       if (message || submitting) { event.preventDefault(); if (message) showError(message); return; }
@@ -160,7 +163,7 @@
   function syncSelection() {
     if(window.ApexDeliveryCoverage){
       const coverage=window.ApexDeliveryCoverage.available(requiredLines().map(line=>({id:String(line.id),item_id:String(line.item_id),item_name:line.item_name,item_code:line.item_code,requested:line.requested_qty,available:line.available_qty,valid:!line.error})));
-      window.ApexDeliveryCoverage.render(byId('celiacAvailableCoverage'),coverage,{showLines:true,note:coverage.message||'Requested Quantity remains box denomination × number of meals. Available stock is not prepared stock.'});
+      window.ApexDeliveryCoverage.render(byId('celiacAvailableCoverage'),coverage,{showLines:true,note:coverage.message||(cfg.snapshotBased ? 'Requested Quantity remains the saved request calculation. Available stock is not prepared stock.' : 'Requested Quantity remains box denomination × number of meals. Available stock is not prepared stock.')});
     }
     const invalid = invalidLines(), required = requiredLines();
     continueButton.disabled = submitting || loading || !poId || !required.length || invalid.length > 0;
@@ -199,11 +202,11 @@
       const cell = (value, className = '') => { const td = document.createElement('td'); td.textContent = value == null || value === '' ? '—' : value; if (className) td.className = className; tr.append(td); return td; };
       const selectCell = cell('', 'celiac-select-cell'); selectCell.textContent = '';
       const check = document.createElement('input'); check.type = 'checkbox'; check.checked = line.is_required !== false; check.disabled = true;
-      check.setAttribute('aria-label', `${line.item_name}: ${check.checked ? 'required by the selected box' : 'explicitly configured as not required'}`); selectCell.append(check);
+      check.setAttribute('aria-label', `${line.item_name}: ${check.checked ? 'required by the selected box' : cfg.snapshotBased ? 'not required for this request' : 'explicitly configured as not required'}`); selectCell.append(check);
       cell(line.po_number, 'mono'); cell(line.line_number, 'mono');
       const code = cell(line.item_code); const nupco = document.createElement('div'); nupco.className = 'cell-secondary'; nupco.textContent = line.nupco_code || ''; code.append(nupco);
       const name = cell('', 'celiac-item-name'); name.textContent = ''; const title = document.createElement('strong'); title.textContent = line.item_name; name.append(title);
-      const rule = document.createElement('small'); rule.className = 'cell-secondary'; rule.textContent = line.is_required === false ? 'Not required — configured in the selected box master' : `${line.denomination == null ? 'Not configured' : line.denomination} ${line.unit_of_measure || 'PCS'} per meal`; name.append(rule);
+      const rule = document.createElement('small'); rule.className = 'cell-secondary'; rule.textContent = line.is_required === false ? (cfg.snapshotBased ? 'Not required for this request' : 'Not required — configured in the selected box master') : `${line.denomination == null ? 'Not configured' : line.denomination} ${line.unit_of_measure || 'PCS'} per ${cfg.snapshotBased && line.item_category === 'BREAD' ? 'bread' : 'meal'}`; name.append(rule);
       cell(displayQty(line.remaining_eligible_qty ?? line.remaining_qty), 'quantity-cell');
       cell(displayQty(line.available_qty), 'quantity-cell');
       const requested = cell(line.requested_qty == null ? 'Not configured' : displayQty(line.requested_qty), 'quantity-cell celiac-requested-cell');

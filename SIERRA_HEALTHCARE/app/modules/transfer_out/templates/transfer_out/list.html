@@ -7,17 +7,19 @@
     <span class="phase-tag">OUTBOUND STOCK</span>
     <div><h2>Transfer Out</h2><p>Create and review physical warehouse stock movements from active allocated Inventory.</p></div>
   </div>
-  {% if transfer_out_permissions.edit %}<a class="btn btn-primary" href="{{ url_for('transfer_out.new_transfer') }}">＋ New Transfer Out</a>{% endif %}
+  {% if transfer_out_permissions.edit %}<div class="toolbar-actions"><a class="btn btn-secondary" href="{{ url_for('transfer_out.new_transfer',internal=1) }}">Internal Transfer</a><a class="btn btn-primary" href="{{ url_for('customer_delivery.prepare') }}">＋ Customer Delivery</a></div>{% endif %}
 </section>
 
 
-<section class="panel items-panel" id="transferOutListPanel" data-auto-open="{{ request.args.get('open_transfer', '') }}">
+{% if source_filter %}<div id="transferOutSourceFilter" class="alert info" role="status" data-source-kind="{{ source_filter.source_kind }}" data-source-id="{{ source_filter.source_id }}"><span>Transfer Outs for <strong>{{ source_filter.source_label }}</strong> · {{ source_filter.count }} connected record{% if source_filter.count != 1 %}s{% endif %}</span> <a id="transferOutClearSourceFilter" class="btn btn-ghost" href="{{ url_for('transfer_out.list_transfers') }}">Clear source filter</a></div>{% endif %}
+<section class="panel items-panel" id="transferOutListPanel" data-aurora-history="true" data-auto-open="{{ request.args.get('open_transfer', '') }}">
   <div class="panel-head items-panel-head">
     <div><p class="eyebrow">Transfer History</p><h2>Confirmed Transfer Outs</h2><p>Maximum 10 rows/page. Detailed Item, Batch, Location and procurement traceability is available in View.</p></div>
-    <div class="toolbar-actions"><a data-excel-export-choice class="btn btn-ghost" href="{{ url_for('transfer_out.export_transfers', q=q) }}">Export Excel</a></div>
+    <div class="toolbar-actions"><a id="transferOutExport" data-excel-export-choice class="btn btn-ghost" href="{{ url_for('transfer_out.export_transfers', q=q, source_kind=source_filter.source_kind if source_filter else none, source_id=source_filter.source_id if source_filter else none, open_transfer=request.args.get('open_transfer')) }}">Export Excel</a></div>
   </div>
 
-  <form class="items-searchbar apex-filterbar" method="get">
+  <form class="items-searchbar apex-filterbar" method="get" id="transferOutSearchForm">
+    {% if source_filter %}<input id="transferOutSourceKind" type="hidden" name="source_kind" value="{{ source_filter.source_kind }}"><input id="transferOutSourceId" type="hidden" name="source_id" value="{{ source_filter.source_id }}">{% endif %}
     <div class="search-field"><span>⌕</span><input type="search" name="q" value="{{ q }}" placeholder="Search Transfer ID, destination, reference, item or batch"></div>
     <button class="btn btn-primary" type="submit">Search</button>
     <a class="btn btn-ghost" href="{{ url_for('transfer_out.list_transfers') }}">Clear</a>
@@ -58,8 +60,9 @@
         <section class="detail-section"><div class="detail-section-heading"><span>01</span><div><strong>Transfer Summary</strong><small>Confirmed physical warehouse stock-out</small></div></div><div class="system-detail-grid">
           <div class="system-detail"><span>Status</span><strong><span class="status-badge active" id="troViewStatus">Confirmed</span></strong></div>
           <div class="system-detail" id="troViewTypeField"><span>Type</span><strong><span class="status-badge active" id="troViewType">Normal</span></strong></div>
-          <div class="system-detail" id="troViewDestinationTypeField"><span id="troViewDestinationTypeLabel">Destination Type</span><strong id="troViewDestinationType">—</strong></div>
-          <div class="system-detail" id="troViewDestinationNameField"><span>Destination Name</span><strong id="troViewDestinationName">—</strong></div>
+          <div class="system-detail" id="troViewAreaField"><span>Area</span><strong id="troViewArea">—</strong></div>
+          <div class="system-detail" id="troViewFacilityNameField"><span>Facility Name</span><strong id="troViewFacilityName">—</strong></div>
+          <div class="system-detail" id="troViewDeliveryModeField"><span>Delivery Mode</span><strong id="troViewDeliveryMode">—</strong></div>
           <div class="system-detail"><span>External Reference</span><strong id="troViewExternalRef">—</strong></div><div class="system-detail" id="troViewOperationsIdField" hidden><span>Operations ID</span><strong id="troViewOperationsId">—</strong></div><div class="system-detail" id="troViewAsnField" hidden><span>Booking Ref</span><strong id="troViewAsnRef">—</strong></div><div class="system-detail" id="troViewOperationsPoField" hidden><span>Operations PO / Line</span><strong id="troViewOperationsPo">—</strong></div>
           <div class="system-detail"><span>Transfer Date</span><strong id="troViewDate">—</strong></div>
           <div class="system-detail" id="troViewOriginalQtyField"><span>Original Transfer Quantity</span><strong id="troViewTotal">—</strong></div>
@@ -78,9 +81,10 @@
   </div>
 </div>
 
+{% include 'customer_delivery/_connections.html' %}
 {% if transfer_page is defined %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script type="application/json" data-ar-config>{"kind": "transfer", "title": "Transfer Out", "queueTitle": "Transfer Out Register", "subtitle": "Review confirmed transfers, exact batches and recorded returns.", "table": "table[data-layout-key=\"transfer_out.list.transferoutlistpanel\"]", "queue": ["transfer_id", "destination", "total_qty"], "status": "status", "facts": ["type", "total_qty", "transfer_date", "status"], "name": null, "sums": [["Transferred Units", "total_qty"]], "primaryFilters": [], "total": {{ transfer_page.total|tojson }}, "backUrl": {{ workspace_url_for("auth.module_hub",module_key="warehouse")|tojson }}, "actor": {{ (current_user.id|string)|tojson }}, "module": "Warehouse"}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0164" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0269" defer></script>
 {% endif %}
 {% endblock %}

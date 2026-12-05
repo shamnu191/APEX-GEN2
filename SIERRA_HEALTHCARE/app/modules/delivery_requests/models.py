@@ -28,6 +28,8 @@ DELIVERY_REQUEST_ACCEPTED = "ACCEPTED"
 DELIVERY_REQUEST_REJECTED = "REJECTED"
 DELIVERY_REQUEST_REJECTED_BY_WAREHOUSE = "REJECTED_BY_WAREHOUSE"
 DELIVERY_REQUEST_EXPIRED = "EXPIRED"
+DELIVERY_REQUEST_REVIEW = "REVIEW"
+DELIVERY_REQUEST_NOT_DELIVERED = "NOT_DELIVERED"
 DELIVERY_REQUEST_CANCELLED = "CANCELLED"
 DELIVERY_REQUEST_UNABLE_TO_SUPPLY = "UNABLE_TO_SUPPLY"
 
@@ -49,7 +51,8 @@ REQUEST_TYPE_LABELS = {
 
 DELIVERY_REQUEST_TERMINAL_STATUSES = frozenset({
     "COMPLETED", DELIVERY_REQUEST_REJECTED, DELIVERY_REQUEST_REJECTED_BY_WAREHOUSE,
-    "CANCELLED", "RELEASED", "CLOSED", DELIVERY_REQUEST_EXPIRED, DELIVERY_REQUEST_UNABLE_TO_SUPPLY
+    "CANCELLED", "RELEASED", "CLOSED", DELIVERY_REQUEST_EXPIRED, DELIVERY_REQUEST_UNABLE_TO_SUPPLY,
+    DELIVERY_REQUEST_REVIEW, DELIVERY_REQUEST_NOT_DELIVERED,
 })
 DELIVERY_REQUEST_STATUS_LABELS = {
     "COMPLETED": "Delivered",
@@ -63,6 +66,8 @@ DELIVERY_REQUEST_STATUS_LABELS = {
     DELIVERY_REQUEST_REJECTED: "Rejected",
     DELIVERY_REQUEST_REJECTED_BY_WAREHOUSE: "Rejected by Warehouse",
     DELIVERY_REQUEST_EXPIRED: "Expired",
+    DELIVERY_REQUEST_REVIEW: "Review",
+    DELIVERY_REQUEST_NOT_DELIVERED: "Not Delivered",
     DELIVERY_REQUEST_CANCELLED: "Cancelled",
     DELIVERY_REQUEST_UNABLE_TO_SUPPLY: "Unable to Supply",
 }
@@ -81,12 +86,10 @@ OFFER_STATUS_UNABLE_TO_SUPPLY = "UNABLE_TO_SUPPLY"
 
 OFFER_LINE_STOCK_PROPOSED = "STOCK_PROPOSED"
 OFFER_LINE_UNABLE_TO_SUPPLY = "UNABLE_TO_SUPPLY"
-# Canonical ACTIVE stock-hold state. Only a Warehouse proposal that is still
-# awaiting the requester decision may reserve stock as Delivery Request On Hold.
-# ACCEPTED / auto-approved / rejected / cancelled / expired offers are history
-# and must never contribute to current On Hold. Booking allocations represent
-# accepted stock after conversion. Keep this one set as the shared definition
-# used by Inventory, Request availability and On Hold breakdowns.
+# Temporary response holds end at the requester decision. Accepted PO stock is
+# represented by Booking allocations. New Private responses retain their exact
+# offer allocations until explicit delivery; the opt-in flag below preserves
+# all historical accepted offers without counting converted stock twice.
 OFFER_ACTIVE_ALLOCATION_STATUSES = frozenset({OFFER_STATUS_AWAITING_RESPONSE})
 
 
@@ -97,10 +100,12 @@ Administrative item removal retires only the selected physical allocations.
 Other Items in that same response remain reserved until the existing Warehouse
 revision/expiry/cancellation workflow releases or replaces them.
 """
-    from sqlalchemy import and_
+    from sqlalchemy import and_, or_
     return and_(
         DeliveryRequestOfferAllocationLine.inventory_removal_run_id.is_(None),
-        active_offer_header_predicate(),
+        or_(active_offer_header_predicate(),
+            and_(DeliveryRequestOffer.status == OFFER_STATUS_ACCEPTED,
+                 DeliveryRequestOffer.requires_delivery_confirmation.is_(True))),
     )
 
 
@@ -159,6 +164,7 @@ class DeliveryRequest(db.Model):
             name="ck_delivery_requests_private_no_order_root",
         ),
         CheckConstraint("box_size IS NULL OR (request_type = 'CELIAC' AND box_size IN ('BIG_BOX','SMALL_BOX'))", name="ck_delivery_requests_box_size"),
+        CheckConstraint("celiac_calculation_snapshot IS NULL OR (request_type = 'CELIAC' AND number_of_breads IS NOT NULL AND jsonb_typeof(celiac_calculation_snapshot) = 'object')", name="ck_drq_celiac_snapshot"),
         CheckConstraint(
             "(status = 'REJECTED_BY_WAREHOUSE' AND warehouse_rejected_by_user_id IS NOT NULL "
             "AND warehouse_rejected_at IS NOT NULL AND warehouse_rejection_reason IS NOT NULL "
@@ -176,7 +182,9 @@ class DeliveryRequest(db.Model):
         UniqueConstraint("requested_by_user_id", "celiac_submission_key", name="uq_delivery_requests_celiac_submission"),
         CheckConstraint(
             "request_type <> 'CELIAC' OR (celiac_area_id IS NOT NULL AND hospital_name IS NOT NULL "
-            "AND length(btrim(hospital_name)) > 0 AND number_of_meals IS NOT NULL AND number_of_meals > 0 "
+            "AND length(btrim(hospital_name)) > 0 AND number_of_meals IS NOT NULL AND number_of_meals >= 0 "
+            "AND (number_of_breads IS NULL OR number_of_breads >= 0) "
+            "AND (number_of_meals > 0 OR COALESCE(number_of_breads, 0) > 0) "
             "AND replacement_allowed IS NOT NULL AND celiac_submission_key IS NOT NULL "
             "AND ((replacement_allowed AND request_mode = 'REPLACEMENT_ALLOWED') "
             "OR (NOT replacement_allowed AND request_mode = 'ORIGINAL_ONLY')))",
@@ -217,6 +225,12 @@ class DeliveryRequest(db.Model):
     # be replaced with an Inventory source rack, hospital or area.
     delivery_location: Mapped[str | None] = mapped_column(String(255), nullable=True)
     number_of_meals: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # NULL is historical information that was never collected, not zero breads.
+    number_of_breads: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # Applied source values are embedded in the permanent request; every
+    # authorized revision is retained by its existing approval/audit identities.
+    # No master edit or Warehouse stock action may replace this snapshot.
+    celiac_calculation_snapshot: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     box_size: Mapped[str | None] = mapped_column(String(16), nullable=True)
     replacement_allowed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     celiac_submission_key: Mapped[str | None] = mapped_column(String(36), nullable=True)
@@ -389,6 +403,9 @@ class DeliveryRequestLine(db.Model):
         UniqueConstraint("delivery_request_id", "source_order_line_id", name="uq_delivery_request_lines_request_source_line"),
         UniqueConstraint("delivery_request_id", "operations_entry_id", name="uq_delivery_request_lines_request_operations_entry"),
         CheckConstraint("requested_qty > 0", name="ck_delivery_request_lines_qty_positive"),
+        CheckConstraint("celiac_item_category IS NULL OR celiac_item_category IN ('BREAD','MEALS')", name="ck_drql_celiac_category"),
+        CheckConstraint("celiac_number_of_breads IS NULL OR celiac_number_of_breads >= 0", name="ck_drql_celiac_breads"),
+        CheckConstraint("celiac_number_of_meals IS NULL OR celiac_number_of_meals >= 0", name="ck_drql_celiac_meals"),
         Index("ix_delivery_request_lines_request", "delivery_request_id", "id"),
         Index("ix_delivery_request_lines_source_line", "source_order_line_id", "id"),
         Index("ix_delivery_request_lines_operations_entry", "operations_entry_id", "id"),
@@ -413,6 +430,9 @@ class DeliveryRequestLine(db.Model):
     celiac_denomination: Mapped[Decimal | None] = mapped_column(Numeric(25, 6), nullable=True)
     celiac_denomination_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     celiac_uom: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    celiac_item_category: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    celiac_number_of_breads: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    celiac_number_of_meals: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     status: Mapped[str] = mapped_column(
         String(32), nullable=False, default=DELIVERY_REQUEST_PENDING, server_default=DELIVERY_REQUEST_PENDING
     )
@@ -459,6 +479,7 @@ class DeliveryRequestOffer(db.Model):
             name="ck_delivery_request_offers_status",
         ),
         Index("ix_delivery_request_offers_status_expiry", "status", "expires_at", "id"),
+        Index("ix_drq_offers_confirmed_end", "status", "confirmed_delivery_to", "id"),
         Index("ix_delivery_request_offers_request", "delivery_request_id", "id"),
     )
 
@@ -473,6 +494,11 @@ class DeliveryRequestOffer(db.Model):
     )
     status: Mapped[str] = mapped_column(
         String(32), nullable=False, default=OFFER_STATUS_AWAITING_RESPONSE, server_default=OFFER_STATUS_AWAITING_RESPONSE
+    )
+    # Only new Private/Cash submissions opt in. Explicit Delivered consumes the
+    # accepted sources and clears this flag in the same stock transaction.
+    requires_delivery_confirmation: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
     )
     created_by_user_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
@@ -558,6 +584,8 @@ class DeliveryRequestOffer(db.Model):
         request_by_id = {int(row.id): row for row in request_lines}
         seen: set[int] = set()
         for row in rows:
+            if row.preparation_method == "REPLACEMENT":
+                return False
             if row.disposition != OFFER_LINE_STOCK_PROPOSED:
                 return False
             request_line_id = int(row.delivery_request_line_id)
@@ -601,8 +629,10 @@ class DeliveryRequestOfferLine(db.Model):
     __tablename__ = "delivery_request_offer_lines"
     __table_args__ = (
         UniqueConstraint("offer_id", "delivery_request_line_id", name="uq_dr_offer_lines_offer_request_line"),
+        CheckConstraint("preparation_method IS NULL OR preparation_method IN ('ORIGINAL','REPLACEMENT')", name="ck_dr_offer_lines_preparation_method"),
         CheckConstraint("proposed_qty >= 0", name="ck_dr_offer_lines_qty_nonnegative"),
         CheckConstraint("original_qty_consumed >= 0", name="ck_dr_offer_lines_original_qty_nonnegative"),
+        CheckConstraint("delivered_coverage_qty >= 0 AND delivered_coverage_qty <= original_qty_consumed", name="ck_dr_offer_lines_delivery_progress"),
         CheckConstraint("actual_fulfillment_qty >= 0", name="ck_dr_offer_lines_actual_qty_nonnegative"),
         CheckConstraint("proposed_qty = original_qty_consumed", name="ck_dr_offer_lines_qty_identity"),
         CheckConstraint("disposition IN ('STOCK_PROPOSED','UNABLE_TO_SUPPLY','SUGGESTED')", name="ck_dr_offer_lines_disposition"),
@@ -625,12 +655,15 @@ class DeliveryRequestOfferLine(db.Model):
     delivery_request_line_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("delivery_request_lines.id", ondelete="RESTRICT"), nullable=False
     )
+    # NULL retains the interpretation of all historical Original/Alternative/Mixed responses.
+    preparation_method: Mapped[str | None] = mapped_column(String(16), nullable=True)
     disposition: Mapped[str] = mapped_column(String(24), nullable=False, default=OFFER_LINE_STOCK_PROPOSED, server_default=OFFER_LINE_STOCK_PROPOSED)
     actual_item_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=True)
     # proposed_qty is retained as the historical/business quantity name used by
     # existing reports. It is explicitly identical to original_qty_consumed.
     proposed_qty: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     original_qty_consumed: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    delivered_coverage_qty: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     actual_fulfillment_qty: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     replacement_group_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("delivery_replacement_groups.id", ondelete="RESTRICT"), nullable=True, index=True)
     replacement_group = relationship("DeliveryReplacementGroup", foreign_keys=[replacement_group_id])
@@ -677,7 +710,7 @@ class DeliveryRequestOfferLine(db.Model):
         if request_line is None:
             return False
         original_item_id = int(request_line.item_id)
-        return any(int(group["item_id"]) != original_item_id for group in self.fulfillment_groups)
+        return self.preparation_method == "REPLACEMENT" or any(int(group["item_id"]) != original_item_id for group in self.fulfillment_groups)
 
     @property
     def is_normal_original_fulfillment(self) -> bool:
@@ -685,6 +718,7 @@ class DeliveryRequestOfferLine(db.Model):
         groups = self.fulfillment_groups
         return bool(
             request_line is not None
+            and self.preparation_method != "REPLACEMENT"
             and len(groups) == 1
             and int(groups[0]["item_id"]) == int(request_line.item_id)
         )
@@ -706,7 +740,8 @@ class DeliveryRequestOfferAllocationLine(db.Model):
     __tablename__ = "delivery_request_offer_allocation_lines"
     __table_args__ = (
         UniqueConstraint("offer_line_id", "inventory_allocation_id", name="uq_dr_offer_alloc_line_source"),
-        CheckConstraint("allocated_qty > 0", name="ck_dr_offer_alloc_lines_qty_positive"),
+        CheckConstraint("allocated_qty >= 0", name="ck_dr_offer_alloc_lines_qty_positive"),
+        CheckConstraint("issued_qty >= 0 AND issued_qty <= allocated_qty", name="ck_dr_offer_alloc_lines_issued"),
         Index("ix_dr_offer_alloc_lines_offer_line", "offer_line_id", "id"),
         Index("ix_dr_offer_alloc_lines_inventory_allocation", "inventory_allocation_id", "id"),
         Index("ix_dr_offer_alloc_lines_inventory_receipt", "inventory_receipt_id", "id"),
@@ -726,6 +761,7 @@ class DeliveryRequestOfferAllocationLine(db.Model):
     )
     location_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("locations.id", ondelete="RESTRICT"), nullable=False)
     allocated_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    issued_qty: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
     offer_line: Mapped[DeliveryRequestOfferLine] = relationship("DeliveryRequestOfferLine", back_populates="allocation_lines")
@@ -751,7 +787,7 @@ class DeliveryRequestReopening(db.Model):
         UniqueConstraint("delivery_request_id", "workflow_cycle", name="uq_drq_reopening_cycle"),
         UniqueConstraint("audit_event_id", name="uq_drq_reopening_audit"),
         CheckConstraint("workflow_cycle > 1", name="ck_drq_reopening_cycle"),
-        CheckConstraint("previous_status IN ('REJECTED','REJECTED_BY_WAREHOUSE')", name="ck_drq_reopening_previous_status"),
+        CheckConstraint("previous_status IN ('REJECTED','REJECTED_BY_WAREHOUSE','REVIEW','NOT_DELIVERED')", name="ck_drq_reopening_previous_status"),
         CheckConstraint("new_status = 'PENDING_DELIVERY_APPROVAL'", name="ck_drq_reopening_new_status"),
         CheckConstraint("length(btrim(reason)) > 0", name="ck_drq_reopening_reason"),
         Index("ix_drq_reopening_request_created", "delivery_request_id", "created_at", "id"),

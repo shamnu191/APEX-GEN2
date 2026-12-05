@@ -25,6 +25,7 @@ class Location(db.Model):
         CheckConstraint("location_kind <> 'AISLE' OR (warehouse_id IS NOT NULL AND rack IS NULL AND level IS NULL AND aisle_name IS NOT NULL AND aisle_key IS NOT NULL AND is_system IS TRUE)", name="ck_locations_aisle_shape"),
         CheckConstraint("location_kind <> 'AISLE' OR (NOT allocation_eligible OR is_active)", name="ck_locations_aisle_eligibility"),
         CheckConstraint("location_kind <> 'WAREHOUSE_HOLDING' OR (warehouse_id IS NOT NULL AND rack IS NULL AND level IS NULL AND aisle_name IS NULL AND aisle_key IS NULL AND is_system IS TRUE AND allocation_eligible IS FALSE)", name="ck_locations_holding_shape"),
+        CheckConstraint("holding_name IS NULL OR (location_kind = 'WAREHOUSE_HOLDING' AND btrim(holding_name) <> '')", name="ck_locations_holding_name"),
         Index("ix_locations_created_id", "created_at", "id"),
         Index("ix_locations_main_location", "main_location"),
         Index("ix_locations_warehouse_id", "warehouse_id"),
@@ -41,6 +42,7 @@ class Location(db.Model):
     aisle_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     aisle_key: Mapped[str | None] = mapped_column(String(180), nullable=True)
     aisle_purpose: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    holding_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     allocation_eligible: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     is_system: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
@@ -57,7 +59,7 @@ class Location(db.Model):
 
     @property
     def display_name(self) -> str:
-        return format_location_display(self.warehouse_code, self.rack, self.level, location_kind=self.location_kind, aisle_name=self.aisle_name)
+        return format_location_display(self.warehouse_code, self.rack, self.level, location_kind=self.location_kind, aisle_name=self.aisle_name, holding_name=self.holding_name)
 
     @property
     def is_unallocated(self) -> bool:
@@ -90,5 +92,5 @@ Index("ix_locations_kind_warehouse", Location.location_kind, Location.warehouse_
 Index("uq_locations_aisle_key_per_warehouse", Location.warehouse_id, Location.aisle_key, unique=True, postgresql_where=text("location_kind = 'AISLE'"))
 Index("uq_locations_aisle_name_per_warehouse", Location.warehouse_id, func.lower(func.btrim(Location.aisle_name)), unique=True, postgresql_where=text("location_kind = 'AISLE'"))
 
-Index("uq_locations_holding_per_warehouse", Location.warehouse_id, unique=True,
-      postgresql_where=text("location_kind = 'WAREHOUSE_HOLDING'"))
+Index("uq_locations_holding_name_per_warehouse", Location.warehouse_id, func.lower(func.btrim(Location.holding_name)), unique=True,
+      postgresql_where=text("location_kind = 'WAREHOUSE_HOLDING' AND holding_name IS NOT NULL"))

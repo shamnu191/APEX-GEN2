@@ -45,6 +45,6 @@
 {% if report_page is defined %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script type="application/json" data-ar-config>{"kind": "damage", "title": "Damage Reports", "queueTitle": "Damage Report Register", "subtitle": "Review recorded receipt damage and its source references.", "table": "table[data-layout-key=\"damage_reports.list.damagereportspanel\"]", "queue": ["damage_id", "item", "damage_qty"], "status": null, "facts": ["po_direct_receipt", "damage_qty", "reported_date"], "name": null, "sums": [["Damaged Units", "damage_qty"]], "primaryFilters": [], "total": {{ report_page.total|tojson }}, "backUrl": {{ workspace_url_for("auth.module_hub",module_key="warehouse")|tojson }}, "actor": {{ (current_user.id|string)|tojson }}, "module": "Warehouse"}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0164" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0267" defer></script>
 {% endif %}
 {% endblock %}

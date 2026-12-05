@@ -1,4 +1,4 @@
-# APEX GEN2 0255
+# APEX GEN2 0271
 
 Run this complete application from the extracted root. Local setup is in START_HERE.md; existing DigitalOcean configuration is in DIGITALOCEAN_DEPLOY.md.
 
@@ -7,12 +7,231 @@ Run this complete application from the extracted root. Local setup is in START_H
 - Entry points: launch_apex.py and run:app.
 - Preserve existing database identities, independent migration histories, credentials, uploads and signed intercompany configuration.
 
-Build 0255 uses the existing Notification bell for pending actions and activity
-updates. Pending counts read indexed Notification state; completed business
-transactions update that state in the owning workspace. The separate global
-Action Required panel and its repeated operational scans are removed. Ordinary
-operational pages refresh through deliberate user actions.
+Build 0271 adds source-backed Delivery Schedule outcomes and movement history.
+The preceding 0270 update supports booked-stock staging and partial issue progress.
 
-Apply the additive notification-state migrations and run the bounded existing
-action reconciliation described in START_HERE.md before starting this build.
-The existing authorized DigitalOcean pre-deploy command performs both steps.
+Build 0269 uses one confirmed-delivery status projection for ASN Booking and
+Delivery Schedule, including partial delivery and older stored header statuses.
+Opening a record never changes inventory or rewrites its delivery history.
+
+Booked Transfer Out keeps its original Scheduled Delivery Date and records the
+actual Transfer Out Date separately. The earliest permitted dispatch is ten
+calendar days before the scheduled arrival, inclusive, using Asia/Riyadh dates.
+Approved arrival ranges retain both endpoints and use their start for this limit.
+Existing overdue, cancellation, approval and return rules still apply. Physical
+stock moves only on successful confirmation with a valid actual transaction date.
+ASN delivery remarks use the actual ASN Number and preserve additional user text.
+
+Show Transfer Out in ASN, Delivery Schedule and invoice details opens an exact
+confirmed record, or the current source-filtered history when several exist.
+Source and Warehouse access are checked again at navigation time. Invoice details
+show Pending when there is no connected physical transfer; existing list and
+connection-picker labels remain unchanged. Transfer Out details show actual Area,
+Facility Name and Delivery Mode from immutable confirmation snapshots or original
+source evidence, preserving distinct values and historical destinations.
+
+The included Healthcare head is 20261205_0270_booked_staging in both independent
+local/cloud histories. Sierra Life remains at life_0013_notice_state. Existing deployment
+configuration is unchanged; apply pending migrations through the approved gate.
+
+Build 0268 starts Invoice Creation with two explicit choices: Create Against
+Active Booking and Create Invoice. Active booking selection searches the existing
+Delivery Schedule records. PO bookings supply their original invoice items,
+eligible coverage and financial values and continue directly to the summary.
+Private/Cash bookings without PO supply their recorded customer and items and
+use the existing manual price and applicable VAT entry. Final confirmation
+creates the invoice and exact booking-line connections together, preserving all
+physical stock allocations.
+
+Bookings with sufficient valid invoice connections skip repeated invoice
+selection during Transfer Out. Complete existing allocations continue directly
+to confirmation; incomplete stock still uses the common preparation interface.
+ASN Booking and Delivery Schedule show the same current Invoice Number, multiple
+invoice references, or Pending Invoicing. Delivered references follow the existing
+shared reconciliation ledger. Opening preparation or creating an invoice never
+posts a physical inventory movement.
+
+Independent invoice items show Invoiceable Qty: Ordered Qty minus effective
+Invoiced Qty. Bookings and holds do not reduce that financial eligibility or
+silently attach themselves to an independent invoice. Explicit booking invoice
+connections remove only the overlapping operational deduction while keeping
+the physical reservation. Sales PO Excel export retains Operational Remaining
+Qty and adds adjacent numerical Actual Remaining Qty, calculated as Ordered Qty
+minus effective Invoiced Qty. The upload template is unchanged.
+
+Build 0267 extended Amend Invoice to eligible Sales PO, PO lines, items,
+quantities and authorized financial changes, including no-PO Direct Customers.
+Search Item pages actual eligible records on the server and retains selections.
+Review shows the existing and revised invoice, financial totals and delivery
+relationships; confirmation requires a reason and preserves the Invoice ID and
+Number. PO quantity changes and reconciliation corrections commit together.
+
+Warehouse Transfer Out History includes Update Connected Invoice. Delivery Notes
+includes Connect Invoice, Manage Connections and Convert to Invoice. Their shared
+reconciliation service enforces actual item and net quantity matching for Original
+deliveries, preserving independently booked PO relationships. Replacement physical
+products and quantities remain separate from invoice financial coverage. Authorized
+corrections retain superseded connections and their reasons, actors and dates.
+These actions do not recreate, return or alter physical inventory movements.
+
+Cancelled Invoices is an internal Invoicing view with its own filters, saved
+customization and export. Fully cancelled invoices are excluded from active lists
+and delivery selection. Partially cancelled invoices remain active. Issued and
+amended financial history, cancellation records and historical delivery references
+remain available. Corrections update the affected cards without replacing the page.
+
+Build 0266 introduced Direct Customers inside the existing Invoicing module, separate
+from Direct Purchase. Customer Name and City are required; Customer Reference is
+optional. Without a PO, select actual Item Master records and enter quantity,
+unit price and the applicable existing 0% or 15% VAT rate for each item. Currency
+is SAR. A genuine optional Sales PO retains its authoritative price, VAT,
+customer relationship and available quantity. Review and final confirmation use
+the existing transactional invoice and audit records; creation does not move stock.
+
+Direct Customers uses No / POD and Paid No / Yes, with recorded dates and the
+Invoiced → POD Received → Paid lifecycle. It supports delivery, returns,
+Delivery Note reconciliation, amendments, cancellation, PDF and reports without
+an upload process or an artificial PO. Saved customer details and original
+invoice destination snapshots are usable for Transfer Out without requiring a
+separate canonical Customer or Facility ID. Genuine missing destinations and
+cross-customer connections retain targeted validation.
+
+Edit Status Update enables only the selected invoice's applicable fields.
+Saving updates its current card, status and lifecycle without navigating or
+reloading the register. Shared Marketplace reference changes refresh any
+actually affected visible linked cards. Each Marketplace invoice can record its
+own final NUPCO Invoice Number when its own GR/submission prerequisites are met,
+independently of outstanding PO quantities and other invoices' progress.
+
+Invoice Creation includes Search Item beside PO Number. Search and pagination
+run on the server across all eligible lines; the default page contains ten items.
+Entered quantities and accumulated selections remain keyed to permanent line or
+Item IDs while searching and paging. Existing Inventory Entry List Item Name and
+Batch Number card options and all saved presentation preferences are retained.
+
+Customer Transfer Out requires an existing Invoice or Delivery Note. Select the
+source documents and original quantities before choosing the delivery date and
+actual stock. A complete allocated booking opens directly in stock review after
+its source documents are connected. Direct deliveries do not require a Delivery
+Request, ASN or booking. Authorized internal warehouse, branch and expired/damage
+movements retain their separate internal-transfer route.
+
+Operations → Delivery Notes supports documents with or without a Sales PO,
+system-assigned permanent references, partial deliveries, later PO or invoice
+connections, and invoice conversion. Creating a note does not move stock or create
+an invoice. Conversion uses the existing invoice creation service and reconciles
+the already delivered stock in the same transaction, without another Transfer Out.
+
+Original Item delivery uses the same actual Item and exact original quantities.
+Replacement permits original items, alternatives or a mixture; actual physical
+quantities and original covered quantities remain independent. Repeated shipments
+and authorized zero-additional-coverage shipments use the existing arrangement.
+Returns preserve their exact Transfer Out history. Replacement coverage changes
+only through an explicit authorized correction with a reason.
+
+PO-linked invoice creation immediately records the financial claim against the Sales PO.
+Transfer Out deducts only actual stock. The canonical Remaining Qty calculation
+continues to subtract effective invoiced, active booked and active on-hold
+quantities. Explicit booking-to-invoice allocations transfer the overlapping
+commitment once; Delivery Note planning and conversion retain their own existing
+commitment checks. Independent invoice entry uses the separate financial balance.
+Invoice financial status and physical delivery status are independent. Existing
+explicit upload classifications govern historical delivery exemptions; unknown
+legacy classifications remain visible for review.
+
+Warehouse Stock Response uses one four-step interface for PO, Celiac and
+Private/Cash requests: Select Items, Confirm Delivery Date, Select Stock, then
+Review & Send. Request type and replacement permission come from the approved
+Sales request. Each proposed Item retains its own physical quantity and exact
+Batch/Location sources; eligible group replacements retain individual original
+coverage. Original-only requests can propose partial original quantities.
+
+Replacement planning displays Group by Group before Item by Item and requires
+an explicit eligible choice. Original-only requests continue directly to stock
+selection. Remaining Qty follows Requested Qty and uses the canonical Sales PO
+balance. The existing eligible quantity limits preparation separately from
+warehouse Available Qty; Private/Cash requests show a dash for Remaining Qty.
+
+Add to Response accumulates the current item's or group's selected stock and
+stays on that preparation. Add More Stock allows additional eligible products,
+batches and locations; Next Item or Continue to Review advances explicitly.
+Each product's batches can be inspected, edited or removed independently.
+Summary PDF on the final review renders the complete current preparation as an
+unsubmitted summary without saving a response or reserving stock.
+
+Preparation exists only in the current page's memory. Refresh and leaving
+the editor clear preparation, including an uncommitted Celiac PO choice.
+The internal Back action and history edits retain the current temporary selection. Only Send
+Warehouse Response saves the response, revalidates current stock and applies
+the existing approval, reservation or booking rules transactionally. New Private
+responses retain accepted stock until the existing Delivered action confirms
+physical Transfer Out. Exact original responses still auto-approve; choosing
+Replacement requires the existing approval even when only original items are
+proposed. Historical
+Private responses retain their original fulfillment behavior.
+
+Both Healthcare profiles end at `20261205_0270_booked_staging`, following
+`20261205_0268_booking_invoice`; the independent Life head remains `life_0013_notice_state`.
+The preceding 0268 revision follows `20261205_0267_invoice_links` and extends the existing booking invoice
+allocation with an exact approved Private/Cash offer-line source and audited
+revocation identity. Unique active source/line pairs retain superseded connections
+as history. Existing issued quantities, values, physical movements, foreign keys
+and historical migrations remain intact. Apply the selected
+Healthcare migration profile through the existing gate; never merge the local and
+cloud histories.
+
+Direct Entry Allocation saves availability proposals without creating stock
+reservations, bookings or Sales PO commitments. Proposed quantities do not
+reduce Available Qty. Actual booking and physical stock workflows continue
+to revalidate availability when committed. The Healthcare migration releases
+only legacy availability reservations proven by their original audit and stock
+relationships, preserving their IDs and history. Unproven reservations remain
+visible for authorized reconciliation.
+
+Inventory → Entry List displays existing Direct Stock Entry transactions and
+identifiable legacy entries using their original quantities, batches and
+placements. Later stock movements do not change this entry history. Search,
+filters, Excel export and the standard card, table and permission controls use
+the existing centralized Healthcare records.
+
+PO-linked Manual Invoice Creation requires Invoice Number, Invoice Date, Sales PO
+selection and positive item quantities. Eligible lines show financial Invoiceable
+Qty, calculated from ordered quantity minus effective invoiced quantity;
+source prices and VAT supply the financial snapshot. Missing or blank source
+currency defaults to SAR for a new invoice; explicit currencies remain
+authoritative and historical financial snapshots remain unchanged. The Check
+button verifies the normalized Invoice Number on demand; final creation retains
+transactional uniqueness validation. Compatible
+PO lines share one invoice parent. Every invoice created here uses the NEW workflow,
+including backdated invoices, without booking or moving stock. The approved
+universal Invoice Excel upload and subsequent invoice lifecycle remain intact.
+
+Healthcare Celiac requests use independent Bread and Meals counts with the
+saved denomination master for the selected box size, before Warehouse selects
+the Sales PO. The selected eligible PO determines the applicable Items; the
+saved configuration determines their requested quantities. Duplicate PO lines
+share one calculated Item requirement, subject to PO remaining quantities.
+Small Box appears before Big Box, with the existing box-selection default.
+Warehouse may select only eligible items and prepare partial quantities within
+each line's current PO and stock limits. Full denomination quantities remain
+the original requested quantities, including exhausted or unselected lines.
+Replacement Qty to Cover defaults to the permitted Celiac quantity and can be
+reduced. A partial response retains uncovered quantities and requester review;
+automatic approval still requires an exact match to the full original request.
+Before creating new requests,
+an authorized user must assign Bread or Meals to each applicable item in the
+combined Celiac Denomination table. Existing box quantities are preserved;
+historical categories and Bread counts are not inferred. Submitted requests
+retain their applied configuration when the denomination master changes.
+
+New ASN bookings require a Proforma Number in manual entry and the updated
+seven-column Excel template. One ASN parent can contain multiple PO lines with
+the same Proforma Number. Historical ASNs retain their recorded references and
+can continue through the existing authorized workflow without a fabricated value.
+
+Apply pending migrations and retain the existing bounded notification
+reconciliation described in START_HERE.md before starting this build. The
+existing authorized DigitalOcean pre-deploy command performs both steps.
+Warehouse uses its existing PO selection, response, allocation and delivery
+workflow. The indexed Notification bell and deliberate page refresh behavior
+remain unchanged.

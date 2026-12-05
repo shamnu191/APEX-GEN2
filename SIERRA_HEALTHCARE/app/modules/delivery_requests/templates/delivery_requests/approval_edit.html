@@ -4,7 +4,7 @@
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_comparison_0195.css') }}?v=0195">
 {% include 'delivery_requests/_workspace_identity.html' %}
-{% include 'delivery_requests/_po_summary.html' %}
+{% with show_celiac_breads=true %}{% include 'delivery_requests/_po_summary.html' %}{% endwith %}
 <section class="hero-strip phase4-hero"><div><span class="phase-tag">{{ 'DELIVERY REQUEST APPROVAL' if editor_config.mode == 'approver' else 'RETURNED DELIVERY REQUEST' }}</span><div><h2>Edit Delivery Request</h2><p>{{ 'Save permitted corrections, then return to the approval review.' if editor_config.mode == 'approver' else 'Correct this request and resubmit it for original request approval.' }}</p></div></div></section>
 <section class="panel delivery-request-page delivery-approval-page" id="deliveryApprovalEditor" data-workspace-dirty="false">
   <div class="panel-head delivery-request-page-head"><div><a class="btn btn-ghost" href="{{ editor_config.backUrl }}" data-drq-editor-exit>← Back</a></div><div><strong>Correct original request details</strong><p>The DRQ number and its history are retained.</p></div></div>
@@ -26,7 +26,8 @@
       <div class="drq-editor-fields">
         <label class="form-field"><span>Area *</span><input id="drqEditorAreaName" type="text" readonly required aria-describedby="drqAreaHelp"><small id="drqAreaHelp">{{ 'Area of the selected PO lines.' if editor_config.boundPo else 'Use Area Search above to change the assigned area.' }}</small></label>
         <label class="form-field"><span>Hospital Name *</span><input id="drqEditorHospital" type="text" maxlength="300" required></label>
-        <label class="form-field"><span>Number of Meals *</span><input id="drqEditorMeals" type="text" inputmode="numeric" pattern="[0-9]+" required><small>Requested Quantity = box denomination × Number of Meals.</small></label>
+        <label class="form-field" for="drqEditorBreads"><span>Number of Breads{% if delivery_request.number_of_breads is not none %} *{% endif %}</span><input id="drqEditorBreads" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" aria-describedby="drqEditorBreadHelp"{% if delivery_request.number_of_breads is not none %} required{% else %} placeholder="Not recorded in this legacy request"{% endif %}><small id="drqEditorBreadHelp">Bread items use this count and their saved box denomination.{% if delivery_request.number_of_breads is none %} An empty field preserves the original historical information.{% endif %}</small></label>
+        <label class="form-field" for="drqEditorMeals"><span>Number of Meals *</span><input id="drqEditorMeals" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" aria-describedby="drqEditorMealHelp" required><small id="drqEditorMealHelp">Meals items use this count and their saved box denomination. At least one count must be greater than zero.</small></label>
         <fieldset class="drq-replacement-choice"><legend>Box Size *</legend><input type="hidden" id="drqEditorBox"><div><label><input type="radio" name="box_size" value="BIG_BOX" required> Big Box</label><label><input type="radio" name="box_size" value="SMALL_BOX" required> Small Box</label></div><small class="drq-inline-error" data-box-error role="alert" hidden>Please select Big Box or Small Box.</small></fieldset>
       </div>
     </section>
@@ -48,6 +49,14 @@
     </section>
     <div class="form-actions drq-editor-actions"><a class="btn btn-ghost" href="{{ editor_config.backUrl }}" data-drq-editor-exit>Cancel</a><button type="submit" class="btn {{ 'btn-primary' if editor_config.mode == 'approver' else 'btn-secondary' }}" id="drqEditorSave">Save Changes</button>{% if editor_config.mode == 'requester' %}<button type="button" class="btn btn-primary" id="drqEditorResubmit">Resubmit for Approval</button>{% endif %}</div>
   </form>
+  {% if editor_config.requestType == 'CELIAC' %}
+  <dialog id="drqCeliacCalculationReview" class="group-picker-dialog" aria-labelledby="drqCeliacCalculationTitle">
+    <div class="panel-head"><h3 id="drqCeliacCalculationTitle">Review Celiac Quantity Changes</h3><button type="button" class="btn btn-ghost" id="drqCeliacCalculationBack">Back to Edit</button></div>
+    <p id="drqCeliacCalculationMessage"></p><p id="drqCeliacCalculationCounts"></p>
+    <div class="table-wrap"><table id="drqCeliacCalculationTable" class="erp-table compact-table" data-layout-key="delivery_requests.celiac_correction_review" data-layout-defaults="source" data-layout-module="Delivery Requests" data-layout-label="Celiac Request · Quantity Correction Review" data-layout-permissions="delivery_request_approval_edit,operations_order_tracking,operations_delivery_request" data-layout-workspaces="healthcare" data-layout-access-rules="[[&quot;delivery_request_approval_edit&quot;,&quot;edit&quot;],[&quot;operations_order_tracking&quot;,&quot;edit&quot;],[&quot;operations_delivery_request&quot;,&quot;edit&quot;]]"><thead><tr><th data-layout-column="item_code" data-layout-label="Item Code / NUPCO">Item Code / NUPCO</th><th data-layout-column="item_name" data-layout-label="Item Name">Item Name</th><th data-layout-column="item_category" data-layout-label="Item Category">Item Category</th><th class="quantity-head" data-layout-column="denomination" data-layout-label="Saved Denomination">Saved Denomination</th><th class="quantity-head" data-layout-column="requested_qty" data-layout-label="Calculated Requested Quantity">Calculated Requested Quantity</th></tr></thead><tbody id="drqCeliacCalculationRows"></tbody></table></div>
+    <div class="form-actions"><button type="button" class="btn btn-primary" id="drqCeliacCalculationConfirm">Confirm Quantities and Save</button></div>
+  </dialog>
+  {% endif %}
 </section>
 <!-- Current candidate schemas are cloned by the editor and read by Table Customization. -->
 <template id="drqCandidates-pos-template">
@@ -64,4 +73,4 @@
 </template>
 <script type="application/json" id="deliveryApprovalEditorConfig">{{ editor_config|tojson }}</script>
 {% endblock %}
-{% block extra_scripts %}<script src="{{ url_for('static',filename='js/delivery_request_timing.js') }}?v=0195" defer></script><script src="{{ url_for('static', filename='js/delivery_request_approval.js') }}?v=0206" defer></script>{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static',filename='js/delivery_request_timing.js') }}?v=0195" defer></script><script src="{{ url_for('static', filename='js/delivery_request_approval.js') }}?v=0256" defer></script>{% endblock %}

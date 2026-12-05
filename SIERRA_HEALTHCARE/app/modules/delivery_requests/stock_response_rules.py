@@ -10,6 +10,7 @@ from collections import defaultdict
 from copy import deepcopy
 from .group_rules import MAX_BIGINT, normalize_collective_groups, positive_int64
 from .validation_errors import line_validation_error
+from .request_quantities import response_requested_quantity
 
 WORKFLOW = "STOCK_RESPONSE_V2"
 MAX_LINES = 2000
@@ -122,7 +123,7 @@ def normalize_suggestions(payload, request_lines, decisions):
         remarks = str(row.get('remarks') or '').strip()
         if len(remarks) > 2000:
             raise ValueError('Suggestion remarks must be 2,000 characters or fewer.')
-        uncovered = int(by_id[rid].requested_qty) - covered.get(rid,0)
+        uncovered = response_requested_quantity(by_id[rid]) - covered.get(rid,0)
         if uncovered <= 0:
             raise ValueError('This original Item is already covered by selected stock; no shortage remains for a suggestion.')
         # Suggested product units are NOT an original-item conversion/coverage.
@@ -147,7 +148,7 @@ def validate_preparation(payload, request_lines, decisions, suggestions):
         amount = positive_int64(row.get("quantity"), "Quantity to Prepare")
         if rid not in by_id or rid in planned:
             raise ValueError("Each preparation row must reference a unique original in this request.")
-        if amount > int(by_id[rid].requested_qty):
+        if amount > response_requested_quantity(by_id[rid]):
             raise ValueError("Quantity to Prepare exceeds the requested quantity.")
         planned[rid] = amount
     if not planned:
@@ -182,8 +183,9 @@ def compile_stock_response(payload, request_lines):
         item = _stock_item(row, "Original stock")
         if item["item_id"] != int(by_id[rid].item_id):
             raise ValueError("Supply Original Item must use the exact requested item. Use the replacement workflow for a substitute.")
-        if item["quantity"] > int(by_id[rid].requested_qty):
+        if item["quantity"] > response_requested_quantity(by_id[rid]):
             raise line_validation_error("Original stock exceeds the requested quantity.", [rid], kind="quantity")
+        item["preparation_method"] = "ORIGINAL" if row.get("preparation_method") == "ORIGINAL" else None
         direct[rid] = item
 
     raw_groups = deepcopy(_rows(payload.get("groups", []), "Replacement groups", MAX_LINES))
@@ -196,9 +198,13 @@ def compile_stock_response(payload, request_lines):
                 raise ValueError("Replacement original does not belong to this Delivery Request.")
             substitute = positive_int64(original.get("qty_to_satisfy"), "Quantity to Satisfy")
             covered = direct.get(rid, {}).get("quantity", 0)
-            if covered + substitute > int(by_id[rid].requested_qty):
+            full_coverage = group.get("coverage_includes_original") is True
+            if full_coverage and covered > substitute:
+                raise line_validation_error("Covered Quantity cannot be less than selected original stock.", [rid], kind="quantity_to_satisfy")
+            total = substitute if full_coverage else covered + substitute
+            if total > response_requested_quantity(by_id[rid]):
                 raise line_validation_error("Replacement Quantity to Satisfy exceeds the uncovered requirement after selected original stock.", [rid], kind="quantity_to_satisfy")
-        if len(group.get("originals", [])) == 1:
+        if group.get("preparation_method") != "REPLACEMENT" and len(group.get("originals", [])) == 1:
             rid = int(group["originals"][0]["request_line_id"])
             if any(item["item_id"] == int(by_id[rid].item_id) for item in group["items"]):
                 raise ValueError("Add the exact requested item through Supply Original Item; replacement coverage is only for substitutes.")
@@ -220,7 +226,8 @@ def compile_stock_response(payload, request_lines):
         for rid in plan["originals"]:
             if rid in direct:
                 add_item(direct[rid], rid)
-                plan["originals"][rid] += direct[rid]["quantity"]
+                if raw.get("coverage_includes_original") is not True:
+                    plan["originals"][rid] += direct[rid]["quantity"]
         for item in raw["items"]:
             add_item(item)
         if sum(item["quantity"] for item in merged.values()) > MAX_BIGINT:
@@ -230,12 +237,17 @@ def compile_stock_response(payload, request_lines):
         plan["items"] = [{"item_id": iid, "quantity": item["quantity"], "mappings": item["mappings"]} for iid, item in merged.items()]
         plan["original_stock_sources"] = {rid: deepcopy(direct[rid]["allocations"]) for rid in plan["originals"] if rid in direct}
         plan["remarks"] = "Original-stock contributions are mapped at identical item quantities. Remaining original coverage is a collective substitution proposal; no conversion ratio is assumed."
+        if raw.get("coverage_includes_original") is True:
+            from .declared_coverage import DECLARED_GROUP_REMARKS
+            plan["remarks"] = DECLARED_GROUP_REMARKS
         for rid, covered in sorted(plan["originals"].items()):
-            decisions.append({"request_line_id": rid, "original_qty_consumed": covered, "fulfillments": children if rid == owner else []})
+            decisions.append({"request_line_id": rid, "original_qty_consumed": covered,
+                "preparation_method": "REPLACEMENT" if raw.get("preparation_method") == "REPLACEMENT" else None,
+                "fulfillments": children if rid == owner else []})
 
     for rid, item in direct.items():
         if rid not in owners:
-            decisions.append({"request_line_id": rid, "original_qty_consumed": item["quantity"], "fulfillments": [{"item_id": item["item_id"], "physical_qty": item["quantity"], "allocations": item["allocations"]}]})
+            decisions.append({"request_line_id": rid, "original_qty_consumed": item["quantity"], "preparation_method": item.get("preparation_method"), "fulfillments": [{"item_id": item["item_id"], "physical_qty": item["quantity"], "allocations": item["allocations"]}]})
     answered = {row["request_line_id"] for row in decisions}
     for row in _rows(payload.get("unable", []), "Unable-to-Supply decisions"):
         rid = positive_int64(row.get("request_line_id"), "Unable-to-Supply line")
@@ -320,6 +332,13 @@ def editor_stock_response(editor, request_lines):
             raise ValueError("Saved replacement group contains a missing request line.")
         used.update(rids)
         pools = pools_for(members)
+        explicit_replacement = all(member.get('preparation_method') == 'REPLACEMENT' for member in members)
+        if explicit_replacement:
+            result['groups'].append({'mapping_mode': 'COLLECTIVE', 'preparation_method': 'REPLACEMENT',
+                'coverage_includes_original': True, 'originals': deepcopy(group['originals']),
+                'items': [{**identity(pool), 'quantity': str(sum(int(a['quantity']) for a in pool['allocations'].values())),
+                    'allocations': list(pool['allocations'].values())} for pool in pools.values()]})
+            continue
         exact = defaultdict(int)
         if group.get("mapping_mode") == "COLLECTIVE":
             for item in group["items"]:
@@ -365,6 +384,13 @@ def editor_stock_response(editor, request_lines):
             result["unable"].append({"request_line_id": rid, "unable_remark": line.get("unable_remark") or ""})
             continue
         pools = pools_for([line])
+        if line.get('preparation_method') == 'REPLACEMENT':
+            result['groups'].append({'mapping_mode': 'COLLECTIVE', 'preparation_method': 'REPLACEMENT',
+                'coverage_includes_original': True,
+                'originals': [{'request_line_id': rid, 'qty_to_satisfy': str(line['original_qty_consumed'])}],
+                'items': [{**identity(pool), 'quantity': str(sum(int(a['quantity']) for a in pool['allocations'].values())),
+                    'allocations': list(pool['allocations'].values())} for pool in pools.values()]})
+            continue
         original_pool = pools.pop(str(by_id[rid].item_id), None)
         exact = 0
         if original_pool:

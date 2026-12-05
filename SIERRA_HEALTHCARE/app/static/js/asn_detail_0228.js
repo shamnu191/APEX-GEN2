@@ -13,8 +13,10 @@ window.ApexASNEditorMount=function(root){
   const error=value=>{$('asnError').textContent=value.message||String(value);$('asnError').hidden=false;};
   const total=state=>[...state.selected.values()].reduce((n,s)=>n+number(s.quantity),0n);
   const changedState=state=>state.release||state.selected.size>0;
-  const changed=()=>($('asnEditDate').value!==(data.delivery_date||''))||$('asnEditStatus').value!==data.status||[...states.values()].some(changedState);
-  const remaining=state=>number(byId.get(state.id).asn_qty,true)-(state.release?0n:number(byId.get(state.id).allocated,true));
+  const proformaValue=()=>$('asnEditProforma').value.trim();
+  const proformaChanged=()=>proformaValue()!==(data.proforma_number||'');
+  const changed=()=>proformaChanged()||($('asnEditDate').value!==(data.delivery_date||''))||$('asnEditStatus').value!==data.status||[...states.values()].some(changedState);
+  const remaining=state=>number(byId.get(state.id).physical_pending_qty??byId.get(state.id).physical_required_qty,true)-(state.release?0n:number(byId.get(state.id).allocated,true));
   const getState=id=>{if(!states.has(id))states.set(id,{id,release:false,selected:new Map()});return states.get(id);};
   const openLines=data.lines.filter(l=>l.status==='AWAITING_DELIVERY');
   for(const line of openLines){const option=el('option',`${line.po_number} / ${line.line_number} · ${line.item}`);option.value=line.id;$('asnDeliveryChoice').append(option);}
@@ -36,7 +38,9 @@ window.ApexASNEditorMount=function(root){
     dateInput.required=approving;dateInput.dataset.businessDate=approving?'future':'planned';
     if(needsFuture||dateChanged)window.ApexBusinessDates?.mount(root);else dateInput.removeAttribute('min');
     dateInput.setCustomValidity(needsFuture&&(!dateInput.value||dateInput.value<=window.ApexBusinessDates.today())?'Approved requires a Delivery Date after today (Saudi time).':'');
-    $('asnUpdate').disabled=busy||(!pending&&(!dirty||!!root.querySelector('#asnSelected input:invalid')||!dateInput.checkValidity()));
+    const proformaInput=$('asnEditProforma');
+    proformaInput.setCustomValidity(proformaChanged()&&!proformaValue()?'Proforma Number cannot be blank.':proformaValue().length>200?'Proforma Number must be at most 200 characters.':'');
+    $('asnUpdate').disabled=busy||(!pending&&(!dirty||!!root.querySelector('#asnSelected input:invalid')||!dateInput.checkValidity()||!proformaInput.checkValidity()));
     $('asnFields').disabled=busy||!!pending;
     $('asnDateLabel').textContent=approving?(needsFuture?'Required · After today (Saudi time)':'Scheduled · Rescheduling requires a future date'):'Optional · Today or later';
     for(const line of data.lines){
@@ -131,11 +135,12 @@ window.ApexASNEditorMount=function(root){
   $('asnWarehouse').onchange=()=>run(()=>loadSources());$('asnRefresh').onclick=()=>run(()=>loadSources(page));
   $('asnAuto').onclick=()=>run(async()=>{await loadSources();const state=getState(current),wid=$('asnWarehouse').value;for(const [id,row] of state.selected)if(row.warehouse_id===wid)state.selected.delete(id);for(const row of proposal)state.selected.set(row.allocation_id,{...row,quantity:String(row.quantity)});selection();});
   $('asnSourceSearch').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();run(()=>loadSources());}};
-  $('asnEditDate').oninput=refresh;$('asnEditStatus').onchange=()=>{const status=$('asnEditStatus').value;if(['Cancelled','Not Delivered','Rejected'].includes(status)){$('asnEditStatus').value=data.status;refresh();window.apexASNClosure.open(status);}else refresh();};$('asnDeliveryChoice').onchange=delivery;
+  $('asnEditProforma').oninput=refresh;$('asnEditDate').oninput=refresh;$('asnEditStatus').onchange=()=>{const status=$('asnEditStatus').value;if(['Cancelled','Not Delivered','Rejected'].includes(status)){$('asnEditStatus').value=data.status;refresh();window.apexASNClosure.open(status);}else refresh();};$('asnDeliveryChoice').onchange=delivery;
   $('asnCompleteDelivery').onclick=()=>{if($('asnCompleteDelivery').disabled)return;const line=byId.get($('asnDeliveryChoice').value);if(line?.delivery_url){leaving=true;location.assign(line.delivery_url);}};
   function newKey(){const bytes=crypto.getRandomValues(new Uint8Array(16));bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;const text=[...bytes].map(b=>b.toString(16).padStart(2,'0')).join('');return `${text.slice(0,8)}-${text.slice(8,12)}-${text.slice(12,16)}-${text.slice(16,20)}-${text.slice(20)}`;}
   function requestBody(){
     const result={request_key:newKey(),snapshot:data.snapshot,allocations:[]};
+    if(proformaChanged())result.proforma_number=proformaValue();
     if($('asnEditDate').value!==(data.delivery_date||''))result.delivery_date=$('asnEditDate').value;
     if($('asnEditStatus').value!==data.status){result.status=$('asnEditStatus').value;if(result.status==='Approved')result.delivery_date=$('asnEditDate').value;}
     for(const state of states.values())if(changedState(state))result.allocations.push({booking_id:state.id,mode:state.release?(state.selected.size?'replace':'remove'):'add',lines:draftRows(state)});

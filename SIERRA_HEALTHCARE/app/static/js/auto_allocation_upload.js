@@ -35,8 +35,8 @@
     $('aaTemplateLink').textContent=d?'Download Direct Allocation Template':'Download Sales PO Booking Template';
     $('aaTemplateColumns').textContent=d?'PO Number · Line Number · Product Name · Qty to Allocate':'PO Number · Line Number · Item · Open Qty · Qty to Book';
     $('aaTemplateHelp').textContent=d?'Enter Product Name, or both PO Number and Line Number. Product Name takes precedence when supplied. Qty to Allocate is required. Inventory selects eligible batches by FEFO in Excel row order.':'Item may be blank. Open Qty is a reference snapshot; current system Remaining Qty controls booking. Qty to Book is your maximum target. Eligible partial quantities can be booked after review.';
-    $('aaActionHelp').textContent=d?'This action immediately reserves eligible Inventory stock. It creates a Direct Allocation — Pending PO Link.':'Review the proposed allocation, then Save Draft or Confirm & Book.';
-    submit.textContent=d?'Upload & Allocate Now':'Upload & Auto Allocate';validate();
+    $('aaActionHelp').textContent=d?'This checks current availability and saves an informational proposal. Stock is not booked or reserved.':'Review the proposed allocation, then Save Draft or Confirm & Book.';
+    submit.textContent=d?'Check Availability':'Upload & Auto Allocate';validate();
   }
   radios.forEach(r=>r.addEventListener('change',()=>selectMode(r.value,true)));
   [minimum,distribution].forEach(e=>e.addEventListener('input',validate));
@@ -52,7 +52,7 @@
   form.addEventListener('submit',async event=>{
     event.preventDefault();if(!validate())return;
     const message=$('aaUploadMessage');message.hidden=true;busy=true;submit.disabled=true;radios.forEach(r=>r.disabled=true);
-    submit.textContent=direct()?'Reserving Inventory…':'Preparing Allocation…';
+    submit.textContent=direct()?'Checking Availability…':'Preparing Allocation…';
     try{
       if(!storage)throw new Error('Session storage is unavailable. Enable browser storage and try again.');
       const payload=new FormData(form);payload.set('allocation_mode',mode);
@@ -72,7 +72,7 @@
       if(storage.getItem(key)!==JSON.stringify(state))throw new Error('The allocation could not be retained in this browser. Enable session storage and try again.');
       location.assign(result.proposal?.summary?.invalid?config.create_url:config.review_url);
     }catch(error){message.textContent=error.message;message.dataset.error='true';message.hidden=false;}
-    finally{busy=false;radios.forEach(r=>r.disabled=false);submit.textContent=direct()?'Upload & Allocate Now':'Upload & Auto Allocate';validate();}
+    finally{busy=false;radios.forEach(r=>r.disabled=false);submit.textContent=direct()?'Check Availability':'Upload & Auto Allocate';validate();}
   });
   const saved=config.draft_id?'SALES_PO_REFERENCE':storage?.getItem(modeKey);
   selectMode(['SALES_PO_REFERENCE','DIRECT_ENTRY'].includes(saved)?saved:'');

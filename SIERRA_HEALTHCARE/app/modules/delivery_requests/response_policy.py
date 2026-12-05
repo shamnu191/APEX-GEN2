@@ -96,7 +96,8 @@ def response_policy_from_normalized(request_lines, normalized, suggestions=()):
         rid = int(row['request_line_id'])
         original = by_id.get(rid)
         children = row.get('fulfillments') or []
-        if original is None or rid in seen or row['disposition'] != 'STOCK_PROPOSED':
+        if (original is None or rid in seen or row['disposition'] != 'STOCK_PROPOSED'
+                or row.get('preparation_method') == 'REPLACEMENT'):
             exact = False
         elif (int(row.get('original_qty_consumed') or 0) != int(original.requested_qty)
               or int(row.get('actual_fulfillment_qty') or 0) != int(original.requested_qty)
@@ -146,11 +147,12 @@ def requester_review_summary(comparison_groups, *, has_response=False):
             exact = max(0, int(original.get('original_stock_covered') or 0))
             replacement = max(0, int(original.get('substitution_proposed') or 0))
             unable = (group.get('status') == 'Unable to Supply'
-                      or getattr(line, 'status', '') == 'UNABLE_TO_SUPPLY')
+                      or (getattr(line, 'status', '') == 'UNABLE_TO_SUPPLY' and group.get('status') != 'Not selected'))
             from .coverage import coverage_line
             coverage = coverage_line({'id': line.id, 'item_id': line.item_id,
                 'requested': requested, 'covered': covered if has_response else None,
-                'comparable': not group.get('partial_scope') and not (group.get('collective') and replacement > 0)})
+                'comparable': not group.get('partial_scope') and not (
+                    group.get('collective') and replacement > 0 and not group.get('declared_coverage'))})
             percentage = coverage['percent']
             product = getattr(line, 'item', None)
             lines.append({'request_line_id': str(line.id),
@@ -189,7 +191,7 @@ def preview_response_policy(request_row, payload, actor):
     from SIERRA_HEALTHCARE.app.modules.inventory.eligibility import ensure_receipt_eligible
     from SIERRA_HEALTHCARE.app.modules.items.models import Item
     from SIERRA_HEALTHCARE.app.modules.locations.models import Location
-    from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
+    from .quantity_eligibility import preparation_quantity_snapshots_by_line_ids
 
     if not actor.is_active or actor.access_status != 'ACTIVE' or not has_full_request_scope(actor, request_row):
         raise ValueError('This Delivery Request is outside your active Warehouse scope.')
@@ -216,16 +218,8 @@ def preview_response_policy(request_row, payload, actor):
     suggestions = normalize_suggestions(payload, request_lines, normalized)
     if suggestions and (request_row.is_private or request_row.request_mode == REQUEST_MODE_ORIGINAL_ONLY):
         raise ValueError('Select eligible replacement stock and batches before reviewing this response.')
-    original_only_alternatives = set()
-    if request_row.request_mode == REQUEST_MODE_ORIGINAL_ONLY:
-        for raw, plan in zip(payload.get('groups') or [], plans, strict=True):
-            if raw.get('original_only_stock_proposal') is not True or len(plan['originals']) != 1:
-                raise ValueError('Original Only requires an explicit single-original shortage proposal.')
-            original_id = next(iter(plan['originals']))
-            original_item = next(int(line.item_id) for line in request_lines if int(line.id) == int(original_id))
-            if any(int(item['item_id']) == original_item for item in raw.get('items') or []):
-                raise ValueError('Supply the original item through its own stock selector.')
-            original_only_alternatives.update(int(rid) for rid in plan['originals'])
+    if plans and not request_row.effective_replacement_allowed:
+        raise ValueError('Replacement groups are not authorized by the original Sales request.')
     by_id = {int(line.id): line for line in request_lines}
     if not request_row.is_private:
         from SIERRA_HEALTHCARE.app.modules.operations.closure import require_open_lines
@@ -234,7 +228,7 @@ def preview_response_policy(request_row, payload, actor):
         except ValueError as exc:
             raise line_validation_error(str(exc), by_id, kind="purchase_order") from exc
     entry_ids = {int(line.operations_entry_id) for line in request_lines if line.operations_entry_id is not None}
-    tracking = tracking_quantity_snapshots_by_line_ids(entry_ids) if entry_ids else {}
+    tracking = preparation_quantity_snapshots_by_line_ids(entry_ids) if entry_ids else {}
     physical = []
     for row in normalized:
         original = by_id[int(row['request_line_id'])]
@@ -254,17 +248,17 @@ def preview_response_policy(request_row, payload, actor):
             actual_items = {int(child['item_id']) for child in row['fulfillments']}
             has_replacement = any(item_id != int(original.item_id) for item_id in actual_items)
             has_original = int(original.item_id) in actual_items
-            if not request_row.effective_replacement_allowed and int(original.id) not in original_only_alternatives and has_replacement:
+            explicit_replacement = row.get('preparation_method') == 'REPLACEMENT'
+            if explicit_replacement and not request_row.is_private and not row.get('collective'):
+                raise ValueError('Prepare Replacement through the shared stock preparation workflow.')
+            if not request_row.effective_replacement_allowed and (has_replacement or explicit_replacement):
                 raise ValueError('Replacement is not allowed for this requested item.')
-            if int(original.id) in original_only_alternatives:
-                if not has_replacement or not row.get('collective'):
-                    raise ValueError('Select an explicit eligible replacement for the original-stock shortage.')
-            elif request_row.request_mode == REQUEST_MODE_ORIGINAL_ONLY and not request_row.is_private:
+            if request_row.request_mode == REQUEST_MODE_ORIGINAL_ONLY and not request_row.is_private:
                 if len(row['fulfillments']) != 1 or actual_items != {int(original.item_id)}:
                     raise ValueError('Original Only stock cannot be silently substituted.')
-            elif has_original and has_replacement and not row.get('collective'):
+            elif has_original and has_replacement and not row.get('collective') and not request_row.is_private:
                 raise ValueError('Choose original stock or replacement stock; use the supported group workflow for a combined proposal.')
-            if not has_replacement and not row.get('collective'):
+            if not has_replacement and not row.get('collective') and not explicit_replacement:
                 if (len(row['fulfillments']) != 1
                         or int(row['fulfillments'][0]['physical_qty']) != int(row['original_qty_consumed'])):
                     raise ValueError('Original stock quantity must equal the requested quantity covered.')
@@ -317,22 +311,6 @@ def preview_response_policy(request_row, payload, actor):
                 raise line_validation_error(f'{receipt.item.item_name} · Batch {receipt.batch} · {source.location.display_name}: '
                     f'selected {amount:,}; current Available Quantity {max(0, available.get(source_id, 0)):,}.',
                     source_request_lines([source_id], normalized, owners))
-    if original_only_alternatives:
-        from .suggestion_policy import original_only_suggestion_eligible
-        from SIERRA_HEALTHCARE.app.modules.inventory.availability import available_by_item_statement
-        ids = {int(by_id[rid].item_id) for rid in original_only_alternatives}
-        original_available = {int(row.item_id): int(row.available_qty or 0)
-                              for row in db.session.execute(available_by_item_statement(ids))}
-        outstanding = tracking
-        for rid in original_only_alternatives:
-            original = by_id[rid]
-            remaining = int(original.requested_qty)
-            if original.operations_entry_id is not None:
-                snapshot = outstanding.get(int(original.operations_entry_id))
-                remaining = min(remaining, max(0, int(snapshot.bookable_qty))) if snapshot is not None else 0
-            if not original_only_suggestion_eligible(request_row.request_mode, request_row.request_type,
-                    original_available.get(int(original.item_id), 0), remaining):
-                raise ValueError('An Original Only alternative requires a current eligible original-stock shortage.')
     policy = response_policy_from_normalized(request_lines, normalized, suggestions)
     if confirmed_timing['changed'] and policy['mode'] != 'UNABLE_ONLY':
         policy.update(required=True, approval_required=True, mode='REQUESTER',

@@ -12,7 +12,7 @@ from SIERRA_HEALTHCARE.app.modules.invoices.models import Invoice, InvoiceLine
 from SIERRA_HEALTHCARE.app.modules.items.models import Item
 from SIERRA_HEALTHCARE.app.modules.po_types.models import POType
 from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrder, OperationsOrderLine
-from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import operations_line_scope_predicate
+from .access import invoice_line_scope_predicate
 
 
 def invoice_quantity_filter(filters: dict):
@@ -55,9 +55,10 @@ def _apply_line_filters(stmt, user, filters: dict):
     # In particular, Hospital/RGR invoices must never appear as missing ASN,
     # and POD is not a completed applicable GR.
     from .operations_services import _base_register, _filters_query
-    canonical={key:filters.get(key) for key in ('sublist','q','operation_type','area','facility','date_from','date_to',
+    canonical={key:filters.get(key) for key in ('sublist','q','operation_type','po_number','area','facility','date_from','date_to','cancelled_from','cancelled_to','cancelled_by',
         'gr_status','workflow_status','payment_status','cancellation_status','queue','missing','receipt','currency') if filters.get(key) not in (None,'')}
-    canonical['status']=filters.get('status') or 'ACTIVE'
+    canonical['status']=filters.get('status') or ('CANCELLED' if filters.get('sublist')=='cancelled' else 'ACTIVE')
+    if canonical['status']=='CANCELLED' and not filters.get('sublist'):canonical['sublist']='cancelled'
     receipt=str(filters.get('receipt') or '').strip().lower()
     if receipt in ('yes','1','true'):canonical['receipt']='yes'
     elif receipt in ('no','0','false'):canonical['receipt']='no'
@@ -67,12 +68,9 @@ def _apply_line_filters(stmt, user, filters: dict):
     register=_base_register(user)
     matching=_filters_query(register,canonical).with_only_columns(register.c.id).order_by(None)
     stmt=stmt.where(Invoice.id.in_(matching))
-    stmt = stmt.where(item_cost_visibility_predicate(user))
-    predicate = operations_line_scope_predicate(user)
-    if predicate is not None:
-        stmt = stmt.where(predicate)
+    stmt = stmt.where(invoice_line_scope_predicate(user))
 
-    status = str(filters.get("status") or "ACTIVE").strip().upper()
+    status = str(canonical['status']).strip().upper()
     if status in {"ACTIVE", "CANCELLED"}:
         stmt = stmt.where(Invoice.status == status)
 
@@ -125,8 +123,8 @@ def invoice_line_list_statement(user, filters: dict):
     stmt = (
         select(InvoiceLine)
         .join(Invoice, Invoice.id == InvoiceLine.invoice_id)
-        .join(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id)
-        .join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
+        .outerjoin(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id)
+        .outerjoin(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
         .join(Item, Item.id == InvoiceLine.item_id)
         .outerjoin(POType, POType.id == OperationsOrderLine.po_type_id)
         .options(
@@ -159,18 +157,16 @@ def visible_lines_statement(user, invoice_ids: list[int] | tuple[int, ...]):
         return select(InvoiceLine).where(false())
     stmt = (
         select(InvoiceLine)
-        .join(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id)
+        .outerjoin(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id)
+        .join(Item, Item.id == InvoiceLine.item_id)
         .options(
             joinedload(InvoiceLine.operations_order),
             joinedload(InvoiceLine.operations_line).joinedload(OperationsOrderLine.po_type),
             joinedload(InvoiceLine.item),
             joinedload(InvoiceLine.sales_rep),
         )
-        .where(InvoiceLine.invoice_id.in_(ids), InvoiceLine.item.has(item_cost_visibility_predicate(user)))
+        .where(InvoiceLine.invoice_id.in_(ids), invoice_line_scope_predicate(user))
     )
-    predicate = operations_line_scope_predicate(user)
-    if predicate is not None:
-        stmt = stmt.where(predicate)
     return stmt.order_by(InvoiceLine.invoice_id.asc(), InvoiceLine.id.asc())
 
 

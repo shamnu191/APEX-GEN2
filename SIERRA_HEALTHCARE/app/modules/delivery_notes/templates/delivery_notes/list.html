@@ -1,0 +1,34 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Operations · Delivery Notes · {{ app_name }}{% endblock %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/operations_invoicing.css') }}?v=0267"><link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_notes_0264.css') }}">{% endblock %}
+{% block content %}
+<section id="dnWorkspace" class="iv-workspace dn-workspace" data-unsaved-changes="false">
+  <header class="iv-heading"><div><a class="iv-back" href="{{ workspace_url_for('auth.module_hub',module_key='operations') }}">← Back to Operations</a><h1>Delivery Notes</h1><p>Customer deliveries, PO connections and invoice reconciliation</p></div>
+    <div class="iv-toolbar"><button id="dnFullViewButton" type="button" class="btn btn-secondary">Full View</button>{% if config.permissions.export %}<a id="dnExport" class="btn btn-secondary" href="{{ config.urls.export }}">↓ Export Excel</a>{% endif %}{% if config.permissions.edit %}<a id="dnAddNote" class="btn btn-primary" href="{{ config.urls.add }}">＋ Add Delivery Note</a>{% endif %}</div>
+  </header>
+  <section class="iv-tools" aria-label="Delivery Note tools"><div class="iv-tools-bar">
+    <button id="dnSummaryToggle" type="button" data-dn-toggle="dnSummaryPanel" aria-expanded="false" aria-controls="dnSummaryPanel">▸ Delivery Summary</button>
+    <button id="dnFiltersToggle" type="button" data-dn-toggle="dnFiltersPanel" aria-expanded="false" aria-controls="dnFiltersPanel">▸ Search &amp; Filters</button>
+    <button id="dnCardsToggle" type="button" data-dn-toggle="dnCardsPanel" aria-expanded="false" aria-controls="dnCardsPanel">▸ Card Customization</button></div>
+    <div id="dnSummaryPanel" class="iv-tool-panel" hidden><div id="dnSummary" class="iv-summary"></div></div>
+    <div id="dnFiltersPanel" class="iv-tool-panel" hidden><form id="dnQueryForm" class="iv-filters" autocomplete="off">
+      <label class="iv-search"><span>Search</span><input id="dnQuery" name="q" type="search" maxlength="200" placeholder="Delivery Note, customer, item, PO, invoice, Transfer Out…"></label>
+      <label><span>Customer / Facility</span><input id="dnCustomerFilter" name="customer_name" maxlength="300"></label><label><span>Area</span><input id="dnAreaFilter" name="area" maxlength="180"></label>
+      <label><span>Delivery Status</span><select id="dnDeliveryFilter" name="delivery_status"><option value="">All delivery statuses</option><option value="PENDING_DELIVERY">Pending Delivery</option><option value="PARTIALLY_DELIVERED">Partially Delivered</option><option value="DELIVERED">Delivered</option><option value="CANCELLED">Cancelled</option></select></label>
+      <label><span>PO Status</span><select id="dnPoFilter" name="po_status"><option value="">All PO statuses</option><option value="AWAITING_PO">Awaiting PO</option><option value="PO_AVAILABLE">PO Available</option><option value="NO_PO_REQUIRED">No PO</option></select></label>
+      <label><span>Invoicing Status</span><select id="dnInvoiceFilter" name="invoice_status"><option value="">All invoicing statuses</option><option value="PENDING_INVOICE">Pending Invoice</option><option value="PARTIALLY_INVOICED">Partially Invoiced</option><option value="INVOICED">Invoiced</option></select></label>
+      <label><span>Date from</span><input id="dnDateFrom" name="date_from" type="date"></label><label><span>Date to</span><input id="dnDateTo" name="date_to" type="date"></label>
+      <label><span>Sort</span><select id="dnSort" name="sort"><option value="newest">Newest First</option><option value="oldest">Oldest First</option></select></label>
+      <label><span>Reconciliation</span><select id="dnReconciledFilter" name="fully_reconciled"><option value="">All notes</option><option value="1">Fully Reconciled</option></select></label>
+      <div class="iv-filter-actions"><button id="dnApplyFilters" type="submit" class="btn btn-primary">Apply Filters</button><button id="dnClearFilters" type="button" class="btn btn-secondary">Clear Filters</button></div></form></div>
+    <div id="dnCardsPanel" class="iv-tool-panel" data-invoice-card-customization hidden><form id="dnCardPreferences" class="iv-card-form"><div id="dnCardFields" class="iv-card-fields"></div><div class="iv-card-actions"><button id="dnAddCardField" type="button" class="btn btn-secondary">＋ Add Field</button><button id="dnSaveCards" type="submit" class="btn btn-primary">Save My Cards</button><span id="dnCardMessage" role="status" aria-live="polite"></span></div></form></div>
+  </section>
+  <div id="dnPageError" class="iv-error" role="alert" hidden></div>
+  <div id="dnSplit" class="iv-split aw-split" data-record-preview="selected_delivery_note"><aside class="iv-panel iv-index" aria-label="Delivery Notes"><header class="iv-panel-header"><strong>Delivery Notes</strong><span id="dnCount"></span></header><div id="dnRecords" class="iv-records" aria-busy="true"></div><footer id="dnPagination" class="iv-pagination"></footer></aside>
+    <section id="dnDetail" class="iv-panel iv-detail aw-detail" data-preview-record="" aria-label="Selected Delivery Note" aria-live="polite"><p class="aw-empty">Select a Delivery Note to view its items, deliveries and connections.</p></section></div>
+  <section id="dnFullView" class="iv-panel" hidden><div id="dnFullTable" class="iv-table-scroll"></div><footer id="dnFullPagination" class="iv-pagination"></footer></section>
+</section>
+<dialog id="dnCancelDialog" class="iv-dialog iv-remark-dialog"><form id="dnCancelForm"><header class="iv-dialog-head"><div><h2>Cancel Outstanding Quantities</h2><p id="dnCancelReference"></p></div><button id="dnCancelClose" type="button" class="btn btn-secondary" aria-label="Close cancellation">×</button></header><div class="iv-dialog-body"><p id="dnCancelSummary"></p><label for="dnCancelReason">Cancellation reason *</label><textarea id="dnCancelReason" maxlength="4000" rows="4" required></textarea><div id="dnCancelError" class="iv-error" role="alert" hidden></div></div><footer class="iv-dialog-foot"><button id="dnCancelBack" type="button" class="btn btn-secondary">Back</button><button id="dnCancelConfirm" type="submit" class="btn iv-danger">Confirm Cancellation</button></footer></form></dialog>
+{% include 'customer_delivery/_connections.html' %}
+{% endblock %}
+{% block extra_scripts %}<script id="dnConfig" type="application/json">{{ config|tojson }}</script><script src="{{ url_for('static',filename='js/delivery_notes_common_0264.js') }}" defer></script><script src="{{ url_for('static',filename='js/delivery_notes_list_0264.js') }}?v=0267" defer></script>{% endblock %}

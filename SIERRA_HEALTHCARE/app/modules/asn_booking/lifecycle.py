@@ -48,17 +48,30 @@ def reason_value(value):
 def impact(asn,bookings,state,*,repair=False,overdue=False):
     """Exact source and PO identities; issued or contradictory rows never release."""
     from SIERRA_HEALTHCARE.app.modules.operations.stock_lifecycle import lifecycle
+    from SIERRA_HEALTHCARE.app.modules.operations.delivery_progress import remaining_allocation, booking_outstanding, booking_delivered
+    from collections import defaultdict
     if state not in RELEASED_STATES:raise ValueError('Choose a permanent closure status.')
     if not bookings:raise ValueError('ASN has no canonical Booking line. Reconcile its history before closing.')
     ids={b.id for b in bookings}
     external=db.session.scalar(select(B.id).where(B.fulfillment_owner_booking_id.in_(ids),B.id.not_in(ids)).limit(1))
     if external or any(b.fulfillment_owner_booking_id and b.fulfillment_owner_booking_id not in ids for b in bookings):
         raise ValueError('Shared stock ownership extends outside this ASN. Reconcile its canonical lineage first.')
-    lines=[];issued=[]
+    lines=[];issued=[];partial=[]
     for b in bookings:
         physical_lines=lifecycle.booking_lines([b])
         has_issue=bool(physical_lines or b.transfer_out_id or b.status in ('DELIVERED','RETURNED') or any(a.status=='CONSUMED' for a in b.batch_allocations))
-        if has_issue:
+        owner=lifecycle._owner(b)
+        recorded=defaultdict(int);actual=defaultdict(int)
+        for allocation in owner.batch_allocations:
+            for source in allocation.lines:
+                if int(source.issued_qty or 0):recorded[int(source.inventory_allocation_id)]+=int(source.issued_qty)
+        for source in physical_lines:actual[int(source.inventory_receipt_location_id)]+=int(source.quantity)
+        partial_delivery=(b.status in ('AWAITING_DELIVERY','CANCELLED') and bool(recorded)
+            and recorded==actual and not lifecycle.booking_returned(b)
+            and sum(actual.values())<=int(owner.physical_delivery_qty))
+        if partial_delivery:
+            partial.append(b.id)
+        elif has_issue:
             if (repair and not overdue) or (state!='Cancelled' and not overdue) or not evidence(b):
                 raise ValueError('Issued stock cannot be released by an ASN status change. Use the authorized Transfer Return workflow; contradictory history requires review.')
             issued.append(b.id)
@@ -66,24 +79,29 @@ def impact(asn,bookings,state,*,repair=False,overdue=False):
             raise ValueError('Booking commitment state requires review before closing this ASN.')
         allocations=[]
         for a in b.batch_allocations:
-            if a.status!='ACTIVE' or has_issue:continue
+            if a.status!='ACTIVE' or (has_issue and not partial_delivery):continue
             if sum(int(s.allocated_qty) for s in a.lines)!=int(a.allocated_qty):
                 raise ValueError('Allocation quantity does not match its physical sources. Reconcile before closing.')
             sources=[]
             for s in a.lines:
+                pending=remaining_allocation(s)
+                if pending<=0:continue
                 source=s.inventory_allocation
                 if source is None or source.receipt_id!=s.inventory_receipt_id or source.location_id!=s.location_id or s.inventory_receipt.item_id!=a.item_id:
                     raise ValueError('Allocation source lineage requires review before closing.')
                 sources.append({'source_id':str(s.inventory_allocation_id),'receipt_id':str(s.inventory_receipt_id),
-                    'location_id':str(s.location_id),'quantity':int(s.allocated_qty)})
-            allocations.append({'booking_id':str(b.id),'allocation_id':str(a.id),'reference':a.allocation_ref,'quantity':int(a.allocated_qty),'sources':sources})
+                    'location_id':str(s.location_id),'quantity':pending,'issued_qty':int(s.issued_qty or 0)})
+            allocations.append({'booking_id':str(b.id),'allocation_id':str(a.id),'reference':a.allocation_ref,
+                'quantity':sum(s['quantity'] for s in sources),'original_quantity':int(a.allocated_qty),'sources':sources})
         lines.append({'booking_id':str(b.id),'po_line_id':str(b.operations_entry_id),'po_number':b.operations_entry.order.external_po_number,
             'line_number':b.operations_entry.line_number,'asn_qty':int(b.booked_qty),
             'physical_qty':sum(a['quantity'] for a in allocations),
-            'commitment_qty':int(b.booked_qty) if not has_issue and b.status=='AWAITING_DELIVERY' else 0,'allocations':allocations})
+            'commitment_qty':booking_outstanding(b) if (not has_issue or partial_delivery) and b.status=='AWAITING_DELIVERY' else 0,
+            'delivered_coverage_qty':booking_delivered(b), 'completed_physical_qty':sum(actual.values()), 'allocations':allocations})
     if issued and len(issued)==len(bookings):raise ValueError('This ASN has already been issued. Use the authorized Transfer Return workflow.')
     return {'asn_qty':sum(r['asn_qty'] for r in lines),'physical_qty':sum(r['physical_qty'] for r in lines),
-        'commitment_qty':sum(r['commitment_qty'] for r in lines),'lines':lines,'issued_booking_ids':issued}
+        'commitment_qty':sum(r['commitment_qty'] for r in lines),'lines':lines,'issued_booking_ids':issued,
+        'partial_booking_ids':partial}
 
 
 def _signer():return URLSafeTimedSerializer(current_app.secret_key,salt='asn-closure-0233')
@@ -122,6 +140,8 @@ def transition(asn,bookings,state,*,actor,description,system_generated=False,rep
     or invent a historical reason. Delivered is an internal evidence-only action.
     """
     from SIERRA_HEALTHCARE.app.modules.operations.stock_lifecycle import lifecycle
+    from SIERRA_HEALTHCARE.app.modules.invoices.booking_locks import lock_booking_sources
+    lock_booking_sources((('booking', int(asn.id)),))
     # Reload under the same ASN -> header -> bookings -> PO lock order as delivery.
     asn=db.session.scalar(select(ASNBooking).where(ASNBooking.id==asn.id).with_for_update().execution_options(populate_existing=True))
     bookings=locked_bookings(asn.id);previous=asn.status
@@ -167,6 +187,10 @@ def transition(asn,bookings,state,*,actor,description,system_generated=False,rep
             if b.id in values['issued_booking_ids']:
                 for a in b.batch_allocations:
                     if a.status=='ACTIVE':a.status='CONSUMED';consumed.append(str(a.id))
+            elif b.id in values['partial_booking_ids'] and b.status=='AWAITING_DELIVERY':
+                from SIERRA_HEALTHCARE.app.modules.operations.delivery_progress import cancel_outstanding_booking
+                cancel_outstanding_booking(actor,b,reason,action_kind='asn_outstanding_booking_closed')
+                closed.append(str(b.id))
             elif row['commitment_qty']:
                 canonical._cancel_single_booking(booking_id=b.id,reason=reason,actor_id=actor_id,
                     _closure_capability=_RECONCILE_CAPABILITY if repair or _overdue else None)
@@ -246,6 +270,8 @@ def reconcile_batch(*,limit=100,after_id=0):
     for identity in ids:
         try:
             with db.session.begin_nested():
+                from SIERRA_HEALTHCARE.app.modules.invoices.booking_locks import lock_booking_sources
+                lock_booking_sources((('booking', int(identity)),))
                 asn=db.session.scalar(select(ASNBooking).where(ASNBooking.id==identity).with_for_update().execution_options(populate_existing=True))
                 bookings=locked_bookings(asn.id)
                 from SIERRA_HEALTHCARE.app.modules.operations.stock_lifecycle import lifecycle

@@ -28,6 +28,7 @@ from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import DeliveryReque
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.queries import delivery_request_by_id_statement
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.approval_services import assert_warehouse_approved
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.delivery_timing import finalized_delivery_window
+from SIERRA_HEALTHCARE.app.modules.delivery_requests.private_delivery import pending_private_delivery, private_stock_context
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.workflow_notifications import emit_event
 from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceiptLocation
 from SIERRA_HEALTHCARE.app.modules.inventory.eligibility import ensure_receipt_eligible
@@ -67,7 +68,11 @@ def _request(request_id, user, *, lock=False):
     if isinstance(request_id, bool) or not 0 < int(request_id) <= 9223372036854775807:
         raise DeliveryActionError('Delivery Request not found.', 404)
     if lock:
-        # All mutations take parent -> header -> child locks in that order.
+        from SIERRA_HEALTHCARE.app.modules.customer_delivery.services import _lock_po_lines
+        ids=list(db.session.scalars(select(DeliveryRequestLine.operations_entry_id).where(
+            DeliveryRequestLine.delivery_request_id==int(request_id),DeliveryRequestLine.operations_entry_id.is_not(None))))
+        _lock_po_lines(ids)
+        # All mutations take canonical PO -> request -> header -> child locks.
         db.session.execute(select(DeliveryRequest.id).where(DeliveryRequest.id == int(request_id))
                            .with_for_update()).scalar_one_or_none()
     row = db.session.scalars(delivery_request_by_id_statement(int(request_id), user=user)
@@ -81,11 +86,8 @@ def _request(request_id, user, *, lock=False):
 
 
 def _related_bookings(row):
-    if row.booking_header:
-        return list(row.booking_header.lines)
-    return list(db.session.scalars(select(OperationsBooking).where(
-        OperationsBooking.source_delivery_request_line_id.in_(select(DeliveryRequestLine.id).where(
-            DeliveryRequestLine.delivery_request_id == row.id))).order_by(OperationsBooking.id)))
+    from SIERRA_HEALTHCARE.app.modules.delivery_requests.schedule_lifecycle import current_bookings
+    return current_bookings(row)
 
 
 def _bookings(row, user, *, lock=False):
@@ -136,6 +138,8 @@ def delivery_action_state(row, user):
     ready = bool(row.status == 'ACCEPTED' and row.offer and row.offer.status in {'ACCEPTED', 'CONVERTED_TO_BOOKING'}
         and bookings and any(b.status == 'AWAITING_DELIVERY' for b in bookings)
         and all(b.status in {'AWAITING_DELIVERY', 'DELIVERED'} for b in bookings))
+    private_pending = pending_private_delivery(row)
+    ready = ready or private_pending
     from .stock_lifecycle import lifecycle, RETURNED_MESSAGE
     returned=lifecycle.request_returned(row)
     ready=ready and not returned
@@ -144,7 +148,7 @@ def delivery_action_state(row, user):
             assert_warehouse_approved(row)
         except ValueError:
             ready = False
-    cancellation_ready = bool(ready and all(b.status == 'AWAITING_DELIVERY' and b.transfer_out_id is None for b in bookings))
+    cancellation_ready = bool(ready and (private_pending or all(b.status == 'AWAITING_DELIVERY' and b.transfer_out_id is None for b in bookings)))
     can_deliver = ready and _actor_authorized(user, transfer=True)
     can_cancel = cancellation_ready and _actor_authorized(user)
     warehouse = module_permissions(user, 'warehouse_delivery_requests').view and not scope_for_user(user).restricted
@@ -156,7 +160,7 @@ def delivery_action_state(row, user):
         'cancel_url': url_for('operations.cancel_request_delivery', request_id=row.id),
         'view_request_url': url_for(endpoint, request_id=row.id, return_to=back, origin_workspace='healthcare') if endpoint else None,
         'status_label': canonical_delivery_status(row, bookings),
-        'reason': RETURNED_MESSAGE if returned else '' if ready else 'Delivery actions require an approved, accepted Warehouse response with active Bookings.'}
+        'reason': RETURNED_MESSAGE if returned else '' if ready else 'Delivery actions require an approved, accepted Warehouse response with active stock commitments.'}
 
 
 def _ready(row, bookings, *, require_timing=True):
@@ -174,7 +178,7 @@ def _ready(row, bookings, *, require_timing=True):
     if require_timing and not finalized_delivery_window(row):
         raise DeliveryActionError('Warehouse-confirmed delivery timing is missing. Correct the approved response before delivery.')
     if not bookings:
-        if row.is_private and _private_transfers(row):
+        if pending_private_delivery(row) or (row.is_private and _private_transfers(row)):
             return
         raise DeliveryActionError('No accepted Booking allocation is linked to this Delivery Request.')
     if any(b.status not in {'AWAITING_DELIVERY', 'DELIVERED'} for b in bookings):
@@ -200,6 +204,7 @@ def _destination(row, bookings):
 
 
 def _stock_context(owners, *, transfer_date=None):
+    from .delivery_progress import remaining_allocation, booking_physical_outstanding
     totals, display, references = defaultdict(int), {}, defaultdict(list)
     for owner in owners:
         allocations = list(owner.active_batch_allocations)
@@ -217,9 +222,9 @@ def _stock_context(owners, *, transfer_date=None):
                 ensure_receipt_eligible(receipt, record.location, today=max(business_today(), transfer_date or business_today()), error_type=DeliveryActionError)
                 if receipt.stock_removal is not None or not receipt.item.is_active or not record.location.is_active or receipt.exp_date < business_today():
                     raise DeliveryActionError(f'Batch {receipt.batch} is no longer eligible for delivery.')
-                quantity = int(source.allocated_qty or 0)
-                if quantity <= 0:
-                    raise DeliveryActionError(f'Batch {receipt.batch} has an invalid allocated quantity.')
+                quantity = remaining_allocation(source)
+                if not quantity:
+                    continue
                 totals[int(record.id)] += quantity
                 total += quantity
                 collective = owner.replacement_group is not None and owner.replacement_group.mapping_mode == 'COLLECTIVE'
@@ -235,7 +240,7 @@ def _stock_context(owners, *, transfer_date=None):
                     'location_id': str(record.location_id), 'main_location': record.location.main_location,
                     'warehouse_code': record.location.warehouse_code, 'rack': record.location.rack,
                     'level': record.location.level, 'location': location_display_name(record.location)}
-        if total != int(owner.physical_delivery_qty):
+        if total != booking_physical_outstanding(owner):
             raise DeliveryActionError(f'{owner.booking_ref}: allocated stock does not match the accepted delivery quantity.')
     from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_location_balance_subquery
     balances = inventory_location_balance_subquery('drq_delivery_preflight')
@@ -316,20 +321,25 @@ def prepare_request_delivery(*, request_id, user, lock=False, use_saved_header=T
     completed = (bool(bookings) and all(b.status == 'DELIVERED' and (b.transfer_out_id or b.fulfillment_owner_booking_id) for b in bookings)) or bool(_private_transfers(row))
     if completed:
         return {'request': row, 'bookings': bookings, 'completed': True, 'lines': [], 'owners': []}
+    private_pending = pending_private_delivery(row)
+    if private_pending and lock:
+        from SIERRA_HEALTHCARE.app.modules.delivery_requests.offer_services import _lock_offer_graph
+        _lock_offer_graph(row.offer.id)
     pending = [b for b in bookings if b.status == 'AWAITING_DELIVERY']
     owners = [b for b in pending if not b.fulfillment_owner_booking_id]
     owner_ids = {b.id for b in owners}
-    if not owners or any(b.fulfillment_owner_booking_id and b.fulfillment_owner_booking_id not in owner_ids for b in pending):
+    if not private_pending and (not owners or any(b.fulfillment_owner_booking_id and b.fulfillment_owner_booking_id not in owner_ids for b in pending)):
         raise DeliveryActionError('The accepted replacement group has an invalid physical stock owner.')
     for entry in pending:
         validate_booking_line(entry.operations_entry)
     name = _destination(row, bookings)
     window = finalized_delivery_window(row)
     planned_date = date.fromisoformat(window["from"])
-    lines = _stock_context(owners, transfer_date=planned_date)
-    actual_replacement = any(b.fulfillment_mode == 'REPLACEMENT' for b in pending)
+    lines = (private_stock_context(row, transfer_date=planned_date, lock=lock, error_type=DeliveryActionError)
+        if private_pending else _stock_context(owners, transfer_date=planned_date))
+    actual_replacement = row.offer.has_replacement if private_pending else any(b.fulfillment_mode == 'REPLACEMENT' for b in pending)
     window = finalized_delivery_window(row)
-    values = {'destination_type': 'Hospital', 'destination_name': name, 'external_reference': row.request_ref,
+    values = {'destination_type': 'Other' if private_pending else 'Hospital', 'destination_name': name, 'external_reference': row.request_ref,
         'transfer_date': planned_date.isoformat(),
         'remarks': f'Delivery Request {row.request_ref}', 'replacement_mode': 'replacement' if actual_replacement else 'normal'}
     base_key = _digest(row, bookings, lines)
@@ -340,7 +350,8 @@ def prepare_request_delivery(*, request_id, user, lock=False, use_saved_header=T
                 and checked['external_reference'] == values['external_reference']
                 and (not name or checked['destination_name'] == name)):
             values.update(checked)
-            lines = _stock_context(owners, transfer_date=date.fromisoformat(values['transfer_date']))
+            lines = (private_stock_context(row, transfer_date=date.fromisoformat(values['transfer_date']), lock=lock, error_type=DeliveryActionError)
+                if private_pending else _stock_context(owners, transfer_date=date.fromisoformat(values['transfer_date'])))
     return {'request': row, 'bookings': bookings, 'owners': owners, 'completed': False, 'lines': lines,
         'values': values, 'quantity': sum(int(line['quantity']) for line in lines),
         'destination_locked': bool(name), 'details_complete': bool(values['destination_name']),
@@ -369,7 +380,8 @@ def save_request_delivery_details(*, request_id, user, payload):
         raise DeliveryActionError('The approved Delivery Location cannot be changed in Transfer Out.',
             fields={'destination_name':'The approved Delivery Location is locked.'})
     values['replacement_mode'] = original['replacement_mode']
-    context['lines'] = _stock_context(context['owners'], transfer_date=date.fromisoformat(values['transfer_date']))
+    context['lines'] = (private_stock_context(context['request'], transfer_date=date.fromisoformat(values['transfer_date']), error_type=DeliveryActionError)
+        if pending_private_delivery(context['request']) else _stock_context(context['owners'], transfer_date=date.fromisoformat(values['transfer_date'])))
     context['values'] = values
     context['context_key'] = _digest(context['request'], context['bookings'], context['lines'], values=values)
     context['details_complete'] = True
@@ -408,6 +420,25 @@ def confirm_request_delivery(*, request_id, user, payload):
     if any(str(payload.get(key) or '') != str(values[key]) for key in ('destination_type', 'destination_name', 'external_reference', 'transfer_date')):
         raise DeliveryActionError('The approved delivery destination/reference changed. Reopen Delivered to refresh its context.')
     transfers = []
+    if pending_private_delivery(row):
+        # Request, offer, receipt and position locks are already held. Release
+        # this exact accepted reservation only inside the same transaction that
+        # validates and posts its canonical physical Transfer Out.
+        from SIERRA_HEALTHCARE.app.modules.transfer_out.services import confirm_transfer_out, TransferOutValidationError
+        row.offer.requires_delivery_confirmation = False
+        row.offer.updated_at = utcnow()
+        db.session.flush()
+        try:
+            transfer = confirm_transfer_out(actor_id=user.id,
+                destination_type=values['destination_type'], destination_name=values['destination_name'],
+                external_reference=values['external_reference'], transfer_date=values['transfer_date'],
+                remarks=payload.get('remarks') or values['remarks'],
+                lines=[{'allocation_id': line['allocation_id'], 'quantity': line['quantity']} for line in context['lines']],
+                replacement_mode=False, commit=False, source_type='Other', source_record_id=int(row.id))
+        except TransferOutValidationError as exc:
+            raise DeliveryActionError(str(exc)) from exc
+        transfer.delivery_request_id = row.id
+        transfers.append(transfer)
     for owner in context['owners']:
         _, transfer = deliver_booking_with_transfer_out(booking_id=owner.id, actor_id=user.id,
             destination_type=values['destination_type'], destination_name=values['destination_name'],
@@ -441,12 +472,13 @@ def cancel_request(*, request_id, user, reason):
         raise DeliveryActionError('Cancellation Reason must be 2,000 characters or fewer.', 400)
     row = _request(request_id, user, lock=True)
     bookings = _bookings(row, user, lock=True)
-    if row.status == 'CANCELLED' and bookings and all(b.status == 'CANCELLED' for b in bookings):
+    private_commitment = bool(row.is_private and row.offer and row.offer.requires_delivery_confirmation)
+    if row.status == 'CANCELLED' and ((bookings and all(b.status == 'CANCELLED' for b in bookings)) or private_commitment):
         if str(row.cancellation_reason or '') != reason:
             raise DeliveryActionError('This request was already cancelled with a different reason. Review its history.')
         return row, False
     _ready(row, bookings, require_timing=False)
-    if not bookings or any(b.status != 'AWAITING_DELIVERY' or b.transfer_out_id is not None for b in bookings):
+    if (not bookings and not private_commitment) or any(b.status != 'AWAITING_DELIVERY' or b.transfer_out_id is not None for b in bookings) or _private_transfers(row):
         raise DeliveryActionError('A completed or partially delivered request cannot be cancelled. Use the authorized Transfer Return workflow where required.')
     for owner in [b for b in bookings if not b.fulfillment_owner_booking_id]:
         cancel_booking(booking_id=owner.id, reason=reason, actor_id=user.id)

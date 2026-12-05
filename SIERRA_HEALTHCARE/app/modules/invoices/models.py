@@ -42,6 +42,11 @@ class Invoice(db.Model):
         Index("ix_invoices_payment_date", "payment_date", "id"),
         Index("ix_invoices_invoice_date", "invoice_date", "id"),
         Index("ix_invoices_gr_status", "gr_status", "id"),
+        Index("ix_invoices_cancelled_at", "cancelled_at", "id"),
+        Index("ix_invoices_cancelled_actor", "cancelled_by_user_id", "cancelled_at", "id"),
+        Index("ix_invoices_customer_name", "customer_name", "id"),
+        Index("ix_invoices_city", "city", "id"),
+        Index("ix_invoices_customer_reference", "customer_reference", "id"),
         CheckConstraint("gr_status IN ('NO','POD','GR','REVIEW')", name="ck_invoices_gr_status"),
         CheckConstraint("workflow_version > 0", name="ck_invoices_workflow_version"),
     )
@@ -59,6 +64,11 @@ class Invoice(db.Model):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default=INVOICE_STATUS_ACTIVE, server_default=INVOICE_STATUS_ACTIVE)
     invoice_date: Mapped[object | None] = mapped_column(Date, nullable=True)
     currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    # Actual document details; a Direct Customers invoice needs no fabricated PO
+    # or Customer Master identity. Existing documents retain their stored values.
+    customer_name: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    city: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    customer_reference: Mapped[str | None] = mapped_column(String(300), nullable=True)
     gr_status: Mapped[str] = mapped_column(String(12), nullable=False, default="NO", server_default="NO")
     gr_received_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
     workflow_version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1, server_default="1")
@@ -103,9 +113,14 @@ class InvoiceLine(db.Model):
         CheckConstraint("unit_price >= 0", name="ck_invoice_lines_unit_price_nonnegative"),
         CheckConstraint("line_value >= 0", name="ck_invoice_lines_value_nonnegative"),
         UniqueConstraint("line_ref", name="uq_invoice_lines_ref"),
-        CheckConstraint("cancelled_qty >= 0 AND cancelled_qty <= invoice_qty", name="ck_invoice_lines_cancelled_qty"),
+        CheckConstraint("cancelled_qty >= 0 AND cancelled_qty <= invoice_qty + amendment_qty_delta", name="ck_invoice_lines_cancelled_qty"),
         CheckConstraint("vat_rate IS NULL OR vat_rate BETWEEN 0 AND 100", name="ck_invoice_lines_vat_snapshot"),
+        CheckConstraint("delivery_classification IN ('NEW','HISTORICAL','REVIEW')", name="ck_invoice_line_delivery_classification"),
+        CheckConstraint("(operations_order_id IS NULL) = (operations_order_line_id IS NULL)", name="ck_invoice_line_po_pair"),
         Index("ix_invoice_lines_invoice", "invoice_id", "id"),
+        Index("ix_invoice_lines_created_amendment", "created_amendment_id", "id"),
+        Index("ix_invoice_lines_replaces", "replaces_invoice_line_id", "id"),
+        Index("ix_invoice_line_delivery_classification", "invoice_id", "delivery_classification"),
         Index("ix_invoice_lines_operations_order", "operations_order_id", "id"),
         Index("ix_invoice_lines_operations_line", "operations_order_line_id", "id"),
         Index("ix_invoice_lines_item", "item_id", "id"),
@@ -116,8 +131,10 @@ class InvoiceLine(db.Model):
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     invoice_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("invoices.id", ondelete="CASCADE"), nullable=False)
-    operations_order_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("operations_orders.id", ondelete="RESTRICT"), nullable=False)
-    operations_order_line_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("operations_order_lines.id", ondelete="RESTRICT"), nullable=False)
+    created_amendment_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("invoice_history.id", ondelete="RESTRICT"), nullable=True)
+    replaces_invoice_line_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("invoice_lines.id", ondelete="RESTRICT"), nullable=True)
+    operations_order_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("operations_orders.id", ondelete="RESTRICT"), nullable=True)
+    operations_order_line_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("operations_order_lines.id", ondelete="RESTRICT"), nullable=True)
     item_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=False)
     # These nullable relationships are populated only when a real canonical
     # Procurement relationship exists. Never derive them from PO text.
@@ -125,7 +142,14 @@ class InvoiceLine(db.Model):
     purchase_order_line_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("purchase_order_lines.id", ondelete="RESTRICT"), nullable=True)
     line_ref: Mapped[str] = mapped_column(String(40), nullable=False)
     invoice_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # The original issued quantity and financial snapshot remain immutable.
+    # Confirmed, audited amendments adjust only this cumulative quantity delta.
+    amendment_qty_delta: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     cancelled_qty: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    # Persist the existing import decision; invoice dates never grant an
+    # exemption. Older records without authoritative evidence require review.
+    delivery_classification: Mapped[str] = mapped_column(String(16), nullable=False,
+        default="REVIEW", server_default="REVIEW")
     net_unit_price: Mapped[Decimal | None] = mapped_column(Numeric(24, 9), nullable=True)
     vat_rate: Mapped[Decimal | None] = mapped_column(Numeric(6, 3), nullable=True)
     financial_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
@@ -139,8 +163,8 @@ class InvoiceLine(db.Model):
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
     invoice: Mapped[Invoice] = relationship("Invoice", back_populates="lines")
-    operations_order: Mapped["OperationsOrder"] = relationship("OperationsOrder")
-    operations_line: Mapped["OperationsOrderLine"] = relationship("OperationsOrderLine")
+    operations_order: Mapped["OperationsOrder | None"] = relationship("OperationsOrder")
+    operations_line: Mapped["OperationsOrderLine | None"] = relationship("OperationsOrderLine")
     item: Mapped["Item"] = relationship("Item")
     purchase_order: Mapped["PurchaseOrder | None"] = relationship("PurchaseOrder", foreign_keys=[purchase_order_id])
     purchase_order_line: Mapped["PurchaseOrderLine | None"] = relationship("PurchaseOrderLine", foreign_keys=[purchase_order_line_id])
@@ -149,11 +173,11 @@ class InvoiceLine(db.Model):
 
     @hybrid_property
     def effective_qty(self) -> int:
-        return max(0, int(self.invoice_qty or 0) - int(self.cancelled_qty or 0))
+        return max(0, int(self.invoice_qty or 0) + int(self.amendment_qty_delta or 0) - int(self.cancelled_qty or 0))
 
     @effective_qty.expression
     def effective_qty(cls):
-        return func.greatest(0, cls.invoice_qty - cls.cancelled_qty)
+        return func.greatest(0, cls.invoice_qty + cls.amendment_qty_delta - cls.cancelled_qty)
 
     @hybrid_property
     def effective_value(self) -> Decimal:

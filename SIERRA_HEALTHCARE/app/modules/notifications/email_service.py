@@ -182,6 +182,8 @@ def _delivery_request_details(notification: EventEmailSnapshot | Notification) -
     if not request_row.is_celiac:
         details.append(("Replacement Allowed", request_row.replacement_allowed_label))
     if request_row.is_celiac:
+        if getattr(request_row, 'number_of_breads', None) is not None:
+            details.append(("Number of Breads", _qty(request_row.number_of_breads)))
         details.extend([
             ("Celiac Area", request_row.celiac_area_name),
             ("Hospital Name", request_row.hospital_name or "—"),

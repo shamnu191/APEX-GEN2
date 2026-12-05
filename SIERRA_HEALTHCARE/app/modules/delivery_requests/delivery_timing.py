@@ -69,12 +69,10 @@ def _window(row, prefix):
 def format_delivery_window(mode, first, last):
     if not mode or first is None or last is None:
         return "Not recorded (legacy)"
-    first_text = f"{first.day} {first:%b %Y}"
+    first_text = first.strftime('%d-%m-%Y')
     if mode == "SINGLE":
         return first_text
-    if first.year == last.year and first.month == last.month:
-        return f"{first.day}–{last.day} {last:%b %Y}"
-    return f"{first_text} – {last.day} {last:%b %Y}"
+    return f"{first_text} – {last:%d-%m-%Y}"
 
 
 def serialize_window(window):
@@ -169,8 +167,11 @@ def finalized_delivery_window(request_row):
     # response and converted Booking. A cancelled unapproved offer has no such
     # evidence and must never acquire a final date here.
     cancelled_final = bool(request_row.status == "CANCELLED" and offer is not None
-        and offer.status == "CANCELLED" and _has_converted_booking(request_row))
-    if not cancelled_final and (offer is None or offer.status not in {"ACCEPTED", "CONVERTED_TO_BOOKING"}
+        and offer.status == "CANCELLED" and (_has_converted_booking(request_row)
+            or (request_row.is_private and offer.requires_delivery_confirmation)))
+    expired_final = bool(request_row.status in {'REVIEW', 'NOT_DELIVERED'} and offer is not None
+        and offer.status == 'EXPIRED' and offer.delivery_confirmed_at is not None)
+    if not (cancelled_final or expired_final) and (offer is None or offer.status not in {"ACCEPTED", "CONVERTED_TO_BOOKING"}
             or request_row.status not in {"ACCEPTED", "COMPLETED"}):
         return None
     return serialize_window(_window(offer, "confirmed_delivery"))

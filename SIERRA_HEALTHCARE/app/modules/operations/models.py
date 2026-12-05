@@ -293,8 +293,10 @@ class OperationsBooking(db.Model):
     __tablename__ = "operations_bookings"
     __table_args__ = (
         UniqueConstraint("transfer_out_id", name="uq_operations_bookings_transfer_out"),
-        UniqueConstraint("source_delivery_request_line_id", name="uq_operations_bookings_source_delivery_request_line"),
+        UniqueConstraint("source_delivery_request_line_id", "source_workflow_cycle", name="uq_operations_bookings_source_delivery_cycle"),
+        CheckConstraint("source_workflow_cycle >= 1", name="ck_operations_bookings_source_cycle"),
         CheckConstraint("booked_qty > 0", name="ck_operations_bookings_qty_positive"),
+        CheckConstraint("delivered_coverage_qty >= 0 AND delivered_coverage_qty <= booked_qty", name="ck_operations_bookings_delivery_progress"),
         CheckConstraint("(fulfillment_owner_booking_id IS NULL AND actual_fulfillment_qty > 0) OR (fulfillment_owner_booking_id IS NOT NULL AND actual_fulfillment_qty = 0 AND fulfillment_mode = 'REPLACEMENT' AND transfer_out_id IS NULL)", name="ck_operations_bookings_actual_fulfillment_qty_positive"),
         CheckConstraint("fulfillment_owner_booking_id IS NULL OR fulfillment_owner_booking_id <> id", name="ck_operations_booking_owner_not_self"),
         CheckConstraint("status IN ('AWAITING_DELIVERY','DELIVERED','RETURNED','CANCELLED')", name="ck_operations_bookings_status"),
@@ -325,10 +327,12 @@ class OperationsBooking(db.Model):
     source_delivery_request_line_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("delivery_request_lines.id", ondelete="RESTRICT"), nullable=True
     )
+    source_workflow_cycle: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1, server_default="1")
     item_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=False)
     fulfillment_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="NORMAL", server_default="NORMAL")
     replacement_item_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=True)
     booked_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    delivered_coverage_qty: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     actual_fulfillment_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
     replacement_group_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("delivery_replacement_groups.id", ondelete="RESTRICT"), nullable=True, index=True)
     replacement_group = relationship("DeliveryReplacementGroup", foreign_keys=[replacement_group_id])
@@ -484,7 +488,8 @@ class OperationsBatchAllocationLine(db.Model):
     __tablename__ = "operations_batch_allocation_lines"
     __table_args__ = (
         UniqueConstraint("allocation_id", "inventory_allocation_id", name="uq_operations_batch_allocation_line_source"),
-        CheckConstraint("allocated_qty > 0", name="ck_operations_batch_allocation_lines_qty_positive"),
+        CheckConstraint("allocated_qty >= 0", name="ck_operations_batch_allocation_lines_qty_positive"),
+        CheckConstraint("issued_qty >= 0 AND issued_qty <= allocated_qty", name="ck_operations_batch_allocation_lines_issued"),
         Index("ix_operations_batch_allocation_lines_allocation", "allocation_id"),
         Index("ix_operations_batch_allocation_lines_inventory_receipt", "inventory_receipt_id"),
         Index("ix_operations_batch_allocation_lines_inventory_allocation", "inventory_allocation_id"),
@@ -497,6 +502,7 @@ class OperationsBatchAllocationLine(db.Model):
     inventory_allocation_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("inventory_receipt_locations.id", ondelete="RESTRICT"), nullable=False)
     location_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("locations.id", ondelete="RESTRICT"), nullable=False)
     allocated_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    issued_qty: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
     allocation: Mapped[OperationsBatchAllocation] = relationship("OperationsBatchAllocation", back_populates="lines")

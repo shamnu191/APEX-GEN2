@@ -4,13 +4,15 @@ from .policy import LayoutError
 
 INVOICE_TABLE_KEYS = frozenset({
     'invoices.invoice_list', 'invoices.operations_items', 'invoices.cancellation_lines',
+    'invoices.cancelled_register', 'invoices.cancelled_items', 'invoices.cancelled_revised_items',
 })
 
 
 def invoice_view_options():
     from SIERRA_HEALTHCARE.app.modules.invoices.operations_services import OPERATIONS
     return [{'id': '', 'label': 'Shared settings'}, {'id': 'all', 'label': 'All Invoices'},
-            *[{'id': key, 'label': label} for key, label, _family in OPERATIONS]]
+            *[{'id': key, 'label': label} for key, label, _family in OPERATIONS],
+            {'id':'cancelled','label':'Cancelled Invoices'}]
 
 
 def validated_invoice_view(value):

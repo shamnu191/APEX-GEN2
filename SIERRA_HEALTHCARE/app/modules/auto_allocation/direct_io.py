@@ -38,7 +38,7 @@ def read_rows(data):
         if tuple(str(c.value or '').strip() for c in next(ws.iter_rows(max_row=1))) != HEADERS:
             raise ExcelBookingFileError('Use exactly: PO Number, Line Number, Product Name, Qty to Allocate.')
         rows, errors = [], []
-        for cells in ws.iter_rows(min_row=2, max_col=4):
+        for excel_row,cells in enumerate(ws.iter_rows(min_row=2, max_col=4),2):
             if all(c.value in (None, '') for c in cells): continue
             try:
                 po = _identifier(cells[0], 'PO Number') if cells[0].value not in (None, '') else ''
@@ -50,9 +50,9 @@ def read_rows(data):
                 qty = _number(cells[3], 'Qty to Allocate', required=True)
                 if not name and not (po and line):
                     raise ExcelBookingFileError('Enter Product Name or both PO Number and Line Number.')
-                rows.append(dict(excel_row=cells[0].row, po_number=po, line_number=line, product_name=name, requested_qty=qty))
+                rows.append(dict(excel_row=excel_row, po_number=po, line_number=line, product_name=name, requested_qty=qty))
             except ExcelBookingFileError as exc:
-                errors.append(dict(row=cells[0].row, message=str(exc)))
+                errors.append(dict(row=excel_row, message=str(exc)))
                 if len(errors) >= MAX_ERRORS: break
         if not rows and not errors: raise ExcelBookingFileError('Enter at least one allocation requirement.')
         return rows, errors

@@ -33,6 +33,7 @@ from SIERRA_HEALTHCARE.app.modules.transfer_out.queries import (
 from SIERRA_HEALTHCARE.app.modules.suppliers.models import Supplier
 from SIERRA_HEALTHCARE.app.modules.item_types.models import ItemType
 from SIERRA_HEALTHCARE.app.modules.transfer_out.models import TransferOut, TransferOutReturn
+from SIERRA_HEALTHCARE.app.modules.transfer_out.navigation import history_source_filter, visible_transfer_statement
 from SIERRA_HEALTHCARE.app.modules.locations.display import format_location_display, location_display_name
 from SIERRA_HEALTHCARE.app.modules.transfer_out.pdf import build_transfer_out_pdf, transfer_out_pdf_filename
 from SIERRA_HEALTHCARE.app.modules.transfer_out.services import (
@@ -156,6 +157,8 @@ def _return_groups_payload(transfer) -> list[dict]:
 
 
 def _detail_payload(transfer, *, can_return: bool = False) -> dict:
+    from .presentation import transfer_delivery_details
+    delivery_details = transfer_delivery_details(transfer)
     operations_booking = None
     if transfer.source_type == "Internal Transfer":
         # Exact reverse lineage comes from the booking's FK to this Transfer Out.
@@ -210,7 +213,7 @@ def _detail_payload(transfer, *, can_return: bool = False) -> dict:
 
     return_history = [
         {
-            "id": int(row.id),
+            "id": str(row.id),
             "return_ref": row.return_ref,
             "quantity": int(row.total_quantity),
             "location_count": int(row.location_count),
@@ -243,6 +246,9 @@ def _detail_payload(transfer, *, can_return: bool = False) -> dict:
     ]
     return {
         "id": transfer.id,
+        "connection_scope": "TRANSFER_OUT",
+        "connection_management_allowed": bool(module_permissions(current_user, "transfer_out").edit and
+            module_permissions(current_user, "invoices").view and transfer.destination_type in ("Customer", "Hospital")),
         "transfer_ref": transfer.transfer_ref,
         "replacement_mode": bool(transfer.replacement_mode),
         "type_label": transfer.type_label,
@@ -252,6 +258,7 @@ def _detail_payload(transfer, *, can_return: bool = False) -> dict:
         "destination_type": transfer.destination_type,
         "destination_name": transfer.destination_name,
         "destination_display": transfer.destination_label,
+        "delivery_details": delivery_details,
         "is_expired_or_damaged": transfer.is_expired_or_damaged,
         "external_reference": transfer.external_reference,
         "operations_booking": ({
@@ -286,9 +293,22 @@ def _detail_payload(transfer, *, can_return: bool = False) -> dict:
 def list_transfers():
     q = request.args.get("q", "").strip()
     page = request.args.get("page", 1, type=int)
-    stmt = transfer_out_list_statement(q)
+    try:
+        source_filter = history_source_filter(current_user, request.args)
+    except ValueError as exc:
+        abort(400, description=str(exc))
+    except PermissionError as exc:
+        abort(403, description=str(exc))
+    stmt = visible_transfer_statement(current_user, transfer_out_list_statement(q))
+    if source_filter is not None:
+        stmt = stmt.where(TransferOut.id.in_(source_filter['transfer_ids']))
     open_id = request.args.get("open_transfer", type=int)
     if open_id:
+        if source_filter is not None and open_id not in source_filter['transfer_ids']:
+            abort(404)
+        if db.session.scalar(visible_transfer_statement(current_user,
+            select(TransferOut.id).where(TransferOut.id == open_id))) is None:
+            abort(404)
         stmt = stmt.where(TransferOut.id == open_id)
         page = 1
     transfer_page = paginate(stmt, page=page, per_page=10)
@@ -298,6 +318,7 @@ def list_transfers():
         transfer_page=transfer_page,
         q=q,
         transfer_out_permissions=permissions,
+        source_filter=source_filter,
     )
 
 
@@ -309,20 +330,40 @@ def _json_requested() -> bool:
 @login_required
 @transfer_out_edit_required
 def new_transfer():
+    if request.method == "GET" and request.args.get("internal") != "1":
+        source_kind = request.args.get("source_kind") or {"Invoice": "INVOICE", "Delivery Note": "DELIVERY_NOTE"}.get(request.args.get("source_type"))
+        return redirect(url_for("customer_delivery.prepare", source_kind=source_kind,
+            source_id=request.args.get("source_id") or request.args.get("source_record_id")))
+    from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
+    internal_destinations = list(db.session.scalars(select(Warehouse).where(Warehouse.is_active.is_(True))
+        .order_by(Warehouse.warehouse_code, Warehouse.id)))
     values = {
         "destination_type": request.form.get("destination_type", ""),
         "destination_name": request.form.get("destination_name", ""),
         "external_reference": request.form.get("external_reference", ""),
         "transfer_date": request.form.get("transfer_date", business_today().isoformat()),
         "remarks": request.form.get("remarks", ""),
-        "replacement_mode": request.form.get("replacement_mode", ""),
+        "replacement_mode": "normal",
+        "destination_warehouse_id": request.form.get("destination_warehouse_id", ""),
     }
     lines = _submitted_lines() if request.method == "POST" else []
     original_lines = []
     replacement_pairs = []
     if request.method == "POST":
         try:
+            if values["destination_type"] not in {"Branch", "Other Warehouse", EXPIRED_OR_DAMAGED_DESTINATION}:
+                raise TransferOutValidationError("Connect an Invoice or Delivery Note through Customer Delivery before confirming a customer Transfer Out.")
             special_destination = values["destination_type"] == EXPIRED_OR_DAMAGED_DESTINATION
+            destination_id = None
+            if not special_destination:
+                raw_destination = values["destination_warehouse_id"]
+                if not raw_destination.isascii() or not raw_destination.isdigit():
+                    raise TransferOutValidationError("Select an existing active destination Warehouse or Branch.")
+                destination_id = int(raw_destination)
+                destination = next((row for row in internal_destinations if row.id == destination_id), None)
+                if destination is None:
+                    raise TransferOutValidationError("The selected destination is not an active Warehouse or Branch.")
+                values["destination_name"] = destination.warehouse_name
             if special_destination:
                 values["destination_name"] = ""
                 values["replacement_mode"] = ""
@@ -343,6 +384,7 @@ def new_transfer():
                 replacement_mode=(not special_destination and values["replacement_mode"] == "replacement"),
                 original_lines=original_lines,
                 replacement_pairs=replacement_pairs,
+                _internal_destination_id=destination_id,
             )
             success_message = f"{transfer.transfer_ref} confirmed successfully. {transfer.total_quantity:,} units transferred out."
             redirect_url = url_for("transfer_out.list_transfers", open_transfer=transfer.id)
@@ -379,8 +421,8 @@ def new_transfer():
         line_rows=_render_line_rows(lines),
         replacement_original_rows=original_lines,
         replacement_pair_rows=replacement_pairs,
-        destination_types=DESTINATION_TYPES,
-        item_type_options=item_type_options,
+        destination_types=("Branch", "Other Warehouse", EXPIRED_OR_DAMAGED_DESTINATION),
+        item_type_options=item_type_options, internal_transfer=True, internal_destinations=internal_destinations,
     )
 
 
@@ -776,7 +818,8 @@ def transfer_details(transfer_id: int):
     if not (module_permissions(current_user, "transfer_out").view or module_permissions(current_user, "transfer_return").view):
         return jsonify({"ok": False, "message": "You do not have permission to view Transfer Out details."}), 403
     try:
-        transfer = db.session.execute(transfer_out_by_id_statement(transfer_id)).scalar_one_or_none()
+        transfer = db.session.execute(visible_transfer_statement(current_user,
+            transfer_out_by_id_statement(transfer_id))).scalar_one_or_none()
         if transfer is None:
             return jsonify({"ok": False, "message": "Transfer Out was not found."}), 404
         # A Booking-origin Transfer Out remains protected by the exact linked
@@ -811,10 +854,25 @@ def _submitted_return_groups() -> list[dict]:
     return value
 
 
+def _submitted_return_coverage() -> list[dict]:
+    raw = request.form.get("coverage_adjustments", "").strip()
+    if not raw:
+        return []
+    try:
+        rows = json.loads(raw)
+    except json.JSONDecodeError:
+        raise TransferOutValidationError("Original coverage correction is invalid. Review the selected source lines.") from None
+    if not isinstance(rows, list) or len(rows) > 2000 or any(not isinstance(row, dict) for row in rows):
+        raise TransferOutValidationError("Original coverage correction is invalid.")
+    return rows
+
+
 def _return_error_context(message: str) -> dict:
     text = str(message or "").lower()
     if "password" in text:
         return {"step": 3, "field": "current_password"}
+    if "coverage" in text:
+        return {"step": 3, "field": "coverage_adjustments"}
     if "reason for return" in text or text.startswith("reason"):
         return {"step": 3, "field": "reason"}
     if "location" in text or "allocation" in text:
@@ -885,6 +943,8 @@ def return_transfer(transfer_id: int):
 
     submitted_payload = request.form.get("return_payload", "") if request.method == "POST" else ""
     reason = request.form.get("reason", "") if request.method == "POST" else ""
+    coverage_payload = request.form.get("coverage_adjustments", "") if request.method == "POST" else ""
+    coverage_reason = request.form.get("coverage_reason", "") if request.method == "POST" else ""
     if request.method == "POST":
         try:
             groups = _submitted_return_groups()
@@ -896,6 +956,8 @@ def return_transfer(transfer_id: int):
                 reason=reason,
                 groups=groups,
                 idempotency_key=request.form.get("idempotency_key"),
+                coverage_adjustments=_submitted_return_coverage(),
+                coverage_reason=coverage_reason,
             )
             success_message = f"{return_txn.return_ref} confirmed successfully. {return_txn.total_quantity:,} units returned to Inventory."
             redirect_url = url_for("transfer_out.list_transfers", open_transfer=transfer.id)
@@ -921,12 +983,17 @@ def return_transfer(transfer_id: int):
                 return jsonify({"ok": False, "message": message, "step": 4}), 500
             flash(message, "error")
 
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import replacement_return_coverage_options
+    coverage_options = replacement_return_coverage_options(current_user, transfer.id)
     return render_template(
         "transfer_out/return.html",
         transfer=transfer,
         return_groups=return_groups,
         initial_return_payload=submitted_payload,
         initial_reason=reason,
+        return_coverage_options=coverage_options,
+        initial_coverage_payload=coverage_payload,
+        initial_coverage_reason=coverage_reason,
         initial_return_request_id=request.form.get("idempotency_key") or str(uuid4()),
     )
 
@@ -952,7 +1019,7 @@ def _celiac_transfer_pdf_contexts(transfer_id):
     rows = db.session.execute(select(
         DeliveryRequest.id.label('request_id'), DeliveryRequest.request_ref,
         SalesArea.name.label('area_name'), DeliveryRequest.hospital_name,
-        DeliveryRequest.number_of_meals, DeliveryRequest.replacement_allowed,
+        DeliveryRequest.number_of_breads, DeliveryRequest.number_of_meals, DeliveryRequest.replacement_allowed,
         OperationsOrder.external_po_number.label('po_number'),
         OperationsOrderLine.line_number, Item.item_code, Item.item_name,
         OperationsBooking.booked_qty.label('covered_qty'),
@@ -972,7 +1039,7 @@ def _celiac_transfer_pdf_contexts(transfer_id):
     for row in rows:
         context = contexts.setdefault(row['request_id'], {
             key: row[key] for key in ('request_ref', 'area_name', 'hospital_name',
-                                      'number_of_meals', 'replacement_allowed', 'po_number')
+                                      'number_of_breads', 'number_of_meals', 'replacement_allowed', 'po_number')
         })
         context.setdefault('lines', []).append({
             key: row[key] for key in ('po_number', 'line_number', 'item_code', 'item_name', 'covered_qty')
@@ -985,7 +1052,8 @@ def _celiac_transfer_pdf_contexts(transfer_id):
 @transfer_out_view_required
 def download_transfer_pdf(transfer_id: int):
     """Generate the official Transfer Out PDF from persisted PostgreSQL data."""
-    transfer = db.session.execute(transfer_out_pdf_statement(transfer_id)).scalar_one_or_none()
+    transfer = db.session.execute(visible_transfer_statement(current_user,
+        transfer_out_pdf_statement(transfer_id))).scalar_one_or_none()
     if transfer is None:
         abort(404)
 
@@ -1028,7 +1096,21 @@ def download_transfer_pdf(transfer_id: int):
 @transfer_out_view_required
 def export_transfers():
     q = request.args.get("q", "").strip()
-    result = db.session.execute(export_lines_statement(q).execution_options(stream_results=True, max_row_buffer=1000)).yield_per(1000)
+    try:
+        source_filter = history_source_filter(current_user, request.args)
+    except ValueError as exc:
+        abort(400, description=str(exc))
+    except PermissionError as exc:
+        abort(403, description=str(exc))
+    statement = visible_transfer_statement(current_user, export_lines_statement(q))
+    if source_filter is not None:
+        statement = statement.where(TransferOut.id.in_(source_filter['transfer_ids']))
+    open_id = request.args.get('open_transfer', type=int)
+    if open_id:
+        if source_filter is not None and open_id not in source_filter['transfer_ids']:
+            abort(404)
+        statement = statement.where(TransferOut.id == open_id)
+    result = db.session.execute(statement.execution_options(stream_results=True, max_row_buffer=1000)).yield_per(1000)
     rows = (
         (
             row.transfer_ref,
@@ -1060,7 +1142,7 @@ def export_transfers():
         rows,
         report_name="Transfer Out Report",
         sheet_name="Transfer Out",
-        filters={"Search": q or None},
+        filters={"Search": q or None, "Source Document": source_filter['source_label'] if source_filter else None},
         summary_metrics=[
             ("TRANSFER LINES", EXCEL_RECORD_COUNT),
             ("TOTAL TRANSFER QUANTITY", '=SUM(L9:L1048576)/2'),

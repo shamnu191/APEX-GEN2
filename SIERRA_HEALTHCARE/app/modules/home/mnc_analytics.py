@@ -351,7 +351,11 @@ def due_dimension_payload(user, spec: dict, dimension: str):
 
 
 def invoice_business_summary_payload(user, spec: dict):
-    # Invoice counts remain row-scope safe by joining through the exact Operations line.
+    from SIERRA_HEALTHCARE.app.modules.invoices.access import invoice_line_scope_predicate
+    from SIERRA_HEALTHCARE.app.modules.invoices.models import InvoiceWorkflow
+    direct=select(InvoiceWorkflow.id).where(InvoiceWorkflow.invoice_id==Invoice.id,
+        InvoiceWorkflow.resolved_operation_type=='direct_customers').exists()
+    # Real PO scope and explicit Direct Customers ownership share one predicate.
     base = (
         select(
             func.count(func.distinct(Invoice.id)).filter(Invoice.status == INVOICE_STATUS_ACTIVE).label("active"),
@@ -359,18 +363,16 @@ def invoice_business_summary_payload(user, spec: dict):
             func.count(func.distinct(Invoice.id)).filter(and_(Invoice.status == INVOICE_STATUS_ACTIVE, Invoice.paid.is_(True))).label("paid"),
             func.count(func.distinct(Invoice.id)).filter(and_(Invoice.status == INVOICE_STATUS_ACTIVE, Invoice.paid.is_(False))).label("unpaid"),
             func.count(func.distinct(Invoice.id)).filter(and_(Invoice.status == INVOICE_STATUS_ACTIVE, Invoice.receipt.is_(False))).label("receipt_pending"),
-            func.count(func.distinct(Invoice.id)).filter(and_(Invoice.status == INVOICE_STATUS_ACTIVE, or_(Invoice.asn_number.is_(None), func.btrim(Invoice.asn_number) == ""))).label("missing_asn"),
-            func.count(func.distinct(Invoice.id)).filter(and_(Invoice.status == INVOICE_STATUS_ACTIVE, or_(Invoice.gr_number.is_(None), func.btrim(Invoice.gr_number) == ""))).label("missing_gr"),
-            func.count(func.distinct(Invoice.id)).filter(and_(Invoice.status == INVOICE_STATUS_ACTIVE, or_(Invoice.sus_number.is_(None), func.btrim(Invoice.sus_number) == ""))).label("missing_sus"),
+            func.count(func.distinct(Invoice.id)).filter(and_(Invoice.status == INVOICE_STATUS_ACTIVE, ~direct, or_(Invoice.asn_number.is_(None), func.btrim(Invoice.asn_number) == ""))).label("missing_asn"),
+            func.count(func.distinct(Invoice.id)).filter(and_(Invoice.status == INVOICE_STATUS_ACTIVE, ~direct, or_(Invoice.gr_number.is_(None), func.btrim(Invoice.gr_number) == ""))).label("missing_gr"),
+            func.count(func.distinct(Invoice.id)).filter(and_(Invoice.status == INVOICE_STATUS_ACTIVE, ~direct, or_(Invoice.sus_number.is_(None), func.btrim(Invoice.sus_number) == ""))).label("missing_sus"),
         )
         .select_from(InvoiceLine)
         .join(Invoice, Invoice.id == InvoiceLine.invoice_id)
-        .join(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id)
+        .outerjoin(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id)
         .join(Item, Item.id == InvoiceLine.item_id)
     )
-    predicate = operations_line_scope_predicate(user)
-    if predicate is not None:
-        base = base.where(predicate)
+    base = base.where(invoice_line_scope_predicate(user))
     if spec.get("sales_rep_user_id"):
         base = base.where(InvoiceLine.sales_rep_user_id == int(spec["sales_rep_user_id"]))
     base = _apply_item_filters(base, spec, item_col=InvoiceLine.item_id)
@@ -678,14 +680,14 @@ def item_requirement_detail_rows(user, spec: dict, *, limit: int | None = None):
 
 
 def invoice_detail_statement(user, spec: dict):
+    from SIERRA_HEALTHCARE.app.modules.invoices.access import invoice_line_scope_predicate
     stmt=(select(
-        Invoice.invoice_number.label("INVOICE"),Invoice.status.label("STATUS"),Invoice.paid.label("PAID"),Invoice.receipt.label("RECEIPT"),
+        Invoice.invoice_number.label("INVOICE"),Invoice.customer_name.label("CUSTOMER NAME"),Invoice.city.label("CITY"),Invoice.customer_reference.label("CUSTOMER REFERENCE"),Invoice.status.label("STATUS"),Invoice.paid.label("PAID"),Invoice.receipt.label("RECEIPT"),
         Invoice.asn_number.label("ASN"),Invoice.gr_number.label("GR"),Invoice.sus_number.label("SUS"),Invoice.created_at.label("CREATED AT"),
         OperationsOrder.external_po_number.label("PO"),OperationsOrderLine.line_number.label("LINE"),Item.item_code.label("ITEM CODE"),Item.nupco_code.label("NUPCO"),Item.item_name.label("ITEM"),
         InvoiceLine.effective_qty.label("INVOICE QUANTITY"),InvoiceLine.sales_rep_name_snapshot.label("SALES REP"),InvoiceLine.tender_snapshot.label("TENDER"),InvoiceLine.hospital_store_snapshot.label("HOSPITAL / STORE")
-    ).select_from(InvoiceLine).join(Invoice,Invoice.id==InvoiceLine.invoice_id).join(OperationsOrderLine,OperationsOrderLine.id==InvoiceLine.operations_order_line_id).join(OperationsOrder,OperationsOrder.id==OperationsOrderLine.operations_order_id).join(Item,Item.id==InvoiceLine.item_id))
-    pred=operations_line_scope_predicate(user)
-    if pred is not None: stmt=stmt.where(pred)
+    ).select_from(InvoiceLine).join(Invoice,Invoice.id==InvoiceLine.invoice_id).outerjoin(OperationsOrderLine,OperationsOrderLine.id==InvoiceLine.operations_order_line_id).outerjoin(OperationsOrder,OperationsOrder.id==OperationsOrderLine.operations_order_id).join(Item,Item.id==InvoiceLine.item_id))
+    stmt=stmt.where(invoice_line_scope_predicate(user))
     if spec.get("sales_rep_user_id"): stmt=stmt.where(InvoiceLine.sales_rep_user_id==int(spec["sales_rep_user_id"]))
     stmt=_apply_item_filters(stmt,spec,item_col=InvoiceLine.item_id)
     start,end=_date_bounds(spec)

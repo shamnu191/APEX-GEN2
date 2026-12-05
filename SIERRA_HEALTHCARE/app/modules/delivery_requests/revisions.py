@@ -35,7 +35,7 @@ def record_revision(offer, event, actor_id, remarks=None, *, original_sources=No
         physical = int(previous.physical_qty) if reuse else sum(amount for _source, amount in attributed[int(row.delivery_request_line_id)])
         line=DeliveryOfferRevisionLine(request_line_id=row.delivery_request_line_id,disposition=row.disposition,
             original_qty=row.original_qty_consumed,physical_qty=physical,unable_remark=row.unable_remark,
-            replacement_group_id=row.replacement_group_id,
+            preparation_method=row.preparation_method, replacement_group_id=row.replacement_group_id,
             fulfillment_owner_request_line_id=owner.delivery_request_line_id if owner else None)
         rev.lines.append(line)
         if sources is not None:
@@ -95,7 +95,7 @@ def editor_payload(request_row):
                 'item':{'id':str(group['item_id']),'item_code':item.item_code,'nupco_code':item.nupco_code,'item_name':item.item_name},
                 'allocations':[{'allocation_id':str(a.inventory_allocation_id),'quantity':str(a.allocated_qty),'inventory_id':str(a.inventory_receipt_id),'location_id':str(a.location_id),'expiry':str(a.inventory_receipt.exp_date or ''),'mfg_date':str(a.inventory_receipt.mfg_date or ''),'batch':a.inventory_receipt.batch,
                     'location':a.location.display_name} for a in group['allocations']]})
-        lines.append({'request_line_id':str(row.delivery_request_line_id),'disposition':row.disposition,'original_qty_consumed':str(row.original_qty_consumed),
+        lines.append({'request_line_id':str(row.delivery_request_line_id),'disposition':row.disposition,'preparation_method':row.preparation_method,'original_qty_consumed':str(row.original_qty_consumed),
             'fulfillments':fulfillments,'unable_remark':row.unable_remark, 'replacement_group_id':str(row.replacement_group_id) if row.replacement_group_id else None, 'fulfillment_owner_line_id':str(row.fulfillment_owner_line_id) if row.fulfillment_owner_line_id else None})
     # Request-changes increments the version but leaves the last proposal intact.
     version=db.session.execute(select(DeliveryOfferRevision.version).where(DeliveryOfferRevision.offer_id==offer.id,

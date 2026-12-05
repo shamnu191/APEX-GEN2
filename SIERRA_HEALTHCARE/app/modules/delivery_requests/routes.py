@@ -71,7 +71,7 @@ def returned_request_read_only():
     # services recheck under their locks; this also covers stale auxiliary forms.
     identity=(request.view_args or {}).get('request_id')
     if request.method not in ('POST','PUT','PATCH','DELETE') or not identity or not current_user.is_authenticated:return
-    if request.endpoint in ('delivery_requests.warehouse_draft_summary_pdf',):return
+    if request.endpoint in ('delivery_requests.warehouse_draft_summary_pdf', 'delivery_requests.preparation_summary_pdf'):return
     warehouse=module_permissions(current_user,'warehouse_delivery_requests')
     requester=module_permissions(current_user,'operations_delivery_request')
     if not (warehouse.view or requester.view):return
@@ -91,6 +91,10 @@ def private_request_preview_response(response):
         'delivery_requests.create_request', 'delivery_requests.lookup_operations_po_lines',
         'delivery_requests.private_request_page', 'delivery_requests.create_private_request',
         'delivery_requests.lookup_private_items',
+        'delivery_requests.edit_stock_response', 'delivery_requests.stock_response_data',
+        'delivery_requests.stock_response_stock', 'delivery_requests.lookup_celiac_pos',
+        'delivery_requests.preparation_summary_pdf',
+        'delivery_requests.lookup_celiac_po_lines', 'delivery_requests.select_celiac_po',
     }:
         response.headers['Cache-Control'] = 'private, no-store'
         response.vary.add('Cookie')
@@ -287,7 +291,8 @@ def create_celiac_request():
         except (BadSignature, SignatureExpired):
             raise DeliveryRequestValidationError("This request form expired or is invalid. Reload the Celiac form and try again.") from None
         row = create_intake(requested_by_user=current_user, area_id=payload.get("area_id"),
-            hospital_name=payload.get("hospital_name"), number_of_meals=payload.get("number_of_meals"),
+            hospital_name=payload.get("hospital_name"), number_of_breads=payload.get("number_of_breads"),
+            number_of_meals=payload.get("number_of_meals"),
             replacement_allowed=payload.get("replacement_allowed"), box_size=payload.get("box_size"), submission_key=token.get("key"),
             remarks=payload.get("remarks"), delivery_location=payload.get("delivery_location"), requested_delivery=requested_delivery_input(payload))
         db.session.commit()
@@ -347,7 +352,9 @@ def lookup_celiac_pos(request_id):
     page = max(1, request.args.get("page", 1, type=int) or 1)
     page = page if page <= pages else 1
     items = [_celiac_po_dict(p, row.celiac_area_name) for p in db.session.execute(stmt.limit(10).offset((page-1)*10)).mappings()]
-    return jsonify(ok=True, items=items, total=total, page=page, pages=pages, has_more=page < pages)
+    return jsonify(ok=True, items=items,
+        results=[{"id": value["id"], "po_number": value["po_number"], "label": value["text"]} for value in items],
+        total=total, page=page, pages=pages, has_more=page < pages)
 
 
 @bp.get("/<int:request_id>/celiac/po-lines")
@@ -366,7 +373,8 @@ def lookup_celiac_po_lines(request_id):
     items = [{key: value for key, value in line.items() if key != "entry"} for line in plan]
     response = jsonify(ok=True, items=items, page=1, pages=1, total=len(items), has_more=False,
         invalid_count=sum(bool(line.get("error")) for line in items), box_size=row.box_size,
-        number_of_meals=str(row.number_of_meals or 0))
+        number_of_meals=str(row.number_of_meals or 0),
+        number_of_breads=str(row.number_of_breads) if row.number_of_breads is not None else None)
     response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -374,46 +382,14 @@ def lookup_celiac_po_lines(request_id):
 @bp.route("/<int:request_id>/celiac/select-po", methods=["GET", "POST"])
 @login_required
 def select_celiac_po(request_id):
-    row = _celiac_warehouse_request(request_id)
-    if row.offer is not None or row.status not in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE}:
-        abort(409, description="The PO selection is fixed after a Warehouse response is submitted.")
+    _celiac_warehouse_request(request_id)
     if request.method == "POST":
-        from .celiac import select_celiac_purchase_order
-        payload = (request.get_json(silent=True) or {}) if request.is_json else request.form
-        requested_lines = payload.get("lines", {}) if request.is_json else {
-            key[len("requested_qty["):-1]: value for key, value in request.form.items()
-            if key.startswith("requested_qty[") and key.endswith("]") and str(value).strip()
-        }
-        try:
-            row = select_celiac_purchase_order(request_id=request_id, po_id=payload.get("operations_order_id"),
-                requested_lines=requested_lines, actor_user=current_user)
-            db.session.commit()
-        except DeliveryRequestValidationError as exc:
-            db.session.rollback()
-            if request.is_json:
-                return jsonify(ok=False, error=str(exc)), 400
-            flash(str(exc), "error")
-            return redirect(url_for("delivery_requests.select_celiac_po", request_id=request_id))
-        except Exception:
-            db.session.rollback()
-            current_app.logger.exception("Celiac PO selection failed request_id=%s", request_id)
-            if request.is_json:
-                return jsonify(ok=False, error="Unable to save PO selection. Refresh and try again."), 500
-            flash("Unable to save PO selection. Refresh and try again.", "error")
-            return redirect(url_for("delivery_requests.select_celiac_po", request_id=request_id))
-        target = url_for("delivery_requests.edit_stock_response", request_id=request_id, return_to=_warehouse_return_url())
-        if request.is_json:
-            return jsonify(ok=True, redirect=target)
-        return redirect(target)
-    selected_po = None
-    if row.operations_order is not None:
-        selected_po = {"id": str(row.operations_order_id), "text": row.operations_order.external_po_number,
-            "po_number": row.operations_order.external_po_number,
-            "po_date": row.operations_order.po_date.isoformat() if row.operations_order.po_date else None,
-            "status": "Selected", "area_name": row.celiac_area_name, "line_count": len(row.lines)}
-    return render_template("delivery_requests/celiac_select_po.html", delivery_request=row,
-        return_to=url_for("delivery_requests.request_details", request_id=row.id, return_to=_warehouse_return_url()), selected_po=selected_po,
-        selected_lines=[{"id": str(line.operations_entry_id), "requested_qty": str(line.requested_qty)} for line in row.lines])
+        # Previously open clients cannot persist preparation through the former
+        # intermediate selector. The canonical selection service is still used
+        # within the final response transaction.
+        return jsonify(ok=False, error="Select the Celiac PO in Stock Response preparation. It is saved only when Send Warehouse Response succeeds."), 409
+    return redirect(url_for("delivery_requests.edit_stock_response", request_id=request_id,
+        return_to=_warehouse_return_url()))
 
 
 @bp.get("/operations/private/new")
@@ -775,9 +751,11 @@ def operations_request_details(request_id: int):
         and (row.offer.expires_at is None or row.offer.expires_at > utcnow())
         and can_respond_to_warehouse_request(current_user, row)
     )
+    from .schedule_lifecycle import current_bookings
+    has_current_bookings = bool(current_bookings(row)) if row.booking_header is not None else False
     can_cancel = bool(
         row.status in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_AWAITING_RESPONSE, DELIVERY_REQUEST_PENDING_APPROVAL, DELIVERY_REQUEST_RETURNED}
-        and row.booking_header is None
+        and not has_current_bookings
         and is_requester_or_admin
         and request_permissions.edit
     )
@@ -800,7 +778,7 @@ def operations_request_details(request_id: int):
         approval_permissions=approval_permissions(current_user), can_edit_returned=can_edit_returned,
         requester_edit_url=url_for('delivery_requests.requester_edit', request_id=row.id) if can_edit_returned else None,
         delivery_request=scoped, offer_by_line=offer_map, comparison_groups=comparisons, has_suggestions=bool(suggestions), can_respond=can_respond, can_cancel=can_cancel,
-        can_request_changes=bool(row.offer and row.offer.status in {OFFER_STATUS_AWAITING_RESPONSE,OFFER_STATUS_UNABLE_TO_SUPPLY} and can_respond_to_warehouse_request(current_user, row) and not row.booking_header and (row.offer.expires_at is None or row.offer.expires_at > utcnow())),
+        can_request_changes=bool(row.offer and row.offer.status in {OFFER_STATUS_AWAITING_RESPONSE,OFFER_STATUS_UNABLE_TO_SUPPLY} and can_respond_to_warehouse_request(current_user, row) and not has_current_bookings and (row.offer.expires_at is None or row.offer.expires_at > utcnow())),
         revisions=__import__('SIERRA_HEALTHCARE.app.modules.delivery_requests.revisions',fromlist=['revision_history']).revision_history(row.offer,request_line_ids=[line.id for line in scoped.lines],public_only=True,request_id=row.id),
     )
 
@@ -927,12 +905,8 @@ def warehouse_draft_summary_pdf(request_id: int):
                 ensure_receipt_eligible(receipt,source.location,error_type=ValueError)
                 if receipt.exp_date < business_today() or quantity > max(0,available.get(source_id,0)):
                     raise ValueError('Selected draft stock is expired or exceeds current Available Quantity.')
-        # A draft PDF is not proof of accepted substitution: the request mode and
-        # one-original alternative rules are also checked on actual submission.
-        if request_row.request_mode == REQUEST_MODE_ORIGINAL_ONLY and payload.get('groups'):
-            for group in payload['groups']:
-                if group.get('original_only_stock_proposal') is not True or len(group.get('originals') or []) != 1:
-                    raise ValueError('Original Only requires an explicit, single-original stock-backed proposal.')
+        if not request_row.effective_replacement_allowed and payload.get('groups'):
+            raise ValueError('Replacement groups are not authorized by the original Sales request.')
         from .delivery_timing import validate_delivery_confirmation, confirmation_timing_payload
         draft_timing = confirmation_timing_payload(validate_delivery_confirmation(request_row, payload))
         po_ref = request_row.order_reference
@@ -952,6 +926,7 @@ def warehouse_draft_summary_pdf(request_id: int):
                       if line.operations_entry is not None and getattr(line.operations_entry, 'delivery_location', None))) or None,
             celiac_area=request_row.celiac_area_name if request_row.is_celiac else None,
             number_of_meals=request_row.number_of_meals if request_row.is_celiac else None,
+            number_of_breads=request_row.number_of_breads if request_row.is_celiac else None,
             box_size=getattr(request_row, "box_size", None) if request_row.is_celiac else None,
             replacement_allowed=request_row.effective_replacement_allowed if not (request_row.is_private and request_row.replacement_allowed is None) else None)
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
@@ -1173,56 +1148,69 @@ def prepare_offer(request_id: int):
 @login_required
 def edit_stock_response(request_id: int):
     _warehouse_edit_required()
-    _expire_due_offers(request_id=request_id)
-    row = db.session.execute(delivery_request_by_id_statement(request_id, user=current_user)).scalar_one_or_none()
-    if row is None:
-        abort(404)
-    if row.status not in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_REVISION} or (current_cycle_offer(row) is not None and row.status != DELIVERY_REQUEST_REVISION):
-        flash("This Delivery Request is no longer pending Warehouse review.", "warning")
-        return redirect(url_for("delivery_requests.request_details", request_id=request_id))
-    if row.is_celiac:
-        if row.operations_order_id is None or not row.lines:
-            return redirect(url_for("delivery_requests.select_celiac_po", request_id=request_id))
-        # Invalid/missing denominations and stale remaining values belong on
-        # this full request page, alongside every other requested line.
-    remaining_by_line = _remaining_for_request(row)
-    from .celiac import celiac_request_validation
-    celiac_validation = celiac_request_validation(row, actor_user=current_user) if row.is_celiac else {}
-    from SIERRA_HEALTHCARE.app.modules.delivery_requests.revisions import editor_payload
+    from .preparation import _authorized_request
     try:
-        editor_data = editor_payload(row)
-        editor_data['workflow_cycle'] = row.workflow_cycle
-    except ValueError as exc:
-        current_app.logger.exception("Warehouse revision prefill failed request_id=%s", request_id)
-        flash(str(exc), "error")
+        row = _authorized_request(request_id, current_user)
+    except DeliveryRequestOfferError as exc:
+        if exc.status_code in {403, 404}:
+            abort(exc.status_code, description=str(exc))
+        flash(str(exc), "warning")
         return redirect(url_for("delivery_requests.request_details", request_id=request_id))
-    # One canonical, grouped lookup for this request's original items. This
-    # read-only snapshot exposes the alternative action before opening batches;
-    # the stock picker and final service still revalidate current availability.
-    from SIERRA_HEALTHCARE.app.modules.inventory.availability import available_by_item_statement
-    from .models import retained_offer_edit_id
-    item_ids = {line.item_id for line in row.lines}
-    available = {int(stock.item_id): int(stock.available_qty or 0)
-                 for stock in db.session.execute(available_by_item_statement(item_ids, exclude_offer_id=retained_offer_edit_id(row)))} if item_ids else {}
-    original_availability = {str(line.id): str(available.get(line.item_id, 0)) for line in row.lines}
-    # Restore the prior working Replacement Allowed editor without changing
-    # the Original Only stock preparation or its suggestion-only controls.
-    editor_template = (
-        "delivery_requests/group_offer_replacement_allowed.html"
-        if row.effective_replacement_allowed
-        else "delivery_requests/group_offer.html"
-    )
-    from .response_policy import original_requester_identity
-    return render_template(
-        editor_template,
-        original_requester=original_requester_identity(row),
-        delivery_request=row,
-        remaining_by_line=remaining_by_line,
-        original_availability=original_availability,
-        celiac_validation=celiac_validation,
-        editor_data=editor_data,
-        return_to=_warehouse_return_url(),
-    )
+    return render_template("delivery_requests/stock_response.html", delivery_request=row,
+        response_config={"urls": _preparation_urls(row.id)}, return_to=_warehouse_return_url())
+
+
+def _preparation_urls(request_id):
+    return {"data": url_for("delivery_requests.stock_response_data", request_id=request_id),
+        "stock": url_for("delivery_requests.stock_response_stock", request_id=request_id),
+        "send": url_for("delivery_requests.send_offer", request_id=request_id),
+        "summary_pdf": url_for("delivery_requests.preparation_summary_pdf", request_id=request_id),
+        "po_search": url_for("delivery_requests.lookup_celiac_pos", request_id=request_id),
+        "details": url_for("delivery_requests.request_details", request_id=request_id)}
+
+
+def _preparation_error(exc):
+    return jsonify(ok=False, error=str(exc), line_errors=getattr(exc, "line_errors", [])), getattr(exc, "status_code", 400)
+
+
+@bp.post("/<int:request_id>/preparation-summary.pdf")
+@login_required
+def preparation_summary_pdf(request_id):
+    """Download the current temporary preparation; no response or stock writes."""
+    _warehouse_edit_required()
+    from .draft_pdf import build_preparation_summary_pdf
+    try:
+        content, filename = build_preparation_summary_pdf(request_id, request.get_json(silent=True), current_user)
+    except (DeliveryRequestOfferError, DeliveryRequestValidationError, ValueError) as exc:
+        return _preparation_error(exc)
+    return send_file(BytesIO(content), mimetype="application/pdf", as_attachment=True,
+        download_name=filename, max_age=0)
+
+
+@bp.get("/<int:request_id>/stock-response-data")
+@login_required
+def stock_response_data(request_id):
+    _warehouse_edit_required()
+    from .preparation import preparation_data
+    try:
+        result = preparation_data(request_id, current_user, po_id=request.args.get("po_id"))
+        return jsonify({**result, "urls": _preparation_urls(request_id)})
+    except (DeliveryRequestOfferError, DeliveryRequestValidationError) as exc:
+        return _preparation_error(exc)
+
+
+@bp.get("/<int:request_id>/stock-response-stock")
+@login_required
+def stock_response_stock(request_id):
+    _warehouse_edit_required()
+    from .preparation import preparation_stock
+    try:
+        return jsonify(preparation_stock(request_id, current_user,
+            line_keys=request.args.get("line_keys"), method=request.args.get("method"),
+            po_id=request.args.get("po_id"), search=request.args.get("q", ""),
+            warehouse_id=request.args.get("warehouse_id"), page=request.args.get("page", "1")))
+    except (DeliveryRequestOfferError, DeliveryRequestValidationError) as exc:
+        return _preparation_error(exc)
 
 
 def _stock_response_context(row):
@@ -1317,19 +1305,8 @@ def lookup_offer_items(request_id: int):
     if request.args.get('suggestion') == '1':
         if request_row.request_type == REQUEST_TYPE_PRIVATE or request_row.request_mode not in {REQUEST_MODE_ORIGINAL_ONLY, REQUEST_MODE_REPLACEMENT_ALLOWED}:
             return jsonify({'ok':False,'error':'Replacement suggestions are not permitted for this request.'}),403
-        if request_row.request_mode == REQUEST_MODE_ORIGINAL_ONLY:
-            from SIERRA_HEALTHCARE.app.modules.delivery_requests.suggestion_policy import original_only_suggestion_eligible
-            from SIERRA_HEALTHCARE.app.modules.inventory.availability import available_by_item_statement
-            remaining = _remaining_for_request(request_row)
-            original_available = db.session.execute(
-                available_by_item_statement([int(request_line.item_id)])
-            ).first()
-            stock_qty = int(original_available.available_qty or 0) if original_available else 0
-            if not original_only_suggestion_eligible(
-                request_row.request_mode, request_row.request_type,
-                stock_qty, min(int(request_line.requested_qty), max(0, int(remaining.get(int(request_line.id), 0))))
-            ):
-                return jsonify({'ok':False,'error':'The original Item has enough eligible stock or no outstanding requirement; a suggestion is not available.'}),403
+        if not request_row.effective_replacement_allowed:
+            return jsonify(ok=False, error="Replacement is not allowed by the original Sales request."), 403
         if len(q) < 2:
             return jsonify({'ok':True,'results':[],'page':1,'pages':1,'total':0,'per_page':10,'has_next':False,'has_prev':False,'search_required':True})
         pattern = '%' + q[:160].replace('\\','\\\\').replace('%','\\%').replace('_','\\_') + '%'
@@ -1337,6 +1314,9 @@ def lookup_offer_items(request_id: int):
             Item.is_active.is_(True),Item.id != request_line.item_id,
             item_cost_visibility_predicate(current_user), item_cost_visibility_predicate(request_row.requested_by),
             or_(Item.item_name.ilike(pattern,escape='\\'),Item.item_code.ilike(pattern,escape='\\'),Item.nupco_code.ilike(pattern,escape='\\')))
+        if request_row.is_celiac:
+            from .celiac import celiac_tender_item_predicate
+            query = query.where(celiac_tender_item_predicate())
         total=int(db.session.scalar(select(func.count()).select_from(query.order_by(None).subquery())) or 0)
         pages=max(1,(total+9)//10)
         if page>pages:page=1
@@ -1370,10 +1350,14 @@ def lookup_offer_items(request_id: int):
             "total": 0, "start": 0, "end": 0, "has_prev": False, "has_next": False,
         })
 
+    authorized_items = select(Item.id).where(item_cost_visibility_predicate(current_user), item_cost_visibility_predicate(request_row.requested_by))
+    if request_row.is_celiac:
+        from .celiac import celiac_tender_item_predicate
+        authorized_items = authorized_items.where(celiac_tender_item_predicate())
     kwargs = dict(
         today=business_today(), supplier_id=supplier_id, item_type_id=item_type_id,
         exclude_item_ids=(int(request_line.item_id),), page=page, limit=10, allow_expired=False,
-        authorized_item_ids=select(Item.id).where(item_cost_visibility_predicate(current_user), item_cost_visibility_predicate(request_row.requested_by)),
+        authorized_item_ids=authorized_items,
     )
     rows = list(db.session.execute(active_item_lookup_statement(q, **kwargs)))
     if not rows and page > 1:
@@ -1415,22 +1399,16 @@ def lookup_offer_stock(request_id: int):
     request_line = next((line for line in request_row.lines if int(line.id) == int(request_line_id)), None)
     if request_line is None:
         return jsonify({"ok": False, "error": "Delivery Request Line not found."}), 404
-    if request_row.is_private and not request_row.effective_replacement_allowed and int(item_id) != int(request_line.item_id):
-        return jsonify({"ok": False, "error": "Replacement Allowed is No for this Private / Cash request."}), 403
-    if request_row.request_type != REQUEST_TYPE_PRIVATE and request_row.request_mode == REQUEST_MODE_ORIGINAL_ONLY and int(item_id) != int(request_line.item_id):
-        if request.args.get('original_only_proposal') != '1' or request_row.request_type not in {REQUEST_TYPE_PO_DELIVERY, REQUEST_TYPE_CELIAC}:
-            return jsonify({"ok": False, "error": "Original Only requires an explicit alternative stock proposal."}), 403
-        from .suggestion_policy import original_only_suggestion_eligible
-        from SIERRA_HEALTHCARE.app.modules.inventory.availability import available_by_item_statement
-        stock = db.session.execute(available_by_item_statement([int(request_line.item_id)], exclude_offer_id=retained_offer_edit_id(request_row))).first()
-        eligible = int(stock.available_qty or 0) if stock else 0
-        effective = min(int(request_line.requested_qty), max(0,int(_remaining_for_request(request_row).get(int(request_line.id),0))))
-        if not original_only_suggestion_eligible(request_row.request_mode,request_row.request_type,eligible,effective):
-            return jsonify({"ok":False,"error":"A stock-backed alternative is available only when the original Item has a current shortage."}),403
-    actual_item = db.session.scalar(select(Item).where(Item.id == int(item_id),
-        item_cost_visibility_predicate(current_user), item_cost_visibility_predicate(request_row.requested_by)))
+    if not request_row.effective_replacement_allowed and int(item_id) != int(request_line.item_id):
+        return jsonify({"ok": False, "error": "Replacement is not allowed by the original Sales request."}), 403
+    actual_item_statement = select(Item).where(Item.id == int(item_id),
+        item_cost_visibility_predicate(current_user), item_cost_visibility_predicate(request_row.requested_by))
+    if request_row.is_celiac:
+        from .celiac import celiac_tender_item_predicate
+        actual_item_statement = actual_item_statement.where(celiac_tender_item_predicate())
+    actual_item = db.session.scalar(actual_item_statement)
     if actual_item is None or not actual_item.is_active:
-        return jsonify({"ok": False, "error": "Select an active Item."}), 400
+        return jsonify({"ok": False, "error": "Select an active Celiac Tender Item." if request_row.is_celiac else "Select an active Item."}), 400
     batches = db.session.execute(
         active_batches_for_item_statement(int(item_id), today=business_today(), exclude_offer_id=retained_offer_edit_id(request_row))
     ).all()
@@ -1487,7 +1465,11 @@ def send_offer(request_id: int):
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict):
             return jsonify(ok=False, error="A complete Warehouse response is required."), 400
-        offer = create_warehouse_offer(request_id=request_id, payload=payload, actor_id=int(current_user.id))
+        if payload.get("workflow") == "STOCK_RESPONSE_V3":
+            from .preparation import submit_preparation
+            offer = submit_preparation(request_id, payload, current_user)
+        else:
+            offer = create_warehouse_offer(request_id=request_id, payload=payload, actor_id=int(current_user.id))
         request_row = offer.delivery_request
         replayed = bool(getattr(offer, "_submission_replayed", False))
         unable_only = offer.status == OFFER_STATUS_UNABLE_TO_SUPPLY
@@ -1518,11 +1500,11 @@ def send_offer(request_id: int):
         committing = True
         db.session.commit()
         return jsonify(response)
-    except DeliveryRequestOfferError as exc:
+    except (DeliveryRequestOfferError, DeliveryRequestValidationError) as exc:
         db.session.rollback()
         conflict = any(text in str(exc) for text in ("another session", "already has Warehouse response", "Only a Delivery Request pending", "changed", "denomination", "Remaining Eligible"))
         details = {}
-        # Return row-specific current errors without discarding browser drafts.
+        # Return current errors without discarding selections on the open page.
         # Re-read only after rollback, through the same whole-request scope.
         row = db.session.execute(delivery_request_by_id_statement(request_id, user=current_user)).scalar_one_or_none()
         if row is not None and row.is_celiac:
@@ -1728,7 +1710,7 @@ def request_changes(request_id):
             emit_event(user_ids=(offer.created_by_user_id,),permission_key='warehouse_delivery_requests',capability='edit',**values)
         else:
             emit_permission_event(permission_key='warehouse_delivery_requests',capability='edit',**values)
-        response = dict(ok=True,version=offer.version,warnings=communication_warnings(),message='Returned to Warehouse for revision. Previous selections are retained; stock is revalidated on resubmission.')
+        response = dict(ok=True,version=offer.version,warnings=communication_warnings(),message='Returned to Warehouse for revision. The previous submitted response remains in history; Warehouse starts fresh and stock is revalidated on final submission.')
         db.session.commit()
         return jsonify(response)
     except DeliveryRequestOfferError as exc:

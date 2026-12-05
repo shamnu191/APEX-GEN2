@@ -4,10 +4,10 @@ from collections import defaultdict
 from decimal import Decimal
 from io import BytesIO
 
-from flask import Blueprint, jsonify, render_template, request, send_file, url_for
+from flask import Blueprint, abort, current_app, jsonify, render_template, request, send_file, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from openpyxl import load_workbook
 
 from SIERRA_HEALTHCARE.app.core.excel import excel_report_filename, xlsx_response_bytes
@@ -19,7 +19,7 @@ from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.invoices.models import INVOICE_STATUS_ACTIVE, Invoice, InvoiceLine
 from SIERRA_HEALTHCARE.app.modules.invoices.queries import invoice_export_lines_statement, invoice_line_list_statement, invoice_quantity_filter, visible_lines_statement
 from SIERRA_HEALTHCARE.app.modules.invoices.services import (
-    InvoiceValidationError, MAX_BULK_ROWS, groups_from_bulk_rows, invoice_number_exists, order_line_states,
+    InvoiceValidationError, MAX_BULK_ROWS, groups_from_bulk_rows, invoice_identity_for_number, invoice_number_exists, order_line_states,
     resolve_bulk_po_lines, resolve_bulk_rows, save_invoice_groups, searchable_orders, serialize_line_state, update_invoice_header as update_invoice_header_service,
 )
 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import scope_for_user
@@ -116,8 +116,25 @@ def list_invoices():
 def add_invoice():
     from SIERRA_HEALTHCARE.app.core.timezone import business_today
     from .operations_services import permissions
+    from .commitments import booking_id_from_payload
+    booking_context = None
+    try:
+        booking_id = booking_id_from_payload(request.args)
+        if booking_id:
+            from SIERRA_HEALTHCARE.app.modules.customer_delivery.services import booking_invoice_credits
+            from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBookingHeader
+            credits = booking_invoice_credits(current_user, booking_id)
+            if not any(credits.values()):
+                raise InvoiceValidationError('This delivery booking has no uninvoiced quantity remaining.')
+            header = db.session.get(OperationsBookingHeader, booking_id)
+            booking_context = dict(booking_header_id=str(header.id), booking_ref=header.booking_ref,
+                operations_order_id=str(header.operations_order_id), po_number=header.order.external_po_number)
+    except (ValueError, InvoiceValidationError) as exc:
+        abort(400, description=str(exc))
+    except PermissionError as exc:
+        abort(403, description=str(exc))
     return render_template(
-        "invoices/add.html", invoice_permissions=module_permissions(current_user, PERMISSION_KEY),
+        "invoices/add.html", booking_context=booking_context, invoice_permissions=module_permissions(current_user, PERMISSION_KEY),
         money_hidden=_money_hidden(), invoice_business_date=business_today().isoformat(), invoice_action_permissions=permissions(current_user),
     )
 
@@ -137,11 +154,29 @@ def bulk_entry():
 @invoices_edit_required
 def check_number():
     value = request.args.get("invoice_number", "")
+    status = 200
     try:
-        exists = invoice_number_exists(value)
+        identity = invoice_identity_for_number(value)
+        exists = identity is not None
+        payload = {'ok': True, 'exists': exists,
+            'message': 'Invoice Number already exists.' if exists else 'Invoice Number is available.'}
+        # Existence is required by the shared uniqueness scope. A details link
+        # is returned only if the entire existing invoice is authorized.
+        if exists and module_permissions(current_user, PERMISSION_KEY).view:
+            from .operations_services import _base_register
+            authorized = _base_register(current_user, invoice_ids=(identity,))
+            if db.session.scalar(select(authorized.c.id).where(authorized.c.id == identity)) is not None:
+                payload['existing_url'] = url_for('invoices.invoice_details', invoice_id=identity)
     except InvoiceValidationError as exc:
-        return jsonify(ok=False, error=str(exc)), 400
-    return jsonify(ok=True, exists=exists, message="Invoice number already exists." if exists else "Invoice number is available.")
+        payload, status = {'ok': False, 'error': str(exc)}, 400
+    except SQLAlchemyError:
+        db.session.rollback()
+        current_app.logger.exception('Invoice Number lookup failed.')
+        payload, status = {'ok': False, 'error': 'Invoice Number could not be checked. Please try again.'}, 503
+    response = jsonify(payload)
+    response.status_code = status
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
 
 
 @bp.get("/lookup/orders")
@@ -149,7 +184,8 @@ def check_number():
 @invoices_edit_required
 def lookup_orders():
     try:
-        rows = searchable_orders(current_user, request.args.get("q", ""))
+        from .manual import orders
+        rows = orders(current_user, request.args.get("q", ""))
     except InvoiceValidationError as exc:
         return jsonify(ok=False, error=str(exc)), 400
     return jsonify(ok=True, results=rows)
@@ -159,9 +195,182 @@ def lookup_orders():
 @login_required
 @invoices_edit_required
 def lookup_order_lines(order_id: int):
-    states = order_line_states(current_user, order_id)
-    include_money = not _money_hidden()
-    return jsonify(ok=True, results=[serialize_line_state(row, include_money=include_money) for row in states])
+    from .manual import order_lines
+    from .commitments import booking_id_from_payload
+    try:
+        return jsonify(ok=True, **order_lines(current_user, order_id, include_money=not _money_hidden(),
+            booking_header_id=booking_id_from_payload(request.args), query=request.args.get('q',''),
+            page=request.args.get('page',1), per_page=request.args.get('per_page',10)))
+    except InvoiceValidationError as exc:
+        return _preparation_error(exc)
+    except PermissionError as exc:
+        return _preparation_error(exc, 403)
+
+
+@bp.get('/lookup/items')
+@login_required
+@invoices_edit_required
+def lookup_items():
+    from .manual import item_options
+    try:
+        return jsonify(ok=True, **item_options(current_user, request.args.get('q',''),
+            page=request.args.get('page',1), per_page=request.args.get('per_page',10)))
+    except InvoiceValidationError as exc:
+        return _preparation_error(exc)
+    except PermissionError as exc:
+        return _preparation_error(exc,403)
+
+
+def _preparation_error(exc, status=400):
+    db.session.rollback()
+    return jsonify(ok=False, error=str(exc)), status, {'Cache-Control': 'private, no-store'}
+
+
+@bp.get('/api/bookings')
+@login_required
+@invoices_edit_required
+def list_active_bookings():
+    try:
+        from .booking_creation import search
+        data=search(current_user,request.args.get('q',''),page=request.args.get('page',1),per_page=request.args.get('per_page',10))
+        return jsonify(ok=True,**data),200,{'Cache-Control':'private, no-store'}
+    except InvoiceValidationError as exc:return _preparation_error(exc)
+    except PermissionError as exc:return _preparation_error(exc,403)
+    except SQLAlchemyError:
+        current_app.logger.exception('Active booking invoice choices could not be loaded.')
+        return _preparation_error(InvoiceValidationError('Active bookings could not be loaded. Please try again.'),503)
+
+
+@bp.get('/api/bookings/<kind>/<int:booking_id>')
+@login_required
+@invoices_edit_required
+def active_booking_details(kind,booking_id):
+    try:
+        from .booking_creation import detail
+        data=detail(current_user,kind,booking_id,operations_order_id=request.args.get('operations_order_id'),include_money=not _money_hidden())
+        return jsonify(ok=True,booking=data),200,{'Cache-Control':'private, no-store'}
+    except InvoiceValidationError as exc:return _preparation_error(exc)
+    except PermissionError as exc:return _preparation_error(exc,403)
+    except SQLAlchemyError:
+        current_app.logger.exception('Booked invoice information could not be loaded.')
+        return _preparation_error(InvoiceValidationError('The booked invoice information could not be loaded. Please try again.'),503)
+
+
+@bp.post('/api/preview')
+@login_required
+@invoices_edit_required
+def preview_invoice():
+    try:
+        from .manual import preview
+        data = preview(current_user, request.get_json(silent=True), include_money=not _money_hidden())
+        return jsonify(ok=True, **data), 200, {'Cache-Control': 'private, no-store'}
+    except InvoiceValidationError as exc: return _preparation_error(exc)
+    except PermissionError as exc: return _preparation_error(exc, 403)
+    except SQLAlchemyError:
+        current_app.logger.exception('Invoice preview could not be loaded.')
+        return _preparation_error(InvoiceValidationError('Invoice information could not be loaded. Your entered values have been kept; please try again.'), 503)
+
+
+@bp.get('/<int:invoice_id>/amend')
+@login_required
+@invoices_edit_required
+def amend_invoice(invoice_id):
+    try:
+        from .amendments import _load
+        from .operations_services import permissions
+        invoice, _, _, _ = _load(current_user, invoice_id)
+        return render_template('invoices/add.html', amend_invoice_id=str(invoice_id),
+            invoice_permissions=module_permissions(current_user, PERMISSION_KEY), money_hidden=_money_hidden(),
+            invoice_business_date=invoice.invoice_date.isoformat(), invoice_action_permissions=permissions(current_user)), 200, {'Cache-Control': 'private, no-store'}
+    except InvoiceValidationError as exc: return _preparation_error(exc)
+    except PermissionError as exc: return _preparation_error(exc, 403)
+
+
+@bp.get('/api/invoices/<int:invoice_id>/amend-options')
+@login_required
+@invoices_edit_required
+def amend_options(invoice_id):
+    try:
+        from .amendments import options
+        return jsonify(ok=True, **options(current_user, invoice_id, include_money=not _money_hidden(),
+            operations_order_id=request.args.get('operations_order_id'),
+            order_supplied='operations_order_id' in request.args, query=request.args.get('q',''),
+            page=request.args.get('page',1), per_page=request.args.get('per_page',10))), 200, {'Cache-Control': 'private, no-store'}
+    except InvoiceValidationError as exc: return _preparation_error(exc)
+    except PermissionError as exc: return _preparation_error(exc, 403)
+    except SQLAlchemyError:
+        current_app.logger.exception('Invoice amendment options could not be loaded.')
+        return _preparation_error(InvoiceValidationError('Invoice items could not be loaded. Please try again.'), 503)
+
+
+@bp.post('/api/invoices/<int:invoice_id>/amend-review')
+@login_required
+@invoices_edit_required
+def preview_amendment(invoice_id):
+    try:
+        from .amendments import preview
+        data = preview(current_user, invoice_id, request.get_json(silent=True), include_money=not _money_hidden())
+        return jsonify(ok=True, **data), 200, {'Cache-Control': 'private, no-store'}
+    except InvoiceValidationError as exc: return _preparation_error(exc)
+    except PermissionError as exc: return _preparation_error(exc, 403)
+    except SQLAlchemyError:
+        current_app.logger.exception('Invoice amendment review could not be loaded.')
+        return _preparation_error(InvoiceValidationError('The amendment could not be reviewed. Your entered values have been kept; please try again.'), 503)
+
+
+@bp.post('/api/invoices/<int:invoice_id>/amend')
+@login_required
+@invoices_edit_required
+def confirm_amendment(invoice_id):
+    try:
+        from .amendments import confirm
+        from . import operations_services as service
+        from .operations_routes import FILTER_KEYS
+        payload=request.get_json(silent=True)
+        if not isinstance(payload,dict):
+            raise InvoiceValidationError('Provide valid amendment information.')
+        supplied=payload.get('view_filters',{})
+        if not isinstance(supplied,dict) or any(not isinstance(value,(str,int,float,type(None))) for value in supplied.values()):
+            raise InvoiceValidationError('The current invoice filters must be a valid form.')
+        sublist=service.normalize_sublist(payload.get('sublist') or 'all')
+        current_filters={key:supplied.get(key,'') for key in FILTER_KEYS}
+        current_filters['sublist']=sublist
+        result = confirm(current_user, invoice_id, payload, listing_filters=current_filters,
+            visible_ids=payload.get('visible_ids',[]))
+        db.session.flush()
+        result['invoice']=service.detail_data(current_user,invoice_id,sublist)
+        result['version']=result['invoice']['version']
+        if result.get('replayed'):
+            result['listing_absolute']=service.listing_absolute_state(current_user,current_filters)
+        db.session.commit()
+        return jsonify(ok=True, **result, redirect=url_for('invoices.invoice_details', invoice_id=invoice_id)), 200, {'Cache-Control': 'private, no-store'}
+    except InvoiceValidationError as exc: return _preparation_error(exc)
+    except PermissionError as exc: return _preparation_error(exc, 403)
+    except IntegrityError:
+        return _preparation_error(InvoiceValidationError('The invoice changed concurrently. Review its current items before confirming again.'), 409)
+    except SQLAlchemyError:
+        current_app.logger.exception('Invoice amendment could not be saved.')
+        return _preparation_error(InvoiceValidationError('The amendment could not be saved. Your entered values have been kept; retry the same confirmation.'), 503)
+
+
+@bp.get('/<int:invoice_id>/pdf')
+@login_required
+@invoices_view_required
+def invoice_pdf(invoice_id):
+    try:
+        from .invoice_pdf import load_document, render, filename, InvoicePDFError
+        document = load_document(current_user, invoice_id)
+        response = send_file(BytesIO(render(document, current_app.config)), mimetype='application/pdf',
+            as_attachment=True, download_name=filename(document), max_age=0, conditional=False, etag=False)
+        response.headers['Cache-Control'] = 'private, no-store'
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.vary.add('Cookie')
+        return response
+    except PermissionError as exc: return _preparation_error(exc, 403)
+    except (InvoiceValidationError, InvoicePDFError) as exc: return _preparation_error(exc)
+    except SQLAlchemyError:
+        current_app.logger.exception('Invoice PDF could not be generated.')
+        return _preparation_error(InvoiceValidationError('The invoice document could not be loaded. Please try again.'), 503)
 
 
 @bp.post("/create")
@@ -170,29 +379,22 @@ def lookup_order_lines(order_id: int):
 def create_invoice():
     payload = request.get_json(silent=True) or {}
     try:
-        groups = [{
-            "invoice_number": payload.get("invoice_number"),
-            "invoice_date": payload.get("invoice_date"),
-            "currency": payload.get("currency"),
-            "receipt": payload.get("receipt"),
-            "asn_number": payload.get("asn_number"),
-            "gr_number": payload.get("gr_number"),
-            "sus_number": payload.get("sus_number"),
-            "paid": payload.get("paid"),
-            "payment_date": payload.get("payment_date"),
-            "remarks": payload.get("remarks"),
-            "lines": payload.get("lines") or [],
-        }]
-        created = save_invoice_groups(groups=groups, actor_user=current_user, bulk=False)
+        from .manual import create
+        result = create(current_user, payload)
         db.session.commit()
-        invoice = created[0]
-        return jsonify(ok=True, invoice_id=int(invoice.id), invoice_number=invoice.invoice_number, redirect=url_for("invoices.invoice_details", invoice_id=invoice.id))
+        return jsonify(ok=True, **result, redirect=url_for("invoices.invoice_details", invoice_id=int(result['invoice_id'])))
     except InvoiceValidationError as exc:
         db.session.rollback()
         return jsonify(ok=False, error=str(exc), errors=exc.errors), 400
     except IntegrityError:
         db.session.rollback()
         return jsonify(ok=False, error="Invoice number already exists."), 409
+    except PermissionError as exc:
+        db.session.rollback()
+        return jsonify(ok=False, error=str(exc)), 403
+    except SQLAlchemyError:
+        current_app.logger.exception('Manual invoice could not be saved.')
+        return _preparation_error(InvoiceValidationError('The invoice could not be saved. Your entered values have been kept; retry the same confirmation.'), 503)
 
 
 @bp.post("/bulk/resolve")
@@ -393,15 +595,18 @@ def excel_template():
 @login_required
 @invoices_view_required
 def export_invoices():
-    from .operations_services import export_data
+    from .operations_services import export_data, normalize_sublist
     from .operations_routes import filters
     try:
-        output=export_data(current_user,filters())
+        selected_filters=filters()
+        output=export_data(current_user,selected_filters)
     except PermissionError as exc:
         return jsonify(ok=False,error=str(exc)),403
     except InvoiceValidationError as exc:
         return jsonify(ok=False,error=str(exc)),400
-    return send_file(output,as_attachment=True,download_name=excel_report_filename("Operations_Invoices"),
+    filename=('APEX_Cancelled_Invoices.xlsx' if normalize_sublist(selected_filters.get('sublist'))=='cancelled'
+        else excel_report_filename("Operations_Invoices"))
+    return send_file(output,as_attachment=True,download_name=filename,
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",max_age=0)
 
 

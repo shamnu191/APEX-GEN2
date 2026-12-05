@@ -1,1 +1,1 @@
-"""Healthcare-only fixed Celiac meal denominations."""
+"""Healthcare Celiac Tender categories and independent box denominations."""

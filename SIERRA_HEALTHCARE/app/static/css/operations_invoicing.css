@@ -88,3 +88,23 @@ body.invoice-fullscreen-mode:has(.iv-workspace) .app-shell,body.invoice-fullscre
 .iv-derived-indicator{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.iv-derived-indicator small{font-size:10px;color:var(--apex-text-secondary)}
 @media(max-width:900px){#invoiceExcelModal .invoice-excel-metrics{grid-template-columns:repeat(4,minmax(75px,1fr))}#invoiceExcelModal .erp-modal-body{padding:14px}#invoiceExcelModal .invoice-excel-preview-nav{align-items:flex-start;flex-direction:column}}
 @media(max-width:560px){#invoiceExcelModal .invoice-excel-metrics{grid-template-columns:repeat(2,minmax(75px,1fr))}#invoiceExcelModal .invoice-excel-opening-row{align-items:stretch;flex-direction:column}#invoiceExcelModal .invoice-excel-opening-row>input{width:100%}}
+
+/* 0263: invoice amendments and read-only document download. */
+.iv-invoice-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:14px;border-top:1px solid var(--iv-border);padding-top:12px}
+.iv-invoice-amend-action,.iv-invoice-document-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.iv-invoice-document-actions{margin-left:auto}
+.iv-invoice-actions .btn{font-size:12px;min-height:33px;padding:7px 12px}
+.iv-invoice-action-note{font-size:11px;line-height:1.45;color:var(--iv-muted);margin:8px 0 0;overflow-wrap:anywhere}
+@media(max-width:600px){.iv-invoice-document-actions{margin-left:0}.iv-invoice-actions{gap:8px}}
+
+/* Explicit source references and physical coverage remain independent of GR. */
+.iv-physical-delivery{margin:18px 0;border:1px solid var(--border-color,#dce3eb);border-radius:12px;padding:14px;background:var(--surface,#fff)}
+.iv-physical-delivery>summary{display:flex;gap:12px;align-items:center;justify-content:space-between;cursor:pointer;font-weight:700;list-style:revert}
+.iv-physical-delivery h3{font-size:.95rem;margin:18px 0 8px}.iv-delivery-summary{display:flex;flex-wrap:wrap;gap:10px 22px;margin:14px 0;color:var(--text-muted,#586779)}
+.iv-transfer-references a,.iv-transfer-references>span{display:block;padding:3px 0}.iv-transfer-references>summary{cursor:pointer;font-weight:600}
+#invoiceHeaderTransferReferences{display:flex;flex-direction:column;align-items:flex-start;gap:5px;overflow-wrap:anywhere}
+#invoiceHeaderTransferReferences>.iv-transfer-references{font-size:11px;font-weight:650;color:inherit}
+.iv-physical-delivery>.btn{margin-top:14px}.iv-physical-delivery .iv-table-scroll{max-width:100%}
+
+/* The amendment form retains the mounted register behind its dialog. */
+.iv-amend-dialog{width:min(1380px,96vw);max-width:96vw;height:94vh;max-height:94vh;padding:0;overflow:hidden}.iv-amend-dialog[open]{display:flex;flex-direction:column}.iv-amend-dialog .iv-dialog-head{flex:0 0 auto}.iv-amend-dialog iframe{border:0;width:100%;flex:1;min-height:0;background:var(--surface,#fff)}

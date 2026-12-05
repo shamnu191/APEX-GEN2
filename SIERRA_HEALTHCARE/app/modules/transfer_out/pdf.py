@@ -389,10 +389,10 @@ def build_transfer_out_pdf(transfer, *, celiac_contexts=()) -> BytesIO:
     for context in celiac_contexts:
         story.extend([
             Paragraph('CELIAC DELIVERY REQUEST', styles['section']),
-            _items_table(['Request / Selected PO', 'Area / Hospital', 'Meals / Replacement Allowed'], [[
+            _items_table(['Request / Selected PO', 'Area / Hospital', 'Requested Counts / Replacement Allowed' if context.get('number_of_breads') is not None else 'Meals / Replacement Allowed'], [[
                 f"{context['request_ref']}\nPO: {context['po_number']}",
                 f"{context['area_name']}\n{context['hospital_name']}",
-                f"Meals: {_qty(context['number_of_meals'])}\nReplacement Allowed: {'Yes' if context['replacement_allowed'] else 'No'}",
+                (f"Breads: {_qty(context['number_of_breads'])} · " if context.get('number_of_breads') is not None else "") + f"Meals: {_qty(context['number_of_meals'])}\nReplacement Allowed: {'Yes' if context['replacement_allowed'] else 'No'}",
             ]], [55 * mm, 65 * mm, 48 * mm], styles),
             Paragraph('Original PO lines covered by this transfer', styles['section']),
             _items_table(['PO / Line', 'Original Item', 'Original Quantity Covered'], [[

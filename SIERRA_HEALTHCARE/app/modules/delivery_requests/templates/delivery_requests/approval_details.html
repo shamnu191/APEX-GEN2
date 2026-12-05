@@ -5,10 +5,10 @@
 {% block content %}
 {% include 'delivery_requests/_workspace_identity.html' %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0208" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0267" defer></script>
 <div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('delivery_requests.approval_list') }}">← Back to Delivery Request Approval</a></nav>
 
-{% include 'delivery_requests/_po_summary.html' %}
+{% with show_celiac_breads=true %}{% include 'delivery_requests/_po_summary.html' %}{% endwith %}
 <section class="hero-strip phase4-hero"><div><span class="phase-tag">DELIVERY REQUEST APPROVAL</span><div><h2>Review Original Request</h2><p>Validate the request details before the same DRQ reaches Warehouse.</p></div></div></section>
 <section class="panel delivery-request-details-page delivery-approval-page" id="deliveryApprovalReview" data-action-url="{{ url_for('delivery_requests.approval_action', request_id=delivery_request.id) }}" data-version="{{ approval.version }}">
   <div class="panel-head delivery-request-page-head"><div><a class="btn btn-ghost" href="{{ url_for('delivery_requests.approval_list') }}">← Back</a></div><div><strong>Original request approval</strong></div>{% if approval_permissions.history %}<div><a class="btn btn-secondary btn-small" href="#original-request-history">View History</a></div>{% endif %}</div>
@@ -21,7 +21,7 @@
         <td>{{ delivery_request.celiac_area_name if delivery_request.is_celiac else (line.operations_entry.area if line.operations_entry and line.operations_entry.area else '—') }}</td>
         <td>{{ delivery_request.hospital_name if delivery_request.is_celiac else (line.operations_entry.hospital if line.operations_entry and line.operations_entry.hospital else '—') }}{% if line.operations_entry and line.operations_entry.delivery_location %}<span class="cell-secondary">{{ line.operations_entry.delivery_location }}</span>{% endif %}</td>
         <td class="quantity-cell">{{ '{:,}'.format(line.requested_qty) }}</td>
-      </tr>{% else %}<tr><td colspan="6"><div class="empty-state"><strong>{{ 'Celiac intake request' if delivery_request.is_celiac else 'No requested items' }}</strong><span>{{ 'Review the area, hospital, meals and replacement permission above. Warehouse selects the Celiac PO and actual items after original request approval.' if delivery_request.is_celiac else 'This request must contain valid items before approval.' }}</span></div></td></tr>{% endfor %}</tbody>
+      </tr>{% else %}<tr><td colspan="6"><div class="empty-state"><strong>{{ 'Celiac intake request' if delivery_request.is_celiac else 'No requested items' }}</strong><span>{{ 'Review the area, hospital, bread and meal counts, and replacement permission above. Warehouse selects the Celiac Tender PO and applicable items after original request approval.' if delivery_request.is_celiac else 'This request must contain valid items before approval.' }}</span></div></td></tr>{% endfor %}</tbody>
     </table></div>
     {% if delivery_request.remarks %}<p class="controlled-request-note"><strong>Requester Remarks:</strong> {{ delivery_request.remarks }}</p>{% endif %}
   </section>

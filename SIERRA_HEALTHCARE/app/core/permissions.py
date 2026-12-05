@@ -32,7 +32,7 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("admin_table_layouts", "Global Table Layout — Admin only", "ADMIN", "Display widths and alignment only; backend also requires an active Admin."),
     PermissionDefinition("admin_audit", "Admin Dashboard / Audit", "ADMIN"),
     PermissionDefinition("admin_stock_activity", "Stock Activity", "ADMIN"),
-    PermissionDefinition("celiac_denominations", "Item Celiac Denomination", "MASTER DATA", "View the two fixed meal-box masters; Edit permits audited item denomination updates."),
+    PermissionDefinition("celiac_denominations", "Item Celiac Denomination", "MASTER DATA", "View Celiac item categories and both box denominations; Edit permits audited combined updates."),
     PermissionDefinition("minimum_stock", "Minimum Stock Levels", "MASTER DATA"),
     PermissionDefinition("items", "Item Master", "MASTER DATA"),
     PermissionDefinition("suppliers", "Supplier Master", "MASTER DATA"),
@@ -54,6 +54,7 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("hospital_codes_export", "Hospital Codes — Export", "MASTER DATA"),
     PermissionDefinition("warehouses", "Warehouse Master", "MASTER DATA"),
     PermissionDefinition("locations", "Location Master", "MASTER DATA"),
+    PermissionDefinition("inventory_entry_list", "Entry List — View", "WAREHOUSE"),
     PermissionDefinition("inventory", "Inventory", "WAREHOUSE"),
     PermissionDefinition("direct_stock_entry", "Direct Stock Entry", "WAREHOUSE"),
     PermissionDefinition("pending_allocation", "Pending Allocation", "WAREHOUSE"),
@@ -98,6 +99,10 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("delivery_request_approval_return", "Delivery Request Approval — Send Back for Edit", "OPERATIONS"),
     PermissionDefinition("delivery_request_approval_edit", "Delivery Request Approval — Edit Request", "OPERATIONS"),
     PermissionDefinition("delivery_request_approval_history", "Delivery Request Approval — View History", "OPERATIONS"),
+    PermissionDefinition("delivery_notes", "Delivery Notes", "OPERATIONS", "View delivery documents; Edit creates, amends and cancels notes without moving stock."),
+    PermissionDefinition("delivery_notes_reconcile", "Delivery Notes — Reconcile PO / Invoice", "OPERATIONS", "Connect actual delivery quantities to Sales POs and invoices; authorize replacement coverage corrections."),
+    PermissionDefinition("delivery_notes_export", "Delivery Notes — Export / PDF", "OPERATIONS"),
+    PermissionDefinition("customer_delivery", "Customer Delivery — Source Documents", "WAREHOUSE", "Prepare customer stock deliveries from invoices or Delivery Notes; final stock confirmation also requires Transfer Out editing."),
     PermissionDefinition("invoices", "Invoices", "OPERATIONS", "View Invoices; Edit allows Add Invoice and Bulk Invoice Entry."),
     PermissionDefinition("invoices_gr", "Invoicing — Update GR / POD", "OPERATIONS"),
     PermissionDefinition("invoices_workflow", "Invoicing — Update Workflow References", "OPERATIONS"),
@@ -317,11 +322,15 @@ _policy("delivery_requests.requester_resubmit", edit=("operations_delivery_reque
 # Warehouse Holding is isolated from receiving and physical placement permissions.
 for ep in ("warehouse_stock_holdings.list_holdings", "warehouse_stock_holdings.details", "warehouse_stock_holdings.history", "warehouse_stock_holdings.export_holdings"):
     _policy(ep, view=("warehouse_stock_holdings",))
-for ep in ("warehouse_stock_holdings.new_holding", "warehouse_stock_holdings.lookup"):
+for ep in ("warehouse_stock_holdings.new_holding", "warehouse_stock_holdings.lookup",
+           "warehouse_stock_holdings.booking_choices", "warehouse_stock_holdings.booking_stock"):
     _policy(ep, get_edit=("warehouse_holding_create",), edit=("warehouse_holding_create",))
 _policy("warehouse_stock_holdings.release", edit=("warehouse_holding_release",))
 _policy("warehouse_stock_holdings.cancel", edit=("warehouse_holding_cancel",))
 _policy("warehouse_stock_holdings.transfer", edit=("warehouse_holding_transfer",))
+
+for ep in ("index", "preview", "export"):
+    _policy("inventory_entry_list." + ep, view=("inventory_entry_list",))
 
 # Warehouse receipt/reporting.
 for ep in ("warehouse_receipts.list_receipts", "warehouse_receipts.receipt_details", "warehouse_receipts.export_receipts"):
@@ -470,11 +479,37 @@ for ep in ("invoices.list_invoices", "invoices.full_view", "invoices.invoice_det
     _policy(ep, view=("invoices",))
 for ep in (
     "invoices.add_invoice", "invoices.bulk_entry", "invoices.check_number", "invoices.lookup_orders",
-    "invoices.lookup_order_lines", "invoices.bulk_template", "invoices.excel_template",
+    "invoices.lookup_order_lines", "invoices.lookup_items", "invoices.bulk_template", "invoices.excel_template",
+    "invoices.amend_invoice", "invoices.amend_options",
 ):
     _policy(ep, get_edit=("invoices",))
-for ep in ("invoices.create_invoice", "invoices.resolve_bulk", "invoices.save_bulk", "invoices.update_invoice_header", "invoices.excel_preview", "invoices.excel_save"):
+for ep in ("invoices.create_invoice", "invoices.resolve_bulk", "invoices.save_bulk", "invoices.update_invoice_header", "invoices.excel_preview", "invoices.excel_save", "invoices.preview_invoice", "invoices.preview_amendment", "invoices.confirm_amendment"):
     _policy(ep, edit=("invoices",))
+_policy("invoices.invoice_pdf", view=("invoices", "invoices_export"))
+
+# Healthcare customer delivery documents and the shared stock preparation route.
+for ep in ("delivery_notes.list_notes", "delivery_notes.api_list", "delivery_notes.api_detail", "delivery_notes.card_preferences"):
+    _policy(ep, view=("delivery_notes",), edit=("delivery_notes",))
+for ep in ("delivery_notes.add_note", "delivery_notes.amend_note"):
+    _policy(ep, get_edit=("delivery_notes",))
+for ep in ("delivery_notes.preview_note", "delivery_notes.confirm_note", "delivery_notes.preview_amendment", "delivery_notes.confirm_amendment", "delivery_notes.cancel_note"):
+    _policy(ep, edit=("delivery_notes",))
+for ep in ("delivery_notes.lookup_orders", "delivery_notes.lookup_items", "delivery_notes.lookup_customers", "delivery_notes.lookup_order_lines"):
+    _policy(ep, view=("delivery_notes",))
+_ENDPOINT_POLICIES["delivery_notes.card_preferences"] = {"GET": (("delivery_notes", "view"),), "POST": (("delivery_notes", "view"),)}
+_policy("delivery_notes.reconcile_note", get_edit=("delivery_notes_reconcile",))
+for ep in ("delivery_notes.physical_sources", "delivery_notes.lookup_invoices", "delivery_notes.lookup_invoice_lines"):
+    _policy(ep, get_edit=("delivery_notes_reconcile",))
+for ep in ("delivery_notes.preview_connection", "delivery_notes.confirm_connection", "delivery_notes.preview_conversion", "delivery_notes.confirm_conversion"):
+    _policy(ep, edit=("delivery_notes_reconcile",))
+for ep in ("delivery_notes.download_pdf", "delivery_notes.export_notes"):
+    _policy(ep, view=("delivery_notes", "delivery_notes_export"))
+for ep in ("customer_delivery.prepare", "customer_delivery.sources", "customer_delivery.stock", "customer_delivery.details"):
+    _policy(ep, view=("customer_delivery",))
+for ep in ("customer_delivery.source_data", "customer_delivery.summary_pdf"):
+    _ENDPOINT_POLICIES[ep] = {"POST": (("customer_delivery", "view"),)}
+_policy("customer_delivery.confirm", edit=("customer_delivery", "transfer_out"))
+_policy("customer_delivery.coverage_adjustment", edit=("delivery_notes_reconcile",))
 
 def endpoint_policy(endpoint: str | None, method: str) -> tuple[tuple[str, str], ...] | None:
     if not endpoint:
@@ -505,6 +540,7 @@ def default_landing_candidates() -> tuple[tuple[str, str], ...]:
         ("warehouses", "warehouses.list_warehouses"),
         ("locations", "locations.list_locations"),
         ("inventory", "inventory.list_inventory"),
+        ("inventory_entry_list", "inventory_entry_list.index"),
         ("direct_stock_entry", "inventory.add_receipt"),
         ("pending_allocation", "inventory.pending_allocation"),
         ("warehouse_receipt", "warehouse_receipts.list_receipts"),
@@ -643,7 +679,7 @@ _policy('procurement_update.save', edit=('procurement_my_orders',))
 _ENDPOINT_POLICIES["inventory.save_item_analysis_preferences"] = {"POST": (("inventory", "view"),)}
 
 # Healthcare-only, fixed Celiac denomination master.
-_policy("celiac_denominations.index", view=("celiac_denominations",))
+_policy("celiac_denominations.index", view=("celiac_denominations",), edit=("celiac_denominations",))
 _policy("celiac_denominations.box", view=("celiac_denominations",), edit=("celiac_denominations",))
 
 # Quantity-first Operations Holdings: independent action grants, no Warehouse aliases.
@@ -681,7 +717,7 @@ _policy('auto_allocation.upload_page', get_edit=('operations_booked_qty',), edit
 _ENDPOINT_POLICIES["list_pagination.save_preference"] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
 
 # Healthcare Operations invoice-specific capabilities; each service also checks scope.
-for _ep in ('api_list','api_detail','bags_tender','direct_purchase','formula_tender','celiac_tender','low_protein_tender','gluten_free_tender','marketplace','hospital_po'):
+for _ep in ('api_list','api_detail','bags_tender','direct_purchase','formula_tender','celiac_tender','low_protein_tender','gluten_free_tender','marketplace','hospital_po','direct_customers','cancelled'):
     _policy('invoices.'+_ep,view=('invoices',))
 _ENDPOINT_POLICIES['invoices.api_preferences']={'GET':(('invoices','view'),),'POST':(('invoices','view'),)}
 for _ep,_key in (('api_gr','invoices_gr'),('api_workflow','invoices_workflow'),('api_remarks','invoices_remarks'),('api_review','invoices_workflow')):
@@ -692,4 +728,16 @@ _policy('delivery_requests.reopen_request',edit=('operations_delivery_request','
 _ENDPOINT_POLICIES['delivery_requests.attention_required']={'GET':((AUTHENTICATED_SELF_SERVICE,'view'),)}
 _ENDPOINT_POLICIES['auth.update_delivery_request_alert']={'POST':((AUTHENTICATED_SELF_SERVICE,'edit'),)}
 
-_policy('invoices.api_workflow',edit=('invoices_workflow','invoices_payment'))
+_policy('invoices.api_workflow',edit=('invoices_workflow','invoices_payment','invoices_gr'))
+
+# The common reconciliation controller is shared by three separately authorized
+# modules. Each service resolves its real scope and checks that module's edit
+# permission; a Delivery Notes user need not receive Warehouse editing rights.
+for _ep in ('connection_context','connection_invoice_candidates','connection_invoice_lines'):
+    _ENDPOINT_POLICIES['customer_delivery.'+_ep]={'GET':((AUTHENTICATED_SELF_SERVICE,'view'),)}
+for _ep in ('connection_preview','connection_confirm'):
+    _ENDPOINT_POLICIES['customer_delivery.'+_ep]={'POST':((AUTHENTICATED_SELF_SERVICE,'edit'),)}
+
+for _ep in ('update_request_delivery_date', 'confirm_request_not_delivered'):
+    _policy('operations.' + _ep,
+            edit=('operations_booked_qty', 'operations_delivery_request', 'warehouse_delivery_requests'))

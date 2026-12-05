@@ -14,12 +14,9 @@ from SIERRA_HEALTHCARE.app.core.timezone import business_today, format_business_
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt
 from SIERRA_HEALTHCARE.app.modules.items.models import Item
-from SIERRA_HEALTHCARE.app.modules.item_types.models import ItemType
 from SIERRA_HEALTHCARE.app.modules.locations.models import Location
 from SIERRA_HEALTHCARE.app.modules.locations.display import format_location_display, location_display_name
-from SIERRA_HEALTHCARE.app.modules.suppliers.models import Supplier
 from SIERRA_HEALTHCARE.app.modules.transfer_out.models import TransferOut, TransferOutLine
-from SIERRA_HEALTHCARE.app.modules.transfer_out.queries import _active_source_statement
 from SIERRA_HEALTHCARE.app.modules.transfer_out.services import TransferOutValidationError
 from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
 from .accounting import HoldingError, whole, holding_status
@@ -29,6 +26,7 @@ from .models import (WarehouseStockHolding as Holding, WarehouseStockHoldingLine
 from .queries import holding_totals_subquery, current_line_balances
 from .reporting import holding_filter_values, apply_holding_filters, holding_order
 from .services import create_holding, release_holding, cancel_holding, transfer_holding, exact_transfer_allowed, request_definitely_not_applied
+from . import booked
 
 bp = Blueprint("warehouse_stock_holdings", __name__, url_prefix="/warehouse/holdings", template_folder="templates")
 view_required = permission_required("warehouse_stock_holdings", "view")
@@ -80,7 +78,8 @@ def list_holdings():
         from SIERRA_HEALTHCARE.app.core.facets import holding_facets
         return holding_facets(current_user)
     totals = holding_totals_subquery()
-    stmt = (select(Holding, totals.c.total_items, totals.c.original, totals.c.remaining, totals.c.effective_status)
+    stmt = (select(Holding, totals.c.total_items, totals.c.original, totals.c.released,
+                   totals.c.transferred, totals.c.remaining, totals.c.effective_status)
             .join(totals, totals.c.holding_id == Holding.id)
             .options(joinedload(Holding.warehouse), joinedload(Holding.creator)))
     try:
@@ -93,12 +92,11 @@ def list_holdings():
     from SIERRA_HEALTHCARE.app.core.queue_sort import chronological
     stmt = chronological(stmt, Holding.created_at, Holding.id)
     page = _page_rows(stmt)
+    contexts = booked.holding_context_by_ids(current_user, [row["WarehouseStockHolding"].id for row in page.items])
     warehouses = list(db.session.scalars(select(Warehouse).order_by(Warehouse.warehouse_code)))
-    suppliers = list(db.session.execute(select(Supplier.id, Supplier.name).where(Supplier.is_active.is_(True)).order_by(Supplier.name)))
-    item_types = list(db.session.scalars(select(ItemType).where(ItemType.is_active.is_(True)).order_by(ItemType.name)))
     return render_template("warehouse_stock_holdings/list.html", holdings_page=page, q=q, status=status,
                            statuses=STATES, warehouse_id=warehouse_id, warehouses=warehouses,
-                           suppliers=suppliers, item_types=item_types, rights=_rights(), sort=sort,
+                           holding_contexts=contexts, rights=_rights(), sort=sort,
                            direction=direction, report_filters=filters, today=business_today().isoformat())
 
 
@@ -163,6 +161,10 @@ def holding_details_response(holding_id, rights):
         for key in totals:
             totals[key] += values[key]
         output.append({"id": _sid(line.id), "item_id": _sid(line.item_id), "item_code": line.item.item_code,
+                       "booking_line_id": _sid(line.operations_booking_id),
+                       "offer_line_id": _sid(line.delivery_request_offer_line_id),
+                       "inventory_receipt_id": _sid(line.inventory_receipt_id),
+                       "original_allocation_id": _sid(line.original_allocation_id),
                        "item_name": line.item.item_name, "nupco_code": line.item.nupco_code,
                        "batch": line.receipt.batch, "mfg_date": _date(line.receipt.mfg_date), "exp_date": _date(line.receipt.exp_date),
                        "original_location": location_display_name(line.original_location), "original_location_id": _sid(line.original_location_id),
@@ -176,12 +178,23 @@ def holding_details_response(holding_id, rights):
     rights = dict(rights)
     for key in ("release", "cancel", "transfer"):
         rights[key] = rights[key] and valid and physical_ready and totals["remaining"] > 0
+    context = dict(booked.holding_context(current_user, holding_id) or {}) if holding.reservation_mode == "BOOKED" else {}
+    # The source projection has its own identity. The Holding API must retain
+    # its permanent Holding ID, including when the booking header has another ID.
+    context.pop("id", None)
+    context.pop("kind", None)
+    if holding.reservation_mode == "BOOKED":
+        # Reservation lifecycle belongs to the original booking. This screen
+        # returns physical stock or opens that booking's delivery workflow.
+        rights["cancel"] = False
+        rights["release"] = rights["release"] and bool(context.get("source_id"))
+        rights["transfer"] = rights["transfer"] and bool(context.get("booking_active") and context.get("transfer_url"))
     return jsonify(ok=True, holding={"id": _sid(holding.id), "holding_ref": holding.display_reference, "physical_ready": physical_ready,
         "reservation_mode": holding.reservation_mode,
         "warehouse": holding.warehouse.warehouse_code, "warehouse_id": _sid(holding.warehouse_id),
         "held_for": holding.held_for, "remarks": holding.remarks, "created_at": format_business_datetime(holding.created_at),
         "created_by": _user_name(holding.creator), "cancel_reason": holding.cancel_reason or "",
-        "status": state, "rights": rights, "lines": output, "balanced": valid,
+        "status": state, "rights": rights, "lines": output, "balanced": valid, **context,
         **{k: str(v) for k, v in totals.items()}})
 
 
@@ -200,7 +213,7 @@ def holding_history_response(holding_id):
     if request.args.get("kind") == "transfers":
         # Build explicit joins rather than guessing text/batch lineage.
         stmt = (select(TransferLink, TransferOut.transfer_ref, TransferOut.transfer_date, Item.item_code,
-                       InventoryReceipt.batch, Location.rack, Location.level, Location.location_kind, Location.aisle_name, Warehouse.warehouse_code)
+                       InventoryReceipt.batch, Location.rack, Location.level, Location.location_kind, Location.aisle_name, Location.holding_name, Warehouse.warehouse_code)
                 .join(Line, Line.id == TransferLink.holding_line_id)
                 .join(TransferOut, TransferOut.id == TransferLink.transfer_out_id)
                 .join(Item, Item.id == Line.item_id)
@@ -211,8 +224,9 @@ def holding_history_response(holding_id):
                 .where(Line.holding_id == holding_id).order_by(TransferLink.created_at.desc(), TransferLink.id.desc()))
         page = _page_rows(stmt)
         rows = [{"id": _sid(r["WarehouseStockHoldingTransfer"].id), "kind": "TRANSFER", "reference": r["transfer_ref"],
+                 "transfer_out_id": _sid(r["WarehouseStockHoldingTransfer"].transfer_out_id),
                  "date": _date(r["transfer_date"]), "item": r["item_code"], "batch": r["batch"],
-                 "location": format_location_display(r["warehouse_code"], r["rack"], r["level"], location_kind=r["location_kind"], aisle_name=r.get("aisle_name")),
+                 "location": format_location_display(r["warehouse_code"], r["rack"], r["level"], location_kind=r["location_kind"], aisle_name=r.get("aisle_name"), holding_name=r.get("holding_name")),
                  "quantity": str(r["WarehouseStockHoldingTransfer"].quantity)} for r in page.items]
         return jsonify(**_page_json(page, rows))
     stmt = (select(Action).where(Action.holding_id == holding_id).options(joinedload(Action.actor))
@@ -221,16 +235,24 @@ def holding_history_response(holding_id):
     actions = [r["WarehouseHoldingAction"] for r in page.items]
     action_ids = [a.id for a in actions]
     event_rows = list(db.session.execute(select(ActionLine, Item.item_code, InventoryReceipt.batch,
-        Location.rack, Location.level, Location.location_kind, Location.aisle_name, Warehouse.warehouse_code)
+        Location.rack, Location.level, Location.location_kind, Location.aisle_name, Location.holding_name, Warehouse.warehouse_code)
         .join(Line, Line.id == ActionLine.holding_line_id).join(Item, Item.id == Line.item_id)
         .join(InventoryReceipt, InventoryReceipt.id == ActionLine.inventory_receipt_id)
         .join(Location, Location.id == ActionLine.location_id).join(Warehouse, Warehouse.id == Location.warehouse_id)
         .where(ActionLine.action_id.in_(action_ids)).order_by(ActionLine.id)).mappings()) if action_ids else []
+    destination_ids = {row["WarehouseHoldingActionLine"].destination_location_id for row in event_rows
+                       if row["WarehouseHoldingActionLine"].destination_location_id}
+    destination_labels = {location.id: location_display_name(location) for location in db.session.scalars(
+        select(Location).where(Location.id.in_(destination_ids)).options(joinedload(Location.warehouse)))} if destination_ids else {}
     details_by_action = {}
     for r in event_rows:
         e = r["WarehouseHoldingActionLine"]
-        details_by_action.setdefault(e.action_id, []).append({"line_id": _sid(e.holding_line_id), "item": r["item_code"],
-            "batch": r["batch"], "location": format_location_display(r["warehouse_code"], r["rack"], r["level"], location_kind=r["location_kind"], aisle_name=r.get("aisle_name")),
+        details_by_action.setdefault(e.action_id, []).append({"id": _sid(e.id), "line_id": _sid(e.holding_line_id), "item": r["item_code"],
+            "batch": r["batch"], "location": format_location_display(r["warehouse_code"], r["rack"], r["level"], location_kind=r["location_kind"], aisle_name=r.get("aisle_name"), holding_name=r.get("holding_name")),
+            "destination_location": destination_labels.get(e.destination_location_id),
+            "source_location_id": _sid(e.location_id), "destination_location_id": _sid(e.destination_location_id),
+            "source_allocation_id": _sid(e.inventory_allocation_id), "destination_allocation_id": _sid(e.destination_allocation_id),
+            "movement_activity_id": _sid(e.movement_activity_id),
             "quantity": str(e.quantity), "before": str(e.held_before_qty), "after": str(e.held_after_qty)})
     from .queries import reconciliation_history
     for event in reconciliation_history([holding_id]):
@@ -246,53 +268,37 @@ def holding_history_response(holding_id):
 @view_required
 @permission_required("warehouse_holding_create", "edit")
 def lookup(kind):
+    # The previous free-inventory picker is no longer an entry point for new
+    # Warehouse Holdings. Historical actions and Operations Holding are separate.
+    return jsonify(ok=False, message="Select an active booking to retrieve its actual allocated stock."), 410
+
+
+def _booking_read(service, **values):
     try:
-        wid = whole(request.args.get("warehouse_id"), "Warehouse")
-        stmt = _active_source_statement(today=business_today()).where(Location.warehouse_id == wid)
-        # The canonical selector already revalidates Item/Location/lot status.
-        supplier_id = request.args.get("supplier_id", type=int)
-        type_id = request.args.get("item_type_id", type=int)
-        if supplier_id:
-            stmt = stmt.where(Item.supplier_id == supplier_id)
-        if type_id:
-            stmt = stmt.where(Item.item_type_id == type_id)
-        active = stmt.subquery("holding_eligible_sources")
-        c = active.c
-        if kind == "items":
-            query = select(c.item_id, c.item_code, c.item_name, c.nupco_code, c.supplier_name,
-                           func.sum(c.available_qty).label("available_qty")).group_by(
-                           c.item_id, c.item_code, c.item_name, c.nupco_code, c.supplier_name)
-            q = request.args.get("q", "").strip()[:255]
-            if q:
-                query = query.where(or_(c.item_code.ilike(f"%{q}%"), c.item_name.ilike(f"%{q}%"), c.nupco_code.ilike(f"%{q}%")))
-            page = _page_rows(query.order_by(c.item_code, c.item_id))
-        elif kind == "batches":
-            iid = whole(request.args.get("item_id"), "Item")
-            # One receipt/batch identity; identical batch text across lots is
-            # never merged, preserving PO/Shipment lineage and dates.
-            query = select(c.inventory_id, c.inventory_ref, c.batch, c.mfg_date, c.exp_date,
-                           func.sum(c.available_qty).label("available_qty")).where(c.item_id == iid).group_by(
-                           c.inventory_id, c.inventory_ref, c.batch, c.mfg_date, c.exp_date)
-            page = _page_rows(query.order_by(c.exp_date, c.batch, c.inventory_id))
-        elif kind == "locations":
-            iid = whole(request.args.get("item_id"), "Item")
-            rid = whole(request.args.get("inventory_id"), "Inventory lot")
-            page = _page_rows(select(*c).where(c.item_id == iid, c.inventory_id == rid)
-                             .order_by(c.warehouse_code, c.rack, c.level, c.allocation_id))
-        else:
-            return jsonify(ok=False, message="Unknown selector."), 404
-        rows = []
-        for r in page.items:
-            row = {k: (_sid(v) if k.endswith("_id") or k.endswith("_qty") else _date(v) if k in ("mfg_date", "exp_date") else v)
-                   for k, v in r.items()}
-            if kind == "locations":
-                row["location"] = format_location_display(r["warehouse_code"], r["rack"], r["level"], location_kind=r["location_kind"], aisle_name=r.get("aisle_name"))
-                # Supplier email is not needed by this module.
-                row.pop("supplier_email", None)
-            rows.append(row)
-        return jsonify(**_page_json(page, rows))
-    except HoldingError as exc:
+        result = service(current_user, q=str(request.args.get("q", "")).strip()[:255],
+                         page=max(1, request.args.get("page", 1, type=int) or 1),
+                         warehouse_id=request.args.get("warehouse_id") or None, **values)
+        return jsonify(ok=True, **{key: value for key, value in result.items() if key != "ok"})
+    except (HoldingError, ValueError) as exc:
         return jsonify(ok=False, message=str(exc)), 400
+    except PermissionError as exc:
+        return jsonify(ok=False, message=str(exc)), 403
+
+
+@bp.get("/bookings")
+@login_required
+@view_required
+@permission_required("warehouse_holding_create", "edit")
+def booking_choices():
+    return _booking_read(booked.booking_choices)
+
+
+@bp.get("/bookings/<source_kind>/<int:source_id>/stock")
+@login_required
+@view_required
+@permission_required("warehouse_holding_create", "edit")
+def booking_stock(source_kind, source_id):
+    return _booking_read(booked.booking_stock, source_kind=source_kind, source_id=source_id)
 
 
 @bp.get("/<int:holding_id>/return-locations")
@@ -332,7 +338,21 @@ def _write(service, holding_id=None):
         return jsonify(ok=False, message="A valid JSON request is required."), 400
     try:
         common = {"actor_id": current_user.id, "idempotency_key": data.get("idempotency_key")}
-        if service is create_holding:
+        if service is booked.create_booked_holding:
+            result = service(**common, source_kind=data.get("source_kind"), source_id=data.get("source_id"),
+                             warehouse_id=data.get("warehouse_id"), holding_location_id=data.get("holding_location_id"),
+                             remarks=data.get("remarks"), lines=data.get("lines"))
+        elif service is booked.return_booked_holding:
+            destinations = data.get("return_locations") or {}
+            if not isinstance(destinations, dict) or not isinstance(data.get("lines"), list):
+                raise ValueError("Select the staged stock and an eligible return location.")
+            lines = []
+            for line in data["lines"]:
+                if not isinstance(line, dict):
+                    raise ValueError("Each return must identify its actual Holding position.")
+                lines.append({**line, "return_location_id": destinations.get(str(line.get("position_id"))) or line.get("return_location_id")})
+            result = service(**common, holding_id=holding_id, reason=data.get("reason"), lines=lines)
+        elif service is create_holding:
             result = service(**common, warehouse_id=data.get("warehouse_id"), held_for=data.get("held_for"),
                              remarks=data.get("remarks"), lines=data.get("lines"))
         else:
@@ -361,7 +381,13 @@ def _write(service, holding_id=None):
 @view_required
 @permission_required("warehouse_holding_create", "edit")
 def new_holding():
-    return _write(create_holding)
+    payload = request.get_json(silent=True)
+    if isinstance(payload, dict) and not payload.get("source_kind") and not payload.get("source_id"):
+        # Old browser versions can resolve a dispatched, unverified request.
+        # The legacy service only replays committed identities; it refuses new
+        # arbitrary-stock Warehouse Holdings after this upgrade.
+        return _write(create_holding)
+    return _write(booked.create_booked_holding)
 
 
 @bp.post("/<int:holding_id>/release")
@@ -369,7 +395,8 @@ def new_holding():
 @view_required
 @permission_required("warehouse_holding_release", "edit")
 def release(holding_id):
-    return _write(release_holding, holding_id)
+    holding = db.session.get(Holding, holding_id)
+    return _write(booked.return_booked_holding if holding and holding.reservation_mode == "BOOKED" else release_holding, holding_id)
 
 
 @bp.post("/<int:holding_id>/cancel")
@@ -377,6 +404,9 @@ def release(holding_id):
 @view_required
 @permission_required("warehouse_holding_cancel", "edit")
 def cancel(holding_id):
+    holding = db.session.get(Holding, holding_id)
+    if holding and holding.reservation_mode == "BOOKED":
+        return jsonify(ok=False, message="Return the staged stock to storage or manage the original booking. A Holding movement does not cancel its booking.", not_applied=True), 400
     return _write(cancel_holding, holding_id)
 
 
@@ -385,4 +415,7 @@ def cancel(holding_id):
 @view_required
 @permission_required("warehouse_holding_transfer", "edit")
 def transfer(holding_id):
+    holding = db.session.get(Holding, holding_id)
+    if holding and holding.reservation_mode == "BOOKED":
+        return jsonify(ok=False, message="Use the original booking's Transfer Out action to consume its current allocated stock.", not_applied=True), 400
     return _write(transfer_holding, holding_id)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 from collections.abc import Iterable
 from sqlalchemy import func, select, union_all, literal
+from sqlalchemy.sql.selectable import SelectBase
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.invoices.models import INVOICE_STATUS_ACTIVE, Invoice, InvoiceLine
 from SIERRA_HEALTHCARE.app.modules.historical_openings.models import HistoricalOpening, OpeningInvoiceMatch
@@ -11,7 +12,7 @@ def actual_invoiced_qty_subquery(name='actual_invoice_qty', *, line_ids=None):
     stmt = (select(InvoiceLine.operations_order_line_id.label('operations_order_line_id'),
                    func.sum(InvoiceLine.effective_qty).label('invoiced_qty'))
             .join(Invoice, Invoice.id == InvoiceLine.invoice_id)
-            .where(Invoice.status == INVOICE_STATUS_ACTIVE))
+            .where(Invoice.status == INVOICE_STATUS_ACTIVE, InvoiceLine.operations_order_line_id.is_not(None)))
     if line_ids is not None:
         stmt = stmt.where(InvoiceLine.operations_order_line_id.in_(line_ids))
     return stmt.group_by(InvoiceLine.operations_order_line_id).subquery(name)
@@ -28,7 +29,7 @@ def effective_invoiced_qty_subquery(name: str = 'effective_invoice_qty', *, line
     actual = (select(InvoiceLine.operations_order_line_id.label('line_id'),
                      InvoiceLine.effective_qty.label('qty'), literal(0).label('historical_qty'))
               .join(Invoice, Invoice.id == InvoiceLine.invoice_id)
-              .where(Invoice.status == INVOICE_STATUS_ACTIVE))
+              .where(Invoice.status == INVOICE_STATUS_ACTIVE, InvoiceLine.operations_order_line_id.is_not(None)))
     opening = select(HistoricalOpening.operations_line_id.label('line_id'),
                      HistoricalOpening.historical_invoiced_qty.label('qty'), HistoricalOpening.historical_invoiced_qty.label('historical_qty'))
     matched = (select(HistoricalOpening.operations_line_id.label('line_id'),
@@ -40,7 +41,7 @@ def effective_invoiced_qty_subquery(name: str = 'effective_invoice_qty', *, line
                .where(Invoice.status == INVOICE_STATUS_ACTIVE,
                       InvoiceLine.operations_order_line_id == HistoricalOpening.operations_line_id))
     if line_ids is not None:
-        ids = list(line_ids)
+        ids = line_ids if isinstance(line_ids, SelectBase) else list(line_ids)
         actual = actual.where(InvoiceLine.operations_order_line_id.in_(ids))
         opening = opening.where(HistoricalOpening.operations_line_id.in_(ids))
         matched = matched.where(HistoricalOpening.operations_line_id.in_(ids))

@@ -127,6 +127,8 @@ def line_payload(line, *, remaining, available):
 def _calculation_data(user, ids, *, lines=None, raw_sources=None):
     lines = queries.authorized_lines(user, ids) if lines is None else lines
     quantities = tracking_quantity_snapshots_by_line_ids([line.id for line in lines]) if lines else {}
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import additional_note_delivery_commitments_by_line_ids
+    note_commitments = additional_note_delivery_commitments_by_line_ids(quantities)
     # The established ordinary-PO predicate also excludes mixed POs containing
     # ANY active Celiac line. Never bypass dedicated Celiac handling.
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.celiac import ordinary_po_predicate
@@ -142,7 +144,7 @@ def _calculation_data(user, ids, *, lines=None, raw_sources=None):
     payloads = []
     for line in lines:
         q = quantities.get(int(line.id))
-        row = line_payload(line, remaining=q.bookable_qty if q else None,
+        row = line_payload(line, remaining=q.bookable_qty-note_commitments.get(int(line.id),0) if q else None,
                            available=totals.get(line.item_id, 0))
         row["assigned_user"] = assigned_names.get(line.salesman_user_id or line.supervisor_user_id) or row["assigned_user"]
         if line.id not in ordinary_ids:

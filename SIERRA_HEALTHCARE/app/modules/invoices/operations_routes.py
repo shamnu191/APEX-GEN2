@@ -8,7 +8,7 @@ from SIERRA_HEALTHCARE.app.extensions import db
 from . import operations_services as service
 from .services import InvoiceValidationError
 
-FILTER_KEYS=('action_required','sublist','q','operation_type','area','facility','date_from','date_to','gr_status','workflow_status','payment_status','cancellation_status','queue','sort','page','per_page','status','missing','receipt','currency','selected')
+FILTER_KEYS=('action_required','sublist','q','operation_type','po_number','area','facility','date_from','date_to','cancelled_from','cancelled_to','cancelled_by','gr_status','workflow_status','payment_status','cancellation_status','delivery_status','queue','sort','page','per_page','status','missing','receipt','currency','selected')
 
 
 def filters():
@@ -32,9 +32,12 @@ def bootstrap(sublist='all',full_view=False):
     selected=request.args.get('selected') or request.args.get('invoice_id') or request.args.get('selected_invoice')
     if selected and not str(selected).isdigit():selected=None
     return {'sublist':sublist,'full_view':full_view,'selected_id':selected,'user_id':str(current_user.id),
-        'operations':[dict(op,url=url_for('invoices.'+key)) for key,op in service.OPERATION_BY_KEY.items()],
+        'operations':[dict(op,url=url_for('invoices.'+key)) for key,op in service.OPERATION_BY_KEY.items()]+
+            [{'key':'cancelled','label':'Cancelled Invoices','workflow':'cancelled','url':url_for('invoices.cancelled')}],
         'permissions':service.permissions(current_user),'filters':filters(),
         'urls':{'list':url_for('invoices.api_list'),'preferences':url_for('invoices.api_preferences'),
+            'amend_template':url_for('invoices.amend_invoice',invoice_id=0).replace('/0/','/{id}/'),
+            'pdf_template':url_for('invoices.invoice_pdf',invoice_id=0).replace('/0/','/{id}/'),
             'view_preferences':url_for('invoices.api_view_preferences'),
             'export':url_for('invoices.export_invoices'),'detail_template':url_for('invoices.api_detail',invoice_id=0).replace('/0/','/{id}/'),
             **{key+'_template':url_for('invoices.api_'+key,invoice_id=0).replace('/0/','/{id}/') for key in ('gr','workflow','remarks','cancellations','review')},
@@ -52,7 +55,7 @@ def render_register(sublist=None):
 
 def register_routes(bp):
     view=permission_required('invoices','view')
-    for key,_,_ in service.OPERATIONS:
+    for key,_,_ in (*service.OPERATIONS,('cancelled','Cancelled Invoices','cancelled')):
         def sublist_view(_key=key):return render_register(_key)
         bp.add_url_rule('/'+key.replace('_','-'),endpoint=key,view_func=login_required(view(sublist_view)),methods=['GET'])
 
@@ -108,10 +111,59 @@ def register_routes(bp):
         if not isinstance(payload,dict):return fail(InvoiceValidationError('A valid JSON form is required.'),400)
         try:
             sublist=service.normalize_sublist(payload.get('sublist') or request.args.get('sublist','all'))
+            inline=handler in (service.update_gr,service.update_workflow,service.cancel_invoice)
+            before=None
+            related_before={}
+            aggregate_ids=aggregate_before=None
+            if inline:
+                supplied=payload.get('view_filters',{})
+                if not isinstance(supplied,dict) or any(not isinstance(value,(str,int,float,type(None))) for value in supplied.values()):
+                    raise InvoiceValidationError('The current invoice filters must be a valid form.')
+                current_filters={key:supplied.get(key,'') for key in FILTER_KEYS}
+                current_filters['sublist']=sublist
+                # Validate filters and capture the previous visible state before
+                # a write. Both projections are bounded to this invoice ID.
+                before=service.listing_state(current_user,invoice_id,current_filters)
+                if handler is service.update_workflow and before['card']['operation_type']=='marketplace':
+                    grants=service.permissions(current_user)
+                    if not any(grants[key] for key in ('workflow','payment','gr')):
+                        raise PermissionError('You do not have permission to update this invoice workflow.')
+                    service._require_version(payload)
+                    # Resolve shared membership only after the canonical PO-first
+                    # locks. A concurrent invoice may have just created the same
+                    # submission while this request was waiting for its PO.
+                    service._load_invoice(current_user,invoice_id,lock=True,
+                        expected_version=payload['expected_version'])
+                    before=service.listing_state(current_user,invoice_id,current_filters)
+                    related_ids,aggregate_ids=service.marketplace_listing_targets(invoice_id,payload)
+                    related_before={identity:service.listing_state(current_user,identity,current_filters)
+                        for identity in related_ids}
+                    aggregate_before=service.listing_aggregate_state(current_user,aggregate_ids,current_filters)
             invoice=handler(current_user,invoice_id,payload)
-            db.session.commit()
+            db.session.flush()
             data=service.detail_data(current_user,invoice_id,sublist)
-            return jsonify(ok=True,message='Saved successfully.',invoice=data,version=int(invoice.workflow_version))
+            result=dict(ok=True,message='Saved successfully.',invoice=data,version=int(invoice.workflow_version))
+            if inline:
+                after=service.listing_state(current_user,invoice_id,current_filters)
+                result['listing']={'matches':after['matches'],'matched_before':before['matches'],
+                    'card':after['card'],'previous_card':before['card'],
+                    'summary_before':before['summary'],'summary_after':after['summary']}
+                related=[]
+                for identity,old in related_before.items():
+                    current=service.listing_state(current_user,identity,current_filters)
+                    if current!=old:
+                        related.append({'matches':current['matches'],'matched_before':old['matches'],
+                            'card':current['card'],'previous_card':old['card'],
+                            'summary_before':old['summary'],'summary_after':current['summary']})
+                result['related_listings']=related
+                if aggregate_ids is not None:
+                    result['aggregate_updates']={'before':aggregate_before,
+                        'after':service.listing_aggregate_state(current_user,aggregate_ids,current_filters)}
+                if handler is service.cancel_invoice and getattr(invoice,'_cancellation_replayed',False):
+                    result['replayed']=True
+                    result['listing_absolute']=service.listing_absolute_state(current_user,current_filters)
+            db.session.commit()
+            return jsonify(result)
         except PermissionError as exc:return fail(exc,403)
         except InvoiceValidationError as exc:return fail(exc,400)
         except IntegrityError:return fail(InvoiceValidationError('The record changed concurrently or conflicts with an existing reference. Refresh the preview before retrying.'),409)

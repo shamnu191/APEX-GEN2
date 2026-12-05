@@ -1,20 +1,17 @@
 .celiac-denomination-master{min-width:0}
-.celiac-box-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-.celiac-box-card{display:block;color:inherit;text-decoration:none;padding:22px}
-.celiac-box-card h2{margin-top:0}
 .celiac-denomination-wrap{max-width:100%;overflow-x:auto}
-.celiac-denomination-table{width:100%;min-width:980px;table-layout:fixed}
-.celiac-denomination-table .denom-code{width:14%}
-.celiac-denomination-table .denom-nupco{width:17%}
-.celiac-denomination-table .denom-name{width:27%}
-.celiac-denomination-table .denom-uom{width:10%}
-.celiac-denomination-table .denom-updated{width:15%}
-.celiac-denomination-table .denom-value{width:17%}
+.celiac-denomination-table{width:100%;min-width:850px;table-layout:fixed}
+.celiac-denomination-table .denom-code{width:19%}
+.celiac-denomination-table .denom-name{width:41%}
+.celiac-denomination-table .denom-category{width:16%}
+.celiac-denomination-table .denom-quantity{width:12%}
 .celiac-denomination-table th,.celiac-denomination-table td{vertical-align:middle;overflow-wrap:anywhere}
 .celiac-denomination-table thead th{position:sticky;top:0;z-index:1}
 .celiac-denomination-table .quantity-cell,.celiac-denomination-table .quantity-head{text-align:right}
-.celiac-denomination-input{width:100%;min-width:0;box-sizing:border-box;text-align:right;font-variant-numeric:tabular-nums}
-.celiac-item-name{font-size:15px;line-height:1.35}
-.celiac-denom-author{display:block}
-.celiac-not-required{display:flex;justify-content:flex-end;align-items:center;gap:6px;font-size:11px;margin-top:6px;white-space:normal}
-@media(max-width:650px){.celiac-box-cards{grid-template-columns:1fr}}
+.celiac-denomination-input,.celiac-denomination-table select{width:100%;min-width:0;box-sizing:border-box}
+.celiac-denomination-input{text-align:right;font-variant-numeric:tabular-nums}
+.celiac-item-name{font-size:inherit;line-height:1.35}
+.celiac-denom-author,.celiac-configuration-reference{display:block;font-size:11px;color:var(--muted,#627987);line-height:1.4;margin-top:3px}
+.celiac-denomination-status{margin:12px 0;padding:10px 12px;border:1px solid var(--line,#d7e3ed);border-radius:8px;background:var(--surface-subtle,#f3f8fa)}
+.celiac-denomination-status[data-state="error"]{color:#942f3e;border-color:#ddbdc3;background:#fff5f6}
+.celiac-denomination-status[data-state="success"]{color:#176f61;border-color:#b5d8d0;background:#f1faf7}

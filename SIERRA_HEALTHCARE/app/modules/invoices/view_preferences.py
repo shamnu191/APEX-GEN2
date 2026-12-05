@@ -7,14 +7,15 @@ from SIERRA_HEALTHCARE.app.core.presentation_preferences import read, save
 
 
 FILTERS = frozenset((
-    'q', 'operation_type', 'area', 'facility', 'date_from', 'date_to',
-    'gr_status', 'workflow_status', 'payment_status', 'cancellation_status', 'sort',
+    'q', 'operation_type', 'po_number', 'area', 'facility', 'date_from', 'date_to',
+    'cancelled_from', 'cancelled_to', 'cancelled_by',
+    'gr_status', 'workflow_status', 'payment_status', 'cancellation_status', 'delivery_status', 'sort',
 ))
 PANELS = frozenset(('invoiceSummaryPanel', 'invoiceFiltersPanel', 'invoiceCardsPanel'))
 
 
 def _values(value, sublist):
-    from .operations_services import OPERATION_BY_KEY, QUEUE_SETS
+    from .operations_services import view_family, QUEUE_SETS
     if not isinstance(value, dict) or set(value) - {'filters', 'page', 'per_page', 'queue', 'full', 'open_panels', 'version'}:
         raise ValueError('Invalid invoice view preferences.')
     filters = value.get('filters', {})
@@ -27,8 +28,11 @@ def _values(value, sublist):
         raise ValueError('Choose a valid invoice page.')
     if type(per_page) is not int or not 1 <= per_page <= 500:
         raise ValueError('Page size must be between 1 and 500 invoices.')
-    family = 'all' if sublist == 'all' else OPERATION_BY_KEY[sublist]['workflow']
+    family = view_family(sublist)
     queue = value.get('queue', 'all')
+    # Preserve the rest of an older saved view when its former cancelled queue
+    # has moved into the dedicated internal view. This does not write settings.
+    if queue=='cancelled':queue='all'
     if queue not in QUEUE_SETS[family]:
         raise ValueError('Choose a valid invoice summary filter.')
     full = value.get('full', False)

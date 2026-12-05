@@ -417,7 +417,7 @@
           d.textContent =
             c.denomination == null
               ? "Denomination not configured"
-              : `${c.denomination} per meal`;
+              : `${c.denomination} per ${cfg.celiacSnapshot && c.item_category === 'BREAD' ? 'bread' : 'meal'}`;
       }
       if (data.original_availability?.[o.id] != null)
         availability.set(o.id, whole(data.original_availability[o.id]));

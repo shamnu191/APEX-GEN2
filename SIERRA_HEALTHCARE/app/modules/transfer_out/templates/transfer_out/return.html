@@ -2,7 +2,8 @@
 {% block title %}Return {{ transfer.transfer_ref }} · {{ app_name }}{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0164" defer></script>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/return_coverage_0264.css') }}?v=0264">
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0267" defer></script>
 <div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('transfer_out.list_transfers') }}">← Back to Transfer Out</a></nav>
 
 <section class="hero-strip phase4-hero transfer-out-module-header">
@@ -24,6 +25,7 @@
   <input type="hidden" name="idempotency_key" id="transferReturnRequestId" value="{{ initial_return_request_id }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="return_payload" id="transferReturnPayload" value="{{ initial_return_payload|e }}">
+  <input type="hidden" name="coverage_adjustments" id="transferReturnCoveragePayload" value="{{ initial_coverage_payload|default('')|e }}">
   <script type="application/json" id="transferReturnGroups">{{ return_groups|tojson }}</script>
 
   <nav class="transfer-progress-nav" id="transferReturnProgressNav" aria-label="Transfer Return progress">
@@ -83,6 +85,32 @@
     </div>
     <div data-return-step-content="3">
       <div class="return-review-list" id="transferReturnReview"></div>
+      {% if return_coverage_options %}
+      <section class="return-coverage-correction" id="transferReturnCoverageSection" aria-labelledby="returnCoverageHeading">
+        <h3 id="returnCoverageHeading">Original coverage correction (optional)</h3>
+        <p>Replacement returns keep original document coverage unchanged unless you select an authorized correction below. Enter the original quantity to release for each exact source line; it can differ from the physical quantity being returned.</p>
+        <div class="table-responsive"><table id="transferReturnCoverageTable" class="erp-table data-table" data-layout-key="transfer_out.return_original_coverage" data-layout-defaults="source" data-layout-module="Transfer Out" data-layout-label="Transfer Return · Original Coverage Correction" data-layout-permissions="transfer_return,customer_delivery,delivery_notes_reconcile" data-layout-workspaces="healthcare" data-layout-access-rules='[["customer_delivery","edit"],["delivery_notes_reconcile","edit"]]' data-layout-context='{"kind":"full-page","template":"transfer_out/return.html","blueprint":"transfer_out","endpoint":"transfer_out.return_transfer","label":"Transfer Return · Original Coverage Correction","mount":"#transferReturnCoverageSection","scripts":["js/phase6.js"]}'><thead><tr>
+          <th id="returnCoverageSelectHeader" scope="col" data-layout-column="select" data-layout-label="Correct" data-layout-required="true" data-layout-fixed="true">Correct</th>
+          <th id="returnCoverageSourceHeader" scope="col" data-layout-column="source" data-layout-label="Source / Line" data-layout-required="true">Source / Line</th>
+          <th id="returnCoverageItemHeader" scope="col" data-layout-column="item" data-layout-label="Original Item" data-layout-required="true">Original Item</th>
+          <th id="returnCoverageCoveredHeader" scope="col" data-layout-column="covered_qty" data-layout-label="Covered Qty" data-layout-required="true" data-layout-format="number">Covered Qty</th>
+          <th id="returnCoverageReleaseHeader" scope="col" data-layout-column="released_qty" data-layout-label="Coverage to Release" data-layout-required="true" data-layout-fixed="true" data-layout-format="number">Coverage to Release</th>
+        </tr></thead><tbody id="transferReturnCoverageRows">
+          {% for row in return_coverage_options %}
+          {% set coverage_key = ('direct-' ~ row.coverage_id) if row.coverage_id else ('reconciled-' ~ row.reconciliation_coverage_id) %}
+          <tr id="return-coverage-{{ coverage_key }}" data-return-coverage-row data-coverage-id="{{ row.coverage_id or '' }}" data-reconciliation-coverage-id="{{ row.reconciliation_coverage_id or '' }}" data-source-ref="{{ row.source_ref }}" data-item-name="{{ row.item_name }}" data-remaining="{{ row.remaining_qty }}">
+            <td data-layout-column="select"><input id="return-coverage-select-{{ coverage_key }}" type="checkbox" data-return-coverage-select aria-label="Correct original coverage for {{ row.source_ref }}, {{ row.item_name }}"></td>
+            <td id="return-coverage-source-{{ coverage_key }}" data-layout-column="source"><strong>{{ row.source_ref }}</strong><small>{{ row.line_ref or '—' }}</small></td>
+            <td id="return-coverage-item-{{ coverage_key }}" data-layout-column="item">{{ row.item_name }}</td>
+            <td data-layout-column="covered_qty">{{ '{:,}'.format(row.remaining_qty|int) }}</td>
+            <td data-layout-column="released_qty"><input id="return-coverage-qty-{{ coverage_key }}" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" data-return-coverage-qty aria-label="Coverage to release for {{ row.source_ref }}, {{ row.item_name }}" aria-describedby="return-coverage-error-{{ coverage_key }}" placeholder="0" disabled><small id="return-coverage-error-{{ coverage_key }}" data-return-coverage-error class="field-error" hidden></small></td>
+          </tr>
+          {% endfor %}
+        </tbody></table></div>
+        <label class="form-field transfer-wide-field"><span>Reason for Original Coverage Correction</span><textarea name="coverage_reason" id="transferReturnCoverageReason" rows="2" maxlength="2000" placeholder="Explain the authorized change to original document coverage">{{ initial_coverage_reason|default('') }}</textarea></label>
+        <div class="allocation-message" id="transferReturnCoverageMessage" role="status" hidden></div>
+      </section>
+      {% endif %}
       <div class="return-security-grid">
         <label class="form-field transfer-wide-field"><span>Reason for Return / Cancellation *</span><textarea name="reason" id="transferReturnReason" rows="3" maxlength="2000" required placeholder="Explain why this Transfer Out is being returned...">{{ initial_reason }}</textarea></label>
         <label class="form-field"><span>Current Password *</span><input type="password" name="current_password" id="transferReturnPassword" autocomplete="current-password" required placeholder="Verify your current password" aria-describedby="transferReturnPasswordError" aria-invalid="false"><small class="field-error" id="transferReturnPasswordError" hidden></small></label>
@@ -109,6 +137,7 @@
         <div><span>Return Locations</span><strong id="transferReturnConfirmLocations">0</strong></div>
         <div class="return-confirm-reason"><span>Reason</span><strong id="transferReturnConfirmReason">—</strong></div>
       </div>
+      {% if return_coverage_options %}<div class="return-coverage-confirm" id="transferReturnCoverageConfirm" aria-live="polite"><strong>Original coverage: unchanged.</strong></div>{% endif %}
       <p class="confirmation-copy">This will return the selected stock to usable Inventory in the chosen Locations. Received Quantity and original Transfer Out history will not be changed.</p>
       <div class="allocation-message" id="transferReturnFormMessage" hidden></div>
       <div class="transfer-summary-actions"><button class="btn btn-ghost" type="button" id="transferReturnConfirmBack">Back</button><button class="btn btn-primary" type="button" id="submitTransferReturn">Confirm Return</button></div>

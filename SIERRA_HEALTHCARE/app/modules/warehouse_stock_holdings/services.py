@@ -228,6 +228,8 @@ def create_holding(*, actor_id, warehouse_id, held_for, remarks, lines, idempote
         token, digest, previous = _request(actor, idempotency_key, "CREATE", payload)
         if previous:
             return _finish(previous, commit, replay=True)
+        if permission_scope == 'warehouse':
+            raise HoldingError('New Warehouse Holding requires an active booking and its exact physical allocations. Select the booking before preparing Holding.')
         warehouse = db.session.get(Warehouse, wid)
         if not warehouse or not warehouse.is_active:
             raise HoldingError("Select an active Warehouse.")
@@ -288,9 +290,19 @@ def create_holding(*, actor_id, warehouse_id, held_for, remarks, lines, idempote
         raise
 
 
-def mutate_holding(*, holding_id, actor_id, kind, lines=None, reason, idempotency_key, transfer_date=None, return_locations=None, commit=True, permission_scope="warehouse"):
+def mutate_holding(*, holding_id, actor_id, kind, lines=None, reason, idempotency_key, transfer_date=None, return_locations=None, commit=True, permission_scope="warehouse", delivery_payload=None):
     """RELEASE/CANCEL move stock back; TRANSFER consumes actual Holding stock."""
     try:
+        existing = db.session.get(Holding, whole(holding_id, 'Holding'))
+        if existing is not None and existing.reservation_mode == 'BOOKED':
+            if permission_scope != 'warehouse' or kind != 'RELEASE':
+                raise HoldingError('Booked stock uses its original booking Transfer Out, or Return to Storage. Holding does not cancel the booking.')
+            from .booked import return_booked_holding
+            rows = [dict(row, return_location_id=row.get('return_location_id') or
+                (return_locations or {}).get(str(row.get('position_id'))) or
+                (return_locations or {}).get(row.get('position_id'))) for row in (lines or [])]
+            return return_booked_holding(actor_id=actor_id, holding_id=holding_id, lines=rows,
+                reason=reason, idempotency_key=idempotency_key, commit=commit)
         if kind not in {"RELEASE", "CANCEL", "TRANSFER"}:
             raise HoldingError("Unsupported Holding action.")
         actor = _authorize(actor_id, kind, permission_scope=permission_scope, holding_id=holding_id)
@@ -319,9 +331,12 @@ def mutate_holding(*, holding_id, actor_id, kind, lines=None, reason, idempotenc
         token, digest, previous = _request(actor, idempotency_key, kind, {
             "holding_id": hid, "lines": canonical if kind != "CANCEL" else [], "reason": reason,
             "return_locations": sorted(destinations.items()),
-            "transfer_date": str(transfer_date or "") if kind == "TRANSFER" else ""})
+            "transfer_date": str(transfer_date or "") if kind == "TRANSFER" else "",
+            **({"delivery_payload": delivery_payload} if delivery_payload is not None else {})})
         if previous:
             return _finish(previous, commit, replay=True)
+        if kind == "TRANSFER" and not isinstance(delivery_payload, dict):
+            raise HoldingError("Connect an Invoice or Delivery Note through Customer Delivery before transferring held stock.")
         holding, business_lines, positions = _locked_holding(hid)
         in_place = holding.reservation_mode == 'IN_PLACE'
         if in_place and destinations:
@@ -371,12 +386,17 @@ def mutate_holding(*, holding_id, actor_id, kind, lines=None, reason, idempotenc
         if kind == "TRANSFER":
             # Release ONLY this action's own reservation while the source rows
             # remain locked. Both changes roll back if canonical TRO rejects.
-            transfer = confirm_transfer_out(actor_id=actor, destination_type="Hospital" if holding.hospital_id else "Other",
-                destination_name=holding.held_for, external_reference=holding.holding_ref,
-                transfer_date=transfer_date or business_today(), remarks=reason,
-                lines=[{"allocation_id": aid, "quantity": qty} for aid, qty in sorted(source_totals.items())],
-                source_type="Other", source_record_id=holding.id, commit=False,
-                _holding_sources=None if in_place else dict(source_totals))
+            from SIERRA_HEALTHCARE.app.modules.customer_delivery.services import confirm_delivery
+            from SIERRA_HEALTHCARE.app.modules.transfer_out.models import TransferOut
+            delivery_result = confirm_delivery(db.session.get(User, actor), delivery_payload, commit=False,
+                _holding_sources=None if in_place else dict(source_totals),
+                _physical_lines=dict(source_totals), _holding_internal=True)
+            transfer_ids = delivery_result.get("transfer_ids") or []
+            if len(transfer_ids) != 1:
+                raise HoldingError("A Holding delivery must create one linked Transfer Out transaction.")
+            transfer = db.session.get(TransferOut, int(transfer_ids[0]))
+            if transfer is None:
+                raise HoldingError("The source-connected Holding Transfer Out could not be reloaded.")
             physical = {int(row.inventory_receipt_location_id): row for row in transfer.lines}
             db.session.add_all([TransferLink(holding_line_id=lid, transfer_out_id=transfer.id,
                 transfer_out_line_id=physical[aid].id, inventory_allocation_id=aid, quantity=qty)

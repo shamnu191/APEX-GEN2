@@ -1,0 +1,18 @@
+<article class="entry-list-record" id="entry-record-{{ entry.key }}" data-entry-key="{{ entry.key }}">
+  <header class="entry-list-record-heading"><div><p class="eyebrow">Direct Stock Entry</p><h2>{{ entry.entry_reference }}</h2></div><span class="wf-badge" data-status="{{ entry.status }}">{{ entry.status_label }}</span></header>
+  <dl class="entry-list-facts">
+    <div><dt>Entry Date</dt><dd>{{ entry.entry_date }}</dd></div>
+    <div><dt>Entered By</dt><dd>{{ entry.entered_by }}</dd></div>
+    <div><dt>Warehouse</dt><dd>{{ entry.warehouse }}</dd></div>
+    <div><dt>Number of Items</dt><dd>{{ entry.item_count }}</dd></div>
+    <div><dt>Total Original Entered Qty</dt><dd id="entryOriginalQuantity">{{ '{:,}'.format(entry.entered_qty) }}</dd></div>
+  </dl>
+  {% if entry.remarks %}<div class="entry-list-remarks"><strong>Remarks</strong><p>{{ entry.remarks }}</p></div>{% endif %}
+  <div class="entry-list-table-scroll">
+    <table class="wf-table entry-list-table" id="entryListItems" data-layout-key="inventory_entry_list.preview.entered_stock" data-layout-module="Inventory" data-layout-label="Entry List · Entered Stock" data-layout-permissions="inventory_entry_list" data-layout-workspaces="healthcare" data-layout-context='{"kind":"right-panel","label":"Entry List record preview","template":"inventory_entry_list/index.html","fragment":"inventory_entry_list/_preview.html","blueprint":"inventory_entry_list","endpoint":"inventory_entry_list.index","mount":"#entryListPreview"}'>
+      <thead><tr><th data-layout-column="item_name" data-layout-min-width="220">Item Name</th><th data-layout-column="batch">Batch</th><th data-layout-column="mfg">MFG</th><th data-layout-column="exp">EXP</th><th data-layout-column="warehouse">Warehouse</th><th data-layout-column="location">Location</th><th class="num" data-layout-column="entered_qty" data-layout-align="right">Entered Qty</th></tr></thead>
+      <tbody>{% for item in entry['items'] %}<tr id="{{ item.key }}" data-item-id="{{ item.item_id }}"{% if item.line_id %} data-entry-line-id="{{ item.line_id }}"{% endif %}{% if item.batch_id %} data-batch-id="{{ item.batch_id }}"{% endif %}{% if item.inventory_receipt_id %} data-inventory-receipt-id="{{ item.inventory_receipt_id }}"{% endif %}{% if item.location_id %} data-location-id="{{ item.location_id }}"{% endif %}><td>{{ item.item_name }}<small>{{ item.item_code }} · {{ item.nupco_code }}</small></td><td>{{ item.batch }}</td><td>{{ item.mfg.strftime('%d %b %Y') if item.mfg else '—' }}</td><td>{{ item.exp.strftime('%d %b %Y') if item.exp else '—' }}</td><td>{{ item.warehouse }}</td><td>{{ item.location }}</td><td class="num">{{ '{:,}'.format(item.entered_qty) }}</td></tr>{% endfor %}</tbody>
+      <tfoot><tr><td colspan="6">Total Original Entered Qty</td><td class="num">{{ '{:,}'.format(entry.entered_qty) }}</td></tr></tfoot>
+    </table>
+  </div>
+</article>

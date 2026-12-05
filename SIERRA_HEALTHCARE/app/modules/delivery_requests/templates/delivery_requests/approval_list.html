@@ -5,7 +5,7 @@
 {% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/delivery_request_approval.css') }}?v=0132">{% endblock %}
 {% block content %}
 {% include 'delivery_requests/_workspace_identity.html' %}
-<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141"><script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0208" defer></script>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141"><script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0267" defer></script>
 
 <section class="hero-strip phase4-hero"><div><span class="phase-tag">SIERRA HEALTHCARE</span><div><h2>Delivery Request Approval</h2><p>Review original Delivery Requests before they enter the Warehouse queue.</p></div></div></section>
 <section class="panel delivery-approval-page delivery-request-queue">
@@ -24,7 +24,7 @@
         <tr>
           <td data-layout-column="drq_number" class="reference-cell"><span class="reference-chip table-reference mono">{{ drq.request_ref }}</span></td>
           <td data-layout-column="requester"><span class="cell-primary">{{ drq.requested_by.username if drq.requested_by else '—' }}</span></td>
-          <td data-layout-column="request_type"><span class="status-badge">{{ drq.request_type_label }}</span>{% if drq.is_celiac %}<span class="cell-secondary">{{ drq.box_size_label }} · {{ '{:,}'.format(drq.number_of_meals or 0) }} meals</span>{% endif %}</td>
+          <td data-layout-column="request_type"><span class="status-badge">{{ drq.request_type_label }}</span>{% if drq.is_celiac %}<span class="cell-secondary">{{ drq.box_size_label }} · {% if drq.number_of_breads is not none %}{{ '{:,}'.format(drq.number_of_breads) }} breads · {% endif %}{{ '{:,}'.format(drq.number_of_meals or 0) }} meals</span>{% endif %}</td>
           <td data-layout-column="po_number"><span class="cell-primary mono">{{ drq.order_reference }}</span></td>
           <td data-layout-column="request_date" class="date-cell">{{ drq.created_at|business_date }}</td>
           <td data-layout-column="status">{{ status_badge("PENDING_APPROVAL" if drq.approval.status == "PENDING" else "RETURNED_FOR_EDIT" if drq.approval.status == "RETURNED" else drq.approval.status, drq.approval.status_label) }}</td>

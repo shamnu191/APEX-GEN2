@@ -1,4 +1,4 @@
-"""The revised 38-column Sales PO workbook.
+"""The Sales PO workbook with separate operational and financial balances.
 
 This report reads the same quantities used by Sales/Booking/Delivery Requests.
 It deliberately does not reuse the generic decorated report envelope: the
@@ -30,14 +30,19 @@ from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBooking
 from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
 
 
-from SIERRA_HEALTHCARE.app.modules.operations.sales_po_template_contract import HEADERS
+from SIERRA_HEALTHCARE.app.modules.operations.sales_po_template_contract import HEADERS as UPLOAD_HEADERS
+
+# Export-only headings: upload and partial-update contracts remain unchanged.
+_REMAINING_COLUMN = UPLOAD_HEADERS.index('REMAINING QTY')
+HEADERS = (*UPLOAD_HEADERS[:_REMAINING_COLUMN], 'Operational Remaining Qty',
+    'Actual Remaining Qty', *UPLOAD_HEADERS[_REMAINING_COLUMN + 1:])
 
 def _cols(*headings):
     return frozenset(HEADERS.index(name) + 1 for name in headings)
 
 MONEY_COLUMNS = _cols("Price", "Price With VAT", "DOE Unit Price Deffernce", "DOE Value",
     "Total PO Price", "Total Delivered Price", "Total Remaining Price")
-QUANTITY_COLUMNS = _cols("QTY", "REMAINING QTY", "ON HOLD QTY", "BOOKED QTY",
+QUANTITY_COLUMNS = _cols("QTY", "Operational Remaining Qty", "Actual Remaining Qty", "ON HOLD QTY", "BOOKED QTY",
     "INVOICED QTY", "DOE Quantity")
 DATE_COLUMNS = _cols("Schedule Date", "Update Date")
 VAT_COLUMN = HEADERS.index("VAT %") + 1
@@ -45,8 +50,8 @@ UPDATE_DATE_COLUMN = HEADERS.index("Update Date") + 1
 FINANCIAL_COLUMNS = MONEY_COLUMNS | {VAT_COLUMN}
 TEXT_COLUMNS = frozenset(set(range(1, len(HEADERS) + 1)) - MONEY_COLUMNS - QUANTITY_COLUMNS - DATE_COLUMNS - {VAT_COLUMN})
 WIDTHS = (20, 14, 20, 23, 17, 23, 18, 44, 20, 20, 18, 28, 22, 17, 16, 12, 18, 16,
-          19, 18, 18, 19, 18, 25, 19, 32, 21, 23, 23, 18, 18, 23, 48, 24, 24, 54, 18, 15)
-assert len(WIDTHS) == len(HEADERS) == 38
+          23, 21, 18, 18, 19, 18, 25, 19, 32, 21, 23, 23, 18, 18, 23, 48, 24, 24, 54, 18, 15)
+assert len(WIDTHS) == len(HEADERS) == 39
 
 
 def business_update_timestamps(line_ids):
@@ -114,6 +119,7 @@ def sales_po_row(line, snapshot, fulfillment, *, related_at=None, financial_visi
         line.area, value("po_type"), getattr(line, "delivery_mode", None), line.facility_name, facility.name if facility else None,
         line.schedule_date, line.price_wo_vat, Decimal(vat) / Decimal(100) if vat is not None else None,
         line.price_w_vat, snapshot.quantity, snapshot.remaining_qty,
+        int(snapshot.quantity) - int(snapshot.invoiced_qty),
         snapshot.on_hold_qty, snapshot.booked_qty, snapshot.invoiced_qty, fulfillment.doe_qty,
         fulfillment.doe_unit_price_difference, fulfillment.doe_value, value("stock_availability_qty"),
         value("total_price"), value("total_price_delivered"), value("total_price_remaining"),
@@ -184,7 +190,7 @@ def sales_po_workbook(rows):
             if count >= XLSX_MAX_ROWS:
                 raise ExcelExportError("This export exceeds Excel's row limit. Narrow the Sales PO filters and export again.")
             if len(values) != len(HEADERS):
-                raise ExcelExportError("The Sales PO export row does not match the revised 38-column format.")
+                raise ExcelExportError("The Sales PO export row does not match its column headings.")
             cells = []
             for column, raw in enumerate(values, 1):
                 cell = WriteOnlyCell(ws)
@@ -209,7 +215,7 @@ def sales_po_workbook(rows):
                         cell.number_format = 'dd-mm-yyyy'
                 cells.append(cell)
             ws.append(cells)
-        ws.auto_filter.ref = f"A1:AM{count + 1}"
+        ws.auto_filter.ref = f"A1:{get_column_letter(len(HEADERS))}{count + 1}"
         output = SpooledTemporaryFile(max_size=EXPORT_SPOOL_MEMORY_BYTES, mode="w+b")
         wb.save(output)
         output.seek(0)

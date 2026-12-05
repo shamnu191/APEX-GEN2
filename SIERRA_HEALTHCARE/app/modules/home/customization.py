@@ -1008,11 +1008,11 @@ def _operations_metric_trend(user, spec: dict, metric_key: str):
 
 
 def _invoice_trend(user, spec):
+    from SIERRA_HEALTHCARE.app.modules.invoices.access import invoice_line_scope_predicate
     from SIERRA_HEALTHCARE.app.modules.invoices.models import Invoice, InvoiceLine, INVOICE_STATUS_ACTIVE
     period, unit = _trend_period(spec, Invoice.created_at); qty = func.coalesce(func.sum(InvoiceLine.effective_qty), 0).label("qty")
-    stmt = select(period, qty).select_from(InvoiceLine).join(Invoice, Invoice.id == InvoiceLine.invoice_id).join(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id).join(Item, Item.id == InvoiceLine.item_id).where(Invoice.status == INVOICE_STATUS_ACTIVE)
-    pred = operations_line_scope_predicate(user)
-    if pred is not None: stmt = stmt.where(pred)
+    stmt = select(period, qty).select_from(InvoiceLine).join(Invoice, Invoice.id == InvoiceLine.invoice_id).outerjoin(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id).join(Item, Item.id == InvoiceLine.item_id).where(Invoice.status == INVOICE_STATUS_ACTIVE)
+    stmt = stmt.where(invoice_line_scope_predicate(user))
     stmt = _apply_date_range(stmt, Invoice.created_at, spec)
     if spec.get("sales_rep_user_id"): stmt = stmt.where(InvoiceLine.sales_rep_user_id == int(spec["sales_rep_user_id"]))
     stmt = _apply_item_filters(stmt, spec, item_col=InvoiceLine.item_id).group_by(period).order_by(period)
@@ -1020,11 +1020,11 @@ def _invoice_trend(user, spec):
 
 
 def _invoice_value_trend(user, spec):
+    from SIERRA_HEALTHCARE.app.modules.invoices.access import invoice_line_scope_predicate
     from SIERRA_HEALTHCARE.app.modules.invoices.models import Invoice, InvoiceLine, INVOICE_STATUS_ACTIVE
     period, unit = _trend_period(spec, Invoice.created_at); value = func.coalesce(func.sum(InvoiceLine.effective_value), 0).label("value")
-    stmt = select(period, value).select_from(InvoiceLine).join(Invoice, Invoice.id == InvoiceLine.invoice_id).join(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id).join(Item, Item.id == InvoiceLine.item_id).where(Invoice.status == INVOICE_STATUS_ACTIVE, Invoice.currency == 'SAR')
-    pred = operations_line_scope_predicate(user)
-    if pred is not None: stmt = stmt.where(pred)
+    stmt = select(period, value).select_from(InvoiceLine).join(Invoice, Invoice.id == InvoiceLine.invoice_id).outerjoin(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id).join(Item, Item.id == InvoiceLine.item_id).where(Invoice.status == INVOICE_STATUS_ACTIVE, Invoice.currency == 'SAR')
+    stmt = stmt.where(invoice_line_scope_predicate(user))
     stmt = _apply_date_range(stmt, Invoice.created_at, spec)
     if spec.get("sales_rep_user_id"): stmt = stmt.where(InvoiceLine.sales_rep_user_id == int(spec["sales_rep_user_id"]))
     stmt = _apply_item_filters(stmt, spec, item_col=InvoiceLine.item_id).group_by(period).order_by(period)
@@ -1032,10 +1032,10 @@ def _invoice_value_trend(user, spec):
 
 
 def _invoice_paid_distribution(user, spec):
+    from SIERRA_HEALTHCARE.app.modules.invoices.access import invoice_line_scope_predicate
     from SIERRA_HEALTHCARE.app.modules.invoices.models import Invoice, InvoiceLine, INVOICE_STATUS_ACTIVE
-    stmt = select(Invoice.paid, func.count(distinct(Invoice.id)).label("value")).select_from(InvoiceLine).join(Invoice, Invoice.id == InvoiceLine.invoice_id).join(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id).join(Item, Item.id == InvoiceLine.item_id).where(Invoice.status == INVOICE_STATUS_ACTIVE)
-    pred = operations_line_scope_predicate(user)
-    if pred is not None: stmt = stmt.where(pred)
+    stmt = select(Invoice.paid, func.count(distinct(Invoice.id)).label("value")).select_from(InvoiceLine).join(Invoice, Invoice.id == InvoiceLine.invoice_id).outerjoin(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id).join(Item, Item.id == InvoiceLine.item_id).where(Invoice.status == INVOICE_STATUS_ACTIVE)
+    stmt = stmt.where(invoice_line_scope_predicate(user))
     stmt = _apply_date_range(stmt, Invoice.created_at, spec)
     if spec.get("sales_rep_user_id"): stmt = stmt.where(InvoiceLine.sales_rep_user_id == int(spec["sales_rep_user_id"]))
     stmt = _apply_item_filters(stmt, spec, item_col=InvoiceLine.item_id)

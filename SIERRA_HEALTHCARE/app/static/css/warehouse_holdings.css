@@ -24,3 +24,24 @@ html[data-theme="dark"] .whh-status[data-status="ACTIVE"],html[data-theme="dark"
 /* 0216: aligned physical Holding tables. */
 .whh-detail-table th,.whh-detail-table td,table[data-layout-key="warehouse.holdings"] th,table[data-layout-key="warehouse.holdings"] td{border:1px solid #d4e1ec;padding:11px 12px;vertical-align:middle;}
 .whh-detail-table,table[data-layout-key="warehouse.holdings"]{border-collapse:collapse;table-layout:auto;}
+
+/* 0270: booking-based stock movement, using the existing Aurora modal surface. */
+.whh-steps{display:flex;gap:8px;margin:0 0 16px;padding:0;list-style:none;font-size:12px;color:var(--apex-text-muted,var(--muted))}
+.whh-steps li{padding:7px 10px;border-bottom:2px solid var(--apex-border,var(--line))}
+.whh-steps li[aria-current="step"]{font-weight:700;color:var(--apex-text,var(--text));border-color:var(--apex-accent,var(--primary,#3478b8))}
+.whh-booking-search,.whh-stock-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:10px 0}
+.whh-booking-search>input,.whh-stock-toolbar>input{flex:1 1 280px;min-width:180px}
+.whh-booking-table{width:100%;min-width:850px;border-collapse:collapse;font-size:13px}
+.whh-booking-table th,.whh-booking-table td{border:1px solid var(--apex-border,var(--line));padding:10px;vertical-align:middle}
+.whh-booking-table th{font-size:12px}.whh-booking-table th:first-child{min-width:190px}.whh-booking-table td small{display:block;margin-top:4px;color:var(--apex-text-muted,var(--muted))}
+.whh-booking-table .numeric,.whh-detail-table .numeric{text-align:right;white-space:nowrap}
+.whh-booking-context{padding:12px;border:1px solid var(--apex-border,var(--line));border-radius:7px;background:var(--apex-surface-muted,var(--surface-soft))}
+.whh-stock-table{min-width:1020px}.whh-stock-table .whh-item{min-width:240px;max-width:380px;white-space:normal}
+.whh-modal .whh-check-label{display:flex;flex-direction:row;align-items:center;gap:6px;font-size:11px}
+.whh-modal input[type="checkbox"]{width:16px;height:16px;min-width:16px;max-width:16px;margin:0;cursor:pointer;accent-color:var(--apex-accent,var(--primary,#3478b8))}
+.whh-selected-details{border:1px solid var(--apex-border,var(--line));border-radius:7px;margin:10px 0;padding:10px 12px}
+.whh-selected-details>summary{cursor:pointer;font-size:13px;font-weight:600}.whh-selected-rows{max-height:220px;overflow:auto;margin-top:8px}
+.whh-selected-row{display:flex;gap:12px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--apex-border,var(--line));padding:5px 0;font-size:12px}
+.whh-selected-row>span{min-width:0;overflow-wrap:anywhere}
+.whh-detail-table th,.whh-detail-table td{border-color:var(--apex-border,var(--line))}
+@media(max-width:680px){.whh-steps{gap:3px;font-size:11px}.whh-steps li{padding:6px}.whh-fields,.whh-view-meta{grid-template-columns:1fr}.whh-fields>label:last-child{grid-column:auto}.whh-booking-search>input,.whh-stock-toolbar>input{flex-basis:100%}}

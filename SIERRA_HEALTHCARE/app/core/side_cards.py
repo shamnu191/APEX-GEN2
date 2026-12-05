@@ -7,9 +7,10 @@ from SIERRA_HEALTHCARE.app.core.presentation_preferences import read, save
 
 # Stable endpoint -> reference, default fields, permitted existing summary fields.
 CATALOG = {
- "asn_booking.index": ("asn_number", ["asn_number","delivery_date","asn_qty"], "po_references booked allocated unallocated schedule_date po_number line_number item_name item_code nupco area facility_name facility_type allocation_status booking_ref created_date created_by"),
+ "delivery_notes.list_notes": ("note_ref", ["note_date", "customer_name", "delivery_status"], "note_ref note_date customer_name area destination item_count total_qty delivered_qty pending_qty delivery_status po_status invoice_status"),
+ "asn_booking.index": ("asn_number", ["asn_number","delivery_date","asn_qty"], "proforma_number invoice_number po_references booked allocated unallocated schedule_date po_number line_number item_name item_code nupco area facility_name facility_type allocation_status booking_ref created_date created_by"),
  "operations_stock_holdings.list_holdings": ("holding_ref", ["holding_ref","held_for","remaining_held_qty"], "date warehouse total_items original_hold_qty created_by"),
- "operations.booked_qty": ("reference", ["reference","summary","count_label"], ""),
+ "operations.booked_qty": ("reference", ["reference","summary","count_label"], "invoice_number"),
  "item_commitments.index": ("item", ["item","booked","held_stock"], "nupco expired_held"),
  "procurement.my_orders": ("po_id", ["po_id","supplier","products"], "requested_by requested_date planned_etd total_qty"),
  "procurement.purchase_orders": ("po_id", ["po_id","supplier","products"], "created_date planned_etd total_qty confirmed_qty under_production_qty ready_qty in_transit_qty received_qty remaining_qty"),
@@ -20,11 +21,12 @@ CATALOG = {
  "delivery_requests.approval_list": ("drq_number", ["drq_number","po_number","requester"], "request_type request_date"),
  "warehouse_receipts.list_receipts": ("shipment", ["shipment","po_dispatch","products"], "bl_no shipment_qty warehouse_arrival"),
  "transfer_out.list_transfers": ("transfer_id", ["transfer_id","destination","total_qty"], "type items transfer_date"),
- "warehouse_stock_holdings.list_holdings": ("holding_ref", ["holding_ref","held_for","remaining_held_qty"], "date warehouse total_items original_hold_qty created_by"),
+ "warehouse_stock_holdings.list_holdings": ("holding_ref", ["holding_ref","held_for","remaining_held_qty"], "date warehouse total_items original_hold_qty created_by asn_number request_reference booking_reference invoice_number holding_area transferred_qty returned_qty booking_status"),
  "shortage_reports.list_reports": ("shortage_id", ["shortage_id","item","missing_qty"], "source po_receipt expected_qty good_qty damage_qty date"),
  "damage_reports.list_reports": ("damage_id", ["damage_id","item","damage_qty"], "po_direct_receipt reported_date"),
  "inventory.item_analysis": ("item_code", ["item_code","item_name","shortfall"], "nupco supplier item_type on_hand_qty available_qty booked_qty on_hold_qty held_stock remaining_requirement surplus coverage"),
  "inventory.inventory_summary": ("item_code", ["item_code","item_name","available_qty"], "nupco supplier item_type on_hand_qty booked_qty on_hold_qty held_stock"),
+ "inventory_entry_list.index": ("entry_reference", ["entry_reference", "entry_date", "entered_qty"], "entered_by warehouse item_count item_name batch_number"),
  "inventory.list_inventory": ("inventory_id", ["inventory_id","item","available"], "po_number batch exp on_hand booked held_stock locations"),
  "inventory.pending_allocation": ("receipt", ["receipt","item","good_qty"], "source po_shipment batch_progress"),
  "inventory.movement_history": ("reference", ["reference","item","movement_amount"], "date po batch from to movement_type done_by"),
@@ -35,16 +37,23 @@ CATALOG = {
 }
 INVOICE_KEYS = frozenset('invoices.' + key for key in (
     'list_invoices', 'bags_tender', 'direct_purchase', 'formula_tender',
-    'celiac_tender', 'low_protein_tender', 'gluten_free_tender', 'marketplace', 'hospital_po'))
+    'celiac_tender', 'low_protein_tender', 'gluten_free_tender', 'marketplace', 'hospital_po', 'direct_customers', 'cancelled'))
 INVOICE_FIELDS = ('invoice_number operation_type invoice_date gr_status po_number facility_name area item_count '
                   'total_quantity invoice_value asn_proforma_number asn_delivery_date rgr_number '
-                  'marketplace_reference gr_number nupco_invoice_number payment_status next_action pending_days')
+                  'marketplace_reference gr_number nupco_invoice_number payment_status next_action pending_days transfer_out_reference physical_delivery_status '
+                  'customer_name city customer_reference')
 for _invoice_key in INVOICE_KEYS:
     CATALOG[_invoice_key] = ('invoice_number', ['operation_type', 'invoice_date', 'gr_status'], INVOICE_FIELDS)
+DIRECT_INVOICE_FIELDS = ('invoice_number operation_type invoice_date customer_name city customer_reference po_number '
+    'item_count total_quantity invoice_value gr_status payment_status next_action pending_days transfer_out_reference physical_delivery_status')
+CATALOG['invoices.direct_customers'] = ('invoice_number', ['customer_name', 'city', 'gr_status'], DIRECT_INVOICE_FIELDS)
+CANCELLED_INVOICE_FIELDS = ('invoice_number operation_type invoice_date customer_name city customer_reference po_number '
+    'pre_cancellation_qty pre_cancellation_value cancelled_at cancelled_by cancel_reason transfer_out_reference')
+CATALOG['invoices.cancelled'] = ('invoice_number', ['operation_type', 'cancelled_at', 'cancelled_by'], CANCELLED_INVOICE_FIELDS)
 INVOICE_FIELD_ALIASES = {'reference': 'invoice_number', 'po': 'po_number', 'created_date': 'invoice_date',
                          'hospital': 'facility_name', 'asn_number': 'asn_proforma_number', 'sus_number': 'nupco_invoice_number'}
 LABELS = {"reference":"Reference", "po_id":"PO Number", "po_number":"PO Number", "drq_number":"DRQ Number", "request_ref":"DRQ Number", "shipment":"Shipment", "shipment_id":"Shipment", "po_s":"PO(s)", "po_po_count":"PO(s)", "po":"PO Number", "products":"Products", "nupco":"NUPCO", "inventory_id":"Inventory Reference", "po_dispatch":"PO / Dispatch", "exp":"Expiry", "eta":"ETA", "hospital":"Destination / Hospital", "movement_amount":"Movement Quantity", "item_count":"Item Count", "po_type":"PO Type", "delivery_mode":"Delivery Mode", "facility_name":"Facility Name", "schedule_date":"Schedule Date"}
-LABELS.update({"asn_number":"ASN Number", "asn_qty":"ASN Qty", "booked":"Booked Qty", "allocated":"Allocated Qty", "unallocated":"Unallocated", "delivery_date":"Delivery Date", "po_references":"PO References", "held_stock":"Held Stock", "expired_held":"Expired Held Stock", "summary":"Schedule Summary", "count_label":"Item / Quantity Summary"})
+LABELS.update({"asn_number":"ASN Number", "proforma_number":"Proforma Number", "asn_qty":"ASN Qty", "booked":"Booked Qty", "allocated":"Allocated Qty", "unallocated":"Unallocated", "delivery_date":"Delivery Date", "po_references":"PO References", "held_stock":"Held Stock", "expired_held":"Expired Held Stock", "summary":"Schedule Summary", "count_label":"Item / Quantity Summary"})
 ASN_KEY = "asn_booking.index"
 SALES_KEY = "operations.order_tracking"
 SALES_FIELD_ALIASES = {"location": "facility_name", "delivery_type": "delivery_mode", "line_count": "item_count", "po_number": "reference"}
@@ -55,6 +64,11 @@ LABELS.update({'invoice_number': 'Invoice Number', 'operation_type': 'Operation 
                'rgr_number': 'RGR Number', 'marketplace_reference': 'Marketplace Reference',
                'gr_number': 'GR Number', 'nupco_invoice_number': 'NUPCO Invoice Number',
                'payment_status': 'Payment Status', 'next_action': 'Next Action', 'pending_days': 'Pending Days'})
+LABELS.update({"entry_reference": "Entry Reference", "entry_date": "Entry Date", "entered_qty": "Total Entered Qty", "entered_by": "Entered By"})
+LABELS.update({"note_ref":"Delivery Note", "note_date":"Note Date", "customer_name":"Customer / Facility", "delivered_qty":"Delivered Qty", "pending_qty":"Outstanding Qty", "delivery_status":"Delivery Status", "po_status":"PO Status", "invoice_status":"Invoicing Status", "transfer_out_reference":"Transfer Out Reference", "physical_delivery_status":"Physical Delivery Status"})
+LABELS.update({'city': 'City', 'customer_reference': 'Customer Reference'})
+LABELS.update({'pre_cancellation_qty':'Invoice Quantity Including Cancellations','pre_cancellation_value':'Invoice Value Including Cancellations',
+    'cancelled_at':'Cancellation Date','cancelled_by':'Cancelled By','cancel_reason':'Cancellation Reason'})
 MIN_COLUMN_WIDTH = 30
 MAX_COLUMN_WIDTH = 360
 DEFAULT_WIDTHS = [140, 100, 100]
@@ -62,14 +76,18 @@ OPS_FIELDS = {"booked_qty","on_hold_qty","remaining_requirement","shortfall","su
 
 FIELD_FORMATS = {key: "number" for key in ("asn_qty", "booked", "allocated", "unallocated", "held_stock", "expired_held", "remaining_held_qty", "original_hold_qty", "total_items", "ordered_qty", "invoiced_qty", "remaining_qty", "confirmed_qty", "in_transit_qty", "dispatched_qty", "under_production_qty", "ready_qty", "received_qty", "total_qty", "available_qty", "on_hand_qty", "booked_qty", "on_hold_qty", "remaining_requirement", "shortfall", "surplus")}
 FIELD_FORMATS.update({key: "date" for key in ("delivery_date", "po_date", "created_date", "requested_date", "schedule_date", "planned_etd", "transfer_date")})
+FIELD_FORMATS.update({"entry_date": "date", "entered_qty": "number"})
+FIELD_FORMATS.update({"note_date":"date", "delivered_qty":"number", "pending_qty":"number"})
 FIELD_FORMATS["po_value"] = "money"
 FIELD_FORMATS.update({'invoice_value': 'money', 'total_quantity': 'number', 'pending_days': 'number',
                       'invoice_date': 'date', 'asn_delivery_date': 'date'})
+FIELD_FORMATS.update({'pre_cancellation_qty':'number','pre_cancellation_value':'money','cancelled_at':'date'})
 
 def _reference_label(key, ref):
     if key == "asn_booking.index": return "Show ASN Reference"
     if key.startswith("delivery_requests."): return "Show Delivery Request Reference"
     if key.startswith("invoices."): return "Show Invoice Reference"
+    if key.startswith("delivery_notes."): return "Show Delivery Note Reference"
     if key.startswith("shipments.") or key.startswith("warehouse_receipts."): return "Show Shipment Reference"
     if key == "operations.booked_qty": return "Show Booking Reference"
     if "holding" in key: return "Show Holding Reference"
@@ -97,7 +115,7 @@ def authorized_catalog(user, modules=None):
             if key in INVOICE_KEYS:
                 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import scope_for_user
                 if scope_for_user(user).restricted:
-                    fields = [f for f in fields if f != 'invoice_value']
+                    fields = [f for f in fields if f not in ('invoice_value','pre_cancellation_value')]
             if key == "inventory.item_analysis" and not module_permissions(user,"operations_order_tracking").view:
                 fields = [f for f in fields if f not in OPS_FIELDS]
                 defaults = [ref,"item_name","available_qty"]
@@ -114,17 +132,31 @@ def authorized_catalog(user, modules=None):
     invoice_base = result.get('invoices.list_invoices')
     if invoice_base is not None:
         from SIERRA_HEALTHCARE.app.modules.invoices.operations_services import OPERATIONS
-        for operation_key, operation_label, _family in OPERATIONS:
+        for operation_key, operation_label, _family in (*OPERATIONS,('cancelled','Cancelled Invoices','cancelled')):
             key = 'invoices.' + operation_key
+            fields=[dict(field) for field in invoice_base['fields'] if field['id'] in CATALOG[key][2].split()]
+            if operation_key=='cancelled':
+                from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import scope_for_user
+                restricted=scope_for_user(user).restricted
+                fields=[dict(id=f,label=LABELS.get(f,f.replace('_',' ').title()),format=FIELD_FORMATS.get(f,'text'))
+                    for f in CATALOG[key][2].split() if not (restricted and f=='pre_cancellation_value')]
+            if operation_key=='direct_customers':
+                for field in fields:
+                    field['label']={'customer_name':'Customer Name','gr_status':'Document Status','payment_status':'Paid'}.get(field['id'],field['label'])
             result.setdefault(key, dict(invoice_base, key=key, label='Invoicing · ' + operation_label,
-                fields=[dict(field) for field in invoice_base['fields']],
-                default_fields=list(invoice_base['default_fields']), url=workspace_url_for(key)))
+                fields=fields,
+                default_fields=list(CATALOG[key][1]), url=workspace_url_for(key)))
     for key, labels in {
         "item_commitments.index": {"booked":"Booked", "held_stock":"Held", "expired_held":"Expired held"},
         "operations_stock_holdings.list_holdings": {"remaining_held_qty":"Held", "original_hold_qty":"Original", "total_items":"Items"},
     }.items():
         if key in result:
             result[key]["value_labels"] = labels
+    if "inventory_entry_list.index" in result:
+        for field in result["inventory_entry_list.index"]["fields"]:
+            if field["id"] == "item_count": field["label"] = "Number of Items"
+            if field["id"] == "item_name": field["label"] = "Item Name"
+            if field["id"] == "batch_number": field["label"] = "Batch Number"
     if ASN_KEY in result:
         for field in result[ASN_KEY]["fields"]:
             if field["id"] == "item_count": field["label"] = "Item Count"
@@ -142,6 +174,8 @@ def authorized_catalog(user, modules=None):
             labels = {"total_qty": "Supplier Confirmed Qty" if key in {"procurement.open_orders", "procurement.purchase_orders"} else "Ordered Qty", "products": "Item Count", "planned_etd":"ETD", "created_date": "Requested Date", "under_production_qty":"Under Production Qty", "ready_qty":"Ready to Dispatch Qty", "confirmed_qty":"Confirmed Qty", "in_transit_qty":"In Transit Qty", "remaining_qty":"Remaining to Dispatch", "dispatched_qty":"Outstanding Dispatched Qty", "received_qty":"Received Qty"}
         if key.startswith("delivery_requests."):
             labels = {"requested_date": "Requested Delivery Date", "request_date": "Created Date", "po_po_count": "PO References", "po_s": "PO References", "products": "Item Count"}
+        if key == "warehouse_stock_holdings.list_holdings":
+            labels = {"remaining_held_qty": "Remaining Holding Qty", "original_hold_qty": "Original Moved Qty", "total_items": "Item Count", "request_reference": "Delivery Request Reference", "returned_qty": "Returned to Storage Qty", "transferred_qty": "Transferred Qty", "holding_area": "Holding Area", "booking_reference": "Booking Reference", "booking_status": "Booking Status"}
         if key.startswith("factory."):
             labels = {"supplier": "Customer" if current_workspace() == "life" else "Supplier", "item_count": "Item Count"}
         if key in INVOICE_KEYS:

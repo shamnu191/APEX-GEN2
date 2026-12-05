@@ -49,6 +49,12 @@
         replaceChildren(document.getElementById('scheduleRecords'),next.querySelector('#scheduleRecords'));swapPager(schedule,next);
         const count=schedule.querySelector('.schedule-queue-head .aw-badge'),nextCount=next.querySelector('.schedule-queue-head .aw-badge');if(count&&nextCount)count.textContent=nextCount.textContent;
         const a=document.querySelector('#opsBookingTable tbody'),b=doc.querySelector('#opsBookingTable tbody');replaceChildren(a,b);
+        const changedTab=schedule.dataset.tab!==next.dataset.tab;
+        schedule.dataset.tab=next.dataset.tab||'pending';schedule.dataset.page=next.dataset.page||'1';schedule.dataset.selected=next.dataset.selected||'';
+        replaceChildren(document.getElementById('scheduleStatusViews'),doc.getElementById('scheduleStatusViews'));
+        const views=document.getElementById('scheduleStatusViews');if(views)views.dataset.currentTab=schedule.dataset.tab;
+        const filterTab=document.getElementById('scheduleFilterTab');if(filterTab)filterTab.value=schedule.dataset.tab;
+        if(changedTab){for(const field of document.querySelectorAll('[name="cf_status"],[data-booking-column-filter="status"]'))field.value='';}
         document.dispatchEvent(new CustomEvent('apex:schedule-results-updated',{detail:{selected:next.dataset.selected||''}}));
       };}};
     const table=main()?.querySelector('#opsTable,table[data-layout-key="tasks.list"]');
@@ -74,6 +80,8 @@
       if(!doc.getElementById('apexMainContent')||doc.body.dataset.workspace!==workspace||(doc.body.dataset.workspaceUserId||'')!==actor||document.body.dataset.workspace!==workspace||(document.body.dataset.workspaceUserId||'')!==actor)throw Error('The response did not match your authenticated workspace. No content was replaced.');
       const apply=active.prepare(doc); // Validate required regions before changing history/content.
       apply();
+      const scheduleResult=document.getElementById('deliverySchedule');
+      if(scheduleResult){url.searchParams.set('tab',scheduleResult.dataset.tab||'pending');if(url.searchParams.has('page'))url.searchParams.set('page',scheduleResult.dataset.page||'1');}
       for(const field of main().querySelectorAll('form[method=get] select[name]')){
         if(['sort','dir','direction','queue_order','page','per_page'].includes(field.name))continue;
         const form=field.form,other=form?.id?doc.getElementById(form.id):doc.querySelector('form[method=get]');

@@ -772,6 +772,8 @@ def _admin_home_metrics(perms: dict[str, bool]) -> list[dict]:
         cards.append(_home_metric("admin_alloc", "Pending Allocation", count, icon="allocation", tone="warning",
                                   endpoint="inventory.pending_allocation", caption="Warehouse stock awaiting placement"))
     if perms.get("invoices"):
+        from SIERRA_HEALTHCARE.app.modules.invoices.access import invoice_line_scope_predicate
+        from SIERRA_HEALTHCARE.app.modules.items.models import Item
         from SIERRA_HEALTHCARE.app.modules.invoices.models import INVOICE_STATUS_ACTIVE, Invoice
         count = _scalar_count(select(func.count(Invoice.id)).where(Invoice.status == INVOICE_STATUS_ACTIVE, Invoice.paid.is_(False)))
         cards.append(_home_metric("admin_invoice", "Unpaid Invoices", count, icon="invoice", tone="danger",
@@ -1014,9 +1016,7 @@ def smart_home_trend(user, perms: dict[str, bool], identity: DashboardIdentity, 
             func.count(OperationsOrderLine.id).label("primary"),
             func.coalesce(func.sum(OperationsOrderLine.booked), 0).label("secondary"),
         ).where(OperationsOrderLine.is_active.is_(True), OperationsOrderLine.created_at >= start_at)
-        predicate = operations_line_scope_predicate(user)
-        if predicate is not None:
-            stmt = stmt.where(predicate)
+        stmt = stmt.where(invoice_line_scope_predicate(user))
         stmt = stmt.group_by(month).order_by(month)
         data = {(r.month.year, r.month.month): (r.primary, r.secondary) for r in db.session.execute(stmt)}
         return _trend_payload("Order & Booking Trend", "Order Lines", "Booked Quantity", data, starts)
@@ -1034,12 +1034,11 @@ def smart_home_trend(user, perms: dict[str, bool], identity: DashboardIdentity, 
             )
             .select_from(InvoiceLine)
             .join(Invoice, Invoice.id == InvoiceLine.invoice_id)
-            .join(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id)
+            .outerjoin(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id)
+            .join(Item, Item.id == InvoiceLine.item_id)
             .where(Invoice.status == INVOICE_STATUS_ACTIVE, Invoice.created_at >= start_at)
         )
-        predicate = operations_line_scope_predicate(user)
-        if predicate is not None:
-            stmt = stmt.where(predicate)
+        stmt = stmt.where(invoice_line_scope_predicate(user))
         stmt = stmt.group_by(month).order_by(month)
         data = {(r.month.year, r.month.month): (r.primary, r.secondary) for r in db.session.execute(stmt)}
         return _trend_payload("Invoice Quantity Trend", "Invoices", "Value (SAR)" if money_allowed else "Invoice Quantity", data, starts, money=money_allowed)

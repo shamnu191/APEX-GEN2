@@ -2,7 +2,7 @@
 {% block title %}Procurement Cancellation · {{ po.po_ref }} · {{ app_name }}{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0164" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0267" defer></script>
 <div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('procurement.open_orders') }}">← Back to Open Orders</a></nav>
 
 <section class="hero-strip phase4-hero"><div><span class="phase-tag">OPEN ORDERS</span><div><h2>Procurement Cancellation</h2><p>Select the Product quantity Procurement is cancelling directly. This is not Requester Cancellation Review.</p></div></div></section>

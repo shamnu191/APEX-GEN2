@@ -125,6 +125,10 @@ class OperationsDeliveryRequestView:
         return self.request.number_of_meals
 
     @property
+    def number_of_breads(self):
+        return self.request.number_of_breads
+
+    @property
     def box_size(self):
         return self.request.box_size
 

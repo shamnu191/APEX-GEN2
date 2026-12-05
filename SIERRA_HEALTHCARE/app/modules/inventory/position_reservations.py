@@ -69,6 +69,10 @@ def _positive(value) -> int:
     return int(value or 0)
 
 
+def _outstanding(row) -> int:
+    return _positive(row.allocated_qty) - _positive(getattr(row, 'issued_qty', 0))
+
+
 def move_active_position_reservations(
     *, source: InventoryReceiptLocation, destination: InventoryReceiptLocation,
     move_qty: int, source_on_hand: int,
@@ -98,7 +102,7 @@ def move_active_position_reservations(
         (held, DeliveryRequestOfferAllocationLine, "offer_line_id", "on_hold"),
         (warehouse_held, WarehouseStockHoldingPosition, "holding_line_id", "warehouse_held"),
     )
-    source_total = sum(_positive(row.allocated_qty) for rows, _, _, _ in families
+    source_total = sum(_outstanding(row) for rows, _, _, _ in families
                        for row in rows if int(row.inventory_allocation_id) == int(source.id))
     if source_total > on_hand:
         raise PositionReservationError(
@@ -114,27 +118,23 @@ def move_active_position_reservations(
         for line in rows:
             if int(line.inventory_allocation_id) != int(source.id) or capacity <= 0:
                 continue
-            original = _positive(line.allocated_qty)
-            if original == 0 and label in {"warehouse_held", "direct"}:
-                continue  # Keep zero positions for durable release history / safe merges.
+            original = _outstanding(line)
+            issued = _positive(getattr(line, 'issued_qty', 0))
+            if original == 0:
+                continue  # Retain issued/zero child identities and their historical source.
             if original <= 0:
                 raise PositionReservationError("A linked stock reservation has an invalid quantity.")
             transferring = min(capacity, original)
             other = dest_by_parent.get(int(getattr(line, key)))
-            if transferring == original and other is None:
+            if transferring == original and other is None and issued == 0:
                 # Preserve this active child identity whenever a merge is not needed.
                 line.inventory_allocation_id = int(destination.id)
                 line.location_id = int(destination.location_id)
                 dest_by_parent[int(getattr(line, key))] = line
             else:
-                if transferring == original:
-                    # DB unique(parent, inventory_allocation_id) requires merge.
-                    if label in {"warehouse_held", "direct"}:
-                        line.allocated_qty = 0  # Action history has a RESTRICT FK to this position.
-                    else:
-                        db.session.delete(line)
-                else:
-                    line.allocated_qty = original - transferring
+                # Leave issued quantity at its original physical source. Keep
+                # even zero source children for immutable movement/audit IDs.
+                line.allocated_qty = _positive(line.allocated_qty) - transferring
                 if other is not None:
                     other.allocated_qty = _positive(other.allocated_qty) + transferring
                 else:
@@ -169,7 +169,9 @@ def relabel_active_position_reservations(*, source: InventoryReceiptLocation, de
     from SIERRA_HEALTHCARE.app.modules.auto_allocation.direct_models import locked_positions as direct_positions
     direct = direct_positions([int(source.id)])
     for row in [*booked, *held, *warehouse_held, *direct]:
+        if _outstanding(row) <= 0:
+            continue
         row.location_id = int(destination_location_id)
     db.session.flush()
-    return {"booked": sum(_positive(row.allocated_qty) for row in booked),
-            "on_hold": sum(_positive(row.allocated_qty) for row in held)}
+    return {"booked": sum(_outstanding(row) for row in booked),
+            "on_hold": sum(_outstanding(row) for row in held)}

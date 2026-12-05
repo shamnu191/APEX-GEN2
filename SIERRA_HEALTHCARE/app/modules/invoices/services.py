@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP, localcontext
 from typing import Iterable
 
 from sqlalchemy import func, select, tuple_
@@ -136,36 +136,89 @@ def _canonical_price_inputs(line: OperationsOrderLine) -> tuple[Decimal, Decimal
 
 def canonical_unit_price(line: OperationsOrderLine) -> Decimal:
     net, vat = _canonical_price_inputs(line)
-    return (net * (Decimal(1) + vat / Decimal(100))).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
+    with localcontext() as context:
+        context.prec = 64
+        return (net * (Decimal(1) + vat / Decimal(100))).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
 
 
 def canonical_line_amounts(line: OperationsOrderLine, qty: int) -> dict:
     quantity = parse_positive_qty(qty)
     net_unit, vat_rate = _canonical_price_inputs(line)
-    net_value = (Decimal(quantity) * net_unit).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
-    vat_value = (net_value * vat_rate / Decimal(100)).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
-    total_value = net_value + vat_value
+    return invoice_line_amounts(quantity, net_unit, vat_rate)
+
+
+def invoice_line_amounts(quantity: int, net_unit: Decimal, vat_rate: Decimal) -> dict:
+    """Shared issued-line rounding for PO and explicit Direct Customers prices."""
+    quantity = parse_positive_qty(quantity)
+    # BIGINT quantities multiplied by NUMERIC price snapshots can exceed the
+    # default Decimal context before validation. Keep their exact arithmetic
+    # long enough to return a controlled range error instead of a server error.
+    with localcontext() as context:
+        context.prec = 64
+        net_value = (Decimal(quantity) * net_unit).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
+        vat_value = (net_value * vat_rate / Decimal(100)).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
+        total_value = net_value + vat_value
+        unit_price = (net_unit * (Decimal(1) + vat_rate / Decimal(100))).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
     if total_value >= Decimal('10000000000000000000'):
         raise InvoiceValidationError('Invoice line amount exceeds the supported monetary range.')
+    if unit_price >= Decimal('1000000000000000'):
+        raise InvoiceValidationError('Invoice unit price exceeds the supported monetary range.')
     return {'net_unit_price': net_unit, 'vat_rate': vat_rate, 'net_value': net_value,
         'vat_value': vat_value, 'total_value': total_value, 'line_value': total_value,
-        'unit_price': canonical_unit_price(line)}
+        'unit_price': unit_price}
 
 
-def canonical_financial_snapshot(line: OperationsOrderLine, qty: int, *, currency=None) -> dict:
-    """A new issued line's immutable Decimal snapshot from its exact Sales line.
+def direct_financial_snapshot(qty, unit_price, vat_rate):
+    """Explicit actual net price and VAT, using existing Healthcare money rules.
 
-    The caller may supply an established issued invoice currency. New invoices
-    require the authoritative Sales PO currency; it is never inferred from the
-    uploader or silently set to SAR.
+    Item Master has no tax configuration. The authorized invoice creator must
+    record this item's actual 0% or 15% treatment; no global default is inferred.
     """
+    from SIERRA_HEALTHCARE.app.modules.operations.entry_rules import money, EntryValidationError
+    from SIERRA_HEALTHCARE.app.modules.operations.services import parse_vat_rate, OperationsValidationError
+    try:
+        price = money(unit_price, 'Unit Price', optional=False)
+        rate = Decimal(parse_vat_rate(vat_rate))
+    except (EntryValidationError, OperationsValidationError) as exc:
+        raise InvoiceValidationError(str(exc)) from None
+    return dict(invoice_line_amounts(qty, price, rate), currency='SAR')
+
+
+def validate_invoice_total(amounts) -> None:
+    # Cancellation and correction ledgers store the complete invoice amount
+    # as NUMERIC(22,3); every accepted invoice must remain representable there.
+    with localcontext() as context:
+        context.prec = 64
+        total = sum((Decimal(amount) for amount in amounts), Decimal('0.000'))
+    if not total.is_finite() or total < 0 or total >= Decimal('10000000000000000000'):
+        raise InvoiceValidationError('Invoice total exceeds the supported monetary range.')
+
+
+def canonical_invoice_currency(source_currency=None, *, currency=None, default_missing=True) -> str:
+    """Resolve Healthcare's new-invoice SAR default without relabeling issued money.
+
+    An explicit source currency remains authoritative. For an existing invoice,
+    callers disable the new-invoice default and may supply its established
+    currency. No source PO or historical invoice is changed by this calculation.
+    """
+    source = clean_text(source_currency, max_length=3).upper()
+    issued = clean_text(currency, max_length=3).upper()
+    for value in (source, issued):
+        if value and (len(value) != 3 or not value.isascii() or not value.isalpha()):
+            raise InvoiceValidationError('Currency must be a valid three-letter currency code.')
+    code = source or ('SAR' if default_missing else issued)
+    if not code:
+        raise InvoiceValidationError('The established invoice currency is unrecorded. Complete its authorized financial review before adding new lines.')
+    if issued and code != issued:
+        raise InvoiceValidationError('Invoice currency conflicts with its canonical Sales PO currency or applicable SAR default.')
+    return code
+
+
+def canonical_financial_snapshot(line: OperationsOrderLine, qty: int, *, currency=None, default_missing=True) -> dict:
+    """A new issued line's immutable Decimal snapshot from its exact Sales line."""
     amounts=canonical_line_amounts(line,qty)
-    source_currency = getattr(line, 'currency', None) or getattr(line.order, 'currency', None)
-    code = clean_text(source_currency or currency, max_length=3).upper()
-    if len(code) != 3 or not code.isascii() or not code.isalpha():
-        raise InvoiceValidationError('The canonical Sales PO currency is unrecorded. Record the actual currency on the Sales PO before importing a new invoice.')
-    if source_currency and currency and code != str(currency).strip().upper():
-        raise InvoiceValidationError('Invoice currency conflicts with its canonical Sales PO currency.')
+    source_currency = clean_text(getattr(line, 'currency', None)) or getattr(line.order, 'currency', None)
+    code = canonical_invoice_currency(source_currency, currency=currency, default_missing=default_missing)
     return {**amounts, 'currency': code,
         'sales_rep_user_id': line.salesman_user_id,
         'sales_rep_name_snapshot': optional_text(line.med_rep or (line.salesman_user.username if line.salesman_user else None), max_length=200)}
@@ -253,8 +306,13 @@ def serialize_line_state(state: InvoiceLineState, *, include_money: bool = True)
 
 
 def invoice_number_exists(invoice_number) -> bool:
+    return invoice_identity_for_number(invoice_number) is not None
+
+
+def invoice_identity_for_number(invoice_number) -> int | None:
+    """One indexed lookup in the existing workspace-wide uniqueness scope."""
     _, norm = normalize_invoice_number(invoice_number)
-    return db.session.execute(select(Invoice.id).where(Invoice.invoice_number_norm == norm).limit(1)).scalar_one_or_none() is not None
+    return db.session.execute(select(Invoice.id).where(Invoice.invoice_number_norm == norm).limit(1)).scalar_one_or_none()
 
 
 def searchable_orders(user, query: str, *, limit: int = 20) -> list[dict]:
@@ -344,7 +402,7 @@ def _can_access_line_with_scope(scope, line: OperationsOrderLine) -> bool:
 
 
 def _load_locked_lines(line_ids: Iterable[int]) -> dict[int, OperationsOrderLine]:
-    ids = sorted({int(value) for value in line_ids})
+    ids = sorted({int(value) for value in line_ids if value is not None})
     # Use the same canonical parent-before-line order as workflow mutations and
     # Marketplace slot allocation. Two import paths cannot invert these locks.
     po_ids = sorted(set(db.session.scalars(select(OperationsOrderLine.operations_order_id).where(OperationsOrderLine.id.in_(ids)))))
@@ -373,6 +431,10 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
     """
     if not groups:
         raise InvoiceValidationError("Add at least one Invoice line.")
+    if len(groups) == 1 and groups[0].get('operation_type') == 'direct_customers' and not groups[0].get('operations_order_id'):
+        if bulk:
+            raise InvoiceValidationError('Use reviewed manual invoice creation for Direct Customers without a PO.')
+        return [_save_direct_customer_group(groups[0], actor_user)]
 
     normalized_headers: list[dict] = []
     all_line_ids: list[int] = []
@@ -501,12 +563,14 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
 
     existing_qty = invoiced_qty_by_line(line_map.keys())
     tracking_map = tracking_quantity_snapshots_by_line_ids(line_map.keys())
+    from .commitments import source_capacity_by_line_ids
+    invoice_capacity = source_capacity_by_line_ids(actor_user, tracking_map, lock=True)
     for line_id, requested in requested_by_line.items():
         line = line_map[line_id]
         effective = _effective_qty(line)
         current = existing_qty.get(line_id, 0)
         tracking = tracking_map.get(line_id)
-        remaining = max(0, int(tracking.remaining_qty if tracking is not None else (effective - current)))
+        remaining = max(0, invoice_capacity.get(line_id, 0))
         if requested > remaining:
             raise InvoiceValidationError(
                 f"PO {line.order.external_po_number} / Line {line.line_number}: Remaining Quantity is {remaining:,}; requested Invoice Quantity is {requested:,}."
@@ -546,6 +610,7 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
                 invoice_qty=qty,
                 line_ref=next(line_references),
                 cancelled_qty=0,
+                delivery_classification=row['invoice_mode'],
                 net_unit_price=snapshot['net_unit_price'],
                 vat_rate=snapshot['vat_rate'],
                 financial_review=False,
@@ -593,7 +658,9 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
             from SIERRA_HEALTHCARE.app.core.references import next_serial_reference
             db.session.add(InvoicePayment(payment_ref=next_serial_reference('IPY'), invoice_id=invoice.id, status='PAID',
                 payment_date=invoice.payment_date, actor_user_id=actor_user.id, actor_name=actor_user.username))
-        record_history(invoice, actor_user, 'INVOICE_CREATED', {}, {'invoice_number':invoice.invoice_number,'line_count':len(rows)})
+        record_history(invoice, actor_user, 'INVOICE_CREATED', {}, {'invoice_number':invoice.invoice_number,'line_count':len(rows),
+            'delivery_classifications': [{'operations_line_id':str(row['operations_line_id']),
+                'classification':row['invoice_mode']} for row in rows]})
         created.append(invoice)
 
     if bulk:
@@ -620,6 +687,58 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
             summary='Real historical Invoice Lines reconciled without increasing effective invoiced Quantity.',
             actor_id=actor_user.id, metadata={'line_count':len(pending_matches), 'matched_qty':sum(r[2] for r in pending_matches)})
     return created
+
+
+def _save_direct_customer_group(group, actor_user):
+    """The same issued Invoice/InvoiceLine ledger, with actual Item identities."""
+    from .manual import _normalize, _direct_metadata, _direct_selection
+    from .operations_services import ensure_workflow, record_history
+    from SIERRA_HEALTHCARE.app.core.workflow_actions import authorize
+    from SIERRA_HEALTHCARE.app.core.timezone import utcnow
+    authorize(actor_user, 'invoices', edit=True)
+    number, norm, when, rows = _normalize(group)
+    metadata = _direct_metadata(group)
+    if not metadata or metadata['operations_order_id']:
+        raise InvoiceValidationError('Direct item invoicing without a PO requires actual customer details.')
+    if invoice_number_exists(number):
+        raise InvoiceValidationError(f'Invoice number already exists: {number}.')
+    items, finances = _direct_selection(actor_user, rows, lock=True)
+    invoice = Invoice(invoice_number=number, invoice_number_norm=norm, invoice_date=when,
+        currency='SAR', customer_name=metadata['customer_name'], city=metadata['city'],
+        customer_reference=metadata['customer_reference'], status='ACTIVE', gr_status='NO', paid=False,
+        created_by_user_id=actor_user.id, updated_by_user_id=actor_user.id)
+    db.session.add(invoice); db.session.flush()
+    workflow = ensure_workflow(invoice, actor_user)
+    workflow.resolved_operation_type = 'direct_customers'
+    workflow.classification_reason = 'Explicit reviewed Direct Customers invoice.'
+    workflow.classified_by_user_id = actor_user.id; workflow.classified_at = utcnow()
+    workflow.pending_since = invoice.created_at; workflow.last_status = 'pod_pending'
+    references = iter(reserve_serial_references('INL', len(rows)))
+    issued = []
+    for row in rows:
+        item = items[row['item_id']]; finance = finances[item.id]
+        line = InvoiceLine(invoice_id=invoice.id, item_id=item.id, operations_order_id=None,
+            operations_order_line_id=None, line_ref=next(references), invoice_qty=row['invoice_qty'],
+            cancelled_qty=0, amendment_qty_delta=0, delivery_classification='NEW',
+            net_unit_price=finance['net_unit_price'], vat_rate=finance['vat_rate'],
+            unit_price=finance['unit_price'], line_value=finance['total_value'], financial_review=False,
+            hospital_store_snapshot=metadata['customer_name'], sales_rep_user_id=actor_user.id,
+            sales_rep_name_snapshot=optional_text(actor_user.username, max_length=200))
+        db.session.add(line); issued.append(line)
+    db.session.flush()
+    details = {'invoice_number': number, 'operation_type': 'direct_customers',
+        'customer_name': invoice.customer_name, 'city': invoice.city, 'customer_reference': invoice.customer_reference,
+        'line_count': len(rows), 'currency': 'SAR', 'total_qty': str(invoice.total_qty),
+        'lines': [{'invoice_line_id': str(line.id), 'line_ref': line.line_ref,
+            'item_id': str(line.item_id), 'invoice_qty': str(line.invoice_qty),
+            'net_unit_price': str(line.net_unit_price), 'vat_rate': str(line.vat_rate),
+            'delivery_classification': 'NEW'} for line in issued]}
+    add_audit_event(module='INVOICES', action='INVOICE_CREATED', entity_type='Invoice',
+        entity_id=invoice.id, reference=invoice.invoice_number,
+        summary=f'Invoice {invoice.invoice_number} created with {len(rows)} Direct Customers item(s).',
+        metadata=details, actor_id=actor_user.id)
+    record_history(invoice, actor_user, 'INVOICE_CREATED', {}, details)
+    return invoice
 
 
 def update_invoice_header(*, invoice_id: int, actor_id: int, payload: dict) -> Invoice:
@@ -898,6 +1017,8 @@ def resolve_bulk_rows(rows: list[dict], *, actor_user, include_money: bool = Tru
     # Multiple Invoice Numbers against the same PO Line therefore consume one
     # shared draft balance and cannot collectively exceed Remaining Qty.
     aggregate_errors: dict[int, str] = {}
+    from .commitments import source_capacity_by_line_ids
+    invoice_capacity = source_capacity_by_line_ids(actor_user, tracking_map)
     by_id = {int(candidate.id): candidate for candidate in by_pair.values()}
     for line_id, requested in aggregate_requested.items():
         line = by_id.get(int(line_id))
@@ -905,7 +1026,7 @@ def resolve_bulk_rows(rows: list[dict], *, actor_user, include_money: bool = Tru
             continue
         current = invoice_map.get(line_id, 0)
         tracking = tracking_map.get(line_id)
-        remaining = max(0, int(tracking.remaining_qty if tracking is not None else (_effective_qty(line) - current)))
+        remaining = max(0, invoice_capacity.get(line_id, 0))
         if requested > remaining:
             aggregate_errors[line_id] = (
                 f"PO {line.order.external_po_number} / Line {line.line_number}: Remaining Quantity {remaining:,}; "

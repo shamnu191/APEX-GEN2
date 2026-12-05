@@ -130,7 +130,7 @@ def _project_definition(table_key, user, raw):
     if table_key.startswith('invoices.') and restricted:
         # The same monetary boundary as Invoice UI/serializers. Validation Issue
         # 'value' means submitted text, but conservatively omit that metadata too.
-        hidden.update({'value', 'unit_price', 'line_value'})
+        hidden.update({'value', 'unit_price', 'line_value','pre_cancellation_value','issued_value','vat_rate'})
     if table_key in {'operations.doe_history', 'operations.doe_entries'} and restricted:
         # Match the owning DOE workflow's explicit financial capability.
         if not (module_permissions(user, 'sales_doe_post').edit

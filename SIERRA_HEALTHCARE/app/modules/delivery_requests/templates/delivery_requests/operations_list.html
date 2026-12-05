@@ -27,7 +27,7 @@
     {% for row in rows %}
       <tr data-drq-request-id="{{ row.request.id }}">
         <td class="reference-cell"><span class="reference-chip table-reference mono">{{ row.request_ref }}</span></td>
-        <td><span class="status-badge">{{ row.request_type_label }}</span>{% if row.is_celiac %}<span class="cell-secondary">{{ row.box_size_label }} · {{ '{:,}'.format(row.number_of_meals or 0) }} meals</span>{% endif %}</td>
+        <td><span class="status-badge">{{ row.request_type_label }}</span>{% if row.is_celiac %}<span class="cell-secondary">{{ row.box_size_label }} · {% if row.number_of_breads is not none %}{{ '{:,}'.format(row.number_of_breads) }} breads · {% endif %}{{ '{:,}'.format(row.number_of_meals or 0) }} meals</span>{% endif %}</td>
         <td><span class="cell-primary mono" title="{{ row.po_references|join(', ') }}">{{ row.order_reference }}</span>{% if row.po_count > 1 %}<span class="cell-secondary">{{ row.po_references|join(', ') }}</span>{% endif %}</td>
         <td class="product-count-cell"><span class="cell-primary">{{ row.product_count }} Product{{ '' if row.product_count == 1 else 's' }}</span></td>
         <td><span class="cell-primary">{{ row.requested_by.username }}</span></td>
@@ -46,5 +46,5 @@
 
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script type="application/json" data-ar-config>{"kind":"requests","title":"My Delivery Requests","queueTitle":"My Delivery Requests","subtitle":"Review requests, warehouse proposals and your pending decisions.","table":".operations-delivery-request-page table","queue":["request_ref","po_po_count","requested_by"],"status":"status","facts":["type","mode","requested_date","warehouse_delivery"],"sums":[["Requested Quantity","total_requested_qty"]],"primaryFilters":["request_type","status","requested_date"],"total":{{ request_page.total|tojson }},"backUrl":{{ workspace_url_for('auth.module_hub',module_key='operations')|tojson }},"actor":{{ (current_user.id|string)|tojson }},"module":"Operations","actionLabel":"View Request"}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0208" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0267" defer></script>
 {% endblock %}

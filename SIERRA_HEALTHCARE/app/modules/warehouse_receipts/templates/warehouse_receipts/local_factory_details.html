@@ -4,7 +4,7 @@
 {% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/local_factory_receiving.css') }}?v=0121"><script src="{{ url_for('static',filename='js/local_factory_receiving.js') }}?v=0156" defer></script>{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0164" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0267" defer></script>
 <div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('warehouse_receipts.list_receipts') }}">← Back to Warehouse Receipt</a></nav>
 
 <section class="hero-strip phase4-hero"><div><span class="phase-tag">WAREHOUSE</span><div><h2>{{ po.po_ref }}</h2><p>Local Factory Receiving</p></div></div><a class="btn btn-secondary" href="{{ url_for('local_factory_receiving.local_orders') }}">Back to Local Orders</a></section>

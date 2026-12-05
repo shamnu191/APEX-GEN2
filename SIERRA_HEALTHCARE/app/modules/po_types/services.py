@@ -1,5 +1,5 @@
 from __future__ import annotations
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
@@ -7,6 +7,46 @@ from SIERRA_HEALTHCARE.app.core.timezone import utcnow
 from SIERRA_HEALTHCARE.app.core.change_control import normalize_reason, ChangeReasonError
 from .models import POType
 from .presentation import POTypeValidationError, normalize_name, normalize_color, parse_type_id
+
+CELIAC_WORKFLOW_KEY = "CELIAC_TENDER"
+_CELIAC_TYPE_NAMES = frozenset({"celiac", "celiac po", "celiac tender"})
+
+
+def celiac_po_type_ids_statement():
+    """Authoritative Celiac IDs, including explicitly reconciled legacy aliases.
+
+    Only migration or an authorized PO Type master save establishes a binding.
+    Business reads never infer it from a mutable label or invoice family.
+    """
+    canonical = select(POType.id).where(POType.workflow_key == CELIAC_WORKFLOW_KEY)
+    return select(POType.id).where(or_(POType.workflow_key == CELIAC_WORKFLOW_KEY,
+                                     POType.canonical_type_id.in_(canonical)))
+
+
+def is_celiac_po_type(po_type):
+    if po_type is None:
+        return False
+    if po_type.workflow_key == CELIAC_WORKFLOW_KEY:
+        return True
+    return bool(po_type.canonical_type_id is not None and po_type.canonical_type is not None
+                and po_type.canonical_type.workflow_key == CELIAC_WORKFLOW_KEY)
+
+
+def _bind_celiac_type(row):
+    """Bind a newly designated master once, without rebinding historical IDs."""
+    if row.workflow_key or row.canonical_type_id is not None:
+        return
+    if row.name.strip().casefold() not in _CELIAC_TYPE_NAMES:
+        return
+    # Concurrent first creation/legacy-alias edits use the same transaction
+    # lock. The unique workflow key is the final database authority.
+    db.session.execute(text("SELECT pg_advisory_xact_lock(256, 1)"))
+    canonical = db.session.scalar(select(POType).where(
+        POType.workflow_key == CELIAC_WORKFLOW_KEY).with_for_update(read=True))
+    if canonical is None:
+        row.workflow_key = CELIAC_WORKFLOW_KEY
+    elif canonical.id != row.id:
+        row.canonical_type_id = canonical.id
 
 
 def type_options(*, active_only=True):
@@ -95,6 +135,7 @@ def save_type(*, actor_id, payload, row_id=None, can_edit=False, can_status=Fals
                 raise POTypeValidationError("No changes to save.")
             row.name, row.background_color, row.is_active = name, color, raw_active
             row.updated_by_user_id, row.updated_at = actor_id, utcnow()
+        _bind_celiac_type(row)
         db.session.flush()
         add_audit_event(module="po_types", action="po_type_created" if row_id is None else "po_type_updated",
                         entity_type="po_type", entity_id=row.id, reference=row.name,
