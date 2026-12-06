@@ -17,11 +17,11 @@
   document.addEventListener('click',e=>{if(panel&&!panel.hidden&&!panel.contains(e.target)&&e.target!==button)panel.hidden=true;});
 
   const modal=document.getElementById('invoiceExcelModal'); if(!modal)return;
-  const $=id=>document.getElementById(id),file=$('invoiceExcelFile'),validate=$('invoiceExcelValidate'),save=$('invoiceExcelSave');
+  const $=id=>document.getElementById(id),file=$('invoiceExcelFile'),classification=$('invoiceExcelClassification'),validate=$('invoiceExcelValidate'),save=$('invoiceExcelSave');
   const err=$('invoiceExcelError'),wrap=$('invoiceExcelPreviewWrap'),body=$('invoiceExcelPreviewBody'),summary=$('invoiceExcelSummary');
   const cfg=window.INVOICE_LIST_CONFIG||{},csrf=document.querySelector('meta[name="csrf-token"]')?.content||'';
   const errorsWrap=$('invoiceExcelErrors'),errorBody=$('invoiceExcelErrorBody'),errorDownload=$('invoiceExcelErrorDownload');
-  let token='',validatedFile=null,busy=false,requestVersion=0,preview=null,options={opening_modes:{}},opener=null;
+  let token='',validatedFile=null,busy=false,requestVersion=0,preview=null,options={invoice_classification:'',opening_modes:{}},opener=null;
   const showError=message=>{err.textContent=message||'';err.hidden=!message;};
   const invalidate=()=>{token='';validatedFile=null;save.disabled=true;};
   const reset=()=>{invalidate();preview=null;wrap.hidden=true;errorsWrap.hidden=true;showError('');};
@@ -49,7 +49,7 @@
     ['Hospital Approval','hospital_approval_status'],
   ].filter(([,key])=>values[key]&&(key!=='hospital_approval_status'||values.hospital_portal_reference)).map(([label,key])=>`${label}: ${key==='hospital_approval_status'&&values[key]==='PENDING'?'Submitted':values[key]}`).join('\n');
   function setBusy(value){
-    busy=value;validate.disabled=value;file.disabled=value;errorDownload.disabled=value;save.disabled=value||!token;
+    busy=value;validate.disabled=value;file.disabled=value;classification.disabled=value;errorDownload.disabled=value;save.disabled=value||!token||!classification.value;
     modal.querySelectorAll('#invoiceExcelOpening input,#invoiceExcelOpening select,#invoiceExcelOpening button,[data-invoice-excel-close]').forEach(el=>el.disabled=value);
     $('invoiceExcelPrev').disabled=value||!(preview?.preview_offset>0);$('invoiceExcelNext').disabled=value||!preview?.preview_truncated;
     modal.setAttribute('aria-busy',String(value));
@@ -58,21 +58,21 @@
     const requirements=data.opening_requirements||[],host=$('invoiceExcelOpeningRows');host.replaceChildren();$('invoiceExcelOpening').hidden=!requirements.length;
     const displayed=new Set((data.rows||[]).map(r=>r.excel_row));
     requirements.filter(r=>displayed.has(r.excel_row)).forEach(entry=>{
-      const div=document.createElement('div');div.className='invoice-excel-opening-row';
+      const div=document.createElement('div');div.className='invoice-excel-opening-row';div.id=`invoiceExcelOpeningRow-${entry.excel_row}`;
       const label=document.createElement('label');label.textContent=`Row ${entry.excel_row} · ${entry.po_number} / ${entry.line_number} · ${amount(entry.unmatched_qty)} unmatched`;
-      const select=document.createElement('select');select.setAttribute('aria-label',`Invoice mode for Excel row ${entry.excel_row}`);
-      [['','Choose classification'],['NEW','NEW — additional quantity'],['HISTORICAL','HISTORICAL — reconcile opening']].forEach(([key,text])=>select.append(new Option(text,key)));
-      const reason=document.createElement('input');reason.maxLength=2000;reason.placeholder='Historical reconciliation reason';reason.setAttribute('aria-label',`Reconciliation reason for Excel row ${entry.excel_row}`);
+      const select=document.createElement('select');select.id=`invoiceExcelOpeningMode-${entry.excel_row}`;select.setAttribute('aria-label',`Opening balance treatment for Excel row ${entry.excel_row}`);
+      [['','Choose opening treatment'],['NEW','NEW — additional quantity'],['HISTORICAL','HISTORICAL — reconcile opening']].forEach(([key,text])=>select.append(new Option(text,key)));
+      const reason=document.createElement('input');reason.id=`invoiceExcelOpeningReason-${entry.excel_row}`;reason.maxLength=2000;reason.placeholder='Historical reconciliation reason';reason.setAttribute('aria-label',`Reconciliation reason for Excel row ${entry.excel_row}`);
       const saved=options.opening_modes[String(entry.excel_row)]||entry;select.value=saved.mode||'';reason.value=saved.reason||'';
-      const change=()=>{options.opening_modes[String(entry.excel_row)]={mode:select.value,reason:reason.value.trim()};invalidate();showError('Classification changed. Validate again before confirming.');};
+      const change=()=>{options.opening_modes[String(entry.excel_row)]={mode:select.value,reason:reason.value.trim()};invalidate();showError('Opening balance treatment changed. Validate again before confirming.');};
       select.addEventListener('change',change);reason.addEventListener('input',change);label.append(select);div.append(label,reason);host.append(div);
     });
   }
   function render(data){
     preview=data;body.replaceChildren();
     (data.rows||[]).forEach(r=>{
-      const refs=r.references||{},tr=document.createElement('tr');tr.dataset.importAction=r.action_key||'conflict';
-      const values=[r.excel_row,r.po_number,r.line_number,r.invoice_number,
+      const refs=r.references||{},tr=document.createElement('tr');tr.id=`invoiceExcelPreviewRow-${r.excel_row}`;tr.dataset.importAction=r.action_key||'conflict';
+      const values=[r.excel_row,r.po_number,r.line_number,[r.invoice_number,r.invoice_classification_label].filter(Boolean).join('\n'),
         [r.item_name,r.item_code?'Item: '+r.item_code:'',r.nupco_code?'NUPCO: '+r.nupco_code:''].filter(Boolean).join('\n'),r.po_type,
         amount(r.invoice_qty),amount(r.remaining_qty),data.money_hidden?'Restricted':amount(r.net_unit_price),data.money_hidden?'Restricted':amount(r.vat_rate),
         data.money_hidden?'Restricted':amount(r.total_value),r.currency,r.gr_status==='NO'?'No':r.gr_status,
@@ -81,12 +81,12 @@
         date(r.invoice_date),date(refs.asn_delivery_date||r.asn_delivery_date),r.sales_rep,
         [r.facility_name,r.facility_type,r.area,r.delivery_mode].filter(Boolean).join('\n'),r.action,
         (r.errors?.length?r.errors:(r.warnings?.length?['Valid',...r.warnings]:['Valid'])).join('\n')];
-      values.forEach((value,index)=>{const td=cell(value,[4,5,13,14,15,18,19,20,21].includes(index)?'invoice-excel-wrap':[6,7,8,9,10].includes(index)?'invoice-excel-number':'');td.dataset.layoutColumn=previewKeys[index];tr.append(td);});
+      values.forEach((value,index)=>{const td=cell(value,[3,4,5,13,14,15,18,19,20,21].includes(index)?'invoice-excel-wrap':[6,7,8,9,10].includes(index)?'invoice-excel-number':'');td.dataset.layoutColumn=previewKeys[index];tr.append(td);});
       body.append(tr);
     });
     errorBody.replaceChildren();(data.errors||[]).forEach(e=>errorBody.append(row([e.row,e.column||e.field||'Workbook',e.value,e.reason||e.message,e.expected||''])));
     errorsWrap.hidden=!(data.errors||[]).length;errorDownload.hidden=!!data.ok;wrap.hidden=false;
-    summary.textContent=`${data.line_count??0} uploaded rows · ${data.valid_rows??0} valid / ${data.invalid_rows??0} invalid · ${data.error_count??0} issue(s). ${data.message||data.error||''}${data.errors_truncated?' Showing the first 200 issues; download for all issues.':''}`;
+    summary.textContent=`${data.invoice_classification_label?'Invoice Classification: '+data.invoice_classification_label+' · ':''}${data.line_count??0} uploaded rows · ${data.valid_rows??0} valid / ${data.invalid_rows??0} invalid · ${data.error_count??0} issue(s). ${data.message||data.error||''}${data.errors_truncated?' Showing the first 200 issues; download for all issues.':''}`;
     const stats=data.summary||{},metrics=$('invoiceExcelMetrics');metrics.replaceChildren();
     [['New invoices','new_invoices'],['Existing invoices','existing_invoices'],['New lines','new_lines'],['Proposed updates','proposed_updates'],['Duplicate rows','duplicate_rows'],['Unchanged lines','unchanged_rows'],['Applicable qty','total_effective_quantity'],['New quantity','new_quantity']].forEach(([label,key])=>{
       const box=document.createElement('div'),title=document.createElement('span'),value=document.createElement('strong');title.textContent=label;value.textContent=amount(stats[key]??0);box.append(title,value);metrics.append(box);
@@ -102,8 +102,9 @@
     $('invoiceExcelPageLabel').textContent=data.line_count?`Rows ${start}–${end} of ${data.line_count}. Summary and validation include every uploaded row.`:'No rows to display.';
     renderOpening(data);document.dispatchEvent(new Event('apex:results-updated'));
   }
-  const formData=()=>{const selected=file.files?.[0];if(!selected)throw new Error('Choose an .xlsx file.');const fd=new FormData();fd.append('file',selected,selected.name);fd.append('options',JSON.stringify(options));return fd;};
-  file.addEventListener('change',()=>{requestVersion++;options={opening_modes:{}};reset();});
+  const formData=()=>{const selected=file.files?.[0];if(!selected)throw new Error('Choose an .xlsx file.');if(!['HISTORICAL','NEW'].includes(classification.value)){classification.focus();throw new Error('Choose Invoice Classification: Historical Invoices (Old) or New Invoices.');}options.invoice_classification=classification.value;const fd=new FormData();fd.append('file',selected,selected.name);fd.append('options',JSON.stringify(options));return fd;};
+  file.addEventListener('change',()=>{requestVersion++;options={invoice_classification:classification.value,opening_modes:{}};reset();});
+  classification.addEventListener('change',()=>{requestVersion++;options.invoice_classification=classification.value;invalidate();if(preview)showError('Invoice Classification changed. Validate again before confirming.');});
   async function validatePage(offset=0){
     if(busy)return;invalidate();showError('');let fd;try{fd=formData();fd.append('preview_offset',String(offset));}catch(error){showError(error.message);return;}
     const selected=file.files[0],version=++requestVersion;setBusy(true);validate.textContent='Validating…';
@@ -120,18 +121,18 @@
   $('invoiceExcelNext').addEventListener('click',()=>validatePage((preview?.preview_offset||0)+(preview?.preview_limit||100)));
   $('invoiceExcelOpeningApply').addEventListener('click',()=>{
     const mode=$('invoiceExcelOpeningMode').value,reason=$('invoiceExcelOpeningReason').value.trim();
-    if(!mode){showError('Choose NEW or HISTORICAL before applying the classification.');return;}
+    if(!mode){showError('Choose NEW or HISTORICAL opening treatment before applying.');return;}
     (preview?.opening_requirements||[]).forEach(entry=>options.opening_modes[String(entry.excel_row)]={mode,reason});
-    invalidate();renderOpening(preview);showError('Classifications applied. Validate again to review the resulting quantities.');
+    invalidate();renderOpening(preview);showError('Opening treatments applied. Validate again to review the resulting quantities.');
   });
   save.addEventListener('click',async()=>{
     if(busy||save.disabled)return;if(!token||validatedFile!==file.files?.[0]){invalidate();showError('Validate the selected workbook before confirming.');return;}
-    const fd=formData();fd.append('preview_token',token);showError('');setBusy(true);save.textContent='Importing…';
+    let fd;try{fd=formData();}catch(error){invalidate();showError(error.message);return;}fd.append('preview_token',token);showError('');setBusy(true);save.textContent='Importing…';
     try{
       const response=await fetch(cfg.excelSaveUrl,{method:'POST',credentials:'same-origin',headers:{Accept:'application/json',...(csrf?{'X-CSRFToken':csrf}:{})},body:fd});
       const data=await response.json().catch(()=>{throw new Error('Confirmation response was interrupted. Retry this same confirmation to check its recorded result.');});
       if(!response.ok||!data.ok){invalidate();if(data.rows||data.errors)render(data);throw new Error(data.error||data.message||'Import did not complete. Validate this workbook again.');}
-      summary.textContent=data.message||'Invoice import completed.';invalidate();setBusy(false);close();
+      summary.textContent=data.message||'Invoice import completed.';invalidate();classification.value='';file.value='';options={invoice_classification:'',opening_modes:{}};setBusy(false);close();
       document.dispatchEvent(new CustomEvent('apex:invoice-imported',{detail:data}));
     }catch(error){showError(error.message||'Connection interrupted. Retry this confirmation to check the recorded result.');}
     finally{setBusy(false);save.textContent='Confirm Import';}

@@ -54,7 +54,8 @@ def begin_idempotent_import(claims):
             raise InvoiceValidationError('Upload confirmation identity conflicts with the recorded import.')
         return {'invoice_count':int(metadata.get('invoice_count',0)), 'line_count':int(metadata.get('line_count',0)),
             'summary':metadata.get('summary') or {}, 'invoice_ids':metadata.get('invoice_ids') or [],
-            'upload_reference':metadata.get('upload_reference'), 'upload_id':str(metadata.get('upload_id') or prior.id), 'replayed':True}
+            'upload_reference':metadata.get('upload_reference'), 'upload_id':str(metadata.get('upload_id') or prior.id),
+            'invoice_classification':metadata.get('invoice_classification'), 'replayed':True}
     return None
 
 
@@ -63,7 +64,7 @@ def record_import(claims, invoice_count, line_count, **result):
         reference=claims['nonce'],actor_id=claims['actor'],
         summary=f'{result.get("upload_reference", "Invoice upload")}: processed {invoice_count} invoice headers and {line_count} uploaded lines from {result.get("file_name", "validated XLSX")}.',
         metadata={'digest':claims['digest'],'state':claims['state'],'invoice_count':invoice_count,'line_count':line_count,
-            **{key:result[key] for key in ('summary','invoice_ids','upload_reference','upload_id','file_name') if key in result}})
+            **{key:result[key] for key in ('summary','invoice_ids','upload_reference','upload_id','file_name','invoice_classification') if key in result}})
 
 
 def public_preview(result, raw_rows, *, error_limit=200):

@@ -93,6 +93,7 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("operations_order_tracking", "Sales Orders", "OPERATIONS"),
     PermissionDefinition("operations_booked_qty", "Delivery Schedule", "OPERATIONS"),
     PermissionDefinition("operations_delivery_request", "Request Details", "OPERATIONS"),
+    PermissionDefinition("operations_request_report", "Request Report — View / Export", "OPERATIONS", "Read existing request, ASN and direct customer delivery history within authorized Sales scope."),
     PermissionDefinition("delivery_request_approval", "Delivery Request Approval — View", "OPERATIONS", "Review original requests before Warehouse; existing Sales scope still applies."),
     PermissionDefinition("delivery_request_approval_approve", "Delivery Request Approval — Approve", "OPERATIONS"),
     PermissionDefinition("delivery_request_approval_reject", "Delivery Request Approval — Reject", "OPERATIONS"),
@@ -454,6 +455,9 @@ for ep in ("operations.download_template", "operations.lookup_items"):
 
 # Operations Booked Qty. Viewing/search/export are View capabilities;
 # booking/cancellation/delivery/import and stock-selection proxies require Edit.
+for ep in ("request_report.index", "request_report.details", "request_report.export"):
+    _policy(ep, view=("operations_request_report",))
+
 for ep in (
     "operations.booked_qty", "operations.delivery_schedule_preview", "operations.booking_details", "operations.export_bookings",
 ):
@@ -568,6 +572,7 @@ def default_landing_candidates() -> tuple[tuple[str, str], ...]:
         ("operations_order_tracking", "operations.order_tracking"),
         ("operations_booked_qty", "operations.booked_qty"),
         ("operations_delivery_request", "delivery_requests.operations_requests"),
+        ("operations_request_report", "request_report.index"),
         ("invoices", "invoices.list_invoices"),
         ("tasks_team", "tasks.list_tasks"),
     )

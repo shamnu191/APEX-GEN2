@@ -1,4 +1,4 @@
-# APEX GEN2 0271 — DigitalOcean configuration
+# APEX GEN2 0272 — DigitalOcean configuration
 
 This complete release preserves both independent workspaces, the existing
 approval and delivery workflows, indexed Notification state, immediate SMTP,
@@ -27,6 +27,10 @@ and conversion through the existing invoice service. This update adds normalized
 Healthcare ledgers through additive migrations, without new runtime dependencies,
 databases, containers or background services.
 
+Build 0272 adds explicit Invoice Excel Upload classification, original ASN
+authorship and the read-only Operations Request Report using existing tables.
+It introduces no new migration, runtime dependency, service or database.
+
 Build 0271 includes source-backed Delivery Schedule outcomes and movement history,
 plus the preceding booked-stock staging and partial-issue progress update. The
 Healthcare head is `20261205_0270_booked_staging` in both local/cloud
@@ -54,7 +58,7 @@ conflicting historical scripts in one Alembic tree.
 | Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261205_0270_booked_staging` |
 | Independent Sierra Life | `SIERRA_LIFE/migrations_life`; separate `alembic_version_life` table | `life_0013_notice_state` |
 
-Build 0271 adds no revision beyond 0270. The included Healthcare `20261205_0270_booked_staging` follows `20261205_0268_booking_invoice`. It adds delivered coverage and issued quantities, workflow-cycle identity, booked staging relationships and named Warehouse Holding locations, and updates constraints and indexes. Existing records receive migration-defined defaults and workflow-cycle backfill. Rehearse this forward-only migration on a restored database before production deployment.
+Build 0272 adds no revision beyond the retained 0270 head. The included Healthcare `20261205_0270_booked_staging` follows `20261205_0268_booking_invoice`. It adds delivered coverage and issued quantities, workflow-cycle identity, booked staging relationships and named Warehouse Holding locations, and updates constraints and indexes. Existing records receive migration-defined defaults and workflow-cycle backfill. Rehearse this forward-only migration on a restored database before production deployment.
 
 The preceding Healthcare `20261205_0268_booking_invoice` revision follows `20261205_0267_invoice_links`. It adds nullable approved offer-line and correction references to the existing booking invoice allocation table, allowing either an existing Operations booking line or an approved Private/Cash offer line as its source. Unique active source/line indexes prevent duplicate live relationships while retaining superseded connection rows. Existing identities, values and stock allocations are preserved. The revision requires no new dependency, service, database or Life migration.
 

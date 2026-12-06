@@ -162,6 +162,7 @@ def create_app(config_class=Config):
     from SIERRA_HEALTHCARE.app.modules.transfer_out.routes import bp as transfer_out_bp
     from SIERRA_HEALTHCARE.app.modules.warehouse_map.routes import bp as warehouse_map_bp
     from SIERRA_HEALTHCARE.app.modules.operations.routes import bp as operations_bp
+    from SIERRA_HEALTHCARE.app.modules.request_report.routes import bp as request_report_bp
     from SIERRA_HEALTHCARE.app.modules.tasks.routes import bp as tasks_bp
     from SIERRA_HEALTHCARE.app.modules.notifications.routes import bp as notifications_bp
     from SIERRA_HEALTHCARE.app.modules.invoices.routes import bp as invoices_bp
@@ -226,6 +227,7 @@ def create_app(config_class=Config):
     app.register_blueprint(transfer_out_bp)
     app.register_blueprint(warehouse_map_bp)
     app.register_blueprint(operations_bp)
+    app.register_blueprint(request_report_bp)
     from SIERRA_HEALTHCARE.app.modules.auto_allocation.routes import bp as auto_allocation_bp
     app.register_blueprint(auto_allocation_bp)
     from SIERRA_HEALTHCARE.app.modules.auto_allocation.exclusion_routes import bp as excluded_po_bp
@@ -415,7 +417,7 @@ def create_app(config_class=Config):
                     "shortage_reports", "transfer_out", "transfer_return", "warehouse_3d",
                     "procurement_my_orders", "procurement_create_po", "procurement_pending_orders",
                     "procurement_open_orders", "procurement_ready_to_ship", "procurement_shortfall_orders",
-                    "procurement_upcoming_shipments", "procurement_purchase_orders", "operations_order_tracking", "operations_booked_qty", "operations_delivery_request", "tasks_team",
+                    "procurement_upcoming_shipments", "procurement_purchase_orders", "operations_order_tracking", "operations_booked_qty", "operations_delivery_request", "operations_request_report", "tasks_team",
                 )
             }
         else:
@@ -425,7 +427,7 @@ def create_app(config_class=Config):
                 "shortage_reports", "transfer_out", "transfer_return", "warehouse_3d",
                 "procurement_my_orders", "procurement_create_po", "procurement_pending_orders",
                 "procurement_open_orders", "procurement_ready_to_ship", "procurement_shortfall_orders",
-                "procurement_upcoming_shipments", "procurement_purchase_orders", "operations_order_tracking", "operations_booked_qty", "operations_delivery_request", "tasks_team",
+                "procurement_upcoming_shipments", "procurement_purchase_orders", "operations_order_tracking", "operations_booked_qty", "operations_delivery_request", "operations_request_report", "tasks_team",
             )}
         if perms["items"].view:
             master_start_endpoint = "items.list_items"
@@ -449,7 +451,7 @@ def create_app(config_class=Config):
         warehouse_nav_visible = any(perms[key].view for key in ("inventory", "inventory_entry_list", "direct_stock_entry", "pending_allocation", "warehouse_receipt", "warehouse_delivery_requests", "damage_reports", "shortage_reports", "transfer_out", "transfer_return", "warehouse_3d"))
         transfer_workspace_nav_visible = bool(perms["transfer_out"].view or perms["transfer_return"].view)
         procurement_nav_visible = any(perms[key].view for key in ("procurement_my_orders", "procurement_create_po", "procurement_pending_orders", "procurement_open_orders", "procurement_ready_to_ship", "procurement_shortfall_orders", "procurement_upcoming_shipments", "procurement_purchase_orders"))
-        operations_nav_visible = bool(perms["operations_order_tracking"].view or perms["operations_booked_qty"].view or perms["operations_delivery_request"].view)
+        operations_nav_visible = bool(perms["operations_order_tracking"].view or perms["operations_booked_qty"].view or perms["operations_delivery_request"].view or perms["operations_request_report"].view)
         nav_mode = normalize_navigation_mode(getattr(current_user, "navigation_mode", NAV_MODE_SIDEBAR)) if current_user.is_authenticated else NAV_MODE_SIDEBAR
         appearance_theme = normalize_appearance_theme(getattr(current_user, "appearance_theme", APPEARANCE_LIGHT)) if current_user.is_authenticated else APPEARANCE_LIGHT
         nav_modules = launcher_modules(current_user, request.endpoint) if current_user.is_authenticated else tuple()

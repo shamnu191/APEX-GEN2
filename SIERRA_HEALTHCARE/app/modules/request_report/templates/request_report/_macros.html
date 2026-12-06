@@ -1,0 +1,15 @@
+{% macro invoice_links(row, prefix='invoice') -%}
+{% for link in row.get('invoice_links', []) %}{% if not loop.first %}<span aria-hidden="true"> · </span>{% endif %}{% set reference = link.get('reference') or link.get('number') or link.get('invoice_number') or 'Invoice' %}{% if link.get('url') %}<a id="{{ prefix }}-{{ row.row_key }}-{{ link.id }}" href="{{ link.url }}">{{ reference }}</a>{% else %}<span>{{ reference }}</span>{% endif %}{% else %}{{ row.get('invoice_number') or '—' }}{% endfor %}
+{%- endmacro %}
+
+{% macro transfer_links(row, prefix='transfer') -%}
+{% if row.get('show_transfer_url') %}<a id="{{ prefix }}-{{ row.row_key }}" href="{{ row.show_transfer_url }}" title="Open actual connected Transfer Out records">{{ row.get('transfer_out_reference') or 'Show Transfer Out' }}</a>{% else %}{{ row.get('transfer_out_reference') or '—' }}{% endif %}
+{%- endmacro %}
+
+{% macro source_link(row, prefix='source') -%}
+{% if row.get('source_url') %}<a id="{{ prefix }}-{{ row.row_key }}" href="{{ row.source_url }}">{{ row.request_reference }}</a>{% else %}<span>{{ row.request_reference }}</span>{% endif %}
+{%- endmacro %}
+
+{% macro detail_button(row, prefix='details', label='View request details') -%}
+<button id="{{ prefix }}-{{ row.row_key }}" type="button" class="rr-detail-button" data-request-detail="{{ url_for('request_report.details', source_kind=row.source_kind, source_id=row.source_id, source_line_id=row.source_line_id) }}" data-row-key="{{ row.row_key }}" aria-expanded="false" aria-controls="requestReportDetailsDialog" aria-label="{{ label }} for {{ row.request_reference }}, PO Line {{ row.get('po_line') or 'not applicable' }}"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h7v7M13 3 3 13"></path></svg></button>
+{%- endmacro %}

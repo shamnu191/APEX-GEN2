@@ -610,7 +610,9 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
                 invoice_qty=qty,
                 line_ref=next(line_references),
                 cancelled_qty=0,
-                delivery_classification=row['invoice_mode'],
+                # This service creates manual, booking and bulk-entry invoices.
+                # Explicit opening accounting does not make a new delivery old.
+                delivery_classification='NEW',
                 net_unit_price=snapshot['net_unit_price'],
                 vat_rate=snapshot['vat_rate'],
                 financial_review=False,
@@ -635,6 +637,7 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
             reference=invoice.invoice_number,
             summary=f"Invoice {invoice.invoice_number} created with {len(rows)} line(s).",
             metadata={"line_count": len(rows), "total_value": f"{total.quantize(MONEY_QUANTUM):.3f}", "bulk": bool(bulk),
+                      "invoice_classification": "NEW",
                       "opening_classifications": [{"operations_line_id": row["operations_line_id"],
                           "mode": row["invoice_mode"], "invoice_qty": row["invoice_qty"],
                           "reconciliation_reason": row.get("reconciliation_reason")} for row in rows]},
@@ -660,7 +663,7 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
                 payment_date=invoice.payment_date, actor_user_id=actor_user.id, actor_name=actor_user.username))
         record_history(invoice, actor_user, 'INVOICE_CREATED', {}, {'invoice_number':invoice.invoice_number,'line_count':len(rows),
             'delivery_classifications': [{'operations_line_id':str(row['operations_line_id']),
-                'classification':row['invoice_mode']} for row in rows]})
+                'classification':'NEW'} for row in rows]})
         created.append(invoice)
 
     if bulk:

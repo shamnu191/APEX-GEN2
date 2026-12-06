@@ -1,0 +1,29 @@
+{% from 'components/pagination.html' import render_pagination %}
+{% from 'request_report/_macros.html' import invoice_links, transfer_links, source_link, detail_button %}
+<div id="requestReportSummary" class="rr-summary">
+  {% for key, label in summary_fields %}<div id="rrSummary-{{ key }}" class="rr-metric"><span>{{ label }}</span><strong>{{ '{:,}'.format(report.summary.get(key, 0)) }}</strong></div>{% endfor %}
+</div>
+<div class="rr-results-heading"><p id="requestReportScope" class="rr-note"><strong>{{ '{:,}'.format(report.summary.get('total_requests', 0)) }} unique {{ 'request' if report.summary.get('total_requests', 0) == 1 else 'requests' }}</strong> · {{ '{:,}'.format(report.total_lines) }} report {{ 'row' if report.total_lines == 1 else 'rows' }}.{% if 'recorded_item_lines' in report.summary %} {{ '{:,}'.format(report.summary.recorded_item_lines) }} recorded source item {{ 'line' if report.summary.recorded_item_lines == 1 else 'lines' }}.{% endif %}{% if report.summary.get('requests_without_recorded_lines') %} {{ '{:,}'.format(report.summary.requests_without_recorded_lines) }} {{ 'request has' if report.summary.requests_without_recorded_lines == 1 else 'requests have' }} no recorded item lines.{% endif %} Summary values count unique requests.</p><span class="rr-note">Open details for original items, physical delivery and repeat history.</span></div>
+<div id="requestReportTableScroll" class="rr-table-scroll" tabindex="0" aria-label="Request Report table; scroll horizontally for additional columns">
+  <div id="requestReportTableCanvas" class="rr-table-canvas">
+  <table id="requestReportTable" class="rr-table" data-layout-key="operations.request_report" data-layout-module="Operations" data-layout-submodule-id="request_report" data-layout-label="Request Report" data-layout-permissions="operations_request_report" data-layout-workspaces="healthcare" data-layout-provider="SIERRA_HEALTHCARE.app.modules.request_report.presentation:COLUMNS" data-layout-context='{"kind":"full-page","template":"request_report/index.html","blueprint":"request_report","endpoint":"request_report.index"}'>
+    <colgroup>{% for column in columns %}<col id="rrGridColumn-{{ column.key }}" data-layout-column="{{ column.key }}" style="width:{{ column.default_width }}px;{% if not column.default_visible %}display:none;{% endif %}">{% endfor %}</colgroup>
+    <thead><tr id="requestReportColumns">{% for column in columns %}<th id="rrColumn-{{ column.key }}" scope="col" data-layout-column="{{ column.key }}" data-layout-label="{{ column.label }}" class="{{ 'rr-number' if column.format == 'number' else '' }}" style="width:{{ column.default_width }}px;min-width:{{ column.default_width }}px;{% if not column.default_visible %}display:none;{% endif %}">{{ column.label }}</th>{% endfor %}</tr></thead>
+    <tbody id="requestReportRows">
+      {% for row in report.rows %}
+      <tr id="rrRow-{{ row.row_key }}" data-source-kind="{{ row.source_kind }}" data-source-id="{{ row.source_id }}" data-source-line-id="{{ row.source_line_id }}" data-source-line-kind="{{ row.get('source_line_kind', 'REQUEST_LINE') }}">
+        {% for column in columns %}<td id="rrCell-{{ row.row_key }}-{{ column.key }}" data-layout-column="{{ column.key }}" title="{{ rr_display(row.get(column.key), column.key) }}" class="{{ 'rr-number' if column.format == 'number' else '' }} {{ 'rr-wrap' if column.wrap_allowed else 'rr-nowrap' }}"{% if not column.default_visible %} style="display:none"{% endif %}>
+          {% if column.key == 'request_reference' %}<div class="rr-reference">{{ source_link(row, 'rrSource') }}{{ detail_button(row, 'rrDetails') }}</div>
+          {% elif column.key == 'invoice_number' %}{{ invoice_links(row, 'rrInvoice') }}
+          {% elif column.key == 'transfer_out_reference' %}{{ transfer_links(row, 'rrTransfer') }}
+          {% elif column.key == 'delivery_status' %}<span class="rr-status" data-status="{{ row.delivery_status }}">{{ row.delivery_status }}</span>
+          {% elif column.key == 'request_frequency' %}<span class="rr-frequency{% if (row.get('repeat_count') or 1)|int > 1 %} rr-repeated{% endif %}">{{ row.request_frequency }}</span>
+          {% else %}{{ rr_display(row.get(column.key), column.key) }}{% endif %}
+        </td>{% endfor %}
+      </tr>
+      {% else %}<tr id="requestReportEmpty"><td colspan="{{ columns|length }}" class="rr-empty">No request lines match these filters.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+<div id="requestReportPagination">{{ render_pagination(pagination, 'report rows', endpoint='request_report.index', query_args=dict(filters, queue_order=order)) }}</div>

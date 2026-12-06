@@ -204,8 +204,9 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
             _link("Delivery Schedule", "booked", "operations_booked_qty", "operations.booked_qty", active_prefixes=("operations.booking_",), active_endpoints=("operations.booked_qty", "operations.lookup_bookable_lines", "operations.create_bookings_bulk_route", "operations.create_booking_route", "operations.cancel_booking_route", "operations.confirm_booking_delivery"), key='operations.booked_qty'),
             _link("My Delivery Requests", "delivery", "operations_delivery_request", "delivery_requests.operations_requests", active_endpoints=("delivery_requests.operations_requests", "delivery_requests.operations_request_details", "delivery_requests.requester_edit"), key='delivery_requests.operations_requests'),
             _link("Delivery Notes", "delivery", "delivery_notes", "delivery_notes.list_notes", active_prefixes=("delivery_notes.",), description="Create delivery documents and reconcile delivered stock with Sales POs and invoices", key="delivery_notes.list_notes"),
+            _link("Request Report", "audit", "operations_request_report", "request_report.index", active_prefixes=("request_report.",), description="Trace request lines, original requesters, repeat requests and physical deliveries", key="request_report.index", workspaces=("healthcare",)),
         ),
-        active_prefixes=("operations.", "operations_stock_holdings."),
+        active_prefixes=("operations.", "operations_stock_holdings.", "request_report."),
         active_endpoints=("delivery_requests.request_page", "delivery_requests.create_request", "delivery_requests.operations_requests", "delivery_requests.operations_request_details"),
     ),
     ModuleDefinition(

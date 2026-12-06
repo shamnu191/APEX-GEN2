@@ -44,6 +44,10 @@ REFERENCE_FIELDS = {
     'asn': 'asn_number', 'rgr': 'rgr_number',
     'marketplace': 'marketplace_reference', 'hospital': 'hospital_portal_reference',
 }
+INVOICE_CLASSIFICATIONS = {
+    'HISTORICAL': 'Historical Invoices (Old)',
+    'NEW': 'New Invoices',
+}
 
 
 def _json(value):
@@ -57,9 +61,9 @@ def _json(value):
 
 
 def normalized_options(value=None):
-    """Only existing historical-opening safeguards need supplemental controls."""
+    """Keep delivery classification separate from financial opening matching."""
     if value in (None, ''):
-        return {'opening_modes': {}}
+        value = {}
     if isinstance(value, str):
         if len(value) > 1024 * 1024:
             raise InvoiceValidationError('Upload confirmation options are too large.')
@@ -67,8 +71,11 @@ def normalized_options(value=None):
             value = json.loads(value)
         except (ValueError, TypeError) as exc:
             raise InvoiceValidationError('Invalid upload confirmation options.') from exc
-    if not isinstance(value, dict) or set(value) - {'opening_modes'}:
+    if not isinstance(value, dict) or set(value) - {'opening_modes', 'invoice_classification'}:
         raise InvoiceValidationError('Invalid upload confirmation options.')
+    classification = str(value.get('invoice_classification') or '').strip().upper()
+    if classification not in INVOICE_CLASSIFICATIONS:
+        raise InvoiceValidationError('Choose Invoice Classification: Historical Invoices (Old) or New Invoices. Upload each classification separately.')
     modes = value.get('opening_modes') or {}
     if not isinstance(modes, dict) or len(modes) > 10000:
         raise InvoiceValidationError('Invalid historical-opening classifications.')
@@ -82,7 +89,7 @@ def normalized_options(value=None):
             raise InvoiceValidationError('Choose NEW or HISTORICAL with a valid reconciliation reason.')
         if mode or reason:
             result[str(int(row))] = {'mode': mode, 'reason': reason}
-    return {'opening_modes': result}
+    return {'invoice_classification': classification, 'opening_modes': result}
 
 
 def _identity(value):
@@ -200,6 +207,7 @@ def _existing_financial(line, invoice):
 def build_preview(raw_rows, user, *, options=None, include_money=True, lock=False):
     from .operations_services import (OPERATION_BY_KEY, operation_key, permissions, preview_import_workflow, import_preview_context)
     options = normalized_options(options)
+    classification = options['invoice_classification']
     perms = permissions(user)
     if not perms.get('create'):
         raise PermissionError('You do not have permission to import invoices.')
@@ -213,7 +221,9 @@ def build_preview(raw_rows, user, *, options=None, include_money=True, lock=Fals
         display_by_row[row_no]['errors'].append(message)
     for raw in raw_rows:
         display = {key: value for key, value in raw.items() if not key.startswith('_')}
-        display.update(errors=[], warnings=[], action='Conflict', action_key='conflict')
+        display.update(errors=[], warnings=[], action='Conflict', action_key='conflict',
+            invoice_classification=classification,
+            invoice_classification_label=INVOICE_CLASSIFICATIONS[classification])
         rows.append(display); display_by_row[raw['excel_row']] = display
         for error in raw.get('_errors') or []:
             errors.append(error); display['errors'].append(error['reason'])
@@ -273,6 +283,12 @@ def build_preview(raw_rows, user, *, options=None, include_money=True, lock=Fals
                 for row_no in group['rows']:
                     issue(row_no, 'invoice_number', 'The existing invoice is outside your complete authorized Sales scope.')
                 continue
+            issued_classes = {saved.delivery_classification for saved in invoice.lines}
+            if issued_classes != {classification}:
+                recorded = ', '.join(sorted(INVOICE_CLASSIFICATIONS.get(value, 'Review Required') for value in issued_classes)) or 'Not Recorded'
+                for row_no in group['rows']:
+                    issue(row_no, 'Invoice Classification',
+                        f'Invoice {invoice.invoice_number} is already classified as {recorded}. This upload selects {INVOICE_CLASSIFICATIONS[classification]}; Excel cannot change its original classification. Use a separate matching upload or the authorized correction workflow.')
         group_types = {operation_key((saved.operations_line.po_type.name if saved.operations_line.po_type else None) or saved.operations_line.type)
                        for saved in invoice.lines} if invoice else set()
         seen = {}
@@ -322,7 +338,9 @@ def build_preview(raw_rows, user, *, options=None, include_money=True, lock=Fals
                     issue(row_no, 'PO / Line', 'The Sales PO item differs from the issued invoice snapshot. Review this identity conflict before importing.')
                 finance = _existing_financial(saved, invoice)
                 display.update(action='Existing line — unchanged', action_key='unchanged', invoice_line_id=str(saved.id),
-                    effective_qty=int(saved.effective_qty), cancelled_qty=int(saved.cancelled_qty), snapshot_preserved=True)
+                    effective_qty=int(saved.effective_qty), cancelled_qty=int(saved.cancelled_qty), snapshot_preserved=True,
+                    invoice_classification=saved.delivery_classification,
+                    invoice_classification_label=INVOICE_CLASSIFICATIONS.get(saved.delivery_classification, 'Review Required'))
                 if saved.cancelled_qty or invoice.status == 'CANCELLED':
                     display['warnings'].append('Issued quantity, cancellation records and historical financial snapshots are preserved.')
                 if saved.financial_review_required:
@@ -341,8 +359,8 @@ def build_preview(raw_rows, user, *, options=None, include_money=True, lock=Fals
                             w.hospital_portal_reference, w.hospital_approval_status != 'PENDING', w.payment_status != 'PENDING'))))
                     if external:
                         issue(row_no, 'invoice_number', 'New lines cannot be appended after receipt, external processing, payment or cancellation. Use the authorized invoice correction workflow.')
-                classification = options['opening_modes'].get(str(row_no), {})
-                mode, reason = classification.get('mode'), classification.get('reason')
+                opening_treatment = options['opening_modes'].get(str(row_no), {})
+                mode, reason = opening_treatment.get('mode'), opening_treatment.get('reason')
                 if opening:
                     requirements.append({'excel_row': row_no, 'po_number': line.order.external_po_number,
                         'line_number': line.line_number, 'invoice_number': group['number'],
@@ -369,7 +387,8 @@ def build_preview(raw_rows, user, *, options=None, include_money=True, lock=Fals
                 display['warnings'].append('Existing invoice currency is unrecorded; its financial snapshot is retained for controlled review.')
             display.update(_json(finance))
             row_plan = {'excel_row': row_no, 'line': line, 'saved': saved, 'quantity': qty,
-                'finance': finance, 'mode': display.get('invoice_mode'), 'reason': display.get('reconciliation_reason')}
+                'finance': finance, 'mode': display.get('invoice_mode'), 'reason': display.get('reconciliation_reason'),
+                'invoice_classification': display['invoice_classification']}
             group['line_rows'].append(row_plan); unique_rows.append(row_plan)
             # Full issued state participates in confirmation; no prices or
             # quantities from preview are trusted as write input.
@@ -378,6 +397,7 @@ def build_preview(raw_rows, user, *, options=None, include_money=True, lock=Fals
                 'active': [line.is_active, line.is_cancelled, line.order.po_status, line.order.is_closed],
                 'type': operation, 'finance': finance, 'quantity': qty,
                 'saved_id': str(saved.id) if saved else None, 'cancelled': int(saved.cancelled_qty) if saved else 0,
+                'invoice_classification': display['invoice_classification'],
                 'remaining': display['remaining_qty'], 'unmatched': opening.unmatched_qty if opening else None,
                 'assignment': [line.salesman_user_id, display['sales_rep']],
                 'context': [display['facility_name'], display['facility_type'], display['area'], line.delivery_mode]})
@@ -397,12 +417,13 @@ def build_preview(raw_rows, user, *, options=None, include_money=True, lock=Fals
                 issue(row_no, 'invoice_date', 'The supplied Invoice Date conflicts with the issued date. Use the authorized correction workflow; Excel preserves existing dates.')
         effective_date = str(invoice.invoice_date) if invoice and invoice.invoice_date else supplied_date
         if not effective_date and not invoice:
-            historical = (any(r.get('mode') == 'HISTORICAL' for r in group['line_rows'])
+            historical = (classification == 'HISTORICAL'
+                or any(r.get('mode') == 'HISTORICAL' for r in group['line_rows'])
                 or any(values.get(k) for k in ('workflow_reference', 'proforma_number', 'nupco_gr_number', 'nupco_invoice_number', 'payment_date'))
                 or values.get('payment_status') == 'PAID')
             if historical:
                 for row_no in group['rows']:
-                    issue(row_no, 'invoice_date', 'Enter the actual Invoice Date for an invoice with historical reconciliation or external progress. A historical date will not be invented.')
+                    issue(row_no, 'invoice_date', 'Enter the actual Invoice Date for Historical Invoices (Old), historical opening reconciliation or external progress. A historical date will not be invented.')
             else:
                 effective_date = business_today().isoformat()
                 for row_no in group['rows']:
@@ -523,6 +544,8 @@ def build_preview(raw_rows, user, *, options=None, include_money=True, lock=Fals
     return {'ok': not errors, 'rows': rows, 'errors': errors, 'error_count': len(errors),
         'valid_rows': len(rows) - len(invalid), 'invalid_rows': len(invalid),
         'line_count': len(rows), 'invoice_count': len(groups), 'summary': summary,
+        'invoice_classification': classification,
+        'invoice_classification_label': INVOICE_CLASSIFICATIONS[classification],
         'opening_requirements': requirements, 'money_hidden': not include_money, 'fingerprint': fingerprint,
         'message': 'Ready to confirm all validated changes.' if not errors else 'Correct every blocking issue and validate again. Nothing has been imported.',
         '_plan': {'groups': groups, 'openings': openings, 'options': options}}
@@ -571,7 +594,7 @@ def apply_preview(result, user, *, upload_reference):
             issued = InvoiceLine(invoice_id=invoice.id, operations_order_id=line.operations_order_id,
                 operations_order_line_id=line.id, item_id=line.item_id, purchase_order_id=None, purchase_order_line_id=None,
                 line_ref=next(line_refs), invoice_qty=row['quantity'], cancelled_qty=0,
-                delivery_classification=row['mode'],
+                delivery_classification=row['invoice_classification'],
                 net_unit_price=finance['net_unit_price'], vat_rate=finance['vat_rate'], financial_review=False,
                 unit_price=finance['unit_price'], line_value=finance['line_value'],
                 tender_snapshot=optional_text(line.tender, max_length=180),
@@ -621,7 +644,10 @@ def apply_preview(result, user, *, upload_reference):
     audit = add_audit_event(module='INVOICES', action='INVOICE_XLSX_ROWS_APPLIED', entity_type='InvoiceImport',
         reference=upload_reference, actor_id=user.id,
         summary=f'{upload_reference}: validated universal import processed {len(groups)} invoice headers and {result["line_count"]} uploaded rows.',
-        metadata={'invoice_ids': touched, 'summary': result['summary'], 'fingerprint': result['fingerprint']})
+        metadata={'invoice_ids': touched, 'summary': result['summary'], 'fingerprint': result['fingerprint'],
+            'invoice_classification': plan['options']['invoice_classification'],
+            'opening_modes': plan['options']['opening_modes']})
     db.session.flush()
     return {'invoice_count': len(groups), 'line_count': result['line_count'], 'invoice_ids': touched,
-        'summary': result['summary'], 'upload_reference': upload_reference, 'upload_id': str(audit.id)}
+        'summary': result['summary'], 'upload_reference': upload_reference, 'upload_id': str(audit.id),
+        'invoice_classification': plan['options']['invoice_classification']}

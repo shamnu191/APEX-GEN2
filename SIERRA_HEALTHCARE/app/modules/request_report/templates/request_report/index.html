@@ -1,0 +1,44 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Request Report · {{ app_name }}{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/request_report.css') }}">
+<section id="requestReport" class="rr-page" data-report-endpoint="{{ url_for('request_report.index') }}">
+  <header id="requestReportHeader" class="rr-head">
+    <div><p class="eyebrow">Operations</p><h1>Request Report</h1><p class="rr-note">Delivery requests, ASNs and direct customer deliveries, with their original request lines and delivery history.</p></div>
+    <div class="rr-actions">
+      <label class="rr-order" for="requestReportOrder">Order<select id="requestReportOrder" data-queue-order name="queue_order"><option value="newest"{% if order == 'newest' %} selected{% endif %}>Newest</option><option value="oldest"{% if order == 'oldest' %} selected{% endif %}>Oldest</option></select></label>
+      <a id="requestReportCustomization" class="btn btn-secondary" href="{{ url_for('table_layouts.personal_designer', table_key='operations.request_report') }}">Table Customization</a>
+      <a id="requestReportExport" class="btn btn-secondary" data-excel-download href="{{ url_for('request_report.export', queue_order=order, **filters) }}">Export Excel</a>
+    </div>
+  </header>
+  <details id="requestReportFilterPanel" class="rr-filters"{% if filters %} open{% endif %}>
+    <summary id="requestReportFilterToggle">Search &amp; Filters <span class="rr-note">{{ filters|length }} applied</span></summary>
+    <form id="requestReportFilters" method="get" action="{{ url_for('request_report.index') }}" autocomplete="off">
+      <input id="requestReportFilterOrder" type="hidden" name="queue_order" value="{{ order }}">
+      <input id="requestReportFilterPageSize" type="hidden" name="per_page" value="{{ pagination.per_page }}">
+      <div class="rr-filter-grid">
+        <label class="rr-search" for="rrFilter-q">Search<input id="rrFilter-q" name="q" maxlength="250" value="{{ filters.get('q', '') }}" placeholder="Request, PO, item, invoice or customer"></label>
+        <label for="rrFilter-request_type">Request Type<select id="rrFilter-request_type" name="request_type"><option value="">All Types</option>{% for value in request_types %}<option value="{{ value }}"{% if filters.get('request_type') == value %} selected{% endif %}>{{ value }}</option>{% endfor %}</select></label>
+        <label for="rrFilter-delivery_status">Delivery Status<select id="rrFilter-delivery_status" name="delivery_status"><option value="">All Statuses</option>{% for value in delivery_statuses %}<option value="{{ value }}"{% if filters.get('delivery_status') == value %} selected{% endif %}>{{ value }}</option>{% endfor %}</select></label>
+        <label for="rrFilter-request_frequency">Request Frequency<select id="rrFilter-request_frequency" name="request_frequency">{% for value, label in [('', 'All Requests'), ('first', 'First Requests'), ('repeated', 'Repeated Requests')] %}<option value="{{ value }}"{% if filters.get('request_frequency', '') == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+        {% for key, label in [('request_date_from', 'Request Date From'), ('request_date_to', 'Request Date To'), ('delivery_date_from', 'Delivery Date From'), ('delivery_date_to', 'Delivery Date To')] %}
+        <label for="rrFilter-{{ key }}">{{ label }}<input id="rrFilter-{{ key }}" type="date" name="{{ key }}" value="{{ filters.get(key, '') }}"></label>
+        {% endfor %}
+        {% for key, label in text_filters %}
+        <label for="rrFilter-{{ key }}">{{ label }}<input id="rrFilter-{{ key }}" name="{{ key }}" value="{{ filters.get(key, '') }}" maxlength="250"></label>
+        {% endfor %}
+        {% for key in ['sales_representative_id', 'requested_by_id', 'transferred_by_id', 'request_reference', 'customer_name', 'po_id', 'po_line_id'] %}{% if filters.get(key) %}<input id="rrFilter-{{ key }}" type="hidden" name="{{ key }}" value="{{ filters[key] }}">{% endif %}{% endfor %}
+      </div>
+      <div class="rr-filter-actions"><button id="requestReportApply" class="btn btn-primary" type="submit">Apply Filters</button><button id="requestReportClear" class="btn btn-secondary" type="button">Clear Filters</button><span class="rr-note">Filters apply together when you select Apply Filters.</span></div>
+    </form>
+  </details>
+  <div id="requestReportError" class="rr-error" role="alert" hidden></div>
+  <div id="requestReportResults" data-results-region aria-live="polite">{% include 'request_report/_results.html' %}</div>
+</section>
+<dialog id="requestReportDetailsDialog" class="rr-dialog" aria-labelledby="requestReportDetailsTitle">
+  <header class="rr-dialog-head"><h2 id="requestReportDetailsTitle">Request Details</h2><button id="requestReportDetailsClose" class="btn btn-secondary" type="button" aria-label="Close request details">Close</button></header>
+  <div id="requestReportDetailError" class="rr-error" role="alert" hidden></div>
+  <div id="requestReportDetailsContent" class="rr-detail-content" aria-live="polite"></div>
+</dialog>
+<script src="{{ url_for('static', filename='js/request_report.js') }}" defer></script>
+{% endblock %}
