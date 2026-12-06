@@ -1,4 +1,4 @@
-# Local setup and update — APEX GEN2 0272
+# Local setup and update — APEX GEN2 0275
 
 Use this complete application in a clean folder. Preserve your existing local configuration and user uploads. Apply pending migrations using the existing independent database histories. No production deployment is included.
 
@@ -21,18 +21,29 @@ Stop the local APEX process. From the extracted `APEX_GEN2` folder in Windows Co
 .venv\Scripts\python.exe -m apex_runtime.migration_integrity
 .venv\Scripts\python.exe tools\database.py healthcare status
 .venv\Scripts\python.exe tools\database.py life status
-.venv\Scripts\python.exe tools\database.py healthcare preview --file healthcare-0272-preview.json
+.venv\Scripts\python.exe tools\database.py healthcare preview --file healthcare-0273-preview.json
 .venv\Scripts\python.exe tools\database.py life preview --file life-0013-preview.json
 ```
 
-Review each local database identity, pending revisions and its returned `sha256`. Build 0272 adds no new migration and retains Healthcare revision `20261205_0270_booked_staging`, following `20261205_0268_booking_invoice`. It adds booked staging, delivered/issued quantity tracking, source workflow-cycle identity and named Holding locations. The preceding 0268 revision extends existing booking invoice allocations with exact approved Private/Cash offer-line sources and audited revocation references. Rehearse pending revisions on restored copies before applying them to important databases. Unique active relationships preserve superseded rows as history. Existing records, issued financial values, physical quantities, BIGINT identities, foreign keys and every previously shipped migration are preserved. Life head remains `life_0013_notice_state`. Keep the existing Healthcare local/cloud migration profile; never switch an applied lineage. No extra database, container or background worker is required.
+Review each local database identity, pending revisions and its returned `sha256`.
+Build 0273 adds Healthcare revisions `20261206_0273_dn_workflow` and
+`20261206_0273_dn_po_corrections`, following `20261205_0270_booked_staging`.
+They add optional Delivery Note descriptions, explicit planned PO assignments,
+and nullable revision references using the existing connection and correction
+tables. Existing
+confirmed physical records, invoice values, identities and audit history remain
+unchanged. Planned assignments do not count as delivered quantities. Rehearse
+pending revisions on restored copies before applying them to important databases.
+Life head remains `life_0013_notice_state`. Keep the existing Healthcare
+local/cloud migration profile; never switch an applied lineage. No extra database,
+container or background worker is required.
 
 If preceding Healthcare revisions are pending, Build 0259 corrects only proven Direct Entry availability reservations while retaining their audited history; the ASN revision adds its optional parent Proforma Number column, while the Celiac revision adds configuration, denomination revision references and frozen request calculations. Existing business identities, quantities and historical snapshots are retained. No new Life migration is required.
 
 Replace each confirmation placeholder with that workspace preview’s exact hash:
 
 ```bat
-.venv\Scripts\python.exe tools\database.py healthcare apply --file healthcare-0272-preview.json --confirm HEALTHCARE_PREVIEW_SHA256 --expected-database defaultdb
+.venv\Scripts\python.exe tools\database.py healthcare apply --file healthcare-0273-preview.json --confirm HEALTHCARE_PREVIEW_SHA256 --expected-database defaultdb
 .venv\Scripts\python.exe tools\database.py life apply --file life-0013-preview.json --confirm LIFE_PREVIEW_SHA256 --expected-database apex_sierra_life
 .venv\Scripts\python.exe tools\database.py healthcare verify
 .venv\Scripts\python.exe tools\database.py life verify

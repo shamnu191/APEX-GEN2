@@ -40,7 +40,7 @@ HEADERS = (*UPLOAD_HEADERS[:_REMAINING_COLUMN], 'Operational Remaining Qty',
 def _cols(*headings):
     return frozenset(HEADERS.index(name) + 1 for name in headings)
 
-MONEY_COLUMNS = _cols("Price", "Price With VAT", "DOE Unit Price Deffernce", "DOE Value",
+MONEY_COLUMNS = _cols("Price", "Price With VAT", "DOE Unit Price Difference", "DOE Value",
     "Total PO Price", "Total Delivered Price", "Total Remaining Price")
 QUANTITY_COLUMNS = _cols("QTY", "Operational Remaining Qty", "Actual Remaining Qty", "ON HOLD QTY", "BOOKED QTY",
     "INVOICED QTY", "DOE Quantity")

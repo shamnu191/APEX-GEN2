@@ -190,5 +190,7 @@
   "SIERRA_HEALTHCARE/migrations_cloud/versions/20261205_0266_direct_customers.py": "2c690d8fd21d756582fcd85990b116b13c067d8254ab1df8b429ee660a6158c4",
   "SIERRA_HEALTHCARE/migrations_cloud/versions/20261205_0267_invoice_links.py": "8c515e1f20799059d14dd01d661e58637eb9001b9fc8043452c9c048da5a5b79",
   "SIERRA_HEALTHCARE/migrations_cloud/versions/20261205_0268_booking_invoice.py": "01f677051c0341a44d83d6390f3a93ecc545eb48a4919cc244623b56b6bd017d",
-  "SIERRA_HEALTHCARE/migrations_cloud/versions/20261205_0270_booked_staging.py": "492748f27efad7a0a855322a388dfcd7505522b6cbae56b925a3fec517cda96f"
+  "SIERRA_HEALTHCARE/migrations_cloud/versions/20261205_0270_booked_staging.py": "492748f27efad7a0a855322a388dfcd7505522b6cbae56b925a3fec517cda96f",
+  "SIERRA_HEALTHCARE/migrations_cloud/versions/20261206_0273_dn_po_corrections.py": "c22b09d582d454d933e2468c88b9b74e1c3fc46ab6735c3e92882ee3669d0b8d",
+  "SIERRA_HEALTHCARE/migrations_cloud/versions/20261206_0273_dn_workflow.py": "d880992f04dcc26c7104f91425ebb8a52f5a1f3a6cbb296621b6ffb63911c7bc"
 }

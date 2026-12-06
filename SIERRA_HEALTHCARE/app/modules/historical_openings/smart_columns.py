@@ -7,13 +7,14 @@ from SIERRA_HEALTHCARE.app.modules.operations.columns import OPERATIONS_COLUMNS
 from SIERRA_HEALTHCARE.app.modules.operations.importing import operations_template_columns
 from SIERRA_HEALTHCARE.app.modules.operations.sales_po_template_contract import HEADER_FIELDS
 
-PATCH_VERSION = 4
+PATCH_VERSION = 5
 IDENTITY_FIELDS = ('po_number', 'line_number')
 UPDATE_FIELDS = frozenset({
     'invoiced_qty', 'line_status', 'quantity', 'remaining', 'price_wo_vat', 'vat_rate', 'schedule_date', 'po_status',
     'area', 'hospital', 'delivery_location', 'facility_name', 'delivery_mode', 'facility_type', 'moh_code', 'hospital_code', 'hospital_internal_po',
     'tender', 'remarks', 'po_type', 'supervisor', 'med_rep',
     'entry_value', 'adjustment_description',
+    'doe_qty', 'doe_unit_price_difference', 'doe_value',
 })
 METADATA_KEYS = ('patch_version', 'uploaded_fields', 'update_columns',
                  'reference_columns', 'header_errors')
@@ -43,6 +44,7 @@ def patch_header_mapping(ws):
     # Explicit former official heading, not a guessed or fuzzy alias. Both
     # names resolve to one key, so supplying both is a duplicate-header error.
     accepted[header_key('Hospital')] = 'hospital'
+    accepted[header_key('DOE Unit Price Deffernce')] = 'doe_unit_price_difference'
     # The documented compact update example uses the established PO-qualified
     # identity heading. It is the same canonical field, never a second identity.
     accepted[header_key('PO Line Number')] = 'line_number'
@@ -61,8 +63,8 @@ def patch_header_mapping(ws):
         # input instead. Never mistake the new report column for an editable
         # historical financial adjustment.
         names = {header_key(cell.value) for cell in cells if cell.value is not None}
-        revised = {header_key('DOE Quantity'), header_key('DOE Unit Price Deffernce'),
-                   header_key('DOE Value')}.issubset(names)
+        revised = {header_key('DOE Quantity'), header_key('DOE Value')}.issubset(names) and bool(
+            {header_key('DOE Unit Price Difference'), header_key('DOE Unit Price Deffernce')} & names)
         for index, cell in enumerate(cells):
             raw = str(cell.value if cell.value is not None else '').strip()
             raw_headers.append(raw)

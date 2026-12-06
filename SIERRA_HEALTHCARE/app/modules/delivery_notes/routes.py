@@ -28,6 +28,12 @@ def prevent_cache(response):
 def filters():return {key:request.args.get(key,'') for key in FILTERS}
 
 
+def selected_note_ids():
+    values=[value for value in request.args.get('note_ids','').split(',') if value]
+    if len(values)>100:raise services.DeliveryNoteError('Select at most 100 Delivery Notes.')
+    return [services.integer(value,'Delivery Note ID') for value in values]
+
+
 def payload():
     value=request.get_json(silent=True)
     if not isinstance(value,dict):raise services.DeliveryNoteError('Provide a valid JSON form.')
@@ -74,6 +80,11 @@ def bootstrap():
             'physical':url_for('delivery_notes.physical_sources'),'invoices':url_for('delivery_notes.lookup_invoices'),
             'invoice_lines':url_for('delivery_notes.lookup_invoice_lines',invoice_id=0).replace('/0','/{id}'),
             'connection_preview':url_for('delivery_notes.preview_connection'),'connection_confirm':url_for('delivery_notes.confirm_connection'),
+            'connection_context':template('delivery_notes.connection_context'),
+            'po_connection_context':url_for('delivery_notes.po_connection_context',connection_id=0).replace('/0','/{id}'),
+            'po_correction_preview':url_for('delivery_notes.preview_po_correction'),'po_correction_confirm':url_for('delivery_notes.confirm_po_correction'),
+            'correction_preview':url_for('delivery_notes.preview_correction'),'correction_confirm':url_for('delivery_notes.confirm_correction'),
+            'eligible_notes':url_for('delivery_notes.lookup_eligible_notes'),
             'conversion_preview':url_for('delivery_notes.preview_conversion'),'conversion_confirm':url_for('delivery_notes.confirm_conversion'),
             'invoice_check':url_for('invoices.check_number'),'invoice_home':url_for('invoices.list_invoices'),
             'transfer_prepare':url_for('customer_delivery.prepare')}}
@@ -113,8 +124,12 @@ def reconcile_note(note_id):
     note=queries.detail(current_user,note_id);mode=request.args.get('mode','')
     if mode not in ('PO','INVOICE','CONVERT'):raise services.DeliveryNoteError('Choose Connect PO, Connect Invoice or Convert to Invoice from the Delivery Note.')
     action={'PO':'connect_po','INVOICE':'connect_invoice','CONVERT':'convert_invoice'}[mode]
-    if not note['actions'][action]:raise services.DeliveryNoteError('No eligible delivered quantities are available for this action.')
-    return render_template('delivery_notes/reconcile.html',config={**bootstrap(),'mode':mode,'note':note})
+    if mode=='PO' and request.args.get('po_connection_id'):
+        from .po_corrections import context as po_context
+        if po_context(current_user,request.args['po_connection_id'])['connection']['delivery_note_id']!=str(note_id):
+            raise services.DeliveryNoteError('The selected PO connection belongs to another Delivery Note.')
+    if not note['actions'][action] and not (mode=='INVOICE' and request.args.get('connection_key') and note['actions']['manage_connections']) and not (mode=='PO' and request.args.get('po_connection_id') and note['po_connections']):raise services.DeliveryNoteError('No eligible delivered quantities are available for this action.')
+    return render_template('delivery_notes/reconcile.html',config={**bootstrap(),'mode':mode,'note':note,'connection_key':request.args.get('connection_key')})
 
 
 @bp.get('/api')
@@ -145,7 +160,7 @@ def card_preferences():
 @login_required
 @view_required
 @api
-def lookup_orders():return jsonify(ok=True,results=queries.orders(current_user,request.args.get('q','')))
+def lookup_orders():return jsonify(ok=True,**queries.orders(current_user,request.args.get('q',''),request.args.get('page',1),request.args.get('per_page',10)))
 
 
 @bp.get('/lookup/orders/<int:order_id>/lines')
@@ -153,28 +168,20 @@ def lookup_orders():return jsonify(ok=True,results=queries.orders(current_user,r
 @view_required
 @api
 def lookup_order_lines(order_id):
-    result=queries.order_lines(current_user,order_id,request.args.get('booking_header_id'))
-    if request.args.get('financial')=='1':
-        authorize(current_user,'invoices',edit=True)
-        from SIERRA_HEALTHCARE.app.modules.invoices.manual import _line_statement,_options,_fingerprint
-        from SIERRA_HEALTHCARE.app.modules.invoices.services import canonical_financial_snapshot
-        from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrderLine
-        from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import scope_for_user
-        lookup={str(line.id):line for line in db.session.scalars(_line_statement(current_user).where(OperationsOrderLine.operations_order_id == order_id).options(*_options()))}
-        for row in result['results']:
-            try:
-                source=lookup[row['operations_line_id']];finance=canonical_financial_snapshot(source,1)
-                row.update(currency=finance['currency'],net_unit_price=None if scope_for_user(current_user).restricted else str(finance['net_unit_price']),
-                    vat_rate=None if scope_for_user(current_user).restricted else str(finance['vat_rate']),source_fingerprint=_fingerprint(source))
-            except InvoiceValidationError as exc:row['financial_error']=str(exc)
-    return jsonify(ok=True,**result)
+    from contextlib import nullcontext
+    from .po_corrections import lookup_scope
+    scope=lookup_scope(current_user,request.args['po_connection_id'],note_ids=selected_note_ids()) if request.args.get('po_connection_id') else nullcontext()
+    with scope:
+        return jsonify(ok=True,**queries.order_lines(current_user,order_id,request.args.get('booking_header_id'),
+            query=request.args.get('q',''),page=request.args.get('page',1),per_page=request.args.get('per_page',10),financial=request.args.get('financial')=='1',
+            method=request.args.get('method'),note_ids=selected_note_ids(),source_stage=request.args.get('source_stage')))
 
 
 @bp.get('/lookup/items')
 @login_required
 @view_required
 @api
-def lookup_items():return jsonify(ok=True,**queries.items(current_user,request.args.get('q',''),request.args.get('page',1)))
+def lookup_items():return jsonify(ok=True,**queries.items(current_user,request.args.get('q',''),request.args.get('page',1),request.args.get('per_page',10)))
 
 
 @bp.get('/lookup/customers')
@@ -190,14 +197,19 @@ def lookup_customers():return jsonify(ok=True,results=queries.customers(current_
 @api
 def lookup_invoices():
     authorize(current_user,'invoices')
-    return jsonify(ok=True,results=queries.invoice_candidates(current_user,request.args.get('q','')))
+    ids=[services.integer(value,'Delivery Note ID') for value in request.args.get('note_ids','').split(',') if value]
+    if len(ids)>100: raise services.DeliveryNoteError('Select at most 100 Delivery Notes.')
+    return jsonify(ok=True,**queries.invoice_candidates(current_user,request.args.get('q',''),request.args.get('page',1),request.args.get('per_page',10),
+        method=request.args.get('method'),note_ids=ids,connection_key=request.args.get('connection_key')))
 
 
 @bp.get('/lookup/invoices/<int:invoice_id>/lines')
 @login_required
 @view_required
 @api
-def lookup_invoice_lines(invoice_id):return jsonify(ok=True,results=queries.invoice_lines(current_user,invoice_id))
+def lookup_invoice_lines(invoice_id):
+    return jsonify(ok=True,**queries.invoice_lines(current_user,invoice_id,note_id=request.args.get('note_id'),connection_key=request.args.get('connection_key'),
+        query=request.args.get('q',''),page=request.args.get('page',1),per_page=request.args.get('per_page',10),method=request.args.get('method'),note_ids=selected_note_ids()))
 
 
 @bp.get('/api/physical')
@@ -209,7 +221,7 @@ def physical_sources():
     raw=request.args.get('note_ids','').split(',')
     if not 1<=len(raw)<=100:raise services.DeliveryNoteError('Select between 1 and 100 Delivery Notes.')
     ids=[services.integer(value,'Delivery Note ID') for value in raw]
-    return jsonify(ok=True,results=queries.physical_sources(current_user,ids))
+    return jsonify(ok=True,results=queries.physical_sources(current_user,ids),planned_sources=queries.planned_sources(current_user,ids))
 
 
 @bp.post('/api/preview')
@@ -329,3 +341,76 @@ def export_notes():
     for column in sheet.columns:sheet.column_dimensions[column[0].column_letter].width=min(45,max(16,len(str(column[0].value))+2))
     output=BytesIO();workbook.save(output);output.seek(0)
     return send_file(output,mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',as_attachment=True,download_name='Delivery_Notes_'+business_today().isoformat()+'.xlsx')
+
+
+@bp.get('/lookup/eligible-notes')
+@login_required
+@view_required
+@api
+def lookup_eligible_notes():
+    return jsonify(ok=True,**queries.eligible_notes(current_user,request.args.get('q',''),request.args.get('page',1),request.args.get('per_page',10)))
+
+
+@bp.get('/api/<int:note_id>/connections')
+@login_required
+@view_required
+@api
+def connection_context(note_id):
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.reconciliation import context
+    services.authorize_notes(current_user,reconcile=True)
+    result=context(current_user,'DELIVERY_NOTE',note_id)
+    return jsonify(ok=True,context=result,**result)
+
+
+@bp.post('/api/connections/corrections/preview')
+@login_required
+@view_required
+@api
+def preview_correction():
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.reconciliation import preview
+    services.authorize_notes(current_user,reconcile=True)
+    value=payload()
+    if value.get('scope')!='DELIVERY_NOTE': raise services.DeliveryNoteError('Choose an actual Delivery Note connection.')
+    return jsonify(ok=True,**preview(current_user,value))
+
+
+@bp.post('/api/connections/corrections/confirm')
+@login_required
+@view_required
+@api
+def confirm_correction():
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.reconciliation import confirm
+    services.authorize_notes(current_user,reconcile=True)
+    value=payload()
+    if value.get('scope')!='DELIVERY_NOTE': raise services.DeliveryNoteError('Choose an actual Delivery Note connection.')
+    result=confirm(current_user,value); db.session.commit()
+    return jsonify(ok=True,**result)
+
+
+@bp.get('/api/po-connections/<int:connection_id>')
+@login_required
+@view_required
+@api
+def po_connection_context(connection_id):
+    from .po_corrections import context
+    value=context(current_user,connection_id)
+    return jsonify(ok=True,context=value,**value)
+
+
+@bp.post('/api/po-connections/corrections/preview')
+@login_required
+@view_required
+@api
+def preview_po_correction():
+    from .po_corrections import preview
+    return jsonify(ok=True,**preview(current_user,payload()))
+
+
+@bp.post('/api/po-connections/corrections/confirm')
+@login_required
+@view_required
+@api
+def confirm_po_correction():
+    from .po_corrections import confirm
+    value=confirm(current_user,payload());db.session.commit()
+    return jsonify(ok=True,**value,url=url_for('delivery_notes.list_notes',selected=value['delivery_note_id']))

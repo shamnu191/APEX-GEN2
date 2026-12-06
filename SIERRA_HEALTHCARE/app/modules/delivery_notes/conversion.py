@@ -29,20 +29,22 @@ def _prepare(user,payload,lock=False):
     from SIERRA_HEALTHCARE.app.modules.invoices.commitments import invoice_source_credits
     authorize_notes(user,reconcile=True);authorize(user,'invoices',edit=True)
     invoice,reconciliation=_parts(payload)
-    prepared=prepare_reconciliation(user,reconciliation,target='PO',lock=lock,purpose='CONVERSION')
+    direct=invoice.get('operation_type')=='direct_customers' and not invoice.get('operations_order_id')
+    prepared=prepare_reconciliation(user,reconciliation,target='ITEM' if direct else 'PO',lock=lock,purpose='CONVERSION')
     credits=prepared['note_credits']
     with invoice_source_credits(note_credits=credits,booking_header_id=prepared.get('booking_header_id')):
         finance=manual.preview(user,invoice,include_money=True)
-    invoice_by_line={row['operations_line_id']:int(row['invoice_qty']) for row in finance['review']['lines']}
+    identity_key='item_id' if direct else 'operations_line_id'
+    invoice_by_line={row[identity_key]:int(row['invoice_qty']) for row in finance['review']['lines']}
     covered={}
     for row in reconciliation.get('targets',[]):
-        identity=str(row.get('operations_line_id') or '')
+        identity=str(row.get(identity_key) or '')
         try:covered[identity]=covered.get(identity,0)+int(row.get('covered_qty'))
         except (ValueError,TypeError):raise DeliveryNoteError('Provide a valid covered quantity for each selected PO line.') from None
     if any(identity not in invoice_by_line or amount>invoice_by_line[identity] for identity,amount in covered.items()):
         raise DeliveryNoteError('Covered Invoice Qty must fit within the new invoice quantity on each selected canonical PO line.')
     review={'invoice':finance['review'],'reconciliation':prepared['review'],
-        'coverage':[{'operations_line_id':identity,'covered_qty':str(amount),'pending_delivery_qty':str(invoice_by_line[identity]-amount)} for identity,amount in sorted(covered.items())],
+        'coverage':[{identity_key:identity,'covered_qty':str(amount),'pending_delivery_qty':str(invoice_by_line[identity]-amount)} for identity,amount in sorted(covered.items())],
         'new_invoice_pending_qty':str(sum(invoice_by_line.values())-sum(covered.values()))}
     return invoice,reconciliation,prepared,finance,review
 
@@ -77,12 +79,13 @@ def create(user,payload):
     with invoice_source_credits(note_credits=prepared['note_credits'],booking_header_id=prepared.get('booking_header_id')):
         result=manual.create(user,invoice)
     db.session.flush()
-    new_lines={line.operations_order_line_id:line for line in db.session.scalars(select(InvoiceLine).where(InvoiceLine.invoice_id == int(result['invoice_id'])))}
+    direct=invoice.get('operation_type')=='direct_customers' and not invoice.get('operations_order_id')
+    new_lines={(line.item_id if direct else line.operations_order_line_id):line for line in db.session.scalars(select(InvoiceLine).where(InvoiceLine.invoice_id == int(result['invoice_id'])))}
     targets=[]
     for row in prepared['target_ownership']:
-        line=new_lines.get(int(row['operations_line_id']))
+        line=new_lines.get(int(row['item_id'] if direct else row['operations_line_id']))
         if line is None:raise DeliveryNoteError('The created invoice does not contain a reviewed PO line.')
-        targets.append({'invoice_line_id':str(line.id),'covered_qty':str(row['qty']),'delivery_note_id':str(row['note_id'])})
+        targets.append({'invoice_line_id':str(line.id),'covered_qty':str(row['qty']),'delivery_note_id':str(row['note_id']) if row['note_id'] else None})
     connection={**reconciliation,'targets':targets,'request_key':str(uuid5(NAMESPACE_URL,'dn-connection:'+token))}
     # The user approved the combined evidence above. Bind the same exact
     # physical choices to newly assigned real InvoiceLine IDs under the locks.

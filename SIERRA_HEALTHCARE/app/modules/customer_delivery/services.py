@@ -273,9 +273,13 @@ def _context(user,payload,lock=False,holding_internal=False):
         if not bookings:raise CustomerDeliveryError('This accepted request has no canonical booked physical obligation.')
     if header and request is None:
         from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
-        if db.session.get(ASNBooking,header.id) is not None:
+        asn_statement=select(ASNBooking).where(ASNBooking.id==header.id)
+        if lock:asn_statement=asn_statement.with_for_update().execution_options(populate_existing=True)
+        asn=db.session.scalar(asn_statement)
+        if asn is not None:
             from SIERRA_HEALTHCARE.app.modules.asn_booking.access import require_action
             require_action(user,'deliver')
+            if asn.status!='Approved':raise CustomerDeliveryError('Only an Approved ASN may prepare a new physical delivery.')
         else:authorize(user,'operations_booked_qty',edit=True)
     pending=[b for b in bookings if b.status=='AWAITING_DELIVERY' and (request is None or int(b.source_workflow_cycle)==int(request.workflow_cycle))]
     if header and not pending:raise CustomerDeliveryError('This Booking has no pending quantities to deliver.')
@@ -377,12 +381,17 @@ def _public_stock(row):
 
 def source_data(user,payload):
     authorize(user,'customer_delivery')
-    context=_context(user,payload)
     selections={(str(row.get('kind') or '').upper(),str(row.get('id'))):row
         for row in _rows(payload.get('sources'),'Source documents')}
-    connected=connected_booking_sources(user,context=context)
-    for row in connected:selections[('INVOICE',row['id'])]={'kind':'INVOICE','id':row['id']}
     documents,rows=_load_sources(user,list(selections.values()))
+    from .preparation_context import resolve_source_context,preparation_method_metadata
+    context,related,resolved=resolve_source_context(user,payload,documents)
+    connected=connected_booking_sources(user,context=context)
+    added=False
+    for row in connected:
+        key=('INVOICE',row['id'])
+        if key not in selections:selections[key]={'kind':'INVOICE','id':row['id']};added=True
+    if added:documents,rows=_load_sources(user,list(selections.values()))
     _limit_other_booking_connections(context,rows)
     relevant=[r for r in rows.values() if r['requested_qty']>0 and (not context['bookings'] or r['operations_line_id'] in {b.operations_entry_id for b in context['bookings']})]
     if not relevant:raise CustomerDeliveryError('These documents contain no pending booked PO line.')
@@ -437,6 +446,7 @@ def source_data(user,payload):
         result.update(_booking_plans(user,context,relevant,auto_only=payload.get('auto_connections_only') is True,arrangements=arrangements))
         result['request']['reference'] = result['delivery_source_reference'] or result['request']['reference']
         result['request']['asn_number'] = result['asn_number']
+    result.update(preparation_method_metadata(context,result.get('plans',()),options=related))
     return result
 
 
@@ -529,14 +539,16 @@ def _limit_other_booking_connections(context,source_rows):
 
 
 def stock_data(user,payload):
-    authorize(user,'customer_delivery');context=_context(user,payload)
-    _,rows=_load_sources(user,payload.get('sources'))
+    authorize(user,'customer_delivery')
+    documents,rows=_load_sources(user,payload.get('sources'))
+    from .preparation_context import resolve_source_context
+    context,_,_=resolve_source_context(user,payload,documents,require_selection=True)
     keys=payload.get('line_keys') or []
     if isinstance(keys,str):keys=[k for k in keys.split(',') if k]
     if not keys or any(k not in rows for k in keys):raise CustomerDeliveryError('Select actual source lines before choosing stock.')
     chosen=[rows[k] for k in keys];_assert_context_sources(context,chosen)
     if len({r['customer_key'] for r in chosen})!=1:raise CustomerDeliveryError('One stock group must have one customer / facility.')
-    method=str(payload.get('method','original')).upper()
+    method=str(payload.get('method') or '').upper()
     if method not in ('ORIGINAL','REPLACEMENT'):raise CustomerDeliveryError('Choose Original or Replacement.')
     if context.get('holding'):
         values=list(context['holding']['stock_rows']);items={r['item_id'] for r in chosen};q=_norm(payload.get('q'));wid=str(payload.get('warehouse_id') or '')
@@ -707,6 +719,14 @@ def _prepare_delivery(user,payload,lock=False,physical_override=None):
         for row in _rows(group.get('coverage'),'Source coverage'):
             kind=str(row.get('kind') or row.get('source_kind') or '').upper();document_id=integer(row.get('document_id'),'Source document ID')
             selections[(kind,document_id)]={'kind':kind,'id':document_id}
+    # Direct entry from an Invoice or Delivery Note must use its real pending
+    # booking, exactly as entering through Delivery Schedule would. Discovery
+    # reads only permanent source links and never chooses a same-PO booking.
+    inferred_context=not any(payload.get(key) for key in ('booking_header_id','request_id','holding_id'))
+    if inferred_context:
+        initial_documents,_=_load_sources(user,list(selections.values()))
+        from .preparation_context import resolve_source_context
+        _,_,payload=resolve_source_context(user,payload,initial_documents,require_selection=True)
     initial_connections=connected_booking_sources(user,payload) if payload.get('booking_header_id') or payload.get('request_id') else []
     for row in initial_connections:selections[('INVOICE',int(row['id']))]={'kind':'INVOICE','id':int(row['id'])}
     locked_sources=None;locked_invoice_ids=[]
@@ -735,6 +755,17 @@ def _prepare_delivery(user,payload,lock=False,physical_override=None):
         ops+=list(db.session.scalars(select(DeliveryRequestLine.operations_entry_id).where(DeliveryRequestLine.delivery_request_id==integer(payload['request_id'],'Delivery Request ID'),DeliveryRequestLine.operations_entry_id.is_not(None))))
     documents,rows=_load_sources(user,list(selections.values()),lock=lock,extra_line_ids=ops)
     context=_context(user,payload,lock=lock,holding_internal=physical_override is not None)
+    if lock and inferred_context:
+        # Source/document locks serialize cancellation and amendment. A newly
+        # connected arrangement discovered after those locks requires review,
+        # instead of silently turning a direct delivery into booked stock.
+        from .preparation_context import related_arrangements
+        current_options,_=related_arrangements(user,documents)
+        current_keys={option['key'] for option in current_options}
+        selected_key=(f"BOOKING:{context['header'].id}" if context['header'] else
+            f"REQUEST:{context['request'].id}" if context['request'] else None)
+        if current_keys and (len(current_keys)>1 or selected_key not in current_keys):
+            raise CustomerDeliveryError('The source delivery arrangement changed. Review its current booking before confirming.')
     if locked_sources is not None:
         from SIERRA_HEALTHCARE.app.modules.invoices.booking_locks import assert_invoice_booking_sources
         assert_invoice_booking_sources(locked_invoice_ids,locked_sources)
@@ -760,9 +791,14 @@ def _prepare_delivery(user,payload,lock=False,physical_override=None):
     else:stock={int(r['allocation_id']):r for r in db.session.execute(_stock_rows(user,context,stock_ids)).mappings()}
     if len(stock)!=len(stock_ids):raise CustomerDeliveryError('A selected stock position is unavailable or outside your authorized scope.')
     selected_coverage=defaultdict(int);selected_stock=defaultdict(int);groups=[];customers=set()
+    chosen_method=str(payload.get('delivery_method') or '').upper()
+    if chosen_method and chosen_method not in ('ORIGINAL','REPLACEMENT'):
+        raise CustomerDeliveryError('Choose Original Delivery or Replacement Delivery.')
     for index,raw in enumerate(raw_groups):
         method=str(raw.get('method') or '').upper()
         if method not in ('ORIGINAL','REPLACEMENT'):raise CustomerDeliveryError('Choose Original or Replacement for every group.')
+        if chosen_method and not context['bookings'] and not context['request'] and method!=chosen_method:
+            raise CustomerDeliveryError('The selected stock must use the chosen delivery method. Review the source items and stock after changing the method.')
         coverage=[];seen=set()
         for entry in raw['coverage']:
             kind=str(entry.get('kind') or entry.get('source_kind') or '').upper();did=integer(entry.get('document_id'),'Source document');lid=integer(entry.get('line_id'),'Source line')
@@ -1120,7 +1156,7 @@ def delivery_summary(user,payload):
         'remarks':prepared['remarks'],'groups':groups}
 
 
-def prepare_reconciliation(user,payload,target='INVOICE',lock=False,purpose=None):
+def prepare_reconciliation(user,payload,target='INVOICE',lock=False,purpose=None,extra_line_ids=()):
     """Validate real net DN stock and independent original PO/invoice coverage.
 
     Returned quantities and already assigned physical rows cannot be reused.
@@ -1130,12 +1166,16 @@ def prepare_reconciliation(user,payload,target='INVOICE',lock=False,purpose=None
     from SIERRA_HEALTHCARE.app.modules.delivery_notes.services import authorize_notes
     from SIERRA_HEALTHCARE.app.modules.invoices.manual import _line_statement,_options
     from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
+    from SIERRA_HEALTHCARE.app.modules.delivery_notes.po_links import active_predicate as active_po_link,current_scope as po_scope
     authorize_notes(user,reconcile=True)
     target=str(target).upper();purpose=str(purpose or payload.get('purpose') or 'CONNECT').upper()
-    if target not in ('INVOICE','PO') or purpose not in ('CONNECT','CONVERSION'):raise CustomerDeliveryError('Choose a supported reconciliation action.')
+    if target not in ('INVOICE','PO','ITEM') or purpose not in ('CONNECT','CONVERSION') or (target=='ITEM' and purpose!='CONVERSION'):raise CustomerDeliveryError('Choose a supported reconciliation action.')
     method=str(payload.get('method') or '').upper()
     if method not in ('ORIGINAL','REPLACEMENT'):raise CustomerDeliveryError('Choose Original or Replacement reconciliation.')
     reason=_text(payload.get('reason'),'Reconciliation reason',4000,method=='REPLACEMENT') or 'Original item reconciliation.'
+    if target=='PO' and purpose=='CONNECT' and any(isinstance(row,dict) and row.get('delivery_note_line_id') for row in payload.get('sources',[])):
+        from SIERRA_HEALTHCARE.app.modules.delivery_notes.planned_connections import prepare
+        return prepare(user,payload,lock=lock,extra_line_ids=extra_line_ids)
     source_input={}
     for row in _rows(payload.get('sources'),'Delivered physical sources'):
         identity=integer(row.get('delivery_physical_id'),'Delivered physical source ID');quantity=integer(row.get('physical_qty'),'Assigned physical quantity')
@@ -1146,7 +1186,7 @@ def prepare_reconciliation(user,payload,target='INVOICE',lock=False,purpose=None
     note_ids=sorted({row.delivery_note_id for row in physical_rows})
     target_input=[];invoice_ids=set();ops_ids=set();seen=set()
     for raw in _rows(payload.get('targets'),'Original target coverage'):
-        key='invoice_line_id' if target=='INVOICE' else 'operations_line_id'
+        key={'INVOICE':'invoice_line_id','PO':'operations_line_id','ITEM':'item_id'}[target]
         identity=integer(raw.get(key),'Target line ID');qty=integer(raw.get('covered_qty'),'Covered original quantity',allow_zero=target=='INVOICE' and method=='REPLACEMENT')
         nid=integer(raw.get('delivery_note_id'),'Target Delivery Note') if raw.get('delivery_note_id') else None
         if nid and nid not in note_ids:raise CustomerDeliveryError('Target coverage must refer to a selected physical source Delivery Note.')
@@ -1157,85 +1197,104 @@ def prepare_reconciliation(user,payload,target='INVOICE',lock=False,purpose=None
         lines=list(db.session.scalars(select(InvoiceLine).where(InvoiceLine.id.in_([r['id'] for r in target_input]))))
         if len(lines)!=len({r['id'] for r in target_input}):raise CustomerDeliveryError('An invoice target line is unavailable.')
         invoice_ids={line.invoice_id for line in lines};ops_ids={line.operations_order_line_id for line in lines}
-    else:ops_ids={r['id'] for r in target_input}
+    elif target=='PO':ops_ids={r['id'] for r in target_input}
     selections=[{'kind':'DELIVERY_NOTE','id':nid} for nid in note_ids]+[{'kind':'INVOICE','id':iid} for iid in sorted(invoice_ids)]
     if lock:
         from .reconciliation import lock_transfer_reconciliation
         lock_transfer_reconciliation(db.session.scalars(select(DeliveryShipment.transfer_out_id).where(DeliveryShipment.id.in_([p.shipment_id for p in physical_rows]))))
-    documents,source_lines=_load_sources(user,selections,lock=lock,extra_line_ids=ops_ids)
+    documents,source_lines=_load_sources(user,selections,lock=lock,extra_line_ids=set(ops_ids)|set(extra_line_ids),validate_delivery=False)
     notes={nid:documents[('DELIVERY_NOTE',nid)] for nid in note_ids}
     if lock:
         # Return and reconciliation share document -> physical transfer locks.
         transfer_ids=sorted(set(db.session.scalars(select(DeliveryShipment.transfer_out_id).where(DeliveryShipment.id.in_([p.shipment_id for p in physical_rows])))))
         if transfer_ids:list(db.session.scalars(select(TransferOut.id).where(TransferOut.id.in_(transfer_ids)).order_by(TransferOut.id).with_for_update()))
         physical_rows=list(db.session.scalars(select(DeliveryPhysical).where(DeliveryPhysical.id.in_(source_input)).order_by(DeliveryPhysical.id).with_for_update().execution_options(populate_existing=True)))
-    customer_keys={_norm(note.customer_name) for note in notes.values()}
-    if len(customer_keys)!=1:raise CustomerDeliveryError('Reconcile Delivery Notes for the same customer / facility.')
-    customer_key=next(iter(customer_keys))
-    source_destinations={_norm(note.destination) for note in notes.values()}
-    if len(source_destinations)!=1 or not next(iter(source_destinations)):
-        raise CustomerDeliveryError('A pooled reconciliation must contain Delivery Notes for the same recorded destination.')
-    destination_key=next(iter(source_destinations))
+    # Source descriptions are historical display values, not reconciliation keys.
+    customer_key=_norm(next(iter(notes.values())).customer_name)
     net=physical_quantities_subquery('reconcile_physical_net')
     physical_data={int(row['physical_id']):dict(row) for row in db.session.execute(select(net).where(net.c.physical_id.in_(source_input))).mappings()}
     invoice_used={int(i):int(q) for i,q in db.session.execute(select(DeliveryReconciliationPhysical.delivery_physical_id,func.sum(DeliveryReconciliationPhysical.physical_qty))
         .where(DeliveryReconciliationPhysical.delivery_physical_id.in_(source_input),DeliveryReconciliationPhysical.reconciliation_id.in_(select(DeliveryReconciliation.id).where(DeliveryReconciliation.revoked_correction_id.is_(None)))).group_by(DeliveryReconciliationPhysical.delivery_physical_id))}
     from .queries import note_po_physical_used_by_ids
-    po_used=note_po_physical_used_by_ids(source_input) if target=='PO' and purpose!='CONVERSION' else {}
+    po_used=note_po_physical_used_by_ids(source_input,include_excluded=bool(po_scope().physical_credits)) if target=='PO' and purpose!='CONVERSION' else {}
     sources=[];actual_items=defaultdict(int);physical_per_note_item=defaultdict(int)
     for physical in sorted(physical_rows,key=lambda r:r.id):
         row=physical_data.get(physical.id);qty=source_input[physical.id]
         if row is None:raise CustomerDeliveryError('A selected physical source is not confirmed.')
         used=po_used.get(physical.id,0) if target=='PO' and purpose!='CONVERSION' else invoice_used.get(physical.id,0)
+        if target=='PO' and purpose!='CONVERSION':used=max(0,used-int(po_scope().physical_credits.get(physical.id,0)))
         remaining=max(0,int(row['net_qty'])-used)
         if qty>remaining:raise CustomerDeliveryError('A Delivery Note physical quantity was already assigned or returned. Refresh its current net availability.')
         note=notes[physical.delivery_note_id]
-        if target=='PO' and purpose!='CONVERSION' and note.operations_order_id is not None:
-            raise CustomerDeliveryError('This With-PO Delivery Note already carries its exact PO commitment; connect an invoice or convert it instead.')
         transfer_line=physical.transfer_line
         source={'physical':physical,'physical_id':physical.id,'note_id':note.id,'qty':qty,'available_qty':remaining,
             'item_id':int(row['item_id']),'transfer_out_id':int(row['transfer_out_id']),'net_qty':int(row['net_qty']),
             'item_name':transfer_line.item.item_name,'item_code':transfer_line.item.item_code,'batch':transfer_line.batch,
             'note_ref':note.note_ref,'transfer_ref':physical.shipment.transfer.transfer_ref}
         sources.append(source);actual_items[source['item_id']]+=qty;physical_per_note_item[(note.id,source['item_id'])]+=qty
-    targets=[];required_items=defaultdict(int);target_totals=defaultdict(int);note_credits={};booking_header_id=None
+    targets=[];required_items=defaultdict(int);target_totals=defaultdict(int);note_credits={};booking_header_id=None;reuse_plan=None
     if target=='INVOICE':
         loaded={row['line_id']:row for row in source_lines.values() if row['kind']=='INVOICE'}
         for raw in target_input:
             source=loaded.get(raw['id'])
-            if source is None or source['customer_key']!=customer_key:raise CustomerDeliveryError('The invoice target must belong to the same customer / facility as the selected Delivery Notes.')
+            if source is None:raise CustomerDeliveryError('The selected invoice target is unavailable.')
             target_totals[source['line_id']]+=raw['qty']
             if target_totals[source['line_id']]>source['outstanding_qty']:raise CustomerDeliveryError('Invoice coverage exceeds its current outstanding original quantity.')
-            if source['destination_explicit'] and _norm(source['destination'])!=destination_key:raise CustomerDeliveryError('The invoice target destination differs from the actual recorded Delivery Note destination.')
             targets.append({'line':source['line'],'invoice_line_id':source['line_id'],'operations_line_id':source['operations_line_id'],
                 'item_id':source['item_id'],'qty':raw['qty'],'note_id':raw['note_id'],'item_name':source['line'].item.item_name,
                 'item_code':source['line'].item.item_code,'line_ref':source['line'].line_ref,'document_ref':source['document'].invoice_number,
                 'version':int(source['document'].workflow_version),'outstanding_qty':source['outstanding_qty']})
             required_items[source['item_id']]+=raw['qty']
-    else:
+    elif target=='PO':
         po_lines={line.id:line for line in db.session.scalars(_line_statement(user).where(OperationsOrderLine.id.in_(ops_ids)).options(*_options()))}
         if len(po_lines)!=len(ops_ids):raise CustomerDeliveryError('Select eligible original PO lines in your authorized scope.')
         tracking=tracking_quantity_snapshots_by_line_ids(ops_ids)
         all_commitments=unbilled_note_commitments_by_line_ids(ops_ids)
         excluding=unbilled_note_commitments_by_line_ids(ops_ids,exclude_note_ids=note_ids)
-        represented={identity:max(0,all_commitments.get(identity,0)-excluding.get(identity,0)) for identity in ops_ids}
-        headers={n.source_booking_header_id for n in notes.values() if n.source_booking_header_id}
-        if purpose=='CONVERSION' and headers:
-            active_headers=set(db.session.scalars(select(OperationsBooking.booking_header_id).where(OperationsBooking.booking_header_id.in_(headers),OperationsBooking.status=='AWAITING_DELIVERY')))
-            if len(active_headers)>1:raise CustomerDeliveryError('Convert Delivery Notes from one active Booking Header at a time so its exact invoice credit is preserved.')
-            booking_header_id=next(iter(active_headers)) if active_headers else None
-        booking_credits=booking_invoice_credits(user,booking_header_id,ops_ids,lock=lock) if booking_header_id else {}
+        from .queries import note_po_link_overlap_credit
+        represented=note_po_link_overlap_credit(note_ids,ops_ids)
+        # Conversion uses financial Invoiceable Qty; bookings and holds stay intact.
+        booking_credits={}
         for raw in target_input:
-            line=po_lines[raw['id']];customer=_norm(line.facility_name or line.hospital)
-            if customer!=customer_key:raise CustomerDeliveryError('Every target PO line must match the Delivery Note customer / facility.')
-            if _norm(line.delivery_location or line.facility_name or line.hospital)!=destination_key:
-                raise CustomerDeliveryError('The target PO destination differs from the actual recorded Delivery Note destination.')
-            if any(n.operations_order_id and n.operations_order_id!=line.operations_order_id for n in notes.values()):raise CustomerDeliveryError('A With-PO Delivery Note must keep its original Sales PO identity.')
+            line=po_lines[raw['id']]
             target_totals[line.id]+=raw['qty'];required_items[line.item_id]+=raw['qty']
             targets.append({'line':line,'operations_line_id':line.id,'item_id':line.item_id,'qty':raw['qty'],'note_id':raw['note_id'],
                 'item_name':line.item.item_name,'item_code':line.item.item_code,'line_ref':line.line_number,
-                'document_ref':line.order.external_po_number,'outstanding_qty':int(tracking[line.id].remaining_qty),
+                'document_ref':line.order.external_po_number,'outstanding_qty':max(0,int(tracking[line.id].quantity)-int(tracking[line.id].invoiced_qty)) if purpose=='CONVERSION' else max(0,int(tracking[line.id].remaining_qty)-int(all_commitments.get(line.id,0))+int(represented.get(line.id,0))),
                 'version':str(line.updated_at)})
+    else:
+        from SIERRA_HEALTHCARE.app.modules.invoices.manual import _item_statement
+        items={item.id:item for item in db.session.scalars(_item_statement(user).where(Item.id.in_([r['id'] for r in target_input])))}
+        if len(items)!=len({r['id'] for r in target_input}):raise CustomerDeliveryError('Select eligible actual Item Master records.')
+        for raw in target_input:
+            item=items[raw['id']]
+            targets.append({'line':item,'operations_line_id':None,'item_id':item.id,'qty':raw['qty'],'note_id':raw['note_id'],
+                'item_name':item.item_name,'item_code':item.item_code,'line_ref':item.item_code,'document_ref':'Direct Customers',
+                'outstanding_qty':raw['qty'],'version':0})
+            required_items[item.id]+=raw['qty']
+    if target=='PO' and purpose=='CONNECT' and len(note_ids)==1 and not po_scope().excluded_ids:
+        # An existing planned PO promise can acquire its real confirmed sources.
+        # Reuse its original connection/coverage IDs rather than promising the
+        # same financial quantity again when Warehouse later delivers the note.
+        candidates=list(db.session.scalars(select(DeliveryNotePOLink).where(
+            DeliveryNotePOLink.delivery_note_id==note_ids[0],DeliveryNotePOLink.planned.is_(True),
+            DeliveryNotePOLink.method==method,active_po_link()).order_by(DeliveryNotePOLink.id)))
+        for link in candidates:
+            coverage_rows=list(db.session.scalars(select(DeliveryNotePOLinkCoverage).where(DeliveryNotePOLinkCoverage.link_id==link.id)))
+            caps={row.operations_order_line_id:int(row.covered_qty) for row in coverage_rows}
+            if not all(quantity<=caps.get(identity,0) for identity,quantity in target_totals.items()):continue
+            if method=='ORIGINAL':
+                used_item=defaultdict(int)
+                for item_id,quantity in db.session.execute(select(TransferOutLine.item_id,func.sum(DeliveryNotePOLinkPhysical.physical_qty))
+                    .join(DeliveryPhysical,DeliveryPhysical.id==DeliveryNotePOLinkPhysical.delivery_physical_id)
+                    .join(TransferOutLine,TransferOutLine.id==DeliveryPhysical.transfer_out_line_id)
+                    .where(DeliveryNotePOLinkPhysical.link_id==link.id).group_by(TransferOutLine.item_id)):
+                    used_item[int(item_id)]+=int(quantity)
+                item_caps=defaultdict(int)
+                for row in coverage_rows:
+                    line=db.session.get(OperationsOrderLine,row.operations_order_line_id);item_caps[line.item_id]+=int(row.covered_qty)
+                if any(quantity+used_item[item]>item_caps[item] for item,quantity in actual_items.items()):continue
+            reuse_plan=link;break
     total_original=sum(row['qty'] for row in targets)
     continuation_id=None
     if not total_original:
@@ -1243,8 +1302,8 @@ def prepare_reconciliation(user,payload,target='INVOICE',lock=False,purpose=None
             raise CustomerDeliveryError('Zero new invoice coverage requires an existing authorized Replacement arrangement.')
         continuation_id=integer(payload['arrangement_id'],'Replacement arrangement')
         arrangement=db.session.get(DeliveryArrangement,continuation_id)
-        if arrangement is None or arrangement.method!='REPLACEMENT' or arrangement.customer_key!=customer_key:
-            raise CustomerDeliveryError('The continuation arrangement belongs to another customer or delivery method.')
+        if arrangement is None or arrangement.method!='REPLACEMENT':
+            raise CustomerDeliveryError('Select the existing authorized Replacement arrangement.')
         if any(source['physical'].shipment.arrangement_id!=continuation_id for source in sources):
             raise CustomerDeliveryError('Every additional physical quantity must belong to this exact existing Replacement arrangement.')
         prior=set(db.session.scalars(select(DeliveryReconciliationCoverage.invoice_line_id)
@@ -1255,12 +1314,14 @@ def prepare_reconciliation(user,payload,target='INVOICE',lock=False,purpose=None
         if any(row['invoice_line_id'] not in prior or row['outstanding_qty'] for row in targets):
             raise CustomerDeliveryError('An additional shipment must retain already fully covered invoice lines from the same arrangement.')
     elif any(row['qty']==0 for row in targets):raise CustomerDeliveryError('Use positive coverage for every normal reconciliation target.')
+    from .reconciliation import validate_targets,_physical_rows,_invoice_target
+    common_sources=_physical_rows(source_input)
     if target=='INVOICE':
-        from .reconciliation import validate_targets,_physical_rows,_invoice_target
-        common_sources=_physical_rows(source_input)
-        common_targets=[{**_invoice_target(user,{'invoice_line_id':row['invoice_line_id']}),'covered_qty':row['qty']} for row in targets]
-        validate_targets(method,[{**common_sources[identity],'assigned_qty':str(qty)} for identity,qty in source_input.items()],common_targets,customer_key=customer_key)
-    elif method=='ORIGINAL' and dict(actual_items)!=dict(required_items):raise CustomerDeliveryError('Original reconciliation requires exact original item quantities equal to assigned physical quantities.')
+        common_targets=[{**_invoice_target(user,{'invoice_line_id':row['invoice_line_id']},validate_delivery=False),'covered_qty':row['qty']} for row in targets]
+    else:
+        common_targets=[{'item_id':row['item_id'],'operations_order_line_id':row['operations_line_id'],'covered_qty':row['qty']} for row in targets]
+    validate_targets(method,[{**common_sources[identity],'assigned_qty':str(qty)} for identity,qty in source_input.items()],common_targets,
+        enforce_po_authority=target=='INVOICE' or purpose=='CONVERSION')
     # PO obligations belong to exact notes. Replacement quantity is never split
     # using a fabricated physical/original ratio.
     target_ownership=[]
@@ -1271,7 +1332,11 @@ def prepare_reconciliation(user,payload,target='INVOICE',lock=False,purpose=None
                 owners=[row['note_id']]
             elif len(note_ids)==1:owners=note_ids
             elif method=='ORIGINAL':owners=note_ids
-            else:raise CustomerDeliveryError('Specify the Delivery Note for each original PO coverage row in a multiple-note Replacement connection.')
+            elif purpose=='CONVERSION':
+                # One shared Replacement group may cover several notes. An exact
+                # financial target need not be split by a fabricated stock ratio.
+                target_ownership.append({**row,'note_id':None});continue
+            else:raise CustomerDeliveryError('Specify the Delivery Note for each original PO coverage row in a multiple-note PO connection.')
             remaining=row['qty']
             for nid in owners:
                 qty=remaining if method=='REPLACEMENT' else min(remaining,budgets.get((nid,row['item_id']),0))
@@ -1279,7 +1344,7 @@ def prepare_reconciliation(user,payload,target='INVOICE',lock=False,purpose=None
                     target_ownership.append({**row,'note_id':nid,'qty':qty});remaining-=qty
                     if method=='ORIGINAL':budgets[(nid,row['item_id'])]-=qty
             if remaining:raise CustomerDeliveryError('The selected note does not have enough exact original physical quantity for its target.')
-        if set(r['note_id'] for r in target_ownership)!=set(note_ids):raise CustomerDeliveryError('Each selected physical Delivery Note requires its own explicit PO coverage.')
+        if purpose!='CONVERSION' and set(r['note_id'] for r in target_ownership)!=set(note_ids):raise CustomerDeliveryError('Each selected physical Delivery Note requires its own explicit PO coverage.')
         # Attribute a conversion credit to its exact DN and PO obligation only.
         # Physical replacement pool size never determines original coverage.
         if purpose=='CONVERSION':
@@ -1288,12 +1353,16 @@ def prepare_reconciliation(user,payload,target='INVOICE',lock=False,purpose=None
                 others=unbilled_note_commitments_by_line_ids(ops_ids,exclude_note_ids=(nid,))
                 for identity in ops_ids:budgets[(nid,identity)]=max(0,all_commitments.get(identity,0)-others.get(identity,0))
             for row in target_ownership:
-                key=(row['note_id'],row['operations_line_id']);credit=min(row['qty'],budgets.get(key,0))
-                if credit:note_credits[key[1]]=note_credits.get(key[1],0)+credit;budgets[key]-=credit
+                remaining=row['qty']
+                for nid in ([row['note_id']] if row['note_id'] else note_ids):
+                    key=(nid,row['operations_line_id']);credit=min(remaining,budgets.get(key,0))
+                    if credit:note_credits[key[1]]=note_credits.get(key[1],0)+credit;budgets[key]-=credit;remaining-=credit
         for identity,quantity in target_totals.items():
-            capacity=int(tracking[identity].remaining_qty)-int(all_commitments.get(identity,0))+note_credits.get(identity,0)+booking_credits.get(identity,0)
-            if quantity>capacity:raise CustomerDeliveryError('Target original PO coverage exceeds its current free quantity after existing commitments.')
-    review={'target':target,'purpose':purpose,'method':method,'reason':reason,'arrangement_id':str(continuation_id) if continuation_id else None,'arrangement_ref':arrangement.arrangement_ref if continuation_id else None,'additional_replacement':bool(continuation_id),'customer_name':next(iter(notes.values())).customer_name,
+            capacity=(int(tracking[identity].quantity)-int(tracking[identity].invoiced_qty)) if purpose=='CONVERSION' else int(tracking[identity].remaining_qty)-int(all_commitments.get(identity,0))+int(represented.get(identity,0))
+            if purpose!='CONVERSION':capacity=max(capacity,po_scope().target_credits.get(identity,0))
+            if reuse_plan is None and quantity>capacity:raise CustomerDeliveryError('Target original PO coverage exceeds its current free quantity after existing commitments.')
+    if target=='ITEM':target_ownership=[{**row,'note_id':row['note_id']} for row in targets]
+    review={'target':target,'reuses_planned_link_id':str(reuse_plan.id) if reuse_plan else None,'purpose':purpose,'method':method,'reason':reason,'arrangement_id':str(continuation_id) if continuation_id else None,'arrangement_ref':arrangement.arrangement_ref if continuation_id else None,'additional_replacement':bool(continuation_id),'customer_name':next(iter(notes.values())).customer_name,
         'sources':[{'delivery_physical_id':str(row['physical_id']),'delivery_note_id':str(row['note_id']),'note_ref':row['note_ref'],
             'transfer_id':str(row['transfer_out_id']),'transfer_ref':row['transfer_ref'],'item_id':str(row['item_id']),
             'item_name':row['item_name'],'item_code':row['item_code'],'batch':row['batch'],'physical_qty':str(row['qty']),
@@ -1305,7 +1374,7 @@ def prepare_reconciliation(user,payload,target='INVOICE',lock=False,purpose=None
         'physical_qty':str(sum(source_input.values())),'covered_qty':str(sum(row['qty'] for row in targets)),
         'note_credits':{str(k):str(v) for k,v in note_credits.items()},'booking_header_id':str(booking_header_id) if booking_header_id else None}
     return {'sources':sources,'targets':targets,'target_ownership':target_ownership,'notes':notes,'method':method,'reason':reason,
-        'target':target,'purpose':purpose,'customer_key':customer_key,'review':review,'note_credits':note_credits,'booking_header_id':booking_header_id}
+        'target':target,'purpose':purpose,'planned':False,'reuse_plan':reuse_plan,'customer_key':customer_key,'review':review,'note_credits':note_credits,'booking_header_id':booking_header_id}
 
 
 def reconciliation_preview(user,payload,target='INVOICE',purpose=None):
@@ -1317,6 +1386,7 @@ def reconciliation_preview(user,payload,target='INVOICE',purpose=None):
 
 def _record_financial_commitment_releases(reconciliation,prepared):
     from SIERRA_HEALTHCARE.app.modules.delivery_notes.models import DeliveryNoteLine,DeliveryNotePOLink,DeliveryNotePOLinkCoverage
+    from SIERRA_HEALTHCARE.app.modules.delivery_notes.po_links import active_predicate as active_po_link
     note_ids=set(prepared['notes']);used_note=defaultdict(int);used_link=defaultdict(int)
     # A live invoice may have been amended; reuse only its exact effective
     # commitment release budget, never released physical quantities.
@@ -1334,7 +1404,7 @@ def _record_financial_commitment_releases(reconciliation,prepared):
     for line in db.session.scalars(select(DeliveryNoteLine).where(DeliveryNoteLine.delivery_note_id.in_(note_ids),DeliveryNoteLine.operations_order_line_id.is_not(None)).order_by(DeliveryNoteLine.id)):
         obligations[line.operations_order_line_id].append(['NOTE',line.id,max(0,int(line.effective_qty)-used_note[line.id]),line.delivery_note_id])
     for row in db.session.execute(select(DeliveryNotePOLinkCoverage,DeliveryNotePOLink.delivery_note_id).join(DeliveryNotePOLink,DeliveryNotePOLink.id==DeliveryNotePOLinkCoverage.link_id)
-            .where(DeliveryNotePOLink.delivery_note_id.in_(note_ids)).order_by(DeliveryNotePOLinkCoverage.id)):
+            .where(DeliveryNotePOLink.delivery_note_id.in_(note_ids),active_po_link()).order_by(DeliveryNotePOLinkCoverage.id)):
         line,nid=row;obligations[line.operations_order_line_id].append(['LINK',line.id,max(0,int(line.covered_qty)-used_link[line.id]),nid])
     for target in prepared['targets']:
         remaining=target['qty']
@@ -1347,6 +1417,35 @@ def _record_financial_commitment_releases(reconciliation,prepared):
                     po_link_coverage_id=obligation[1] if obligation[0]=='LINK' else None,quantity=qty))
                 remaining-=qty;obligation[2]-=qty
 
+
+
+def save_po_links(user,prepared,*,created_correction_id=None):
+    """Persist validated PO relationships; callers own transaction and audit."""
+    from SIERRA_HEALTHCARE.app.modules.delivery_notes.models import DeliveryNotePOLink,DeliveryNotePOLinkCoverage,DeliveryNotePOLinkPhysical
+    links=[]
+    for nid,note in prepared['notes'].items():
+        owned=[r for r in prepared['target_ownership'] if r['note_id']==nid]
+        po_ids={r['line'].operations_order_id for r in owned}
+        if len(po_ids)!=1:raise CustomerDeliveryError('Each Delivery Note PO connection must have one exact Sales PO.')
+        link=prepared.get('reuse_plan')
+        if link is None:
+            link=DeliveryNotePOLink(link_ref=next_serial_reference('DNP'),delivery_note_id=nid,operations_order_id=next(iter(po_ids)),
+                method=prepared['method'],planned=bool(prepared.get('planned')),remarks=prepared['reason'],actor_id=user.id,created_correction_id=created_correction_id)
+            db.session.add(link);db.session.flush();totals=defaultdict(int)
+            for row in owned:totals[row['operations_line_id']]+=row['qty']
+            for line_id,qty in totals.items():db.session.add(DeliveryNotePOLinkCoverage(line_ref=next_serial_reference('DNC'),link_id=link.id,operations_order_line_id=line_id,covered_qty=qty))
+        for source in prepared['sources']:
+            if source['note_id']==nid:
+                existing=db.session.scalar(select(DeliveryNotePOLinkPhysical).where(DeliveryNotePOLinkPhysical.link_id==link.id,
+                    DeliveryNotePOLinkPhysical.delivery_physical_id==source['physical_id'])) if source.get('physical_id') else None
+                if existing:
+                    existing.physical_qty+=source['qty']
+                else:
+                    db.session.add(DeliveryNotePOLinkPhysical(line_ref=next_serial_reference('DNPF'),link_id=link.id,
+                        delivery_physical_id=source.get('physical_id'),physical_qty=source['qty'] if source.get('physical_id') else None,
+                        delivery_note_line_id=source.get('delivery_note_line_id'),planned_qty=source['qty'] if not source.get('physical_id') else None))
+        links.append(link)
+    return links
 
 def reconcile_delivery_notes(user,payload,target='INVOICE',purpose=None):
     from SIERRA_HEALTHCARE.app.modules.delivery_notes.models import DeliveryNotePOLink,DeliveryNotePOLinkCoverage,DeliveryNotePOLinkPhysical
@@ -1363,21 +1462,10 @@ def reconcile_delivery_notes(user,payload,target='INVOICE',purpose=None):
     validate_review_token(user,'customer-delivery-reconcile:'+target,prepared['review'],payload.get('review_token'))
     if target=='PO' and prepared['purpose']=='CONVERSION':raise CustomerDeliveryError('Conversion review must create an invoice and reconcile its actual lines atomically.')
     if target=='PO':
-        links=[]
-        for nid,note in prepared['notes'].items():
-            owned=[r for r in prepared['target_ownership'] if r['note_id']==nid]
-            po_ids={r['line'].operations_order_id for r in owned}
-            if len(po_ids)!=1:raise CustomerDeliveryError('Each Delivery Note PO connection must have one exact Sales PO.')
-            link=DeliveryNotePOLink(link_ref=next_serial_reference('DNP'),delivery_note_id=nid,operations_order_id=next(iter(po_ids)),
-                method=prepared['method'],remarks=prepared['reason'],actor_id=user.id)
-            db.session.add(link);db.session.flush();totals=defaultdict(int)
-            for row in owned:totals[row['operations_line_id']]+=row['qty']
-            for line_id,qty in totals.items():db.session.add(DeliveryNotePOLinkCoverage(line_ref=next_serial_reference('DNC'),link_id=link.id,operations_order_line_id=line_id,covered_qty=qty))
-            for source in prepared['sources']:
-                if source['note_id']==nid:db.session.add(DeliveryNotePOLinkPhysical(line_ref=next_serial_reference('DNPF'),link_id=link.id,delivery_physical_id=source['physical_id'],physical_qty=source['qty']))
-            links.append(link)
+        links=save_po_links(user,prepared)
         result={'ok':True,'target':'PO','link_ids':[str(r.id) for r in links],'references':[r.link_ref for r in links],
-            'note_ids':[str(i) for i in prepared['notes']],'message':'Delivery Note PO connection confirmed.'}
+            'note_ids':[str(i) for i in prepared['notes']],'planned':bool(prepared.get('planned')),
+            'message':'Planned Delivery Note PO relationship recorded.' if prepared.get('planned') else 'Delivery Note PO connection confirmed.'}
     else:
         recon=DeliveryReconciliation(reconciliation_ref=next_serial_reference('DNR'),method=prepared['method'],reason=prepared['reason'],created_by=user.id)
         db.session.add(recon);db.session.flush();totals=defaultdict(int);invoice_ids=set()
@@ -1390,7 +1478,7 @@ def reconcile_delivery_notes(user,payload,target='INVOICE',purpose=None):
             invoice=db.session.get(Invoice,identity);invoice.workflow_version+=1;invoice.updated_at=utcnow();invoice.updated_by_user_id=user.id
         result={'ok':True,'target':'INVOICE','reconciliation_id':str(recon.id),'reference':recon.reconciliation_ref,
             'note_ids':[str(i) for i in prepared['notes']],'invoice_ids':[str(i) for i in sorted(invoice_ids)],'message':'Delivery Note invoice connection confirmed.'}
-    _touch_notes(user,prepared['notes'],'PO_CONNECTED' if target=='PO' else 'INVOICE_CONNECTED',after=result,reason=prepared['reason'])
+    _touch_notes(user,prepared['notes'],'PO_CONNECTED' if target=='PO' else 'INVOICE_CONNECTED',after={**result,'review':prepared['review']},reason=prepared['reason'])
     action.result=result;db.session.flush()
     return result
 

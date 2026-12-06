@@ -1,4 +1,32 @@
-# APEX GEN2 0272 — DigitalOcean configuration
+# APEX GEN2 0275 — DigitalOcean configuration
+
+## Existing DigitalOcean installation — Build 0275 quick check
+
+The deployment ZIP contains the full application directly at its root. Use the
+existing GitHub repository and App Platform service, not either workspace as a
+separate application. Preserve the existing live environment and encrypted keys.
+The uploaded 0275 source retains the following migration heads; do not rename or
+rewrite these revisions to match the application build number:
+
+- Healthcare (cloud): `20261206_0273_dn_po_corrections` (`defaultdb`).
+- Sierra Life: `life_0013_notice_state` (`apex_sierra_life`).
+
+For the existing approved PRE_DEPLOY job `apex-db-migrations`, retain
+`python -m deploy.predeploy_gate --migrate` and the job-only
+`APEX_AUTO_MIGRATE=true`. Keep `APEX_ENV=production`,
+`HEALTHCARE_MIGRATION_PROFILE=cloud`, `HEALTHCARE_EXPECTED_DATABASE=defaultdb`
+and `LIFE_EXPECTED_DATABASE=apex_sierra_life` in the shared runtime configuration
+when these are the independently verified live database names. The web service
+continues to run `gunicorn --config gunicorn.conf.py run:app` on port 8080, with
+`/readyz` readiness and `/healthz` liveness. Keep the existing one-worker,
+four-thread, 600-second Gunicorn settings and pool/timeout configuration.
+
+Take independent backups and verify migration status before publishing to the
+production branch. The review-only `deploy/app.yaml.example` is not a replacement
+for the existing live app specification. No cloud deployment, live database
+connection or restored-database migration rehearsal was performed during ZIP
+preparation.
+
 
 This complete release preserves both independent workspaces, the existing
 approval and delivery workflows, indexed Notification state, immediate SMTP,
@@ -27,13 +55,21 @@ and conversion through the existing invoice service. This update adds normalized
 Healthcare ledgers through additive migrations, without new runtime dependencies,
 databases, containers or background services.
 
+Build 0273 adds nullable Delivery Note descriptions and explicit planned PO
+source relationships through `20261206_0273_dn_workflow`. Existing confirmed
+physical rows and reconciliation identities remain unchanged. Delivery Note
+corrections and invoice conversion use the existing shared services. Invoice
+Excel Upload adds a bounded, paginated preview without another database, worker
+or service. Temporary preview data is local to the application instance; after
+an instance restart or expiry, revalidate the selected workbook before confirming.
+
 Build 0272 adds explicit Invoice Excel Upload classification, original ASN
 authorship and the read-only Operations Request Report using existing tables.
 It introduces no new migration, runtime dependency, service or database.
 
 Build 0271 includes source-backed Delivery Schedule outcomes and movement history,
 plus the preceding booked-stock staging and partial-issue progress update. The
-Healthcare head is `20261205_0270_booked_staging` in both local/cloud
+Healthcare head is now `20261206_0273_dn_po_corrections` in both local/cloud
 histories. The independent Sierra Life head remains `life_0013_notice_state`.
 The existing Build 0260 Healthcare revision adds one default-false flag on the response
 header, preserving historical fulfillment behavior and all business identities.
@@ -54,11 +90,25 @@ conflicting historical scripts in one Alembic tree.
 
 | Target | Profile and directory | Current source head |
 | --- | --- | --- |
-| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261205_0270_booked_staging` |
-| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261205_0270_booked_staging` |
+| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261206_0273_dn_po_corrections` |
+| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261206_0273_dn_po_corrections` |
 | Independent Sierra Life | `SIERRA_LIFE/migrations_life`; separate `alembic_version_life` table | `life_0013_notice_state` |
 
-Build 0272 adds no revision beyond the retained 0270 head. The included Healthcare `20261205_0270_booked_staging` follows `20261205_0268_booking_invoice`. It adds delivered coverage and issued quantities, workflow-cycle identity, booked staging relationships and named Warehouse Holding locations, and updates constraints and indexes. Existing records receive migration-defined defaults and workflow-cycle backfill. Rehearse this forward-only migration on a restored database before production deployment.
+Build 0273 adds `20261206_0273_dn_workflow` after `20261205_0270_booked_staging`.
+It adds nullable facility, city and customer reference descriptions to Delivery
+Notes, a default-false planned flag to PO connections, and a constrained choice
+between confirmed physical sources and issued Delivery Note line sources on the
+existing PO assignment table. It preserves existing rows and identifiers; planned
+assignments never fabricate Transfer Out records. The independent Life migration
+head is unchanged. Apply the revision through the existing pre-deploy migration
+job and retain the selected Healthcare lineage. The following
+`20261206_0273_dn_po_corrections` revision adds nullable BIGINT creation and
+revocation references from existing PO links to the existing correction ledger,
+plus an indexed active-link lookup. Authorized corrections preserve the old
+connection records and reuse their reviewed source capacity atomically. It
+changes no original physical movement or financial quantity.
+
+The preceding Healthcare `20261205_0270_booked_staging` follows `20261205_0268_booking_invoice`. It adds delivered coverage and issued quantities, workflow-cycle identity, booked staging relationships and named Warehouse Holding locations, and updates constraints and indexes. Existing records receive migration-defined defaults and workflow-cycle backfill. Rehearse pending forward migrations on a restored database before production deployment.
 
 The preceding Healthcare `20261205_0268_booking_invoice` revision follows `20261205_0267_invoice_links`. It adds nullable approved offer-line and correction references to the existing booking invoice allocation table, allowing either an existing Operations booking line or an approved Private/Cash offer line as its source. Unique active source/line indexes prevent duplicate live relationships while retaining superseded connection rows. Existing identities, values and stock allocations are preserved. The revision requires no new dependency, service, database or Life migration.
 

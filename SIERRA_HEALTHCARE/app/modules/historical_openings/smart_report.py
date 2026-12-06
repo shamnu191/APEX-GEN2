@@ -111,7 +111,7 @@ def comparison_workbook(batch):
                            rows=changed_rows(part * FIELDS_PER_SHEET, FIELDS_PER_SHEET), **standard))
 
     from SIERRA_HEALTHCARE.app.modules.operations.importing import operations_template_columns
-    new_keys = list(dict.fromkeys(['item_code', 'product_description'] + [c.key for c in operations_template_columns()]))
+    new_keys = list(dict.fromkeys(['item_code', 'product_description', 'doe_qty', 'doe_unit_price_difference', 'doe_value'] + [c.key for c in operations_template_columns()]))
     # Keep one copy of identifiers and include real canonical Item metadata even
     # though those values are derived rather than independently editable.
     new_keys = [key for key in new_keys if key not in {'po_number', 'line_number', 'nupco_code'}]
@@ -123,7 +123,7 @@ def comparison_workbook(batch):
             payload = row.payload or {}
             for key in new_keys:
                 value = row.po_qty if key == 'quantity' else row.imported_remaining_qty if key == 'remaining' else payload.get(key)
-                if key in {'price_wo_vat', 'price_w_vat', 'adjustment_value', 'entry_value', 'vat_amount'} and value is not None:
+                if key in {'price_wo_vat', 'price_w_vat', 'adjustment_value', 'entry_value', 'vat_amount', 'doe_unit_price_difference', 'doe_value'} and value is not None:
                     value = typed_value(str(value), 'decimal')
                 elif key == 'schedule_date' and value:
                     value = typed_value(value, 'date')

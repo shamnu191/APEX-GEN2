@@ -62,6 +62,7 @@ class InvoiceLineState:
     invoiced_qty: int
     remaining_qty: int
     unit_price: Decimal
+    invoiceable_qty: int = 0
     opening_id: int | None = None
     unmatched_historical_qty: int = 0
 
@@ -246,9 +247,9 @@ def canonical_invoiced_qty(operations_line_id: int) -> int:
 
 
 def remaining_to_invoice(line: OperationsOrderLine) -> int:
-    """Current invoiceable balance using the final Operations Remaining rule."""
+    """Financial invoiceability, separate from operational commitments."""
     snap = tracking_quantity_snapshots_by_line_ids([int(line.id)]).get(int(line.id))
-    return max(0, int(snap.remaining_qty if snap is not None else 0))
+    return max(0, int(snap.quantity) - int(snap.invoiced_qty)) if snap is not None and line.is_active else 0
 
 
 def line_state(
@@ -270,6 +271,7 @@ def line_state(
         invoiced_qty=invoiced,
         remaining_qty=max(0, remaining),
         unit_price=canonical_unit_price(line),
+        invoiceable_qty=max(0, effective - int(tracking_snapshot.invoiced_qty if tracking_snapshot is not None else invoiced)),
         opening_id=int(opening_state.opening.id) if opening_state else None,
         unmatched_historical_qty=opening_state.unmatched_qty if opening_state else 0,
     )
@@ -294,6 +296,7 @@ def serialize_line_state(state: InvoiceLineState, *, include_money: bool = True)
         "opening_id": str(state.opening_id) if state.opening_id is not None else None,
         "unmatched_historical_qty": state.unmatched_historical_qty,
         "remaining_qty": state.remaining_qty,
+        "invoiceable_qty": state.invoiceable_qty,
         "unit_price": f"{price:.3f}" if include_money else None,
         "net_unit_price": str(line.price_wo_vat) if include_money else None,
         "vat_rate": str(line.vat_rate) if line.vat_rate is not None else None,
@@ -301,18 +304,21 @@ def serialize_line_state(state: InvoiceLineState, *, include_money: bool = True)
         "hospital_store": line.hospital or "",
         "sales_rep_user_id": int(line.salesman_user_id) if line.salesman_user_id else None,
         "sales_rep": line.med_rep or (line.salesman_user.username if line.salesman_user else ""),
-        "invoiceable": bool(line.is_active and line.item_id and (state.remaining_qty > 0 or state.unmatched_historical_qty > 0)),
+        "invoiceable": bool(line.is_active and line.item_id and (state.invoiceable_qty > 0 or state.unmatched_historical_qty > 0)),
     }
 
 
-def invoice_number_exists(invoice_number) -> bool:
-    return invoice_identity_for_number(invoice_number) is not None
+def invoice_number_exists(invoice_number, *, exclude_invoice_id=None) -> bool:
+    return invoice_identity_for_number(invoice_number, exclude_invoice_id=exclude_invoice_id) is not None
 
 
-def invoice_identity_for_number(invoice_number) -> int | None:
+def invoice_identity_for_number(invoice_number, *, exclude_invoice_id=None) -> int | None:
     """One indexed lookup in the existing workspace-wide uniqueness scope."""
     _, norm = normalize_invoice_number(invoice_number)
-    return db.session.execute(select(Invoice.id).where(Invoice.invoice_number_norm == norm).limit(1)).scalar_one_or_none()
+    statement = select(Invoice.id).where(Invoice.invoice_number_norm == norm)
+    if exclude_invoice_id is not None:
+        statement = statement.where(Invoice.id != exclude_invoice_id)
+    return db.session.execute(statement.limit(1)).scalar_one_or_none()
 
 
 def searchable_orders(user, query: str, *, limit: int = 20) -> list[dict]:
@@ -564,7 +570,7 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
     existing_qty = invoiced_qty_by_line(line_map.keys())
     tracking_map = tracking_quantity_snapshots_by_line_ids(line_map.keys())
     from .commitments import source_capacity_by_line_ids
-    invoice_capacity = source_capacity_by_line_ids(actor_user, tracking_map, lock=True)
+    invoice_capacity = source_capacity_by_line_ids(actor_user, tracking_map, lock=True, financial=True if bulk else None)
     for line_id, requested in requested_by_line.items():
         line = line_map[line_id]
         effective = _effective_qty(line)
@@ -573,7 +579,7 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
         remaining = max(0, invoice_capacity.get(line_id, 0))
         if requested > remaining:
             raise InvoiceValidationError(
-                f"PO {line.order.external_po_number} / Line {line.line_number}: Remaining Quantity is {remaining:,}; requested Invoice Quantity is {requested:,}."
+                f"PO {line.order.external_po_number} / Line {line.line_number}: Invoiceable Qty is {remaining:,}; requested Invoice Quantity is {requested:,}; exceeds by {requested - remaining:,}."
             )
         # Resolve/validate price before any Header is flushed.
         canonical_unit_price(line)
@@ -1016,12 +1022,12 @@ def resolve_bulk_rows(rows: list[dict], *, actor_user, include_money: bool = Tru
                 f"{canonical_line_amounts(line, entry['invoice_qty'])['total_value']:.3f}" if include_money else None
             )
 
-    # Cross-row aggregate remaining check by exact canonical Operations line ID.
+    # Cross-row financial invoiceability by exact canonical Operations line ID.
     # Multiple Invoice Numbers against the same PO Line therefore consume one
-    # shared draft balance and cannot collectively exceed Remaining Qty.
+    # shared draft balance and cannot collectively exceed Invoiceable Qty.
     aggregate_errors: dict[int, str] = {}
     from .commitments import source_capacity_by_line_ids
-    invoice_capacity = source_capacity_by_line_ids(actor_user, tracking_map)
+    invoice_capacity = source_capacity_by_line_ids(actor_user, tracking_map, financial=True)
     by_id = {int(candidate.id): candidate for candidate in by_pair.values()}
     for line_id, requested in aggregate_requested.items():
         line = by_id.get(int(line_id))
@@ -1032,7 +1038,7 @@ def resolve_bulk_rows(rows: list[dict], *, actor_user, include_money: bool = Tru
         remaining = max(0, invoice_capacity.get(line_id, 0))
         if requested > remaining:
             aggregate_errors[line_id] = (
-                f"PO {line.order.external_po_number} / Line {line.line_number}: Remaining Quantity {remaining:,}; "
+                f"PO {line.order.external_po_number} / Line {line.line_number}: Invoiceable Qty {remaining:,}; "
                 f"Bulk Invoice Quantity {requested:,}; exceeds by {requested - remaining:,}."
             )
     for line_id, requested in historical_requested.items():

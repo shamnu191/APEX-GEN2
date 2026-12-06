@@ -548,7 +548,6 @@
     updateControls();
   }
   function clearNumberCheck() {
-    if (amending) return;
     checkEpoch++; checkController?.abort(); checkController = null;
     $('invoiceNumberCheckResult').replaceChildren(); $('invoiceNumberCheckResult').hidden = true; delete $('invoiceNumberCheckResult').dataset.state;
     $('invoiceNumberCheck').textContent = 'Check'; $('invoiceNumberCheck').disabled = busy;
@@ -560,7 +559,7 @@
     const target = $('invoiceNumberCheckResult'), control = $('invoiceNumberCheck');
     control.disabled = true; control.textContent = 'Checking…'; target.textContent = 'Checking Invoice Number…'; target.hidden = false;
     try {
-      const data = await json(page.dataset.checkUrl + '?' + new URLSearchParams({invoice_number:value}), {signal:controller.signal});
+      const data = await json(page.dataset.checkUrl + '?' + new URLSearchParams({invoice_number:value,...(amending?{exclude_invoice_id:String(invoice?.id||page.dataset.invoiceId)}:{})}), {signal:controller.signal});
       if (epoch !== checkEpoch || input.value !== value) return;
       if (data.ok !== true || typeof data.exists !== 'boolean') throw new Error('Invoice Number could not be checked. Please try again.');
       target.dataset.state = data.exists ? 'exists' : 'available'; target.textContent = data.exists ? 'Invoice Number already exists.' : 'Invoice Number is available.';
@@ -572,7 +571,7 @@
     finally { if (epoch === checkEpoch) { checkController = null; control.disabled = busy; control.textContent = 'Check'; } }
   }
   function validateDetails() {
-    if (amending) return true;
+    if (amending) { const number=$('invoiceNumber'); number.setCustomValidity(number.value.trim()?'':'Enter a Revised Invoice Number.');if(!number.reportValidity())return false;if($('invoiceNumberCheckResult').dataset.state==='exists'){showError('This Invoice Number belongs to another invoice. Enter an available Revised Invoice Number.');number.focus();return false;}return true; }
     if (!creationMethod || (bookingMode() && !selectedBooking)) { showError('Choose an invoice creation method and its applicable source before continuing.'); return false; }
     const number = $('invoiceNumber'), date = $('invoiceDate');
     number.setCustomValidity(number.value.trim() ? '' : 'Enter an Invoice Number.');
@@ -600,7 +599,7 @@
       if (source.source_fingerprint) line.source_fingerprint = source.source_fingerprint;
       if (amending && source.invoice_line_id) line.invoice_line_id = String(source.invoice_line_id); lines.push(line);
     }
-    if (amending) { const reason = $('invoiceAmendReason').value.trim(); if (!reason) { $('invoiceAmendReason').focus(); throw new Error('Enter an Amendment Reason before continuing.'); } return {expected_version:invoice.version,reason,...(amendmentPoTouched?{operations_order_id:order?.operations_order_id||null}:{}),lines,...(reconciliationChanges?{reconciliation:reconciliationChanges}:{}),...(amendmentViewContext||{})}; }
+    if (amending) { const reason = $('invoiceAmendReason').value.trim(); if (!reason) { $('invoiceAmendReason').focus(); throw new Error('Enter an Amendment Reason before continuing.'); } return {expected_version:invoice.version,invoice_number:$('invoiceNumber').value.trim(),reason,...(amendmentPoTouched?{operations_order_id:order?.operations_order_id||null}:{}),lines,...(reconciliationChanges?{reconciliation:reconciliationChanges}:{}),...(amendmentViewContext||{})}; }
     return {invoice_number:$('invoiceNumber').value.trim(), invoice_date:$('invoiceDate').value,
       ...(direct() ? {operation_type:'direct_customers',customer_name:$('invoiceCustomerName').value.trim(),city:$('invoiceCity').value.trim(),customer_reference:$('invoiceCustomerReference').value.trim(),operations_order_id:order?.operations_order_id || null} : {}),
       ...(bookingMode() ? {booking_source:bookingIdentity(selectedBooking)} : {}), lines};
@@ -619,7 +618,7 @@
     const booking = value.booking || selectedBooking || {};
     const bookingFacts = bookingMode() ? [['Booking Reference', booking.booking_ref], ...(booking.asn_number ? [['ASN Number', booking.asn_number]] : []), ...(booking.delivery_request_ref ? [['Delivery Request', booking.delivery_request_ref]] : []), ...(booking.source_ref && ![booking.booking_ref, booking.asn_number, booking.delivery_request_ref].includes(booking.source_ref) ? [['Source Reference', booking.source_ref]] : []), ['Destination', booking.destination]] : [];
     const pairs = [['Invoice Number', value.invoice_number || invoice?.invoice_number], ['Invoice Date', humanDate], ...bookingFacts, ...(direct() ? [['Invoice Type','Direct Customers'],['Customer Name',value.customer_name || invoice?.customer_name || $('invoiceCustomerName')?.value],['City',value.city || invoice?.city || $('invoiceCity')?.value],['Reference',value.customer_reference || invoice?.customer_reference || $('invoiceCustomerReference')?.value]] : [['Customer / Facility',value.facility_name || value.facility || booking.customer_name || booking.facility_name],['City / Area',value.city || value.area || booking.city || booking.area],['Invoice Type',value.po_type || value.operation_label || booking.po_type || booking.operation_label]]), ...(!bookingMode() || order ? [['PO Number',value.po_number || order?.po_number || (direct() ? 'No PO' : '—')]] : []),['Currency',value.currency || 'SAR'],['Selected Items',value.line_count ?? value.lines.filter(row => (whole(row.revised_qty ?? row.invoice_qty) || 0n) > 0n).length]];
-    if(amending){const index=pairs.findIndex(([label])=>label==='PO Number');if(index>=0)pairs.splice(index,1,['Previous PO Number',value.previous_po_number||invoice.po_number||'No PO'],['Revised PO Number',value.revised_po_number||order?.po_number||'No PO']);}
+    if(amending){pairs.splice(0,1,['Previous Invoice Number',value.previous_invoice_number||invoice.invoice_number],['Revised Invoice Number',value.revised_invoice_number||value.invoice_number||$('invoiceNumber').value.trim()]);const index=pairs.findIndex(([label])=>label==='PO Number');if(index>=0)pairs.splice(index,1,['Previous PO Number',value.previous_po_number||invoice.po_number||'No PO'],['Revised PO Number',value.revised_po_number||order?.po_number||'No PO']);}
     pairs.forEach(([label, content], index) => { const div = el('div'); div.id = 'invoiceReviewFact-' + index; div.append(el('dt', '', label), el('dd', '', content || '—')); facts.append(div); });
     selectTables(); const body = $(directTables() ? 'invoiceDirectReviewRows' : 'invoiceReviewRows'); body.replaceChildren();
     value.lines.forEach(line => {
@@ -722,13 +721,15 @@
     loading = true; setBusy(true);
     try {
       const data = await json(page.dataset.optionsUrl); if (!data.invoice || !Array.isArray(data.results)) throw new Error('The invoice items could not be loaded.');
-      invoice = data.invoice; order = invoice.operations_order_id ? {operations_order_id:String(invoice.operations_order_id),po_number:invoice.po_number} : null;canManualPrice=data.can_manual_price===true;connections=data.connections||data.reconciliation_context||null;bookingConnections=Array.isArray(data.booking_connections)?data.booking_connections.filter(row=>(whole(row.effective_qty)||0n)>0n):[];
-      (data.existing_lines||data.results).forEach(raw=>registerSource(raw,true));refreshMode();for(const id of ['invoicePoSearch','invoiceDirectPoSearch'])if($(id))$(id).value=order?.po_number||'';if((noPo()&&!moneyVisible)||(!order&&!noPo()))renderAdded();else renderSource(data,false);renderConnections();notice(data.message||'Revise the Sales PO, items and quantities, then review the financial and delivery changes.');
+      invoice = data.invoice;$('invoiceExistingNumber').textContent=invoice.invoice_number;$('invoiceNumber').value=invoice.invoice_number;clearNumberCheck(); order = invoice.operations_order_id ? {operations_order_id:String(invoice.operations_order_id),po_number:invoice.po_number} : null;canManualPrice=data.can_manual_price===true;connections=data.connections||data.reconciliation_context||null;bookingConnections=Array.isArray(data.booking_connections)?data.booking_connections.filter(row=>(whole(row.effective_qty)||0n)>0n):[];
+      (data.existing_lines||data.results).forEach(raw=>registerSource(raw,true));refreshMode();for(const id of ['invoicePoSearch','invoiceDirectPoSearch'])if($(id))$(id).value=order?.po_number||'';if((noPo()&&!moneyVisible)||(!order&&!noPo()))renderAdded();else renderSource(data,false);renderConnections();notice(data.message||'Revise the Invoice Number, Sales PO, items or quantities, then review the changes.');
     } catch (error) { showError(error.message, true); }
     finally { loading = false; setBusy(false); }
     if (noPo() && invoice && moneyVisible) await fetchSources(1);
   }
   page.addEventListener('submit', event => { event.preventDefault(); });
+  $('invoiceNumberCheck').addEventListener('click',checkNumber);
+  $('invoiceNumber').addEventListener('input',()=>{$('invoiceNumber').setCustomValidity('');clearNumberCheck();invalidateReview();});
   $('invoiceItemsContinue').addEventListener('click', prepareReview);
   $('invoiceReviewBack').addEventListener('click', () => { if (!busy) { changeStep(bookingWithPo() ? 1 : 2); invalidateReview(); } });
   $('invoiceSave').addEventListener('click', confirm);
@@ -744,8 +745,6 @@
     $('invoiceBookingSearch').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); clearTimeout(bookingSearchTimer); void fetchBookings(1); } });
     $('invoiceDetailsContinue').addEventListener('click', () => { showError(''); if (validateDetails()) { if (bookingWithPo()) { void prepareReview(); return; } changeStep(2); if (bookingMode()) { renderBookingPrices(); updateControls(); } else if (noPo() && !sources.size) void fetchSources(1); } });
     $('invoiceItemsBack').addEventListener('click', () => { if (!busy) { invalidateReview(); changeStep(1); } });
-    $('invoiceNumberCheck').addEventListener('click', checkNumber);
-    $('invoiceNumber').addEventListener('input', () => { $('invoiceNumber').setCustomValidity(''); clearNumberCheck(); invalidateReview(); });
     $('invoiceDate').addEventListener('change', invalidateReview);
     for (const id of ['invoiceCustomerName','invoiceCity','invoiceCustomerReference']) $(id).addEventListener('input', () => { $(id).setCustomValidity(''); invalidateReview(); });
     $('invoiceOperationType').addEventListener('change', () => {

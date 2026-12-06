@@ -339,8 +339,7 @@
       (String(invoice.delivery_exempt_qty||'0')!=='0'?'<span>Historical exempt quantity: <strong>'+number(invoice.delivery_exempt_qty)+'</strong></span>':'')+
       (String(invoice.delivery_review_lines||'0')!=='0'?'<span>Existing classification requires review on '+number(invoice.delivery_review_lines)+' line(s).</span>':'')+'</div>'+
       '<div id="invoiceDetailTransferRefs"></div><h3 id="invoiceDeliveryCoverageTitle">Original Invoice Coverage</h3><div id="invoiceDeliveryCoverage" class="iv-table-scroll"></div>'+
-      '<h3 id="invoicePhysicalStockTitle">Actual Stock Deliveries</h3><div id="invoicePhysicalStock" class="iv-table-scroll"></div>'+
-      (invoice.prepare_delivery_url?'<a id="invoicePrepareDelivery" class="btn btn-secondary" href="'+esc(invoice.prepare_delivery_url)+'">Prepare Transfer Out</a>':'')+'</details>';
+      '<h3 id="invoicePhysicalStockTitle">Actual Stock Deliveries</h3><div id="invoicePhysicalStock" class="iv-table-scroll"></div></details>';
   }
   function renderPhysicalDelivery(invoice) {
     $('invoiceDetailTransferRefs').replaceChildren(transferReferences(invoice,'invoiceDetail'));
@@ -495,9 +494,10 @@
     let amend='';
     if(p.amend&&amendPath)amend=blocked?'<button type="button" id="invoiceOpenAmendment" class="btn btn-secondary" disabled title="'+esc(invoice.amendment_blocked_reason||'This invoice cannot be amended.')+'">Amend Invoice</button>':'<a id="invoiceOpenAmendment" class="btn btn-secondary" href="'+esc(amendPath)+'">Amend Invoice</a>';
     const pdf=p.pdf&&pdfPath?'<button type="button" id="invoiceDownloadPdf" class="btn btn-secondary" data-invoice-pdf="'+esc(pdfPath)+'">Download Invoice PDF</button>':'';
+    const transfer=invoice.transfer_out_allowed&&invoice.transfer_out_url&&!cancelled?'<a id="invoiceTransferOut" class="btn btn-secondary" href="'+esc(invoice.transfer_out_url)+'" data-invoice-id="'+esc(invoice.id)+'">Transfer Out</a>':'';
     const cancel=(p.cancel_full||p.cancel_partial)?'<button type="button" class="btn iv-danger" id="invoiceOpenCancellation"'+(cancelled?' disabled':'')+'>'+(cancelled?'Invoice Cancelled':'Cancel Invoice')+'</button>':'';
     const note=invoice.amendment_blocked_reason||(cancelled?'All invoice quantities cancelled.':invoice.cancellation_status==='PARTIAL'?'Partially cancelled · Original quantities retained.':'');
-    return '<div class="iv-invoice-actions"><div class="iv-invoice-amend-action">'+amend+'</div><div class="iv-invoice-document-actions">'+pdf+cancel+'</div></div>'+(note?'<p class="iv-invoice-action-note">'+esc(note)+'</p>':'');
+    return '<div class="iv-invoice-actions"><div class="iv-invoice-amend-action">'+amend+'</div><div class="iv-invoice-document-actions">'+pdf+transfer+cancel+'</div></div>'+(note?'<p class="iv-invoice-action-note">'+esc(note)+'</p>':'');
   }
   function updateAmendmentAction(invoice) {
     const current=$('invoiceOpenAmendment');if(!current)return;

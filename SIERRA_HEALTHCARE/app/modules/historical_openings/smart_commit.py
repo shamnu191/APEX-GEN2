@@ -23,6 +23,7 @@ from .smart_comparison import (evaluate_smart_chunk, require_import_actor, Stale
                                EDITABLE_FIELDS, REFERENCE_FIELDS, DERIVED_FIELDS)
 from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrder
 from SIERRA_HEALTHCARE.app.modules.operations.po_status import (status_intents, apply_po_status, POStatusError)
+from SIERRA_HEALTHCARE.app.modules.operations.doe_import import DOE_FIELDS
 
 
 def _change_snapshot(row):
@@ -57,7 +58,7 @@ def _update_existing(batch_id, actor_id, budget):
     """One UPDATE per changed column across all its lines, never a row loop."""
     fields = list(db.session.execute(select(Change.field_name).where(Change.batch_id == batch_id)
                                     .distinct().order_by(Change.field_name)).scalars())
-    if any(field not in EDITABLE_FIELDS | DERIVED_FIELDS | {'po_status'} for field in fields):
+    if any(field not in EDITABLE_FIELDS | DERIVED_FIELDS | DOE_FIELDS | {'po_status'} for field in fields):
         raise OpeningValidationError('The saved comparison contains an unsupported update column.')
     # Calculated effects and requested targets are normalized audit evidence.
     # They never become a direct UPDATE of Remaining, totals or stock values.
@@ -118,7 +119,7 @@ def _update_existing(batch_id, actor_id, budget):
           WHERE EXISTS (SELECT 1 FROM operations_po_import_changes c WHERE c.batch_id=:batch
             AND c.operations_line_id=l.id AND c.field_name IN ('quantity','historical_remaining_adjustment'))'''), {'batch': batch_id})
     budget.check(database=True)
-    actual_fields = ','.join("'" + field + "'" for field in sorted(EDITABLE_FIELDS | {'po_status'}))
+    actual_fields = ','.join("'" + field + "'" for field in sorted(EDITABLE_FIELDS | DOE_FIELDS | {'po_status'}))
     changed = db.session.execute(text('''UPDATE operations_order_lines l SET updated_at=now()
       WHERE EXISTS (SELECT 1 FROM operations_po_import_changes c
                     WHERE c.batch_id=:batch AND c.operations_line_id=l.id
@@ -142,7 +143,7 @@ def commit_smart_comparison(batch, *, actor, expected_version, correction_reason
     budget = RequestBudget('confirm', 55)
     budget.check(database=True)
     # A current user row remains protected through the final transaction.
-    db.session.execute(select(User).where(User.id == actor.id).with_for_update(read=True)
+    db.session.execute(select(User).where(User.id == actor.id).with_for_update(key_share=True)
         .execution_options(populate_existing=True)).scalar_one()
     db.session.execute(select(UserModulePermission).where(UserModulePermission.user_id == actor.id)
         .order_by(UserModulePermission.id).with_for_update(read=True)
@@ -157,12 +158,11 @@ def commit_smart_comparison(batch, *, actor, expected_version, correction_reason
         intents = status_intents(status_inputs)
     except POStatusError as exc:
         raise OpeningValidationError(str(exc)) from None
-    if intents:
-        db.session.execute(select(OperationsOrder).where(
-            OperationsOrder.external_po_number.in_(sorted(intents)))
-            .order_by(OperationsOrder.id).with_for_update()
-            .execution_options(populate_existing=True)).scalars().all()
-    locked_ids = _lock_target_lines(batch.id)
+    # DOE touches its parent timestamp. Lock every targeted parent exclusively
+    # before any line in a DOE/status batch; a later SHARE-to-UPDATE upgrade
+    # could deadlock with another user's import waiting on the same line.
+    locked_ids = _lock_target_lines(batch.id,
+        exclusive_parents=bool(intents or (batch.summary or {}).get('doe_changed_lines')))
     quantity_plans=[]
     quantity_stages=[]
     seen = 0
@@ -236,6 +236,21 @@ def commit_smart_comparison(batch, *, actor, expected_version, correction_reason
             budget.check(database=True)
             created_openings += apply_correction_batch(quantity_plans[offset:offset+500],actor=actor,reason=reason,source='Excel',batch=batch,stages=quantity_stages[offset:offset+500])
     changed = _update_existing(batch.id, actor.id, budget)
+    from SIERRA_HEALTHCARE.app.modules.operations.fulfillment_services import apply_import_doe_plans
+    doe_changed = 0
+    doe_reason = correction_reason or batch.reconciliation_reason
+    if (batch.summary or {}).get('doe_correction_requires_reason'):
+        from .services import require_reason
+        doe_reason = require_reason(doe_reason)
+        batch.reconciliation_reason = doe_reason
+    if (batch.summary or {}).get('doe_changed_lines'):
+        for stages in _staged_chunks(batch.id):
+            if any((stage.payload or {}).get('_doe_plan', {}).get('changed') for stage in stages):
+                budget.check(database=True)
+                try:
+                    doe_changed += apply_import_doe_plans(stages, actor=actor, batch=batch, reason=doe_reason)
+                except (ValueError, PermissionError) as exc:
+                    raise OpeningValidationError(str(exc)) from None
     # Re-read and lock each parent after the line upserts. Enforce the
     # authoritative PO-wide transition once even if 100 line rows supplied it.
     if intents:
@@ -278,7 +293,7 @@ def commit_smart_comparison(batch, *, actor, expected_version, correction_reason
       {'batch': batch.id, 'actor': actor.id, 'reference': batch.reference, 'version': batch.version})
     now = utcnow()
     result = dict(batch.summary or {}, updated_lines=changed, imported_lines=int(inserted or 0),
-        unchanged_lines=int(counts['unchanged']), applied_changes=int(applied or 0), openings_created=int(created_openings or 0), failed_lines=0)
+        unchanged_lines=int(counts['unchanged']), applied_changes=int(applied or 0), openings_created=int(created_openings or 0), doe_changed_lines=doe_changed, failed_lines=0)
     batch.state = 'COMMITTED'
     batch.summary = result
     batch.committed_by = actor.id

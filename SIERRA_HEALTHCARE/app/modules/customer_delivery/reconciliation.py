@@ -168,6 +168,7 @@ def _physical_rows(identities):
         note = db.session.get(DeliveryNote, physical.delivery_note_id) if physical.delivery_note_id else None
         original = db.session.get(DeliveryCoverage, physical.original_coverage_id) if physical.original_coverage_id else None
         anchor = None
+        anchor_independent = bool(line.operations_booking_id or shipment.operations_booking_id or shipment.delivery_request_id)
         if line.operations_booking_id or shipment.operations_booking_id:
             booking = db.session.get(OperationsBooking, line.operations_booking_id or shipment.operations_booking_id)
             anchor = booking.operations_entry_id if booking else None
@@ -176,6 +177,19 @@ def _physical_rows(identities):
                 db.session.get(DeliveryNoteLine, original.delivery_note_line_id))
             if shipment.delivery_request_id or (note and note.operations_order_id):
                 anchor = source.operations_order_line_id
+        if anchor is None and note and original is not None and original.delivery_note_line_id:
+            from SIERRA_HEALTHCARE.app.modules.delivery_notes.models import DeliveryNotePOLink,DeliveryNotePOLinkPhysical,DeliveryNotePOLinkCoverage
+            from SIERRA_HEALTHCARE.app.modules.delivery_notes.po_links import active_predicate as active_po_link
+            issued=db.session.get(DeliveryNoteLine,original.delivery_note_line_id)
+            planned=list(db.session.execute(select(DeliveryNotePOLinkPhysical.planned_qty,DeliveryNotePOLinkCoverage.operations_order_line_id)
+                .join(DeliveryNotePOLink,DeliveryNotePOLink.id==DeliveryNotePOLinkPhysical.link_id)
+                .join(DeliveryNotePOLinkCoverage,DeliveryNotePOLinkCoverage.link_id==DeliveryNotePOLink.id)
+                .join(OperationsOrderLine,OperationsOrderLine.id==DeliveryNotePOLinkCoverage.operations_order_line_id)
+                .where(DeliveryNotePOLinkPhysical.delivery_note_line_id==issued.id,DeliveryNotePOLink.planned.is_(True),
+                    DeliveryNotePOLink.method=='ORIGINAL',OperationsOrderLine.item_id==line.item_id,active_po_link())))
+            identities={int(row.operations_order_line_id) for row in planned}
+            if len(identities)==1 and sum(int(row.planned_qty) for row in planned)>=issued.effective_qty:
+                anchor=next(iter(identities))
         anchors=[]
         if anchor is None and not note:
             anchors=list(db.session.execute(select(OperationsBooking.operations_entry_id,OperationsBooking.booked_qty).where(
@@ -193,7 +207,7 @@ def _physical_rows(identities):
             'net_qty': str(record['net_qty']), 'assigned_qty': '0', 'available_qty': '0',
             'method': shipment.arrangement.method, 'customer_key': shipment.arrangement.customer_key,
             'destination': transfer.destination_name, 'anchor_operations_line_id': str(anchor) if anchor else None,
-            '_physical': physical, '_anchor': anchor, '_anchor_options':[(int(lid),int(qty)) for lid,qty in anchors] if len(anchors)>1 else [],
+            '_physical': physical, '_anchor': anchor, '_anchor_independent': anchor_independent, '_anchor_options':[(int(lid),int(qty)) for lid,qty in anchors] if len(anchors)>1 else [],
             '_original': original,'_legacy_exempt':transfer.source_type not in ('Customer Delivery','Delivery Note')}
     if len(result) != len(ids):
         raise InvoiceValidationError('A selected physical source is no longer a confirmed Transfer Out line.')
@@ -441,7 +455,7 @@ def _load_state(user, scope, identity):
     for group in groups:
         if group['_kind']=='RECONCILED' and group['method']=='ORIGINAL':
             own_sources=[physical[_physical_id(source['delivery_physical_id'])] for source in group['sources']]
-            editable=bool(own_sources) and all(source['delivery_note_id'] and not source['_anchor'] and not source.get('_anchor_options') for source in own_sources)
+            editable=bool(own_sources) and all(source['delivery_note_id'] and not source.get('_anchor_independent') and not source.get('_anchor_options') for source in own_sources)
             group['method_editable']=editable
             group['fixed_method']=not editable
         for index, row in enumerate(group['targets']):
@@ -453,6 +467,19 @@ def _load_state(user, scope, identity):
             source.update(value, assigned_qty=str(amount), available_qty=str(max(0, int(value['net_qty']) - all_raw[_physical_id(value['delivery_physical_id'])] + own)))
     for identity_, row in physical.items():
         row['available_qty'] = str(max(0, int(row['net_qty']) - all_raw[identity_]))
+    from .po_authority import constraints
+    note_physical_ids = {identity for identity, row in physical.items() if identity > 0 and row['delivery_note_id']}
+    for identity_, budget in constraints(note_physical_ids).items():
+        physical[identity_]['original_po_constraints'] = budget
+    for group in groups:
+        if group['connection_key'] not in selected_keys:
+            continue
+        own_ids = {_physical_id(row['delivery_physical_id']) for row in group['sources']} & note_physical_ids
+        own_budgets = constraints(own_ids, excluded_connections=(group['connection_key'],))
+        for source in group['sources']:
+            identity_ = _physical_id(source['delivery_physical_id'])
+            if identity_ in own_budgets:
+                source['original_po_constraints'] = own_budgets[identity_]
     return {'scope': scope, 'scope_id': identity, 'document': document, 'groups': groups,
         'selected_keys': selected_keys, 'physical': physical, 'invoices': invoices, 'notes': notes, 'transfers': transfers,
         'quantities': quantities, 'coverages': coverages}
@@ -695,7 +722,7 @@ def apply_booking_amendment(user, invoice, plan, line_id_map, reason):
     return {'correction_id': str(correction.id), 'correction_ref': correction.correction_ref, 'connections': after}
 
 
-def _invoice_target(user, raw, proposed=None):
+def _invoice_target(user, raw, proposed=None, *, validate_delivery=True):
     from .services import _source_delivery_details, _validate_source_destination
     from SIERRA_HEALTHCARE.app.modules.invoices.operations_services import _load_invoice
     if raw.get('target_key'):
@@ -727,9 +754,10 @@ def _invoice_target(user, raw, proposed=None):
         selected = next((row for row in proposed.values() if row.get('invoice_line_id') == line.id), None)
         if selected is None:
             raise InvoiceValidationError('This invoice line is removed by the amendment. Select its proposed replacement line.')
-        return _invoice_target(user, {'target_key': selected['key']}, proposed)
+        return _invoice_target(user, {'target_key': selected['key']}, proposed, validate_delivery=validate_delivery)
     details = _source_delivery_details('INVOICE', invoice, line)
-    _validate_source_destination('INVOICE', invoice, details)
+    if validate_delivery:
+        _validate_source_destination('INVOICE', invoice, details)
     return {'key': 'I:' + str(identity), 'invoice_line_id': identity, 'invoice_id': invoice.id, 'item_id': int(line.item_id),
         'invoice_number':invoice.invoice_number,'item_name':line.item.item_name,'item_code':line.item.item_code,
         'line_ref':line.line_ref,'po_number':line.operations_line.order.external_po_number if line.operations_line else None,
@@ -737,7 +765,8 @@ def _invoice_target(user, raw, proposed=None):
         'qty': int(line.effective_qty), **details, '_line': line, '_invoice': invoice, '_proposed': False}
 
 
-def validate_targets(method, sources, targets, *, customer_key=None):
+def validate_targets(method, sources, targets, *, customer_key=None,
+        enforce_po_authority=None, po_excluded_connections=(), po_additional_groups=()):
     """Shared business matching for new DN connections and every correction.
 
     Each source carries a selected physical assignment, actual Item ID and any
@@ -751,19 +780,23 @@ def validate_targets(method, sources, targets, *, customer_key=None):
         if recorded_method=='REPLACEMENT' and method!='REPLACEMENT':
             raise InvoiceValidationError('A recorded Replacement delivery retains Replacement reconciliation, even when its products match invoice items.')
         if recorded_method=='ORIGINAL' and method=='REPLACEMENT' and (
-            not source.get('delivery_note_id') or source.get('_anchor') or source.get('anchor_operations_line_id') or source.get('_anchor_options')):
+            not source.get('delivery_note_id') or source.get('_anchor_independent') or source.get('_anchor_options')):
             raise InvoiceValidationError('A recorded Original delivery with an invoice or independently established PO source must retain its Original item and quantity requirements.')
-    customers = {_norm(source.get('customer_key')) for source in sources if _norm(source.get('customer_key'))}
-    if customer_key:
-        customers.add(_norm(customer_key))
-    if len(customers) != 1:
-        raise InvoiceValidationError('Select deliveries belonging to the same actual customer / facility.')
-    expected = next(iter(customers))
-    for target in targets:
-        if not target.get('customer_key') or _norm(target['customer_key']) != expected:
-            raise InvoiceValidationError('The invoice customer / facility does not match the actual source document.')
-        if target.get('destination_explicit') and any(_norm(source.get('destination')) != _norm(target.get('destination')) for source in sources):
-            raise InvoiceValidationError('The invoice destination differs from the actual recorded delivery destination.')
+    # A real DN source carries descriptive destination information only. This
+    # predicate is derived from persisted physical ownership, never client flags.
+    note_reconciliation = bool(sources) and all(source.get('delivery_note_id') for source in sources)
+    if not note_reconciliation:
+        customers = {_norm(source.get('customer_key')) for source in sources if _norm(source.get('customer_key'))}
+        if customer_key:
+            customers.add(_norm(customer_key))
+        if len(customers) != 1:
+            raise InvoiceValidationError('Select deliveries belonging to the same actual customer / facility.')
+        expected = next(iter(customers))
+        for target in targets:
+            if not target.get('customer_key') or _norm(target['customer_key']) != expected:
+                raise InvoiceValidationError('The invoice customer / facility does not match the actual source document.')
+            if target.get('destination_explicit') and any(_norm(source.get('destination')) != _norm(target.get('destination')) for source in sources):
+                raise InvoiceValidationError('The invoice destination differs from the actual recorded delivery destination.')
     if method == 'REPLACEMENT':
         return
     by_pair = defaultdict(int)
@@ -799,6 +832,12 @@ def validate_targets(method, sources, targets, *, customer_key=None):
         remaining[item] += quantity
     if {key: value for key, value in by_item.items() if value} != {key: value for key, value in remaining.items() if value}:
         raise InvoiceValidationError('Original delivery requires matching actual Item IDs and exact net original coverage; a partial invoice may remain pending above that delivered quantity.')
+    if enforce_po_authority is None:
+        enforce_po_authority = any(row.get('invoice_line_id') or row.get('target_key') for row in targets)
+    if enforce_po_authority and note_reconciliation:
+        from .po_authority import validate
+        validate(sources, targets, excluded_connections=po_excluded_connections,
+            additional_groups=po_additional_groups)
 
 
 def _prepare(user, scope, identity, payload, *, proposed=None, lock=False, amendment=False):
@@ -810,6 +849,9 @@ def _prepare(user, scope, identity, payload, *, proposed=None, lock=False, amend
     changes = _rows(payload.get('groups', []), 'Connection changes', empty=amendment)
     known = {group['connection_key']: group for group in state['groups']}
     changed_keys = set()
+    # Every replaced group is released together, including groups occurring
+    # later in this request. New groups then share one simulated PO budget.
+    replacing_keys = {row.get('connection_key') for row in changes if isinstance(row.get('connection_key'), str)}
     prepared = []
     targets_seen = {}
     for index, raw in enumerate(changes):
@@ -850,7 +892,7 @@ def _prepare(user, scope, identity, payload, *, proposed=None, lock=False, amend
         target_rows = []
         target_keys = set()
         for entry in target_input:
-            target = _invoice_target(user, entry, proposed)
+            target = _invoice_target(user, entry, proposed, validate_delivery=not (sources and all(row.get('delivery_note_id') for row in sources)))
             quantity = integer(entry.get('covered_qty'), 'Invoice coverage quantity', allow_zero=method == 'REPLACEMENT')
             if target['key'] in target_keys:
                 raise InvoiceValidationError('Combine duplicate invoice lines in a connection group.')
@@ -861,7 +903,8 @@ def _prepare(user, scope, identity, payload, *, proposed=None, lock=False, amend
         if source_input and (not sources or not target_rows):
             raise InvoiceValidationError('A connected group requires actual positive physical assignments and eligible invoice lines.')
         if sources:
-            validate_targets(method, sources, target_rows)
+            validate_targets(method, sources, target_rows,
+                po_excluded_connections=replacing_keys, po_additional_groups=prepared)
         prepared.append({'connection_key': key, 'method': method, 'sources': sources, 'targets': target_rows,
             '_old': old, '_new_key': 'N:' + str(index), '_kind': 'RECONCILED'})
     # Actual physical pools may be assigned once. An existing group's own
@@ -936,14 +979,16 @@ def _prepare(user, scope, identity, payload, *, proposed=None, lock=False, amend
             for index, target in enumerate(group['targets']):
                 line_id = int(target['invoice_line_id'])
                 if int(target['invoice_id']) != identity:
-                    changed_targets.append({**_invoice_target(user, {'invoice_line_id': line_id}), 'covered_qty': final_coverage[group['connection_key']][index]})
+                    changed_targets.append({**_invoice_target(user, {'invoice_line_id': line_id}, validate_delivery=not all(row.get('delivery_note_id') for row in group['sources'])), 'covered_qty': final_coverage[group['connection_key']][index]})
                 elif line_id in proposed_by_id:
                     changed_targets.append({**_invoice_target(user, {'target_key': proposed_by_id[line_id]['key']}, proposed), 'covered_qty': final_coverage[group['connection_key']][index]})
                 elif final_coverage[group['connection_key']][index]:
                     raise InvoiceValidationError('An Original delivery would become unmatched. Keep the original item and net quantity, or include its explicit eligible connection correction.')
             if changed_targets:
                 effective_sources = [{**source, 'assigned_qty': str(state['quantities'].get(group['connection_key'], {}).get(_physical_id(source['delivery_physical_id']), 0))} for source in group['sources']]
-                validate_targets(group['method'], effective_sources, changed_targets)
+                validate_targets(group['method'], effective_sources, changed_targets,
+                    po_excluded_connections=changed_keys | {group['connection_key']},
+                    po_additional_groups=prepared)
         current_lines = list(db.session.scalars(select(InvoiceLine).where(InvoiceLine.invoice_id == identity)))
         for line in current_lines:
             if line.id not in proposed_by_id and final.get('I:' + str(line.id), 0):
@@ -964,9 +1009,11 @@ def _prepare(user, scope, identity, payload, *, proposed=None, lock=False, amend
             raise InvoiceValidationError('The proposed connection coverage exceeds the selected invoice line’s outstanding financial quantity.')
     after_groups = [{'connection_key': group['connection_key'], 'method': group['method'],
         'sources': [{'delivery_physical_id': row['delivery_physical_id'], 'physical_qty': row['assigned_qty'], 'transfer_ref': row['transfer_ref'],
-            'item_id': row['item_id'], 'item_name': row['item_name'], 'delivery_note_id': row['delivery_note_id']} for row in group['sources']],
-        'targets': [{key: (str(value) if key.endswith('_id') and value is not None else value) for key, value in row.items()
-            if key in ('key', 'target_key', 'invoice_line_id', 'invoice_id', 'invoice_number','item_id','item_name','item_code','line_ref','po_number', 'operations_order_id', 'operations_order_line_id', 'covered_qty', 'qty', 'customer_name')} for row in group['targets']]} for group in prepared]
+            'item_id': row['item_id'], 'item_name': row['item_name'], 'delivery_note_id': row['delivery_note_id'],
+            'remaining_unassigned_qty': str(max(0, int(state['physical'][_physical_id(row['delivery_physical_id'])]['net_qty']) - other[_physical_id(row['delivery_physical_id'])] - requested[_physical_id(row['delivery_physical_id'])]))} for row in group['sources']],
+        'targets': [{**{key: (str(value) if key.endswith('_id') and value is not None else value) for key, value in row.items()
+            if key in ('key', 'target_key', 'invoice_line_id', 'invoice_id', 'invoice_number','item_id','item_name','item_code','line_ref','po_number', 'operations_order_id', 'operations_order_line_id', 'covered_qty', 'qty', 'customer_name')},
+            'remaining_coverage_qty': str(max(0, int(row['qty']) - final.get(row['key'], 0)))} for row in group['targets']]} for group in prepared]
     review = {'scope': scope, 'scope_id': str(identity), 'source_version': before['version'],
         'before': [group for group in before['groups'] if group['connection_key'] in changed_keys], 'after': after_groups,
         'reason': payload.get('reason') or '', 'physical_movements_unchanged': True}
@@ -1114,7 +1161,7 @@ def confirm(user, payload, *, capture_before=None):
     return result
 
 
-def invoice_candidates(user, query='', page=1, per_page=10):
+def invoice_candidates(user, query='', page=1, per_page=10, *, source_item_ids=None, include_invoice_ids=()):
     from SIERRA_HEALTHCARE.app.modules.invoices.operations_services import _base_register
     authorize(user, 'invoices')
     page = max(1, integer(page, 'Page'))
@@ -1123,8 +1170,18 @@ def invoice_candidates(user, query='', page=1, per_page=10):
     statement = select(register).where(register.c.status == 'ACTIVE', register.c.total_qty > 0)
     query = str(query or '').strip()[:300]
     if query:
+        from SIERRA_HEALTHCARE.app.modules.items.models import Item
         pattern = '%' + query + '%'
-        statement = statement.where(or_(register.c.invoice_number.ilike(pattern), register.c.facility.ilike(pattern), register.c.po_number.ilike(pattern)))
+        item_invoices = select(InvoiceLine.invoice_id).join(Item, Item.id == InvoiceLine.item_id).where(
+            InvoiceLine.effective_qty > 0, or_(Item.item_name.ilike(pattern), Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern)))
+        statement = statement.where(or_(register.c.invoice_number.ilike(pattern), register.c.facility.ilike(pattern), register.c.po_number.ilike(pattern), register.c.id.in_(item_invoices)))
+    if source_item_ids is not None:
+        from .queries import invoice_coverage_subquery
+        matching = select(InvoiceLine.id).where(InvoiceLine.item_id.in_(list(source_item_ids)), InvoiceLine.effective_qty > 0)
+        delivered = invoice_coverage_subquery('dn_picker_coverage', line_ids=matching)
+        eligible = select(InvoiceLine.invoice_id).outerjoin(delivered, delivered.c.invoice_line_id == InvoiceLine.id).where(
+            InvoiceLine.item_id.in_(list(source_item_ids)), InvoiceLine.effective_qty > func.coalesce(delivered.c.covered_qty, 0))
+        statement = statement.where(or_(register.c.id.in_(eligible), register.c.id.in_(list(include_invoice_ids))))
     total = int(db.session.scalar(select(func.count()).select_from(statement.subquery())) or 0)
     results = []
     for row in db.session.execute(statement.order_by(register.c.id.desc()).offset((page - 1) * per_page).limit(per_page)).mappings():
@@ -1162,6 +1219,7 @@ def invoice_lines(user, invoice_id, scope=None, scope_id=None, connection_key=No
             'operations_order_id': str(row.operations_order_id) if row.operations_order_id else None,
             'operations_line_id': str(row.operations_order_line_id) if row.operations_order_line_id else None,
             'po_number': order.external_po_number if order else None, 'line_ref': row.line_ref,
+            'line_number':row.operations_line.line_number if row.operations_order_line_id else None, 'nupco_code':row.item.nupco_code,
             'item_id': str(row.item_id), 'item_name': row.item.item_name, 'item_code': row.item.item_code,
             'invoice_qty': str(row.effective_qty), 'covered_qty': str(covered.get(row.id, 0)),
             'connected_here_qty':str(credits[row.id]),

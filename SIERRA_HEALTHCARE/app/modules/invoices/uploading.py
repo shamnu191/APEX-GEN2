@@ -14,9 +14,14 @@ import re
 from openpyxl import load_workbook
 from SIERRA_HEALTHCARE.app.core.upload_contracts import (
     checked_xlsx, literal, identifier, excel_date, normalized_header,
-    error_record, MAX_XLSX_BYTES, MAX_XLSX_ROWS, MAX_XLSX_COLUMNS,
+    error_record, MAX_XLSX_COLUMNS,
 )
 from .services import InvoiceValidationError, parse_positive_qty
+
+# Invoice history uses the same bounded size and row capacity as the Sales PO
+# importer. The shared archive/XML expansion safeguards still apply unchanged.
+MAX_INVOICE_XLSX_BYTES = 50 * 1024 * 1024
+MAX_INVOICE_XLSX_ROWS = 100000
 
 COLUMNS = (
     ('po_number', 'PO Number', True, 'text'),
@@ -55,7 +60,8 @@ def upload_bytes(upload):
     if upload is None or not str(getattr(upload, 'filename', '')).lower().endswith('.xlsx'):
         raise InvoiceValidationError('Choose an .xlsx Invoice workbook.')
     try:
-        return checked_xlsx(getattr(upload, 'stream', upload).read(MAX_XLSX_BYTES + 1))
+        return checked_xlsx(getattr(upload, 'stream', upload).read(MAX_INVOICE_XLSX_BYTES + 1),
+            max_bytes=MAX_INVOICE_XLSX_BYTES)
     except ValueError as exc:
         raise InvoiceValidationError(str(exc)) from exc
 
@@ -67,7 +73,8 @@ def parse_invoice_workbook(data):
     canonical resolution. A text identifier such as 00010 stays exactly 00010.
     """
     try:
-        wb = load_workbook(BytesIO(checked_xlsx(data)), read_only=True, data_only=False, keep_links=False)
+        wb = load_workbook(BytesIO(checked_xlsx(data, max_bytes=MAX_INVOICE_XLSX_BYTES)),
+            read_only=True, data_only=False, keep_links=False)
     except Exception as exc:
         raise InvoiceValidationError('Unable to read the Invoice workbook: ' + str(exc)[:160]) from exc
     try:
@@ -76,8 +83,8 @@ def parse_invoice_workbook(data):
             raise InvoiceValidationError('The Invoice workbook may contain at most 64 columns.')
         # Prevent a malicious dimension from forcing a million-row traversal;
         # the approved sheet itself has 20,001 styled rows.
-        if (ws.max_row or 0) > 100000:
-            raise InvoiceValidationError('Remove excess empty rows beyond row 100,000, then upload again.')
+        if (ws.max_row or 0) > MAX_INVOICE_XLSX_ROWS + 20:
+            raise InvoiceValidationError('Remove excess empty rows beyond row 100,020, then upload again.')
         header_row, mapped, header_errors = None, {}, []
         for row_no, cells in enumerate(ws.iter_rows(min_row=1, max_row=min(20, ws.max_row or 20)), 1):
             candidate, issues = {}, []
@@ -103,15 +110,14 @@ def parse_invoice_workbook(data):
         for row_no, cells in enumerate(ws.iter_rows(min_row=header_row + 1), header_row + 1):
             if not any(cell.value is not None and str(cell.value).strip() for cell in cells):
                 continue
-            if len(rows) >= MAX_XLSX_ROWS:
-                raise InvoiceValidationError(f'Upload at most {MAX_XLSX_ROWS:,} nonempty data rows per workbook.')
+            if len(rows) >= MAX_INVOICE_XLSX_ROWS:
+                raise InvoiceValidationError(f'Upload at most {MAX_INVOICE_XLSX_ROWS:,} nonempty data rows per workbook.')
             row = {'excel_row': row_no, '_errors': [], '_numeric_identity': []}
             for index, cell in enumerate(cells):
                 if index not in indices and cell.value is not None and str(cell.value).strip():
                     row['_errors'].append(error_record(row_no, 'Workbook', cell.value, 'Data appears in a column without an approved header.'))
             for field, index in mapped.items():
                 cell = cells[index] if index < len(cells) else None
-                row[field] = None
                 try:
                     raw = literal(cell, LABELS[field]) if cell is not None else None
                     if raw is None or (isinstance(raw, str) and not raw.strip()):
@@ -132,9 +138,17 @@ def parse_invoice_workbook(data):
                     elif kind in CHOICES:
                         value = str(raw).strip().casefold()
                         if value not in CHOICES[kind]:
+                            # Only the explicit Historical classification may retain
+                            # a readable legacy status outside today's canonical choices.
+                            # Formula, length, numeric and date integrity still apply.
+                            row[field] = identifier(cell, LABELS[field], max_length=160)
                             choices = ', '.join(CHOICES[kind])
-                            raise ValueError(f'{LABELS[field]} must be {choices}, or blank when not applicable.')
-                        row[field] = CHOICES[kind][value]
+                            error = error_record(row_no, LABELS[field], raw,
+                                f'{LABELS[field]} must be {choices}, or blank when not applicable.')
+                            error['historical_status'] = True
+                            row['_errors'].append(error)
+                        else:
+                            row[field] = CHOICES[kind][value]
                     else:
                         row[field] = identifier(cell, LABELS[field], max_length=LIMITS.get(field, 160), required=field in REQUIRED)
                         if field in ('po_number', 'line_number'):
@@ -147,6 +161,10 @@ def parse_invoice_workbook(data):
                                 row['_numeric_identity'].append(field)
                 except (ValueError, TypeError, InvoiceValidationError) as exc:
                     row['_errors'].append(error_record(row_no, LABELS[field], getattr(cell, 'value', ''), str(exc)))
+            if not row['_errors']:
+                row.pop('_errors')
+            if not row['_numeric_identity']:
+                row.pop('_numeric_identity')
             rows.append(row)
         if not rows:
             raise InvoiceValidationError('Invoice workbook contains no data rows.')

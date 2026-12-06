@@ -24,6 +24,19 @@ def _options_digest(options):
     return hashlib.sha256(json.dumps(options or {}, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
+def bound_large_import():
+    """One memory-heavy invoice import per business database at a time.
+
+    This nonblocking resource guard is independent from financial authority locks.
+    Other invoice, warehouse and reconciliation actions never acquire this key.
+    PostgreSQL releases it on preview rollback, confirmation commit or disconnect.
+    """
+    key = int.from_bytes(hashlib.sha256(b'apex.healthcare.invoice.xlsx.resource.v1').digest()[:8], 'big', signed=True)
+    acquired = db.session.scalar(text('SELECT pg_try_advisory_xact_lock(:key)'), {'key': key})
+    if not acquired:
+        raise InvoiceValidationError('Another invoice workbook is being validated or confirmed. Your file and choices are preserved. Try again when that upload finishes.')
+
+
 def preview_token(data, actor_id, *, fingerprint, options):
     return _signer().dumps({'actor':int(actor_id), 'digest':hashlib.sha256(data).hexdigest(),
         'nonce':secrets.token_hex(16), 'state':fingerprint, 'options':_options_digest(options)})
@@ -65,6 +78,27 @@ def record_import(claims, invoice_count, line_count, **result):
         summary=f'{result.get("upload_reference", "Invoice upload")}: processed {invoice_count} invoice headers and {line_count} uploaded lines from {result.get("file_name", "validated XLSX")}.',
         metadata={'digest':claims['digest'],'state':claims['state'],'invoice_count':invoice_count,'line_count':line_count,
             **{key:result[key] for key in ('summary','invoice_ids','upload_reference','upload_id','file_name','invoice_classification') if key in result}})
+
+
+def confirmation_outcome(token, actor_id):
+    """Read the atomic receipt after an interrupted response, without retrying writes."""
+    try:
+        claims = _signer().loads(str(token or ''), max_age=86400)
+        if (claims.get('actor') != int(actor_id) or not isinstance(claims.get('nonce'), str)
+                or len(claims['nonce']) != 32 or len(claims.get('digest', '')) != 64):
+            raise ValueError('mismatch')
+    except (BadSignature, SignatureExpired, ValueError, TypeError, AttributeError) as exc:
+        raise InvoiceValidationError('This confirmation identity expired or belongs to another account.') from exc
+    event = db.session.scalar(select(AuditEvent).where(AuditEvent.reference == claims['nonce'],
+        AuditEvent.actor_id == claims['actor'], AuditEvent.action == 'INVOICE_XLSX_IMPORTED').limit(1))
+    if event is None:
+        return {'committed': False, 'message': 'No completed import is recorded yet. If the original request is still running, wait before checking again. Retrying the same confirmation checks its recorded result safely.'}
+    metadata = event.event_metadata or {}
+    if metadata.get('digest') != claims['digest']:
+        raise InvoiceValidationError('Upload confirmation identity conflicts with the recorded import.')
+    return {'committed': True, **{key: metadata.get(key) for key in
+        ('invoice_count', 'line_count', 'summary', 'upload_reference', 'upload_id', 'invoice_classification')},
+        'message': 'The complete invoice import was committed successfully.'}
 
 
 def public_preview(result, raw_rows, *, error_limit=200):

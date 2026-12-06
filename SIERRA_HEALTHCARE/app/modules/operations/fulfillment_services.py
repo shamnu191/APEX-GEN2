@@ -67,8 +67,10 @@ def capabilities(actor):
 
 
 def _actor_lock(actor):
-    # Serializes stable operation tokens even when two tabs target different POs.
-    db.session.execute(select(User.id).where(User.id == actor.id).with_for_update()).scalar_one()
+    # Serialize stable operation tokens, while allowing ordinary actor FK
+    # inserts to take KEY SHARE after another workflow has locked its PO.
+    db.session.execute(select(User.id).where(User.id == actor.id)
+        .with_for_update(key_share=True)).scalar_one()
 
 
 def get_line(actor, line_id, *, lock=False):
@@ -143,6 +145,53 @@ def _rate(value):
     return number.quantize(Decimal("0.001"))
 
 
+def calculate_doe_value(quantity, rate):
+    """The same exact three-decimal DOE calculation for forms and Excel."""
+    quantity = 0 if not isinstance(quantity, bool) and str(quantity).strip() == '0' else _whole(quantity)
+    rate = _rate(rate)
+    with localcontext() as context:
+        context.prec = 50
+        return (Decimal(quantity) * rate).quantize(Decimal('0.001'))
+
+
+def validate_doe_capacity(line, snap, pending, quantity):
+    """Canonical fulfilment guard, also used for an Excel target's final state."""
+    capacity = snap.bookable_qty - max(0, int(pending) - snap.on_hold_qty)
+    if quantity > capacity:
+        raise FulfillmentConflict(f"DOE Quantity exceeds the eligible fulfilment balance of {max(0, capacity):,}. "
+            f"Effective invoiced: {snap.invoiced_qty:,}; delivered: {int(getattr(line, 'delivered', 0) or 0):,}; "
+            f"DOE: {snap.doe_qty:,}; booked: {snap.booked_qty:,}; on hold: {snap.on_hold_qty:,}; "
+            f"pending Delivery Requests: {int(pending):,}. Resolve conflicting commitments through their existing workflows.")
+
+
+def _append_doe_entries(actor, specs, *, at):
+    """Append business records and their audit events in bounded SQL batches."""
+    rows = [SalesDOEEntry(**spec['values'], created_by=actor.id, created_at=at) for spec in specs]
+    db.session.add_all(rows)
+    db.session.flush()
+    for row, spec in zip(rows, specs):
+        add_audit_event(module='operations', action='sales_doe_posted',
+            summary='Delivery on Expense recorded on the Sales PO line.',
+            entity_type='sales_doe_entry', entity_id=row.id, reference=row.doe_reference, actor_id=actor.id,
+            metadata={'operations_order_id': row.operations_order_id, 'operations_order_line_id': row.operations_order_line_id,
+                'item_id': row.item_id, 'quantity': row.quantity, 'unit_price_difference': str(row.unit_price_difference),
+                'doe_value': str(row.doe_value), 'effective_date': row.effective_date.isoformat(),
+                'remarks': row.remarks, **spec.get('metadata', {})})
+    return rows
+
+
+def _append_doe_reversals(actor, specs, *, at):
+    rows = [SalesDOEReversal(**spec['values'], created_by=actor.id, created_at=at) for spec in specs]
+    db.session.add_all(rows)
+    db.session.flush()
+    for row, spec in zip(rows, specs):
+        add_audit_event(module='operations', action='sales_doe_reversed',
+            summary='Delivery on Expense reversed with its original record preserved.',
+            entity_type='sales_doe_reversal', entity_id=row.id, reference=spec['reference'], actor_id=actor.id,
+            metadata={'doe_entry_id': row.doe_entry_id, 'reason': row.reason, **spec.get('metadata', {})})
+    return rows
+
+
 def _date(value, label):
     try:
         return date.fromisoformat(str(value))
@@ -196,27 +245,16 @@ def post_doe(actor, line_id, payload):
     # with an existing Warehouse hold, not their sum (which would count twice).
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.services import active_requested_qty_by_entry
     pending = int(active_requested_qty_by_entry([line.id]).get(line.id, 0))
-    capacity = snap.bookable_qty - max(0, pending - snap.on_hold_qty)
-    if quantity > capacity:
-        raise FulfillmentConflict(f"DOE Quantity exceeds the eligible fulfilment balance of {max(0, capacity):,}. "
-            f"Effective invoiced: {snap.invoiced_qty:,}; delivered: {int(line.delivered or 0):,}; "
-            f"DOE: {snap.doe_qty:,}; booked: {snap.booked_qty:,}; on hold: {snap.on_hold_qty:,}; "
-            f"pending Delivery Requests: {pending:,}. Resolve conflicting commitments through their existing workflows.")
-    with localcontext() as context:
-        context.prec = 50
-        value = (Decimal(quantity) * rate).quantize(Decimal("0.001"))
+    validate_doe_capacity(line, snap, pending, quantity)
+    value = calculate_doe_value(quantity, rate)
     at = utcnow()
-    row = SalesDOEEntry(doe_reference="DOE-" + uuid4().hex.upper(), operations_order_id=line.operations_order_id,
+    values = dict(doe_reference="DOE-" + uuid4().hex.upper(), operations_order_id=line.operations_order_id,
         operations_order_line_id=line.id, item_id=line.item_id, quantity=quantity, unit_price_difference=rate,
         doe_value=value, effective_date=effective_date, remarks=remarks, submission_token=token,
-        payload_digest=digest, created_by=actor.id, created_at=at)
-    db.session.add(row); _touch([line], actor, at); db.session.flush()
-    add_audit_event(module="operations", action="sales_doe_posted", summary="External fulfilment recorded on the Sales PO line.",
-        entity_type="sales_doe_entry", entity_id=row.id, reference=row.doe_reference, actor_id=actor.id,
-        metadata={"operations_order_id": line.operations_order_id, "operations_order_line_id": line.id,
-            "item_id": line.item_id, "quantity": quantity, "unit_price_difference": str(rate), "doe_value": str(value),
-            "effective_date": effective_date.isoformat(), "remarks": remarks, "remaining_before": snap.remaining_qty,
-            "remaining_after": snap.remaining_qty - quantity})
+        payload_digest=digest)
+    _touch([line], actor, at)
+    row = _append_doe_entries(actor, [{'values': values, 'metadata': {'remaining_before': snap.remaining_qty,
+        'remaining_after': snap.remaining_qty - quantity}}], at=at)[0]
     return row, True
 
 
@@ -241,15 +279,86 @@ def reverse_doe(actor, entry_id, payload):
     if snap.doe_qty < entry.quantity or snap.remaining_qty < 0:
         raise FulfillmentConflict("The line has inconsistent fulfilment or commitment quantities. Review those records before reversing DOE.")
     at = utcnow()
-    row = SalesDOEReversal(doe_entry_id=entry.id, reason=reason, submission_token=token,
-        payload_digest=digest, created_by=actor.id, created_at=at)
-    db.session.add(row); _touch([line], actor, at); db.session.flush()
-    add_audit_event(module="operations", action="sales_doe_reversed", summary="External fulfilment reversed with its original record preserved.",
-        entity_type="sales_doe_reversal", entity_id=row.id, reference=entry.doe_reference, actor_id=actor.id,
-        metadata={"doe_entry_id": entry.id, "operations_order_id": line.operations_order_id,
-            "operations_order_line_id": line.id, "quantity": entry.quantity, "reason": reason,
-            "remaining_before": snap.remaining_qty, "remaining_after": snap.remaining_qty + entry.quantity})
+    _touch([line], actor, at)
+    row = _append_doe_reversals(actor, [{'values': dict(doe_entry_id=entry.id, reason=reason,
+        submission_token=token, payload_digest=digest), 'reference': entry.doe_reference,
+        'metadata': {'operations_order_id': line.operations_order_id, 'operations_order_line_id': line.id,
+            'quantity': entry.quantity, 'remaining_before': snap.remaining_qty,
+            'remaining_after': snap.remaining_qty + entry.quantity}}], at=at)[0]
     return row, entry, True
+
+
+def apply_import_doe_plans(stages, *, actor, batch, reason=None):
+    """Apply freshly revalidated Excel targets under the caller's PO/line locks.
+
+    The smart importer holds its actor and deterministic PO locks before this
+    call. Entry/reversal helpers are shared with Record DOE and Reverse DOE;
+    no aggregate quantity is independently persisted or physically moved.
+    """
+    from sqlalchemy import update
+    from zoneinfo import ZoneInfo
+    from .doe_import import active_entries_by_line, public_plan
+    stages = [stage for stage in stages if (stage.payload or {}).get('_doe_plan', {}).get('changed')]
+    if not stages:
+        return 0
+    plans = [stage.payload['_doe_plan'] for stage in stages]
+    if any(plan['additions'] for plan in plans):
+        _require_actor(actor, 'sales_doe_post')
+    if any(plan['reverse_ids'] for plan in plans):
+        _require_actor(actor, 'sales_doe_reverse')
+        from SIERRA_HEALTHCARE.app.modules.historical_openings.services import require_reason
+        reason = require_reason(reason)
+    ids = [int(stage.operations_line_id) for stage in stages]
+    current = active_entries_by_line(ids)
+    lines = {int(row.id): row for row in db.session.execute(select(OperationsOrderLine.id,
+        OperationsOrderLine.operations_order_id, OperationsOrderLine.item_id,
+        OperationsOrderLine.is_active, OperationsOrderLine.is_cancelled, OperationsOrderLine.line_type,
+        OperationsOrder.is_closed, OperationsOrder.po_status)
+        .join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
+        .where(OperationsOrderLine.id.in_(ids)))}
+    if len(lines) != len(ids):
+        raise FulfillmentConflict('The DOE target PO lines changed. Compare this workbook again.')
+    at = utcnow(); today = at.astimezone(ZoneInfo('Asia/Riyadh')).date()
+    reversals, additions = [], []
+    for stage, plan in zip(stages, plans):
+        line = lines[int(stage.operations_line_id)]
+        if current.get(int(line.id), []) != plan['entries']:
+            raise FulfillmentConflict('The DOE ledger changed after comparison. No partial DOE changes were saved; compare this workbook again.')
+        if not line.is_active or line.is_cancelled or line.is_closed or line.po_status != 'Active' or line.line_type != 'NORMAL' or not line.item_id:
+            raise FulfillmentConflict('DOE requires an active normal Sales PO line. Compare its current status again.')
+        evidence = dict(import_batch_id=str(batch.id), import_row_id=str(stage.id), import_reference=batch.reference,
+            source='Sales PO Excel Upload', source_row=stage.excel_row, reason=reason,
+            operations_order_id=str(line.operations_order_id), operations_order_line_id=str(line.id),
+            previous=public_plan(plan), previous_doe_entry_ids=[entry['id'] for entry in plan['entries']])
+        entries = {entry['id']: entry for entry in plan['entries']}
+        for entry_id in plan['reverse_ids']:
+            entry = entries[entry_id]
+            values = dict(doe_entry_id=int(entry_id), reason=reason,
+                submission_token=sha256(f'xlsx:{batch.id}:{stage.id}:reverse:{entry_id}'.encode()).hexdigest(),
+                payload_digest=_digest({'plan': plan, 'reason': reason}, f'line:{line.id}'))
+            reversals.append({'values': values, 'reference': entry['reference'],
+                              'metadata': {**evidence, 'quantity': entry['quantity']}})
+        for index, addition in enumerate(plan['additions']):
+            rate = _rate(addition['rate']); quantity = _whole(addition['quantity'])
+            values = dict(doe_reference='DOE-' + uuid4().hex.upper(), operations_order_id=line.operations_order_id,
+                operations_order_line_id=line.id, item_id=line.item_id, quantity=quantity,
+                unit_price_difference=rate, doe_value=calculate_doe_value(quantity, rate),
+                effective_date=_date(addition['effective_date'], 'DOE Date') if addition['effective_date'] else today,
+                remarks=f'Sales PO Excel {batch.reference}, row {stage.excel_row}. ' + (reason or 'Confirmed absolute DOE target.'),
+                submission_token=sha256(f'xlsx:{batch.id}:{stage.id}:post:{index}'.encode()).hexdigest(),
+                payload_digest=_digest({'plan': plan, 'reason': reason}, f'line:{line.id}'))
+            additions.append({'values': values, 'metadata': evidence})
+    # Existing transaction IDs remain untouched; only additional or reversal
+    # evidence is appended, with the complete import identity on every event.
+    for offset in range(0, len(reversals), 500):
+        _append_doe_reversals(actor, reversals[offset:offset + 500], at=at)
+    for offset in range(0, len(additions), 500):
+        _append_doe_entries(actor, additions[offset:offset + 500], at=at)
+    db.session.execute(update(OperationsOrderLine).where(OperationsOrderLine.id.in_(ids))
+        .values(updated_at=at).execution_options(synchronize_session=False))
+    db.session.execute(update(OperationsOrder).where(OperationsOrder.id.in_({line.operations_order_id for line in lines.values()}))
+        .values(updated_at=at, updated_by=actor.id).execution_options(synchronize_session=False))
+    return len(stages)
 
 
 def _penalty_lines(actor, order_id, line_id=None):

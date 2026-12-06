@@ -25,7 +25,8 @@
       <p>Dates: DD-MM-YYYY or DD-MM-YY (for example, 30-11-2026 or 30-11-26). Two-digit text years mean 2000–2099.</p><p>Absent columns and blank cells mean No Change. <strong>Zero is an explicit update.</strong> Reorder or remove unused columns. Use <code>[CLEAR]</code> to clear a supported optional text, date or assignment field.</p>
       <p>INVOICED QTY is an absolute final effective quantity. Increasing, decreasing or entering zero recalculates Remaining using active bookings, holds, DOE and protected fulfilment. Real invoice records remain unchanged. An explicit REMAINING QTY is a separate historical override shown in the preview. Ordered Qty changes only when QTY is supplied.</p>
       <p>Line Status: Active or Cancelled. PO Status: Active or Inactive. New records default to Active; blank or absent statuses preserve existing records. Cancelled lines retain history but have zero operational requirement. Release active Booking/Holding commitments before cancelling a line.</p>
-      <p>The {{ template_column_count }}-column template ends with Penalty Description, Line Status and PO Status. New lines also need a valid Item and the required quantity/pricing fields. Stock, booking, DOE and penalty-history columns remain reference-only. INVOICED QTY is editable; existing opening corrections require Admin. Delivery Mode accepts NUPCO WH or HOSPITAL WH; Facility Type resolves from Master Data.</p>
+      <p id="poImportDoeRules"><strong>Delivery on Expense (DOE):</strong> enter DOE Quantity and DOE Unit Price Difference to record or correct DOE. DOE Value is calculated automatically; a supplied value must agree with the calculation. Blank DOE cells preserve existing values. Explicit zero follows the authorized reversal rules. Repeating the same values creates no additional deduction. Corrections that cannot identify an intended historical DOE record are flagged for review.</p>
+      <p>The {{ template_column_count }}-column template ends with Penalty Description, Line Status and PO Status. New lines also need a valid Item and the required quantity/pricing fields. Stock, booking and penalty-history columns remain reference-only. INVOICED QTY is editable; existing opening corrections require Admin. The previous DOE Unit Price Deffernce spelling is also accepted. Delivery Mode accepts NUPCO WH or HOSPITAL WH; Facility Type resolves from Master Data.</p>
     </details>
     <div class="opening-toolbar po-import-recovery"><button id="poImportCheck" class="btn btn-ghost" type="button" hidden>Check Current Import</button><span id="poImportRecoveryHelp" class="cell-secondary"></span></div>
   </section>
@@ -73,13 +74,13 @@
     <p id="poImportConfirmText">Confirm applying these validated changes to the existing Sales Orders? <strong>Confirm Update changes the centralized database.</strong> Existing lines will receive the reviewed field changes, and valid new lines will be inserted.</p>
     <p id="poImportConfirmRemaining" class="po-import-target-help" hidden>Apply the reviewed historical corrections. Invoiced and Remaining corrections do not change Ordered Qty or physical stock. Existing invoices, bookings and holds are preserved.</p>
     <p class="cell-secondary">All rows must pass validation. The complete update is checked again and committed together.</p>
-    <label class="form-field" id="poImportReasonField" hidden><span>Quantity correction reason *</span><input id="poImportCorrectionReason" maxlength="2000" placeholder="Explain the historical quantity correction"></label><p id="poImportReasonError" role="alert" class="opening-message is-error" hidden></p>
+    <label class="form-field" id="poImportReasonField" hidden><span>Correction reason *</span><input id="poImportCorrectionReason" maxlength="2000" placeholder="Explain the quantity or DOE correction"></label><p id="poImportReasonError" role="alert" class="opening-message is-error" hidden></p>
     <div class="form-actions"><button id="poImportConfirmBack" class="btn btn-ghost" type="button" autofocus>Cancel</button><button id="poImportConfirmApply" class="btn btn-primary" type="button">Confirm Update</button></div>
   </dialog>
 </div>
 {% if can_reconcile %}{% include 'historical_openings/_business_opening_review.html' %}{% endif %}
 {% endblock %}
 {% block extra_scripts %}
-<script src="{{ url_for('static', filename='js/sales_po_smart_import.js') }}?v=0239" defer></script>
+<script src="{{ url_for('static', filename='js/sales_po_smart_import.js') }}?v=0274" defer></script>
 {% if can_reconcile %}<script src="{{ url_for('static', filename='js/historical_opening_review.js') }}?v=0156" defer></script>{% endif %}
 {% endblock %}

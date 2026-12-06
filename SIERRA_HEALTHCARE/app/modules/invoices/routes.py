@@ -6,8 +6,8 @@ from io import BytesIO
 
 from flask import Blueprint, abort, current_app, jsonify, render_template, request, send_file, url_for
 from flask_login import current_user, login_required
-from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError, DBAPIError
 from openpyxl import load_workbook
 
 from SIERRA_HEALTHCARE.app.core.excel import excel_report_filename, xlsx_response_bytes
@@ -24,8 +24,10 @@ from SIERRA_HEALTHCARE.app.modules.invoices.services import (
 )
 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import scope_for_user
 from SIERRA_HEALTHCARE.app.core.upload_contracts import MAX_XLSX_ROWS
-from SIERRA_HEALTHCARE.app.modules.invoices.uploading import upload_bytes, parse_invoice_workbook, invoice_template_path
-from SIERRA_HEALTHCARE.app.modules.invoices.upload_flow import (preview_token, checked_preview, begin_idempotent_import, record_import)
+from SIERRA_HEALTHCARE.app.modules.invoices.uploading import (upload_bytes, parse_invoice_workbook,
+    invoice_template_path, MAX_INVOICE_XLSX_BYTES)
+from SIERRA_HEALTHCARE.app.modules.invoices.upload_flow import (preview_token, checked_preview,
+    begin_idempotent_import, record_import, confirmation_outcome, bound_large_import)
 from SIERRA_HEALTHCARE.app.modules.invoices.universal_upload import (
     build_preview as universal_preview, public_preview as public_universal_preview,
     apply_preview as apply_universal_preview, normalized_options,
@@ -37,6 +39,23 @@ bp = Blueprint("invoices", __name__, url_prefix="/invoices", template_folder="te
 PERMISSION_KEY = "invoices"
 invoices_view_required = permission_required(PERMISSION_KEY, "view")
 invoices_edit_required = permission_required(PERMISSION_KEY, "edit")
+
+
+@bp.before_request
+def bound_invoice_excel_request():
+    if request.endpoint in {'invoices.excel_preview', 'invoices.excel_save', 'invoices.excel_errors',
+            'invoices.excel_preview_page', 'invoices.excel_confirmation_status'}:
+        # Cap multipart buffering before request.files even without Content-Length.
+        request.max_content_length = MAX_INVOICE_XLSX_BYTES + 2 * 1024 * 1024
+        request.max_form_memory_size = 2 * 1024 * 1024
+        request.max_form_parts = 12
+
+
+@bp.after_request
+def private_invoice_excel_response(response):
+    if request.endpoint and request.endpoint.startswith('invoices.excel_'):
+        response.headers['Cache-Control'] = 'no-store, private'
+    return response
 
 
 def _money_hidden() -> bool:
@@ -156,7 +175,15 @@ def check_number():
     value = request.args.get("invoice_number", "")
     status = 200
     try:
-        identity = invoice_identity_for_number(value)
+        excluded = request.args.get('exclude_invoice_id')
+        if excluded not in (None, ''):
+            from .amendments import _load
+            from .operations_services import integer
+            excluded = integer(excluded, 'Invoice ID')
+            _load(current_user, excluded)
+        else:
+            excluded = None
+        identity = invoice_identity_for_number(value, exclude_invoice_id=excluded)
         exists = identity is not None
         payload = {'ok': True, 'exists': exists,
             'message': 'Invoice Number already exists.' if exists else 'Invoice Number is available.'}
@@ -169,6 +196,8 @@ def check_number():
                 payload['existing_url'] = url_for('invoices.invoice_details', invoice_id=identity)
     except InvoiceValidationError as exc:
         payload, status = {'ok': False, 'error': str(exc)}, 400
+    except PermissionError as exc:
+        payload, status = {'ok': False, 'error': str(exc)}, 403
     except SQLAlchemyError:
         db.session.rollback()
         current_app.logger.exception('Invoice Number lookup failed.')
@@ -346,8 +375,12 @@ def confirm_amendment(invoice_id):
         return jsonify(ok=True, **result, redirect=url_for('invoices.invoice_details', invoice_id=invoice_id)), 200, {'Cache-Control': 'private, no-store'}
     except InvoiceValidationError as exc: return _preparation_error(exc)
     except PermissionError as exc: return _preparation_error(exc, 403)
-    except IntegrityError:
-        return _preparation_error(InvoiceValidationError('The invoice changed concurrently. Review its current items before confirming again.'), 409)
+    except IntegrityError as exc:
+        constraint = getattr(getattr(exc.orig, 'diag', None), 'constraint_name', None)
+        message = ('Invoice Number already belongs to another invoice. Enter an available number and review the amendment again.'
+            if constraint == 'uq_invoices_number_norm' else
+            'The invoice changed concurrently. Review its current items before confirming again.')
+        return _preparation_error(InvoiceValidationError(message), 409)
     except SQLAlchemyError:
         current_app.logger.exception('Invoice amendment could not be saved.')
         return _preparation_error(InvoiceValidationError('The amendment could not be saved. Your entered values have been kept; retry the same confirmation.'), 503)
@@ -497,28 +530,81 @@ def _excel_invoice_rows(upload) -> list[dict]:
     return parse_invoice_workbook(upload_bytes(upload))
 
 
+@bp.get("/excel-upload")
+@login_required
+@invoices_edit_required
+def excel_workspace():
+    return render_template('invoices/upload.html',
+        invoice_permissions=module_permissions(current_user, PERMISSION_KEY))
+
+
+def _invoice_excel_filename():
+    upload = request.files.get('file')
+    filename = str(getattr(upload, 'filename', '') or 'Invoice.xlsx').replace('\\', '/').rsplit('/', 1)[-1]
+    return ''.join(character for character in filename if ord(character) >= 32)[:240]
+
+
+def _invoice_import_database_failure(exc):
+    db.session.rollback()
+    state = getattr(getattr(exc, 'orig', None), 'sqlstate', None)
+    if state in {'55P03', '40P01', '40001', '57014', '23514', '23505', '23503'}:
+        return jsonify(ok=False, error='The database rejected or timed out this import because of a concurrent change or validation constraint. No partial import was committed. Upload & Compare the workbook again.'), 409
+    return jsonify(ok=False, outcome_unknown=True,
+        error='The database response was interrupted. Check Current Import before retrying this confirmation; a lost response does not prove rollback.'), 503
+
+
 @bp.post("/excel/preview")
 @login_required
 @invoices_edit_required
 def excel_preview():
     try:
+        from .upload_preview import store_preview, preview_page
+        bound_large_import()
         data=upload_bytes(request.files.get("file"))
         raw_rows=parse_invoice_workbook(data)
         options=normalized_options(request.form.get('options'))
         result=universal_preview(raw_rows, current_user, options=options, include_money=not _money_hidden())
-        try:
-            offset=max(0,int(request.form.get('preview_offset') or 0))
-        except (TypeError,ValueError):
-            offset=0
-        public=public_universal_preview(result,row_offset=offset)
-        if result.get("ok"):
-            public["preview_token"]=preview_token(data, current_user.id, fingerprint=result['fingerprint'], options=options)
+        token = preview_token(data, current_user.id, fingerprint=result['fingerprint'], options=options) if result.get('ok') else None
+        cached = store_preview(result, current_user, filename=_invoice_excel_filename(), confirmation_token=token)
+        public = preview_page(cached, current_user)
         return jsonify(public), (200 if result.get("ok") else 400)
     except PermissionError as exc:
         return jsonify(ok=False,error=str(exc)),403
     except InvoiceValidationError as exc:
+        db.session.rollback()
         from .upload_flow import public_validation_failure
         return jsonify(public_validation_failure(exc)),400
+    except DBAPIError as exc:
+        return _invoice_import_database_failure(exc)
+
+
+@bp.post("/excel/preview/page")
+@login_required
+@invoices_edit_required
+def excel_preview_page():
+    from .upload_preview import preview_page
+    payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return jsonify(ok=False, error='Submit a valid invoice preview page request.'), 400
+    try:
+        return jsonify(preview_page(payload.get('preview_cache_token'), current_user,
+            page=payload.get('page', 1), per_page=payload.get('per_page', 10),
+            search=payload.get('q', ''), status=payload.get('status', '')))
+    except InvoiceValidationError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+
+
+@bp.post("/excel/confirmation-status")
+@login_required
+@invoices_edit_required
+def excel_confirmation_status():
+    payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return jsonify(ok=False, error='Submit a valid invoice confirmation identity.'), 400
+    try:
+        return jsonify(ok=True, **confirmation_outcome(payload.get('preview_token'), current_user.id))
+    except InvoiceValidationError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
 
 
 @bp.post("/excel/save")
@@ -526,9 +612,14 @@ def excel_preview():
 @invoices_edit_required
 def excel_save():
     try:
+        bound_large_import()
         data=upload_bytes(request.files.get("file"))
         options=normalized_options(request.form.get('options'))
         claims=checked_preview(request.form.get("preview_token"),data,current_user.id,options=options)
+        # One statement remains bounded even while a large transaction processes
+        # many batches. Do not wait indefinitely behind another user's correction.
+        db.session.execute(text("SELECT set_config('lock_timeout', '5000ms', true), "
+            "set_config('statement_timeout', '55000ms', true)"))
         replay=begin_idempotent_import(claims)
         if replay is not None:
             db.session.rollback()
@@ -536,16 +627,23 @@ def excel_save():
         raw_rows=parse_invoice_workbook(data)
         preview=universal_preview(raw_rows,current_user,options=options,include_money=not _money_hidden(),lock=True)
         if not preview['ok']:
-            public=public_universal_preview(preview)
             db.session.rollback()
+            from .upload_preview import store_preview, preview_page
+            cached = store_preview(preview, current_user, filename=_invoice_excel_filename())
+            public = preview_page(cached, current_user)
             return jsonify(public),400
         if preview['fingerprint'] != claims['state']:
             db.session.rollback()
             return jsonify(ok=False,error='Sales PO information, quantities or invoice workflow changed after preview. Validate the workbook again to review the current result.'),409
+        # Browser comparison rows are already stored in the immutable preview.
+        # After the exact fingerprint passes, retain only the authoritative write
+        # plan and summaries while inserting the large transaction.
+        del raw_rows
+        preview.pop('rows', None)
+        preview.pop('opening_requirements', None)
         from SIERRA_HEALTHCARE.app.core.references import next_serial_reference
         result=apply_universal_preview(preview,current_user,upload_reference=next_serial_reference('IXU'))
-        filename=str(request.files['file'].filename or 'Invoice.xlsx').replace('\\','/').rsplit('/',1)[-1]
-        filename=''.join(c for c in filename if ord(c)>=32)[:240]
+        filename=_invoice_excel_filename()
         record_import(claims,**result,file_name=filename)
         db.session.commit()
         return jsonify(ok=True, **result, message=f"{result['invoice_count']} invoice(s) processed. {result['summary']['new_lines']} new line(s), {result['summary']['proposed_updates']} update(s); duplicates preserved without additional quantity.", redirect=url_for("invoices.list_invoices"))
@@ -558,6 +656,8 @@ def excel_save():
     except IntegrityError:
         db.session.rollback()
         return jsonify(ok=False,error="Invoice import conflicts with an existing Invoice Number or changed relationship. No partial import was committed."),409
+    except DBAPIError as exc:
+        return _invoice_import_database_failure(exc)
     except Exception:
         db.session.rollback()
         raise
@@ -569,12 +669,22 @@ def excel_save():
 def excel_errors():
     from SIERRA_HEALTHCARE.app.core.upload_errors import error_workbook_bytes
     try:
+        cached = request.form.get('preview_cache_token')
+        if cached:
+            from .upload_preview import preview_errors
+            errors, count = preview_errors(cached, current_user)
+            return send_file(error_workbook_bytes(errors, total_error_count=count), as_attachment=True,
+                download_name='APEX_Invoice_Upload_Errors.xlsx',
+                mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', max_age=0)
+        bound_large_import()
         raw_rows=_excel_invoice_rows(request.files.get("file"))
         result=universal_preview(raw_rows,current_user,options=normalized_options(request.form.get('options')),include_money=not _money_hidden())
         errors=result['errors']
     except PermissionError as exc:
         return jsonify(ok=False,error=str(exc)),403
     except InvoiceValidationError as exc:
+        if cached:
+            return jsonify(ok=False, error=str(exc)), 400
         errors=exc.errors or [{"row":1,"column":"Workbook","reason":str(exc)}]
     return send_file(error_workbook_bytes(errors),as_attachment=True,download_name="APEX_Invoice_Upload_Errors.xlsx",mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",max_age=0)
 

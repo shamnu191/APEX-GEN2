@@ -13,6 +13,7 @@ from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import trackin
 from SIERRA_HEALTHCARE.app.modules.invoices.models import Invoice, InvoiceLine, InvoiceWorkflow
 from SIERRA_HEALTHCARE.app.modules.invoices.manual import _line_statement, _options
 from SIERRA_HEALTHCARE.app.modules.transfer_out.models import TransferOut
+from .po_links import active_predicate as active_po_link,current_scope as po_revision_scope
 from .models import DeliveryNote, DeliveryNoteLine, DeliveryNoteHistory, DeliveryNotePOLink, DeliveryNotePOLinkCoverage, DeliveryNotePOLinkPhysical
 from .services import authorize_notes, permissions, visible_statement, load_note, DeliveryNoteError, text_value, integer, _fingerprint
 
@@ -55,7 +56,7 @@ def status_projection(note_ids=None):
     invoice_po=exists(select(DeliveryReconciliationPhysical.id).join(DeliveryPhysical,DeliveryPhysical.id == DeliveryReconciliationPhysical.delivery_physical_id)
         .join(DeliveryReconciliationCoverage,DeliveryReconciliationCoverage.reconciliation_id == DeliveryReconciliationPhysical.reconciliation_id)
         .join(InvoiceLine,InvoiceLine.id == DeliveryReconciliationCoverage.invoice_line_id).where(DeliveryPhysical.delivery_note_id == DeliveryNote.id,InvoiceLine.operations_order_id.is_not(None),DeliveryReconciliationPhysical.reconciliation_id.in_(active_reconciliation_ids())))
-    po = or_(DeliveryNote.operations_order_id.is_not(None), exists(select(DeliveryNotePOLink.id).where(DeliveryNotePOLink.delivery_note_id == DeliveryNote.id)),invoice_po)
+    po = or_(DeliveryNote.operations_order_id.is_not(None), exists(select(DeliveryNotePOLink.id).where(DeliveryNotePOLink.delivery_note_id == DeliveryNote.id,active_po_link())),invoice_po)
     # A genuine Direct Customers invoice settles its linked physical delivery
     # without inventing a PO. An unconnected note still awaits a PO as before.
     no_po_required=exists(select(DeliveryReconciliationPhysical.id)
@@ -92,7 +93,7 @@ def filtered_statement(user, filters, note_ids=None):
             or_(DeliveryNoteLine.item_code_snapshot.ilike(pattern),DeliveryNoteLine.item_name_snapshot.ilike(pattern),DeliveryNoteLine.line_ref.ilike(pattern))))
         po_match = exists(select(OperationsOrder.id).where(OperationsOrder.id == DeliveryNote.operations_order_id,OperationsOrder.external_po_number.ilike(pattern)))
         linked_po = exists(select(DeliveryNotePOLink.id).join(OperationsOrder,OperationsOrder.id == DeliveryNotePOLink.operations_order_id).where(
-            DeliveryNotePOLink.delivery_note_id == DeliveryNote.id,OperationsOrder.external_po_number.ilike(pattern)))
+            DeliveryNotePOLink.delivery_note_id == DeliveryNote.id,OperationsOrder.external_po_number.ilike(pattern),active_po_link()))
         transfer_match = exists(select(DeliveryPhysical.id).join(DeliveryShipment,DeliveryShipment.id == DeliveryPhysical.shipment_id)
             .join(TransferOut,TransferOut.id == DeliveryShipment.transfer_out_id).where(DeliveryPhysical.delivery_note_id == DeliveryNote.id,TransferOut.transfer_ref.ilike(pattern)))
         invoice_match = exists(select(DeliveryPhysical.id).join(DeliveryReconciliationPhysical,DeliveryReconciliationPhysical.delivery_physical_id == DeliveryPhysical.id)
@@ -125,6 +126,7 @@ def filtered_statement(user, filters, note_ids=None):
 def _card(row):
     note = row[0]; data = dict(row._mapping); data.pop('DeliveryNote',None)
     result = {'id':str(note.id),'note_ref':note.note_ref,'note_date':note.note_date.isoformat(),'customer_name':note.customer_name,
+        'facility_name':note.facility_name or '', 'city':note.city or '', 'customer_reference':note.customer_reference or '',
         'area':note.area,'destination':note.destination,'po_mode':note.po_mode,'status':note.status,'version':note.version,
         'operations_order_id':str(note.operations_order_id) if note.operations_order_id else None,'remarks':note.remarks or '',
         'created_at':note.created_at.isoformat(),**{key:(str(value) if key.endswith('_qty') else value) for key,value in data.items()}}
@@ -153,7 +155,7 @@ def detail(user, note_id):
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import note_line_coverage,note_progress,invoice_coverage_by_association
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.models import DeliveryReconciliation,DeliveryReconciliationPhysical,DeliveryReconciliationCoverage,DeliveryPhysical,DeliveryArrangement,DeliveryShipment,DeliveryCoverage
     note,lines = load_note(user,note_id)
-    row = db.session.execute(filtered_statement(user,{}).where(DeliveryNote.id == note.id)).one()
+    row = db.session.execute(filtered_statement(user,{},note_ids=(note.id,)).where(DeliveryNote.id == note.id)).one()
     result = _card(row); coverage = note_line_coverage(line.id for line in lines); progress = note_progress([note.id])[note.id]
     result.update({key:str(value) if key.endswith('_qty') else value for key,value in progress.items()})
     result['source_booking_header_id'] = str(note.source_booking_header_id) if note.source_booking_header_id else None
@@ -166,17 +168,23 @@ def detail(user, note_id):
         'effective_qty':str(line.effective_qty),'delivered_qty':str(min(line.effective_qty,coverage.get(line.id,0))),
         'pending_qty':str(max(0,line.effective_qty-coverage.get(line.id,0)))} for line in lines]
     result['physical_rows'] = physical_sources(user,[note.id])
-    result['po_connections'] = []
+    result['po_connections'] = []; result['historical_po_connections'] = []
     links = list(db.session.scalars(select(DeliveryNotePOLink).where(DeliveryNotePOLink.delivery_note_id == note.id).options(joinedload(DeliveryNotePOLink.order)).order_by(DeliveryNotePOLink.id)))
     link_ids = [link.id for link in links]; targets = defaultdict(list); sources = defaultdict(list)
     for line,po_line,item in db.session.execute(select(DeliveryNotePOLinkCoverage,OperationsOrderLine,Item).join(OperationsOrderLine,OperationsOrderLine.id == DeliveryNotePOLinkCoverage.operations_order_line_id)
         .join(Item,Item.id == OperationsOrderLine.item_id).where(DeliveryNotePOLinkCoverage.link_id.in_(link_ids))):
         targets[line.link_id].append({'id':str(line.id),'operations_line_id':str(po_line.id),'line_number':po_line.line_number,'item_name':item.item_name,'covered_qty':str(line.covered_qty)})
     for row in db.session.scalars(select(DeliveryNotePOLinkPhysical).where(DeliveryNotePOLinkPhysical.link_id.in_(link_ids))):
-        sources[row.link_id].append({'id':str(row.id),'delivery_physical_id':str(row.delivery_physical_id),'physical_qty':str(row.physical_qty)})
+        sources[row.link_id].append({'id':str(row.id),'delivery_physical_id':str(row.delivery_physical_id) if row.delivery_physical_id else None,
+            'physical_qty':str(row.physical_qty) if row.physical_qty is not None else None,
+            'delivery_note_line_id':str(row.delivery_note_line_id) if row.delivery_note_line_id else None, 'planned_qty':str(row.planned_qty) if row.planned_qty is not None else None})
     for link in links:
-        result['po_connections'].append({'id':str(link.id),'reference':link.link_ref,'po_number':link.order.external_po_number,'operations_order_id':str(link.operations_order_id),
-            'method':link.method,'remarks':link.remarks,'created_at':link.created_at.isoformat(),'targets':targets[link.id],'sources':sources[link.id]})
+        connection={'id':str(link.id),'reference':link.link_ref,'po_number':link.order.external_po_number,'operations_order_id':str(link.operations_order_id),
+            'method':link.method,'planned':bool(link.planned),'remarks':link.remarks,'created_at':link.created_at.isoformat(),'targets':targets[link.id],'sources':sources[link.id],
+            'active':link.revoked_correction_id is None,'created_correction_id':str(link.created_correction_id) if link.created_correction_id else None,
+            'revoked_correction_id':str(link.revoked_correction_id) if link.revoked_correction_id else None}
+        result['historical_po_connections'].append(connection)
+        if link.revoked_correction_id is None:result['po_connections'].append(connection)
     recon_ids = select(DeliveryReconciliationPhysical.reconciliation_id).join(DeliveryPhysical,DeliveryPhysical.id == DeliveryReconciliationPhysical.delivery_physical_id).where(DeliveryPhysical.delivery_note_id == note.id)
     connection_line_ids=list(db.session.scalars(select(DeliveryReconciliationCoverage.invoice_line_id).where(DeliveryReconciliationCoverage.reconciliation_id.in_(recon_ids)).distinct()))
     unused_direct,active_connection_values=invoice_coverage_by_association(connection_line_ids)
@@ -201,56 +209,109 @@ def detail(user, note_id):
     result['replacement_arrangements']=[{'id':str(identity),'reference':reference} for identity,reference in arrangements]
     result['actions'] = {'prepare_transfer':active and rights['transfer'] and (progress['pending_qty'] > 0 or bool(arrangements)),
         'amend':active and rights['edit'],'cancel':active and rights['edit'] and progress['pending_qty'] > 0,
-        'connect_po':active and note.po_mode == 'WITHOUT_PO' and rights['reconcile'] and any(int(row['po_available_qty']) > 0 for row in result['physical_rows']),
+        'connect_po':active and rights['reconcile'] and (any(int(row['po_available_qty']) > 0 for row in result['physical_rows']) or any(int(row['available_qty']) > 0 for row in planned_sources(user,[note.id]))),
         'connect_invoice':active and rights['reconcile'] and rights['invoice_view'] and free,'convert_invoice':active and rights['reconcile'] and rights['invoice_create'] and free,
         'download_pdf':rights['export'],'manage_connections':rights['reconcile'] and rights['invoice_view'] and bool(result['physical_rows'])}
     result['connection_scope']='DELIVERY_NOTE'
     return result
 
 
-def orders(user, query=''):
-    authorize_notes(user)
-    line_ids = _line_statement(user).with_only_columns(OperationsOrderLine.operations_order_id).order_by(None)
-    stmt = select(OperationsOrder.id,OperationsOrder.external_po_number).where(OperationsOrder.id.in_(line_ids)).order_by(OperationsOrder.id.desc())
-    query = text_value(query,'PO search',200)
-    if query: stmt = stmt.where(OperationsOrder.external_po_number.ilike('%'+query+'%'))
-    return [{'id':str(identity),'text':number} for identity,number in db.session.execute(stmt.limit(50))]
+def _page(page=1, per_page=10):
+    try: return max(1, int(page or 1)), min(100, max(1, int(per_page or 10)))
+    except (ValueError, TypeError): raise DeliveryNoteError('Page and page size must be whole numbers.') from None
 
 
-def order_lines(user, order_id, booking_header_id=None):
+def _search(query, label='Search'):
+    query = text_value(query, label, 200)
+    return '%' + query.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%' if query else None
+
+
+def orders(user, query='', page=1, per_page=10):
     authorize_notes(user)
+    page, per_page = _page(page, per_page)
+    lines = _line_statement(user)
+    pattern = _search(query, 'PO search')
+    if pattern:
+        lines = lines.where(or_(*(column.ilike(pattern, escape='\\') for column in (
+            OperationsOrder.external_po_number, OperationsOrderLine.line_number, Item.item_name, Item.item_code,
+            Item.nupco_code, OperationsOrderLine.facility_name, OperationsOrderLine.hospital,
+            OperationsOrderLine.area, OperationsOrderLine.delivery_location, OperationsOrderLine.med_rep))))
+    eligible = lines.with_only_columns(OperationsOrderLine.operations_order_id).order_by(None)
+    stmt = select(OperationsOrder.id, OperationsOrder.external_po_number).where(OperationsOrder.id.in_(eligible))
+    total = int(db.session.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+    pages = max(1, ceil(total / per_page)); page = min(page, pages)
+    return {'results': [{'id':str(identity), 'operations_order_id':str(identity), 'text':number, 'po_number':number}
+        for identity,number in db.session.execute(stmt.order_by(OperationsOrder.id.desc()).limit(per_page).offset((page-1)*per_page))],
+        'page':page, 'pages':pages, 'per_page':per_page, 'total':total}
+
+
+def order_lines(user, order_id, booking_header_id=None, *, query='', page=1, per_page=10, financial=False, method=None, note_ids=(), source_stage=None):
+    authorize_notes(user)
+    from .source_metadata import po_metadata
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import unbilled_note_commitments_by_line_ids
-    rows = list(db.session.scalars(_line_statement(user).where(OperationsOrderLine.operations_order_id == order_id).options(*_options()).order_by(OperationsOrderLine.id)))
-    tracking = tracking_quantity_snapshots_by_line_ids(line.id for line in rows)
-    commitments = unbilled_note_commitments_by_line_ids(line.id for line in rows)
-    bookings = list(db.session.execute(select(OperationsBookingHeader.id,OperationsBookingHeader.booking_ref).where(OperationsBookingHeader.operations_order_id == order_id).order_by(OperationsBookingHeader.id.desc())))
+    metadata = po_metadata(user, order_id)
+    matching=_original_item_ids(user,method,note_ids,planned=not financial and source_stage!='PHYSICAL',planned_only=not financial and source_stage=='PLANNED')
+    if financial:
+        from SIERRA_HEALTHCARE.app.modules.invoices import manual
+        from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import scope_for_user
+        result = manual.order_lines(user, order_id, include_money=not scope_for_user(user).restricted,
+            query=query, page=page, per_page=per_page,item_ids=matching)
+        for row in result['results']: row['available_qty'] = row['invoiceable_qty']
+        return {**result, 'order': metadata, 'bookings': []}
+    page, per_page = _page(page, per_page)
+    stmt = _line_statement(user).where(OperationsOrderLine.operations_order_id == order_id)
+    if matching is not None:stmt=stmt.where(OperationsOrderLine.item_id.in_(matching))
+    pattern = _search(query, 'Item search')
+    if pattern: stmt = stmt.where(or_(*(column.ilike(pattern, escape='\\') for column in
+        (Item.item_name, Item.item_code, Item.nupco_code, OperationsOrderLine.line_number))))
+    total = int(db.session.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+    pages = max(1, ceil(total/per_page)); page = min(page, pages)
+    rows = list(db.session.scalars(stmt.options(*_options()).order_by(OperationsOrderLine.id).limit(per_page).offset((page-1)*per_page)))
+    ids = [line.id for line in rows]
+    tracking = tracking_quantity_snapshots_by_line_ids(ids)
+    commitments = unbilled_note_commitments_by_line_ids(ids)
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import note_po_link_overlap_credit
+    link_credit=note_po_link_overlap_credit(note_ids,ids) if method in ('ORIGINAL','REPLACEMENT') and note_ids else {}
+    bookings = list(db.session.execute(select(OperationsBookingHeader.id,OperationsBookingHeader.booking_ref)
+        .where(OperationsBookingHeader.operations_order_id == order_id, OperationsBookingHeader.id.in_(
+            select(OperationsBooking.booking_header_id).where(OperationsBooking.status == 'AWAITING_DELIVERY')))
+        .order_by(OperationsBookingHeader.id.desc()).limit(100)))
     caps = None
     if booking_header_id:
         bid = integer(booking_header_id,'Booking ID')
-        if bid not in {b.id for b in bookings}: raise DeliveryNoteError('Choose a booking from the selected Sales PO.')
+        header = db.session.get(OperationsBookingHeader, bid)
+        if header is None or header.operations_order_id != int(order_id): raise DeliveryNoteError('Choose a booking from the selected Sales PO.')
         caps = defaultdict(int)
-        for lid,qty in db.session.execute(select(OperationsBooking.operations_entry_id,func.sum(OperationsBooking.booked_qty)).where(OperationsBooking.booking_header_id == bid,OperationsBooking.status == 'AWAITING_DELIVERY').group_by(OperationsBooking.operations_entry_id)): caps[lid] += int(qty)
-        for lid,qty in db.session.execute(select(DeliveryNoteLine.operations_order_line_id,func.sum(DeliveryNoteLine.effective_qty)).join(DeliveryNote).where(DeliveryNote.source_booking_header_id == bid,DeliveryNote.status == 'ACTIVE').group_by(DeliveryNoteLine.operations_order_line_id)): caps[lid] -= int(qty)
+        for lid,qty in db.session.execute(select(OperationsBooking.operations_entry_id,func.sum(OperationsBooking.booked_qty))
+            .where(OperationsBooking.booking_header_id == bid,OperationsBooking.status == 'AWAITING_DELIVERY',OperationsBooking.operations_entry_id.in_(ids))
+            .group_by(OperationsBooking.operations_entry_id)): caps[lid] += int(qty)
+        for lid,qty in db.session.execute(select(DeliveryNoteLine.operations_order_line_id,func.sum(DeliveryNoteLine.effective_qty)).join(DeliveryNote)
+            .where(DeliveryNote.source_booking_header_id == bid,DeliveryNote.status == 'ACTIVE',DeliveryNoteLine.operations_order_line_id.in_(ids))
+            .group_by(DeliveryNoteLine.operations_order_line_id)): caps[lid] -= int(qty)
     result = []
     for line in rows:
         context = {'item_id':str(line.item_id),'item_code':line.item.item_code,'item_name':line.item.item_name,'operations_line_id':str(line.id),
             'po_number':line.order.external_po_number,'line_number':line.line_number,'customer_name':line.facility_name or line.hospital}
-        result.append({**context,'remaining_qty':str(tracking[line.id].remaining_qty),'available_qty':str(max(0,caps[line.id] if caps is not None else tracking[line.id].remaining_qty-commitments.get(line.id,0))),
+        result.append({**context, 'operations_order_id':str(order_id),'remaining_qty':str(tracking[line.id].remaining_qty),
+            'available_qty':str(max(0,caps[line.id] if caps is not None else tracking[line.id].remaining_qty-commitments.get(line.id,0)+link_credit.get(line.id,0),
+                po_revision_scope().target_credits.get(line.id,0))),
             'area':line.area or '', 'destination':line.delivery_location or line.facility_name or line.hospital or '',
             'nupco_code':line.item.nupco_code,'source_fingerprint':_fingerprint(context)})
-    return {'results':result,'bookings':[{'id':str(b.id),'reference':b.booking_ref} for b in bookings]}
+    return {'results':result,'order':metadata,'bookings':[{'id':str(b.id),'reference':b.booking_ref} for b in bookings],
+        'page':page, 'pages':pages, 'per_page':per_page, 'total':total}
 
 
-def items(user, query='', page=1):
+def items(user, query='', page=1, per_page=10):
     authorize_notes(user)
-    query = text_value(query,'Item search',200)
-    stmt = select(Item).where(Item.is_active.is_(True),item_cost_visibility_predicate(user))
-    if query: stmt = stmt.where(or_(Item.item_name.ilike('%'+query+'%'),Item.item_code.ilike('%'+query+'%'),Item.nupco_code.ilike('%'+query+'%')))
-    try: page = max(1,int(page))
-    except (ValueError,TypeError): raise DeliveryNoteError('Invalid item page.') from None
-    total = db.session.scalar(select(func.count()).select_from(stmt.subquery()))
-    return {'results':[{'item_id':str(item.id),'item_name':item.item_name,'item_code':item.item_code,'nupco_code':item.nupco_code} for item in db.session.scalars(stmt.order_by(Item.item_name,Item.id).limit(25).offset((page-1)*25))],
-        'page':page,'pages':max(1,ceil(total/25)),'total':total}
+    page, per_page = _page(page, per_page)
+    stmt = select(Item).where(Item.is_active.is_(True), item_cost_visibility_predicate(user))
+    pattern = _search(query, 'Item search')
+    if pattern: stmt = stmt.where(or_(*(column.ilike(pattern, escape='\\') for column in (Item.item_name,Item.item_code,Item.nupco_code))))
+    total = int(db.session.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+    pages=max(1,ceil(total/per_page)); page=min(page,pages)
+    return {'results':[{'item_id':str(item.id),'item_name':item.item_name,'item_code':item.item_code,'nupco_code':item.nupco_code}
+        for item in db.session.scalars(stmt.order_by(Item.item_name,Item.id).limit(per_page).offset((page-1)*per_page))],
+        'page':page,'pages':pages,'per_page':per_page,'total':total}
 
 
 def customers(user, query=''):
@@ -266,26 +327,109 @@ def customers(user, query=''):
     return existing[:50]
 
 
-def invoice_candidates(user, query=''):
-    authorize_notes(user,reconcile=True)
-    from SIERRA_HEALTHCARE.app.modules.invoices.operations_services import _base_register
-    register = _base_register(user)
-    stmt = select(register.c.id,register.c.invoice_number,register.c.facility).where(register.c.status == 'ACTIVE')
-    query = text_value(query,'Invoice search',200)
-    if query: stmt = stmt.where(or_(register.c.invoice_number.ilike('%'+query+'%'),register.c.facility.ilike('%'+query+'%')))
-    return [{'id':str(identity),'invoice_number':number,'customer_name':customer} for identity,number,customer in db.session.execute(stmt.order_by(register.c.id.desc()).limit(50))]
+def _original_item_ids(user, method, note_ids, *, planned=False, planned_only=False, connection_key=None):
+    if method!='ORIGINAL' or not note_ids:return None
+    rows=[] if planned_only else physical_sources(user,note_ids)
+    result={int(row['item_id']) for row in rows if row['method']!='REPLACEMENT' and int(row['available_qty'])>0}
+    if planned:result.update(int(row['item_id']) for row in planned_sources(user,note_ids) if int(row['available_qty'])>0)
+    if connection_key and len(note_ids)==1:
+        from SIERRA_HEALTHCARE.app.modules.customer_delivery.reconciliation import context
+        group=next((row for row in context(user,'DELIVERY_NOTE',note_ids[0])['groups'] if row['connection_key']==connection_key),None)
+        if group is None:raise DeliveryNoteError('The selected connection is no longer active.')
+        result.update(int(row['item_id']) for row in group['sources'])
+    return result
 
 
-def invoice_lines(user, invoice_id):
+def invoice_candidates(user, query='', page=1, per_page=10, *, method=None, note_ids=(), connection_key=None):
     authorize_notes(user,reconcile=True)
-    from SIERRA_HEALTHCARE.app.modules.invoices.operations_services import _load_invoice
-    from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import invoice_coverage_by_line_ids
-    invoice,workflow = _load_invoice(user,invoice_id,active=True)
-    rows = list(db.session.scalars(select(InvoiceLine).where(InvoiceLine.invoice_id == invoice.id).options(joinedload(InvoiceLine.item),joinedload(InvoiceLine.operations_line))))
-    coverage = invoice_coverage_by_line_ids(line.id for line in rows)
-    return [{'invoice_line_id':str(line.id),'invoice_id':str(invoice.id),'invoice_number':invoice.invoice_number,'operations_line_id':str(line.operations_order_line_id) if line.operations_order_line_id else None,
-        'item_id':str(line.item_id),'item_name':line.item.item_name,'item_code':line.item.item_code,'invoice_qty':str(line.effective_qty),
-        'covered_qty':str(coverage.get(line.id,0)),'available_qty':str(max(0,line.effective_qty-coverage.get(line.id,0)))} for line in rows if line.effective_qty > 0]
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery import reconciliation
+    source_items = None; include = set()
+    if method not in (None, '', 'ORIGINAL', 'REPLACEMENT'): raise DeliveryNoteError('Choose Original or Replacement.')
+    if note_ids:
+        physical = physical_sources(user, note_ids)
+        if method == 'ORIGINAL': source_items = {int(row['item_id']) for row in physical if int(row['available_qty']) > 0 and row['method'] != 'REPLACEMENT'}
+        if connection_key:
+            if len(note_ids) != 1: raise DeliveryNoteError('Open the actual Delivery Note connection to correct it.')
+            state = reconciliation.context(user, 'DELIVERY_NOTE', note_ids[0])
+            group = next((group for group in state['groups'] if group['connection_key'] == connection_key), None)
+            if group is None: raise DeliveryNoteError('The connection is no longer active.')
+            include = {int(row['invoice_id']) for row in group['targets']}
+            if method == 'ORIGINAL': source_items.update(int(row['item_id']) for row in group['sources'])
+    result = reconciliation.invoice_candidates(user, query, page, per_page, source_item_ids=source_items, include_invoice_ids=include)
+    return {**result, **result['pagination']}
+
+
+def invoice_lines(user, invoice_id, *, note_id=None, connection_key=None, query='', page=1, per_page=10, method=None, note_ids=()):
+    authorize_notes(user,reconcile=True)
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.reconciliation import invoice_lines as common_lines
+    page,per_page=_page(page,per_page)
+    result=common_lines(user, invoice_id, scope='DELIVERY_NOTE' if note_id else None, scope_id=note_id, connection_key=connection_key)
+    matching=_original_item_ids(user,method,note_ids or ([int(note_id)] if note_id else ()),connection_key=connection_key)
+    if matching is not None:result=[row for row in result if int(row['item_id']) in matching]
+    pattern=_search(query,'Invoice item search')
+    if pattern:
+        selected=set(db.session.scalars(select(InvoiceLine.id).join(Item,Item.id==InvoiceLine.item_id)
+            .outerjoin(OperationsOrderLine,OperationsOrderLine.id==InvoiceLine.operations_order_line_id)
+            .where(InvoiceLine.invoice_id==int(invoice_id),or_(*(column.ilike(pattern,escape='\\') for column in
+                (Item.item_name,Item.item_code,Item.nupco_code,OperationsOrderLine.line_number))))))
+        result=[row for row in result if int(row['invoice_line_id']) in selected]
+    total=len(result);pages=max(1,ceil(total/per_page));page=min(page,pages)
+    return {'results':result[(page-1)*per_page:page*per_page],'page':page,'pages':pages,'per_page':per_page,'total':total}
+
+
+def planned_sources(user, note_ids):
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import note_line_coverage
+    notes = {}; lines = []
+    for identity in sorted(set(note_ids)):
+        note, actual = load_note(user, identity)
+        if note.status == 'ACTIVE': notes[note.id] = note; lines.extend(actual)
+    ids = [line.id for line in lines]
+    delivered = note_line_coverage(ids)
+    used = dict(db.session.execute(select(DeliveryNotePOLinkPhysical.delivery_note_line_id,
+        func.sum(DeliveryNotePOLinkPhysical.planned_qty)).join(DeliveryNotePOLink,DeliveryNotePOLink.id==DeliveryNotePOLinkPhysical.link_id)
+        .where(DeliveryNotePOLinkPhysical.delivery_note_line_id.in_(ids),active_po_link())
+        .group_by(DeliveryNotePOLinkPhysical.delivery_note_line_id)).all()) if ids else {}
+    return [{'delivery_note_line_id':str(line.id), 'delivery_note_id':str(line.delivery_note_id),
+        'note_ref':notes[line.delivery_note_id].note_ref, 'item_id':str(line.item_id),
+        'item_name':line.item_name_snapshot, 'item_code':line.item_code_snapshot,
+        'operations_line_id':str(line.operations_order_line_id) if line.operations_order_line_id else None,
+        'effective_qty':str(line.effective_qty), 'delivered_qty':str(delivered.get(line.id,0)),
+        'planned_qty':str(used.get(line.id,0)), 'available_qty':str(max(0,line.effective_qty-max(delivered.get(line.id,0),used.get(line.id,0)),
+            min(line.effective_qty,po_revision_scope().planned_credits.get(line.id,0))))}
+        for line in lines]
+
+
+def eligible_notes(user, query='', page=1, per_page=10):
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.models import DeliveryPhysical, DeliveryReconciliationPhysical
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import physical_quantities_subquery, active_reconciliation_ids, note_progress
+    authorize_notes(user, reconcile=True)
+    page,per_page = _page(page,per_page)
+    stmt=visible_statement(user).where(DeliveryNote.status == 'ACTIVE')
+    pattern=_search(query,'Delivery Note search')
+    if pattern: stmt=stmt.where(or_(*(column.ilike(pattern,escape='\\') for column in
+        (DeliveryNote.note_ref,DeliveryNote.customer_name,DeliveryNote.facility_name,DeliveryNote.city,DeliveryNote.area,DeliveryNote.customer_reference))))
+    candidate_ids=stmt.with_only_columns(DeliveryNote.id).order_by(None)
+    physical=physical_quantities_subquery('convert_picker_physical',transfer_line_ids=select(DeliveryPhysical.transfer_out_line_id).where(DeliveryPhysical.delivery_note_id.in_(candidate_ids)))
+    used=select(DeliveryReconciliationPhysical.delivery_physical_id,func.sum(DeliveryReconciliationPhysical.physical_qty).label('qty')).where(
+        DeliveryReconciliationPhysical.reconciliation_id.in_(active_reconciliation_ids()),
+        DeliveryReconciliationPhysical.delivery_physical_id.in_(select(DeliveryPhysical.id).where(DeliveryPhysical.delivery_note_id.in_(candidate_ids))))        .group_by(DeliveryReconciliationPhysical.delivery_physical_id).subquery('convert_picker_assigned')
+    eligible=select(physical.c.delivery_note_id).outerjoin(used,used.c.delivery_physical_id==physical.c.physical_id).where(physical.c.net_qty>func.coalesce(used.c.qty,0))
+    stmt=stmt.where(DeliveryNote.id.in_(eligible))
+    total=int(db.session.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+    pages=max(1,ceil(total/per_page));page=min(page,pages)
+    notes=list(db.session.scalars(stmt.order_by(DeliveryNote.id.desc()).limit(per_page).offset((page-1)*per_page)))
+    progress=note_progress([note.id for note in notes]); sources=physical_sources(user,[note.id for note in notes]) if notes else []
+    result=[]
+    for note in notes:
+        current=[row for row in sources if int(row['delivery_note_id'])==note.id]; values=progress[note.id]
+        result.append({'id':str(note.id),'note_ref':note.note_ref,'note_date':note.note_date.isoformat(),
+            'customer_name':note.customer_name,'facility_name':note.facility_name or '',
+            'transfer_references':list(dict.fromkeys(row['transfer_ref'] for row in current)),
+            'delivered_qty':str(sum(int(row['net_qty']) for row in current)),
+            'invoiced_physical_qty':str(sum(int(row['assigned_qty']) for row in current)),
+            'available_qty':str(sum(int(row['available_qty']) for row in current)),
+            'uninvoiced_physical_qty':str(values['uninvoiced_physical_qty'])})
+    return {'results':result,'page':page,'pages':pages,'per_page':per_page,'total':total}
 
 
 def physical_sources(user,note_ids):
@@ -296,9 +440,18 @@ def physical_sources(user,note_ids):
     used=note_po_physical_used_by_ids(identities)
     arrangement_ids={int(row['arrangement_id']) for row in rows}
     arrangements=dict(db.session.execute(select(DeliveryArrangement.id,DeliveryArrangement.arrangement_ref).where(DeliveryArrangement.id.in_(arrangement_ids))).all())
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.reconciliation import _physical_rows
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.po_authority import constraints
+    authoritative=_physical_rows(identities)
+    po_constraints=constraints(identities)
     for row in rows:
+        source=authoritative[int(row['delivery_physical_id'])]
+        row['anchor_operations_line_id']=source['anchor_operations_line_id']
+        row['authoritative_operations_line_id']=source['anchor_operations_line_id']
         row['po_available_qty']=str(max(0,int(row['net_qty'])-used.get(int(row['delivery_physical_id']),0)))
         row['arrangement_ref']=arrangements[int(row['arrangement_id'])]
+        if int(row['delivery_physical_id']) in po_constraints:
+            row['original_po_constraints']=po_constraints[int(row['delivery_physical_id'])]
     return rows
 
 
@@ -307,7 +460,7 @@ def po_references(note_id):
     from sqlalchemy import union_all
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.models import DeliveryReconciliationPhysical,DeliveryReconciliationCoverage,DeliveryPhysical
     direct=select(DeliveryNote.operations_order_id.label('po_id')).where(DeliveryNote.id == note_id,DeliveryNote.operations_order_id.is_not(None))
-    linked=select(DeliveryNotePOLink.operations_order_id.label('po_id')).where(DeliveryNotePOLink.delivery_note_id == note_id)
+    linked=select(DeliveryNotePOLink.operations_order_id.label('po_id')).where(DeliveryNotePOLink.delivery_note_id == note_id,active_po_link())
     invoiced=select(InvoiceLine.operations_order_id.label('po_id')).join(DeliveryReconciliationCoverage,DeliveryReconciliationCoverage.invoice_line_id == InvoiceLine.id)
     invoiced=invoiced.join(DeliveryReconciliationPhysical,DeliveryReconciliationPhysical.reconciliation_id == DeliveryReconciliationCoverage.reconciliation_id)\
         .join(DeliveryPhysical,DeliveryPhysical.id == DeliveryReconciliationPhysical.delivery_physical_id).where(DeliveryPhysical.delivery_note_id == note_id,DeliveryReconciliationPhysical.reconciliation_id.in_(active_reconciliation_ids()))

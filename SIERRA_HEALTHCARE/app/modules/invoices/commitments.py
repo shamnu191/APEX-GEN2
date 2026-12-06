@@ -46,7 +46,8 @@ def financial_invoiceability(enabled=True):
 
     An explicit booking selection separately validates its own uninvoiced line
     coverage. Neither path releases or guesses any operational commitment.
-    Legacy import and Delivery Note conversion contexts retain their rules.
+    Excel imports use the same financial balance explicitly. Delivery Note
+    conversion contexts retain their existing source commitment checks.
     """
     with invoice_source_credits(financial_invoiceability=enabled):
         yield
@@ -63,7 +64,18 @@ def booking_id_from_payload(payload):
     return int(raw)
 
 
-def source_capacity_by_line_ids(user, tracking, *, lock=False):
+def financial_capacity_by_line_ids(tracking):
+    """Signed financial availability from authoritative effective invoiced Qty.
+
+    Bookings, holds, DOE and physical allocations remain operational quantities;
+    they do not reduce this independent financial limit. Opening balance matches
+    are already accounted for by the canonical effective invoiced aggregate.
+    """
+    return {int(identity): int(snapshot.quantity) - int(snapshot.invoiced_qty)
+        for identity, snapshot in tracking.items()}
+
+
+def source_capacity_by_line_ids(user, tracking, *, lock=False, financial=None):
     """Signed available capacity; callers retain canonical Remaining separately."""
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import unbilled_note_commitments_by_line_ids
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.services import booking_invoice_credits
@@ -71,9 +83,9 @@ def source_capacity_by_line_ids(user, tracking, *, lock=False):
     if not ids:
         return {}
     context = _credits.get()
-    if context.financial_invoiceability:
-        return {identity: int(tracking[identity].quantity) - int(tracking[identity].invoiced_qty)
-            for identity in ids}
+    use_financial = context.financial_invoiceability if financial is None else financial
+    if use_financial:
+        return financial_capacity_by_line_ids(tracking)
     notes = unbilled_note_commitments_by_line_ids(ids)
     booking = booking_invoice_credits(user, context.booking_header_id, ids, lock=lock) if context.booking_header_id else {}
     return {

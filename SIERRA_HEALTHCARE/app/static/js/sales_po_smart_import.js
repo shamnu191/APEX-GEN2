@@ -18,7 +18,7 @@
   const rowLabels = {CHANGED: 'Ready to Update', NEW: 'New', UNCHANGED: 'No Change', INVALID: 'Invalid', CONFLICT: 'Conflict'};
   const changeLabels = {DELIVERED_UPDATED: 'Delivered Updated', LINE_CANCELLED: 'Line Cancelled', LINE_ACTIVATED: 'Line Activated', PO_STATUS_UPDATED: 'PO Status Updated', UPDATE_REQUIRED: 'Changed', CHANGED: 'Changed', UPDATE: 'Changed', NEW: 'New line',
     NEW_LINE: 'New line', NEW_REMARKS: 'New remarks', REMARKS_CHANGED: 'Remarks changed', CLEAR: 'Field cleared', CLEARED: 'Field cleared',
-    REQUESTED_TARGET: 'Remaining Corrected', DERIVED_EFFECT: 'Calculated effect'};
+    REQUESTED_TARGET: 'Remaining Corrected', DERIVED_EFFECT: 'Calculated effect', DOE_RECORDED: 'DOE Recorded', DOE_CORRECTION: 'DOE Correction'};
   const changeHelp = {REQUESTED_TARGET: 'REMAINING QUANTITY requested in Excel',
     DERIVED_EFFECT: 'Recalculated from the proposed update'};
   let batch = null, token = null, uploadKey = null, page = 1, busy = false, confirming = false;
@@ -188,19 +188,30 @@
     const tone = status === 'INVALID' || status === 'CONFLICT' ? 'danger' : status === 'NEW' ? 'success' : status === 'CHANGED' ? 'warning' : 'neutral';
     return `<span class="status-badge ${tone}">${esc(rowLabels[status] || status)}</span>`;
   }
+  function doeReviewHtml(row) {
+    const d = row.review?.doe;
+    if (!d) return '';
+    const action = {ADD:'Record DOE',CORRECT:'Correct DOE',REVERSE:'Reverse DOE',UNCHANGED:'No Change'}[d.action] || '';
+    const pairs = [
+      ['quantity', 'DOE Quantity', d.old_quantity, d.quantity],
+      ['unit_price_difference', 'DOE Unit Price Difference', d.old_unit_price_difference, d.unit_price_difference],
+      ['value', 'Calculated DOE Value', d.old_value, d.value],
+    ];
+    return `<tr id="poImportDoeReview-${esc(row.id)}" class="po-import-source-review" data-source-row="${esc(row.id)}"><td colspan="8"><div class="po-import-review-grid"><strong>Delivery on Expense${action ? ` · ${esc(action)}` : ''}</strong>${pairs.map(([key,name,old,next]) => `<span id="poImportDoeReview-${esc(row.id)}-${key}"><b>${esc(name)}</b>: ${esc(old ?? '—')} → ${esc(next ?? '—')}</span>`).join('')}<span id="poImportDoeReview-${esc(row.id)}-difference"><b>DOE Quantity Difference</b>: ${esc(d.quantity_difference ?? '—')}</span>${d.message ? `<span id="poImportDoeReview-${esc(row.id)}-message">${esc(d.message)}</span>` : ''}${d.requires_reason ? `<span id="poImportDoeReview-${esc(row.id)}-reason">A correction reason is required at confirmation.</span>` : ''}</div></td></tr>`;
+  }
   function reviewHtml(row) {
     const r = row.review;
-    if (!r || r.ordered_qty === undefined) return '';
+    if (!r || r.ordered_qty === undefined) return doeReviewHtml(row);
     const pairs = [
       ['Ordered Qty', r.ordered_qty, r.proposed_ordered_qty],
       ['Invoiced Qty', r.old_invoiced, r.new_invoiced],
-      ['DOE Qty', r.doe_qty, r.doe_qty],
+      ['DOE Qty', r.doe?.old_quantity ?? r.doe_qty, r.doe?.quantity ?? r.doe_qty],
       ['Historical Remaining', r.old_remaining, r.new_remaining],
       ['Line Status', r.old_line_status, r.new_line_status],
       ['PO Status', r.current_po_status, r.proposed_po_status]
     ];
     if(r.quantity_correction){const q=r.quantity_correction;pairs.push(['Automatically calculated Remaining',q.old_remaining,q.automatic_remaining]);if(q.explicit_remaining)pairs.push(['Explicit Remaining override',q.automatic_remaining,q.remaining]);if(q.old_adjustment!==q.adjustment)pairs.push(['Historical Remaining adjustment',q.old_adjustment,q.adjustment]);if(q.old_overlap!==q.overlap)pairs.push(['Reconciled historical delivery / invoice overlap',q.old_overlap,q.overlap]);}
-    return `<tr class="po-import-source-review"><td colspan="8"><div class="po-import-review-grid"><strong>${r.ordered_changed ? 'Ordered Qty amendment supplied' : 'Ordered Qty: Unchanged'}</strong><span>Active Booked: ${esc(count(r.active_booked))} · Active Held: ${esc(count(r.active_held))}</span><span>Operational Remaining: ${esc(count(r.operational_remaining))}</span>${pairs.map(([name, old, next]) => `<span><b>${esc(name)}</b>: ${esc(old ?? '—')}${String(old??'')===String(next??'')?'':` → ${esc(next??'—')}`}</span>`).join('')}${r.remaining_message ? `<span>${esc(r.remaining_message)}</span>` : ''}</div></td></tr>`;
+    return `<tr id="poImportReview-${esc(row.id)}" class="po-import-source-review" data-source-row="${esc(row.id)}"><td colspan="8"><div class="po-import-review-grid"><strong>${r.ordered_changed ? 'Ordered Qty amendment supplied' : 'Ordered Qty: Unchanged'}</strong><span>Active Booked: ${esc(count(r.active_booked))} · Active Held: ${esc(count(r.active_held))}</span><span>Operational Remaining: ${esc(count(r.operational_remaining))}</span>${pairs.map(([name, old, next]) => `<span><b>${esc(name)}</b>: ${esc(old ?? '—')}${String(old??'')===String(next??'')?'':` → ${esc(next??'—')}`}</span>`).join('')}${r.remaining_message ? `<span>${esc(r.remaining_message)}</span>` : ''}</div></td></tr>` + doeReviewHtml(row);
   }
   function renderRows(rows) {
     $('poImportRows').innerHTML = rows.map(row => {
@@ -210,7 +221,7 @@
         const errors = (row.errors || []).map(error => typeof error === 'string' ? error : [error.column, error.reason || error.message, error.value == null ? '' : `Value: ${error.value}`].filter(Boolean).join(' · '));
         const type = changeLabels[change.change_type] || rowLabels[row.status] || change.change_type || row.status;
         const help = changeHelp[change.change_type];
-        return `<tr data-source-row="${esc(row.id)}" data-field="${esc(change.field || '')}" data-change-type="${esc(change.change_type || '')}"${first ? ' class="po-import-source-start"' : ''}>` +
+        return `<tr id="poImportRow-${esc(row.id)}-${esc(change.field || 'status')}" data-source-row="${esc(row.id)}" data-operations-line-id="${esc(row.operations_line_id || '')}" data-field="${esc(change.field || '')}" data-change-type="${esc(change.change_type || '')}"${first ? ' class="po-import-source-start"' : ''}>` +
           (first ? `<td rowspan="${span}">${esc(count(row.excel_row))}</td><td rowspan="${span}"><strong class="mono">${esc(row.po_number)}</strong><small class="mono">Line ${esc(row.line_number)}</small></td><td rowspan="${span}">${esc(row.item_code || '—')}<small class="mono">${esc(row.nupco_code || '—')}</small><small>${esc(row.item_name || '')}</small></td>` : '') +
           `<td class="po-import-change-type"><span>${esc(type)}</span>${help ? `<small>${esc(help)}</small>` : ''}</td><td>${esc(change.label || change.field || '—')}</td><td class="po-import-old">${valueHtml(change.old_value, change.field)}</td><td class="po-import-new">${valueHtml(change.new_value, change.field)}</td>` +
           (first ? `<td rowspan="${span}">${rowStatus(row.status)}${errors.map(error => `<p class="po-import-validation-issue">${esc(error)}</p>`).join('')}</td>` : '') + '</tr>';
@@ -356,7 +367,7 @@
     const fields = [['changed_lines', 'Existing Lines to Update'], ['new_lines', 'New Lines to Insert'], ['unchanged_lines', 'Unchanged Lines'], ['invalid_rows', 'Invalid Lines'], ['conflict_rows', 'Conflict Lines']];
     $('poImportConfirmSummary').innerHTML = fields.map(([key, label]) => `<div><dt>${label}</dt><dd>${esc(count(batch.summary?.[key]))}</dd></div>`).join('');
     $('poImportConfirmRemaining').hidden = !hasRemainingTarget();
-    $('poImportReasonField').hidden=!['quantity','invoiced_qty','remaining'].some(key=>(batch.summary?.uploaded_fields||[]).includes(key));
+    $('poImportReasonField').hidden=!batch.summary?.doe_correction_requires_reason && !['quantity','invoiced_qty','remaining'].some(key=>(batch.summary?.uploaded_fields||[]).includes(key));
     $('poImportReasonError').hidden=true;
     dialog.showModal(); $('poImportConfirmBack').focus();
   });
@@ -364,7 +375,7 @@
   $('poImportConfirmApply').addEventListener('click', () => {
     if (busy || !batch || $('poImportConfirmApply').disabled) return;
     const correctionReason=$('poImportCorrectionReason').value.trim();
-    if(!$('poImportReasonField').hidden&&correctionReason.length<5){$('poImportReasonError').textContent='Enter a quantity correction reason of at least 5 characters.';$('poImportReasonError').hidden=false;return;}
+    if(!$('poImportReasonField').hidden&&correctionReason.length<5){$('poImportReasonError').textContent='Enter a correction reason of at least 5 characters.';$('poImportReasonError').hidden=false;return;}
     dialog.close();
     task(async () => {
       confirming = true; sync(); message('Applying the reviewed changes in one database transaction. Waiting for the committed result.');

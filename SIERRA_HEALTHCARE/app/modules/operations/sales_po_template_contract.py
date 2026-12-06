@@ -1,14 +1,15 @@
-"""Canonical Sales PO upload/download/export format (APEX 0240).
+"""Canonical Sales PO upload/download/export format (APEX 0274).
 
 The matching export supplies read-only business values. The downloadable blank
-upload template shares its exact headers but cannot directly post DOE/penalties,
-booking/stock fields. INVOICED QTY is an authorized absolute historical correction. Delivery Mode and Facility Type are valid
+upload template shares its exact headers. DOE inputs are reviewed absolute
+targets posted through the canonical append-only DOE ledger; penalty summaries
+and booking/stock fields remain read-only. INVOICED QTY is an authorized absolute historical correction. Delivery Mode and Facility Type are valid
 Excel inputs, resolved using the existing canonical line fields and Facility Types Master Data.
 """
 from io import BytesIO
 from pathlib import Path
 
-TEMPLATE_VERSION = "0240"
+TEMPLATE_VERSION = "0274"
 TEMPLATE_FILENAME = "Sales_PO_38_Column_Template.xlsx"
 SHEET_NAME = "PO"
 
@@ -30,7 +31,7 @@ HEADER_FIELDS = (
     ("REMAINING QTY", "remaining"), ("ON HOLD QTY", "on_hold"),
     ("BOOKED QTY", "booked"), ("INVOICED QTY", "invoiced_qty"),
     ("DOE Quantity", "doe_qty"),
-    ("DOE Unit Price Deffernce", "doe_unit_price_difference"),
+    ("DOE Unit Price Difference", "doe_unit_price_difference"),
     ("DOE Value", "doe_value"),
     ("Stock Availability", "stock_availability_qty"),
     ("Total PO Price", "total_price"),
@@ -51,7 +52,7 @@ assert len(HEADERS) == 38 and len({name.casefold() for name in HEADERS}) == 38
 assert len(set(FIELD_KEYS)) == COLUMN_COUNT
 
 REFERENCE_ONLY_REVISED_FIELDS = frozenset({
-    "doe_unit_price_difference", "doe_value", "penalty_report_description",
+    "penalty_report_description",
 })
 
 
@@ -104,8 +105,7 @@ def build_template_workbook():
     quantities = {'quantity', 'invoiced_qty', 'remaining', 'on_hold', 'booked', 'doe_qty'}
     dates = {'schedule_date', 'update_date'}
     reference = {'item_type', 'item_code', 'product_description', 'price_w_vat',
-                 'on_hold', 'booked', 'doe_qty', 'doe_unit_price_difference',
-                 'doe_value', 'stock_availability_qty', 'total_price', 'total_price_delivered',
+                 'on_hold', 'booked', 'stock_availability_qty', 'total_price', 'total_price_delivered',
                  'total_price_remaining', 'update_date', 'penalty_report_description'}
     identifiers = {'po_number', 'line_number', 'nupco_code', 'item_code', 'moh_code', 'hospital_code',
                    'hospital_internal_po', 'tender'}
@@ -118,6 +118,9 @@ def build_template_workbook():
         'invoiced_qty': 'Absolute effective Invoiced Qty target. Missing or blank = No Change. Zero = explicit correction. Real invoices, DOE and active commitments are protected. Existing opening corrections require Admin.',
         'vat_rate': 'Use 0% or 15%. New normal lines require an explicit rate. Existing-line blank means No Change.',
         'quantity': 'New normal lines require QTY. Existing-line changes must satisfy canonical commitments; zero is a value.',
+        'doe_qty': 'Absolute Delivery on Expense quantity. Blank means No Change; 0 requests an authorized audited reversal. Identical uploads never add the same DOE quantity twice.',
+        'doe_unit_price_difference': 'DOE Unit Price Difference in SAR, with up to 3 decimal places. Required for a first positive DOE quantity. Blank preserves the existing rate. Mixed historical rates require transaction-specific correction in Sales PO details.',
+        'doe_value': 'Optional check: DOE Quantity multiplied by DOE Unit Price Difference. Leave blank for automatic calculation. Existing mixed-rate totals retain their actual historical aggregate.',
         'remaining': 'Optional absolute historical Remaining correction, validated against current invoices, physical delivery, DOE and active commitments. Leave blank for automatic recalculation.',
         'nupco_code': 'Optional for existing PO/Line updates. If supplied, must match the linked Item. New normal lines require a valid canonical Item.',
         'line_status': 'Active or Cancelled. New lines default to Active. Existing blank/omitted status means No Change. Release active Booking/Holding quantities before cancellation.',

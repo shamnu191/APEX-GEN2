@@ -1,5 +1,6 @@
 """Bounded canonical coverage projections shared by every delivery entry point."""
 from collections import defaultdict
+from SIERRA_HEALTHCARE.app.modules.delivery_notes.po_links import active_predicate as active_po_link
 from sqlalchemy import select, func, case, literal, union_all, and_, or_
 from sqlalchemy.orm import aliased
 from SIERRA_HEALTHCARE.app.extensions import db
@@ -461,7 +462,7 @@ def invoice_booking_coverage_evidence(invoice_id):
     return result
 
 
-def note_po_physical_used_by_ids(physical_ids):
+def note_po_physical_used_by_ids(physical_ids, *, include_excluded=False):
     """Physical units unavailable for a new PO promise, in assignment order.
 
     Invoicing may consume an earlier PO-linked pool. A later PO connection may
@@ -469,6 +470,8 @@ def note_po_physical_used_by_ids(physical_ids):
     Separate totals, or their maximum, lose this distinction after interleaving.
     """
     from SIERRA_HEALTHCARE.app.modules.delivery_notes.models import DeliveryNotePOLink,DeliveryNotePOLinkPhysical
+    from .models import DeliveryConnectionCorrection
+    from sqlalchemy import DateTime,cast
     ids=sorted({int(i) for i in physical_ids})
     if not ids:return {}
     invoiced=select(DeliveryReconciliationPhysical.delivery_physical_id.label('physical_id'),
@@ -477,10 +480,12 @@ def note_po_physical_used_by_ids(physical_ids):
         .join(DeliveryReconciliation,DeliveryReconciliation.id==DeliveryReconciliationPhysical.reconciliation_id)\
         .where(DeliveryReconciliationPhysical.delivery_physical_id.in_(ids),DeliveryReconciliation.revoked_correction_id.is_(None))
     linked=select(DeliveryNotePOLinkPhysical.delivery_physical_id.label('physical_id'),
-        DeliveryNotePOLink.created_at.label('created_at'),literal(1).label('kind'),
+        func.coalesce(cast(DeliveryConnectionCorrection.previous_values['connection']['allocation_started_at'].astext,DateTime(timezone=True)),
+            DeliveryNotePOLink.created_at).label('created_at'),literal(1).label('kind'),
         DeliveryNotePOLinkPhysical.id.label('event_id'),DeliveryNotePOLinkPhysical.physical_qty.label('qty'))\
         .join(DeliveryNotePOLink,DeliveryNotePOLink.id==DeliveryNotePOLinkPhysical.link_id)\
-        .where(DeliveryNotePOLinkPhysical.delivery_physical_id.in_(ids))
+        .outerjoin(DeliveryConnectionCorrection,DeliveryConnectionCorrection.id==DeliveryNotePOLink.created_correction_id)\
+        .where(DeliveryNotePOLinkPhysical.delivery_physical_id.in_(ids),active_po_link(include_excluded=include_excluded))
     events=union_all(invoiced,linked).subquery('note_physical_assignment_events')
     used=defaultdict(int);open_po=defaultdict(int)
     # These actions hold the same source locks. Indistinguishable timestamps
@@ -536,7 +541,7 @@ def note_progress(note_ids):
     for lid,nid,amount in lines:
         covered=min(int(amount),coverage.get(int(lid),0));result[int(nid)]['delivered_qty']+=covered;result[int(nid)]['pending_qty']+=max(0,int(amount)-covered)
     for nid in db.session.scalars(select(DeliveryNote.id).where(DeliveryNote.id.in_(ids),DeliveryNote.operations_order_id.is_not(None))):result[int(nid)]['po_linked']=True
-    for nid in db.session.scalars(select(DeliveryNotePOLink.delivery_note_id).where(DeliveryNotePOLink.delivery_note_id.in_(ids)).distinct()):result[int(nid)]['po_linked']=True
+    for nid in db.session.scalars(select(DeliveryNotePOLink.delivery_note_id).where(DeliveryNotePOLink.delivery_note_id.in_(ids),active_po_link()).distinct()):result[int(nid)]['po_linked']=True
     physical=physical_quantities_subquery('note_progress_physical',transfer_line_ids=select(DeliveryPhysical.transfer_out_line_id).where(DeliveryPhysical.delivery_note_id.in_(ids)))
     used=select(DeliveryReconciliationPhysical.delivery_physical_id,func.sum(DeliveryReconciliationPhysical.physical_qty).label('qty')).where(DeliveryReconciliationPhysical.reconciliation_id.in_(active_reconciliation_ids())).group_by(DeliveryReconciliationPhysical.delivery_physical_id).subquery('note_progress_used')
     for nid,original,net,assigned,free in db.session.execute(select(physical.c.delivery_note_id,func.sum(physical.c.physical_qty),func.sum(physical.c.net_qty),
@@ -557,6 +562,30 @@ def note_progress(note_ids):
     return result
 
 
+def note_po_link_overlap_credit(note_ids, line_ids):
+    """Exact issued PO promise not already represented by a later PO link.
+
+    This is only the current notes' own overlap. It cannot release another
+    note, booking, hold or financial invoice contribution.
+    """
+    from SIERRA_HEALTHCARE.app.modules.delivery_notes.models import DeliveryNoteLine, DeliveryNotePOLink, DeliveryNotePOLinkCoverage
+    notes=sorted({int(i) for i in note_ids}); lines=sorted({int(i) for i in line_ids})
+    if not notes or not lines:return {}
+    original={(int(nid),int(lid)):int(qty) for nid,lid,qty in db.session.execute(select(
+        DeliveryNoteLine.delivery_note_id,DeliveryNoteLine.operations_order_line_id,func.sum(DeliveryNoteLine.effective_qty))
+        .where(DeliveryNoteLine.delivery_note_id.in_(notes),DeliveryNoteLine.operations_order_line_id.in_(lines))
+        .group_by(DeliveryNoteLine.delivery_note_id,DeliveryNoteLine.operations_order_line_id))}
+    for nid,lid,qty in db.session.execute(select(DeliveryNotePOLink.delivery_note_id,
+            DeliveryNotePOLinkCoverage.operations_order_line_id,func.sum(DeliveryNotePOLinkCoverage.covered_qty))
+            .join(DeliveryNotePOLink,DeliveryNotePOLink.id==DeliveryNotePOLinkCoverage.link_id)
+            .where(DeliveryNotePOLink.delivery_note_id.in_(notes),DeliveryNotePOLinkCoverage.operations_order_line_id.in_(lines),active_po_link())
+            .group_by(DeliveryNotePOLink.delivery_note_id,DeliveryNotePOLinkCoverage.operations_order_line_id)):
+        key=(int(nid),int(lid));original[key]=max(0,original.get(key,0)-int(qty))
+    credits=defaultdict(int)
+    for (nid,lid),qty in original.items():credits[lid]+=qty
+    return dict(credits)
+
+
 def unbilled_note_commitments_by_line_ids(line_ids,exclude_note_ids=()):
     """Outstanding DN promises, excluding the same booked/invoiced obligation.
 
@@ -570,12 +599,7 @@ def unbilled_note_commitments_by_line_ids(line_ids,exclude_note_ids=()):
     if not ids:return {}
     excluded={int(i) for i in exclude_note_ids}
     result=defaultdict(int)
-    commitment=DeliveryReconciliationCommitment
-    previous=func.coalesce(func.sum(commitment.quantity).over(partition_by=commitment.invoice_line_id,order_by=commitment.id,rows=(None,-1)),0)
-    released=select(commitment.delivery_note_line_id,commitment.po_link_coverage_id,
-        case((Invoice.status=='ACTIVE',func.least(commitment.quantity,func.greatest(0,InvoiceLine.effective_qty-previous))),else_=0).label('qty'))\
-        .join(InvoiceLine,InvoiceLine.id==commitment.invoice_line_id).join(Invoice,Invoice.id==InvoiceLine.invoice_id)\
-        .where(InvoiceLine.operations_order_line_id.in_(ids)).subquery('dn_commitment_released')
+    released=reconciliation_commitments_subquery('dn_commitment_released',line_ids=ids)
     note_released={int(i):int(q) for i,q in db.session.execute(select(released.c.delivery_note_line_id,func.sum(released.c.qty))
         .where(released.c.delivery_note_line_id.is_not(None)).group_by(released.c.delivery_note_line_id))}
     link_released={int(i):int(q) for i,q in db.session.execute(select(released.c.po_link_coverage_id,func.sum(released.c.qty))
@@ -592,19 +616,26 @@ def unbilled_note_commitments_by_line_ids(line_ids,exclude_note_ids=()):
                 OperationsBooking.status,OperationsBooking.booked_qty,func.coalesce(invoiced.c.invoiced_qty,0))
                 .outerjoin(invoiced,invoiced.c.booking_id==OperationsBooking.id).where(OperationsBooking.booking_header_id.in_(headers))):
             represented[(int(header),int(line))]+=int(qty) if status=='AWAITING_DELIVERY' else min(int(qty),int(inv))
+    obligations={}
     for row in rows:
-        need=max(0,int(row.effective_qty)-note_released.get(int(row.id),0))
-        # Consume the exact header/line budget once across its bound notes.
-        key=(int(row.source_booking_header_id),int(row.operations_order_line_id)) if row.source_booking_header_id else None
-        overlap=min(need,represented[key]) if key else 0
-        if key:represented[key]-=overlap
-        if int(row.delivery_note_id) not in excluded:result[int(row.operations_order_line_id)]+=need-overlap
+        key=(int(row.delivery_note_id),int(row.operations_order_line_id))
+        entry=obligations.setdefault(key,{'base':0,'linked':0,'released':0,'header':row.source_booking_header_id})
+        entry['base']+=int(row.effective_qty);entry['released']+=note_released.get(int(row.id),0)
     for cid,nid,lid,qty in db.session.execute(select(DeliveryNotePOLinkCoverage.id,DeliveryNotePOLink.delivery_note_id,
             DeliveryNotePOLinkCoverage.operations_order_line_id,DeliveryNotePOLinkCoverage.covered_qty)
             .join(DeliveryNotePOLink,DeliveryNotePOLink.id==DeliveryNotePOLinkCoverage.link_id)
             .join(DeliveryNote,DeliveryNote.id==DeliveryNotePOLink.delivery_note_id)
-            .where(DeliveryNotePOLinkCoverage.operations_order_line_id.in_(ids),DeliveryNote.status=='ACTIVE')):
-        if int(nid) not in excluded:result[int(lid)]+=max(0,int(qty)-link_released.get(int(cid),0))
+            .where(DeliveryNotePOLinkCoverage.operations_order_line_id.in_(ids),DeliveryNote.status=='ACTIVE',active_po_link())):
+        entry=obligations.setdefault((int(nid),int(lid)),{'base':0,'linked':0,'released':0,'header':None})
+        entry['linked']+=int(qty);entry['released']+=link_released.get(int(cid),0)
+    for (nid,lid),entry in sorted(obligations.items()):
+        # A link to the note's existing exact PO line describes the same promise.
+        # Its explicit invoice releases share one budget, never two deductions.
+        need=max(0,max(entry['base'],entry['linked'])-entry['released'])
+        key=(int(entry['header']),lid) if entry['header'] else None
+        overlap=min(need,represented[key]) if key else 0
+        if key:represented[key]-=overlap
+        if nid not in excluded:result[lid]+=need-overlap
     return dict(result)
 
 
@@ -767,43 +798,37 @@ def authorized_transfer(user,transfer_id):
 
 def reconciliation_commitments_subquery(name='customer_financial_commitments',line_ids=None):
     from .models import DeliveryReconciliationCommitment as Commitment
+    from SIERRA_HEALTHCARE.app.modules.delivery_notes.models import DeliveryNotePOLinkCoverage,DeliveryNotePOLink
+    active_coverage=select(DeliveryNotePOLinkCoverage.id).join(DeliveryNotePOLink,DeliveryNotePOLink.id==DeliveryNotePOLinkCoverage.link_id).where(active_po_link())
     preceding=func.coalesce(func.sum(Commitment.quantity).over(partition_by=Commitment.invoice_line_id,order_by=Commitment.id,rows=(None,-1)),0)
     statement=select(Commitment.id,Commitment.delivery_note_line_id,Commitment.po_link_coverage_id,Commitment.invoice_line_id,
         case((Invoice.status=='ACTIVE',func.least(Commitment.quantity,func.greatest(0,InvoiceLine.effective_qty-preceding))),else_=0).label('qty'))\
         .join(InvoiceLine,InvoiceLine.id==Commitment.invoice_line_id).join(Invoice,Invoice.id==InvoiceLine.invoice_id)
+    statement=statement.where(or_(Commitment.po_link_coverage_id.is_(None),Commitment.po_link_coverage_id.in_(active_coverage)))
     if line_ids is not None:statement=statement.where(InvoiceLine.operations_order_line_id.in_(list(line_ids)))
     return statement.subquery(name)
 
 
 def note_outstanding_commitments_subquery(name='customer_note_outstanding_commitments',note_ids=None):
-    """Uninvoiced original PO promises, before booking availability offsets.
-
-    Status uses original obligations independently of the size of a Replacement
-    physical pool. The invoice release window is evaluated before note filters
-    so the same invoice quantity cannot settle several notes a second time.
-    """
+    """Outstanding financial promises, with exact same-note PO overlap counted once."""
     from SIERRA_HEALTHCARE.app.modules.delivery_notes.models import DeliveryNote,DeliveryNoteLine,DeliveryNotePOLink,DeliveryNotePOLinkCoverage
     released=reconciliation_commitments_subquery(name+'_released')
-    note_released=select(released.c.delivery_note_line_id,func.sum(released.c.qty).label('qty'))\
-        .where(released.c.delivery_note_line_id.is_not(None)).group_by(released.c.delivery_note_line_id).subquery(name+'_note_released')
-    link_released=select(released.c.po_link_coverage_id,func.sum(released.c.qty).label('qty'))\
-        .where(released.c.po_link_coverage_id.is_not(None)).group_by(released.c.po_link_coverage_id).subquery(name+'_link_released')
-    notes=select(DeliveryNoteLine.delivery_note_id.label('note_id'),
-        func.greatest(0,DeliveryNoteLine.effective_qty-func.coalesce(note_released.c.qty,0)).label('qty'))\
-        .join(DeliveryNote,DeliveryNote.id==DeliveryNoteLine.delivery_note_id)\
-        .outerjoin(note_released,note_released.c.delivery_note_line_id==DeliveryNoteLine.id)\
-        .where(DeliveryNote.status=='ACTIVE',DeliveryNoteLine.operations_order_line_id.is_not(None))
-    links=select(DeliveryNotePOLink.delivery_note_id.label('note_id'),
-        func.greatest(0,DeliveryNotePOLinkCoverage.covered_qty-func.coalesce(link_released.c.qty,0)).label('qty'))\
-        .join(DeliveryNotePOLink,DeliveryNotePOLink.id==DeliveryNotePOLinkCoverage.link_id)\
-        .join(DeliveryNote,DeliveryNote.id==DeliveryNotePOLink.delivery_note_id)\
-        .outerjoin(link_released,link_released.c.po_link_coverage_id==DeliveryNotePOLinkCoverage.id).where(DeliveryNote.status=='ACTIVE')
+    note_released=select(released.c.delivery_note_line_id,func.sum(released.c.qty).label('qty')).where(
+        released.c.delivery_note_line_id.is_not(None)).group_by(released.c.delivery_note_line_id).subquery(name+'_note_released')
+    link_released=select(released.c.po_link_coverage_id,func.sum(released.c.qty).label('qty')).where(
+        released.c.po_link_coverage_id.is_not(None)).group_by(released.c.po_link_coverage_id).subquery(name+'_link_released')
+    notes=select(DeliveryNoteLine.delivery_note_id.label('note_id'),DeliveryNoteLine.operations_order_line_id.label('line_id'),
+        DeliveryNoteLine.effective_qty.label('base_qty'),literal(0).label('linked_qty'),func.coalesce(note_released.c.qty,0).label('released_qty'))        .join(DeliveryNote,DeliveryNote.id==DeliveryNoteLine.delivery_note_id)        .outerjoin(note_released,note_released.c.delivery_note_line_id==DeliveryNoteLine.id)        .where(DeliveryNote.status=='ACTIVE',DeliveryNoteLine.operations_order_line_id.is_not(None))
+    links=select(DeliveryNotePOLink.delivery_note_id.label('note_id'),DeliveryNotePOLinkCoverage.operations_order_line_id.label('line_id'),
+        literal(0).label('base_qty'),DeliveryNotePOLinkCoverage.covered_qty.label('linked_qty'),func.coalesce(link_released.c.qty,0).label('released_qty'))        .join(DeliveryNotePOLink,DeliveryNotePOLink.id==DeliveryNotePOLinkCoverage.link_id)        .join(DeliveryNote,DeliveryNote.id==DeliveryNotePOLink.delivery_note_id)        .outerjoin(link_released,link_released.c.po_link_coverage_id==DeliveryNotePOLinkCoverage.id).where(DeliveryNote.status=='ACTIVE',active_po_link())
     if note_ids is not None:
         ids=sorted({int(i) for i in note_ids})
         notes=notes.where(DeliveryNoteLine.delivery_note_id.in_(ids));links=links.where(DeliveryNotePOLink.delivery_note_id.in_(ids))
     obligations=union_all(notes,links).subquery(name+'_obligations')
-    return select(obligations.c.note_id,func.sum(obligations.c.qty).label('outstanding_commitment_qty'))\
-        .group_by(obligations.c.note_id).subquery(name)
+    by_line=select(obligations.c.note_id,obligations.c.line_id,
+        func.greatest(0,func.greatest(func.sum(obligations.c.base_qty),func.sum(obligations.c.linked_qty))-
+            func.sum(obligations.c.released_qty)).label('qty')).group_by(obligations.c.note_id,obligations.c.line_id).subquery(name+'_by_line')
+    return select(by_line.c.note_id,func.sum(by_line.c.qty).label('outstanding_commitment_qty')).group_by(by_line.c.note_id).subquery(name)
 
 
 def replacement_return_coverage_options(user,transfer_id):

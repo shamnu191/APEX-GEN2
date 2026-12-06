@@ -1,0 +1,45 @@
+/* Invoice-specific detail inside the shared Sales PO upload workspace. */
+#invoiceExcelWorkspace #invoiceExcelProgressText { margin: 5px 0 0; }
+#invoiceExcelProgressBar { width: 100%; height: 8px; margin-top: 10px; accent-color: var(--apex-accent, var(--brand)); }
+#invoiceExcelWorkspace #invoiceExcelUploadForm .form-field { flex-basis: 300px; }
+#invoiceExcelWorkspace #invoiceExcelUploadForm .form-field:nth-child(2) { flex-basis: 245px; }
+#invoiceExcelWorkspace #invoiceExcelFilters .form-field { flex-basis: 320px; }
+#invoiceExcelWorkspace #invoiceExcelFilters .form-field:nth-child(2) { flex-basis: 190px; }
+#invoiceExcelWorkspace .invoice-excel-table-scroll { max-height: 650px; overflow: auto; scrollbar-gutter: stable; }
+#invoiceExcelWorkspace .invoice-excel-table-scroll table { width: max-content; min-width: 100%; table-layout: fixed; }
+#invoiceExcelWorkspace .invoice-excel-table-scroll th { position: sticky; top: 0; z-index: 1; }
+#invoiceExcelWorkspace .invoice-excel-table-scroll th,
+#invoiceExcelWorkspace .invoice-excel-table-scroll td { font-size: 11px; border-right: 1px solid var(--apex-border, var(--line)); }
+#invoiceExcelWorkspace .invoice-excel-table-scroll td { vertical-align: top; line-height: 1.5; padding: 10px 12px; }
+#invoiceExcelWorkspace .invoice-excel-wrap { white-space: pre-line; overflow-wrap: anywhere; }
+#invoiceExcelWorkspace .invoice-excel-number { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#invoiceExcelWorkspace tr[data-import-action="conflict"] td { background: color-mix(in srgb, var(--apex-danger, var(--danger)) 6%, transparent); }
+#invoiceExcelWorkspace tr[data-import-action="conflict"] td[data-layout-column="status_error"] { color: var(--apex-danger, var(--danger)); }
+#invoiceExcelWorkspace tr[data-import-action="duplicate"] td { color: var(--apex-text-muted, var(--muted)); }
+#invoiceExcelWorkspace #invoiceExcelErrors { border-top: 1px solid var(--apex-border, var(--line)); }
+#invoiceExcelWorkspace #invoiceExcelErrors h3 { margin: 14px 16px 6px; font-size: 13px; }
+#invoiceExcelWorkspace #invoiceExcelIssuesHelp { margin: 0 16px 10px; font-size: 11px; }
+#invoiceExcelWorkspace .invoice-excel-error-scroll { max-height: 350px; overflow: auto; }
+#invoiceExcelWorkspace .invoice-excel-error-scroll table { min-width: 1050px; width: 100%; table-layout: fixed; }
+#invoiceExcelWorkspace .invoice-excel-error-scroll td { white-space: normal; overflow-wrap: anywhere; font-size: 11px; color: var(--apex-danger, var(--danger)); }
+#invoiceExcelWorkspace .invoice-excel-opening { padding: 12px 16px; border-bottom: 1px solid var(--apex-border, var(--line)); font-size: 12px; }
+#invoiceExcelWorkspace .invoice-excel-opening h3 { margin: 0 0 8px; font-size: 13px; }
+#invoiceExcelWorkspace .invoice-excel-opening p { line-height: 1.6; margin: 6px 0; }
+#invoiceExcelWorkspace .invoice-excel-opening .opening-toolbar { padding: 12px 0; }
+#invoiceExcelWorkspace .invoice-excel-opening-row { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(230px, 1fr) minmax(230px, 1fr); gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--apex-border, var(--line)); }
+#invoiceExcelWorkspace .invoice-excel-opening-row input,
+#invoiceExcelWorkspace .invoice-excel-opening-row select { min-width: 0; width: 100%; font-size: 12px; }
+#invoiceExcelWorkspace .invoice-excel-preview-nav { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--apex-border, var(--line)); color: var(--apex-text-muted, var(--muted)); font-size: 11px; }
+#invoiceExcelWorkspace .invoice-excel-preview-nav > div { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#invoiceExcelWorkspace .invoice-excel-preview-nav label { display: flex; align-items: center; gap: 5px; }
+#invoiceExcelWorkspace .invoice-excel-preview-nav input { width: 64px; min-width: 52px; font-size: 12px; padding: 5px 7px; }
+#invoiceExcelWorkspace #invoiceExcelCommitHelp { flex: 1 1 290px; margin-right: auto; line-height: 1.5; }
+#invoiceExcelWorkspace #invoiceExcelTotals p { margin: 0; }
+#invoiceExcelWorkspace .invoice-excel-empty { text-align: center; color: var(--apex-text-muted, var(--muted)); padding: 22px; }
+#invoiceExcelConfirmDialog { width: min(570px, 94vw); }
+#invoiceExcelConfirmClassification { font-weight: 650; }
+@media (max-width: 700px) {
+  #invoiceExcelWorkspace .invoice-excel-opening-row { grid-template-columns: minmax(0, 1fr); }
+  #invoiceExcelWorkspace .invoice-excel-preview-nav > span { flex-basis: 100%; }
+  #invoiceExcelWorkspace #invoiceExcelUploadForm .form-field { flex-basis: 100%; }
+}

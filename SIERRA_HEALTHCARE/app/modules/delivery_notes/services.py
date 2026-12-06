@@ -157,7 +157,7 @@ def _fingerprint(row):
 def _normalise(payload, note=None):
     if not isinstance(payload, dict):
         raise DeliveryNoteError('Provide valid Delivery Note information.')
-    if any(key in payload for key in ('note_ref', 'delivery_note_number', 'reference')):
+    if any(key in payload for key in ('note_ref', 'delivery_note_number')):
         raise DeliveryNoteError('Delivery Note Number is assigned by the system and cannot be edited.')
     if note:
         if type(payload.get('expected_version')) is not int or payload['expected_version'] != note.version:
@@ -165,7 +165,8 @@ def _normalise(payload, note=None):
         reason = text_value(payload.get('reason'), 'Amendment reason', 4000, required=True)
         meta = dict(note_date=note.note_date, po_mode=note.po_mode, operations_order_id=note.operations_order_id,
             source_booking_header_id=note.source_booking_header_id, customer_name=note.customer_name,
-            area=note.area, destination=note.destination, remarks=note.remarks or '')
+            area=note.area, destination=note.destination, remarks=note.remarks or '',
+            facility_name=note.facility_name or '', city=note.city or '', customer_reference=note.customer_reference or '')
     else:
         try: note_date = actual(payload.get('note_date'), 'Delivery Note Date')
         except ValueError as exc: raise DeliveryNoteError(str(exc)) from None
@@ -179,9 +180,12 @@ def _normalise(payload, note=None):
         if booking_id and mode != 'WITH_PO':
             raise DeliveryNoteError('A source booking must belong to a selected Sales PO.')
         meta = dict(note_date=note_date, po_mode=mode, operations_order_id=po_id, source_booking_header_id=booking_id,
-            customer_name=text_value(payload.get('customer_name'), 'Customer / Facility', 300, required=True),
-            area=text_value(payload.get('area'), 'Area', 180, required=True),
-            destination=text_value(payload.get('destination'), 'Delivery destination', 500, required=True),
+            customer_name=text_value(payload.get('customer_name'), 'Customer Name', 300, required=mode == 'WITHOUT_PO'),
+            facility_name=text_value(payload.get('facility_name'), 'Facility Name', 300),
+            city=text_value(payload.get('city'), 'City', 180),
+            customer_reference=text_value(payload.get('customer_reference', payload.get('reference')), 'Reference', 300),
+            area=text_value(payload.get('area'), 'Area', 180),
+            destination=text_value(payload.get('destination') or payload.get('facility_name') or payload.get('customer_name'), 'Delivery destination', 500),
             remarks=text_value(payload.get('remarks'), 'Remarks', 4000))
         reason = None
     raw = payload.get('lines')
@@ -218,8 +222,15 @@ def _source_rows(user, meta, rows, *, note=None, lock=False):
     stmt = select(Item).where(Item.id.in_(ids), or_(Item.is_active.is_(True), Item.id.in_(preserved_items)), item_cost_visibility_predicate(user))
     items = {item.id: item for item in db.session.scalars(stmt.execution_options(populate_existing=True))}
     if len(items) != len(ids): raise DeliveryNoteError('An item is inactive, unavailable or outside your authorized scope.')
-    sources = {}
+    sources = {}; source_meta = None
     if meta['po_mode'] == 'WITH_PO':
+        if note is None:
+            from .source_metadata import po_metadata
+            source_meta = po_metadata(user, meta['operations_order_id'])
+            for key in ('customer_name', 'facility_name', 'area', 'city', 'destination'):
+                meta[key] = source_meta[key]
+            if not (meta['customer_name'] or meta['facility_name']):
+                raise DeliveryNoteError('Record the actual customer or facility name on this Sales PO before issuing its Delivery Note.')
         sources = {line.id: line for line in db.session.scalars(_line_statement(user).where(
             OperationsOrderLine.operations_order_id == meta['operations_order_id'],
             OperationsOrderLine.id.in_([r['operations_line_id'] for r in rows])).options(*_options()).execution_options(populate_existing=True))}
@@ -254,9 +265,6 @@ def _source_rows(user, meta, rows, *, note=None, lock=False):
         for row in rows:
             source = sources[row['operations_line_id']]
             if source.item_id != row['item_id']: raise DeliveryNoteError('The item does not belong to the selected canonical PO line.')
-            customer = (source.facility_name or source.hospital or '').strip()
-            if customer and customer.casefold() != meta['customer_name'].casefold():
-                raise DeliveryNoteError('All selected PO lines must belong to the Delivery Note customer / facility.')
             cap = max(0, int(tracking[source.id].remaining_qty) - int(commitments.get(source.id, 0)))
             if booking_caps is not None: cap = max(0, booking_caps.get(source.id, 0))
             old = existing.get(row.get('delivery_note_line_id'))
@@ -277,6 +285,8 @@ def _source_rows(user, meta, rows, *, note=None, lock=False):
         if submitted is not None and (not isinstance(submitted, str) or not submitted.isascii() or not compare_digest(submitted, fingerprint)):
             raise DeliveryNoteError('An item or PO source changed. Reload the items before reviewing again.')
         prepared.append({**row, **context, 'source_fingerprint': fingerprint, 'item': item})
+    if prepared and source_meta is not None:
+        prepared[0]['source_po_metadata'] = source_meta
     return prepared
 
 
@@ -356,7 +366,14 @@ def _amend_prepare(user, note_id, payload, *, lock=False):
     if len(rows) > MAX_LINES: raise DeliveryNoteError('The Delivery Note item limit has been exceeded.')
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import note_line_coverage
     covered = note_line_coverage(prior)
+    from .models import DeliveryNotePOLinkPhysical,DeliveryNotePOLink
+    from .po_links import active_predicate as active_po_link
+    planned=dict(db.session.execute(select(DeliveryNotePOLinkPhysical.delivery_note_line_id,func.sum(DeliveryNotePOLinkPhysical.planned_qty))
+        .join(DeliveryNotePOLink,DeliveryNotePOLink.id==DeliveryNotePOLinkPhysical.link_id)
+        .where(DeliveryNotePOLinkPhysical.delivery_note_line_id.in_(prior),active_po_link()).group_by(DeliveryNotePOLinkPhysical.delivery_note_line_id)).all())
     for row in rows:
+        if row['delivery_note_line_id'] and row['quantity'] < int(planned.get(row['delivery_note_line_id'],0)):
+            raise DeliveryNoteError('A revised note quantity cannot remove an existing planned PO source. Resolve the planned document relationship before reducing that source quantity.')
         old = prior.get(row['delivery_note_line_id'])
         if old and row['quantity'] < int(covered.get(old.id, 0)):
             raise DeliveryNoteError(f'{old.item_name_snapshot}: at least {covered[old.id]:,} units support recorded deliveries. Complete the authorized return or correction first.')

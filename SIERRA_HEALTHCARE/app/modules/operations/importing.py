@@ -313,6 +313,8 @@ def _validate_derived_values(row, supplied, excel_row, errors):
     qty = int(row.get("quantity") or 0)
     remaining = row.get("imported_remaining_qty")
     remaining = qty - int(row.get('opening_delivered_qty') or 0) if remaining is None else int(remaining)
+    if row.get('_doe_plan'):
+        remaining = int(row.get('remaining') or 0)
     invoiced = row.get("historical_invoiced_qty")
     invoiced = 0 if invoiced is None else int(invoiced)
     price = row.get("price_w_vat")

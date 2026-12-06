@@ -541,7 +541,7 @@ def revalidate_batch(batch, *, actor):
     return batch
 
 
-def _lock_target_lines(batch_id):
+def _lock_target_lines(batch_id, *, exclusive_parents=False):
     # This is the same canonical row lock used by NEW Invoice and Booking writes.
     targets = (select(OperationsOrderLine.id).join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
         .join(Stage, (Stage.po_number == OperationsOrder.external_po_number) & (Stage.line_number == OperationsOrderLine.line_number))
@@ -552,7 +552,7 @@ def _lock_target_lines(batch_id):
     parent_ids = (select(OperationsOrder.id).join(Stage,
         Stage.po_number == OperationsOrder.external_po_number).where(Stage.batch_id == batch_id))
     for _ in db.session.execute(select(OperationsOrder.id).where(OperationsOrder.id.in_(parent_ids))
-        .order_by(OperationsOrder.id).with_for_update(read=True,of=OperationsOrder)
+        .order_by(OperationsOrder.id).with_for_update(read=not exclusive_parents,of=OperationsOrder)
         .execution_options(yield_per=CHUNK_SIZE)):
         pass
     locked_ids = set()

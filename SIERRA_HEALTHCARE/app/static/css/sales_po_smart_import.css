@@ -1,73 +1,73 @@
 /* 0115: the existing Sales Orders import workspace, with partial-column comparisons. */
-#salesPoImportWorkspace [hidden], #businessOpeningReview [hidden], .po-import-confirm-dialog [hidden] { display: none !important; }
-#salesPoImportWorkspace { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
-#salesPoImportWorkspace > .panel { min-width: 0; max-width: 100%; }
-#salesPoImportWorkspace .hero-strip { margin: 0; }
-#salesPoImportWorkspace .opening-toolbar { gap: 10px; }
-#salesPoImportWorkspace .po-import-recovery:has(button[hidden]) { display: none; }
-#salesPoImportWorkspace .po-import-rules { margin: 0 16px 14px; font-size: 12px; color: var(--apex-text-muted, var(--muted)); }
-#salesPoImportWorkspace .po-import-rules summary { cursor: pointer; font-weight: 650; }
-#salesPoImportWorkspace .po-import-rules p { line-height: 1.55; max-width: 1050px; }
-#salesPoImportWorkspace .po-import-rules code { color: var(--apex-text, var(--text)); }
-#salesPoImportWorkspace .po-import-columns-rule { margin: 0 16px 12px; font-size: 12px; line-height: 1.6; color: var(--apex-text-muted, var(--muted)); }
-#salesPoImportWorkspace .po-import-columns-rule code { color: var(--apex-text, var(--text)); white-space: nowrap; }
-#salesPoImportWorkspace .po-import-column-summary { display: grid; gap: 6px; margin: 0; padding: 11px 16px; border-bottom: 1px solid var(--apex-border, var(--line)); font-size: 11px; line-height: 1.6; }
-#salesPoImportWorkspace .po-import-column-summary > div { display: flex; flex-wrap: wrap; gap: 4px 12px; }
-#salesPoImportWorkspace .po-import-column-summary dt { flex: 0 0 150px; color: var(--apex-text-muted, var(--muted)); font-weight: 650; }
-#salesPoImportWorkspace .po-import-column-summary dd { flex: 1 1 280px; margin: 0; overflow-wrap: anywhere; }
-#salesPoImportWorkspace .po-import-target-help { margin: 0; padding: 10px 16px; border-bottom: 1px solid var(--apex-border, var(--line)); font-size: 11px; line-height: 1.6; background: color-mix(in srgb, var(--apex-accent, var(--brand)) 7%, transparent); }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) [hidden], #businessOpeningReview [hidden], .po-import-confirm-dialog [hidden] { display: none !important; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) > .panel { min-width: 0; max-width: 100%; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .hero-strip { margin: 0; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .opening-toolbar { gap: 10px; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-recovery:has(button[hidden]) { display: none; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-rules { margin: 0 16px 14px; font-size: 12px; color: var(--apex-text-muted, var(--muted)); }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-rules summary { cursor: pointer; font-weight: 650; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-rules p { line-height: 1.55; max-width: 1050px; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-rules code { color: var(--apex-text, var(--text)); }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-columns-rule { margin: 0 16px 12px; font-size: 12px; line-height: 1.6; color: var(--apex-text-muted, var(--muted)); }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-columns-rule code { color: var(--apex-text, var(--text)); white-space: nowrap; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-column-summary { display: grid; gap: 6px; margin: 0; padding: 11px 16px; border-bottom: 1px solid var(--apex-border, var(--line)); font-size: 11px; line-height: 1.6; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-column-summary > div { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-column-summary dt { flex: 0 0 150px; color: var(--apex-text-muted, var(--muted)); font-weight: 650; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-column-summary dd { flex: 1 1 280px; margin: 0; overflow-wrap: anywhere; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-target-help { margin: 0; padding: 10px 16px; border-bottom: 1px solid var(--apex-border, var(--line)); font-size: 11px; line-height: 1.6; background: color-mix(in srgb, var(--apex-accent, var(--brand)) 7%, transparent); }
 .po-import-confirm-dialog .po-import-target-help { border-left: 3px solid var(--apex-accent, var(--brand)); padding-left: 10px; }
-#salesPoImportWorkspace .opening-message { margin: 0; }
-#salesPoImportWorkspace #poImportError { margin: 12px 16px; }
-#salesPoImportWorkspace .po-import-header-errors { margin: 12px 16px; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
-#salesPoImportWorkspace .po-import-header-errors ul { margin: 6px 0 0; padding-left: 20px; }
-#salesPoImportWorkspace #poImportProgressText { margin: 5px 0 0; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .opening-message { margin: 0; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) #poImportError { margin: 12px 16px; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-header-errors { margin: 12px 16px; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-header-errors ul { margin: 6px 0 0; padding-left: 20px; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) #poImportProgressText { margin: 5px 0 0; }
 #poImportProgressBar { width: 100%; height: 8px; margin-top: 10px; accent-color: var(--apex-accent, var(--brand)); }
-#salesPoImportWorkspace .po-import-summary { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0; margin: 0; padding: 13px 16px; border-bottom: 1px solid var(--apex-border, var(--line)); }
-#salesPoImportWorkspace .po-import-summary > div { padding: 3px 12px; border-left: 1px solid var(--apex-border, var(--line)); min-width: 0; }
-#salesPoImportWorkspace .po-import-summary > div:first-child { padding-left: 0; border-left: 0; }
-#salesPoImportWorkspace .po-import-summary dt { color: var(--apex-text-muted, var(--muted)); font-size: 10px; font-weight: 650; line-height: 1.4; }
-#salesPoImportWorkspace .po-import-summary dd { margin: 4px 0 0; font-size: 19px; font-weight: 750; font-variant-numeric: tabular-nums; }
-#salesPoImportWorkspace .po-import-summary .has-issues dd { color: var(--apex-danger, var(--danger)); }
-#salesPoImportWorkspace .po-import-result { padding: 12px 16px; color: var(--apex-success, var(--success)); border-bottom: 1px solid var(--apex-border, var(--line)); font-size: 12px; line-height: 1.5; }
-#salesPoImportWorkspace #poImportFilters .form-field { flex: 0 1 320px; }
-#salesPoImportWorkspace #poImportFilters .form-field:nth-child(2) { flex-basis: 190px; }
-#salesPoImportWorkspace .po-import-table { overflow: auto; max-height: 650px; }
-#salesPoImportWorkspace .po-import-table table { min-width: 1200px; width: 100%; table-layout: fixed; }
-#salesPoImportWorkspace .po-import-table th { position: sticky; top: 0; z-index: 1; }
-#salesPoImportWorkspace .po-import-table th:nth-child(1) { width: 70px; }
-#salesPoImportWorkspace .po-import-table th:nth-child(2) { width: 160px; }
-#salesPoImportWorkspace .po-import-table th:nth-child(3) { width: 160px; }
-#salesPoImportWorkspace .po-import-table th:nth-child(4) { width: 120px; }
-#salesPoImportWorkspace .po-import-table th:nth-child(5) { width: 150px; }
-#salesPoImportWorkspace .po-import-table th:nth-child(6), #salesPoImportWorkspace .po-import-table th:nth-child(7) { width: 235px; }
-#salesPoImportWorkspace .po-import-table th:nth-child(8) { width: 230px; }
-#salesPoImportWorkspace .po-import-table td { vertical-align: top; white-space: normal; overflow-wrap: anywhere; line-height: 1.5; padding: 10px 12px; }
-#salesPoImportWorkspace .po-import-table .po-import-source-start td { border-top: 2px solid var(--apex-border, var(--line)); }
-#salesPoImportWorkspace .po-import-change-type small { margin-top: 5px; font-size: 10px; }
-#salesPoImportWorkspace [data-change-type="REQUESTED_TARGET"] .po-import-change-type > span { color: var(--apex-accent, var(--brand)); font-weight: 750; }
-#salesPoImportWorkspace [data-change-type="DERIVED_ADJUSTMENT"] .po-import-change-type > span { font-weight: 750; }
-#salesPoImportWorkspace [data-change-type="DERIVED_EFFECT"] .po-import-change-type > span { color: var(--apex-text-muted, var(--muted)); }
-#salesPoImportWorkspace .po-import-table .po-import-source-start:first-child td { border-top-width: 0; }
-#salesPoImportWorkspace .po-import-table small { display: block; color: var(--apex-text-muted, var(--muted)); margin-top: 4px; font-size: 10px; }
-#salesPoImportWorkspace .po-import-table .po-import-old-heading, #salesPoImportWorkspace .po-import-old { background: color-mix(in srgb, var(--apex-warning, #9b7415) 6%, var(--apex-surface-raised, var(--surface))); }
-#salesPoImportWorkspace .po-import-table .po-import-new-heading, #salesPoImportWorkspace .po-import-new { background: color-mix(in srgb, var(--apex-success, #238661) 7%, var(--apex-surface-raised, var(--surface))); }
-#salesPoImportWorkspace .po-import-value { white-space: pre-wrap; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-#salesPoImportWorkspace .po-import-blank { font-style: italic; color: var(--apex-text-muted, var(--muted)); }
-#salesPoImportWorkspace .po-import-value-details summary { cursor: pointer; color: var(--apex-text-muted, var(--muted)); white-space: pre-wrap; overflow-wrap: anywhere; }
-#salesPoImportWorkspace .po-import-value-details summary span { display: block; margin-top: 5px; color: var(--apex-accent, var(--brand)); font-size: 10px; font-weight: 650; }
-#salesPoImportWorkspace .po-import-value-details[open] summary .po-import-value-preview { display: none; }
-#salesPoImportWorkspace .po-import-value-details[open] summary span { font-size: 0; }
-#salesPoImportWorkspace .po-import-value-details[open] summary span::after { content: 'Hide full value'; font-size: 10px; }
-#salesPoImportWorkspace .po-import-value-details .po-import-value { margin-top: 7px; }
-#salesPoImportWorkspace .po-import-validation-issue { margin: 6px 0 0; color: var(--apex-danger, var(--danger)); font-size: 10px; white-space: pre-wrap; }
-#salesPoImportWorkspace .po-import-actions { margin-top: 0; flex-wrap: wrap; padding: 13px 16px; align-items: center; }
-#salesPoImportWorkspace #poImportCommitHelp { flex: 1 1 290px; margin-right: auto; line-height: 1.5; }
-#salesPoImportWorkspace .po-import-history > summary { cursor: pointer; padding: 14px 16px; font-weight: 700; font-size: 12px; }
-#salesPoImportWorkspace .po-import-history > summary span { margin-left: 10px; font-weight: 400; }
-#salesPoImportWorkspace .po-import-history table { min-width: 800px; width: 100%; }
-#salesPoImportWorkspace .po-import-history td { white-space: normal; overflow-wrap: anywhere; }
-#salesPoImportWorkspace #poImportHistoryMessage { margin: 8px 16px; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-summary { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0; margin: 0; padding: 13px 16px; border-bottom: 1px solid var(--apex-border, var(--line)); }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-summary > div { padding: 3px 12px; border-left: 1px solid var(--apex-border, var(--line)); min-width: 0; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-summary > div:first-child { padding-left: 0; border-left: 0; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-summary dt { color: var(--apex-text-muted, var(--muted)); font-size: 10px; font-weight: 650; line-height: 1.4; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-summary dd { margin: 4px 0 0; font-size: 19px; font-weight: 750; font-variant-numeric: tabular-nums; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-summary .has-issues dd { color: var(--apex-danger, var(--danger)); }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-result { padding: 12px 16px; color: var(--apex-success, var(--success)); border-bottom: 1px solid var(--apex-border, var(--line)); font-size: 12px; line-height: 1.5; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) #poImportFilters .form-field { flex: 0 1 320px; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) #poImportFilters .form-field:nth-child(2) { flex-basis: 190px; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-table { overflow: auto; max-height: 650px; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-table table { min-width: 1200px; width: 100%; table-layout: fixed; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-table th { position: sticky; top: 0; z-index: 1; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-table th:nth-child(1) { width: 70px; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-table th:nth-child(2) { width: 160px; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-table th:nth-child(3) { width: 160px; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-table th:nth-child(4) { width: 120px; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-table th:nth-child(5) { width: 150px; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-table th:nth-child(6), :is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-table th:nth-child(7) { width: 235px; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-table th:nth-child(8) { width: 230px; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-table td { vertical-align: top; white-space: normal; overflow-wrap: anywhere; line-height: 1.5; padding: 10px 12px; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-table .po-import-source-start td { border-top: 2px solid var(--apex-border, var(--line)); }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-change-type small { margin-top: 5px; font-size: 10px; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) [data-change-type="REQUESTED_TARGET"] .po-import-change-type > span { color: var(--apex-accent, var(--brand)); font-weight: 750; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) [data-change-type="DERIVED_ADJUSTMENT"] .po-import-change-type > span { font-weight: 750; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) [data-change-type="DERIVED_EFFECT"] .po-import-change-type > span { color: var(--apex-text-muted, var(--muted)); }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-table .po-import-source-start:first-child td { border-top-width: 0; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-table small { display: block; color: var(--apex-text-muted, var(--muted)); margin-top: 4px; font-size: 10px; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-table .po-import-old-heading, :is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-old { background: color-mix(in srgb, var(--apex-warning, #9b7415) 6%, var(--apex-surface-raised, var(--surface))); }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-table .po-import-new-heading, :is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-new { background: color-mix(in srgb, var(--apex-success, #238661) 7%, var(--apex-surface-raised, var(--surface))); }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-value { white-space: pre-wrap; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-blank { font-style: italic; color: var(--apex-text-muted, var(--muted)); }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-value-details summary { cursor: pointer; color: var(--apex-text-muted, var(--muted)); white-space: pre-wrap; overflow-wrap: anywhere; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-value-details summary span { display: block; margin-top: 5px; color: var(--apex-accent, var(--brand)); font-size: 10px; font-weight: 650; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-value-details[open] summary .po-import-value-preview { display: none; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-value-details[open] summary span { font-size: 0; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-value-details[open] summary span::after { content: 'Hide full value'; font-size: 10px; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-value-details .po-import-value { margin-top: 7px; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-validation-issue { margin: 6px 0 0; color: var(--apex-danger, var(--danger)); font-size: 10px; white-space: pre-wrap; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-actions { margin-top: 0; flex-wrap: wrap; padding: 13px 16px; align-items: center; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) #poImportCommitHelp { flex: 1 1 290px; margin-right: auto; line-height: 1.5; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-history > summary { cursor: pointer; padding: 14px 16px; font-weight: 700; font-size: 12px; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-history > summary span { margin-left: 10px; font-weight: 400; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-history table { min-width: 800px; width: 100%; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-history td { white-space: normal; overflow-wrap: anywhere; }
+:is(#salesPoImportWorkspace, #invoiceExcelWorkspace) #poImportHistoryMessage { margin: 8px 16px; }
 .po-import-confirm-dialog { width: min(570px, 94vw); padding: 20px; background: var(--apex-surface-raised, var(--surface)); color: var(--apex-text, var(--text)); }
 .po-import-confirm-dialog .panel-head { padding: 0; }
 .po-import-confirm-dialog p { font-size: 12px; line-height: 1.6; }
@@ -80,14 +80,14 @@
 #businessOpeningReview > .panel { margin-top: 12px; }
 #businessOpeningReview .opening-dialog { background: var(--apex-surface-raised, var(--surface)); color: var(--apex-text, var(--text)); }
 @media (max-width: 1100px) {
-  #salesPoImportWorkspace .po-import-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: 12px; }
-  #salesPoImportWorkspace .po-import-summary > div:nth-child(5) { border-left: 0; padding-left: 0; }
+  :is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: 12px; }
+  :is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-summary > div:nth-child(5) { border-left: 0; padding-left: 0; }
 }
 @media (max-width: 600px) {
-  #salesPoImportWorkspace .po-import-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #salesPoImportWorkspace .po-import-summary > div:nth-child(odd) { border-left: 0; padding-left: 0; }
-  #salesPoImportWorkspace .po-import-history > summary span { display: block; margin: 6px 0 0; }
-  #salesPoImportWorkspace .po-import-actions .btn { flex: 1 1 auto; }
+  :is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-summary > div:nth-child(odd) { border-left: 0; padding-left: 0; }
+  :is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-history > summary span { display: block; margin: 6px 0 0; }
+  :is(#salesPoImportWorkspace, #invoiceExcelWorkspace) .po-import-actions .btn { flex: 1 1 auto; }
   .po-import-confirm-summary { grid-template-columns: 1fr; }
 }
 

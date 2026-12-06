@@ -176,6 +176,7 @@ def raw_input(row):
     if not hmac.compare_digest(_fingerprint(source), row.fingerprint):
         raise OpeningValidationError(f'Excel row {row.excel_row}: the staged workbook snapshot changed. Upload it again.')
     for key in ('price_wo_vat', 'price_w_vat', 'adjustment_value', 'entry_value', 'vat_amount',
+                'doe_unit_price_difference', 'doe_value',
                 'total_price', 'total_price_on_hold', 'total_price_booked', 'total_price_delivered', 'total_price_remaining'):
         if source.get(key) is not None:
             source[key] = Decimal(str(source[key]))

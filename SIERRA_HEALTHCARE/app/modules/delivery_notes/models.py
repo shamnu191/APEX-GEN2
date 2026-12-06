@@ -1,5 +1,5 @@
 """Permanent delivery documents with preserved issued item identities."""
-from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.hybrid import hybrid_property
 from SIERRA_HEALTHCARE.app.extensions import db
@@ -15,6 +15,9 @@ class DeliveryNote(db.Model):
     operations_order_id = db.Column(BigInteger, ForeignKey('operations_orders.id', ondelete='RESTRICT'))
     source_booking_header_id = db.Column(BigInteger, ForeignKey('operations_booking_headers.id', ondelete='RESTRICT'))
     customer_name = db.Column(String(300), nullable=False)
+    facility_name = db.Column(String(300))
+    city = db.Column(String(180))
+    customer_reference = db.Column(String(300))
     area = db.Column(String(180), nullable=False)
     destination = db.Column(String(500), nullable=False)
     remarks = db.Column(Text)
@@ -103,12 +106,16 @@ class DeliveryNotePOLink(db.Model):
     delivery_note_id = db.Column(BigInteger, ForeignKey('delivery_notes.id', ondelete='RESTRICT'), nullable=False)
     operations_order_id = db.Column(BigInteger, ForeignKey('operations_orders.id', ondelete='RESTRICT'), nullable=False)
     method = db.Column(String(16), nullable=False)
+    planned = db.Column(Boolean, nullable=False, default=False, server_default='false')
+    created_correction_id = db.Column(BigInteger, ForeignKey('customer_delivery_connection_corrections.id', ondelete='RESTRICT'))
+    revoked_correction_id = db.Column(BigInteger, ForeignKey('customer_delivery_connection_corrections.id', ondelete='RESTRICT'))
     remarks = db.Column(Text, nullable=False)
     actor_id = db.Column(BigInteger, ForeignKey('users.id', ondelete='RESTRICT'), nullable=False)
     created_at = db.Column(DateTime(timezone=True), nullable=False, default=utcnow)
     order = db.relationship('OperationsOrder')
     __table_args__ = (CheckConstraint("method IN ('ORIGINAL','REPLACEMENT')", name='ck_delivery_note_po_method'),
-        Index('ix_delivery_note_po_note', 'delivery_note_id', 'id'), Index('ix_delivery_note_po_order', 'operations_order_id', 'id'))
+        Index('ix_delivery_note_po_note', 'delivery_note_id', 'id'), Index('ix_delivery_note_po_order', 'operations_order_id', 'id'),
+        Index('ix_delivery_note_po_active', 'delivery_note_id', 'revoked_correction_id', 'id'))
 
 
 class DeliveryNotePOLinkCoverage(db.Model):
@@ -128,8 +135,13 @@ class DeliveryNotePOLinkPhysical(db.Model):
     id = db.Column(BigInteger, Identity(), primary_key=True)
     line_ref = db.Column(String(40), nullable=False, unique=True)
     link_id = db.Column(BigInteger, ForeignKey('delivery_note_po_links.id', ondelete='RESTRICT'), nullable=False)
-    delivery_physical_id = db.Column(BigInteger, ForeignKey('customer_delivery_physical.id', ondelete='RESTRICT'), nullable=False)
-    physical_qty = db.Column(BigInteger, nullable=False)
+    delivery_physical_id = db.Column(BigInteger, ForeignKey('customer_delivery_physical.id', ondelete='RESTRICT'))
+    physical_qty = db.Column(BigInteger)
+    delivery_note_line_id = db.Column(BigInteger, ForeignKey('delivery_note_lines.id', ondelete='RESTRICT'))
+    planned_qty = db.Column(BigInteger)
     __table_args__ = (CheckConstraint('physical_qty > 0', name='ck_delivery_note_po_physical_qty'),
+        CheckConstraint('(delivery_physical_id IS NOT NULL AND physical_qty IS NOT NULL AND physical_qty > 0 AND delivery_note_line_id IS NULL AND planned_qty IS NULL) OR (delivery_physical_id IS NULL AND physical_qty IS NULL AND delivery_note_line_id IS NOT NULL AND planned_qty IS NOT NULL AND planned_qty > 0)', name='ck_delivery_note_po_source_shape'),
         UniqueConstraint('link_id', 'delivery_physical_id', name='uq_delivery_note_po_physical'),
-        Index('ix_delivery_note_po_physical_source', 'delivery_physical_id', 'id'))
+        UniqueConstraint('link_id', 'delivery_note_line_id', name='uq_delivery_note_po_planned_source'),
+        Index('ix_delivery_note_po_physical_source', 'delivery_physical_id', 'id'),
+        Index('ix_delivery_note_po_planned_source', 'delivery_note_line_id', 'id'))

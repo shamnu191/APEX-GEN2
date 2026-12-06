@@ -208,7 +208,7 @@ def _validate_booking_order(order_ids):
 
 
 def order_lines(user, order_id, *, include_money=True, booking_header_id=None,
-        query='', page=1, per_page=10):
+        query='', page=1, per_page=10, item_ids=None):
     """Search the entire selected PO, returning only one eligible server page.
 
     Quantity projections use canonical exact-line aggregates. Only scalar IDs
@@ -219,6 +219,7 @@ def order_lines(user, order_id, *, include_money=True, booking_header_id=None,
     authorize(user, 'invoices', edit=True)
     page, per_page = _page(page, per_page)
     statement = _line_statement(user).where(OperationsOrderLine.operations_order_id == order_id)
+    if item_ids is not None: statement = statement.where(OperationsOrderLine.item_id.in_(list(item_ids)))
     pattern = _search_pattern(query)
     if pattern:
         statement = statement.where(or_(Item.item_name.ilike(pattern, escape='\\'),
